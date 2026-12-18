@@ -213,6 +213,9 @@ func (e *Evaluator) channelMessage(ctx context.Context, rule state.AlertRule, ev
 	if rule.Metric == state.AlertMetricAIBudgetAlerts && event == alertchannels.EventFire {
 		msg.Notes = e.aiBudgetAlertNotes(ctx, rule)
 	}
+	if rule.Metric == state.AlertMetricNegativeMarginCustomers && event == alertchannels.EventFire {
+		msg.Notes = e.negativeMarginNotes(ctx, rule)
+	}
 	if msg.AppSlug = e.appSlug(ctx, rule.AppID); msg.AppSlug != "" && e.dashboardBaseURL != "" {
 		msg.DashboardURL = e.dashboardBaseURL + "/dashboard/apps/" + msg.AppSlug
 		if rule.Metric == state.AlertMetricRouteMonitorIncidents {
@@ -259,6 +262,17 @@ func (e *Evaluator) appSlug(ctx context.Context, appID string) string {
 		return ""
 	}
 	return app.Slug
+}
+
+// UnsealIdentities returns the identities that open alerting-domain
+// secrets; other meterd runners whose secrets are sealed to that domain
+// (analytics export destinations) open with them rather than loading keys
+// again.
+func (e *Evaluator) UnsealIdentities() []*age.X25519Identity {
+	if e == nil {
+		return nil
+	}
+	return e.unsealIdentities()
 }
 
 // unsealIdentities returns the host identities that open sealed secrets,

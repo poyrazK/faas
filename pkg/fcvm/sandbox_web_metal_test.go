@@ -50,7 +50,10 @@ func newWebMetalManager(t *testing.T) (*Manager, string) {
 	if err := vmm.SetSandboxMinFreeDiskGB(1); err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager(wire.ExecRunner{}, vmm, Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil)
+	// Captured output as cmd/vmmd wires it: a conntrack cut that matched
+	// nothing is told from a failed one by a listing.
+	m := NewManager(wire.ExecRunner{}, vmm, Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), slog.Default(), nil).
+		WithCaptureRunner(wire.ExecRunner{})
 	// The test host has no tenant egress gateway; web sessions leave from
 	// the node, as on development fleets.
 	m.WithSandboxWebNodeEgress(true)

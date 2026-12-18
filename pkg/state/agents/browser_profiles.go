@@ -144,6 +144,8 @@ type SessionBrowserProfile struct {
 	StorageKey string
 	SealedKey  []byte
 	Bytes      int64
+	// RestoreDenied protects a generation published after the session was admitted.
+	RestoreDenied bool
 }
 
 // BrowserProfileSaveKey is where a profile save's sealed archive lives.
@@ -155,7 +157,9 @@ func BrowserProfileSaveKey(accountID, profileID, saveID string) string {
 // within the plan's profiles, inside the account's lock. An organization's
 // profile is held under the organization's lock as well, which its creates,
 // deletes and saves take.
-func (s *Store) holdBrowserProfile(ctx context.Context, tx pgx.Tx, accountID, sessionID string, c BrowserProfileClaim) error {
+func (s *Store) holdBrowserProfile(ctx context.Context, tx pgx.Tx, a SandboxAdmission, sessionID string, requiresAppRead bool) error {
+	c := *a.BrowserProfile
+	accountID := a.AccountID
 	kind := c.kind()
 	if !ValidBrowserProfileName(c.Name) || (c.Mode != BrowserProfileReadWrite && c.Mode != BrowserProfileReadOnly) ||
 		(kind != ProfileKindBrowser && kind != ProfileKindDesktop) {
@@ -163,6 +167,9 @@ func (s *Store) holdBrowserProfile(ctx context.Context, tx pgx.Tx, accountID, se
 	}
 	owner := accountID
 	if c.OwnerID != "" && c.OwnerID != accountID {
+		if requiresAppRead {
+			return ErrSandboxAppReadRequired
+		}
 		owner = c.OwnerID
 		if err := s.q.LockAccountAgents(ctx, tx, owner); err != nil {
 			return fmt.Errorf("lock browser profile owner: %w", err)
@@ -192,6 +199,9 @@ func (s *Store) holdBrowserProfile(ctx context.Context, tx pgx.Tx, accountID, se
 	case row.Kind != kind:
 		return &ProfileError{Kind: kind, Err: &ProfileKindError{Kind: row.Kind}}
 	default:
+		if row.RequiresAppRead && (!a.AppReadAllowed || a.TenantID != "" || owner != accountID) {
+			return ErrSandboxAppReadRequired
+		}
 		id = row.ID
 	}
 	if c.Mode == BrowserProfileReadWrite {
@@ -209,7 +219,7 @@ func (s *Store) holdBrowserProfile(ctx context.Context, tx pgx.Tx, accountID, se
 		return fmt.Errorf("hold browser profile: %w", err)
 	}
 	if err := s.q.SetSandboxSessionBrowserProfile(ctx, tx, sqlc.SetSandboxSessionBrowserProfileParams{ProfileID: id, Mode: c.Mode,
-		SessionID: sessionID}); err != nil {
+		SessionID: sessionID, ProfileRequiresAppRead: row.RequiresAppRead}); err != nil {
 		return fmt.Errorf("set session browser profile: %w", err)
 	}
 	return nil
@@ -326,7 +336,7 @@ func (s *Store) SessionBrowserProfile(ctx context.Context, sessionID string) (Se
 	}
 	return SessionBrowserProfile{OwnerID: r.OwnerID, OwnerPlan: r.OwnerPlan, ProfileID: r.ProfileID, Mode: r.Mode, Kind: r.Kind,
 		Generation: int(r.Generation), StorageKey: r.StorageKey,
-		SealedKey: r.SealedKey, Bytes: r.Bytes}, nil
+		SealedKey: r.SealedKey, Bytes: r.Bytes, RestoreDenied: r.RestoreDenied}, nil
 }
 
 // BrowserProfileSaveReservation reserves room for one profile save.
@@ -402,7 +412,7 @@ func (s *Store) CompleteBrowserProfileSave(ctx context.Context, saveID, sandboxI
 		return errors.New("complete browser profile save: invalid save")
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		save, err := s.q.LockPendingSandboxBrowserProfileSave(ctx, tx, saveID)
+		save, err := s.q.LockPendingSandboxBrowserProfileSave(ctx, tx, sqlc.LockPendingSandboxBrowserProfileSaveParams{SaveID: saveID, SandboxID: sandboxID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrBrowserProfileSaveGone
 		}
@@ -417,7 +427,7 @@ func (s *Store) CompleteBrowserProfileSave(ctx context.Context, saveID, sandboxI
 			return fmt.Errorf("retire browser profile generation: %w", err)
 		}
 		n, err := s.q.SetSandboxBrowserProfileGeneration(ctx, tx, sqlc.SetSandboxBrowserProfileGenerationParams{StorageKey: save.StorageKey,
-			SealedKey: sealedKey, Bytes: bytes, Sha256: sha256, ProfileID: save.ProfileID})
+			SealedKey: sealedKey, Bytes: bytes, Sha256: sha256, ProfileID: save.ProfileID, RequiresAppRead: save.RequiresAppRead})
 		if err != nil {
 			return fmt.Errorf("set browser profile generation: %w", err)
 		}

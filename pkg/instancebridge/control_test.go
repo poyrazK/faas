@@ -31,14 +31,24 @@ func controlListener(t *testing.T) (string, net.Listener) {
 	return path, ln
 }
 
+// mustAdmit admits through an open gate, which never waits.
+func mustAdmit(t *testing.T, admit func(context.Context) (func(), error)) func() {
+	t.Helper()
+	end, err := admit(context.Background())
+	if err != nil {
+		t.Fatalf("admit through an open gate: %v", err)
+	}
+	return end
+}
+
 func TestCountersTrackRequestsAndSessions(t *testing.T) {
 	now := time.Unix(1000, 0)
 	c := &Counters{now: func() time.Time { return now }}
 	if s := c.Snapshot(); s.Busy() || !s.LastEnd.IsZero() {
 		t.Fatalf("fresh counters = %+v, want idle with no last end", s)
 	}
-	endReq := c.BeginRequest()
-	endSession := c.BeginSession()
+	endReq := mustAdmit(t, c.AdmitRequest)
+	endSession := mustAdmit(t, c.AdmitSession)
 	if s := c.Snapshot(); s.Inflight != 1 || s.Sessions != 1 || !s.Busy() {
 		t.Fatalf("counters = %+v, want 1 request and 1 session", s)
 	}
@@ -51,8 +61,8 @@ func TestCountersTrackRequestsAndSessions(t *testing.T) {
 		t.Fatalf("counters = %+v, want idle, last end %v", s, now)
 	}
 	var nilCounters *Counters
-	nilCounters.BeginRequest()()
-	nilCounters.BeginSession()()
+	mustAdmit(t, nilCounters.AdmitRequest)()
+	mustAdmit(t, nilCounters.AdmitSession)()
 }
 
 func TestControlStatsRoundTrip(t *testing.T) {
@@ -68,7 +78,7 @@ func TestControlStatsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = client.Close() }()
-	end := c.BeginRequest()
+	end := mustAdmit(t, c.AdmitRequest)
 	got, err := client.Stats(ctx)
 	if err != nil || got.Inflight != 1 || got.Sessions != 0 || !got.LastEnd.IsZero() {
 		t.Fatalf("stats = %+v, %v; want 1 in flight", got, err)
@@ -140,7 +150,8 @@ func TestControlRefusesUnknownProtocolAndRequests(t *testing.T) {
 }
 
 func TestParseStatsRejectsMalformedAnswers(t *testing.T) {
-	for _, line := range []string{"STATS 1 2", "STATS 1 2 3 4", "STATS -1 0 0", "STATS a 0 0", "STAT 1 2 3"} {
+	// STATS keeps its slice 1 form so a slice 1 vmmd reads a newer bridge.
+	for _, line := range []string{"STATS 1 2", "STATS 1 2 3 4", "STATS 1 2 3 open", "STATS -1 0 0", "STATS a 0 0", "STAT 1 2 3"} {
 		if _, err := parseStats(line); err == nil {
 			t.Fatalf("parseStats(%q) accepted a malformed answer", line)
 		}

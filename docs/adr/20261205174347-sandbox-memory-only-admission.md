@@ -281,4 +281,26 @@ A schedd charging sessions on a peer node uses the published charges, if `vm_cha
 - A node with no VMs publishes an empty set, so its new sessions keep the start charge within the grace.
 - The control plane's sandbox charges are at most ~6 s staler than local samples (2 s vmmd tick, 2 s report, 2 s read). That gap is well inside the 30 s grace and the 10% thaw headroom.
 
-**Rejected.** Moving sandbox admission to the pool node's schedd. That would change which schedd admits and owns agent runs, and it would need separate routing for each pool node. The report path already carries node memory between schedulers.
+**Rejected (amendment 1).** Moving sandbox admission to the pool node's schedd. That would change which schedd admits and owns agent runs, and it would need separate routing for each pool node. The report path already carries node memory between schedulers.
+
+## Amendment 2 (2026-12-07): sessions share compute nodes with apps, and yield CPU to them
+
+**Owner decision (2026-12-06):** no separate sandbox nodes; apps and sandbox sessions work together on the same compute nodes. This ADR's "sandbox node" now means any compute node that hosts sessions. §4's measured charge and 90% stop for new sessions keep memory headroom for app wakes.
+
+**Finding.** A session runs as an execution guest: it keeps its `cpu.max` quota (`CPUMillicores`), but its `cpu.weight` is its memory's (`SizeCPUWeight`), the same as an app instance of the same size. Under CPU contention, a session's `npm install` or build takes as large a share as an app's wake or requests.
+
+**Why not a lower per-VM weight.** Compute nodes run with flat tenant cgroups off (`vmmd_flat_tenant_cgroups: false`), so each VM sits in its plan's sub-slice and the kernel first splits the tenant slice evenly between the sub-slices. A session's per-VM weight competes only with VMs of its own plan, so a Pro session's install would still take as much CPU from Hobby apps as before.
+
+**Decision.** With `FAAS_SANDBOX_CPU_SLICE` on (group_vars `vmmd_sandbox_cpu_slice`), vmmd launches every sandbox session VM in `faas-tenant-sandbox.slice`, a sibling of the plan sub-slices inside `faas-tenant.slice` and its memory fence. `roles/systemd_slices` creates it with `CPUWeight=2` (`api.SandboxSliceCPUWeight`), an eighth of each plan sub-slice's 16 (`api.TenantPlanSliceCPUWeight`).
+- Under contention all sessions together hold that share, whatever their plans and number. With one busy plan sub-slice, sessions get 2/18 of the tenant CPU, close to the 10/110 borrowed builds get against tenants. Inside the slice, sessions share by their memory's `SizeCPUWeight`, as before.
+- Quotas are unchanged, and an idle host still lets a session use its whole quota. CPU still never gates admission (§2).
+- **Starts keep their speed.** While any session starts, vmmd raises the slice to `api.SandboxSliceStartupCPUWeight` (16, one plan sub-slice) and writes 2 back when the last start is done. A start runs from the wake (cold boot, warm or pause-capture restore, readiness, template commands) through the workspace unpack, browser profile and recorder, up to the session's `booted` event.
+  - Each start holds the boost for at most `api.SandboxStartBoostMax` (30 s), so a start whose ready command never succeeds cannot keep the slice at a plan's share. A user who starts sessions without pause can still keep it up; per-account session caps bound how many run.
+  - vmmd writes the constant, not a value it read, so a vmmd that died mid-start leaves no lasting boost; a systemd reload also writes 2. A failed boost write is retried by the next overlapping start.
+  - While the boost is up, running sessions share it too.
+- **Warm snapshot captures** are platform work with fixed deadlines (`agentRunReadyWindow`, the browser prewarm). They launch in their plan's sub-slice as before.
+- **Release order.** The switch is off in vmmd's code and in group_vars. `systemd_slices` creates the slice on every node; turn the switch on only after every compute node runs a vmmd that reads the slice. A host without the slice keeps sessions in their plan's sub-slice. Sessions already running keep their cgroup until they next wake.
+- Adoption, native process recovery, the orphan cgroup reaper, the per-VM stats reader and leakcheck all look in the new slice.
+- **Rollback.** An older vmmd does not look in the slice. Before rolling vmmd back past this release, turn the switch off and let the sessions in the slice end.
+- **Flat tenant cgroups.** With them on, the switch has no effect: the slice would compete with per-VM weights (`ram_mb / 16`, thousands on a full host), and both its weights would need resizing first.
+- `TestSandboxSliceWeightsMatchAPI` keeps the unit's `CPUWeight=2` and the role's plan sub-slice default equal to the `pkg/api` constants.

@@ -39,6 +39,10 @@ func (s *server) debugEvidenceLogs(ctx context.Context, accountID, appID string,
 		}
 		return lines, false
 	}
+	return evidenceLogLines(events), more
+}
+
+func evidenceLogLines(events []state.LogEvent) []api.DebugEvidenceLogLine {
 	inputs := make([]debugger.EvidenceLogInput, 0, len(events))
 	for _, event := range events {
 		inputs = append(inputs, debugger.EvidenceLogInput{
@@ -46,7 +50,7 @@ func (s *server) debugEvidenceLogs(ctx context.Context, accountID, appID string,
 			Level: event.Level, Stream: event.Stream, Message: event.Message,
 		})
 	}
-	return debugger.EvidenceLogs(inputs), more
+	return debugger.EvidenceLogs(inputs)
 }
 
 // debugEvidenceLogWindow bounds the log read for one request. The gateway

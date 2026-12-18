@@ -70,6 +70,9 @@ type PullRequestEvent struct {
 	Repository   PushRepository      `json:"repository"`   // base repo (for the binding lookup)
 	Installation InstallationPayload `json:"installation"`
 	Sender       SenderPayload       `json:"sender"`
+
+	// Set after resolving an approved repository preview target.
+	requireRepositoryIdentity bool
 }
 
 // PullRequestPayload holds the fields githubd reads off the
@@ -82,10 +85,12 @@ type PullRequestEvent struct {
 // Head.Repo.FullName is what the fork detector compares against
 // Repository.FullName.
 type PullRequestPayload struct {
-	State   string             `json:"state"` // "open" or "closed"
-	HeadSHA string             `json:"head_sha"`
-	HeadRef string             `json:"head_ref"` // branch name
-	Head    PullRequestHeadRef `json:"head"`
+	Merged         bool               `json:"merged"`
+	MergeCommitSHA string             `json:"merge_commit_sha"`
+	State          string             `json:"state"` // "open" or "closed"
+	HeadSHA        string             `json:"head_sha"`
+	HeadRef        string             `json:"head_ref"` // branch name
+	Head           PullRequestHeadRef `json:"head"`
 	// Base is the branch the PR merges into; it selects the binding when a
 	// repository binds apps on several production branches.
 	Base PullRequestBaseRef `json:"base"`
@@ -221,6 +226,7 @@ func (ev PushEvent) DeploySkipMarker() string {
 // needs to look up the binding. FullName is the canonical
 // "owner/name" handle used in the app bindings table.
 type PushRepository struct {
+	ID       int64               `json:"id"`
 	FullName string              `json:"full_name"`
 	Name     string              `json:"name"`
 	HTMLURL  string              `json:"html_url"`

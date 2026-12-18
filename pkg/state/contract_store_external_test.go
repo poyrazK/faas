@@ -15,6 +15,7 @@ import (
 // a package declares and converts to, so the 66 Store-sized interfaces this replaced made this
 // test compile peak at 4.9 GB of heap instead of 1.5 GB (ADR-982).
 type contractTestStore interface {
+	state.APIConsumerQuotaStore
 	state.ExecutionPipelineProgressStore
 	state.ExecutionPipelineCallbackStore
 	state.ExecutionPipelineStore
@@ -26,6 +27,7 @@ type contractTestStore interface {
 	state.ExecutionTaskStore
 	state.ExecutionAdmissionStore
 	state.Store // teststorecheck:allow the one Store-sized interface the contracts alias
+	state.AgentGitHubActionsTrustStore
 	state.RollbackTrafficStore
 	state.DeploymentLayerUploadStore
 	state.BuildAffinityClaimStore
@@ -49,9 +51,12 @@ type contractTestStore interface {
 	state.OrgAgentStore
 	state.KeyProjectLimitStore
 	state.AgentApprovalStore
+	state.AgentApprovalSettingsStore
 	state.AgentApprovalNotificationStore
 	state.AgentApprovalChannelStore
 	state.AgentActivityStore
+	state.AgentGuardrailStore
+	state.AgentPauseNotificationStore
 	state.AgentBudgetStore
 	state.AgentUndoStore
 	state.NotificationChannelStore
@@ -129,6 +134,8 @@ type contractTestStore interface {
 	state.ObjectBucketPlacementStore
 	state.ObjectBucketReservationResultStore
 	state.ObjectBucketStore
+	state.JobPrefixRunStore
+	state.ScheduleOccurrenceHistoryStore
 	state.ObjectBucketWriteFenceStore
 	state.ObjectReadAdmissionStore
 	state.ObjectCapacityStore

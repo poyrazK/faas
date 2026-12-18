@@ -49,8 +49,15 @@ func sessionActionCommand(a *vmmdpb.RunSandboxAction, wake fcvm.SandboxWakeReque
 func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (argv []string, timeout time.Duration, maxOutput int64, problem string) {
 	timeout = time.Duration(a.GetTimeoutMs()) * time.Millisecond
 	d := a.GetDesktop()
+	limit := time.Duration(api.SandboxBrowserActionTimeoutSec[plan.PlanIndex()]) * time.Second
+	if a.GetKind() == api.SandboxDesktopActionSteps {
+		limit = time.Duration(api.SandboxDesktopStepsTimeoutSec) * time.Second
+	}
+	if api.SandboxDesktopReadsText(a.GetKind(), a.GetText(), d.GetHasPoint()) {
+		limit = max(limit, time.Duration(api.SandboxDesktopTextTimeoutSec)*time.Second)
+	}
 	switch {
-	case timeout <= 0 || timeout > time.Duration(api.SandboxBrowserActionTimeoutSec[plan.PlanIndex()])*time.Second:
+	case timeout <= 0 || timeout > limit:
 		return nil, 0, 0, "timeout_ms is outside the plan"
 	case a.GetMaxOutputBytes() < 1 || a.GetMaxOutputBytes() > int64(api.SandboxTaskOutputMaxBytes):
 		return nil, 0, 0, "max_output_bytes is out of range"
@@ -68,6 +75,14 @@ func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (arg
 		argv = append(argv, "--screenshot", path)
 	}
 	inner, problem := desktopInnerCommand(a.GetKind(), a.GetText(), a.GetDirection(), d)
+	if a.GetKind() == api.SandboxDesktopActionSteps {
+		// The last step is the action's own command, answered with the
+		// screen; runDesktopSteps runs the others before it (amendment 23).
+		var steps []desktopStep
+		if steps, problem = desktopSteps(d); problem == "" {
+			inner = steps[len(steps)-1].inner
+		}
+	}
 	if problem != "" {
 		return nil, 0, 0, problem
 	}
@@ -75,6 +90,26 @@ func sandboxDesktopActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan) (arg
 		argv = append(append(argv, "--"), inner...)
 	}
 	return argv, timeout, a.GetMaxOutputBytes(), ""
+}
+
+// desktopFindTextOK is whether t is text a find_text or a click by text
+// looks for: one line of at most SandboxDesktopFindTextMaxChars characters.
+func desktopFindTextOK(t string) bool {
+	return strings.TrimSpace(t) != "" && utf8.ValidString(t) && utf8.RuneCountInString(t) <= api.SandboxDesktopFindTextMaxChars &&
+		!strings.ContainsFunc(t, func(r rune) bool { return r < 0x20 || r == 0x7f })
+}
+
+// desktopPointerMove is the command vmmd runs before a mouse_down or
+// mouse_up with a point: gregale-desktop move to it (ADR-20261124075005
+// amendment 22). A separate command rather than down/up --at, which a
+// desktop on an older image, or restored from an older snapshot or
+// template, refuses. nil for any other action.
+func desktopPointerMove(a *vmmdpb.RunSandboxAction) []string {
+	d := a.GetDesktop()
+	if (a.GetKind() != "desktop_mouse_down" && a.GetKind() != "desktop_mouse_up") || !d.GetHasPoint() {
+		return nil
+	}
+	return []string{sandboxDesktopCmd, "move", strconv.Itoa(int(d.GetX())), strconv.Itoa(int(d.GetY()))}
 }
 
 // desktopTreeCommand is gregale-desktop tree or element for an
@@ -143,18 +178,36 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 	case "desktop_tree", "desktop_element":
 		return desktopTreeCommand(kind, text, d)
 	case "desktop_click":
-		xy, p := point()
-		if p != "" {
-			return nil, p
+		var argv []string
+		if text != "" && !d.GetHasPoint() {
+			// A click by text (amendment 25): click-text finds the one
+			// place it is and clicks its middle.
+			if !desktopFindTextOK(text) {
+				return nil, "text is not one line of text to find"
+			}
+			argv = []string{"click-text", "--button", button}
+		} else {
+			xy, p := point()
+			if p != "" {
+				return nil, p
+			}
+			argv = append(append([]string{"click"}, xy...), "--button", button)
 		}
-		argv := append(append([]string{"click"}, xy...), "--button", button)
 		switch {
 		case d.GetTriple():
 			argv = append(argv, "--triple")
 		case d.GetDouble():
 			argv = append(argv, "--double")
 		}
+		if argv[0] == "click-text" {
+			argv = append(argv, "--", text)
+		}
 		return argv, ""
+	case api.SandboxDesktopActionFindText:
+		if !desktopFindTextOK(text) {
+			return nil, "text is not one line of text to find"
+		}
+		return []string{"find-text", "--", text}, ""
 	case "desktop_move":
 		xy, p := point()
 		if p != "" {
@@ -170,10 +223,15 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 			return nil, "drag needs to_x and to_y on the screen"
 		}
 		return append(append([]string{"drag"}, xy...), itoa(d.GetToX()), itoa(d.GetToY())), ""
-	case "desktop_mouse_down":
-		return []string{"down", "--button", button}, ""
-	case "desktop_mouse_up":
-		return []string{"up", "--button", button}, ""
+	case "desktop_mouse_down", "desktop_mouse_up":
+		// A point is checked here and moved to by desktopPointerMove, before
+		// this command; without one the button acts wherever the pointer is.
+		if d.GetHasPoint() {
+			if _, p := point(); p != "" {
+				return nil, p
+			}
+		}
+		return []string{strings.TrimPrefix(kind, "desktop_mouse_"), "--button", button}, ""
 	case "desktop_scroll":
 		if !slices.Contains([]string{"up", "down", "left", "right"}, direction) {
 			return nil, "direction must be up, down, left or right"
@@ -231,6 +289,30 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 			return nil, "target is not a file path or URL"
 		}
 		return []string{"open", t}, ""
+	case api.SandboxDesktopActionChooseFile:
+		// Amendment 26: choose-file types the path into the file dialog.
+		t := d.GetTarget()
+		if t == "" || len(t) > api.SandboxDesktopTargetMaxBytes || !utf8.ValidString(t) || strings.ContainsAny(t, "\x00\r\n") {
+			return nil, "target is not one line of a file path"
+		}
+		return []string{"choose-file", "--", t}, ""
+	case api.SandboxDesktopActionRequestHelp:
+		// Amendment 27 §1: the reason stays with the action row; the
+		// guest marks the request and names the page.
+		if !slices.Contains(api.SandboxDesktopHelpReasons, text) {
+			return nil, "reason must be one of " + strings.Join(api.SandboxDesktopHelpReasons, ", ")
+		}
+		return []string{"request-help"}, ""
+	case api.SandboxDesktopActionHelpStatus:
+		// ADR-20261215080439 §5: how the last help request ended.
+		return []string{"help-status"}, ""
+	case api.SandboxDesktopActionTypeSecret:
+		// Amendment 27 §2: runTypeSecret adds the credential's sites and
+		// hands the guest its value on standard input.
+		if !api.ValidSandboxTypedCredentialName(text) {
+			return nil, "name is not a typed credential's name"
+		}
+		return []string{"type-secret", "--name", text}, ""
 	}
 	return nil, "kind must be one of " + strings.Join(api.SandboxDesktopActionKinds, ", ")
 }

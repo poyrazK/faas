@@ -7,8 +7,8 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from faas_sdk.job_runtime import JobContract
-from faas_sdk.preview import (
+from gregale.job_runtime import JobContract
+from gregale.preview import (
     PIPELINE_TOOL_SCHEMA,
     FileError,
     FileOptions,
@@ -25,7 +25,7 @@ from faas_sdk.preview import (
     pipeline_start_preview,
     read_pinned_pipeline_source,
 )
-from faas_sdk.preview.pipeline_gates import PipelineGateRecord, pipeline_gate_intent
+from gregale.preview.pipeline_gates import PipelineGateRecord, pipeline_gate_intent
 
 ROOT = Path(__file__).resolve().parents[1] / "request-contracts"
 if not ROOT.exists():

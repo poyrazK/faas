@@ -693,8 +693,78 @@ func TestRenderManifestAnsibleFiles_AgentNodeGateway(t *testing.T) {
 	if strings.Contains(inventory, "agent_egress_gateway") {
 		t.Errorf("inventory has a gateway host for a node-placed gateway:\n%s", inventory)
 	}
+	// N6: the control plane scrapes the one node's proxy.
+	for _, file := range files {
+		if strings.HasSuffix(file.Path, "fsn-1.yml") {
+			for _, want := range []string{"faas_agentproxyd_node_scrape: true\n", `faas_agentproxyd_node_scrape_nodes: "(fsn-2)(\\.faas)?"`} {
+				if !strings.Contains(string(file.Body), want) {
+					t.Errorf("control plane vars missing %s:\n%s", want, file.Body)
+				}
+			}
+		}
+	}
 	if _, err := render("fsn-1"); err == nil || !strings.Contains(err.Error(), "egress.agent_gateway.node") {
 		t.Errorf("a control-plane node was accepted: %v", err)
+	}
+}
+
+// adr: 20261117185346 amendment 2026-12-06 N5 — per_node gives every
+// compute host its own client and gateway vars, each on its own slice, and
+// no gateway host.
+func TestRenderManifestAnsibleFiles_AgentPerNodeGateway(t *testing.T) {
+	yaml := strings.Replace(validManifestYAML,
+		"    - name: fsn-1\n      role: control-plane\n",
+		"    - name: fsn-1\n      role: control-plane\n      address: fsn-1.gregale.dev:7100\n"+
+			"    - name: fsn-2\n      role: compute-only\n      address: fsn-2.gregale.dev:50051\n"+
+			"    - name: fsn-3\n      role: compute-only\n      address: fsn-3.gregale.dev:50051\n", 1)
+	yaml += "egress:\n  agent_gateway:\n    tunnel_cidr: 10.78.0.0/16\n    proxy: true\n    per_node: true\n"
+	m, err := manifest.Parse([]byte(yaml))
+	if err != nil {
+		t.Fatalf("manifest.Parse: %v", err)
+	}
+	if errs := m.Validate(); errs != nil {
+		t.Fatalf("manifest.Validate: %v", errs)
+	}
+	files, err := renderManifestAnsibleFiles(m, t.TempDir())
+	if err != nil {
+		t.Fatalf("renderManifestAnsibleFiles: %v", err)
+	}
+	vars := map[string]string{}
+	for _, file := range files {
+		switch {
+		case strings.HasSuffix(file.Path, "fsn-1.yml"), strings.HasSuffix(file.Path, "fsn-2.yml"), strings.HasSuffix(file.Path, "fsn-3.yml"):
+			vars[filepath.Base(file.Path)] = string(file.Body)
+		case strings.HasSuffix(file.Path, "hosts.ini"):
+			if strings.Contains(string(file.Body), "agent_egress_gateway") {
+				t.Errorf("inventory has a gateway host for per-node gateways:\n%s", file.Body)
+			}
+		}
+	}
+	for host, slice := range map[string]string{"fsn-2.yml": "10.78.8.0/22", "fsn-3.yml": "10.78.12.0/22"} {
+		for _, want := range []string{
+			`faas_agent_egress_gateway_endpoint: "10.79.255.2:51821"`,
+			fmt.Sprintf("faas_agent_egress_node_slice: %q", slice),
+			"faas_agent_egress_node_gateway: true\n",
+			`faas_agent_egress_proxy_url: "http://10.78.0.1:15081"`,
+		} {
+			if !strings.Contains(vars[host], want) {
+				t.Errorf("%s missing %s:\n%s", host, want, vars[host])
+			}
+		}
+	}
+	if strings.Contains(vars["fsn-1.yml"], "faas_agent_egress_") {
+		t.Errorf("the control plane got agent egress vars:\n%s", vars["fsn-1.yml"])
+	}
+	// N6: the control plane scrapes every node's proxy.
+	for _, want := range []string{"faas_agentproxyd_node_scrape: true\n", `faas_agentproxyd_node_scrape_nodes: "(fsn-2|fsn-3)(\\.faas)?"`} {
+		if !strings.Contains(vars["fsn-1.yml"], want) {
+			t.Errorf("control plane vars missing %s:\n%s", want, vars["fsn-1.yml"])
+		}
+	}
+	for _, host := range []string{"fsn-2.yml", "fsn-3.yml"} {
+		if strings.Contains(vars[host], "faas_agentproxyd_node_scrape") {
+			t.Errorf("%s got the control plane's scrape switch:\n%s", host, vars[host])
+		}
 	}
 }
 

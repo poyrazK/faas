@@ -296,15 +296,15 @@ func appScaleHasSettingFlags(explicit map[string]bool) bool {
 }
 
 func writeAppScaleSavedPlan(path string, plan appScaleSavedPlan) error {
-	return writeSavedJSONPlan(path, plan)
+	return writeNewPrivateJSONFile(path, plan)
 }
 
-func writeSavedJSONPlan(path string, plan any) error {
+func writeNewPrivateJSONFile(path string, value any) error {
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		return fmt.Errorf("resolve plan path: %w", err)
 	}
-	body, err := json.MarshalIndent(plan, "", "  ")
+	body, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode plan: %w", err)
 	}

@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { DeploymentCronActivationStatus } from './DeploymentCronActivationStatus.js';
 /**
- * Server-managed cron activation diagnostics. CLI-owned settings are additionally reflected in CLI receipt configuration_complete. Reads never create builds or modify schedules.
+ * Cron activation and pending self-managed Postgres Changes for this deployment. CLI-owned settings are additionally reflected in CLI receipts.
  */
 export type DeploymentConfigurationStatus = {
   /**
@@ -12,5 +12,9 @@ export type DeploymentConfigurationStatus = {
    */
   complete: boolean;
   crons: DeploymentCronActivationStatus;
+  /**
+   * Pending activation or local installation of a self-managed Postgres Changes feed for this deployment. Omitted when no setup remains pending.
+   */
+  postgres_changes?: 'pending' | 'pending_install';
 };
 

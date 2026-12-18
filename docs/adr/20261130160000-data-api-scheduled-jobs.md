@@ -62,8 +62,10 @@ Details:
   logs one `data_api_job` line. Job requests are not Data API usage, like
   the drain; the cron invocation is metered as any cron.
 - A job runs within the Data API's request deadline (15 s): long work is
-  batched and runs more often. The cron's timeout is 30 s
-  (`DataAPIJobCronTimeout`) and `skip_if_running` is on.
+  batched and runs more often. `skip_if_running` is on. (Amended
+  2026-12-06: the cron sets no timeout of its own; apid accepts
+  `timeout_seconds` only on command crons, and the 30 s value refused
+  every `cron add` on prod.)
 - **Failure alerts** are alert rules on the Data API app:
   `failed_invocations`, `failure_source: cron`, the job's `cron_id`,
   `gte --alert-after N` (default 1) over 24 h, delivered to the named

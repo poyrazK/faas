@@ -90,7 +90,7 @@ func TestScenarioTests(t *testing.T) {
 		}
 		for _, check := range preflight.Checks {
 			if check.Name == "scenario tests" && !check.Passed {
-				t.Skipf("account has not joined the scenario tests preview: %s", check.Detail)
+				t.Fatalf("scenario tests are off for the journey account (beta, ADR-20261208170000): %s", check.Detail)
 			}
 		}
 		if !preflight.Ready || res.exit != 0 {

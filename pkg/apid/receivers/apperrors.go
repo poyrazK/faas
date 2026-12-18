@@ -89,6 +89,11 @@ type appErrorsReceiver struct {
 	issueAttemptApps   map[string]int
 	issuePending       []*apidpb.IncrementAppErrorRequest
 	issuePendingApps   map[string]int
+	// issueGrace holds HTTP 5xx records until this long after their request
+	// so the app's exception report can claim them; zero records at once.
+	issueGrace     time.Duration
+	issueHeldCount int
+	issueHeldApps  map[string]int
 }
 
 // NewAppErrorsReceiver wires a production receiver.
@@ -114,17 +119,21 @@ func (a *appErrorsReceiver) IncrementAppError(stream apidpb.AppErrors_IncrementA
 		return status.Error(codes.Unavailable, "app_errors disabled by FAAS_APP_ERRORS_ENABLED")
 	}
 	for {
-		req, err := stream.Recv()
+		req, err := wire.RecvUntilDone(stream.Context(), stream.Recv)
 		if err != nil {
 			// io.EOF or context cancel: end of stream.
 			//nolint:nilerr // io.EOF on stream.Recv is the canonical "client half-closed" signal — returning nil closes the stream cleanly without surfacing the EOF as an error.
 			return nil
 		}
-		release, err := a.gate.acquire(stream.Context())
+		// A record already read is written and answered even once apid
+		// starts stopping: the gateway must not retry a db_error, so a
+		// drain-cancelled write would lose it.
+		work := wire.StreamWorkContext(stream.Context())
+		release, err := a.gate.acquire(work)
 		if err != nil {
 			return err
 		}
-		out := a.HandleOne(stream.Context(), req)
+		out := a.HandleOne(work, req)
 		release()
 		if err := stream.Send(out); err != nil {
 			// Stream is broken; bail. The gateway will observe
@@ -493,6 +502,7 @@ func isPgNotFound(err error) bool {
 // other gRPC services (Advisory etc).
 func RegisterAppErrorsReceiver(s *grpc.Server, store AppErrorsStore, ops *wire.OpsMetrics, enabled bool, gate ...IngestGate) {
 	receiver := NewAppErrorsReceiver(store, ops, enabled)
+	receiver.issueGrace = httpIssueExceptionGrace
 	if len(gate) > 0 {
 		receiver.gate = gate[0]
 	}

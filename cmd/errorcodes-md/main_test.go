@@ -72,6 +72,34 @@ func conflict(code, title string) *api.Problem {
 	return api.NewProblem(http.StatusConflict, code, title, "")
 }
 `,
+		"pkg/outbound/ai.go": `package outbound
+
+import (
+	"net/http"
+
+	"example.com/m/pkg/api"
+)
+
+const kappaCode = "kappa_suffix_const"
+
+type aiCallRejection struct {
+	status      int
+	code, title string
+}
+
+func refuse(w http.ResponseWriter) { writeProblem(w, http.StatusUnprocessableEntity, kappaCode, "Kappa refused", "") }
+
+func writeProblem(w http.ResponseWriter, status int, code, title, retryAfter string) {
+	_ = api.NewProblem(status, code, title, title)
+}
+`,
+		// A file whose only problem is a refusal: no const, no Problem.
+		"pkg/outbound/refusals.go": `package outbound
+
+import "net/http"
+
+var iotaRejection = &aiCallRejection{http.StatusForbidden, "iota_rejection", "Iota refused"}
+`,
 		"cmd/tool/main.go": `package main
 
 import "example.com/m/pkg/api"
@@ -148,6 +176,11 @@ func TestGeneratedEntries(t *testing.T) {
 		{"theta_cli", "HTTP 503 Service Unavailable · Could not reach Gregale"},
 		// A helper's call site supplies the code and title.
 		{"delta_helper", "HTTP 409 Conflict · Delta title"},
+		// The AI gateway's positional refusals count too.
+		{"iota_rejection", "HTTP 403 Forbidden · Iota refused"},
+		// So does a helper call passing a constant named *Code (the helper takes
+		// its status as a parameter, so none is known).
+		{"kappa_suffix_const", "Kappa refused"},
 		// Engineering material is dropped; the status stays.
 		{"epsilon_internal", "HTTP 400 Bad Request"},
 		// Placeholders are escaped outside code spans only.

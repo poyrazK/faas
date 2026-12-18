@@ -13,13 +13,17 @@ TEMPLATE=""
 GIT_SHA=""
 OUTPUT=""
 BUILDER_BASE_DIGEST=""
+AGENT_BASE_DIGEST=""
 RUNTIME_BASES_ENV=""
 KERNEL_DIGEST=""
 FIRECRACKER_DIGEST=""
+SANDBOX_CODE_INTERPRETER_DIGEST=""
+SANDBOX_UBUNTU_DIGEST=""
+SANDBOX_DESKTOP_DIGEST=""
 
 usage() {
   cat >&2 <<'USAGE'
-usage: materialize-release-manifest.sh --git-sha SHA --output PATH --runtime-bases-env PATH [--template PATH (default: the one deploy/manifest/production/release-template names)] [--builder-base-digest DIGEST] [--kernel-digest DIGEST] [--firecracker-digest DIGEST]
+usage: materialize-release-manifest.sh --git-sha SHA --output PATH --runtime-bases-env PATH [--template PATH (default: the one deploy/manifest/production/release-template names)] [--builder-base-digest DIGEST] [--agent-base-digest DIGEST] [--kernel-digest DIGEST] [--firecracker-digest DIGEST] [--sandbox-code-interpreter-digest DIGEST] [--sandbox-ubuntu-digest DIGEST] [--sandbox-desktop-digest DIGEST]
 USAGE
 }
 
@@ -45,6 +49,11 @@ while [[ $# -gt 0 ]]; do
       BUILDER_BASE_DIGEST=$2
       shift 2
       ;;
+    --agent-base-digest)
+      [[ $# -ge 2 ]] || { usage; exit 2; }
+      AGENT_BASE_DIGEST=$2
+      shift 2
+      ;;
     --runtime-bases-env)
       [[ $# -ge 2 ]] || { usage; exit 2; }
       RUNTIME_BASES_ENV=$2
@@ -58,6 +67,21 @@ while [[ $# -gt 0 ]]; do
     --firecracker-digest)
       [[ $# -ge 2 ]] || { usage; exit 2; }
       FIRECRACKER_DIGEST=$2
+      shift 2
+      ;;
+    --sandbox-code-interpreter-digest)
+      [[ $# -ge 2 ]] || { usage; exit 2; }
+      SANDBOX_CODE_INTERPRETER_DIGEST=$2
+      shift 2
+      ;;
+    --sandbox-ubuntu-digest)
+      [[ $# -ge 2 ]] || { usage; exit 2; }
+      SANDBOX_UBUNTU_DIGEST=$2
+      shift 2
+      ;;
+    --sandbox-desktop-digest)
+      [[ $# -ge 2 ]] || { usage; exit 2; }
+      SANDBOX_DESKTOP_DIGEST=$2
       shift 2
       ;;
     -h|--help)
@@ -94,6 +118,14 @@ if [[ -n "$BUILDER_BASE_DIGEST" && ! "$BUILDER_BASE_DIGEST" =~ ^(sha256:)?[0-9a-
   exit 2
 fi
 BUILDER_BASE_DIGEST="${BUILDER_BASE_DIGEST#sha256:}"
+# ADR-20261027090010 §2: the agent base the release was built with. The
+# field is optional in the manifest, so a template without it gains one
+# right after release.git_sha.
+if [[ -n "$AGENT_BASE_DIGEST" && ! "$AGENT_BASE_DIGEST" =~ ^(sha256:)?[0-9a-f]{64}$ ]]; then
+  echo "materialize-release-manifest: --agent-base-digest must be a sha256 digest" >&2
+  exit 2
+fi
+AGENT_BASE_DIGEST="${AGENT_BASE_DIGEST#sha256:}"
 if [[ -n "$KERNEL_DIGEST" && ! "$KERNEL_DIGEST" =~ ^(sha256:)?[0-9a-f]{64}$ ]]; then
   echo "materialize-release-manifest: --kernel-digest must be a sha256 digest" >&2
   exit 2
@@ -106,6 +138,26 @@ if [[ -n "$FIRECRACKER_DIGEST" && ! "$FIRECRACKER_DIGEST" =~ ^(sha256:)?[0-9a-f]
   exit 2
 fi
 FIRECRACKER_DIGEST="${FIRECRACKER_DIGEST#sha256:}"
+# The sandbox preset images the release was built with (optional manifest
+# keys). Each one given is written right after release.git_sha, replacing a
+# line the template may already carry; an absent one leaves the template as
+# it is, so group_vars' pin stays in force.
+SANDBOX_KEYS=""
+SANDBOX_LINES=""
+for pair in \
+  "sandbox_code_interpreter_digest=$SANDBOX_CODE_INTERPRETER_DIGEST" \
+  "sandbox_ubuntu_digest=$SANDBOX_UBUNTU_DIGEST" \
+  "sandbox_desktop_digest=$SANDBOX_DESKTOP_DIGEST"; do
+  key=${pair%%=*}
+  value=${pair#*=}
+  [[ -n "$value" ]] || continue
+  if [[ ! "$value" =~ ^(sha256:)?[0-9a-f]{64}$ ]]; then
+    echo "materialize-release-manifest: --${key//_/-} must be a sha256 digest" >&2
+    exit 2
+  fi
+  SANDBOX_KEYS+="$key "
+  SANDBOX_LINES+="  $key: ${value#sha256:}"$'\n'
+done
 if [[ -z "$RUNTIME_BASES_ENV" || ! -f "$RUNTIME_BASES_ENV" ]]; then
   echo "materialize-release-manifest: --runtime-bases-env must name a generated runtime contract" >&2
   exit 2
@@ -136,9 +188,20 @@ tmp=$(mktemp "${OUTPUT}.tmp.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 
 release_id="pre-1.0-${GIT_SHA:0:8}"
-awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
+# Whether the template's release section already pins an agent base: the
+# override then replaces that line instead of inserting one.
+template_has_agent_base=$(awk '
+  /^release:[[:space:]]*$/ { in_release = 1; next }
+  in_release && /^[^[:space:]#]/ { in_release = 0 }
+  in_release && /^  agent_base_digest:[[:space:]]/ { n++ }
+  END { print n + 0 }
+' "$TEMPLATE")
+SANDBOX_LINES="$SANDBOX_LINES" awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
   -v builder_base_digest="$BUILDER_BASE_DIGEST" \
+  -v agent_base_digest="$AGENT_BASE_DIGEST" \
+  -v template_has_agent_base="$template_has_agent_base" \
   -v kernel_digest="$KERNEL_DIGEST" \
+  -v sandbox_keys="$SANDBOX_KEYS" \
   -v firecracker_digest="$FIRECRACKER_DIGEST" \
   -v minimal_ref="$MINIMAL_REF" \
   -v debian_parent_ref="$DEBIAN_PARENT_REF" \
@@ -158,7 +221,13 @@ awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
     release_ids = 0
     release_shas = 0
     builder_base_digests = 0
+    agent_base_digests = 0
     runtime_base_refs = 0
+    split(sandbox_keys, keys, " ")
+    for (i in keys) {
+      if (keys[i] != "") sandbox_override[keys[i]] = 1
+    }
+    sandbox_lines = ENVIRON["SANDBOX_LINES"]
   }
   /^release:[[:space:]]*$/ {
     if (in_release || release_sections != 0) {
@@ -177,6 +246,21 @@ awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
   in_release && /^  git_sha:[[:space:]]/ {
     print "  git_sha: " release_sha
     release_shas++
+    if (agent_base_digest != "" && !template_has_agent_base) {
+      print "  agent_base_digest: " agent_base_digest
+      agent_base_digests++
+    }
+    printf "%s", sandbox_lines
+    next
+  }
+  in_release && /^  sandbox_[a-z_]+_digest:/ {
+    key = $1
+    sub(/:$/, "", key)
+    if (key in sandbox_override) next
+  }
+  in_release && agent_base_digest != "" && /^  agent_base_digest:[[:space:]]/ {
+    print "  agent_base_digest: " agent_base_digest
+    agent_base_digests++
     next
   }
   in_release && builder_base_digest != "" && /^  builder_base_digest:[[:space:]]/ {
@@ -244,6 +328,9 @@ awk -v release_id="$release_id" -v release_sha="$GIT_SHA" \
     }
     if (builder_base_digest != "" && builder_base_digests != 1) {
       fail("template must contain one indented release.builder_base_digest when an override is supplied")
+    }
+    if (agent_base_digest != "" && agent_base_digests != 1) {
+      fail("template must contain at most one indented release.agent_base_digest")
     }
     if (kernel_digest != "" && kernel_digests != 1) {
       fail("template must contain one indented release.kernel_digest when an override is supplied")

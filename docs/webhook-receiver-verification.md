@@ -18,7 +18,7 @@ timestamp; the delivery ID remains stable across retries.
 
 ## Rotate a secret without failing deliveries
 
-Rotating a webhook's secret (`gregale webhook rotate-secret`, the API's
+Rotating a webhook's secret (`gregale webhook secret rotate`, the API's
 rotate endpoints) keeps the old secret for 24 hours. During that window each
 delivery carries the new secret's signature in `X-Faas-Webhook-Signature`
 and the old secret's in `X-Faas-Webhook-Signature-Previous`. The SDK
@@ -73,10 +73,10 @@ The Node helper accepts a `Headers` object or Node's incoming header map.
 With an async request API, read raw bytes before decoding JSON:
 
 ```python
-from faas_sdk import verify_webhook
+import gregale
 
 raw_body = await request.body()
-verified = verify_webhook(webhook_secret, request.headers, raw_body)
+verified = gregale.verify_webhook(webhook_secret, request.headers, raw_body)
 event = json.loads(raw_body)
 
 # Insert verified.delivery_id under a UNIQUE constraint and apply the event's

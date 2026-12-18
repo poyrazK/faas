@@ -52,6 +52,24 @@ func configGuardDTO(g state.ConfigGuard) *api.ConfigGuard {
 // configRevisionScope resolves the app and scope of a config request, or
 // writes the problem and returns ok=false.
 func (s *server) configRevisionScope(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, string, state.ConfigRevisionStore, bool) {
+	app, requested, store, ok := s.configRevisionRequestedScope(w, r, acct)
+	if !ok {
+		return state.App{}, "", nil, false
+	}
+	// "production" resolves to the scope serving it, as the single-key
+	// writes do: their values and revisions live there, so history, undo,
+	// rollback and batches must read and write the same scope.
+	scope, prob := s.appValueScope(r.Context(), app, requested)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return state.App{}, "", nil, false
+	}
+	return app, scope, store, true
+}
+
+// configRevisionRequestedScope is configRevisionScope without resolving
+// production: env exec reads the project environment by the name requested.
+func (s *server) configRevisionRequestedScope(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, string, state.ConfigRevisionStore, bool) {
 	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
 	if !ok {
 		return state.App{}, "", nil, false

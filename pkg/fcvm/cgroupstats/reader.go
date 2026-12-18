@@ -139,6 +139,9 @@ func (r *Reader) Sample(instance string, plan api.Plan) (Sample, bool) {
 	if legacy := fcvm.LegacyParentCgroupFor(plan); legacy != parents[0] {
 		parents = append(parents, legacy)
 	}
+	// A sandbox session VM sits in the sandbox slice whatever its plan
+	// (ADR-20261205174347 amendment 2).
+	parents = append(parents, fcvm.SandboxCgroupParent)
 	for _, parent := range parents {
 		scope := filepath.Join(r.root, parent, fcvm.PerInstanceScope(instance))
 		if _, err := os.Stat(scope); err != nil {
@@ -199,6 +202,23 @@ func (r *Reader) Instances() ([]InstanceInfo, error) {
 	for _, e := range entries {
 		name := e.Name()
 		if !e.IsDir() || strings.Contains(name, ".") {
+			continue
+		}
+		seen["\x00"+name] = struct{}{}
+		out = append(out, InstanceInfo{Instance: name})
+	}
+	// Sandbox session VMs (ADR-20261205174347 amendment 2) are listed with
+	// no plan too: Sample always looks in the sandbox slice.
+	sandboxEntries, err := os.ReadDir(filepath.Join(r.root, fcvm.SandboxCgroupParent))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, e := range sandboxEntries {
+		name := e.Name()
+		if !e.IsDir() || strings.Contains(name, ".") {
+			continue
+		}
+		if _, exists := seen["\x00"+name]; exists {
 			continue
 		}
 		seen["\x00"+name] = struct{}{}

@@ -7,6 +7,14 @@
  */
 export type UsageResponse = {
   app_id: string;
+  /**
+   * The app's slug, kept for an app deleted since; absent when the app row is gone.
+   */
+  app_slug?: string;
+  /**
+   * sandbox when the row is a sandbox session's running time and app_id is the session's id; absent for apps.
+   */
+  kind?: 'sandbox';
   mb_seconds: number;
   requests: number;
   included_gb_hours: number;

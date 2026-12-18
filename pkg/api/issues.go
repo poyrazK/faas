@@ -64,6 +64,12 @@ type IssueFrame struct {
 	InApp    bool   `json:"in_app"`
 }
 
+// IssueUpstreamErrorClass is the gateway's error class for a 502, 503 or 504
+// the app itself returned: typically its own proxy or client could not reach
+// a service it calls, so it is not a crash in the app's code (r119). The
+// app_errors error_class CHECK already allows it.
+const IssueUpstreamErrorClass = "upstream_5xx"
+
 type Issue struct {
 	SplitSourceIssueID       string              `json:"split_source_issue_id,omitempty"`
 	ID                       string              `json:"id"`
@@ -90,8 +96,12 @@ type Issue struct {
 // in the standard 24-hour inbox window.
 type IssueImpactSummary struct {
 	IdentifiedCustomers int64 `json:"identified_customers"`
-	ObservedEvents      int64 `json:"observed_events"`
-	UnattributedEvents  int64 `json:"unattributed_events"`
+	// IdentifiedUsers counts the distinct end users of verified customers,
+	// known by the digest of a JWT rule's sub (ADR-20261209093623). It
+	// counts only occurrences whose request was audited.
+	IdentifiedUsers    int64 `json:"identified_users,omitempty"`
+	ObservedEvents     int64 `json:"observed_events"`
+	UnattributedEvents int64 `json:"unattributed_events"`
 	// UnknownHTTPBatches is the number of legacy HTTP records whose original
 	// folded weight was not stored. ObservedEvents is then a lower bound.
 	UnknownHTTPBatches int64 `json:"unknown_http_batches,omitempty"`
@@ -183,6 +193,32 @@ type IssueOccurrence struct {
 	DebugRequestID           string                    `json:"debug_request_id,omitempty"`
 	Attribution              string                    `json:"attribution"`
 	GroupingExplanation      *IssueGroupingExplanation `json:"grouping_explanation,omitempty"`
+	// RuntimeLogs are the instance's last log lines before a runtime failure
+	// (ADR-20261215205834). Only occurrence detail carries them; webhooks,
+	// Slack and email never do.
+	RuntimeLogs *IssueRuntimeLogs `json:"runtime_logs,omitempty"`
+}
+
+// Runtime log evidence states.
+const (
+	IssueRuntimeLogsPending  = "pending"
+	IssueRuntimeLogsAttached = "attached"
+	IssueRuntimeLogsNone     = "none"
+)
+
+// IssueRuntimeLogs is a runtime occurrence's log evidence: pending until the
+// archive is read, then attached with lines, or none when nothing was
+// archived in time.
+type IssueRuntimeLogs struct {
+	Status string                `json:"status"`
+	Lines  []IssueRuntimeLogLine `json:"lines"`
+}
+
+// IssueRuntimeLogLine is one redacted line, oldest first.
+type IssueRuntimeLogLine struct {
+	At     time.Time `json:"at"`
+	Stream string    `json:"stream"`
+	Line   string    `json:"line"`
 }
 
 // IssueGroupingFrame is canonical evidence selected from an occurrence's frames.
@@ -231,6 +267,7 @@ type IssueImpact struct {
 	WindowStart         time.Time `json:"window_start"`
 	WindowEnd           time.Time `json:"window_end"`
 	IdentifiedCustomers int64     `json:"identified_customers"`
+	IdentifiedUsers     int64     `json:"identified_users,omitempty"`
 	ObservedEvents      int64     `json:"observed_events"`
 	UnattributedEvents  int64     `json:"unattributed_events"`
 	UnknownHTTPBatches  int64     `json:"unknown_http_batches,omitempty"`
@@ -238,7 +275,11 @@ type IssueImpact struct {
 }
 
 type IssueDetail struct {
-	SplitRules         []IssueSplitRule  `json:"split_rules,omitempty"`
+	SplitRules []IssueSplitRule `json:"split_rules,omitempty"`
+	// Routes counts the window's retained occurrences per route, busiest
+	// first, at most IssueRoutesMax. HTTP issues span every route that
+	// returned their status.
+	Routes             []IssueRouteCount `json:"routes,omitempty"`
 	Issue              Issue             `json:"issue"`
 	GroupMembers       []Issue           `json:"group_members,omitempty"`
 	Events             []IssueOccurrence `json:"events"`
@@ -250,6 +291,15 @@ type IssueDetail struct {
 	NextEventCursor    string            `json:"next_event_cursor,omitempty"`
 }
 
+// IssueRouteCount is one route's share of an issue's occurrences.
+type IssueRouteCount struct {
+	Route  string `json:"route"`
+	Events int64  `json:"events"`
+}
+
+// IssueRoutesMax bounds the routes an issue detail lists.
+const IssueRoutesMax = 20
+
 type ListIssuesResponse struct {
 	Items      []Issue `json:"items"`
 	NextCursor string  `json:"next_cursor,omitempty"`
@@ -260,6 +310,10 @@ type IssueEventResponse struct {
 	EventID   string `json:"event_id"`
 	Duplicate bool   `json:"duplicate"`
 	Regressed bool   `json:"regressed"`
+	// AttachedToException: a gateway HTTP record for a request the app
+	// already reported as an exception; it joined that issue and opened no
+	// HTTP issue. Never set on the public ingest API.
+	AttachedToException bool `json:"-"`
 }
 
 type IssueActionRequest struct {

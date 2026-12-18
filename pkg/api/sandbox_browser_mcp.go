@@ -27,6 +27,11 @@ const SandboxBrowserActionMCP = "mcp"
 // rather than returning an image in the action's output.
 const SandboxBrowserMCPScreenshotTool = "browser_take_screenshot"
 
+// SandboxBrowserMCPDragTool drags one element onto another
+// (ADR-20261211201414 §6); apid admits it only with the form actions switch
+// on.
+const SandboxBrowserMCPDragTool = "browser_drag"
+
 // SandboxBrowserMCPTools maps each Playwright MCP tool an mcp action may
 // call to the arguments it may pass (@playwright/mcp 0.0.83's schemas).
 var SandboxBrowserMCPTools = map[string][]string{
@@ -38,9 +43,10 @@ var SandboxBrowserMCPTools = map[string][]string{
 	"browser_select_option":         {"element", "target", "values"},
 	"browser_hover":                 {"element", "target"},
 	"browser_wait_for":              {"time", "text", "textGone"},
-	SandboxBrowserMCPScreenshotTool: {},
+	SandboxBrowserMCPScreenshotTool: {"fullPage"},
 	"browser_tabs":                  {"action", "index", "url"},
 	"browser_file_upload":           {"paths"},
+	SandboxBrowserMCPDragTool:       {"startElement", "startTarget", "endElement", "endTarget"},
 }
 
 // SandboxBrowserMCPToolNames is SandboxBrowserMCPTools' names, sorted.
@@ -158,6 +164,24 @@ func ValidateSandboxBrowserMCPCall(tool, arguments, network string) string {
 		}
 		if !ok || len(v) == 0 || len(v) > SandboxBrowserSelectValuesMax {
 			return fmt.Sprintf("browser_select_option takes 1-%d values", SandboxBrowserSelectValuesMax)
+		}
+	case SandboxBrowserMCPScreenshotTool:
+		// ADR-20261208072512 §1: the whole page, within the screenshot cap.
+		if raw, ok := args["fullPage"]; ok {
+			var b bool
+			if json.Unmarshal(raw, &b) != nil {
+				return "fullPage must be true or false"
+			}
+		}
+	case SandboxBrowserMCPDragTool:
+		for _, name := range []string{"startTarget", "endTarget"} {
+			v, ok, problem := str(name)
+			if problem != "" {
+				return problem
+			}
+			if !ok || v == "" || utf8.RuneCountInString(v) > SandboxBrowserSelectorMaxChars {
+				return fmt.Sprintf("browser_drag needs %s, 1 to %d characters", name, SandboxBrowserSelectorMaxChars)
+			}
 		}
 	case "browser_file_upload":
 		paths, _, problem := strs("paths")

@@ -2,10 +2,15 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { RestoredObjectProbe } from './RestoredObjectProbe.js';
 /**
  * Review digest must match current policy, configuration and deployment; caller-selected UUID permits create response recovery.
  */
 export type CreateBindingVerificationRunRequest = {
+  /**
+   * The same policy-approved inputs supplied during review, keyed by managed binding prefix. A restored probe can shorten the run deadline.
+   */
+  object_storage_probes?: Record<string, RestoredObjectProbe>;
   /**
    * Requested app receipt admission budget, from one to eight concurrent resources; defaults to two.
    */

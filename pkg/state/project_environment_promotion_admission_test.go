@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -44,21 +45,26 @@ func freeAdmission(t *testing.T, store Store, jobs []PromotionHealthJob) {
 }
 func dispatchAdmission(t *testing.T, store Store, p ProjectEnvironmentPromotion, generation int64) *api.ProjectPromotionHealth {
 	t.Helper()
+	return dispatchAdmissionContext(t, t.Context(), store, p, generation)
+}
+
+func dispatchAdmissionContext(t *testing.T, ctx context.Context, store Store, p ProjectEnvironmentPromotion, generation int64) *api.ProjectPromotionHealth {
+	t.Helper()
 	token := uuid.NewString()
-	ok, err := store.(ProjectPromotionHealthStore).ClaimProjectEnvironmentPromotionHealth(t.Context(), p.AccountID, p.ID, token)
+	ok, err := store.(ProjectPromotionHealthStore).ClaimProjectEnvironmentPromotionHealth(ctx, p.AccountID, p.ID, token)
 	requirePromotionSnapshot(t, err)
 	if !ok {
 		t.Fatal("queue claim denied")
 	}
 	defer func() {
-		requirePromotionSnapshot(t, store.(ProjectPromotionHealthStore).ReleaseProjectEnvironmentPromotionHealth(t.Context(), p.ID, token))
+		requirePromotionSnapshot(t, store.(ProjectPromotionHealthStore).ReleaseProjectEnvironmentPromotionHealth(ctx, p.ID, token))
 	}()
-	next, err := store.(ProjectPromotionAdmissionStore).DispatchProjectEnvironmentPromotion(t.Context(), p.AccountID, p.ID, token, generation)
+	next, err := store.(ProjectPromotionAdmissionStore).DispatchProjectEnvironmentPromotion(ctx, p.AccountID, p.ID, token, generation)
 	requirePromotionSnapshot(t, err)
 	return next
 }
 func testPromotionAdmission(t *testing.T, factory func(*testing.T) Store) {
-	for _, scenario := range []string{"low_load", "dispatch", "source_env", "destination_env", "source_graph", "destination_graph", "retention", "destination_secret", "config_version", "source_flags", "target_flags", "migration_abort", "migration_dispatch", "abort_changed_intent", "queue_full_approval", "fifo", "stale_owner", "expired"} {
+	for _, scenario := range []string{"low_load", "dispatch", "source_env", "destination_env", "source_graph", "destination_graph", "retention", "destination_secret", "config_version", "source_flags", "target_flags", "migration_abort", "migration_dispatch", "migration_backup_policy_enabled", "backup_policy_changed_and_disabled", "abort_changed_intent", "queue_full_approval", "fifo", "stale_owner", "expired"} {
 		t.Run(scenario, func(t *testing.T) {
 			store := factory(t)
 			ctx := t.Context()
@@ -119,7 +125,23 @@ func testPromotionAdmission(t *testing.T, factory func(*testing.T) Store) {
 				p.ReleaseConfigurationHash = f.view.Hash
 				later, _, e := store.CreateProjectEnvironmentPromotion(ctx, p, f.workloads)
 				requirePromotionSnapshot(t, e)
+				admission := store.(ProjectPromotionAdmissionStore)
+				available, e := admission.ProjectEnvironmentPromotionAdmissionAvailable(ctx, f.account.ID, f.promotion.ID)
+				requirePromotionSnapshot(t, e)
+				if available {
+					t.Fatal("admission snapshot reported capacity while full")
+				}
 				freeAdmission(t, store, jobs)
+				available, e = admission.ProjectEnvironmentPromotionAdmissionAvailable(ctx, f.account.ID, f.promotion.ID)
+				requirePromotionSnapshot(t, e)
+				if !available {
+					t.Fatal("admission snapshot did not see free capacity for queue head")
+				}
+				available, e = admission.ProjectEnvironmentPromotionAdmissionAvailable(ctx, later.AccountID, later.ID)
+				requirePromotionSnapshot(t, e)
+				if available {
+					t.Fatal("admission snapshot let later request jump queue")
+				}
 				if n := dispatchAdmission(t, store, later, 1); n.Phase != "queued" {
 					t.Fatal("later request jumped queue")
 				}
@@ -150,6 +172,20 @@ func testPromotionAdmission(t *testing.T, factory func(*testing.T) Store) {
 				return
 			}
 			switch scenario {
+			case "migration_backup_policy_enabled", "backup_policy_changed_and_disabled":
+				protected, maxAge := true, int64(86400)
+				env, err := store.UpdateProjectEnvironmentProtectionSettings(ctx, f.account.ID, f.project.ID, "production", ProjectEnvironmentProtectionUpdate{
+					Protected: &protected, BackupMaxAgeSeconds: &maxAge,
+				})
+				requirePromotionSnapshot(t, err)
+				if env.PromotionBackupPolicyRevision == 0 || env.PromotionBackupMaxAgeSeconds != maxAge {
+					t.Fatalf("backup policy did not enable: %+v", env)
+				}
+				if scenario == "backup_policy_changed_and_disabled" {
+					disabled := int64(0)
+					_, err := store.UpdateProjectEnvironmentProtectionSettings(ctx, f.account.ID, f.project.ID, "production", ProjectEnvironmentProtectionUpdate{BackupMaxAgeSeconds: &disabled})
+					requirePromotionSnapshot(t, err)
+				}
 			case "destination_secret":
 				changePromotionSecret(t, f)
 			case "config_version":
@@ -220,6 +256,10 @@ func testPromotionAdmission(t *testing.T, factory func(*testing.T) Store) {
 				f.prepare(t)
 			} else if next.Phase != "conflicted" || next.Admission.Reason != "intent_changed" || next.Admission.StartedAt != nil {
 				t.Fatalf("changed intent started: %+v", next)
+			}
+			if (scenario == "migration_backup_policy_enabled" || scenario == "backup_policy_changed_and_disabled") &&
+				!strings.Contains(next.Message, "backup policy changed") {
+				t.Fatalf("policy conflict did not explain the required approval: %+v", next)
 			}
 		})
 	}

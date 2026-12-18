@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -40,29 +39,17 @@ var (
 
 // sandboxCaptureRead runs one capture read and returns its result JSON.
 func sandboxCaptureRead(ctx context.Context, client *api.Client, id, kind string, c api.SandboxBrowserCapture) (json.RawMessage, error) {
-	accepted, err := client.CreateSandboxAction(ctx, id, api.SandboxActionRequest{Kind: kind, SandboxBrowserCapture: c})
+	return sandboxActionResult(ctx, client, id, api.SandboxActionRequest{Kind: kind, SandboxBrowserCapture: c})
+}
+
+// sandboxActionResult runs one browser action, waits for it and returns its
+// result JSON, or what it printed as the error.
+func sandboxActionResult(ctx context.Context, client *api.Client, id string, req api.SandboxActionRequest) (json.RawMessage, error) {
+	res, err := sandboxActionEnd(ctx, client, id, req)
 	if err != nil {
 		return nil, err
 	}
-	for {
-		res, err := client.GetSandboxAction(ctx, id, accepted.Seq, sandboxCaptureActionPoll)
-		if err != nil {
-			return nil, err
-		}
-		if res.State != "done" {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		switch {
-		case res.ExitCode == nil:
-			return nil, errors.New(nonEmptyText(strings.TrimSpace(res.Output), "the read did not run"))
-		case *res.ExitCode != 0:
-			return nil, errors.New(nonEmptyText(strings.TrimSpace(res.Output), fmt.Sprintf("the read exited %d", *res.ExitCode)))
-		}
-		return res.Result, nil
-	}
+	return res.Result, nil
 }
 
 func nonEmptyText(s, fallback string) string {

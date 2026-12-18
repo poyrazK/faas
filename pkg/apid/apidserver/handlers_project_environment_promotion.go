@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/durable"
 	"github.com/onebox-faas/faas/pkg/apid/environmentrollback"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/projectaccess"
 	promotionapi "github.com/onebox-faas/faas/pkg/apid/promotion"
 	"github.com/onebox-faas/faas/pkg/apid/release"
@@ -32,28 +33,32 @@ import (
 type projectEnvironmentPromotionTokenWire = promotionapi.TokenWire
 
 type projectEnvironmentPromotionPlan struct {
-	ReleaseSecrets         map[string]map[string]string
-	Workers                bool
-	Migrate                bool
-	HealthPolicy           *api.ProjectPromotionHealthPolicy
-	ProjectID              string
-	Preview                api.ProjectEnvironmentPromotionPreviewResponse
-	Apps                   map[string]state.App
-	Sources                map[string]state.Deployment
-	Targets                map[string]state.Deployment
-	FromReleaseSet         *state.ProjectReleaseSet
-	ToReleaseSet           *state.ProjectReleaseSet
-	Qualification          *state.ProjectEnvironmentQualification
-	QualificationRequired  bool
-	ReleaseGraphMode       bool
-	ReleaseTTLSeconds      int
-	FallbackTargetMembers  []state.ProjectReleaseMember
-	SyncConfig             bool
-	SourceConfig           state.ProjectEnvironmentConfig
-	TargetConfig           state.ProjectEnvironmentConfig
-	SourceFeatureFlagsHash string
-	TargetFeatureFlagsHash string
-	ReleaseConfiguration   *state.ProjectEnvironmentPromotionReleaseConfiguration
+	WriterBinding                    *promotionapi.WriterBinding
+	TargetEnvironment                state.ProjectEnvironment
+	SchemaManifest                   *api.ProjectPromotionPostgresSchemaManifest
+	PromotionHashWithoutBackupPolicy string
+	ReleaseSecrets                   map[string]map[string]string
+	Workers                          bool
+	Migrate                          bool
+	HealthPolicy                     *api.ProjectPromotionHealthPolicy
+	ProjectID                        string
+	Preview                          api.ProjectEnvironmentPromotionPreviewResponse
+	Apps                             map[string]state.App
+	Sources                          map[string]state.Deployment
+	Targets                          map[string]state.Deployment
+	FromReleaseSet                   *state.ProjectReleaseSet
+	ToReleaseSet                     *state.ProjectReleaseSet
+	Qualification                    *state.ProjectEnvironmentQualification
+	QualificationRequired            bool
+	ReleaseGraphMode                 bool
+	ReleaseTTLSeconds                int
+	FallbackTargetMembers            []state.ProjectReleaseMember
+	SyncConfig                       bool
+	SourceConfig                     state.ProjectEnvironmentConfig
+	TargetConfig                     state.ProjectEnvironmentConfig
+	SourceFeatureFlagsHash           string
+	TargetFeatureFlagsHash           string
+	ReleaseConfiguration             *state.ProjectEnvironmentPromotionReleaseConfiguration
 }
 
 func (s *server) previewProjectEnvironmentPromotion(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -81,10 +86,53 @@ func (s *server) previewProjectEnvironmentPromotion(w http.ResponseWriter, r *ht
 		api.WriteProblem(w, api.ErrValidation("workers must be true or false"))
 		return
 	}
+	var backupMaxAge time.Duration
+	if query := r.URL.Query(); query.Has("backup_max_age") {
+		backupMaxAge, err = api.ParseManagedPostgresRestoreDrillMaxAge(query.Get("backup_max_age"))
+		if err != nil {
+			api.WriteProblem(w, api.ErrValidation("backup_max_age must be a positive duration such as 24h or 7d"))
+			return
+		}
+	}
+	schemaBaselines, err := readPromotionPostgresSchemaBaselines(r)
+	if err != nil {
+		api.WriteProblem(w, api.ErrValidation("postgres_schema_baselines must be one valid version 1 manifest"))
+		return
+	}
+	writerEvidence, writerSelection, err := readPromotionPostgresWriterInputs(r)
+	if err != nil {
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	var writerQualificationID string
+	if values, present := r.URL.Query()["postgres_writer_qualification"]; present {
+		if len(values) != 1 || !api.ValidPromotionWriterQualificationID(values[0]) || writerEvidence == nil {
+			api.WriteProblem(w, api.ErrValidation("postgres_writer_qualification must be one qualification UUID used with postgres_writer_evidence"))
+			return
+		}
+		writerQualificationID = values[0]
+	}
 	plan, problem := s.buildProjectEnvironmentPromotionPlan(r.Context(), acct, projectSlug, fromEnvironment, toEnvironment, syncConfig, verify, migrate, workers)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
+	}
+	s.attachPromotionPostgresRecovery(r, acct, &plan, backupMaxAge)
+	if schemaBaselines != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		s.attachPromotionPostgresSchema(r, acct, &plan, *schemaBaselines)
+	}
+	if writerEvidence != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		if writerQualificationID != "" {
+			s.attachPromotionPostgresWriterPreflight(r, acct, &plan, *writerEvidence, writerQualificationID)
+		} else {
+			s.attachPromotionPostgresWriter(r, acct, &plan, *writerEvidence)
+		}
+	}
+	if writerSelection != nil {
+		w.Header().Set("Cache-Control", "no-store")
+		s.attachSelectedPromotionPostgresWriter(r, acct, &plan, *writerSelection)
 	}
 	writeJSON(w, http.StatusOK, plan.Preview)
 }
@@ -132,7 +180,7 @@ func (s *server) buildProjectEnvironmentPromotionSecretPlan(ctx context.Context,
 	if problem != nil {
 		return plan, problem
 	}
-	plan.ProjectID = project.ID
+	plan.ProjectID, plan.TargetEnvironment = project.ID, to
 	_, from, fromConfig, problem := s.loadProjectEnvironmentConfig(ctx, acct, projectSlug, fromEnvironment)
 	if problem != nil {
 		return plan, problem
@@ -335,11 +383,19 @@ func (s *server) buildProjectEnvironmentPromotionSecretPlan(ctx context.Context,
 	if err != nil {
 		return plan, api.ErrInternal("could not bind promotion health policy")
 	}
+	plan.PromotionHashWithoutBackupPolicy = promotionHash
+	promotionHash = promotionapi.BackupPolicyHash(promotionHash, to.ID, to.PromotionBackupPolicyRevision)
 	promotionToken, err := projectEnvironmentPromotionToken(acct.ID, project.ID, project.Slug,
 		from.Slug, to.Slug, configDiff.FromHash, configDiff.ToHash,
 		fromReleaseSet.ID, toReleaseSet.ID, qualificationID, syncConfig, promotionHash, len(verify) > 0 && verify[0], plan.Migrate, plan.Workers)
 	if err != nil {
 		return plan, api.ErrInternal("could not create promotion token")
+	}
+	if to.PromotionBackupPolicyRevision != 0 {
+		promotionToken, err = promotionapi.TokenWithBackupPolicy(promotionToken, to.PromotionBackupPolicyRevision)
+		if err != nil {
+			return plan, api.ErrInternal("could not bind the promotion backup policy")
+		}
 	}
 	if len(secrets) > 0 {
 		promotionToken, err = promotionapi.TokenWithSecrets(promotionToken, secrets)
@@ -350,6 +406,7 @@ func (s *server) buildProjectEnvironmentPromotionSecretPlan(ctx context.Context,
 	plan.Preview = api.ProjectEnvironmentPromotionPreviewResponse{
 		Secrets:               promotionSecretDescriptor(plan),
 		Health:                plan.HealthPolicy,
+		PromotionBackupPolicy: projectEnvironmentBackupPolicy(to),
 		DestinationConfigHash: promotionResolvedConfigHash(plan),
 		ProjectSlug:           project.Slug, FromEnvironment: from.Slug, ToEnvironment: to.Slug,
 		SyncConfig:             syncConfig,
@@ -454,6 +511,17 @@ func (s *server) buildProjectEnvironmentPromotionResumePlan(ctx context.Context,
 	if project.ID != promotion.ProjectID {
 		return plan, promotionResumeConflict("project identity changed; start a new promotion")
 	}
+	plan.TargetEnvironment = to
+	if evidence := promotion.SchemaEvidence; evidence != nil {
+		if evidence.Manifest.EnvironmentID != to.ID {
+			return plan, promotionResumeConflict("the schema manifest identifies a different destination environment")
+		}
+		plan.SchemaManifest = &evidence.Manifest
+	}
+	if e := promotion.WriterEvidence; e != nil && e.EnvironmentID != to.ID {
+		return plan, promotionResumeConflict("the writer evidence identifies a different destination environment")
+	}
+	plan.WriterBinding = storedPromotionWriter(promotion.WriterEvidence)
 	_, from, fromConfig, problem := s.loadProjectEnvironmentConfig(ctx, acct, promotion.ProjectSlug, promotion.FromEnvironment)
 	if problem != nil {
 		return plan, problem
@@ -603,6 +671,13 @@ func (s *server) buildProjectEnvironmentPromotionResumePlan(ctx context.Context,
 	if err != nil {
 		return plan, api.ErrInternal("could not recreate promotion health identity")
 	}
+	if evidence := promotion.SchemaEvidence; evidence != nil {
+		promotionHash = promotionapi.BackupPolicyHash(promotionHash, to.ID, evidence.BackupPolicyRevision)
+		promotionHash = promotionapi.SchemaHash(promotionHash, &evidence.Manifest)
+	} else if e := promotion.WriterEvidence; e != nil {
+		promotionHash = promotionapi.BackupPolicyHash(promotionHash, to.ID, e.BackupPolicyRevision)
+	}
+	promotionHash = promotionapi.WriterHash(promotionHash, plan.WriterBinding)
 	if promotionHash != promotion.PromotionHash {
 		return plan, promotionResumeConflict("the original promotion snapshot no longer matches; inspect the promotion")
 	}
@@ -688,7 +763,9 @@ func (s *server) promoteProjectEnvironment(w http.ResponseWriter, r *http.Reques
 	}
 	if lookupErr == nil {
 		if existing.ProjectID != wire.ProjectID || existing.FromEnvironment != fromEnvironment ||
-			existing.ToEnvironment != toEnvironment || existing.PromotionHash != wire.PromotionHash {
+			existing.ToEnvironment != toEnvironment || existing.PromotionHash != wire.PromotionHash ||
+			!matchesStoredPromotionSchema(wire.PostgresSchema, existing.SchemaEvidence) ||
+			!matchesStoredPromotionWriter(wire.PostgresWriter, existing.WriterEvidence) {
 			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeValidation,
 				"Idempotency-Key already used", "use a new key for a different environment promotion"))
 			return
@@ -737,6 +814,18 @@ func (s *server) promoteProjectEnvironment(w http.ResponseWriter, r *http.Reques
 	}
 	plan, problem := s.buildProjectEnvironmentPromotionSecretPlan(attemptCtx, acct, projectSlug, fromEnvironment, toEnvironment, wire.SyncConfig, wire.ReleaseSecrets, wire.Verify, wire.Migrate, wire.Workers)
 	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	if wire.BackupPolicyRevision != plan.TargetEnvironment.PromotionBackupPolicyRevision {
+		api.WriteProblem(w, promotionBackupPolicyChanged())
+		return
+	}
+	if problem := bindPromotionPostgresSchema(&plan, wire.PostgresSchema); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	if problem := bindPromotionPostgresWriter(&plan, wire.PostgresWriter); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -822,9 +911,45 @@ func (s *server) promoteProjectEnvironment(w http.ResponseWriter, r *http.Reques
 		api.WriteProblem(w, problem)
 		return
 	}
+	if plan.SchemaManifest != nil {
+		check := s.observePromotionPostgresSchema(r.WithContext(attemptCtx), acct, &plan, *plan.SchemaManifest)
+		if !check.Verdict.Matches(*plan.SchemaManifest) {
+			// Pre-admission refusals keep the original key and approval usable.
+			httpkit.SkipIdempotentReplay(w)
+			if !s.canReadPromotionPostgres(r) {
+				check.Verdict.Databases = []api.ProjectPromotionPostgresSchemaRow{}
+			}
+			api.WriteProblem(w, promotionSchemaAdmissionProblem(check))
+			return
+		}
+		promotionRecord.SchemaEvidence = &state.ProjectPromotionSchemaEvidence{
+			Manifest: *plan.SchemaManifest, Receipt: api.ProjectPromotionPostgresSchemaReceipt{Admission: check},
+			BackupPolicyRevision: wire.BackupPolicyRevision,
+		}
+	}
+	if plan.WriterBinding != nil {
+		check := s.observeAdmissionWriter(r.WithContext(attemptCtx), acct, &plan)
+		if !check.Verdict.Matches(plan.WriterBinding.Evidence) || check.Verdict.WriterRunID != plan.WriterBinding.RunID {
+			httpkit.SkipIdempotentReplay(w)
+			api.WriteProblem(w, promotionWriterAdmissionProblem(check))
+			return
+		}
+		promotionRecord.WriterEvidence = &state.ProjectPromotionWriterEvidence{
+			Receipt:       api.ProjectPromotionPostgresWriterReceipt{Admission: check},
+			EnvironmentID: plan.TargetEnvironment.ID, BackupPolicyRevision: wire.BackupPolicyRevision,
+		}
+	}
+	attemptCtx = s.withPromotionBackupAdmission(attemptCtx, r, acct, plan)
 	promotion, workloads, err := s.store.CreateProjectEnvironmentPromotion(attemptCtx, promotionRecord,
 		projectEnvironmentPromotionWorkloads(plan))
 	if err != nil {
+		if problem := promotionBackupAdmissionProblem(err); problem != nil {
+			// This refusal precedes admission. Re-evaluate on the same key
+			// and keep authorization-specific details out of transport replay.
+			httpkit.SkipIdempotentReplay(w)
+			api.WriteProblem(w, problem)
+			return
+		}
 		if problem := promotionapi.EnvironmentAttemptProblem(err); problem != nil {
 			api.WriteProblem(w, problem)
 			return
@@ -846,7 +971,9 @@ func (s *server) promoteProjectEnvironment(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		if promotion.ProjectID != wire.ProjectID || promotion.FromEnvironment != fromEnvironment ||
-			promotion.ToEnvironment != toEnvironment || promotion.PromotionHash != wire.PromotionHash {
+			promotion.ToEnvironment != toEnvironment || promotion.PromotionHash != wire.PromotionHash ||
+			!matchesStoredPromotionSchema(wire.PostgresSchema, promotion.SchemaEvidence) ||
+			!matchesStoredPromotionWriter(wire.PostgresWriter, promotion.WriterEvidence) {
 			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeValidation,
 				"Idempotency-Key already used", "use a new key for a different environment promotion"))
 			return
@@ -892,6 +1019,23 @@ func (s *server) getProjectEnvironmentPromotionStatus(w http.ResponseWriter, r *
 		return
 	}
 	response := projectEnvironmentPromotionStatusResponse(promotion, workloads)
+	response.PostgresQueryCapture = s.readPostgresPromotionCapture(r, acct, promotion.ID)
+	canReadPostgres := s.canReadPromotionPostgres(r)
+	if evidence := promotion.SchemaEvidence; evidence != nil {
+		receipt := evidence.Receipt
+		if !canReadPostgres {
+			receipt.Admission.Verdict.Databases = []api.ProjectPromotionPostgresSchemaRow{}
+			if receipt.Dispatch != nil {
+				dispatch := *receipt.Dispatch
+				dispatch.Verdict.Databases = []api.ProjectPromotionPostgresSchemaRow{}
+				receipt.Dispatch = &dispatch
+			}
+		}
+		response.SchemaReceipt = &receipt
+	}
+	if canReadPostgres && promotion.WriterEvidence != nil {
+		response.WriterReceipt = &promotion.WriterEvidence.Receipt
+	}
 	if healthStore, ok := s.store.(state.ProjectPromotionHealthStore); ok {
 		health, err := healthStore.ProjectEnvironmentPromotionHealth(r.Context(), acct.ID, promotion.ID)
 		if err != nil {
@@ -899,6 +1043,22 @@ func (s *server) getProjectEnvironmentPromotionStatus(w http.ResponseWriter, r *
 			return
 		}
 		response.Health = health
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if reader, ok := s.store.(state.ProjectEnvironmentPromotionBackupReceiptReader); ok && canReadPostgres {
+		receipt, err := reader.ProjectEnvironmentPromotionBackupReceipt(r.Context(), acct.ID, promotion.ProjectID, promotion.ID)
+		if err != nil && !errors.Is(err, state.ErrNotFound) {
+			api.WriteProblem(w, api.ErrCapacity("could not load promotion backup evidence"))
+			return
+		}
+		if receipt != nil {
+			grant, _ := projectaccess.From(r.Context())
+			for i := range receipt.Databases {
+				row := &receipt.Databases[i]
+				row.Action = row.ReadOnlyAction(grant.Org.Slug)
+			}
+			response.BackupReceipt = receipt
+		}
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -1252,12 +1412,28 @@ func validateProjectEnvironmentPromotionResume(wire projectEnvironmentPromotionT
 			plan.Preview.ConfigDiff.ToHash == promotionDestinationConfigHash(promotion, plan) &&
 			plan.TargetConfig.Version == promotion.TargetConfigVersion
 	}
+	promotionHash := plan.Preview.PromotionHash
+	if !plan.ReleaseGraphMode {
+		if plan.PromotionHashWithoutBackupPolicy != "" {
+			promotionHash = promotionapi.BackupPolicyHash(plan.PromotionHashWithoutBackupPolicy, plan.TargetEnvironment.ID, wire.BackupPolicyRevision)
+		}
+		if evidence := promotion.SchemaEvidence; evidence != nil {
+			if plan.TargetEnvironment.ID != evidence.Manifest.EnvironmentID {
+				return promotionResumeConflict("the schema manifest identifies a different destination environment")
+			}
+			promotionHash = promotionapi.SchemaHash(promotionHash, &evidence.Manifest)
+		}
+		if e := promotion.WriterEvidence; e != nil && e.EnvironmentID != plan.TargetEnvironment.ID {
+			return promotionResumeConflict("the writer evidence identifies a different destination environment")
+		}
+		promotionHash = promotionapi.WriterHash(promotionHash, storedPromotionWriter(promotion.WriterEvidence))
+	}
 	if wire.ProjectID != plan.ProjectID || wire.SyncConfig != promotion.SyncConfig || wire.SyncConfig != plan.SyncConfig ||
 		wire.FromConfigHash != plan.Preview.ConfigDiff.FromHash || !configMatches ||
 		wire.FromReleaseSetID != projectEnvironmentPromotionReleaseSetID(plan.FromReleaseSet) ||
 		wire.ToReleaseSetID != projectEnvironmentPromotionReleaseSetID(plan.ToReleaseSet) ||
 		wire.SourceQualificationID != promotion.SourceQualificationID ||
-		wire.PromotionHash != plan.Preview.PromotionHash {
+		wire.PromotionHash != promotionHash {
 		return api.NewProblem(http.StatusConflict, api.CodeProjectEnvironmentApprovalInvalid,
 			"Promotion configuration is stale", "the environment configuration changed; start a new promotion")
 	}
@@ -1601,6 +1777,15 @@ func projectEnvironmentPromotionExecutionProblem(plan projectEnvironmentPromotio
 func (s *server) revalidateProjectEnvironmentPromotionPlan(ctx context.Context, acct state.Account, projectSlug, fromEnvironment, toEnvironment string, plan projectEnvironmentPromotionPlan) *api.Problem {
 	current, problem := s.buildProjectEnvironmentPromotionSecretPlan(ctx, acct, projectSlug, fromEnvironment, toEnvironment, plan.SyncConfig, plan.ReleaseSecrets, plan.HealthPolicy != nil, plan.Migrate, plan.Workers)
 	if problem != nil {
+		return problem
+	}
+	if current.TargetEnvironment.PromotionBackupPolicyRevision != plan.TargetEnvironment.PromotionBackupPolicyRevision {
+		return promotionBackupPolicyChanged()
+	}
+	if problem := bindPromotionPostgresSchema(&current, plan.SchemaManifest); problem != nil {
+		return problem
+	}
+	if problem := bindPromotionPostgresWriter(&current, plan.WriterBinding); problem != nil {
 		return problem
 	}
 	if current.Preview.PromotionHash != plan.Preview.PromotionHash {

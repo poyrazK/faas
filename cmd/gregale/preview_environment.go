@@ -1,33 +1,32 @@
 package main
 
 import (
-	"context"
-	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/safetext"
 )
 
-// previewEnvironmentForApp keeps developer, legacy, and manually created PR
-// previews on their existing app-level CLI contract. Once a recorded set is
-// present, callers must use its whole-set readiness instead.
-func previewEnvironmentForApp(ctx context.Context, client *Client, app api.AppResponse) (*api.PreviewEnvironmentStatusResponse, error) {
-	if app.PreviewPRNumber <= 0 {
-		return nil, nil
+func renderPreviewBrowserSetup(out io.Writer, setup *api.PreviewBrowserSetup, required bool) {
+	if setup == nil {
+		return
 	}
-	environment, err := client.GetPreviewEnvironmentStatus(ctx, app.Slug)
-	if err != nil {
-		var apiErr *api.APIError
-		if errors.As(err, &apiErr) && apiErr.Problem.Status == 404 {
-			return nil, nil
+	label := "Advisory browser check"
+	if required {
+		label = "Required browser check"
+	}
+	PrintProgress(out, "%s. %s", label, setup.NextAction)
+	if job := setup.GitHubJob; job != nil {
+		if job.FailedStep != "" {
+			PrintProgress(out, "  Failed GitHub step: %s", job.FailedStep)
 		}
-		return nil, err
+		PrintProgress(out, "  GitHub Actions attempt %d: %s", job.Attempt, job.URL)
 	}
-	if environment.RootSlug != app.Slug || environment.PRNumber != app.PreviewPRNumber || environment.CommitSHA == "" {
-		return nil, fmt.Errorf("preview environment status does not match %s", app.Slug)
+	if setup.RequireCommand != "" {
+		PrintProgress(out, "%s", setup.RequireCommand)
 	}
-	return &environment, nil
 }
 
 func renderPreviewEnvironmentDetails(environment api.PreviewEnvironmentStatusResponse) {
@@ -65,8 +64,101 @@ func renderPreviewEnvironmentDetails(environment api.PreviewEnvironmentStatusRes
 			PrintProgress(osStdout, "    Config:   %s", member.Links.Configuration)
 		}
 	}
-	if environment.Phase == "failed" {
+	renderPreviewBrowserSetup(osStdout, environment.BrowserCheckSetup, environment.BrowserCheckRequired)
+	if check := environment.BrowserCheck; check != nil {
+		PrintProgress(osStdout, "Browser check: %s", check.Outcome)
+		if check.FirstFailure != "" {
+			PrintProgress(osStdout, "  First failure: %s", check.FirstFailure)
+		}
+		if request := check.FailedRequest; request != nil {
+			PrintProgress(osStdout, "  Failed request: %s · HTTP %d · deployment %s", request.WorkloadApp,
+				request.HTTPStatus, request.DeploymentID)
+			if request.DiagnosticsURL != "" {
+				PrintProgress(osStdout, "  Diagnose failed request: %s", request.DiagnosticsURL)
+			}
+		}
+		if link := check.WorkflowURL(environment.RepoFullName); link != "" {
+			PrintProgress(osStdout, "  GitHub run: %s", link)
+		}
+		for _, workload := range check.Workloads {
+			PrintProgress(osStdout, "  %s · deployment %s", workload.ParentApp, workload.DeploymentID)
+		}
+	} else if environment.BrowserCheckRequired && environment.BrowserCheckSetup == nil {
+		PrintProgress(osStdout, "Browser check: required")
+	}
+	if diagnosis := environment.Diagnosis; diagnosis != nil {
+		if report := diagnosis.Configuration; report != nil {
+			PrintProgress(osStdout, "Configuration (%s): %s", report.Scope, report.Status)
+			for _, check := range report.Checks {
+				if check.Status == "present" {
+					continue
+				}
+				item := check.Key
+				if item == "" {
+					item = check.Kind
+				}
+				PrintProgress(osStdout, "  %s %s. %s", item, check.Status, check.NextAction)
+			}
+			if environment.Phase == "failed" && report.Status != api.PreviewConfigurationProvisioning {
+				PrintProgress(osStdout, "  Retry: gregale preview retry %s --head %s", environment.RootSlug, report.CommitSHA)
+			}
+		}
+		PrintProgress(osStdout, "Verification: %s", diagnosis.VerificationStatus)
+		renderPreviewResponseVerification(osStdout, diagnosis)
+		if failure := diagnosis.Failure; failure != nil {
+			PrintProgress(osStdout, "Failed stage: %s", failure.Stage)
+			if failure.Workload != "" {
+				PrintProgress(osStdout, "  Workload:   %s", failure.Workload)
+			}
+			if failure.LogsURL != "" {
+				PrintProgress(osStdout, "  Logs:       %s", failure.LogsURL)
+			}
+		}
+		if diagnosis.NextAction != "" {
+			PrintProgress(osStdout, "Next:         %s", diagnosis.NextAction)
+		}
+	} else if environment.Phase == "failed" {
 		PrintProgress(osStdout, "Next:         %s", previewEnvironmentNextAction(environment))
+	}
+	if feedback := environment.Feedback; feedback != nil && len(feedback.Threads) != 0 {
+		PrintProgress(osStdout, "Preview feedback: %d unresolved", feedback.OpenCount)
+		for _, thread := range feedback.Threads {
+			PrintProgress(osStdout, "  %s · commit %s · deployment %s", thread.Path, thread.CommitSHA, thread.DeploymentID)
+			PrintProgress(osStdout, "    %s", safetext.Clean(thread.Note))
+			if fix := thread.Resolution; fix != nil {
+				PrintProgress(osStdout, "    Resolved on commit %s · deployment %s", fix.CommitSHA, fix.DeploymentID)
+			}
+		}
+		if feedback.ReviewURL != "" {
+			PrintProgress(osStdout, "Review feedback: %s", feedback.ReviewURL)
+		}
+	}
+}
+
+func renderPreviewResponseVerification(out io.Writer, diagnosis *api.PreviewEnvironmentDiagnosis) {
+	if diagnosis == nil {
+		return
+	}
+	if proof := diagnosis.Verification; proof != nil {
+		PrintProgress(out, "Application response: HTTP %d · deployment %s", proof.HTTPStatus, proof.DeploymentID)
+		renderPreviewResponseLinks(out, proof)
+	}
+	for _, check := range diagnosis.WorkloadVerifications {
+		if check.Result == nil {
+			PrintProgress(out, "%s response check: %s · deployment %s", check.ParentApp, check.Status, check.DeploymentID)
+			continue
+		}
+		PrintProgress(out, "%s response check: HTTP %d · deployment %s", check.ParentApp, check.Result.HTTPStatus, check.DeploymentID)
+		renderPreviewResponseLinks(out, check.Result)
+	}
+}
+
+func renderPreviewResponseLinks(out io.Writer, proof *api.PreviewVerificationResponse) {
+	if proof.ReviewURL != "" {
+		PrintProgress(out, "Review: %s", proof.ReviewURL)
+	}
+	if proof.Diagnostics != nil && proof.Diagnostics.URL != "" {
+		PrintProgress(out, "Diagnose failed request: %s", proof.Diagnostics.URL)
 	}
 }
 
@@ -93,6 +185,14 @@ func previewMemberStatus(member api.PreviewEnvironmentMemberResponse) string {
 func previewEnvironmentNextAction(environment api.PreviewEnvironmentStatusResponse) string {
 	if environment.Phase == "closed" {
 		return "reopen the pull request to create a fresh preview"
+	}
+	if check := environment.BrowserCheck; check != nil && check.Outcome == api.PreviewBrowserCheckFailed {
+		if request := check.FailedRequest; request != nil && request.DiagnosticsURL != "" {
+			return "diagnose the failed browser request " + request.DiagnosticsURL
+		}
+		if link := check.WorkflowURL(environment.RepoFullName); link != "" {
+			return "open the failed browser check " + link
+		}
 	}
 	for _, member := range environment.Members {
 		status := previewMemberStatus(member)

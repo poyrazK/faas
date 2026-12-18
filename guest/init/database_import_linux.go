@@ -361,7 +361,7 @@ func (g *databaseGuest) checkImportExtensions(ctx context.Context, target string
 	}
 	compatible, err := g.queryIn(ctx, target, query)
 	if err != nil {
-		return dbguest.ErrCodeImportFailed, err
+		return dbguest.ErrCodeImportFailed, fmt.Errorf("%w: %w", errImportTargetQuery, err)
 	}
 	targetVersions, err := pgextension.DecodeInstalled(compatible)
 	if err != nil {
@@ -373,7 +373,10 @@ func (g *databaseGuest) checkImportExtensions(ctx context.Context, target string
 	return "", nil
 }
 
-var errImportTargetNotEmpty = errors.New("import target contains user objects")
+var (
+	errImportTargetQuery    = errors.New("import target query failed")
+	errImportTargetNotEmpty = errors.New("import target contains user objects")
+)
 
 func (g *databaseGuest) checkImportTargetEmpty(ctx context.Context, target string, vector bool) error {
 	used, err := g.queryIn(ctx, target, importTargetUsedSQL(vector))
@@ -575,14 +578,26 @@ func (g *databaseGuest) sourceQuery(ctx context.Context, src dbguest.ImportSourc
 // queryIn runs SQL as the superuser in database and returns the trimmed
 // value from psql.
 func (g *databaseGuest) queryIn(ctx context.Context, database, sql string) (string, error) {
+	return g.queryInWithVariable(ctx, database, sql, "")
+}
+
+func (g *databaseGuest) queryInWithVariable(ctx context.Context, database, sql, variable string) (string, error) {
 	args := databasePsqlArgs(g.major)
-	args = append(args[:len(args)-2], "-tA", "-c", sql)
+	args = append(args[:len(args)-2], "-tA")
 	for i, arg := range args {
 		if arg == "-d" {
 			args[i+1] = database
 		}
 	}
+	if variable == "" {
+		args = append(args, "-c", sql)
+	} else {
+		args = append(args, "-v", variable, "-f", "-")
+	}
 	cmd := g.asSuperuser(exec.CommandContext(ctx, args[0], args[1:]...))
+	if variable != "" {
+		cmd.Stdin = strings.NewReader(sql)
+	}
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err
 }

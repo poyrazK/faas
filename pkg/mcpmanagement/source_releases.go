@@ -12,12 +12,12 @@ import (
 
 type planSourceDeployArgs struct {
 	RolloutMode string `json:"rollout_mode,omitempty" jsonschema:"For service or worker source activation specify service or worker; omit for request-mode staging"`
-	App         string `json:"app" jsonschema:"Existing Gregale app slug"`
+	App         string `json:"app" jsonschema:"App slug"`
 	Repo        string `json:"repo" jsonschema:"Connected GitHub owner/repository; no URLs or credentials"`
 	Ref         string `json:"ref" jsonschema:"GitHub branch or exact lowercase 40-character commit SHA. Branches resolve once during planning"`
 	Reason      string `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
-	Project     string `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment string `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
+	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
+	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
 }
 
 var sourceRepository = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9._-]*$`)

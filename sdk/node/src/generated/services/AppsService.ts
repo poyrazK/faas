@@ -27,6 +27,7 @@ import type { AppProtectionResponse } from '../models/AppProtectionResponse.js';
 import type { AppReleaseReview } from '../models/AppReleaseReview.js';
 import type { AppResourceInventoryResponse } from '../models/AppResourceInventoryResponse.js';
 import type { AppResponse } from '../models/AppResponse.js';
+import type { AppRestartNotRunningResponse } from '../models/AppRestartNotRunningResponse.js';
 import type { AppRestartResponse } from '../models/AppRestartResponse.js';
 import type { AppRoutesResponse } from '../models/AppRoutesResponse.js';
 import type { ApproveRouteLifecycleRequest } from '../models/ApproveRouteLifecycleRequest.js';
@@ -4046,8 +4047,10 @@ export class AppsService {
    * and runtime and security settings, and in the background routes the
    * path to it with an edge rule once it is live and, for a memory split,
    * sizes the app down. A split that fails before traffic moves deletes
-   * the route's app and ends rolled_back. Apps in a project, previews,
-   * apps with managed or service bindings, apps with app-wide (@app)
+   * the route's app and ends rolled_back. The route's app gets its own
+   * Postgres and bucket bindings like the app's; a binding still being
+   * set up or rotated refuses the split until it is ready. Apps in a
+   * project, previews, apps with app-wide (@app)
    * edge rules, apps with a static egress IP, and apps with a route,
    * rewrite, redirect, respond, async or throttle rule whose path may
    * overlap the route are refused with route_split_unsupported. The
@@ -10539,7 +10542,7 @@ export class AppsService {
     });
   }
   /**
-   * Resolve a connected GitHub branch or commit and review target release configuration without building.
+   * Resolve connected GitHub source and optionally check declared production configuration without building.
    * @returns SourceReviewResponse Immutable source and configuration review, excluding credentials.
    * @throws ApiError
    */
@@ -12950,7 +12953,15 @@ export class AppsService {
    * `GET /v1/apps/{slug}/runtime-config-restarts/{wake_id}` to inspect
    * queued, running, retrying, completed, or failed status and any safe
    * failure reason.
+   * With `fresh=true&scope=<env>`, only the deployment serving that
+   * environment restarts, so a staging secret change leaves production
+   * running. `production` resolves to the scope serving it; the default
+   * lane, and any scope that is not a project environment, restart every
+   * live deployment. When nothing of the environment is running the
+   * response is `200` with `not_running` (AppRestartNotRunningResponse):
+   * its next wake boots with the current configuration.
    *
+   * @returns AppRestartNotRunningResponse Nothing of the named environment is running, so nothing restarted.
    * @returns AppRestartResponse Restart accepted.
    * @throws ApiError
    */
@@ -12958,6 +12969,7 @@ export class AppsService {
     slug,
     idempotencyKey,
     fresh = false,
+    scope,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -12973,7 +12985,11 @@ export class AppsService {
      * Cold-boot with current runtime configuration instead of capturing/restoring process memory.
      */
     fresh?: boolean,
-  }): CancelablePromise<AppRestartResponse> {
+    /**
+     * Env scope whose deployment a fresh restart replaces. Requires `fresh=true`.
+     */
+    scope?: string,
+  }): CancelablePromise<AppRestartNotRunningResponse | AppRestartResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/restart',
@@ -12985,8 +13001,10 @@ export class AppsService {
       },
       query: {
         'fresh': fresh,
+        'scope': scope,
       },
       errors: {
+        400: `code: validation_failed | env_var_invalid_key`,
         401: `code: unauthorized`,
         402: `code: admission_refused — the account's spend cap (accounts.overage_cap_cents) is met/exceeded by the current-month overage. Schedd refuses new wakes until the customer raises or clears the cap via POST /v1/account/overage-cap. The Limit / Observed fields carry the cap and current overage in integer cents so a script can compute "how much to raise" without parsing prose. No Retry-After: the cap is a deliberate customer budget, not back-pressure.`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,

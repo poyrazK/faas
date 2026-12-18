@@ -45,7 +45,7 @@ func (m *MemStore) insertOperationJobLocked(op Operation, run JobRun) {
 	if m.jobTasks == nil {
 		m.jobTasks = map[string]map[int]JobTask{}
 	}
-	m.jobRuns[run.ID] = run
+	m.putJobRunLocked(run.ID, run)
 	m.jobTasks[run.ID] = map[int]JobTask{0: {RunID: run.ID, TaskIndex: 0, Attempt: 1, Status: "queued", CreatedAt: run.CreatedAt}}
 	d := m.operationMemoryLocked()
 	if d.jobOwners == nil {
@@ -69,7 +69,7 @@ func (m *MemStore) syncOperationJobLocked(runID string) error {
 	if op.JobRunID != runID {
 		return nil
 	}
-	m.jobRuns[runID] = recomputeJobRun(m.jobRuns[runID], m.jobTasks[runID], time.Now().UTC())
+	m.putJobRunLocked(runID, recomputeJobRun(m.jobRuns[runID], m.jobTasks[runID], time.Now().UTC()))
 	events := operationJobProjection(&op, task, time.Now().UTC())
 	m.operationData.jobExecutions[op.ID][op.Generation] = operationJobExecution(op, task)
 	if len(events) > 0 && op.State.Terminal() {
@@ -230,14 +230,18 @@ func operationJobRecovery(op *Operation, def OperationDefinition, req api.Operat
 func (m *MemStore) OperationJobImageRetained(_ context.Context, key string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.operationJobImageRetainedLocked(key), nil
+}
+
+func (m *MemStore) operationJobImageRetainedLocked(key string) bool {
 	if m.operationData != nil {
 		for _, op := range m.operationData.operations {
 			if op.JobSnapshot != nil && op.JobSnapshot.ImageStorageKeySnapshot == key {
-				return true, nil
+				return true
 			}
 		}
 	}
-	return false, nil
+	return false
 }
 
 // Parent purge closes work that never started and waits for leased execution
@@ -264,7 +268,7 @@ func (m *MemStore) prepareOperationJobOwnerPurgeLocked(accountID, appID string) 
 			task.Status, task.FinishedAt = "cancelled", &now
 			m.jobTasks[op.JobRunID][0] = task
 			m.recordJobTaskAttemptLocked(task)
-			m.jobRuns[op.JobRunID] = recomputeJobRun(m.jobRuns[op.JobRunID], m.jobTasks[op.JobRunID], now)
+			m.putJobRunLocked(op.JobRunID, recomputeJobRun(m.jobRuns[op.JobRunID], m.jobTasks[op.JobRunID], now))
 		}
 	}
 	return nil

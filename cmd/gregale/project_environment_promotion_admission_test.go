@@ -17,7 +17,7 @@ func TestPromotionAdmissionDisplay(t *testing.T) {
 			t.Cleanup(func() { osStdout = old })
 			h := &api.ProjectPromotionHealth{Phase: phase, Generation: 3, Admission: &api.ProjectPromotionAdmission{Reason: "account_capacity", WaitDeadline: time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)}, Migration: &api.ProjectReleaseCommand{Slug: "db"}}
 			status := api.ProjectEnvironmentPromotionStatusResponse{PromotionID: "promotion", Health: h}
-			renderProjectEnvironmentPromotionStatus(status)
+			renderProjectEnvironmentPromotionStatus(status, projectEnvironmentPromotionPostgres{})
 			if !strings.Contains(out.String(), "wait deadline: 2026-10-15T12:00:00Z") || !strings.Contains(out.String(), "generation: 3") {
 				t.Fatal("missing queue progress", out.String())
 			}

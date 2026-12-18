@@ -12,6 +12,32 @@ function fixture(graph: boolean) {
  const run=graph?f.graph_run:f.app_run,options:BindingVerificationCreationOptions={runId:run.id,ttlSeconds:60,queuePublish:true};
  return {f,run,options,create:()=>graph?createProjectBindingVerificationFromReview('project','production',f.graph_review,options):createBindingVerificationFromReview('api',f.app_review,options),reconcile:()=>graph?reconcileProjectBindingVerificationCreation('project','production',f.graph_review,options):reconcileBindingVerificationCreation('api',f.app_review,options)};
 }
+test('reviewed creation sends restored-object probes and accepts only the reviewed deadline', async () => {
+ const {f,options,create,reconcile}=fixture(false);
+ const before=globalThis.fetch,base=OpenAPI.BASE;
+ const deadline=Math.floor(Date.parse(f.app_run.created_at)/1000)+30;
+ const expiresAt=new Date(deadline*1000).toISOString();
+ f.app_review.policy.object_storage_requirements={RESULTS:`restored:${'a'.repeat(64)}:${deadline}`};
+ f.app_run.expires_at=expiresAt;
+ options.objectStorageProbes={RESULTS:{
+  endpoint:'https://storage.invalid',region:'test-region',bucket:'results',key:'report.json',
+  sha256:Buffer.alloc(32).toString('base64'),expires_at:expiresAt,
+ }};
+ const calls:string[]=[];
+ OpenAPI.BASE='https://api.invalid';
+ globalThis.fetch=async(_input,init)=>{
+  calls.push(init!.method!);
+  if(init!.method==='POST')assert.deepEqual(JSON.parse(init!.body as string).object_storage_probes,options.objectStorageProbes);
+  return new Response(JSON.stringify(f.app_run),{headers:{'Content-Type':'application/json'}});
+ };
+ try{
+  assert.equal((await create()).expires_at,expiresAt);
+  assert.equal((await reconcile()).expires_at,expiresAt);
+  f.app_run.expires_at=new Date((deadline+1)*1000).toISOString();
+  await assert.rejects(reconcile(),BindingVerificationCreationError);
+  assert.deepEqual(calls,['POST','GET','GET']);
+ }finally{globalThis.fetch=before;OpenAPI.BASE=base;}
+});
 for(const graph of [false,true]) {
  test(`reviewed creation lost response and read-only reconciliation: ${graph}`,async()=>{
   const f=fixture(graph),old=globalThis.fetch,base=OpenAPI.BASE;OpenAPI.BASE='https://api.invalid';const calls:string[]=[];const original=new TypeError('create response lost');

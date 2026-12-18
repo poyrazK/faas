@@ -88,6 +88,9 @@ type SecretGroupReachApp struct {
 	Scope          string `json:"scope"`
 	Instances      int    `json:"instances"`
 	StaleInstances int    `json:"stale_instances"`
+	// OverriddenKeys are the group's keys this app scope sets itself. Its
+	// own value wins, so the group's value never reaches it there.
+	OverriddenKeys []string `json:"overridden_keys,omitempty"`
 }
 
 // SecretGroupReachResponse lists every app scope a group reaches.

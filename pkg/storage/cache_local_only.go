@@ -45,6 +45,8 @@ func (c *LocalCacheBackend) PutLocal(ctx context.Context, key string, r io.Reade
 			_ = os.Remove(tmpPath)
 		}
 	}()
+	// The base goes with the entry; the copy below may unwrap r.
+	src := r
 	if _, cloned := cloneSpool(tmp, r, key); !cloned {
 		if source, ok := r.(DriveDeltaSource); ok {
 			r = source.File
@@ -72,6 +74,7 @@ func (c *LocalCacheBackend) PutLocal(ctx context.Context, key string, r io.Reade
 		return fmt.Errorf("storage: cache: put local %q: install: %w", key, err)
 	}
 	keep = true
+	c.rememberMemDeltaBaseLocked(key, src)
 	_ = os.Chmod(path, 0o644)
 	_ = os.Remove(path + ".generation")
 	if err := os.WriteFile(metaPath, []byte(c.parentKey(key)), 0o644); err != nil {
@@ -134,10 +137,15 @@ func (c *LocalCacheBackend) PublishLocal(ctx context.Context, key string) (bool,
 	}
 	defer func() { _ = f.Close() }()
 	parentKey := c.parentKey(key)
-	if err := c.parent.Put(ctx, parentKey, f); err != nil {
+	var src io.Reader = f
+	if base := c.memDeltaBase(key); base != "" {
+		src = DriveDeltaSource{File: f, BaseKey: base}
+	}
+	if err := c.putParent(ctx, key, parentKey, f, src); err != nil {
 		return false, fmt.Errorf("storage: cache: publish local %q: parent: %w", key, err)
 	}
 	c.mu.Lock()
+	delete(c.memDeltaBases, key)
 	err = os.Remove(path + localOnlySuffix)
 	c.mu.Unlock()
 	if errors.Is(err, os.ErrNotExist) {
@@ -160,6 +168,7 @@ func (c *LocalCacheBackend) UnpinLocal(key string) error {
 	path, _ := c.cacheFileFor(key)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	delete(c.memDeltaBases, key)
 	if err := os.Remove(path + localOnlySuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("storage: cache: unpin local %q: %w", key, err)
 	}

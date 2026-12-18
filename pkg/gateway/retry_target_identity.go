@@ -15,6 +15,9 @@ import (
 // transport header or mutate the header map owned by an earlier attempt.
 func requestForTarget(ctx context.Context, request *http.Request, app App, target Target) *http.Request {
 	identity := platformIdentityForTarget(ctx, request, app, target)
+	if token, _ := ctx.Value(servingProbeTokenKey{}).(string); token != "" && target.AppID == app.ID {
+		ctx = withServingProbeResponse(ctx, target.DeploymentID, identity.RequestID, token)
+	}
 	attempt := request.Clone(wire.WithPlatformIdentity(ctx, identity))
 	identity.ApplyGuestHeaders(attempt.Header)
 	return attempt
@@ -32,6 +35,9 @@ func platformIdentityForTarget(ctx context.Context, request *http.Request, app A
 	}
 	if attrs.cohorts != nil && identity.PlatformTenantID != "" {
 		identity.FlagCohorts = attrs.cohorts.FlagCohortsHeader(ctx, target.DeploymentID, identity.PlatformTenantID)
+	}
+	if attrs.tenantPlans != nil && identity.PlatformTenantID != "" {
+		identity.FlagTenantPlan = attrs.tenantPlans.FlagTenantPlanHeader(ctx, identity.PlatformTenantID)
 	}
 	if identity.AppID == "" {
 		identity.AppID = app.ID

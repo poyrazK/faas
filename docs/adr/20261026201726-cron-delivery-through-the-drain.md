@@ -220,3 +220,34 @@ have not started, so an aborted removal never loses one. An aborted removal can
 leave a surviving cron's settled runs out of its history. Schedule occurrences
 still cascade inline; a schedule-policy cron's 90 days of them is a known
 residual.
+
+## Amendment 2026-12-10: a replay of a cron run stays its cron's
+
+Replaying a failed run (`gregale invocation get --replay`) made a new
+`replay` row that copied the run's path and headers but not its cron. Three
+things followed. The replay took the plan's retry budget, so a failing job
+that a cron tried once ran up to `MaxQueueAttempts` times. It was gated by
+`async-invocations`, so on an account with crons on and async invocations off
+it was accepted and never delivered. And with no `cron_id`, the cron's
+`--alert-after` count and its history ignored it. A Data API could not tell
+a replayed job run from a replay of an async invoke someone had aimed at a
+job path, so it refused both (404).
+
+A replay of a row that carries a `cron_id` now keeps it, with one attempt
+(`state.CronReplayRetryPolicy`, failure rules not copied). The crons
+capability gates it, the drain stops it when its cron is removed, disabled
+or suspended and delivers it to the cron's current path, and
+`CountFailedCronInvocations` counts it. The scheduler sends the cron id in the
+dispatch envelope for a replay only. The gateway refuses it on any other
+source and sets `X-Faas-Invocation-Replay-Of: cron` on the guest request. That
+header joins the scheduler-authored attempt headers, so a persisted copy is
+always dropped before delivery. The Data API runtime runs a job or change-hook
+drain for a replay only with that header and its replay lineage. A replay of
+anything else keeps the plan budget and `async-invocations`, and a Data API
+still refuses it.
+
+Releases N and N-1: an older gateway ignores the envelope's `cron_id`
+(decoding is lenient), so the header is missing and the runtime keeps refusing
+replays, which is the earlier behaviour. An older scheduler sends no cron id,
+and replays created before this change have none either: they keep the plan
+budget. Runs replayed before this change are not converted.

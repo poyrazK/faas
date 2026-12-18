@@ -91,23 +91,27 @@ func AsProblem(err error) *Problem {
 // §Conventions, UX spec §7). Every limit error carries the limit, the observed
 // value, and a docs URL so the surface never has to invent copy.
 type Problem struct {
-	EventLossPromotion *EventLossPromotionReport `json:"event_loss_promotion,omitempty"`
-	RunBudget          *RunBudgetRefusal         `json:"run_budget,omitempty"`
-	ConditionField     string                    `json:"condition_field,omitempty"`
-	ConditionIndex     *int                      `json:"condition_index,omitempty"`
-	FieldExists        *bool                     `json:"field_exists,omitempty"`
-	EntityKey          string                    `json:"entity_key,omitempty"`
-	ExpectedVersion    *int64                    `json:"expected_version,omitempty"`
-	CurrentVersion     *int64                    `json:"current_version,omitempty"`
-	EntityExists       *bool                     `json:"entity_exists,omitempty"`
-	MessageIndex       *int                      `json:"message_index,omitempty"`
-	ExpectedSequence   *int64                    `json:"expected_sequence,omitempty"`
-	CurrentSequence    *int64                    `json:"current_sequence,omitempty"`
-	BindingsCheck      *BindingCheckReport       `json:"bindings_check,omitempty"`
+	ConfigurationPreflight *SourceConfigurationPreflight              `json:"configuration_preflight,omitempty"`
+	EventLossPromotion     *EventLossPromotionReport                  `json:"event_loss_promotion,omitempty"`
+	RunBudget              *RunBudgetRefusal                          `json:"run_budget,omitempty"`
+	ConditionField         string                                     `json:"condition_field,omitempty"`
+	ConditionIndex         *int                                       `json:"condition_index,omitempty"`
+	FieldExists            *bool                                      `json:"field_exists,omitempty"`
+	EntityKey              string                                     `json:"entity_key,omitempty"`
+	ExpectedVersion        *int64                                     `json:"expected_version,omitempty"`
+	CurrentVersion         *int64                                     `json:"current_version,omitempty"`
+	EntityExists           *bool                                      `json:"entity_exists,omitempty"`
+	MessageIndex           *int                                       `json:"message_index,omitempty"`
+	ExpectedSequence       *int64                                     `json:"expected_sequence,omitempty"`
+	CurrentSequence        *int64                                     `json:"current_sequence,omitempty"`
+	BindingsCheck          *BindingCheckReport                        `json:"bindings_check,omitempty"`
+	PromotionBackupGate    *ProjectPromotionBackupGate                `json:"promotion_backup_gate,omitempty"`
+	PromotionSchemaCheck   *ProjectPromotionPostgresSchemaObservation `json:"promotion_schema_check,omitempty"`
 	// CrossedReleases and RestorePoints explain rollback_crosses_release
 	// (ADR-1448).
 	CrossedReleases []RollbackCrossedRelease `json:"crossed_releases,omitempty"`
 	RestorePoints   []ReleaseRestorePoint    `json:"restore_points,omitempty"`
+	RestorePlanHash string                   `json:"restore_plan_hash,omitempty"`
 	// ActiveOperationID identifies the running project rollback behind a conflict.
 	ActiveOperationID string `json:"active_operation_id,omitempty"`
 	// AgentApproval is the request behind approval_required: the link a
@@ -158,6 +162,10 @@ type Problem struct {
 	// UpgradeURL opens the API's hosted upgrade page for the consumer that
 	// reached its plan's limit (ADR-20261124094745).
 	UpgradeURL string `json:"upgrade_url,omitempty"`
+	// SetupURL opens the hosted credentials page and Credential names the
+	// missing field, on consumer_credential_required (ADR-20261206150000).
+	SetupURL   string `json:"setup_url,omitempty"`
+	Credential string `json:"credential,omitempty"`
 	// BillingPortalURL is set on payment_required (CodePayment) errors
 	// when the customer must manage an existing subscription. It may be a
 	// provider-created session URL or an operator-controlled URL with the
@@ -490,6 +498,9 @@ func (p *Problem) HasHeader(key string) []string {
 const (
 	CodeProjectEnvironmentApprovalRequired = "project_environment_approval_required"
 	CodeProjectEnvironmentApprovalInvalid  = "project_environment_approval_invalid"
+	CodePromotionBackupRequired            = "promotion_backup_required"
+	CodePromotionBackupUnavailable         = "promotion_backup_evidence_unavailable"
+	CodePromotionBackupPolicyChanged       = "promotion_backup_policy_changed"
 	CodePlanLimitApps                      = "plan_limit_apps"
 	CodePlanLimitDeveloperApps             = "plan_limit_developer_apps"
 	CodePlanLimitDeveloperLease            = "plan_limit_developer_lease"
@@ -818,8 +829,12 @@ const (
 	CodeUndeclaredRoute = "undeclared_route"
 	// CodeDeclaredRoutePolicyUnavailable is a fail-closed 503 used when the
 	// gateway cannot load or compile the contract required by an enabled app.
-	CodeDeclaredRoutePolicyUnavailable  = "declared_route_policy_unavailable"
-	CodeValidation                      = "validation_failed"
+	CodeDeclaredRoutePolicyUnavailable = "declared_route_policy_unavailable"
+	CodeValidation                     = "validation_failed"
+	// CodeAuthAppBindingRequired refuses a deploy of an app created for
+	// Gregale Auth that holds no ready auth database binding
+	// (ADR-20261206194000).
+	CodeAuthAppBindingRequired          = "auth_app_binding_required"
 	CodeAppAdmissionUnavailable         = "app_admission_unavailable"
 	CodeDatabaseCutoverFenced           = "database_cutover_fenced"
 	CodeStoredWorkflowVersionConflict   = "stored_workflow_version_conflict"
@@ -847,6 +862,10 @@ const (
 	// edge-rule change would undo a live route split (change one of its
 	// rules, add an @app rule to its source, or decide its moved path).
 	CodeRouteSplitRuleConflict = "route_split_rule_conflict"
+	// CodeRouteSplitRouteApp (409, ADR-20261121170000 amendment 7): the
+	// app is a route split's route app, which serves only through its
+	// source app's route, so it cannot get a public TCP or UDP port.
+	CodeRouteSplitRouteApp = "route_split_route_app"
 	// CodeProjectServicesCallEachOther (409, ADR-20261104221217): deleting the
 	// project would detach services that still call each other by service
 	// name. Pass detach_services=true once they no longer do.
@@ -1102,11 +1121,12 @@ const (
 	// state, but its immutable cold-boot artifact or attestation cannot be
 	// verified. The current serving deployment is left untouched.
 	CodeRollbackTargetUnavailable = "rollback_target_unavailable"
-	// CodeRollbackCrossesRelease means release commands ran after the
-	// rollback target last served (ADR-1448). Rollback does not undo them,
-	// so the caller must acknowledge them; the problem lists them with
-	// restore points for managed PostgreSQL databases.
+	// CodeRollbackCrossesRelease lists release commands requiring approval.
+	// A code rollback leaves their changes in place. A database switch
+	// restores a copy from before them, including the replacing release.
 	CodeRollbackCrossesRelease = "rollback_crosses_release"
+	// CodeRestorePlanChanged means the reviewed database restore is stale.
+	CodeRestorePlanChanged = "restore_plan_changed"
 	// CodeProjectReleaseRollbackRequired means a graph still selects another
 	// deployment, so changing app weights cannot recover the environment.
 	CodeProjectReleaseRollbackRequired = "project_release_rollback_required"
@@ -2060,6 +2080,11 @@ const (
 	// promoted (ADR-20261129075023). The hosting receipt lists the failed
 	// checks.
 	CodeMCPBehaviorFailed = "mcp_behavior_failed"
+	// CodeMCPProbeSecretMissing means a sold MCP server's listing names a
+	// probe secret (--probe-secret) that the production deployment's
+	// environment does not hold, so the tool contract gate could not list
+	// the candidate's tools and the candidate was not promoted.
+	CodeMCPProbeSecretMissing = "mcp_probe_secret_missing"
 	// CodePromotionRolledBack means an environment promotion was rolled back
 	// and this release, the first in its environment, had no earlier release
 	// to restore, so it was retired. The release itself did not fail.
@@ -2176,10 +2201,13 @@ const (
 	// consumed its verification link.
 	CodeEmailVerificationRequired = "email_verification_required"
 	CodeVerificationLinkInvalid   = "verification_link_invalid"
-	CodePasswordTooWeak           = "password_too_weak"
-	CodeResetTokenInvalid         = "reset_token_invalid"
-	CodeResetTokenExpired         = "reset_token_expired"
-	CodeAccountExists             = "account_exists"
+	// CodeVerificationLinkOtherServer refuses a verification link mailed
+	// by another Gregale (staging vs prod), without spending its token.
+	CodeVerificationLinkOtherServer = "verification_link_other_server"
+	CodePasswordTooWeak             = "password_too_weak"
+	CodeResetTokenInvalid           = "reset_token_invalid"
+	CodeResetTokenExpired           = "reset_token_expired"
+	CodeAccountExists               = "account_exists"
 
 	// CodeOAuthProviderUnavailable is the 503 returned by the
 	// /v1/auth/{google,github}{,/callback} handlers when the
@@ -2449,7 +2477,7 @@ func StatusForCode(code string) int {
 		CodeAccountAbuseHold:
 		return http.StatusForbidden
 	case CodePlanLimitConcur, CodeQuotaExhausted, CodeAppConcurReached, CodeConcurrencyThrottled, CodeConcurrencyQueueFull, CodeExportRateLimited, CodeDeployRateLimited,
-		CodeAuthRateLimited, CodeDevDebugSessionLimit, CodeEventPublishRateLimited, CodeCronFireNowBusy, CodeAgentCallbackRateLimited,
+		CodeAuthRateLimited, CodeDevDebugSessionLimit, CodeEventPublishRateLimited, CodeCronFireNowBusy, CodeAgentCallbackRateLimited, CodeAgentWriteRateLimited, CodeAgentPaused,
 		CodeWebhookOutboxFull, CodeInboundWebhookBacklogFull, CodeInboundWebhookRateLimited:
 		return http.StatusTooManyRequests
 	case CodeSourceTooLarge, CodeInboundWebhookTooLarge:
@@ -2627,6 +2655,7 @@ func StatusForCode(code string) int {
 		CodeMCPContractBreaking,
 		CodeMCPToolScanBlocked,
 		CodeMCPBehaviorFailed,
+		CodeMCPProbeSecretMissing,
 		CodeReleaseCommandFailed,
 		CodeReleasePhaseUnavailable,
 		CodeReleaseOutcomeUncertain:
@@ -2874,6 +2903,8 @@ func StatusForCode(code string) int {
 		return http.StatusBadRequest
 	case CodeResetTokenInvalid, CodeResetTokenExpired, CodeVerificationLinkInvalid:
 		return http.StatusGone
+	case CodeVerificationLinkOtherServer:
+		return http.StatusConflict
 	// Organizations (issue #190 / IAM-6 / ADR-061). 404 for slug
 	// not-found matches the IDOR convention used by LoadApp
 	// (cross-tenant access returns 404, never 403). 422 for slug
@@ -3068,6 +3099,14 @@ func ErrPlanLimitRAM(l Limits, requestedMB int) *Problem {
 		fmt.Sprintf("%s plan caps %d MB/app; requested %d MB.", l.Plan, l.RAMMB, requestedMB)).
 		WithLimit(int64(l.RAMMB), int64(requestedMB)).
 		WithDocs(docsBase + "/plans#at-a-glance")
+}
+
+// ErrRouteSplitRouteApp refuses a public TCP or UDP port on a route split's
+// route app (ADR-20261121170000 amendment 7). kind is "TCP" or "UDP".
+func ErrRouteSplitRouteApp(slug, kind string) *Problem {
+	return NewProblem(http.StatusConflict, CodeRouteSplitRouteApp, "App serves a route of another app",
+		fmt.Sprintf("%s serves one route of another app and answers only through that app's hostnames, so it cannot get a public %s port; "+
+			"add the port to the source app, or undo the split first", slug, kind))
 }
 
 // ErrBillingEmailInUse refuses a billing email that another Gregale account or
@@ -4287,10 +4326,16 @@ const CodePlanAlertPresetsNotAllowed = "plan_alert_presets_not_allowed"
 // prose body — same shape as CodePlanAlertRuleQuota.
 const CodePlanConsumerKeyQuotaReached = "plan_consumer_key_quota_reached"
 
+// CodePlanAPIConsumerQuotaReached is returned (403) when an account on a
+// plan without API products has created as many API consumers as its plan
+// allows (api.Limits.APIConsumersPerAccount; revoked ones count).
+const CodePlanAPIConsumerQuotaReached = "plan_api_consumer_quota_reached"
+
 // CodeConsumerKeysNotAllowed is the RFC 7807 stable code returned when
-// the customer's plan is gated off the consumer_keys feature entirely
-// (Free tier today; mirrors CronLimitPerApp posture). The apid handler
-// returns 402 plan_not_allowed with this code on POST attempts.
+// the customer's plan does not include the API products built on
+// consumers and platform tenants (Free today, Limits.APIProductsAllowed;
+// ADR-20261210122852 am. 3), or has no consumer key quota at all. The
+// apid handler answers 402 with this code.
 // Why stable: mirrors CodePlanAlertRulesNotAllowed shape so SDK
 // authors can write a single switch on plan-gated codes.
 const CodeConsumerKeysNotAllowed = "consumer_keys_not_allowed"
@@ -7495,11 +7540,23 @@ func ErrPlanFeatureGated(feature string, p Plan) *Problem {
 			fmt.Sprintf("the %s plan doesn't include the AI gateway's semantic cache; upgrade to Pro or Scale to answer calls that mean the same as a cached one.", p)).
 			WithDocs(docsBase + "/plans")
 	}
+	if feature == "email" {
+		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
+			"Plan doesn't include email",
+			fmt.Sprintf("the %s plan doesn't include sending email; upgrade to Hobby or higher to send from your own domain.", p)).
+			WithDocs(docsBase + "/email")
+	}
 	if feature == "route_controls" {
 		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
 			"Plan doesn't include route controls",
 			fmt.Sprintf("the %s plan doesn't include route priorities, throttle suggestions or route lifecycle review; upgrade to Hobby or higher.", p)).
 			WithDocs(docsBase + "/plans")
+	}
+	if feature == "product_analytics" {
+		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
+			"Plan doesn't include experiments or product analytics",
+			fmt.Sprintf("the %s plan has no event quota (FlagEventsPerMonth 0), so experiments, analytics event sources, exports and saved insights have nothing to measure; flags and rollouts work on every plan. Upgrade to Hobby or higher.", p)).
+			WithDocs(docsBase + "/flags#limits")
 	}
 	if feature == "sync_invoke" {
 		return NewProblem(http.StatusPaymentRequired, CodePlanFeatureGated,
@@ -7800,6 +7857,16 @@ func ErrVerificationLinkInvalid() *Problem {
 		"Verification link no longer valid",
 		"This verification link is invalid, expired, or has already been used.").
 		WithHint("Request a new verification email, then open the latest link.").
+		WithDocs(docsBase + "/auth#email-verification")
+}
+
+// ErrVerificationLinkOtherServer refuses a link whose host is not one this
+// server mails links from. The token is not spent.
+func ErrVerificationLinkOtherServer(linkHost, ownHost string) *Problem {
+	return NewProblem(http.StatusConflict, CodeVerificationLinkOtherServer,
+		"Verification link from another Gregale",
+		fmt.Sprintf("this link is from %s, but this server sends its links from %s", linkHost, ownHost)).
+		WithHint("Sign in to the Gregale that sent the email (or set GREGALE_API_URL), then run the command again.").
 		WithDocs(docsBase + "/auth#email-verification")
 }
 

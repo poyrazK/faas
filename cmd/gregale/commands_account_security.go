@@ -2,9 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
+	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Account security and profile commands (ADR 20261107103000). Sessions,
@@ -97,8 +103,8 @@ func cmdAccountSessionsRevoke(args []string) int {
 	return 0
 }
 
-// cmdAccountEmail: `verify` mails a new verification link, `update` opens
-// the change-email form in the browser.
+// cmdAccountEmail: `verify` mails a new verification link (or, given the
+// link, confirms it), `update` opens the change-email form in the browser.
 func cmdAccountEmail(args []string) int {
 	if len(args) == 0 {
 		PrintUsage(os.Stderr, "usage: gregale account email {verify|update}", "account")
@@ -116,12 +122,34 @@ func cmdAccountEmail(args []string) int {
 }
 
 func cmdAccountEmailVerify(args []string) int {
-	if noArgs("account email verify", args) != 0 {
+	// Tokens are base64url, so one can start with "-": take it after "--",
+	// or alone when it has a token's shape (no flag looks like one).
+	afterDashes := len(args) == 2 && args[0] == "--"
+	if afterDashes {
+		args = args[1:]
+	}
+	if len(args) == 1 && !afterDashes && strings.HasPrefix(args[0], "-") && !looksLikeVerificationToken(args[0]) {
+		// A flag, not a token: -h/--help prints the command's help and
+		// anything else is an unknown flag, as on every other command.
+		err := newFlagSet("account email verify", flag.ContinueOnError).Parse(args)
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		if err == nil { // a lone "--"
+			PrintUsage(os.Stderr, "usage: gregale account email verify [LINK|TOKEN]", "account")
+		}
+		return 1
+	}
+	if len(args) > 1 {
+		PrintUsage(os.Stderr, "usage: gregale account email verify [LINK|TOKEN]", "account")
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
+	}
+	if len(args) == 1 {
+		return confirmEmailVerification(client, args[0])
 	}
 	status, err := client.ResendEmailVerification(context.Background())
 	if err != nil {
@@ -136,6 +164,88 @@ func cmdAccountEmailVerify(args []string) int {
 	}
 	PrintOK(osStdout, "Verification link sent; it is valid for 24 hours")
 	return 0
+}
+
+// confirmEmailVerification spends a mailed verification link with this
+// CLI's credentials, so an agent with only a mailbox finishes signup
+// without a browser.
+func confirmEmailVerification(client *api.Client, arg string) int {
+	token, linkHost, err := emailVerificationToken(arg)
+	if err != nil {
+		return printErr("Invalid verification link", err)
+	}
+	out, err := client.ConfirmEmailVerification(context.Background(), token, linkHost)
+	if err != nil {
+		return printErr("Could not verify your email address", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(out))
+	}
+	if out.Status == "already_verified" {
+		PrintOK(osStdout, "Your email address is already verified")
+		return 0
+	}
+	PrintOK(osStdout, "Email address %s verified", out.Email)
+	return 0
+}
+
+// emailVerificationToken accepts the whole link from the mail, its path or
+// the bare token, and returns the token and the link's host ("" without
+// one). The token only ever goes to the API the CLI uses; the server checks
+// the host, because only it knows which host its mails link to, and
+// refuses another Gregale's link unspent.
+func emailVerificationToken(arg string) (token, linkHost string, err error) {
+	arg = strings.TrimSpace(arg)
+	if !strings.Contains(arg, "/verify-email") {
+		if arg == "" || strings.ContainsAny(arg, "/?=& ") {
+			return "", "", errors.New("pass the link from the verification email, or its token")
+		}
+		token, err := verificationTokenShape(arg)
+		return token, "", err
+	}
+	isPath := strings.HasPrefix(arg, "/")
+	if !isPath && !strings.Contains(arg, "://") {
+		arg = "https://" + arg // a link shown without its scheme
+	}
+	u, err := url.Parse(arg)
+	if err != nil {
+		return "", "", fmt.Errorf("parse link: %w", err)
+	}
+	if !isPath && u.Hostname() == "" {
+		return "", "", errors.New("the link has no host; pass the whole link from the email, or its token")
+	}
+	token = strings.TrimSpace(u.Query().Get("token"))
+	if !strings.HasSuffix(u.Path, "/verify-email") || token == "" {
+		return "", "", errors.New("this is not a Gregale email verification link")
+	}
+	if token, err = verificationTokenShape(token); err != nil {
+		return "", "", err
+	}
+	return token, strings.ToLower(u.Hostname()), nil
+}
+
+// verificationTokenShape checks a token before it is sent, so a mangled
+// copy is not reported as an expired link. A token copied out of raw
+// (quoted-printable) mail keeps the "3D" of the encoded "=": that is
+// dropped.
+func verificationTokenShape(token string) (string, error) {
+	if looksLikeVerificationToken(token) {
+		return token, nil
+	}
+	if trimmed := strings.TrimPrefix(token, "3D"); trimmed != token && looksLikeVerificationToken(trimmed) {
+		return trimmed, nil
+	}
+	return "", errors.New(`the token is incomplete or altered; copy the link from the decoded email (in raw quoted-printable mail "=3D" stands for "=" and a line ending in "=" continues on the next line)`)
+}
+
+// looksLikeVerificationToken matches the mailed token: unpadded base64url of
+// api.EmailVerificationTokenBytes bytes.
+func looksLikeVerificationToken(s string) bool {
+	if len(s) != base64.RawURLEncoding.EncodedLen(api.EmailVerificationTokenBytes) {
+		return false
+	}
+	_, err := base64.RawURLEncoding.DecodeString(s)
+	return err == nil
 }
 
 func cmdAccountPassword(args []string) int {

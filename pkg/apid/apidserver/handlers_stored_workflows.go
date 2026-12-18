@@ -539,6 +539,9 @@ func (s *server) validateStoredWorkflow(w http.ResponseWriter, r *http.Request, 
 }
 func (s *server) checkStoredWorkflowDefinition(ctx context.Context, appID string, spec api.WorkflowSpec, plan api.Plan) ([]string, error) {
 	order, err := api.ValidateWorkflowDAG(spec, plan)
+	if err == nil {
+		err = api.ValidateWorkflowAuthoredPaths(spec)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", state.ErrStoredWorkflowInvalid, err)
 	}

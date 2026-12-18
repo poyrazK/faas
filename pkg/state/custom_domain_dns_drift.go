@@ -61,7 +61,7 @@ func (m *MemStore) MarkCustomDomainDNSDrifted(ctx context.Context, domain string
 		d.VerificationAttempts = 0
 		d.VerificationExpiresAt = d.VerificationNextCheckAt.Add(7 * 24 * time.Hour)
 	}
-	m.domains[domain] = d
+	m.putCustomDomainLocked(domain, d)
 	return transitioned, nil
 }
 

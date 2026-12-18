@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from faas_sdk import (
+from gregale import (
     FaaSClient,
     SourceUploadCheckpoint,
     SourceUploadError,
@@ -19,8 +19,8 @@ from faas_sdk import (
     load_source_upload_checkpoint,
     save_source_upload_checkpoint,
 )
-from faas_sdk.models.upload_deploy_options import UploadDeployOptions
-from faas_sdk.preview import FaaSClient as PreviewClient
+from gregale.models.upload_deploy_options import UploadDeployOptions
+from gregale.preview import FaaSClient as PreviewClient
 
 SDK = Path(__file__).resolve().parents[1]
 CONTRACT = SDK / "request-contracts/source-uploads.json"
@@ -288,7 +288,7 @@ async def test_shared_source_upload_contract(tmp_path, factory, case):
 def checkpoint():
     import hashlib
 
-    from faas_sdk._source_upload import _options_hash
+    from gregale._source_upload import _options_hash
 
     return SourceUploadCheckpoint(
         1,
@@ -499,9 +499,9 @@ async def test_native_http_concurrent_accounts_and_checkpoint_ownership(tmp_path
 async def test_generated_binary_append_preserves_wire_bytes_and_header(preview, kind):
     from io import BytesIO
 
-    from faas_sdk.api.uploads import append_upload
-    from faas_sdk.preview.api.uploads import append_upload as preview_append
-    from faas_sdk.types import File
+    from gregale.api.uploads import append_upload
+    from gregale.preview.api.uploads import append_upload as preview_append
+    from gregale.types import File
 
     module = preview_append if preview else append_upload
     raw = b"\x00\xff\x80archive"
@@ -532,7 +532,7 @@ def test_binary_generator_adaptation_is_idempotent_and_fail_closed(tmp_path):
     generator = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(generator)
     for prefix in ("", "preview/"):
-        source = SDK / "faas_sdk" / prefix / "api/uploads/append_upload.py"
+        source = SDK / "gregale" / prefix / "api/uploads/append_upload.py"
         target = tmp_path / prefix / "api/uploads/append_upload.py"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(source.read_bytes())

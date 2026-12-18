@@ -18,10 +18,10 @@ func RecipientEvidence(address string) string {
 }
 func RecipientEvidenceID(k Key) string { return k.ID() + "/recipient/v1" }
 func ValidRecoveryRequest(r api.ProductEmailRecoveryRequest) bool {
-	return canonicalID(r.ID) && r.ExpectedVersion > 0 && r.ExpectedVersion < api.ProductControlNotificationMaxUpdates && r.ExpectedGeneration > 0 && r.ExpectedGeneration < api.ProductControlNotificationMaxUpdates && r.WorkOutcomes != nil && r.HelpReplies != nil && (*r.WorkOutcomes || *r.HelpReplies)
+	return canonicalID(r.ID) && r.ExpectedVersion > 0 && r.ExpectedVersion < api.ProductControlNotificationMaxUpdates && r.ExpectedGeneration > 0 && r.ExpectedGeneration < api.ProductControlNotificationMaxUpdates && r.WorkOutcomes != nil && r.HelpReplies != nil && (*r.WorkOutcomes || *r.HelpReplies || r.BillingNotices != nil && *r.BillingNotices)
 }
 func MatchesRecovery(v api.ProductEmailRecoveryReceipt, r api.ProductEmailRecoveryRequest) bool {
-	return ValidRecoveryRequest(r) && v.ID == r.ID && v.ExpectedVersion == r.ExpectedVersion && v.PreviousGeneration == r.ExpectedGeneration && v.WorkOutcomes == *r.WorkOutcomes && v.HelpReplies == *r.HelpReplies
+	return ValidRecoveryRequest(r) && v.ID == r.ID && v.ExpectedVersion == r.ExpectedVersion && v.PreviousGeneration == r.ExpectedGeneration && v.WorkOutcomes == *r.WorkOutcomes && v.HelpReplies == *r.HelpReplies && v.BillingNotices == (r.BillingNotices != nil && *r.BillingNotices)
 }
 func RecoveryBlocked(s Subscription) string {
 	switch s.PauseReason {
@@ -44,7 +44,7 @@ func recovered(old, next Subscription, r api.ProductEmailRecoveryRequest, now ti
 	if old.ID() != next.ID() || old.Version != r.ExpectedVersion || old.Generation != r.ExpectedGeneration || RecoveryBlocked(old) != "verified_replacement_required" {
 		return next, v, ErrConflict
 	}
-	next.Work, next.Help = *r.WorkOutcomes, *r.HelpReplies
+	next.Work, next.Help, next.Billing = *r.WorkOutcomes, *r.HelpReplies, r.BillingNotices != nil && *r.BillingNotices
 	next, err := update(old, next, r.ExpectedVersion, now)
 	if err != nil {
 		return next, v, err
@@ -52,7 +52,11 @@ func recovered(old, next Subscription, r api.ProductEmailRecoveryRequest, now ti
 	next.Generation = old.Generation + 1
 	next.PauseReason, next.PausedAt, next.PauseRecipient = "", time.Time{}, []byte{}
 	next.WorkSince, next.HelpSince, next.Cursor = now, now, ""
-	v = api.ProductEmailRecoveryReceipt{ID: r.ID, RecipientID: old.ID(), TenantID: old.TenantID, ExpectedVersion: old.Version, PreviousGeneration: old.Generation, Version: next.Version, Generation: next.Generation, WorkOutcomes: next.Work, HelpReplies: next.Help, RecoveredAt: now}
+	next.BillingSince = time.Time{}
+	if next.Billing {
+		next.BillingSince = now
+	}
+	v = api.ProductEmailRecoveryReceipt{ID: r.ID, RecipientID: old.ID(), TenantID: old.TenantID, ExpectedVersion: old.Version, PreviousGeneration: old.Generation, Version: next.Version, Generation: next.Generation, WorkOutcomes: next.Work, HelpReplies: next.Help, BillingNotices: next.Billing, RecoveredAt: now}
 	return next, v, nil
 }
 func recoveryScopeHash(s OwnerScope, recipient string) string {
@@ -96,7 +100,7 @@ func ValidateRecoveryPage(p api.ProductEmailRecoveryPage, tenant, cursor string)
 		return ErrConflict
 	}
 	for _, v := range p.Receipts {
-		if !canonicalID(v.ID) || !canonicalID(v.RecipientID) || !canonicalID(v.TenantID) || tenant != "" && v.TenantID != tenant || p.RecipientID != "" && v.RecipientID != p.RecipientID || v.ExpectedVersion < 1 || v.Version != v.ExpectedVersion+1 || v.PreviousGeneration < 1 || v.Generation != v.PreviousGeneration+1 || v.Generation > api.ProductControlNotificationMaxUpdates || v.Version > api.ProductControlNotificationMaxUpdates || (!v.WorkOutcomes && !v.HelpReplies) || !v.RecoveredAt.After(p.WindowStart) || v.RecoveredAt.After(p.ObservedAt) {
+		if !canonicalID(v.ID) || !canonicalID(v.RecipientID) || !canonicalID(v.TenantID) || tenant != "" && v.TenantID != tenant || p.RecipientID != "" && v.RecipientID != p.RecipientID || v.ExpectedVersion < 1 || v.Version != v.ExpectedVersion+1 || v.PreviousGeneration < 1 || v.Generation != v.PreviousGeneration+1 || v.Generation > api.ProductControlNotificationMaxUpdates || v.Version > api.ProductControlNotificationMaxUpdates || (!v.WorkOutcomes && !v.HelpReplies && !v.BillingNotices) || !v.RecoveredAt.After(p.WindowStart) || v.RecoveredAt.After(p.ObservedAt) {
 			return ErrConflict
 		}
 		if before.ID != "" && (v.RecoveredAt.After(before.At) || v.RecoveredAt.Equal(before.At) && v.ID >= before.ID) {

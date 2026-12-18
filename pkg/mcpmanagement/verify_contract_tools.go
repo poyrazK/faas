@@ -26,7 +26,7 @@ type planVerifyContractArgs struct {
 	Op       string         `json:"op" jsonschema:"set or delete"`
 	YAML     string         `json:"yaml,omitempty" jsonschema:"gregale.verify.yaml text for set"`
 	Contract map[string]any `json:"contract,omitempty" jsonschema:"The contract as a JSON object for set"`
-	Reason   string         `json:"reason" jsonschema:"Reviewable reason; at most 280 characters"`
+	Reason   string         `json:"reason" jsonschema:"Reason, up to 280 characters"`
 }
 
 // verifyContractChange is the stored plan request.

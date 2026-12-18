@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/oci"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/wire"
@@ -155,6 +156,12 @@ func (h *Handler) ensureDeploymentRuntimeBaseForDeployment(ctx context.Context, 
 		// Source container apps retain their OCI entrypoint and minimal base,
 		// including legacy rows carrying a function runtime from older clients.
 		_, app.Runtime = state.SourceBuildRootfsKind(app, dep)
+		if app.Runtime == "" && api.IsUpstreamBaseRuntime(dep.RuntimeBase) {
+			// A local OCI image split over an upstream base boots that base
+			// as drive0 (ADR-20261205152258 amendment 2); it is not a runner
+			// runtime.
+			return h.ensureAssignedUpstreamBase(ctx, dep.RuntimeBase, oci.ImageArchitecture)
+		}
 		if app.Runtime == "" && dep.RuntimeBase != "" {
 			// The layer was built for a shared runner base, which schedd
 			// boots as drive0 (ADR-1500, H10-140).

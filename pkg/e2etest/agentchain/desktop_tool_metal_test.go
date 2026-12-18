@@ -34,6 +34,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -274,6 +276,18 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		"FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local", "FAAS_VMMD_AGENT_RUNS=1",
 		"FAAS_SCHEDD_SANDBOXES=1", "FAAS_SCHEDD_SANDBOX_BASES=desktop", "FAAS_SCHEDD_SANDBOX_BASE_NODES=default-local",
 		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1")
+	// FAAS_E2E_DESKTOP_WARM=1 measures the warm path: the first desktop
+	// cold-boots, schedd captures its shape once it closes, and the second
+	// open restores that capture.
+	warm := os.Getenv("FAAS_E2E_DESKTOP_WARM") == "1"
+	if warm {
+		// vmmd writes captures under the store's snap/, which a fresh
+		// local store lacks.
+		if err := os.MkdirAll(filepath.Join(root, "snap"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		env = append(env, "FAAS_SCHEDD_SANDBOX_SNAPSHOTS=1")
+	}
 	pool := pgtest.OpenMigrated(t)
 	h := e2etest.Start(t, pool, e2etest.APID|e2etest.Schedd|e2etest.VMMD|e2etest.GatewaySynthStub|e2etest.Agentd, env...)
 	defer func() {
@@ -307,6 +321,7 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	}
 	t.Logf("desktop %s open with a %d-byte screenshot after %s", open.SessionID, len(image), time.Since(opened).Round(time.Millisecond))
 	session := open.SessionID
+	logStartTimeline(t, ctx, d, session)
 	steps := []map[string]any{
 		{"action": "launch", "app": "mousepad"},
 		{"action": "type", "text": "first line\nsecond line"},
@@ -358,6 +373,9 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		serveDesktopBridge(t, ctx, d, addr)
 		return
 	}
+	if warm {
+		waitWarmCapture(t, root, 5*time.Minute)
+	}
 	// The node runs the next session from the same cached drives.
 	opened = time.Now()
 	text, _, err = d.call(ctx, map[string]any{"action": "open", "resolution": "1280x800"}, 6*time.Minute)
@@ -366,9 +384,101 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		t.Fatalf("open a second desktop after the first closed: %v %s", err, text)
 	}
 	t.Logf("second desktop %s open after %s", open.SessionID, time.Since(opened).Round(time.Millisecond))
+	logStartTimeline(t, ctx, d, open.SessionID)
 	if text, _, err := d.call(ctx, map[string]any{"action": "close", "session_id": open.SessionID}, time.Minute); err != nil || !strings.Contains(text, `"closed":true`) {
 		t.Fatalf("close the second desktop: %v %s", err, text)
 	}
+}
+
+// logStartTimeline logs the guest's desktop start steps (gregale-desktop's
+// timeline: seconds on the guest's monotonic clock, shown from the first).
+func logStartTimeline(t *testing.T, ctx context.Context, d *desktopTool, session string) {
+	t.Helper()
+	got, err := d.exec(ctx, session, []string{"cat", "/tmp/gregale-desktop/timeline"}, false, false, 20*time.Second)
+	if err != nil || got.ExitCode != 0 {
+		t.Logf("start timeline: %v %+v", err, got)
+		return
+	}
+	t.Logf("start timeline:%s", formatTimeline(got.Stdout))
+	// Each process's CPU time so far and start, in ms since boot: what
+	// competes for the guest's vCPUs at start.
+	got, err = d.exec(ctx, session, []string{"sh", "-c", "cat /proc/[0-9]*/stat 2>/dev/null"}, false, false, 20*time.Second)
+	if err == nil {
+		t.Logf("start processes:\n%s", formatProcStats(got.Stdout))
+	}
+}
+
+// formatTimeline shows gregale-desktop's timeline lines (event, monotonic
+// seconds) as ms from the first line that parses.
+func formatTimeline(raw string) string {
+	var b strings.Builder
+	var first float64
+	found := false
+	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+		event, at, _ := strings.Cut(line, " ")
+		sec, err := strconv.ParseFloat(at, 64)
+		if err != nil || event == "" {
+			continue
+		}
+		if !found {
+			first, found = sec, true
+		}
+		fmt.Fprintf(&b, " %s=%.0fms", event, (sec-first)*1000)
+	}
+	return b.String()
+}
+
+// formatProcStats lists /proc/PID/stat lines with more than 20 ms of CPU
+// by start: name, CPU (utime+stime) and start, in ms (USER_HZ is 100). The
+// name sits between the first "(" and the last ")", and may hold spaces,
+// so the fields are counted after the last ")".
+func formatProcStats(raw string) string {
+	type proc struct {
+		name       string
+		cpu, start int
+	}
+	var procs []proc
+	for _, line := range strings.Split(raw, "\n") {
+		open, end := strings.IndexByte(line, '('), strings.LastIndexByte(line, ')')
+		if open < 0 || end < open {
+			continue
+		}
+		// After ")": state is field 3, utime 14, stime 15, starttime 22.
+		f := strings.Fields(line[end+1:])
+		if len(f) < 20 {
+			continue
+		}
+		utime, err1 := strconv.Atoi(f[11])
+		stime, err2 := strconv.Atoi(f[12])
+		start, err3 := strconv.Atoi(f[19])
+		if err1 != nil || err2 != nil || err3 != nil || utime+stime <= 2 {
+			continue
+		}
+		procs = append(procs, proc{line[open+1 : end], (utime + stime) * 10, start * 10})
+	}
+	sort.Slice(procs, func(i, j int) bool { return procs[i].start < procs[j].start })
+	var b strings.Builder
+	for _, p := range procs {
+		fmt.Fprintf(&b, "  %s cpu=%dms at=%dms\n", p.name, p.cpu, p.start)
+	}
+	return b.String()
+}
+
+// waitWarmCapture waits for schedd's capture of the desktop shape to land
+// in local storage, then a moment more for schedd to record it.
+func waitWarmCapture(t *testing.T, root string, within time.Duration) {
+	t.Helper()
+	started := time.Now()
+	for time.Since(started) < within {
+		mems, _ := filepath.Glob(filepath.Join(root, "snap", "sandbox-preset", "captures", "*", "v2", "mem"))
+		if len(mems) > 0 {
+			time.Sleep(5 * time.Second)
+			t.Logf("warm desktop captured after %s", time.Since(started).Round(time.Second))
+			return
+		}
+		time.Sleep(2 * time.Second)
+	}
+	t.Fatalf("no warm desktop capture under %s within %s", root, within)
 }
 
 // ageKeyEnv gives the daemons host and fleet age keys, as production

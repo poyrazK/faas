@@ -5,11 +5,31 @@
 -- ADR-076 webhook ledger, earlier migrations). This file never executes against a database.
 CREATE TABLE accounts (
  id uuid NOT NULL,
- plan text NOT NULL
+ plan text NOT NULL,
+ status text NOT NULL,
+ abuse_hold_at timestamptz
 );
 CREATE TABLE orgs (
  id uuid NOT NULL,
+ personal_org boolean NOT NULL,
+ personal_owner_account_id uuid,
+ deleted_pending boolean NOT NULL,
  plan text NOT NULL
+);
+CREATE TABLE api_keys (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ org_id uuid NOT NULL,
+ scopes text[] NOT NULL,
+ label text,
+ status text NOT NULL,
+ expires_at timestamptz
+);
+CREATE TABLE runtime_config_entries (
+ config_key text NOT NULL,
+ scope text NOT NULL,
+ scope_id text NOT NULL,
+ effective_value jsonb
 );
 CREATE TABLE notification_channels (
  id uuid NOT NULL,
@@ -248,6 +268,13 @@ CREATE TABLE sandbox_sessions (
  lease_expires_at timestamptz,
  node_id text,
  placed_node_id text CHECK (placed_node_id IS NULL OR (char_length(placed_node_id) >= 1 AND char_length(placed_node_id) <= 128)),
+ placed_instance_id text,
+ requires_app_read boolean NOT NULL DEFAULT false,
+ pinned_template_rootfs_key text,
+ pinned_registry_rootfs_key text,
+ pinned_template_start_cmd text,
+ pinned_template_ready_cmd text,
+ pinned_template_ready_timeout_s integer,
  instance_id text,
  close_requested_at timestamptz,
  last_activity_at timestamptz NOT NULL DEFAULT now(),
@@ -256,6 +283,10 @@ CREATE TABLE sandbox_sessions (
  closed_at timestamptz,
  workspace_snapshot_id uuid,
  template_id uuid,
+ template_build_id uuid,
+ template_start_cmd text,
+ template_ready_cmd text,
+ template_ready_timeout_s integer,
  browser_profile_id uuid,
  browser_profile_mode text,
  image_ref text,
@@ -274,6 +305,8 @@ CREATE TABLE sandbox_sessions (
  fork_capture_id uuid,
  fork_requested_at timestamptz,
  fork_local_refused_at timestamptz,
+ checkpoint_requested_at timestamptz,
+ checkpoint_id uuid,
  pause_requested_at timestamptz,
  resume_requested_at timestamptz,
  paused_at timestamptz,
@@ -294,7 +327,38 @@ CREATE TABLE sandbox_sessions (
  viewport_scale double precision,
  viewport_mobile boolean,
  user_agent text,
- browser_capture_bodies boolean NOT NULL DEFAULT false
+ browser_capture_bodies boolean NOT NULL DEFAULT false,
+ browser_dialogs text CHECK (browser_dialogs IS NULL OR browser_dialogs IN ('accept', 'dismiss', 'leave')),
+ browser_request_rules jsonb,
+ browser_request_rules_revision bigint NOT NULL DEFAULT 0,
+ browser_request_rules_applied bigint NOT NULL DEFAULT 0,
+ credentials_sealed bytea CHECK (credentials_sealed IS NULL OR octet_length(credentials_sealed) BETWEEN 1 AND 262144),
+ credentials_set uuid,
+ credentials jsonb CHECK (credentials IS NULL OR jsonb_typeof(credentials) = 'array'),
+ docker boolean NOT NULL DEFAULT false,
+ created_by_key_id uuid,
+ created_by_run_token_id uuid,
+ network_revision bigint NOT NULL DEFAULT 0,
+ network_applied_revision bigint NOT NULL DEFAULT 0,
+ network_live_update boolean NOT NULL DEFAULT false,
+ network_credentials_update boolean NOT NULL DEFAULT false,
+ network_live_lease text,
+ CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
+);
+
+CREATE TABLE sandbox_session_budget_charges (
+ sandbox_id uuid PRIMARY KEY,
+ key_id uuid NOT NULL,
+ charged_millicents bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE agent_sandbox_spend (
+ key_id uuid NOT NULL,
+ month date NOT NULL,
+ spent_millicents bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (key_id, month)
 );
 
 CREATE TABLE sandbox_session_captures (
@@ -314,14 +378,42 @@ CREATE TABLE sandbox_session_captures (
  state text NOT NULL DEFAULT 'live',
  created_at timestamptz NOT NULL DEFAULT now(),
  consumed_at timestamptz,
- checked_at timestamptz
+ checked_at timestamptz,
+ delta_base uuid,
+ delta_depth smallint NOT NULL DEFAULT 0
 );
+CREATE TABLE sandbox_checkpoints (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ source_session_id uuid NOT NULL,
+ capture_id uuid,
+ state text NOT NULL DEFAULT 'saving',
+ outcome_code text,
+ outcome_message text,
+ labels jsonb NOT NULL DEFAULT '{}',
+ kind text NOT NULL,
+ preset text NOT NULL,
+ ram_mb integer NOT NULL,
+ vcpu smallint,
+ network_mode text NOT NULL,
+ volume_gb integer,
+ browser boolean NOT NULL DEFAULT false,
+ docker boolean NOT NULL DEFAULT false,
+ image_ref text,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ ready_at timestamptz,
+ deleted_at timestamptz
+);
+CREATE UNIQUE INDEX sandbox_checkpoints_name ON sandbox_checkpoints (account_id, name) WHERE deleted_at IS NULL;
 CREATE TABLE sandbox_volumes (
  session_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
  node_id text NOT NULL,
  size_gb integer NOT NULL,
  latest_backup_id uuid,
+ node_copy_deleted_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -339,6 +431,60 @@ CREATE TABLE sandbox_volume_backups (
  deleted_at timestamptz
 );
 
+CREATE TABLE sandbox_named_volumes (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ size_gb integer NOT NULL,
+ node_id text,
+ writer_session_id uuid,
+ version_requested_at timestamptz,
+ latest_version_id uuid,
+ copy_from_version_id uuid,
+ labels jsonb NOT NULL DEFAULT '{}',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ deleted_at timestamptz
+);
+CREATE UNIQUE INDEX sandbox_named_volumes_name ON sandbox_named_volumes (account_id, name) WHERE deleted_at IS NULL;
+CREATE TABLE sandbox_named_volume_versions (
+ id uuid PRIMARY KEY,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ session_id uuid,
+ node_id text NOT NULL,
+ reason text NOT NULL,
+ state text NOT NULL,
+ size_bytes bigint NOT NULL DEFAULT 0,
+ data_chunks integer NOT NULL DEFAULT 0,
+ uploaded_bytes bigint NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ stored_at timestamptz,
+ deleted_at timestamptz
+);
+CREATE TABLE sandbox_checkpoint_volumes (
+ checkpoint_id uuid NOT NULL,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ version_id uuid NOT NULL,
+ mount_path text NOT NULL,
+ position smallint NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (checkpoint_id, volume_id)
+);
+CREATE TABLE sandbox_session_volume_attachments (
+ session_id uuid NOT NULL,
+ volume_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ mode text NOT NULL,
+ version_id uuid,
+ mount_path text NOT NULL,
+ position smallint NOT NULL,
+ pause_version_missing_at timestamptz,
+ older_version_accepted_at timestamptz,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (session_id, volume_id)
+);
 CREATE TABLE sandbox_storage_hours (
  account_id uuid NOT NULL,
  hour timestamptz NOT NULL,
@@ -349,6 +495,35 @@ CREATE TABLE sandbox_storage_hours (
  browser_profile_bytes bigint NOT NULL DEFAULT 0 CHECK (browser_profile_bytes >= 0),
  browser_recording_bytes bigint NOT NULL DEFAULT 0 CHECK (browser_recording_bytes >= 0),
  PRIMARY KEY (account_id, hour)
+);
+CREATE TABLE sandbox_storage_sweeps (
+ hour timestamptz PRIMARY KEY,
+ swept_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE sandbox_storage_billing_progress (
+ provider text NOT NULL,
+ account_id uuid NOT NULL,
+ period_start timestamptz NOT NULL,
+ mode text NOT NULL,
+ delivered_millicents bigint NOT NULL,
+ pending_millicents bigint NOT NULL,
+ pending_fixed boolean NOT NULL,
+ closed_at timestamptz,
+ version bigint NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (provider, account_id, period_start, mode)
+);
+CREATE TABLE sandbox_storage_billing_periods (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ period_start timestamptz NOT NULL,
+ period_end timestamptz NOT NULL,
+ stored_byte_hours bigint NOT NULL,
+ included_byte_hours bigint NOT NULL,
+ millicents_per_gib_month bigint NOT NULL,
+ storage_millicents bigint NOT NULL,
+ finalized_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE (account_id, period_start)
 );
 CREATE TABLE agent_sandbox_task_calls (
  sandbox_id uuid PRIMARY KEY,
@@ -380,6 +555,74 @@ CREATE TABLE sandbox_actions (
  delivered_at timestamptz,
  screenshot_key text,
  screenshot_bytes bigint
+);
+-- ADR-20261210083758 §3 (migration 20261211163609100).
+CREATE TABLE sandbox_extractions (
+ action_id uuid PRIMARY KEY,
+ session_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ integration_id uuid NOT NULL,
+ model text NOT NULL,
+ schema jsonb NOT NULL,
+ instruction text NOT NULL DEFAULT '',
+ page_url text NOT NULL,
+ page_title text NOT NULL DEFAULT '',
+ page_text text NOT NULL,
+ page_truncated boolean NOT NULL DEFAULT false,
+ state text NOT NULL DEFAULT 'pending',
+ claimed_at timestamptz,
+ data jsonb,
+ error_code text,
+ error_detail text,
+ ai_request_id text,
+ input_tokens bigint NOT NULL DEFAULT 0,
+ output_tokens bigint NOT NULL DEFAULT 0,
+ calls integer NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz
+);
+-- ADR-20261215080439 §1–§7 (migration 20261216191258100).
+CREATE TABLE sandbox_desktop_runs (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ session_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ idempotency_key text NOT NULL,
+ goal text NOT NULL,
+ integration_id uuid NOT NULL,
+ model text NOT NULL,
+ schema jsonb,
+ max_steps integer NOT NULL,
+ typed_credentials jsonb NOT NULL DEFAULT '[]'::jsonb,
+ steps integer NOT NULL DEFAULT 0,
+ state text NOT NULL DEFAULT 'queued',
+ claimed_at timestamptz,
+ help_reason text,
+ help_asked_at timestamptz,
+ answer text,
+ data jsonb,
+ error_code text,
+ error_detail text,
+ calls integer NOT NULL DEFAULT 0,
+ input_tokens bigint NOT NULL DEFAULT 0,
+ output_tokens bigint NOT NULL DEFAULT 0,
+ cache_read_tokens bigint NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz,
+ CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
+);
+CREATE TABLE sandbox_desktop_run_steps (
+ run_id uuid NOT NULL,
+ n integer NOT NULL,
+ content jsonb NOT NULL,
+ results jsonb,
+ note text NOT NULL DEFAULT '',
+ ai_request_id text,
+ input_tokens bigint NOT NULL DEFAULT 0,
+ output_tokens bigint NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ acted_at timestamptz,
+ PRIMARY KEY (run_id, n)
 );
 CREATE TABLE sandbox_session_usage (
  sandbox_id uuid PRIMARY KEY,
@@ -415,6 +658,16 @@ CREATE TABLE sandbox_session_domains (
  first_seen timestamptz NOT NULL,
  PRIMARY KEY (sandbox_id, refused, domain)
 );
+-- Shared idempotency receipts (00001_init.sql).
+CREATE TABLE idempotency_keys (
+    key text NOT NULL,
+    account_id uuid NOT NULL,
+    response_status integer NOT NULL,
+    response_body bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, key)
+);
+
 CREATE TABLE sandbox_workspace_snapshots (
  id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
@@ -427,9 +680,14 @@ CREATE TABLE sandbox_workspace_snapshots (
  expires_at timestamptz NOT NULL,
  delete_requested_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now(),
- ready_at timestamptz
+ ready_at timestamptz,
+ requires_app_read boolean NOT NULL DEFAULT false,
+ unpacked_bytes bigint
 );
+CREATE INDEX sandbox_workspace_sources_digest_idx ON sandbox_workspace_snapshots (account_id, sha256)
+ WHERE sandbox_id = '00000000-0000-0000-0000-000000000000'::uuid AND delete_requested_at IS NULL;
 CREATE TABLE sandbox_browser_profiles (
+ requires_app_read boolean NOT NULL DEFAULT false,
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  account_id uuid NOT NULL,
  name text NOT NULL,
@@ -514,7 +772,9 @@ CREATE TABLE sandbox_browser_challenges (
  last_error text,
  created_at timestamptz NOT NULL DEFAULT now(),
  channels_notified_at timestamptz,
- channels_delivered boolean NOT NULL DEFAULT false
+ channels_delivered boolean NOT NULL DEFAULT false,
+ kind text NOT NULL DEFAULT 'captcha',
+ reason text
 );
 CREATE TABLE sandbox_browser_challenge_channels (
  account_id uuid NOT NULL,
@@ -535,6 +795,7 @@ CREATE TABLE jobs (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
  status text NOT NULL,
+ image_ref text,
  image_storage_key text,
  image_materialization_status text NOT NULL,
  image_materialization_error text
@@ -542,6 +803,9 @@ CREATE TABLE jobs (
 CREATE TABLE apps (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
+ org_id uuid,
+ project_id uuid,
+ preview_of_slug text,
  slug text NOT NULL,
  status text NOT NULL,
  sandbox_template boolean NOT NULL DEFAULT false
@@ -552,7 +816,12 @@ CREATE TABLE deployments (
  status text NOT NULL,
  error text,
  rootfs_key text NOT NULL DEFAULT '',
+ deleted_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE layer_artifact_retention (
+ storage_key text PRIMARY KEY,
+ state text NOT NULL
 );
 CREATE TABLE sandbox_templates (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -584,4 +853,397 @@ CREATE TABLE agent_run_approval_decisions (
  note text NOT NULL DEFAULT '',
  decided_by text NOT NULL DEFAULT '',
  decided_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE project_environments (
+ id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ slug text NOT NULL
+);
+
+CREATE TABLE sandbox_job_secrets (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ environment_id uuid NOT NULL REFERENCES project_environments(id) ON DELETE CASCADE,
+ key text NOT NULL,
+ ciphertext bytea NOT NULL,
+ version bigint NOT NULL DEFAULT 1,
+ UNIQUE (environment_id, key)
+);
+
+CREATE TABLE sandbox_jobs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    sandbox_id uuid NOT NULL UNIQUE REFERENCES sandbox_sessions(id) ON DELETE CASCADE,
+    idempotency_key text NOT NULL CHECK (octet_length(idempotency_key) BETWEEN 1 AND 128),
+    request jsonb NOT NULL,
+    progress jsonb NOT NULL DEFAULT '{}',
+    state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'ready', 'starting', 'running', 'archiving', 'saving_archive', 'closing', 'succeeded', 'failed', 'cancelled')),
+    cancel_requested boolean NOT NULL DEFAULT false,
+    lease_token text,
+    lease_until timestamptz,
+    next_at timestamptz NOT NULL DEFAULT now(),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL,
+    UNIQUE (account_id, idempotency_key),
+    CHECK ((lease_token IS NULL) = (lease_until IS NULL))
+);
+
+CREATE INDEX sandbox_jobs_history_idx ON sandbox_jobs (account_id, created_at DESC, id DESC);
+CREATE INDEX sandbox_jobs_runnable_idx ON sandbox_jobs (next_at, id)
+    WHERE state NOT IN ('succeeded', 'failed', 'cancelled');
+CREATE INDEX sandbox_jobs_expiry_idx ON sandbox_jobs (expires_at)
+    WHERE state IN ('succeeded', 'failed', 'cancelled');
+
+CREATE TABLE sandbox_cli_apps (
+ sandbox_id uuid PRIMARY KEY,
+ app_id uuid NOT NULL,
+ issuer_key_id uuid,
+ issued_by_account_session boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE agent_event_webhooks (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL CHECK (char_length(thread_id) BETWEEN 1 AND 64),
+    tool_call_id text NOT NULL CHECK (char_length(tool_call_id) BETWEEN 1 AND 512),
+    source text NOT NULL CHECK (source IN ('web-watch', 'external')),
+    issued_at timestamptz NOT NULL,
+    issuer_org text NOT NULL DEFAULT '',
+    issuer_account text NOT NULL DEFAULT '',
+    issuer_revision bigint NOT NULL DEFAULT 0,
+    expires_at timestamptz NOT NULL CHECK (expires_at > issued_at)
+);
+
+CREATE TABLE agent_event_subscriptions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    webhook_id uuid NOT NULL,
+    tool_call_id text NOT NULL CHECK (char_length(tool_call_id) BETWEEN 1 AND 512),
+    event_type text NOT NULL CHECK (char_length(event_type) BETWEEN 1 AND 64),
+    watch_id text NOT NULL DEFAULT '' CHECK (char_length(watch_id) <= 36),
+    created_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL CHECK (expires_at > created_at),
+    cancelled_at timestamptz
+);
+
+CREATE TABLE agent_webhook_receipts (
+    webhook_id uuid NOT NULL,
+    event_id text NOT NULL CHECK (char_length(event_id) BETWEEN 1 AND 128),
+    subscription_id uuid NOT NULL,
+    received_at timestamptz NOT NULL,
+    event_body bytea NOT NULL CHECK (octet_length(event_body) BETWEEN 1 AND 3072),
+    delivered_at timestamptz,
+    PRIMARY KEY(webhook_id, event_id)
+);
+
+CREATE TABLE managed_realtime_endpoints (
+    id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, enabled boolean NOT NULL, slug text
+);
+
+CREATE TABLE scenario_test_action_policies (app_id uuid NOT NULL);
+
+CREATE TABLE managed_realtime_consumer_groups (
+    endpoint_id uuid NOT NULL, channel text NOT NULL, ordering_metadata_key text NOT NULL,
+    paused_at timestamptz, draining boolean NOT NULL
+);
+
+CREATE TABLE agent_platform_subscriptions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    inbox_app_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    org_id uuid,
+    thread_id text NOT NULL CHECK (char_length(thread_id) BETWEEN 1 AND 64),
+    tool_call_id text NOT NULL CHECK (char_length(tool_call_id) BETWEEN 1 AND 512),
+    source text NOT NULL,
+    event_type text NOT NULL,
+    issued_at timestamptz NOT NULL,
+    issuer_org text NOT NULL DEFAULT '',
+    issuer_account text NOT NULL DEFAULT '',
+    issuer_revision bigint NOT NULL DEFAULT 0,
+    expires_at timestamptz NOT NULL,
+    cancelled_at timestamptz,
+    UNIQUE (endpoint_id, thread_id, tool_call_id)
+);
+
+CREATE TABLE agent_platform_receipts (
+    subscription_id uuid NOT NULL,
+    event_id text NOT NULL,
+    event_body bytea NOT NULL,
+    received_at timestamptz NOT NULL,
+    next_attempt_at timestamptz NOT NULL,
+    attempts integer NOT NULL DEFAULT 0,
+    delivered_at timestamptz,
+    PRIMARY KEY (subscription_id, event_id)
+);
+
+-- Projection of the live ownership and revocation view.
+CREATE VIEW agent_platform_current AS
+SELECT s.*, a.slug AS app_slug FROM agent_platform_subscriptions s JOIN apps a ON a.id = s.app_id;
+
+CREATE TABLE agent_handoffs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    org_id uuid,
+    sender_app_id uuid NOT NULL,
+    sender_app text NOT NULL,
+    sender_endpoint uuid NOT NULL,
+    sender_thread text NOT NULL CHECK (char_length(sender_thread) BETWEEN 1 AND 64),
+    sender_call text NOT NULL CHECK (char_length(sender_call) BETWEEN 1 AND 512),
+    sender_issued_at timestamptz NOT NULL,
+    sender_org text NOT NULL DEFAULT '',
+    sender_account text NOT NULL DEFAULT '',
+    sender_revision bigint NOT NULL DEFAULT 0,
+    recipient_app_id uuid NOT NULL,
+    recipient_app text NOT NULL,
+    recipient_endpoint uuid NOT NULL,
+    recipient_call text NOT NULL DEFAULT '',
+    recipient_issued_at timestamptz,
+    recipient_org text NOT NULL DEFAULT '',
+    recipient_account text NOT NULL DEFAULT '',
+    recipient_revision bigint NOT NULL DEFAULT 0,
+    request_body bytea NOT NULL CHECK (octet_length(request_body) BETWEEN 1 AND 2304),
+    result_body bytea CHECK (octet_length(result_body) BETWEEN 1 AND 2304),
+    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','accepted','completed','cancelled','expired')),
+    created_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL CHECK (expires_at > created_at AND expires_at <= created_at + interval '24 hours'),
+    accepted_at timestamptz,
+    finished_at timestamptz,
+    next_attempt_at timestamptz,
+    UNIQUE (sender_endpoint, sender_thread, sender_call),
+    CHECK (sender_app_id <> recipient_app_id),
+    CHECK ((state IN ('completed','expired','cancelled')) = (finished_at IS NOT NULL)),
+    CHECK ((state = 'completed') = (result_body IS NOT NULL)),
+    CHECK ((accepted_at IS NOT NULL) = (recipient_issued_at IS NOT NULL AND recipient_call <> '')),
+    CHECK (state NOT IN ('accepted','completed') OR accepted_at IS NOT NULL)
+);
+
+CREATE TABLE agent_human_inputs (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    org_id uuid,
+    app_slug text NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL CHECK (char_length(thread_id) BETWEEN 1 AND 64),
+    tool_call_id text NOT NULL CHECK (octet_length(tool_call_id) BETWEEN 1 AND 512),
+    issued_at timestamptz NOT NULL,
+    issuer_org text NOT NULL,
+    issuer_account text NOT NULL,
+    issuer_revision bigint NOT NULL,
+    definition bytea NOT NULL CHECK (octet_length(definition) BETWEEN 1 AND 2624),
+    created_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL CHECK (expires_at > created_at AND expires_at <= created_at + interval '24 hours'),
+    registered boolean NOT NULL DEFAULT false,
+    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','answered','cancelled','expired')),
+    answer bytea CHECK (octet_length(answer) BETWEEN 1 AND 2144),
+    answered_by text,
+    closed_at timestamptz,
+    next_attempt_at timestamptz,
+    UNIQUE (endpoint_id, thread_id, tool_call_id),
+    CHECK ((state = 'pending') = (closed_at IS NULL)),
+    CHECK ((state = 'answered') = (answer IS NOT NULL)),
+    CHECK ((state = 'answered') = (answered_by IS NOT NULL)),
+    CHECK (state <> 'answered' OR registered)
+);
+CREATE VIEW agent_live_inputs AS SELECT id FROM agent_human_inputs;
+
+CREATE TABLE agent_resource_locks (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket bigint NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid,
+    resource text NOT NULL CHECK (resource ~ '^[a-z0-9][a-z0-9._:/-]{0,127}$'),
+    app_id uuid NOT NULL,
+    app_slug text NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL CHECK (char_length(thread_id) BETWEEN 1 AND 64),
+    tool_call_id text NOT NULL CHECK (octet_length(tool_call_id) BETWEEN 1 AND 512),
+    issued_at timestamptz NOT NULL,
+    issuer_org text NOT NULL,
+    issuer_account text NOT NULL,
+    issuer_revision bigint NOT NULL,
+    ttl_seconds integer NOT NULL CHECK (ttl_seconds BETWEEN 1 AND 3600),
+    state text NOT NULL CHECK (state IN ('waiting','held','released','expired','cancelled','timed_out','revoked')),
+    created_at timestamptz NOT NULL,
+    wait_until timestamptz NOT NULL,
+    granted_at timestamptz,
+    expires_at timestamptz,
+    closed_at timestamptz,
+    registered boolean NOT NULL DEFAULT false,
+    next_attempt_at timestamptz,
+    UNIQUE (endpoint_id,thread_id,tool_call_id),
+    CHECK (wait_until BETWEEN created_at AND created_at + interval '24 hours'),
+    CHECK ((state IN ('waiting','held')) = (closed_at IS NULL)),
+    CHECK ((granted_at IS NULL) = (expires_at IS NULL)),
+    CHECK (state <> 'held' OR granted_at IS NOT NULL),
+    CHECK (state <> 'waiting' OR granted_at IS NULL),
+    CHECK (expires_at > granted_at AND expires_at <= granted_at + interval '24 hours')
+);
+
+CREATE TABLE agent_lock_calls (
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    tool_call_id text NOT NULL,
+    account_id uuid NOT NULL,
+    issued_at timestamptz NOT NULL,
+    request_hash bytea NOT NULL,
+    result bytea NOT NULL,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (endpoint_id,thread_id,tool_call_id)
+);
+CREATE VIEW agent_lock_routes AS
+ SELECT e.id AS endpoint_id,e.account_id,e.app_id,a.org_id,a.slug AS app_slug
+ FROM managed_realtime_endpoints e JOIN apps a ON a.id=e.app_id AND a.account_id=e.account_id
+ WHERE e.enabled AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
+ AND NOT EXISTS (SELECT 1 FROM scenario_test_action_policies p WHERE p.app_id=a.id);
+CREATE VIEW agent_live_locks AS SELECT id FROM agent_resource_locks;
+
+CREATE TABLE agent_artifacts (
+    id uuid PRIMARY KEY,
+    account_id uuid NOT NULL,
+    org_id uuid,
+    app_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    issuer_org text NOT NULL,
+    issuer_account text NOT NULL,
+    issuer_revision bigint NOT NULL,
+    name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 128),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL,
+    deleted_at timestamptz,
+    sweep_after timestamptz NOT NULL
+);
+CREATE INDEX agent_artifact_owner_idx ON agent_artifacts(account_id,endpoint_id,thread_id,created_at DESC);
+CREATE INDEX agent_artifact_sweep_idx ON agent_artifacts(sweep_after);
+CREATE TABLE agent_artifact_grants (
+    artifact_id uuid NOT NULL REFERENCES agent_artifacts(id) ON DELETE CASCADE,
+    handoff_id uuid NOT NULL REFERENCES agent_handoffs(id) ON DELETE CASCADE,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    issuer_org text NOT NULL,
+    issuer_account text NOT NULL,
+    issuer_revision bigint NOT NULL,
+    tool_call_id text NOT NULL,
+    ttl_seconds integer NOT NULL CHECK (ttl_seconds BETWEEN 1 AND 86400),
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY (artifact_id,handoff_id)
+);
+CREATE INDEX agent_artifact_grant_reader_idx ON agent_artifact_grants(endpoint_id,thread_id,expires_at);
+CREATE INDEX agent_artifact_grant_handoff_idx ON agent_artifact_grants(handoff_id);
+
+-- Pin both app identities and their organization. A new callback on the
+-- same thread can read saved work after the previous callback is retired.
+CREATE VIEW agent_artifact_readers AS
+ SELECT f.id, f.endpoint_id, f.thread_id, f.issuer_org, f.issuer_account, f.issuer_revision,
+        f.expires_at, true AS owned
+ FROM agent_artifacts f
+ UNION ALL
+ SELECT f.id, g.endpoint_id, g.thread_id, g.issuer_org, g.issuer_account, g.issuer_revision,
+        g.expires_at, false AS owned
+ FROM agent_artifact_grants g JOIN agent_artifacts f ON f.id=g.artifact_id
+ JOIN agent_handoffs h ON h.id=g.handoff_id AND h.account_id=f.account_id AND h.org_id IS NOT DISTINCT FROM f.org_id
+ JOIN agent_lock_routes r ON r.endpoint_id=g.endpoint_id AND r.account_id=f.account_id
+   AND r.org_id IS NOT DISTINCT FROM f.org_id AND r.app_id IN (h.sender_app_id,h.recipient_app_id)
+ WHERE h.state IN ('accepted','completed') AND g.expires_at>now() AND h.expires_at>now();
+
+-- Projection of the owner, handoff and lease access view, ADR-20261215071800.
+CREATE VIEW agent_file_access AS
+ SELECT a.*, ''::text AS access_id, NULL::uuid AS message_id, ''::text AS direction
+ FROM agent_artifact_readers a;
+
+-- Only the stable claim-to-binding link and the current queue name are
+-- needed here. The live view checks the rest of the dependency grant.
+CREATE TABLE agent_queue_calls (id uuid NOT NULL, binding_id uuid NOT NULL);
+CREATE TABLE queue_bindings (id uuid NOT NULL, queue_name text NOT NULL);
+
+-- Projection of the live claim view from ADR-20261215140800.
+CREATE VIEW agent_dependency_artifacts AS
+ SELECT NULL::uuid AS publication_id,NULL::uuid AS producer_id,''::text AS name,
+ NULL::uuid AS artifact_id,NULL::uuid AS message_id,NULL::uuid AS claim_id,
+ NULL::uuid AS account_id,NULL::uuid AS app_id,NULL::uuid AS endpoint_id,
+ ''::text AS thread_id,''::text AS queue_name,''::text AS issuer_org,
+ ''::text AS issuer_account,0::bigint AS issuer_revision,0::int AS position_index,
+ NULL::timestamptz AS expires_at,NULL::bytea AS receipt,''::text AS access_id;
+
+CREATE VIEW agent_ready_artifacts AS
+ SELECT f.*, a.output AS receipt, r.app_slug
+ FROM agent_artifacts f
+ JOIN sandbox_actions a ON a.id=f.id AND a.account_id=f.account_id AND a.endpoint_id=f.endpoint_id AND a.thread_id=f.thread_id
+ JOIN agent_lock_routes r ON r.account_id=f.account_id AND r.endpoint_id=f.endpoint_id AND r.app_id=f.app_id
+   AND r.org_id IS NOT DISTINCT FROM f.org_id
+ WHERE a.kind='artifact_save' AND a.state='done' AND a.exit_code=0 AND f.deleted_at IS NULL AND f.expires_at>now();
+
+CREATE TABLE projects (id uuid NOT NULL, account_id uuid NOT NULL, org_id uuid NOT NULL);
+CREATE TABLE agent_memories (
+    version uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    org_id uuid,
+    scope text NOT NULL CHECK (scope IN ('thread','agent','project')),
+    app_id uuid REFERENCES apps(id) ON DELETE CASCADE,
+    endpoint_id uuid REFERENCES managed_realtime_endpoints(id) ON DELETE CASCADE,
+    thread_id text NOT NULL DEFAULT '' CHECK (char_length(thread_id) <= 64),
+    project_id uuid REFERENCES projects(id) ON DELETE CASCADE,
+    memory_key text NOT NULL CHECK (memory_key ~ '^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$'),
+    value jsonb NOT NULL CHECK (octet_length(value::text) <= 2048),
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    expires_at timestamptz,
+    CHECK ((scope = 'thread' AND app_id IS NOT NULL AND endpoint_id IS NOT NULL AND thread_id <> '' AND project_id IS NULL)
+        OR (scope = 'agent' AND app_id IS NOT NULL AND endpoint_id IS NULL AND thread_id = '' AND project_id IS NULL)
+        OR (scope = 'project' AND app_id IS NULL AND endpoint_id IS NULL AND thread_id = '' AND project_id IS NOT NULL AND org_id IS NOT NULL)),
+    UNIQUE NULLS NOT DISTINCT (account_id, org_id, scope, app_id, endpoint_id, thread_id, project_id, memory_key)
+);
+CREATE INDEX agent_memories_expiry_idx ON agent_memories(expires_at) WHERE expires_at IS NOT NULL;
+CREATE INDEX agent_memories_app_idx ON agent_memories(app_id) WHERE app_id IS NOT NULL;
+CREATE INDEX agent_memories_endpoint_idx ON agent_memories(endpoint_id) WHERE endpoint_id IS NOT NULL;
+CREATE INDEX agent_memories_project_idx ON agent_memories(project_id) WHERE project_id IS NOT NULL;
+
+-- A retry can recover the original mutation receipt without retaining the value.
+CREATE TABLE agent_memory_calls (
+    endpoint_id uuid NOT NULL REFERENCES managed_realtime_endpoints(id) ON DELETE CASCADE,
+    thread_id text NOT NULL CHECK (char_length(thread_id) BETWEEN 1 AND 64),
+    tool_call_id text NOT NULL CHECK (octet_length(tool_call_id) BETWEEN 1 AND 512),
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    request_hash bytea NOT NULL CHECK (octet_length(request_hash)=32),
+    receipt bytea NOT NULL CHECK (octet_length(receipt) BETWEEN 1 AND 1024),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (endpoint_id,thread_id,tool_call_id)
+);
+CREATE INDEX agent_memory_calls_account_idx ON agent_memory_calls(account_id,created_at);
+CREATE INDEX agent_memory_calls_expiry_idx ON agent_memory_calls(created_at);
+
+-- ADR-20261214155209 amendment 1: the running-time billing sweep.
+CREATE TABLE sandbox_session_billing (
+ sandbox_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ metered_mb_ms bigint NOT NULL DEFAULT 0,
+ shadow_mb_ms bigint NOT NULL DEFAULT 0,
+ billed_mb_ms bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE sandbox_running_billing_notices (
+ account_id uuid NOT NULL,
+ live_date date NOT NULL,
+ mail_id uuid NOT NULL,
+ sent_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, live_date)
+);
+CREATE TABLE sandbox_running_shadow_usage (
+ account_id uuid NOT NULL,
+ month date NOT NULL,
+ mb_seconds bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, month)
+);
+CREATE TABLE usage_minutes (
+ account_id uuid NOT NULL,
+ instance_id uuid NOT NULL,
+ minute timestamptz NOT NULL,
+ mb_seconds bigint NOT NULL,
+ meter_kind text NOT NULL DEFAULT 'app',
+ sandbox_id uuid,
+ PRIMARY KEY (instance_id, minute)
 );

@@ -7,8 +7,32 @@ when nobody calls it, and checks every new version before it takes traffic.
 
 MCP hosting is available on the Hobby, Pro and Scale plans.
 
+New to MCP? [What is an MCP server?](https://gregale.dev/articles/what-is-an-mcp-server) explains
+the protocol, local and remote servers, and the 2026-07-28 specification.
+
 To let an agent manage your Gregale account instead, see
 [Use Gregale from coding agents](agents.md).
+
+## Agent Web Watch
+
+Use the Web Watch starter to let an agent subscribe to public pages and
+search results. A [Gregale cron](crons.md) wakes the app, and PostgreSQL
+keeps the last successful observation and change history. The first
+observation and unchanged checks stay quiet. No model runs during a check.
+
+```sh
+gregale init --template web-watch --path ./web-watch
+cd web-watch
+npm ci && npm test
+```
+
+Follow the generated README to attach PostgreSQL, set a workspace bearer
+token, deploy the HTTP app and schedule `/tick`. Connect your MCP client to
+`/mcp` on that app. Use `gregale_watch_url` for page text, a CSS selector
+or a numeric threshold. Use `gregale_watch_search` with your own search
+provider. Agents can list, pause, resume and delete watches and read recent
+changes. For Gregale-hosted stateless agents, [connect a signed webhook to
+the subscribing thread](agent-event-subscriptions.md#connect-web-watch).
 
 ## Create a server
 

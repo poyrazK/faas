@@ -72,10 +72,7 @@ func (h *Handler) objectAttributes(w http.ResponseWriter, r *http.Request, req r
 	if !h.publicVersionHeader(w, r, req, key, out.ProviderVersionID, false) {
 		return
 	}
-	if !out.LastModified.IsZero() {
-		w.Header().Set("Last-Modified", out.LastModified.UTC().Format(http.TimeFormat))
-	}
-	writeObjectAttributes(w, req, out)
+	writeObjectAttributes(w, req.requestID, out)
 }
 
 func (h *Handler) parseObjectAttributesRequest(w http.ResponseWriter, r *http.Request, req requestContext, key string) (objectstorage.ObjectAttributesRequest, bool) {
@@ -149,7 +146,10 @@ func objectAttributesRequest(r *http.Request, key string) (objectstorage.ObjectA
 	return input, nil
 }
 
-func writeObjectAttributes(w http.ResponseWriter, req requestContext, out objectstorage.ObjectAttributes) {
+func writeObjectAttributes(w http.ResponseWriter, requestID string, out objectstorage.ObjectAttributes) {
+	if !out.LastModified.IsZero() {
+		w.Header().Set("Last-Modified", out.LastModified.UTC().Format(http.TimeFormat))
+	}
 	result := objectAttributesXML{XMLNS: s3XMLNamespace, ETag: out.ETag, Size: out.Size, StorageClass: out.StorageClass}
 	if out.Checksums != nil {
 		result.Checksum = &attributeChecksumXML{checksumXML: objectChecksumsXML(*out.Checksums), Type: out.Checksums.Type}
@@ -161,7 +161,7 @@ func writeObjectAttributes(w http.ResponseWriter, req requestContext, out object
 			result.Parts.Parts = append(result.Parts.Parts, attributePartXML{checksumXML: objectChecksumsXML(part.Checksums), Number: part.Number, Size: part.Size})
 		}
 	}
-	writeS3XML(w, http.StatusOK, req.requestID, result)
+	writeS3XML(w, http.StatusOK, requestID, result)
 }
 
 func validReadChecksumHeaders(header http.Header) bool {

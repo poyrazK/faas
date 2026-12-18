@@ -231,7 +231,7 @@ func EditPercent(key string, bp int) Edit {
 		}
 		at := slices.IndexFunc(f.Rules, func(r Rule) bool { return r.ID == EveryonePercentRule })
 		if at >= 0 && f.Rules[at].Progression != nil {
-			return "", fmt.Errorf("rule %s has a progression plan; advance it with gregale flag promote", EveryonePercentRule)
+			return "", fmt.Errorf("rule %s has a stage plan; advance it with gregale flag promote, or drop the plan with gregale flag rollout set KEY PCT --stages none", EveryonePercentRule)
 		}
 		if bp == 0 {
 			if at < 0 {

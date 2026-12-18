@@ -11,6 +11,27 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimManagedPostgresAwakeNoticeMail = `-- name: ClaimManagedPostgresAwakeNoticeMail :execrows
+UPDATE managed_postgres_awake_notices SET mailed_at = $1::timestamptz
+WHERE database_id = $2::uuid AND week_start = $3::date AND mailed_at IS NULL
+`
+
+type ClaimManagedPostgresAwakeNoticeMailParams struct {
+	MailedAt   pgtype.Timestamptz
+	DatabaseID pgtype.UUID
+	WeekStart  pgtype.Date
+}
+
+// Claims one unmailed notice for a direct send (ADR-20261125231222
+// amendment 2026-12-10); zero rows when it was already mailed.
+func (q *Queries) ClaimManagedPostgresAwakeNoticeMail(ctx context.Context, db DBTX, arg ClaimManagedPostgresAwakeNoticeMailParams) (int64, error) {
+	result, err := db.Exec(ctx, claimManagedPostgresAwakeNoticeMail, arg.MailedAt, arg.DatabaseID, arg.WeekStart)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listManagedPostgresComputeStarts = `-- name: ListManagedPostgresComputeStarts :many
 SELECT s.provider_operation_id, s.started_at, s.suspended_at, s.cause, s.cause_app_id, s.cause_detail,
        coalesce(a.slug, '')::text AS cause_app_slug
@@ -494,6 +515,27 @@ type RecordManagedPostgresComputeSuspendParams struct {
 // still open.
 func (q *Queries) RecordManagedPostgresComputeSuspend(ctx context.Context, db DBTX, arg RecordManagedPostgresComputeSuspendParams) (int64, error) {
 	result, err := db.Exec(ctx, recordManagedPostgresComputeSuspend, arg.SuspendedAt, arg.DatabaseID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const releaseManagedPostgresAwakeNoticeMail = `-- name: ReleaseManagedPostgresAwakeNoticeMail :execrows
+UPDATE managed_postgres_awake_notices SET mailed_at = NULL
+WHERE database_id = $1::uuid AND week_start = $2::date
+  AND mailed_at = $3::timestamptz
+`
+
+type ReleaseManagedPostgresAwakeNoticeMailParams struct {
+	DatabaseID pgtype.UUID
+	WeekStart  pgtype.Date
+	MailedAt   pgtype.Timestamptz
+}
+
+// Gives a claim back after its send failed, so the next pass retries it.
+func (q *Queries) ReleaseManagedPostgresAwakeNoticeMail(ctx context.Context, db DBTX, arg ReleaseManagedPostgresAwakeNoticeMailParams) (int64, error) {
+	result, err := db.Exec(ctx, releaseManagedPostgresAwakeNoticeMail, arg.DatabaseID, arg.WeekStart, arg.MailedAt)
 	if err != nil {
 		return 0, err
 	}

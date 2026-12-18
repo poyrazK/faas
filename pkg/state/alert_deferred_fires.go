@@ -387,7 +387,7 @@ func (m *MemStore) BeginDeferredPagerDutyFire(_ context.Context, id string, leas
 	}
 	if episode.unsettledPagerDutyFires[fire.ChannelID].IsZero() {
 		episode.unsettledPagerDutyFires[fire.ChannelID] = leaseUntil
-		m.alertEpisodes[episode.ID] = episode
+		m.putAlertEpisodeLocked(episode.ID, episode)
 	}
 	return true, nil
 }
@@ -416,7 +416,7 @@ func (m *MemStore) FinishDeferredAlertFire(_ context.Context, id string, now, le
 				episode.deliveredPagerDutyChannelIDs = append(episode.deliveredPagerDutyChannelIDs, fire.ChannelID)
 			}
 			delete(episode.unsettledPagerDutyFires, fire.ChannelID)
-			m.alertEpisodes[episode.ID] = episode
+			m.putAlertEpisodeLocked(episode.ID, episode)
 		}
 	}
 	if accepted && fire.ChannelOnly && delivery.Status == AlertDeliveryPending {
@@ -461,7 +461,7 @@ func (m *MemStore) RetryDeferredAlertFire(_ context.Context, id string, now, lea
 			episode := m.alertEpisodeForFireLocked(fire.RuleID, fire.FiredAt)
 			if episode.unsettledPagerDutyFires[fire.ChannelID].Equal(leaseUntil) {
 				delete(episode.unsettledPagerDutyFires, fire.ChannelID)
-				m.alertEpisodes[episode.ID] = episode
+				m.putAlertEpisodeLocked(episode.ID, episode)
 			}
 		}
 		fire.next = next

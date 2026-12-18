@@ -45,9 +45,12 @@ func (m *Middleware) connectGrantApproves(ctx context.Context, key state.APIKey,
 
 // connectGrant returns key's grant when it covers a request under rule: an
 // mcp-login key whose sign-in carried the grant, a covered route, and no
-// category the key chose or its organization's floor keeps asking for.
+// category the key chose or its organization's floor keeps asking for. The
+// grant is the connection's own consent, so like a connection's own
+// categories it outranks the account default (ADR-20261104140058 amendment
+// 2026-12-06).
 func (m *Middleware) connectGrant(ctx context.Context, key state.APIKey, rule agentapproval.Rule, settings approvalSettings) (state.AgentConnectGrant, bool, error) {
-	if key.Label != api.MCPLoginKeyLabel || !agentapproval.ConnectApproves(rule, settings.chosen, settings.floor) {
+	if key.Label != api.MCPLoginKeyLabel || !agentapproval.ConnectApproves(rule, settings.Chosen, settings.Floor) {
 		return state.AgentConnectGrant{}, false, nil
 	}
 	grants, ok := m.Authn.(AgentConnectGrantReader)

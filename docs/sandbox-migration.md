@@ -9,18 +9,19 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | What you run today | On Gregale | Status |
 |---|---|---|
 | Coding agents: clone, install, edit, test, open a PR | Agent runs, or sandbox sessions | Available at launch |
-| A tool sandbox for a harness running elsewhere (OpenAI Agents SDK) | Sandbox sessions and `@gregale/agents-sandbox` | Available at launch |
+| A tool sandbox for a harness running elsewhere (OpenAI Agents SDK) | Sandbox sessions and `@gregale/agents-sandbox` (TypeScript) or `openai-agents-gregale` (Python) | Available at launch |
+| A LangChain Deep Agents (LangGraph) or Mastra agent's sandbox | `langchain-gregale` and `@gregale/deepagents-sandbox` (Deep Agents backends for Python and TypeScript) and `@gregale/mastra-sandbox` (a Mastra workspace sandbox) | Available at launch |
 | Code written against the E2B SDK | E2B-compatible clients: `@gregale/sandbox-e2b` (TypeScript) and `gregale-sandbox-e2b` (Python) | Available at launch |
 | OS package installs at run time (`apk`, `apt`, `sudo`) | Root inside the guest, in `registries` network mode | Available at launch |
 | Dev servers and previews | Exposed ports with preview URLs, private behind a token by default | Available at launch |
 | Short untrusted code (playgrounds, judges, user scripts) | Sandbox sessions, or functions and image runs | Available at launch |
 | Custom templates (`e2b.Dockerfile`, `e2b.toml`) | `gregale sandbox template publish` builds the template; sessions start from it by name, or from your own OCI image (`image` on create) | Available at launch |
-| Open internet egress | The `web` network mode | Not yet: `none` and `registries` (package registries and GitHub over 443) only |
-| Headless browser agents | A browser preset, Pro and up | After the agent egress gateway |
-| Code interpreter: stateful Python cells and charts | A stateful kernel preset | Follow-up; until then, run Python with `commands.run` and files |
+| Open internet egress | The `web` network mode: public hosts over HTTP and HTTPS (TCP 80 and 443), with account and session domain rules | Available |
+| Headless browser agents | `"browser": true` in `web` mode, Hobby and up: CDP, browser actions, live view, profiles and recordings | Available |
+| Code interpreter: stateful Python cells and charts | `Sandbox.create('code-interpreter')`: Jupyter kernels behind `runCode` / `run_code` | Built; off until the operator publishes the code-interpreter image. Until then, run Python with `commands.run` and files |
 | Evals and RL rollouts, hundreds or thousands in parallel | Sessions fanned out from one snapshot | By contract, above the plan's concurrency |
-| Long-lived agents with memory-keeping pause and volumes | Persistent sessions: pause, resume, fork and a `/workspace` volume (ADR-20261122132055) | Built; off until switched on |
-| Docker inside the sandbox | Not designed yet | Later |
+| Long-lived agents with memory-keeping pause and volumes | Persistent sessions: pause, resume, fork and a `/workspace` volume, Hobby and up (ADR-20261122132055) | Available |
+| Docker inside the sandbox | `"docker": true`: Docker Engine with compose and buildx (ADR-20261207161113) | Available |
 | Desktop and computer use (VNC) | Preset `desktop`: Xfce on a virtual screen, `gregale-desktop` actions, a noVNC live view (ADR-20261124075005), Pro and Scale | Built; off until the operator publishes the desktop image |
 | GPU workloads | Out of scope: no GPU passthrough | — |
 | Windows, or custom kernels | Out of scope | — |
@@ -59,9 +60,10 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | `sandbox.fork(n)` (Gregale only) | Starts `n` sessions from this one's memory and `/workspace`; see [Pause, resume and fork](#pause-resume-and-fork) |
 | `pty.create({ cols, rows, onData })`, `pty.sendInput`, `pty.resize`, `pty.kill` | The same. The terminal is a background command; `onData` receives its output, polled about every 200 ms rather than pushed. Its timeout defaults to 60 s within the plan's cap, and `timeoutMs: 0` means that default, not no limit |
 | `commands.run(cmd, { background: true, stdin: true })`, `commands.sendStdin(pid, data)`, `commands.closeStdin(pid)` | The same for background commands, which always take input. A foreground command takes none |
-| Code Interpreter: `Sandbox.create('code-interpreter')`, `runCode(code, { language, context, onStdout, onStderr, onResult, onError, timeoutMs })`, `createCodeContext`, `listCodeContexts`, `restartCodeContext`, `removeCodeContext` | The same, from the one `@gregale/sandbox-e2b` package. Python only; each context is a Jupyter kernel. `runCode`'s `envs` is refused: set the session's with `setEnvs`. Results (`text`, `html`, `png`, `json`, …) and `onResult` come when the run ends, not as each output appears |
+| Code Interpreter: `Sandbox.create('code-interpreter')`, `runCode(code, { language, context, onStdout, onStderr, onResult, onError, timeoutMs })`, `createCodeContext`, `listCodeContexts`, `restartCodeContext`, `removeCodeContext` | The same, from the one `@gregale/sandbox-e2b` package. Python only; each context is a Jupyter kernel. `runCode`'s `envs` is refused: set the session's with `setEnvs`. Results (`text`, `html`, `png`, `json`, …) reach `onResult` as the kernel sends each one, as in E2B; `Execution.results` lists them all once the run ends. A session started before streamed results hands them over when the run ends |
 | E2B Desktop: `Sandbox.create({ resolution })`, `screenshot`, `leftClick`, `rightClick`, `middleClick`, `doubleClick`, `moveMouse`, `mousePress`, `mouseRelease`, `drag`, `scroll`, `write`, `press`, `getCursorPosition`, `getScreenSize`, `launch`, `open`, `getApplicationWindows`, `getCurrentWindowId`, `getWindowTitle`, `wait`, `stream.start`, `stream.getUrl({ viewOnly })`, `stream.stop` | `Desktop` from the same package (`Desktop.create({ resolution: [1280, 800] })`), on Pro and Scale with at least 1536 MB. `stream.getUrl()` is the noVNC page of a private preview port with its token in the URL; `viewOnly: true` is a separate port whose server takes no input, safe to share. `stream.start` and `stop` expose and unexpose both views. A screenshot is a PNG |
-| `files.watchDir`, `getMcpUrl` | Not supported yet. Each throws `UnsupportedError` naming the call and what to use instead |
+| `files.watchDir` | Supported inside `/workspace` (ADR-20261212122259). A session started before files watch shipped answers `sandbox_unsupported`; start a new one |
+| `getMcpUrl` | Not supported yet. Each throws `UnsupportedError` naming the call and what to use instead |
 
 **Other differences:**
 
@@ -72,7 +74,7 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 
 **Python client differences:**
 
-- Synchronous only: use `Sandbox`; there is no `AsyncSandbox` yet.
+- `AsyncSandbox` works as in E2B: `await AsyncSandbox.create(...)`, `await sbx.commands.run(...)`, `async with`. Output handlers may be `async def`; they run on your event loop.
 - A background command's `on_stdout` and `on_stderr` run while you `wait()` on the handle or iterate it (`for stdout, stderr, _ in handle`), not on a thread of their own.
 - A terminal from `pty.create(PtySize(rows, cols))` gives its output the same way: as the third item when you iterate the handle, or to `handle.wait(on_pty=...)`.
 - Pass `api_base` instead of `domain`. Unsupported calls raise `UnsupportedException`; a non-zero exit raises `CommandExitException`.
@@ -86,6 +88,59 @@ const result = await run(agent, input, { sandbox: { client: new GregaleSandboxCl
 ```
 
 The model call stays in your process. `file`, `dir`, `local_file`, `local_dir` and `git_repo` manifest entries are supported; mounts are not yet.
+
+In Python, use `GregaleSandboxClient` from `openai-agents-gregale` in the run's `SandboxRunConfig`:
+
+```python
+from agents.run import RunConfig
+from agents.sandbox import SandboxRunConfig
+from openai_agents_gregale import GregaleSandboxClient, GregaleSandboxClientOptions
+
+run_config = RunConfig(sandbox=SandboxRunConfig(client=GregaleSandboxClient(), options=GregaleSandboxClientOptions(network="registries")))
+result = await Runner.run(agent, input, run_config=run_config)
+```
+
+It takes the place of `E2BSandboxClient` and `E2BSandboxClientOptions`. Mounts and manifest users are not supported yet.
+
+## Move a Deep Agents or Mastra agent
+
+Deep Agents (LangChain's agent harness on LangGraph) takes a sandbox backend. Pass `GregaleSandbox` from `langchain-gregale`, wrapping a session from the Python client:
+
+```python
+from deepagents import create_deep_agent
+from gregale_sandbox_e2b import Sandbox
+from langchain_gregale import GregaleSandbox
+
+agent = create_deep_agent(backend=GregaleSandbox(sandbox=Sandbox.create("ubuntu")))
+```
+
+The agent's shell commands and file tools (`ls`, `read_file`, `write_file`, `edit_file`, `glob`, `grep`) run in the session. A command's default timeout is 300 seconds, the Hobby plan's cap; pass `timeout=` for longer on Pro or Scale.
+
+In TypeScript, the `deepagents` package takes the same backend from `@gregale/deepagents-sandbox`:
+
+```ts
+import { createDeepAgent } from 'deepagents';
+import { Sandbox } from '@gregale/sandbox-e2b';
+import { GregaleSandbox } from '@gregale/deepagents-sandbox';
+
+const agent = createDeepAgent({ backend: new GregaleSandbox({ sandbox: await Sandbox.create('ubuntu') }) });
+```
+
+Pass `timeout` (seconds) to the constructor for a longer default on Pro or Scale.
+
+Mastra takes a workspace sandbox. Pass `GregaleSandbox` from `@gregale/mastra-sandbox` in place of `E2BSandbox`:
+
+```ts
+import { Agent } from '@mastra/core/agent';
+import { Workspace } from '@mastra/core/workspace';
+import { GregaleSandbox } from '@gregale/mastra-sandbox';
+
+const sandbox = new GregaleSandbox({ sandboxOptions: { network: 'registries' } });
+const workspace = new Workspace({ sandbox, filesystem: sandbox.filesystem });
+const agent = new Agent({ name: 'coder', instructions: '…', model, workspace });
+```
+
+The agent gets Mastra's execute-command, background-process and file tools; with `template: 'desktop'` (Pro and Scale) it also gets the computer-use tools. Preview URLs come from `networking.getPortUrl`. A background process ends at the plan's command time cap like any Gregale command; set `processTimeoutMs` up to that cap for dev servers. `sandbox.instance` is the `@gregale/sandbox-e2b` session for the rest (the browser, checkpoints, forks).
 
 ## Batch create
 
@@ -121,6 +176,7 @@ POST /v1/sandboxes
 | `POST /v1/sandboxes/{id}/pause` | Pauses the session. Its memory is captured on the node, then copied to object storage; the view shows `paused_at` and `durability` (`node`, then `remote`) |
 | `POST /v1/sandboxes/{id}/resume` | Resumes it, on its node when it can, anywhere once its pause is in object storage. A data-plane call to a paused session also resumes it: the call waits up to 30 s, then answers 503 with `Retry-After`. The answer carries a fresh token in `X-Gregale-Sandbox-Token`, which the clients use for the next calls |
 | `POST /v1/sandboxes/{id}/fork` `{ "count": 3, "kind": "ephemeral" }` | Starts `count` new sessions from this one's memory and `/workspace` as they are now: a running session is captured without stopping, a paused one forks from its pause. Each fork gets its own network address and tokens, and its kernel random state and clock are reseeded; forks are ephemeral unless `kind` says otherwise |
+| `POST /v1/sandboxes/{id}/checkpoints` `{ "name": "warm-env" }` | Saves a running session as a reusable checkpoint: its memory, root filesystem and `/workspace` volume are captured without stopping it. `POST /v1/sandboxes` `{ "checkpoint": "warm-env" }` starts one session from it, and `POST /v1/sandbox-checkpoints/warm-env/start` `{ "count": 10 }` starts many, with installed packages and running processes in place, for as long as the checkpoint exists. The session must have no session environment variables set (`session_env_set` otherwise). The checkpoint is `saving` until its capture is in object storage, then `ready`; its `stored_bytes` bill as sandbox storage until `DELETE /v1/sandbox-checkpoints/warm-env`. See [Reuse a prepared sandbox and share data](sandbox-checkpoints-volumes.md) |
 | `PATCH /v1/sandboxes/{id}` `{ "volume_gb": 50 }` | Grows the volume |
 | `GET /v1/sandboxes?state=paused` | Lists paused sessions |
 
@@ -131,7 +187,35 @@ POST /v1/sandboxes
 - Forks share what was in memory at the capture: files in `/tmp`, caches, and random state a process seeded itself. A process that keeps its own random generator must reseed it in each fork.
 - A paused session's stored bytes (`stored_bytes` in its view, `GET /v1/sandbox-storage` per hour) are metered but not billed yet. Running time is billed as for any session.
 - In the clients: `Sandbox.create({ kind: 'persistent' })`, `sandbox.betaPause()`, `Sandbox.connect(id)` and `sandbox.fork(n)` in the E2B clients (`kind="persistent"`, `beta_pause()` in Python); `options.kind`, `session.stop()` (which pauses a persistent session) and `client.resume(state)` in `@gregale/agents-sandbox`.
+- Named volumes (one writer, many readers of a stored version) share data between sessions; a paused writer whose node is lost resumes only once you accept its volume's older version. See [Reuse a prepared sandbox and share data](sandbox-checkpoints-volumes.md).
 - In the CLI: `gregale sandbox session list --paused`, `gregale sandbox session pause <id>`, `resume <id>`, `fork <id> --count N` and `delete <id>`.
+
+## See what a session uses
+
+`GET /v1/sandboxes/{id}/usage` (`sandboxes:read`) shows the memory a session's VM measured so far, added up across pauses and resumes, and what it costs:
+
+```json
+{"sandbox_id": "…", "running_seconds": 5400, "paused_seconds": 3600, "frozen_seconds": 2400,
+ "gb_hours": 3, "peak_memory_mb": 2100, "final": true, "updated_at": "2026-12-14T16:00:00Z",
+ "charge": {"amount_millicents": 0, "rate_millicents_per_gb_hour": 5000, "basis": "included", "billed": false},
+ "estimate": {"amount_millicents": 15000, "rate_millicents_per_gb_hour": 5000, "basis": "overage_rate", "billed": false}}
+```
+
+- **What a GB-hour measures.** `gb_hours` counts the session's private memory (GiB held for an hour) while it runs. Paused and frozen time count nothing.
+- **The charge.** Running time draws on your plan's included GB-hours first ([plans](plans.md#sandbox-running-time)). `basis` is `included` while the month's allowance covers the session, with `amount_millicents` 0, and `overage` once part of it is past the allowance; that part costs $0.05 per GB-hour, in integer millicents (100,000 per dollar). The session is priced as the month's newest use. `billed` is `false` until sandbox billing goes live: until then the charge is what the session would cost.
+- **The estimate is deprecated.** `estimate` prices all of `gb_hours` at the overage rate and is never billed; it goes away after one release. An agent key's monthly budget is charged that amount for the sessions the key starts.
+- **How current it is.** The figures lag a running session by up to a minute. A session that has not reported yet reads as zeros, with no `updated_at`. `final` is `true` once the session has ended and its last report is in.
+- **CLI.** `gregale sandbox session usage <id>` prints the same figures.
+
+`GET /v1/sandboxes/{id}/stats`, called with the session token like exec and files, shows a running session's live use. Its node samples the VM every 5 seconds and keeps the last hour:
+
+- **`current`** is the newest sample and **`history`** holds up to 720, oldest first.
+- **Each sample** has `cpu_percent` (a share of the session's vCPUs, 100 = all busy) and `memory_bytes` (private memory). It also has `rx_bytes` and `tx_bytes`, the bytes received and sent in that interval.
+- **`disk`** is how full `/workspace`'s filesystem was at the guest's last answer. The guest is asked every 30 seconds while the session is awake.
+- **Reading stats changes nothing.** It never resumes a paused session, thaws a frozen one or keeps one from idling out.
+  - A paused session answers `sandbox_not_ready`; use `/usage` for it.
+  - The history starts again after a pause and resume.
+- **CLI.** `gregale sandbox session stats <id> [--watch]` prints the same figures.
 
 ## Desktops and computer use
 
@@ -155,6 +239,7 @@ await desktop.kill();
 - **Size:** a desktop gets the plan's vCPUs and 2048 MB of RAM by default; you can lower that to 1536 MB. An idle desktop uses about 500 MB, and about 950 MB with Chromium open. It is billed like any session: RAM + 8 MB per running second.
 - **Screen:** `resolution` is from 640x480 to 1920x1080, 1024x768 by default. Computer-use models work best near 1024x768. Agents on a larger screen get it scaled down to fit 1280x800 (a 1920x1080 screen is answered at 1280x720), both through `gregale_desktop` and the MCP desktop tools: they click in the screenshot's pixels and the tools map them to the screen, and the tree's positions are scaled to match. `scale: false` gives full-size screenshots and takes screen pixels. Any action screenshot takes `?fit=WIDTHxHEIGHT` (`GET /v1/sandboxes/{id}/actions/{seq}/screenshot?fit=1280x800`) to be served scaled down to fit that box, and `?crop=X,Y,WIDTH,HEIGHT` (in that screenshot's pixels) to be served that region, scaled down only to fit 1280x800. To read small text on a scaled screenshot, zoom: `gregale_desktop` action `zoom` and the MCP screenshot tool's `zoom` take a region of the last screenshot, `x`, `y`, `width`, `height`, and answer it at the screen's own pixels.
 - **Actions:** every SDK call runs `gregale-desktop` in the session: `screenshot`, `click X Y`, `move`, `down`/`up`, `drag`, `scroll`, `type -- TEXT`, `key ctrl+c`, `cursor`, `size`, `launch APP`, `open FILE_OR_URL`, `windows`, `window`, and `clipboard get` / `clipboard set -- TEXT` (at most 8192 characters). You can run it yourself through `commands.run` or `/exec`. Your own GUI programs need `DISPLAY=:0`.
+- **Several actions in one call:** agents can send up to 10 actions they planned from one screenshot (click a field, type, press tab, type, press enter) in one call: `action: "steps"` with `steps`, each an action and its fields, in `gregale_desktop` and the MCP act tool. They run in order, the screen settling after each, and the answer has the screen after the last. A call stops at the first step that fails and says which (`failed_step`), how many ran (`steps_done`) and why (`error`), with the screen then.
 - **Live view:** the desktop exposes two private preview ports: 6080 (interactive) and 6081 (view only, its server ignores input). Each URL carries its own preview token, and a token opens only its port. A tab left open keeps the session from freezing; close it to let the session idle. `stream.stop()` unexposes both views; `stream.start()` brings them back.
 - **Accessibility tree:** `gregale-desktop tree` lists the focused window's buttons, fields, menus and text as numbered lines (`[12] button "Save" @120,40 80x24 actions=press`), with values, states such as `focused` or `checked`, and actions; `--scope all` reads every window and `--app chromium` narrows it. `gregale-desktop element 12 click` acts on one without guessing pixels: `click`, `mouse_click`, `focus`, `set_text -- TEXT` or an action the tree lists, such as `press` or `toggle`. A number holds until the next `tree`; if its element changed, the command fails and says to take a new tree. GTK programs, Chromium pages and Qt programs are in the tree; a password field's value never is. In the SDK: `desktop.tree({ scope, app })` and `desktop.element(ref, action, text)`; agents get `tree` and `element` in `gregale_desktop`, and the MCP screenshot tool takes `tree: true`.
 - **Clipboard and files:** in the interactive view, text copied on the desktop lands in your clipboard, and your clipboard reaches the desktop when the tab gains focus (the browser asks once) or when you paste. Drop files on the screen to copy them into `~/Desktop` (at most 1 GiB each; a preview behind Cloudflare takes at most 100 MB per request), and **Files on the desktop** downloads what is there. The view-only port shares neither the clipboard nor files.
@@ -202,24 +287,154 @@ gregale sandbox template publish ./my-template
 A session created with `"browser": true` runs Chromium. Besides its DevTools port (TypeScript `startBrowser()`, Python `sbx.browser()`), you can:
 
 - **Drive it from Python.** In `gregale-sandbox-e2b`, `Sandbox.create(network="web", ram_mb=1024, browser=True)` boots with the browser running, and `b = sbx.browser()` returns `b.cdp_url` and `b.headers` for `playwright.chromium.connect_over_cdp(b.cdp_url, headers=b.headers)` or browser-use's CDP option. `browser_profile="shop"` and `record=True` work as below.
+- **Drive it from TypeScript E2B code.** In `@gregale/sandbox-e2b`, `Sandbox.create({ network: 'web', ramMb: 1024, browser: true })` boots with the browser running (`browserProfile`, `captureBodies`, `dialogs`, `requestRules`, `blockResourceTypes` and `storageState` work as below), and `const b = await sbx.browser()` returns `b.cdpUrl` and `b.headers` for `chromium.connectOverCDP(b.cdpUrl, { headers: b.headers })`. The same calls as the Python shim's, in camel case: `browserAct(kind, fields)`, `browserScreenshot({ fullPage })`, `browserPdf(opts)`, `browserNetwork()`, `browserConsole()`, `browserNetworkBody(entry)`, `browserHar()`, `browserAnswerDialog(accept, text)`, `browserLoadStorageState(state)`, `browserStorageState()`, `browserExtract(schema, { integrationId, model })`, `browserRequestRules()` and `setBrowserRequestRules()`.
 - **Download files.** The browser saves downloads into the workspace's `downloads/`, where the files API reads them (`sbx.files.read("downloads/report.pdf")`, `session.readFile`). An action that starts a download lists it in its result's `downloads` (`path`, `bytes`, `state`; a canceled one says why: `too_large` past the plan's `SandboxBrowserDownloadMaxMB`, or `workspace_full`). Downloads count toward the workspace size like any file. A Playwright client that turns on its own download handling for its context keeps it.
 
 - **Act on the page over HTTP.** `POST /v1/sandboxes/{id}/actions` takes one action (`navigate`, `click`, `type`, `press`, `scroll`, `back`, `snapshot`, `select`, `hover`, `wait`, `upload`, `tab_open`, `tab_switch`, `tab_close`) and answers its `seq`; `GET …/actions/{seq}?wait=30` returns the page snapshot once it ends. In the SDK, `await session.browserAction({ kind: 'click', ref: 4 })` does both.
 - **Let a person watch or take over.** `POST /v1/sandboxes/{id}/live` (`{"control": true}` to allow takeover), `session.openLiveView({ control: true })` or `gregale sandbox browser watch <id> --control` returns a short-lived link. Agent actions are refused (`browser_human_control`) while the person holds control; retry them after the hand-back. The link carries a token: give it to the person, not to a model.
 - **Keep logins with a browser profile.** Create the session with `"browser_profile": {"name": "shop"}` (SDK `browserProfile: { name: 'shop' }`). The browser starts with the profile's cookies and storage, and a `read_write` session (the default) saves it back when it closes, when a person hands back control, and on `POST …/browser-profile:save` (`session.saveBrowserProfile()`). Profiles are sealed at rest and belong to your account; one live session at a time may hold a profile `read_write`, any number `read_only`. `gregale sandbox browser profiles list` and `rm <name>` manage them. Profiles count toward the snapshot storage quota, and each plan has a profile count and size limit (`SandboxBrowserProfilesMax`, `SandboxBrowserProfileMaxMB`); a profile unused for `SandboxBrowserProfileIdleDays` is deleted.
+- **Bring logins in and take them out as Playwright storageState.** A session loads a Playwright `storageState` file (cookies, and localStorage per origin) on top of its own, a profile's included: `gregale sandbox session create --browser --storage-state state.json`, `gregale sandbox browser state import <id> state.json`, SDK `storageState` on create or `session.loadStorageState(state)`, Python `storage_state=` or `browser_load_storage_state(state)`. `gregale sandbox browser state export <id> --output state.json`, `session.storageState()` and `browser_storage_state()` return the browser's cookies and the localStorage of the origins it has visited, in the same format, for Playwright's `newContext({ storageState })`. The file passes through a temporary `/workspace` file that is deleted once read; Gregale keeps no copy. Over the API it is the `storage_state_import` and `storage_state_export` actions with `storage_state: {"path": "/workspace/...", "remove": true}`; on the hosted MCP server, `gregale_sandbox_browser_storage_state_import` and `_export`, which answer counts and the path, never cookie values. A file is at most 4 MiB, 3000 cookies and 200 origins (`SandboxBrowserStorageState*`). It holds session cookies: keep it like a password (ADR-20261206194509).
+- **Print to PDF and capture the whole page.** The `pdf` action prints the active tab with Playwright's `page.pdf()` options in snake case (`format` Letter–A6, or `width`/`height`; `landscape`, `scale`, `print_background`, `page_ranges`, `margin`, `display_header_footer` with `header_template`/`footer_template`, `prefer_css_page_size`, `outline`, `tagged`). It writes the file into `/workspace` (`pdf.path`, `/workspace/page.pdf` by default) and Gregale keeps a copy for a day after the session ends, served as `application/pdf` at the action's `pdf_url` (`GET /v1/sandboxes/{id}/actions/{seq}/pdf`). A PDF is at most 25 MiB. Any page action that takes `screenshot: true` also takes `full_page: true` for the whole page instead of the viewport: each side at most 16,384 CSS pixels (a longer page is cut and the result says `screenshot_clipped`), within the 1 MiB screenshot cap (one over it is not kept and the result says `screenshot_too_large`). Use the CLI (`gregale sandbox browser pdf generate <id> --format A4 --print-background --margin 1cm --output invoice.pdf`, `gregale sandbox browser screenshot capture <id> --full-page --output page.jpg`), the SDKs (`session.pdf({ format: 'A4' })` and `fullPage` on `browserAction`; Python `browser_pdf(format="A4")` and `browser_screenshot(full_page=True)`), `gregale_browser` (`pdf` action, `full_page`) or the hosted MCP tools (`gregale_sandbox_browser_pdf`, `full_page` on `gregale_sandbox_browser_screenshot`) (ADR-20261208072512).
+- **Extract structured data.** The `extract` action has a model read the page and answer JSON that matches your JSON Schema: `extract.integration_id` (one of your AI gateway integrations; its provider bills your account, and its budgets and guardrails apply), `extract.model`, `extract.schema` (an object at the top level, at most 16 KiB, no remote `$ref`), and optionally `extract.instruction` and `extract.selector` (a CSS selector; only the matching elements are read). The page is read as text and structure, not pixels, cut at 100,000 characters (`page_truncated`). An answer that does not match the schema is asked for once more; a second miss ends the action with `sandbox_extract_invalid_output`. The result is `{data, url, title, page_truncated, integration_id, model, ai_request_id, usage}`; a session runs at most 50 extracts, and each has 120 seconds for the model's answer. `data` is page content a model read: it can be wrong. Use the CLI (`gregale sandbox browser data extract <id> --integration <id> --model gpt-4o-mini --schema @schema.json`), the SDKs (`session.extract({ integrationId, model, schema })`; Python `browser_extract(schema, integration_id=..., model=...)`), `gregale_browser` (`extract` action) or the hosted MCP tool `gregale_sandbox_browser_extract` (ADR-20261210083758).
+- **Form and page actions.** Any action that takes a `ref` can instead take `selector`, a CSS selector (at most 500 characters; the first rendered match is used), never both. `click` takes `button` (`left`, `right`, `middle`) and `click_count` (1–3, so 2 is a double click). `drag` moves `ref`/`selector` onto `to_ref`/`to_selector`, for both HTML5 draggable elements and pointer-driven ones. `check` sets a checkbox, radio or ARIA switch to `checked` (true or false) and leaves it alone when it already is. `wait` takes `wait_for: "selector"` (until `selector` matches a rendered element) and `wait_for: "network_idle"` (no request in flight for 500 ms). Use the CLI (`gregale sandbox browser action run <id> drag --selector '#card' --to-selector '#done'`), the SDKs (`session.browserAction({ kind: 'check', selector: '#terms', checked: true })`; Python `browser_act("click", ref=4, click_count=2)`), `gregale_browser` or the hosted MCP tool `gregale_sandbox_browser_drag`. These need `FAAS_SANDBOX_BROWSER_FORM_ACTIONS` on the control plane; without it they are refused with `sandbox_browser_form_actions_unavailable` (ADR-20261211201414).
 - **Share logins across an organization.** In an organization that owns its resources, an owner or admin creates a shared profile with `gregale sandbox browser profiles create crm --org acme` (`POST /v1/orgs/acme/browser-profiles`). Owners, admins and developers then start sessions on it with `"browser_profile": {"name": "crm", "org": "acme"}` (CLI `gregale sandbox session create --browser --profile crm --profile-org acme`, SDK `browserProfile: { name: 'crm', org: 'acme' }`, Python `browser_profile="crm", browser_profile_org="acme"`). The session is still yours; the profile, its storage and its limits are the organization's. One session at a time saves it, as with your own. `profiles list --org acme` and `rm crm --org acme` manage them.
 - **Cap a session.** `lifetime_s` ends a session sooner than the plan's longest, and `max_actions` stops a browser or desktop session's actions below the plan's `SandboxBrowserActionsMax` (CLI `--lifetime 30m --max-actions 50`, SDK `maxActions`, Python `max_actions`; `gregale_browser` `open` takes `lifetime_s` and `max_actions`). A session past its actions stays readable until it idles out.
 - **Locale, timezone and location.** A browser or desktop session takes `locale` (BCP 47, such as `de-DE`), `timezone` (IANA, such as `Europe/Berlin`) and, for browser sessions, `geolocation` `{latitude, longitude, accuracy}` (metres, 100 by default): Chromium's language and `Accept-Language`, `Intl` and `Date`, and what the Geolocation API answers (CLI `--locale de-DE --timezone Europe/Berlin --geolocation 52.52,13.405`, SDK `locale`/`timezone`/`geolocation`, Python `geolocation=(lat, long)`; `gregale_browser` `open` takes them too). An egress proxy added with `--country DE` gives its sessions that country's locale and timezone unless they name their own; a location is never derived. Unset, a session is en-US in UTC with no location (ADR-20261204171327).
 - **Viewport and device.** A browser session takes `device`, a preset (`desktop`, `desktop-hd`, `laptop-hidpi`, `iphone-15`, `iphone-se`, `pixel-8`, `galaxy-s24`, `ipad`; `gregale sandbox browser devices list` lists them). A preset sets the size, the device scale, whether it is mobile (with touch) and a matching user agent. Instead of a preset, a session can take an explicit `viewport` `{width, height, scale, mobile}`: 240–3840 × 240–2160 CSS pixels, scale 1–4. `user_agent` overrides the user agent, and `{chrome}` in it is the browser's version. Use the CLI (`--device iphone-15`, `--viewport 768x1024@2 --mobile`, `--user-agent`), the SDKs (`device`/`viewport`/`userAgent`; Python `viewport=(w, h, scale)`, `mobile=True`) or `gregale_browser` `open`. The device applies to the browser's own pages; a Playwright context you create keeps its own viewport and user agent, out-of-process iframes and workers keep the desktop user agent. Screenshots of high-density devices are one pixel per CSS pixel. Desktop sessions keep their `resolution`. Unset, a session is a 1280×800 desktop (ADR-20261205144118).
 - **Network and console capture.** Every browser session keeps its last 1000 requests (method, URL, status, type, timing, sizes, headers) and its last 1000 console messages, uncaught exceptions and browser log entries. This covers its pages, their iframes and dedicated workers, in every context, including ones a Playwright client created. Secret header and URL parameter values (`Cookie`, `Authorization`, `access_token=`, signatures and the like) are stored as `[redacted]`. Read the capture with the `network`, `console`, `network_body` and `har` browser actions (`POST /v1/sandboxes/{id}/actions`), the CLI (`gregale sandbox browser requests|logs|read|export <id>`, `--follow` to keep reading), the SDKs (`browserNetwork()`/`browserConsole()`/`browserNetworkBody()`/`browserHar()`; Python `browser_network()` and the rest), `gregale_browser` or the hosted MCP tools. Reads page with `after` set to the last read's `next_after`. A request read while it was still loading is listed again once it ends, so keep entries by `seq`. Reads count against the session's capture reads (2000 on Hobby, 5000 on Pro and Scale), not its action cap. Response and request bodies are kept only when the session is created with `capture_bodies` (`--capture-bodies`), up to 1 MiB each and the plan's budget in all. `har` writes a HAR 1.2 file into `/workspace`. The capture lives in the session's memory and ends with it (ADR-20261206083500).
+- **JavaScript dialogs.** A page's `alert`, `confirm`, `prompt` or "Leave site?" never hangs a session: by default it answers OK on alerts, Cancel on questions and Leave on "Leave site?", and the action's result lists each one under `dialogs` (type, message, answer). Create the session with `dialogs: accept`, `dismiss` or `leave` (CLI `--dialogs`, SDK `dialogs`) to change that; with `leave` an action that hits a dialog answers `dialog_open` and you answer it with the next action's `dialog: {"accept": true, "text": "..."}`, `gregale sandbox browser respond <id> accept|dismiss [--text]`, Python `browser_answer_dialog()` or the MCP tool `gregale_sandbox_browser_handle_dialog`. A Playwright client's own contexts get 10 s to answer their dialogs before the session's policy does. While a person holds control in live view, dialogs wait for them in the viewer (ADR-20261206152828).
+- **Block, change or mock requests.** Create a browser session with `request_rules` (CLI `gregale sandbox session create --request-rules rules.json`, SDK `requestRules`, Python `request_rules=`, `gregale_browser` `open` with `request_rules`) or `block_resource_types` (`--block image,media,font`) to control what its pages fetch. Rules match in order on a URL glob (`**` anything, `*` anything but `/`), resource types and methods. `block` fails the request, `modify` sets or removes headers or redirects it, and `mock` answers it with your `status`, `headers` and `body` (or `body_path`, a file in `/workspace`). Change them while the session runs with `PUT /v1/sandboxes/{id}/browser/request-rules`, `gregale sandbox browser rule set <id> --file rules.json` (`get`, `clear`), `setBrowserRequestRules()` or the MCP tool `gregale_sandbox_browser_request_rules`; the read shows each rule's hits. Egress rules still apply: a redirect or a mock never reaches a host the session may not, and a secret header (`Authorization`, `Cookie`, …) takes only a brokered credential placeholder. The network capture marks each request a rule handled (ADR-20261214102716).
 - **Record and replay a session.** Create it with `"record": true` (SDK `record: true`, `gregale_browser` `open` with `record`). Gregale keeps the browser's frames (two a second, paused while a person holds control) and a timeline of navigations and actions, in 10-second segments. `GET /v1/sandboxes/{id}/recording` (`session.recording()`) lists them; `…/recording/player` replays them in a browser; `…/recording/timeline` joins each action to its result. `gregale sandbox browser recordings list`, `get <id>`, `download <id>` (with an offline replay page) and `rm <id>` manage them. A recording past its plan's `SandboxBrowserRecordingMaxMB` keeps its timeline but no more frames; recordings are kept `SandboxBrowserRecordingRetentionDays` after the session ends and count toward `SandboxBrowserRecordingGBPerAccount`. Pages can show personal data: record only the sessions you need to review.
 - **Leave through your own proxy.** On a paid plan, register an HTTP(S) proxy with `gregale sandbox browser proxies add office --accept-aup < proxy-url.txt` (the URL is read from stdin, may carry credentials, is sealed at rest and never shown again; `POST /v1/sandbox-egress-proxies`). A `web` session created with `"network": {"mode": "web", "egress_proxy": "office"}` (CLI `gregale sandbox session create --egress-proxy office`, SDK `egressProxy: 'office'` or Python `egress_proxy="office"`, `gregale_browser` `open` with `egress_proxy`) sends all its port 80 and 443 traffic through it, after Gregale's own blocked ranges and mail ports apply. The proxy must allow `CONNECT` to ports 80 and 443. A node that cannot use the proxy ends the session with `egress_proxy_unavailable`. `proxies list` and `rm <name>` manage them; a proxy is not deleted while a session that has not ended uses it.
 - **Get CAPTCHA alerts.** Gregale does not solve CAPTCHAs. When a browser action lands on one, its result carries `challenge` and the account's verified email gets the session and how to open the live view, at most once per session every 15 minutes. `gregale sandbox browser captcha-channels set ops-slack` (`PUT /v1/sandbox-browser-challenge-channels`) also sends the alert to your notification channels; `clear` goes back to email only.
+
+## Run Docker in a session
+
+Create the session with `"docker": true` (CLI `gregale sandbox session create --docker`, Agents SDK `docker: true`, E2B shims `Sandbox.create('base', { docker: true })` or Python `docker=True`, MCP `gregale_create_sandbox` with `docker`). The session is ready once Docker Engine answers, so `docker build`, `docker run`, `docker compose up` and Testcontainers work at once. The `app` user is in the `docker` group, so `docker ps` needs no `sudo` (ADR-20261207161113). For compose, ports, Testcontainers and persistent images step by step, see [Run Docker in a sandbox](sandbox-docker.md).
+
+- **RAM.** Docker needs at least 1024 MB. A session left at its default RAM is raised to that; a smaller `ram_mb` is refused. The daemon and its containers share the session's RAM.
+- **Images.** Agent and Ubuntu sessions ship Docker Engine with compose and buildx. An image or template session needs its own `dockerd` on `PATH` (build `FROM` a Gregale base, or install docker-ce); without one the session ends `failed` with `sandbox_docker_unavailable` and the reason. The desktop and code-interpreter images have no Docker.
+- **Pulls.** `registries` mode reaches Docker Hub, GHCR, Quay, Google (`gcr.io`, `pkg.dev`), Microsoft (`mcr.microsoft.com`) and public ECR. In `registries` and `web` mode, Docker Hub pulls go through the node's cache when the operator turns it on, so they do not count against Docker Hub's per-IP limit. A private image works after `docker login` inside the session; private images are never cached. A `network: none` session is offline and gets no cache: only `docker load` and images already in the template work.
+- **If Docker stops.** dockerd is restarted if it exits, at most 5 times in 5 minutes. After that it stays down until the session restarts, and `/var/log/gregale/dockerd.log` ends with why.
+- **Disk.** In an ephemeral session, images and containers share the session's disk (2 GB on Hobby, 4 GB on Pro, 10 GB on Scale), so Hobby fits small images only. In a persistent session they live on its volume (`volume_gb`) and survive pause, resume and a restart; a fork copies them. They are kept out of the files API, workspace snapshots and exports.
+- **Ports.** Publish a container port on the session (`docker run -p 3000:3000 …`) and expose 3000 like any other port. A port published to a container address only (`-p 172.30.0.2:3000:3000`) cannot be exposed.
+- **Network rules.** Containers leave through the session, so its network mode, egress policy and domain rules apply to them too.
+- **Privileges.** `--privileged` containers are allowed: the VM is the boundary, and they reach nothing the session's root cannot.
+- **Jobs.** A sandbox job takes `"docker": true` too (CLI `gregale sandbox job run --docker -- docker compose up --abort-on-container-exit`, MCP `gregale_start_sandbox_job` with `docker`). Docker is up before the checkout, a rerun and `sandbox job debug` keep it, and a daemon that does not start fails the job in `provisioning` with `sandbox_docker_unavailable` and the reason.
 
 ## Choose a network mode
 
 | Mode | Egress |
 |---|---|
 | `none` | Nothing |
-| `registries` (default) | npm, PyPI, crates.io, the Go module proxy, GitHub, and the Alpine, Debian and Ubuntu mirrors, over HTTPS only |
-| `web` | Not available yet |
+| `registries` (default) | npm, PyPI, crates.io, the Go module proxy, GitHub, the Alpine, Debian and Ubuntu mirrors, and the container registries Docker pulls from, over HTTPS only |
+| `web` | Public hosts over HTTP and HTTPS (TCP 80 and 443) only. Private, link-local and metadata ranges, mail ports and QUIC stay blocked. An account's domain policy and a session's `allow`/`deny` lists narrow it |
+
+## React to sandbox events
+
+A session that becomes ready, pauses, resumes or ends, and a sandbox job,
+action or browser recording that finishes, publishes an event. Receive them
+on a signed account webhook, or subscribe an app to the `gregale.sandboxes`
+source:
+
+```sh
+gregale webhooks account add --target-url https://agents.example.com/hooks \
+  --event sandbox.job.finished --event sandbox.ended
+```
+
+```yaml
+event_triggers:
+  - source: gregale.sandboxes
+    type: sandbox.job.finished
+```
+
+Each event carries the sandbox ID and the session's labels (from `--label`
+or the SDK's `metadata`), so a receiver can route on them. Keep secrets out of
+labels. Events never carry logs, commands, or messages. See
+[account webhooks](account-webhooks-preview-events.md#sandbox-events) for every type
+and field.
+
+## Keep API keys out of the sandbox
+
+A brokered credential reaches the session only as a placeholder. Gregale's egress proxy swaps the placeholder for the real value on requests to the hosts you name, so code in the sandbox can use the key but never read it.
+
+```sh
+# A value from a secret group.
+gregale sandbox session create --network web \
+  --credential GITHUB_TOKEN=ci/GITHUB_TOKEN@github.com,api.github.com
+
+# A value from your local environment. It never goes in argv.
+OPENAI_API_KEY=sk-... gregale sandbox session create --credential-value OPENAI_API_KEY@api.openai.com
+```
+
+The API takes `credentials` on `POST /v1/sandboxes`:
+
+```json
+{"preset": "codex", "network": {"mode": "web"},
+ "credentials": [{"env": "OPENAI_API_KEY", "hosts": ["api.openai.com"], "value": "sk-..."}]}
+```
+
+- **What the guest sees.** `$OPENAI_API_KEY` holds `gregale_ph_…`. SDKs and CLIs read it as usual.
+- **Where the swap happens.** The proxy swaps the placeholder in the `Authorization` header, including inside the base64 of a `Basic` value. That covers git over HTTPS with `x-access-token:$GITHUB_TOKEN`. It also swaps in the headers you list in `headers` and the query parameters you list in `query`. A placeholder anywhere else, or one sent to another host, goes out unchanged and is worthless there.
+- **Hosts.** `api.example.com` matches that name only. `*.example.com` matches every name below `example.com`. With an egress allow list, credential hosts are added to it. They must fall under the account's allow rules, and a deny rule that covers one refuses the session.
+- **TLS.** For credential hosts only, the proxy terminates TLS with a certificate from the session's own CA. That CA is limited to those hosts, and the session trusts it: system bundles, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, and Chromium in browser and desktop sessions. Clients that pin certificates, and Java's default trust store, cannot reach a credential host.
+- **Echoes.** Response headers and trailers that echo a value, raw, URL-escaped or inside a `Basic` token, are scrubbed back to the placeholder. Response bodies are not. Broker a value only to hosts you trust with it.
+- **Limits.** A session takes up to 20 credentials, each with up to 10 hosts and up to 8 header and 8 query names. A value is 8 to 4,096 bytes of printable ASCII, with no line breaks; a secret group value that is not is refused when the session is created. With `network.mode registries`, every credential host must be a registry or git host; use `web` for anything else.
+- **Templates.** A template's start and ready commands, code-interpreter kernels and every command see the placeholders, on a cold boot too.
+- **Plain HTTP.** The proxy never sends a credential over plain HTTP.
+
+## Change a running session's network
+
+A session's domain rules and brokered credentials can change while it lives (ADR-20261210094342). Its network mode and egress proxy cannot; start a new session for those.
+
+```sh
+gregale sandbox session network $SANDBOX_ID --allow github.com --allow pypi.org
+gregale sandbox session network $SANDBOX_ID --clear-credentials
+```
+
+The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), `credentials`, or both. The TypeScript SDK has `sandbox.updateNetwork({ allow, deny, credentials })` the Python SDK `sandbox.update_network(allow=..., deny=..., credentials=...)`, and the OpenAI Agents SDK sandbox `session.updateNetwork({ allow, deny, credentials })`.
+
+- **Replacement.** `allow` and `deny` replace the session's rules whole; `credentials` replaces its credentials whole, and `[]` removes them. What you leave out is kept. Replacing credentials alone is refused with 400 while the allow list still names a host of a credential you replace that no new credential keeps; send `network.allow` with the credentials to say whether the session keeps reaching it.
+- **Bounds.** The account's egress policy still bounds every rule. You can widen a session's rules up to the account's, never past them.
+- **Running sessions.** The call returns once the session applies the change, with `applied: "live"`. Connections to addresses no allowed name still covers are cut, and so are connections to credential hosts whose credentials changed. A session that cannot apply a change ends with `network_update_failed`, never on the old rules.
+- **Queued and paused sessions.** The change is recorded and applies when the session next starts: `applied: "next_start"`.
+- **Pending.** If the session has not applied the change within 20 seconds, the call answers 504 `sandbox_network_update_pending`; the change still applies, or the session ends.
+- **Older sessions.** A session running on a node from before this feature answers 409 `sandbox_network_update_unsupported` and nothing changes.
+- **Adding credentials.** A running session that started without the egress gateway that brokers credentials answers 409 `sandbox_network_update_unsupported` to a change that gives it credentials. Pause it, change its credentials, then resume it, or start a new session with them.
+- **Starting sessions and concurrent changes.** While a session's VM is starting or resuming, and when another change lands first, the call answers 409 `conflict` and nothing changes; retry once the session is ready, or after reading it again.
+- **History.** `GET /v1/sandboxes/{id}/egress` shows `revision` and `applied_revision`. Each change is audited as `sandbox.network.updated`, with credential names and hosts but never values.
+
+## Reach your own hosts and ports
+
+On a paid plan, a `web` session's rules can open other TCP ports and public IPv4 ranges (ADR-20261211105334). Use them for your own database, SSH host or partner network:
+
+```sh
+gregale sandbox session network update $SANDBOX_ID \
+  --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22
+```
+
+| Rule | Opens |
+|---|---|
+| `example.com` | `example.com` and every name below it, ports 80 and 443 |
+| `db.example.com:5432` | the same names, port 5432 only |
+| `203.0.113.0/24` or `203.0.113.7` | that range (an address is a `/32`), ports 80 and 443 |
+| `203.0.113.0/24:22` | that range, port 22 only |
+
+- **One port per rule.** Write one rule per port. A rule with a port does not open 80 or 443 too; add the bare rule for those.
+- **Ports.** Any TCP port but mail (25, 465, 587, 2525) and DNS (53, 853), which stays on Gregale's resolver.
+- **Ranges.** Public IPv4 only, no wider than `/16`. Private, loopback, link-local, carrier-grade NAT, multicast and reserved ranges are refused, as are Gregale's own. Range traffic is not checked against DNS: every host in the range is reachable on that port. Gregale shows ranges canonically (`203.0.113.7` becomes `203.0.113.7/32`).
+- **Deny.** `deny` takes names and ranges, without a port, and closes them on every port.
+- **Bounds.** When the account's egress policy has an allow list, a rule with a port or a range must fall under an account rule with the same port.
+- **Not with a proxy.** A session that leaves through an egress proxy refuses rules with a port or a range: that traffic would leave beside the proxy.
+- **Free plan.** Domain rules on ports 80 and 443 only; other rules answer 403 `agent_limit` naming `SandboxEgressAddressRules`.
+- **IPv6.** Sessions reach IPv4 only for now, so IPv6 ranges are refused.
+
+The account's egress policy holds the same rule forms. Web sessions started afterwards take it, and their own rules must stay inside its allow list:
+
+```sh
+gregale sandbox egress policy set --allow github.com --allow db.example.com:5432
+gregale sandbox egress policy get
+gregale sandbox egress policy clear    # each session's own rules decide again
+```
+
+`set` replaces the whole policy; running sessions keep the one they started with.

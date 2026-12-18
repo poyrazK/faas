@@ -59,7 +59,7 @@ func isCleanupRequest(r *http.Request, q url.Values, hasBucket, hasKey bool) boo
 }
 func (h *Handler) validateRequestSemantics(w http.ResponseWriter, r *http.Request, req requestContext, hasKey bool, q url.Values) bool {
 	mode := checksumMode(r)
-	readQuery := len(q) == 0 || q.Has("versionId") && queryKeysOnly(q, "versionId")
+	readQuery := len(q) == 0 || q.Has("versionId") && queryKeysOnly(q, "versionId") || len(q) == 1 && q.Has("partNumber")
 	if mode != "" && (mode != "ENABLED" || !hasKey || (r.Method != http.MethodGet && r.Method != http.MethodHead) || !readQuery) {
 		h.unsupported(w, r, req.requestID)
 		return false

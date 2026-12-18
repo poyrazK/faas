@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 
 import psycopg
 from compensation import csv_compensation
-from faas_sdk.preview import (
+from gregale.preview import (
     FaaSClient,
     FileOptions,
     PipelineScope,

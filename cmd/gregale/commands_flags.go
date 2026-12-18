@@ -21,6 +21,9 @@ func cmdFlags(args []string) int {
 	if args[0] == "experiments" {
 		return cmdFlagsExperiments(args[1:])
 	}
+	if args[0] == "init" {
+		return cmdFlagsInit(args[1:])
+	}
 	if args[0] == "notifications" {
 		return cmdFlagsNotifications(args[1:])
 	}
@@ -40,7 +43,7 @@ func cmdFlags(args []string) int {
 	file := fs.String("file", "", "JSON update with expected_version and config")
 	key := fs.String("key", "", "flag key")
 	ruleID := fs.String("rule-id", "", "targeting rule ID for outcomes or rollout promotion")
-	customer := fs.String("customer-id", "", "verified platform customer UUID")
+	customer := fs.String("customer-id", "", "verified platform customer UUID (inspect also takes ref:EXTERNAL_REF)")
 	subject := fs.String("subject-id", "", "opaque authenticated application subject ID for inspect")
 	fallbackVariant := fs.String("fallback-variant", "", "named-variant fallback for inspect")
 	version := fs.Int64("version", 0, "historical version for inspect or rollback")
@@ -67,6 +70,7 @@ func cmdFlags(args []string) int {
 		PrintUsage(os.Stderr, message, "flags")
 		return 1
 	}
+	defaultLinkedProject(project)
 	if *project == "" || *environment == "" {
 		PrintUsage(os.Stderr, "--project is required", "flags")
 		return 1

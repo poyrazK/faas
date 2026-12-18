@@ -7,6 +7,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/functionlifetime"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
@@ -84,5 +85,18 @@ func TestFunctionExecutionReceiverReadinessQualificationGate(t *testing.T) {
 	health.Observe(functionlifetime.HostPort, "prepare", errors.New("listener unavailable"))
 	if ready, _ := health.Signal(guestReceiverFunction).Report(); ready {
 		t.Fatal("missing ownership transport left native receiver ready")
+	}
+}
+
+func TestSandboxCLIReceiverMetrics(t *testing.T) {
+	health := newGuestVsockReceiverHealth(prometheus.NewRegistry())
+	for _, kind := range []string{"prepare", "read", "overload"} {
+		health.Observe(sandboxproto.CLIHostPort, kind, errors.New("transport error"))
+		if got := testutil.ToFloat64(health.errors.WithLabelValues(guestReceiverSandboxCLI, kind)); got != 1 {
+			t.Errorf("sandbox CLI %s errors = %v", kind, got)
+		}
+	}
+	if health.Signal(guestReceiverSandboxCLI) != nil {
+		t.Fatal("sandbox CLI receiver affects worker readiness")
 	}
 }

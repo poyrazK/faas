@@ -18,6 +18,8 @@ type preflightArgs struct {
 	Project     string `json:"project,omitempty"`
 	Environment string `json:"environment,omitempty"`
 	Operation   string `json:"operation,omitempty" jsonschema:"Operation to preview: deploy (default), restart, scale or env_change"`
+	Repo        string `json:"repo,omitempty" jsonschema:"Bound GitHub repository for a production configuration check, with commit_sha"`
+	CommitSHA   string `json:"commit_sha,omitempty" jsonschema:"Full lowercase commit SHA for a production configuration check, with repo"`
 }
 
 func (m *management) preflightOperation(ctx context.Context, args preflightArgs) (any, error) {
@@ -28,16 +30,23 @@ func (m *management) preflightOperation(ctx context.Context, args preflightArgs)
 	if !api.ValidAppOperation(operation) {
 		return nil, invalid("invalid_argument", "operation must be deploy, restart, scale or env_change")
 	}
-	return m.preflightForOperation(ctx, appArgs{App: args.App, Project: args.Project, Environment: args.Environment}, operation)
+	var source *api.SourceReviewRequest
+	if args.Repo != "" || args.CommitSHA != "" {
+		if operation != "deploy" || args.Environment != "" || args.Project != "" || args.Repo == "" || !api.ValidSourceConfigurationCommit(args.CommitSHA) {
+			return nil, invalid("invalid_argument", "committed production configuration requires deploy, app, repo and a full commit_sha")
+		}
+		source = &api.SourceReviewRequest{Repo: args.Repo, Ref: args.CommitSHA}
+	}
+	return m.preflightForOperation(ctx, appArgs{App: args.App, Project: args.Project, Environment: args.Environment}, operation, source)
 }
 
 // preflight deliberately probes only reads. Successful reads cannot establish
 // mutation authorization, native qualification, source access or approval.
 func (m *management) preflight(ctx context.Context, args appArgs) (any, error) {
-	return m.preflightForOperation(ctx, args, "deploy")
+	return m.preflightForOperation(ctx, args, "deploy", nil)
 }
 
-func (m *management) preflightForOperation(ctx context.Context, args appArgs, operation string) (any, error) {
+func (m *management) preflightForOperation(ctx context.Context, args appArgs, operation string, source *api.SourceReviewRequest) (any, error) {
 	app, env, err := m.appEnvironment(ctx, args.App, args.Project, args.Environment, false)
 	if err != nil {
 		return nil, err
@@ -121,12 +130,24 @@ func (m *management) preflightForOperation(ctx context.Context, args appArgs, op
 		checks["native_admission"] = readPreflightCheck(nativeErr)
 		checks["api_write_authorization"] = readPreflightCheck(nativeErr)
 	}
-	return map[string]any{
+	result := map[string]any{
 		"app_id": app.ID, "scope": normalizedScope(args.Environment), "project_id": env.ProjectID, "environment_id": env.ID,
 		"checked_at": time.Now().UTC(), "basis": "sequential_read_probes", "checks": checks,
 		"operation": operation, "authorization_preview": preview,
 		"limitations": "Native authorization is an operation-specific snapshot, not an admission reservation. Other passed reads establish response compatibility. No plans, source reviews, approvals, probes, or writes were performed. Apply rechecks authorization, quotas, protection and current state. Durable status does not verify future disk writes or restart recovery.",
-	}, nil
+	}
+	if source != nil {
+		report, err := m.client.ReviewSourceConfiguration(ctx, args.App, source.Repo, source.Ref)
+		if err != nil || report.AppID != app.ID {
+			report = api.SourceConfigurationPreflight{AppID: app.ID, App: args.App, Scope: api.DefaultEnvScope,
+				CommitSHA: source.Ref, Status: api.SourceConfigurationUnknown, Checks: []api.SourceConfigurationCheck{
+					{Kind: "source", Status: api.SourceConfigurationUnknown, NextAction: "Retry the check after confirming repository and configuration access."},
+				}}
+		}
+		result["configuration_preflight"] = report
+		result["limitations"] = "Configuration preflight checks declared metadata for the specified commit. It includes no secret values, runtime probes, approvals, or writes. Native admission and runtime verification are separate checks."
+	}
+	return result, nil
 }
 
 func validOperationPreview(p api.AppOperationPreview, appID, projectID, envID, scope, operation string) bool {

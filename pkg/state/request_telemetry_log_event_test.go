@@ -48,6 +48,19 @@ func TestRequestTelemetryLogEventRedactsAndNormalizes(t *testing.T) {
 	if string(event.Fields) != "{}" || strings.Contains(event.Message, arg.ReferrerHost) {
 		t.Fatalf("projection retained unrelated telemetry metadata: %+v", event)
 	}
+	publicID := strings.Repeat("b", 32)
+	insert := state.RequestTelemetryInsert{Params: arg, EventID: eventID.String(), PublicRequestID: publicID}
+	folded, err := insert.LogEvent()
+	if err != nil || folded.RequestID != traceID || folded.HasExactPublicRequestID(publicID) {
+		t.Fatalf("aggregate retained an exact public ID: %+v (%v)", folded, err)
+	}
+	insert.Params.Count = 1
+	exact, err := insert.LogEvent()
+	if err != nil || exact.TraceID != traceID || !exact.HasExactPublicRequestID(publicID) ||
+		exact.HasExactPublicRequestID(traceID) || exact.SourceEventID != eventID.String() {
+		t.Fatalf("exact observation lost its public ID or changed its replay key: %+v (%v)", exact, err)
+	}
+
 }
 
 func TestRequestTelemetryLogEventRequiresStableIdentity(t *testing.T) {

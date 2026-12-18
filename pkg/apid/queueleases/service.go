@@ -114,12 +114,29 @@ func (s Service) WorkloadScope(r *http.Request) (state.Account, state.App, strin
 // until its code changed and it was redeployed (ADR-20261113180000, R8-1).
 // The token, not the slug, carries the authority.
 func workloadPathNamesApp(r *http.Request, store state.Store, app state.App) bool {
+	return PathNamesApp(r, store, app)
+}
+
+// PathNamesApp is workloadPathNamesApp for other credentials that carry the
+// app's identity themselves, such as Issues ingest tokens.
+func PathNamesApp(r *http.Request, store state.Store, app state.App) bool {
 	slug := r.PathValue("slug")
 	if slug == app.Slug {
 		return true
 	}
 	other, err := store.AppBySlug(r.Context(), slug)
 	return errors.Is(err, state.ErrNotFound) || err == nil && other.ID == app.ID
+}
+
+// ErrWorkloadStoreUnavailable marks a WorkloadScopeFor failure caused by the
+// store rather than the token, so a caller can answer 503 instead of 401.
+var ErrWorkloadStoreUnavailable = errors.New("workload scope: store unavailable")
+
+func workloadStoreErr(err error, rejection string) error {
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return fmt.Errorf("%w: %w", ErrWorkloadStoreUnavailable, err)
+	}
+	return errors.New(rejection)
 }
 
 // WorkloadScopeFor binds a token for audience to a live instance of the app
@@ -138,7 +155,7 @@ func (s Service) WorkloadScopeFor(r *http.Request, audience string, productionOn
 	store := s.Host.Store()
 	app, err := store.AppByID(r.Context(), c.AppID)
 	if err != nil || app.AccountID != c.AccountID || app.Status == state.AppDeleted || !workloadPathNamesApp(r, store, app) {
-		return state.Account{}, state.App{}, "", errors.New("token does not name this app")
+		return state.Account{}, state.App{}, "", workloadStoreErr(err, "token does not name this app")
 	}
 	acct, err := state.AppResourceAccount(r.Context(), store, app)
 	if err != nil || !acct.Active() {
@@ -152,7 +169,7 @@ func (s Service) WorkloadScopeFor(r *http.Request, audience string, productionOn
 	}
 	instance, err := store.InstanceByID(r.Context(), c.InstanceID)
 	if err != nil || instance.AppID != app.ID || !state.State(instance.State).CountsForConcurrency() {
-		return state.Account{}, state.App{}, "", errors.New("instance is not live")
+		return state.Account{}, state.App{}, "", workloadStoreErr(err, "instance is not live")
 	}
 	if !productionOnly {
 		return acct, app, instance.ID, nil

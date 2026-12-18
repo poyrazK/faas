@@ -19,9 +19,7 @@ func (s *Service) ImportArchive(ctx context.Context, account, database, operatio
 	if target.State != StateReady || target.ObservedGeneration != target.DesiredGeneration {
 		return api.ManagedPostgresImportStatus{}, ErrConflict
 	}
-	archiveImporter, ok := importer.(interface {
-		ImportArchive(context.Context, string, string, pgarchive.Manifest, io.Reader) (ImportStatus, error)
-	})
+	archiveImporter, ok := importer.(archiveImporter)
 	if !ok {
 		return api.ManagedPostgresImportStatus{}, ErrUnsupported
 	}

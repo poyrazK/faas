@@ -27,6 +27,7 @@ func TestAppendEnvironmentGitOpsJobServiceBindingsUsesFrozenTransport(t *testing
 	}
 }
 
+// adr: 20261211103408 amendment 1 (a prefix run proves a GitOps scheduled job with tasks>=1)
 func TestEnvironmentGitOpsJobBindingIntentRequiresExactRunSnapshot(t *testing.T) {
 	const accountID = "550e8400-e29b-41d4-a716-446655440001"
 	const appID = "550e8400-e29b-41d4-a716-446655440002"
@@ -49,11 +50,19 @@ func TestEnvironmentGitOpsJobBindingIntentRequiresExactRunSnapshot(t *testing.T)
 		ServiceBindings: map[string]state.EnvironmentScopedServiceBinding{
 			"database": {Workload: "postgres", EnvKey: "DATABASE_URL", TargetAppID: targetID},
 		}}
-	if !sched.EnvironmentGitOpsJobBindingIntentMatches(job, run, accountID, intent) {
+	if !sched.EnvironmentGitOpsJobBindingIntentMatches(job, run, accountID, intent, false) {
 		t.Fatal("exact reviewed scheduled-job snapshot did not match")
 	}
+	prefixRun := run
+	prefixRun.Tasks, prefixRun.InputManifestVersion, prefixRun.InputDigest = 3, 1, "digest"
+	if sched.EnvironmentGitOpsJobBindingIntentMatches(job, prefixRun, accountID, intent, false) {
+		t.Fatal("a multi-task run was dispatched without being a prefix run")
+	}
+	if !sched.EnvironmentGitOpsJobBindingIntentMatches(job, prefixRun, accountID, intent, true) {
+		t.Fatal("a prefix schedule's listed run was refused (ADR-20261211103408 amendment 1)")
+	}
 	run.EffectiveEnvSnapshot = json.RawMessage(`{"MODE":"unreviewed"}`)
-	if sched.EnvironmentGitOpsJobBindingIntentMatches(job, run, accountID, intent) {
+	if sched.EnvironmentGitOpsJobBindingIntentMatches(job, run, accountID, intent, true) {
 		t.Fatal("unreviewed run environment was accepted for scoped bindings")
 	}
 }

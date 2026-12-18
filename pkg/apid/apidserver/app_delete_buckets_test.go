@@ -15,7 +15,7 @@ func TestAppHasBucketsProblemNamesBucketsAndCommands(t *testing.T) {
 	if p.Status != 409 || p.Code != "app_has_buckets" || !strings.Contains(p.Detail, "files (b-1)") {
 		t.Fatalf("problem = %+v", p)
 	}
-	for _, want := range []string{"gregale bucket version list shop", "gregale bucket deletion create shop", "gregale bucket delete shop BUCKET_ID"} {
+	for _, want := range []string{"gregale bucket purge shop BUCKET_ID --yes", "gregale bucket delete shop BUCKET_ID"} {
 		if !strings.Contains(p.Hint, want) {
 			t.Errorf("hint %q lacks %q", p.Hint, want)
 		}

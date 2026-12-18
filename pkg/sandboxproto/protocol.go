@@ -82,6 +82,11 @@ const (
 	// (ADR-20261027090013 step 14). Its stdout and stderr stream as frames;
 	// the result carries rich outputs, the error and the execution count.
 	OpCodeRun = "code_run"
+	// OpCodeRunStream is OpCodeRun whose rich outputs also stream, each as
+	// an event frame carrying one CodeOutput as it comes; the result still
+	// lists them all. A guest from before it answers "unknown op", so a host
+	// falls back to OpCodeRun.
+	OpCodeRunStream = "code_run_stream"
 	// OpCodeContext creates, lists, restarts or removes code contexts.
 	OpCodeContext    = "code_context"
 	OpFileRead       = "file_read"
@@ -93,6 +98,7 @@ const (
 	OpFileRename     = "file_rename"
 	OpArchiveCreate  = "archive_create"
 	OpArchiveExtract = "archive_extract"
+	OpArchiveInstall = "archive_install"
 	// OpPortConnect opens a TCP connection to a guest port on loopback and
 	// splices it with the operation's data frames (ADR-20261027090013 §11):
 	// the host's data frames go to the port, a data-end frame half-closes
@@ -116,6 +122,31 @@ const (
 	// (SandboxWorkspaceMaxMB): the session's /workspace and every other
 	// write live on it. Only vmmd sends it, right after the boot or restore.
 	OpGrowWorkspace = "grow_workspace"
+	// OpEgressTrust installs a session's broker CA in the guest's trust
+	// stores and its credential placeholders in the platform environment
+	// (ADR-20261208174206 §5). Only vmmd sends it.
+	OpEgressTrust = "egress_trust"
+	// OpDockerStart starts the session's Docker Engine (ADR-20261207161113
+	// §3): guest-init puts /var/lib/docker on drive1 beside the root
+	// overlay, enables the cgroup controllers, writes daemon.json and runs
+	// dockerd until its socket answers, within TimeoutMillis. It answers
+	// DockerStartResult. Only vmmd sends it, once, after grow_workspace.
+	OpDockerStart = "docker_start"
+	// OpSessionState reports what of the session would outlive a capture
+	// other sessions restore (ADR-20261209094558 §1.2): how many session
+	// environment variables are set, never their names or values. Only vmmd
+	// sends it, before it captures a session as a checkpoint.
+	OpSessionState = "session_state"
+	// OpSync flushes the guest's filesystems to its drives (sync(2)), so a
+	// host-side backup of a drive holds what the guest wrote
+	// (ADR-20261209094558 §2.3). It needs no shell in the image. Only vmmd
+	// sends it; a guest-init from before it answers an error, and vmmd runs
+	// sync through /bin/sh instead.
+	OpSync = "sync"
+	// OpFsUsage reports how full the filesystem holding /workspace is
+	// (ADR-20261214155209 §2), as FsUsageResult. Only vmmd sends it, for
+	// a session's live stats; a guest-init from before it answers an error.
+	OpFsUsage = "fs_usage"
 )
 
 // ForkedFromEnv names the fork's source session in a fork's commands.
@@ -123,7 +154,8 @@ const ForkedFromEnv = "GREGALE_FORKED_FROM"
 
 // IsHostOnly reports whether only vmmd may send op, never a caller.
 func IsHostOnly(op string) bool {
-	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace
+	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpEgressTrust || op == OpDockerStart ||
+		op == OpSessionState || op == OpSync || op == OpFsUsage
 }
 
 // Command users (ADR-20261027090013 §10).
@@ -239,6 +271,11 @@ type Request struct {
 	DeviceBytes int64 `json:"device_bytes,omitempty"`
 	// MaxEntries bounds an extracted archive.
 	MaxEntries int `json:"max_entries,omitempty"`
+	// RegistryMirror tells docker_start that vmmd serves the node's
+	// Docker Hub cache on DockerMirrorHostPort (ADR-20261207161113 §6).
+	RegistryMirror bool `json:"registry_mirror,omitempty"`
+	// IncludeUnpackedBytes opts in to the optional archive_create result field.
+	IncludeUnpackedBytes bool `json:"include_unpacked_bytes,omitempty"`
 	// Area names where an archive operation's path is: empty is the
 	// workspace; AreaBrowserProfile is the browser profile's staging
 	// directory (ADR-20261128180713 §2), outside the workspace so a
@@ -262,6 +299,18 @@ type Request struct {
 
 	// forked: the fork's source session.
 	ForkedFrom string `json:"forked_from,omitempty"`
+
+	// egress_trust: the session's broker CA, PEM; its placeholders are Env.
+	EgressCA string `json:"egress_ca,omitempty"`
+}
+
+// EgressTrustMaxCABytes is api.SandboxEgressTrustCAMaxBytes.
+var EgressTrustMaxCABytes = api.SandboxEgressTrustCAMaxBytes
+
+// EgressTrustResult answers egress_trust: the system bundles the CA was
+// added to.
+type EgressTrustResult struct {
+	Bundles []string `json:"bundles"`
 }
 
 // ForkedResult answers forked: how many running commands got SIGUSR2.
@@ -269,11 +318,47 @@ type ForkedResult struct {
 	Signaled int `json:"signaled"`
 }
 
+// MaxDockerStartMillis bounds docker_start's wait for dockerd.
+const MaxDockerStartMillis = 5 * 60 * 1000
+
+const (
+	// DockerMirrorHostPort is the host vsock port vmmd serves a Docker
+	// session's Docker Hub cache on (ADR-20261207161113 §6).
+	DockerMirrorHostPort uint32 = 1044
+	// DockerMirrorGuestPort is the guest loopback port guest-init relays
+	// to it; dockerd lists http://127.0.0.1:DockerMirrorGuestPort as its
+	// Docker Hub mirror.
+	DockerMirrorGuestPort = 15100
+)
+
+// DockerStartResult answers docker_start: the engine's version, as dockerd
+// reports it.
+type DockerStartResult struct {
+	Version string `json:"version"`
+}
+
 // GrowWorkspaceResult answers grow_workspace: the filesystem's size before
 // and after, in bytes.
 type GrowWorkspaceResult struct {
 	FromBytes int64 `json:"from_bytes"`
 	ToBytes   int64 `json:"to_bytes"`
+}
+
+// SessionStateResult answers OpSessionState.
+type SessionStateResult struct {
+	EnvCount int `json:"env_count"`
+}
+
+// FsUsageResult answers OpFsUsage: the bytes used and the filesystem's
+// size, both as an unprivileged writer sees them.
+type FsUsageResult struct {
+	UsedBytes  int64 `json:"used_bytes"`
+	TotalBytes int64 `json:"total_bytes"`
+}
+
+// SyncResult answers OpSync.
+type SyncResult struct {
+	Synced bool `json:"synced"`
 }
 
 // handleRE is a background command's handle.
@@ -301,7 +386,7 @@ func (r Request) Validate() error {
 		err = firstError(validHandle(r.Handle), r.validateInput())
 	case OpSessionEnv:
 		err = validEnv(r.Env)
-	case OpCodeRun:
+	case OpCodeRun, OpCodeRunStream:
 		err = r.validateCodeRun()
 	case OpCodeContext:
 		err = r.validateCodeContext()
@@ -317,9 +402,11 @@ func (r Request) Validate() error {
 		err = firstError(validPath("path", r.Path), validMode(r.Mode))
 	case OpFileRename:
 		err = firstError(validPath("path", r.Path), validPath("to", r.To))
+	case OpFileWatch:
+		err = r.validateWatch()
 	case OpArchiveCreate:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes))
-	case OpArchiveExtract:
+	case OpArchiveExtract, OpArchiveInstall:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes),
 			positiveInt("max_entries", r.MaxEntries, MaxArchiveEntries))
 	case OpPortConnect:
@@ -330,15 +417,28 @@ func (r Request) Validate() error {
 		if !forkSourceRE.MatchString(r.ForkedFrom) {
 			err = errors.New("forked_from must be a session id")
 		}
+	case OpEgressTrust:
+		switch {
+		case !strings.HasPrefix(r.EgressCA, "-----BEGIN CERTIFICATE-----") || len(r.EgressCA) > EgressTrustMaxCABytes:
+			err = errors.New("egress_ca must be one PEM certificate")
+		default:
+			err = validEnv(r.Env)
+		}
 	case OpGrowWorkspace:
 		if r.DeviceBytes < 0 {
 			err = errors.New("device_bytes must not be negative")
 		}
+	case OpDockerStart:
+		err = positive("timeout_ms", r.TimeoutMillis, MaxDockerStartMillis)
+	case OpSessionState, OpFsUsage:
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}
 	if err == nil {
 		err = r.validateArea()
+	}
+	if err == nil && r.IncludeUnpackedBytes && r.Op != OpArchiveCreate {
+		err = errors.New("only archive creation can report unpacked size")
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
@@ -366,7 +466,7 @@ func (r Request) validateArea() error {
 }
 
 // HostOnlyFields reports whether r sets a field only vmmd may set.
-func (r Request) HostOnlyFields() bool { return r.Area != "" }
+func (r Request) HostOnlyFields() bool { return r.Area != "" || r.IncludeUnpackedBytes }
 
 // Code context actions (code_context).
 const (
@@ -708,9 +808,10 @@ type TransferResult struct {
 
 // ArchiveResult ends an archive's creation or extraction.
 type ArchiveResult struct {
-	Bytes   int64  `json:"bytes"`
-	Entries int    `json:"entries"`
-	SHA256  string `json:"sha256,omitempty"`
+	Bytes         int64  `json:"bytes"`
+	Entries       int    `json:"entries"`
+	SHA256        string `json:"sha256,omitempty"`
+	UnpackedBytes *int64 `json:"unpacked_bytes,omitempty"`
 }
 
 // ErrorFrame is the guest's report that an operation failed.

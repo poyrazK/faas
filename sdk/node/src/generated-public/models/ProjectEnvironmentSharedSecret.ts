@@ -6,6 +6,7 @@
  * Metadata of one secret shared by every service of a project environment. The value is write-only.
  */
 export type ProjectEnvironmentSharedSecret = {
+  value_changed_at?: string;
   key: string;
   /**
    * Increases on every value change.

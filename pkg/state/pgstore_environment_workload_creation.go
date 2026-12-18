@@ -84,7 +84,7 @@ func (s *PgStore) prepareEnvironmentGitOpsWorkloadsOnce(ctx context.Context, lea
 			app := gitOpsIntentApp{ID: appModel.ID, Slug: appModel.Slug, Type: appModel.Type,
 				WorkloadClass: appModel.WorkloadClass, Manifest: appModel.Manifest, StartCommand: appModel.StartCommand}
 			name := strings.TrimPrefix(resource, "workload/")
-			row, err = syncEnvironmentGitOpsJobTx(ctx, tx, source, app, row, desired.Definition.Workloads[name], snapshot.Plan, true)
+			row, err = syncEnvironmentGitOpsJobTx(ctx, tx, source, app, row, desired.Definition.Workloads[name], snapshot, true)
 			if err != nil {
 				return nil, err
 			}

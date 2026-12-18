@@ -23,9 +23,14 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 	e.s.ConfigureAgentsForTest()
 	const run = "/v1/agent-runs/00000000-0000-4000-8000-0000000000aa"
 	const sandbox = "/v1/sandboxes/00000000-0000-4000-8000-0000000000bb"
+	const sandboxJob = "/v1/sandbox-jobs/00000000-0000-4000-8000-0000000000dd"
+	const sandboxSecret = "/v1/sandbox-job-secrets/example/test/API_TOKEN"
 	requests := func() []*httptest.ResponseRecorder {
 		return []*httptest.ResponseRecorder{
 			e.do(t, http.MethodPost, "/v1/agents", nil, nil),
+			e.do(t, http.MethodGet, "/v1/agent-tools/inputs", nil, nil),
+			e.do(t, http.MethodGet, "/v1/apps/reports/agent-artifacts/00000000-0000-4000-8000-0000000000aa", nil, nil),
+			e.do(t, http.MethodPost, "/v1/agent-tools/inputs/00000000-0000-4000-8000-0000000000aa/answer", nil, nil),
 			e.do(t, http.MethodGet, "/v1/agents", nil, nil),
 			e.do(t, http.MethodGet, "/v1/agents/triage", nil, nil),
 			e.do(t, http.MethodDelete, "/v1/agents/triage", nil, nil),
@@ -45,10 +50,14 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 			e.do(t, http.MethodDelete, sandbox, nil, nil),
 			e.do(t, http.MethodPut, sandbox, nil, nil),
 			e.do(t, http.MethodGet, "/v1/sandbox-snapshots", nil, nil),
+			e.do(t, http.MethodGet, "/v1/sandbox-snapshots/source/lookup", nil, nil),
 			e.do(t, http.MethodDelete, "/v1/sandbox-snapshots/00000000-0000-4000-8000-0000000000cc", nil, nil),
 			e.do(t, http.MethodGet, "/v1/sandbox-templates", nil, nil),
 			e.do(t, http.MethodPut, "/v1/sandbox-templates/tools", nil, nil),
 			e.do(t, http.MethodGet, sandbox+"/ports", nil, nil),
+			e.do(t, http.MethodPost, "/v1/sandbox-jobs", nil, nil),
+			e.do(t, http.MethodGet, sandboxJob, nil, nil),
+			e.do(t, http.MethodPut, sandboxSecret, nil, nil),
 		}
 	}
 	// The internal tier default: nobody.
@@ -70,8 +79,14 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 		t.Fatalf("released account = %d %s", res.Code, res.Body.String())
 	}
 	assertUnregisteredRoute(t, e.do(t, http.MethodPut, "/v1/agents/triage", nil, nil))
+	if res := e.do(t, http.MethodGet, "/v1/agent-tools/inputs", nil, nil); !strings.Contains(res.Body.String(), "capacity_unavailable") {
+		t.Fatalf("released account, agent inputs = %d %s", res.Code, res.Body.String())
+	}
 	if res := e.do(t, http.MethodGet, "/v1/sandboxes", nil, nil); res.Code == http.StatusNotFound {
 		t.Fatalf("released account, sandboxes = %d %s", res.Code, res.Body.String())
+	}
+	if res := e.do(t, http.MethodPost, "/v1/sandbox-jobs", nil, nil); res.Code == http.StatusNotFound {
+		t.Fatalf("released account, sandbox jobs = %d %s", res.Code, res.Body.String())
 	}
 	assertUnregisteredRoute(t, e.do(t, http.MethodPut, sandbox, nil, nil))
 

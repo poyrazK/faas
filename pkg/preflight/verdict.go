@@ -27,6 +27,8 @@ type (
 	PlanBudget = api.PreflightPlanBudget
 	// Report is one complete answer, pinned to a commit.
 	Report = api.PreflightReport
+	// Service is one service of a multi-service repository.
+	Service = api.PreflightService
 )
 
 const (

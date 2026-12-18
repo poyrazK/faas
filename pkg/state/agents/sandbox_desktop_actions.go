@@ -55,15 +55,29 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		return "button must be left, middle or right"
 	}
 	switch kind {
-	case "desktop_screenshot", "desktop_windows":
-	case "desktop_click", "desktop_move":
+	case "desktop_screenshot", "desktop_windows", api.SandboxDesktopActionHelpStatus:
+	case "desktop_click":
+		if a.Text != "" {
+			// A click by text (amendment 25): the one place the text is.
+			if a.X != nil || a.Y != nil {
+				return "click takes x and y, or text, not both"
+			}
+			return findText(a.Text)
+		}
 		return point(a.X, a.Y, "x and y")
+	case "desktop_move":
+		return point(a.X, a.Y, "x and y")
+	case api.SandboxDesktopActionFindText:
+		return findText(a.Text)
 	case "desktop_drag":
 		if p := point(a.X, a.Y, "x and y"); p != "" {
 			return p
 		}
 		return point(a.ToX, a.ToY, "to_x and to_y")
 	case "desktop_mouse_down", "desktop_mouse_up":
+		if a.X != nil || a.Y != nil {
+			return point(a.X, a.Y, "both x and y, or neither")
+		}
 	case "desktop_scroll":
 		if !slices.Contains([]string{"up", "down", "left", "right"}, a.Direction) {
 			return "scroll needs direction up, down, left or right"
@@ -90,7 +104,7 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		}
 	case "desktop_launch":
 		if !desktopApp.MatchString(a.App) {
-			return "launch needs app, a program name like firefox"
+			return "launch needs app, a program name like chromium"
 		}
 		if len(a.AppArgs) > api.SandboxDesktopAppArgsMax {
 			return fmt.Sprintf("launch takes at most %d app_args", api.SandboxDesktopAppArgsMax)
@@ -104,6 +118,22 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		if !text(a.Target, api.SandboxDesktopTargetMaxBytes) || strings.HasPrefix(a.Target, "-") {
 			return "open needs target, a file path or URL that does not start with -"
 		}
+	case api.SandboxDesktopActionChooseFile:
+		// Amendment 26: a path the guest types into the file dialog.
+		if !text(a.Target, api.SandboxDesktopTargetMaxBytes) || strings.ContainsAny(a.Target, "\r\n") {
+			return "choose_file needs target, one line: the path of the file to choose"
+		}
+	case api.SandboxDesktopActionRequestHelp:
+		// Amendment 27 §1: a reason word, never the model's text.
+		if !slices.Contains(api.SandboxDesktopHelpReasons, a.Text) {
+			return "request_help needs reason, one of " + strings.Join(api.SandboxDesktopHelpReasons, ", ")
+		}
+	case api.SandboxDesktopActionTypeSecret:
+		// Amendment 27 §2: the name of one of the session's typed
+		// credentials; vmmd opens its value.
+		if !api.ValidSandboxTypedCredentialName(a.Text) {
+			return "type_secret needs name, the name of one of the session's typed credentials"
+		}
 	case "desktop_tree":
 		if a.Scope != "" && !slices.Contains(api.SandboxDesktopTreeScopes, a.Scope) {
 			return "scope must be window (the focused window, the default) or all"
@@ -113,8 +143,57 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		}
 	case "desktop_element":
 		return validateDesktopElement(a)
+	case api.SandboxDesktopActionSteps:
+		return validateDesktopSteps(a)
 	default:
 		return "kind must be one of " + strings.Join(api.SandboxDesktopActionKinds, ", ")
+	}
+	return ""
+}
+
+// findText checks the text a find_text action or a click by text looks for
+// (ADR-20261124075005 amendment 25): one line of at most
+// SandboxDesktopFindTextMaxChars characters.
+func findText(t string) string {
+	if strings.TrimSpace(t) == "" || !utf8.ValidString(t) || utf8.RuneCountInString(t) > api.SandboxDesktopFindTextMaxChars ||
+		strings.ContainsFunc(t, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return fmt.Sprintf("text must be one line of 1-%d characters", api.SandboxDesktopFindTextMaxChars)
+	}
+	return ""
+}
+
+// validateDesktopSteps checks a desktop_steps action (ADR-20261124075005
+// amendment 23): 1 to SandboxDesktopActionStepsMax steps, each a step kind
+// valid as its own action, typing at most SandboxDesktopActionTypeMaxChars
+// together; the action's own fields are its steps'.
+func validateDesktopSteps(a SandboxActionArgs) string {
+	if a.X != nil || a.Y != nil || a.ToX != nil || a.ToY != nil || a.Button != "" || a.Direction != "" || a.Amount != 0 || a.Text != "" ||
+		len(a.Keys) > 0 || a.App != "" || len(a.AppArgs) > 0 || a.Target != "" || a.Ref != 0 || a.ElementAction != "" || a.Scope != "" {
+		return "steps takes each action's fields in its step, not beside steps"
+	}
+	if len(a.Steps) == 0 || len(a.Steps) > api.SandboxDesktopActionStepsMax {
+		return fmt.Sprintf("steps needs 1 to %d steps; got %d", api.SandboxDesktopActionStepsMax, len(a.Steps))
+	}
+	typed, textClicks := 0, 0
+	for i, st := range a.Steps {
+		if !slices.Contains(api.SandboxDesktopStepKinds, st.Kind) {
+			return fmt.Sprintf("step %d: kind must be one of %s", i+1, strings.Join(api.SandboxDesktopStepKinds, ", "))
+		}
+		if refusal := ValidateDesktopAction(st.Kind, st.Args()); refusal != "" {
+			return fmt.Sprintf("step %d: %s", i+1, refusal)
+		}
+		if st.Kind != "desktop_click" {
+			// A click's text is what it looks for, not what it types.
+			typed += utf8.RuneCountInString(st.Text)
+		}
+		if api.SandboxDesktopReadsText(st.Kind, st.Text, st.X != nil) {
+			if textClicks++; textClicks > api.SandboxDesktopStepsTextClicksMax {
+				return fmt.Sprintf("steps click by text at most %d times; click the rest in a later call", api.SandboxDesktopStepsTextClicksMax)
+			}
+		}
+	}
+	if typed > api.SandboxDesktopActionTypeMaxChars {
+		return fmt.Sprintf("steps type at most %d characters together; got %d", api.SandboxDesktopActionTypeMaxChars, typed)
 	}
 	return ""
 }
@@ -173,6 +252,12 @@ func (s *Store) createActionSession(ctx context.Context, a SandboxAdmission, kin
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read sandbox action: %w", err)
+		}
+		if args.Exec != nil && a.WorkspaceSnapshotID != "" {
+			// Account ownership alone cannot authorize an agent restore.
+			if _, err := s.workspaceCheckpoints(ctx, tx, a.AccountID, call, a.WorkspaceSnapshotID, ""); err != nil {
+				return err
+			}
 		}
 		if id, err = s.insertSandbox(ctx, tx, a, labels); err != nil {
 			return err

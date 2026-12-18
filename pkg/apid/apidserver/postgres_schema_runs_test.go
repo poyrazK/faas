@@ -42,6 +42,18 @@ func TestAdmitSchemaRunGates(t *testing.T) {
 	if problem := admit(api.ScopeManagedPostgresManage); problem == nil || problem.Status != http.StatusConflict {
 		t.Fatalf("no migration binding: %+v, want 409", problem)
 	}
+	// Amendment 1: the tunnel has its own flag, and then the same gates.
+	command = api.AppTaskPgTunnelCommandFor("DATABASE_MIGRATION_URL")
+	if problem := admit(api.ScopeManagedPostgresManage); problem == nil || problem.Code != api.CodeValidation {
+		t.Fatalf("tunnel with only postgres_schema_runs: %+v, want the request refused as invalid", problem)
+	}
+	env.srv.EnablePlatformFlagForAll(platformflags.PostgresMigrationTunnels)
+	if problem := admit(api.ScopeDeployWrite); problem == nil || problem.Status != http.StatusForbidden {
+		t.Fatalf("tunnel without postgres:manage: %+v, want 403", problem)
+	}
+	if problem := admit(api.ScopeManagedPostgresManage); problem == nil || problem.Status != http.StatusConflict {
+		t.Fatalf("tunnel without a migration binding: %+v, want 409", problem)
+	}
 }
 
 func TestReadySchemaRunBinding(t *testing.T) {

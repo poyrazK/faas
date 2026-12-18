@@ -58,6 +58,10 @@ const (
 	// AppHealthWorkers assesses worker pools in app health
 	// (ADR-20261102091500) for the accounts it releases.
 	AppHealthWorkers = "app_health_workers"
+	// IssueRuntimeFailures opens Issues from runtime failures (OOM kills,
+	// failed boots, liveness failures, restart-loop parks;
+	// ADR-20261215205834) for the accounts it releases.
+	IssueRuntimeFailures = "issue_runtime_failures"
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
@@ -65,6 +69,15 @@ const (
 	// (ADR-20261201151132): `gregale postgres migrate` and the app task
 	// SQL built-in that runs a script with one migration credential.
 	PostgresSchemaRuns = "postgres_schema_runs"
+	// PostgresMigrationTunnels releases migration tunnels (ADR-20261201151132
+	// amendment 1): the app task built-in that relays PostgreSQL connections
+	// with one migration credential kept in the task VM, which `gregale
+	// data-api move` and `data-api import` use.
+	PostgresMigrationTunnels = "postgres_migration_tunnels"
+	// PostgresDatabaseTasks releases database tasks (ADR-20261204214006):
+	// SQL on a managed database that no app is bound to, run in a task VM
+	// that belongs to the database.
+	PostgresDatabaseTasks = "postgres_database_tasks"
 	// PostgresChanges releases database-change workers (ADR-20261112140000):
 	// the postgres-changes API and the manifest block that captures Postgres
 	// row changes into a worker's queue.
@@ -77,7 +90,8 @@ const (
 	// releases (ADR-20261104141122).
 	PostgresPoolSizing = "postgres_pool_sizing"
 	// UpstreamSharedBases keeps an image built on a popular public base
-	// (node:22-alpine, python:3.12-slim, ...) as its own layers over that
+	// (node:22-alpine, python:3.12-slim, oven/bun, temurin, dotnet, debian,
+	// ...; catalog in pkg/api/upstream_bases.go) as its own layers over that
 	// base as a shared drive0, instead of a full rootfs, for the accounts it
 	// releases (ADR-20261205152258).
 	UpstreamSharedBases = "upstream_shared_bases"
@@ -102,6 +116,11 @@ const (
 	// funnels and retention (ADR-20261117084505). Off, events still feed
 	// experiments and no raw event is stored.
 	ProductAnalytics = "product_analytics"
+
+	// FlagExperimentAICost releases the ai_cost experiment metric kind and
+	// the AI cost guardrail (ADR-20261215190241 §6). Off, apid refuses both;
+	// experiments that already use them keep running.
+	FlagExperimentAICost = "flag_experiment_ai_cost"
 
 	// EdgeFlags releases gateway-evaluated variant routing of customer flags
 	// (ADR-20261124212701): apid accepts edge routes, the gateway applies
@@ -133,10 +152,20 @@ const (
 	// MCPToolInsights releases per-tool cost and argument-mismatch reads for
 	// hosted MCP servers (ADR-20261122194324).
 	MCPToolInsights = "mcp_tool_insights"
+	// MCPConsumerCredentials lets sellers declare per-consumer upstream
+	// credentials (ADR-20261206150000).
+	MCPConsumerCredentials = "mcp_consumer_credentials"
+	// MCPServerStatus releases a sold MCP server's status (availability,
+	// errors, latency from real calls) to its seller and, opted in, its
+	// listing, and consumer email (ADR-20261209184217).
+	MCPServerStatus = "mcp_server_status"
 	// PublicSourceDeploys lets source-ref deploys and scans read a public
 	// GitHub repository no installation of the account sees
 	// (ADR-20261126164847).
 	PublicSourceDeploys = "public_source_deploys"
+	// OneClickStarters lets the console deploy a starter that needs no setup
+	// from the archive the CLI uploads (ADR-20261206162856).
+	OneClickStarters = "one_click_starters"
 
 	// LocalImageDeploys releases uploaded image archives
 	// (`deploy --local-image`, ADR-20261127120000).
@@ -172,6 +201,10 @@ const (
 	// a protected project environment for an owner's or admin's approval
 	// (ADR-20261205155648).
 	ProtectedEnvironmentApprovals = "protected_environment_approvals"
+	// ProductControl releases Gregale Product Control (ADR-1701) to the
+	// accounts that own the apps selling through it (ADR-20261215133653). It
+	// replaces the FAAS_PRODUCT_CONTROL_ENABLED startup switch.
+	ProductControl = "product_control"
 )
 
 // EdgeFeatures are the edge rule features apid refuses to configure and
@@ -436,10 +469,39 @@ var catalog = []Spec{
 		RetireBy:    "2027-03-31",
 	},
 	{
+		Key:         IssueRuntimeFailures,
+		Label:       "Runtime failure issues",
+		Description: "Open Gregale Issues from an app's runtime failures: OOM kills, failed boots, liveness failures and restart-loop parks, leaving out failures the node rule blames on the platform. Needs the issues and issue-ingest capabilities too. Off, runtime failures open no issues, as before.",
+		ADR:         "ADR-20261215205834",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "issues",
+	},
+	{
 		Key:         PostgresSchemaRuns,
 		Label:       "Postgres schema runs",
 		Description: "Run a SQL script against a managed database with an app's migration credential, on demand, as a schema app task (gregale postgres migrate). Off, apid refuses the SQL built-in as an invalid app task request, as before.",
 		ADR:         "ADR-20261201151132",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+	},
+	{
+		Key:         PostgresMigrationTunnels,
+		Label:       "Postgres migration tunnels",
+		Description: "Relay PostgreSQL connections to a managed database with an app's migration credential, kept in a schema app task VM (gregale data-api move and data-api import). Turn on only after every compute node runs a runtime release whose guest-init has the tunnel built-in. Off, apid refuses the tunnel built-in as an invalid app task request, as before.",
+		ADR:         "ADR-20261201151132",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+	},
+	{
+		Key:         PostgresDatabaseTasks,
+		Capability:  "postgres-database-tasks",
+		Label:       "Postgres database tasks",
+		Description: "Run SQL on a managed database that no app is bound to, as a database task in a task VM that belongs to the database (POST /v1/postgres/databases/{id}/tasks). Off, the task routes answer 404 and the CLI keeps needing a bound app, as before.",
+		ADR:         "ADR-20261204214006",
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-06-30",
@@ -496,7 +558,7 @@ var catalog = []Spec{
 	{
 		Key:         UpstreamSharedBases,
 		Label:       "Shared upstream base images",
-		Description: "Deploy an image built FROM node:22-alpine, node:24-alpine, python:3.12-slim or python:3.13-slim (any digest of those tags seen in the last 90 days) as only its own layers over a shared copy of that base, for the accounts it releases, so only the customer's layers count toward the plan's image size. Off, those images deploy as a full root filesystem, as before.",
+		Description: "Deploy an image built FROM a cataloged public base (Node, Python, Bun, Temurin, .NET and Debian tags in pkg/api/upstream_bases.go; any digest of a polled tag seen in the last 90 days), whether pulled from a registry, uploaded as an archive or built from a Dockerfile, as only its own layers over a shared copy of that base, for the accounts it releases, so only the customer's layers count toward the plan's image size. Off, those images deploy as a full root filesystem, as before.",
 		ADR:         "ADR-20261205152258",
 		Consumers:   []string{"imaged"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
@@ -534,6 +596,16 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/insights/events"},
 		RetireBy:     "2027-06-30",
+	},
+	{
+		Key:   FlagExperimentAICost,
+		Label: "Experiment AI cost",
+		Description: "Release the ai_cost experiment metric (mean AI gateway cost per exposed customer, lower is better) and the opt-in AI cost guardrail. " +
+			"Off, creating an experiment with either is refused; running ones keep their metric and guardrail.",
+		ADR:        "ADR-20261215190241",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
 	},
 	{
 		Key:   EdgeFlags,
@@ -737,12 +809,43 @@ var catalog = []Spec{
 		RetireBy:   "2027-06-30",
 	},
 	{
+		Key:   MCPConsumerCredentials,
+		Label: "MCP consumer credentials",
+		Description: "Let a seller declare the upstream credentials each API consumer supplies (their own GitHub or provider key), " +
+			"sealed per consumer and delivered per call. Off, apid refuses new declarations; gateways keep enforcing stored ones.",
+		ADR:        "ADR-20261206150000",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   MCPServerStatus,
+		Label: "MCP server status",
+		Description: "Show a sold MCP server's availability, error rate and latency from its consumers' real calls to the seller, " +
+			"and on its listing once the seller opts in. Off, the status reads are refused; apid keeps recording calls.",
+		ADR:        "ADR-20261209184217",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
 		Key:   PublicSourceDeploys,
 		Label: "Public repository deploys",
 		Description: "Let source-ref deploys and project scans read a public GitHub repository that no installation of the account sees, " +
 			"through githubd's public-read path, pinned to one commit and with no push-to-deploy binding. Decided by account and plan. " +
 			"Off, apid answers such a repository with the installation refusal it always gave.",
 		ADR:        "ADR-20261126164847",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   OneClickStarters,
+		Label: "One-click starters",
+		Description: "Mark the catalog starters that need no setup in GET /v1/templates and serve their archive at " +
+			"GET /v1/templates/{name}/archive, so the console's new-app wizard deploys one when the app is created. " +
+			"Decided by account and plan. Off, the catalog has no deploy hints and every starter keeps the CLI step.",
+		ADR:        "ADR-20261206162856",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",
@@ -803,6 +906,19 @@ var catalog = []Spec{
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributeOrg},
 		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:        ProductControl,
+		Capability: "product-control",
+		Label:      "Product Control",
+		Description: "Release Product Control (the owner console and API, the customer portal, product starts, its emails, trial and overdue " +
+			"handling, and its billing runs and invoices) to the accounts that own the apps. Decided by the app owner's account only, " +
+			"because its workers know nothing else, so plan and org rules are refused. While it reaches no account its routes answer 404 " +
+			"before authentication and its workers pause; turned off for one account, that account's apps keep their Product Control " +
+			"data but its routes answer 404, its starts and emails stop and its billing-run items are held.",
+		ADR:       "ADR-20261215133653",
+		Consumers: []string{"apid"},
+		LegacyEnv: []string{"FAAS_PRODUCT_CONTROL_ENABLED"},
 	},
 }
 

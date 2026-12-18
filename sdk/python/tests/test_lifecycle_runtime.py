@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from faas_sdk.lifecycle_runtime import (
+from gregale.lifecycle_runtime import (
     DEFAULT_AFTER_RESTORE_PATH,
     DEFAULT_BEFORE_CHECKPOINT_PATH,
     LifecycleHookError,

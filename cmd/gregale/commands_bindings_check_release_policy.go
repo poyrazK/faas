@@ -135,6 +135,9 @@ func effectiveBindingReleaseCheckPolicy(local bindingcheck.Policy, stored api.Bi
 		}
 		for prefix, mode := range stored.ObjectStorageRequirements {
 			if requested := local.ObjectStorageRequirements[prefix]; requested != "" && requested != mode {
+				if _, _, restored := api.ParseRestoredObjectPolicy(mode); restored {
+					return local, fmt.Errorf("%s already requires a restored-object read in the stored release policy", prefix)
+				}
 				mode = "read_write" // Covers both read and write, including either combined mode.
 			}
 			local.ObjectStorageRequirements[prefix] = mode

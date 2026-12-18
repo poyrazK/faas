@@ -310,6 +310,9 @@ a parked database. The destination's configured single-upload limit applies.
 The status shows the next run, the last successful backup and its object key,
 and any error from the most recent run.
 
+Use [a schedule time preview](environment-promotion.md#preview-a-backup-schedule-time)
+to compare a proposed UTC start with an environment's backup freshness deadline.
+
 The worker uploads the `.dump` first. The adjacent `.dump.manifest.json`
 marks a complete backup and contains the SHA-256 digest and restore metadata.
 Download both files and verify the archive against the manifest before
@@ -320,6 +323,129 @@ The bucket's lifecycle rules control how long the files stay in storage.
 Disabling the schedule leaves completed backups in the bucket. If a run
 is actively delivering a backup, retry the change after the worker releases
 its lease.
+
+### Automatically verify delivered backups
+
+Add `--verify-after-delivery` when configuring a schedule to verify future
+deliveries automatically.
+
+```sh
+gregale postgres backup-schedule orders --daily-at 03:00 --bucket-app archive --bucket database-backups --verify-after-delivery
+gregale postgres backup status orders --json
+```
+
+Verification uses a temporary native database with standard provisioning
+capacity and usage. The schedule keeps its existing delivery time when
+verification is enabled. The first verification follows a new successful
+delivery. Supplying the same schedule with `--verify-after-delivery=false`
+clears the setting and any delivery waiting for a run. A started run
+continues through cleanup. Omitting the flag preserves the saved setting.
+
+One verification runs per database. If the previous run is active, the
+latest delivery waits with `verification_pending` and the blocker
+`previous_verification_active`. If another backup arrives while waiting,
+Gregale queues the latest delivery. A queued delivery gets a run ID when
+the verifier can start it. Status keeps the previous passing receipt
+visible and marks the latest delivery verified after its own SQL check
+and cleanup succeed.
+
+### Verify the latest delivered backup
+
+To verify on demand, start a manual verification after the schedule has delivered a backup.
+
+```sh
+gregale postgres backup verify orders --latest --wait --json
+gregale postgres backup status orders --json
+gregale postgres backup status orders --run-id RUN_UUID --json
+```
+
+The worker pins the delivered archive and its manifest checksum. It reads both
+objects from the destination bucket and checks their integrity before creating a
+temporary native PostgreSQL database. It restores the archive, runs `SELECT 1`
+in a read-only transaction, and confirms deletion of the temporary database
+before reporting `passed`. Temporary databases use standard provisioning
+capacity and usage. Verification reads the backup in the bucket and leaves the
+source database idle. Delivery can spend up to 65 minutes transferring an
+archive within its three-hour window. The staged export remains available to
+delivery retries until that window ends. The worker retries interrupted
+verification transfers and allows up to 64 minutes for the integrity download
+and up to one hour for the import upload, subject to the remaining execution
+window. While other databases
+occupy the available slots, the run stays in `restoring` with
+`target_capacity_unavailable` and retries once per minute. A
+`target_too_small` result means the temporary volume cannot provide the free
+space required to restore the archive on the source backend.
+
+`backup status` shows the last delivery and the latest verification run.
+`last_passed` shows passing proof for the current delivery when available and
+falls back to the most recent historical pass. `verified_latest` tells you
+whether the current delivery is verified. The receipt includes the archive's
+capture time and the time the SQL check ran. The three-hour execution window
+starts when a worker first claims the run. Workers renew 90-second claims
+during transfers, so another worker can take over after a crash. If a run shows `cleaning_up`, the
+worker keeps retrying cleanup. Finished receipts are available for 30 days.
+
+Waits retry temporary status-read failures within the configured timeout.
+If a wait ends with an error, JSON mode writes the latest receipt to stdout
+and a problem with `recovery.resume_command` to stderr.
+Use `backup status` with the run ID
+to follow the server-side run. If the start request fails with `--json`, read
+`recovery.run_id` from the error and reuse that ID with
+`backup verify --latest --run-id RUN_UUID` after an uncertain request. Only one
+verification can be active per database. Wait for a new delivery if an older
+backup has no recorded manifest checksum or retained export record.
+
+### Deliver and verify a fresh backup now
+
+Use an existing daily schedule to export and deliver a fresh backup to its
+private bucket. The preview shows the database, bucket, next daily run, and
+plan digest. Starting a refresh can wake the source. Verification restores
+the exact new archive into a temporary database and confirms cleanup before
+the refresh passes. Standard storage and verification usage applies.
+
+```sh
+gregale postgres backup refresh orders --plan --json
+gregale postgres backup refresh orders --yes --wait --json
+gregale postgres backup get orders OPERATION_UUID --json
+```
+
+Interactive runs prompt for approval. When approving a saved preview in
+automation, pass `--yes --plan-digest DIGEST`. After an uncertain start, use
+`--operation-id OPERATION_UUID --plan-digest DIGEST` to replay the same
+`refresh` request. The JSON error contains `recovery.operation_id` and
+`recovery.plan_digest`. Text mode prints both before submitting. Use
+`refresh-status` to follow an admitted operation. A refresh receipt includes the
+admitted `plan_digest` so a replay with `--plan-digest` can verify it is following
+the approved operation. Finished receipts are available for 30 days.
+
+The daily schedule keeps its next slot. A subsequent daily delivery can
+become current while the refresh verifies its own archive. Rerun
+`backup check` if you need a freshness verdict for the current delivery.
+A refresh has three hours after delivery to start verification. If a ready
+database's refresh expires in the queue, the receipt reports
+`verification_admission_timeout` and retains the delivered archive ID.
+Any older verification continues cleanup.
+
+### Check portable backup freshness in CI
+
+```sh
+gregale postgres backup check orders --max-age 24h --json
+gregale --org commerce postgres backup check orders --max-age 7d --json
+```
+
+The check exits 0 when the latest delivery passed verification and cleanup,
+and the archive was captured within the specified age. Measure freshness
+from the original capture. Re-verifying the archive preserves that timestamp.
+An active verification of the current delivery waits for its own receipt.
+The check reads catalog metadata and leaves the source database idle.
+It requires `postgres:read` and the native PostgreSQL operations preview.
+
+Blocked verdicts exit 1 and return a stable `code`. The `status` field can be
+`missing`, `unverified`, `pending`, `cleanup_pending`, `failed`, `unavailable`,
+or `stale`. JSON also contains the latest archive ID, the last passing receipt
+even when it covers an earlier archive, and `action.command_args` for a
+read-only follow-up. Passing and stale verdicts include `captured_at`,
+`checked_at`, and `archive_age_seconds` from the matching receipt.
 
 ## Check restore coverage
 
@@ -524,10 +650,18 @@ with their oldest ages, and sessions blocked on locks. Up to 20 waiting
 sessions appear with their PostgreSQL process IDs and known blockers. A zero
 blocker PID identifies a prepared transaction.
 
+Diagnostics JSON also includes available session context for blocker PIDs
+in the selected database. It reports session state, transaction age, and
+whether the blocker was also waiting for a lock at sample time.
+
 Connection pressure covers the primary instance. Transactions and waiting
 sessions cover the selected managed database. Use the sample timestamp to
 relate the activity to an incident. A parked database stays asleep and
 reports its parked state.
+
+Live diagnostics require account-wide PostgreSQL read access. To see
+the aggregate sample alongside release and budget evidence, use
+[`postgres incident --live-pressure`](postgres.md#triage-a-postgresql-incident).
 
 ## Inspect sessions and cancel queries
 
@@ -622,6 +756,9 @@ covered by complete samples. A restart, reset, or statement eviction starts
 a new baseline. Disabling collection stops new samples and retains recent
 history until it expires.
 
+Enable [saved promotion comparisons](postgres.md#save-comparisons-with-promotions)
+to keep database-wide before and after evidence with an environment promotion.
+
 ## Query error history
 
 Enable error history for a native database and filter pooled errors by SQLSTATE
@@ -643,6 +780,12 @@ Use `--limit` to request up to 100 matching events or `--json` for structured
 output. Collection uses a bounded queue, so high error volume or a reporting
 outage can leave gaps. Reading history leaves a parked database asleep.
 Disabling collection lets retained events expire on the normal schedule.
+
+Use `--from` and `--until` with RFC 3339 timestamps to read an exact
+interval of up to 24 hours. The start is inclusive and the end is
+exclusive. Within an exact interval, `--binding` accepts a binding UUID or
+`unattributed`. The report includes the effective retained interval, and
+`--sqlstate` can further narrow the events.
 
 ## Storage health
 

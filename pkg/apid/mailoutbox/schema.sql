@@ -1495,3 +1495,72 @@ $awake_validate$;
 
 RESET lock_timeout;
 
+
+SET LOCAL lock_timeout = '5s';
+
+-- ADR-20261205144951 §5: one row per weekly secret rotation digest mailed,
+-- by the account that owns the secrets, the account it went to and the
+-- Monday of its ISO week. apid inserts it in the transaction that queues the
+-- email, so a recipient gets at most one digest per owner and week.
+CREATE TABLE IF NOT EXISTS secret_rotation_digest_notices (
+    owner_account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    recipient_account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    week_start date NOT NULL CHECK (extract(isodow FROM week_start) = 1),
+    mailed_at timestamptz NOT NULL DEFAULT now() CHECK (isfinite(mailed_at)),
+    PRIMARY KEY (owner_account_id, recipient_account_id, week_start)
+);
+CREATE INDEX IF NOT EXISTS secret_rotation_digest_notices_recipient_idx
+    ON secret_rotation_digest_notices (recipient_account_id);
+COMMENT ON TABLE secret_rotation_digest_notices IS 'Weekly secret rotation digests mailed, one per owner, recipient and ISO week; written only by apid.';
+
+
+SET lock_timeout = '5s';
+
+-- +goose StatementBegin
+DO $due_mail$
+DECLARE
+    target record;
+    constraint_name name;
+    definition text;
+BEGIN
+    FOR target IN SELECT * FROM (VALUES
+        ('platform_mail_producer_outbox', '^platform_mail_producer_outbox_template_check$', 1),
+        ('platform_mail_producer_outbox', '^platform_mail_producer_outbox_verification(_v2)?_check$', 1),
+        ('platform_mail_producer_outbox', '^platform_mail_producer_outbox_security_alert_check$', 2),
+        ('platform_mail_outbox_reconciliations', '^platform_mail_outbox_reconciliations_template_check$', 1)) AS t(rel, pattern, lists)
+    LOOP
+        SELECT conname, pg_get_constraintdef(oid) INTO STRICT constraint_name, definition FROM pg_constraint
+            WHERE conrelid = target.rel::regclass AND conname ~ target.pattern;
+        CONTINUE WHEN position('secret_rotation_due' IN definition) > 0;
+        -- The template ends each list that holds managed_postgres_cap, after
+        -- managed_postgres_awake and any template added behind it.
+        IF (SELECT count(*) FROM regexp_matches(definition, '''managed_postgres_cap''::text(, ''[a-z_]+''::text)*\]', 'g')) <> target.lists THEN
+            RAISE EXCEPTION '% has an unexpected shape: %', constraint_name, definition;
+        END IF;
+        EXECUTE format('ALTER TABLE %I DROP CONSTRAINT %I', target.rel, constraint_name);
+        EXECUTE format('ALTER TABLE %I ADD CONSTRAINT %I %s NOT VALID', target.rel, constraint_name,
+            regexp_replace(definition, '(''managed_postgres_cap''::text(, ''[a-z_]+''::text)*)\]', '\1, ''secret_rotation_due''::text]', 'g'));
+    END LOOP;
+END
+$due_mail$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+-- VALIDATE takes only a SHARE UPDATE EXCLUSIVE lock, so writes continue.
+DO $due_validate$
+DECLARE
+    target record;
+BEGIN
+    FOR target IN SELECT t.relname, c.conname FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+        WHERE NOT c.convalidated AND t.relnamespace = current_schema()::regnamespace
+          AND t.relname IN ('platform_mail_producer_outbox', 'platform_mail_outbox_reconciliations')
+          AND position('secret_rotation_due' IN pg_get_constraintdef(c.oid)) > 0
+    LOOP
+        EXECUTE format('ALTER TABLE %I VALIDATE CONSTRAINT %I', target.relname, target.conname);
+    END LOOP;
+END
+$due_validate$;
+-- +goose StatementEnd
+
+RESET lock_timeout;
+

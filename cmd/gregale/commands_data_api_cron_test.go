@@ -83,6 +83,11 @@ func newJobsClient(t *testing.T, fake *jobsAPI) *api.Client {
 		case path == "/v1/crons" && r.Method == http.MethodPost:
 			var req api.CreateCronRequest
 			_ = json.Unmarshal(body, &req)
+			if len(req.Command) == 0 && (req.TimeoutSeconds != 0 || req.CommandShell || req.MaxOutputBytes != 0) {
+				// apid refuses command options on a path cron (handlers_ext.go).
+				api.WriteProblem(w, api.ErrValidation("command options require a non-empty command"))
+				return
+			}
 			cron := api.CronResponse{ID: fake.id("cron"), AppID: req.AppID, Schedule: req.Schedule, Path: req.Path, Timezone: "UTC", Enabled: true, TimeoutSeconds: req.TimeoutSeconds, SkipIfRunning: req.SkipIfRunning != nil && *req.SkipIfRunning}
 			fake.crons = append(fake.crons, cron)
 			_ = json.NewEncoder(w).Encode(cron)
@@ -175,7 +180,7 @@ func TestDataAPICronAddStoresTheJobAndSchedulesIt(t *testing.T) {
 		t.Fatalf("definition %s", got)
 	}
 	cron := fake.crons[0]
-	if cron.Path != "/__gregale/jobs/digest?as=svc+digest&call=api.send_digest" || cron.Schedule != "0 8 * * 1" || cron.TimeoutSeconds != 30 || !cron.SkipIfRunning {
+	if cron.Path != "/__gregale/jobs/digest?as=svc+digest&call=api.send_digest" || cron.Schedule != "0 8 * * 1" || cron.TimeoutSeconds != 0 || !cron.SkipIfRunning {
 		t.Fatalf("cron %+v", cron)
 	}
 	if p := api.ValidateCronPath(cron.Path); p != nil {
@@ -268,5 +273,28 @@ func TestDataAPIJobsListWithoutAlertRules(t *testing.T) {
 	jobs, err := main.DataAPIJobs(context.Background(), newJobsClient(t, fake), "shop-data")
 	if err != nil || len(jobs) != 1 || jobs[0].AlertRuleID != "" {
 		t.Fatalf("a plan without alert rules: %+v %v", jobs, err)
+	}
+}
+
+// A failed run exits 1 with --json too: scripts and agents read the exit
+// code, and the JSON outcome alone left a failed job looking successful.
+func TestDataAPICronRunFailedExitsOneInBothModes(t *testing.T) {
+	for _, args := range [][]string{
+		{"data-api", "cron", "run", "shop-data", "cleanup", "--wait", "1s"},
+		{"--json", "data-api", "cron", "run", "shop-data", "cleanup", "--wait", "1s"},
+	} {
+		fake := &jobsAPI{crons: []api.CronResponse{
+			{ID: "cron-9", Path: "/__gregale/jobs/cleanup?call=api.delete_expired", Schedule: "0 3 * * *", Enabled: true},
+		}}
+		fake.secrets = map[string]string{"DATA_API_JOB_CLEANUP": `{"function":"api.delete_expired"}`}
+		client := newJobsClient(t, fake)
+		t.Setenv("FAAS_API", client.BaseURL())
+		t.Setenv("FAAS_TOKEN", "test-token")
+		stdout, stderr, restore := main.SwapIO(t)
+		code := main.Run(args)
+		restore()
+		if code != 1 || !strings.Contains(stdout.String(), "failed") {
+			t.Fatalf("%v: exit %d, stdout=%s stderr=%s", args, code, stdout.String(), stderr())
+		}
 	}
 }

@@ -31,8 +31,9 @@ SELECT e.account_id, e.app_id, sqlc.arg(target_slug)::text, e.key, e.value
 ON CONFLICT (app_id, scope, key) DO UPDATE SET value=EXCLUDED.value, updated_at=now();
 
 -- name: CopyPullRequestBranchPreviewSecrets :execrows
-INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class)
-SELECT s.account_id, s.app_id, sqlc.arg(target_slug)::text, s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version, s.secret_class
+INSERT INTO app_secrets (account_id, app_id, scope, key, ciphertext, kid, value_hash, secret_version, secret_class, value_changed_at)
+SELECT s.account_id, s.app_id, sqlc.arg(target_slug)::text, s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version, s.secret_class,
+       coalesce(s.value_changed_at, s.updated_at)
   FROM app_secrets s JOIN apps a ON a.id=s.app_id
  WHERE a.account_id=sqlc.arg(account_id)::uuid AND a.project_id=sqlc.arg(project_id)::uuid
    AND a.status<>'deleted' AND a.preview_of_slug IS NULL

@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/lazyregexp"
 )
 
@@ -19,8 +21,40 @@ var (
 	// a clone's point in time (ADR-20261024224230).
 	ErrProjectEnvironmentCloneRestoreWindowUnavailable  = fmt.Errorf("a bound managed database has no point-in-time restore window: %w", ErrProjectEnvironmentCloneBindingCapture)
 	ErrProjectEnvironmentCloneBindingCaptureUnavailable = fmt.Errorf("clone binding catalogue capture is unavailable: %w", ErrConflict)
-	ErrProjectEnvironmentCloneResourcePublicationProof  = fmt.Errorf("isolated resource publication proof is unavailable: %w", ErrConflict)
+	// A managed database login whose access a stage cannot copy, such as a
+	// Data API or Auth login. ProjectEnvironmentCloneBindingAccessError names it.
+	ErrProjectEnvironmentCloneBindingAccessUnsupported = fmt.Errorf("a bound managed database login has an access a clone cannot copy: %w", ErrProjectEnvironmentCloneBindingCapture)
+	ErrProjectEnvironmentCloneResourcePublicationProof = fmt.Errorf("isolated resource publication proof is unavailable: %w", ErrConflict)
 )
+
+// ProjectEnvironmentCloneBindingAccessError names the login a clone refused
+// because a stage cannot copy its access.
+type ProjectEnvironmentCloneBindingAccessError struct {
+	EnvironmentKey, Access string
+}
+
+func (e *ProjectEnvironmentCloneBindingAccessError) Error() string {
+	return fmt.Sprintf("binding %s has %s access: %v", e.EnvironmentKey, e.Access, ErrProjectEnvironmentCloneBindingAccessUnsupported)
+}
+
+func (e *ProjectEnvironmentCloneBindingAccessError) Unwrap() error {
+	return ErrProjectEnvironmentCloneBindingAccessUnsupported
+}
+
+// cloneablePostgresAccess lists the login access a stage can copy onto its
+// restored database (ADR-590 amendments 2026-12-15 and 2026-12-17). Session
+// and replica-only logins are routing variants of read_write and read_only:
+// the provider issues the stage's own login with the same access.
+func cloneablePostgresAccess(access string) bool {
+	return access == "read_write" || access == "read_only" || access == "migration" || access == "session" || access == "replica_only"
+}
+
+// uncloneablePostgresAccess lists the real login access a stage cannot copy.
+// Any other value, such as an empty access from an incomplete row, is a
+// binding that is not ready, not an unsupported login.
+func uncloneablePostgresAccess(access string) bool {
+	return access == "data_api" || access == "auth"
+}
 
 // ProjectEnvironmentCloneBindings contains frozen resource definitions for a
 // worker. It contains no passwords, access keys or encrypted credential material.
@@ -94,6 +128,29 @@ type ProjectEnvironmentCloneObjectCredential struct {
 	// KeyPrefix is the binding's object key scope (ADR-20261106114500); a
 	// clone's copy keeps it, so a clone never widens a scoped key.
 	KeyPrefix string `json:"key_prefix,omitempty"`
+	// Keyless marks a binding without a stored key (ADR-20261208152756); a
+	// clone's copy is keyless too. AWSSDKDefaults records that the binding
+	// owns the unprefixed AWS SDK variables, which the copy then sets.
+	Keyless        bool `json:"keyless,omitempty"`
+	AWSSDKDefaults bool `json:"aws_sdk_defaults,omitempty"`
+}
+
+// cloneCredentialSecretKeys are the variables a captured managed binding
+// owns: the six keyed ones, or a keyless binding's five and, when it set
+// them, the AWS SDK defaults.
+func cloneCredentialSecretKeys(c ProjectEnvironmentCloneObjectCredential) []string {
+	suffixes := []string{"_ENDPOINT", "_REGION", "_BUCKET", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY", "_ADDRESSING_STYLE"}
+	if c.Keyless {
+		suffixes = api.ObjectStorageKeylessBindingSuffixes
+	}
+	keys := make([]string, 0, len(suffixes)+len(api.ObjectStorageKeylessAWSDefaults))
+	for _, suffix := range suffixes {
+		keys = append(keys, c.ManagedPrefix+suffix)
+	}
+	if c.Keyless && c.AWSSDKDefaults {
+		keys = append(keys, api.ObjectStorageKeylessAWSDefaults...)
+	}
+	return keys
 }
 
 type ProjectEnvironmentCloneObjectAccessGrant struct {
@@ -112,6 +169,9 @@ func normalizeCloneBindingDefinitions(appID, scope string, values projectCloneWo
 	for i, binding := range definitions.Postgres {
 		if binding.RestoreWindowSeconds <= 0 {
 			return definitions, ErrProjectEnvironmentCloneRestoreWindowUnavailable
+		}
+		if uncloneablePostgresAccess(binding.Access) && cloneBindingEnvironmentKeyRE.MatchString(binding.EnvironmentKey) {
+			return definitions, &ProjectEnvironmentCloneBindingAccessError{EnvironmentKey: binding.EnvironmentKey, Access: binding.Access}
 		}
 		if !validClonePostgresBinding(binding) || (i > 0 && definitions.Postgres[i-1].ID == binding.ID) || keys[binding.EnvironmentKey] {
 			return definitions, ErrProjectEnvironmentCloneBindingCapture
@@ -147,7 +207,8 @@ func normalizeCloneBindingDefinitions(appID, scope string, values projectCloneWo
 		bucket.AccessGrants = append([]ProjectEnvironmentCloneObjectAccessGrant{}, bucket.AccessGrants...)
 		sort.Slice(bucket.Credentials, func(i, j int) bool { return bucket.Credentials[i].ID < bucket.Credentials[j].ID })
 		sort.Slice(bucket.AccessGrants, func(i, j int) bool { return bucket.AccessGrants[i].APIKeyID < bucket.AccessGrants[j].APIKeyID })
-		for _, credential := range bucket.Credentials {
+		for ci := range bucket.Credentials {
+			credential := &bucket.Credentials[ci]
 			if credential.ID == "" || credentials[credential.ID] || len(credential.Label) < 1 || len(credential.Label) > 64 || !validObjectBucketPermission(credential.Permission) {
 				return definitions, ErrProjectEnvironmentCloneBindingCapture
 			}
@@ -161,9 +222,14 @@ func normalizeCloneBindingDefinitions(appID, scope string, values projectCloneWo
 			if credential.ManagedAppID != appID || credential.ManagedScope != scope || !cloneBindingPrefixRE.MatchString(credential.ManagedPrefix) {
 				return definitions, ErrProjectEnvironmentCloneBindingCapture
 			}
+			// A keyless binding owns the AWS SDK defaults only when it set
+			// them; the capture records which, so the copy matches.
+			credential.AWSSDKDefaults = credential.Keyless && slices.ContainsFunc(values.Secrets, func(secret projectCloneSecret) bool {
+				return secret.ManagedObjectStorageCredentialID == credential.ID && secret.Key == api.WorkloadCredentialsEnv
+			})
 			want := map[string]bool{}
-			for _, suffix := range []string{"_ENDPOINT", "_REGION", "_BUCKET", "_ACCESS_KEY_ID", "_SECRET_ACCESS_KEY", "_ADDRESSING_STYLE"} {
-				want[credential.ManagedPrefix+suffix] = true
+			for _, key := range cloneCredentialSecretKeys(*credential) {
+				want[key] = true
 			}
 			for _, secret := range values.Secrets {
 				if secret.ManagedObjectStorageCredentialID != credential.ID {
@@ -203,7 +269,7 @@ var (
 
 func validClonePostgresBinding(b ProjectEnvironmentClonePostgresBinding) bool {
 	return b.ID != "" && b.DatabaseID != "" && cloneBindingNameRE.MatchString(b.DatabaseName) && cloneBindingEnvironmentKeyRE.MatchString(b.EnvironmentKey) &&
-		(b.Access == "read_write" || b.Access == "read_only") && b.CredentialRef != "" && b.CredentialGeneration > 0 && cloneBindingNameRE.MatchString(b.BackendID) &&
+		cloneablePostgresAccess(b.Access) && b.CredentialRef != "" && b.CredentialGeneration > 0 && cloneBindingNameRE.MatchString(b.BackendID) &&
 		cloneBindingFingerprintRE.MatchString(b.BackendFingerprint) && validCloneProviderIdentity(b.ProviderResourceID) && (b.DataResourceID == "" || validCloneProviderIdentity(b.DataResourceID)) && cloneBindingNameRE.MatchString(b.Region) && b.PostgresMajor >= 12 && b.PostgresMajor <= 99 &&
 		(b.ServiceClass == "development" || b.ServiceClass == "burstable" || b.ServiceClass == "production") && (b.Availability == "single_zone" || b.Availability == "high_availability") &&
 		b.StorageLimitBytes >= 0 && b.RestoreWindowSeconds > 0

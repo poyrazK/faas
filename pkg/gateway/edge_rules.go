@@ -312,6 +312,9 @@ type EdgeRuleJWTResolved struct {
 	// PlatformTenantExternalRefClaim opts this verified issuer rule into
 	// resolving one signed custom claim against an account's platform tenant.
 	PlatformTenantExternalRefClaim string
+	// PlatformTenantUnresolved "pass" lets a verified token whose claim is
+	// absent or names no tenant through unattributed instead of rejecting it.
+	PlatformTenantUnresolved string
 	// ExtractClaims is a request-local copy-time hint populated by the
 	// handler when the matching throttle keys by jwt_claim. It is never
 	// stored in the edge-rule cache.

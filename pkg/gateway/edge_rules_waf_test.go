@@ -135,11 +135,13 @@ type fakeWAFInline struct {
 	result WAFInlineResult
 	calls  int
 	last   WAFSample
+	seen   []WAFSample
 }
 
 func (f *fakeWAFInline) CheckInline(s WAFSample) WAFInlineResult {
 	f.calls++
 	f.last = s
+	f.seen = append(f.seen, s)
 	return f.result
 }
 

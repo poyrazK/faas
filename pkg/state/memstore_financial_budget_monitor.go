@@ -46,6 +46,9 @@ func (m *MemStore) RecordFinancialBudgetEvaluation(_ context.Context, account, i
 	for _, alert := range financialBudgetAlerts(p, e) {
 		if _, exists := m.financialBudgetAlerts[alert.ID]; !exists {
 			m.financialBudgetAlerts[alert.ID] = alert
+			m.publishBudgetEventLocked(alert.AccountID, api.BudgetEventThresholdCrossed, map[string]any{
+				"policy_id": alert.PolicyID, "revision": alert.PolicyRevision,
+				"period_start": alert.Evaluation.PeriodStart.UTC(), "threshold_millicents": alert.ThresholdMillicents}, e.EvaluatedAt)
 		}
 		m.enqueueFinancialBudgetAlertChannelsLocked(m.financialBudgetAlerts[alert.ID], e.EvaluatedAt)
 	}

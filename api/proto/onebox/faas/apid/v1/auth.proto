@@ -137,6 +137,12 @@ service Auth {
   // (no such app on the account) and Unavailable.
   rpc ConsumerUpgradeLink(ConsumerUpgradeLinkRequest) returns (ConsumerUpgradeLinkResponse);
 
+  // ConsumerCredentialsLink returns the hosted page link where a consumer
+  // sets its upstream credentials for an app (ADR-20261206150000 §4), or an
+  // empty url when the app declares none. The gateway puts it in a "credential
+  // required" refusal. Same messages and errors as ConsumerUpgradeLink.
+  rpc ConsumerCredentialsLink(ConsumerUpgradeLinkRequest) returns (ConsumerUpgradeLinkResponse);
+
   // LinkOAuthConsumer points a verified OAuth caller of an app's MCP server
   // at the consumer whose key the caller proved (ADR-20261124094745), and
   // revokes the consumer the caller's first sign-in enrolled. The gateway
@@ -179,6 +185,9 @@ message LinkOAuthConsumerRequest {
   string email = 5;
   // key is the consumer key the caller sent; apid compares its hash.
   string key = 6;
+  // email_verified is the token's email_verified claim. Only verified
+  // addresses get consumer email (ADR-20261209184217 §5).
+  bool email_verified = 7;
 }
 
 message LinkOAuthConsumerResponse {
@@ -208,6 +217,9 @@ message EnrollOAuthConsumerRequest {
   // email is the token's email claim, when it has one; it names the
   // consumer and is never used to match one.
   string email = 5;
+  // email_verified is the token's email_verified claim. Only verified
+  // addresses get consumer email (ADR-20261209184217 §5).
+  bool email_verified = 6;
 }
 
 message EnrollOAuthConsumerResponse {

@@ -192,7 +192,7 @@ func queueAITraceRollup(batch *pgx.Batch, integrationID uuid.UUID, record AIUsag
 		INSERT INTO outbound_ai_traces AS trace
 		    (integration_id, trace_id, caller, end_user, calls, error_calls, usage_unknown_calls, input_tokens, output_tokens,
 		     cost_millicents, tool_calls, tool_signature, repeated_tool_calls, models)
-		SELECT $1, $2, $4, NULLIF($5, ''), 1, $6, $7, $8, $9, $10, $11, $12::bytea,
+		SELECT $1, $2, $4, NULLIF($5, ''), 1, $6, $7, $8, $9, COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $10::bigint), $11, $12::bytea,
 		       CASE WHEN $12::bytea IS NULL THEN 0 ELSE 1 END, ARRAY[$13::text]
 		  FROM tracked
 		 WHERE tracked.known OR EXISTS (SELECT 1 FROM slot)

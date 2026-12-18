@@ -50,7 +50,7 @@ func (m *Middleware) notePreviewApproval(w http.ResponseWriter, r *http.Request,
 	if m.RemoteAgentGate == nil {
 		// The Connect grant would let the real request through
 		// (ADR-20261127160000); a preview records nothing.
-		settings, err := approvalSettingsFor(r.Context(), m.Authn, key)
+		settings, err := ApprovalSettingsFor(r.Context(), m.Authn, key)
 		if err != nil {
 			m.storeUnavailable(w, r, err, "could not load the agent's approval settings; retry shortly")
 			return true

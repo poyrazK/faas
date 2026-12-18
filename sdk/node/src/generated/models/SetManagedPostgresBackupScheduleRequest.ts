@@ -12,5 +12,9 @@ export type SetManagedPostgresBackupScheduleRequest = {
    */
   bucket_app: string;
   bucket_id: string;
+  /**
+   * Opt into restoring new deliveries in a temporary database using standard provisioning capacity and usage. Omit to keep the existing setting. New schedules default to off.
+   */
+  verify_after_delivery?: boolean;
 };
 

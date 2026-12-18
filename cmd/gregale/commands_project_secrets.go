@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -51,7 +52,7 @@ func cmdProjectsEnvironmentSecrets(args []string) int {
 	}
 	_, _ = fmt.Fprintf(osStdout, "Shared secrets %s/%s (%d of %d)\n", listed.ProjectSlug, listed.Environment, len(listed.Secrets), listed.Limit)
 	for _, secret := range listed.Secrets {
-		_, _ = fmt.Fprintf(osStdout, "  %s  v%d  updated %s\n", secret.Key, secret.Version, secret.UpdatedAt)
+		_, _ = fmt.Fprintf(osStdout, "  %s  v%d  updated %s%s\n", secret.Key, secret.Version, secret.UpdatedAt, secretValueAgeSuffix(secret.ValueChangedAt, time.Now()))
 	}
 	return 0
 }
@@ -107,12 +108,13 @@ func cmdProjectsEnvironmentSecretsUnset(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	project, environment := args[0], args[1]
 	for _, key := range args[2:] {
-		if err := client.DeleteProjectEnvironmentSecret(context.Background(), args[0], args[1], key); err != nil {
+		if err := client.DeleteProjectEnvironmentSecret(context.Background(), project, environment, key); err != nil {
 			return printErr("Could not remove project secret "+key, err)
 		}
 		if !jsonOutput {
-			_, _ = fmt.Fprintf(osStdout, "Removed %s from %s/%s. Services stop receiving it at their next boot.\n", key, args[0], args[1])
+			_, _ = fmt.Fprintf(osStdout, "Removed %s from %s/%s. Services stop receiving it at their next boot.\n", key, project, environment)
 		}
 	}
 	return 0

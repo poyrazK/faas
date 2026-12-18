@@ -15,5 +15,13 @@ export type ManagedPostgresErrorHistory = {
    * More retained events match the filter than the requested limit.
    */
   has_more: boolean;
+  /**
+   * Exclusive end of the exact retained interval when requested.
+   */
+  until?: string;
+  /**
+   * Retention and time bounds for the exact interval. Collection can be incomplete within those bounds.
+   */
+  retention_status?: 'retained' | 'partial' | 'expired' | 'pending';
 };
 

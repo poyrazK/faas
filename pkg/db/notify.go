@@ -207,9 +207,11 @@ type EdgeRuleAckPayload struct {
 // deployment weights and live target set reflect the authoritative database
 // state for AppID.
 type DeploymentRouteChangedPayload struct {
-	AppID        string `json:"app_id"`
-	DeploymentID string `json:"deployment_id"`
-	Generation   int64  `json:"generation"`
+	AppID         string `json:"app_id"`
+	DeploymentID  string `json:"deployment_id"`
+	Generation    int64  `json:"generation"`
+	PredecessorID string `json:"predecessor_id,omitempty"`
+	TargetPercent *int   `json:"target_percent,omitempty"`
 }
 
 // DeploymentRouteAckPayload is emitted by each serving gateway after it has
@@ -248,8 +250,17 @@ func ParseDeploymentRouteChangedPayload(raw string) (DeploymentRouteChangedPaylo
 	}
 	payload.AppID = strings.TrimSpace(payload.AppID)
 	payload.DeploymentID = strings.TrimSpace(payload.DeploymentID)
+	payload.PredecessorID = strings.TrimSpace(payload.PredecessorID)
 	if payload.AppID == "" || payload.DeploymentID == "" || payload.Generation <= 0 {
 		return DeploymentRouteChangedPayload{}, errors.New("db: incomplete deployment_route_changed payload")
+	}
+	if payload.TargetPercent != nil {
+		p := *payload.TargetPercent
+		if (p != 0 && p != 10 && p != 50) || payload.PredecessorID == "" || payload.PredecessorID == payload.DeploymentID {
+			return DeploymentRouteChangedPayload{}, errors.New("db: invalid rollback traffic split")
+		}
+	} else if payload.PredecessorID != "" {
+		return DeploymentRouteChangedPayload{}, errors.New("db: rollback traffic split missing target_percent")
 	}
 	return payload, nil
 }
@@ -716,6 +727,11 @@ const (
 	// analytics cohort (payload: environment id). gatewayd empties its
 	// X-Faas-Flag-Cohorts cache (ADR 20261119102741 §4).
 	NotifyAnalyticsCohortsChanged = "analytics_cohorts_changed"
+	// NotifyConsumerCredentialsChanged fires when apid declares or removes
+	// an app's consumer credential field or a consumer's value (payload:
+	// app id). gatewayd drops that app's credential cache
+	// (ADR-20261206150000).
+	NotifyConsumerCredentialsChanged = "consumer_credentials_changed"
 	// NotifyEnvironmentWorkloadImage is a durable apid-to-imaged handoff
 	// for a held GitOps candidate. The deployment row carries its authority;
 	// receiving this event never authorizes priming or live activation.
@@ -1119,6 +1135,39 @@ const (
 	// The agentd replica holding the session renews its lease at once; the
 	// lease renewal every third of its TTL stays the fallback.
 	NotifySandboxSessionRequest = "sandbox_session_request"
+
+	// NotifySandboxActionCreated carries a session id after apid records an
+	// action on it, and NotifySandboxActionEnded one after agentd records an
+	// action's end (ADR-20261124075005 amendment 20). The first wakes the
+	// agentd replica holding the session to send the action at once, the
+	// second wakes apid to deliver the result. Both are nudges over
+	// sandbox_actions rows: agentd's ActionTick and apid's
+	// sandboxActionInterval polls stay the fallback for a lost one.
+	NotifySandboxActionCreated = "sandbox_action_created"
+	NotifySandboxActionEnded   = "sandbox_action_ended"
+
+	// NotifySandboxExtractionCreated carries an extract action's id after
+	// agentd hands its page to outboundd, and NotifySandboxExtractionDone a
+	// session id after outboundd writes the answer (ADR-20261210083758 §3).
+	// The first wakes outboundd's extraction worker, the second the agentd
+	// replica holding the session to end the action. Both are nudges over
+	// sandbox_extractions rows: the worker's and agentd's polls stay the
+	// fallback for a lost one.
+	NotifySandboxExtractionCreated = "sandbox_extraction_created"
+	NotifySandboxExtractionDone    = "sandbox_extraction_done"
+
+	// NotifySandboxDesktopRunChanged carries a session id whenever one of its
+	// desktop runs changes hands (ADR-20261215080439 §2): queued or back to
+	// thinking wakes outboundd's run worker, acting the agentd replica that
+	// holds the session, an end apid's long-polls. The workers' polls stay the
+	// fallback for a lost one.
+	NotifySandboxDesktopRunChanged = "sandbox_desktop_run_changed"
+
+	// NotifySandboxSessionClaimable is sent, with no payload, by a trigger on
+	// sandbox_sessions when a session becomes queued or a paused one is asked
+	// to resume (ADR-20261124075005 amendment 21). agentd claims at once
+	// rather than on its next poll, which stays the fallback.
+	NotifySandboxSessionClaimable = "sandbox_session_claimable"
 )
 
 // Subscribe holds a dedicated connection on the pool in LISTEN state for the

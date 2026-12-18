@@ -70,9 +70,8 @@ type sourceRefManifestStaged struct {
 	// stored with the deployment and reconciled when it serves production.
 	postgresChanges          *deploymentPostgresChanges
 	reconcilePostgresChanges bool
-	// accessRestore is the app's access before the deploy applied its
-	// gregale.yaml access key (ADR-20261124090000 amendment 1).
-	accessRestore *sourceAccessRestore
+	// buildAccess applies the access declaration with build acceptance.
+	buildAccess func(context.Context) context.Context
 
 	// ADR-20261031130000: subscriptions this deploy disabled or re-enabled,
 	// restored if the deploy rolls back.
@@ -317,6 +316,10 @@ func readSourceRefManifestBytes(sourcePath, sourceRoot string) ([]byte, string, 
 }
 
 func readSourceRefArchiveFileBytes(sourcePath, sourceRoot string, names []string, maxBytes int64, label string) ([]byte, string, bool, error) {
+	return readSourceRefArchiveFile(sourcePath, sourceRoot, names, maxBytes, label, false)
+}
+
+func readSourceRefArchiveFile(sourcePath, sourceRoot string, names []string, maxBytes int64, label string, strict bool) ([]byte, string, bool, error) {
 	candidates, err := sourceRefManifestCandidates(sourcePath, sourceRoot)
 	if err != nil {
 		return nil, "", false, err
@@ -345,6 +348,7 @@ func readSourceRefArchiveFileBytes(sourcePath, sourceRoot string, names []string
 	var best []byte
 	var bestName string
 	bestRank := 0
+	seen := make(map[string]bool)
 	for {
 		hdr, nextErr := tr.Next()
 		if errors.Is(nextErr, io.EOF) {
@@ -355,8 +359,17 @@ func readSourceRefArchiveFileBytes(sourcePath, sourceRoot string, names []string
 		}
 		name := strings.TrimSuffix(tarball.TrimLeadingDotSlash(hdr.Name), "/")
 		rank, ok := wanted[name]
-		if !ok || hdr.Typeflag != tar.TypeReg {
+		if !ok {
 			continue
+		}
+		if strict && (seen[name] || hdr.Typeflag != tar.TypeReg) {
+			return nil, "", false, fmt.Errorf("%s must be a single regular file", label)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		if strict {
+			seen[name] = true
 		}
 		if hdr.Size > maxBytes {
 			return nil, "", false, fmt.Errorf("%s %q exceeds %d bytes", label, name, maxBytes)
@@ -424,6 +437,11 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 		}
 		staged.baselineDeploymentID = baseline.ID
 	}
+	if hold, held := heldSourceDeployFrom(ctx); held {
+		if problem := s.heldManifestMetadataProblem(ctx, acct, app, m, hold); problem != nil {
+			return staged, problem
+		}
+	}
 	if problem := s.applyManifestLabels(ctx, acct, app, m.Labels); problem != nil {
 		return staged, problem
 	}
@@ -436,6 +454,11 @@ func (s *server) applySourceRefManifest(ctx context.Context, acct state.Account,
 	resolved, problem := s.resolveManifestPostgresBindings(ctx, acct, m, []string{app.Slug}, deploymentScope)
 	if problem != nil {
 		return staged, problem
+	}
+	if hold, held := heldSourceDeployFrom(ctx); held && createsManagedPostgres(resolved) {
+		// A created database is never removed implicitly, so a held deploy is
+		// refused before one exists.
+		return staged, api.ErrHeldDeployChangesSettings(app.Slug, hold.environment.Slug, []string{"databases"})
 	}
 	bindingIDs, problem := s.bindResolvedManagedPostgresBindings(ctx, acct, resolved, []state.App{app})
 	if problem != nil {
@@ -1020,6 +1043,11 @@ func (s *server) applyBridgeSourceSettings(ctx context.Context, acct state.Accou
 		undo(context.WithoutCancel(ctx))
 		return app, func(context.Context) {}, problem
 	}
+	if changed := heldStagedSettings(staged); push.HeldIn != "" && len(changed) > 0 {
+		// A held push's settings would apply before its approval.
+		undo(context.WithoutCancel(ctx))
+		return app, func(context.Context) {}, api.ErrHeldDeployChangesSettings(app.Slug, push.HeldIn, changed)
+	}
 	if staged.lifecycleChanged || staged.scalingChanged || staged.retryPolicyChanged {
 		if reloaded, err := s.store.AppByID(ctx, app.ID); err == nil {
 			app = reloaded
@@ -1240,9 +1268,6 @@ func sourceRefManifestStoreProblem(err error, plan api.Plan, cron bool) *api.Pro
 
 func (s *server) rollbackSourceRefManifest(ctx context.Context, staged sourceRefManifestStaged) error {
 	var errs []error
-	if err := s.restoreManifestAccess(ctx, staged.appID, staged.accessRestore); err != nil {
-		errs = append(errs, err)
-	}
 	if err := s.cancelSourceManifestCrons(ctx, staged); err != nil {
 		errs = append(errs, err)
 	}

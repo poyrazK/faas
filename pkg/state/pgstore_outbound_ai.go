@@ -61,6 +61,10 @@ func (s *PgStore) SetOutboundAIPolicy(ctx context.Context, accountID, integratio
 		       ai_online_eval_percent = $17, ai_online_eval_judge_integration_id = $18,
 		       ai_online_eval_model = NULLIF($19, ''), ai_online_eval_rubric = NULLIF($20, ''), ai_quality_alerts = $21,
 		       ai_semantic_cache = $22::jsonb,
+		       -- A request that does not name them keeps the customer limits
+		       -- (an older client); turning AI off clears them.
+		       ai_customer_daily_token_limit = CASE WHEN $3 = '' THEN NULL WHEN $25 THEN ai_customer_daily_token_limit ELSE $23 END,
+		       ai_customer_daily_cost_limit_millicents = CASE WHEN $3 = '' THEN NULL WHEN $25 THEN ai_customer_daily_cost_limit_millicents ELSE $24 END,
 		       -- ADR-997: turning AI handling off also clears the content policy,
 		       -- its moderation check (ADR-1340) and its response checks (ADR-1435).
 		       ai_moderation_action = CASE WHEN $3 = '' THEN 'off' ELSE ai_moderation_action END,
@@ -86,7 +90,8 @@ func (s *PgStore) SetOutboundAIPolicy(ctx context.Context, accountID, integratio
 		policy.DailyCostLimit, policy.MonthlyCostLimit, policy.RequestLogEnabled,
 		policy.UserDailyTokenLimit, policy.UserDailyCostLimit, policy.RequestLogContent, policy.LogExport,
 		policy.AllowUnmetered, policy.AutoPromptCache, policy.TraceMaxCalls, policy.TraceMaxCost, policy.TraceMaxRepeatedToolCalls,
-		policy.OnlineEvalPercent, judge, policy.OnlineEvalModel, policy.OnlineEvalRubric, policy.QualityAlerts, semantic)
+		policy.OnlineEvalPercent, judge, policy.OnlineEvalModel, policy.OnlineEvalRubric, policy.QualityAlerts, semantic,
+		policy.CustomerDailyTokenLimit, policy.CustomerDailyCostLimit, policy.KeepCustomerLimits)
 	if err != nil {
 		return mapErr(err)
 	}

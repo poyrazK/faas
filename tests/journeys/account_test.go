@@ -28,6 +28,22 @@ func accountSecuritySurface(t *testing.T, tg *target) {
 	}
 }
 
+// accountEmailVerifyLink drives `account email verify LINK` against the
+// deployed POST /v1/auth/verify-email/confirm. The run has no inbox, so it
+// cannot spend a real link: on the verified e2e account the route answers
+// already_verified before it reads the token, which proves the CLI parses
+// the link and the route is served with this key. A link without a host
+// is refused before anything is sent.
+func accountEmailVerifyLink(t *testing.T, tg *target) {
+	link := "/v1/auth/verify-email?token=" + strings.Repeat("A", 43)
+	if status := str(object(t, tg.ok(t, time.Minute, "account", "email", "verify", link).stdout), "status"); status != "already_verified" {
+		t.Fatalf("account email verify LINK on a verified account = %q", status)
+	}
+	if res := tg.run(t, time.Minute, "account", "email", "verify", "https://"+link); res.exit == 0 {
+		t.Fatal("a link without a host was accepted")
+	}
+}
+
 // TestAccountAndKeys covers the signed-in account surface: identity, plan
 // limits, scoped API keys end to end, usage, invoices and the audit log
 // (inventory rows 138, 140, 142, 144, 151).
@@ -102,6 +118,9 @@ func TestAccountAndKeys(t *testing.T) {
 	})
 	s.check("account_security_surface", func(t *testing.T) {
 		accountSecuritySurface(t, tg)
+	})
+	s.check("email_verify_link", func(t *testing.T) {
+		accountEmailVerifyLink(t, tg)
 	})
 	s.step("revoke_key", func(t *testing.T) {
 		tg.ok(t, time.Minute, "key", "delete", keyID)

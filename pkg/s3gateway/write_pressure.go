@@ -17,6 +17,9 @@ func (h *Handler) checkWritePressure(w http.ResponseWriter, r *http.Request, req
 	if err := checker.CheckObjectWriteAdmission(r.Context(), req.bucket.PhysicalName, kind, size); err != nil {
 		if errors.Is(err, objectstorage.ErrWritePressure) {
 			closeUnreadUploadConnection(w, r)
+			if kind == "part" && r.Method == http.MethodPut {
+				markMultipartPartThrottled(w, req)
+			}
 			w.Header().Set("Retry-After", strconv.Itoa(int(api.ObjectNodeAdmissionRetryAfter.Seconds())))
 			writeS3Error(w, http.StatusServiceUnavailable, "SlowDown", "New writes are temporarily throttled by storage pressure.", r.URL.Path, req.requestID)
 		} else {

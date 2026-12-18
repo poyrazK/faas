@@ -43,7 +43,12 @@ func (m *Manager) PromoteAdmitted(ctx context.Context, p runtimeadmission.Promot
 		return nil, runtimeadmission.Receipt{}, err
 	}
 	defer m.finishRuntimeAdmissionFlight(p.Binding.InstanceID, flight)
-	r, err := m.resumeAdmittedRuntime(withResumeIdentity(flightCtx, inst.resumeIdentity), inst.Lease, p)
+	var r runtimeadmission.Receipt
+	err = m.resumeHookWithNetwork(flightCtx, inst, func(ctx context.Context) error {
+		var resumeErr error
+		r, resumeErr = m.resumeAdmittedRuntime(withResumeIdentity(ctx, inst.resumeIdentity), inst.Lease, p)
+		return resumeErr
+	})
 	if err == nil {
 		m.mu.Lock()
 		if m.live[p.Binding.InstanceID] != inst || !inst.Paused || !inst.runtimeAdmissionReceipt.Equal(p.Parent) {

@@ -90,27 +90,55 @@ type ObjectDownloadResumeRange struct {
 	SizeBytes int64 `json:"size_bytes"`
 }
 
+// ObjectDownloadPartResumeRange is the inclusive object byte interval left in a part.
+type ObjectDownloadPartResumeRange struct {
+	Start int64 `json:"start"`
+	End   int64 `json:"end"`
+}
+
+func (r ObjectDownloadPartResumeRange) Valid() bool {
+	return r.Start > 0 && r.Start <= r.End && r.End < MaxObjectUploadBytes
+}
+
+func (r ObjectDownloadPartResumeRange) Size() int64 {
+	return r.End - r.Start + 1
+}
+
+func (r ObjectDownloadPartResumeRange) RangeHeader() string {
+	return "bytes=" + r.byteInterval()
+}
+
+func (r ObjectDownloadPartResumeRange) ContentRangeHeader(objectSize int64) string {
+	return "bytes " + r.byteInterval() + "/" + strconv.FormatInt(objectSize, 10)
+}
+
+func (r ObjectDownloadPartResumeRange) byteInterval() string {
+	return strconv.FormatInt(r.Start, 10) + "-" + strconv.FormatInt(r.End, 10)
+}
+
 type ObjectSignRequest struct {
-	Method             string                     `json:"method"`
-	Key                string                     `json:"key"`
-	VersionID          string                     `json:"version_id,omitempty"`
-	IfMatch            string                     `json:"if_match,omitempty"`
-	IfNoneMatch        string                     `json:"if_none_match,omitempty"`
-	ExpiresIn          int64                      `json:"expires_in,omitempty"`
-	SizeBytes          *int64                     `json:"size_bytes,omitempty"`
-	ChecksumSHA256     string                     `json:"checksum_sha256,omitempty"`
-	ChecksumMode       string                     `json:"checksum_mode,omitempty"`
-	VerifyMultipart    bool                       `json:"verify_multipart,omitempty"`
-	ResumeRange        *ObjectDownloadResumeRange `json:"resume_range,omitempty"`
-	ContentType        string                     `json:"content_type,omitempty"`
-	CacheControl       string                     `json:"cache_control,omitempty"`
-	ContentDisposition string                     `json:"content_disposition,omitempty"`
-	ContentEncoding    string                     `json:"content_encoding,omitempty"`
-	ContentLanguage    string                     `json:"content_language,omitempty"`
-	Metadata           map[string]string          `json:"metadata,omitempty"`
-	Tags               map[string]string          `json:"tags,omitempty"`
-	Encryption         *ObjectEncryption          `json:"encryption,omitempty"`
-	Protection         *ObjectWriteProtection     `json:"protection,omitempty"`
+	Method             string                         `json:"method"`
+	Key                string                         `json:"key"`
+	VersionID          string                         `json:"version_id,omitempty"`
+	PartNumber         *int32                         `json:"part_number,omitempty"`
+	IfMatch            string                         `json:"if_match,omitempty"`
+	IfNoneMatch        string                         `json:"if_none_match,omitempty"`
+	ExpiresIn          int64                          `json:"expires_in,omitempty"`
+	SizeBytes          *int64                         `json:"size_bytes,omitempty"`
+	ChecksumSHA256     string                         `json:"checksum_sha256,omitempty"`
+	ChecksumMode       string                         `json:"checksum_mode,omitempty"`
+	VerifyMultipart    bool                           `json:"verify_multipart,omitempty"`
+	ResumeRange        *ObjectDownloadResumeRange     `json:"resume_range,omitempty"`
+	PartResumeRange    *ObjectDownloadPartResumeRange `json:"part_resume_range,omitempty"`
+	ContentType        string                         `json:"content_type,omitempty"`
+	CacheControl       string                         `json:"cache_control,omitempty"`
+	ContentDisposition string                         `json:"content_disposition,omitempty"`
+	ContentEncoding    string                         `json:"content_encoding,omitempty"`
+	ContentLanguage    string                         `json:"content_language,omitempty"`
+	Metadata           map[string]string              `json:"metadata,omitempty"`
+	Tags               map[string]string              `json:"tags,omitempty"`
+	Encryption         *ObjectEncryption              `json:"encryption,omitempty"`
+	Protection         *ObjectWriteProtection         `json:"protection,omitempty"`
 }
 
 func (r ObjectDownloadResumeRange) Valid() bool {
@@ -130,16 +158,33 @@ func (r ObjectDownloadResumeRange) byteInterval() string {
 	return strconv.FormatInt(r.Offset, 10) + "-" + strconv.FormatInt(r.SizeBytes-1, 10)
 }
 
+// ValidSignedPartRead freezes a GET to one part of a selected revision.
+func (r ObjectSignRequest) ValidSignedPartRead() bool {
+	if r.Method != http.MethodGet || r.PartNumber == nil || *r.PartNumber < 1 ||
+		*r.PartNumber > MaxMultipartParts || r.IfNoneMatch != "" ||
+		(r.ChecksumMode != "" && r.ChecksumMode != "ENABLED") || r.VerifyMultipart || r.ResumeRange != nil ||
+		r.PartResumeRange != nil && (!r.PartResumeRange.Valid() || r.ChecksumMode != "") {
+		return false
+	}
+	if r.VersionID != "" {
+		return r.VersionID != "null" && r.IfMatch == ""
+	}
+	return validStrongObjectETag(r.IfMatch)
+}
+
 // ValidSignedChecksumRead freezes a GET to one current ETag or owned version.
 func (r ObjectSignRequest) ValidSignedChecksumRead() bool {
-	if r.Method != http.MethodGet || r.ChecksumMode != "ENABLED" || r.IfNoneMatch != "" ||
-		r.ResumeRange != nil && (!r.VerifyMultipart || !r.ResumeRange.Valid()) {
+	if r.Method != http.MethodGet || r.PartNumber != nil || r.ChecksumMode != "ENABLED" || r.IfNoneMatch != "" ||
+		r.PartResumeRange != nil || r.ResumeRange != nil && (!r.VerifyMultipart || !r.ResumeRange.Valid()) {
 		return false
 	}
 	if r.VersionID != "" {
 		return r.IfMatch == ""
 	}
-	tag := r.IfMatch
+	return validStrongObjectETag(r.IfMatch)
+}
+
+func validStrongObjectETag(tag string) bool {
 	if len(tag) < 3 || len(tag) > MaxObjectWriteETagBytes || tag[0] != '"' || tag[len(tag)-1] != '"' {
 		return false
 	}
@@ -149,6 +194,64 @@ func (r ObjectSignRequest) ValidSignedChecksumRead() bool {
 		}
 	}
 	return true
+}
+
+const (
+	// ObjectDownloadPartProofHeader carries a part proof on the authenticated control API.
+	ObjectDownloadPartProofHeader   = "X-Gregale-Download-Part-Proof"
+	MaxObjectDownloadPartProofBytes = 512
+	MaxObjectDownloadPartBatch      = 16
+	ObjectDownloadPlanExpiredCode   = "object_download_plan_expired"
+)
+
+// ObjectDownloadPlanRequest selects the current key or an immutable public version.
+type ObjectDownloadPlanRequest struct {
+	Key       string `json:"key"`
+	VersionID string `json:"version_id,omitempty"`
+	IfMatch   string `json:"if_match,omitempty"`
+}
+
+// ObjectDownloadPlan carries verified layout metadata and control API part proofs.
+type ObjectDownloadPlan struct {
+	ETag             string                          `json:"etag"`
+	VersionID        string                          `json:"version_id,omitempty"`
+	SizeBytes        int64                           `json:"size_bytes"`
+	Manifest         ObjectMultipartDownloadChecksum `json:"manifest"`
+	PartProofs       []string                        `json:"part_proofs"`
+	ExpiresAt        time.Time                       `json:"expires_at"`
+	BatchRecovery    bool                            `json:"batch_recovery,omitempty"`
+	PartRangeRetries bool                            `json:"part_range_retries,omitempty"`
+}
+
+// ObjectDownloadPartBatchRequest signs a bounded set of parts from one verified revision.
+type ObjectDownloadPartBatchRequest struct {
+	ObjectDownloadPlanRequest
+	ExpiresIn     int64                     `json:"expires_in,omitempty"`
+	Parts         []ObjectDownloadPartProof `json:"parts"`
+	RecoveryToken string                    `json:"recovery_token,omitempty"`
+}
+
+type ObjectDownloadPartProof struct {
+	PartNumber int32  `json:"part_number"`
+	Proof      string `json:"proof"`
+}
+
+// ObjectDownloadPartBatch contains the issued prefix of the requested parts.
+type ObjectDownloadPartBatch struct {
+	Parts []ObjectDownloadSignedPart `json:"parts"`
+}
+
+type ObjectDownloadSignedPart struct {
+	PartNumber int32               `json:"part_number"`
+	Signed     ObjectSignedRequest `json:"signed"`
+}
+
+type ObjectDownloadPartBatchReleaseRequest struct {
+	RecoveryToken string `json:"recovery_token"`
+}
+
+type ObjectDownloadPartBatchRelease struct {
+	Released int64 `json:"released"`
 }
 
 // ObjectMultipartDownloadChecksum describes a checksummed object's ordered parts.
@@ -161,6 +264,45 @@ type ObjectMultipartDownloadPart struct {
 	PartNumber     int32  `json:"part_number"`
 	SizeBytes      int64  `json:"size_bytes"`
 	ChecksumSHA256 string `json:"checksum_sha256"`
+}
+
+// ObjectSyncChecksum describes checksums for an exact current ETag or immutable public version.
+type ObjectSyncChecksum struct {
+	ETag              string                           `json:"etag"`
+	VersionID         string                           `json:"version_id,omitempty"`
+	SizeBytes         int64                            `json:"size_bytes"`
+	SHA256            string                           `json:"sha256,omitempty"`
+	MultipartChecksum *ObjectMultipartDownloadChecksum `json:"multipart_checksum,omitempty"`
+}
+
+const (
+	MaxObjectSyncHeadBatch   = 50
+	ObjectSyncHeadObserved   = "observed"
+	ObjectSyncHeadMissing    = "missing"
+	ObjectSyncHeadUnverified = "unverified"
+)
+
+// ObjectSyncHeadTarget selects the current object or an immutable public version.
+type ObjectSyncHeadTarget struct {
+	Key       string `json:"key"`
+	VersionID string `json:"version_id,omitempty"`
+}
+
+type ObjectSyncHeadBatchRequest struct {
+	Entries []ObjectSyncHeadTarget `json:"entries"`
+}
+
+type ObjectSyncHeadBatch struct {
+	Entries []ObjectSyncHeadResult `json:"entries"`
+}
+
+// ObjectSyncHeadResult echoes the selector. Observed results carry a strong
+// ETag and an explicit size, including zero for an empty object.
+type ObjectSyncHeadResult struct {
+	ObjectSyncHeadTarget
+	Status    string `json:"status"`
+	ETag      string `json:"etag,omitempty"`
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
 }
 
 type ObjectSignedRequest struct {
@@ -353,6 +495,9 @@ type CreateObjectStorageComputeBindingRequest struct {
 	// example "segments/L0/" (ADR-20261106114500). It is a literal prefix,
 	// not a pattern. Empty allows the whole bucket.
 	KeyPrefix string `json:"key_prefix,omitempty"`
+	// Keyless binds without a stored key: the app trades its workload
+	// identity for short-lived credentials (ADR-20261208152756). Preview.
+	Keyless bool `json:"keyless,omitempty"`
 }
 
 // ValidObjectKeyScope reports whether prefix can scope a binding
@@ -389,9 +534,12 @@ type ObjectStorageComputeBindingSecretKeys struct {
 	Endpoint        string `json:"endpoint"`
 	Region          string `json:"region"`
 	Bucket          string `json:"bucket"`
-	AccessKeyID     string `json:"access_key_id"`
-	SecretAccessKey string `json:"secret_access_key"`
+	AccessKeyID     string `json:"access_key_id,omitempty"`
+	SecretAccessKey string `json:"secret_access_key,omitempty"`
 	AddressingStyle string `json:"addressing_style"`
+	// CredentialsURI names a keyless binding's credentials URL variable,
+	// which replaces the two key variables.
+	CredentialsURI string `json:"credentials_uri,omitempty"`
 }
 
 // ObjectStorageComputeBinding is the control-plane view of an app-to-bucket
@@ -406,6 +554,10 @@ type ObjectStorageComputeBinding struct {
 	Credential      ObjectS3Credential                    `json:"credential"`
 	SecretKeys      ObjectStorageComputeBindingSecretKeys `json:"secret_keys"`
 	RotationPending bool                                  `json:"rotation_pending,omitempty"`
+	// Keyless reports a binding without a stored key; AWSSDKDefaults that it
+	// also set the AWS SDK's credential, endpoint and region variables.
+	Keyless        bool `json:"keyless,omitempty"`
+	AWSSDKDefaults bool `json:"aws_sdk_defaults,omitempty"`
 }
 
 type ObjectStorageComputeBindingList struct {

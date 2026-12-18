@@ -161,6 +161,11 @@ const (
 	// schema CHECK constraint migrations/00360 widens to accept
 	// this value.
 	DeployCancelled DeploymentStatus = "cancelled"
+	// DeployBuilt is the terminal exit of a build-only deployment: a Compose
+	// service other builds read as service:<name> and that never serves
+	// (ADR-20261209221722 amendment 2). Its image is built and kept; nothing
+	// images, snapshots, routes or bills it.
+	DeployBuilt DeploymentStatus = "built"
 )
 
 // IsTerminal reports whether the status is a terminal exit
@@ -170,7 +175,7 @@ const (
 // that can move it to DeploySuperseded.
 func (s DeploymentStatus) IsTerminal() bool {
 	switch s {
-	case DeployFailed, DeploySuperseded, DeployCancelled:
+	case DeployFailed, DeploySuperseded, DeployCancelled, DeployBuilt:
 		return true
 	}
 	return false
@@ -943,9 +948,17 @@ type APIConsumerUsageEvent struct {
 	// rate cards that price compute time or response size (ADR-1308).
 	ComputeMS     int64
 	ResponseBytes int64
+	// UnbilledComputeMS is the execution time of a tenant-attributed
+	// request with no billable units: Customer 360's cost share counts it,
+	// billing never does (ADR-20261209093623 amendment 1).
+	UnbilledComputeMS int64
 	// MeterUnits are the units the app reported for a billable consumer
 	// request, by meter (ADR-1318).
 	MeterUnits map[string]int64
+	// SubjectHash is hex SHA-256 of the verified JWT sub that attributed the
+	// request to PlatformTenantID. Only its per-account HMAC is stored
+	// (ADR-20261209093623); an invalid value is dropped, never an error.
+	SubjectHash string
 }
 
 // DiscoveredAPIRoute is a capped, per-app inventory entry. The count reflects
@@ -1191,8 +1204,12 @@ type PlatformTenantRateCard struct {
 	BaseFeeMillicentsPerMonth int64
 	MinimumMillicentsPerMonth int64
 	ProrateMonthlyFees        bool
-	EffectiveFrom             time.Time
-	CreatedAt                 time.Time
+	// AIMarkupBasisPoints bills the tenant's AI gateway cost while this
+	// request card is in force, at cost × (10,000 + markup) / 10,000; nil
+	// bills no AI (ADR-20261212122309). Only USD request cards set it.
+	AIMarkupBasisPoints *int64
+	EffectiveFrom       time.Time
+	CreatedAt           time.Time
 }
 
 // MonthlyPricing reports whether statements must re-price whole months:
@@ -1384,9 +1401,10 @@ func (k ConsumerKey) Active(now time.Time) bool {
 }
 
 type APIKey struct {
-	HostingSiteID      string   `json:"-"`
-	HostingOIDCTrustID string   `json:"-"`
-	HostingOperations  []string `json:"-"`
+	GitHubPush         GitHubPushRunIdentity `json:"-"`
+	HostingSiteID      string                `json:"-"`
+	HostingOIDCTrustID string                `json:"-"`
+	HostingOperations  []string              `json:"-"`
 	ID                 string
 	AccountID          string
 	// RunsPrincipalID is a stable, internal key-family identity used to
@@ -1396,6 +1414,10 @@ type APIKey struct {
 	// PlatformTenantID is set only on the synthetic APIKey projection for a
 	// tenant-bound self-service bearer. Persisted account keys leave it empty.
 	PlatformTenantID string
+	// AgentRunTokenID is set when a keyless CI run token authenticated as
+	// this key (ADR-20261211105719): the exchanged token's row id. Stores'
+	// key reads leave it empty.
+	AgentRunTokenID string `json:"-"`
 	// AppID is set only for per-app deploy-token principals. Legacy
 	// account/org API keys leave it empty; authz.LoadApp uses it as an
 	// additional tenant boundary when the principal is app-scoped.
@@ -1858,6 +1880,11 @@ type App struct {
 	// leave it false, because PgStore counts caches by their
 	// managed_valkey_caches row.
 	ManagedCache bool
+	// ManagedKind is AppManagedKindAuth for an app created for Gregale Auth
+	// (ADR-20261206194000): up to api.ExemptAuthAppsPerAccount of them count
+	// against that allowance instead of DeployedApps. Set only at create;
+	// a create past the allowance clears it, so that app counts as usual.
+	ManagedKind string
 	// RouteOfAppID names the source app when this app is a route split's
 	// route app: it serves only through that app's route rule
 	// (ADR-20261121170000 amendment 6). "" for every other app.
@@ -1930,6 +1957,8 @@ type App struct {
 	// an ad-hoc developer preview (and is also the Go zero value on
 	// production apps, where PreviewOfSlug is empty).
 	PreviewPrNumber int
+	// PreviewPrivate keeps a first Git preview internal when its parent is published.
+	PreviewPrivate bool
 	// PreviewPrState is the closed-set lifecycle label on a
 	// preview row. NULL on production apps. The
 	// closed → stale → torn_down transitions are driven by the
@@ -1946,6 +1975,9 @@ type App struct {
 	//                  tombstoned (deleted_at set). The slug is
 	//                  free for reuse.
 	PreviewPrState string
+	// PreviewCloseRevision advances on every processed PR close, including
+	// when the preview is already closed and its grace deadline is preserved.
+	PreviewCloseRevision int64
 	// PreviewExpiresAt is the wall-clock time the teardown
 	// janitor should reap the preview, regardless of GitHub state.
 	// Computed at provision time as created_at + 7 days; the
@@ -2077,6 +2109,10 @@ type ProjectEnvironmentEdgeRule struct {
 // IsDeveloperApp reports whether an app is the expiring environment created
 // by `gregale dev`. Developer sessions reuse preview storage, but PR previews
 // have a positive PR number and have a separate bounded quota.
+// AppManagedKindAuth marks an app created for Gregale Auth
+// (apps.managed_kind, ADR-20261206194000).
+const AppManagedKindAuth = "auth"
+
 func IsDeveloperApp(app App) bool {
 	return app.PreviewOfSlug != "" && app.PreviewPrNumber == 0
 }
@@ -2166,9 +2202,10 @@ type WorkerScaling struct {
 type AppManifest struct {
 	// APISandboxSourceDeploymentID identifies an owner-created shareable sandbox.
 	// It is set only during sandbox provisioning.
-	APISandboxSourceDeploymentID string `json:"api_sandbox_source_deployment_id,omitempty"`
-	APISandboxPartner            bool   `json:"api_sandbox_partner,omitempty"`
-	APISandboxRun                bool   `json:"api_sandbox_run,omitempty"`
+	APISandboxSourceDeploymentID string                   `json:"api_sandbox_source_deployment_id,omitempty"`
+	APISandboxPartner            bool                     `json:"api_sandbox_partner,omitempty"`
+	APISandboxRun                bool                     `json:"api_sandbox_run,omitempty"`
+	APISandboxReplay             *APISandboxReplayBinding `json:"api_sandbox_replay,omitempty"`
 	// DeclaredAccess is the public-URL access the app's project service
 	// declares in gregale.yaml or Compose ("public" or "key",
 	// ADR-20261124090000). A deploy that finds it set but no declaration
@@ -2219,6 +2256,20 @@ type AppManifest struct {
 	// /run/secrets in its main workload (ADR-20261023090000). imaged copies
 	// them into the guest manifest; they name app secrets, never values.
 	ProjectSecretFiles []api.SecretFile `json:"project_secret_files,omitempty"`
+	// ProjectConfigFiles are a Compose service's configs with their content,
+	// baked into its main workload's app layer (ADR-20261206120000).
+	ProjectConfigFiles []api.ConfigFile `json:"project_config_files,omitempty"`
+	// ProjectHostname and ProjectExtraHosts are a Compose service's hostname
+	// and extra_hosts, which its guest applies (ADR-20261208090000).
+	ProjectHostname   string          `json:"project_hostname,omitempty"`
+	ProjectExtraHosts []api.HostEntry `json:"project_extra_hosts,omitempty"`
+	// ProjectUlimits are a Compose service's ulimits, which its guest sets
+	// on the app process (ADR-20261208170000).
+	ProjectUlimits []api.Ulimit `json:"project_ulimits,omitempty"`
+	// ProjectContainerOptions are a Compose service's sysctls,
+	// capabilities, shm_size and tmpfs, which its guest applies
+	// (ADR-20261213183620).
+	ProjectContainerOptions *api.ContainerOptions `json:"project_container_options,omitempty"`
 	// ProjectReleaseCommand is the command of the Compose service this app
 	// waits for with service_completed_successfully (ADR-20261102192943).
 	// A deploy whose source declares no release command (gregale.yaml
@@ -2343,8 +2394,8 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
-		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
+	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
+		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ProjectConfigFiles) == 0 && m.ProjectHostname == "" && len(m.ProjectExtraHosts) == 0 && len(m.ProjectUlimits) == 0 && m.ProjectContainerOptions.IsZero() && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
 		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.Profiling == nil && m.Tracing == nil &&
 		m.StartupDeadlineS == 0 && m.MaxRetries == 0 && m.RequestTimeoutS == 0 && m.FunctionConcurrency == 0 &&
@@ -2375,6 +2426,11 @@ func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {
 	existing.ProjectImageProcess = desired.ProjectImageProcess.Clone()
 	existing.ProjectDependencyConditions = maps.Clone(desired.ProjectDependencyConditions)
 	existing.ProjectSecretFiles = api.CloneSecretFiles(desired.ProjectSecretFiles)
+	existing.ProjectConfigFiles = api.CloneConfigFiles(desired.ProjectConfigFiles)
+	existing.ProjectHostname = desired.ProjectHostname
+	existing.ProjectExtraHosts = api.CloneHostEntries(desired.ProjectExtraHosts)
+	existing.ProjectUlimits = api.CloneUlimits(desired.ProjectUlimits)
+	existing.ProjectContainerOptions = desired.ProjectContainerOptions.Clone()
 	existing.ServiceBindings = append([]api.AppServiceBinding(nil), desired.ServiceBindings...)
 	existing.ServiceReliability = desired.ServiceReliability
 	existing.ServiceBindingPolicy = desired.ServiceBindingPolicy
@@ -2700,6 +2756,7 @@ func ScalingPolicyOrDefault(p *ScalingPolicy) ScalingPolicy {
 // on" pill has a single source. OwnerID and RepoID are captured from the
 // installation's GitHub repository catalog and pin immutable OIDC identity.
 type GitHubBinding struct {
+	CIGate           api.GitHubCIGate
 	AppID            string
 	AccountID        string
 	BindingID        string
@@ -2716,7 +2773,8 @@ type GitHubBinding struct {
 	// PreviewsOff turns off pull-request previews for an app bound without
 	// a project; a project-backed app follows its project's policy. Kept and
 	// cleared like ProductionTrigger.
-	PreviewsOff bool
+	PreviewsOff           bool
+	NativePreviewRequired bool
 }
 
 // GitHubInstall is the durable OAuth handshake state for one account's
@@ -3456,15 +3514,38 @@ func (d Deployment) DeploymentAliasActive() bool {
 // the shape so unit tests can exercise the read path without
 // spinning Postgres.
 type StageState struct {
-	RetryIntent         *DeploymentRetryIntent       `json:"retry_intent,omitempty"`
-	BuildDependencyGate *BuildDependencyGate         `json:"build_dependency_gate,omitempty"`
-	DependencyGate      *DeploymentDependencyGate    `json:"dependency_gate,omitempty"`
-	HostingVerification *HostingVerificationProgress `json:"hosting_verification,omitempty"`
-	RetryRequestedStage StageName                    `json:"retry_requested_stage,omitempty"`
-	RetryRestartReason  string                       `json:"retry_restart_reason,omitempty"`
-	Current             StageName                    `json:"current"`
-	CurrentStartedAt    *time.Time                   `json:"current_started_at,omitempty"`
-	History             []StageStateItem             `json:"history"`
+	FirstGitProductionTracking   *api.FirstGitProductionTracking     `json:"first_git_production_tracking,omitempty"`
+	FirstGitProductionActivation *FirstGitActivation                 `json:"first_git_production_activation,omitempty"`
+	FirstGitProductionPreviewID  string                              `json:"first_git_production_preview_id,omitempty"`
+	FirstGitStageResumeUntil     *time.Time                          `json:"first_git_production_resume_until,omitempty"`
+	FirstGitProductionProof      *api.PreviewVerificationResponse    `json:"first_git_production_proof,omitempty"`
+	Rebuild                      *api.DeploymentRebuildSource        `json:"rebuild,omitempty"`
+	PreviewResponseContractSHA   string                              `json:"preview_response_contract_sha256,omitempty"`
+	PreviewVerification          *api.PreviewVerificationResponse    `json:"preview_verification,omitempty"`
+	PreviewFixFailedDeploymentID string                              `json:"preview_fix_failed_deployment_id,omitempty"`
+	PreviewFixPublication        json.RawMessage                     `json:"preview_fix_publication,omitempty"`
+	PreviewRoutePublications     json.RawMessage                     `json:"preview_route_publications,omitempty"`
+	StagedPreviewRoutes          map[string]StagedPreviewRouteRecord `json:"staged_preview_route_checks,omitempty"`
+	PreviewRouteCheckGeneration  int64                               `json:"preview_route_check_generation,omitempty"`
+	StagedPredecessorID          string                              `json:"staged_predecessor_deployment_id,omitempty"`
+	StagedResponsePath           string                              `json:"staged_response_path,omitempty"`
+	StagedVerificationWorkflow   bool                                `json:"staged_verification_workflow,omitempty"`
+	StagedGitHubCheck            *StagedGitHubCheck                  `json:"staged_github_check,omitempty"`
+	StagedCheckPolicyRevision    int64                               `json:"staged_check_policy_revision,omitempty"`
+	StagedBrowserCheckSpec       string                              `json:"staged_browser_check_spec,omitempty"`
+	StagedBrowserCheck           *api.PreviewBrowserCheck            `json:"staged_browser_check,omitempty"`
+	RetryIntent                  *DeploymentRetryIntent              `json:"retry_intent,omitempty"`
+	BuildDependencyGate          *BuildDependencyGate                `json:"build_dependency_gate,omitempty"`
+	DependencyGate               *DeploymentDependencyGate           `json:"dependency_gate,omitempty"`
+	HostingVerification          *HostingVerificationProgress        `json:"hosting_verification,omitempty"`
+	RetryRequestedStage          StageName                           `json:"retry_requested_stage,omitempty"`
+	RetryRestartReason           string                              `json:"retry_restart_reason,omitempty"`
+	Current                      StageName                           `json:"current"`
+	CurrentStartedAt             *time.Time                          `json:"current_started_at,omitempty"`
+	History                      []StageStateItem                    `json:"history"`
+
+	// A reused deployment can have a separate receipt for each PR head.
+	PreviewVerificationsByHead map[string]api.PreviewVerificationResponse `json:"preview_verifications_by_head,omitempty"`
 }
 
 // StageStateItem is one closed stage transition in the
@@ -3588,6 +3669,10 @@ type BuildProvenance struct {
 	// DevPatch is the builder's ADR-740 source map. Nil for builds whose
 	// guest did not report one.
 	DevPatch *api.DevPatchSourceMap
+	// BuildOnly tells CompleteBuild to end the deployment as DeployBuilt: its
+	// image is built and kept, and nothing images or runs it
+	// (ADR-20261209221722 amendment 2). Not stored with the provenance.
+	BuildOnly bool
 }
 
 // CustomDomainCertStatus is the durable TLS lifecycle for a legacy custom
@@ -3993,6 +4078,7 @@ const (
 	AlertMetricFailedInvocs                                 AlertMetric = "failed_invocations"
 	AlertMetricAPIUp                                        AlertMetric = "api_up"
 	AlertMetricAccountSpendEUR                              AlertMetric = "account_spend_eur"
+	AlertMetricNegativeMarginCustomers                      AlertMetric = "negative_margin_customers" // customers below zero USD margin, account-wide (ADR-20261209093623 am. 1)
 	AlertMetricFailedDeployments                            AlertMetric = "deployment_failed"
 	AlertMetricCertExpirySeconds                            AlertMetric = "cert_expiry_seconds"
 	AlertMetricCertIssuanceFailed                           AlertMetric = "cert_issuance_failed"
@@ -4499,6 +4585,8 @@ const (
 
 	AppWebhookEventRolloutCompleted                 AppWebhookEvent = "rollout.completed"
 	AppWebhookEventRolloutAborted                   AppWebhookEvent = "rollout.aborted"
+	AppWebhookEventRolloutOutcomeRecorded           AppWebhookEvent = api.RolloutOutcomeRecordedWebhookEvent
+	AppWebhookEventRolloutInvestigationReady        AppWebhookEvent = api.RolloutInvestigationReadyWebhookEvent
 	AppWebhookEventErrorNew                         AppWebhookEvent = "error.new"
 	AppWebhookEventJobFinished                      AppWebhookEvent = "job.finished"
 	AppWebhookEventOperationFinished                AppWebhookEvent = "operation.finished"
@@ -4548,11 +4636,15 @@ const (
 	AppWebhookEventEnvironmentGitOpsChanged         AppWebhookEvent = "environment.gitops.changed"
 	// AppWebhookEventDataAPIChange is a Data API row change selected by a
 	// webhook's data_change rules (ADR-20261129210000).
-	AppWebhookEventDataAPIChange                  AppWebhookEvent = "data_api.change"
-	AppWebhookEventIssueTrackerSyncAttention      AppWebhookEvent = "issue.tracker_sync.attention"
-	AppWebhookEventIssueTrackerSyncRecovered      AppWebhookEvent = "issue.tracker_sync.recovered"
-	AppWebhookEventIssueFrequencyThresholdReached AppWebhookEvent = "issue.frequency_threshold_reached"
-	AppWebhookEventIssueCompoundThresholdReached  AppWebhookEvent = "issue.compound_threshold_reached"
+	AppWebhookEventDataAPIChange                    AppWebhookEvent = "data_api.change"
+	AppWebhookEventIssueTrackerSyncAttention        AppWebhookEvent = "issue.tracker_sync.attention"
+	AppWebhookEventIssueTrackerSyncRecovered        AppWebhookEvent = "issue.tracker_sync.recovered"
+	AppWebhookEventIssueFrequencyThresholdReached   AppWebhookEvent = "issue.frequency_threshold_reached"
+	AppWebhookEventIssueCompoundThresholdReached    AppWebhookEvent = "issue.compound_threshold_reached"
+	AppWebhookEventPostgresBackupFirstRun           AppWebhookEvent = api.PostgresBackupFirstRunWebhookEvent
+	AppWebhookEventPostgresBackupFirstRunOverdue    AppWebhookEvent = api.PostgresBackupFirstRunOverdueWebhookEvent
+	AppWebhookEventPostgresPromotionQueryRegression AppWebhookEvent = api.PostgresPromotionQueryRegressionWebhookEvent
+	AppWebhookEventPostgresBackupScheduleRecovery   AppWebhookEvent = api.PostgresBackupScheduleRecoveryWebhookEvent
 )
 
 // AllAppWebhookEvents is the canonical closed vocabulary shared by
@@ -4594,8 +4686,14 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventReleaseRoutingHandlerRetryProtectionExpiring,
 	AppWebhookEventRolloutCompleted,
 	AppWebhookEventRolloutAborted,
+	AppWebhookEventRolloutOutcomeRecorded,
+	AppWebhookEventRolloutInvestigationReady,
 	AppWebhookEventErrorNew,
 	AppWebhookEventJobFinished,
+	AppWebhookEventPostgresBackupFirstRun,
+	AppWebhookEventPostgresBackupFirstRunOverdue,
+	AppWebhookEventPostgresPromotionQueryRegression,
+	AppWebhookEventPostgresBackupScheduleRecovery,
 	AppWebhookEventOperationFinished,
 	AppWebhookEventPreviewCreated,
 	AppWebhookEventBudgetThreshold,
@@ -6173,7 +6271,14 @@ type ComputeNode struct {
 	// latter is the vmmd gRPC endpoint and the two services may use different
 	// ports, certificates, or network paths. nil means the node is not yet
 	// eligible for public data-plane ingress.
-	GatewayTargetURL   *string
+	GatewayTargetURL *string
+	// ForwardTargetURL is forwardd's overlay endpoint on this node
+	// (tcp://host:port, migration 20261211060345100). vmmd's registration
+	// writes it from its own configuration and its value wins on conflict,
+	// so a node turns forwardd forwarding on and off by itself; nil means
+	// callers forward through vmmd (connection-survival ADR §1). Only the
+	// vmmd registration path writes it; gateways prefer forwardd where set.
+	ForwardTargetURL   *string
 	VPCPUs             int
 	MemMB              int
 	MaxConcurrency     int
@@ -7846,10 +7951,12 @@ type Session struct {
 const (
 	SecretClassPersistent = "persistent"
 	SecretClassEphemeral  = "ephemeral"
+	// SecretClassBuild is build-only: builds read it, runtime delivery skips it.
+	SecretClassBuild = "build"
 )
 
 func validSecretClass(value string) bool {
-	return value == SecretClassPersistent || value == SecretClassEphemeral
+	return value == SecretClassPersistent || value == SecretClassEphemeral || value == SecretClassBuild
 }
 
 type AppSecret struct {
@@ -7945,6 +8052,10 @@ type AppSecret struct {
 	LastRuntimeReloadInstanceID string
 	CreatedAt                   time.Time
 	UpdatedAt                   time.Time
+	// ValueChangedAt is when the value last changed: not a reseal, not the
+	// same value set again (ADR-20261205144951). Zero for a value last
+	// written before it; readers use UpdatedAt then.
+	ValueChangedAt time.Time
 }
 
 type SecretDeliveryStatus string
@@ -8164,6 +8275,14 @@ type AccountAppSecret struct {
 	ValueHash   string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	// ValueChangedAt: see AppSecret.ValueChangedAt (falls back to UpdatedAt).
+	ValueChangedAt time.Time
+	// Managed marks a credential the platform rotates (managed Postgres,
+	// object storage); rotation reports leave it out.
+	Managed bool
+	// AppDeleted marks a secret of an app in its delete grace period;
+	// rotation reports leave it out (ADR-20261205144951).
+	AppDeleted bool
 }
 
 // AppEnv is one row of customer runtime env vars (issue #395 / ADR-045).
@@ -8410,13 +8529,16 @@ type Project struct {
 // promotion step. The registry makes environment identity and protection
 // policy explicit without changing deploy or routing behavior.
 type ProjectEnvironment struct {
-	ID        string
-	AccountID string
-	ProjectID string
-	Slug      string
-	Protected bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	PromotionBackupWarnBeforeSeconds int64
+	PromotionBackupMaxAgeSeconds     int64
+	PromotionBackupPolicyRevision    int64
+	ID                               string
+	AccountID                        string
+	ProjectID                        string
+	Slug                             string
+	Protected                        bool
+	CreatedAt                        time.Time
+	UpdatedAt                        time.Time
 }
 
 // ProjectEnvironmentApproval binds a short-lived approval credential to the
@@ -8470,6 +8592,8 @@ var ErrProjectEnvironmentConfigChanged = errors.New("state: project environment 
 type ProjectEnvironmentPromotion struct {
 	Approval         *PromotionApprovalIntent
 	ConsumedApproval *ProjectEnvironmentApproval
+	WriterEvidence   *ProjectPromotionWriterEvidence
+	SchemaEvidence   *ProjectPromotionSchemaEvidence
 	// Admission-only policy. Durable progress belongs to the health store.
 	ReleaseSecrets               map[string]map[string]string
 	Workers                      bool
@@ -9040,6 +9164,7 @@ type EdgeRuleJWTAction struct {
 	Algorithms                     []string               `json:"algorithms"`
 	RequiredClaims                 map[string]string      `json:"required_claims,omitempty"`
 	PlatformTenantExternalRefClaim string                 `json:"platform_tenant_external_ref_claim,omitempty"`
+	PlatformTenantUnresolved       string                 `json:"platform_tenant_unresolved,omitempty"`
 	MCP                            *api.MCPResourcePolicy `json:"mcp,omitempty"`
 	RequireExp                     bool                   `json:"require_exp,omitempty"`
 }
@@ -9994,20 +10119,31 @@ type OIDCTrustPolicy struct {
 // audit-only key that lets a customer correlate a row to an IdP
 // log entry when investigating a deploy.
 type OIDCExchangedToken struct {
-	ID        string
-	AccountID string
-	TokenHash []byte
-	Scopes    []string
-	ExpiresAt time.Time
-	IssuerURL string
-	Subject   string
-	Audience  []string
-	JTI       string
-	CreatedAt time.Time
+	GitHubPush GitHubPushRunIdentity
+	ID         string
+	AccountID  string
+	TokenHash  []byte
+	Scopes     []string
+	ExpiresAt  time.Time
+	IssuerURL  string
+	Subject    string
+	Audience   []string
+	JTI        string
+	CreatedAt  time.Time
 	// AppID binds the bearer to one app (ADR-20261101100000): set for a
 	// deploy bearer minted under a trust policy Gregale created, and
 	// enforced like a per-app deploy token. Empty is account-wide.
 	AppID string
+	// AgentKeyID makes the bearer a keyless CI run token
+	// (ADR-20261211105719): it authenticates as this agent key, with the
+	// key's scopes, revocation and expiry, and Scopes is unused.
+	AgentKeyID string
+	// AgentScopes narrows a run token (ADR-20261211105719 amendment 1): its
+	// requests get the key's scopes also listed here. Nil: all of them.
+	AgentScopes []string
+	// AgentRun is the GitHub Actions run a run token was exchanged for
+	// (amendment 2); the activity log names it. Nil for other tokens.
+	AgentRun *AgentRunIdentity
 }
 
 // ToAPIKey projects the OIDC-bearer row into a synthetic state.APIKey
@@ -10034,11 +10170,12 @@ func (e OIDCExchangedToken) ToAPIKey() APIKey {
 		scopes = []string{api.ScopeDeployWrite}
 	}
 	return APIKey{
-		ID:        e.ID,
-		AccountID: e.AccountID,
-		Scopes:    scopes,
-		Status:    string(APIKeyStatusActive),
-		AppID:     e.AppID,
+		GitHubPush: e.GitHubPush,
+		ID:         e.ID,
+		AccountID:  e.AccountID,
+		Scopes:     scopes,
+		Status:     string(APIKeyStatusActive),
+		AppID:      e.AppID,
 	}
 }
 

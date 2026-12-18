@@ -8,13 +8,17 @@ import (
 )
 
 func normalizeCauses(in *api.IssueEvent, sanitize func(string, int) string) error {
-	if len(in.Causes) > api.IssueMaxCauses {
-		return errors.New("cause count exceeds the limit")
-	}
 	in.Causes = append([]api.IssueCause(nil), in.Causes...)
+	if len(in.Causes) > api.IssueMaxCauses {
+		// Keep the immediate causes and the deepest one, which is usually
+		// the root failure, rather than refusing the whole event.
+		root := in.Causes[len(in.Causes)-1]
+		in.Causes = append(in.Causes[:api.IssueMaxCauses-1], root)
+		in.CausesIncomplete = true
+	}
 	for i := range in.Causes {
 		c := &in.Causes[i]
-		if strings.TrimSpace(c.ExceptionType) == "" || len(c.ExceptionType) > api.IssueMaxTypeBytes || len(c.ErrorCode) > api.IssueMaxTypeBytes || !utf8.ValidString(c.ExceptionType) || !utf8.ValidString(c.ErrorCode) || len(c.Frames) > api.IssueMaxFrames {
+		if strings.TrimSpace(c.ExceptionType) == "" || len(c.ExceptionType) > api.IssueMaxTypeBytes || len(c.ErrorCode) > api.IssueMaxTypeBytes || !utf8.ValidString(c.ExceptionType) || !utf8.ValidString(c.ErrorCode) {
 			return errors.New("invalid cause evidence")
 		}
 		if c.FrameOrder != "" && c.FrameOrder != "newest-first" && c.FrameOrder != "oldest-first" {
@@ -23,6 +27,10 @@ func normalizeCauses(in *api.IssueEvent, sanitize func(string, int) string) erro
 		c.ExceptionType = sanitize(strings.TrimSpace(c.ExceptionType), api.IssueMaxTypeBytes)
 		c.Message = sanitize(c.Message, api.IssueMessageMaxBytes)
 		c.ErrorCode = sanitize(strings.TrimSpace(c.ErrorCode), api.IssueMaxTypeBytes)
+		if len(c.Frames) > api.IssueMaxFrames {
+			c.Frames = c.Frames[:api.IssueMaxFrames]
+			in.CausesIncomplete = true
+		}
 		c.Frames = append([]api.IssueFrame(nil), c.Frames...)
 		for j := range c.Frames {
 			f := &c.Frames[j]

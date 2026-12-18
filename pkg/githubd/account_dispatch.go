@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/onebox-faas/faas/pkg/githubscope"
 	"sort"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/githubscope"
 	"github.com/onebox-faas/faas/pkg/reconcile"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -20,6 +20,10 @@ type InstallationBindingsLister interface {
 }
 
 func (s *Service) dispatchRepositoryAccounts(ctx context.Context, installationID int64, repo string, handle func(context.Context, *Service) (reconcile.Result, error)) (reconcile.Result, error) {
+	return s.dispatchRepositoryAccountsForPR(ctx, installationID, repo, 0, handle)
+}
+
+func (s *Service) dispatchRepositoryAccountsForPR(ctx context.Context, installationID int64, repo string, pr int, handle func(context.Context, *Service) (reconcile.Result, error)) (reconcile.Result, error) {
 	lister, ok := s.Bindings.(InstallationBindingsLister)
 	if !ok {
 		return handle(ctx, s)
@@ -34,6 +38,26 @@ func (s *Service) dispatchRepositoryAccounts(ctx context.Context, installationID
 			byAccount[b.AccountID] = append(byAccount[b.AccountID], b)
 		}
 	}
+	if pr > 0 {
+		enrolled, err := s.firstGitPreviewEnrollments(ctx, installationID, repo, pr)
+		if err != nil {
+			return reconcile.Result{}, fmt.Errorf("githubd: list private PR preview targets: %w", err)
+		}
+		repositories, err := s.firstGitPreviewRepositories(ctx, installationID, repo)
+		if err != nil {
+			return reconcile.Result{}, fmt.Errorf("githubd: list private repository preview targets: %w", err)
+		}
+		for _, repo := range repositories {
+			if _, exists := byAccount[repo.AccountID]; !exists {
+				byAccount[repo.AccountID] = nil
+			}
+		}
+		for _, e := range enrolled {
+			if _, exists := byAccount[e.AccountID]; !exists {
+				byAccount[e.AccountID] = nil
+			}
+		}
+	}
 	accounts := make([]string, 0, len(byAccount))
 	for accountID := range byAccount {
 		accounts = append(accounts, accountID)
@@ -43,6 +67,9 @@ func (s *Service) dispatchRepositoryAccounts(ctx context.Context, installationID
 	var failures []error
 	handled := false
 	for _, accountID := range accounts {
+		if retry, ok := previewConfigurationRetry(ctx); ok && retry.AccountID != accountID {
+			continue
+		}
 		// Service contains dependencies, not locks or mutable per-request state.
 		// Scope a copy so concurrent deliveries cannot change each other's account.
 		scoped := *s

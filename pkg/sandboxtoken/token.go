@@ -171,6 +171,28 @@ func (i *Issuer) SignFile(c FileClaims) (string, error) {
 	return token, err
 }
 
+// SnapshotClaims grants reading one immutable workspace archive. Its token
+// format is deliberately separate from session, preview, and file tokens.
+type SnapshotClaims struct {
+	SnapshotID string    `json:"s"`
+	AccountID  string    `json:"a"`
+	ExpiresAt  time.Time `json:"x"`
+}
+
+const snapshotPrefix = "sbxa1"
+
+func (i *Issuer) SignSnapshot(c SnapshotClaims) (string, error) {
+	return i.sign(snapshotPrefix, c)
+}
+
+func (v *Verifier) VerifySnapshot(token string, now time.Time) (SnapshotClaims, error) {
+	var c SnapshotClaims
+	if v.verify(snapshotPrefix, token, &c) != nil || c.SnapshotID == "" || c.AccountID == "" || !now.Before(c.ExpiresAt) {
+		return SnapshotClaims{}, ErrToken
+	}
+	return c, nil
+}
+
 func (i *Issuer) sign(format string, claims any) (string, error) {
 	body, err := json.Marshal(claims)
 	if err != nil {

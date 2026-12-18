@@ -112,7 +112,7 @@ func (m *MemStore) deleteScheduleOccurrenceLocked(id string) {
 	for key, run := range m.jobRuns {
 		if run.OccurrenceID == id {
 			run.OccurrenceID = ""
-			m.jobRuns[key] = run
+			m.putJobRunLocked(key, run)
 		}
 	}
 	for key, row := range m.scheduleOccurrences {

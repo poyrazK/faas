@@ -36,6 +36,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/bridgeproc"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/forwardstream"
 )
 
 const (
@@ -234,7 +235,7 @@ func (b bridgeIdentity) verifyBridgePeer(conn net.Conn) error {
 	if !ok {
 		return errors.New("bridge connection is not a unix socket")
 	}
-	uid, err := unixPeerUID(unixConn)
+	uid, err := forwardstream.PeerUID(unixConn)
 	if err != nil {
 		return fmt.Errorf("read bridge peer credentials: %w", err)
 	}

@@ -12,7 +12,7 @@ class AnalyticsContracts(unittest.TestCase):
         payload = dict(slug="analytics", since="1h", **{"from": stamp}, until=stamp,
                        window_clamped=False, bucket="1h", points=[], as_of=stamp,
                        group_by="country", series=[dict(value="DE", points=[point])])
-        for prefix in ("faas_sdk", "faas_sdk.preview"):
+        for prefix in ("gregale", "gregale.preview"):
             with self.subTest(client=prefix):
                 model = importlib.import_module(
                     prefix + ".models.request_analytics_timeseries_response"
@@ -24,7 +24,7 @@ class AnalyticsContracts(unittest.TestCase):
         payload = dict(value="__route_other__", method="OTHER", requests=1,
                        error_requests=0, error_rate_pct=0, cold_boots=0,
                        p50_ms=10, p95_ms=10, p99_ms=10)
-        for prefix in ("faas_sdk", "faas_sdk.preview"):
+        for prefix in ("gregale", "gregale.preview"):
             with self.subTest(client=prefix):
                 group = importlib.import_module(prefix + ".models.request_analytics_group")
                 self.assertEqual(group.RequestAnalyticsGroup.from_dict(payload).method, "OTHER")

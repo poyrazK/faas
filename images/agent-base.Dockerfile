@@ -40,12 +40,12 @@ ARG NPM_VERSION=11.21.2
 ARG NPM_SHA256=8ad8563b81e71b90ef405b140bccf3ba9b5e7884ab210bd49ee4e2f4bc6f61f5
 
 # Git LFS 3.8.1 fixes CVE-2026-105802 and CVE-2026-105803. Build that release
-# with patched x/net to also clear GO-2026-6612.
+# with patched x/net to also clear GO-2026-6612, GO-2026-7051 and GO-2026-7052.
 ARG GIT_LFS_VERSION=3.8.1
 ARG GIT_LFS_SHA256=1939307bef808580f7c8954ede7072889d7e76721f5d6fdc4ab110bf907330ab
 ARG GIT_LFS_REVISION=a662a6db
-ARG GIT_LFS_GO_VERSION=go1.26.11
-ARG GIT_LFS_X_NET_VERSION=v0.62.0
+ARG GIT_LFS_GO_VERSION=go1.26.12
+ARG GIT_LFS_X_NET_VERSION=v0.64.0
 
 COPY --chmod=0644 images/agent-base/package.json images/agent-base/package-lock.json /opt/gregale/agents/
 COPY --chmod=0644 pkg/agentpresets/presets.json /usr/share/faas/agent-presets.json
@@ -105,6 +105,22 @@ RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
 # as the image contract check.
 ENV DISABLE_AUTOUPDATER=1 \
     USE_BUILTIN_RIPGREP=0
+
+# ADR-20261207161113 §2: the Docker Engine guest-init starts for docker: true
+# sessions, with legacy iptables (the guest kernel has no NFT_MASQ).
+ARG DOCKER_VERSION=29.10.1
+ARG DOCKER_SHA256=061642059fa7f2ed9b2f04a327a951cff4249585cf04b2661c2a6539197c9962
+ARG DOCKER_COMPOSE_VERSION=5.8.1
+ARG DOCKER_COMPOSE_SHA256=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+ARG DOCKER_BUILDX_VERSION=0.39.1
+ARG DOCKER_BUILDX_SHA256=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+ARG CONTAINERD_VERSION=2.4.3
+ARG CONTAINERD_SHA256=3c04696609939393e9943924009ce39177bdf0718d742b35796cb2b42adcbf05
+COPY --chmod=0755 images/install-docker-engine.sh /tmp/install-docker-engine.sh
+RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
+    apk add --no-cache iptables iptables-legacy && \
+    /tmp/install-docker-engine.sh && \
+    rm -f /tmp/install-docker-engine.sh
 
 # Layer extraction keeps only permission bits, so imaged restores setuid on
 # sudo when it stages this base (pkg/imaged baseSetuidPaths). The label

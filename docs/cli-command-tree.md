@@ -129,14 +129,23 @@ touch them. The tables below map each earlier name.
 | `gregale profile` | `gregale config profile` |
 | `gregale projects` | `gregale project` |
 | `gregale ps` | `gregale app instances` |
+| `gregale release-automation` | `gregale release automation` |
+| `gregale release-checks` | `gregale release checks` |
+| `gregale release-follow` | `gregale release follow` |
 | `gregale release-gates` | `gregale release gate` |
+| `gregale release-open` | `gregale release open` |
+| `gregale release-rebuild` | `gregale release rebuild` |
 | `gregale route-resources` | `gregale metric resources` |
 | `gregale routes` | `gregale api route` |
 | `gregale runs` | `gregale sandbox` |
 | `gregale sandbox-browser` | `gregale sandbox browser` |
+| `gregale sandbox-checkpoints` | `gregale sandbox checkpoint` |
 | `gregale sandbox-desktop` | `gregale sandbox desktop` |
+| `gregale sandbox-egress-policy` | `gregale sandbox egress policy` |
+| `gregale sandbox-jobs` | `gregale sandbox job` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
+| `gregale sandbox-volumes` | `gregale sandbox volume` |
 | `gregale scan` | `gregale deploy --plan` |
 | `gregale scheduled-releases` | `gregale release schedule` |
 | `gregale secrets` | `gregale env` |
@@ -172,6 +181,8 @@ touch them. The tables below map each earlier name.
 | `gregale account dpa` | `gregale account dpa get` |
 | `gregale account health` | `gregale account health get` |
 | `gregale account slo` | `gregale alert slo list --account` |
+| `gregale agents inputs list` | `gregale agent input list` |
+| `gregale agents inputs respond` | `gregale agent input respond` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
@@ -179,6 +190,8 @@ touch them. The tables below map each earlier name.
 | `gregale ai app-limit` | `gregale ai app-limit set` |
 | `gregale ai content-policy` | `gregale ai content-policy get` |
 | `gregale ai content-policy` | `gregale ai content-policy set` |
+| `gregale ai customer-limits` | `gregale ai customer-limit get` |
+| `gregale ai customer-limits` | `gregale ai customer-limit set` |
 | `gregale ai integrations` | `gregale ai integration delete` |
 | `gregale ai integrations` | `gregale ai integration list` |
 | `gregale ai quality-alerts` | `gregale ai quality-alert list` |
@@ -200,6 +213,7 @@ touch them. The tables below map each earlier name.
 | `gregale billing egress-overage` | `gregale billing egress-overage set` |
 | `gregale billing payment-method` | `gregale billing payment-method get` |
 | `gregale billing portal` | `gregale billing portal open` |
+| `gregale bindings object-storage keyless` | `gregale app binding object-storage convert` |
 | `gregale bindings probe-policy` | `gregale app binding probe-policy set` |
 | `gregale bindings smoke` | `gregale app binding call` |
 | `gregale bindings verification-runs` | `gregale app binding verification` |
@@ -216,6 +230,12 @@ touch them. The tables below map each earlier name.
 | `gregale bucket protection legal-hold` | `gregale bucket protection legal-hold set` |
 | `gregale bucket reconcile status` | `gregale bucket inventory get` |
 | `gregale bucket reconcile` | `gregale bucket inventory` |
+| `gregale bucket sync apply-review` | `gregale bucket sync recovery apply` |
+| `gregale bucket sync preflight` | `gregale bucket sync check` |
+| `gregale bucket sync recovery-cleanup` | `gregale bucket sync recovery prune` |
+| `gregale bucket sync recovery-status` | `gregale bucket sync recovery status` |
+| `gregale bucket sync review-candidates` | `gregale bucket sync recovery review` |
+| `gregale bucket sync rollback-review` | `gregale bucket sync recovery rollback` |
 | `gregale bucket uploads abort` | `gregale bucket multipart cancel` |
 | `gregale bucket uploads status` | `gregale bucket multipart get` |
 | `gregale bucket uploads` | `gregale bucket multipart` |
@@ -278,6 +298,7 @@ touch them. The tables below map each earlier name.
 | `gregale data-api advanced verify release` | `gregale data-api advanced release verify` |
 | `gregale data-api advanced write-check` | `gregale data-api advanced write check` |
 | `gregale data-api advanced write-readiness` | `gregale data-api advanced write readiness` |
+| `gregale data-api agents mode` | `gregale data-api agents mode set` |
 | `gregale data-api dev` | `gregale data-api serve` |
 | `gregale data-api hooks sql` | `gregale data-api hooks export` |
 | `gregale data-api storage sql` | `gregale data-api storage export` |
@@ -297,15 +318,19 @@ touch them. The tables below map each earlier name.
 | `gregale deploy resume` | `gregale release resume` |
 | `gregale deploy retry` | `gregale release attempt retry` |
 | `gregale deploy status` | `gregale release attempt get` |
+| `gregale deployment diagnose` | `gregale release diagnose` |
 | `gregale deployment diff` | `gregale release diff` |
 | `gregale deployment event-check` | `gregale release event check` |
 | `gregale deployment event-recovery preview` | `gregale release event-recovery list` |
 | `gregale deployment event-recovery` | `gregale release event-recovery` |
+| `gregale deployment repair` | `gregale release repair` |
 | `gregale deployment resolve` | `gregale release resolve` |
 | `gregale deployment runtime` | `gregale release runtime` |
 | `gregale deployment status` | `gregale release status` |
+| `gregale deployment submit-fix` | `gregale release fix submit` |
 | `gregale deployment summary` | `gregale release summary` |
 | `gregale deployment timeline` | `gregale release timeline` |
+| `gregale deployment verify-fix` | `gregale release fix verify` |
 | `gregale deployment verify` | `gregale release verify` |
 | `gregale deployment wait` | `gregale release wait` |
 | `gregale deployments alias` | `gregale release alias` |
@@ -431,6 +456,7 @@ touch them. The tables below map each earlier name.
 | `gregale flags experiments ship` | `gregale flag experiment promote` |
 | `gregale flags experiments start` | `gregale flag experiment start` |
 | `gregale flags experiments stop` | `gregale flag experiment stop` |
+| `gregale flags init` | `gregale flag init` |
 | `gregale flags kill` | `gregale flag kill set` |
 | `gregale flags notifications clear` | `gregale flag notify clear` |
 | `gregale flags notifications get` | `gregale flag notify get` |
@@ -449,8 +475,14 @@ touch them. The tables below map each earlier name.
 | `gregale insights cohorts get` | `gregale insight cohort get` |
 | `gregale insights cohorts list` | `gregale insight cohort list` |
 | `gregale insights cohorts refresh` | `gregale insight cohort refresh` |
+| `gregale insights destinations create` | `gregale insight destination create` |
+| `gregale insights destinations delete` | `gregale insight destination delete` |
+| `gregale insights destinations list` | `gregale insight destination list` |
 | `gregale insights events` | `gregale insight event list` |
 | `gregale insights funnel` | `gregale insight funnel get` |
+| `gregale insights keys create` | `gregale insight key create` |
+| `gregale insights keys delete` | `gregale insight key delete` |
+| `gregale insights keys list` | `gregale insight key list` |
 | `gregale insights requests` | `gregale insight request list` |
 | `gregale insights retention` | `gregale insight retention get` |
 | `gregale insights saved delete` | `gregale insight saved delete` |
@@ -458,6 +490,8 @@ touch them. The tables below map each earlier name.
 | `gregale insights saved list` | `gregale insight saved list` |
 | `gregale insights saved run` | `gregale insight saved run` |
 | `gregale insights saved save` | `gregale insight saved create` |
+| `gregale insights settings get` | `gregale insight setting get` |
+| `gregale insights settings set` | `gregale insight setting set` |
 | `gregale invitations accept` | `gregale org invitation accept` |
 | `gregale invitations peek` | `gregale org invitation peek` |
 | `gregale issues bulk` | `gregale debug issue update --issues <ISSUES>` |
@@ -468,6 +502,8 @@ touch them. The tables below map each earlier name.
 | `gregale issues compound-alerts save` | `gregale debug issue compound-alert set` |
 | `gregale issues compound-alerts` | `gregale debug issue compound-alert` |
 | `gregale issues create-token` | `gregale debug issue token create` |
+| `gregale issues frequency-alerts` | `gregale debug issue frequency get` |
+| `gregale issues frequency-alerts` | `gregale debug issue frequency set` |
 | `gregale issues impact-alert` | `gregale debug issue impact-alert get` |
 | `gregale issues impact-alert` | `gregale debug issue impact-alert set` |
 | `gregale issues lifecycle-alerts get` | `gregale debug issue lifecycle-alert get` |
@@ -481,6 +517,7 @@ touch them. The tables below map each earlier name.
 | `gregale issues source-maps retire` | `gregale debug issue source-map retire` |
 | `gregale issues source-maps status` | `gregale debug issue source-map get` |
 | `gregale issues source-maps` | `gregale debug issue source-map` |
+| `gregale issues tokens` | `gregale debug issue token list` |
 | `gregale jobs artifact-download` | `gregale job artifact download` |
 | `gregale jobs artifact-url` | `gregale job artifact get` |
 | `gregale jobs next` | `gregale job get --next` |
@@ -489,9 +526,15 @@ touch them. The tables below map each earlier name.
 | `gregale mcp approval-channels` | `gregale mcp server approval channels` |
 | `gregale mcp approval-channels` | `gregale mcp server approvals get` |
 | `gregale mcp approval-channels` | `gregale mcp server approvals set` |
+| `gregale mcp approval-defaults` | `gregale mcp approval get` |
+| `gregale mcp approval-defaults` | `gregale mcp approval set` |
 | `gregale mcp call` | `gregale mcp client call` |
 | `gregale mcp complete` | `gregale mcp client complete` |
 | `gregale mcp config` | `gregale mcp server export` |
+| `gregale mcp connections approvals` | `gregale mcp connection approval get` |
+| `gregale mcp connections approvals` | `gregale mcp connection approval set` |
+| `gregale mcp connections limits` | `gregale mcp connection limit get` |
+| `gregale mcp connections limits` | `gregale mcp connection limit set` |
 | `gregale mcp connections` | `gregale mcp connection` |
 | `gregale mcp invocation-run` | `gregale mcp server invocation run` |
 | `gregale mcp monitor provider-check` | `gregale mcp server monitor check` |
@@ -578,6 +621,7 @@ touch them. The tables below map each earlier name.
 | `gregale platform-tenants plan-history` | `gregale api tenant plan history` |
 | `gregale platform-tenants plan-update` | `gregale api tenant plan update` |
 | `gregale platform-tenants plans` | `gregale api tenant plan list` |
+| `gregale platform-tenants ranking` | `gregale api tenant ranking list` |
 | `gregale platform-tenants rate-card-create` | `gregale api tenant rate-card create` |
 | `gregale platform-tenants rate-cards` | `gregale api tenant rate-card list` |
 | `gregale platform-tenants set-plan` | `gregale api tenant plan set` |
@@ -592,6 +636,9 @@ touch them. The tables below map each earlier name.
 | `gregale platform-tenants trial-set` | `gregale api tenant trial set` |
 | `gregale platform-tenants trial` | `gregale api tenant trial get` |
 | `gregale postgres app-wake` | `gregale postgres app-wake set` |
+| `gregale postgres backup refresh-status` | `gregale postgres backup get` |
+| `gregale postgres backup-schedule-issues` | `gregale postgres backup schedule issues` |
+| `gregale postgres backup-schedule-recovery` | `gregale postgres backup schedule recover` |
 | `gregale postgres compute-policy-status` | `gregale postgres compute-policy status` |
 | `gregale postgres compute-policy` | `gregale postgres compute-policy set` |
 | `gregale postgres incident` | `gregale postgres incident get` |
@@ -599,18 +646,42 @@ touch them. The tables below map each earlier name.
 | `gregale postgres overage` | `gregale postgres overage get` |
 | `gregale postgres overage` | `gregale postgres overage set` |
 | `gregale postgres previews` | `gregale postgres previews set` |
+| `gregale postgres promotion-capture preview` | `gregale postgres promotion capture plan` |
+| `gregale postgres promotion-capture` | `gregale postgres promotion capture` |
+| `gregale postgres recovery-ci dispatch` | `gregale postgres recovery ci run` |
+| `gregale postgres recovery-ci issue-credential` | `gregale postgres recovery ci create` |
+| `gregale postgres recovery-ci preflight` | `gregale postgres recovery ci plan` |
+| `gregale postgres recovery-ci` | `gregale postgres recovery ci` |
+| `gregale postgres recovery-record` | `gregale postgres recovery export` |
 | `gregale postgres resize-status` | `gregale postgres resize status` |
 | `gregale postgres restore-drill-check` | `gregale postgres drill check` |
 | `gregale postgres restore-drill-list` | `gregale postgres drill list` |
 | `gregale postgres restore-drill-plan` | `gregale postgres drill plan` |
 | `gregale postgres restore-drill-run` | `gregale postgres drill run` |
+| `gregale postgres restore-drill-schedule` | `gregale postgres drill schedule` |
 | `gregale postgres restore-drill-status` | `gregale postgres drill status` |
+| `gregale postgres schema manifest` | `gregale postgres schema generate` |
+| `gregale postgres schema snapshot` | `gregale postgres schema capture` |
 | `gregale postgres suspend-timeout` | `gregale postgres suspend-timeout set` |
+| `gregale preview check-build` | `gregale preview build check` |
+| `gregale preview compare-route` | `gregale preview route compare` |
+| `gregale preview first` | `gregale preview first run` |
+| `gregale preview require-browser-check` | `gregale preview browser require` |
+| `gregale preview retry-browser-check` | `gregale preview browser retry` |
+| `gregale preview submit-fix` | `gregale preview fix submit` |
+| `gregale preview track-fix` | `gregale preview fix track` |
+| `gregale preview verify-fix` | `gregale preview fix verify` |
 | `gregale previews join` | `gregale feature join` |
 | `gregale previews leave` | `gregale feature leave` |
 | `gregale projects environments abort` | `gregale environment cancel` |
+| `gregale projects environments backup-alerts` | `gregale environment backup alerts` |
+| `gregale projects environments backup-check` | `gregale environment backup check` |
+| `gregale projects environments backup-coverage` | `gregale environment backup coverage` |
+| `gregale projects environments backup-policy` | `gregale environment backup policy` |
+| `gregale projects environments backup-refresh` | `gregale environment backup refresh` |
 | `gregale projects environments env history` | `gregale environment env history` |
 | `gregale projects environments env list` | `gregale environment env list` |
+| `gregale projects environments env purge-history` | `gregale environment env version purge` |
 | `gregale projects environments env push` | `gregale environment env push` |
 | `gregale projects environments env set` | `gregale environment env set` |
 | `gregale projects environments env unset` | `gregale environment env unset` |
@@ -629,6 +700,7 @@ touch them. The tables below map each earlier name.
 | `gregale projects environments release-sets stage-status` | `gregale environment release-sets stage status` |
 | `gregale projects environments release-sets stage` | `gregale environment release-sets stage create` |
 | `gregale projects environments release-sets verification-runs` | `gregale environment release-sets verification` |
+| `gregale projects environments writer-evidence` | `gregale environment writer evidence` |
 | `gregale projects environments` | `gregale environment` |
 | `gregale projects preview-secrets` | `gregale project preview secret` |
 | `gregale queue dead-letter` | `gregale queue dlq list` |
@@ -638,6 +710,7 @@ touch them. The tables below map each earlier name.
 | `gregale redis cli` | `gregale redis exec` |
 | `gregale registry published` | `gregale registry deploy` |
 | `gregale rollback switch` | `gregale release rollback status` |
+| `gregale rollback targets` | `gregale release rollback target list` |
 | `gregale routes awake` | `gregale api route activity` |
 | `gregale routes health profile-history` | `gregale api route health profiles` |
 | `gregale routes health review-release` | `gregale api route health check --review` |
@@ -653,12 +726,28 @@ touch them. The tables below map each earlier name.
 | `gregale run environments build` | `gregale sandbox environment publish` |
 | `gregale run tasks invoke` | `gregale sandbox task call` |
 | `gregale runs workflow rerun` | `gregale sandbox workflow retry` |
+| `gregale sandbox-browser act` | `gregale sandbox browser action run` |
 | `gregale sandbox-browser captcha-channels` | `gregale sandbox browser captcha` |
+| `gregale sandbox-browser extract` | `gregale sandbox browser data extract` |
 | `gregale sandbox-browser live` | `gregale sandbox browser watch` |
+| `gregale sandbox-browser load-state` | `gregale sandbox browser state import` |
+| `gregale sandbox-browser pdf` | `gregale sandbox browser pdf generate` |
+| `gregale sandbox-browser rules` | `gregale sandbox browser rule` |
+| `gregale sandbox-browser save-state` | `gregale sandbox browser state export` |
+| `gregale sandbox-browser screenshot` | `gregale sandbox browser screenshot capture` |
+| `gregale sandbox-jobs artifact` | `gregale sandbox job artifact get` |
+| `gregale sandbox-jobs debug` | `gregale sandbox job debug open` |
+| `gregale sandbox-jobs patch` | `gregale sandbox job patch export` |
+| `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
+| `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
+| `gregale sandbox-sessions network` | `gregale sandbox session network update` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
+| `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
+| `gregale secret-group purge-history` | `gregale secret-group version purge` |
 | `gregale secrets audit` | `gregale env audit` |
 | `gregale secrets check` | `gregale env check` |
 | `gregale secrets list` | `gregale env list` |
+| `gregale secrets purge-history` | `gregale env version purge` |
 | `gregale secrets refs` | `gregale env ref` |
 | `gregale secrets requirements` | `gregale env requirement` |
 | `gregale secrets rotate` | `gregale env rotate` |

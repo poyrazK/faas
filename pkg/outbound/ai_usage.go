@@ -84,12 +84,24 @@ type AIUsageRecord struct {
 	Outcome       AIUsageOutcome
 	Usage         AIUsage
 	// CostMillicents is priced at settlement from the integration's price
-	// list (ADR-990); zero when no price matches.
+	// list (ADR-990); zero when no price matches. With CostFraction it is
+	// the call's exact cost: whole millicents and the remainder below one,
+	// in 1/60,000,000 millicent. Settlement adds the remainder to the
+	// caller and model's day and counts a millicent each time the
+	// remainders fill one, so the call's settled cost is CostMillicents or
+	// one more (ADR-20261207081550).
 	CostMillicents int64
+	CostFraction   int64
+	// settledCost, when set, receives the cost the backend settled the
+	// call at, so the gateway reports the same cost as the usage totals.
+	settledCost *int64
 	// Log, when set, adds one metadata row to the AI request log (ADR-991).
 	Log *AIRequestLog
 	// EndUser is the call's X-Gregale-AI-User value, or empty (ADR-994).
 	EndUser string
+	// PlatformTenantID is the platform tenant the call's
+	// X-Gregale-AI-Customer resolved to, or empty (ADR-20261212122309).
+	PlatformTenantID string
 	// Tags are the call's usage tags, sorted by key (ADR-1436).
 	Tags []string
 	// TraceID is the call's AI trace, set when its integration records
@@ -281,11 +293,16 @@ const AIUsageCallerEvaluation = "evaluation"
 // calls (ADR 20261112194947).
 const AIUsageCallerSemanticCache = "semantic_cache"
 
+// AIUsageCallerSandboxExtract aggregates sandbox browser extractions'
+// model calls (ADR-20261210083758 §3).
+const AIUsageCallerSandboxExtract = "sandbox_extract"
+
 // appCaller reports whether a settled caller is an app ID, which has app
 // budgets, minute counters and alert webhooks.
 func appCaller(caller string) bool {
 	switch caller {
-	case AIUsageCallerRuns, AIUsageCallerReplay, AIUsageCallerModeration, AIUsageCallerEvaluation, AIUsageCallerSemanticCache, aiBatchReader:
+	case AIUsageCallerRuns, AIUsageCallerReplay, AIUsageCallerModeration, AIUsageCallerEvaluation, AIUsageCallerSemanticCache,
+		AIUsageCallerSandboxExtract, AIUsageCallerSandboxDesktopRun, aiBatchReader:
 		return false
 	}
 	return true
@@ -316,13 +333,15 @@ func validateAIUsageRecord(record AIUsageRecord) error {
 			return fmt.Errorf("%w: AI usage token count is out of range", ErrInvalidIntegration)
 		}
 	}
-	if record.CostMillicents < 0 || record.CostMillicents > api.MaxOutboundAICostMillicents {
+	if record.CostMillicents < 0 || record.CostMillicents > api.MaxOutboundAICostMillicents ||
+		record.CostFraction < 0 || record.CostFraction >= aiCostFractionScale ||
+		(record.CostFraction > 0 && record.CostMillicents == api.MaxOutboundAICostMillicents) {
 		return fmt.Errorf("%w: AI usage cost is out of range", ErrInvalidIntegration)
 	}
 	if record.CacheSavedMillicents < 0 || record.CacheSavedMillicents > api.MaxOutboundAICostMillicents ||
 		record.PromptCacheSavedMillicents < -api.MaxOutboundAICostMillicents || record.PromptCacheSavedMillicents > api.MaxOutboundAICostMillicents ||
 		(!record.Cached && record.CacheSavedMillicents != 0) ||
-		(record.Cached && (usage.BudgetTokens() != 0 || record.CostMillicents != 0 || record.PromptCacheSavedMillicents != 0)) {
+		(record.Cached && (usage.BudgetTokens() != 0 || record.CostMillicents != 0 || record.CostFraction != 0 || record.PromptCacheSavedMillicents != 0)) {
 		return fmt.Errorf("%w: AI usage cache savings are invalid", ErrInvalidIntegration)
 	}
 	if !validAITags(record.Tags) {
@@ -330,6 +349,9 @@ func validateAIUsageRecord(record AIUsageRecord) error {
 	}
 	if record.EndUser != "" && !api.ValidOutboundAIUserID(record.EndUser) {
 		return fmt.Errorf("%w: AI usage end user is invalid", ErrInvalidIntegration)
+	}
+	if record.PlatformTenantID != "" && !validUUID(record.PlatformTenantID) {
+		return fmt.Errorf("%w: AI usage platform tenant must be a UUID", ErrInvalidIntegration)
 	}
 	if err := validateAITraceRecord(record); err != nil {
 		return err
@@ -1352,4 +1374,12 @@ func (m *markerCounter) write(p []byte) {
 	}
 	keep := min(len(window), imageMarkerMaxBytes-1)
 	m.carry = append(m.carry[:0:0], window[len(window)-keep:]...)
+}
+
+// reportSettledCost hands the cost a backend settled the call at to the
+// gateway that recorded it (ADR-20261207081550).
+func (r AIUsageRecord) reportSettledCost(millicents int64) {
+	if r.settledCost != nil {
+		*r.settledCost = millicents
+	}
 }

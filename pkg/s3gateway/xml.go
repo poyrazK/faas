@@ -22,12 +22,15 @@ type errorResult struct {
 }
 
 func writeS3Error(w http.ResponseWriter, status int, code, message, resource, requestID string) {
+	writeS3ErrorWithHeader(w, status, code, message, resource, requestID, w.WriteHeader)
+}
+
+func writeS3ErrorWithHeader(w http.ResponseWriter, status int, code, message, resource, requestID string, writeHeader func(int)) {
 	w.Header().Set("Content-Type", "application/xml")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("x-amz-request-id", requestID)
-	w.WriteHeader(status)
-	_, _ = w.Write([]byte(xml.Header))
-	_ = xml.NewEncoder(w).Encode(errorResult{Code: code, Message: message, Resource: resource, RequestID: requestID})
+	writeHeader(status)
+	writeS3XMLBody(w, errorResult{Code: code, Message: message, Resource: resource, RequestID: requestID})
 }
 
 type listAllMyBucketsResult struct {
@@ -139,6 +142,7 @@ type completeMultipartResult struct {
 }
 
 type copyObjectResult struct {
+	checksumXML
 	XMLName      xml.Name `xml:"CopyObjectResult"`
 	XMLNS        string   `xml:"xmlns,attr"`
 	LastModified string   `xml:"LastModified,omitempty"`
@@ -265,6 +269,10 @@ func writeS3XML(w http.ResponseWriter, status int, requestID string, value any) 
 	w.Header().Set("Content-Type", "application/xml")
 	w.Header().Set("x-amz-request-id", requestID)
 	w.WriteHeader(status)
+	writeS3XMLBody(w, value)
+}
+
+func writeS3XMLBody(w http.ResponseWriter, value any) {
 	_, _ = w.Write([]byte(xml.Header))
 	_ = xml.NewEncoder(w).Encode(value)
 }

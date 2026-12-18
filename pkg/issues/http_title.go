@@ -18,6 +18,14 @@ func httpIssueTitle(in api.IssueEvent) string {
 	if text := http.StatusText(in.HTTPStatus); text != "" {
 		title += " " + text
 	}
+	if in.GroupingStrategy == HTTPStatusStrategy {
+		// One issue spans every route that returned this status, so the
+		// title names none; the issue lists its routes (r118).
+		if in.ExceptionType == api.IssueUpstreamErrorClass {
+			return title + " from the app (a service it calls failed)"
+		}
+		return title + " from the app"
+	}
 	where := in.Route
 	if where == "" {
 		where = in.Message

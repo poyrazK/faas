@@ -40,6 +40,7 @@ func appSecretFromDeliveryRow(row sqlc.ListAppSecretsWithBindingAccessInScopeRow
 		UpdatedAt:                        row.UpdatedAt.Time,
 		SecretClass:                      row.SecretClass,
 		ManagedPostgresAccess:            row.ManagedPostgresAccess,
+		ValueChangedAt:                   row.ValueChangedAt.Time,
 	}
 }
 

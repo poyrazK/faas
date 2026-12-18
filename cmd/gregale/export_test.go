@@ -27,8 +27,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/bindingrun"
 	"github.com/onebox-faas/faas/pkg/chaos"
+	"github.com/onebox-faas/faas/pkg/datamove"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/oci"
+	"github.com/onebox-faas/faas/pkg/postgressetup"
 	"github.com/onebox-faas/faas/pkg/rediscli"
 	"github.com/onebox-faas/faas/pkg/reposcan"
 )
@@ -389,6 +391,12 @@ type ZeroConfigStubServer = zeroConfigStubServer
 // Package-level consts
 const AuthBanForever = authBanForever
 const AuthEventsKeyName = authEventsKeyName
+
+var (
+	AuthCustomersSummary   = authCustomersSummary
+	ApplyEdgeRuleCustomers = applyEdgeRuleCustomers
+)
+
 const AuthJWTSecretName = authJWTSecretName
 const AuthSignerPrefix = authSignerPrefix
 const AuthSigningKeyPrefix = authSigningKeyPrefix
@@ -547,6 +555,8 @@ var AuthSigningKeyName = &authSigningKeyName
 var BillingRunPollInterval = &billingRunPollInterval
 var SandboxTemplatePoll = &sandboxTemplatePoll
 var SandboxSessionPoll = &sandboxSessionPoll
+var SandboxCheckpointPoll = &sandboxCheckpointPoll
+var SandboxVolumePoll = &sandboxVolumePoll
 
 // SandboxPortForward serves `sandbox session port-forward` on ln until ctx ends.
 func SandboxPortForward(ctx context.Context, apiURL, token, id string, port int, ln net.Listener) error {
@@ -572,6 +582,10 @@ var ErrRollbackDeclined = &errRollbackDeclined
 var FakeStripeLiveKey = &fakeStripeLiveKey
 var GithubActionDefaultSHA = &githubActionDefaultSHA
 var JsonOutput = &jsonOutput
+
+// CmdSandboxJobs is the `gregale sandbox job` dispatcher (JSON parity test).
+var CmdSandboxJobs = cmdSandboxJobs
+var SecretImportRunner = &secretImportRunner
 var LoopbackBindRegex = &loopbackBindRegex
 var McpNativeCheckWorkers = &mcpNativeCheckWorkers
 var NonInteractive = &nonInteractive
@@ -770,6 +784,7 @@ var CliSessionMetadataPath = cliSessionMetadataPath
 var CmdAI = cmdAI
 var CmdReleaseGates = cmdReleaseGates
 var CmdRedis = cmdRedis
+var CmdEmail = cmdEmail
 var CmdSecretGroup = cmdSecretGroup
 var CmdApprovals = cmdApprovals
 var CmdAITokens = cmdAITokens
@@ -1425,7 +1440,7 @@ var FilterAppSecretListByAge = filterAppSecretListByAge
 var FilterAppSecretListByClass = filterAppSecretListByClass
 var FinalizeLogin = finalizeLogin
 var FinancialMoney = financialMoney
-var FindAddPostgresDatabase = findAddPostgresDatabase
+var FindAddPostgresDatabase = postgressetup.FindDatabase
 var FindLatestFailedDeployment = findLatestFailedDeployment
 var FindPreviewReportRoute = findPreviewReportRoute
 var FindProjectContext = findProjectContext
@@ -1464,7 +1479,12 @@ var GeneratedTestCIRunCommand = generatedTestCIRunCommand
 var GeneratedTestCIVMConfigCommand = generatedTestCIVMConfigCommand
 var GeneratedTestCIVMRunCommand = generatedTestCIVMRunCommand
 var GitArchiveHEAD = gitArchiveHEAD
-var GithubSetupCheckWaitFor = githubSetupCheckWaitFor
+
+func GithubSetupCheckWaitFor(root, generated, waitFor string, branches []string) error {
+	_, err := resolveGithubSetupCIWorkflow(root, generated, waitFor, branches)
+	return err
+}
+
 var GithubTarballURL = githubTarballURL
 var GroupDigits = groupDigits
 var HostingLocalConfig = hostingLocalConfig
@@ -1488,6 +1508,7 @@ var StartupCrashCauseHint = startupCrashCauseHint
 var WaitAppReadiness = waitAppReadiness
 var PrintSecretDeliveryOverview = printSecretDeliveryOverview
 var SecretDeliveryRowLabel = secretDeliveryRowLabel
+var SecretClassDeliveryStatus = secretClassDeliveryStatus
 var InspectRuntime = inspectRuntime
 var InspectResources = inspectResources
 var InspectUnavailable = inspectUnavailable
@@ -1875,7 +1896,11 @@ var RenderEnvDiffCell = renderEnvDiffCell
 var RenderEnvDiffTable = renderEnvDiffTable
 var RenderFireNowStatus = renderFireNowStatus
 var RenderFishCommand = renderFishCommand
-var RenderGithubSetupWorkflow = renderGithubSetupWorkflow
+
+func RenderGithubSetupWorkflow(app, repo, branch, rollout string, branches map[string]string, pin string, versionComment bool, waitFor string) string {
+	return renderGithubSetupWorkflow(app, repo, branch, rollout, branches, pin, versionComment, waitFor, githubSetupPreviewVerification{})
+}
+
 var RenderGithubSnippet = renderGithubSnippet
 var RenderHTTPLogQueryPageWarnings = renderHTTPLogQueryPageWarnings
 var RenderInspectErrorsHuman = renderInspectErrorsHuman
@@ -1908,6 +1933,8 @@ var RenderSummaryHeader = renderSummaryHeader
 var RenderTestComparisonMarkdown = renderTestComparisonMarkdown
 var RenderTriggerClassSummary = renderTriggerClassSummary
 var RenderUsageSummary = renderUsageSummary
+var SandboxChargeText = sandboxChargeText
+var UsageAppLabel = usageAppLabel
 var RenderWakeTimelinePage = renderWakeTimelinePage
 var RenderWakeTimelinePageWithOptions = renderWakeTimelinePageWithOptions
 var RenderWorkflowRunDiagnostics = renderWorkflowRunDiagnostics
@@ -2064,6 +2091,10 @@ var SecretAckProgressWithRestart = secretAckProgressWithRestart
 var SecretCellSummary = secretCellSummary
 var SecretRuntimeReloadLabel = secretRuntimeReloadLabel
 var SecretUpdatedAtSuffix = secretUpdatedAtSuffix
+var SecretValueAge = secretValueAge
+
+// RenderOverdueSecrets is the post-deploy rotation warning (ADR-20261205144951 §4).
+var RenderOverdueSecrets = renderOverdueSecrets
 var SelectDevCronPath = selectDevCronPath
 var SelectProductOnboardingWorkspace = selectProductOnboardingWorkspace
 var SelectTestReplay = selectTestReplay
@@ -3179,6 +3210,18 @@ func VerbsDiscoveredBy(command string, hidden ...string) []string {
 	return names
 }
 
+// DiscoveredExamplesOf lists the help examples of command that discovery
+// shows to an account whose view hides hidden.
+func DiscoveredExamplesOf(command string, hidden ...string) []string {
+	view := accountCapabilityView(hidden)
+	for _, c := range view.discoverableCommands(visibleCliCommandsWith(applicationAuthInView(view), realtimePreviewInView(view), monetizationInView(view), mcpGatewayInView(view))) {
+		if c.Name == command {
+			return c.Examples
+		}
+	}
+	return nil
+}
+
 // RealtimeVerbsDiscoveredBy lists the realtime verbs discovery shows to an
 // account whose view hides hidden.
 func RealtimeVerbsDiscoveredBy(hidden ...string) []string {
@@ -3612,6 +3655,20 @@ func (f fakeAtomicImageResolver) ResolveImage(_ context.Context, ref string, _ *
 	return f(ref)
 }
 
+// AuditStaleSecrets runs the account secret audit against client and returns
+// the stale keys (app/scope/key) and how many managed credentials it skipped.
+func AuditStaleSecrets(ctx context.Context, client *api.Client, age time.Duration, now time.Time) ([]string, int, error) {
+	report, err := collectSecretAudit(ctx, client, age, now)
+	if err != nil {
+		return nil, 0, err
+	}
+	keys := make([]string, 0, len(report.StaleSecrets))
+	for _, f := range report.StaleSecrets {
+		keys = append(keys, f.AppSlug+"/"+f.Scope+"/"+f.Key)
+	}
+	return keys, report.ManagedSkipped, nil
+}
+
 // SplitRedisArgs is the `redis connect` prompt's line splitter.
 var SplitRedisArgs = splitRedisArgs
 
@@ -3628,3 +3685,133 @@ func ParseRedisConnectArgs(args []string) (string, string, string, bool, bool, [
 	p, err := parseRedisConnectArgs(args)
 	return p.cache, p.app, p.environment, p.readOnly, p.proxy, p.clientArgs, err
 }
+
+// ParseRedisTransferArgs parses `redis export` (importing false) or `redis
+// import` arguments into cache, file, output, merge, replace, yes.
+func ParseRedisTransferArgs(args []string, importing bool) (string, string, string, bool, bool, bool, error) {
+	name := "export"
+	if importing {
+		name = "import"
+	}
+	p, err := parseRedisTransferArgs(name, args, importing)
+	return p.cache, p.file, p.output, p.merge, p.replace, p.yes, err
+}
+
+// RedisImportPreflight runs `redis import`'s checks that need no login.
+func RedisImportPreflight(args []string) int {
+	p, err := parseRedisTransferArgs("import", args, true)
+	if err != nil {
+		return 1
+	}
+	return redisImportPreflight(p)
+}
+
+// RedisImportSource opens an import's dump the way the command does.
+func RedisImportSource(path string) (io.Reader, func(), error) {
+	return redisImportSource(path, osStdin, false)
+}
+
+// RedisImportStdinSource opens a dump piped on standard input; spool is set
+// for --replace.
+func RedisImportStdinSource(stdin io.Reader, spool bool) (io.Reader, func(), error) {
+	return redisImportSource("-", stdin, spool)
+}
+
+// RedisExportFailure is the export's error for a failure writing output.
+func RedisExportFailure(output string, err error) error { return redisExportFailure(output, err) }
+
+// RedisExportTarget is the export command's output target.
+func RedisExportTarget(path string) (io.Writer, func(bool) error, error) {
+	return redisExportTarget(path)
+}
+
+// Real-VM case data (scenario_case_data.go).
+type TestCaseRun = testCaseRun
+
+func HasTestCaseData(cases []testDataCase) bool { return hasTestCaseData(cases) }
+func ValidateRealVMCaseData(scenario testScenario, baselines bool) error {
+	return validateRealVMCaseData(scenario, baselines)
+}
+func WithTestEnv(env []string, set map[string]string) []string { return withTestEnv(env, set) }
+func RunTestCaseRows(receipt *testRunReceipt, env []string, cases []testDataCase, advancePhase func(string), exercise func(string, []string, map[string]any, func(string)) bool) []testCaseRun {
+	return runTestCaseRows(receipt, env, cases, advancePhase, exercise)
+}
+func ExpandTestCaseReceipts(deploy testRunReceipt, cases []testDataCase, rows []testCaseRun) []testRunReceipt {
+	return expandTestCaseReceipts(deploy, cases, rows)
+}
+func CaseRunCount(cases []testDataCase) int                  { return testCaseRunCount(cases) }
+func CaseRowsFailed(rows []testCaseRun) bool                 { return testCaseRowsFailed(rows) }
+func NewTestCommandExecutionSpec() *testCommandExecutionSpec { return &testCommandExecutionSpec{} }
+
+// DataAPIMoveStorageExit prints a storage move receipt with failures failed
+// files and returns its exit code.
+func DataAPIMoveStorageExit(failures int) int {
+	return printDataAPIMove(dataAPIMoveReceipt{Mode: "storage", App: "shop-data", Storage: &dataAPIMoveStorageReceipt{Copied: 1, Failures: failures}})
+}
+
+// SupabaseStorageURL exposes the --project check.
+func SupabaseStorageURL(project string) (string, error) { return supabaseStorageURL(project) }
+
+// DataAPIMoveTopUpExit prints a top-up receipt with unmerged tables and
+// returns its exit code.
+func DataAPIMoveTopUpExit(unmerged int) int {
+	r := dataAPIMoveReceipt{Mode: "top-up", App: "shop-data"}
+	for range unmerged {
+		r.Problems = append(r.Problems, datamove.Problem{Object: "public.events", Reason: "no key"})
+	}
+	return printDataAPIMove(r)
+}
+
+// DataAPIMoveNextFlags parses move args and returns the flags printed next
+// commands repeat.
+func DataAPIMoveNextFlags(args ...string) (again, state string) {
+	opts, _ := parseDataAPIMove(args)
+	return opts.nextFlags()
+}
+
+// ReleaseFailureOutputForTest exposes testReleaseFailureOutput.
+func ReleaseFailureOutputForTest(ctx context.Context, client testReleaseTaskClient, slug, deploymentID string, secrets []string) string {
+	return testReleaseFailureOutput(ctx, client, slug, deploymentID, secrets)
+}
+
+var ServeCompletedRestart = serveCompletedRestart
+
+// SandboxCredentialFlags exposes sandboxCredentialFlags (ADR-20261208174206).
+func SandboxCredentialFlags(groups, inline []string, getenv func(string) (string, bool)) ([]api.SandboxCredential, error) {
+	return sandboxCredentialFlags(groups, inline, getenv)
+}
+
+// SandboxAllCredentialFlags exposes sandboxAllCredentialFlags
+// (ADR-20261124075005 amendment 27).
+func SandboxAllCredentialFlags(groups, inline, typed, typedInline []string, getenv func(string) (string, bool)) ([]api.SandboxCredential, error) {
+	return sandboxAllCredentialFlags(groups, inline, typed, typedInline, getenv)
+}
+
+// SandboxNetworkRequest exposes sandboxNetworkRequest (ADR-20261210094342).
+func SandboxNetworkRequest(allow, deny []string, clearRules bool, creds []api.SandboxCredential, clearCreds bool) (api.UpdateSandboxNetworkRequest, string) {
+	return sandboxNetworkRequest(allow, deny, clearRules, creds, clearCreds)
+}
+
+// SandboxJobSecretRefs exposes sandboxJobSecretRefs.
+func SandboxJobSecretRefs(items []string) ([]api.SandboxJobSecretRef, error) {
+	return sandboxJobSecretRefs(items)
+}
+
+// RedactCommandOutput exposes redactCommandOutput.
+func RedactCommandOutput(line string) string { return redactCommandOutput(line) }
+
+// ReleaseOutputLines exposes releaseOutputLines.
+func ReleaseOutputLines(stdout, stderr string, truncated bool) []string {
+	return releaseOutputLines(stdout, stderr, truncated)
+}
+
+var (
+	SetDataAPIScaleOut            = setDataAPIScaleOut
+	ReportDataAPIScaleOut         = reportDataAPIScaleOut
+	ErrDataAPIScaleOutUnavailable = errDataAPIScaleOutUnavailable
+)
+
+var PrintSecretUpdateNextSteps = printSecretUpdateNextSteps
+
+// RenderIssueDetail is `debug issue get` without --json.
+var RenderIssueDetail = renderIssueDetail

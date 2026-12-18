@@ -81,12 +81,16 @@ func (l Lease) BorrowedBuilder() bool {
 
 // tenantCgroupParent is the parent cgroup of a tenant (non-builder) VM: the
 // one it was launched under (Lease.cgroupParent). A lease rebuilt from a
-// record (adoption, quarantine cleanup) has none, so it is the flat tenant
-// slice when only that holds the VM's scope, else the plan's sub-slice
+// record (adoption, quarantine cleanup) has none, so it is the sandbox slice
+// when that holds the VM's scope (ADR-20261205174347 amendment 2), the flat
+// tenant slice when only that holds it, else the plan's sub-slice
 // (ADR-20261109172421 step 6.5).
 func tenantCgroupParent(l Lease) string {
 	if l.cgroupParent != "" {
 		return l.cgroupParent
+	}
+	if cgroupScopeExists(SandboxCgroupParent, l.Instance) {
+		return SandboxCgroupParent
 	}
 	plan := ParentCgroupFor(l.Plan)
 	if plan != CgroupMountRoot && cgroupScopeExists(CgroupMountRoot, l.Instance) && !cgroupScopeExists(plan, l.Instance) {

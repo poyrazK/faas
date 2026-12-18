@@ -2,11 +2,13 @@ package bindings
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/bindingcheck"
+	"github.com/onebox-faas/faas/pkg/objectreadprobe"
 	"github.com/onebox-faas/faas/pkg/state"
 	"strings"
 	"testing"
@@ -184,5 +186,85 @@ func TestVerificationRunBackendExpiredEvidenceDoesNotResume(t *testing.T) {
 	i.Bindings[0].Verification.CheckedAt = &past
 	if _, err = b.Resume(context.Background(), run.ID); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("expired evidence resumed: %v", err)
+	}
+}
+
+func TestRestoredObjectWaitRechecksTaskDeadlineBeforeReceipt(t *testing.T) {
+	b, store, inventory, policy := verificationBackendFixture(t)
+	ctx := t.Context()
+	spec := objectreadprobe.Spec{Prefix: "ASSETS", Endpoint: "https://example.test", Region: "us-east-1", Bucket: "assets",
+		Key: "restored/report.json", SHA256: base64.StdEncoding.EncodeToString(make([]byte, 32))}
+	expires := time.Now().Add(time.Minute).Truncate(time.Second)
+	updated, err := store.SetBindingReleasePolicy(ctx, b.AccountID, b.AppID, policy.Scope, api.SetBindingReleasePolicyRequest{
+		ExpectedRevision: &policy.Revision, Mode: "enforce", MaxVerificationAge: "5m",
+		ObjectStorageRequirements: map[string]string{spec.Prefix: api.RestoredObjectPolicy(spec, expires)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*policy = updated
+	dep := inventory.VerificationDeploymentID
+	inventory.Bindings = []api.AppBindingInventoryItem{{Type: api.BindingTypeObjectStorage, Name: "assets",
+		Binding: spec.Prefix, Scope: policy.Scope, Access: "read", State: "active", RotationPending: new(bool)}}
+	b.CaptureRestoredObjectTask = func(_ context.Context, _ string, captured objectreadprobe.Spec, at time.Time) (*state.CreateAppTaskParams, error) {
+		return &state.CreateAppTaskParams{AccountID: b.AccountID, AppID: b.AppID, DeploymentID: dep, Kind: state.AppTaskKindManual,
+			RequireLiveDeployment: true, CreatedAt: at, Command: captured.Args(),
+			TimeoutSeconds: api.BindingVerificationRunProbeTimeoutSeconds, MaxOutputBytes: api.BindingVerificationRunProbeOutputBytes,
+			BindingVerification: &state.BindingVerificationPin{Type: api.BindingTypeRestoredObject, Binding: spec.Prefix,
+				Revision: strings.Repeat("a", 64), RestoredObjectFingerprint: spec.Fingerprint(), RestoredObjectSHA256: spec.SHA256}}, nil
+	}
+	b.Inventory = func(ctx context.Context, deployment string) (api.AppBindingInventory, api.BindingReleasePolicy, error) {
+		tasks, err := store.ListBindingVerificationTasks(ctx, b.AccountID, b.AppID, []string{api.BindingTypeRestoredObject}, state.BindingVerificationSelection{DeploymentID: deployment})
+		inventory.Bindings[0].RestoredObjectVerification = nil
+		if err == nil && len(tasks) != 0 {
+			inventory.Bindings[0].RestoredObjectVerification = NormalizeVerification(tasks[0])
+		}
+		return *inventory, *policy, err
+	}
+	probes := map[string]api.RestoredObjectProbe{spec.Prefix: {Endpoint: spec.Endpoint, Region: spec.Region, Bucket: spec.Bucket,
+		Key: spec.Key, SHA256: spec.SHA256, ExpiresAt: expires}}
+	admit := func(ttl int) api.BindingVerificationRun {
+		t.Helper()
+		reviewed, err := b.Review(ctx, api.ReviewBindingVerificationRequest{DeploymentID: dep, ObjectStorageProbes: probes})
+		if err != nil || !reviewed.Ready || len(reviewed.Plan) != 1 || reviewed.Plan[0].Action != "probe" {
+			t.Fatalf("wrong review: %+v %v", reviewed, err)
+		}
+		run, err := b.Create(ctx, api.CreateBindingVerificationRunRequest{ID: uuid.NewString(), DeploymentID: dep,
+			ReviewDigest: reviewed.ReviewDigest, TTLSeconds: ttl, ObjectStorageProbes: probes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		step, err := b.Admit(ctx, run.ID, 0)
+		if err != nil || !step.Owned {
+			t.Fatalf("admission: %+v %v", step, err)
+		}
+		return run
+	}
+
+	first := admit(3)
+	review, err := b.Review(ctx, api.ReviewBindingVerificationRequest{DeploymentID: dep, ObjectStorageProbes: probes})
+	if err != nil || !review.Ready || len(review.Plan) != 1 || review.Plan[0].Action != "wait" {
+		t.Fatalf("expected a wait for the first probe: %+v %v", review, err)
+	}
+	wait := api.CreateBindingVerificationRunRequest{
+		ID: uuid.NewString(), DeploymentID: dep, ReviewDigest: review.ReviewDigest, TTLSeconds: 30, ObjectStorageProbes: probes,
+	}
+	fresh, err := b.Create(ctx, wait)
+	if err != nil || len(fresh.Steps) != 1 || fresh.Steps[0].Plan.Action != "wait" || fresh.Steps[0].ResourceID == "" {
+		t.Fatalf("fresh probe did not produce a wait receipt: %+v, %v", fresh.Steps, err)
+	}
+
+	capture := b.CaptureRestoredObjectTask
+	b.CaptureRestoredObjectTask = func(ctx context.Context, deployment string, captured objectreadprobe.Spec, at time.Time) (*state.CreateAppTaskParams, error) {
+		time.Sleep(time.Until(first.ExpiresAt.Add(time.Millisecond)))
+		return capture(ctx, deployment, captured, at)
+	}
+	stale := wait
+	stale.ID = uuid.NewString()
+	if _, err := b.Create(ctx, stale); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("expired probe did not cause a conflict: %v", err)
+	}
+	if _, err := store.GetBindingVerificationRun(ctx, b.AccountID, b.AppID, stale.ID); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("expired probe left a receipt: %v", err)
 	}
 }

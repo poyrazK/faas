@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Explicit identity and one GET path; named scopes require project_id and environment_id.
+ * Explicit identity and one path to check. Named scopes require project_id and environment_id.
  */
 export type DeploymentResponseCheckRequest = {
   app_id: string;
@@ -11,8 +11,16 @@ export type DeploymentResponseCheckRequest = {
   project_id?: string;
   environment_id?: string;
   /**
-   * App-relative GET path with optional query; no fragment or controls.
+   * App-relative path with optional query. Fragments and control characters are excluded.
    */
   path: string;
+  /**
+   * Preview inspection method. The standard deployment check uses GET with this property omitted.
+   */
+  method?: 'GET' | 'HEAD';
+  /**
+   * Include gateway trace evidence when the preview inspection operation supports tracing.
+   */
+  trace?: boolean;
 };
 

@@ -23,6 +23,9 @@ func admitSandbox(t *testing.T, s *agents.Store, a agents.SandboxAdmission) agen
 }
 
 func sandboxAdmission(a agents.SandboxAdmission) agents.SandboxAdmission {
+	if a.CLIApp != "" {
+		a.AppReadAllowed = true
+	}
 	if a.AccountID == "" {
 		a.AccountID = account
 	}

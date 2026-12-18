@@ -38,7 +38,7 @@ python3 scripts/sdk_mirror.py build --repo gregale-go --out /tmp/gregale-go
 | Node | `@gregale/sdk-node` | `@gregale/sdk-node` | not published; release job off until `PUBLISH_SDK_NODE=true` |
 | Data API | `@gregale/data` | `@gregale/data` | published (0.1.1); release job enabled (see [Data API SDK](#data-api-sdk)) |
 | Application Auth | `@gregale/auth` | `@gregale/auth` | source package in `sdk/auth`; not published |
-| Python | `gregale-sdk` | `faas_sdk` | PyPI project unregistered; release job off until `PUBLISH_SDK_PYTHON=true` |
+| Python | `gregale-sdk` | `gregale` (deprecated alias `faas_sdk`) | PyPI project unregistered; release job off until `PUBLISH_SDK_PYTHON=true` |
 
 ## What was broken
 
@@ -54,7 +54,7 @@ Every documented install path failed:
   start imported the invalid name.
 - **Go** — `go.mod` declared `github.com/poyrazK/faas-go` and the README said
   `go get github.com/poyrazK/faas-go`. That repository does not exist (404).
-- **Python** — distribution name was `faas_sdk`, which is generic and, worse,
+- **Python** — distribution name was `gregale`, which is generic and, worse,
   collides with a **real, unrelated PyPI package**: `faas-sdk` v1.0.1 is owned
   by Sonra Intelligence Ltd. A customer following the SDK's own name would
   have installed another company's code.
@@ -183,7 +183,7 @@ Do **not** publish as `faas-sdk` or `faas_sdk`. That name resolves to Sonra
 Intelligence Ltd's package and shipping under it would be a supply-chain
 confusion hazard for customers.
 
-#4262 (2026-10-06) put the distribution name back to `faas_sdk`, and the
+#4262 (2026-10-06) put the distribution name back to `gregale`, and the
 customer docs then told users to `pip install 'faas_sdk[auth]'`, which
 installs Sonra's package (Hunt 13 H13-4). `tests/test_packaging.py` now pins
 `gregale-sdk`. Until `gregale-sdk` is registered on PyPI, anyone can claim
@@ -206,6 +206,11 @@ the name is unclaimed points customers at whoever claims it.
 4. Check `npm view @gregale/sdk-node` and
    `https://pypi.org/project/gregale-sdk/` show the release version and the
    rewritten README.
+
+The install lines already name the registry packages on `main` (#8702). Until
+the first publishing release tag runs, `npm install @gregale/sdk-node` and
+`pip install gregale-sdk` fail: tag right after that merge, and do not let the
+docs site pick up `main` before the packages exist.
 
 ## Local install (works today, no registry)
 

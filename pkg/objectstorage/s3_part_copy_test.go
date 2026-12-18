@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
 )
 
 // adr: 538
@@ -75,6 +76,32 @@ func TestS3MultipartCopyOutcomes(t *testing.T) {
 				t.Fatal(result)
 			}
 		})
+	}
+}
+
+func TestOwnedS3MultipartCopyPreservesPartWriteClosure(t *testing.T) {
+	attempt := uuid.NewString()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(objectrecovery.MultipartPartAttemptHeader) != attempt {
+			t.Error("copy omitted the attempt identity")
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		w.Header().Set(objectrecovery.RejectedMultipartPartAttemptHeader, attempt)
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `<Error><Code>`+objectrecovery.MultipartPartWritesClosedCode+`</Code></Error>`)
+	}))
+	defer upstream.Close()
+	config := testBackend()
+	config.Endpoint, config.OwnedNodeReceipts = upstream.URL, true
+	provider, err := NewS3(config, testCredentials)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := MultipartPartCopyRequest{SourceKey: "source", Key: "destination", ProviderUploadID: "native-upload", PartNumber: 1, OwnedAttemptID: attempt}
+	source := CopySourceSnapshot{ETag: `"source"`, SizeBytes: 4, OwnedObjectID: uuid.NewString()}
+	_, err = provider.(MultipartPartCopier).CopyMultipartPart(t.Context(), "physical", request, source)
+	if !errors.Is(err, ErrWriteRejected) || !errors.Is(err, ErrPartWritesClosed) {
+		t.Fatalf("copy lost the confirmed part-write rejection: %v", err)
 	}
 }
 

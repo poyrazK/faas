@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/edgejwks"
 )
 
 const scopeRead = "gregale:read"
@@ -95,15 +96,19 @@ type remoteServer struct {
 	// the hosted bridge (hostedAuthorizeLimit).
 	authorizations map[string]registrationWindow
 	// snapshotSeq orders OAuth state snapshots committed outside mu.
-	snapshotSeq uint64
-	mu          sync.Mutex
-	clients     map[string]*oauthClient
-	requests    map[string]*authorizationRequest
-	codes       map[string]*authorizationCode
-	grants      map[string]*oauthGrant
-	access      map[string]*oauthGrant
-	refresh     map[string]*oauthGrant
-	usedRefresh map[string]*oauthGrant
+	snapshotSeq          uint64
+	mu                   sync.Mutex
+	clients              map[string]*oauthClient
+	requests             map[string]*authorizationRequest
+	codes                map[string]*authorizationCode
+	grants               map[string]*oauthGrant
+	access               map[string]*oauthGrant
+	refresh              map[string]*oauthGrant
+	usedRefresh          map[string]*oauthGrant
+	recoveryCredentials  map[string]recoveryHandoffCredential
+	recoveryOIDCBindings map[string]recoveryHandoffOIDCBinding
+	recoveryOIDCVerifier edgejwks.Verifier
+	recoveryReadServer   *mcp.Server
 	// keyConns are agent-key connections by key hash; nothing durable.
 	keyConns map[string]*keyConnection
 	// cliAccounts bounds each account's share of the hosted CLI slots.
@@ -185,6 +190,10 @@ func NewHTTPService(opts HTTPOptions) (*RemoteService, error) {
 		}
 	}
 	r := &remoteServer{opts: opts, origin: origin, issuer: issuer, host: u.Host, clients: map[string]*oauthClient{}, requests: map[string]*authorizationRequest{}, codes: map[string]*authorizationCode{}, grants: map[string]*oauthGrant{}, access: map[string]*oauthGrant{}, refresh: map[string]*oauthGrant{}, usedRefresh: map[string]*oauthGrant{}, keyConns: map[string]*keyConnection{}, docs: newDocsLibrary(docsSiteURL, nil)}
+	r.recoveryOIDCVerifier, err = newRecoveryHandoffOIDCVerifier(edgejwks.Options{})
+	if err != nil {
+		return nil, err
+	}
 	if opts.Hosted && opts.UploadDir != "" {
 		if r.uploads, err = openUploadStore(opts.UploadDir, opts.ResourceURL, opts.StateStore); err != nil {
 			return nil, err
@@ -312,6 +321,12 @@ func (r *remoteServer) handler() http.Handler {
 		server, _ := req.Context().Value(grantServerKey{}).(*mcp.Server)
 		return server
 	}
+	r.recoveryReadServer = newRecoveryHandoffReadServer(r.opts.Version)
+	mux.Handle("POST /mcp/recovery-handoff-credentials", r.authenticate(http.HandlerFunc(r.issueRecoveryHandoffCredential)))
+	mux.Handle("POST /mcp/recovery-handoff-oidc-bindings", r.authenticate(http.HandlerFunc(r.bindRecoveryHandoffOIDC)))
+	mux.Handle("GET /mcp/recovery-handoff-oidc-bindings/{binding}", r.authenticate(http.HandlerFunc(r.recoveryOIDCBindingLifecycle)))
+	mux.Handle("DELETE /mcp/recovery-handoff-oidc-bindings/{binding}", r.authenticate(http.HandlerFunc(r.recoveryOIDCBindingLifecycle)))
+	mux.HandleFunc("POST /mcp/recovery-handoff-oidc-exchange", r.exchangeRecoveryHandoffOIDC)
 	mux.Handle("/mcp", r.authenticate(newWatchHTTPHandler(getServer, r.opts.Timeout)))
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		setPrivateHeaders(w)
@@ -405,7 +420,22 @@ func (r *remoteServer) authenticate(next http.Handler) http.Handler {
 		}
 		key := tokenHash(parts[1])
 		r.mu.Lock()
+		credential, delegated := r.recoveryCredentials[key]
+		delegated = delegated && req.URL.Path == "/mcp"
+		if delegated {
+			key = credential.parentAccessHash
+		}
 		g, leaseExpires, valid := r.accessLeaseLocked(key)
+		var revocation context.Context
+		if delegated {
+			leaseExpires = earlierDeadline(leaseExpires, credential.expiresAt)
+			valid = valid && g.id == credential.grantID && time.Now().Before(leaseExpires)
+			if credential.oidcBindingID != "" {
+				binding, found := r.recoveryOIDCBindings[credential.oidcBindingID]
+				valid = valid && found && binding.revokedAt.IsZero()
+				revocation = binding.revocation
+			}
+		}
 		r.mu.Unlock()
 		if !valid && r.opts.AgentKeys && agentKeyBearer(parts[1]) {
 			r.serveAgentKey(w, req, next, parts[1])
@@ -417,6 +447,14 @@ func (r *remoteServer) authenticate(next http.Handler) http.Handler {
 		}
 		leaseCtx, stopLease := context.WithDeadline(req.Context(), leaseExpires)
 		defer stopLease()
+		if revocation != nil {
+			stopRevocation := context.AfterFunc(revocation, stopLease) //nolint:contextcheck // Binding revocation cancels the request-derived lease independently.
+			defer stopRevocation()
+			if revocation.Err() != nil {
+				r.challenge(w)
+				return
+			}
+		}
 		verifyCtx, stopVerify := context.WithTimeout(leaseCtx, r.opts.Timeout)
 		account, err := g.client.Whoami(verifyCtx)
 		stopVerify()
@@ -438,7 +476,13 @@ func (r *remoteServer) authenticate(next http.Handler) http.Handler {
 			return
 		}
 		defer release()
-		r.slideCredential(g)
+		if revocation != nil && revocation.Err() != nil {
+			r.challenge(w)
+			return
+		}
+		if !delegated {
+			r.slideCredential(g)
+		}
 		// Reverification may shorten a lease, but refresh cannot extend this request.
 		if currentExpiry.Before(leaseExpires) {
 			leaseExpires = currentExpiry
@@ -447,6 +491,13 @@ func (r *remoteServer) authenticate(next http.Handler) http.Handler {
 		defer stopRequest()
 		requestCtx = context.WithValue(requestCtx, authorizationLeaseExpiresKey{}, leaseExpires)
 		requestCtx = context.WithValue(requestCtx, grantContextKey{}, g)
+		if delegated {
+			// A delegated bearer is served by a separate server with one read tool.
+			requestCtx = context.WithValue(requestCtx, recoveryHandoffReadKey{}, recoveryHandoffRead{
+				management: g.management, scope: credential.scope, revocation: revocation,
+			})
+			server = r.recoveryReadServer
+		}
 		next.ServeHTTP(w, req.WithContext(context.WithValue(requestCtx, grantServerKey{}, server)))
 	})
 }

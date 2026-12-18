@@ -5,9 +5,9 @@ from uuid import uuid4
 import pytest
 from compensation_fixture import BUSINESS, CONTRACTS, SOURCE, F, Fixture
 
-from faas_sdk import JobContext
-from faas_sdk.preview import CompensationError, CompensationMCP, PipelineCompensation
-from faas_sdk.preview.pipeline_compensation_state import CompensationPlan, effect_identity
+from gregale import JobContext
+from gregale.preview import CompensationError, CompensationMCP, PipelineCompensation
+from gregale.preview.pipeline_compensation_state import CompensationPlan, effect_identity
 
 
 @pytest.mark.asyncio
@@ -218,7 +218,7 @@ async def test_late_planner_cannot_store_after_deadline():
             await asyncio.shield(gate.wait())
         except asyncio.CancelledError:
             await gate.wait()
-        from faas_sdk.preview import CompensationCommand
+        from gregale.preview import CompensationCommand
 
         return [CompensationCommand(**c) for c in F["commands"]]
 

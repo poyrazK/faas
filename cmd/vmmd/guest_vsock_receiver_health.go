@@ -7,6 +7,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm"
 	"github.com/onebox-faas/faas/pkg/functionlifetime"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/wire"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -15,10 +16,9 @@ const (
 	guestReceiverEvents   = "events"
 	guestReceiverIdentity = "workload_identity"
 	guestReceiverFunction = "function_execution"
-	// guestReceiverProfiles is metered but optional: profiling is opt-in per
-	// app, so a profile upload failure never takes vmmd out of readiness
-	// (profiling review round 4, R4-4).
-	guestReceiverProfiles = "profiles"
+	// Optional receivers report transport errors without deciding node readiness.
+	guestReceiverProfiles   = "profiles"
+	guestReceiverSandboxCLI = "sandbox_cli"
 )
 
 var guestReceiverFailureKinds = []string{"prepare", "accept", "read", "write", "protocol", "overload", "identity", "forward", "unknown"}
@@ -55,8 +55,10 @@ func newGuestVsockReceiverHealth(reg prometheus.Registerer) *guestVsockReceiverH
 			h.errors.WithLabelValues(receiver, kind)
 		}
 	}
-	for _, kind := range guestReceiverFailureKinds {
-		h.errors.WithLabelValues(guestReceiverProfiles, kind)
+	for _, receiver := range []string{guestReceiverProfiles, guestReceiverSandboxCLI} {
+		for _, kind := range guestReceiverFailureKinds {
+			h.errors.WithLabelValues(receiver, kind)
+		}
 	}
 	if reg != nil {
 		reg.MustRegister(h.up, h.errors)
@@ -83,7 +85,7 @@ func (h *guestVsockReceiverHealth) Observe(port uint32, failureKind string, err 
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if receiver == guestReceiverProfiles {
+	if receiver == guestReceiverProfiles || receiver == guestReceiverSandboxCLI {
 		if err != nil {
 			h.errors.WithLabelValues(receiver, boundedGuestReceiverFailureKind(failureKind)).Inc()
 		}
@@ -111,6 +113,8 @@ func receiverForGuestVsockPort(port uint32) (string, bool) {
 		return guestReceiverIdentity, true
 	case api.ProfileVsockPort:
 		return guestReceiverProfiles, true
+	case sandboxproto.CLIHostPort:
+		return guestReceiverSandboxCLI, true
 	case functionlifetime.HostPort:
 		return guestReceiverFunction, functionlifetime.NativeQualificationBuild
 	default:

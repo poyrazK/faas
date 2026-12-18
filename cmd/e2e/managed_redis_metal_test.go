@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -102,6 +103,12 @@ func TestManagedRedisMetal(t *testing.T) {
 		t.Fatalf("after restart: %q, want the key kept", got)
 	}
 	t.Log("step 3 PASS: data kept across restart")
+
+	// 3b. Crash while running: the cache comes back empty, never with the
+	// data of its last park (ADR-20261116192126 amendment 7).
+	redisMetalCrashComesBackEmpty(t, ctx, f, store, cacheApp, address.String())
+	redis("refill after crash", "SET greeting hello")
+	t.Log("step 3b PASS: a crashed cache came back empty")
 
 	// 4. Resize through the replication handoff: data kept, new size in force.
 	before, err := store.LatestDeployment(ctx, cacheApp.ID)
@@ -193,15 +200,23 @@ func redisMetalDoOnce(t *testing.T, f *privateTCPImageFixture, host string, cmds
 	return out
 }
 
+// redisSoakStaleReadLimit bounds how long reads may still reach a replaced
+// VM after its handoff went live: schedd stops it on the deployment_changed
+// notification (ADR-20261116192126 amendment 9), so only notification and
+// stop latency remain.
+const redisSoakStaleReadLimit = 30 * time.Second
+
 // TestManagedRedisHandoffSoakMetal runs FAAS_E2E_REDIS_SOAK_HANDOFFS
 // (default 100) back-to-back handoffs on one cache while a writer INCRs a
 // counter through the private address the whole time, and checks after
 // every handoff that no acknowledged write was lost: the counter is at
 // least the number of INCRs the cache acknowledged, and the key written
 // before the soak is still there. Handoffs rotate grow, shrink (with evict;
-// the data is far below either size) and upgrade, so both RAM changes and
-// same-RAM image moves are covered (ADR-20261116192126: resize and upgrade
-// keep the data). It takes hours, so it runs only on request:
+// the data is far below either size) and an eviction-policy change, so both
+// RAM changes and same-RAM moves are covered (ADR-20261116192126: resize,
+// policy change and upgrade keep the data). Reads must leave the replaced VM
+// within redisSoakStaleReadLimit of the switch (amendment 9). It takes
+// about an hour, so it runs only on request:
 // FAAS_E2E_REDIS_SOAK=1.
 func TestManagedRedisHandoffSoakMetal(t *testing.T) {
 	if os.Getenv("FAAS_E2E_REDIS_SOAK") != "1" {
@@ -246,7 +261,7 @@ func TestManagedRedisHandoffSoakMetal(t *testing.T) {
 	}
 
 	w := startRedisSoakWriter(t, f, host)
-	memory := 64
+	memory, policy := 64, "allkeys-lru"
 	started := time.Now()
 	first, err := store.LatestDeployment(ctx, cacheApp.ID)
 	if err != nil {
@@ -264,11 +279,19 @@ func TestManagedRedisHandoffSoakMetal(t *testing.T) {
 			memory, method, path = 64, http.MethodPatch, "/v1/redis/"+name
 			body = api.UpdateRedisCacheRequest{MemoryMB: memory, Evict: true}
 		default:
-			method, path = http.MethodPost, "/v1/redis/"+name+"/upgrade"
+			// A policy change is a handoff too. An upgrade is not used: with
+			// one accepted Valkey image (8.1.4 dropped, #8158) it answers
+			// up_to_date with no deployment.
+			policy = map[string]string{"allkeys-lru": "allkeys-lfu", "allkeys-lfu": "allkeys-lru"}[policy]
+			method, path = http.MethodPatch, "/v1/redis/"+name
+			body = api.UpdateRedisCacheRequest{EvictionPolicy: policy}
 		}
 		ackedBefore := w.acked.Load()
 		dep := startRedisSoakHandoff(t, f, method, path, body)
 		waitRedisDeploymentLive(t, ctx, f, store, cacheApp.ID, dep)
+		// The stale-read bound below counts from here, the switch, not from
+		// when writes resume, so it measures how fast the replaced VM stops.
+		liveAt := time.Now()
 		// Writes must resume on the new VM before the next handoff.
 		deadline := time.Now().Add(3 * time.Minute)
 		for w.acked.Load() <= ackedBefore+3 && time.Now().Before(deadline) {
@@ -278,16 +301,16 @@ func TestManagedRedisHandoffSoakMetal(t *testing.T) {
 			f.h.DumpLogs(t)
 			t.Fatalf("handoff %d: writes did not resume within 3 min (acked %d before, %d now; last error %s)", i, ackedBefore, acked, w.lastError())
 		}
-		// The replaced VM is drained by schedd's reaper, up to about a
-		// reaper interval after the new deployment goes live; until then a
-		// new connection can still reach it, and it answers reads from its
-		// pre-handoff state (its writes stay paused). Read until the reply
-		// comes from the new VM (its maxmemory), then hold it to the
-		// acknowledged writes counted just before that read.
+		// schedd stops the replaced VM when the new deployment goes live
+		// (amendment 9; it used to wait for the reaper, about 80 s). Until
+		// it stops, a new connection can still reach it, and it answers
+		// reads from its pre-handoff state (its writes stay paused). Read
+		// until the reply comes from the new VM (its maxmemory and policy),
+		// then hold it to the acknowledged writes counted just before.
 		var got redisMetalReply
 		var acked int64
 		wantMax := "maxmemory:" + strconv.Itoa(memory<<20) + "\r\n"
-		liveAt := time.Now()
+		wantPolicy := "maxmemory_policy:" + policy + "\r\n"
 		for {
 			acked = w.acked.Load()
 			got = redisMetalDo(t, f, host, "GET soak", "GET marker", "INFO memory")
@@ -295,14 +318,15 @@ func TestManagedRedisHandoffSoakMetal(t *testing.T) {
 				f.h.DumpLogs(t)
 				t.Fatalf("handoff %d: read back: status=%d replies=%q err=%s", i, got.status, got.Replies, got.Error)
 			}
-			if strings.Contains(got.Replies[2], wantMax) {
+			if strings.Contains(got.Replies[2], wantMax) && strings.Contains(got.Replies[2], wantPolicy) {
 				break
 			}
-			if time.Since(liveAt) > 3*time.Minute {
+			if time.Since(liveAt) > redisSoakStaleReadLimit {
 				f.h.DumpLogs(t)
-				t.Fatalf("handoff %d: reads still reach a VM without maxmemory %d MB 3 min after the handoff went live: %s", i, memory, got.Replies[2])
+				t.Fatalf("handoff %d: reads still reach a VM without maxmemory %d MB and policy %s %s after the handoff went live: %s",
+					i, memory, policy, redisSoakStaleReadLimit, got.Replies[2])
 			}
-			time.Sleep(2 * time.Second)
+			time.Sleep(time.Second)
 		}
 		if stale := time.Since(liveAt); stale > 5*time.Second {
 			t.Logf("handoff %d: reads reached the replaced VM for %s after the new deployment went live", i, stale.Round(time.Second))
@@ -444,4 +468,50 @@ func redisBulkString(reply string) string {
 		return ""
 	}
 	return strings.TrimSuffix(rest, "\r\n")
+}
+
+// redisMetalCrashComesBackEmpty parks and wakes the cache (a restore from
+// its park capture), writes a key after the wake, then SIGKILLs the cache's
+// Firecracker process. The next command must find neither key: a rollback to
+// the park capture would bring the parked key back, and a missed crash would
+// keep both.
+func redisMetalCrashComesBackEmpty(t *testing.T, ctx context.Context, f *privateTCPImageFixture, store *state.PgStore, cacheApp state.App, host string) {
+	t.Helper()
+	f.park(t, cacheApp)
+	got := redisMetalDo(t, f, host, "GET greeting", "SET after-wake 1")
+	if got.status != http.StatusOK || len(got.Replies) != 2 || got.Replies[0] != "$5\r\nhello\r\n" {
+		f.h.DumpLogs(t)
+		t.Fatalf("wake before the crash: status=%d replies=%q err=%s", got.status, got.Replies, got.Error)
+	}
+	ins, err := store.RunningInstanceForApp(ctx, cacheApp.ID)
+	if err != nil {
+		t.Fatalf("running cache instance: %v", err)
+	}
+	pid := firecrackerPID(t, ins.ID)
+	if pid == 0 {
+		t.Fatalf("no firecracker process for cache instance %s", ins.ID)
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatalf("kill firecracker %d: %v", pid, err)
+	}
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		now, err := store.RunningInstanceForApp(ctx, cacheApp.ID)
+		if (err != nil || now.ID != ins.ID) && firecrackerPID(t, ins.ID) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			f.h.DumpLogs(t)
+			t.Fatalf("crashed cache instance %s still RUNNING after 3m", ins.ID)
+		}
+		time.Sleep(2 * time.Second)
+	}
+	got = redisMetalDo(t, f, host, "GET greeting", "GET after-wake")
+	if got.status != http.StatusOK || len(got.Replies) != 2 {
+		f.h.DumpLogs(t)
+		t.Fatalf("after the crash: status=%d replies=%q err=%s", got.status, got.Replies, got.Error)
+	}
+	if got.Replies[0] != "$-1\r\n" || got.Replies[1] != "$-1\r\n" {
+		t.Fatalf("after the crash: greeting=%q after-wake=%q, want both empty (a parked key back is a rollback)", got.Replies[0], got.Replies[1])
+	}
 }

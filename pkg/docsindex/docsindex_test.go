@@ -51,13 +51,20 @@ func TestIndexHoldsPublishedAndUnlockablePreviewPagesOnly(t *testing.T) {
 	if p, ok := by["networking"]; !ok || p.Preview() || p.Title == "" || p.Summary == "" {
 		t.Errorf("published page networking: %+v", p)
 	}
-	if p := by["redis"]; !slices.Contains(p.Capabilities, "managed-redis") {
-		t.Errorf("preview page redis should be unlocked by managed-redis, got %v", p.Capabilities)
+	// Redis-compatible caches reached beta (ADR-20261208222405): a published
+	// page, no longer one a capability unlocks.
+	if p, ok := by["redis"]; !ok || p.Preview() {
+		t.Errorf("published page redis: %+v", p)
 	}
 	if p := by["workers"]; !slices.Contains(p.Capabilities, "worker-pools") {
 		t.Errorf("preview page workers should be unlocked by worker-pools, got %v", p.Capabilities)
 	}
-	for _, internal := range []string{"log-search", "incidents", "api-hosting", "environment-branches"} {
+	// Environment branches reached beta (ADR-20261031193635 amendment
+	// 2026-12-15): a published page.
+	if p, ok := by["environment-branches"]; !ok || p.Preview() {
+		t.Errorf("published page environment-branches: %+v", p)
+	}
+	for _, internal := range []string{"log-search", "incidents", "api-hosting"} {
 		if _, ok := by[internal]; ok {
 			t.Errorf("internal or dark page %s must not be in the index", internal)
 		}

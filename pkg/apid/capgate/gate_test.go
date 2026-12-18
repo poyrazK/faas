@@ -27,6 +27,12 @@ func TestNativePostgresOperationsRequireOptIn(t *testing.T) {
 	other := platformflags.Subject{AccountID: "22222222-2222-4222-8222-222222222222", Plan: "pro"}
 	hidden := map[string]bool{capability: true}
 	for _, path := range []string{
+		"/v1/postgres/databases/{id}/backup-refreshes/plan",
+		"/v1/orgs/{org}/postgres/databases/{id}/backup-refreshes/{operation_id}",
+		"/v1/postgres/databases/{id}/backup-verifications",
+		"/v1/postgres/databases/{id}/backup-verifications/check",
+		"/v1/orgs/{org}/postgres/databases/{id}/backup-verifications/check",
+		"/v1/orgs/{org}/postgres/databases/{id}/backup-verifications/{run_id}",
 		"/v1/postgres/databases/{id}/query-insights",
 		"/v1/orgs/{org}/postgres/databases/{id}/masked-branches",
 		"/v1/orgs/{org}/postgres/databases/{id}/exports/{export_id}/download",

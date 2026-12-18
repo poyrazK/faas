@@ -303,6 +303,7 @@ func renderSuccessfulDeploymentWithOptions(ctx context.Context, c *Client, dep a
 			renderDeploymentReleaseSummary(osStdout, summary, appSlug)
 		}
 	}
+	renderOverdueSecrets(ctx, c, appSlug, final.Scope)
 	return 0
 }
 

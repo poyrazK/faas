@@ -36,7 +36,7 @@ func dataAPIHealthPoolFixture(capacity int) string {
 }
 
 func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T) {
-	for _, scenario := range []string{"healthy", "saturated", "paused", "unready", "engine-exit", "legacy", "edge-health", "redirect", "partial-logs", "logs-unavailable", "deadline", "pool-waiting", "pool-timeouts", "pool-missing", "pool-invalid", "pool-unknown", "budget-unknown", "budget-exceeded", "database-timings"} {
+	for _, scenario := range []string{"healthy", "saturated", "paused", "unready", "engine-exit", "legacy", "edge-health", "redirect", "partial-logs", "logs-unavailable", "deadline", "pool-waiting", "pool-waiting-idle", "pool-timeouts", "pool-missing", "pool-invalid", "pool-unknown", "budget-unknown", "budget-exceeded", "database-timings"} {
 		t.Run(scenario, func(t *testing.T) {
 			var redirected, reads atomic.Int32
 			target := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { redirected.Add(1) }))
@@ -89,6 +89,11 @@ func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T
 				body := dataAPIHealthFixture(ready, refresh, active)
 				switch scenario {
 				case "pool-waiting":
+					// Beyond the probe's own query; no request needs to be in
+					// flight, since background pool users wait too.
+					body = strings.ReplaceAll(body, `"waiting":0`, `"waiting":2`)
+				case "pool-waiting-idle":
+					// The one waiter is PostgREST's own metrics query.
 					body = strings.ReplaceAll(body, `"waiting":0`, `"waiting":1`)
 				case "pool-timeouts":
 					body = strings.ReplaceAll(body, `"timeouts_total":0`, `"timeouts_total":9`)
@@ -209,7 +214,7 @@ func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T
 			if scenario == "legacy" || scenario == "edge-health" {
 				wantReads++
 			}
-			if (code == 0) != (scenario == "healthy" || scenario == "pool-timeouts" || scenario == "database-timings") || reads.Load() != wantReads || redirected.Load() != 0 {
+			if (code == 0) != (scenario == "healthy" || scenario == "pool-timeouts" || scenario == "pool-waiting-idle" || scenario == "budget-unknown" || scenario == "database-timings" || scenario == "partial-logs" || scenario == "logs-unavailable" || scenario == "deadline") || reads.Load() != wantReads || redirected.Load() != 0 {
 				t.Fatalf("exit=%d reads=%d redirects=%d report=%+v", code, reads.Load(), redirected.Load(), report)
 			}
 			if scenario == "edge-health" && (report.Status != "unknown" || !slices.Contains(report.PartialReasons, "readiness_edge_answered")) {
@@ -237,6 +242,9 @@ func TestDataAPIHealthReportSeparatesCurrentChecksAndRecentFailures(t *testing.T
 			}
 			if (scenario == "legacy" || scenario == "redirect" || scenario == "partial-logs" || scenario == "logs-unavailable" || scenario == "deadline") && !report.Partial {
 				t.Fatal("missing coverage must stay partial")
+			}
+			if (scenario == "partial-logs" || scenario == "logs-unavailable" || scenario == "deadline") && (report.Status != "healthy" || !slices.Contains(report.PartialReasons, "recent_diagnostics_partial")) {
+				t.Fatalf("a partial log sample must stay listed beside healthy current readiness: %+v", report)
 			}
 			if strings.HasPrefix(scenario, "pool-") {
 				if report.Readiness.State != "ok" || report.Readiness.Ready == nil || !*report.Readiness.Ready {

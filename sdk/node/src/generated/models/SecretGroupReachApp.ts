@@ -16,5 +16,9 @@ export type SecretGroupReachApp = {
    * Instances that booted before the latest value change.
    */
   stale_instances: number;
+  /**
+   * The group's keys this app scope sets itself. Its own value wins, so the group's value does not reach it.
+   */
+  overridden_keys?: Array<string>;
 };
 

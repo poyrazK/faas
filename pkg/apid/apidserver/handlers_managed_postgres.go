@@ -276,7 +276,7 @@ func (s *server) listManagedPostgresDatabases(w http.ResponseWriter, r *http.Req
 		api.WriteProblem(w, problem)
 		return
 	}
-	excess := s.managedPostgresPlanExcess(databases, acct.Plan)
+	excess := s.managedPostgresPlanExcess(r.Context(), acct, databases)
 	in, holdOK := s.managedPostgresHoldInputsOrLog(r.Context(), acct)
 	timeouts := s.managedPostgresSuspendTimeoutsOrLog(r.Context(), databases)
 	wakeWithApp := s.managedPostgresWakeWithAppOrLog(r.Context(), databases)
@@ -874,6 +874,9 @@ func (s *server) beforeAccountDelete(ctx context.Context, acct state.Account) er
 		return err
 	}
 	if err := s.logArchiveErasure().BeforeAccountDelete(ctx, acct); err != nil {
+		return err
+	}
+	if err := s.eraseAnalyticsArchive(ctx, acct); err != nil {
 		return err
 	}
 	erasure := managedpostgresapi.AccountErasure{Audit: s.audit.Emit, Log: s.log}

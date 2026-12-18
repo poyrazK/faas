@@ -82,6 +82,14 @@ func cmdFlagsEdit(verb string, args []string) int {
 	edgePath := fs.String("path", "", "edge: the routed path, /page or /prefix/*")
 	edgeVariant := fs.String("variant", "", "edge: the variant the route rewrites")
 	edgeRewrite := fs.String("rewrite", "", "edge: the path the variant serves instead")
+	stages := fs.String("stages", "", "rollout set: staged rollout percentages, e.g. 5,25,50,100; 'none' drops the plan")
+	every := fs.Duration("every", 0, "rollout set: advance a stage after this healthy window (default: manual, gregale flag promote)")
+	metric := fs.String("metric", "", "rollout set: track() event a stage may not make worse")
+	maxDecrease := fs.Float64("max-decrease", 0, "rollout set: conversion points the metric may drop (default 1)")
+	minUnits := fs.Int("min-units", 0, "rollout set: customers each group needs before the metric decides (default 100)")
+	minRequests := fs.Int64("min-requests", 0, "rollout set: requests a stage needs before it advances (default 100)")
+	maxErrorRate := fs.String("max-error-rate", "", "rollout set: highest 5xx rate a stage may show, percent (default 1)")
+	maxP95 := fs.Duration("max-p95", 0, "rollout set: highest p95 latency a stage may show (default 2s)")
 	var customers, attrs repeatedFlag
 	fs.Var(&customers, "customer", "platform customer UUID (repeatable)")
 	fs.Var(&attrs, "attr", "attribute condition NAME=V1,V2, NAME!=V1,V2 or NAME$=SUFFIX (repeatable)")
@@ -96,12 +104,8 @@ func cmdFlagsEdit(verb string, args []string) int {
 	case "percent":
 		want = 2
 	}
-	if *project == "" {
-		// Prod hunt r43: a linked checkout names its project.
-		if linked, linkErr := linkedProjectSlug("."); linkErr == nil {
-			*project = linked
-		}
-	}
+	// Prod hunt r43: a linked checkout names its project.
+	defaultLinkedProject(project)
 	if *project == "" || *environment == "" || len(positionals) != want {
 		// `flag list` printed "needs --project and --project" (prod hunt r43).
 		need := "--project (or a linked checkout)"
@@ -166,7 +170,14 @@ func cmdFlagsEdit(verb string, args []string) int {
 			printCommandValidation(os.Stderr, "gregale flag rollout set: %v\n", err)
 			return 1
 		}
-		edit = flagsPercent(key, bp)
+		edit, err = flagsRolloutEdit(key, bp, fs, rolloutOptions{
+			stages: *stages, every: *every, metric: *metric, maxDecrease: *maxDecrease, minUnits: *minUnits,
+			minRequests: *minRequests, maxErrorRate: *maxErrorRate, maxP95: *maxP95,
+		})
+		if err != nil {
+			printCommandValidation(os.Stderr, "gregale flag rollout set: %v\n", err)
+			return 1
+		}
 	case "rule-add":
 		rule, err := flagsRuleFromOptions(*ruleID, customers, *group, attrs, *percent, *value, fs)
 		if err != nil {
@@ -363,13 +374,14 @@ func parseFlagsPercent(raw string) (int, error) { return flags.ParsePercent(raw)
 
 func flagsPercent(key string, bp int) flagsEdit { return flagsEdit(flags.EditPercent(key, bp)) }
 
-// flagsAttributeName expands a short attribute name: country, ua_family and
-// cohort are the gateway's, any other bare name is the application's.
+// flagsAttributeName expands a short attribute name: country, ua_family,
+// cohort and tenant_plan are the gateway's, any other bare name is the
+// application's.
 func flagsAttributeName(name string) string {
 	switch {
 	case strings.Contains(name, "."):
 		return name
-	case name == "country" || name == "ua_family" || name == "cohort":
+	case name == "country" || name == "ua_family" || name == "cohort" || name == "tenant_plan":
 		return "gregale." + name
 	default:
 		return flags.AppAttributePrefix + name
@@ -390,7 +402,7 @@ func parseFlagsCondition(raw string) (flags.Condition, error) {
 		}
 		return c, nil
 	}
-	return flags.Condition{}, fmt.Errorf("--attr %q: use NAME=V1,V2 (in), NAME!=V1,V2 (not in) or NAME$=SUFFIX (ends with); NAME is country, ua_family, cohort or an app attribute", raw)
+	return flags.Condition{}, fmt.Errorf("--attr %q: use NAME=V1,V2 (in), NAME!=V1,V2 (not in) or NAME$=SUFFIX (ends with); NAME is country, ua_family, cohort, tenant_plan or an app attribute", raw)
 }
 
 // parseFlagsInspectAttributes reads repeated NAME=VALUE options.
@@ -403,7 +415,7 @@ func parseFlagsInspectAttributes(raw []string) (map[string]string, error) {
 		name, value, ok := strings.Cut(item, "=")
 		name = flagsAttributeName(strings.TrimSpace(name))
 		if !ok || !flags.ValidAttributeName(name) || !flags.ValidAttributeValue(value) {
-			return nil, fmt.Errorf("--attr %q: use NAME=VALUE; NAME is country, ua_family, cohort or an app attribute", item)
+			return nil, fmt.Errorf("--attr %q: use NAME=VALUE; NAME is country, ua_family, cohort, tenant_plan or an app attribute", item)
 		}
 		out[name] = value
 	}

@@ -48,10 +48,13 @@ test('routes name a bound bucket and a clean object name', () => {
     ['/storage/v1/object/uploads/a%00b', 'GET', 'storage_invalid_name'],
     ['/storage/v1/object/uploads/a%ZZ', 'GET', 'storage_invalid_name'],
     ['/storage/v1/object/uploads/' + 'x'.repeat(1025), 'GET', 'storage_invalid_name'],
-    ['/storage/v1/object/uploads/a.png?download=1', 'GET', 'not_found'],
-    ['/storage/v1/object/uploads/a.png', 'POST', 'method_not_allowed'],
+    ['/storage/v1/object/uploads/a.png', 'PATCH', 'method_not_allowed'],
     ['/storage/v1/sign/uploads/a.png', 'GET', 'method_not_allowed'],
   ]) assert.equal(route(url, method).code, code, url)
+  // storage-js adds query strings such as cache nonces; they are ignored
+  // (ADR-20261208120000), and its POST uploads create only.
+  assert.equal(route('/storage/v1/object/uploads/a.png?download=1', 'GET').name, 'a.png')
+  assert.equal(route('/storage/v1/object/uploads/a.png', 'POST').insertOnly, true)
   assert.equal(storageContentType(undefined), 'application/octet-stream')
   assert.equal(storageContentType('image/png'), 'image/png')
   assert.equal(storageContentType('text/plain; charset=utf-8'), 'text/plain; charset=utf-8')
@@ -261,7 +264,7 @@ test('an upload is authorized as the caller, streamed with its signed length, th
   assert.equal(uploaded.status, 200, uploaded.body)
   const { version, ...uploadedRow } = JSON.parse(uploaded.body)
   assert.match(version, /^[a-f0-9]{32}$/)
-  assert.deepEqual(uploadedRow, { bucket: 'uploads', name: 'alice/notes.txt', size: 11, content_type: 'text/plain', owner: 'alice', created_at: 'now', updated_at: 'now' })
+  assert.deepEqual(uploadedRow, { bucket: 'uploads', name: 'alice/notes.txt', size: 11, content_type: 'text/plain', owner: 'alice', created_at: 'now', updated_at: 'now', Id: version, Key: 'uploads/alice/notes.txt' })
   const [dry, current, latest, commit] = state.calls
   assert.match(dry.prefer, /tx=rollback/)
   for (const read of [current, latest]) {

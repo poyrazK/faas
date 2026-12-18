@@ -43,8 +43,8 @@ const (
 )
 
 func registerDocs(s *mcp.Server, m *management) {
-	register(s, m, "gregale_search_docs", "Search the published Gregale docs for how to use the CLI, deploys, configuration, limits and errors. Returns ranked sections with links; read one with gregale_get_docs_page.", m.searchDocs)
-	register(s, m, "gregale_get_docs_page", "Read a published Gregale docs page, or one section of it, as Markdown. Pass page and section from gregale_search_docs.", m.getDocsPage)
+	register(s, m, "gregale_search_docs", "Search published Gregale docs. Open a result with gregale_get_docs_page.", m.searchDocs)
+	register(s, m, "gregale_get_docs_page", "Read Gregale docs as Markdown using page and section from gregale_search_docs.", m.getDocsPage)
 }
 
 type docsSearchArgs struct {
@@ -430,6 +430,11 @@ func parseDocsPages(site, index, full string) ([]*docsPage, error) {
 	return c.pages, nil
 }
 
+// docsReferencePageWeight scales a "-reference" page's scores (publishing
+// data-api-reference otherwise took first place for edge caching, crons and
+// uploads in the search evaluation).
+const docsReferencePageWeight = 0.7
+
 // buildDocsCorpus indexes pages for search. A slug seen twice keeps its
 // first page.
 func buildDocsCorpus(site string, pages []*docsPage, fetchedAt time.Time) *docsCorpus {
@@ -442,6 +447,12 @@ func buildDocsCorpus(site string, pages []*docsPage, fetchedAt time.Time) *docsC
 	}
 	total := 0
 	for _, page := range c.pages {
+		if page.weight == 0 && strings.HasSuffix(page.slug, "-reference") {
+			// A product reference lists every command, setting and route, so
+			// it matches general questions better than the task page that
+			// answers them; it still answers exact lookups.
+			page.weight = docsReferencePageWeight
+		}
 		page.titleTerms = docsTermSet(page.title)
 		page.sections = splitDocsSections(page)
 		for _, s := range page.sections {

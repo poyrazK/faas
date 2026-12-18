@@ -86,7 +86,7 @@ func organization(r *http.Request, store AccessStore, audit authz.AuditEmitter, 
 		return owner, member, fence, lookupProblem(err)
 	}
 	if org.Personal || org.DeletedPending || org.Status == state.OrgStatusDeletedPending ||
-		key != nil && (key.AppID != "" || key.OrgID != "" && key.OrgID != org.ID) {
+		key != nil && (key.AppID != "" || key.OrgID != "" && key.OrgID != org.ID && !authmw.LoginKeyActsAsPerson(r.Context(), store, key, actor.ID)) {
 		return owner, member, fence, notFound()
 	}
 	if member, err = store.OrgMemberByAccount(r.Context(), org.ID, actor.ID); err != nil {
@@ -153,3 +153,7 @@ func lookupProblem(err error) *api.Problem {
 func notFound() *api.Problem {
 	return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such organization or secret group")
 }
+
+// ActorID is who acts on a request behind Access, for audit: the
+// authenticated principal, which differs from the owner on organization routes.
+func ActorID(r *http.Request, owner state.Account) string { return actorID(r, owner) }

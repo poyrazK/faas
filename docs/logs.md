@@ -151,6 +151,45 @@ the command that reads its retained logs. `--since`, `--grep` and `--level`
 apply to every service; `--json` adds a `service` field to each line. To
 follow one request across services, use `--trace` on the app that received it.
 
+## Exporting a time range of project runtime logs
+
+Export runtime output from selected project services to a local NDJSON file:
+
+~~~sh
+gregale logs export --project shop --service api,billing \
+  --since 2026-12-08T12:00:00Z --until 2026-12-08T12:15:00Z > incident.ndjson
+~~~
+
+Both times must be RFC3339 timestamps with a timezone. The start is included;
+the end is excluded. Select up to 20 services and a window of at most 24
+hours. The `--until` flag distinguishes this command from reading an app
+named `export`. Each line records the service and app as well as the log timestamp and
+instance. The export uses the existing app log permissions, reads retained
+runtime logs only, and does not wake services. It does not export HTTP request
+metadata or build logs.
+
+The final NDJSON record has `type: summary` and reports counts and any
+detected gaps by service and source (live output or an instance's UTC archive
+day). Check it before sharing or automating on the result. The command exits
+3 for a partial export, keeping captured rows. `no_detected_gaps` means the
+queried retained sources reported no gaps; it does not prove that every line
+ever emitted was retained or that an empty service emitted no logs. The CLI
+rechecks instance history after each live snapshot to look for replicas that
+parked during the read. An archive ending normally proves it was readable,
+not that the replica uploaded its final batch. For archived rows from a
+parked or stopped replica, the export keeps the rows, reports
+`archive_flush_unverified`, and exits 3. This also applies when the current
+day's archive stands in for an unavailable live snapshot of a replica still
+listed as live. A missing final summary is not a complete export.
+
+The command caps the work at 64 archive reads, approximately 32 MiB of stream
+input, and 10,000 output rows. Updated gateways filter both runtime and
+archive responses before sending rows. Archive storage still scans the
+selected UTC day. Older gateways may send the entire day, so a short window
+can still hit `archive_stream_byte_limit`; narrowing the window alone won't
+fix that on those gateways. Try fewer services for export-wide limits.
+Treat the file as sensitive: it contains application output.
+
 ## Reading one archived day
 
 To read one instance's archived lines for one UTC day:
@@ -165,7 +204,8 @@ and is part of every line in `gregale logs my-api --json`.
 ## Log drains
 
 A log drain forwards your app's runtime lines to your own logging service as
-they are written. Drains are available on Hobby and above.
+they are written, as JSON or OTLP over HTTP. Drains are available on Hobby and
+above.
 
 ```sh
 LOG_TOKEN='Bearer …' gregale logs drain create --app my-api \
@@ -173,46 +213,8 @@ LOG_TOKEN='Bearer …' gregale logs drain create --app my-api \
 gregale logs drain health my-api <drain-id>
 ```
 
-- `--kind http_json` (the default) posts each line as one JSON object;
-  `--kind otlp` sends OTLP/HTTP log records in batches of up to 100 lines,
-  as does the Datadog integration.
-- OTLP records use the standard fields, so your backend can link lines to
-  traces, filter by level and group by app without custom mapping: the
-  request's trace id is the record's `traceId`; the line's level (the same
-  detection as `gregale logs --level`: a structured `"level"` field, a marker
-  such as `[error]` or `level=warn`, or a crash line such as `Traceback` or
-  `panic:`) is `severityText` and `severityNumber` (`ERROR`, `WARN` or
-  `INFO`), and Datadog drains send it as `status`; and the
-  resource carries `service.name` (the app's slug), `service.instance.id`,
-  `service.version` (the deployed commit), `deployment.environment.name` and
-  `cloud.region`. The `faas.*` record attributes (app, deployment, request
-  and trace ids) are still sent.
-- A drain picks up where it left off after a restart or a change: lines
-  still held by the running instances are forwarded once, and lines that
-  were no longer available are counted as gaps in `health`.
-- The credential is read from an environment variable, stored encrypted, and
-  shown masked.
-- The destination must be a public `https://` or `http://` URL; private,
-  loopback and link-local addresses are refused, including ones a hostname
-  resolves to later.
-- `health` shows the queue, delivered and failed counts and the last error.
-  Lines a destination keeps refusing are retried and then dead-lettered, so a
-  broken drain never holds up your app.
-- Drains follow your current plan. The plan's limits apply when you create a
-  drain and again when logs are delivered: if you move to a plan with fewer
-  drains (or to Free, which has none), your oldest enabled drains keep
-  delivering up to the new limits and the rest pause, with `health` showing
-  them as `inactive`. A company app's drains follow the organization's plan
-  once the organization pays for its apps. Disable or delete drains to choose
-  which ones deliver; upgrading resumes them all. You can list, read, disable
-  and delete drains on every plan; creating, enabling or changing one needs a
-  plan that includes drains.
-- Many destinations (Sumo Logic and Loggly, for example) put their ingestion
-  token in the URL, so only whoever may change a drain sees its full URL: you
-  in a browser session or with an `admin` or `deploy:write` key, and on a
-  company app the organization's owners and admins. Everyone else (viewers,
-  developers, `apps:read` keys) sees the destination without its path and
-  query, as `https://collectors.example.com/***`.
+What a drain sends, how it retries, its health and the limits per plan are in
+[Send logs to another service](logs-drains.md).
 
 ## Limits
 
@@ -223,6 +225,6 @@ gregale logs drain health my-api <drain-id>
 - Each instance can write a limited amount of log output per UTC hour:
   Free 16 MiB, Hobby 64 MiB, Pro 256 MiB, Scale 1 GiB. Past it, Gregale
   writes one line saying so and drops the rest of the hour's output.
-- A log drain delivers at most 1 MiB of lines a second (bursts to 4 MiB);
-  lines past that are dropped and counted in `health`.
+- A log drain delivers at most 1 MiB of lines a second; see
+  [drain limits](logs-drains.md#drains-per-plan).
 - Logs have no separate charge. Bytes a drain delivers count toward the app's monthly egress, like the app's own traffic ([plans](plans.md#what-each-limit-means)).

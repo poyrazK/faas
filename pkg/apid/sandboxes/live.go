@@ -36,9 +36,8 @@ func (h *Handler) OpenLive(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, api.ErrSandboxLiveGated(acct.Plan))
 		return
 	}
-	sb, err := h.Store.Sandbox(r.Context(), acct.ID, r.PathValue("id"))
-	if err != nil {
-		api.WriteProblem(w, h.problem(acct, "sandbox.live", err))
+	sb, ok := h.executionSandbox(w, r, acct, "sandbox.live")
+	if !ok {
 		return
 	}
 	if !sb.Browser {

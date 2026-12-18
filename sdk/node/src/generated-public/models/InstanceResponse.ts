@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AppInstanceResources } from './AppInstanceResources.js';
 /**
  * Read-only instance view: id, deployment, state (waking/running/...), lease uid, and host-side internal endpoint (loopback only).
  */
@@ -12,6 +13,7 @@ export type InstanceResponse = {
   state: string;
   host_ip?: string | null;
   ram_mb: number;
+  resources?: AppInstanceResources;
   /**
    * True when this instance currently holds host memory. Historical parked, stopped, and failed rows report false.
    */

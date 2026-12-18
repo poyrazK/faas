@@ -239,6 +239,15 @@ func (r *PrefixRouter) Get(ctx context.Context, key string) (io.ReadCloser, erro
 	return rc, nil
 }
 
+// GetRange routes a range read to the same backend as Get.
+func (r *PrefixRouter) GetRange(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
+	b, rem, _, err := r.dispatch(key)
+	if err != nil {
+		return nil, err
+	}
+	return GetRange(ctx, b, rem, offset, length)
+}
+
 // Exists implements ExistenceChecker through the same route Get uses.
 func (r *PrefixRouter) Exists(ctx context.Context, key string) (bool, error) {
 	b, rem, prefix, err := r.dispatch(key)

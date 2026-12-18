@@ -70,6 +70,7 @@ func TestSDKSpecKeepsGAAndDropsPreviewAndOperatorPaths(t *testing.T) {
 	}
 	for _, prefix := range []string{
 		"\n  /v1/realtime/", "\n  /v1/admin/", "\n  /v1/service-map",
+		"\n  /v1/events:\n",
 		"\n  /v1/tool-publications", "\n  /v1/tool-registry", "\n  /v1/tool-grants",
 		"\n  /v1/tool-invocations", "\n  /v1/delegated-tool-invocations",
 		"\n  /v1/delegated-tool-connections", "\n  /v1/tool-oauth-connections",

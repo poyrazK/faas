@@ -59,6 +59,8 @@ func TestLoadConfig_AdoptionSwitchesFromEnvironment(t *testing.T) {
 		{"adoption without records", map[string]string{"FAAS_VMMD_ADOPT_RUNNING_VMS": "true"}, "adopt_running_vms requires adoption_record"},
 		{"admitted without adoption", map[string]string{"FAAS_VMMD_ADOPTION_RECORD": "true", "FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES": "true"},
 			"adopt_admitted_runtimes requires adopt_running_vms"},
+		{"sandbox sessions without adoption", map[string]string{"FAAS_VMMD_ADOPTION_RECORD": "true", "FAAS_VMMD_ADOPT_SANDBOX_SESSIONS": "true"},
+			"adopt_sandbox_sessions requires adopt_running_vms"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for k, v := range tc.env {

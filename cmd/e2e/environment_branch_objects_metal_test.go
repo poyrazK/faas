@@ -5,6 +5,7 @@ package e2e_test
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"net/http"
@@ -219,6 +220,7 @@ func releaseRuntimeFlag(t *testing.T, store *state.PgStore, key string) {
 }
 
 type branchObjectGateway struct {
+	caPEM    []byte
 	env      []string
 	identity *age.X25519Identity
 	stub     *objectStorageS3Stub
@@ -306,7 +308,7 @@ func startBranchObjectGateway(t *testing.T, store *state.PgStore) branchObjectGa
 	if err := os.WriteFile(configPath, encoded, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return branchObjectGateway{identity: identity, stub: stub, relayed: relayed, backend: backend, env: []string{
+	return branchObjectGateway{caPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: public.Certificate().Raw}), identity: identity, stub: stub, relayed: relayed, backend: backend, env: []string{
 		"FAAS_OBJECT_STORAGE_CONFIG=" + configPath,
 		"FAAS_E2E_S3_ACCESS_KEY=e2e-access", "FAAS_E2E_S3_SECRET_KEY=e2e-secret",
 		"FAAS_HOST_KEY_PATH=" + filepath.Join(keysDir, "host.age"),

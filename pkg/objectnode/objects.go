@@ -20,34 +20,50 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
 )
 
 // Object is an immutable blob identity plus the current catalog entry. IDs and
 // physical paths are internal and are not S3 version IDs.
 type Object struct {
-	Version           int         `json:"version"`
-	ID                string      `json:"id"`
-	Key               string      `json:"key"`
-	Size              int64       `json:"size"`
-	ETag              string      `json:"etag"`
-	SHA256            string      `json:"sha256"`
-	Modified          time.Time   `json:"modified"`
-	Headers           http.Header `json:"headers"`
-	ChecksumAlgorithm string      `json:"checksum_algorithm,omitempty"`
-	Checksum          string      `json:"checksum,omitempty"`
-	ChecksumType      string      `json:"checksum_type,omitempty"`
-	MultipartParts    int         `json:"multipart_parts,omitempty"`
+	Version           int                   `json:"version"`
+	ID                string                `json:"id"`
+	Key               string                `json:"key"`
+	Size              int64                 `json:"size"`
+	ETag              string                `json:"etag"`
+	SHA256            string                `json:"sha256"`
+	Modified          time.Time             `json:"modified"`
+	Headers           http.Header           `json:"headers"`
+	ChecksumAlgorithm string                `json:"checksum_algorithm,omitempty"`
+	Checksum          string                `json:"checksum,omitempty"`
+	ChecksumType      string                `json:"checksum_type,omitempty"`
+	MultipartParts    int                   `json:"multipart_parts,omitempty"`
+	CompletedParts    []objectchecksum.Part `json:"-"`
+}
+
+// ObjectCopySource binds a pinned source file to both bucket generations.
+// Replacing the source key in place also requires its exact blob ID.
+type ObjectCopySource struct {
+	Bucket                string
+	BucketGeneration      string
+	DestinationBucket     string
+	DestinationGeneration string
+	Key                   string
+	ObjectID              string
 }
 
 type PutOptions struct {
-	Receipt           string
-	Headers           http.Header
-	IfMatch           string
-	IfNoneMatch       string
-	ContentMD5        string
-	PayloadSHA256     string
-	ChecksumAlgorithm string
-	Checksum          string
+	Receipt              string
+	MultipartPartAttempt string
+	MultipartCopySource  *objectrecovery.MultipartPartCopySource
+	Headers              http.Header
+	IfMatch              string
+	IfNoneMatch          string
+	ContentMD5           string
+	PayloadSHA256        string
+	ChecksumAlgorithm    string
+	Checksum             string
+	ObjectCopySource     *ObjectCopySource
 }
 
 func validKey(key string) bool {
@@ -63,7 +79,7 @@ func readObject(dir string) (Object, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return o, ErrNoObject
 	}
-	if err != nil || o.Version != 1 || uuid.Validate(o.ID) != nil || !validKey(o.Key) || nameHash(o.Key) != filepath.Base(dir) || o.Size < 0 || len(o.SHA256) != 64 || !validObjectETag(o) || o.Modified.IsZero() {
+	if err != nil || o.Version != 1 || uuid.Validate(o.ID) != nil || !validKey(o.Key) || nameHash(o.Key) != filepath.Base(dir) || o.Size < 0 || len(o.SHA256) != 64 || !validObjectETag(o) || !o.loadCompletedParts() || o.Modified.IsZero() {
 		return o, ErrCorrupt
 	}
 	return o, nil
@@ -77,6 +93,34 @@ func validObjectETag(o Object) bool {
 }
 
 func (s *Store) Get(bucket, key string) (Object, *os.File, error) {
+	return s.get(bucket, key, nil, nil)
+}
+
+// GetWithReplicaSnapshot returns the object and its open file with the journal
+// position of the catalog snapshot from which they were read.
+func (s *Store) GetWithReplicaSnapshot(bucket, key string) (Object, *os.File, ReplicaCommit, error) {
+	var snapshot ReplicaCommit
+	o, f, err := s.get(bucket, key, &snapshot, nil)
+	return o, f, snapshot, err
+}
+
+// OpenCopySource captures the source and its bucket generation atomically.
+func (s *Store) OpenCopySource(bucket, key string) (Object, *os.File, ObjectCopySource, error) {
+	source := ObjectCopySource{DestinationBucket: bucket}
+	o, f, err := s.get(bucket, key, nil, &source)
+	return o, f, source, err
+}
+
+// OpenCopySourceForDestination captures both bucket generations and the
+// source blob under one catalog lock, with the replica position of that read.
+func (s *Store) OpenCopySourceForDestination(bucket, key, destination string) (Object, *os.File, ObjectCopySource, ReplicaCommit, error) {
+	source := ObjectCopySource{DestinationBucket: destination}
+	var snapshot ReplicaCommit
+	o, f, err := s.get(bucket, key, &snapshot, &source)
+	return o, f, source, snapshot, err
+}
+
+func (s *Store) get(bucket, key string, snapshot *ReplicaCommit, source *ObjectCopySource) (Object, *os.File, error) {
 	s.life.RLock()
 	defer s.life.RUnlock()
 	s.mu.RLock()
@@ -87,8 +131,16 @@ func (s *Store) Get(bucket, key string) (Object, *os.File, error) {
 	if s.pending != nil {
 		return Object{}, nil, ErrCorrupt
 	}
-	if _, err := s.bucket(bucket); err != nil {
+	b, err := s.bucket(bucket)
+	if err != nil {
 		return Object{}, nil, err
+	}
+	destination := b
+	if source != nil && source.DestinationBucket != bucket {
+		destination, err = s.bucket(source.DestinationBucket)
+		if err != nil {
+			return Object{}, nil, err
+		}
 	}
 	o, err := readObject(s.objectPath(bucket, key))
 	if err != nil {
@@ -103,16 +155,36 @@ func (s *Store) Get(bucket, key string) (Object, *os.File, error) {
 		_ = f.Close()
 		return o, nil, ErrCorrupt
 	}
+	if source != nil {
+		*source = ObjectCopySource{
+			Bucket: b.Name, BucketGeneration: b.Generation, Key: o.Key, ObjectID: o.ID,
+			DestinationBucket: destination.Name, DestinationGeneration: destination.Generation,
+		}
+	}
+	s.captureReplicaSnapshotLocked(snapshot)
 	return o, f, nil
 }
 
 func (s *Store) Put(ctx context.Context, bucket, key string, body io.Reader, size int64, options PutOptions) (Object, error) {
+	return s.put(ctx, bucket, key, body, size, options, nil)
+}
+
+// PutWithReplicaCommit returns the position of a new PUT or a newly recorded
+// conditional rejection in replica mode. Replays and writes without a new
+// journaled outcome return a zero commit.
+func (s *Store) PutWithReplicaCommit(ctx context.Context, bucket, key string, body io.Reader, size int64, options PutOptions) (Object, ReplicaCommit, error) {
+	var commit ReplicaCommit
+	o, err := s.put(ctx, bucket, key, body, size, options, &commit)
+	return o, commit, err
+}
+
+func (s *Store) put(ctx context.Context, bucket, key string, body io.Reader, size int64, options PutOptions, commit *ReplicaCommit) (Object, error) {
 	s.life.RLock()
 	defer s.life.RUnlock()
 	if s.closed {
 		return Object{}, ErrClosed
 	}
-	if !validKey(key) || size < 0 || size > api.MaxObjectSinglePutBytes || options.IfMatch != "" && options.IfNoneMatch != "" || options.IfNoneMatch != "" && options.IfNoneMatch != "*" {
+	if options.MultipartCopySource != nil || !validKey(key) || size < 0 || size > api.MaxObjectSinglePutBytes || options.IfMatch != "" && options.IfNoneMatch != "" || options.IfNoneMatch != "" && options.IfNoneMatch != "*" {
 		return Object{}, ErrInvalid
 	}
 	var err error
@@ -122,6 +194,9 @@ func (s *Store) Put(ctx context.Context, bucket, key string, body io.Reader, siz
 	}
 	s.mu.RLock()
 	b, err := s.bucket(bucket)
+	if err == nil && options.ObjectCopySource != nil {
+		err = s.checkCopyBucketsLocked(b, *options.ObjectCopySource)
+	}
 	s.mu.RUnlock()
 	if err != nil {
 		return Object{}, err
@@ -156,11 +231,50 @@ func (s *Store) Put(ctx context.Context, bucket, key string, body io.Reader, siz
 	if current.Generation != b.Generation {
 		return Object{}, ErrNoBucket
 	}
+	if source := options.ObjectCopySource; source != nil {
+		if err := s.checkCopyBucketsLocked(current, *source); err != nil {
+			return Object{}, err
+		}
+	}
+	if source := options.ObjectCopySource; source != nil && source.Bucket == bucket && source.Key == key {
+		currentObject, err := readObject(s.objectPath(bucket, key))
+		if errors.Is(err, ErrNoObject) || err == nil && currentObject.ID != source.ObjectID {
+			return Object{}, ErrPrecondition
+		}
+		if err != nil {
+			return Object{}, err
+		}
+	}
 	if err = ctx.Err(); err != nil {
 		return Object{}, err
 	}
 	o.Modified = time.Now().UTC()
-	return s.publish(stage, bucket, o, options)
+	var before int64
+	if commit != nil && s.replication != nil {
+		before = s.replication.AppliedSequence
+	}
+	o, published, err := s.publish(stage, bucket, o, options)
+	if published && commit != nil {
+		*commit = s.replicaCommitSinceLocked(before)
+	}
+	return o, err
+}
+
+func (s *Store) checkCopyBucketsLocked(destination bucketRecord, source ObjectCopySource) error {
+	if source.DestinationBucket != destination.Name || source.DestinationGeneration != destination.Generation {
+		return ErrNoBucket
+	}
+	if source.Bucket == destination.Name {
+		return nil
+	}
+	current, err := s.bucket(source.Bucket)
+	if err != nil {
+		return err
+	}
+	if current.Generation != source.BucketGeneration {
+		return ErrPrecondition
+	}
+	return nil
 }
 
 func stageObject(ctx context.Context, path, key, id string, body io.Reader, size int64, options PutOptions) (Object, error) {
@@ -171,7 +285,7 @@ func stageObject(ctx context.Context, path, key, id string, body io.Reader, size
 	var additional hash.Hash
 	if options.ChecksumAlgorithm != "" {
 		additional = objectchecksum.NewHash(options.ChecksumAlgorithm)
-		if additional == nil || !objectchecksum.ValidPart(options.ChecksumAlgorithm, options.Checksum) {
+		if additional == nil || (options.ObjectCopySource == nil && options.MultipartCopySource == nil || options.Checksum != "") && !objectchecksum.ValidPart(options.ChecksumAlgorithm, options.Checksum) {
 			return o, ErrInvalid
 		}
 		writers = append(writers, additional)
@@ -189,8 +303,14 @@ func stageObject(ctx context.Context, path, key, id string, body io.Reader, size
 		return o, ErrInvalid
 	}
 	o.ETag, o.SHA256 = `"`+hex.EncodeToString(md5Hash.Sum(nil))+`"`, hex.EncodeToString(shaHash.Sum(nil))
-	if options.ContentMD5 != "" && options.ContentMD5 != base64.StdEncoding.EncodeToString(md5Hash.Sum(nil)) || options.PayloadSHA256 != "" && options.PayloadSHA256 != o.SHA256 || additional != nil && options.Checksum != base64.StdEncoding.EncodeToString(additional.Sum(nil)) {
+	if options.ContentMD5 != "" && options.ContentMD5 != base64.StdEncoding.EncodeToString(md5Hash.Sum(nil)) || options.PayloadSHA256 != "" && options.PayloadSHA256 != o.SHA256 {
 		return o, ErrDigest
+	}
+	if additional != nil {
+		o.Checksum = base64.StdEncoding.EncodeToString(additional.Sum(nil))
+		if options.Checksum != "" && options.Checksum != o.Checksum {
+			return o, ErrDigest
+		}
 	}
 	if err = f.Sync(); err != nil {
 		return o, err
@@ -198,46 +318,58 @@ func stageObject(ctx context.Context, path, key, id string, body io.Reader, size
 	return o, f.Close()
 }
 
-func (s *Store) publish(stage, bucket string, o Object, options PutOptions) (Object, error) {
+func (s *Store) publish(stage, bucket string, o Object, options PutOptions) (Object, bool, error) {
 	if options.Receipt != "" {
 		return s.publishTracked(stage, bucket, o, options)
 	}
 	dir := s.objectPath(bucket, o.Key)
 	previous, err := readObject(dir)
 	if err != nil && !errors.Is(err, ErrNoObject) {
-		return Object{}, err
+		return Object{}, false, err
 	}
 	exists := err == nil
 	if options.IfNoneMatch == "*" && exists || options.IfMatch != "" && (!exists || options.IfMatch != "*" && options.IfMatch != previous.ETag) {
-		return Object{}, ErrPrecondition
+		return Object{}, false, ErrPrecondition
 	}
 	if err = os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return Object{}, err
+		return Object{}, false, err
 	}
 	if err = syncDirectory(filepath.Dir(dir)); err != nil {
-		return Object{}, err
+		return Object{}, false, err
 	}
 	blob := filepath.Join(dir, o.ID+".data")
 	if err = s.moveStagedBlob(stage, blob); err != nil {
-		return Object{}, err
+		return Object{}, false, err
 	}
 	if err = syncDirectory(dir); err != nil {
-		return Object{}, err
+		return Object{}, false, err
 	}
 	published, err := s.writeRecord(filepath.Join(dir, "current.json"), o)
 	if err != nil {
 		if !published {
 			_ = os.Remove(blob)
 		}
-		return Object{}, err
+		return Object{}, false, err
 	}
 	if exists {
 		_ = os.Remove(filepath.Join(dir, previous.ID+".data"))
 	}
-	return o, nil
+	return o, true, nil
 }
 
 func (s *Store) Delete(bucket, key string) error {
+	return s.delete(bucket, key, nil)
+}
+
+// DeleteWithReplicaCommit returns the position of a new removal in replica
+// mode. A DELETE of an absent key returns a zero commit.
+func (s *Store) DeleteWithReplicaCommit(bucket, key string) (ReplicaCommit, error) {
+	var commit ReplicaCommit
+	err := s.delete(bucket, key, &commit)
+	return commit, err
+}
+
+func (s *Store) delete(bucket, key string, commit *ReplicaCommit) error {
 	s.life.RLock()
 	defer s.life.RUnlock()
 	s.mu.Lock()
@@ -261,7 +393,11 @@ func (s *Store) Delete(bucket, key string) error {
 	}
 	s.invalidateInventory()
 	if s.replication != nil {
-		_, err = s.journalRemove(filepath.ToSlash(filepath.Join("buckets", nameHash(bucket), "objects", nameHash(key))))
+		before := s.replication.AppliedSequence
+		published, err := s.journalRemove(filepath.ToSlash(filepath.Join("buckets", nameHash(bucket), "objects", nameHash(key))))
+		if err == nil && published && commit != nil {
+			*commit = s.replicaCommitSinceLocked(before)
+		}
 		return err
 	}
 	if err = os.Remove(filepath.Join(dir, "current.json")); err != nil {

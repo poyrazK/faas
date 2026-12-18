@@ -37,6 +37,13 @@ func candidateBindingContextTx(ctx context.Context, tx pgx.Tx, accountID, deploy
 	if err != nil {
 		return nil, err
 	}
+	probes, err := decodeEnvironmentObjectStorageProbes(body)
+	if err != nil {
+		return nil, err
+	}
+	if err := freezeEnvironmentObjectStorageProbes(c, probes, time.Now()); err != nil {
+		return nil, err
+	}
 	return json.Marshal(c)
 }
 

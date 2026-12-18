@@ -42,6 +42,9 @@ type OutboundIntegrationOffer struct {
 	// Per-end-user UTC-day limits (ADR-994).
 	AIUserDailyTokenLimit *int64
 	AIUserDailyCostLimit  *int64
+	// Per-customer UTC-day limits (ADR-20261212122309).
+	AICustomerDailyTokenLimit *int64
+	AICustomerDailyCostLimit  *int64
 	// AIRequestLogContent also captures logged calls' bodies (ADR-996).
 	AIRequestLogContent bool
 	// AIContentPolicy is the integration's content guardrails (ADR-997)
@@ -152,6 +155,13 @@ type OutboundAIPolicy struct {
 	// X-Gregale-AI-User per UTC day (ADR-994).
 	UserDailyTokenLimit *int64
 	UserDailyCostLimit  *int64
+	// CustomerDailyTokenLimit and CustomerDailyCostLimit cap each customer
+	// named by X-Gregale-AI-Customer per UTC day (ADR-20261212122309).
+	CustomerDailyTokenLimit *int64
+	CustomerDailyCostLimit  *int64
+	// KeepCustomerLimits keeps the stored customer limits instead of
+	// writing the two above: the request did not name them.
+	KeepCustomerLimits bool
 	// RequestLogContent also captures logged calls' bodies; it requires
 	// the request log (ADR-996).
 	RequestLogContent bool
@@ -187,6 +197,7 @@ func (p OutboundAIPolicy) valid() bool {
 	return api.ValidOutboundAIPolicy(p.Provider, p.DailyTokenLimit) &&
 		api.ValidOutboundAICostLimits(p.Provider, p.DailyCostLimit, p.MonthlyCostLimit) &&
 		api.ValidOutboundAIUserLimits(p.Provider, p.UserDailyTokenLimit, p.UserDailyCostLimit) &&
+		api.ValidOutboundAIUserLimits(p.Provider, p.CustomerDailyTokenLimit, p.CustomerDailyCostLimit) &&
 		(!p.RequestLogEnabled || p.Provider != "") && (!p.RequestLogContent || p.RequestLogEnabled) &&
 		(!p.LogExport || p.Provider != "") && (!p.AllowUnmetered || p.Provider != "") &&
 		(!p.AutoPromptCache || p.Provider != "") &&

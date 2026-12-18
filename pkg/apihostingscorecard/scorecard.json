@@ -144,7 +144,7 @@
       "name": "Capability acceptance: data",
       "category": "resources",
       "description": "Each released data capability passes its catalogued acceptance test before it is offered to an account (ADR-20261023115741).",
-      "capabilities": ["ai-access-tokens", "ai-content-policy", "ai-prompts", "ai-request-replay", "ai-routes", "ai-usage-limits", "application-auth", "bucket-access-grants", "bucket-cors", "bucket-encryption", "data-api", "database-rollbacks", "durable-entities", "entity-backups", "entity-quotas", "entity-registry", "entity-sessions", "live-queries", "managed-postgres", "multipart-uploads", "native-postgres-operations", "object-lifecycle", "object-protection", "object-storage-compute", "object-versioning", "org-postgres", "outbound-integrations", "postgres-bindings", "postgres-compute-policy", "postgres-custom-roles", "postgres-cutovers", "postgres-overage", "postgres-restore", "preview-databases", "realtime", "realtime-access", "realtime-channels", "realtime-connections", "realtime-occupancy", "realtime-publishers", "realtime-push", "realtime-tickets", "realtime-workers", "s3-credentials", "signed-urls"],
+      "capabilities": ["ai-access-tokens", "ai-content-policy", "ai-prompts", "ai-request-replay", "ai-routes", "ai-usage-limits", "application-auth", "bucket-access-grants", "bucket-cors", "bucket-encryption", "data-api", "database-rollbacks", "durable-entities", "entity-backups", "entity-quotas", "entity-registry", "entity-sessions", "live-queries", "managed-postgres", "multipart-uploads", "native-postgres-operations", "object-lifecycle", "object-protection", "object-storage-compute", "object-storage-derive", "object-storage-keyless-bindings", "object-versioning", "org-postgres", "outbound-integrations", "postgres-bindings", "postgres-compute-policy", "postgres-custom-roles", "postgres-cutovers", "postgres-overage", "postgres-restore", "preview-databases", "realtime", "realtime-access", "realtime-channels", "realtime-connections", "realtime-occupancy", "realtime-publishers", "realtime-push", "realtime-tickets", "realtime-workers", "s3-credentials", "signed-urls"],
       "targets": [{"metric": "ratio", "operator": "gte", "value": 100, "unit": "percent"}],
       "evidence": [
         {"kind": "test", "locator": "cmd/gregale/commands_bucket_versioning_test.go::TestBucketVersioningCLI"},
@@ -190,7 +190,9 @@
         {"kind": "test", "locator": "pkg/state/pgstore_realtime_credentials_test.go::TestPgStoreRealtimeWorkerCredentialScopesOperations"},
         {"kind": "test", "locator": "pkg/tcpd/supervisor_test.go::TestSupervisorRecreationCancelsPreviousIdentitySessions"},
         {"kind": "test", "locator": "tests/journeys/postgres_test.go::TestManagedPostgres"},
-        {"kind": "test", "locator": "tests/journeys/realtime_test.go::TestRealtime"}
+        {"kind": "test", "locator": "tests/journeys/realtime_test.go::TestRealtime"},
+        {"kind": "test", "locator": "pkg/objectstorage/derive_test.go::TestDeriveRendersOnceThenServesFromTheBucket"},
+        {"kind": "test", "locator": "pkg/apid/apidserver/workload_object_credentials_keyless_test.go::TestKeylessBucketBindingIssuesInItsEnvironment"}
       ]
     },
     {
@@ -198,7 +200,7 @@
       "name": "Capability acceptance: delivery",
       "category": "delivery",
       "description": "Each released delivery capability passes its catalogued acceptance test before it is offered to an account (ADR-20261023115741).",
-      "capabilities": ["alert-rollbacks", "apps", "builds", "claimable-deploys", "deploy-diff", "deploy-freezes", "deploy-overrides", "deploy-queue-controls", "deploy-scans", "deploy-tokens", "deployment-aliases", "environment-clones", "environment-gitops", "environment-promotions", "environment-release-sets", "environments", "gitlab-deploys", "kubernetes-manifests", "projects", "registry-credentials", "release-approvals", "release-commands", "release-gates", "resource-labels", "rollback", "scheduled-releases", "service-migration", "source-ref-deploys", "starter-templates", "stateless-contract", "traffic-mirroring", "verification-contracts"],
+      "capabilities": ["alert-rollbacks", "apps", "builds", "claimable-deploys", "deploy-diff", "deploy-freezes", "deploy-overrides", "deploy-queue-controls", "deploy-scans", "deploy-tokens", "deployment-aliases", "environment-clones", "environment-gitops", "environment-promotions", "environment-release-sets", "environments", "gitlab-deploys", "kubernetes-manifests", "projects", "registry-credentials", "release-approvals", "release-commands", "release-gates", "resource-labels", "rollback", "scenario-tests", "scheduled-releases", "service-migration", "source-ref-deploys", "starter-templates", "stateless-contract", "traffic-mirroring", "verification-contracts"],
       "targets": [{"metric": "ratio", "operator": "gte", "value": 100, "unit": "percent"}],
       "evidence": [
         {"kind": "test", "locator": "cmd/gregale/commands_scheduled_releases_test.go::TestScheduledReleaseLines"},
@@ -232,7 +234,8 @@
         {"kind": "test", "locator": "pkg/state/alert_rollback_selection_test.go::TestAlertRollbackSelectionFailsClosed"},
         {"kind": "test", "locator": "pkg/state/deployment_queue_controls_pg_test.go::TestPg_CancelDeploymentTx_Pending_Happy"},
         {"kind": "test", "locator": "pkg/verifycontract/contract_test.go::TestRunSkipsMutationsInProductionAndBlocksOnRequiredFailures"},
-        {"kind": "test", "locator": "pkg/apid/apidserver/claimable_deploys_test.go::TestAnonymousDeployIsClaimedInPlace"}
+        {"kind": "test", "locator": "pkg/apid/apidserver/claimable_deploys_test.go::TestAnonymousDeployIsClaimedInPlace"},
+        {"kind": "test", "locator": "pkg/apid/apidserver/handlers_scenario_test_test.go::TestScenarioTestRegistrationRequiresSameRunAndCleanup"}
       ]
     },
     {
@@ -322,13 +325,14 @@
       "name": "Capability acceptance: runtime",
       "category": "reliability",
       "description": "Each released runtime capability passes its catalogued acceptance test before it is offered to an account (ADR-20261023115741).",
-      "capabilities": ["app-tasks", "autoscaling", "autoscaling-targets", "developer-environments", "env-vars", "function-runtimes", "health-probes", "instances", "mcp-catalog-monitor", "mcp-oauth", "mcp-readiness-monitoring", "mcp-tasks", "park-and-wake", "reserved-concurrency", "resource-sizing", "runtime-binary", "runtime-go", "secrets", "service-bindings", "service-wake-ahead", "snapshot-lifecycle-hooks", "wake-page", "warm-pool", "workload-identity"],
+      "capabilities": ["app-tasks", "autoscaling", "autoscaling-targets", "developer-environments", "env-vars", "function-runtimes", "health-probes", "instances", "interactive-app-sessions", "mcp-catalog-monitor", "mcp-gateway-auth", "mcp-oauth", "mcp-readiness-monitoring", "mcp-tasks", "park-and-wake", "reserved-concurrency", "resource-sizing", "runtime-binary", "runtime-go", "secrets", "service-bindings", "service-wake-ahead", "snapshot-lifecycle-hooks", "wake-page", "warm-pool", "workload-identity"],
       "targets": [{"metric": "ratio", "operator": "gte", "value": 100, "unit": "percent"}],
       "evidence": [
         {"kind": "test", "locator": "cmd/vmmd/workload_identity_config_test.go::TestLoadWorkloadIdentitySigner"},
         {"kind": "test", "locator": "pkg/api/deploy_validation_test.go::TestFunctionBinaryRuntime"},
         {"kind": "test", "locator": "pkg/apid/apidserver/handlers_alerts_test.go::TestCreateMCPTaskAgeAlert_NotificationOnly"},
         {"kind": "test", "locator": "pkg/apid/apidserver/handlers_app_tasks_test.go::TestAppTaskAPIGateEnv"},
+        {"kind": "test", "locator": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestInteractiveAppSessionsCapabilityFollowsItsGate"},
         {"kind": "test", "locator": "pkg/apid/apidserver/handlers_dashboard_instances_test.go::TestParseAppInstancesPath"},
         {"kind": "test", "locator": "pkg/apid/apidserver/handlers_dashboard_mcp_alerts_test.go::TestMCPReadinessAlertScopeAPIRoundTrip"},
         {"kind": "test", "locator": "pkg/apid/apidserver/handlers_dashboard_mcp_oauth_test.go::TestDashboardMCPOAuthRenewalRecovery"},
@@ -348,7 +352,8 @@
         {"kind": "test", "locator": "pkg/state/observed_workload_class_contract_test.go::TestMemRecordObservedWorkloadClass"},
         {"kind": "test", "locator": "pkg/state/pgstore_prewarm_test.go::TestPgStorePrewarmLifecycle"},
         {"kind": "test", "locator": "pkg/state/pgstore_test.go::TestPg_UpdateApp_AutoscaleTargets"},
-        {"kind": "test", "locator": "pkg/state/service_wake_ahead_pg_test.go::TestServiceWakeAheadStore"}
+        {"kind": "test", "locator": "pkg/state/service_wake_ahead_pg_test.go::TestServiceWakeAheadStore"},
+        {"kind": "test", "locator": "cmd/gregale/mcp_gateway_preview_cli_test.go::TestMCPGatewayCommandsFollowAccountView"}
       ]
     },
     {
@@ -555,10 +560,10 @@
       ]
     },
     {
-      "id": "managed-redis-preview",
-      "name": "Managed Redis preview qualification",
+      "id": "managed-redis-beta",
+      "name": "Redis-compatible cache beta qualification",
       "category": "reliability",
-      "description": "A Hobby-and-up account creates a Valkey cache, binds it to an app, and keeps its data across scale to zero, restart, resize and upgrade; RESP replies stay in pipeline order through the gateway, and the managed-redis flag (default off) is the rollback (ADR-20261116192126).",
+      "description": "A Hobby-and-up account creates a Valkey cache, binds it to an app, and keeps its data across scale to zero, restart and resize, reads through read-only `redis connect` sessions, and round-trips it through `redis export` and `redis import`; RESP replies stay in pipeline order through the gateway, and the managed_redis flag is the kill switch (ADR-20261116192126, ADR-20261208222405).",
       "capabilities": ["managed-redis"],
       "targets": [{"metric": "ratio", "operator": "gte", "value": 100, "unit": "percent"}],
       "evidence": [

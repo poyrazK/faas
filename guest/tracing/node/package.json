@@ -8,6 +8,8 @@
     "@opentelemetry/sdk-node": "0.222.0"
   },
   "overrides": {
-    "rimraf": "^6.1.4"
+    "rimraf": "^6.1.4",
+    "glob": "^14.0.7",
+    "minimatch": "^11.0.8"
   }
 }

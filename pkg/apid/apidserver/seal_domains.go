@@ -33,6 +33,9 @@ const (
 	envSealDomainStorageWrites     = "FAAS_SEAL_DOMAIN_STORAGE_WRITES"
 	envSealDomainDeliveryRecipient = "FAAS_SEAL_DOMAIN_DELIVERY_RECIPIENT_PATH"
 	envSealDomainDeliveryWrites    = "FAAS_SEAL_DOMAIN_DELIVERY_WRITES"
+	// The consumer domain (ADR-20261206150000) is sealed to its recipient
+	// alone: no fleet copy, so no write mode.
+	envSealDomainConsumerRecipient = "FAAS_SEAL_DOMAIN_CONSUMER_RECIPIENT_PATH"
 	// apid reads the account domain itself, so it holds the identity, not
 	// a recipient file: the recipient is the identity's.
 	envSealDomainAccountIdentity = "FAAS_SEAL_DOMAIN_ACCOUNT_IDENTITY_PATH"
@@ -218,7 +221,30 @@ func loadSealDomains(getenv func(string) string, log *slog.Logger) error {
 	if err := loadAccountDomain(getenv, log); err != nil {
 		return err
 	}
+	if err := loadConsumerSealDomain(getenv, log); err != nil {
+		return err
+	}
 	return loadRuntimeSealDomain(getenv, log)
+}
+
+// consumerDomainRecipient is the consumer domain's recipient once the
+// seal_domains role stages it; nil until then, and apid refuses to store
+// consumer credentials.
+var consumerDomainRecipient *age.X25519Recipient
+
+func consumerRecipient() *age.X25519Recipient { return consumerDomainRecipient }
+
+func loadConsumerSealDomain(getenv func(string) string, log *slog.Logger) error {
+	consumerDomainRecipient = nil
+	if path := getenv(envSealDomainConsumerRecipient); path != "" {
+		r, err := secretbox.LoadRecipient(path)
+		if err != nil {
+			return fmt.Errorf("apid: load seal domain recipient %q: %w", path, err)
+		}
+		consumerDomainRecipient = r
+	}
+	log.Info("consumer seal domain", "domain_recipient_staged", consumerDomainRecipient != nil)
+	return nil
 }
 
 // loadRuntimeSealDomain reads who runtime secrets are sealed to and whether

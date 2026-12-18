@@ -23,6 +23,8 @@ function prepareOfflineStarterInstall(directory) {
   // npm still resolves dev dependency metadata with --omit=dev. These runtime
   // tests exercise the packed SDK and generated JavaScript, not TypeScript.
   delete manifest.devDependencies;
+  // The starter installs the published SDK; test this checkout's packed SDK.
+  manifest.dependencies['@gregale/sdk-node'] = 'file:packages/gregale-sdk.tgz';
   writeFileSync(packagePath, `${JSON.stringify(manifest, null, 2)}\n`);
   rmSync(join(directory, 'package-lock.json'), {force: true});
 }

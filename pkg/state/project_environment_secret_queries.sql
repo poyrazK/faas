@@ -35,7 +35,8 @@ WHERE account_id = sqlc.arg(account_id)::uuid AND project_id = sqlc.arg(project_
 
 -- name: ListProjectEnvironmentSecrets :many
 -- Metadata only: listings never carry ciphertext.
-SELECT account_id, project_id, environment_slug, key, kid, value_hash, secret_version, created_at, updated_at
+SELECT account_id, project_id, environment_slug, key, kid, value_hash, secret_version, created_at, updated_at,
+    coalesce(value_changed_at, updated_at)::timestamptz AS value_changed_at
 FROM project_environment_secrets
 WHERE account_id = sqlc.arg(account_id)::uuid AND project_id = sqlc.arg(project_id)::uuid
   AND environment_slug = sqlc.arg(environment_slug)::text
@@ -53,8 +54,9 @@ WHERE e.account_id = sqlc.arg(account_id)::uuid AND e.project_id = sqlc.arg(proj
 -- name: CopyProjectEnvironmentSecrets :execrows
 -- An environment clone copies the source environment's shared secrets as it
 -- copies app secrets: the envelope is not bound to an environment.
-INSERT INTO project_environment_secrets (account_id, project_id, environment_slug, key, ciphertext, kid, value_hash, secret_version)
-SELECT s.account_id, s.project_id, sqlc.arg(target_slug)::text, s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version
+INSERT INTO project_environment_secrets (account_id, project_id, environment_slug, key, ciphertext, kid, value_hash, secret_version, value_changed_at)
+SELECT s.account_id, s.project_id, sqlc.arg(target_slug)::text, s.key, s.ciphertext, s.kid, s.value_hash, s.secret_version,
+       coalesce(s.value_changed_at, s.updated_at)
 FROM project_environment_secrets s
 WHERE s.account_id = sqlc.arg(account_id)::uuid AND s.project_id = sqlc.arg(project_id)::uuid
   AND s.environment_slug = sqlc.arg(source_slug)::text;
@@ -96,9 +98,15 @@ WHERE r.account_id = sqlc.arg(account_id)::uuid AND r.project_id = sqlc.arg(proj
 ORDER BY r.app_id, r.key;
 
 -- name: InsertProjectEnvironmentCloneSharedSecret :exec
-INSERT INTO project_environment_secrets (account_id, project_id, environment_slug, key, ciphertext, kid, value_hash, secret_version)
+-- The copy keeps the age of the source value it was captured from: the same
+-- sealed envelope in another environment of the project (ADR-20261205144951).
+INSERT INTO project_environment_secrets (account_id, project_id, environment_slug, key, ciphertext, kid, value_hash, secret_version, value_changed_at)
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(project_id)::uuid, sqlc.arg(environment_slug)::text, sqlc.arg(key)::text,
-        sqlc.arg(ciphertext)::bytea, sqlc.arg(kid)::text, sqlc.arg(value_hash)::text, sqlc.arg(secret_version)::bigint);
+        sqlc.arg(ciphertext)::bytea, sqlc.arg(kid)::text, sqlc.arg(value_hash)::text, sqlc.arg(secret_version)::bigint,
+        (SELECT coalesce(src.value_changed_at, src.updated_at) FROM project_environment_secrets src
+          WHERE src.account_id = sqlc.arg(account_id)::uuid AND src.project_id = sqlc.arg(project_id)::uuid
+            AND src.key = sqlc.arg(key)::text AND src.ciphertext = sqlc.arg(ciphertext)::bytea
+          ORDER BY src.value_changed_at NULLS LAST LIMIT 1));
 
 -- name: InsertProjectEnvironmentCloneSecretRef :execrows
 INSERT INTO app_environment_secret_refs (account_id, project_id, environment_id, app_id, scope, key, secret_name)

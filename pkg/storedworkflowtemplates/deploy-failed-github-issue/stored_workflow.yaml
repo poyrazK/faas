@@ -1,0 +1,15 @@
+name: deploy-failed-github-issue
+trigger:
+  type: event
+  source: gregale.deployments
+  event_type: deployment.failed
+steps:
+  - name: open-issue
+    outbound:
+      integration_id: 00000000-0000-0000-0000-000000000001
+      method: POST
+      path: /repos/OWNER/REPO/issues
+    input:
+      title: "Deployment {{input.data.deployment_id}} failed"
+      body: "Gregale deployment {{input.data.deployment_id}} of app {{input.data.app_id}} failed with error code {{input.data.error_code}} (event {{input.id}})."
+      labels: [deploy-failed]

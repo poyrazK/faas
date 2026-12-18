@@ -495,7 +495,8 @@ func (q *Queries) ListSecretGroupValueVersions(ctx context.Context, db DBTX, arg
 }
 
 const listSecretGroupValues = `-- name: ListSecretGroupValues :many
-SELECT key, kid, value_hash, secret_version, created_at, updated_at
+SELECT key, kid, value_hash, secret_version, created_at, updated_at,
+    coalesce(value_changed_at, updated_at)::timestamptz AS value_changed_at
 FROM secret_group_values
 WHERE group_id = $1::uuid AND account_id = $2::uuid
 ORDER BY key
@@ -507,12 +508,13 @@ type ListSecretGroupValuesParams struct {
 }
 
 type ListSecretGroupValuesRow struct {
-	Key           string
-	Kid           string
-	ValueHash     string
-	SecretVersion int64
-	CreatedAt     pgtype.Timestamptz
-	UpdatedAt     pgtype.Timestamptz
+	Key            string
+	Kid            string
+	ValueHash      string
+	SecretVersion  int64
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	ValueChangedAt pgtype.Timestamptz
 }
 
 // Metadata only: listings never carry ciphertext.
@@ -532,6 +534,7 @@ func (q *Queries) ListSecretGroupValues(ctx context.Context, db DBTX, arg ListSe
 			&i.SecretVersion,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.ValueChangedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -894,7 +897,14 @@ WITH g AS (
 )
 SELECT r.app_id, r.slug::text AS app_slug, r.scope::text AS scope,
     count(i.id)::bigint AS booted,
-    count(i.id) FILTER (WHERE i.started_at < r.changed_at)::bigint AS stale
+    count(i.id) FILTER (WHERE i.started_at < r.changed_at)::bigint AS stale,
+    coalesce((SELECT array_agg(v.key ORDER BY v.key) FROM secret_group_values v
+        WHERE v.group_id = (SELECT id FROM g)
+          AND (EXISTS (SELECT 1 FROM app_secrets s WHERE s.app_id = r.app_id AND s.key = v.key
+                AND (s.scope = r.scope OR (s.scope IN ('default', 'production') AND r.scope IN ('default', 'production'))))
+            OR EXISTS (SELECT 1 FROM app_envs e WHERE e.app_id = r.app_id AND e.key = v.key
+                AND (e.scope = r.scope OR (e.scope IN ('default', 'production') AND r.scope IN ('default', 'production')))))),
+        '{}')::text[] AS overridden_keys
 FROM reached r
 LEFT JOIN deployments d ON d.app_id = r.app_id AND coalesce(nullif(d.scope, ''), 'default') = r.scope
 LEFT JOIN instances i ON i.deployment_id = d.id AND i.state IN ('running', 'warm', 'frozen')
@@ -909,11 +919,12 @@ type SecretGroupReachParams struct {
 }
 
 type SecretGroupReachRow struct {
-	AppID   pgtype.UUID
-	AppSlug string
-	Scope   string
-	Booted  int64
-	Stale   int64
+	AppID          pgtype.UUID
+	AppSlug        string
+	Scope          string
+	Booted         int64
+	Stale          int64
+	OverriddenKeys []string
 }
 
 // The app scopes a group reaches and their booted instances; stale counts
@@ -921,7 +932,9 @@ type SecretGroupReachRow struct {
 // value set, a key unset (its retained 'delete' version), or the link that
 // reaches the scope. They keep the older set until they boot again. The
 // group's updated_at advances on every value write, so an unset still counts
-// after its retained version is purged.
+// after its retained version is purged. overridden_keys are the group's keys
+// the app scope sets itself: its own value wins, so a rotation never reaches
+// it there (prod hunt r106). default and production are one environment.
 func (q *Queries) SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroupReachParams) ([]SecretGroupReachRow, error) {
 	rows, err := db.Query(ctx, secretGroupReach, arg.AccountID, arg.Name)
 	if err != nil {
@@ -937,6 +950,7 @@ func (q *Queries) SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroup
 			&i.Scope,
 			&i.Booted,
 			&i.Stale,
+			&i.OverriddenKeys,
 		); err != nil {
 			return nil, err
 		}

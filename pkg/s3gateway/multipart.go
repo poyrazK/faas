@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/objectstorageactivity"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -163,11 +164,23 @@ func (h *Handler) uploadMultipartPart(w http.ResponseWriter, r *http.Request, re
 	}
 	if !h.acquirePutSlot(r.Context(), req.bucket.AccountID) {
 		closeUnreadUploadConnection(w, r)
+		if markMultipartPartThrottled(w, req) {
+			w.Header().Set("Retry-After", "1")
+		}
 		writeS3Error(w, http.StatusServiceUnavailable, "SlowDown", "Please reduce your request rate.", r.URL.Path, req.requestID)
 		return
 	}
 	defer h.releasePutSlot(req.bucket.AccountID)
 	h.forwardMultipartPart(w, r, req, upload, int32(part64), integrity, transfers)
+}
+
+// Only call this from an admission check before the provider write begins.
+func markMultipartPartThrottled(w http.ResponseWriter, req requestContext) bool {
+	if req.credential.URL == nil || req.credential.URL.Multipart == nil {
+		return false
+	}
+	w.Header().Set(objectstorage.MultipartPartRetryHeader, objectstorage.MultipartPartRetryBeforeWrite)
+	return true
 }
 
 func (h *Handler) forwardMultipartPart(w http.ResponseWriter, r *http.Request, req requestContext, upload state.ObjectMultipartUpload, part int32, integrity *requestIntegrityReader, transfers state.ObjectMultipartTransferStore) {
@@ -208,9 +221,13 @@ func (h *Handler) forwardMultipartPart(w http.ResponseWriter, r *http.Request, r
 	if req.credential.URL == nil && !h.recordProviderRequest(w, r, req) {
 		return
 	}
-	signed, err := req.provider.PresignMultipartPart(transferCtx, req.bucket.PhysicalName, objectstorage.MultipartPartRequest{
+	request := objectstorage.MultipartPartRequest{
 		Checksum: partDigest(upload, integrity), Key: upload.Key, ProviderUploadID: upload.ProviderUploadID, PartNumber: part, SizeBytes: r.ContentLength, ExpiresIn: api.ObjectMultipartPartURLTTLSeconds,
-	})
+	}
+	if _, bound := transfers.(state.ObjectMultipartPartPutMutationStore); bound && objectstorage.SupportsOwnedMultipartPartProof(req.provider) {
+		request.OwnedAttemptID = transferToken
+	}
+	signed, err := req.provider.PresignMultipartPart(transferCtx, req.bucket.PhysicalName, request)
 	if err != nil {
 		h.providerError(w, r, req, err, key)
 		return
@@ -225,7 +242,9 @@ func (h *Handler) forwardMultipartPart(w http.ResponseWriter, r *http.Request, r
 		upstream.Header.Set(name, value)
 	}
 	safeToSettle = false
-	receipt, err := objectstorageactivity.DispatchMultipartPartPut(transferCtx, h.store, transfers, req.bucket, upload.ID, part, transferToken, multipartPartPutIntent(upload, r.ContentLength, integrity))
+	intent := multipartPartPutIntent(upload, r.ContentLength, integrity)
+	intent.OwnedNodeProof = request.OwnedAttemptID != ""
+	receipt, err := objectstorageactivity.DispatchMultipartPartPut(transferCtx, h.store, transfers, req.bucket, upload.ID, part, transferToken, intent)
 	if err != nil {
 		safeToSettle = true
 		h.providerError(w, r, req, err, key)
@@ -251,6 +270,15 @@ func (h *Handler) forwardMultipartPart(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	defer h.closeResponseBody(response.Body, req.requestID)
+	if objectrecovery.MultipartPartWritesClosed(response.StatusCode, response.Header, request.OwnedAttemptID) {
+		if err := objectstorageactivity.FinishMultipartPart(transferCtx, h.store, transfers, receipt); err != nil {
+			h.providerError(w, r, req, objectstorage.ErrUnavailable, key)
+			return
+		}
+		safeToSettle = receipt.MultipartPartWriterID == ""
+		writeMultipartPartWritesClosed(w, r, req.requestID)
+		return
+	}
 	if integrity.err != nil && h.writeAWSChunkedError(w, r, req.requestID, integrity.err) {
 		return
 	}
@@ -290,6 +318,10 @@ func (h *Handler) forwardMultipartPart(w http.ResponseWriter, r *http.Request, r
 	w.Header().Set("ETag", etag)
 	writeChecksumHeaders(w.Header(), partDigest(upload, integrity), false)
 	w.WriteHeader(http.StatusOK)
+}
+
+func writeMultipartPartWritesClosed(w http.ResponseWriter, r *http.Request, id string) {
+	writeS3Error(w, http.StatusConflict, objectrecovery.MultipartPartWritesClosedCode, objectrecovery.MultipartPartWritesClosedMessage, r.URL.Path, id)
 }
 
 func (h *Handler) beginMultipartPart(w http.ResponseWriter, r *http.Request, req requestContext, ctx context.Context, upload state.ObjectMultipartUpload, token string, part int32, transfers state.ObjectMultipartTransferStore) bool {
@@ -578,7 +610,7 @@ func (h *Handler) activatePublicMultipart(w http.ResponseWriter, r *http.Request
 	var providerID string
 	var providerErr error
 	if _, capable := req.provider.(objectstorage.MultipartInitiationProvider); capable {
-		providerID, providerErr = objectstorageactivity.ExecuteMultipartInitiation(r.Context(), h.store, store, req.bucket, claimed, call)
+		providerID, providerErr = objectstorageactivity.ExecuteMultipartInitiation(r.Context(), h.store, store, req.bucket, claimed, call, req.provider)
 	} else {
 		providerID, providerErr = objectstorageactivity.Execute(r.Context(), h.store, req.bucket, func(callCtx context.Context) (string, error) { return call(callCtx, nil) })
 	}

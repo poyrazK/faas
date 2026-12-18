@@ -1,19 +1,22 @@
 package s3gateway
 
 import (
+	"context"
 	"encoding/base64"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
 	"github.com/onebox-faas/faas/pkg/objectnode"
+	"github.com/onebox-faas/faas/pkg/objectrecovery"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 )
 
-func (h *DiskHandler) object(w http.ResponseWriter, r *http.Request, bucket, key, payload, id string) {
+func (h *DiskHandler) object(w *replicaResponse, r *http.Request, bucket, key, payload, id string) {
 	q := operationQuery(r.URL.Query())
 	receipt := r.Header.Get(objectstorage.OwnedNodeReceiptHeader)
 	multipartReceipt := r.Header.Get(objectstorage.OwnedNodeMultipartReceiptHeader)
@@ -29,16 +32,32 @@ func (h *DiskHandler) object(w http.ResponseWriter, r *http.Request, bucket, key
 		}
 		return
 	}
+	if q.Has("attributes") {
+		if r.Method != http.MethodGet || !queryKeysOnly(q, "attributes") || q.Get("attributes") != "" {
+			h.unsupported(w, r, id)
+			return
+		}
+		h.objectAttributes(w, r, bucket, key, id)
+		return
+	}
 	if q.Has("uploads") || q.Has("uploadId") {
 		h.multipart(w, r, bucket, key, payload, id)
 		return
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		if !queryKeysOnly(q, "response-content-type", "response-content-disposition", "response-cache-control", "response-content-encoding", "response-content-language", "response-expires") || checksumMode(r) != "" && checksumMode(r) != "ENABLED" {
+		var partNumber int32
+		if q.Has("partNumber") {
+			var ok bool
+			partNumber, ok = objectPartReadNumber(w, r, id)
+			if !ok {
+				return
+			}
+		}
+		if !queryKeysOnly(q, "partNumber", "response-content-type", "response-content-disposition", "response-cache-control", "response-content-encoding", "response-content-language", "response-expires") || checksumMode(r) != "" && checksumMode(r) != "ENABLED" {
 			h.unsupported(w, r, id)
 			return
 		}
-		h.read(w, r, bucket, key, id)
+		h.read(w, r, bucket, key, id, partNumber)
 		return
 	}
 	if len(q) != 0 {
@@ -47,24 +66,40 @@ func (h *DiskHandler) object(w http.ResponseWriter, r *http.Request, bucket, key
 	}
 	switch r.Method {
 	case http.MethodPut:
+		if diskObjectCopyRequest(r) {
+			h.copyObject(w, r, bucket, key, payload, id)
+			return
+		}
 		h.put(w, r, bucket, key, payload, id)
 	case http.MethodDelete:
 		if r.Header.Get("If-Match") != "" || r.Header.Get("If-None-Match") != "" {
 			h.unsupported(w, r, id)
 			return
 		}
-		if err := h.config.Store.Delete(bucket, key); err != nil {
+		commit, err := h.config.Store.DeleteWithReplicaCommit(bucket, key)
+		if err != nil {
 			h.failure(w, r, id, err)
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		w.writeHeader(r.Context(), http.StatusNoContent, func(ctx context.Context) error {
+			return h.config.Store.WaitForReplicaCommit(ctx, commit)
+		})
 	default:
 		h.unsupported(w, r, id)
 	}
 }
 
-func (h *DiskHandler) read(w http.ResponseWriter, r *http.Request, bucket, key, id string) {
-	o, file, err := h.config.Store.Get(bucket, key)
+func (h *DiskHandler) read(w *replicaResponse, r *http.Request, bucket, key, id string, partNumber int32) {
+	var o objectnode.Object
+	var file *os.File
+	var snapshot objectnode.ReplicaCommit
+	var boundSource objectnode.ObjectCopySource
+	var err error
+	if destination := r.Header.Get(objectrecovery.CopyDestinationBucketHeader); destination != "" {
+		o, file, boundSource, snapshot, err = h.config.Store.OpenCopySourceForDestination(bucket, key, destination)
+	} else {
+		o, file, snapshot, err = h.config.Store.GetWithReplicaSnapshot(bucket, key)
+	}
 	if err != nil {
 		h.failure(w, r, id, err)
 		return
@@ -77,7 +112,7 @@ func (h *DiskHandler) read(w http.ResponseWriter, r *http.Request, bucket, key, 
 	if w.Header().Get("Content-Type") == "" {
 		w.Header().Set("Content-Type", "application/octet-stream")
 	}
-	if o.ChecksumAlgorithm != "" && checksumMode(r) == "ENABLED" {
+	if (partNumber == 0 || o.MultipartParts == 0 && partNumber == 1) && o.ChecksumAlgorithm != "" && checksumMode(r) == "ENABLED" {
 		w.Header().Set("X-Amz-Checksum-"+o.ChecksumAlgorithm, o.Checksum)
 		if o.ChecksumType != "" {
 			w.Header().Set("X-Amz-Checksum-Type", o.ChecksumType)
@@ -92,10 +127,25 @@ func (h *DiskHandler) read(w http.ResponseWriter, r *http.Request, bucket, key, 
 			w.Header().Set(header, value)
 		}
 	}
+	if r.Header.Get(objectrecovery.CopySourceIDHeader) == objectrecovery.CopySourceIDSnapshot {
+		w.Header().Set(objectrecovery.CopySourceIDHeader, o.ID)
+		w.Header().Set("Cache-Control", "no-store")
+		if boundSource.DestinationBucket != "" {
+			w.Header().Set(objectrecovery.CopySourceBucketGenerationHeader, boundSource.BucketGeneration)
+			w.Header().Set(objectrecovery.CopyDestinationBucketGenerationHeader, boundSource.DestinationGeneration)
+		}
+	}
+	w.waitForReadSnapshot = func(ctx context.Context) error {
+		return h.config.Store.WaitForReplicaCommit(ctx, snapshot)
+	}
+	if partNumber != 0 {
+		serveDiskObjectPart(w, r, o, file, partNumber)
+		return
+	}
 	http.ServeContent(w, r, key, o.Modified, file)
 }
 
-func (h *DiskHandler) put(w http.ResponseWriter, r *http.Request, bucket, key, payload, id string) {
+func (h *DiskHandler) put(w *replicaResponse, r *http.Request, bucket, key, payload, id string) {
 	if r.ContentLength < 0 {
 		// Some SDKs frame even a known-empty PUT as HTTP chunked. Accept only
 		// the empty case; nonempty uploads require an explicit bounded length.
@@ -120,16 +170,18 @@ func (h *DiskHandler) put(w http.ResponseWriter, r *http.Request, bucket, key, p
 		return
 	}
 	defer h.release(r.ContentLength)
-	o, err := h.config.Store.Put(r.Context(), bucket, key, r.Body, r.ContentLength, options)
+	o, commit, err := h.config.Store.PutWithReplicaCommit(r.Context(), bucket, key, r.Body, r.ContentLength, options)
 	if err != nil {
-		h.failure(w, r, id, err)
+		w.writeMutationFailure(r.Context(), err, commit)
 		return
 	}
 	w.Header().Set("ETag", o.ETag)
 	if o.ChecksumAlgorithm != "" {
 		w.Header().Set("X-Amz-Checksum-"+o.ChecksumAlgorithm, o.Checksum)
 	}
-	w.WriteHeader(http.StatusOK)
+	w.writeHeader(r.Context(), http.StatusOK, func(ctx context.Context) error {
+		return h.config.Store.WaitForReplicaCommit(ctx, commit)
+	})
 }
 
 func diskPutOptions(r *http.Request, payload string) (objectnode.PutOptions, error) {

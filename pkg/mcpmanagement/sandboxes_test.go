@@ -25,14 +25,22 @@ const testSessionToken = "sandbox-session-token-fixture"
 // sbx-ready is ready, sbx-paused is paused, and sbx-new starts on its
 // second read.
 type sandboxAPI struct {
-	mu       sync.Mutex
-	reads    map[string]int
-	created  []api.CreateSandboxRequest
-	execs    []map[string]any
-	exposed  []api.ExposeSandboxPortRequest
-	written  map[string]string
-	gone     bool
-	dataAuth []string
+	mu              sync.Mutex
+	reads           map[string]int
+	created         []api.CreateSandboxRequest
+	checkouts       []api.SandboxCheckoutRequest
+	checkoutKeys    []string
+	checkoutProblem *api.Problem
+	execs           []map[string]any
+	exposed         []api.ExposeSandboxPortRequest
+	written         map[string]string
+	gone            bool
+	// resumes are the resume bodies posted; refuseResume answers a plain
+	// one with sandbox_volume_version_behind (ADR-20261209094558 amendment 1).
+	resumes      []api.ResumeSandboxRequest
+	refuseResume bool
+	dataAuth     []string
+	statsReads   int
 	// execAnswer, when set, answers foreground execs instead of "hello".
 	execAnswer func(body map[string]any) (int, any)
 	// actions are the browser actions posted; actionAnswer ends each one
@@ -71,7 +79,7 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if op != "" {
 		op = "/" + op
 	}
-	data := op == "/exec" || strings.HasPrefix(op, "/exec/") || op == "/files" || op == "/files:list" || op == "/files:remove" || op == "/code"
+	data := op == "/exec" || strings.HasPrefix(op, "/exec/") || op == "/files" || op == "/files:list" || op == "/files:remove" || op == "/code" || op == "/stats"
 	if data {
 		f.dataAuth = append(f.dataAuth, r.Header.Get("Authorization"))
 		if r.Header.Get("Authorization") != "Bearer "+testSessionToken || f.gone {
@@ -98,7 +106,27 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		sb := f.session(id)
 		sb.State = "closed"
 		_ = json.NewEncoder(w).Encode(sb)
+	case op == "/egress" && r.Method == http.MethodGet:
+		_ = json.NewEncoder(w).Encode(api.SandboxEgress{SandboxID: id, Mode: api.SandboxNetworkWeb})
+	case op == "/checkout" && r.Method == http.MethodPost:
+		var req api.SandboxCheckoutRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.checkouts = append(f.checkouts, req)
+		f.checkoutKeys = append(f.checkoutKeys, r.Header.Get("Idempotency-Key"))
+		if f.checkoutProblem != nil {
+			api.WriteProblem(w, f.checkoutProblem)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxCheckout{SandboxID: id, Repository: req.Repository,
+			Ref: req.Ref, CommitSHA: strings.Repeat("a", 40), Workdir: "/workspace/checkout-123/repo"})
 	case op == "/resume":
+		var req api.ResumeSandboxRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.resumes = append(f.resumes, req)
+		if f.refuseResume && !req.AcceptOlderVolumeVersions {
+			api.WriteProblem(w, api.ErrSandboxVolumeVersionBehind())
+			return
+		}
 		sb := f.session(id)
 		sb.State = "resuming"
 		_ = json.NewEncoder(w).Encode(sb)
@@ -162,6 +190,18 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		res := f.actionAnswer(f.actions[seq-1])
 		res.SandboxID, res.Seq, res.Kind, res.State = id, seq, f.actions[seq-1].Kind, "done"
 		_ = json.NewEncoder(w).Encode(res)
+	case op == "/usage" && r.Method == http.MethodGet:
+		_ = json.NewEncoder(w).Encode(api.SandboxUsage{SandboxID: id, RunningSeconds: 60, GBHours: 0.5,
+			Estimate: api.SandboxUsageEstimate{AmountMillicents: 2500, RateMillicentsPerGBHour: 5000, Basis: "overage_rate"}})
+	case op == "/stats" && r.Method == http.MethodGet:
+		f.statsReads++
+		history := make([]api.SandboxStatsSample, 30)
+		for i := range history {
+			history[i] = api.SandboxStatsSample{At: time.Unix(int64(1_800_000_000+5*i), 0).UTC(), CPUPercent: float64(i)}
+		}
+		cur := history[29]
+		_ = json.NewEncoder(w).Encode(api.SandboxStats{SandboxID: id, State: "running", VCPUs: 2, MemoryLimitMB: 1024,
+			IntervalSeconds: 5, Current: &cur, History: history})
 	case op == "/files:list":
 		_ = json.NewEncoder(w).Encode(sandboxproto.FileList{Entries: []sandboxproto.FileInfo{{Path: "/workspace/main.go", Type: "file", Size: 13, Mode: 0o644}}})
 	case op == "/code":
@@ -220,8 +260,21 @@ func TestSandboxToolsAreTheirOwnToolsetForAccountConnections(t *testing.T) {
 
 	cs, ctx = connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
 	names = listedTools(t, ctx, cs)
-	if names["gregale_create_sandbox"] || names["gregale_run_sandbox_command"] || !names["gregale_get_sandbox"] {
+	if names["gregale_create_sandbox"] || names["gregale_checkout_sandbox_repo"] || names["gregale_run_sandbox_command"] || names[readSandboxJobArtifactFileTool] || names[listSandboxJobArtifactFilesTool] || names[summarizeSandboxJobReportTool] || names[compareSandboxJobsTool] || names[openSandboxJobDebugTool] || names[rerunSandboxJobFromWorkspaceTool] || names[readSandboxJobPatchTool] || !names["gregale_get_sandbox"] {
 		t.Fatalf("read-only catalog = %v", names)
+	}
+
+	// ADR-20261208082038 §4: sandboxes:write lists the sandbox write tools
+	// without app writes.
+	cs, ctx = connectSandboxClient(t, f, Options{SandboxWrites: true, Toolsets: []string{ToolsetAll}}, nil)
+	names = listedTools(t, ctx, cs)
+	for _, name := range sandboxTools {
+		if !names[name] {
+			t.Fatalf("a sandboxes:write connection misses %s", name)
+		}
+	}
+	if names["gregale_apply_deploy"] || names["gregale_apply_env_change"] {
+		t.Fatal("a sandboxes:write connection lists app writes")
 	}
 
 	for name, opts := range map[string]Options{
@@ -375,5 +428,146 @@ func TestSandboxPublicPortAsksTheUser(t *testing.T) {
 	out = callTool(t, ctx, cs, "gregale_expose_sandbox_port", args, true)
 	if toolErrorCode(t, out) != "public_port_needs_user" || len(f.exposed) != 0 {
 		t.Fatalf("no elicitation = %v exposed=%+v", out, f.exposed)
+	}
+}
+
+func TestSandboxCheckoutFromMCP(t *testing.T) {
+	newClient := func(t *testing.T, f *sandboxAPI) (*mcp.ClientSession, context.Context) {
+		return connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	}
+	t.Run("existing session", func(t *testing.T) {
+		f := newSandboxAPI()
+		cs, ctx := newClient(t, f)
+		args := map[string]any{
+			"sandbox_id": "sbx-ready", "repository": "acme/private", "ref": "refs/tags/v1", "installation_id": 17,
+			"idempotency_key": "recover-checkout",
+		}
+		want := api.SandboxCheckoutRequest{Repository: "acme/private", Ref: "refs/tags/v1", InstallationID: 17}
+		for range 2 {
+			out := callTool(t, ctx, cs, "gregale_checkout_sandbox_repo", args, false)
+			if stringField(t, out, "workdir") != "/workspace/checkout-123/repo" || stringField(t, out, "commit_sha") != strings.Repeat("a", 40) {
+				t.Fatalf("checkout = %v", out)
+			}
+		}
+		if !slices.Equal(f.checkouts, []api.SandboxCheckoutRequest{want, want}) ||
+			!slices.Equal(f.checkoutKeys, []string{"recover-checkout", "recover-checkout"}) || len(f.dataAuth) != 0 {
+			t.Fatalf("API requests = %+v with keys %v", f.checkouts, f.checkoutKeys)
+		}
+	})
+	for _, status := range []string{"ready", "needs_checkout", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			f := newSandboxAPI()
+			cs, ctx := newClient(t, f)
+			wait := 5
+			if status == "needs_checkout" {
+				wait = 0
+			}
+			if status == "failed" {
+				f.checkoutProblem = api.NewProblem(http.StatusForbidden, api.CodeGitHubRepoNotAccessible, "Repository is not accessible", "grant repository access")
+			}
+			out := callTool(t, ctx, cs, "gregale_create_sandbox", map[string]any{
+				"preset": "codex", "wait_seconds": wait, "checkout": map[string]any{"repository": "acme/private"},
+			}, false)
+			if stringField(t, out, "id") != "sbx-new" || stringField(t, out, "checkout_status") != status {
+				t.Fatalf("create with checkout = %v", out)
+			}
+			key := stringField(t, out, "checkout_idempotency_key")
+			if !api.ValidSandboxJobKey(key) || status != "needs_checkout" && !slices.Equal(f.checkoutKeys, []string{key}) {
+				t.Fatalf("create returned checkout key %q, sent keys %v", key, f.checkoutKeys)
+			}
+			switch status {
+			case "ready":
+				var receipt api.SandboxCheckout
+				if err := json.Unmarshal(out["checkout"], &receipt); err != nil || receipt.SandboxID != "sbx-new" || receipt.Workdir == "" {
+					t.Fatalf("receipt = %+v, %v", receipt, err)
+				}
+			case "failed":
+				var problem api.Problem
+				if err := json.Unmarshal(out["checkout_error"], &problem); err != nil || problem.Code != api.CodeGitHubRepoNotAccessible {
+					t.Fatalf("checkout failure = %+v, %v", problem, err)
+				}
+			case "needs_checkout":
+				if len(f.checkouts) != 0 {
+					t.Fatalf("checkout called before sandbox was ready: %v", f.checkouts)
+				}
+			}
+			if strings.Contains(string(out["token"]), testSessionToken) {
+				t.Fatal("create with checkout exposed the session token")
+			}
+		})
+	}
+}
+
+func TestSandboxDoctorToolsKeepInspectionAndProbeSeparate(t *testing.T) {
+	f := newSandboxAPI()
+	cs, ctx := connectSandboxClient(t, f, Options{Toolsets: []string{ToolsetSandbox}}, nil)
+	names := listedTools(t, ctx, cs)
+	if !names["gregale_sandbox_doctor"] || names["gregale_probe_sandbox_provider"] {
+		t.Fatalf("unexpected diagnostic tools in read-only catalog: %v", names)
+	}
+	args := map[string]any{"sandbox_id": "sbx-ready"}
+	out := callTool(t, ctx, cs, "gregale_sandbox_doctor", args, false)
+	if len(out["probe"]) != 0 || !strings.Contains(string(out["egress"]), `"mode":"web"`) || len(f.execs) != 0 {
+		t.Fatalf("passive report = %v, exec requests = %v", out, f.execs)
+	}
+
+	f.execAnswer = func(_ map[string]any) (int, any) {
+		return http.StatusOK, api.SandboxForegroundExecResult{Stdout: `{"status":"reachable","http_status":401}`}
+	}
+	cs, ctx = connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	args["provider"] = "anthropic"
+	out = callTool(t, ctx, cs, "gregale_probe_sandbox_provider", args, false)
+	if !strings.Contains(string(out["probe"]), `"http_status":401`) || !strings.Contains(string(out["probe"]), `"status":"reachable"`) {
+		t.Fatalf("unexpected Anthropic probe: %s", out["probe"])
+	}
+	for _, field := range out {
+		if strings.Contains(string(field), testSessionToken) {
+			t.Fatal("doctor exposed the session token")
+		}
+	}
+}
+
+func TestSandboxArtifactInspectionUsesTransferBudget(t *testing.T) {
+	for _, name := range []string{
+		listSandboxJobArtifactFilesTool, readSandboxJobArtifactFileTool,
+		summarizeSandboxJobReportTool, compareSandboxJobsTool,
+	} {
+		got := managementToolTimeout(name, time.Second)
+		if got < api.SandboxArchiveDownloadTimeout(1<<30) || got+15*time.Second > api.SandboxArchiveDownloadMaxTimeout {
+			t.Errorf("%s uses %s, outside the intended artifact inspection budget", name, got)
+		}
+	}
+}
+
+func TestSandboxJobToolsCoverSnapshotAdmission(t *testing.T) {
+	for name, work := range map[string]time.Duration{
+		"gregale_start_sandbox_job":      0,
+		"gregale_check_sandbox_job":      0,
+		"gregale_rerun_sandbox_job":      0,
+		openSandboxJobDebugTool:          sandboxMaxWait*time.Second + api.SandboxCheckoutTimeout,
+		rerunSandboxJobFromWorkspaceTool: api.SandboxWorkspaceCaptureTimeout,
+	} {
+		if got, want := managementToolTimeout(name, api.DefaultClientTimeout), api.SandboxJobSnapshotAdmissionTimeout+work; got <= want {
+			t.Errorf("%s uses %s, want more than %s for admission and other work", name, got, want)
+		}
+	}
+}
+
+// TestResumeSandboxAcceptsOlderVolumeVersionsOnlyWhenAsked: the resume tool
+// answers a refusal for a lost newer volume copy with its code and sends the
+// acceptance only when the argument is set (ADR-20261209094558 amendment 1).
+func TestResumeSandboxAcceptsOlderVolumeVersionsOnlyWhenAsked(t *testing.T) {
+	f := newSandboxAPI()
+	f.refuseResume = true
+	cs, ctx := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	out := callTool(t, ctx, cs, "gregale_resume_sandbox", map[string]any{"sandbox_id": "sbx-paused"}, true)
+	if toolErrorCode(t, out) != api.CodeSandboxVolumeVersionBehind || !strings.Contains(stringField(t, out, "message"), "accept_older_volume_versions") {
+		t.Fatalf("refused resume = %v", out)
+	}
+	callTool(t, ctx, cs, "gregale_resume_sandbox", map[string]any{"sandbox_id": "sbx-paused", "accept_older_volume_versions": true}, false)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.resumes) != 2 || f.resumes[0].AcceptOlderVolumeVersions || !f.resumes[1].AcceptOlderVolumeVersions {
+		t.Fatalf("resume bodies = %+v", f.resumes)
 	}
 }

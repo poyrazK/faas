@@ -852,6 +852,7 @@ func TestPgStoreRequestTelemetry_CircuitBreakerSummaryIncludesColdBootP95(t *tes
 		coldBoot  bool
 		longLived bool
 		count     int32
+		method    string
 	}{
 		{status: 200, latency: 10, count: 9},
 		{status: 500, latency: 100, coldBoot: true, count: 2},
@@ -859,14 +860,22 @@ func TestPgStoreRequestTelemetry_CircuitBreakerSummaryIncludesColdBootP95(t *tes
 		{status: 200, latency: 300, count: 1},
 		{status: 200, latency: 60_000, longLived: true, count: 3},
 		{status: 503, latency: 90_000, coldBoot: true, longLived: true, count: 1},
+		// Prod hunt r113: a 501 to a probe method is a method the app never
+		// implemented, a request but not a server error; a 501 to GET counts.
+		{status: 501, latency: 300, count: 1, method: "HEAD"},
+		{status: 501, latency: 300, count: 1},
 	}
 	for i, sample := range rows {
+		method := sample.method
+		if method == "" {
+			method = "GET"
+		}
 		if err := store.InsertRequestTelemetry(ctx, sqlc.InsertRequestTelemetryParams{
 			AccountID:    pgtype.UUID{Bytes: parseUUID(t, accountID), Valid: true},
 			AppID:        pgtype.UUID{Bytes: parseUUID(t, appID), Valid: true},
 			DeploymentID: pgtype.UUID{Bytes: parseUUID(t, deploymentID), Valid: true},
 			Route:        "GET /breaker-summary",
-			Method:       "GET",
+			Method:       method,
 			Status:       sample.status,
 			LatencyMs:    sample.latency,
 			ColdBoot:     sample.coldBoot,
@@ -886,8 +895,8 @@ func TestPgStoreRequestTelemetry_CircuitBreakerSummaryIncludesColdBootP95(t *tes
 	if err != nil {
 		t.Fatalf("RequestTelemetryCircuitBreakerSummary: %v", err)
 	}
-	if requests != 18 || serverErrors != 3 || p95 != 300 {
-		t.Errorf("overall summary = requests:%d errors:%d p95:%g, want 18/3/300", requests, serverErrors, p95)
+	if requests != 20 || serverErrors != 4 || p95 != 300 {
+		t.Errorf("overall summary = requests:%d errors:%d p95:%g, want 20/4/300", requests, serverErrors, p95)
 	}
 	if coldBootRequests != 5 || coldBootP95 != 200 {
 		t.Errorf("cold-boot summary = requests:%d p95:%g, want 5/200", coldBootRequests, coldBootP95)

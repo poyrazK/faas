@@ -47,14 +47,15 @@ const emergencyStatsMaxSeries = 1000
 // EmergencyStatsQueries is the report's PromQL for a window, by name.
 func EmergencyStatsQueries(window time.Duration) map[string]string {
 	w := fmt.Sprintf("%ds", int(window.Seconds()))
-	byRuleApp := fmt.Sprintf(`sum by (rule, app) (increase(gateway_waf_emergency_matches_total[%s])) > 0`, w)
+	inc := func(series string) string { return promql.CounterIncrease(series, w) }
+	byRuleApp := fmt.Sprintf(`sum by (rule, app) (%s) > 0`, inc("gateway_waf_emergency_matches_total"))
 	return map[string]string{
-		qEmergencyRuleAction: fmt.Sprintf(`sum by (rule, action) (increase(gateway_waf_emergency_matches_total[%s])) > 0`, w),
+		qEmergencyRuleAction: fmt.Sprintf(`sum by (rule, action) (%s) > 0`, inc("gateway_waf_emergency_matches_total")),
 		qEmergencyRuleApp:    fmt.Sprintf(`topk(%d, %s)`, emergencyStatsMaxSeries, byRuleApp),
 		qEmergencyRuleApps:   fmt.Sprintf(`count by (rule) (%s)`, byRuleApp),
-		qEmergencyChecks:     fmt.Sprintf(`sum by (outcome) (increase(gateway_waf_emergency_checks_total[%s]))`, w),
-		qEmergencySkips:      fmt.Sprintf(`sum by (reason) (increase(gateway_waf_emergency_skips_total[%s])) > 0`, w),
-		qEmergencyP95:        fmt.Sprintf(`histogram_quantile(0.95, sum by (le) (increase(gateway_waf_emergency_check_seconds_bucket[%s])))`, w),
+		qEmergencyChecks:     fmt.Sprintf(`sum by (outcome) (%s)`, inc("gateway_waf_emergency_checks_total")),
+		qEmergencySkips:      fmt.Sprintf(`sum by (reason) (%s) > 0`, inc("gateway_waf_emergency_skips_total")),
+		qEmergencyP95:        fmt.Sprintf(`histogram_quantile(0.95, sum by (le) (%s))`, inc("gateway_waf_emergency_check_seconds_bucket")),
 	}
 }
 

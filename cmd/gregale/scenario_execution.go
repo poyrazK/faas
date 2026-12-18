@@ -77,6 +77,11 @@ func executePreparedTests(client *Client, suite string, scenarios []testPrepared
 		if err := validateTestScenarioExecution(s.Scenario, s.Engine, s.Profiles...); err != nil {
 			return printErr("Invalid scenario execution", err)
 		}
+		if s.Engine == "real-vm" && hasTestCaseData(s.Cases) {
+			if err := validateRealVMCaseData(s.Scenario, baselinePath != "" || strings.Join(recoveryBaselinePaths, "") != ""); err != nil {
+				return printErr("Invalid case data", fmt.Errorf("scenario %q: %w", s.Name, err))
+			}
+		}
 		if err := validateTestCampaignGuidanceOptions(s.Scenario, s.Name, s.Profiles, []string{reportPath, junitPath, htmlPath}); err != nil {
 			return printErr("Invalid campaign guidance", err)
 		}
@@ -111,6 +116,15 @@ func runPreparedTestPlans(ctx context.Context, client *Client, suite string, pla
 			skipReason = "test execution interrupted: " + ctx.Err().Error()
 		}
 		var receipt testRunReceipt
+		if p := plan.Prepared; skipReason != "" && p.Engine == "real-vm" && hasTestCaseData(p.Cases) {
+			now := time.Now().UTC()
+			for _, data := range p.Cases {
+				skipped := testRunReceipt{Scenario: p.Name, Engine: p.Engine, Profile: plan.Profile, Case: data.Name, Status: "skipped", SkipReason: skipReason, StartedAt: now, FinishedAt: now, Suite: suite, Attempt: plan.Attempt}
+				results = append(results, skipped)
+				printTestRunResult(skipped, repeat)
+			}
+			continue
+		}
 		if skipReason != "" {
 			now := time.Now().UTC()
 			receipt = testRunReceipt{
@@ -131,6 +145,19 @@ func runPreparedTestPlans(ctx context.Context, client *Client, suite string, pla
 			if plan.Baseline != nil {
 				receipt.Baseline = &testBaselineEvidence{Status: "not_compared", ReportSHA256: baselineDigest, Error: skipReason}
 			}
+		} else if p := plan.Prepared; p.Engine == "real-vm" && hasTestCaseData(p.Cases) {
+			// One deploy serves every row; each row reports on its own.
+			var rows []testCaseRun
+			deploy := runTestProfileWithCases(ctx, client, p.Name, p.Scenario, p.ManifestDir, plan.Profile, p.Cases, &rows)
+			for _, row := range expandTestCaseReceipts(deploy, p.Cases, rows) {
+				row.Suite, row.Attempt = suite, plan.Attempt
+				results = append(results, row)
+				printTestRunResult(row, repeat)
+				if failFast && row.Status != "passed" {
+					skipReason = "not run after an earlier failure (--fail-fast)"
+				}
+			}
+			continue
 		} else {
 			printTestRunStart(plan, repeat)
 			receipt = executeTestRunPlan(ctx, client, plan)

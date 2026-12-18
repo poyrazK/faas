@@ -168,11 +168,46 @@ func ensureGuestHostname() (string, error) {
 // hosts file lacks, creating the file when the image has none. A symlinked
 // hosts file is replaced by a regular one, as a runtime's bind mount hides it.
 func ensureGuestHostsFile(path, hostname string) error {
+	return updateHostsFile(path, func(hosts string) (string, bool) {
+		return hostsWithGuestEntries(hosts, hostname)
+	})
+}
+
+// applyComposeHosts gives the guest its Compose hostname and extra_hosts
+// (ADR-20261208090000) before the app starts, so a snapshot carries both.
+// The hostname also resolves to the guest address, as under Docker.
+func applyComposeHosts(path string, m api.AppManifest) error {
+	if m.Hostname != "" {
+		if err := api.ValidateGuestHostname(m.Hostname); err != nil {
+			return err
+		}
+		if err := unix.Sethostname([]byte(m.Hostname)); err != nil {
+			return fmt.Errorf("sethostname: %w", err)
+		}
+		if err := ensureGuestHostsFile(path, m.Hostname); err != nil {
+			return err
+		}
+	}
+	if len(m.ExtraHosts) == 0 {
+		return nil
+	}
+	if err := api.ValidateHostEntries(m.ExtraHosts); err != nil {
+		return err
+	}
+	return updateHostsFile(path, func(hosts string) (string, bool) {
+		return hostsWithExtraEntries(hosts, m.ExtraHosts)
+	})
+}
+
+// updateHostsFile rewrites the hosts file at path with update's result,
+// creating it when the image has none. A symlinked hosts file is replaced by
+// a regular one, as a runtime's bind mount hides it.
+func updateHostsFile(path string, update func(string) (string, bool)) error {
 	current, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
-	updated, changed := hostsWithGuestEntries(string(current), hostname)
+	updated, changed := update(string(current))
 	if !changed {
 		return nil
 	}

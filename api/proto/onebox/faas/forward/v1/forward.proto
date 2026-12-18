@@ -1,0 +1,24 @@
+// forwardd — the unprivileged per-node forwarder (connection-survival ADR §1,
+// phase P2). It takes the four Forward* RPCs over from vmmd: it resolves the
+// instance and wake in the node-local bridge registry and moves bytes to the
+// instance bridge. It reuses vmmd.v1's request and response messages
+// unchanged, so callers change their dial target and nothing else.
+
+syntax = "proto3";
+
+package onebox.faas.forward.v1;
+
+import "onebox/faas/vmmd/v1/vmmd.proto";
+
+option go_package = "github.com/onebox-faas/faas/api/proto/onebox/faas/forward/v1;forwardpb";
+
+service Forwarder {
+  // ForwardHTTPStream is vmmd.v1.Vmmd.ForwardHTTPStream.
+  rpc ForwardHTTPStream(stream onebox.faas.vmmd.v1.ForwardHTTPStreamRequest) returns (stream onebox.faas.vmmd.v1.ForwardHTTPStreamResponse);
+  // ForwardRawStream is vmmd.v1.Vmmd.ForwardRawStream.
+  rpc ForwardRawStream(stream onebox.faas.vmmd.v1.ForwardRawRequest) returns (stream onebox.faas.vmmd.v1.ForwardRawResponse);
+  // ForwardTCPStream is vmmd.v1.Vmmd.ForwardTCPStream.
+  rpc ForwardTCPStream(stream onebox.faas.vmmd.v1.ForwardTCPRequest) returns (stream onebox.faas.vmmd.v1.ForwardTCPResponse);
+  // ForwardUDPStream is vmmd.v1.Vmmd.ForwardUDPStream.
+  rpc ForwardUDPStream(stream onebox.faas.vmmd.v1.ForwardUDPRequest) returns (stream onebox.faas.vmmd.v1.ForwardUDPResponse);
+}

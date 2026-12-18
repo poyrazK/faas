@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretd"
 	"github.com/onebox-faas/faas/pkg/secretd/secretpg"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 // The placement lookups behind GrantStorageObjects, and its audit.
@@ -133,8 +134,63 @@ func TestStorageGrantStoreOnPostgres(t *testing.T) {
 	if ok, err := store.NodeRunsSandboxTemplateOf(ctx, app.ID, node.ID); err != nil || !ok {
 		t.Errorf("session's template = %v, %v", ok, err)
 	}
+	if _, err := pool.Exec(ctx, `update sandbox_sessions set state = 'resuming', kind = 'persistent' where id = $1`, session); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.NodeRunsSandboxTemplateOf(ctx, app.ID, node.ID); err != nil || !ok {
+		t.Errorf("resuming session's template = %v, %v", ok, err)
+	}
 	if ok, err := store.NodeRunsSandboxTemplateOf(ctx, app.ID, other.ID); err != nil || ok {
 		t.Errorf("another node's session template = %v, %v", ok, err)
+	}
+	templateRootfs := storagekey.AppLayer("sbt-0123456789ab", uuid.NewString())
+	jobID := uuid.NewString()
+	jobRootfs := storagekey.JobLayerAttempt(jobID, uuid.NewString())
+	if _, err := pool.Exec(ctx, `update sandbox_sessions set requires_app_read = true, pinned_template_rootfs_key = $2, lease_token = 'test', lease_expires_at = now()+interval '1 minute' where id = $1`, session, templateRootfs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `delete from sandbox_templates where id = $1`, template); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.SandboxTemplateBootOwner(ctx, templateRootfs, node.ID); err != nil || got != account.ID {
+		t.Errorf("resuming pinned template with no template or deployment row = %q, %v", got, err)
+	}
+	if got, err := store.SandboxTemplateBootOwner(ctx, templateRootfs, other.ID); err != nil || got != "" {
+		t.Errorf("another node got pinned template placement = %q, %v", got, err)
+	}
+	if _, err := pool.Exec(ctx, `update sandbox_sessions set pinned_template_rootfs_key = null, pinned_registry_rootfs_key = $2 where id = $1`, session, jobRootfs); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		node string
+		key  string
+		want bool
+	}{
+		{"resuming after the job is deleted", node.ID, jobRootfs, true},
+		{"another revision", node.ID, storagekey.JobLayerAttempt(jobID, uuid.NewString()), false},
+		{"another node", other.ID, jobRootfs, false},
+		{"write without a read key", node.ID, "", false},
+	} {
+		if ok, err := store.NodeRunsJob(ctx, jobID, tc.node, tc.key); err != nil || ok != tc.want {
+			t.Errorf("%s = %v, %v; want %v", tc.name, ok, err, tc.want)
+		}
+	}
+	if _, err := pool.Exec(ctx, `update sandbox_sessions set state = 'ready', node_id = $2, instance_id = 'new-instance' where id = $1`,
+		session, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.NodeRunsJob(ctx, jobID, node.ID, jobRootfs); err != nil || ok {
+		t.Errorf("old placement after the session is ready = %v, %v", ok, err)
+	}
+	if ok, err := store.NodeRunsJob(ctx, jobID, other.ID, jobRootfs); err != nil || !ok {
+		t.Errorf("live placement after the session is ready = %v, %v", ok, err)
+	}
+	if _, err := pool.Exec(ctx, `update sandbox_sessions set lease_expires_at = now() where id = $1`, session); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := store.NodeRunsJob(ctx, jobID, other.ID, jobRootfs); err != nil || ok {
+		t.Errorf("expired sandbox placement = %v, %v", ok, err)
 	}
 	if _, err := pool.Exec(ctx, `update sandbox_sessions set state = 'closed', closed_at = now() where id = $1`, session); err != nil {
 		t.Fatal(err)
@@ -142,8 +198,8 @@ func TestStorageGrantStoreOnPostgres(t *testing.T) {
 	if ok, err := store.NodeRunsSandboxOf(ctx, account.ID, node.ID); err != nil || ok {
 		t.Errorf("closed session = %v, %v", ok, err)
 	}
-	if ok, err := store.NodeRunsJob(ctx, uuid.NewString(), node.ID); err != nil || ok {
-		t.Errorf("no job = %v, %v", ok, err)
+	if ok, err := store.NodeRunsJob(ctx, jobID, other.ID, jobRootfs); err != nil || ok {
+		t.Errorf("closed session boot placement = %v, %v", ok, err)
 	}
 
 	// The audit appends; refuses a bad subject class (platform and

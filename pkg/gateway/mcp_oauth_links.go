@@ -22,7 +22,8 @@ import (
 // apidgrpc.ErrOAuthConsumersOff, apidgrpc.ErrOAuthLinkKeyRejected and
 // apidgrpc.ErrOAuthLinkConflict.
 type OAuthConsumerLinker interface {
-	LinkOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject, email, key string) (consumerID string, err error)
+	LinkOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject string, email apidgrpc.OAuthEmail, key string) (consumerID string,
+		err error)
 }
 
 const (
@@ -56,7 +57,7 @@ func (h *Handler) linkOAuthConsumer(w http.ResponseWriter, r *http.Request, app 
 	issuer := oauthIssuer(rule, claims)
 	ctx, cancel := context.WithTimeout(r.Context(), oauthLinkTimeout)
 	defer cancel()
-	consumerID, err := h.oauthLinks.LinkOAuthConsumer(ctx, app.AccountID, app.ID, issuer, claims.Subject, claims.Custom["email"], body.Key)
+	consumerID, err := h.oauthLinks.LinkOAuthConsumer(ctx, app.AccountID, app.ID, issuer, claims.Subject, oauthEmail(rule, claims), body.Key)
 	switch {
 	case errors.Is(err, apidgrpc.ErrOAuthConsumersOff):
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found",
@@ -86,7 +87,7 @@ func (h *Handler) linkOAuthConsumer(w http.ResponseWriter, r *http.Request, app 
 	// This gateway bills the caller's next call to the key's consumer; the
 	// others pick the link up when their cached entry expires.
 	h.oauthConsumerCache.put(oauthConsumerCacheKey(app.ID, issuer, claims.Subject),
-		oauthConsumerEntry{id: consumerID, active: true, expires: time.Now().Add(oauthConsumerTTL)})
+		oauthConsumerEntry{id: consumerID, active: true, expires: time.Now().Add(oauthConsumerTTL), fetched: time.Now()})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(api.LinkConsumerResponse{ConsumerID: consumerID})
 }

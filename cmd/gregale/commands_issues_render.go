@@ -19,7 +19,18 @@ func renderIssueDetail(w io.Writer, d api.IssueDetail) {
 	_, _ = fmt.Fprintf(w, "  Events:      %d, %d regressions\n", i.EventCount, i.RegressionCount)
 	_, _ = fmt.Fprintf(w, "  Seen:        %s to %s\n", i.FirstSeenAt.UTC().Format(time.RFC3339), i.LastSeenAt.UTC().Format(time.RFC3339))
 	if i.Impact24h != nil {
-		_, _ = fmt.Fprintf(w, "  Customers:   %d identified in 24h\n", i.Impact24h.IdentifiedCustomers)
+		if count := issueCustomerCount(*i.Impact24h); count == "unavailable" {
+			_, _ = fmt.Fprintln(w, "  Customers:   attribution unavailable (no verified API consumers or tenants; https://gregale.dev/docs/issues#customer-impact)")
+		} else {
+			_, _ = fmt.Fprintf(w, "  Customers:   %s identified in 24h\n", count)
+		}
+	}
+	// r118: an HTTP issue spans every route that returned its status.
+	if len(d.Routes) > 1 || (len(d.Routes) == 1 && len(d.Events) > 0 && d.Events[0].SourceKind == "http") {
+		_, _ = fmt.Fprintln(w, "  Routes:")
+		for _, r := range d.Routes {
+			_, _ = fmt.Fprintf(w, "    %-30s %d events\n", terminalSafe(r.Route), r.Events)
+		}
 	}
 	if len(d.Events) > 0 {
 		e := d.Events[0]
@@ -33,6 +44,18 @@ func renderIssueDetail(w io.Writer, d api.IssueDetail) {
 				_, _ = fmt.Fprintf(w, "    %s\n", terminalSafe(line))
 			}
 		}
+		// r144: the cause chain was only visible with --json.
+		for _, cause := range e.Causes {
+			_, _ = fmt.Fprintf(w, "  Caused by %s: %s\n", terminalSafe(cause.ExceptionType), terminalSafe(cause.Message))
+			if len(cause.Frames) > 0 {
+				f := cause.Frames[0]
+				_, _ = fmt.Fprintf(w, "    at %s (%s:%d)\n", terminalSafe(f.Function), terminalSafe(f.File), f.Line)
+			}
+		}
+		if e.CausesIncomplete {
+			_, _ = fmt.Fprintln(w, "  (cause chain truncated)")
+		}
+		renderIssueRuntimeLogs(w, e.RuntimeLogs)
 	}
 	if len(d.Releases) > 0 {
 		_, _ = fmt.Fprintln(w, "\nReleases:")
@@ -46,5 +69,24 @@ func renderIssueDetail(w io.Writer, d api.IssueDetail) {
 	}
 	if d.NextEventCursor != "" {
 		_, _ = fmt.Fprintf(w, "\nOlder events: --cursor %s (or --json for every field)\n", d.NextEventCursor)
+	}
+}
+
+// renderIssueRuntimeLogs prints a runtime occurrence's last log lines
+// (ADR-20261215205834).
+func renderIssueRuntimeLogs(w io.Writer, logs *api.IssueRuntimeLogs) {
+	if logs == nil {
+		return
+	}
+	switch logs.Status {
+	case api.IssueRuntimeLogsPending:
+		_, _ = fmt.Fprintln(w, "  Last log lines: waiting for the log archive (a few minutes after the failure)")
+	case api.IssueRuntimeLogsNone:
+		_, _ = fmt.Fprintln(w, "  Last log lines: none were archived")
+	default:
+		_, _ = fmt.Fprintln(w, "  Last log lines:")
+		for _, l := range logs.Lines {
+			_, _ = fmt.Fprintf(w, "    %s %-6s %s\n", l.At.UTC().Format("15:04:05.000"), l.Stream, terminalSafe(l.Line))
+		}
 	}
 }

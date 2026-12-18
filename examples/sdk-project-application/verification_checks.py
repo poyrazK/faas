@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 
 import httpx
-from faas_sdk import VerificationCheck, VerificationCheckResult
+from gregale import VerificationCheck, VerificationCheckResult
 
 
 def application_checks(target, application_url):

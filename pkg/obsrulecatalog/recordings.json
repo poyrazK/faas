@@ -3,10 +3,10 @@
   "fingerprint_algorithm": "promql_ast_v1",
   "sets": [
     {
-      "revision": "cb768e7409823f3e91dbf0b5b0170711c83c88fe7d8041278fda20a79f240e89",
+      "revision": "6d68c79f2f087b2901bd203afa16a1cad98217c32eebeeae813275d38944ec28",
       "expected": {
         "id": "gregale-core-v1",
-        "revision": "f7045beeeaa3b38d3bae8db7c98259223218a20b7f91d886447460c0af4d5d3e",
+        "revision": "963c824cef4f111a601c5357f84f2d7c54c387cc028351b65c67c9d277c56383",
         "files": [
           "faas.rules.yml"
         ],
@@ -675,6 +675,19 @@
             }
           },
           {
+            "id": "3ec430cfe190483d9b267275eed5db386822c0151d1361e4de529d9f1f711be6",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_object_storage",
+            "rule_name": "faas_object_storage_multipart_recovery:backend_waiting_for_slot_uploads",
+            "definition": {
+              "expression_hash": "6ff1ded647414dfcb20db33499b525fcb7a0316f3213f0a9d875ffaeee03c01d",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "c761aca0224fca7f59bee5de609ed4044f1fe7640d0ad61c93a44d600fbf0e01"
+            }
+          },
+          {
             "id": "3f88e3d47d491068ec48030c7748082b728330b10a66a7163772991a72378834",
             "file_name": "faas.rules.yml",
             "group_name": "faas_billing",
@@ -815,6 +828,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "84d1a440b0b000e70fd99b15e4826bec88de4bed0bc1e99ad4531b3cec70e8f4"
+            }
+          },
+          {
+            "id": "4f1e86e3abe648ddbcf990133c6778f4259c5eee8f65372ad486c3eeb9064b1e",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_billing",
+            "rule_name": "faas_request_telemetry_unaccounted_requests_1h",
+            "definition": {
+              "expression_hash": "4fa2f6f6151c00f3a5e044a90d64eafe8981e0e3e5cd230d56b827df3e918602",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "425c74b3f44b3591e14740a34b1969be76c267b9a0236a113de40c491c2de251"
             }
           },
           {
@@ -1429,6 +1455,19 @@
             }
           },
           {
+            "id": "a4f2b2df1bf3a4184ef99db58011f7c0afe7cb9d032250e3ddeb4cb8aa76bf87",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_object_storage",
+            "rule_name": "faas_object_storage_multipart_recovery:backend_due_uploads",
+            "definition": {
+              "expression_hash": "4695018cc9761cb75c811105be9261b84963c1752abe55ae1be86ae2671cc256",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "341991b82b78c3b6bf4f1624baf3c1bbeaf79e84d4d9c09e57bfd136fc2c8796"
+            }
+          },
+          {
             "id": "a8797963e43667aa558a33680e2c87a9bf04043757d353ef31795293f128dfeb",
             "file_name": "faas.rules.yml",
             "group_name": "faas_command_cron_admission",
@@ -1452,6 +1491,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "9fe3be00523ddebe55a176763af8b1175dffde4b442aac29e6e09b5f6f7299b9"
+            }
+          },
+          {
+            "id": "adc0873de41fc702da4b4e2a73801a10d1d9030067c8a5d4cccff35dd1f42459",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_billing",
+            "rule_name": "faas_request_telemetry_expected_requests_1h",
+            "definition": {
+              "expression_hash": "91c3cd3660db8afe75469d9f32d03b95aeb71ecc4338da327e3d53ae7ba00d12",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "fe1ad87a60c75a4f1a3cdc3400d91e81e8c3a43e73b65b43e3755ef503ad9280"
             }
           },
           {
@@ -1491,6 +1543,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "99b64a294c683e5846bcd5d903a8034f883606392195e2b4262e86de58f7f896"
+            }
+          },
+          {
+            "id": "b48918880788f32e2756ead268afc3944f2ee9f373ea98eb2d36a0b1899c471f",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_object_storage",
+            "rule_name": "faas_object_storage_multipart_recovery:backend_oldest_failure_seconds",
+            "definition": {
+              "expression_hash": "adf1f7a13125425cda8808835cf191a07e1e9f284254ce1734e09a0c4ebf7acf",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "9e909066c12b30efa0ce493b3a45e79754921c267ee11bf7d9b7df0705023900"
             }
           },
           {
@@ -1569,6 +1634,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "418b78bf495cba14a01f894a7f896f0d0ed550832a6d4d000848b996a58f3ab4"
+            }
+          },
+          {
+            "id": "bb9f8f865f162a2805d9d21d89d267b2dfb166d737544ae92f3f2384c83225f9",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_object_storage",
+            "rule_name": "faas_object_storage_multipart_recovery:backend_fresh_observer",
+            "definition": {
+              "expression_hash": "dbd07ec1bd1e991a43cc5aa23b3115bbbf87e4ac7c6116629e8ead64d195a7c6",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "2a7e8f9bff98b4a4a94be72ad7b145120da7da70c6882a91ff0b848a18cbea55"
             }
           },
           {
@@ -1712,6 +1790,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "b3234a764ad82c3dfce62a650d0a8bedf57c38c8bfe6028c5b8ff86fe56e02bc"
+            }
+          },
+          {
+            "id": "cc2f560aaa9a7b554e7bbb4e2c4985441c965b280c17c726844a828c58d13a0c",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_object_storage",
+            "rule_name": "faas_object_storage_multipart_recovery:backend_slot_busy",
+            "definition": {
+              "expression_hash": "bf53837973d1e7888a3b0ae32a15c0e506f59dbebeeeae509f8c77f74a2b458e",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "59891155848ddfa6f1b94622ee060dcb6396db2244571bf79144282324ca1eaf"
             }
           },
           {
@@ -1933,6 +2024,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "97aa86fa9ffde94f5aac54bc5e6c7618d839fdc7abdbd5abb1b8594f423f7444"
+            }
+          },
+          {
+            "id": "db9fd4689cac2625dce49a3ab1238ce112a3a3f565c153ee044d9c8a628c65f4",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_object_storage",
+            "rule_name": "faas_object_storage_multipart_recovery:backend_oldest_due_seconds",
+            "definition": {
+              "expression_hash": "647368518abd4c3af93c2b86b8acb5ea92c862317f956ec31c2572f4cd28d13c",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "b3c9183cfe18d5dd8f327a7219bff184ac02d5f18f66fc73417d9fb3518266ca"
             }
           },
           {
@@ -2197,8 +2301,8 @@
           }
         ]
       },
-      "alert_set_revision": "61516bdb8135de53a939168a95325c39b6b6b14468342691978d06359b75b7b2",
-      "alert_count": 585,
+      "alert_set_revision": "7a5aff7e8b647418e5061c0abe8b6259e7802b26f87c67e2bc2d8c019af2fc7f",
+      "alert_count": 598,
       "dependents": [
         {
           "rule_id": "0334e9dd652d8034eae35eed898be3ec03fb7548b2af3a4479360eee5f146041",
@@ -2947,6 +3051,10 @@
           ]
         },
         {
+          "rule_id": "3ec430cfe190483d9b267275eed5db386822c0151d1361e4de529d9f1f711be6",
+          "alerts": []
+        },
+        {
           "rule_id": "3f88e3d47d491068ec48030c7748082b728330b10a66a7163772991a72378834",
           "alerts": [
             {
@@ -3063,6 +3171,17 @@
               "file_name": "faas.rules.yml",
               "group_name": "faas_slo_monthly_alerts",
               "rule_name": "FaasMonthlyBuildSuccessBelowSLO"
+            }
+          ]
+        },
+        {
+          "rule_id": "4f1e86e3abe648ddbcf990133c6778f4259c5eee8f65372ad486c3eeb9064b1e",
+          "alerts": [
+            {
+              "id": "29f78ad066e9982b8141b268debe5f525bc3216fa670cc5b473382a630e673d7",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_billing",
+              "rule_name": "FaasRequestTelemetryUnaccounted"
             }
           ]
         },
@@ -3657,6 +3776,10 @@
           ]
         },
         {
+          "rule_id": "a4f2b2df1bf3a4184ef99db58011f7c0afe7cb9d032250e3ddeb4cb8aa76bf87",
+          "alerts": []
+        },
+        {
           "rule_id": "a8797963e43667aa558a33680e2c87a9bf04043757d353ef31795293f128dfeb",
           "alerts": [
             {
@@ -3709,6 +3832,17 @@
           ]
         },
         {
+          "rule_id": "adc0873de41fc702da4b4e2a73801a10d1d9030067c8a5d4cccff35dd1f42459",
+          "alerts": [
+            {
+              "id": "29f78ad066e9982b8141b268debe5f525bc3216fa670cc5b473382a630e673d7",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_billing",
+              "rule_name": "FaasRequestTelemetryUnaccounted"
+            }
+          ]
+        },
+        {
           "rule_id": "af091698ac0125fa0126a08253b20dc4787de868fd2f8480daf3a662d2aa12b2",
           "alerts": [
             {
@@ -3738,6 +3872,17 @@
         {
           "rule_id": "b2bbc212dfdda817c3f3e9e398fe55b8b5fae97f29acb294a2e72f78ba385aaa",
           "alerts": []
+        },
+        {
+          "rule_id": "b48918880788f32e2756ead268afc3944f2ee9f373ea98eb2d36a0b1899c471f",
+          "alerts": [
+            {
+              "id": "7a198b37495938160df1d3f7a076ee331858f991caf41e7577a2bdbfc51cf524",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_object_storage",
+              "rule_name": "FaasObjectStorageMultipartRecoveryRetryStalled"
+            }
+          ]
         },
         {
           "rule_id": "b4ec1d925dcf3a13f5891eeb4ed68941ad95d299b3d97fa7c768c723eb0ca4c3",
@@ -3813,6 +3958,23 @@
               "file_name": "faas.rules.yml",
               "group_name": "faas_compute_metrics_discovery",
               "rule_name": "FaasComputeMetricsScrapeCoverageLow"
+            }
+          ]
+        },
+        {
+          "rule_id": "bb9f8f865f162a2805d9d21d89d267b2dfb166d737544ae92f3f2384c83225f9",
+          "alerts": [
+            {
+              "id": "7a198b37495938160df1d3f7a076ee331858f991caf41e7577a2bdbfc51cf524",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_object_storage",
+              "rule_name": "FaasObjectStorageMultipartRecoveryRetryStalled"
+            },
+            {
+              "id": "da77b697ccab0c97fc91acbb1d7ada9ea1649c6e5d2225a5112ccb49771b698c",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_object_storage",
+              "rule_name": "FaasObjectStorageMultipartRecoveryBacklog"
             }
           ]
         },
@@ -4011,6 +4173,10 @@
         },
         {
           "rule_id": "cbcefd86728598d135ecb972cb8355613f7cc02700d540e7e8a1d6d8d129a332",
+          "alerts": []
+        },
+        {
+          "rule_id": "cc2f560aaa9a7b554e7bbb4e2c4985441c965b280c17c726844a828c58d13a0c",
           "alerts": []
         },
         {
@@ -4247,6 +4413,17 @@
         {
           "rule_id": "db2bf414b50e3a146f58686b18187041919bed067d0c397fd719edfd1d94aac1",
           "alerts": []
+        },
+        {
+          "rule_id": "db9fd4689cac2625dce49a3ab1238ce112a3a3f565c153ee044d9c8a628c65f4",
+          "alerts": [
+            {
+              "id": "da77b697ccab0c97fc91acbb1d7ada9ea1649c6e5d2225a5112ccb49771b698c",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_object_storage",
+              "rule_name": "FaasObjectStorageMultipartRecoveryBacklog"
+            }
+          ]
         },
         {
           "rule_id": "de533c58867d38b9fafde52467f32fb0bf8bac75cda843c0a97a22ca95ae63ca",
@@ -4642,10 +4819,10 @@
       ]
     },
     {
-      "revision": "a4d14403b0c63b4312d90eb2ddfb98fa9ee8c04c9ffcc1ddeaa683d954193473",
+      "revision": "77255b2480934f3844fec0cda3d7835a1a3df9fd8f6e0343a38ee068e1d04d93",
       "expected": {
         "id": "gregale-full-v1",
-        "revision": "d714f86b9dc888f4a8d0d12fdcf06696fbd2a5c67be6785f4a187ba29c511b0c",
+        "revision": "76c0a644da16c7a57a22a272d7f15f8a8e5f19706d0f1bc8306665694f8cca48",
         "files": [
           "bridge.rules.yml",
           "data_placement.yaml",
@@ -5318,6 +5495,19 @@
             }
           },
           {
+            "id": "3ec430cfe190483d9b267275eed5db386822c0151d1361e4de529d9f1f711be6",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_object_storage",
+            "rule_name": "faas_object_storage_multipart_recovery:backend_waiting_for_slot_uploads",
+            "definition": {
+              "expression_hash": "6ff1ded647414dfcb20db33499b525fcb7a0316f3213f0a9d875ffaeee03c01d",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "c761aca0224fca7f59bee5de609ed4044f1fe7640d0ad61c93a44d600fbf0e01"
+            }
+          },
+          {
             "id": "3f88e3d47d491068ec48030c7748082b728330b10a66a7163772991a72378834",
             "file_name": "faas.rules.yml",
             "group_name": "faas_billing",
@@ -5458,6 +5648,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "84d1a440b0b000e70fd99b15e4826bec88de4bed0bc1e99ad4531b3cec70e8f4"
+            }
+          },
+          {
+            "id": "4f1e86e3abe648ddbcf990133c6778f4259c5eee8f65372ad486c3eeb9064b1e",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_billing",
+            "rule_name": "faas_request_telemetry_unaccounted_requests_1h",
+            "definition": {
+              "expression_hash": "4fa2f6f6151c00f3a5e044a90d64eafe8981e0e3e5cd230d56b827df3e918602",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "425c74b3f44b3591e14740a34b1969be76c267b9a0236a113de40c491c2de251"
             }
           },
           {
@@ -6072,6 +6275,19 @@
             }
           },
           {
+            "id": "a4f2b2df1bf3a4184ef99db58011f7c0afe7cb9d032250e3ddeb4cb8aa76bf87",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_object_storage",
+            "rule_name": "faas_object_storage_multipart_recovery:backend_due_uploads",
+            "definition": {
+              "expression_hash": "4695018cc9761cb75c811105be9261b84963c1752abe55ae1be86ae2671cc256",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "341991b82b78c3b6bf4f1624baf3c1bbeaf79e84d4d9c09e57bfd136fc2c8796"
+            }
+          },
+          {
             "id": "a8797963e43667aa558a33680e2c87a9bf04043757d353ef31795293f128dfeb",
             "file_name": "faas.rules.yml",
             "group_name": "faas_command_cron_admission",
@@ -6095,6 +6311,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "9fe3be00523ddebe55a176763af8b1175dffde4b442aac29e6e09b5f6f7299b9"
+            }
+          },
+          {
+            "id": "adc0873de41fc702da4b4e2a73801a10d1d9030067c8a5d4cccff35dd1f42459",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_billing",
+            "rule_name": "faas_request_telemetry_expected_requests_1h",
+            "definition": {
+              "expression_hash": "91c3cd3660db8afe75469d9f32d03b95aeb71ecc4338da327e3d53ae7ba00d12",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "fe1ad87a60c75a4f1a3cdc3400d91e81e8c3a43e73b65b43e3755ef503ad9280"
             }
           },
           {
@@ -6134,6 +6363,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "99b64a294c683e5846bcd5d903a8034f883606392195e2b4262e86de58f7f896"
+            }
+          },
+          {
+            "id": "b48918880788f32e2756ead268afc3944f2ee9f373ea98eb2d36a0b1899c471f",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_object_storage",
+            "rule_name": "faas_object_storage_multipart_recovery:backend_oldest_failure_seconds",
+            "definition": {
+              "expression_hash": "adf1f7a13125425cda8808835cf191a07e1e9f284254ce1734e09a0c4ebf7acf",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "9e909066c12b30efa0ce493b3a45e79754921c267ee11bf7d9b7df0705023900"
             }
           },
           {
@@ -6212,6 +6454,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "418b78bf495cba14a01f894a7f896f0d0ed550832a6d4d000848b996a58f3ab4"
+            }
+          },
+          {
+            "id": "bb9f8f865f162a2805d9d21d89d267b2dfb166d737544ae92f3f2384c83225f9",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_object_storage",
+            "rule_name": "faas_object_storage_multipart_recovery:backend_fresh_observer",
+            "definition": {
+              "expression_hash": "dbd07ec1bd1e991a43cc5aa23b3115bbbf87e4ac7c6116629e8ead64d195a7c6",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "2a7e8f9bff98b4a4a94be72ad7b145120da7da70c6882a91ff0b848a18cbea55"
             }
           },
           {
@@ -6355,6 +6610,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "b3234a764ad82c3dfce62a650d0a8bedf57c38c8bfe6028c5b8ff86fe56e02bc"
+            }
+          },
+          {
+            "id": "cc2f560aaa9a7b554e7bbb4e2c4985441c965b280c17c726844a828c58d13a0c",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_object_storage",
+            "rule_name": "faas_object_storage_multipart_recovery:backend_slot_busy",
+            "definition": {
+              "expression_hash": "bf53837973d1e7888a3b0ae32a15c0e506f59dbebeeeae509f8c77f74a2b458e",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "59891155848ddfa6f1b94622ee060dcb6396db2244571bf79144282324ca1eaf"
             }
           },
           {
@@ -6576,6 +6844,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "97aa86fa9ffde94f5aac54bc5e6c7618d839fdc7abdbd5abb1b8594f423f7444"
+            }
+          },
+          {
+            "id": "db9fd4689cac2625dce49a3ab1238ce112a3a3f565c153ee044d9c8a628c65f4",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_object_storage",
+            "rule_name": "faas_object_storage_multipart_recovery:backend_oldest_due_seconds",
+            "definition": {
+              "expression_hash": "647368518abd4c3af93c2b86b8acb5ea92c862317f956ec31c2572f4cd28d13c",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "b3c9183cfe18d5dd8f327a7219bff184ac02d5f18f66fc73417d9fb3518266ca"
             }
           },
           {
@@ -6840,8 +7121,8 @@
           }
         ]
       },
-      "alert_set_revision": "da2ab1ca53ec929481c012de28fcac4fc25b133bfe6cadd9cf8d63cc58128571",
-      "alert_count": 610,
+      "alert_set_revision": "ce17ba25f9d156b1fc71d3f9049f716dd88343ab9ae58e261fe19bbd710f5c67",
+      "alert_count": 623,
       "dependents": [
         {
           "rule_id": "0334e9dd652d8034eae35eed898be3ec03fb7548b2af3a4479360eee5f146041",
@@ -7590,6 +7871,10 @@
           ]
         },
         {
+          "rule_id": "3ec430cfe190483d9b267275eed5db386822c0151d1361e4de529d9f1f711be6",
+          "alerts": []
+        },
+        {
           "rule_id": "3f88e3d47d491068ec48030c7748082b728330b10a66a7163772991a72378834",
           "alerts": [
             {
@@ -7706,6 +7991,17 @@
               "file_name": "faas.rules.yml",
               "group_name": "faas_slo_monthly_alerts",
               "rule_name": "FaasMonthlyBuildSuccessBelowSLO"
+            }
+          ]
+        },
+        {
+          "rule_id": "4f1e86e3abe648ddbcf990133c6778f4259c5eee8f65372ad486c3eeb9064b1e",
+          "alerts": [
+            {
+              "id": "29f78ad066e9982b8141b268debe5f525bc3216fa670cc5b473382a630e673d7",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_billing",
+              "rule_name": "FaasRequestTelemetryUnaccounted"
             }
           ]
         },
@@ -8300,6 +8596,10 @@
           ]
         },
         {
+          "rule_id": "a4f2b2df1bf3a4184ef99db58011f7c0afe7cb9d032250e3ddeb4cb8aa76bf87",
+          "alerts": []
+        },
+        {
           "rule_id": "a8797963e43667aa558a33680e2c87a9bf04043757d353ef31795293f128dfeb",
           "alerts": [
             {
@@ -8352,6 +8652,17 @@
           ]
         },
         {
+          "rule_id": "adc0873de41fc702da4b4e2a73801a10d1d9030067c8a5d4cccff35dd1f42459",
+          "alerts": [
+            {
+              "id": "29f78ad066e9982b8141b268debe5f525bc3216fa670cc5b473382a630e673d7",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_billing",
+              "rule_name": "FaasRequestTelemetryUnaccounted"
+            }
+          ]
+        },
+        {
           "rule_id": "af091698ac0125fa0126a08253b20dc4787de868fd2f8480daf3a662d2aa12b2",
           "alerts": [
             {
@@ -8381,6 +8692,17 @@
         {
           "rule_id": "b2bbc212dfdda817c3f3e9e398fe55b8b5fae97f29acb294a2e72f78ba385aaa",
           "alerts": []
+        },
+        {
+          "rule_id": "b48918880788f32e2756ead268afc3944f2ee9f373ea98eb2d36a0b1899c471f",
+          "alerts": [
+            {
+              "id": "7a198b37495938160df1d3f7a076ee331858f991caf41e7577a2bdbfc51cf524",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_object_storage",
+              "rule_name": "FaasObjectStorageMultipartRecoveryRetryStalled"
+            }
+          ]
         },
         {
           "rule_id": "b4ec1d925dcf3a13f5891eeb4ed68941ad95d299b3d97fa7c768c723eb0ca4c3",
@@ -8456,6 +8778,23 @@
               "file_name": "faas.rules.yml",
               "group_name": "faas_compute_metrics_discovery",
               "rule_name": "FaasComputeMetricsScrapeCoverageLow"
+            }
+          ]
+        },
+        {
+          "rule_id": "bb9f8f865f162a2805d9d21d89d267b2dfb166d737544ae92f3f2384c83225f9",
+          "alerts": [
+            {
+              "id": "7a198b37495938160df1d3f7a076ee331858f991caf41e7577a2bdbfc51cf524",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_object_storage",
+              "rule_name": "FaasObjectStorageMultipartRecoveryRetryStalled"
+            },
+            {
+              "id": "da77b697ccab0c97fc91acbb1d7ada9ea1649c6e5d2225a5112ccb49771b698c",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_object_storage",
+              "rule_name": "FaasObjectStorageMultipartRecoveryBacklog"
             }
           ]
         },
@@ -8654,6 +8993,10 @@
         },
         {
           "rule_id": "cbcefd86728598d135ecb972cb8355613f7cc02700d540e7e8a1d6d8d129a332",
+          "alerts": []
+        },
+        {
+          "rule_id": "cc2f560aaa9a7b554e7bbb4e2c4985441c965b280c17c726844a828c58d13a0c",
           "alerts": []
         },
         {
@@ -8890,6 +9233,17 @@
         {
           "rule_id": "db2bf414b50e3a146f58686b18187041919bed067d0c397fd719edfd1d94aac1",
           "alerts": []
+        },
+        {
+          "rule_id": "db9fd4689cac2625dce49a3ab1238ce112a3a3f565c153ee044d9c8a628c65f4",
+          "alerts": [
+            {
+              "id": "da77b697ccab0c97fc91acbb1d7ada9ea1649c6e5d2225a5112ccb49771b698c",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_object_storage",
+              "rule_name": "FaasObjectStorageMultipartRecoveryBacklog"
+            }
+          ]
         },
         {
           "rule_id": "de533c58867d38b9fafde52467f32fb0bf8bac75cda843c0a97a22ca95ae63ca",

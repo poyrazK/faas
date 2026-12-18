@@ -30,6 +30,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/onebox-faas/faas/cmd/gregale/templates"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apihostingreceipt"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/issues"
 	"github.com/onebox-faas/faas/pkg/postgresdiagnosis"
@@ -147,6 +148,9 @@ const (
 	deploymentStatusFailed     = "failed"
 	deploymentStatusCancelled  = "cancelled"
 	deploymentStatusSuperseded = "superseded"
+	// deploymentStatusBuilt ends a build-only deployment: a Compose base image
+	// other services build from, which nothing runs (ADR-20261209221722).
+	deploymentStatusBuilt = "built"
 
 	// streamEventError is the SSE event name emitted by the build
 	// log stream when the upstream closes (5xx mid-stream, network
@@ -1786,6 +1790,28 @@ func cliScalingPolicyPatchWithQueues(ctx context.Context, client interface {
 	if err != nil {
 		return nil, fmt.Errorf("read app before updating concurrency policy: %w", err)
 	}
+	policy := scalingPolicyFromApp(app)
+	if setOverflow {
+		policy.ConcurrencyOverflow = overflow
+	}
+	if setMaxQueueWait {
+		policy.MaxQueueWaitMS = maxQueueWaitMS
+	}
+	if setMaxQueueDepth {
+		policy.MaxQueueDepth = maxQueueDepth
+	}
+	if setWakeDepth {
+		policy.WakeMaxQueueDepth = wakeMaxQueueDepth
+	}
+	if setWakeWait {
+		policy.WakeMaxQueueWaitSeconds = wakeMaxQueueWaitSeconds
+	}
+	return policy, nil
+}
+
+// scalingPolicyFromApp copies the app's scaling policy, or the platform
+// default one, for a read-modify-write of some of its fields.
+func scalingPolicyFromApp(app api.AppResponse) *api.ScalingPolicy {
 	policy := &api.ScalingPolicy{
 		MinInstances:      app.MinInstances,
 		ScaleOutCooldownS: 5,
@@ -1803,22 +1829,7 @@ func cliScalingPolicyPatchWithQueues(ctx context.Context, client interface {
 	// scaling_policy JSON object omitted the mirrored field.
 	policy.MinInstances = app.MinInstances
 	fillScalingPolicyCooldowns(policy)
-	if setOverflow {
-		policy.ConcurrencyOverflow = overflow
-	}
-	if setMaxQueueWait {
-		policy.MaxQueueWaitMS = maxQueueWaitMS
-	}
-	if setMaxQueueDepth {
-		policy.MaxQueueDepth = maxQueueDepth
-	}
-	if setWakeDepth {
-		policy.WakeMaxQueueDepth = wakeMaxQueueDepth
-	}
-	if setWakeWait {
-		policy.WakeMaxQueueWaitSeconds = wakeMaxQueueWaitSeconds
-	}
-	return policy, nil
+	return policy
 }
 
 // errNegativePerInstanceConcurrency rejects --per-instance-concurrency
@@ -2251,6 +2262,10 @@ type deployExecution struct {
 	onProjectApply   func(api.ApplyResponse) error
 	skipProjectLink  bool // The guided session persists its own verified source context.
 	onQueued         func(api.DeploymentResponse)
+	onReceipt        func(*DeployReceipt) int
+	attemptID        string
+	onSessionSaved   func(string) error
+	resumeCommand    string
 	onSubmission     func(deploySubmission) error
 	onUploadSession  func(deployUploadIdentity) error
 	onSourceSync     func(time.Duration, error)
@@ -2496,6 +2511,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	idempotencyKey := fs.String("idempotency-key", "", "stable logical retry key for this deployment (optional)")
 	// Hosted MCP passes this only when retrying one approved upload commit.
 	resumeUploadID := fs.String("resume-upload-id", "", "require this existing resumable upload on retry")
+	firstDeployTarget := fs.String("first-deploy-target", "", "bind a hosted first deploy to a new or previously reviewed app identity")
 	// --secret-scan toggles the pkg/secretscan pre-pack pass that
 	// drops credential-shaped lines (Stripe live keys, GitHub PATs, AWS
 	// access keys, OpenAI, Anthropic, Google API, PEM private keys, and
@@ -2647,6 +2663,13 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		if *resumeUploadID == "" || *idempotencyKey == "" || *sourcePath == "" || *createOnly ||
 			*image != "" || *repo != "" || *simplePlan || *dryRun || *diff || *serverDiff || *explainFiles {
 			return printErr("Invalid upload retry", errors.New("--resume-upload-id requires a directory deploy with its original idempotency key"))
+		}
+	}
+	if explicit["first-deploy-target"] {
+		if (*firstDeployTarget != "new" && !api.ValidDeploymentResponseCheckID(*firstDeployTarget)) ||
+			*idempotencyKey == "" || !api.ValidAppSlug(*name) || *sourcePath == "" || !*app || *createOnly ||
+			*environment != "" || *image != "" || *repo != "" || *projectDeploy || *projectSlug != "" || existingApp {
+			return printErr("Invalid first deploy target", errors.New("first deploy target requires a named single-app directory deploy in the default scope with its original idempotency key"))
 		}
 	}
 	if explicit["postgres-pool-max"] {
@@ -3614,6 +3637,18 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			}
 		}
 	}
+	// Compose secrets declared with file: are read from the checkout and
+	// sent with the deploy, never inside the source (ADR-20261213183620).
+	var fileSecrets composeFileSecretSet
+	if sourceDir != "" && *image == "" {
+		var fileErr error
+		fileSecrets, fileErr = composeFileSecrets(sourceDir, deploySecrets)
+		if fileErr != nil {
+			return printErr("Could not read a Compose secret file", fileErr)
+		}
+		deploySecrets = append(deploySecrets, fileSecrets.pairs...)
+		execution.extraSourceExcludes = append(execution.extraSourceExcludes, fileSecrets.paths...)
+	}
 	if !api.ValidAppSlug(slug) {
 		problem := api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Invalid slug", "slug must be 3–40 chars, lowercase letters, digits, and hyphens")
@@ -4569,7 +4604,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 
 		var secretOwners projectSecretOwners
 		if len(deploySecrets) > 0 {
-			secretOwners = projectSecretOwnersFor(sourceDir, plan.Workloads)
+			secretOwners = fileSecrets.addTo(projectSecretOwnersFor(sourceDir, plan.Workloads))
 		}
 		plan = withProvidedEnvKeys(plan, deploySecrets, secretOwners)
 		if execution.projectPlan != nil && plan.CanApply {
@@ -4732,6 +4767,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	if err != nil {
 		return printErr("Manifest resource scope resolution failed", err)
 	}
+	if *firstDeployTarget != "" && scopeOrDefault(manifestScope) != api.DefaultEnvScope {
+		return printErr("Invalid first deploy target", errors.New("the manifest selects a scope outside the first deploy review"))
+	}
 	// The deploy session is written after the app is created or updated;
 	// prove it can be before changing anything remotely (#6625).
 	if !*createOnly {
@@ -4776,6 +4814,13 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		}
 		if execution.resolveApp != nil {
 			resolvedApp, err = execution.resolveApp(ctx, client, createReq)
+		} else if *firstDeployTarget == "new" {
+			resolvedApp, err = client.CreateApp(api.ContextWithIdempotencyKey(ctx, deployKey), createReq)
+		} else if *firstDeployTarget != "" {
+			resolvedApp, err = client.GetApp(ctx, slug)
+			if err == nil && !sameUUID(resolvedApp.ID, *firstDeployTarget) {
+				err = errors.New("app identity changed after the first deploy review")
+			}
 		} else {
 			// The simple plan's request-mode default describes a new app; on a
 			// redeploy it converted worker, service and job apps back to
@@ -4922,10 +4967,21 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	defer func() { _ = sessionLock.Close() }()
 	savedSession.addWarning(localSourceWarning)
+	savedSession.resumeOverride = execution.resumeCommand
+	if execution.attemptID != "" {
+		savedSession.record.AttemptID = execution.attemptID
+	} else if *firstDeployTarget != "" {
+		savedSession.record.AttemptID = api.HostedFirstDeployAttemptID(deployKey)
+	}
 	savedSession.record.SourceSHA256 = sourceSHA256
 	savedSession.record.SimpleAppPlan = newDeployReceipt(api.DeploymentResponse{}, nil, "", "", resolvedSimplePlan).SimpleAppPlan
 	if err := savedSession.save(); err != nil {
 		return printErr("Could not save deploy metadata", err)
+	}
+	if execution.onSessionSaved != nil {
+		if err := execution.onSessionSaved(savedSession.record.ID); err != nil {
+			return printErr("Could not link the saved deploy session", err)
+		}
 	}
 	if productionScope && !*noTriggers && *trafficPercent != 0 {
 		step, err := readDeployPostgresChanges(sourceDir)
@@ -5207,6 +5263,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 				}
 				receipt := newDeployReceipt(dep, prov, appURL, sourceSHA256, resolvedSimplePlan)
 				receipt.IssueSourceMaps = issueMaps
+				if execution.onReceipt != nil {
+					return execution.onReceipt(sessionDeployReceipt(ctx, receipt))
+				}
 				code := jsonOut(writeJSON(sessionDeployReceipt(ctx, receipt)))
 				return code
 			}
@@ -5360,7 +5419,7 @@ func validateDeploymentReason(reason string) error {
 }
 
 // rollbackValueFlags take a separate value argument, which is never the slug.
-var rollbackValueFlags = map[string]bool{"--to": true, "--expected-current": true, "--reason": true, "--timeout": true, "--poll-interval": true}
+var rollbackValueFlags = map[string]bool{"--cutover-within": true, "--traffic-window": true, "--health-timeout": true, "--stabilize-for": true, "--consecutive-successes": true, "--to": true, "--expected-current": true, "--from-promotion": true, "--from-incident": true, "--from-comparison": true, "--to-last-passing": true, "--reason": true, "--timeout": true, "--poll-interval": true, "--restore-plan-hash": true}
 
 // splitRollbackSlug takes the app from the one <slug> positional or --app,
 // wherever they appear, and returns the remaining flags in order. Rollback
@@ -5406,7 +5465,7 @@ func splitRollbackSlug(args []string) (string, []string, error) {
 	return merged[0], flags, nil
 }
 
-const rollbackUsage = "usage: gregale rollback <slug>|--app <slug> [--interactive] [--to <deployment_id|vN>] [--expected-current <deployment_id|vN>] [--reason TEXT] [--acknowledge-releases] [--restore-databases] [--wait|--no-wait] [--timeout 10m] [--poll-interval 2s] [--json]"
+const rollbackUsage = "usage: gregale rollback <slug>|--app <slug> [--interactive] [--to <deployment_id|vN>|--last-healthy] [--expected-current <deployment_id|vN>] [--cutover-within DURATION] [--progressive [--guard-regressions [--traffic-window 3m] [--undo-on-latency-failure]]] [--verify [--verify-before-cutover] [--undo-on-health-failure] [--verify-latency] [--verify-live-traffic [--undo-on-live-traffic-failure]]] [--reason TEXT] [--acknowledge-releases] [--restore-databases] [--restore-plan-hash <SHA256>] [--health-timeout 2m] [--stabilize-for 30s] [--consecutive-successes 3] [--wait|--wait-for-recovery|--no-wait] [--timeout 10m] [--poll-interval 2s] [--json]\n       gregale release rollback --from-promotion ATTEMPT_ID [--to-last-passing DEPLOYMENT_ID] [--app SLUG] [--reason TEXT] [--yes]\n       gregale release rollback --from-incident INCIDENT_ID [--app SLUG] [--reason TEXT] [--yes]\n       gregale release rollback --from-comparison COMPARISON_ID [--app SLUG] [--reason TEXT] [--yes]"
 
 // cmdRollback, cmdPark, cmdWake implement their eponymous routes.
 //
@@ -5418,6 +5477,21 @@ const rollbackUsage = "usage: gregale rollback <slug>|--app <slug> [--interactiv
 // superseded deployment. --json (top-level) emits the
 // DeploymentResponse on stdout for SDK / e2e consumers.
 func cmdRollback(args []string) int {
+	if len(args) > 0 && args[0] == "cancel" {
+		return cmdRollbackCancel(args[1:])
+	}
+	if len(args) > 0 && args[0] == "undo" {
+		return cmdRollbackUndo(args[1:])
+	}
+	if len(args) > 0 && (args[0] == "targets" || args[0] == "protect") {
+		return cmdRollbackTargets(args[0], args[1:])
+	}
+	if len(args) > 0 && (args[0] == "diagnose" || args[0] == "verify") {
+		return cmdRollbackVerification(args[0], args[1:])
+	}
+	if len(args) > 0 && args[0] == "check" {
+		return cmdRollbackCheck(args[1:])
+	}
 	if len(args) > 0 && args[0] == "status" {
 		return cmdRollbackStatus(args[1:])
 	}
@@ -5436,33 +5510,93 @@ func cmdRollback(args []string) int {
 	if slugErr != nil {
 		return printErr("Invalid rollback", slugErr)
 	}
-	if slug == "" {
-		// Prod hunt r38: `rollback` in a linked checkout printed only usage,
-		// while `deploy` there deploys the linked app.
-		slug = linkedAppForMissingSlug()
-	}
-	if slug == "" {
-		PrintUsage(os.Stderr, rollbackUsage, "rollback")
-		return 1
-	}
-	var to, current, reason string
+	var to, current, reason, fromPromotion, fromIncident, fromComparison, lastPassing string
+	lastPassingSet := false
+	lastHealthy, toSet := false, false
+	verify, beforeCutover, undoOnHealthFailure := false, false, false
+	var progressive, guardRegressions, verifyLiveTraffic, verifyLatency, undoOnLiveTrafficFailure, undoOnLatencyFailure, waitForRecovery bool
+	var cutoverWithin *int32
+	var trafficWindowSeconds int32
+	fromPromotionSet, fromIncidentSet, fromComparisonSet, yes := false, false, false, false
 	interactive := false
 	checked := false
 	acknowledgeReleases := false
 	restoreDatabases := false
+	var restorePlanHash *string
+	var healthPolicy *api.DatabaseSwitchHealthPolicy
 	timeoutSet := false
 	var err error
 	wait, noWait := false, false
 	timeout, interval := 10*time.Minute, 2*time.Second
 	for i := 0; i < len(rest); i++ {
 		a := rest[i] //nolint:gosec // G602: i starts at zero and the loop condition bounds it by len(rest).
+		toSet = toSet || a == "--to" || strings.HasPrefix(a, "--to=")
 		switch {
+		case a == "--last-healthy":
+			lastHealthy = true
+		case a == "--verify":
+			verify = true
+		case a == "--progressive":
+			progressive, verify, beforeCutover, verifyLiveTraffic, verifyLatency = true, true, true, true, true
+		case a == "--guard-regressions":
+			guardRegressions = true
+		case a == "--traffic-window" || strings.HasPrefix(a, "--traffic-window="):
+			_, value, inline := strings.Cut(a, "=")
+			if !inline && i+1 < len(rest) {
+				i++
+				value = rest[i]
+			}
+			if trafficWindowSeconds, err = parseRollbackTrafficWindow(value); err != nil {
+				return printErr("Invalid traffic window", err)
+			}
+		case a == "--verify-latency":
+			verifyLatency, verifyLiveTraffic = true, true
+		case a == "--verify-live-traffic":
+			verifyLiveTraffic = true
+		case a == "--wait-for-recovery":
+			waitForRecovery, wait = true, true
+		case a == "--undo-on-live-traffic-failure":
+			undoOnLiveTrafficFailure = true
+		case a == "--undo-on-latency-failure":
+			undoOnLatencyFailure = true
+		case a == "--undo-on-health-failure":
+			undoOnHealthFailure = true
+		case a == "--verify-before-cutover":
+			beforeCutover = true
+		case a == "--cutover-within" || strings.HasPrefix(a, "--cutover-within="):
+			_, value, inline := strings.Cut(a, "=")
+			if !inline && i+1 < len(rest) {
+				i++
+				value = rest[i]
+			}
+			if err := setCutoverWithin(&cutoverWithin, value); err != nil {
+				return printErr("Invalid cutover deadline", err)
+			}
 		case a == "--interactive":
 			interactive = true
 		case a == "--acknowledge-releases":
 			acknowledgeReleases = true
+		case a == "--health-timeout" || a == "--stabilize-for" || a == "--consecutive-successes" || strings.HasPrefix(a, "--health-timeout=") || strings.HasPrefix(a, "--stabilize-for=") || strings.HasPrefix(a, "--consecutive-successes="):
+			key, value, inline := strings.Cut(a, "=")
+			if !inline && i+1 < len(rest) {
+				i++
+				value = rest[i]
+			}
+			if err := setRollbackHealthFlag(&healthPolicy, key, value); err != nil {
+				return printErr("Invalid health policy", err)
+			}
 		case a == "--restore-databases":
 			restoreDatabases = true
+		case a == "--restore-plan-hash" || strings.HasPrefix(a, "--restore-plan-hash="):
+			_, value, inline := strings.Cut(a, "=")
+			if !inline && i+1 < len(rest) {
+				i++
+				value = rest[i]
+			}
+			if restorePlanHash != nil || !api.ValidRollbackPlanHash(value) {
+				return printErr("Invalid rollback", errors.New("--restore-plan-hash requires one lowercase SHA-256 digest from --restore-impact"))
+			}
+			restorePlanHash = &value
 		case a == "--to":
 			i++
 			if i >= len(rest) {
@@ -5475,7 +5609,7 @@ func cmdRollback(args []string) int {
 			wait = true
 		case a == "--no-wait":
 			noWait = true
-		case a == "--expected-current" || a == "--reason" || a == "--timeout" || a == "--poll-interval":
+		case a == "--expected-current" || a == "--from-promotion" || a == "--from-incident" || a == "--from-comparison" || a == "--to-last-passing" || a == "--reason" || a == "--timeout" || a == "--poll-interval":
 			i++
 			if i >= len(rest) {
 				return printErr("Missing value", fmt.Errorf("%s requires a value", a))
@@ -5485,6 +5619,16 @@ func cmdRollback(args []string) int {
 			case "--expected-current":
 				checked = true
 				current = value
+			case "--from-promotion":
+				fromPromotionSet = true
+				fromPromotion = value
+			case "--from-incident":
+				fromIncidentSet = true
+				fromIncident = value
+			case "--from-comparison":
+				fromComparisonSet, fromComparison = true, value
+			case "--to-last-passing":
+				lastPassingSet, lastPassing = true, value
 			case "--reason":
 				reason = value
 			case "--timeout":
@@ -5499,6 +5643,16 @@ func cmdRollback(args []string) int {
 		case strings.HasPrefix(a, "--expected-current="):
 			checked = true
 			current = strings.TrimPrefix(a, "--expected-current=")
+		case strings.HasPrefix(a, "--from-promotion="):
+			fromPromotionSet = true
+			fromPromotion = strings.TrimPrefix(a, "--from-promotion=")
+		case strings.HasPrefix(a, "--from-incident="):
+			fromIncidentSet = true
+			fromIncident = strings.TrimPrefix(a, "--from-incident=")
+		case strings.HasPrefix(a, "--from-comparison="):
+			fromComparisonSet, fromComparison = true, strings.TrimPrefix(a, "--from-comparison=")
+		case strings.HasPrefix(a, "--to-last-passing="):
+			lastPassingSet, lastPassing = true, strings.TrimPrefix(a, "--to-last-passing=")
 		case strings.HasPrefix(a, "--reason="):
 			reason = strings.TrimPrefix(a, "--reason=")
 		case strings.HasPrefix(a, "--timeout=") || strings.HasPrefix(a, "--poll-interval="):
@@ -5513,14 +5667,110 @@ func cmdRollback(args []string) int {
 				return printErr("Invalid duration", err)
 			}
 		case a == "--yes" || a == "-y":
-			// Accept the flag deploy uses so shared scripts do not fail here
-			// (issue #3362). It does not acknowledge release commands a
-			// rollback would cross; that takes --acknowledge-releases.
+			yes = true
 		case strings.HasPrefix(a, "-"):
 			return printErr("Unknown flag", fmt.Errorf("%q (rollback accepts --to <deployment|vN>)", a))
 		default:
 			return printErr("Unexpected argument", fmt.Errorf("%q (rollback takes one <slug>; pass the target with --to)", a))
 		}
+	}
+	if cutoverWithin != nil && (restoreDatabases || interactive || fromPromotionSet || fromIncidentSet || fromComparisonSet || !lastHealthy && (!validDeploymentRef(to) || !validDeploymentRef(current))) {
+		return printErr("Invalid rollback", errors.New("--cutover-within requires --last-healthy or an exact --to and --expected-current pair for a code rollback"))
+	}
+	if undoOnLatencyFailure && (!progressive || !guardRegressions) {
+		return printErr("Invalid rollback", errors.New("--undo-on-latency-failure requires --progressive and --guard-regressions"))
+	}
+	if waitForRecovery {
+		if noWait {
+			return printErr("Invalid rollback", errors.New("--wait-for-recovery cannot be combined with --no-wait"))
+		}
+		if !verifyLiveTraffic || !undoOnLiveTrafficFailure && !undoOnHealthFailure && !undoOnLatencyFailure {
+			return printErr("Invalid rollback", errors.New("--wait-for-recovery requires --verify-live-traffic and an automatic undo option"))
+		}
+		if !timeoutSet {
+			timeout = rollbackRecoveryTimeout
+		}
+	}
+	if guardRegressions && !progressive {
+		return printErr("Invalid rollback", errors.New("--guard-regressions requires --progressive"))
+	}
+	if !api.ValidRollbackTrafficWindow(trafficWindowSeconds, progressive, guardRegressions) {
+		return printErr("Invalid rollback", errors.New("--traffic-window requires --progressive and --guard-regressions"))
+	}
+	if progressive && !timeoutSet {
+		stageTimeout := api.RollbackTrafficStageTimeout
+		if trafficWindowSeconds != 0 {
+			stageTimeout = api.RollbackExtendedTrafficStageTimeout
+		}
+		timeout += 2 * stageTimeout
+	}
+	if undoOnLiveTrafficFailure && !verifyLiveTraffic {
+		return printErr("Invalid rollback", errors.New("--undo-on-live-traffic-failure requires --verify-live-traffic"))
+	}
+	if verifyLatency && !verify {
+		return printErr("Invalid rollback", errors.New("--verify-latency requires --verify"))
+	}
+	if verifyLiveTraffic && !verify {
+		return printErr("Invalid rollback", errors.New("--verify-live-traffic requires --verify"))
+	}
+	if undoOnHealthFailure && !verify {
+		return printErr("Invalid rollback", errors.New("--undo-on-health-failure requires --verify"))
+	}
+	if beforeCutover && !verify {
+		return printErr("Invalid rollback", errors.New("--verify-before-cutover requires --verify"))
+	}
+	if verify {
+		if restoreDatabases || interactive || fromPromotionSet || fromIncidentSet || fromComparisonSet || (!lastHealthy && (!validDeploymentRef(to) || !validDeploymentRef(current))) {
+			return printErr("Invalid rollback", errors.New("--verify requires --last-healthy or an exact --to and --expected-current pair for a code rollback"))
+		}
+		if healthPolicy == nil {
+			policy := api.DefaultDatabaseSwitchHealthPolicy()
+			healthPolicy = &policy
+		}
+	}
+	if healthPolicy != nil {
+		if !restoreDatabases && !verify {
+			return printErr("Invalid rollback", errors.New("health verification options require --restore-databases or --verify"))
+		}
+		if err := healthPolicy.Validate(); err != nil {
+			return printErr("Invalid health policy", err)
+		}
+	}
+	if restorePlanHash != nil && (!restoreDatabases || !acknowledgeReleases) {
+		return printErr("Invalid rollback", errors.New("--restore-plan-hash requires --restore-databases and --acknowledge-releases"))
+	}
+	if lastHealthy && (toSet || fromPromotionSet || fromIncidentSet || fromComparisonSet || lastPassingSet || interactive || restoreDatabases || acknowledgeReleases || yes || checked && !validDeploymentRef(current)) {
+		return printErr("Invalid rollback", errors.New("--last-healthy selects a checked code rollback and cannot be combined with another selector, release acknowledgement or database restore"))
+	}
+	if lastPassingSet && (!fromPromotionSet || fromIncidentSet || fromComparisonSet || !api.ValidDeploymentResponseCheckID(lastPassing)) {
+		return printErr("Invalid last passing rollback", errors.New("--to-last-passing requires an exact deployment ID and --from-promotion"))
+	}
+	if fromComparisonSet && (!api.ValidProductionReplayComparisonID(fromComparison) || fromPromotionSet || fromIncidentSet) {
+		return printErr("Invalid comparison rollback", errors.New("--from-comparison requires a comparison UUID as the only rollback evidence selector"))
+	}
+	if !fromIncidentSet && slug == "" {
+		slug = linkedAppForMissingSlug()
+		if slug == "" {
+			PrintUsage(os.Stderr, rollbackUsage, "rollback")
+			return 1
+		}
+	}
+	if fromIncidentSet {
+		if _, ok := api.RegressionIncidentKey(fromIncident); !ok {
+			return printErr("Invalid incident rollback", errors.New("--from-incident requires a production regression incident ID"))
+		}
+		if fromPromotionSet || checked || to != "" || interactive || restoreDatabases || acknowledgeReleases || noWait {
+			return printErr("Invalid incident rollback", errors.New("--from-incident selects the rollback pair and follows it through production verification"))
+		}
+	}
+	if fromPromotionSet || fromIncidentSet || fromComparisonSet {
+		if checked || to != "" || interactive || restoreDatabases || acknowledgeReleases || noWait {
+			return printErr("Invalid evidence rollback", errors.New("the evidence selects an exact pair and follows it through production verification"))
+		}
+		if err := validateRollbackFlags(false, "", "", "", wait, timeout, interval); err != nil {
+			return printErr("Invalid rollback", err)
+		}
+		return cmdRollbackFromEvidence(slug, fromPromotion, fromIncident, fromComparison, lastPassing, reason, yes, timeout, interval)
 	}
 	if interactive {
 		for i := 0; i < len(rest); i++ {
@@ -5544,6 +5794,20 @@ func cmdRollback(args []string) int {
 	if wait && noWait {
 		return printErr("Invalid rollback", errors.New("--wait and --no-wait are mutually exclusive"))
 	}
+	waitOptions := rollbackWaitOptions{wait: wait, recovery: waitForRecovery, interval: interval}
+	checkedRequest := api.RollbackRequest{
+		Reason: reason, LastHealthy: lastHealthy, CutoverWithinSeconds: cutoverWithin,
+		Verify: verify, VerifyBeforeCutover: beforeCutover, HealthPolicy: healthPolicy, UndoOnHealthFailure: undoOnHealthFailure,
+		Progressive: progressive, GuardRegressions: guardRegressions, TrafficWindowSeconds: trafficWindowSeconds,
+		VerifyLiveTraffic: verifyLiveTraffic, VerifyLatency: verifyLatency, UndoOnLiveTrafficFailure: undoOnLiveTrafficFailure,
+		UndoOnLatencyFailure: undoOnLatencyFailure,
+	}
+	if lastHealthy {
+		if err := validateRollbackFlags(false, "", "", "", wait, timeout, interval); err != nil {
+			return printErr("Invalid rollback", err)
+		}
+		return cmdCheckedRollback(slug, "", current, checkedRequest, false, timeout, waitOptions)
+	}
 	if err := validateRollbackFlags(checked, to, current, reason, wait, timeout, interval); err != nil {
 		return printErr("Invalid rollback", err)
 	}
@@ -5554,10 +5818,10 @@ func cmdRollback(args []string) int {
 		if !timeoutSet {
 			timeout = databaseSwitchDefaultTimeout
 		}
-		return cmdRollbackRestoreDatabases(slug, to, acknowledgeReleases, noWait, timeout, interval)
+		return cmdRollbackRestoreDatabases(slug, to, restorePlanHash, healthPolicy, acknowledgeReleases, noWait, timeout, interval)
 	}
 	if current != "" {
-		return cmdCheckedRollback(slug, to, current, reason, acknowledgeReleases, wait, timeout, interval)
+		return cmdCheckedRollback(slug, to, current, checkedRequest, acknowledgeReleases, timeout, waitOptions)
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -5917,9 +6181,16 @@ type TrafficPromotionReceipt struct {
 // performs the atomic sibling rebalance, audit write, and gateway notification.
 func cmdTrafficPromote(args []string) int {
 	fs := newFlagSet("traffic promote", flag.ContinueOnError)
+	fromPR := fs.String("from-pr", "", "review the staged candidate from a GitHub pull request URL")
+	fromRoute := fs.String("from-preview-comparison", "", "review the exact candidate and route check from a saved comparison")
+	path := fs.String("path", "", "confirm the original GET path from the saved comparison")
+	rollout := fs.String("rollout", "", "use the balanced preset from a saved preview comparison")
+	resume := fs.String("resume", "", "resume the original pull request promotion plan")
+	yes := fs.Bool("yes", false, "confirm the reviewed pull request promotion")
 	app := fs.String("app", "", "app slug; only needed to resolve a vN revision outside a linked project")
 	deployment := fs.String("deployment", "", "deployment id or vN revision to promote to 100% production traffic")
 	ifServing := fs.String("if-serving", "", "promote only if this deployment id or vN revision still serves 100% of production traffic")
+	verifyProduction := fs.Bool("verify-production", false, "verify the exact release on its canonical production URL after promotion")
 	requireBindings := fs.Bool("require-bindings", false, "require the server to enforce a fresh bindings check before promoting")
 	maxAge := fs.Duration("max-verification-age", api.DefaultBindingVerificationAge, "maximum binding verification age (requires --require-bindings)")
 	allowUnsupported := fs.Bool("allow-unsupported", false, "waive unsupported queue/outbound probes (requires --require-bindings)")
@@ -5941,6 +6212,27 @@ func cmdTrafficPromote(args []string) int {
 	}
 	if rejectUnexpectedFlagArgs(fs) {
 		return 1
+	}
+	prMode := false
+	fs.Visit(func(f *flag.Flag) {
+		prMode = prMode || f.Name == "from-pr" || f.Name == "resume" || f.Name == "from-preview-comparison" || f.Name == "path" || f.Name == "rollout"
+	})
+	if prMode {
+		compatible := slug == ""
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "from-pr", "from-preview-comparison", "path", "rollout", "resume", "app", "yes", "verify-production":
+			default:
+				compatible = false
+			}
+		})
+		if !compatible {
+			return printErr("Invalid pull request promotion options", errors.New("use --from-pr with --app or --resume with the original plan ID"))
+		}
+		return cmdPullRequestPromotion(*app, *fromPR, *fromRoute, *path, *rollout, *resume, *yes)
+	}
+	if *yes {
+		return printErr("Invalid promotion options", errors.New("--yes confirms a promotion reviewed with --from-pr"))
 	}
 	slug, err := leadingDeploymentID(slug, deployment)
 	if err != nil {
@@ -5975,6 +6267,9 @@ func cmdTrafficPromote(args []string) int {
 	fs.Visit(func(f *flag.Flag) { removalPolicySet = removalPolicySet || strings.HasPrefix(f.Name, "route-") })
 	if removalPolicySet && (*removalMode != "report" && *removalMode != "enforce" || !validCLISlug(*app) || !ifServingSet || *removalAge <= 0 || *removalAge > 72*time.Hour) {
 		return printErr("Invalid removal gate options", errors.New("use --route-removal-mode report|enforce with --app, --if-serving and an evidence age of at most 72h"))
+	}
+	if *verifyProduction && (!validCLISlug(*app) || !ifServingSet || *at != "" || *releaseNotify != "" || *requireBindings || removalPolicySet) {
+		return printErr("Invalid --verify-production", errors.New("use --app and --if-serving for an immediate guarded promotion"))
 	}
 	var removalEvidence routeRemovalGateEvidence
 	if removalPolicySet {
@@ -6019,6 +6314,23 @@ func cmdTrafficPromote(args []string) int {
 	}
 	if current.Status != statusLive {
 		return printErr("Traffic promote failed", fmt.Errorf("deployment %s is %s; only live deployments can be promoted", deploymentLabel(current), current.Status))
+	}
+	if staged := apihostingreceipt.StagedDeploymentResponse(current); current.TrafficPercent < 100 &&
+		staged != nil && staged.BrowserCheckRequired && !staged.BrowserCheck.PassedFor(current.CommitSHA, current.ID) {
+		return printErr("Traffic promote failed", api.NewProblem(http.StatusConflict, "staged_browser_check_required", "Staged release needs a passing browser check", staged.BrowserCheckDetail()))
+	}
+	if *verifyProduction {
+		if current.ID != deploymentID || current.AppID != servingDeployment.AppID {
+			return printErr("Invalid production target", errors.New("candidate and predecessor must be releases of the same app"))
+		}
+		appInfo, err := client.GetApp(ctx, *app)
+		if err != nil {
+			return printErr("Could not read production app", err)
+		}
+		if appInfo.ID != current.AppID || !appInfo.SupportsProductionServingVerification() {
+			return printErr("Invalid production target", errors.New("verification requires this app's public HTTP production release"))
+		}
+		return promoteAndVerifyProduction(ctx, client, *app, current, servingID)
 	}
 	var removalGate *routeRemovalGateReport
 	if removalPolicySet {
@@ -6257,7 +6569,7 @@ func explicitAppFlag(fs *flag.FlagSet) bool {
 // cmdTraffic dispatches the implemented traffic leaves.
 func cmdTraffic(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale release traffic <set|promote|status|rollback> [args]", "traffic")
+		PrintUsage(os.Stderr, "usage: gregale release traffic <set|promote|verify|status|rollback> [args]", "traffic")
 		return 1
 	}
 	switch args[0] {
@@ -6265,12 +6577,14 @@ func cmdTraffic(args []string) int {
 		return cmdTrafficSet(args[1:])
 	case "promote":
 		return cmdTrafficPromote(args[1:])
+	case "verify":
+		return cmdTrafficVerify(args[1:])
 	case "status":
 		return cmdTrafficStatus(args[1:])
 	case "rollback":
 		return cmdTrafficRollback(args[1:])
 	default:
-		PrintUsage(os.Stderr, "usage: gregale release traffic <set|promote|status|rollback> [args]", "traffic")
+		PrintUsage(os.Stderr, "usage: gregale release traffic <set|promote|verify|status|rollback> [args]", "traffic")
 		return 1
 	}
 }
@@ -6533,8 +6847,8 @@ func cmdCrons(args []string) int {
 		command := fs.String("command", "", "executable for a deployment-attached command cron")
 		commandArgs := registerJobsMultiFlag(fs, "arg", "append one command argument; repeat as needed")
 		commandShell := fs.Bool("shell", false, "run --command as a shell string (requires exactly one string and no --arg flags)")
-		timeoutSeconds := fs.Int("timeout-seconds", 0, "command timeout in seconds (default: 600; command crons only)")
-		maxOutputBytes := fs.Int("max-output-bytes", 0, "maximum captured output bytes (default: 1048576; command crons only)")
+		timeoutSeconds := fs.Int("timeout-seconds", 0, fmt.Sprintf("command timeout in seconds (default: %d; command crons only)", api.CronCommandDefaultTimeoutSeconds))
+		maxOutputBytes := fs.Int("max-output-bytes", 0, fmt.Sprintf("maximum captured output bytes (default: %d; command crons only)", api.CronCommandDefaultMaxOutputBytes))
 		timezone := fs.String("timezone", "", "IANA timezone (defaults to UTC)")
 		skipIfRunning := fs.Bool("skip-if-running", false, "skip a scheduled fire while the previous cron run is active")
 		schedulePolicyJSON := fs.String("schedule-policy", "", "versioned schedule policy as JSON")
@@ -6581,6 +6895,7 @@ func cmdCrons(args []string) int {
 		}
 		pathSet := false
 		retryFlagsSet := false
+		badLimit := ""
 		fs.Visit(func(f *flag.Flag) {
 			if f.Name == "path" {
 				pathSet = true
@@ -6588,7 +6903,18 @@ func cmdCrons(args []string) int {
 			if f.Name == "retry-max" || f.Name == "retry-backoff-seconds" {
 				retryFlagsSet = true
 			}
+			// Prod hunt r97: an explicit 0 silently became the 600-second default.
+			if f.Name == "timeout-seconds" && *timeoutSeconds <= 0 {
+				badLimit = fmt.Sprintf("--timeout-seconds must be at least 1; omit it for the %d-second default", api.CronCommandDefaultTimeoutSeconds)
+			}
+			if f.Name == "max-output-bytes" && *maxOutputBytes <= 0 {
+				badLimit = fmt.Sprintf("--max-output-bytes must be at least 1; omit it for the %d-byte default", api.CronCommandDefaultMaxOutputBytes)
+			}
 		})
+		if badLimit != "" {
+			fmt.Fprintln(os.Stderr, badLimit)
+			return 1
+		}
 		if *command != "" && pathSet {
 			fmt.Fprintln(os.Stderr, "--path and --command are mutually exclusive")
 			return 1
@@ -6964,7 +7290,7 @@ func cmdKeys(args []string) int {
 		fs := newFlagSet("keys add", flag.ContinueOnError)
 		scopesCSV := fs.String("scopes", "", "comma-separated API key scopes (default: admin)")
 		projectsCSV := fs.String("projects", "", "limit an agent key to these projects, comma-separated slugs")
-		approvalsCSV := fs.String("approvals", "", "kinds of action an agent key must have a person approve: delete,production,credentials,billing, all or none (default all)")
+		approvalsCSV := fs.String("approvals", "", "kinds of action an agent key must have a person approve: delete,production,credentials,billing,undo, all or none (default: the account's, billing only unless changed)")
 		expires := fs.Duration("expires", 0, "expire the key after this long, e.g. 2h or 720h (default: the key's full lifetime)")
 		agentKey := fs.Bool("agent", false, "a key for a coding agent: adds the agent scope, so risky requests need a person's approval and always-on cost is held to the agent's budget (default scopes: "+strings.Join(agentKeyDefaultScopes, ",")+")")
 		if err := fs.Parse(flags); err != nil {
@@ -7286,10 +7612,10 @@ func cmdUsageList(args []string) int {
 		// trailing column is noise.
 		if u.TXBytes > 0 || u.NetTxBytes > 0 {
 			_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f · %s\n",
-				appLabel(slugs, u.AppID), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds), usageTrafficCell(u.TXBytes, u.NetTxBytes))
+				usageAppLabel(slugs, u), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds), usageTrafficCell(u.TXBytes, u.NetTxBytes))
 			continue
 		}
-		_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f\n", appLabel(slugs, u.AppID), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds))
+		_, _ = fmt.Fprintf(osStdout, "%s — %d · %.3f\n", usageAppLabel(slugs, u), u.Requests, api.GBHoursFromMBSeconds(u.MBSeconds))
 	}
 	_, _ = fmt.Fprintf(osStdout, "Total: %.3f GB-hours across %d apps\n", api.GBHoursFromMBSeconds(totalMBSeconds), len(rows))
 	_, _ = fmt.Fprintf(osStdout, "Plan allowance: included %d GB-h this month, shared by every app\n", rows[0].IncludedGBHours)
@@ -7453,6 +7779,16 @@ func renderUsageSummary(w io.Writer, s api.UsageSummaryResponse) {
 			s.Executions.Failed, s.Executions.Cancelled)
 		_, _ = fmt.Fprintf(w, "  %-*s %d ms wall / %d ms CPU\n",
 			labelWidth, "Run compute:", s.Executions.WallTimeMS, s.Executions.CPUTimeMS)
+	}
+	// ADR-20261214155209 amendment 1: sandbox running time, billed (part
+	// of Used) or, in shadow mode, what would have been.
+	if sb := s.Sandboxes; sb != nil {
+		if sb.GBHours > 0 {
+			_, _ = fmt.Fprintf(w, "  %-*s %.3f GB-hours across %d sessions (in Used)\n", labelWidth, "Sandboxes:", sb.GBHours, sb.Sessions)
+		}
+		if sb.ShadowGBHours > 0 {
+			_, _ = fmt.Fprintf(w, "  %-*s %.3f GB-hours would have been billed (not billed)\n", labelWidth, "Sandboxes:", sb.ShadowGBHours)
+		}
 	}
 	if s.EgressBillingMode != "" {
 		_, _ = fmt.Fprintf(w, "  %-*s %s\n", labelWidth, "Egress mode:", s.EgressBillingMode)
@@ -7838,6 +8174,9 @@ func cmdLogs(args []string) int {
 }
 
 func cmdLogsWithPreviewContext(args []string, viewPreview *logQueryPreviewView) int {
+	if isRuntimeExportCommand(args) {
+		return cmdLogsExport(args[1:])
+	}
 	if len(args) > 0 && args[0] == "defaults" {
 		return cmdLogsDefaults(args[1:])
 	}
@@ -9091,6 +9430,9 @@ func terminalExitForDeploymentWithFailureContext(ctx context.Context, c *Client,
 	case deploymentStatusSuperseded:
 		PrintWarn(osStderr, "deployment %s was superseded by a newer deployment before it went live", d.ID)
 		return 2
+	case deploymentStatusBuilt:
+		PrintOK(osStderr, "deployment %s built its image for the services that build from it; nothing runs it", d.ID)
+		return 0
 	}
 	// The SSE terminal frame can carry only the lifecycle status; a failed
 	// build then printed "Deploy failed: build exited 1" without the

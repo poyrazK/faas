@@ -58,6 +58,11 @@ func invocationFixture() api.Invocation {
 func TestCmdInvocationsGet_HappyPath(t *testing.T) {
 	inv := invocationFixture()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The app list names the invocation's app by slug (prod hunt r98).
+		if r.URL.Path == "/v1/apps" {
+			_ = json.NewEncoder(w).Encode([]api.AppResponse{{ID: inv.AppID, Slug: "charge-app"}})
+			return
+		}
 		if r.URL.Path != "/v1/invocations/"+inv.ID {
 			t.Errorf("path = %q, want /v1/invocations/%s", r.URL.Path, inv.ID)
 		}
@@ -76,7 +81,7 @@ func TestCmdInvocationsGet_HappyPath(t *testing.T) {
 	out := stdout.String()
 	for _, want := range []string{
 		"Invocation:", inv.ID,
-		"App:", "my-app",
+		"App:        charge-app (my-app)",
 		"Source:", "async_invoke",
 		"State:", "completed",
 		"Method:", "POST",

@@ -116,9 +116,10 @@ func isRegularFile(fsys fs.FS, name string) bool {
 }
 
 // goCommandForBuild keeps a Go command only for a Railpack source build: a
-// Dockerfile or a prebuilt image decides its own binary.
-func goCommandForBuild(command, dockerfile, image string) string {
-	if dockerfile != "" || image != "" {
+// Dockerfile, an inline one (ADR-20261207190000) or a prebuilt image decides
+// its own binary.
+func goCommandForBuild(command, dockerfile, image string, options *api.DockerfileBuildOptions) string {
+	if dockerfile != "" || image != "" || options.InlineDockerfile() != "" {
 		return ""
 	}
 	return command

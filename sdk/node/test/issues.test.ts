@@ -263,3 +263,26 @@ test('new captures and explicit flushes respect the retry delay after a server f
   assert.equal(attempts, 1);
   assert.equal(await reporter.close(0), false);
 });
+
+test('without a token the reporter authenticates with the gregale:issues workload token', async () => {
+  const auth: string[] = [];
+  let minted = 0;
+  const fetchImpl = (async (url: string | URL | Request, options?: RequestInit) => {
+    const target = new URL(String(url));
+    if (target.hostname === '127.0.0.1') {
+      assert.equal(target.searchParams.get('audience'), 'gregale:issues');
+      minted++;
+      return new Response(JSON.stringify({access_token:`jwt-${minted}`,expires_in:300}),{status:200});
+    }
+    auth.push(new Headers(options?.headers).get('Authorization') ?? '');
+    return new Response('{}',{status:auth.length === 1 ? 401 : 202});
+  }) as typeof fetch;
+  const reporter = createIssueReporter({baseURL:'https://api.gregale.dev',app:'exports',identityEndpoint:'http://127.0.0.1:9/token',fetch:fetchImpl});
+  assert.ok(reporter.captureException(new Error('failure')));
+  assert.equal(await reporter.close(), true);
+  assert.deepEqual(auth, ['Bearer jwt-1','Bearer jwt-2']);
+});
+
+test('a static token must be an issue ingest token', () => {
+  assert.throws(() => createIssueReporter({baseURL:'https://api.gregale.dev',app:'exports',token:'sk_live_x'}), /issue ingest token/);
+});

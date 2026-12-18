@@ -304,7 +304,9 @@ func (h *Handler) serveEdgeAnswer(w http.ResponseWriter, r *http.Request, app Ap
 // edgeHealthPath reports whether path is the app's health path and the
 // gateway, not the app, answers it.
 func (h *Handler) edgeHealthPath(r *http.Request, app App, path string) bool {
-	return path == normalizeHealthPath(app.HealthPath) && !app.HealthPathWakes && !h.authorizedDeploymentSmoke(r, app)
+	probeApp, _ := r.Context().Value(servingProbeAppKey{}).(string)
+	return path == normalizeHealthPath(app.HealthPath) && !app.HealthPathWakes &&
+		(probeApp == "" || probeApp != app.ID) && !h.authorizedDeploymentSmoke(r, app)
 }
 
 // answersHealthAtEdge reports whether serveGatedEdgeAnswer will answer this

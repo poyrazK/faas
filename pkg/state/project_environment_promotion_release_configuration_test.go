@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"filippo.io/age"
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -46,7 +47,7 @@ func newPromotionSnapshotFixtureNamed(t *testing.T, store Store, empty bool, pre
 	}
 	f.account, err = store.CreateAccount(ctx, prefix+"@example.test", plan)
 	requirePromotionSnapshot(t, err)
-	f.project, err = store.CreateProject(ctx, Project{AccountID: f.account.ID, Slug: prefix})
+	f.project, err = store.CreateProject(ctx, Project{ID: uuid.NewString(), AccountID: f.account.ID, Slug: prefix})
 	requirePromotionSnapshot(t, err)
 	_, err = store.CreateProjectEnvironment(ctx, ProjectEnvironment{AccountID: f.account.ID, ProjectID: f.project.ID, Slug: "staging"})
 	requirePromotionSnapshot(t, err)

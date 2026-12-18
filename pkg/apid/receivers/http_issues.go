@@ -53,6 +53,8 @@ func (a *appErrorsReceiver) RecordHTTPIssue(ctx context.Context, req *apidpb.Inc
 	switch outcome {
 	case httpIssueDuplicate:
 		result = "duplicate"
+	case httpIssueAttached:
+		result = "attached_exception"
 	case httpIssueSkipped:
 		result = "retry_skipped"
 	}
@@ -81,6 +83,10 @@ const (
 	httpIssueSkipped httpIssueOutcome = iota
 	httpIssueAccepted
 	httpIssueDuplicate
+	// httpIssueAttached: the app's SDK already reported an exception for the
+	// same request, so the response joins that issue instead of opening an
+	// HTTP one.
+	httpIssueAttached
 )
 
 // recordHTTPIssue distinguishes a deliberate skip, an accepted occurrence,
@@ -126,7 +132,7 @@ func recordHTTPIssue(ctx context.Context, store AppErrorsStore, req *apidpb.Incr
 	if eventID == "" {
 		eventID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("http:"+req.GetDeploymentId()+":"+requestID)).String()
 	}
-	event := api.IssueEvent{EventID: eventID, OccurredAt: time.UnixMilli(req.GetReceivedAtUnixMs()).UTC(), ExceptionType: req.GetErrorClass(), Message: req.GetSampleMessage(), Route: req.GetRouteTemplate(), HTTPStatus: int(req.GetHttpStatus()), RequestID: requestID, SourceKind: "http", FingerprintOverride: req.GetFingerprint()}
+	event := api.IssueEvent{EventID: eventID, OccurredAt: time.UnixMilli(req.GetReceivedAtUnixMs()).UTC(), ExceptionType: req.GetErrorClass(), Message: req.GetSampleMessage(), Route: req.GetRouteTemplate(), HTTPStatus: int(req.GetHttpStatus()), RequestID: requestID, SourceKind: "http", GroupingStrategy: issues.HTTPStatusStrategy}
 	count := max(int64(1), req.GetCount())
 	if count > api.IssueHTTPBatchMaxCount {
 		return httpIssueSkipped, state.ErrInvalidArgument
@@ -152,12 +158,15 @@ func recordHTTPIssue(ctx context.Context, store AppErrorsStore, req *apidpb.Incr
 		raw, _ := json.Marshal(req.GetIssueTimeBuckets())
 		digest = fmt.Sprintf("%x", sha256.Sum256(append([]byte(digest+":"), raw...)))
 	}
-	out, err := st.RecordIssue(ctx, state.RecordIssueParams{Credential: state.IssueCredential{AccountID: req.GetAccountId(), AppID: req.GetAppId(), DeploymentID: req.GetDeploymentId(), Environment: "application"}, Event: normalized, Fingerprint: fp, Title: title, PayloadHash: digest, GroupingVersion: issues.GroupingVersion, OccurrenceCount: count, TimeBuckets: buckets, Limits: lim, Now: now, EnforceResourcePolicy: true})
+	out, err := st.RecordIssue(ctx, state.RecordIssueParams{Credential: state.IssueCredential{AccountID: req.GetAccountId(), AppID: req.GetAppId(), DeploymentID: req.GetDeploymentId(), Environment: "application"}, Event: normalized, Fingerprint: fp, Title: title, PayloadHash: digest, GroupingVersion: issues.GroupingVersionFor(normalized), OccurrenceCount: count, TimeBuckets: buckets, Limits: lim, Now: now, EnforceResourcePolicy: true})
 	if err != nil {
 		return httpIssueSkipped, err
 	}
 	if out.Duplicate {
 		return httpIssueDuplicate, nil
+	}
+	if out.AttachedToException {
+		return httpIssueAttached, nil
 	}
 	return httpIssueAccepted, nil
 }

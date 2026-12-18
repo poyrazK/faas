@@ -42,6 +42,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`build`](#build) | Inspect builds, their provenance and SBOMs |
 | [`github`](#github) | Connect GitHub and bind apps to repositories |
 | [`registry`](#registry) | Manage registry credentials, signing keys and published images |
+| [`test`](#test) | Run scenario suites, lifecycle checks, load tests and chaos |
 | [`app`](#app) | Inspect, change, scale and operate apps |
 | [`invocation`](#invocation) | Run apps and functions, inspect calls and wait for results |
 | [`function`](#function) | Generate typed clients for calls between a project&#39;s functions |
@@ -50,8 +51,11 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`domain`](#domain) | Manage custom domains |
 | [`edge`](#edge) | Manage edge rules, rule lists, caching and CORS |
 | [`postgres`](#postgres) | Create, attach and restore managed PostgreSQL databases |
+| [`redis`](#redis) | Create and bind Redis-compatible caches (Valkey) |
 | [`bucket`](#bucket) | Manage object storage buckets |
 | [`export`](#export) | Verify and compare saved JSON Lines exports offline |
+| [`data-api`](#data-api) | Generate an API from a PostgreSQL schema |
+| [`ai`](#ai) | Configure the AI gateway |
 | [`realtime`](#realtime) | Manage realtime endpoints, channels and connections |
 | [`cron`](#cron) | Schedule requests and commands |
 | [`job`](#job) | Manage jobs that run to completion |
@@ -73,13 +77,22 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 
 Get your first app live with a few guided prompts
 
-`gregale start [path]`
+`gregale start [path] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--name <SLUG>` | review a new app from one unlinked HTTP source directory |  |
+| `--resume <RUN_ID>` | continue the reviewed first deploy |  |
+| `--yes` | apply the reviewed run or retry its unchanged submission |  |
+| `--check-path <PATH>` | test an app-relative GET on the accepted deployment |  |
 
 Examples:
 
 ```sh
 gregale start
 gregale start ./my-api
+gregale --non-interactive --json start ./my-api --name my-api
+gregale --non-interactive --json start --resume RUN_ID --yes
 ```
 
 
@@ -106,7 +119,7 @@ Scaffold a project from a built-in template
 
 | Flag | Meaning | |
 |---|---|---|
-| `--template <NAME>` | template name (required unless --agents) | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` |
+| `--template <NAME>` | template name (required unless --agents) | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` · `web-watch` |
 | `--path <DIR>` | target directory (required unless --agents, which defaults to .) |  |
 | `--deploy` | deploy after scaffolding |  |
 | `--name <SLUG>` | app slug used with --deploy, or the app --agents deploys (default: the linked app, else the directory name) |  |
@@ -129,7 +142,7 @@ gregale init --agents --name my-api
 
 Deploy an app, function, or project
 
-`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--event-fixtures <PATH>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--max-event-loss <N>] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
+`gregale deploy [<subcommand>] [--atomic] [--add-services] [--verify] [--workers] [--stabilize] [--progressive] [--worker-health] [--migrate] [--release-secrets-file <PATH>] [--release-secrets-request-id <ID>] [--config-file <PATH>] [--image <REF>] [--docker-config <PATH>] [--local-image <NAME>] [--boot] [--boot-env-file <FILE>] [--image-archive <PATH>] [--local-images] [--tarball <PATH>] [--path <DIR>] [--source <auto|head|worktree>] [--worktree] [--anonymous] [--repo <OWNER/NAME>] [--repository <OWNER/NAME>] [--install-id <N>] [--production-branch <BRANCH>] [--ref <REF>] [--source-branch <BRANCH>] [--github] [--pinned-sha <SHA>] [--pin-action] [--template <NAME>] [--dockerfile] [--issue-source-maps <PATH>] [--issue-source-map-directory <PATH>] [--runtime <RUNTIME>] [--handler <HANDLER>] [--name <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--vcpu <N>] [--execution-mode <MODE>] [--restart-policy <POLICY>] [--startup-deadline-s <SECONDS>] [--max-retries <N>] [--function] [--app] [--only <SLUGS>] [--project] [--env <SLUG>] [--reason <text>] [--tag <TAG>] [--deployed-by <NAME>] [--pr-number <N>] [--exclude <SLUGS>] [--show-affected] [--persist-exclude] [--project-slug <SLUG>] [--prefix <PREFIX>] [--rollout <MODE>] [--override-freeze <REASON>] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--canary-preset <PRESET>] [--canary-stages <STAGES>] [--safe] [--require-authn] [--no-require-authn] [--platform-tenant-required] [--no-platform-tenant-required] [--app-protocol <PROTOCOL>] [--traffic-percent <PERCENT>] [--no-traffic] [--rollback-on-5xx] [--queue-canary-binding <NAME>]... [--healthcheck-path <PATH>] [--readiness-path <PATH>] [--healthcheck-grpc] [--healthcheck-grpc-service <SERVICE>] [--disable-startup-cpu-boost] [--mcp-task-migration-override] [--no-triggers] [--wait] [--no-wait] [--create-only] [--timeout <DURATION>] [--idempotency-key <KEY>] [--resume-upload-id <ID>] [--first-deploy-target <ID|new>] [--secrets-file <PATH>] [--secret-scan <on|off>] [--diff] [--preview] [--plan] [--dry-run] [--event-fixtures <PATH>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--max-event-loss <N>] [--postgres-capacity] [--postgres-pool-max <N>] [--explain-files] [--yes] [--strict] [--lenient] [--server-diff] [--doctor-strict] [--no-doctor]`
 
 Source defaults to committed HEAD when origin exists; otherwise local files. Use --source=worktree to include local changes.
 
@@ -173,7 +186,7 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--github` | emit a GitHub Actions workflow snippet for the Gregale deploy action |  |
 | `--pinned-sha <SHA>` | with --github only, pin the generated Action to this full 40-character commit SHA |  |
 | `--pin-action` | with --github only, resolve the current v0 Action tag to its commit SHA |  |
-| `--template <NAME>` | scaffold from a built-in template | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` |
+| `--template <NAME>` | scaffold from a built-in template | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` · `web-watch` |
 | `--dockerfile` | build with the supplied Dockerfile inside --tarball |  |
 | `--issue-source-maps <PATH>` | publish a portable manifest from the selected source; requires zero production traffic |  |
 | `--issue-source-map-directory <PATH>` | deployed bundle directory corresponding to the manifest directory |  |
@@ -230,6 +243,7 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--timeout <DURATION>` | readiness wait limit; seconds or duration, e.g. 10m (default: 1200s; maximum: 24h) |  |
 | `--idempotency-key <KEY>` | stable logical retry key for this deployment |  |
 | `--resume-upload-id <ID>` | require this existing resumable upload on retry |  |
+| `--first-deploy-target <ID|new>` | bind a hosted first deploy to a new or previously reviewed app identity |  |
 | `--secrets-file <PATH>` | seal KEY=VALUE pairs before the first deployment |  |
 | `--secret-scan <on|off>` | scan .env files before packing (default: on) | one of `on` · `off` |
 | `--diff` | alias of --dry-run |  |
@@ -365,6 +379,25 @@ gregale logs --project shop --follow
 gregale logs my-api --since 1h --level error
 gregale logs views save runtime-errors --since 1h --level error
 gregale logs my-api --view runtime-errors
+```
+
+### logs export
+
+Export retained project runtime logs for an exact time window
+
+`gregale logs export --project <SLUG> --service <NAME,...> --since <RFC3339> --until <RFC3339>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <SLUG>` | project slug | required |
+| `--service <NAME,...>` | comma-separated service names | required |
+| `--since <RFC3339>` | inclusive RFC3339 timestamp | required |
+| `--until <RFC3339>` | exclusive RFC3339 timestamp | required |
+
+Examples:
+
+```sh
+gregale logs export --project shop --service api,billing --since 2026-12-08T12:00:00Z --until 2026-12-08T12:15:00Z
 ```
 
 ### logs defaults
@@ -792,18 +825,40 @@ Open the account dashboard in your browser
 
 Restore a previous deployment, or check an exact historical rollback
 
-`gregale rollback [<subcommand>] <slug> [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--expected-current <deployment_id|vN>] [--reason <TEXT>] [--acknowledge-releases] [--restore-databases] [--wait] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json]`
+`gregale rollback [<subcommand>] <slug> [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--last-healthy] [--expected-current <deployment_id|vN>] [--from-promotion <ATTEMPT_ID>] [--to-last-passing <DEPLOYMENT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--reason <TEXT>] [--yes] [--acknowledge-releases] [--restore-databases] [--verify] [--cutover-within <duration>] [--verify-before-cutover] [--undo-on-health-failure] [--verify-live-traffic] [--progressive] [--guard-regressions] [--traffic-window <duration>] [--verify-latency] [--undo-on-live-traffic-failure] [--undo-on-latency-failure] [--health-timeout <duration>] [--stabilize-for <duration>] [--consecutive-successes <count>] [--restore-plan-hash <SHA256>] [--wait] [--wait-for-recovery] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional) |  |
 | `--interactive` | choose and review a historical release, confirm, and follow rollback progress |  |
 | `--to <deployment_id|vN>` | target deployment id or vN revision (e.g. v41) |  |
-| `--expected-current <deployment_id|vN>` | exact completed serving deployment; requires --to |  |
-| `--reason <TEXT>` | one-line reason of at most 256 bytes; requires --expected-current |  |
-| `--acknowledge-releases` | roll back even though release commands ran after the target last served; rollback does not undo them |  |
-| `--restore-databases` | also restore the managed database the crossed releases migrated, and move the app to that copy; the app pauses while it switches |  |
-| `--wait` | wait until the rollback completes (default for a plain rollback; a checked rollback waits only with this flag) |  |
+| `--last-healthy` | require the last verified production release and stop on any blocker |  |
+| `--expected-current <deployment_id|vN>` | exact completed serving deployment with --to or --last-healthy |  |
+| `--from-promotion <ATTEMPT_ID>` | restore the exact predecessor recorded by this promotion and verify production |  |
+| `--to-last-passing <DEPLOYMENT_ID>` | restore the exact last passing deployment from production diagnosis, with --from-promotion |  |
+| `--from-incident <INCIDENT_ID>` | restore the production regression baseline and verify the recorded GET route |  |
+| `--from-comparison <COMPARISON_ID>` | restore the exact predecessor of a failed comparison repair and verify its original GET |  |
+| `--reason <TEXT>` | one-line reason of at most 256 bytes for a checked rollback |  |
+| `--yes` | confirm the reviewed rollback |  |
+| `--acknowledge-releases` | confirm the listed release commands. A code-only rollback leaves their database changes in place |  |
+| `--restore-databases` | restore a copy from before the earliest affected migration and pause the app to switch to it |  |
+| `--verify` | verify the restored release over public HTTP after checked code rollback |  |
+| `--cutover-within <duration>` | limit time to routing, including partial stages through 100% for progressive rollback |  |
+| `--verify-before-cutover` | probe the prepared revision at zero traffic before routing (requires --verify) |  |
+| `--undo-on-health-failure` | start one protected undo after a confirmed production 5xx (requires --verify) |  |
+| `--verify-live-traffic` | verify production route 5xx budgets after rollback (requires --verify) |  |
+| `--progressive` | shift a checked request-mode rollback through 10%, 50% and 100% with health, 5xx and p95 checks (adds 10m to the default wait) |  |
+| `--guard-regressions` | require healthy 5xx and p95 comparisons with the predecessor at each partial split (requires --progressive) |  |
+| `--traffic-window <duration>` | allow 3m fallback windows for sparse guarded rollback traffic |  |
+| `--verify-latency` | include production p95 latency budgets in live traffic verification (requires --verify) |  |
+| `--undo-on-live-traffic-failure` | start one protected undo after a confirmed 5xx budget breach (requires --verify-live-traffic) |  |
+| `--undo-on-latency-failure` | start one protected undo after a confirmed p95 breach (requires --progressive and --guard-regressions) |  |
+| `--health-timeout <duration>` | deadline for restored app health checks (default 2m) |  |
+| `--stabilize-for <duration>` | required healthy interval after rollback (default 30s) |  |
+| `--consecutive-successes <count>` | minimum consecutive successful health rounds (default 3) |  |
+| `--restore-plan-hash <SHA256>` | require the reviewed --restore-impact plan with --restore-databases and --acknowledge-releases |  |
+| `--wait` | wait for the rollback and any automatic undo decision |  |
+| `--wait-for-recovery` | follow automatic undo through live traffic verification (default timeout 20m) |  |
 | `--no-wait` | return once a plain rollback is requested instead of waiting for the previous release to serve |  |
 | `--timeout <duration>` | wait deadline (default 10m) |  |
 | `--poll-interval <duration>` | poll interval (default 2s) |  |
@@ -818,18 +873,154 @@ gregale rollback my-api --to v41
 gregale rollback --app my-api --to v41
 gregale rollback my-api --to v41 --expected-current v42 --wait
 gregale rollback my-api --to v41 --restore-databases
+gregale release rollback --app my-api --from-promotion ATTEMPT_ID
+gregale release rollback --from-incident INCIDENT_ID
+gregale release rollback --app my-api --from-comparison COMPARISON_ID
 ```
+
+### rollback protect
+
+Retain a production revision and its signed layers for up to seven days
+
+`gregale rollback protect [<slug>] [--app <SLUG>] --to <deployment_id|vN> [--ttl <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--to <deployment_id|vN>` | production release to protect | required |
+| `--ttl <duration>` | whole seconds from 1s through 168h (default 168h) |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+gregale rollback protect my-api --to v43 --ttl 168h
+```
+
+### rollback check
+
+Check code and database rollback readiness without changing the app
+
+`gregale rollback check [<slug>] [--app <SLUG>] [--to <deployment_id|vN>] [--last-healthy] [--expected-current <deployment_id|vN>] [--restore-databases] [--progressive] [--guard-regressions] [--traffic-window <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--to <deployment_id|vN>` | release to check |  |
+| `--last-healthy` | check the last verified production release |  |
+| `--expected-current <deployment_id|vN>` | require this release to serve all traffic in the target scope |  |
+| `--restore-databases` | use database restore readiness for the exit code (default is code rollback) |  |
+| `--progressive` | estimate eligible samples at the 10% and 50% target splits for a code rollback |  |
+| `--guard-regressions` | include sample requirements for the predecessor (requires --progressive) |  |
+| `--traffic-window <duration>` | estimate samples for 3m fallback windows on a guarded rollback |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+gregale rollback check my-api --to v41
+gregale rollback check my-api --to v41 --expected-current v43 --restore-databases --json
+gregale rollback check my-api --to v41 --progressive --guard-regressions --traffic-window 3m --json
+```
+
+Both checks are read-only. Exit zero means the selected preflight passed. A database switch still requires separate confirmation.
+
+The progressive traffic estimate is advisory and does not affect the exit code.
+
+### rollback diagnose
+
+Inspect a code rollback or database switch and its production checks
+
+`gregale rollback diagnose <slug> [<switch-id>] [--operation <UUID>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | checked code rollback operation UUID |  |
+| `--json` | print the receipt and verification history |  |
+
+Examples:
+
+```sh
+gregale rollback diagnose my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41
+```
+
+For a code rollback, use --operation with the rollback UUID. For a database rollback, supply the switch ID instead.
+
+### rollback verify
+
+Recheck failed production health without repeating a rollback
+
+`gregale rollback verify <slug> [<switch-id>] [--operation <UUID>] [--timeout <duration>] [--poll-interval <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | checked code rollback operation UUID |  |
+| `--timeout <duration>` | wait deadline (default 12m) |  |
+| `--poll-interval <duration>` | poll interval (default 2s) |  |
+| `--json` | print the receipt and verification history |  |
+
+Examples:
+
+```sh
+gregale rollback verify my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41
+```
+
+For a code rollback, use --operation with the rollback UUID. For a database rollback, supply the switch ID instead.
+
+### rollback cancel
+
+Cancel a pending checked app rollback, including a partial traffic split
+
+`gregale rollback cancel <slug> --operation <UUID> [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | pending checked rollback UUID | required |
+| `--json` | print the cancellation receipt |  |
+
+Examples:
+
+```sh
+gregale rollback cancel my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41
+```
+
+### rollback undo
+
+Reverse one checked app rollback within its undo window
+
+`gregale rollback undo <slug> --operation <UUID> [--dry-run] [--cutover-within <duration>] [--verify] [--verify-before-cutover] [--wait] [--timeout <duration>] [--poll-interval <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | original checked rollback operation UUID | required |
+| `--dry-run` | preview the exact reverse move without changing traffic |  |
+| `--cutover-within <duration>` | expire the undo if routing has not started within this duration |  |
+| `--verify` | verify production after the undo |  |
+| `--verify-before-cutover` | probe the prepared revision at zero traffic (requires --verify) |  |
+| `--wait` | wait for routing and any requested health checks |  |
+| `--timeout <duration>` | request and wait deadline (default 10m) |  |
+| `--poll-interval <duration>` | poll interval (default 2s) |  |
+| `--json` | print the preview or operation receipt |  |
+
+Examples:
+
+```sh
+gregale rollback undo my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41 --dry-run
+```
+
+Requires the original rollout to still serve all production traffic. Databases stay unchanged. Each rollback allows one accepted undo.
 
 ### rollback status
 
 Read an exact rollback operation
 
-`gregale rollback status [--operation <UUID>] [--wait] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
+`gregale rollback status [--operation <UUID>] [--wait] [--wait-for-recovery] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--operation <UUID>` | accepted rollback operation UUID |  |
 | `--wait` | wait for completion with a committed audit receipt |  |
+| `--wait-for-recovery` | follow automatic undo from the original operation (default timeout 20m) |  |
 | `--timeout <duration>` | wait deadline (default 10m) |  |
 | `--poll-interval <duration>` | poll interval (default 2s) |  |
 | `--json` | print the operation receipt |  |
@@ -916,7 +1107,7 @@ gregale add postgres --database orders --app checkout --scope staging --with-mig
 
 Provision or attach object storage and inject sealed S3 settings
 
-`gregale add bucket [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--region <REGION>] [--object-lock] [--public] [--serve-at <PATH>] [--permission <MODE>] [--label <LABEL>] [--prefix <PREFIX>] [--key-prefix <KEYS/>] [--wait-timeout <DURATION>] <name>`
+`gregale add bucket [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--region <REGION>] [--object-lock] [--public] [--serve-at <PATH>] [--permission <MODE>] [--label <LABEL>] [--prefix <PREFIX>] [--key-prefix <KEYS/>] [--keyless] [--wait-timeout <DURATION>] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -931,6 +1122,7 @@ Provision or attach object storage and inject sealed S3 settings
 | `--label <LABEL>` | bucket-scoped compute credential label |  |
 | `--prefix <PREFIX>` | injected storage secret prefix |  |
 | `--key-prefix <KEYS/>` | limit the binding to object keys under this prefix |  |
+| `--keyless` | bind without a stored key; 30-minute workload credentials (preview) |  |
 | `--wait-timeout <DURATION>` | readiness timeout |  |
 
 ### add redis
@@ -1320,14 +1512,15 @@ gregale release logs v42 --app my-api
 
 ### release wait
 
-Wait until a deployment is live (or safe rollout completes)
+Wait for deployment readiness, rollout, or exact production verification
 
-`gregale release wait [--app <SLUG>] [--for <CONDITION>] [--rollout] [--progress] [--timeout <SECONDS|DURATION>] <id|vN|latest>`
+`gregale release wait [--app <SLUG>] [--for <CONDITION>] [--attempt <ID>] [--rollout] [--progress] [--timeout <SECONDS|DURATION>] <id|vN|latest>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug for vN or latest outside a linked project |  |
-| `--for <CONDITION>` | wait for a condition instead (Ready, Progressing, RolledOut; TYPE=True\|False\|Unknown); exits 0 holds, 1 terminal, 3 timeout, 4 not found (preview) |  |
+| `--for <CONDITION>` | wait for Ready, Progressing, RolledOut, or ProductionVerified; exits 0 holds, 1 terminal, 3 timeout, 4 not found |  |
+| `--attempt <ID>` | pin a promotion attempt when resuming ProductionVerified |  |
 | `--rollout` | wait for safe rollout to reach 100% traffic |  |
 | `--progress` | print rollout transitions while waiting (human output only) |  |
 | `--timeout <SECONDS|DURATION>` | maximum wait (seconds, or a duration such as 10m) |  |
@@ -1338,6 +1531,7 @@ Examples:
 gregale release wait <id|vN> --app my-api
 gregale release wait 00000000000000000000000000000001
 gregale release wait 00000000000000000000000000000001 --rollout --progress
+gregale release wait 00000000000000000000000000000001 --for ProductionVerified
 ```
 
 ### release verify
@@ -1478,6 +1672,128 @@ Examples:
 ```sh
 gregale release timeline v42 --app my-api
 gregale release timeline v42 --app my-api --json
+```
+
+### release diagnose
+
+Read the exact failing request recorded by a production promotion
+
+`gregale release diagnose [--app <SLUG>] --from-promotion <ATTEMPT_ID> [--recheck <DEPLOYMENT_ID>] [--replay-id <UUID>] [--compare-with <DEPLOYMENT_ID>] [--comparison-id <UUID>] [--fixture-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--from-promotion <ATTEMPT_ID>` | original production promotion attempt | required |
+| `--recheck <DEPLOYMENT_ID>` | replay the recorded GET on the exact release with a missing check |  |
+| `--replay-id <UUID>` | read or retry an isolated replay by UUID |  |
+| `--compare-with <DEPLOYMENT_ID>` | compare the recheck with this exact last passing release |  |
+| `--comparison-id <UUID>` | read or retry an isolated comparison by UUID |  |
+| `--fixture-file <PATH>` | synthetic JSON fixture file for the isolated runtime |  |
+
+Examples:
+
+```sh
+gregale release diagnose --app my-api --from-promotion ATTEMPT_ID
+```
+
+### release repair
+
+Reproduce a production failure locally or validate a hosted repair patch
+
+`gregale release repair [--app <SLUG>] [--from-promotion <ATTEMPT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--path <PATH>] [--source <PATH>] [--fetch] [--env-file <PATH>] [--check-fix] [--patch <FILE>] [--patch-run <ID>] [--revalidate] [--propose] [--fixture <FILE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--from-promotion <ATTEMPT_ID>` | original production promotion attempt |  |
+| `--from-incident <INCIDENT_ID>` | original production regression incident |  |
+| `--from-comparison <COMPARISON_ID>` | completed isolated replay comparison |  |
+| `--path <PATH>` | separate local repair checkout |  |
+| `--source <PATH>` | local source repository (defaults to the current checkout) |  |
+| `--fetch` | fetch the pinned commit from GitHub if it is unavailable locally |  |
+| `--env-file <PATH>` | file of local test values |  |
+| `--check-fix` | run the same HTTP check after editing and record the tested Git tree |  |
+| `--patch <FILE>` | queue hosted validation of a Git unified diff |  |
+| `--patch-run <ID>` | read a saved hosted validation result |  |
+| `--revalidate` | revalidate a saved GitHub repair on the current production base |  |
+| `--propose` | propose and verify a repair from the passing release |  |
+| `--fixture <FILE>` | synthetic JSON fixture for hosted validation |  |
+
+Examples:
+
+```sh
+gregale release repair --from-incident INCIDENT_ID --path ../my-api-repair
+gregale release repair --app my-api --from-comparison COMPARISON_ID --path ../my-api-repair
+gregale release repair --app my-api --from-promotion ATTEMPT_ID --path ../my-api-repair
+gregale release repair --app my-api --from-promotion ATTEMPT_ID --path ../my-api-repair --check-fix
+```
+
+Choose one source with --from-incident, --from-promotion or --from-comparison. An incident identifies its app.
+
+### release fix
+
+submit · verify
+
+#### release fix submit
+
+Review and open a draft PR from a locally verified production repair
+
+`gregale release fix submit [--app <SLUG>] [--from-promotion <ATTEMPT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--path <PATH>] [--status] [--hosted] [--recover <REVIEW_ID>] [--remote-branch <BRANCH>] [--patch-run <ID>] [--verify-preview <DEPLOYMENT_ID>] [--fix-commit <SHA|HEAD>] [--expected-base <SHA>] [--apply <HASH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--from-promotion <ATTEMPT_ID>` | original production promotion attempt |  |
+| `--from-incident <INCIDENT_ID>` | original production regression incident |  |
+| `--from-comparison <COMPARISON_ID>` | completed isolated replay comparison |  |
+| `--path <PATH>` | verified repair checkout for review or apply |  |
+| `--status` | recover a registered repair draft and its status |  |
+| `--hosted` | read or publish a saved hosted repair review |  |
+| `--recover <REVIEW_ID>` | reconcile a started hosted draft submission |  |
+| `--remote-branch <BRANCH>` | save a hosted review for an already-pushed verified fix |  |
+| `--patch-run <ID>` | prepare draft review from a verified hosted patch |  |
+| `--verify-preview <DEPLOYMENT_ID>` | check the exact private preview using the saved fixture |  |
+| `--fix-commit <SHA|HEAD>` | full SHA of the committed fix or HEAD |  |
+| `--expected-base <SHA>` | production branch head from the reviewed plan |  |
+| `--apply <HASH>` | apply the exact reviewed plan hash |  |
+
+Examples:
+
+```sh
+gregale release fix submit --from-incident INCIDENT_ID --path ../my-api-repair
+gregale release fix submit --app my-api --from-promotion ATTEMPT_ID --path ../my-api-repair
+gregale release fix submit --app my-api --from-comparison COMPARISON_ID --path ../my-api-repair
+gregale release fix submit --app my-api --from-promotion ATTEMPT_ID --status
+gregale release fix submit --app my-api --from-comparison COMPARISON_ID --status
+gregale release fix submit --app my-api --from-comparison COMPARISON_ID --verify-preview DEPLOYMENT_ID
+```
+
+Choose one source with --from-incident, --from-promotion, or --from-comparison. Review a verified checkout with --path and apply the emitted command. Use --status to recover a registered promotion or comparison draft. For comparison repairs, verify the exact deployment with --verify-preview.
+
+#### release fix verify
+
+Follow an exact repair PR to its verified production response
+
+`gregale release fix verify [--app <SLUG>] [--from-promotion <ATTEMPT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--tracking-url <URL>] [--promote] [--rollout <balanced>] [--check] [--yes]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug from the incident, comparison, or repair link |  |
+| `--from-promotion <ATTEMPT_ID>` | the original failed promotion attempt |  |
+| `--from-incident <INCIDENT_ID>` | the original regression incident ID |  |
+| `--from-comparison <COMPARISON_ID>` | the verified production replay comparison |  |
+| `--tracking-url <URL>` | legacy tracking URL for a repair without a saved draft |  |
+| `--promote` | review and promote the staged repair |  |
+| `--rollout <balanced>` | start a comparison repair at 1% and gate advancement on its original GET |  |
+| `--check` | verify the original GET after an accepted promotion |  |
+| `--yes` | confirm the reviewed promotion |  |
+
+Examples:
+
+```sh
+gregale release fix verify --app my-api --from-comparison COMPARISON_ID
+gregale release fix verify --from-incident INCIDENT_ID
+gregale release fix verify --app my-api --from-promotion ATTEMPT_ID
 ```
 
 ### release event
@@ -1627,18 +1943,40 @@ gregale release runtime v42 --app my-function --target RELEASE_ID --json
 
 Restore a previous deployment, or check an exact historical rollback
 
-`gregale release rollback [status|switches] [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--expected-current <deployment_id|vN>] [--reason <TEXT>] [--acknowledge-releases] [--restore-databases] [--wait] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
+`gregale release rollback [status|target|protect|check|diagnose|verify|cancel|undo|switches] [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--last-healthy] [--expected-current <deployment_id|vN>] [--from-promotion <ATTEMPT_ID>] [--to-last-passing <DEPLOYMENT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--reason <TEXT>] [--yes] [--acknowledge-releases] [--restore-databases] [--verify] [--cutover-within <duration>] [--verify-before-cutover] [--undo-on-health-failure] [--verify-live-traffic] [--progressive] [--guard-regressions] [--traffic-window <duration>] [--verify-latency] [--undo-on-live-traffic-failure] [--undo-on-latency-failure] [--health-timeout <duration>] [--stabilize-for <duration>] [--consecutive-successes <count>] [--restore-plan-hash <SHA256>] [--wait] [--wait-for-recovery] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional) |  |
 | `--interactive` | choose and review a historical release, confirm, and follow rollback progress |  |
 | `--to <deployment_id|vN>` | target deployment id or vN revision (e.g. v41) |  |
-| `--expected-current <deployment_id|vN>` | exact completed serving deployment; requires --to |  |
-| `--reason <TEXT>` | one-line reason of at most 256 bytes; requires --expected-current |  |
-| `--acknowledge-releases` | roll back even though release commands ran after the target last served; rollback does not undo them |  |
-| `--restore-databases` | also restore the managed database the crossed releases migrated, and move the app to that copy; the app pauses while it switches |  |
-| `--wait` | wait until the rollback completes (default for a plain rollback; a checked rollback waits only with this flag) |  |
+| `--last-healthy` | require the last verified production release and stop on any blocker |  |
+| `--expected-current <deployment_id|vN>` | exact completed serving deployment with --to or --last-healthy |  |
+| `--from-promotion <ATTEMPT_ID>` | restore the exact predecessor recorded by this promotion and verify production |  |
+| `--to-last-passing <DEPLOYMENT_ID>` | restore the exact last passing deployment from production diagnosis, with --from-promotion |  |
+| `--from-incident <INCIDENT_ID>` | restore the production regression baseline and verify the recorded GET route |  |
+| `--from-comparison <COMPARISON_ID>` | restore the exact predecessor of a failed comparison repair and verify its original GET |  |
+| `--reason <TEXT>` | one-line reason of at most 256 bytes for a checked rollback |  |
+| `--yes` | confirm the reviewed rollback |  |
+| `--acknowledge-releases` | confirm the listed release commands. A code-only rollback leaves their database changes in place |  |
+| `--restore-databases` | restore a copy from before the earliest affected migration and pause the app to switch to it |  |
+| `--verify` | verify the restored release over public HTTP after checked code rollback |  |
+| `--cutover-within <duration>` | limit time to routing, including partial stages through 100% for progressive rollback |  |
+| `--verify-before-cutover` | probe the prepared revision at zero traffic before routing (requires --verify) |  |
+| `--undo-on-health-failure` | start one protected undo after a confirmed production 5xx (requires --verify) |  |
+| `--verify-live-traffic` | verify production route 5xx budgets after rollback (requires --verify) |  |
+| `--progressive` | shift a checked request-mode rollback through 10%, 50% and 100% with health, 5xx and p95 checks (adds 10m to the default wait) |  |
+| `--guard-regressions` | require healthy 5xx and p95 comparisons with the predecessor at each partial split (requires --progressive) |  |
+| `--traffic-window <duration>` | allow 3m fallback windows for sparse guarded rollback traffic |  |
+| `--verify-latency` | include production p95 latency budgets in live traffic verification (requires --verify) |  |
+| `--undo-on-live-traffic-failure` | start one protected undo after a confirmed 5xx budget breach (requires --verify-live-traffic) |  |
+| `--undo-on-latency-failure` | start one protected undo after a confirmed p95 breach (requires --progressive and --guard-regressions) |  |
+| `--health-timeout <duration>` | deadline for restored app health checks (default 2m) |  |
+| `--stabilize-for <duration>` | required healthy interval after rollback (default 30s) |  |
+| `--consecutive-successes <count>` | minimum consecutive successful health rounds (default 3) |  |
+| `--restore-plan-hash <SHA256>` | require the reviewed --restore-impact plan with --restore-databases and --acknowledge-releases |  |
+| `--wait` | wait for the rollback and any automatic undo decision |  |
+| `--wait-for-recovery` | follow automatic undo through live traffic verification (default timeout 20m) |  |
 | `--no-wait` | return once a plain rollback is requested instead of waiting for the previous release to serve |  |
 | `--timeout <duration>` | wait deadline (default 10m) |  |
 | `--poll-interval <duration>` | poll interval (default 2s) |  |
@@ -1653,13 +1991,16 @@ gregale release rollback my-api --to v41
 gregale release rollback --app my-api --to v41
 gregale release rollback my-api --to v41 --expected-current v42 --wait
 gregale release rollback my-api --to v41 --restore-databases
+gregale release rollback --app my-api --from-promotion ATTEMPT_ID
+gregale release rollback --from-incident INCIDENT_ID
+gregale release rollback --app my-api --from-comparison COMPARISON_ID
 ```
 
 #### release rollback status
 
 Show, follow or cancel a rollback that restores the database
 
-`gregale release rollback status [--cancel] [--wait] [--timeout <duration>] [--poll-interval <duration>] [--operation <UUID>] [--json] <slug> <switch-id>`
+`gregale release rollback status [--cancel] [--wait] [--timeout <duration>] [--poll-interval <duration>] [--operation <UUID>] [--wait-for-recovery] [--json] <slug> <switch-id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -1668,6 +2009,7 @@ Show, follow or cancel a rollback that restores the database
 | `--timeout <duration>` | wait deadline (default 60m) |  |
 | `--poll-interval <duration>` | poll interval (default 2s) |  |
 | `--operation <UUID>` | read this rollback operation instead of a switch |  |
+| `--wait-for-recovery` | follow automatic undo with --operation (default timeout 20m) |  |
 | `--json` | machine-readable output |  |
 
 Examples:
@@ -1679,6 +2021,163 @@ gregale release rollback status my-api 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41 --wa
 A switch can be cancelled until it starts switching the release and the bindings.
 
 With --operation UUID in place of a switch ID, it reads a rollback operation, as `gregale rollback status` does.
+
+#### release rollback target
+
+List production rollback targets, health evidence, protection and blockers
+
+`gregale release rollback target <list>`
+
+##### release rollback target list
+
+List production rollback targets, health evidence, protection and blockers
+
+`gregale release rollback target list [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--cursor <TOKEN>` | continuation cursor from the previous page |  |
+| `--before-revision <N>` | list targets older than this revision |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+gregale release rollback target list my-api
+```
+
+#### release rollback protect
+
+Retain a production revision and its signed layers for up to seven days
+
+`gregale release rollback protect [<slug>] [--app <SLUG>] --to <deployment_id|vN> [--ttl <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--to <deployment_id|vN>` | production release to protect | required |
+| `--ttl <duration>` | whole seconds from 1s through 168h (default 168h) |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+gregale release rollback protect my-api --to v43 --ttl 168h
+```
+
+#### release rollback check
+
+Check code and database rollback readiness without changing the app
+
+`gregale release rollback check [<slug>] [--app <SLUG>] [--to <deployment_id|vN>] [--last-healthy] [--expected-current <deployment_id|vN>] [--restore-databases] [--progressive] [--guard-regressions] [--traffic-window <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--to <deployment_id|vN>` | release to check |  |
+| `--last-healthy` | check the last verified production release |  |
+| `--expected-current <deployment_id|vN>` | require this release to serve all traffic in the target scope |  |
+| `--restore-databases` | use database restore readiness for the exit code (default is code rollback) |  |
+| `--progressive` | estimate eligible samples at the 10% and 50% target splits for a code rollback |  |
+| `--guard-regressions` | include sample requirements for the predecessor (requires --progressive) |  |
+| `--traffic-window <duration>` | estimate samples for 3m fallback windows on a guarded rollback |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+gregale release rollback check my-api --to v41
+gregale release rollback check my-api --to v41 --expected-current v43 --restore-databases --json
+gregale release rollback check my-api --to v41 --progressive --guard-regressions --traffic-window 3m --json
+```
+
+Both checks are read-only. Exit zero means the selected preflight passed. A database switch still requires separate confirmation.
+
+The progressive traffic estimate is advisory and does not affect the exit code.
+
+#### release rollback diagnose
+
+Inspect a code rollback or database switch and its production checks
+
+`gregale release rollback diagnose <slug> [<switch-id>] [--operation <UUID>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | checked code rollback operation UUID |  |
+| `--json` | print the receipt and verification history |  |
+
+Examples:
+
+```sh
+gregale release rollback diagnose my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41
+```
+
+For a code rollback, use --operation with the rollback UUID. For a database rollback, supply the switch ID instead.
+
+#### release rollback verify
+
+Recheck failed production health without repeating a rollback
+
+`gregale release rollback verify <slug> [<switch-id>] [--operation <UUID>] [--timeout <duration>] [--poll-interval <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | checked code rollback operation UUID |  |
+| `--timeout <duration>` | wait deadline (default 12m) |  |
+| `--poll-interval <duration>` | poll interval (default 2s) |  |
+| `--json` | print the receipt and verification history |  |
+
+Examples:
+
+```sh
+gregale release rollback verify my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41
+```
+
+For a code rollback, use --operation with the rollback UUID. For a database rollback, supply the switch ID instead.
+
+#### release rollback cancel
+
+Cancel a pending checked app rollback, including a partial traffic split
+
+`gregale release rollback cancel <slug> --operation <UUID> [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | pending checked rollback UUID | required |
+| `--json` | print the cancellation receipt |  |
+
+Examples:
+
+```sh
+gregale release rollback cancel my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41
+```
+
+#### release rollback undo
+
+Reverse one checked app rollback within its undo window
+
+`gregale release rollback undo <slug> --operation <UUID> [--dry-run] [--cutover-within <duration>] [--verify] [--verify-before-cutover] [--wait] [--timeout <duration>] [--poll-interval <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | original checked rollback operation UUID | required |
+| `--dry-run` | preview the exact reverse move without changing traffic |  |
+| `--cutover-within <duration>` | expire the undo if routing has not started within this duration |  |
+| `--verify` | verify production after the undo |  |
+| `--verify-before-cutover` | probe the prepared revision at zero traffic (requires --verify) |  |
+| `--wait` | wait for routing and any requested health checks |  |
+| `--timeout <duration>` | request and wait deadline (default 10m) |  |
+| `--poll-interval <duration>` | poll interval (default 2s) |  |
+| `--json` | print the preview or operation receipt |  |
+
+Examples:
+
+```sh
+gregale release rollback undo my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41 --dry-run
+```
+
+Requires the original rollout to still serve all production traffic. Databases stay unchanged. Each rollback allows one accepted undo.
 
 #### release rollback switches
 
@@ -1811,15 +2310,22 @@ gregale release traffic set --app my-api --release v7 --percent 30
 
 Promote a live deployment to 100% production traffic
 
-`gregale release traffic promote [--app <SLUG>] --release <ID> [--at <WHEN>] [--release-notify <CHANNEL,...>] [--if-serving <ID>] [--max-event-loss <N>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--require-bindings] [--max-verification-age <DURATION>] [--allow-unsupported] [--require-application-ack] [--route-removal-mode <MODE>] [--route-readiness <PATH>] [--route-mapping <PATH>] [--route-owner-approval <PATH>] [--route-evidence-max-age <DURATION>]`
+`gregale release traffic promote [--app <SLUG>] [--release <ID>] [--from-pr <URL>] [--from-preview-comparison <URL>] [--path <PATH>] [--rollout <PRESET>] [--resume <PLAN>] [--yes] [--at <WHEN>] [--release-notify <CHANNEL,...>] [--if-serving <ID>] [--verify-production] [--max-event-loss <N>] [--event-history-from <RFC3339>] [--event-history-until <RFC3339>] [--event-history-limit <N>] [--require-bindings] [--max-verification-age <DURATION>] [--allow-unsupported] [--require-application-ack] [--route-removal-mode <MODE>] [--route-readiness <PATH>] [--route-mapping <PATH>] [--route-owner-approval <PATH>] [--route-evidence-max-age <DURATION>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug; only needed to resolve a vN revision outside a linked project |  |
-| `--release <ID>` | deployment id or vN revision to promote (also --deployment) | required |
+| `--release <ID>` | deployment id or vN revision to promote (also --deployment) |  |
+| `--from-pr <URL>` | review the staged production candidate from a GitHub PR URL |  |
+| `--from-preview-comparison <URL>` | review the passing staged route from a saved preview comparison |  |
+| `--path <PATH>` | confirm the original GET path from the saved comparison |  |
+| `--rollout <PRESET>` | start a saved preview comparison at 1% with the balanced preset | one of `balanced` |
+| `--resume <PLAN>` | resume the original pull request promotion plan |  |
+| `--yes` | confirm the reviewed pull request promotion |  |
 | `--at <WHEN>` | start the release&#39;s rollout at this time instead of now: +2h, 09:00, &#34;2026-10-22 09:00&#34; (local) or RFC 3339 |  |
 | `--release-notify <CHANNEL,...>` | Slack or email channels told when the scheduled release starts or cannot start (with --at) |  |
 | `--if-serving <ID>` | require this deployment id or vN revision to remain at 100% traffic |  |
+| `--verify-production` | verify the exact release on the canonical production URL. Requires --app, --if-serving, and a public HTTP app in the default production scope |  |
 | `--max-event-loss <N>` | enforce an event loss budget at immediate production cutover |  |
 | `--event-history-from <RFC3339>` | inclusive acceptance timestamp for the cutover check |  |
 | `--event-history-until <RFC3339>` | exclusive acceptance timestamp for the cutover check |  |
@@ -1839,8 +2345,28 @@ Examples:
 ```sh
 gregale release traffic promote my-api --release v7
 gregale release traffic promote --app my-api --release v7 --if-serving v6
+gregale release traffic promote --app my-api --release v7 --if-serving v6 --verify-production
 gregale release traffic promote --app my-api --release v7 --at 09:00
+gregale release traffic promote --from-pr https://github.com/OWNER/REPO/pull/42 --app my-api
 ```
+
+#### release traffic verify
+
+Resume verification for a guarded production promotion
+
+`gregale release traffic verify --app <SLUG> --attempt <ID> [--predecessor]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--attempt <ID>` | guarded promotion attempt ID | required |
+| `--predecessor` | verify the predecessor after guarded rollback |  |
+
+Use the attempt ID printed before the traffic write. A verified result means the gateway attributed a 2xx response to the expected deployment.
+
+Failed means the gateway proved a different deployment responded or the expected deployment returned a non-2xx response. Retry unavailable with the same attempt. Superseded means the selected release had moved away from 100% traffic when checked.
+
+The result records its check time. Review the guarded rollback command after an attributed failure, then use --predecessor to verify the restored release on the same URL and path.
 
 #### release traffic status
 
@@ -1878,12 +2404,375 @@ It refuses if the traffic changes between reading and writing; run it again afte
 
 When one release already serves everything, use gregale rollback to go back to an earlier one.
 
+### release automation
+
+Read or control automatic promotion of checked production releases
+
+#### release automation status
+
+Show the policy and latest automatic promotion status
+
+`gregale release automation status [--app <SLUG>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to linked app) |  |
+
+#### release automation enable
+
+Enable automatic promotion for newly staged releases
+
+`gregale release automation enable [--app <SLUG>] [--rollout <STRATEGY>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to linked app) |  |
+| `--rollout <STRATEGY>` | rollout strategy (direct or balanced) |  |
+
+#### release automation disable
+
+Turn off automatic promotion
+
+`gregale release automation disable [--app <SLUG>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to linked app) |  |
+
+#### release automation resume
+
+Resume after rollback for newly staged releases
+
+`gregale release automation resume [--app <SLUG>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to linked app) |  |
+
+### release checks
+
+Configure the required GitHub jobs for staged production deployments
+
+#### release checks get
+
+Show the app&#39;s deployment checks
+
+`gregale release checks get [--app <SLUG>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug |  |
+
+#### release checks set
+
+Replace the required jobs
+
+`gregale release checks set [--app <SLUG>] [--check <WORKFLOW:JOB>] [--expected-revision <REV>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug |  |
+| `--check <WORKFLOW:JOB>` | required GitHub job (repeatable) |  |
+| `--expected-revision <REV>` | current policy revision |  |
+
+#### release checks clear
+
+Clear the app&#39;s required jobs
+
+`gregale release checks clear [--app <SLUG>] [--expected-revision <REV>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug |  |
+| `--expected-revision <REV>` | current policy revision |  |
+
+#### release checks retry
+
+Review, apply, or resume a failed deployment check retry
+
+`gregale release checks retry [--check <WORKFLOW:JOB>] [--retry <ID>] [--apply] <deployment-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--check <WORKFLOW:JOB>` | review the named configured job |  |
+| `--retry <ID>` | resume a retry receipt |  |
+| `--apply` | apply the saved retry review |  |
+
+### release open
+
+Open an exact PR preview or saved rebuild from a link
+
+`gregale release open [--rebuild <ID>] [--follow] [--timeout <DURATION>] <url>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--rebuild <ID>` | choose one of the matching rebuilds |  |
+| `--follow` | follow the selected release (also --watch) |  |
+| `--timeout <DURATION>` | maximum watch duration (default 10m) |  |
+
+Examples:
+
+```sh
+gregale release open https://github.com/owner/repo/pull/42
+gregale release open RELEASE_URL --rebuild REBUILD_ID --watch
+```
+
+### release rebuild
+
+Review, apply or resume a zero-traffic rebuild of an exact GitHub deployment
+
+`gregale release rebuild [--cache <reuse|bypass>] [--rebuild <ID>] [--apply] [--follow] [--timeout <DURATION>] <deployment-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--cache <reuse|bypass>` | review build cache mode (default reuse) |  |
+| `--rebuild <ID>` | open the exact rebuild receipt |  |
+| `--apply` | apply the saved rebuild review |  |
+| `--follow` | follow the receipt through its exact build and staged checks (also --watch) |  |
+| `--timeout <DURATION>` | maximum watch duration (default 10m) |  |
+
+Examples:
+
+```sh
+gregale release rebuild DEPLOYMENT_ID --cache bypass
+gregale release rebuild DEPLOYMENT_ID --rebuild REBUILD_ID --apply
+```
+
+### release follow
+
+Follow a GitHub commit to its exact production or preview deployment
+
+`gregale release follow [--preview] [--verify] [--repo <REPO>] [--logs] [--build-id <ID>] [--after-seq <SEQ>] [--app <SLUG>] [--commit <SHA>] [--branch <BRANCH>] [--release <ID>] [--run-id <ID>] [--run-attempt <N>] [--deploy-run-id <ID>] [--deploy-run-attempt <N>] [--no-wait] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--preview` | follow a GitHub pull request preview |  |
+| `--verify` | verify the exact response on the canonical production URL |  |
+| `--repo <REPO>` | GitHub repository for --preview (defaults to origin) |  |
+| `--logs` | follow exact preview build output |  |
+| `--build-id <ID>` | pinned build ID for --logs |  |
+| `--after-seq <SEQ>` | resume build output after this sequence |  |
+| `--app <SLUG>` | app slug (defaults to the linked app for production) |  |
+| `--commit <SHA>` | full commit SHA (defaults to local HEAD) |  |
+| `--branch <BRANCH>` | production push branch (defaults to the app&#39;s production branch) |  |
+| `--release <ID>` | resume with the exact deployment ID (also --deployment) |  |
+| `--run-id <ID>` | resume a GitHub Actions run with --run-attempt |  |
+| `--run-attempt <N>` | resume the exact attempt of --run-id |  |
+| `--deploy-run-id <ID>` | pin a downstream deploy run after selecting its CI run |  |
+| `--deploy-run-attempt <N>` | resume the exact attempt of --deploy-run-id |  |
+| `--no-wait` | read one snapshot |  |
+| `--timeout <DURATION>` | maximum wait (default 10m) |  |
+
+Examples:
+
+```sh
+gregale release follow
+gregale release follow --verify
+gregale release follow --preview --logs
+gregale release follow --preview --repo owner/repo --commit SHA --no-wait
+```
+
 
 ## preview
 
 Manage pull-request preview environments
 
 `gregale preview [<subcommand>]`
+
+### preview first
+
+Review and verify the first private preview of a GitHub repository or pull request
+
+`gregale preview first [run] [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--source-root <DIR>` | repository-relative FastAPI root |  |
+| `--check-path <PATH>` | application GET path to verify |  |
+| `--resume <OPERATION_ID>` | operation ID from the review |  |
+| `--yes` | submit the reviewed preview, production stage, or activation |  |
+| `--enable-previews` | enable automatic private previews for this pull request |  |
+| `--stage-production` | review or resume the first zero-traffic production build from the verified repository preview |  |
+| `--activate-production` | review or resume public activation of the exact staged production build |  |
+| `--activation-review <TOKEN>` | review token required when approving public activation |  |
+| `--track-production` | review or follow production branch tracking after verified activation |  |
+| `--tracking-review <TOKEN>` | review token required when approving production branch tracking |  |
+| `--follow-commit <SHA>` | full SHA of a production push to inspect |  |
+| `--follow-deployment <ID>` | deployment ID to pin when following a production push |  |
+| `--enable-repository-previews` | enable private previews on future pull requests into the reviewed base branch |  |
+
+Examples:
+
+```sh
+gregale preview first run --check-path /ready https://github.com/acme/api
+gregale preview first run --check-path /ready https://github.com/acme/api/pull/42
+gregale preview first run --resume OPERATION_ID --yes
+gregale preview first run --resume OPERATION_ID
+gregale preview first run --resume OPERATION_ID --enable-previews
+gregale preview first run --resume OPERATION_ID --enable-repository-previews
+gregale preview first run --resume OPERATION_ID --activate-production
+gregale preview first run --resume OPERATION_ID --activate-production --activation-review TOKEN --yes
+```
+
+#### preview first run
+
+Review and verify the first private preview of a GitHub repository or pull request
+
+`gregale preview first run [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--source-root <DIR>` | repository-relative FastAPI root |  |
+| `--check-path <PATH>` | application GET path to verify |  |
+| `--resume <OPERATION_ID>` | operation ID from the review |  |
+| `--yes` | submit the reviewed preview, production stage, or activation |  |
+| `--enable-previews` | enable automatic private previews for this pull request |  |
+| `--stage-production` | review or resume the first zero-traffic production build from the verified repository preview |  |
+| `--activate-production` | review or resume public activation of the exact staged production build |  |
+| `--activation-review <TOKEN>` | review token required when approving public activation |  |
+| `--track-production` | review or follow production branch tracking after verified activation |  |
+| `--tracking-review <TOKEN>` | review token required when approving production branch tracking |  |
+| `--follow-commit <SHA>` | full SHA of a production push to inspect |  |
+| `--follow-deployment <ID>` | deployment ID to pin when following a production push |  |
+| `--enable-repository-previews` | enable private previews on future pull requests into the reviewed base branch |  |
+
+Examples:
+
+```sh
+gregale preview first run --check-path /ready https://github.com/acme/api
+gregale preview first run --check-path /ready https://github.com/acme/api/pull/42
+gregale preview first run --resume OPERATION_ID --yes
+gregale preview first run --resume OPERATION_ID
+gregale preview first run --resume OPERATION_ID --enable-previews
+gregale preview first run --resume OPERATION_ID --enable-repository-previews
+gregale preview first run --resume OPERATION_ID --activate-production
+gregale preview first run --resume OPERATION_ID --activate-production --activation-review TOKEN --yes
+```
+
+### preview build
+
+Replay a recorded npm build failure or build the repair
+
+#### preview build check
+
+Replay a recorded npm build failure or build the repair
+
+`gregale preview build check [--path <PATH>] [--fix] <release-url>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <PATH>` | repair checkout directory (default current directory) |  |
+| `--fix` | require the build to succeed on the repaired working tree |  |
+
+### preview route
+
+Verify a captured GET on an exact preview or staged merge release
+
+#### preview route compare
+
+Verify a captured GET on an exact preview or staged merge release
+
+`gregale preview route compare [--target <URL>] [--path <PATH>] [--check-staged <UUID>] <evidence-link|comparison-link>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--target <URL>` | exact fix deployment dashboard link |  |
+| `--path <PATH>` | confirm the original app-relative GET path |  |
+| `--check-staged <UUID>` | exact staged production deployment ID from the saved comparison |  |
+
+Examples:
+
+```sh
+gregale preview route compare "$EVIDENCE_URL" --target "$FIX_RELEASE_URL" --path /catalog
+gregale --json preview compare-route "$COMPARISON_URL"
+gregale preview route compare "$COMPARISON_URL" --check-staged "$DEPLOYMENT_ID" --path /catalog
+```
+
+### preview browser
+
+require · retry
+
+#### preview browser require
+
+Make a passing advisory browser check required for the project
+
+`gregale preview browser require --browser-check <UUID> <preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--browser-check <UUID>` | exact passing advisory browser check | required |
+
+Review the run in preview show first. The check must pass on the current PR head and its exact selected releases.
+
+#### preview browser retry
+
+Review, apply, or track an exact preview browser job retry
+
+`gregale preview browser retry [--retry <UUID>] [--apply] <preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--retry <UUID>` | review or receipt ID |  |
+| `--apply` | apply the reviewed retry selected by --retry |  |
+
+Without --retry, review the current failed or cancelled job. Reopen the same receipt to recover the resulting attempt if the response was lost.
+
+### preview fix
+
+submit · track · verify
+
+#### preview fix submit
+
+Review, push and track a committed PR preview fix
+
+`gregale preview fix submit [--path <PATH>] [--browser-check <UUID>] [--fix-commit <SHA|HEAD>] [--expected-head <SHA>] [--publish-comparison] [--apply <HASH>] <failed-release-url-or-preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <PATH>` | repair checkout (default current directory) |  |
+| `--browser-check <UUID>` | submit a passing local repair for this exact failed browser check |  |
+| `--fix-commit <SHA|HEAD>` | full SHA of the committed fix (default HEAD) |  |
+| `--expected-head <SHA>` | exact PR head from the reviewed plan |  |
+| `--publish-comparison` | include publication to the existing GitHub preview check after verification |  |
+| `--apply <HASH>` | apply the exact reviewed plan |  |
+
+The default shows the plan. The approved command pushes one fast-forward update and returns a tracking link for the exact fix commit. Uses the GitHub CLI to read the PR and local Git HTTPS credentials to push.
+
+With --publish-comparison in the approved plan, Gregale publishes in the background after verification. Reopen the tracking link for publication status.
+
+#### preview fix track
+
+Track a pushed PR preview fix and reopen its exact verification
+
+`gregale preview fix track [--fix-commit <SHA|HEAD>] [--path <PATH>] <failed-release-or-tracking-url>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--fix-commit <SHA|HEAD>` | full SHA of the pushed fix or HEAD from the repair checkout |  |
+| `--path <PATH>` | repair checkout for --fix-commit HEAD (default current directory) |  |
+
+Register a pushed fix using its failed release link and --fix-commit. Open the tracking link with this command to read the pinned fix comparison.
+
+#### preview fix verify
+
+Compare recorded HTTP checks, browser checks, or builds for a failed preview and its fix
+
+`gregale preview fix verify [--failed-deployment <UUID>] [--failed-browser-check <UUID>] [--fix-commit <SHA>] [--fix-deployment <UUID>] [--fix-browser-check <UUID>] [--wait] [--wait-for-fix] [--timeout <SECONDS|DURATION>] <preview-slug-or-review-url>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--failed-deployment <UUID>` | exact failed deployment when using a preview slug |  |
+| `--failed-browser-check <UUID>` | exact failed required browser check |  |
+| `--fix-commit <SHA>` | full fix commit SHA, optional with a comparison link |  |
+| `--fix-deployment <UUID>` | exact fix deployment from a previous comparison |  |
+| `--fix-browser-check <UUID>` | exact fix browser check from a previous comparison |  |
+| `--wait` | wait for GitHub to acknowledge an already queued publication |  |
+| `--wait-for-fix` | wait for the fix commit&#39;s deployment and compare its recorded check |  |
+| `--timeout <SECONDS|DURATION>` | wait limit (default 30s, maximum 10m) |  |
+
+Reads the stored checks without sending requests to either deployment.
+
+Reuse recheck from --json to compare the same releases after the PR advances. A fix wait returns its latest selectors on timeout or interrupt.
 
 ### preview create
 
@@ -1930,14 +2819,21 @@ gregale preview list
 
 ### preview get
 
-Inspect a preview and its latest deployment
+Inspect preview diagnosis and review feedback
 
-`gregale preview get <preview-slug>`
+`gregale preview get [--pr <NUMBER>] [--app <SLUG>] [--production] [<preview-slug-or-pr-url>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--pr <NUMBER>` | pull request number of a GitHub-managed app preview |  |
+| `--app <SLUG>` | parent app for --pr or a GitHub PR URL (defaults to the linked app) |  |
+| `--production` | follow the pull request to its staged production release |  |
 
 Examples:
 
 ```sh
-gregale preview get pr-42-my-api
+gregale preview get --pr 42
+gregale preview get https://github.com/OWNER/REPO/pull/42 --app my-api
 ```
 
 ### preview report
@@ -2147,6 +3043,110 @@ Examples:
 ```sh
 gregale preview wait pr-42-my-api --progress --open
 ```
+
+### preview verify
+
+Check an application response from the exact PR preview head
+
+`gregale preview verify --head <SHA> [--release <UUID>] [--path <PATH>] <preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--head <SHA>` | full pull request head SHA | required |
+| `--release <UUID>` | require this exact deployment even if the same head was rebuilt (also --deployment) |  |
+| `--path <PATH>` | app-relative GET path (default /) |  |
+
+### preview checkout
+
+Prepare a repair checkout for a recorded PR preview release or browser run
+
+`gregale preview checkout --path <PATH> [--source <PATH>] [--fetch] [--reproduce] [--env-file <PATH>] [--browser-check <UUID>] [--check-fix] [--workload <APP>] <release-url-or-preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--path <PATH>` | directory for the repair checkout | required |
+| `--source <PATH>` | local source checkout (default current directory) |  |
+| `--fetch` | fetch the recorded commit from GitHub if it is unavailable locally |  |
+| `--reproduce` | replay the recorded HTTP, browser, or build check locally |  |
+| `--env-file <PATH>` | file of local test values |  |
+| `--browser-check <UUID>` | exact failed required browser run for the root preview slug |  |
+| `--check-fix` | run the original browser spec on the edited repair workspace |  |
+| `--workload <APP>` | selected parent app to edit for the browser repair |  |
+
+Uses the recorded GitHub repository, commit and workload directory. --fetch uses local Git HTTPS credentials for private repositories. With --reproduce, exit 0 means the local result matched. On a blocked or mismatched check, use resume_command to check the prepared checkout again.
+
+### preview regression
+
+Find where a recorded PR preview check started failing
+
+`gregale preview regression --failed-deployment <UUID> [--changes] <preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--failed-deployment <UUID>` | exact deployment that recorded the failed check | required |
+| `--changes` | compare the exact releases at a confirmed boundary |  |
+
+Reads up to 100 previous revisions from stored receipts.
+
+Exit 0 confirms a boundary. Exit 1 includes inconclusive results.
+
+### preview request
+
+Inspect a protected PR preview response
+
+`gregale preview request [--pr <NUMBER>] [--release <UUID>] [--app <SLUG>] [--workload <NAME>] [--method <METHOD>] [--trace] [--head <SHA>] [--path <PATH>] <url-or-path-or-preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--pr <NUMBER>` | select the ready deployment of a pull request |  |
+| `--release <UUID>` | select an exact preview deployment (also --deployment) |  |
+| `--app <SLUG>` | production parent app (defaults to linked app) |  |
+| `--workload <NAME>` | select a recorded workload (defaults to the root) |  |
+| `--method <METHOD>` | GET or HEAD (default GET) |  |
+| `--trace` | capture request evidence and return an exact diagnostic lookup |  |
+| `--head <SHA>` | full pull request head SHA for a verified-path request |  |
+| `--path <PATH>` | app-relative route for an exact dashboard link or verified preview slug |  |
+
+Examples:
+
+```sh
+gregale preview request RELEASE_URL --path /catalog --trace
+gregale preview request https://pr-42-shop-api.gregale.dev/ready --trace
+gregale preview request /ready --pr 42 --workload api
+gregale preview request /ready --app shop-web --workload api --release <UUID> --method HEAD
+```
+
+Pass a Gregale preview URL from any directory. Add --path when using an exact dashboard preview deployment link. To use an app-relative path, pass --pr or --release. For a previously verified route, pass the preview slug, --head, --release, and --path.
+
+### preview trace
+
+Read retained evidence for one protected preview request
+
+`gregale preview trace [--url <URL>] [--app <SLUG>] [--workload-app <SLUG>] [--release <UUID>] <evidence-link|request-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--url <URL>` | managed preview URL for a request ID from a live response |  |
+| `--app <SLUG>` | production parent app |  |
+| `--workload-app <SLUG>` | production workload app from the trace lookup |  |
+| `--release <UUID>` | exact preview deployment from the trace lookup (also --deployment) |  |
+
+Examples:
+
+```sh
+gregale preview trace 'EVIDENCE_LINK'
+gregale --json preview trace REQUEST_ID --url https://pr-42-shop-api.gregale.dev
+```
+
+### preview retry
+
+Retry the same PR preview head after configuration repair
+
+`gregale preview retry --head <SHA> <preview-slug>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--head <SHA>` | full recorded pull request head SHA | required |
 
 ### preview delete
 
@@ -2506,7 +3506,7 @@ gregale github repos my-api --installation-id 12345
 
 Bind GitHub, configure previews, and write an Actions workflow
 
-`gregale github setup [--repo <OWNER/NAME>] [--production-branch <BRANCH>] [--installation-id <ID>] [--deploy-branches <MAPPINGS>] [--pinned-sha <SHA>] [--pin-action] [--enable-action-updates] [--workflow <PATH>] [--preview] [--no-preview] [--preview-ttl-hours <HOURS>] [--preview-bots] [--no-preview-bots] [--preview-drafts] [--no-preview-drafts] [--preview-service-policy <POLICY>] [--root-dir <DIR>] [--ignore <PATHS>] [--rollout <MODE>] [--wait-for <WORKFLOW>] [--dry-run] [--force] <slug>`
+`gregale github setup [--repo <OWNER/NAME>] [--production-branch <BRANCH>] [--installation-id <ID>] [--deploy-branches <MAPPINGS>] [--pinned-sha <SHA>] [--pin-action] [--enable-action-updates] [--workflow <PATH>] [--preview] [--no-preview] [--browser-checks <SPEC>] [--require-preview-browser-check <SPEC>] [--native-preview-verification] [--verify-preview <PATH>] [--verify-production <PATH>] [--after-production-verified] [--require-github-check <WORKFLOW:JOB>] [--require-deployment-check <WORKFLOW:JOB>] [--require-browser-check <SPEC>] [--preview-action-sha <SHA>] [--preview-ttl-hours <HOURS>] [--preview-bots] [--no-preview-bots] [--preview-drafts] [--no-preview-drafts] [--preview-service-policy <POLICY>] [--root-dir <DIR>] [--ignore <PATHS>] [--rollout <MODE>] [--wait-for <WORKFLOW>] [--dry-run] [--force] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -2520,6 +3520,16 @@ Bind GitHub, configure previews, and write an Actions workflow
 | `--workflow <PATH>` | workflow path relative to repository root |  |
 | `--preview` | enable pull-request previews |  |
 | `--no-preview` | disable pull-request previews |  |
+| `--browser-checks <SPEC>` | run a repository-relative Playwright spec on every private PR deployment |  |
+| `--require-preview-browser-check <SPEC>` | prepare an advisory Playwright check for the private PR preview environment, or clear it with an empty value |  |
+| `--native-preview-verification` | enable native PR verification from an existing gregale.verify.yaml contract |  |
+| `--verify-preview <PATH>` | enable app-mode PR previews and verify this app-relative GET path in GitHub Actions |  |
+| `--verify-production <PATH>` | stage production releases at 0% and verify this app-relative GET path |  |
+| `--after-production-verified` | run a GitHub Actions smoke job after exact production verification (requires --verify-production) |  |
+| `--require-github-check <WORKFLOW:JOB>` | require an exact GitHub Actions workflow job before the staged release takes traffic |  |
+| `--require-deployment-check <WORKFLOW:JOB>` | require a GitHub Actions job on the exact staged deployment |  |
+| `--require-browser-check <SPEC>` | require a Playwright spec to pass on the staged production release |  |
+| `--preview-action-sha <SHA>` | override the preview Action&#39;s immutable source commit pin |  |
 | `--preview-ttl-hours <HOURS>` | preview lease in hours (1-720) |  |
 | `--preview-bots` | preview pull requests opened by bots such as Dependabot |  |
 | `--no-preview-bots` | skip previews for pull requests opened by bots (the default) |  |
@@ -2537,7 +3547,8 @@ Examples:
 
 ```sh
 gregale github setup my-api --repo acme/my-api --dry-run
-gregale github setup my-api --repo acme/my-api --preview --preview-ttl-hours 72
+gregale github setup my-api --repo acme/my-api --verify-preview /healthz
+gregale github setup my-api --repo acme/my-api --native-preview-verification
 gregale github setup my-api --repo acme/my-api --wait-for CI
 ```
 
@@ -2612,6 +3623,337 @@ Remove a registry credential
 | `--app <slug>` | app slug (or --project) |  |
 | `--project <slug>` | project slug |  |
 | `--registry <host>` | registry host | required |
+
+
+## test
+
+Run scenario suites, lifecycle checks, load tests and chaos
+
+`gregale test [<subcommand>] [--scenario <NAME>] [--suite <NAME>] [--fail-fast] [--validate] [--preflight] [--engine <ENGINE>] [--base-url <URL>] [--data <PATH>] [--load] [--vus <N>] [--rate <N>] [--iterations <N>] [--duration <DURATION>] [--pacing <DURATION>] [--progress] [--baseline <PATH>] [--sweep-baseline <PATH>] [--recovery-baseline <PATH>] [--profile <PROFILE>] [--repeat <N>] [--max-workload-minutes <N>] [--manifest <PATH>] [--report <PATH>] [--junit <PATH>] [--html <PATH>] [--verbose]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--scenario <NAME>` | scenario declared in gregale-test.yaml |  |
+| `--suite <NAME>` | named suite; run members sequentially in declaration order |  |
+| `--fail-fast` | stop after the first failed run and cleanup; report remaining runs as skipped |  |
+| `--validate` | validate local scenario sources without a platform login |  |
+| `--preflight` | check account entitlements and developer app capacity |  |
+| `--engine <ENGINE>` | execution engine (default real-vm) | one of `real-vm` · `local` · `simulated` |
+| `--base-url <URL>` | loopback origin or https://&lt;app&gt;.gregale.dev (optional with local.command) |  |
+| `--data <PATH>` | JSON or CSV case data, one run per row (real-vm rows share one deploy per profile) |  |
+| `--load` | repeat native HTTP journeys concurrently with the local engine |  |
+| `--vus <N>` | concurrent users or arrival-rate concurrency cap (1..50, default 1) |  |
+| `--rate <N>` | target journeys per second with --load and duration (1..1000) |  |
+| `--iterations <N>` | total journeys for --load (1..10000, default 100) |  |
+| `--duration <DURATION>` | schedule journeys for this duration with --load (1s..5m) |  |
+| `--pacing <DURATION>` | pause between each user&#39;s load journeys (0s..1m) |  |
+| `--progress` | print live load progress to stderr |  |
+| `--baseline <PATH>` | compare local load with a saved successful JSON report; apply regression budgets |  |
+| `--sweep-baseline <PATH>` | compare resilience sweeps with a saved JSON report |  |
+| `--recovery-baseline <PATH>` | compare resilience recovery with a saved successful JSON report |  |
+| `--profile <PROFILE>` | required lifecycle (default all) | one of `warm` · `cold` · `restored` · `all` |
+| `--repeat <N>` | runs per lifecycle profile or local case (1..20) |  |
+| `--max-workload-minutes <N>` | abort if the estimated VM workload-minute ceiling exceeds N |  |
+| `--manifest <PATH>` | scenario manifest path |  |
+| `--report <PATH>` | write a JSON report |  |
+| `--junit <PATH>` | write a JUnit XML report |  |
+| `--html <PATH>` | write a standalone HTML report |  |
+| `--verbose` | stream each test workload&#39;s full deploy output |  |
+
+Examples:
+
+```sh
+gregale test init --from openapi.yaml --project my-api
+gregale test import --from collection.json --project my-api
+gregale test --validate
+gregale test --suite smoke --engine local --fail-fast --junit test-results.xml
+gregale test --suite smoke --engine local --report test-results.json --junit test-results.xml --html test-results.html
+gregale test compare baseline.json current.json --budget test-budget.yaml --html comparison.html
+gregale test --suite regression --validate
+gregale test --scenario customer-export --preflight
+gregale test --scenario customer-export --profile restored --repeat 3 --max-workload-minutes 135 --report test-results.json --junit test-results.xml
+gregale test --scenario api-smoke --engine local
+gregale test --scenario api-smoke --engine local --load --baseline baseline.json --report current.json --junit current.xml
+gregale test --scenario customer-export --engine local --base-url http://localhost:3000 --data cases.json
+gregale test --scenario api-smoke --engine local --base-url http://localhost:3000 --load --vus 5 --duration 30s --pacing 100ms --progress
+gregale test --scenario api-smoke --engine local --load --rate 20 --duration 30s --vus 10 --progress
+gregale test --scenario customer-export --engine simulated
+```
+
+### test chaos
+
+Run one scenario profile with a scoped service fault
+
+`gregale test chaos --scenario <NAME> [--manifest <PATH>] --target <SERVICE> [--from <SERVICE>] [--latency <DURATION>] [--error <CODE>] [--tcp-port <PORT>] [--direction <DIRECTION>] [--bandwidth <N>] [--timeout] [--reset] [--reset-after <DURATION>] [--connect-timeout] [--connect-refused] [--dns-latency <DURATION>] [--dns-timeout] [--dns-servfail] [--dns-nxdomain] [--percent <N>] [--duration <DURATION>] [--profile <PROFILE>] [--seed <N>] [--validate]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--scenario <NAME>` | scenario declared in gregale-test.yaml | required |
+| `--manifest <PATH>` | scenario manifest path |  |
+| `--target <SERVICE>` | scenario service workload to affect | required |
+| `--from <SERVICE>` | only affect calls from this workload |  |
+| `--latency <DURATION>` | add this delay to selected requests, such as 1500ms |  |
+| `--error <CODE>` | return this synthetic HTTP 5xx status |  |
+| `--tcp-port <PORT>` | target TCP port; selects TCP latency |  |
+| `--direction <DIRECTION>` | TCP traffic direction | one of `upstream` · `downstream` · `both` |
+| `--bandwidth <N>` | TCP throughput cap in KiB/s |  |
+| `--timeout` | stall TCP traffic until the lease expires |  |
+| `--reset` | reset selected TCP connections |  |
+| `--reset-after <DURATION>` | delay before a TCP reset |  |
+| `--connect-timeout` | hold new service connections until timeout or fault clear |  |
+| `--connect-refused` | reset new service connections before reaching the target |  |
+| `--dns-latency <DURATION>` | delay private service-name DNS responses |  |
+| `--dns-timeout` | drop private service-name DNS queries |  |
+| `--dns-servfail` | return SERVFAIL for private service-name DNS queries |  |
+| `--dns-nxdomain` | return NXDOMAIN for private service-name DNS queries |  |
+| `--percent <N>` | fraction of matching requests, DNS queries, or TCP connections affected (1..100) |  |
+| `--duration <DURATION>` | maximum fault lease duration (1s..5m) |  |
+| `--profile <PROFILE>` | real-VM lifecycle profile | one of `warm` · `cold` · `restored` |
+| `--seed <N>` | deterministic fault-selection seed |  |
+| `--validate` | check the manifest and chaos plan without deploying |  |
+
+Examples:
+
+```sh
+gregale test chaos --scenario cache-resilience --target cache --tcp-port 6379 --bandwidth 64 --direction downstream
+gregale test chaos --scenario customer-export --target inventory --error 503 --percent 10 --duration 5m
+gregale test chaos --scenario customer-export --target payment --latency 1500ms --percent 20 --from worker --profile restored
+gregale test chaos --scenario customer-export --target inventory --dns-nxdomain --percent 100
+gregale test chaos --scenario cache-resilience --target cache --tcp-port 6379 --connect-timeout --duration 8s
+gregale test chaos --scenario cache-resilience --target cache --tcp-port 6379 --connect-refused
+```
+
+### test coverage
+
+Render offline campaign coverage trends from ordered reports
+
+#### test coverage report
+
+Render offline campaign coverage trends from ordered reports
+
+`gregale test coverage report [--manifest <PATH>] --scenario <NAME> --config <PATH> --html <PATH>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--manifest <PATH>` | campaign scenario manifest |  |
+| `--scenario <NAME>` | campaign scenario name | required |
+| `--config <PATH>` | ordered report inputs and tolerances YAML | required |
+| `--html <PATH>` | standalone HTML trend output | required |
+
+### test recovery
+
+Render recovery performance trends from campaign reports
+
+#### test recovery report
+
+Render recovery performance trends from campaign reports
+
+`gregale test recovery report [--manifest <PATH>] --scenario <NAME> --config <PATH> --html <PATH>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--manifest <PATH>` | campaign scenario manifest |  |
+| `--scenario <NAME>` | campaign scenario name | required |
+| `--config <PATH>` | ordered reports and recovery tolerances YAML | required |
+| `--html <PATH>` | standalone HTML recovery trend output | required |
+
+Works offline on ordered reports.
+
+### test rehearse
+
+Compare two pinned Git revisions with one trusted behavior scenario
+
+`gregale test rehearse [--repo <DIR>] --base <REF> --candidate <REF> [--manifest <PATH>] --scenario <NAME> [--engine <ENGINE>] [--profile <PROFILE>] [--repeat <N>] [--max-workload-minutes <N>] [--efficiency] [--efficiency-idle-gap <DURATION>] [--efficiency-compute-budget <PERCENT>] [--validate] [--report <PATH>] [--html <PATH>] [--markdown <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--repo <DIR>` | local Git checkout containing both revisions and trusted inputs |  |
+| `--base <REF>` | baseline revision resolved once to a commit | required |
+| `--candidate <REF>` | candidate revision resolved once to a commit | required |
+| `--manifest <PATH>` | trusted manifest from the invoking checkout |  |
+| `--scenario <NAME>` | scenario with declared behavior observations | required |
+| `--engine <ENGINE>` | execution engine (default real-vm) | one of `real-vm` · `local` · `simulated` |
+| `--profile <PROFILE>` | real-vm lifecycle profile (default warm) | one of `warm` · `cold` · `restored` · `all` |
+| `--repeat <N>` | fresh runs per revision and profile (1..20; default 1) |  |
+| `--max-workload-minutes <N>` | required total real-vm workload-minute limit across both revisions |  |
+| `--efficiency` | measure steady and burst HTTP efficiency on both pinned revisions |  |
+| `--efficiency-idle-gap <DURATION>` | idle time between the two bursts (default 75s) |  |
+| `--efficiency-compute-budget <PERCENT>` | advisory compute increase budget with same-build calibration (requires at least 3 repeats) |  |
+| `--validate` | validate both snapshots without execution or platform access |  |
+| `--report <PATH>` | required combined JSON receipt for execution; new file |  |
+| `--html <PATH>` | standalone comparison HTML; new file |  |
+| `--markdown <PATH>` | comparison Markdown; new file |  |
+
+Examples:
+
+```sh
+gregale test rehearse --base main --candidate HEAD --scenario customer-export --engine simulated --report rehearsal.json --html rehearsal.html
+gregale test rehearse --base main --candidate HEAD --scenario customer-export --profile restored --max-workload-minutes 90 --report rehearsal.json
+```
+
+### test init
+
+Create public GET smoke checks from a local OpenAPI document
+
+`gregale test init --from <PATH> --project <SLUG> [--source <DIR>] [--scenario <NAME>] [--output <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <PATH>` | local OpenAPI 3.0 or 3.1 document | required |
+| `--project <SLUG>` | Gregale project slug | required |
+| `--source <DIR>` | application source directory, relative to the manifest (default: the workload holding --from; at a Compose root, the one service publishing ports; else .) |  |
+| `--scenario <NAME>` | scenario name |  |
+| `--output <PATH>` | new manifest path |  |
+
+Examples:
+
+```sh
+gregale test init --from openapi.yaml --project my-api --source .
+```
+
+### test replay
+
+Replay a failure, configuration or sweep run from a saved report
+
+`gregale test replay --from <PATH> --run-id <ID> [--manifest <PATH>] [--validate] [--report <PATH>] [--junit <PATH>] [--html <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <PATH>` | saved JSON report containing the failed run | required |
+| `--run-id <ID>` | replayable isolated run ID | required |
+| `--manifest <PATH>` | original scenario manifest |  |
+| `--validate` | validate replay without provisioning |  |
+| `--report <PATH>` | write replay JSON report |  |
+| `--junit <PATH>` | write replay JUnit report |  |
+| `--html <PATH>` | write replay HTML report |  |
+
+Examples:
+
+```sh
+gregale test replay --from failed.json --run-id RUN_ID --manifest gregale-test.yaml --validate
+gregale test replay --from failed.json --run-id RUN_ID --manifest gregale-test.yaml --report replay.json
+```
+
+Covers real-VM failures and passing recovery or duration configurations.
+
+### test minimize
+
+Minimize faults, outages, stability checks or recovery deadlines
+
+`gregale test minimize --from <PATH> --run-id <ID> --assertion <TARGET> [--mode <MODE>] [--rule-index <N>] [--resolution <DURATION>] [--max-rate-kib-per-second <N>] [--rate-resolution-kib-per-second <N>] [--percent-resolution <N>] [--max-recovery-within <DURATION>] [--duration-resolution <DURATION>] [--stability-resolution <DURATION>] [--recovery-resolution <DURATION>] [--manifest <PATH>] [--max-runs <N>] --max-workload-minutes <N> [--validate] [--report <PATH>] [--junit <PATH>] [--html <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <PATH>` | saved JSON report containing the original failure | required |
+| `--run-id <ID>` | original replayable isolated run ID | required |
+| `--assertion <TARGET>` | recovery assertion: STEP/PHASE or STEP/PHASE/REQUEST | required |
+| `--mode <MODE>` | minimize rules (default), latency, bandwidth, percent, recovery, stability, or duration | one of `rules` · `latency` · `bandwidth` · `percent` · `recovery` · `stability` · `duration` |
+| `--rule-index <N>` | required original zero-based rule index in severity modes |  |
+| `--resolution <DURATION>` | latency search resolution (default 25ms; whole milliseconds) |  |
+| `--max-rate-kib-per-second <N>` | required bandwidth search ceiling (1..1000000 KiB/s) |  |
+| `--rate-resolution-kib-per-second <N>` | bandwidth search resolution (default 1 KiB/s) |  |
+| `--percent-resolution <N>` | percentage search resolution (default 1; 1..100 percentage points) |  |
+| `--max-recovery-within <DURATION>` | required recovery deadline ceiling fitting the existing phase |  |
+| `--duration-resolution <DURATION>` | fault duration search resolution (default 100ms; whole milliseconds) |  |
+| `--stability-resolution <DURATION>` | stability observation search resolution (default 25ms; whole milliseconds) |  |
+| `--recovery-resolution <DURATION>` | recovery deadline search resolution (default 25ms; whole milliseconds) |  |
+| `--manifest <PATH>` | original scenario manifest |  |
+| `--max-runs <N>` | maximum fresh runs including confirmations (2..20; default 10) |  |
+| `--max-workload-minutes <N>` | required maximum estimated VM workload-minutes | required |
+| `--validate` | validate selection and budgets without provisioning |  |
+| `--report <PATH>` | required JSON output for execution |  |
+| `--junit <PATH>` | write minimization JUnit report |  |
+| `--html <PATH>` | write minimization HTML report |  |
+
+Examples:
+
+```sh
+gregale test minimize --from failed.json --run-id RUN_ID --assertion load/recovery --mode duration --duration-resolution 100ms --max-runs 20 --max-workload-minutes 180 --report duration.json
+gregale test minimize --from failed.json --run-id RUN_ID --assertion load/recovery --max-runs 10 --max-workload-minutes 180 --validate
+gregale test minimize --from failed.json --run-id RUN_ID --assertion load/recovery/checkout --max-runs 10 --max-workload-minutes 180 --report minimized.json --html minimized.html
+gregale test minimize --from failed.json --run-id RUN_ID --assertion load/recovery --mode stability --stability-resolution 100ms --max-runs 20 --max-workload-minutes 180 --report stability.json
+gregale test minimize --from failed.json --run-id RUN_ID --assertion load/recovery --mode recovery --max-recovery-within 10s --recovery-resolution 100ms --max-runs 20 --max-workload-minutes 180 --report deadline.json
+```
+
+### test compare
+
+Compare saved JSON run reports, enforce budgets, and write summaries
+
+`gregale test compare [--budget <PATH>] [--html <PATH>] [--markdown <PATH>] [--github-summary] <before.json> <after.json>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--budget <PATH>` | apply comparison budgets from a YAML file; fail if a check fails or is inconclusive |  |
+| `--html <PATH>` | write a standalone HTML comparison report |  |
+| `--markdown <PATH>` | write a Markdown comparison summary |  |
+| `--github-summary` | append a Markdown summary to GITHUB_STEP_SUMMARY |  |
+
+Examples:
+
+```sh
+gregale test compare baseline.json current.json
+gregale test compare baseline.json current.json --budget test-budget.yaml --markdown comparison.md
+gregale test compare baseline.json current.json --budget test-budget.yaml --github-summary
+```
+
+### test ci
+
+Set up GitHub Actions for scenario tests
+
+#### test ci init
+
+Generate GitHub Actions for scenario tests
+
+`gregale test ci init [--manifest <PATH>] [--suite <NAME>] [--engine <ENGINE>] [--load] [--repeat <N>] [--profiles <LIST>] [--max-workload-minutes <N>] [--env <NAME>] [--branch <NAME>] [--baseline-max-age-days <N>] [--workflow <PATH>] [--budget <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--manifest <PATH>` | scenario manifest path |  |
+| `--suite <NAME>` | suite from the manifest (inferred when exactly one exists) |  |
+| `--engine <ENGINE>` | override suite engine for CI | one of `local` · `simulated` · `real-vm` |
+| `--load` | include local HTTP load execution |  |
+| `--repeat <N>` | runs per scenario (default 1; default 3 with --load) |  |
+| `--profiles <LIST>` | real-VM lifecycle profiles (all or comma-separated) |  |
+| `--max-workload-minutes <N>` | required real-VM workload-minute limit per profile job |  |
+| `--env <NAME>` | GitHub environment containing real-VM credentials (also --environment) |  |
+| `--branch <NAME>` | baseline branch for local and simulated workflows |  |
+| `--baseline-max-age-days <N>` | maximum baseline artifact age (default 30; 0 disables age check) |  |
+| `--workflow <PATH>` | new GitHub Actions workflow path |  |
+| `--budget <PATH>` | comparison budget path for local and simulated workflows |  |
+
+Examples:
+
+```sh
+gregale test ci init --manifest gregale-test.yaml --suite smoke
+gregale test ci init --manifest gregale-test.yaml --suite smoke --baseline-max-age-days 14
+gregale test ci init --manifest tests/scenario-acceptance/gregale-test.yaml --suite real-vm --engine real-vm --profiles warm,cold,restored --max-workload-minutes 135
+```
+
+Supports local, simulated and real-VM tests.
+
+### test import
+
+Create draft requests from a Postman Collection v2.1 export
+
+`gregale test import --from <PATH> --project <SLUG> [--source <DIR>] [--scenario <NAME>] [--output <PATH>] [--requests-only] [--skip-unsupported] [--status <CODE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--from <PATH>` | local Postman Collection v2.1 JSON export | required |
+| `--project <SLUG>` | Gregale project slug | required |
+| `--source <DIR>` | command working directory |  |
+| `--scenario <NAME>` | scenario name (default api-collection) |  |
+| `--output <PATH>` | new manifest path |  |
+| `--requests-only` | explicitly omit Postman scripts; add their assertions and setup as native steps |  |
+| `--skip-unsupported` | leave out requests that cannot be converted and list them |  |
+| `--status <CODE>` | fallback expected status without a unique saved response (default 200) |  |
+
+Examples:
+
+```sh
+gregale test import --from collection.json --project my-api
+gregale test import --from collection.json --project my-api --requests-only --status 202
+```
 
 
 ## app
@@ -2909,7 +4251,7 @@ Read the stored release policy
 
 Replace the release policy using its current revision
 
-`gregale app binding release-policy set [--scope <SCOPE>] [--mode <off|enforce>] [--require-verification] [--max-age <DURATION>] [--require-application-ack] [--object-storage-require <PREFIX=read|write|read_write>] [--clear-object-storage-requirements] [--queue-require <NAME=consumer_readiness>] [--clear-queue-requirements] --expected-revision <N> [--reason <TEXT>] <app>`
+`gregale app binding release-policy set [--scope <SCOPE>] [--mode <off|enforce>] [--require-verification] [--max-age <DURATION>] [--require-application-ack] [--object-storage-require <PREFIX=read|write|read_write>] [--object-storage-probe <PREFIX=FILE>] [--environment-object-storage-probe <PREFIX=FILE>] [--clear-object-storage-requirements] [--queue-require <NAME=consumer_readiness>] [--clear-queue-requirements] --expected-revision <N> [--reason <TEXT>] <app>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -2919,6 +4261,8 @@ Replace the release policy using its current revision
 | `--max-age <DURATION>` | maximum verification age (default 10m; 1s to 24h) |  |
 | `--require-application-ack` | require current application acknowledgements |  |
 | `--object-storage-require <PREFIX=read|write|read_write>` | require storage operations (repeatable; replaces all storage requirements) |  |
+| `--object-storage-probe <PREFIX=FILE>` | require the exact restored object from a checked probe file (repeatable) |  |
+| `--environment-object-storage-probe <PREFIX=FILE>` | approve a checked restore probe for managed environment qualification (repeatable) |  |
 | `--clear-object-storage-requirements` | explicitly remove all storage operation requirements |  |
 | `--queue-require <NAME=consumer_readiness>` | require push queue readiness (repeatable; connectivity remains partial) |  |
 | `--clear-queue-requirements` | explicitly remove all queue readiness requirements |  |
@@ -3086,7 +4430,7 @@ gregale app binding object-storage revoke my-api assets BINDING_ID
 
 Check a private route or test a PostgreSQL or storage binding
 
-`gregale app binding verify [--all] [--require-complete] [--release-policy] [--durable] [--run-id <UUID>] [--progress <MODE>] [--status-read-retries <N>] [--concurrency <N>] [--dry-run] [--postgres <ENVIRONMENT_KEY>] [--outbound <INTEGRATION_ID>] [--object-storage <PREFIX>] [--queue <BINDING>] [--queue-publish] [--object-storage-write] [--release <ID|vN>] [--poll-interval <D>] [--wait-timeout <D>] <app> [<service>]`
+`gregale app binding verify [--all] [--require-complete] [--release-policy] [--durable] [--run-id <UUID>] [--progress <MODE>] [--status-read-retries <N>] [--concurrency <N>] [--dry-run] [--postgres <ENVIRONMENT_KEY>] [--outbound <INTEGRATION_ID>] [--object-storage <PREFIX>] [--probe-file <FILE>] [--object-key <KEY>] [--expected-sha256 <BASE64>] [--expected-bucket <BUCKET>] [--expected-endpoint <URL>] [--expected-region <REGION>] [--queue <BINDING>] [--queue-publish] [--object-storage-write] [--object-storage-probe <PREFIX=FILE>] [--release <ID|vN>] [--poll-interval <D>] [--wait-timeout <D>] <app> [<service>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3102,9 +4446,16 @@ Check a private route or test a PostgreSQL or storage binding
 | `--postgres <ENVIRONMENT_KEY>` | verify one managed PostgreSQL binding by environment key |  |
 | `--outbound <INTEGRATION_ID>` | verify a configured outbound integration by UUID |  |
 | `--object-storage <PREFIX>` | verify one object-storage binding by environment prefix (read access only) |  |
+| `--probe-file <FILE>` | read the exact restored object from a checked probe file |  |
+| `--object-key <KEY>` | read this exact restored object from the selected deployment |  |
+| `--expected-sha256 <BASE64>` | Base64 SHA-256 from the snapshot manifest |  |
+| `--expected-bucket <BUCKET>` | expected restored bucket name |  |
+| `--expected-endpoint <URL>` | expected HTTPS endpoint of the restored bucket |  |
+| `--expected-region <REGION>` | expected signing region of the restored bucket (default us-east-1) |  |
 | `--queue <BINDING>` | verify a safe push queue message on the exact deployment |  |
 | `--queue-publish` | consent to safe queue messages; --all also requires --deployment |  |
 | `--object-storage-write` | opt into storage upload and cleanup (plus download for read/write); --all requires --deployment |  |
+| `--object-storage-probe <PREFIX=FILE>` | use a checked restore probe in a durable release-policy run (repeatable) |  |
 | `--release <ID|vN>` | exact live deployment to verify, including zero-traffic candidates (also --deployment) |  |
 | `--poll-interval <D>` | status polling interval while the canary runs |  |
 | `--wait-timeout <D>` | maximum time to wait for canaries; bounds the entire --release-policy workflow |  |
@@ -3306,7 +4657,7 @@ gregale app health my-api --wait --timeout 2m
 
 Preview or change resources and settings
 
-`gregale app scale [--interactive] [--plan] [--out <PATH>] [--postgres-pool-max <N>] [--apply <PATH>] [--confirm] [--env <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--concurrency-overflow <POLICY>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <MS>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <SECONDS>] [--idle <SECONDS>] [--request-timeout <SECONDS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--require-authn] [--no-require-authn] [--head-wakes[=true|false]] [--crawler-policy <POLICY>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--app-protocol <PROTOCOL>] [<app>]`
+`gregale app scale [--interactive] [--plan] [--out <PATH>] [--postgres-pool-max <N>] [--apply <PATH>] [--confirm] [--env <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--suggest] [--apply-split] [--split-status] [--undo-split <ID>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--concurrency-overflow <POLICY>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <MS>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <SECONDS>] [--idle <SECONDS>] [--request-timeout <SECONDS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--require-authn] [--no-require-authn] [--head-wakes[=true|false]] [--crawler-policy <POLICY>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--app-protocol <PROTOCOL>] [<app>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3320,6 +4671,10 @@ Preview or change resources and settings
 | `--size <SIZE>` | RAM/CPU resource size | one of `micro` · `small` · `medium` · `large` · `xlarge` |
 | `--profile <SIZE>` | deprecated: use --size |  |
 | `--ram <MB>` | RAM in MB |  |
+| `--suggest` | suggest moving a heavy route to its own app, from route resource peaks |  |
+| `--apply-split` | with --suggest: create the route&#39;s app, route the path to it and size the app down |  |
+| `--split-status` | show the app&#39;s route splits |  |
+| `--undo-split <ID>` | reverse a finished route split |  |
 | `--cpu-millicores <250|500|1000>` | cap CPU at 250 or 500 millicores; 1000 (the default) leaves it uncapped | one of `250` · `500` · `1000` |
 | `--max-concurrency <N>` | maximum instances (replicas) the app scales to |  |
 | `--concurrency-overflow <POLICY>` | saturated concurrency behavior | one of `queue` · `drop` |
@@ -3659,7 +5014,7 @@ Set, list and sync an app&#39;s sealed variables
 
 Set a sealed secret
 
-`gregale env set [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--interactive] [--from-stdin] [--file <PATH>] [--env <SCOPE>] [--class <CLASS>] [--restart] [--no-guard] [--plain] [<slug>] [<KEY=VALUE>...]`
+`gregale env set [--wait-for-ack] [--timeout <DURATION>] [--dry-run] [--app <slug>] [--interactive] [--from-stdin] [--file <PATH>] [--env <SCOPE>] [--class <CLASS>] [--build-only] [--restart] [--no-guard] [--plain] [--rotate-every <INTERVAL>] [<slug>] [<KEY=VALUE>...]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -3671,10 +5026,12 @@ Set a sealed secret
 | `--from-stdin` | read KEY=VALUE pairs from stdin |  |
 | `--file <PATH>` | read a private KEY=VALUE file; excludes stdin, interactive input, and positional pairs |  |
 | `--env <SCOPE>` | env scope to write (defaults to linked project environment) (also --scope) |  |
-| `--class <CLASS>` | retention: persistent by default; ephemeral values make every wake a slower cold start; omission keeps an existing class | one of `persistent` · `ephemeral` |
+| `--class <CLASS>` | persistent by default; ephemeral values make every wake a slower cold start; build values reach builds only, never the app; omission keeps an existing class | one of `persistent` · `ephemeral` · `build` |
+| `--build-only` | same as --class build: only builds read the secret (Compose build.secrets); the running app never receives it |  |
 | `--restart` | restart the app and apply updated secrets now |  |
 | `--no-guard` | do not open a config guard for this change |  |
 | `--plain` | store KEY=VALUE as a readable, non-secret variable (shown by env list); refuses values that look like credentials |  |
+| `--rotate-every <INTERVAL>` | also set a rotation policy for each key, such as 90d |  |
 
 Examples:
 
@@ -3685,6 +5042,7 @@ gregale env set --app my-api DATABASE_URL="$DATABASE_URL"
 printf '%s\n' "DATABASE_URL=$DATABASE_URL" | gregale env set --app my-api --from-stdin
 gregale env set --app my-api DATABASE_URL="$DATABASE_URL" --restart
 gregale env set --app my-api SESSION_TOKEN="$SESSION_TOKEN" --class ephemeral
+gregale env set --app my-api NPM_TOKEN="$NPM_TOKEN" --build-only
 ```
 
 ### env unset
@@ -3731,10 +5089,10 @@ List sealed secrets
 | `--follow` | follow metadata changes; JSON emits snapshot/change/unavailable events (also --watch) |  |
 | `--interval <DURATION>` | watch poll interval (1s to 1h; default 5s) |  |
 | `--timeout <DURATION>` | watch duration (zero until interrupted); expiry exits 124 |  |
-| `--delivery-status <STATUS>` | filter runtime-start delivery; unknown includes missing or inconsistent current-version evidence | one of `delivered` · `pending` · `failed` · `unknown` |
+| `--delivery-status <STATUS>` | filter runtime-start delivery; unknown includes missing or inconsistent current-version evidence | one of `delivered` · `pending` · `failed` · `unknown` · `build-only` |
 | `--app <slug>` | app slug (defaults to linked project app) |  |
 | `--env <SCOPE|__all__>` | env scope filter (defaults to linked project environment) (also --scope) |  |
-| `--class <CLASS>` | filter by snapshot-retention class | one of `persistent` · `ephemeral` |
+| `--class <CLASS>` | filter by class (persistent, ephemeral or build) | one of `persistent` · `ephemeral` · `build` |
 | `--older-than <DURATION>` | filter to secrets not updated within a duration (for example 90d or 2160h); unknown timestamps are excluded |  |
 
 Examples:
@@ -3773,35 +5131,64 @@ printf '%s\n' "DATABASE_URL=$DATABASE_URL" | gregale env rotate --app my-api --f
 gregale env rotate --undo STRIPE_SECRET_KEY --app my-api
 ```
 
-### env audit
+### env version
 
-Audit secret update age without exposing values
+Destroy a key&#39;s retained earlier values and keep its current value
 
-`gregale env audit --older-than <DURATION> [--fail-on-stale]`
+#### env version purge
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+`gregale env version purge [--app <slug>] [--env <SCOPE>] [--yes] <KEY>...`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--older-than <DURATION>` | required threshold based on when Gregale last updated the value, not provider rotation time (for example 90d or 2160h) | required |
-| `--fail-on-stale` | exit non-zero when any secret exceeds the age threshold |  |
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+| `--env <SCOPE>` | env scope of the keys (defaults to linked project environment) (also --scope) |  |
+| `--yes` | confirm without prompting |  |
 
 Examples:
 
 ```sh
+gregale env version purge STRIPE_SECRET_KEY --app my-api --yes
+```
+
+### env audit
+
+Audit secret value age without exposing values
+
+`gregale env audit [--older-than <DURATION>] [--fail-on-stale] [--org <ORG>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--older-than <DURATION>` | report app secrets whose value has not changed within this age instead (for example 90d or 2160h) |  |
+| `--fail-on-stale` | exit non-zero when any key is overdue (or, with --older-than, older than the threshold) |  |
+| `--org <ORG>` | without --older-than: audit an organization&#39;s keys |  |
+
+Examples:
+
+```sh
+gregale env audit
+gregale env audit --fail-on-stale --json
 gregale env audit --older-than 90d
 gregale env audit --older-than 90d --fail-on-stale --json
 ```
 
-Reports unknown timestamps too.
+Without --older-than, reports every key with a rotation policy (see `gregale secrets rotation`): app secrets, secret-group values and project environment secrets.
+
+Age is when the value last changed in Gregale, not provider rotation time; platform-managed credentials are skipped.
 
 ### env check
 
 Check required secrets and delivery evidence without values
 
-`gregale env check [--app <slug>] [--env <SCOPE>] [--required <KEY>]... [--required-file <PATH>] [--missing-template <PATH>] [--environments <SCOPE,...|saved>]`
+`gregale env check [--app <slug>] [--repo <OWNER/REPO>] [--commit <SHA>] [--env <SCOPE>] [--required <KEY>]... [--required-file <PATH>] [--missing-template <PATH>] [--environments <SCOPE,...|saved>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <slug>` | app slug (defaults to linked app) |  |
+| `--repo <OWNER/REPO>` | connected GitHub repository for committed production configuration; use with --commit |  |
+| `--commit <SHA>` | full commit SHA for committed production configuration; use with --repo |  |
 | `--env <SCOPE>` | single environment scope (defaults to linked environment) (also --scope) |  |
 | `--required <KEY>` | required secret key name (repeatable) |  |
 | `--required-file <PATH>` | explicit JSON array of required keys; overrides project discovery |  |
@@ -4015,6 +5402,40 @@ Use --restart to apply them now.
 
 With --plain the pairs stay readable; a value that looks like a credential stops the push.
 
+### env import
+
+Import secrets from Doppler, 1Password, AWS Secrets Manager or Vault, sealed
+
+`gregale env import [--app <slug>] [--env <SCOPE>] [--project-env <PROJECT/ENV>] [--secret-group <NAME>] [--org <ORG>] [--overwrite] [--only <KEYS>] [--prefix <PREFIX>] [--skip-invalid] [--key <NAME>] [--restart] [--dry-run] <source>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked context) |  |
+| `--env <SCOPE>` | env scope (defaults to linked project environment) (also --scope) |  |
+| `--project-env <PROJECT/ENV>` | import into a project environment |  |
+| `--secret-group <NAME>` | import into an existing secret group |  |
+| `--org <ORG>` | organization that owns the secret group |  |
+| `--overwrite` | replace keys that already exist (old value stays in history) |  |
+| `--only <KEYS>` | import just these comma-separated keys (after --prefix) |  |
+| `--prefix <PREFIX>` | prepend this to every imported key |  |
+| `--skip-invalid` | skip source keys that are not valid Gregale keys |  |
+| `--key <NAME>` | store a whole AWS secret string under this key |  |
+| `--restart` | restart the app, or the group&#39;s linked apps, after importing |  |
+| `--dry-run` | show what would be created, skipped or overwritten |  |
+
+Examples:
+
+```sh
+gregale env import doppler:shop/prd --app my-api --dry-run
+gregale env import op://Production/stripe --secret-group stripe-live
+gregale env import aws-sm:prod/my-api --app my-api --env production --restart
+gregale env import vault:secret/shop --project-env shop/staging
+```
+
+Runs the provider&#39;s own CLI with your login; Gregale never stores provider credentials.
+
+Existing keys are skipped unless --overwrite; --dry-run shows the plan without writing.
+
 ### env diff
 
 Render the env-diff matrix (presence / value-equality across scopes)
@@ -4106,6 +5527,27 @@ Share sealed values across projects and apps
 
 `gregale secret-group [<subcommand>]`
 
+### secret-group version
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+#### secret-group version purge
+
+Destroy a key&#39;s retained earlier values and keep its current value
+
+`gregale secret-group version purge [--yes] [--org <ORG>] <name> <KEY>...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | confirm without prompting |  |
+| `--org <ORG>` | organization that owns the group (default: your personal account) |  |
+
+Examples:
+
+```sh
+gregale secret-group version purge stripe-live STRIPE_KEY --yes
+```
+
 ### secret-group list
 
 List secret groups
@@ -4158,13 +5600,14 @@ Delete a group and its values
 
 Set keys of a group
 
-`gregale secret-group set [--from-stdin] [--file <PATH>] [--restart] [--org <ORG>] <name> [KEY=VALUE...]`
+`gregale secret-group set [--from-stdin] [--file <PATH>] [--restart] [--rotate-every <INTERVAL>] [--org <ORG>] <name> [KEY=VALUE...]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--from-stdin` | read KEY=VALUE pairs from stdin |  |
 | `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
 | `--restart` | restart linked apps still running an older value |  |
+| `--rotate-every <INTERVAL>` | also set a rotation policy for each key, such as 90d |  |
 | `--org <ORG>` | organization that owns the group (default: your personal account) |  |
 
 Examples:
@@ -4177,7 +5620,7 @@ printf 'STRIPE_KEY=%s\n' "$KEY" | gregale secret-group set stripe-live --from-st
 
 Replace values of existing keys
 
-`gregale secret-group rotate [--from-stdin] [--file <PATH>] [--restart] [--undo] [--org <ORG>] <name> [KEY=VALUE...]`
+`gregale secret-group rotate [--from-stdin] [--file <PATH>] [--restart] [--undo] [--rotate-every <INTERVAL>] [--org <ORG>] <name> [KEY=VALUE...]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -4185,6 +5628,7 @@ Replace values of existing keys
 | `--file <PATH>` | read KEY=VALUE pairs from a private file |  |
 | `--restart` | restart linked apps still running an older value |  |
 | `--undo` | restore each named key&#39;s previous value instead of setting a new one |  |
+| `--rotate-every <INTERVAL>` | also set a rotation policy for each key, such as 90d (not with --undo) |  |
 | `--org <ORG>` | organization that owns the group (default: your personal account) |  |
 
 Examples:
@@ -4736,7 +6180,7 @@ Covers budget, throttle, retry, circuit-breaker and async-route policy. --config
 
 Add an edge rule
 
-`gregale edge rule create --app <slug> --kind <KIND> --match-host <HOST> [--match-path <PATH>] [--match-method <METHOD>] [--match-header <Name=Value>] [--priority <N>] [--enabled[=true|false]] [--throttle-requests-per-second <RPS>] [--throttle-burst <N>] [--throttle-key-by <KEY>] [--redirect-status <CODE>] [--redirect-to <URL>] [--template] [--rewrite-from <PATH>] [--rewrite-to <PATH>] [--route-target-slug <slug>] [--cache-max-age-seconds <N>] [--cache-stale-while-revalidate-seconds <N>] [--budget-ms <MS>] [--retry-max-attempts <N>] [--circuit-failure-threshold <RATIO>] [--circuit-open-seconds <N>] [--respond-status <CODE>] [--respond-body <JSON>] [--ip-allow <CIDR>] [--ip-deny <CIDR>] [--geo-allow <CC>] [--geo-deny <CC>] [--jwt-issuer <ISSUER>] [--jwt-jwks-url <URL>] [--on-success-webhook <ID>] [--on-failure-webhook <ID>] [--async-max-attempts <N>] [--async-retry-base-seconds <N>] [--async-retry-max-seconds <N>] [--async-retry-jitter-seconds <N>] [--async-max-age-seconds <N>] [--waf-mode <MODE>] [--waf-paranoia-level <N>] [--waf-anomaly-threshold <N>] [--waf-exclude-rules <IDS>] [--waf-inspect-body-bytes <BYTES>] [--waf-graphql-paths <PATHS>] [--challenge-difficulty <BITS>] [--challenge-pass-ttl <SECONDS>] [--challenge-max-difficulty <BITS>] [--validate-schema <JSON|@FILE|->] [--validate-mode <MODE>] [--validate-content-type <TYPE>] [--validate-max-body-bytes <N>] [--validate-apply-while-streaming] [--validate-reject-unknown-fields] [--validate-path-template <TEMPLATE>] [--validate-path-schema <JSON|@FILE|->] [--validate-query-schema <JSON|@FILE|->] [--validate-headers-schema <JSON|@FILE|->] [--cors-allow-credentials] [--cors-max-age-seconds <SECONDS>] [--jwt-platform-tenant-external-ref-claim <CLAIM>] [--limit-max-body-bytes <BYTES>] [--limit-max-body-bytes-streaming <BYTES>] [--throttle-jwt-claim <CLAIM>] [--throttle-max-keys-per-rule <N>] [--throttle-missing-key-policy <POLICY>] [--throttle-key-field <FIELD>] [--throttle-count-status <CODE>] [--cache-stale-if-error-seconds <SECONDS>] [--cache-refresh-only-when-awake] [--total-deadline-ms <MS>] [--budget-allow-override-header <HEADER>] [--retry-allow-non-idempotent] [--retry-min-remaining-ms <MS>] [--retry-backoff-ms <MS>] [--retry-budget-percent <PERCENT>] [--retry-budget-min-retries <N>] [--circuit-min-requests <N>] [--circuit-window-seconds <SECONDS>] [--circuit-max-open-seconds <SECONDS>] [--maintenance-retry-after-seconds <SECONDS>] [--maintenance-message <TEXT>] [--match <JSON|@FILE|->] [--mode <MODE>] [--penalty-for <DURATION>] [--penalty-after <N>] [--penalty-within <DURATION>] [--cache-methods <METHOD>]... [--cache-vary-on <HEADER>]... [--cors-allow-header <HEADER>]... [--cors-allow-method <METHOD>]... [--cors-allow-origin <ORIGIN>]... [--cors-expose-header <HEADER>]... [--description <TEXT>] [--expires-at <RFC3339>] [--expires-in <DURATION>] [--headers-request-add <NAME:VALUE>]... [--headers-request-remove <NAME>]... [--headers-request-set <NAME:VALUE>]... [--headers-response-add <NAME:VALUE>]... [--headers-response-remove <NAME>]... [--headers-response-set <NAME:VALUE>]... [--jwt-algorithm <ALG>]... [--jwt-audience <AUDIENCE>]... [--jwt-require-exp] [--jwt-required-claim <NAME=VALUE>]... [--name <NAME>] [--redirect-header <NAME:VALUE>]...`
+`gregale edge rule create --app <slug> --kind <KIND> --match-host <HOST> [--match-path <PATH>] [--match-method <METHOD>] [--match-header <Name=Value>] [--priority <N>] [--enabled[=true|false]] [--throttle-requests-per-second <RPS>] [--throttle-burst <N>] [--throttle-key-by <KEY>] [--redirect-status <CODE>] [--redirect-to <URL>] [--template] [--rewrite-from <PATH>] [--rewrite-to <PATH>] [--route-target-slug <slug>] [--cache-max-age-seconds <N>] [--cache-stale-while-revalidate-seconds <N>] [--budget-ms <MS>] [--retry-max-attempts <N>] [--circuit-failure-threshold <RATIO>] [--circuit-open-seconds <N>] [--respond-status <CODE>] [--respond-body <JSON>] [--ip-allow <CIDR>] [--ip-deny <CIDR>] [--geo-allow <CC>] [--geo-deny <CC>] [--jwt-issuer <ISSUER>] [--jwt-jwks-url <URL>] [--on-success-webhook <ID>] [--on-failure-webhook <ID>] [--async-max-attempts <N>] [--async-retry-base-seconds <N>] [--async-retry-max-seconds <N>] [--async-retry-jitter-seconds <N>] [--async-max-age-seconds <N>] [--waf-mode <MODE>] [--waf-paranoia-level <N>] [--waf-anomaly-threshold <N>] [--waf-exclude-rules <IDS>] [--waf-inspect-body-bytes <BYTES>] [--waf-graphql-paths <PATHS>] [--challenge-difficulty <BITS>] [--challenge-pass-ttl <SECONDS>] [--challenge-max-difficulty <BITS>] [--validate-schema <JSON|@FILE|->] [--validate-mode <MODE>] [--validate-content-type <TYPE>] [--validate-max-body-bytes <N>] [--validate-apply-while-streaming] [--validate-reject-unknown-fields] [--validate-path-template <TEMPLATE>] [--validate-path-schema <JSON|@FILE|->] [--validate-query-schema <JSON|@FILE|->] [--validate-headers-schema <JSON|@FILE|->] [--cors-allow-credentials] [--cors-max-age-seconds <SECONDS>] [--jwt-platform-tenant-external-ref-claim <CLAIM>] [--jwt-platform-tenant-unresolved <reject|pass>] [--limit-max-body-bytes <BYTES>] [--limit-max-body-bytes-streaming <BYTES>] [--throttle-jwt-claim <CLAIM>] [--throttle-max-keys-per-rule <N>] [--throttle-missing-key-policy <POLICY>] [--throttle-key-field <FIELD>] [--throttle-count-status <CODE>] [--cache-stale-if-error-seconds <SECONDS>] [--cache-refresh-only-when-awake] [--total-deadline-ms <MS>] [--budget-allow-override-header <HEADER>] [--retry-allow-non-idempotent] [--retry-min-remaining-ms <MS>] [--retry-backoff-ms <MS>] [--retry-budget-percent <PERCENT>] [--retry-budget-min-retries <N>] [--circuit-min-requests <N>] [--circuit-window-seconds <SECONDS>] [--circuit-max-open-seconds <SECONDS>] [--maintenance-retry-after-seconds <SECONDS>] [--maintenance-message <TEXT>] [--match <JSON|@FILE|->] [--mode <MODE>] [--penalty-for <DURATION>] [--penalty-after <N>] [--penalty-within <DURATION>] [--cache-methods <METHOD>]... [--cache-vary-on <HEADER>]... [--cors-allow-header <HEADER>]... [--cors-allow-method <METHOD>]... [--cors-allow-origin <ORIGIN>]... [--cors-expose-header <HEADER>]... [--description <TEXT>] [--expires-at <RFC3339>] [--expires-in <DURATION>] [--headers-request-add <NAME:VALUE>]... [--headers-request-remove <NAME>]... [--headers-request-set <NAME:VALUE>]... [--headers-response-add <NAME:VALUE>]... [--headers-response-remove <NAME>]... [--headers-response-set <NAME:VALUE>]... [--jwt-algorithm <ALG>]... [--jwt-audience <AUDIENCE>]... [--jwt-require-exp] [--jwt-required-claim <NAME=VALUE>]... [--name <NAME>] [--redirect-header <NAME:VALUE>]...`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -4800,6 +6244,7 @@ Add an edge rule
 | `--cors-allow-credentials` | kind=cors: allow credentials |  |
 | `--cors-max-age-seconds <SECONDS>` | kind=cors: preflight max age |  |
 | `--jwt-platform-tenant-external-ref-claim <CLAIM>` | kind=jwt: claim containing the platform tenant external reference |  |
+| `--jwt-platform-tenant-unresolved <reject|pass>` | kind=jwt: reject (default) or pass a verified token whose customer claim names no tenant |  |
 | `--limit-max-body-bytes <BYTES>` | kind=limit: buffered body cap (required; 1..25 MiB) |  |
 | `--limit-max-body-bytes-streaming <BYTES>` | kind=limit: streaming body cap (0 inherits buffered cap) |  |
 | `--throttle-jwt-claim <CLAIM>` | kind=throttle: JWT claim when key-by is jwt_claim |  |
@@ -4872,7 +6317,7 @@ Show one edge rule
 
 Update one edge rule
 
-`gregale edge rule update [--app <SLUG>] [--match-host <HOST>] [--match-path <PATH>] [--match-method <METHOD>]... [--match-header <NAME=VALUE>]... [--clear-match-headers] [--priority <N>] [--enable] [--disable] [--kind <KIND>] [--route-target-slug <SLUG>] [--rewrite-from <PATH>] [--rewrite-to <PATH>] [--redirect-status <CODE>] [--redirect-to <URL>] [--template] [--redirect-header <NAME:VALUE>]... [--headers-request-add <NAME:VALUE>]... [--headers-request-set <NAME:VALUE>]... [--headers-request-remove <NAME>]... [--headers-response-add <NAME:VALUE>]... [--headers-response-set <NAME:VALUE>]... [--headers-response-remove <NAME>]... [--cors-allow-origin <ORIGIN>]... [--cors-allow-method <METHOD>]... [--cors-allow-header <HEADER>]... [--cors-expose-header <HEADER>]... [--cors-allow-credentials] [--cors-max-age-seconds <SECONDS>] [--jwt-issuer <ISSUER>] [--jwt-jwks-url <URL>] [--jwt-audience <AUDIENCE>]... [--jwt-algorithm <ALG>]... [--jwt-required-claim <NAME=VALUE>]... [--jwt-platform-tenant-external-ref-claim <CLAIM>] [--ip-allow <CIDR>]... [--ip-deny <CIDR>]... [--geo-allow <CC>]... [--geo-deny <CC>]... [--limit-max-body-bytes <BYTES>] [--limit-max-body-bytes-streaming <BYTES>] [--throttle-requests-per-second <RPS>] [--throttle-burst <N>] [--throttle-key-by <KEY>] [--throttle-jwt-claim <CLAIM>] [--throttle-max-keys-per-rule <N>] [--throttle-missing-key-policy <POLICY>] [--throttle-key-field <FIELD>] [--throttle-count-status <CODE>] [--cache-max-age-seconds <SECONDS>] [--cache-stale-while-revalidate-seconds <SECONDS>] [--cache-stale-if-error-seconds <SECONDS>] [--cache-refresh-only-when-awake] [--cache-vary-on <HEADER>]... [--cache-methods <METHOD>]... [--budget-ms <MS>] [--total-deadline-ms <MS>] [--budget-allow-override-header <HEADER>] [--retry-max-attempts <N>] [--retry-allow-non-idempotent] [--retry-min-remaining-ms <MS>] [--retry-backoff-ms <MS>] [--retry-budget-percent <PERCENT>] [--retry-budget-min-retries <N>] [--circuit-failure-threshold <RATIO>] [--circuit-min-requests <N>] [--circuit-window-seconds <SECONDS>] [--circuit-open-seconds <SECONDS>] [--circuit-max-open-seconds <SECONDS>] [--maintenance-retry-after-seconds <SECONDS>] [--maintenance-message <TEXT>] [--respond-status <CODE>] [--respond-body <JSON>] [--on-success-webhook <ID>] [--on-failure-webhook <ID>] [--async-max-attempts <N>] [--async-retry-base-seconds <N>] [--async-retry-max-seconds <N>] [--async-retry-jitter-seconds <N>] [--async-max-age-seconds <N>] [--waf-mode <MODE>] [--waf-paranoia-level <N>] [--waf-anomaly-threshold <N>] [--waf-exclude-rules <IDS>] [--waf-inspect-body-bytes <BYTES>] [--waf-graphql-paths <PATHS>] [--challenge-difficulty <BITS>] [--challenge-pass-ttl <SECONDS>] [--challenge-max-difficulty <BITS>] [--validate-schema <JSON|@FILE|->] [--validate-mode <MODE>] [--validate-content-type <TYPE>] [--validate-max-body-bytes <N>] [--validate-apply-while-streaming] [--validate-reject-unknown-fields] [--validate-path-template <TEMPLATE>] [--validate-path-schema <JSON|@FILE|->] [--validate-query-schema <JSON|@FILE|->] [--validate-headers-schema <JSON|@FILE|->] [--match <JSON|@FILE|->] [--clear-match] [--mode <MODE>] [--penalty-for <DURATION>] [--penalty-after <N>] [--penalty-within <DURATION>] [--clear-penalty] [--clear-expiry] [--description <TEXT>] [--expires-at <RFC3339>] [--expires-in <DURATION>] [--jwt-require-exp] [--name <NAME>] <id>`
+`gregale edge rule update [--app <SLUG>] [--match-host <HOST>] [--match-path <PATH>] [--match-method <METHOD>]... [--match-header <NAME=VALUE>]... [--clear-match-headers] [--priority <N>] [--enable] [--disable] [--kind <KIND>] [--route-target-slug <SLUG>] [--rewrite-from <PATH>] [--rewrite-to <PATH>] [--redirect-status <CODE>] [--redirect-to <URL>] [--template] [--redirect-header <NAME:VALUE>]... [--headers-request-add <NAME:VALUE>]... [--headers-request-set <NAME:VALUE>]... [--headers-request-remove <NAME>]... [--headers-response-add <NAME:VALUE>]... [--headers-response-set <NAME:VALUE>]... [--headers-response-remove <NAME>]... [--cors-allow-origin <ORIGIN>]... [--cors-allow-method <METHOD>]... [--cors-allow-header <HEADER>]... [--cors-expose-header <HEADER>]... [--cors-allow-credentials] [--cors-max-age-seconds <SECONDS>] [--jwt-issuer <ISSUER>] [--jwt-jwks-url <URL>] [--jwt-audience <AUDIENCE>]... [--jwt-algorithm <ALG>]... [--jwt-required-claim <NAME=VALUE>]... [--jwt-platform-tenant-external-ref-claim <CLAIM>] [--jwt-platform-tenant-unresolved <reject|pass>] [--ip-allow <CIDR>]... [--ip-deny <CIDR>]... [--geo-allow <CC>]... [--geo-deny <CC>]... [--limit-max-body-bytes <BYTES>] [--limit-max-body-bytes-streaming <BYTES>] [--throttle-requests-per-second <RPS>] [--throttle-burst <N>] [--throttle-key-by <KEY>] [--throttle-jwt-claim <CLAIM>] [--throttle-max-keys-per-rule <N>] [--throttle-missing-key-policy <POLICY>] [--throttle-key-field <FIELD>] [--throttle-count-status <CODE>] [--cache-max-age-seconds <SECONDS>] [--cache-stale-while-revalidate-seconds <SECONDS>] [--cache-stale-if-error-seconds <SECONDS>] [--cache-refresh-only-when-awake] [--cache-vary-on <HEADER>]... [--cache-methods <METHOD>]... [--budget-ms <MS>] [--total-deadline-ms <MS>] [--budget-allow-override-header <HEADER>] [--retry-max-attempts <N>] [--retry-allow-non-idempotent] [--retry-min-remaining-ms <MS>] [--retry-backoff-ms <MS>] [--retry-budget-percent <PERCENT>] [--retry-budget-min-retries <N>] [--circuit-failure-threshold <RATIO>] [--circuit-min-requests <N>] [--circuit-window-seconds <SECONDS>] [--circuit-open-seconds <SECONDS>] [--circuit-max-open-seconds <SECONDS>] [--maintenance-retry-after-seconds <SECONDS>] [--maintenance-message <TEXT>] [--respond-status <CODE>] [--respond-body <JSON>] [--on-success-webhook <ID>] [--on-failure-webhook <ID>] [--async-max-attempts <N>] [--async-retry-base-seconds <N>] [--async-retry-max-seconds <N>] [--async-retry-jitter-seconds <N>] [--async-max-age-seconds <N>] [--waf-mode <MODE>] [--waf-paranoia-level <N>] [--waf-anomaly-threshold <N>] [--waf-exclude-rules <IDS>] [--waf-inspect-body-bytes <BYTES>] [--waf-graphql-paths <PATHS>] [--challenge-difficulty <BITS>] [--challenge-pass-ttl <SECONDS>] [--challenge-max-difficulty <BITS>] [--validate-schema <JSON|@FILE|->] [--validate-mode <MODE>] [--validate-content-type <TYPE>] [--validate-max-body-bytes <N>] [--validate-apply-while-streaming] [--validate-reject-unknown-fields] [--validate-path-template <TEMPLATE>] [--validate-path-schema <JSON|@FILE|->] [--validate-query-schema <JSON|@FILE|->] [--validate-headers-schema <JSON|@FILE|->] [--match <JSON|@FILE|->] [--clear-match] [--mode <MODE>] [--penalty-for <DURATION>] [--penalty-after <N>] [--penalty-within <DURATION>] [--clear-penalty] [--clear-expiry] [--description <TEXT>] [--expires-at <RFC3339>] [--expires-in <DURATION>] [--jwt-require-exp] [--name <NAME>] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -4911,6 +6356,7 @@ Update one edge rule
 | `--jwt-algorithm <ALG>` | kind=jwt: allowed signing algorithm (repeatable) |  |
 | `--jwt-required-claim <NAME=VALUE>` | kind=jwt: required claim (repeatable) |  |
 | `--jwt-platform-tenant-external-ref-claim <CLAIM>` | kind=jwt: claim containing the platform tenant external reference |  |
+| `--jwt-platform-tenant-unresolved <reject|pass>` | kind=jwt: reject (default) or pass a verified token whose customer claim names no tenant |  |
 | `--ip-allow <CIDR>` | kind=ip: allowed CIDR (repeatable) |  |
 | `--ip-deny <CIDR>` | kind=ip: denied CIDR (repeatable) |  |
 | `--geo-allow <CC>` | kind=geo: allowed country code (repeatable) |  |
@@ -5457,7 +6903,7 @@ Read compute resize progress
 
 ### postgres drill
 
-run · status · list · check · plan
+run · status · list · check · plan · schedule
 
 #### postgres drill run
 
@@ -5548,49 +6994,118 @@ Reads provider and catalog metadata and leaves the database idle.
 
 Read status and command_args to act on the plan.
 
+#### postgres drill schedule
+
+Schedule recurring PostgreSQL restore drills
+
+`gregale postgres drill schedule <set|status|disable>`
+
+##### postgres drill schedule set
+
+Enable or update the restore drill schedule
+
+`gregale postgres drill schedule set --every <DURATION> [--expect-table <SCHEMA.TABLE>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--every <DURATION>` | cadence from 1h to 30d, such as 24h or 7d | required |
+| `--expect-table <SCHEMA.TABLE>` | table each drill should check |  |
+
+Examples:
+
+```sh
+gregale postgres drill schedule set orders --every 24h --expect-table public.orders
+```
+
+##### postgres drill schedule status
+
+Read schedule, pending blockers and passing evidence
+
+`gregale postgres drill schedule status <database>`
+
+Examples:
+
+```sh
+gregale postgres drill schedule status orders --json
+```
+
+##### postgres drill schedule disable
+
+Stop scheduling new restore drills
+
+`gregale postgres drill schedule disable <database>`
+
 ### postgres incident
 
 Triage a PostgreSQL incident from recorded evidence
 
-`gregale postgres incident [get] [--app <SLUG>] [--env <SCOPE>] [--since <DURATION>] <database>`
+`gregale postgres incident [get] [--app <SLUG>] [--env <SCOPE>] [--since <DURATION>] [--promotion <ID>] [--live-pressure] [--lock-details] [--follow] [--interval <DURATION>] [--timeout <DURATION>] <database>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug (defaults to the linked app) |  |
 | `--env <SCOPE>` | exact app binding scope (defaults to the linked environment or default) (also --scope) |  |
 | `--since <DURATION>` | lookback such as 30m or 2h (default 30m) |  |
+| `--promotion <ID>` | compare queries around a verified promotion UUID or latest for the serving release |  |
+| `--live-pressure` | sample connections and lock waits from the running native primary |  |
+| `--lock-details` | show sampled waiters grouped by blocker and include live pressure |  |
+| `--follow` | watch changes in live lock waits and blocker chains (also --watch) |  |
+| `--interval <DURATION>` | watch poll interval from 1s to 1m (default 5s) |  |
+| `--timeout <DURATION>` | watch duration up to 30m (default 2m) |  |
 
 Examples:
 
 ```sh
 gregale postgres incident get orders --app checkout --since 30m --json
+gregale postgres incident get orders --app checkout --env production --promotion latest --json
+gregale postgres incident get orders --app checkout --env production --live-pressure --json
+gregale postgres incident get orders --app checkout --env production --lock-details --json
+gregale postgres incident get orders --app checkout --env production --follow --interval 5s --timeout 2m --json
 ```
 
 Combines scoped serving release metadata, provider health, recorded wakes, connection budget and app-wide retained PostgreSQL spans.
 
+Live pressure and lock details require account-wide PostgreSQL read access.
+
 Reads evidence without waking the database. A successful read exits 0 and reports the assessment in status.
+
+Watch implies lock details and streams JSON Lines with --json. It stops when the database parks or the timeout elapses.
 
 #### postgres incident get
 
 Triage a PostgreSQL incident from recorded evidence
 
-`gregale postgres incident get [--app <SLUG>] [--env <SCOPE>] [--since <DURATION>] <database>`
+`gregale postgres incident get [--app <SLUG>] [--env <SCOPE>] [--since <DURATION>] [--promotion <ID>] [--live-pressure] [--lock-details] [--follow] [--interval <DURATION>] [--timeout <DURATION>] <database>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug (defaults to the linked app) |  |
 | `--env <SCOPE>` | exact app binding scope (defaults to the linked environment or default) (also --scope) |  |
 | `--since <DURATION>` | lookback such as 30m or 2h (default 30m) |  |
+| `--promotion <ID>` | compare queries around a verified promotion UUID or latest for the serving release |  |
+| `--live-pressure` | sample connections and lock waits from the running native primary |  |
+| `--lock-details` | show sampled waiters grouped by blocker and include live pressure |  |
+| `--follow` | watch changes in live lock waits and blocker chains (also --watch) |  |
+| `--interval <DURATION>` | watch poll interval from 1s to 1m (default 5s) |  |
+| `--timeout <DURATION>` | watch duration up to 30m (default 2m) |  |
 
 Examples:
 
 ```sh
 gregale postgres incident get orders --app checkout --since 30m --json
+gregale postgres incident get orders --app checkout --env production --promotion latest --json
+gregale postgres incident get orders --app checkout --env production --live-pressure --json
+gregale postgres incident get orders --app checkout --env production --lock-details --json
+gregale postgres incident get orders --app checkout --env production --follow --interval 5s --timeout 2m --json
 ```
 
 Combines scoped serving release metadata, provider health, recorded wakes, connection budget and app-wide retained PostgreSQL spans.
 
+Live pressure and lock details require account-wide PostgreSQL read access.
+
 Reads evidence without waking the database. A successful read exits 0 and reports the assessment in status.
+
+Watch implies lock details and streams JSON Lines with --json. It stops when the database parks or the timeout elapses.
 
 ### postgres migration
 
@@ -5617,11 +7132,13 @@ gregale postgres migration check --app checkout --base-ref origin/main --head-re
 
 Reads the two local commits without executing SQL or contacting Gregale. Exits 0 for ready or skipped and 1 for blocked. JSON findings include a reason code, next action and file path when applicable.
 
+The traffic_setup field explains workload activation for the selected commits.
+
 #### postgres migration init
 
 Set up PostgreSQL rehearsal files using a ready migration binding
 
-`gregale postgres migration init --app <SLUG> [--root <DIR>] [--database <REF>] [--seed-file <FILE>] [--smoke-file <FILE>] [--dry-run] [--apply]`
+`gregale postgres migration init --app <SLUG> [--root <DIR>] [--database <REF>] [--seed-file <FILE>] [--smoke-file <FILE>] [--traffic-read-file <FILE>] [--traffic-write-file <FILE>] [--dry-run] [--apply]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5630,6 +7147,8 @@ Set up PostgreSQL rehearsal files using a ready migration binding
 | `--database <REF>` | bound database name or ID |  |
 | `--seed-file <FILE>` | local SQL file with synthetic fixtures |  |
 | `--smoke-file <FILE>` | local SQL file with an app-specific boolean assertion |  |
+| `--traffic-read-file <FILE>` | local SQL file with one SELECT for the traffic rehearsal |  |
+| `--traffic-write-file <FILE>` | local SQL file with one INSERT, UPDATE, or DELETE for the traffic rehearsal |  |
 | `--dry-run` | preview the setup (default) |  |
 | `--apply` | create the planned files in the checkout |  |
 
@@ -5637,9 +7156,39 @@ Examples:
 
 ```sh
 gregale postgres migration init --app checkout --root apps/checkout --dry-run --json
+gregale postgres migration init --app checkout --root apps/checkout --traffic-read-file read.sql --traffic-write-file write.sql --dry-run --json
 ```
 
 Requires postgres:read and access to the app. Apply creates missing files and reuses matching existing files. The JSON plan lists file actions and any missing inputs.
+
+Supply both traffic SQL files to prepare the optional workload configuration.
+
+#### postgres migration replay
+
+Run a committed PostgreSQL migration locally
+
+`gregale postgres migration replay --base-ref <REF> [--head-ref <REF>] [--root <DIR>] --major <N> [--require-traffic-pass] [--workload <NAME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--base-ref <REF>` | local Git ref for the deployed base commit | required |
+| `--head-ref <REF>` | local Git ref for the candidate commit (default HEAD) |  |
+| `--root <DIR>` | app source directory relative to the Git repository root (default .) |  |
+| `--major <N>` | PostgreSQL major version of the source database (15 through 18) | required |
+| `--require-traffic-pass` | require a passing synthetic traffic budget |  |
+| `--workload <NAME>` | replay only this named base workload |  |
+
+Examples:
+
+```sh
+gregale postgres migration replay --root apps/checkout --base-ref origin/main --head-ref HEAD --major 16 --json
+```
+
+Uses a fresh local Docker database with synthetic fixtures. Runs the ordered migrations and both smoke assertions without Gregale credentials.
+
+With --require-traffic-pass, use the workload and limits in the base commit. Missing overlap gives insufficient_evidence.
+
+JSON includes the exact commits, execution phase, failure code and next action. Exits 0 for passed or skipped, 1 for failed, blocked or insufficient evidence, and 130 when interrupted.
 
 #### postgres migration run
 
@@ -5664,7 +7213,7 @@ gregale postgres migration run --app checkout --plan rehearsal.json --wait --jso
 
 Read PostgreSQL migration rehearsal status
 
-`gregale postgres migration status [--app <SLUG>] [--pr <NUMBER>] [--report <FILE>] [--repo <OWNER/REPO>] [--base-sha <SHA>] [--head-sha <SHA>] [--require-pass] [--wait] [--timeout <DURATION>] [run-id]`
+`gregale postgres migration status [--app <SLUG>] [--pr <NUMBER>] [--report <FILE>] [--repo <OWNER/REPO>] [--base-sha <SHA>] [--head-sha <SHA>] [--require-pass] [--require-traffic-pass] [--require-writer-pass] [--writer-migration <PATH>] [--wait] [--timeout <DURATION>] [run-id]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5675,7 +7224,10 @@ Read PostgreSQL migration rehearsal status
 | `--base-sha <SHA>` | expected full base commit SHA (paired with --head-sha) |  |
 | `--head-sha <SHA>` | expected full candidate commit SHA (paired with --base-sha) |  |
 | `--require-pass` | exit 1 unless retained evidence passes for the exact PR commit pair |  |
-| `--wait` | poll pending PR evidence with --require-pass |  |
+| `--require-traffic-pass` | require passing smoke checks and a passing traffic budget for the exact PR commit pair |  |
+| `--require-writer-pass` | require passing staged writer evidence for the selected migration and exact commits |  |
+| `--writer-migration <PATH>` | repository-relative migration file required by --require-writer-pass |  |
+| `--wait` | poll pending PR evidence with a required gate |  |
 | `--timeout <DURATION>` | maximum wait with --wait (default 5m) |  |
 
 Examples:
@@ -5691,6 +7243,514 @@ Use --app and --pr together without a run ID to read the current commit pair. Us
 A successful read exits 0 by default. For CI, --require-pass needs --app, --pr, --base-sha and --head-sha. JSON includes readiness.passed, readiness.status and readiness.code.
 
 With --wait, poll only while readiness is pending. A timeout exits 3 and JSON includes wait.code=rehearsal_wait_timeout alongside the last observed status.
+
+Use --require-writer-pass with --writer-migration PATH and both expected SHAs. Combine with --require-traffic-pass to require both gates.
+
+#### postgres migration suggest
+
+Preview a concurrent index fix or staged column change
+
+`gregale postgres migration suggest --base-ref <REF> --file <PATH> [--head-ref <REF>] [--root <DIR>] [--runner-transaction-mode <MODE>] [--verify] [--workload <NAME>] [--major <N>] [--writer-case <NAME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--base-ref <REF>` | local Git ref for the deployed base commit | required |
+| `--file <PATH>` | repository-relative candidate migration file | required |
+| `--head-ref <REF>` | local Git ref for the candidate commit (default HEAD) |  |
+| `--root <DIR>` | app source directory relative to the Git repository root (default .) |  |
+| `--runner-transaction-mode <MODE>` | how the deployment runner executes the selected migration | one of `transactional` · `nontransactional` |
+| `--verify` | rehearse the preview on fresh local PostgreSQL databases |  |
+| `--workload <NAME>` | named base workload to verify |  |
+| `--major <N>` | PostgreSQL major of the source database, required for verification |  |
+| `--writer-case <NAME>` | verify only this named staged writer case |  |
+
+Examples:
+
+```sh
+gregale postgres migration suggest --root apps/checkout --base-ref origin/main --file apps/checkout/migrations/042.sql --runner-transaction-mode nontransactional --json
+gregale postgres migration suggest --root apps/checkout --base-ref origin/main --file apps/checkout/migrations/043.sql --json
+```
+
+A concurrent index draft needs an explicit nontransactional runner mode. Previews read the committed SQL.
+
+Verification requires the source PostgreSQL major. Traffic verification requires a workload in the base commit. A staged preview rehearses the expansion and bounded backfill.
+
+Verify configured staged writer cases after backfill. Use --writer-case to rerun one case.
+
+### postgres backup
+
+List issues with the first backup for current reviewed project schedules
+
+#### postgres backup schedule
+
+List issues with the first backup for current reviewed project schedules
+
+`gregale postgres backup schedule <issues>`
+
+##### postgres backup schedule issues
+
+List issues with the first backup for current reviewed project schedules
+
+`gregale postgres backup schedule issues --project <SLUG> [--limit <COUNT>] [--cursor <CURSOR>] [--diagnose]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <SLUG>` | project slug | required |
+| `--limit <COUNT>` | maximum candidates per page (default 10, maximum 20) |  |
+| `--cursor <CURSOR>` | next cursor from the previous page |  |
+| `--diagnose` | include pending diagnostics and terminal follow-ups |  |
+
+Examples:
+
+```sh
+gregale postgres backup schedule issues --project shop --diagnose --json
+```
+
+### postgres recovery
+
+Review PostgreSQL recovery evidence across databases
+
+#### postgres recovery ci
+
+Check a linked recovery and manage GitHub Actions access
+
+`gregale postgres recovery ci <plan|create|run|bind|status|revoke|check|report>`
+
+##### postgres recovery ci plan
+
+Check the binding and reviewed GitHub workflow before dispatch
+
+`gregale postgres recovery ci plan --record <FILE> [--job <ID>] [--dispatch-plan] [--mcp-url <URL>] [--token-env <ENV>] <binding-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--record <FILE>` | saved version 1 PostgreSQL recovery release record JSON | required |
+| `--job <ID>` | GitHub Actions job ID to inspect when the workflow has multiple recovery checks |  |
+| `--dispatch-plan` | verify the current branch and prepare workflow_dispatch inputs |  |
+| `--mcp-url <URL>` | management MCP endpoint (defaults to GREG_MCP_URL or the active profile) |  |
+| `--token-env <ENV>` | environment variable holding the originating MCP OAuth access token |  |
+
+Examples:
+
+```sh
+gregale postgres recovery ci plan BINDING_ID --record release-record.json --json
+gregale postgres recovery ci plan BINDING_ID --record release-record.json --dispatch-plan --json
+```
+
+##### postgres recovery ci create
+
+Save a short-lived read-only credential for an exact recovery
+
+`gregale postgres recovery ci create --record <FILE> --out <FILE> [--mcp-url <URL>] [--token-env <ENV>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--record <FILE>` | saved version 1 PostgreSQL recovery release record JSON | required |
+| `--out <FILE>` | new owner-only recovery credential file | required |
+| `--mcp-url <URL>` | management MCP endpoint (defaults to GREG_MCP_URL or the active profile) |  |
+| `--token-env <ENV>` | environment variable holding the original MCP OAuth access token |  |
+
+Examples:
+
+```sh
+gregale postgres recovery ci create --record release-record.json --out recovery-credential.json --json
+```
+
+##### postgres recovery ci run
+
+Dispatch the verified recovery workflow and return its exact GitHub run
+
+`gregale postgres recovery ci run --record <FILE> [--job <ID>] [--mcp-url <URL>] [--token-env <ENV>] [--wait-for-run <DURATION>] [--receipt-out <FILE>] --yes <binding-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--record <FILE>` | saved version 1 PostgreSQL recovery release record JSON | required |
+| `--job <ID>` | GitHub Actions job ID to inspect when the workflow has multiple recovery checks |  |
+| `--mcp-url <URL>` | management MCP endpoint (defaults to GREG_MCP_URL or the active profile) |  |
+| `--token-env <ENV>` | environment variable holding the originating MCP OAuth access token |  |
+| `--wait-for-run <DURATION>` | wait for the submitted GitHub run and its verified report (default 0) |  |
+| `--receipt-out <FILE>` | save the dispatch receipt to a new file before waiting |  |
+| `--yes` | confirm dispatch of the verified GitHub workflow | required |
+
+Examples:
+
+```sh
+gregale postgres recovery ci run BINDING_ID --record release-record.json --yes --json
+gregale postgres recovery ci run BINDING_ID --record release-record.json --yes --wait-for-run 5m --receipt-out recovery-run.json --json
+```
+
+##### postgres recovery ci bind
+
+Bind a saved release record to a reviewed GitHub workflow
+
+`gregale postgres recovery ci bind --record <FILE> --project <SLUG> --repository <OWNER/REPO> --workflow <FILE> --ref <REF> --event <EVENT> [--github-environment <NAME>] [--repository-owner-id <ID>] [--repository-id <ID>] [--mcp-url <URL>] [--token-env <ENV>] [--yes]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--record <FILE>` | saved PostgreSQL recovery release record | required |
+| `--project <SLUG>` | project slug from the original promotion plan | required |
+| `--repository <OWNER/REPO>` | GitHub repository | required |
+| `--workflow <FILE>` | workflow filename under .github/workflows | required |
+| `--ref <REF>` | exact GitHub branch ref such as refs/heads/main | required |
+| `--event <EVENT>` | GitHub event (push, workflow_dispatch, or schedule) | required |
+| `--github-environment <NAME>` | require this GitHub Actions environment |  |
+| `--repository-owner-id <ID>` | GitHub owner ID, supplied with --repository-id to skip lookup |  |
+| `--repository-id <ID>` | GitHub repository ID, supplied with --repository-owner-id to skip lookup |  |
+| `--mcp-url <URL>` | management MCP endpoint (defaults to GREG_MCP_URL or the active profile) |  |
+| `--token-env <ENV>` | environment variable holding the original MCP OAuth access token (defaults to GREG_MCP_ACCESS_TOKEN) |  |
+| `--yes` | authorize the exact record and workflow (required in scripts) |  |
+
+Examples:
+
+```sh
+gregale postgres recovery ci bind --record release-record.json --project shop --repository example-org/shop --workflow release.yml --ref refs/heads/main --event workflow_dispatch --yes --json
+```
+
+##### postgres recovery ci status
+
+Show a recovery binding&#39;s workflow, state and next step
+
+`gregale postgres recovery ci status [--mcp-url <URL>] [--token-env <ENV>] <binding-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--mcp-url <URL>` | management MCP endpoint (defaults to GREG_MCP_URL or the active profile) |  |
+| `--token-env <ENV>` | environment variable holding the originating MCP OAuth access token |  |
+
+Examples:
+
+```sh
+gregale postgres recovery ci status BINDING_ID --json
+```
+
+##### postgres recovery ci revoke
+
+Withdraw a recovery binding and its issued credentials
+
+`gregale postgres recovery ci revoke [--mcp-url <URL>] [--token-env <ENV>] [--yes] <binding-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--mcp-url <URL>` | management MCP endpoint (defaults to GREG_MCP_URL or the active profile) |  |
+| `--token-env <ENV>` | environment variable holding the originating MCP OAuth access token |  |
+| `--yes` | confirm revocation of the exact binding (required in scripts) |  |
+
+Examples:
+
+```sh
+gregale postgres recovery ci revoke BINDING_ID --yes --json
+```
+
+##### postgres recovery ci check
+
+Read the live promotion decision for a saved recovery record
+
+`gregale postgres recovery ci check --record <FILE> --project <SLUG> [--mcp-url <URL>] [--token-env <ENV>] [--credential-file <FILE>] [--wait <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--record <FILE>` | saved version 1 PostgreSQL recovery release record JSON | required |
+| `--project <SLUG>` | project slug from the original promotion plan | required |
+| `--mcp-url <URL>` | management MCP endpoint (defaults to GREG_MCP_URL or the active profile) |  |
+| `--token-env <ENV>` | environment variable holding the MCP access token (defaults to GREG_MCP_ACCESS_TOKEN) |  |
+| `--credential-file <FILE>` | read-only recovery credential file from issue-credential |  |
+| `--wait <DURATION>` | maximum polling time including the first read (0 to 3m, default 0) |  |
+
+Examples:
+
+```sh
+gregale postgres recovery ci check --record release-record.json --project shop --json
+gregale postgres recovery ci check --record release-record.json --project shop --wait 90s --json
+```
+
+##### postgres recovery ci report
+
+Read a verified recovery check report from a GitHub run attempt
+
+`gregale postgres recovery ci report [--repo <OWNER/REPO>] [--run <ID>] [--receipt <FILE>] --record <FILE> [--attempt <N>] [--workflow <FILE>] [--artifact <NAME>] [--refresh] [--project <SLUG>] [--mcp-url <URL>] [--token-env <ENV>] [--credential-file <FILE>] [--wait-for-run <DURATION>] [--wait <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--repo <OWNER/REPO>` | GitHub repository (required with --run without a receipt) |  |
+| `--run <ID>` | GitHub workflow run ID (required with --repo without a receipt) |  |
+| `--receipt <FILE>` | saved dispatch receipt (selects repository, run, and workflow) |  |
+| `--record <FILE>` | saved version 1 PostgreSQL recovery release record JSON | required |
+| `--attempt <N>` | exact run attempt (defaults to the receipt attempt or the latest attempt) |  |
+| `--workflow <FILE>` | expected workflow filename under .github/workflows |  |
+| `--artifact <NAME>` | exact artifact name (defaults to the run and attempt scoped name) |  |
+| `--refresh` | read the current recovery handoff through management MCP |  |
+| `--project <SLUG>` | project slug for refresh (defaults to the verified Action report) |  |
+| `--mcp-url <URL>` | management MCP endpoint for refresh (defaults to GREG_MCP_URL or the active profile) |  |
+| `--token-env <ENV>` | environment variable holding the MCP access token for refresh |  |
+| `--credential-file <FILE>` | read-only recovery credential file for refresh |  |
+| `--wait-for-run <DURATION>` | wait for the verified GitHub attempt and report artifact (default 0) |  |
+| `--wait <DURATION>` | maximum live polling time after GitHub verification (0 to 3m, requires --refresh) |  |
+
+Examples:
+
+```sh
+gregale postgres recovery ci report --repo example-org/shop --run RUN_ID --record release-record.json --json
+gregale postgres recovery ci report --receipt recovery-run.json --record release-record.json --wait-for-run 5m --json
+gregale postgres recovery ci report --repo example-org/shop --run RUN_ID --record release-record.json --refresh --wait 90s --json
+```
+
+#### postgres recovery export
+
+Build a CI release record for an admitted recovery and its original promotion
+
+`gregale postgres recovery export --promotion-file <FILE> --recovery-file <FILE> --commit <SHA>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--promotion-file <FILE>` | saved MCP environment promotion plan JSON | required |
+| `--recovery-file <FILE>` | admitted linked recovery status JSON | required |
+| `--commit <SHA>` | full reviewed commit SHA | required |
+
+Examples:
+
+```sh
+gregale postgres recovery export --promotion-file original-promotion.json --recovery-file linked-recovery.json --commit SHA --json
+```
+
+#### postgres recovery status
+
+Read recovery status for one database or the fleet
+
+`gregale postgres recovery status [--max-age <DURATION>] [database]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--max-age <DURATION>` | maximum age of a passing restore check (default 7d) |  |
+
+Examples:
+
+```sh
+gregale --org commerce postgres recovery status --json
+gregale postgres recovery status orders --json
+```
+
+#### postgres recovery alerts
+
+Configure PostgreSQL recovery email and inspect alert history
+
+`gregale postgres recovery alerts <set|status|disable>`
+
+##### postgres recovery alerts set
+
+Enable or update recovery alerts
+
+`gregale postgres recovery alerts set [--max-age <DURATION>] [--blocked-for <DURATION>] [--backup-grace <DURATION|off>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--max-age <DURATION>` | maximum evidence age (default 7d) |  |
+| `--blocked-for <DURATION>` | schedule blocker grace period (default 30m) |  |
+| `--backup-grace <DURATION|off>` | portable backup alert grace period, or off to disable |  |
+
+Examples:
+
+```sh
+gregale postgres recovery alerts set orders --max-age 7d --blocked-for 30m
+```
+
+##### postgres recovery alerts status
+
+Read the policy and recent recovery alerts
+
+`gregale postgres recovery alerts status <database>`
+
+##### postgres recovery alerts disable
+
+Disable recovery alert monitoring
+
+`gregale postgres recovery alerts disable <database>`
+
+### postgres schema
+
+Save a PostgreSQL schema baseline and check for drift
+
+#### postgres schema capture
+
+Save the public schema of a bound PostgreSQL database
+
+`gregale postgres schema capture [--app <SLUG>] [--env <SCOPE>] --out <FILE> <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | exact binding scope (defaults to the linked environment or default) (also --scope) |  |
+| `--out <FILE>` | new file for the PostgreSQL schema baseline | required |
+
+Examples:
+
+```sh
+gregale postgres schema capture orders --app checkout --env production --out approved-schema.json
+```
+
+#### postgres schema generate
+
+Save reviewed PostgreSQL schema digests for promotion preflight
+
+`gregale postgres schema generate --out <FILE> <snapshot-file...>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--out <FILE>` | new file for the promotion schema manifest | required |
+
+Examples:
+
+```sh
+gregale postgres schema generate approved-schema.json --out postgres-schema.json
+```
+
+#### postgres schema check
+
+Compare the live public schema against a saved baseline
+
+`gregale postgres schema check [--app <SLUG>] [--env <SCOPE>] --baseline <FILE> <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | exact binding scope (defaults to the linked environment or default) (also --scope) |  |
+| `--baseline <FILE>` | saved PostgreSQL schema baseline JSON | required |
+
+Examples:
+
+```sh
+gregale postgres schema check orders --app checkout --env production --baseline approved-schema.json --json
+```
+
+Exits 0 for match, 1 for drift, or 2 for unknown when the check cannot be verified.
+
+#### postgres schema compare
+
+Compare manifest databases against their approved schema snapshots
+
+`gregale postgres schema compare --manifest <FILE> [--candidate-dir <DIR>] <snapshot-file...>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--manifest <FILE>` | reviewed destination PostgreSQL schema manifest | required |
+| `--candidate-dir <DIR>` | new private directory for a review bundle when every database is verified and drift is found |  |
+
+Examples:
+
+```sh
+gregale postgres schema compare --manifest postgres-schema.json approved-schemas/*.json --json
+```
+
+Exits 0 when all databases match, 1 when drift is found and all checks complete, or 2 when any check cannot be verified. Confirmed drift stays in the report when other checks fail.
+
+With --candidate-dir, exit 1 includes a published candidate for review. A failed bundle write exits 2 and includes the comparison findings.
+
+#### postgres schema review
+
+Verify a PostgreSQL schema candidate and review its changes offline
+
+`gregale postgres schema review --manifest <FILE> [--expected-candidate-sha256 <SHA256>] [--proposed-manifest <FILE>] [--handoff-out <DIR>] [--handoff <DIR>] [--expected-handoff-sha256 <SHA256>] <candidate-dir> <approved-snapshot...>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--manifest <FILE>` | current approved PostgreSQL schema manifest | required |
+| `--expected-candidate-sha256 <SHA256>` | candidate manifest fingerprint recorded at generation |  |
+| `--proposed-manifest <FILE>` | proposed manifest to verify against the pinned candidate |  |
+| `--handoff-out <DIR>` | new directory for the verified private review handoff |  |
+| `--handoff <DIR>` | private review handoff directory, used in place of positional evidence |  |
+| `--expected-handoff-sha256 <SHA256>` | checksum of handoff.json supplied by the trusted reviewer |  |
+
+Examples:
+
+```sh
+gregale postgres schema review schema-candidate --manifest postgres-schema.json approved-schemas/*.json --handoff-out schema-handoff --json
+gregale postgres schema review --handoff schema-handoff --expected-handoff-sha256 SHA256 --manifest base-schema.json --proposed-manifest head-schema.json --json
+```
+
+Exits 0 when the candidate is ready for human review or 2 when the evidence cannot be verified. The command reads local files and recomputes the object changes.
+
+Pin the evidence with --expected-candidate-sha256 for a proposed manifest, or supply --handoff and --expected-handoff-sha256.
+
+With --handoff-out, the JSON result includes the private directory and the checksum to pass through the trusted review job.
+
+#### postgres schema verify
+
+Verify a release commit&#39;s PostgreSQL manifest against a baseline PR report
+
+`gregale postgres schema verify --review-report <FILE> --release-commit <SHA> --manifest <PATH> --out <FILE>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--review-report <FILE>` | trusted successful PostgreSQL baseline PR check report | required |
+| `--release-commit <SHA>` | exact release commit in the local repository | required |
+| `--manifest <PATH>` | repository-relative path to the release digest manifest | required |
+| `--out <FILE>` | new file for the verified release manifest | required |
+
+Examples:
+
+```sh
+gregale postgres schema verify --review-report review.json --release-commit SHA --manifest postgres-schema.json --out verified-schema.json --json
+```
+
+Reads local Git objects offline. Success writes the exact commit&#39;s manifest for live environment preflight.
+
+#### postgres schema adopt
+
+Save a reviewed PostgreSQL schema candidate as a new baseline
+
+`gregale postgres schema adopt --manifest <FILE> --expected-candidate-sha256 <SHA256> --out <DIR> <candidate-dir> <approved-snapshot...>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--manifest <FILE>` | current approved PostgreSQL schema manifest | required |
+| `--expected-candidate-sha256 <SHA256>` | candidate manifest fingerprint confirmed during review | required |
+| `--out <DIR>` | new directory for the adopted baseline | required |
+
+Examples:
+
+```sh
+gregale postgres schema adopt schema-candidate --manifest postgres-schema.json approved-schemas/*.json --expected-candidate-sha256 SHA256 --out approved-v2 --json
+```
+
+Verifies local files and writes the adopted manifest, private snapshots, and adoption receipt to a new directory. Exits 0 after publication or 2 when blocked.
+
+#### postgres schema handoff
+
+Transfer private schema review evidence through GitHub Actions
+
+`gregale postgres schema handoff <prepare|fetch>`
+
+##### postgres schema handoff prepare
+
+Write the trusted GitHub artifact receipt after a review upload
+
+`gregale postgres schema handoff prepare --artifact-id <ID> --handoff-sha256 <SHA256> --out <FILE>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--artifact-id <ID>` | exact artifact ID returned by the GitHub upload step | required |
+| `--handoff-sha256 <SHA256>` | handoff checksum from the trusted schema review | required |
+| `--out <FILE>` | new file for the trusted artifact receipt | required |
+
+Run this in the trusted GitHub Actions review job after uploading the private handoff. Pass its receipt through a trusted output independently of the archive.
+
+##### postgres schema handoff fetch
+
+Fetch and verify the exact private schema review artifact
+
+`gregale postgres schema handoff fetch --receipt <FILE> --out <DIR>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--receipt <FILE>` | trusted artifact receipt from the review job | required |
+| `--out <DIR>` | new private directory for the verified schema handoff | required |
+
+Examples:
+
+```sh
+gregale postgres schema handoff fetch --receipt schema-artifact.json --out received-handoff --json
+```
+
+Uses the GitHub CLI to read the exact run attempt and artifact. The JSON report includes the inputs for the PostgreSQL baseline check Action.
 
 ### postgres list
 
@@ -6117,6 +8177,229 @@ Read-only by default: one statement in a READ ONLY transaction that is always ro
 --json prints typed rows: numbers, booleans and json stay typed; NULL is null; other values are PostgreSQL text.
 
 
+## redis
+
+Create and bind Redis-compatible caches (Valkey)
+
+`gregale redis [<subcommand>]`
+
+### redis exec
+
+Send one Redis command to a cache through a bound app
+
+`gregale redis exec [--app <APP>] [--wait-timeout <DURATION>] <name> <command> [arg...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | bound app the command runs through (defaults to the only bound app) |  |
+| `--wait-timeout <DURATION>` | how long to wait for the reply (default 5m) |  |
+
+Examples:
+
+```sh
+gregale redis exec sessions PING
+gregale redis exec sessions --app web LRANGE queue 0 -1
+```
+
+The command runs in a short task VM of the bound app and reaches the cache over its private address, so it obeys the same binding and command rules as the app.
+
+One command per call; commands that stream (SUBSCRIBE, MONITOR) are refused. Put `--` before a command whose first word starts with a dash.
+
+### redis list
+
+List Redis-compatible caches
+
+### redis create
+
+Create a Redis-compatible cache
+
+`gregale redis create [--memory <MB>] [--eviction-policy <POLICY>] [--idle-timeout <SECONDS>] [--no-wait] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--memory <MB>` | data size in MB, a multiple of 32 up to 512 (default 128) |  |
+| `--eviction-policy <POLICY>` | what to evict when full (default allkeys-lru) | one of `allkeys-lru` · `allkeys-lfu` · `allkeys-random` · `volatile-lru` · `volatile-lfu` · `volatile-random` · `volatile-ttl` · `noeviction` |
+| `--idle-timeout <SECONDS>` | seconds without traffic before the cache parks (default 900) |  |
+| `--no-wait` | return once the cache is created, without waiting until it is live |  |
+
+Examples:
+
+```sh
+gregale redis create sessions --memory 128
+```
+
+### redis get
+
+Show one Redis-compatible cache
+
+`gregale redis get <name>`
+
+### redis bind
+
+Let an app call the cache and set its connection URL
+
+`gregale redis bind [--app <APP>] [--env <KEY>] [--environment <ENV>] [--replace] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | app that receives the URL (defaults to the linked app) |  |
+| `--env <KEY>` | environment variable (default REDIS_URL) |  |
+| `--environment <ENV>` | project environment the binding serves (default production); only its deployments may connect |  |
+| `--replace` | replace a variable of that name the app already has |  |
+
+Examples:
+
+```sh
+gregale redis bind sessions --app web
+gregale redis bind sessions-staging --app web --environment staging
+```
+
+### redis unbind
+
+Stop an app from calling the cache
+
+`gregale redis unbind [--app <APP>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | app that loses access (defaults to the linked app) |  |
+
+Examples:
+
+```sh
+gregale redis unbind sessions --app web
+```
+
+The app&#39;s connection variable stays set; unset it with `gregale env unset`.
+
+### redis resize
+
+Change a cache&#39;s size, eviction policy or idle timeout; data is kept
+
+`gregale redis resize [--memory <MB>] [--eviction-policy <POLICY>] [--evict] [--idle-timeout <SECONDS>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--memory <MB>` | new data size in MB |  |
+| `--eviction-policy <POLICY>` | new eviction policy | one of `allkeys-lru` · `allkeys-lfu` · `allkeys-random` · `volatile-lru` · `volatile-lfu` · `volatile-random` · `volatile-ttl` · `noeviction` |
+| `--evict` | allow shrinking below the data the cache holds |  |
+| `--idle-timeout <SECONDS>` | new seconds without traffic before the cache parks; needs no new VM |  |
+
+Examples:
+
+```sh
+gregale redis resize sessions --memory 256
+gregale redis resize sessions --idle-timeout 3600
+```
+
+### redis connect
+
+Open an interactive Redis client on a cache through a bound app
+
+`gregale redis connect [--app <APP>] [--env <ENV>] [--read-only] [--port <N>] [--address <A>] [--proxy] [--wait-timeout <D>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <APP>` | bound app that carries the session (default: the first bound for the environment) |  |
+| `--env <ENV>` | environment whose binding to use (default production) (also --environment) |  |
+| `--read-only` | allow read commands only; keys without deploy:write always get this |  |
+| `--port <N>` | local port (default: a free port) |  |
+| `--address <A>` | local address to listen on (default 127.0.0.1) |  |
+| `--proxy` | keep the tunnel open for another client instead of starting one |  |
+| `--wait-timeout <D>` | maximum time to wait for the session VM to start |  |
+
+Examples:
+
+```sh
+gregale redis connect sessions
+gregale redis connect sessions --read-only --env staging
+gregale redis connect sessions --proxy --port 6380
+```
+
+Runs valkey-cli or redis-cli against a local tunnel through a session VM of the bound app; without either it opens its own prompt. Arguments after -- go to the client, or are sent as one command by the prompt.
+
+No password is involved: the cache admits the bound app&#39;s session VM. A read-only session is enforced by the cache proxy, so no client can write through it.
+
+Needs interactive sessions; the session VM is billed as a task of the bound app.
+
+### redis export
+
+Write a cache&#39;s keys to an RDB file
+
+`gregale redis export [--output <FILE>] [--app <APP>] [--env <ENV>] [--wait-timeout <D>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--output <FILE>` | file to write (default standard output, never a terminal) |  |
+| `--app <APP>` | bound app that carries the session (default: the first bound for the environment) |  |
+| `--env <ENV>` | environment whose binding to use (default production) (also --environment) |  |
+| `--wait-timeout <D>` | maximum time to wait for the session VM to start |  |
+
+Examples:
+
+```sh
+gregale redis export sessions --output sessions.rdb
+gregale redis export sessions --env staging > staging.rdb
+```
+
+Reads every key with SCAN, DUMP and PTTL through a session of a bound app, like redis connect, and writes a standard RDB file that Redis, Valkey and `gregale redis import` load.
+
+The cache keeps serving. Each key is copied whole, but keys written while the export runs may be missing or newer: stop writers for an exact copy.
+
+Uses a read-only session where those are on.
+
+### redis import
+
+Load an RDB file into a cache
+
+`gregale redis import [--merge] [--replace] [--yes] [--app <APP>] [--env <ENV>] [--wait-timeout <D>] <name> <file|->`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--merge` | keep the cache&#39;s keys and overwrite those the file holds |  |
+| `--replace` | empty the cache first (asks you to type its name) |  |
+| `--yes` | skip the typed confirmation of --replace |  |
+| `--app <APP>` | bound app that carries the session (default: the first bound for the environment) |  |
+| `--env <ENV>` | environment whose binding to use (default production) (also --environment) |  |
+| `--wait-timeout <D>` | maximum time to wait for the session VM to start |  |
+
+Examples:
+
+```sh
+gregale redis import sessions sessions.rdb
+gregale redis import sessions dump.rdb --merge
+gregale redis import sessions dump.rdb --replace --yes
+```
+
+Loads each key with RESTORE through a session of a bound app. Without --merge or --replace a cache that holds keys is refused.
+
+Reads RDB files of Redis up to 7.2 and of Valkey; keys of database 0 only. Keys whose expiry has passed are skipped, and function libraries are not loaded.
+
+A damaged file, or one in an RDB version the cache cannot read, is refused before anything changes. A key the cache refuses (out of memory) stops the import; the keys already loaded stay, and the command says how many. With --replace from standard input, pass --yes.
+
+### redis update
+
+Move a cache to the current Valkey release; its data is kept
+
+`gregale redis update <name>`
+
+### redis restart
+
+Restart a Redis-compatible cache; its data is kept
+
+`gregale redis restart <name>`
+
+### redis delete
+
+Delete a Redis-compatible cache and its data
+
+`gregale redis delete [--yes] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | skip the typed confirmation |  |
+
+
 ## bucket
 
 Manage object storage buckets
@@ -6199,6 +8482,153 @@ Cancel reconciliation and resume writes
 
 `gregale bucket inventory cancel <app> <bucket-id> <job-id>`
 
+### bucket sync
+
+Compare a local directory with a bucket
+
+#### bucket sync check
+
+Check whether a saved pull plan is ready
+
+`gregale bucket sync check <plan.json> [--resume] [--publish-only] [--check-destination] [--check-space] [--min-free-bytes <SIZE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--resume` | verify completed files before checking pending downloads |  |
+| `--publish-only` | preview offline publication of verified staged downloads |  |
+| `--check-destination` | check pending restore paths for local conflicts |  |
+| `--check-space` | check destination paths and estimate available filesystem space |  |
+| `--min-free-bytes <SIZE>` | check that this much filesystem space remains after restores |  |
+
+#### bucket sync recovery
+
+review · apply · rollback · status · prune
+
+`gregale bucket sync recovery <review|apply|rollback|status|prune>`
+
+##### bucket sync recovery review
+
+Review staged recovery candidates offline
+
+`gregale bucket sync recovery review <plan.json> --receipt <PATH> [--directory <PATH>] --candidates <PATH> [--out <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--receipt <PATH>` | check candidates against an exported restore receipt | required |
+| `--directory <PATH>` | inspect a copied restore directory |  |
+| `--candidates <PATH>` | directory containing staged recovery candidates | required |
+| `--out <PATH>` | save a new recovery review |  |
+
+##### bucket sync recovery apply
+
+Apply reviewed recovery candidates and preserve displaced files
+
+`gregale bucket sync recovery apply <plan.json> --confirm --receipt <PATH> --review <PATH> --backup-directory <PATH> [--resume]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed recovery candidates | required |
+| `--receipt <PATH>` | verify replacements against an exported restore receipt | required |
+| `--review <PATH>` | apply a saved recovery review | required |
+| `--backup-directory <PATH>` | keep displaced files in a separate backup directory | required |
+| `--resume` | continue the saved recovery apply run |  |
+
+##### bucket sync recovery rollback
+
+Roll back completed recovery replacements and preserve displaced files
+
+`gregale bucket sync recovery rollback <plan.json> --confirm --receipt <PATH> --review <PATH> --backup-directory <PATH> --preserve-directory <PATH> [--resume]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | roll back completed reviewed replacements | required |
+| `--receipt <PATH>` | check installed files against the original restore receipt | required |
+| `--review <PATH>` | use the saved recovery review from apply-review | required |
+| `--backup-directory <PATH>` | read the original files saved by apply-review | required |
+| `--preserve-directory <PATH>` | keep displaced replacements in a separate directory | required |
+| `--resume` | continue the saved recovery rollback run |  |
+
+##### bucket sync recovery status
+
+Inspect recovery journals and verify files offline
+
+`gregale bucket sync recovery status <plan.json> --receipt <PATH> --review <PATH> --backup-directory <PATH> [--preserve-directory <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--receipt <PATH>` | check files against the original restore receipt | required |
+| `--review <PATH>` | inspect the saved recovery review | required |
+| `--backup-directory <PATH>` | inspect the backup directory used by apply-review | required |
+| `--preserve-directory <PATH>` | also inspect the rollback-review run for this directory |  |
+
+##### bucket sync recovery prune
+
+Preview or remove redundant completed recovery staging links
+
+`gregale bucket sync recovery prune <plan.json> --receipt <PATH> --review <PATH> --backup-directory <PATH> [--preserve-directory <PATH>] [--confirm]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--receipt <PATH>` | check files against the original restore receipt | required |
+| `--review <PATH>` | inspect the saved recovery review | required |
+| `--backup-directory <PATH>` | check the backup directory used by apply-review | required |
+| `--preserve-directory <PATH>` | also check the rollback-review run for this directory |  |
+| `--confirm` | remove verified redundant staging links |  |
+
+#### bucket sync plan
+
+Preview changes for a directory transfer
+
+`gregale bucket sync plan <app> <bucket-id> <directory> [--direction <DIRECTION>] [--prefix <PREFIX>] [--as-of <TIME>] [--verify] [--out <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--direction <DIRECTION>` | sync direction (default push) | one of `push` · `pull` |
+| `--prefix <PREFIX>` | object key prefix |  |
+| `--as-of <TIME>` | restore retained versions at an RFC 3339 cutoff |  |
+| `--verify` | compare equal-size files using remote SHA-256 metadata |  |
+| `--out <PATH>` | save a new plan for apply |  |
+
+#### bucket sync diff
+
+Compare two saved pull plans offline
+
+`gregale bucket sync diff <before.json> <after.json>`
+
+#### bucket sync apply
+
+Apply reviewed transfers from a saved plan
+
+`gregale bucket sync apply <plan.json> --confirm [--plan-sha256 <SHA256>] [--resume] [--publish-only] [--repair-missing] [--receipt <PATH>] [--directory <PATH>] [--stage-changed <PATH>] [--parallel <N>] [--max-staging-bytes <SIZE>] [--min-free-bytes <SIZE>] [--stream-multipart] [--progress <MODE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed sync plan | required |
+| `--plan-sha256 <SHA256>` | require the reviewed plan&#39;s SHA-256 digest |  |
+| `--resume` | continue the saved sync run |  |
+| `--publish-only` | publish verified staged downloads offline |  |
+| `--repair-missing` | restore missing downloads using a checkpoint or receipt |  |
+| `--receipt <PATH>` | use an exported restore receipt |  |
+| `--directory <PATH>` | inspect a copied restore directory with --receipt |  |
+| `--stage-changed <PATH>` | stage verified replacements for changed files in a separate directory |  |
+| `--parallel <N>` | transfer up to N files at once (1 to 16, default 1) |  |
+| `--max-staging-bytes <SIZE>` | limit temporary transfer data, for example 8GiB |  |
+| `--min-free-bytes <SIZE>` | keep this much free space during restores |  |
+| `--stream-multipart` | stage one verified part at a time for multipart uploads |  |
+| `--progress <MODE>` | live sync progress on stderr (off, plain or ndjson) | one of `off` · `plain` · `ndjson` |
+
+#### bucket sync verify
+
+Check restored files against local checkpoints or a receipt
+
+`gregale bucket sync verify <plan.json> [--export-receipt <PATH>] [--receipt <PATH>] [--directory <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--export-receipt <PATH>` | save a new receipt after verifying the restore |  |
+| `--receipt <PATH>` | verify against an exported restore receipt |  |
+| `--directory <PATH>` | verify a copied restore directory with --receipt |  |
+
 ### bucket copy-source
 
 Manage copy-only owned source grants
@@ -6231,6 +8661,22 @@ List an app&#39;s object-storage buckets and their IDs
 
 `gregale bucket list [<app>]`
 
+### bucket objects
+
+Browse a bucket&#39;s current objects
+
+#### bucket objects list
+
+List a page of objects
+
+`gregale bucket objects list [--prefix <PREFIX>] [--limit <N>] [--cursor <CURSOR>] <app> <bucket-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--prefix <PREFIX>` | key prefix |  |
+| `--limit <N>` | page size (1 to 1000, default 100) |  |
+| `--cursor <CURSOR>` | continuation cursor from the previous page |  |
+
 ### bucket delete
 
 Delete an empty bucket (including retained versions)
@@ -6245,13 +8691,15 @@ Delete an empty bucket (including retained versions)
 
 Upload a file with resumable multipart transfers
 
-`gregale bucket upload [--content-type <TYPE>] [--if-match <ETAG>] [--if-none-match <*>] [--resume <UPLOAD-ID>] [--timeout <DURATION>] <app> <bucket-id> <key> <file>`
+`gregale bucket upload [--content-type <TYPE>] [--if-match <ETAG>] [--if-none-match <*>] [--checksum <sha256>] [--parallel <N>] [--resume <UPLOAD-ID>] [--timeout <DURATION>] <app> <bucket-id> <key> <file>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--content-type <TYPE>` | object MIME type |  |
-| `--if-match <ETAG>` | replace a matching object (single PUT only) |  |
-| `--if-none-match <*>` | create only if absent (single PUT only) |  |
+| `--if-match <ETAG>` | replace a matching object on supported buckets |  |
+| `--if-none-match <*>` | create only if absent on supported buckets |  |
+| `--checksum <sha256>` | verify multipart uploads using SHA-256 on supported buckets |  |
+| `--parallel <N>` | upload multipart parts concurrently (1 to 16, default 1) |  |
 | `--resume <UPLOAD-ID>` | resume a multipart upload from its local checkpoint |  |
 | `--timeout <DURATION>` | transfer deadline (default 30m) |  |
 
@@ -6283,11 +8731,13 @@ A PUT URL writes once, and each URL reserves storage when issued, so do not retr
 
 Download an object to a file after a complete transfer
 
-`gregale bucket download [--version-id <VERSION>] [--force] [--timeout <DURATION>] <app> <bucket-id> <key> <file>`
+`gregale bucket download [--version-id <VERSION>] [--parallel <N>] [--resume] [--force] [--timeout <DURATION>] <app> <bucket-id> <key> <file>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--version-id <VERSION>` | download this owned immutable version |  |
+| `--parallel <N>` | verify and download up to N multipart parts concurrently (1-16) |  |
+| `--resume` | save and resume a parallel download after interruption |  |
 | `--force` | replace destination after a complete transfer |  |
 | `--timeout <DURATION>` | transfer deadline (default 30m) |  |
 
@@ -6449,6 +8899,2218 @@ Comparisons exit 0 unless --fail-on-change is enabled and changes exist, then ex
 --explain adds JSON Pointer field paths and added/removed/changed kinds for changed IDs, without field values. Arrays and added/removed objects are reported at their parent field; the default report is unchanged.
 
 --ignore-path excludes exact object fields from comparison and explanations, and lists sorted unique ignored_paths in the report. The selected key cannot be ignored; array elements cannot be selected. Added and removed records remain visible.
+
+
+## data-api
+
+Generate an API from a PostgreSQL schema
+
+`gregale data-api [<subcommand>]`
+
+### data-api advanced
+
+Qualification, recovery, rehearsal and packaging tools
+
+The earlier names (gregale data-api connect, ...) keep working.
+
+#### data-api advanced rotation
+
+Inspect credential rotation prerequisites and rollout evidence
+
+`gregale data-api advanced rotation <check|status>`
+
+##### data-api advanced rotation check
+
+Check owner catalog prerequisites and current binding rollout
+
+`gregale data-api advanced rotation check --binding <UUID> --owner-check <FILE> [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--binding <UUID>` | managed Data API binding UUID | required |
+| `--owner-check <FILE>` | trusted local read-only owner preflight command configuration | required |
+| `--timeout <DURATION>` | check deadline (default 2m, maximum 1h) |  |
+
+##### data-api advanced rotation status
+
+Inspect binding refresh and credential retirement metadata
+
+`gregale data-api advanced rotation status --binding <UUID> [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--binding <UUID>` | managed Data API binding UUID | required |
+| `--timeout <DURATION>` | check deadline (default 2m, maximum 1h) |  |
+
+#### data-api advanced write
+
+readiness · check
+
+`gregale data-api advanced write <readiness|check>`
+
+##### data-api advanced write readiness
+
+Inspect table metadata before reviewing writes
+
+`gregale data-api advanced write readiness --database <DATABASE> [--app <NAME>] [--binding <ID>] [--schema <SCHEMA>] --table <TABLE> --operations <OPS>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--database <DATABASE>` | existing managed PostgreSQL database | required |
+| `--app <NAME>` | Data API app with the selected writable binding |  |
+| `--binding <ID>` | exact existing data_api binding ID |  |
+| `--schema <SCHEMA>` | api for selected binding inspection |  |
+| `--table <TABLE>` | table name | required |
+| `--operations <OPS>` | comma-separated insert,update,delete | required |
+
+Default mode uses a provider-managed preview identity. Selected binding mode starts a read-only app task and checks its database target and trusted TLS peer; row authorization is not tested, so it returns review_required and a nonzero exit.
+
+##### data-api advanced write check
+
+Check reviewed write scenarios in a disposable local database
+
+`gregale data-api advanced write check [--directory <DIR>] [--config <FILE>] --schema <SCHEMA> --table <TABLE> --operations <OPS> --access-checks <FILE> --fixture <FILE>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--directory <DIR>` | local Data API project directory |  |
+| `--config <FILE>` | local development configuration |  |
+| `--schema <SCHEMA>` | local schema | required |
+| `--table <TABLE>` | local table | required |
+| `--operations <OPS>` | comma-separated insert,update,delete | required |
+| `--access-checks <FILE>` | reviewed version 4 mutation manifest | required |
+| `--fixture <FILE>` | synthetic SQL fixture | required |
+
+Uses local migrations, synthetic fixture and configured test identities; it does not test or enable writes on the hosted database.
+
+#### data-api advanced migration
+
+Rehearse local database migrations
+
+`gregale data-api advanced migration <check|explain>`
+
+##### data-api advanced migration check
+
+Rebuild a disposable database and report migration checks
+
+`gregale data-api advanced migration check [--directory <DIR>] [--from-version <N>] [--fixture <FILE>] [--data-check <FILE>] --baseline <FILE> [--config <FILE>] [--output <FILE>] [--dependencies <FILE>] [--approval <FILE>] [--replay <FILE>] [--scenario <NAME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--directory <DIR>` | Data API project directory (default .) |  |
+| `--from-version <N>` | upgrade from an existing numbered migration version |  |
+| `--fixture <FILE>` | SQL data fixture for the older schema (default: configured seed) |  |
+| `--data-check <FILE>` | JSON manifest of post-migration SQL data assertions |  |
+| `--baseline <FILE>` | read-only schema contract baseline | required |
+| `--config <FILE>` | project-relative development config |  |
+| `--output <FILE>` | committed types path (default: project config or client/src/database.types.ts) |  |
+| `--dependencies <FILE>` | customer-declared consumer dependency manifest |  |
+| `--approval <FILE>` | fingerprint-bound breaking change approvals |  |
+| `--replay <FILE>` | saved request collection |  |
+| `--scenario <NAME>` | one named replay scenario (requires --replay) |  |
+
+Examples:
+
+```sh
+gregale --json data-api advanced migration preview --baseline schema.json --replay data-api.requests.json
+```
+
+Reports API, types, client and replay checks.
+
+##### data-api advanced migration explain
+
+Generate reviewable client migration guidance offline
+
+`gregale data-api advanced migration explain --baseline <FILE> --current <FILE> [--requests <FILE>] [--dependencies <FILE>] [--coverage-policy <FILE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--baseline <FILE>` | previous schema contract | required |
+| `--current <FILE>` | candidate schema contract | required |
+| `--requests <FILE>` | saved API request collection |  |
+| `--dependencies <FILE>` | customer-declared consumer dependencies |  |
+| `--coverage-policy <FILE>` | explicit verification mappings to review |  |
+
+#### data-api advanced fixture
+
+Build representative migration rehearsal data
+
+`gregale data-api advanced fixture <export>`
+
+##### data-api advanced fixture export
+
+Export allowlisted and explicitly masked related rows
+
+`gregale data-api advanced fixture export --config <FILE> --output <DIR> [--database-url-env <ENV>] [--api-role <ROLE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--config <FILE>` | JSON column allowlists, masks and root filters | required |
+| `--output <DIR>` | new fixture package directory | required |
+| `--database-url-env <ENV>` | environment variable holding the local or test PostgreSQL URL (default DATA_API_FIXTURE_DATABASE_URL) |  |
+| `--api-role <ROLE>` | source API role used for contract introspection |  |
+
+Examples:
+
+```sh
+gregale --json data-api advanced fixture build --config fixture-policy.json --output fixtures/before-upgrade --api-role gregale_data_api
+```
+
+#### data-api advanced release
+
+Run local Data API release checks and consolidate reports
+
+`gregale data-api advanced release <verify>`
+
+##### data-api advanced release verify
+
+Run local Data API release checks and consolidate reports
+
+`gregale data-api advanced release verify --config <FILE>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--config <FILE>` | version 1 release-check configuration | required |
+
+#### data-api advanced connect
+
+Inspect and connect an existing managed database
+
+`gregale data-api advanced connect [--database <DATABASE>] [--inspect-app <APP>] [--inspect-env <KEY>] [--apply] [--resume] [--verify] [--requalify-plan <FILE>] [--requalify-apply <FILE>] [--plan-sha256 <SHA256>] [--new-receipt <FILE>] [--status] [--receipt <FILE>] [--issuer <HTTPS_URL>] [--jwks-url <HTTPS_URL>] [--audience <AUDIENCE>] [--origins <ORIGINS>] [--output <FILE>] [--numeric-mode <MODE>] [--collection <FILE>] [--prepare-checks <FILE>] [--identities <FILE>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--database <DATABASE>` | existing managed PostgreSQL database |  |
+| `--inspect-app <APP>` | use an existing binding and local psql instead |  |
+| `--inspect-env <KEY>` | select a binding environment key |  |
+| `--apply` | create and verify the read-only API after inspection |  |
+| `--resume` | resume verification of a recorded deployment |  |
+| `--verify` | rerun recorded read-only authorization checks |  |
+| `--requalify-plan <FILE>` | write a reviewed candidate connection plan |  |
+| `--requalify-apply <FILE>` | apply a reviewed candidate connection plan |  |
+| `--plan-sha256 <SHA256>` | digest of the reviewed requalification plan |  |
+| `--new-receipt <FILE>` | new receipt path for requalification |  |
+| `--status` | inspect recorded connection progress and resources |  |
+| `--receipt <FILE>` | connection receipt path |  |
+| `--issuer <HTTPS_URL>` | application JWT issuer |  |
+| `--jwks-url <HTTPS_URL>` | application JWKS URL |  |
+| `--audience <AUDIENCE>` | application JWT audience |  |
+| `--origins <ORIGINS>` | comma-separated browser origins |  |
+| `--output <FILE>` | new TypeScript types file |  |
+| `--numeric-mode <MODE>` | number, lossless, or exact numeric decoding |  |
+| `--collection <FILE>` | read-only two-subject request collection |  |
+| `--prepare-checks <FILE>` | generate a new collection from a reviewed visibility matrix |  |
+| `--identities <FILE>` | identity-to-JWT-environment mapping |  |
+
+Examples:
+
+```sh
+gregale data-api advanced connect notes-data --database notes-db
+gregale --json data-api advanced connect notes-data --verify --collection connect.requests.json --identities connect.identities.json
+```
+
+Preview public-schema metadata using a provider-managed read-only identity. --apply creates a read-only API, exports types and runs two-subject assertions.
+
+#### data-api advanced transaction
+
+Build a typed atomic business-operation starter
+
+`gregale data-api advanced transaction <init>`
+
+##### data-api advanced transaction init
+
+Generate an editable tenant-scoped order/inventory RPC package
+
+`gregale data-api advanced transaction init --name <NAME> --output <DIR> [--contract <VERSION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--name <NAME>` | new function/table prefix | required |
+| `--output <DIR>` | new transaction package directory | required |
+| `--contract <VERSION>` | receipt contract (default v1) | one of `v1` · `v2` |
+
+#### data-api advanced verify
+
+Verify data integrity assertions and project authorization
+
+`gregale data-api advanced verify [release|coverage|init] [--directory <DIR>] [--config <FILE>] [--checks <FILE>] [--access-checks <FILE>] [--fixture <FILE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--directory <DIR>` | Data API project directory (default .) |  |
+| `--config <FILE>` | project-relative development config |  |
+| `--checks <FILE>` | version 1 named SQL assertion manifest (or use --access-checks) |  |
+| `--access-checks <FILE>` | request collection or version 3/4/5 guided RLS check manifest |  |
+| `--fixture <FILE>` | SQL fixture for the current schema (default: configured seed) |  |
+
+Examples:
+
+```sh
+gregale --json data-api advanced verify --checks data-checks.json --fixture fixture.sql
+```
+
+Runs locally.
+
+##### data-api advanced verify release
+
+Run local Data API release checks and consolidate reports
+
+`gregale data-api advanced verify release --config <FILE>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--config <FILE>` | version 1 release-check configuration | required |
+
+##### data-api advanced verify coverage
+
+Check customer-declared verification coverage offline
+
+`gregale data-api advanced verify coverage --schema <FILE> --policy <FILE> [--verification <FILE>] [--plans <FILE>] [--baseline-schema <FILE>] [--check]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--schema <FILE>` | current saved schema contract | required |
+| `--policy <FILE>` | explicit relation requirements and named check mappings | required |
+| `--verification <FILE>` | data-api verify JSON report |  |
+| `--plans <FILE>` | budget-checked data-api explain JSON report |  |
+| `--baseline-schema <FILE>` | previous contract to identify newly added relations |  |
+| `--check` | fail if customer-required coverage is missing |  |
+
+##### data-api advanced verify init
+
+Generate editable verification templates offline
+
+`gregale data-api advanced verify init --schema <FILE> --config <FILE> --output <DIR> [--plans <FILE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--schema <FILE>` | saved schema contract | required |
+| `--config <FILE>` | development config containing identity names | required |
+| `--output <DIR>` | new verification package directory | required |
+| `--plans <FILE>` | successful explain JSON report for query budgets |  |
+
+#### data-api advanced explain
+
+Review saved read-query plans against a disposable local database
+
+`gregale data-api advanced explain [--directory <DIR>] [--config <FILE>] --collection <FILE> [--fixture <FILE>] [--scenario <NAME>] [--baseline <FILE>] [--check] [--budget <FILE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--directory <DIR>` | Data API project directory (default .) |  |
+| `--config <FILE>` | project-relative development config |  |
+| `--collection <FILE>` | saved API request collection | required |
+| `--fixture <FILE>` | representative SQL fixture (default: configured seed) |  |
+| `--scenario <NAME>` | one named collection scenario |  |
+| `--baseline <FILE>` | previous explain JSON report for estimated plan comparison |  |
+| `--check` | fail when query budgets or coverage checks fail |  |
+| `--budget <FILE>` | version 1 query budget JSON (requires --check and --baseline) |  |
+
+Examples:
+
+```sh
+gregale --json data-api advanced explain --collection data-api.requests.json --fixture fixtures/before-upgrade/fixture.sql
+```
+
+#### data-api advanced install
+
+Install or restore a verified Data API SDK bundle
+
+`gregale data-api advanced install [--bundle <MANIFEST>] [--directory <DIR>] [--client-directory <DIR>] [--workspace-root <DIR>] [--base-url <HTTPS_URL>] [--restore] [--from <DIR>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--bundle <MANIFEST>` | approved local data-api-bundle.json |  |
+| `--directory <DIR>` | project directory (default .) |  |
+| `--client-directory <DIR>` | client directory relative to the project (default .) |  |
+| `--workspace-root <DIR>` | npm workspace root relative to the project |  |
+| `--base-url <HTTPS_URL>` | immutable artifact directory for future restoration |  |
+| `--restore` | restore the committed artifact pin |  |
+| `--from <DIR>` | local artifact directory for restoration |  |
+
+Examples:
+
+```sh
+gregale data-api advanced install --bundle /path/to/data-api-bundle.json
+gregale data-api advanced install --restore
+```
+
+#### data-api advanced check
+
+Check compatibility and committed types without rewriting files
+
+`gregale data-api advanced check --baseline <FILE> --types <FILE> [--current <FILE>] [--approval <FILE>] [--timeout <DURATION>] [<name>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--baseline <FILE>` | committed JSON contract baseline | required |
+| `--types <FILE>` | committed TypeScript types to compare | required |
+| `--current <FILE>` | saved current contract for an offline check; omit the app name |  |
+| `--approval <FILE>` | reviewed breaking changes bound to both fingerprints |  |
+| `--timeout <DURATION>` | entire check deadline (default 2m, maximum 1h) |  |
+
+Examples:
+
+```sh
+gregale --json data-api advanced check notes-data --baseline schema.json --types client/src/database.types.ts
+gregale data-api advanced check --current candidate.json --baseline schema.json --types client/src/database.types.ts
+```
+
+#### data-api advanced diff
+
+Compare the current schema with a saved JSON baseline
+
+`gregale data-api advanced diff --baseline <FILE> [--current <FILE>] [--check] [--check-compatible] [--approval <FILE>] [--accept-contract <FILE>] [--dependencies <FILE>] [--timeout <DURATION>] [<name>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--baseline <FILE>` | JSON snapshot exported with types --snapshot | required |
+| `--current <FILE>` | compare a saved current contract offline; omit the app name |  |
+| `--check` | fail on unapproved breaking contract changes |  |
+| `--check-compatible` | fail on unapproved breaking changes (alias of --check) |  |
+| `--approval <FILE>` | reviewed changes bound to both contract fingerprints |  |
+| `--accept-contract <FILE>` | write an owner runtime policy; requires zero breaking changes |  |
+| `--dependencies <FILE>` | customer-declared saved-view and RPC dependencies for impact reporting |  |
+| `--timeout <DURATION>` | task wait deadline (default 2m) |  |
+
+Examples:
+
+```sh
+gregale data-api advanced diff notes-data --baseline schema.json --check
+```
+
+#### data-api advanced refresh
+
+Request a fresh restart to reload the database schema
+
+`gregale data-api advanced refresh [--wait] [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--wait` | wait for fresh-restart completion and Data API readiness |  |
+| `--timeout <DURATION>` | complete wait deadline (default 5m, maximum 1h; requires --wait) |  |
+
+Examples:
+
+```sh
+gregale data-api advanced refresh notes-data --wait --timeout 5m
+```
+
+#### data-api advanced replay
+
+Verify saved authorization scenarios against the hosted API
+
+`gregale data-api advanced replay --collection <FILE> --identities <FILE> [--scenario <NAME>] [--refresh-token-env <ENV>] [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--collection <FILE>` | saved request collection | required |
+| `--identities <FILE>` | JSON map of identities to JWT environment variables | required |
+| `--scenario <NAME>` | select one named scenario |  |
+| `--refresh-token-env <ENV>` | optional private refresh token environment variable |  |
+| `--timeout <DURATION>` | replay deadline (default 5m, maximum 1h) |  |
+
+Examples:
+
+```sh
+gregale data-api advanced replay notes-data --collection data-api.requests.json --identities data-api.identities.json --scenario notes-rls
+```
+
+### data-api serve
+
+Run a disposable local Data API with test identities
+
+`gregale data-api serve [--config <FILE>] [--directory <DIR>] [--output <FILE>] [--port <PORT>] [--check] [--check-types] [--browser] [--behavior-baseline <FILE>] [--behavior-output <FILE>] [--behavior-replays <FILE>] [--validators] [--numeric-mode <MODE>] [--once] [--follow] [--baseline <FILE>] [--check-breaking] [--approval <FILE>] [--accepted-contracts <FILE>] [--replay <FILE>] [--scenario <NAME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--config <FILE>` | project-relative development config (default: data-api.dev.json) |  |
+| `--directory <DIR>` | project directory (default .) |  |
+| `--output <FILE>` | types output relative to the project |  |
+| `--port <PORT>` | loopback gateway port (default 8080; 0 selects a free port) |  |
+| `--check` | run configured client checks |  |
+| `--check-types` | compare committed types without rewriting them (requires --once) |  |
+| `--browser` | serve the starter browser with local test identities |  |
+| `--behavior-baseline <FILE>` | owner-only policy and RPC behavior baseline (requires --once) |  |
+| `--behavior-output <FILE>` | save behavior digests after authorization checks (requires --once) |  |
+| `--behavior-replays <FILE>` | required authorization scenarios for changed behavior objects |  |
+| `--validators` | generate runtime table and RPC argument validators alongside types |  |
+| `--numeric-mode <MODE>` | TypeScript numbers: number, lossless decimal strings, or exact tagged numbers | one of `number` · `lossless` · `exact` |
+| `--once` | verify and exit, removing disposable containers |  |
+| `--follow` | watch migrations and refresh API/types (default true; use --watch=false to disable) (also --watch) |  |
+| `--baseline <FILE>` | read-only saved contract (default: last successful local contract) |  |
+| `--check-breaking` | reject breaking changes; requires an existing baseline |  |
+| `--approval <FILE>` | reviewed compatibility approvals; requires --baseline and --check-breaking |  |
+| `--accepted-contracts <FILE>` | project-relative reviewed runtime contract policy |  |
+| `--replay <FILE>` | replay saved requests relative to the project (requires --once) |  |
+| `--scenario <NAME>` | select one named scenario (requires --replay) |  |
+
+Examples:
+
+```sh
+gregale data-api serve --check
+gregale data-api serve --port 0 --check --once
+```
+
+### data-api agents
+
+Per-agent scopes for MCP data tools: tables, functions, subject, read-only
+
+#### data-api agents mode
+
+Let unlisted agents in (all) or refuse them (only-listed)
+
+`gregale data-api agents mode <set> <name> <all|only-listed>`
+
+Examples:
+
+```sh
+gregale data-api agents mode set shop-data only-listed
+```
+
+Your own keys and sessions are never agents and keep working.
+
+##### data-api agents mode set
+
+Let unlisted agents in (all) or refuse them (only-listed)
+
+`gregale data-api agents mode set <name> <all|only-listed>`
+
+Examples:
+
+```sh
+gregale data-api agents mode set shop-data only-listed
+```
+
+Your own keys and sessions are never agents and keep working.
+
+#### data-api agents create
+
+Give an agent connection its own scope, or change it
+
+`gregale data-api agents create --connection <ID> [--tables <TABLE[,...]>] [--functions <FUNCTION[,...]>] [--subject <SUBJECT>] [--read-only] <name> <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--connection <ID>` | the agent&#39;s connection id | required |
+| `--tables <TABLE[,...]>` | tables and views the agent may use (bare: the default schema; schema.name otherwise) |  |
+| `--functions <FUNCTION[,...]>` | functions the agent may call (bare: the default schema; schema.name otherwise) |  |
+| `--subject <SUBJECT>` | JWT subject the agent acts as under RLS (default: the API&#39;s --mcp-subject) |  |
+| `--read-only` | the agent may only read |  |
+
+Examples:
+
+```sh
+gregale data-api agents create shop-data support-bot --connection 55555555-5555-5555-5555-555555555555 --tables orders,customers --functions refund_order --subject svc_support --read-only
+```
+
+--connection is the id `gregale mcp connection list` shows; it covers agent keys and hosted OAuth connections alike.
+
+With neither list the agent reaches every table and function; once either is given both are allowlists, so --tables alone allows no function calls.
+
+Requests carry the gregale_agent claim for row-level security once the API runs a runtime deployed after this release.
+
+#### data-api agents list
+
+List agent scopes and whether unlisted agents may connect
+
+`gregale data-api agents list <name>`
+
+Examples:
+
+```sh
+gregale data-api agents list shop-data
+```
+
+#### data-api agents delete
+
+Remove an agent&#39;s scope
+
+`gregale data-api agents delete <name> <agent>`
+
+Examples:
+
+```sh
+gregale data-api agents delete shop-data support-bot
+```
+
+#### data-api agents activity
+
+Recent agent writes, deletes, file links and refusals
+
+`gregale data-api agents activity [--agent <AGENT>] [--limit <N>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--agent <AGENT>` | only this agent&#39;s activity |  |
+| `--limit <N>` | events to show, 1 to 100 (default 20) |  |
+
+Examples:
+
+```sh
+gregale data-api agents activity shop-data --agent support-bot
+```
+
+Reads are not recorded.
+
+### data-api storage
+
+File storage governed by RLS on storage_objects
+
+#### data-api storage export
+
+Print the storage_objects migration
+
+`gregale data-api storage export [--schema <SCHEMA>] [--upgrade] [--sessions] [--maintenance]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--schema <SCHEMA>` | the Data API&#39;s first exposed schema (default api) |  |
+| `--upgrade` | print the upgrade for a storage_objects table without object_key |  |
+| `--sessions` | include durable uploads, receipts and conditional replacement |  |
+| `--maintenance` | include owner-only cleanup leases and reference guards |  |
+
+Examples:
+
+```sh
+gregale data-api storage export > migrations/0005_storage.sql
+gregale data-api storage export --upgrade > migrations/0009_storage_object_keys.sql
+```
+
+Includes the table, RLS, guard trigger and example policies.
+
+--upgrade prints the object_key column for a table created before it.
+
+#### data-api storage enable
+
+Bind a bucket read-write and turn storage on
+
+`gregale data-api storage enable --bucket <BUCKET> [--env <SCOPE>] [--region <REGION>] [--max-object-bytes <N>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--bucket <BUCKET>` | bucket to store files in (created and bound when needed) | required |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--region <REGION>` | object-storage region for a new bucket |  |
+| `--max-object-bytes <N>` | largest upload in bytes (default 25 MiB, at most 100 MiB) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+Examples:
+
+```sh
+gregale data-api storage enable shop-data --bucket uploads
+```
+
+#### data-api storage status
+
+Show whether storage is on and its bound buckets
+
+`gregale data-api storage status [--env <SCOPE>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+
+#### data-api storage link
+
+Make a signed link to a stored file, up to 7 days
+
+`gregale data-api storage link [--expires <DURATION>] [--download] [--download-as <NAME>] <name> <bucket/file>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--expires <DURATION>` | how long the link works, 1s to 7d (default 1h) |  |
+| `--download` | save the file instead of showing it |  |
+| `--download-as <NAME>` | save the file under this name |  |
+
+Examples:
+
+```sh
+gregale data-api storage link shop-data uploads/alice/invoice.pdf --expires 7d --download
+```
+
+Anyone with the link can download the file until it expires; replacing or removing the file ends it early.
+
+Signs through the API&#39;s MCP data tools, so storage_objects&#39; policies decide as their subject (configure --mcp on).
+
+#### data-api storage disable
+
+Turn storage off; buckets stay bound and keep their files
+
+`gregale data-api storage disable [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+### data-api hooks
+
+Change hooks: publish committed row changes as events
+
+#### data-api hooks export
+
+Print the change hooks migration
+
+`gregale data-api hooks export [--schema <SCHEMA>] [--upgrade]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--schema <SCHEMA>` | the Data API&#39;s first exposed schema (default api) |  |
+| `--upgrade` | print the backlog bound and observation upgrade for an existing installation |  |
+
+Examples:
+
+```sh
+gregale data-api hooks export > migrations/0006_change_hooks.sql
+gregale data-api hooks export --upgrade > migrations/0009_change_hooks_bound.sql
+```
+
+Creates the change event table, its trigger and the enable and disable helpers.
+
+Changes stop recording while 100,000 wait to publish. --upgrade prints only that bound for hooks installed before it.
+
+#### data-api hooks enable
+
+Publish recorded changes as events from the Data API app&#39;s source
+
+`gregale data-api hooks enable [--drain-every <DURATION|off>] [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--drain-every <DURATION|off>` | wake a parked API this often to publish waiting changes (1m-30m dividing an hour, 1h-12h dividing a day, or 24h) |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+Examples:
+
+```sh
+gregale data-api hooks enable shop-data
+gregale data-api hooks enable shop-data --drain-every 5m
+```
+
+--drain-every adds a platform cron that wakes a parked API so changes other writers recorded publish; it counts against the plan&#39;s cron limits and each run is app time.
+
+Only production publishes, and only on a platform that accepts runtime reports; otherwise enable changes nothing.
+
+#### data-api hooks status
+
+Show change hooks, their drain schedule and delivery
+
+`gregale data-api hooks status [--env <SCOPE>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+
+#### data-api hooks disable
+
+Stop publishing and remove the drain schedule
+
+`gregale data-api hooks disable [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+#### data-api hooks subscribe
+
+Deliver a table&#39;s row changes to a webhook, without code
+
+`gregale data-api hooks subscribe [--webhook <URL>] [--changed <COL[,...]>] [--where <COL=VALUE>] [--secret <SECRET>] <name> <schema.table> [insert|update|delete...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--webhook <URL>` | the URL to deliver changes to (required) |  |
+| `--changed <COL[,...]>` | deliver updates only when one of these columns changed |  |
+| `--where <COL=VALUE>` | deliver only rows holding this value (repeatable; the old row for deletes) |  |
+| `--secret <SECRET>` | signing secret for a new webhook (generated when empty) |  |
+
+Examples:
+
+```sh
+gregale data-api hooks subscribe shop-data api.orders update --changed status --where status=paid --webhook https://example.com/orders
+gregale data-api hooks subscribe shop-data api.users insert --webhook https://hooks.zapier.com/hooks/catch/1/abc/
+```
+
+An existing webhook of the app for the URL gains the rule (a rule for the same table is replaced); otherwise a webhook for row changes only is created and its signing secret shown once.
+
+Deliveries are data_api.change events signed, retried and logged like every app webhook. The table must be hooked and change hooks enabled.
+
+#### data-api hooks unsubscribe
+
+Stop delivering a table&#39;s row changes to webhooks
+
+`gregale data-api hooks unsubscribe [--webhook <URL>] <name> <schema.table>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--webhook <URL>` | only this webhook (default: every webhook with a rule for the table) |  |
+
+Examples:
+
+```sh
+gregale data-api hooks unsubscribe shop-data api.orders
+```
+
+A webhook left without rules stops receiving row changes; one that received nothing else is deleted.
+
+#### data-api hooks actions
+
+List the webhooks that receive row changes and their rules
+
+`gregale data-api hooks actions <name>`
+
+#### data-api hooks test
+
+Send a sample change to a webhook to check the receiver
+
+`gregale data-api hooks test [--webhook <URL>] [--table <SCHEMA.TABLE>] [--op <insert|update|delete>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--webhook <URL>` | the webhook&#39;s URL (required) |  |
+| `--table <SCHEMA.TABLE>` | the rule to sample (default the first) |  |
+| `--op <insert|update|delete>` | the operation to sample (default the rule&#39;s first) |  |
+
+Examples:
+
+```sh
+gregale data-api hooks test shop-data --webhook https://example.com/orders
+```
+
+The delivery is signed and retried like a real one and carries &#34;test&#34;: true; it matches one of the webhook&#39;s rules.
+
+### data-api integrate
+
+Add typed Data API access to a TypeScript app
+
+`gregale data-api integrate [--hosted <NAME>] [--receipt <FILE>] [--relation <NAME>] [--order-by <COLUMN>] [--assertion <FILE>] [--token-env <ENV>] [--directory <DIR>] [--client-directory <DIR>] [--bundle <MANIFEST>] [--sdk-version <VERSION>] [--numeric-mode <MODE>] [--resume] [--dry-run]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--hosted <NAME>` | use a verified hosted connection instead of local development |  |
+| `--receipt <FILE>` | hosted connection receipt |  |
+| `--relation <NAME>` | hosted public relation to read |  |
+| `--order-by <COLUMN>` | optional hosted relation ordering column |  |
+| `--assertion <FILE>` | JSON array of expected hosted rows |  |
+| `--token-env <ENV>` | application JWT environment variable for hosted verification |  |
+| `--directory <DIR>` | existing project directory (default .) |  |
+| `--client-directory <DIR>` | npm client directory relative to the project (default .) |  |
+| `--bundle <MANIFEST>` | approved local data-api-bundle.json, instead of npm (offline or regulated installs) |  |
+| `--sdk-version <VERSION>` | exact public @gregale/data version (default: the version this CLI was built with) |  |
+| `--numeric-mode <MODE>` | number or exact locally; hosted mode uses the connection mode |  |
+| `--resume` | continue an existing integration without rewriting setup |  |
+| `--dry-run` | preview files and installation without writing or starting services |  |
+
+Examples:
+
+```sh
+gregale data-api integrate --dry-run
+gregale data-api integrate
+gregale data-api integrate --bundle /path/to/data-api-bundle.json
+```
+
+Default mode sets up local development and two-user authorization checks. Hosted mode uses a verified connection and a customer-supplied read assertion.
+
+### data-api onboard
+
+Create and verify a local typed application with two-user isolation
+
+`gregale data-api onboard [--template <NAME>] --path <DIR> [--bundle <MANIFEST>] [--sdk-version <VERSION>] [--start]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--template <NAME>` | data-api-starter or data-api-teams | one of `data-api-starter` · `data-api-teams` |
+| `--path <DIR>` | new starter project directory | required |
+| `--bundle <MANIFEST>` | approved local data-api-bundle.json, instead of npm (offline or regulated installs) |  |
+| `--sdk-version <VERSION>` | exact public @gregale/data version (default: the version this CLI was built with) |  |
+| `--start` | start the verified API and browser example |  |
+
+Examples:
+
+```sh
+gregale data-api onboard --path notes
+gregale data-api onboard --path notes --bundle /path/to/data-api-bundle.json
+```
+
+### data-api create
+
+Deploy a managed PostgREST Data API
+
+`gregale data-api create --database <DATABASE> [--schema <SCHEMA>] [--read-only] [--env <SCOPE>] [--issuer <HTTPS_URL>] [--jwks-url <HTTPS_URL>] [--audience <AUDIENCE>] [--origins <ORIGINS>] [--resume] [--public-read <SCHEMA.RELATION[,...]>] [--public-rpc <SCHEMA.FUNCTION[,...]>] [--aggregates] [--migrations <DIR>] [--separate-migrations] [--release-command <COMMAND>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--database <DATABASE>` | ready managed database name or ID | required |
+| `--schema <SCHEMA>` | exposed schema (api, or public with --read-only) |  |
+| `--read-only` | use a SELECT-only public-schema binding and reject mutations |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--issuer <HTTPS_URL>` | application JWT issuer |  |
+| `--jwks-url <HTTPS_URL>` | application JWKS URL |  |
+| `--audience <AUDIENCE>` | application JWT audience |  |
+| `--origins <ORIGINS>` | comma-separated browser origins |  |
+| `--resume` | resume configuration and deployment of an existing app |  |
+| `--public-read <SCHEMA.RELATION[,...]>` | relations readable without a token (RLS tables or security-invoker views) |  |
+| `--public-rpc <SCHEMA.FUNCTION[,...]>` | approved STABLE or IMMUTABLE functions callable without a token by GET |  |
+| `--aggregates` | enable aggregate queries; requires installed SQL deadline functions |  |
+| `--migrations <DIR>` | migration directory run as the app&#39;s release task (default ./migrations when present) |  |
+| `--separate-migrations` | apply migrations from a separate app (needed for coordinated refresh) |  |
+| `--release-command <COMMAND>` | release command (default node migrations/release.mjs) |  |
+
+Examples:
+
+```sh
+gregale data-api create shop-data --database shop-db --issuer https://id.example.com/ --jwks-url https://id.example.com/jwks.json --audience shop
+```
+
+One app serves the API and runs migrations as its release task; --separate-migrations and --read-only keep the schema owned elsewhere.
+
+### data-api policy
+
+Write starter row-level security policies as a migration
+
+#### data-api policy add
+
+Write the next numbered migration enabling RLS on a table
+
+`gregale data-api policy add [--owner-column <COLUMN>] [--tenant-column <COLUMN>] [--tenant-claim <CLAIM>] [--write-roles <ROLES>] [--public-read] [--migrations <DIR>] [--print] <schema.table>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--owner-column <COLUMN>` | column holding the owning user&#39;s JWT sub |  |
+| `--tenant-column <COLUMN>` | column holding the tenant |  |
+| `--tenant-claim <CLAIM>` | JWT claim compared with --tenant-column (default org_id, a Gregale Auth app&#39;s organization) |  |
+| `--write-roles <ROLES>` | org_role values that may insert, update and delete (e.g. owner,admin); other members only read |  |
+| `--public-read` | allow reading every row (pair with data-api configure --public-read) |  |
+| `--migrations <DIR>` | migration directory (default migrations) |  |
+| `--print` | print the migration instead of writing it |  |
+
+Examples:
+
+```sh
+gregale data-api policy add api.notes --owner-column subject
+gregale data-api policy add api.orders --tenant-column org_id --write-roles owner,admin
+gregale data-api policy add api.countries --public-read --print
+```
+
+Writes migrations/sql/NNNN_rls_&lt;table&gt;.sql; nothing is applied until you deploy.
+
+--owner-column and --tenant-column combine; --public-read is a separate read-only policy.
+
+Tokens carry org_id and org_role once the Auth app turns on org claims.
+
+### data-api search
+
+Add vector similarity search to a table as a migration
+
+#### data-api search add
+
+Write a migration adding a pgvector column, index and match RPC
+
+`gregale data-api search add [--dimensions <N>] [--embed-with <MODEL>] [--text <COLUMNS>] [--language <CONFIG>] [--text-column <NAME>] [--hybrid] [--drain-every <DURATION>] [--app <NAME>] [--source <COLUMNS>] [--embedding <COLUMN>] [--distance <cosine|l2|inner>] [--function <NAME>] [--migrations <DIR>] [--print] <schema.table>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--dimensions <N>` | embedding length of your model, at most 2000 (known for text-embedding-3-small) |  |
+| `--embed-with <MODEL>` | embedding model the Data API calls through the AI gateway |  |
+| `--text <COLUMNS>` | full-text search over these columns, most important first (search_&lt;table&gt;) |  |
+| `--language <CONFIG>` | text search configuration for --text (default english; simple, german, ...) |  |
+| `--text-column <NAME>` | generated tsvector column for --text (default search_text) |  |
+| `--hybrid` | with --text and --embed-with, also write hybrid_search_&lt;table&gt; merging keyword and vector rankings |  |
+| `--drain-every <DURATION>` | also wake the parked Data API (--app) this often to embed queued rows |  |
+| `--app <NAME>` | the Data API app, for --drain-every |  |
+| `--source <COLUMNS>` | comma-separated text columns to embed (with --embed-with) |  |
+| `--embedding <COLUMN>` | vector column, added when missing (default embedding) |  |
+| `--distance <cosine|l2|inner>` | distance the index and RPC use (default cosine) | one of `cosine` · `l2` · `inner` |
+| `--function <NAME>` | RPC name (default match_&lt;table&gt;) |  |
+| `--migrations <DIR>` | migration directory (default migrations) |  |
+| `--print` | print the migration instead of writing it |  |
+
+Examples:
+
+```sh
+gregale data-api search add api.docs --text title,body
+gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body --text title,body --hybrid
+gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body
+gregale data-api search add api.docs --dimensions 1536
+gregale data-api search add api.products --dimensions 768 --embedding image_vector --distance l2 --print
+```
+
+Writes migrations/sql/NNNN_search_&lt;table&gt;.sql with an HNSW index and match_&lt;table&gt;(query_embedding, match_count).
+
+The RPC runs as the caller, so row-level security filters matches. Enable pgvector first: gregale postgres extensions enable DATABASE vector on native PostgreSQL, otherwise CREATE EXTENSION IF NOT EXISTS vector in an earlier migration.
+
+With --embed-with the Data API embeds --source columns through the app&#39;s AI integration (gregale add ai --app NAME), existing rows in the background, and the RPC also takes query text.
+
+#### data-api search drain
+
+Wake a parked Data API on a schedule to embed queued rows
+
+`gregale data-api search drain [--every <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--every <DURATION>` | 1m-30m dividing an hour, 1h-12h dividing a day, 24h, or off |  |
+
+Examples:
+
+```sh
+gregale data-api search drain shop-data --every 10m
+gregale data-api search drain shop-data --every off
+```
+
+Shares the change hooks drain cron: one platform cron per app. Each wake is billed run time and counts against the plan&#39;s cron limit (none on Free).
+
+#### data-api search test
+
+Show keyword, vector and hybrid results for a query side by side
+
+`gregale data-api search test [--limit <N>] [--show <COL[,...]>] <name> <schema.table> <query>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | results per ranking, 1 to 20 (default 5) |  |
+| `--show <COL[,...]>` | columns to print per result (default id and the first text column) |  |
+
+Examples:
+
+```sh
+gregale data-api search test shop-data api.docs "refund policy"
+gregale data-api search test shop-data api.docs "how long do refunds take" --show id,title --limit 10
+```
+
+Calls search_&lt;table&gt;, match_&lt;table&gt; and hybrid_search_&lt;table&gt; through the MCP data tools, as their subject, so turn them on first (data-api configure NAME --mcp on --mcp-read-only).
+
+Vector and hybrid queries are embedded like any search, so they count as AI usage.
+
+#### data-api search costs
+
+Show embedding calls, tokens and cost per table
+
+`gregale data-api search costs [--days <N>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--days <N>` | UTC days to sum, ending today, 1 to 31 (default 7) |  |
+
+Examples:
+
+```sh
+gregale data-api search costs shop-data
+gregale data-api search costs shop-data --days 30
+```
+
+Reads the app&#39;s AI integrations&#39; usage by the data_api_table tag the runtime adds to every embedding call, indexing and search queries alike.
+
+#### data-api search status
+
+Show embedding progress the Data API last reported, without waking it
+
+`gregale data-api search status <name>`
+
+Examples:
+
+```sh
+gregale data-api search status shop-data
+```
+
+Per embedded table: rows waiting, rows failed and the last failure code. Reported with usage reporting, at most once a minute.
+
+### data-api insights
+
+Rank query shapes by database time and advise missing indexes
+
+`gregale data-api insights [--since <DURATION|RFC3339>] [--sort <time|p95|requests>] [--limit <N>] [--min-ms <MS>] [--compare-deploy] [--write-migration <SHAPE>] [--migrations <DIR>] [--alert-over <DURATION>] [--alert-channel <ID[,...]>] [--alert-count <N>] [--alert-window <WINDOW>] [--alert-off] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <DURATION|RFC3339>` | lookback (default 24h) |  |
+| `--sort <time|p95|requests>` | rank by total database time (default), p95 or requests | one of `time` · `p95` · `requests` |
+| `--limit <N>` | shapes to show, 1 to 100 (default 10) |  |
+| `--min-ms <MS>` | p95 below which a shape gets no index advice (default 20) |  |
+| `--compare-deploy` | compare each shape with the deployment before the live one |  |
+| `--write-migration <SHAPE>` | write the advised index for the shape with this id prefix |  |
+| `--migrations <DIR>` | migration directory whose sql/ receives the file (default migrations) |  |
+| `--alert-over <DURATION>` | alert on requests at least this slow, such as 500ms |  |
+| `--alert-channel <ID[,...]>` | notification channels the alert notifies (id or name) |  |
+| `--alert-count <N>` | slow requests in the window that fire the alert (default 5) |  |
+| `--alert-window <WINDOW>` | 5m, 15m, 1h, 6h or 24h (default 15m) | one of `5m` · `15m` · `1h` · `6h` · `24h` |
+| `--alert-off` | remove the slow-query alert |  |
+| `--no-restart` | store the slow-query setting without a fresh restart |  |
+
+Examples:
+
+```sh
+gregale data-api insights shop-data
+gregale data-api insights shop-data --compare-deploy
+gregale data-api insights shop-data --write-migration 3f2a9c1b04de
+gregale data-api insights shop-data --alert-over 500ms --alert-channel ops
+```
+
+Reads the request log&#39;s query shapes (columns and operators, never values; on for new Data APIs, `configure --query-shapes on` for older ones) and the live indexes through the API&#39;s MCP data tools.
+
+--write-migration writes CREATE INDEX IF NOT EXISTS to migrations/sql; building it blocks writes to the table (not reads) until it finishes.
+
+--alert-over logs requests at or over the threshold and alerts when --alert-count of them land in --alert-window.
+
+### data-api history
+
+Row history: who changed which columns of a row, and when
+
+#### data-api history add
+
+Write a migration recording every change to a table
+
+`gregale data-api history add [--exclude <COLUMNS>] [--keep <DURATION>] [--migrations <DIR>] [--print] <schema.table>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--exclude <COLUMNS>` | comma-separated columns never recorded, such as password_hash |  |
+| `--keep <DURATION>` | delete entries older than this, 1d to 3650d (default: keep forever) |  |
+| `--migrations <DIR>` | migration directory whose sql/ receives the file (default ./migrations) |  |
+| `--print` | print the migration instead of writing it |  |
+
+Examples:
+
+```sh
+gregale data-api history add api.orders
+gregale data-api history add api.users --exclude password_hash --keep 365d
+```
+
+Writes migrations/sql/NNNN_history_&lt;table&gt;.sql: a trigger records inserts, updates (changed columns only) and deletes with who made them (user sub, server key, job, or SQL session) and the request id.
+
+Read a row&#39;s history with &lt;schema&gt;.history_&lt;table&gt;(row_key =&gt; &#39;{&#34;id&#34;: 1}&#39;): callers see the history of rows they can read now; a deleted row&#39;s history only server keys and jobs see.
+
+Vectors and tsvectors are never recorded. The table needs a primary key.
+
+#### data-api history show
+
+Print a row&#39;s history as a timeline of changes
+
+`gregale data-api history show [--limit <N>] <name> <schema.table> <col=value>...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | entries to show, newest first, 1 to 200 (default 20) |  |
+
+Examples:
+
+```sh
+gregale data-api history show shop-data api.orders id=42
+```
+
+Reads through the MCP data tools as their subject, so turn them on first (data-api configure NAME --mcp on --mcp-read-only).
+
+#### data-api history restore
+
+Undo a change, a request or a job run from row history
+
+`gregale data-api history restore [--request <ID>] [--job <JOB>] [--as-of] [--force] [--schema <SCHEMA>] [--yes] <name> [entry]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--request <ID>` | undo every change this request id made |  |
+| `--job <JOB>` | undo every change of this scheduled job&#39;s latest run |  |
+| `--as-of` | put the whole row back as it was right after the entry |  |
+| `--force` | restore even when a later change touched the same columns |  |
+| `--schema <SCHEMA>` | schema holding history_restore (default api) |  |
+| `--yes` | apply the restore; without it, only show what it would change |  |
+
+Examples:
+
+```sh
+gregale data-api history restore shop-data 42
+gregale data-api history restore shop-data 42 --as-of --yes
+gregale data-api history restore shop-data --job cleanup --yes
+```
+
+ENTRY is a #number from history show: an update gets its old values back, a delete re-inserts the row, an insert deletes it. --as-of puts the whole row back as it was right after the entry.
+
+--request ID or --job JOB undoes every change of one request, or of the job&#39;s latest run, newest first, in one transaction.
+
+Without --yes it is a dry run that shows the change. A later change to the same columns refuses the restore unless --force.
+
+Runs through the MCP data tools as their subject with writes on (data-api configure NAME --mcp on): row-level security decides what it may write. Excluded columns stay empty on a re-inserted row.
+
+### data-api cron
+
+Scheduled jobs: call an exposed function on a schedule
+
+#### data-api cron add
+
+Schedule a job, or change one
+
+`gregale data-api cron add --call <SCHEMA.FUNCTION> --schedule <CRON> [--args <JSON>] [--as <SUBJECT>] [--timezone <TZ>] [--alert <CHANNEL[,...]|off>] [--alert-after <N>] <name> <job>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--call <SCHEMA.FUNCTION>` | the exposed function to call | required |
+| `--schedule <CRON>` | 5-field cron schedule, e.g. &#34;0 3 * * *&#34; | required |
+| `--args <JSON>` | JSON object of arguments, at most 4 KiB |  |
+| `--as <SUBJECT>` | JWT subject the job acts as under RLS (default: none) |  |
+| `--timezone <TZ>` | IANA timezone for the schedule (default UTC) |  |
+| `--alert <CHANNEL[,...]|off>` | notification channels (id or name) to alert when runs fail; off removes the alert |  |
+| `--alert-after <N>` | failed runs within 24h that fire the alert (default 1) |  |
+
+Examples:
+
+```sh
+gregale data-api cron add shop-data cleanup --call api.delete_expired_sessions --schedule "0 3 * * *"
+gregale data-api cron add shop-data digest --call api.send_digest --schedule "0 8 * * 1" --timezone Europe/Istanbul --args '{"days":7}' --alert ops-email
+```
+
+A job calls one function the API exposes, with fixed arguments, as the cron identity: claims gregale_access=cron and gregale_cron_job=&lt;job&gt;, plus sub with --as. RLS applies; it never runs as the owner.
+
+Each job is one cron on the Data API app and counts toward the plan&#39;s cron limit. Runs get the cron&#39;s history, retries and alerts.
+
+Stores the definition as a sealed app secret and restarts the API so it reads it (a parked API reads it on its next wake).
+
+#### data-api cron list
+
+List scheduled jobs with their schedule, function and last run
+
+`gregale data-api cron list <name>`
+
+Examples:
+
+```sh
+gregale data-api cron list shop-data
+```
+
+#### data-api cron run
+
+Run a job now and wait for its outcome
+
+`gregale data-api cron run [--wait <DURATION>] <name> <job>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--wait <DURATION>` | how long to wait for the run, up to 10m (default 1m; 0 returns once queued) |  |
+
+Examples:
+
+```sh
+gregale data-api cron run shop-data cleanup
+```
+
+#### data-api cron runs
+
+Show a job&#39;s recent runs: outcome, duration and error
+
+`gregale data-api cron runs [--limit <N>] <name> <job>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | runs to show, 1 to 100 (default 20) |  |
+
+Examples:
+
+```sh
+gregale data-api cron runs shop-data cleanup
+```
+
+#### data-api cron remove
+
+Remove a job: its cron, alert and definition
+
+`gregale data-api cron remove <name> <job>`
+
+Examples:
+
+```sh
+gregale data-api cron remove shop-data cleanup
+```
+
+### data-api deploy
+
+Deploy the current Data API runtime and run migrations on release
+
+`gregale data-api deploy [--migrations <DIR>] [--runtime-only] [--release-command <COMMAND>] [--env <SCOPE>] [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--migrations <DIR>` | migration directory run with MIGRATION_DATABASE_URL (default ./migrations on a single-app API) |  |
+| `--runtime-only` | deploy only the runtime, even when ./migrations exists |  |
+| `--release-command <COMMAND>` | release command (default node migrations/release.mjs) |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--timeout <DURATION>` | deployment and release wait (default 15m) |  |
+
+Examples:
+
+```sh
+gregale data-api deploy shop-data --migrations migrations
+gregale data-api deploy shop-data
+```
+
+Deploys the runtime the control plane serves.
+
+A single-app API deployed from a directory holding migrations/ runs them without --migrations; --runtime-only upgrades the runtime alone.
+
+### data-api delete
+
+Revoke a Data API&#39;s database bindings and delete the app
+
+`gregale data-api delete [--yes] [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | confirm deletion without prompting |  |
+| `--timeout <DURATION>` | maximum time for the API calls (default 2m) |  |
+
+Examples:
+
+```sh
+gregale data-api delete shop-data --yes
+```
+
+Deleting the app alone is refused while its bindings are live.
+
+An API with storage buckets is refused before anything is revoked: delete its buckets first.
+
+### data-api configure
+
+Change access, aggregates, usage reporting or caps
+
+`gregale data-api configure [--public-read <SCHEMA.RELATION[,...]>] [--no-public-read] [--public-rpc <SCHEMA.FUNCTION[,...]>] [--no-public-rpc] [--allow-without-rls <SCHEMA.RELATION[,...]>] [--no-allow-without-rls] [--public-read-cache <DURATION|off>] [--usage-reporting <on|off>] [--shared-budget <POLICY>] [--monthly-caps <requests=N[,anonymous=N]|off>] [--aggregates <on|off>] [--query-shapes <on|off>] [--pool <N|default>] [--server-key-concurrency <N|default>] [--server-key-rate-limit <N[,burst=M]|off>] [--mcp <on|off>] [--mcp-subject <SUBJECT>] [--mcp-read-only] [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--public-read <SCHEMA.RELATION[,...]>` | relations readable without a token |  |
+| `--no-public-read` | disable anonymous reads |  |
+| `--public-rpc <SCHEMA.FUNCTION[,...]>` | approved STABLE or IMMUTABLE functions callable without a token by GET |  |
+| `--no-public-rpc` | disable anonymous RPC calls |  |
+| `--allow-without-rls <SCHEMA.RELATION[,...]>` | relations signed-in users may reach without row-level security |  |
+| `--no-allow-without-rls` | require row-level security on every relation again |  |
+| `--public-read-cache <DURATION|off>` | cache canonical public reads and RPC calls at the edge (max 1h) |  |
+| `--usage-reporting <on|off>` | report usage to the platform (on for new Data APIs) | one of `on` · `off` |
+| `--shared-budget <POLICY>` | shared requests=N,window=DURATION[,claim=JWT_CLAIM], or off |  |
+| `--monthly-caps <requests=N[,anonymous=N]|off>` | monthly owner caps; reached caps answer 429 until the next UTC month |  |
+| `--aggregates <on|off>` | aggregate queries; on also enables the SQL deadline | one of `on` · `off` |
+| `--query-shapes <on|off>` | log query shapes for data-api insights (on for new Data APIs) | one of `on` · `off` |
+| `--pool <N|default>` | engine connections per instance, 1 to 8 (default 2) |  |
+| `--server-key-concurrency <N|default>` | admission slots server keys may hold together (default: all but one) |  |
+| `--server-key-rate-limit <N[,burst=M]|off>` | requests per second per server key; refusals answer 429 |  |
+| `--mcp <on|off>` | let MCP agents read the data; each write needs approval | one of `on` · `off` |
+| `--mcp-subject <SUBJECT>` | JWT subject MCP agents act as under row-level security |  |
+| `--mcp-read-only` | MCP agents may only read |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+Restarts the runtime fresh.
+
+### data-api usage
+
+Show reported requests, rows and bytes with month-to-date totals
+
+`gregale data-api usage [--since <DURATION>] [--granularity <hour|day>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <DURATION>` | lookback such as 24h, 7d or 30d (default 7d, max 90d) |  |
+| `--granularity <hour|day>` | bucket size (hour covers at most 48h) | one of `hour` · `day` |
+
+Examples:
+
+```sh
+gregale data-api usage shop-data --since 30d
+```
+
+Per hour or per day.
+
+### data-api live
+
+Live reads: results that stay current over a realtime connection
+
+#### data-api live enable
+
+Enable live queries, usage reporting and a live-only endpoint
+
+`gregale data-api live enable [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope of the Data API&#39;s database binding (also --scope) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+Examples:
+
+```sh
+gregale data-api live enable shop-data
+```
+
+Creates a live-only realtime endpoint.
+
+#### data-api live status
+
+Show what live reads need and the WebSocket URL
+
+`gregale data-api live status [--env <SCOPE>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope of the Data API&#39;s database binding (also --scope) |  |
+
+### data-api import
+
+Load a CSV, JSON or NDJSON file into a table
+
+`gregale data-api import [--format <csv|json|ndjson>] [--dry-run] [--upsert-on <COL[,...]>] [--resume] [--as <SUBJECT>] [--server-key-env <ENV>] [--migration-app <APP>] [--env <SCOPE>] [--wait-timeout <DURATION>] <name> <[schema.]table> <file>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--format <csv|json|ndjson>` | input format (default: from the file extension) | one of `csv` · `json` · `ndjson` |
+| `--dry-run` | load in a transaction that rolls back and list every refused row |  |
+| `--upsert-on <COL[,...]>` | unique columns to merge on; without it a duplicate fails |  |
+| `--resume` | continue after the last committed line |  |
+| `--as <SUBJECT>` | import under RLS as this subject through the Data API |  |
+| `--server-key-env <ENV>` | variable holding the server key for --as (default GREGALE_DATA_API_SERVER_KEY) |  |
+| `--migration-app <APP>` | app holding the migration binding, when not the Data API app |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--wait-timeout <DURATION>` | maximum time to wait for the tunnel to start |  |
+
+Examples:
+
+```sh
+gregale data-api import shop-data orders orders.csv --dry-run
+gregale data-api import shop-data orders orders.csv --upsert-on id
+gregale data-api import shop-data notes notes.ndjson --as user_123
+```
+
+By default rows go in with COPY through the API&#39;s migration binding: any size, RLS not applied, one transaction per batch. A refused row stops the import at its line; fix the file and rerun with --resume.
+
+--as SUBJECT sends rows through the Data API with the server key in --server-key-env, so the table&#39;s policies decide each row.
+
+An empty CSV field and a missing JSON key are NULL; a quoted empty CSV field is an empty string.
+
+### data-api move
+
+Copy a Supabase project&#39;s database or any Postgres into a Data API
+
+`gregale data-api move [--db-url-env <ENV>] [--verify] [--since <STATE>] [--state <FILE>] [--users-file <FILE>] [--storage] [--project <REF|URL>] [--service-key-env <ENV>] [--server-key-env <ENV>] [--anon-key-env <ENV>] [--pg-bin <DIR>] [--migration-app <APP>] [--env <SCOPE>] [--wait-timeout <DURATION>] <supabase|postgres> <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--db-url-env <ENV>` | variable holding the source&#39;s postgres:// URL (default GREGALE_MOVE_SOURCE_URL) |  |
+| `--verify` | compare row counts and checksums with the source |  |
+| `--since <STATE>` | merge source writes made since the copy this state file records |  |
+| `--state <FILE>` | state file the copy writes (default gregale-move-NAME-SCOPE.json) |  |
+| `--users-file <FILE>` | where a Supabase move writes Auth users for auth import |  |
+| `--storage` | copy Supabase Storage files into the Data API&#39;s file storage |  |
+| `--project <REF|URL>` | Supabase project ref or API URL (with --storage) |  |
+| `--service-key-env <ENV>` | variable holding the Supabase service-role key (default SUPABASE_SERVICE_ROLE_KEY) |  |
+| `--server-key-env <ENV>` | variable holding a Data API server key (default GREGALE_DATA_API_SERVER_KEY) |  |
+| `--anon-key-env <ENV>` | variable holding the Supabase anon key; --verify with --project compares reads |  |
+| `--pg-bin <DIR>` | directory holding pg_dump and pg_restore |  |
+| `--migration-app <APP>` | app holding the migration binding, when not the Data API app |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--wait-timeout <DURATION>` | maximum time to wait for the tunnel to start |  |
+
+Examples:
+
+```sh
+GREGALE_MOVE_SOURCE_URL=postgres://... gregale data-api move supabase shop-data
+gregale data-api move supabase shop-data --storage --project abcdefghijklmnopqrst
+gregale data-api move supabase shop-data --verify
+gregale data-api move supabase shop-data --since gregale-move-shop-data-default.json
+```
+
+Runs on your machine with pg_dump and pg_restore: the source URL (from --db-url-env) never reaches Gregale.
+
+Copies schema, data and sequences under one snapshot in one transaction; public lands in api. Supabase policies get auth.uid(), auth.jwt() and auth.role() that read Data API claims, and service_role keeps full access.
+
+Anything it cannot carry over exactly (a policy for another role, a foreign key to auth.users) is listed, not guessed.
+
+Then --verify compares every table; --since STATE merges source writes made after the copy before you switch traffic.
+
+### data-api keys
+
+Show the URL and publishable key supabase-js needs
+
+`gregale data-api keys [--rotate] [--auth <APP>] [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--rotate` | create the publishable key, or replace it |  |
+| `--auth <APP>` | serve this Gregale Auth app at URL/auth/v1 for supabase-js |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+Examples:
+
+```sh
+gregale data-api keys shop-data
+gregale data-api keys shop-data --rotate
+gregale data-api keys shop-data --auth shop-auth
+```
+
+The publishable key is not a secret: it grants what a request without a token gets. createClient(URL, KEY) works unchanged; sign-in goes through URL/auth/v1 when an Auth app is set.
+
+### data-api server-key
+
+Manage server keys for trusted backends (RLS still applies)
+
+#### data-api server-key create
+
+Generate a key, store its hash in a free slot and show the key once
+
+`gregale data-api server-key create [--read-only] [--relations <SCHEMA.RELATION[,...]>] [--rpcs <SCHEMA.FUNCTION[,...]>] [--no-subjects] [--replace-oldest] [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--read-only` | allow only GET and HEAD; RPCs need --rpcs |  |
+| `--relations <SCHEMA.RELATION[,...]>` | relations the key may use, including embeddings |  |
+| `--rpcs <SCHEMA.FUNCTION[,...]>` | approved RPCs the key may call |  |
+| `--no-subjects` | refuse X-Gregale-Subject |  |
+| `--replace-oldest` | replace the older slot when both are in use |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | store the hash without a fresh restart |  |
+
+#### data-api server-key list
+
+Show which key slots are in use
+
+`gregale data-api server-key list [--env <SCOPE>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+
+#### data-api server-key revoke
+
+Remove a key slot
+
+`gregale data-api server-key revoke --slot <a|b|all> [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--slot <a|b|all>` | slot to revoke | required; one of `a` · `b` · `all` |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | remove the hash without a fresh restart |  |
+
+### data-api types
+
+Generate TypeScript types or Python/Go clients from the contract
+
+`gregale data-api types [--output <FILE>] [--check] [--snapshot] [--validators] [--language <LANGUAGE>] [--numeric-mode <MODE>] [--package <NAME>] [--snapshot-file <FILE>] [--timeout <DURATION>] [<name>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--output <FILE>` | generated TypeScript, Python, Go or snapshot output |  |
+| `--check` | fail if the output file is stale |  |
+| `--snapshot` | export a JSON baseline for data-api diff |  |
+| `--validators` | include typed runtime table and RPC argument validators |  |
+| `--language <LANGUAGE>` | client language (default typescript) | one of `typescript` · `python` · `go` |
+| `--numeric-mode <MODE>` | TypeScript JSON numbers: number, lossless decimal strings, or exact tagged numbers | one of `number` · `lossless` · `exact` |
+| `--package <NAME>` | Go package name (default gregaledata) |  |
+| `--snapshot-file <FILE>` | render Python or Go from a saved snapshot without contacting the API |  |
+| `--timeout <DURATION>` | task wait deadline (default 2m) |  |
+
+Examples:
+
+```sh
+gregale data-api types shop-data --language python --output shop_data.py
+gregale data-api types --snapshot-file contract.json --language go --package shopdata --output shopdata/client.go
+```
+
+### data-api health
+
+Check current Data API health and recent request failures
+
+`gregale data-api health [--since <DURATION|RFC3339>] [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <DURATION|RFC3339>` | retained request log window (default 15m) |  |
+| `--timeout <DURATION>` | entire report deadline (default 30s, maximum 1h) |  |
+
+Examples:
+
+```sh
+gregale data-api health notes-data
+gregale --json data-api health notes-data --since 15m
+```
+
+### data-api diagnostics
+
+Summarize retained request logs and look up request IDs
+
+`gregale data-api diagnostics [--file <FILE>] [--since <DURATION|RFC3339>] [--release <ID>] [--request-id <UUID>] [--sort <requests|p95|errors>] [--timeout <DURATION>] [<name>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <FILE>` | saved runtime NDJSON or JSON log envelopes; omit the app name |  |
+| `--since <DURATION|RFC3339>` | request time lower bound (for example 15m) |  |
+| `--release <ID>` | restrict hosted logs to a deployment (also --deployment) |  |
+| `--request-id <UUID>` | look up one gateway-generated request ID |  |
+| `--sort <requests|p95|errors>` | query shape ranking (default requests; p95 uses gateway latency) |  |
+| `--timeout <DURATION>` | read deadline (default 2m, maximum 1h) |  |
+
+Examples:
+
+```sh
+gregale --json data-api diagnostics notes-data --since 15m
+gregale data-api diagnostics --file request-logs.ndjson
+```
+
+### data-api status
+
+Inspect serving contracts and durable refresh state
+
+`gregale data-api status [--baseline <FILE>] [--access-token-env <ENV>] [--refresh-token-env <ENV>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--baseline <FILE>` | optional JSON snapshot to compare with the serving contract |  |
+| `--access-token-env <ENV>` | application JWT environment variable |  |
+| `--refresh-token-env <ENV>` | optional private refresh token environment variable |  |
+
+Examples:
+
+```sh
+gregale --json data-api status notes-data
+```
+
+### data-api sync
+
+Run migrations, refresh the API, export types and check the client
+
+`gregale data-api sync [--init] [--role <LOGIN>] [--runtime-directory <DIR>] [--check] [--resume-only] [--config <FILE>] [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--init` | generate a coordinated workflow without executing it |  |
+| `--role <LOGIN>` | serving binding login for --init |  |
+| `--runtime-directory <DIR>` | owner tooling directory for --init |  |
+| `--check` | check coordinated setup without pausing, migrating or restarting |  |
+| `--resume-only` | reverify an owned paused refresh without rerunning migrations |  |
+| `--config <FILE>` | JSON workflow with output, migrate and check argument arrays |  |
+| `--timeout <DURATION>` | entire workflow deadline (default 20m, maximum 1h) |  |
+
+Examples:
+
+```sh
+gregale data-api sync notes-data --config data-api.json
+```
+
+Run an existing workflow with gregale data-api sync --config &lt;FILE&gt; &lt;name&gt;. Use --init to generate its configuration first.
+
+
+## ai
+
+Configure the AI gateway
+
+`gregale ai [<subcommand>]`
+
+Examples:
+
+```sh
+gregale ai policy <integration-id> --provider anthropic --daily-tokens 2000000 --daily-cost 25 --request-log on
+gregale ai guardrails <integration-id> --app my-api --rpm 60 --models 'gpt-4o-mini,o3*' --max-output-tokens 2048
+gregale ai prices set <integration-id> --price model=gpt-4o-mini,input=0.15,cached=0.075,output=0.60
+gregale ai usage <integration-id> --date 2026-10-11
+gregale ai policy <integration-id> --user-daily-tokens 200000 --user-daily-cost 2
+gregale ai users <integration-id> --limit 20
+gregale ai users export <integration-id> --since 2026-10-01 > ai-users.csv
+gregale ai customers <integration-id> --customer ref:acme
+gregale ai policy <integration-id> --customer-daily-tokens 500000 --customer-daily-cost 5
+gregale ai customer-limits <integration-id> --set ref:acme:tokens=2000000 --set ref:acme:cost=20
+gregale ai catalog openai --model gpt-4o-mini
+gregale ai routes create --name chat --format openai --target <openai-id> --target <anthropic-id>:claude-sonnet-4
+gregale ai routes canary <route-id> --position 2 --percent 10 --max-latency-increase 50
+gregale ai routes set <route-id> --target <openai-id> --target <anthropic-id>:claude-sonnet-4-5 --strategy latency
+gregale ai content-policy <integration-id> --moderation block --moderation-kind classifier --moderation-integration <id> --moderation-model gpt-5-nano --moderation-categories prompt_injection,harassment
+printf '%s\n' "$SECOND_KEY" | gregale ai keys add <integration-id> --label second --from-stdin
+gregale ai logs <integration-id> --limit 20
+gregale ai tags <integration-id> --key feature
+gregale ai tags export <integration-id> --since 2026-10-01 --until 2026-10-31 --key customer > ai-tags.csv
+gregale ai tag-limits <integration-id> --set feature=search:20
+gregale ai traces <integration-id> --limit 20
+gregale ai traces <integration-id> <trace-id>
+gregale ai policy <integration-id> --trace-max-calls 50 --trace-max-cost 2 --trace-max-repeated-tool-calls 3
+gregale ai policy <integration-id> --request-log-content on --online-eval-percent 5 --online-eval-judge <openai-id> --online-eval-model gpt-5-mini --quality-alerts on
+gregale ai policy <integration-id> --semantic-cache on --semantic-embedding-integration <openai-id> --semantic-embedding-model text-embedding-3-small
+gregale ai feedback <integration-id> <call-id> --bad --label wrong_answer
+gregale ai quality-alert list <integration-id>
+gregale ai logs show <integration-id> <request-id>
+gregale ai content-policy <integration-id> --email redact --secrets block --block-term 'Project Falcon'
+gregale ai content-policy <integration-id> --response-email redact --response-secrets block --response-terms block --response-moderation flag
+gregale ai replay <integration-id> <request-id> --target <anthropic-id>:claude-sonnet-4-5 --target <openai-id>:gpt-4o-mini
+gregale ai evaluate <route-id> --position 2 --judge <openai-id> --judge-model gpt-5 --canary-percent 10
+gregale ai tokens create --app my-api --name laptop --expires-in-hours 24
+```
+
+### ai quality-alert
+
+List an integration&#39;s AI quality drift alerts, newest first
+
+#### ai quality-alert list
+
+List an integration&#39;s AI quality drift alerts, newest first
+
+`gregale ai quality-alert list [--limit <N>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | alerts to show, 1 to 100 |  |
+
+### ai content-policy
+
+Show or set content guardrails for requests and responses
+
+`gregale ai content-policy [get|set] [--email <ACTION>] [--payment-card <ACTION>] [--iban <ACTION>] [--secrets <ACTION>] [--block-term <TERM>] [--clear-terms] [--moderation <ACTION>] [--moderation-kind <KIND>] [--moderation-integration <ID>] [--moderation-model <MODEL>] [--moderation-categories <LIST>] [--moderation-on-error <allow|block>] [--response-email <ACTION>] [--response-payment-card <ACTION>] [--response-iban <ACTION>] [--response-secrets <ACTION>] [--response-terms <off|block>] [--response-moderation <ACTION>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--email <ACTION>` | e-mail addresses | one of `off` · `redact` · `block` |
+| `--payment-card <ACTION>` | payment card numbers | one of `off` · `redact` · `block` |
+| `--iban <ACTION>` | IBANs | one of `off` · `redact` · `block` |
+| `--secrets <ACTION>` | API keys, tokens and private keys | one of `off` · `redact` · `block` |
+| `--block-term <TERM>` | block requests containing this term, ignoring case (repeat) |  |
+| `--clear-terms` | remove every blocked term first |  |
+| `--moderation <ACTION>` | check requests with a model: off, flag or block | one of `off` · `flag` · `block` |
+| `--moderation-kind <KIND>` | openai_moderation or classifier | one of `openai_moderation` · `classifier` |
+| `--moderation-integration <ID>` | the AI integration that runs the check |  |
+| `--moderation-model <MODEL>` | the check&#39;s model (required for classifier) |  |
+| `--moderation-categories <LIST>` | comma-separated categories to check |  |
+| `--moderation-on-error <allow|block>` | when the check fails | one of `allow` · `block` |
+| `--response-email <ACTION>` | e-mail addresses in responses | one of `off` · `redact` · `block` |
+| `--response-payment-card <ACTION>` | payment card numbers in responses | one of `off` · `redact` · `block` |
+| `--response-iban <ACTION>` | IBANs in responses | one of `off` · `redact` · `block` |
+| `--response-secrets <ACTION>` | API keys, tokens and private keys in responses | one of `off` · `redact` · `block` |
+| `--response-terms <off|block>` | block responses containing a blocked term | one of `off` · `block` |
+| `--response-moderation <ACTION>` | check responses with the moderation check | one of `off` · `flag` · `block` |
+
+Redacts or blocks e-mail, cards, IBANs and secrets, and blocks terms. Flags you omit keep their values.
+
+#### ai content-policy get
+
+Show or set content guardrails for requests and responses
+
+`gregale ai content-policy get [--email <ACTION>] [--payment-card <ACTION>] [--iban <ACTION>] [--secrets <ACTION>] [--block-term <TERM>] [--clear-terms] [--moderation <ACTION>] [--moderation-kind <KIND>] [--moderation-integration <ID>] [--moderation-model <MODEL>] [--moderation-categories <LIST>] [--moderation-on-error <allow|block>] [--response-email <ACTION>] [--response-payment-card <ACTION>] [--response-iban <ACTION>] [--response-secrets <ACTION>] [--response-terms <off|block>] [--response-moderation <ACTION>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--email <ACTION>` | e-mail addresses | one of `off` · `redact` · `block` |
+| `--payment-card <ACTION>` | payment card numbers | one of `off` · `redact` · `block` |
+| `--iban <ACTION>` | IBANs | one of `off` · `redact` · `block` |
+| `--secrets <ACTION>` | API keys, tokens and private keys | one of `off` · `redact` · `block` |
+| `--block-term <TERM>` | block requests containing this term, ignoring case (repeat) |  |
+| `--clear-terms` | remove every blocked term first |  |
+| `--moderation <ACTION>` | check requests with a model: off, flag or block | one of `off` · `flag` · `block` |
+| `--moderation-kind <KIND>` | openai_moderation or classifier | one of `openai_moderation` · `classifier` |
+| `--moderation-integration <ID>` | the AI integration that runs the check |  |
+| `--moderation-model <MODEL>` | the check&#39;s model (required for classifier) |  |
+| `--moderation-categories <LIST>` | comma-separated categories to check |  |
+| `--moderation-on-error <allow|block>` | when the check fails | one of `allow` · `block` |
+| `--response-email <ACTION>` | e-mail addresses in responses | one of `off` · `redact` · `block` |
+| `--response-payment-card <ACTION>` | payment card numbers in responses | one of `off` · `redact` · `block` |
+| `--response-iban <ACTION>` | IBANs in responses | one of `off` · `redact` · `block` |
+| `--response-secrets <ACTION>` | API keys, tokens and private keys in responses | one of `off` · `redact` · `block` |
+| `--response-terms <off|block>` | block responses containing a blocked term | one of `off` · `block` |
+| `--response-moderation <ACTION>` | check responses with the moderation check | one of `off` · `flag` · `block` |
+
+Redacts or blocks e-mail, cards, IBANs and secrets, and blocks terms. Flags you omit keep their values.
+
+#### ai content-policy set
+
+Show or set content guardrails for requests and responses
+
+`gregale ai content-policy set [--email <ACTION>] [--payment-card <ACTION>] [--iban <ACTION>] [--secrets <ACTION>] [--block-term <TERM>] [--clear-terms] [--moderation <ACTION>] [--moderation-kind <KIND>] [--moderation-integration <ID>] [--moderation-model <MODEL>] [--moderation-categories <LIST>] [--moderation-on-error <allow|block>] [--response-email <ACTION>] [--response-payment-card <ACTION>] [--response-iban <ACTION>] [--response-secrets <ACTION>] [--response-terms <off|block>] [--response-moderation <ACTION>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--email <ACTION>` | e-mail addresses | one of `off` · `redact` · `block` |
+| `--payment-card <ACTION>` | payment card numbers | one of `off` · `redact` · `block` |
+| `--iban <ACTION>` | IBANs | one of `off` · `redact` · `block` |
+| `--secrets <ACTION>` | API keys, tokens and private keys | one of `off` · `redact` · `block` |
+| `--block-term <TERM>` | block requests containing this term, ignoring case (repeat) |  |
+| `--clear-terms` | remove every blocked term first |  |
+| `--moderation <ACTION>` | check requests with a model: off, flag or block | one of `off` · `flag` · `block` |
+| `--moderation-kind <KIND>` | openai_moderation or classifier | one of `openai_moderation` · `classifier` |
+| `--moderation-integration <ID>` | the AI integration that runs the check |  |
+| `--moderation-model <MODEL>` | the check&#39;s model (required for classifier) |  |
+| `--moderation-categories <LIST>` | comma-separated categories to check |  |
+| `--moderation-on-error <allow|block>` | when the check fails | one of `allow` · `block` |
+| `--response-email <ACTION>` | e-mail addresses in responses | one of `off` · `redact` · `block` |
+| `--response-payment-card <ACTION>` | payment card numbers in responses | one of `off` · `redact` · `block` |
+| `--response-iban <ACTION>` | IBANs in responses | one of `off` · `redact` · `block` |
+| `--response-secrets <ACTION>` | API keys, tokens and private keys in responses | one of `off` · `redact` · `block` |
+| `--response-terms <off|block>` | block responses containing a blocked term | one of `off` · `block` |
+| `--response-moderation <ACTION>` | check responses with the moderation check | one of `off` · `flag` · `block` |
+
+Redacts or blocks e-mail, cards, IBANs and secrets, and blocks terms. Flags you omit keep their values.
+
+### ai tag-limit
+
+get · set
+
+#### ai tag-limit get
+
+Show or change per-tag daily cost limits (unchanged limits are kept)
+
+`gregale ai tag-limit get [--set <SPEC>] [--remove <TAG>] [--clear] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <SPEC>` | cap a tag&#39;s UTC-day cost: key=value:USD (repeat) |  |
+| `--remove <TAG>` | remove a tag&#39;s limit (repeat) |  |
+| `--clear` | remove every limit before applying --set |  |
+
+#### ai tag-limit set
+
+Show or change per-tag daily cost limits (unchanged limits are kept)
+
+`gregale ai tag-limit set [--set <SPEC>] [--remove <TAG>] [--clear] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <SPEC>` | cap a tag&#39;s UTC-day cost: key=value:USD (repeat) |  |
+| `--remove <TAG>` | remove a tag&#39;s limit (repeat) |  |
+| `--clear` | remove every limit before applying --set |  |
+
+### ai customer-limit
+
+get · set
+
+#### ai customer-limit get
+
+Show or change customers&#39; own daily AI limits
+
+`gregale ai customer-limit get [--set <SPEC>] [--remove <CUSTOMER>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <SPEC>` | give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat) |  |
+| `--remove <CUSTOMER>` | remove a customer&#39;s own limits: tenant UUID or ref:EXTERNAL_REF (repeat) |  |
+
+A customer&#39;s own limit replaces the integration&#39;s --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept.
+
+#### ai customer-limit set
+
+Show or change customers&#39; own daily AI limits
+
+`gregale ai customer-limit set [--set <SPEC>] [--remove <CUSTOMER>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <SPEC>` | give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat) |  |
+| `--remove <CUSTOMER>` | remove a customer&#39;s own limits: tenant UUID or ref:EXTERNAL_REF (repeat) |  |
+
+A customer&#39;s own limit replaces the integration&#39;s --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept.
+
+### ai app-limit
+
+Set or clear one app&#39;s own daily AI token limit
+
+`gregale ai app-limit [get|set] --app <slug> --daily-tokens <N> <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | bound app slug | required |
+| `--daily-tokens <N>` | token limit, or none | required |
+
+#### ai app-limit get
+
+Set or clear one app&#39;s own daily AI token limit
+
+`gregale ai app-limit get --app <slug> --daily-tokens <N> <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | bound app slug | required |
+| `--daily-tokens <N>` | token limit, or none | required |
+
+#### ai app-limit set
+
+Set or clear one app&#39;s own daily AI token limit
+
+`gregale ai app-limit set --app <slug> --daily-tokens <N> <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | bound app slug | required |
+| `--daily-tokens <N>` | token limit, or none | required |
+
+### ai integration
+
+list · delete
+
+#### ai integration list
+
+List AI integrations, or remove one (rm)
+
+`gregale ai integration list [--yes] <list|rm> [<integration-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | rm: remove without asking |  |
+
+Examples:
+
+```sh
+gregale ai integration list list
+gregale ai integration list rm <integration-id> --yes
+```
+
+#### ai integration delete
+
+List AI integrations, or remove one (rm)
+
+`gregale ai integration delete [--yes] <list|rm> [<integration-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | rm: remove without asking |  |
+
+Examples:
+
+```sh
+gregale ai integration delete rm <integration-id> --yes
+```
+
+### ai request-policy
+
+Show or set an AI integration&#39;s rate, concurrency and timeout
+
+`gregale ai request-policy [get|set] [--rate <N>] [--burst <N>] [--max-in-flight <N>] [--timeout <SECONDS>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--rate <N>` | calls per second |  |
+| `--burst <N>` | calls above the rate allowed at once |  |
+| `--max-in-flight <N>` | calls in flight at once |  |
+| `--timeout <SECONDS>` | seconds to wait for a response&#39;s headers |  |
+
+Flags you omit keep their values. The timeout bounds the wait for a response&#39;s headers; a streamed answer may take longer.
+
+#### ai request-policy get
+
+Show or set an AI integration&#39;s rate, concurrency and timeout
+
+`gregale ai request-policy get [--rate <N>] [--burst <N>] [--max-in-flight <N>] [--timeout <SECONDS>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--rate <N>` | calls per second |  |
+| `--burst <N>` | calls above the rate allowed at once |  |
+| `--max-in-flight <N>` | calls in flight at once |  |
+| `--timeout <SECONDS>` | seconds to wait for a response&#39;s headers |  |
+
+Flags you omit keep their values. The timeout bounds the wait for a response&#39;s headers; a streamed answer may take longer.
+
+#### ai request-policy set
+
+Show or set an AI integration&#39;s rate, concurrency and timeout
+
+`gregale ai request-policy set [--rate <N>] [--burst <N>] [--max-in-flight <N>] [--timeout <SECONDS>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--rate <N>` | calls per second |  |
+| `--burst <N>` | calls above the rate allowed at once |  |
+| `--max-in-flight <N>` | calls in flight at once |  |
+| `--timeout <SECONDS>` | seconds to wait for a response&#39;s headers |  |
+
+Flags you omit keep their values. The timeout bounds the wait for a response&#39;s headers; a streamed answer may take longer.
+
+### ai policy
+
+Set the AI provider and token or cost limits
+
+`gregale ai policy [--provider <PROVIDER>] [--daily-tokens <N>] [--daily-cost <USD>] [--monthly-cost <USD>] [--request-log <on|off>] [--request-log-content <on|off>] [--user-daily-tokens <N>] [--user-daily-cost <USD>] [--customer-daily-tokens <N>] [--customer-daily-cost <USD>] [--log-export <on|off>] [--allow-unmetered <on|off>] [--prompt-cache <on|off>] [--trace-max-calls <N>] [--trace-max-cost <USD>] [--trace-max-repeated-tool-calls <N>] [--online-eval-percent <N>] [--online-eval-judge <ID>] [--online-eval-model <MODEL>] [--online-eval-rubric <TEXT>] [--quality-alerts <on|off>] [--semantic-cache <on|off>] [--semantic-threshold <N>] [--semantic-embedding-integration <ID>] [--semantic-embedding-model <MODEL>] [--semantic-share-users <on|off>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--provider <PROVIDER>` | AI provider | one of `openai` · `anthropic` · `gemini` · `azure_openai` · `bedrock` · `vertex` · `off` |
+| `--daily-tokens <N>` | UTC-day input+output token limit, or none |  |
+| `--daily-cost <USD>` | UTC-day cost limit in USD, or none |  |
+| `--monthly-cost <USD>` | calendar-month cost limit in USD, or none |  |
+| `--request-log <on|off>` | log per-call metadata for 7 days | one of `on` · `off` |
+| `--request-log-content <on|off>` | also keep the first 32 KiB of each logged call&#39;s bodies for 3 days | one of `on` · `off` |
+| `--user-daily-tokens <N>` | each end user&#39;s UTC-day token limit (X-Gregale-AI-User), or none |  |
+| `--user-daily-cost <USD>` | each end user&#39;s UTC-day cost limit in USD, or none |  |
+| `--customer-daily-tokens <N>` | each customer&#39;s UTC-day token limit, or none |  |
+| `--customer-daily-cost <USD>` | each customer&#39;s UTC-day cost limit in USD, or none |  |
+| `--log-export <on|off>` | send each app call&#39;s metadata to the app&#39;s log drains | one of `on` · `off` |
+| `--allow-unmetered <on|off>` | let through calls the gateway cannot meter (realtime client secrets, vector stores, fine-tuning), outside the caps | one of `on` · `off` |
+| `--prompt-cache <on|off>` | add prompt-cache breakpoints to Claude requests that carry none: after a repeated system prompt or tools, and after a continuing conversation | one of `on` · `off` |
+| `--trace-max-calls <N>` | calls each AI trace (X-Gregale-AI-Trace or traceparent) may make, or none |  |
+| `--trace-max-cost <USD>` | cost each AI trace may reach in USD, or none |  |
+| `--trace-max-repeated-tool-calls <N>` | consecutive calls of a trace that may request the same tools with the same arguments, or none |  |
+| `--online-eval-percent <N>` | share of answered app calls a judge model scores from 1 to 5 (needs --request-log-content on), or none |  |
+| `--online-eval-judge <ID>` | the AI integration that runs the judge model |  |
+| `--online-eval-model <MODEL>` | the judge model |  |
+| `--online-eval-rubric <TEXT>` | what a good answer does for this app, up to 1,000 bytes, or none |  |
+| `--quality-alerts <on|off>` | alert bound apps when a model&#39;s quality drifts from its previous 7 days | one of `on` · `off` |
+| `--semantic-cache <on|off>` | answer calls whose last user turn means the same as a cached call&#39;s (Pro and Scale; needs the response cache) | one of `on` · `off` |
+| `--semantic-threshold <N>` | cosine similarity a semantic hit needs, 0.85 to 0.99 (default 0.95) |  |
+| `--semantic-embedding-integration <ID>` | the OpenAI or Gemini integration that embeds calls on its own key |  |
+| `--semantic-embedding-model <MODEL>` | the embedding model, for example text-embedding-3-small |  |
+| `--semantic-share-users <on|off>` | let different end users (X-Gregale-AI-User) share answers | one of `on` · `off` |
+
+Flags you omit keep their values.
+
+### ai tags
+
+Show one UTC day&#39;s AI usage by tag, or export a day range
+
+`gregale ai tags [--date <YYYY-MM-DD>] [--key <KEY>] [--limit <N>] [--since <YYYY-MM-DD>] [--until <YYYY-MM-DD>] [--format <FORMAT>] [export] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--date <YYYY-MM-DD>` | UTC day within the last 31 days (default today) |  |
+| `--key <KEY>` | show or export only this tag key&#39;s tags |  |
+| `--limit <N>` | tags to show, 1 to 1000 |  |
+| `--since <YYYY-MM-DD>` | export: first UTC day within the last 31 days (default today) (also --from) |  |
+| `--until <YYYY-MM-DD>` | export: last UTC day (default today) (also --to) |  |
+| `--format <FORMAT>` | export: csv (default) or ndjson | one of `csv` · `ndjson` |
+
+Tags come from the X-Gregale-AI-Tags header, each with its limit. Export with: tags export &lt;integration-id&gt;.
+
+### ai traces
+
+List an integration&#39;s AI traces, newest first, or show one trace
+
+`gregale ai traces [--app <ID>] [--user <ID>] [--limit <N>] <integration-id> [trace-id]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <ID>` | only traces whose first call came from this app (UUID) |  |
+| `--user <ID>` | only traces whose first call named this end user |  |
+| `--limit <N>` | traces to show, 1 to 200 |  |
+
+Pass a trace ID after the integration ID to show that trace&#39;s calls.
+
+### ai feedback
+
+Rate a logged AI call by its X-Gregale-AI-Call ID
+
+`gregale ai feedback [--good] [--bad] [--label <LABEL>] <integration-id> <call-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--good` | rate the call good |  |
+| `--bad` | rate the call bad |  |
+| `--label <LABEL>` | a short label such as wrong_answer |  |
+
+### ai deployments
+
+List an app&#39;s AI gateway calls, errors and cost per deployment
+
+`gregale ai deployments [--app <slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | app slug (defaults to linked project app) |  |
+
+Covers the last 14 days, including flagged answers and cost per call.
+
+### ai guardrails
+
+Set an app&#39;s per-minute limits, model allow-list and output cap
+
+`gregale ai guardrails --app <slug> [--rpm <N>] [--tpm <N>] [--models <LIST>] [--max-output-tokens <N>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <slug>` | bound app slug | required |
+| `--rpm <N>` | admitted calls per UTC minute, or none |  |
+| `--tpm <N>` | tokens per UTC minute, or none |  |
+| `--models <LIST>` | comma-separated models or prefixes ending in *, or none |  |
+| `--max-output-tokens <N>` | per-request output-token ceiling, or none |  |
+
+Flags you omit keep their values.
+
+### ai prices
+
+Show the price list, or replace it with prices set
+
+`gregale ai prices [--price <SPEC>] [set] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--price <SPEC>` | model=PREFIX,input=USD,output=USD[,cached=USD][,cache-write=USD][,input-image=USD][,output-image=USD] per million tokens, [,image=USD] per image, [,audio-minute=USD] per minute, [,characters=USD] per million characters, [,video-second=USD] per second of video, with model=&lt;model&gt;@&lt;resolution&gt; for one resolution, [,web-search=USD] [,file-search=USD] per use, [,code-session-gb=USD] per GB container session, [,input-audio=USD][,cached-audio=USD][,output-audio=USD] per million audio tokens, [,cache-write-1h=USD] per million one-hour cache-write tokens, [,long-context=TOKENS:IN%:OUT%] to scale prices above a prompt size, such as 200000:200:150 (repeat; none clears) |  |
+
+Replace with: prices set &lt;integration-id&gt; --price ...
+
+### ai catalog
+
+Show built-in prices for models missing from a price list
+
+`gregale ai catalog [--model <NAME>] <provider>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--model <NAME>` | show only the entry that prices this model |  |
+
+### ai usage
+
+Show one UTC day of token usage and cost by caller and model
+
+`gregale ai usage [--date <YYYY-MM-DD>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--date <YYYY-MM-DD>` | UTC day within the last 90 days |  |
+
+### ai users
+
+Show one UTC day of usage by end user, or export a day range
+
+`gregale ai users [--date <YYYY-MM-DD>] [--user <ID>] [--limit <N>] [--since <YYYY-MM-DD>] [--until <YYYY-MM-DD>] [--format <csv|ndjson>] [export] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--date <YYYY-MM-DD>` | UTC day within the last 31 days |  |
+| `--user <ID>` | show only this end user |  |
+| `--limit <N>` | end users to show, 1 to 1000 |  |
+| `--since <YYYY-MM-DD>` | export: first UTC day within the last 31 days (default today) (also --from) |  |
+| `--until <YYYY-MM-DD>` | export: last UTC day (default today) (also --to) |  |
+| `--format <csv|ndjson>` | export format | one of `csv` · `ndjson` |
+
+End users come from the X-Gregale-AI-User header, most expensive first.
+
+### ai customers
+
+Show one UTC day of usage by customer (platform tenant)
+
+`gregale ai customers [--date <YYYY-MM-DD>] [--customer <CUSTOMER>] [--limit <N>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--date <YYYY-MM-DD>` | UTC day within the last 90 days |  |
+| `--customer <CUSTOMER>` | show only this customer: tenant UUID or ref:EXTERNAL_REF |  |
+| `--limit <N>` | customers to show, 1 to 1000 |  |
+
+Customers come from the X-Gregale-AI-Customer header, most expensive first.
+
+### ai routes
+
+Manage AI routes, run a model canary, or show target stats
+
+`gregale ai routes [--name <NAME>] [--format <FORMAT>] [--target <TARGET>] [--strategy <STRATEGY>] [--weights <70,30>] [--max-ttfb-ms <N>] [--position <N>] [--percent <N>] [--max-error-increase <N>] [--max-latency-increase <N>] [--min-calls <N>] [--window <N>] <list|create|set|rm|canary|stats> [<route-id>] [status|promote|stop]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--name <NAME>` | route name for create |  |
+| `--format <FORMAT>` | route format for create: native or openai (translates OpenAI chat completions) | one of `native` · `openai` |
+| `--target <TARGET>` | &lt;integration-id&gt;[:&lt;model&gt;] in fallback order (repeat) |  |
+| `--strategy <STRATEGY>` | first-target choice for create or set: ordered, weighted, latency or cost | one of `ordered` · `weighted` · `latency` · `cost` |
+| `--weights <70,30>` | a weighted route&#39;s target weights, 0 to 100, in target order |  |
+| `--max-ttfb-ms <N>` | a cost route&#39;s latency target in milliseconds |  |
+| `--position <N>` | canary: the route target (2 to 5) tried first |  |
+| `--percent <N>` | canary: share of calls sent to it first, 1 to 50 |  |
+| `--max-error-increase <N>` | canary: roll back past this many error-rate points worse (default 5) |  |
+| `--max-latency-increase <N>` | canary: roll back past this many percent slower time to first byte |  |
+| `--min-calls <N>` | canary: calls needed before judging (default 50) |  |
+| `--window <N>` | canary: minutes of calls to judge (default 30) |  |
+
+List, create, update (set) or delete (rm) routes.
+
+### ai keys
+
+List, add or remove (rm) extra provider keys
+
+`gregale ai keys [--label <LABEL>] [--from-stdin] <list|add|rm> <integration-id> [<key-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--label <LABEL>` | key label for add (required) |  |
+| `--from-stdin` | read the key value from stdin for add (required) |  |
+
+Examples:
+
+```sh
+echo "Bearer $OPENAI_KEY_2" | gregale ai keys add <integration-id> --label second --from-stdin
+gregale ai keys rm <integration-id> <key-id>
+```
+
+add needs --label and --from-stdin, and reads the whole Authorization value from stdin, such as Bearer sk-...; rm takes the key ID that list prints.
+
+### ai alerts
+
+List budget alerts recorded at 80% and 100%
+
+`gregale ai alerts [--limit <N>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | alerts to show, 1 to 100 |  |
+
+### ai replay
+
+Resend a captured call to other models and compare the results
+
+`gregale ai replay [--target <TARGET>] [--no-wait] [--timeout <duration>] [show] <integration-id|replay-id> [<request-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--target <TARGET>` | &lt;integration-id&gt;[:&lt;model&gt;] to replay on (repeat, at most 5) |  |
+| `--no-wait` | print the replay without waiting for results |  |
+| `--timeout <duration>` | how long to wait for results (default 3m) |  |
+
+Compares status, tokens, cost, latency and output across integrations or models, or shows a replay.
+
+### ai evaluate
+
+Judge a route target against its first target on captured calls
+
+`gregale ai evaluate [--position <N>] [--judge <INTEGRATION>] [--judge-model <MODEL>] [--sample <N>] [--max-loss-rate <N>] [--canary-percent <N>] [--no-wait] [--timeout <duration>] [list|show] <route-id|evaluation-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--position <N>` | the route target (2 to 5) to evaluate |  |
+| `--judge <INTEGRATION>` | the AI integration whose model judges the answers |  |
+| `--judge-model <MODEL>` | the judge model |  |
+| `--sample <N>` | captured calls to replay, 1 to 50 (default 20) |  |
+| `--max-loss-rate <N>` | pass when losses and errors are at most this percent of the sample (default 20) |  |
+| `--canary-percent <N>` | start a canary with this share of calls when the evaluation passes |  |
+| `--no-wait` | print the evaluation without waiting for its verdict |  |
+| `--timeout <duration>` | how long to wait for the verdict (default 30m) |  |
+
+Optionally starts a canary when the target passes; also lists and shows evaluations.
+
+### ai prompts
+
+Manage versioned prompts that apps call by name
+
+`gregale ai prompts [--version <N>] [--live] [--name <NAME>] [--var <KEY=VALUE>] [--percent <N>] [--max-error-increase <N>] [--max-latency-increase <N>] [--min-calls <N>] [--window <N>] [--cases <FILE>] [--judge <INTEGRATION>] [--judge-model <MODEL>] [--max-loss-rate <N>] [--canary-percent <N>] [--no-wait] [--timeout <duration>] <list|get|push|diff|render|promote|rollback|canary|stats|evaluate|rm> [<name>|<file>] [<version>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--version <N>` | get or render: this version instead of the live one |  |
+| `--live` | push: make the pushed version live |  |
+| `--name <NAME>` | push: prompt name (default: the file&#39;s name field) |  |
+| `--var <KEY=VALUE>` | render: a variable as key=value (repeat) |  |
+| `--percent <N>` | canary: share of unpinned calls the version serves, 1 to 50 |  |
+| `--max-error-increase <N>` | canary: roll back past this many error-rate points worse (default 5) |  |
+| `--max-latency-increase <N>` | canary: roll back past this many percent slower time to first byte |  |
+| `--min-calls <N>` | canary: calls needed before judging (default 50) |  |
+| `--window <N>` | canary: minutes of calls to judge (default 30) |  |
+| `--cases <FILE>` | evaluate: a JSON array, or JSON lines, of variable sets |  |
+| `--judge <INTEGRATION>` | evaluate: the AI integration whose model judges the answers |  |
+| `--judge-model <MODEL>` | evaluate: the judge model |  |
+| `--max-loss-rate <N>` | evaluate: pass when losses and errors are at most this percent (default 20) |  |
+| `--canary-percent <N>` | evaluate: start a canary with this share of calls when it passes |  |
+| `--no-wait` | evaluate: print the evaluation without waiting for its verdict |  |
+| `--timeout <duration>` | evaluate: how long to wait for the verdict (default 30m) |  |
+
+Push a prompt file, diff and render versions, make one live, roll back, canary or evaluate a version.
+
+### ai logs
+
+Page the opt-in AI request log, or show one call&#39;s bodies
+
+`gregale ai logs [--limit <N>] [--before <TIME>] [show] <integration-id> [<request-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | calls to show, 1 to 200 |  |
+| `--before <TIME>` | show calls before this RFC 3339 time |  |
+
+Newest first.
 
 
 ## realtime
@@ -8927,11 +13589,20 @@ Create a receiver; omitted signing secret is generated and shown once
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | HTTPS receiver URL | required |
-| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` |
+| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
 | `--from-stdin` | read the signing secret from stdin; mutually exclusive with --secret |  |
 | `--retry-policy <POLICY>` | delivery retry policy | one of `default` · `aggressive` · `none` |
 | `--delivery-format <FORMAT>` | delivery envelope | one of `json` · `cloudevents` |
+
+Examples:
+
+```sh
+gregale webhook account add --target-url https://ops.example.com/hooks --event deployment.live --event deployment.failed
+gregale webhook account add --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended
+```
+
+Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished); a filter names up to 24.
 
 #### webhook account get
 
@@ -8948,7 +13619,7 @@ Update a receiver
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | replacement HTTPS receiver URL |  |
-| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` |
+| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
 | `--enable` | enable the receiver; mutually exclusive with --disable |  |
 | `--disable` | disable the receiver; mutually exclusive with --enable |  |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
@@ -9077,7 +13748,7 @@ List, re-key or delete a function&#39;s inbound webhook endpoints
 
 update reads the provider&#39;s new signing secret from stdin or a variable, never an argument.
 
-A redeploy also applies a changed signing_secret_env value.
+A redeploy replaces an existing endpoint&#39;s signing secret with its signing_secret_env value only when GREGALE_APPLY_WEBHOOK_SECRETS=1 is set; otherwise use update.
 
 #### webhook inbound list
 
@@ -9138,12 +13809,626 @@ Break down past requests by route, country, referrer or status
 | `--by <DIMENSION>` | grouping dimension | one of `route` · `country` · `referrer_host` · `ua_family` · `status` · `consumer_id` |
 | `--range <WINDOW>` | lookback window; same as --since (gregale metric --range) |  |
 
+### metric resources
+
+Show which routes an app&#39;s memory and CPU peaks come from
+
+`gregale metric resources [--since <WINDOW>] [--range <WINDOW>] [<slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <WINDOW>` | lookback window, at most 336h |  |
+| `--range <WINDOW>` | lookback window; same as --since (gregale metric --range) |  |
+
 
 ## debug
 
 Inspect requests, traces, issues, profiles and regressions
 
 `gregale debug [<subcommand>] [flags] <slug> [<request-id>]`
+
+### debug issue
+
+Group failures into issues and track ownership and resolution
+
+`gregale debug issue [releases|token|impact-alert|ownership-rule|frequency|lifecycle-alert|compound-alert|source-map|list|get|assign|resolve|reopen|ignore|merge|split|tickets|links|teams|codeowners|views|delete|update] [--app <SLUG>] [--release <UUID>] [--state <STATE>] [--env <ENV>] [--cursor <CURSOR>] [--release-cursor <CURSOR>] [--activity-cursor <CURSOR>] [--team <UUID>] [--assignee <OWNER>] [--sort <ORDER>] [--tag <KEY=VALUE>] [--min-customers <N>] [--since <RFC3339>] [--until <RFC3339>] [--name <NAME>] [--expires-in <D>] [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug |  |
+| `--release <UUID>` | fixed or token-bound deployment (also --deployment) |  |
+| `--state <STATE>` | filter issue state |  |
+| `--env <ENV>` | environment filter (also --environment) |  |
+| `--cursor <CURSOR>` | issue-list or occurrence cursor |  |
+| `--release-cursor <CURSOR>` | release history cursor |  |
+| `--activity-cursor <CURSOR>` | activity history cursor |  |
+| `--team <UUID>` | team assignment or shared inbox |  |
+| `--assignee <OWNER>` | list filter me, unassigned, or account UUID; assignment owner UUID |  |
+| `--sort <ORDER>` | list order: recent or impact by verified customers in 24h |  |
+| `--tag <KEY=VALUE>` | allowed operational tag filter over retained occurrences in 24h |  |
+| `--min-customers <N>` | issue list threshold, or impact-alert policy threshold (0 disables) |  |
+| `--since <RFC3339>` | impact window start |  |
+| `--until <RFC3339>` | ignore until |  |
+| `--name <NAME>` | credential name |  |
+| `--expires-in <D>` | credential lifetime |  |
+| `--rules-file <PATH>` | ownership-rules JSON policy file to replace rules; use - for stdin |  |
+
+Examples:
+
+```sh
+gregale debug issue list --app my-api
+gregale debug issue list --app my-api --assignee me
+gregale debug issue list --app my-api --assignee unassigned
+gregale debug issue list --app my-api --sort impact
+gregale debug issue impact-alert --app my-api --min-customers 5
+gregale debug issue ownership-rules --app my-api
+gregale debug issue ownership-rules --app my-api --rules-file issue-routing.json
+gregale debug issue get ISSUE_ID --app my-api
+gregale debug issue resolve ISSUE_ID --app my-api --release DEPLOYMENT_ID
+```
+
+#### debug issue releases
+
+Compare observed request health and Issues across deployments
+
+`gregale debug issue releases <compare>`
+
+##### debug issue releases compare
+
+Compare observed request health and Issues across deployments
+
+`gregale debug issue releases compare --app <SLUG> --baseline <UUID> --candidate <UUID> [--environment <NAME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--baseline <UUID>` |  | required |
+| `--candidate <UUID>` |  | required |
+| `--environment <NAME>` |  |  |
+
+#### debug issue token
+
+create · revoke · list
+
+`gregale debug issue token <create|revoke|list>`
+
+##### debug issue token create
+
+Create a deployment-bound ingest credential (reporters outside Gregale; code on Gregale needs none)
+
+`gregale debug issue token create --app <SLUG> --release <UUID|vN> [--name <NAME>] [--expires-in <D>] [--env <ENV>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--release <UUID|vN>` | deployment UUID or vN the credential is bound to (also --deployment) | required |
+| `--name <NAME>` | token name (default issues) |  |
+| `--expires-in <D>` | token lifetime, at most 90 days (default 24h) |  |
+| `--env <ENV>` | project release environment (alias --env; default application) (also --environment) |  |
+
+##### debug issue token revoke
+
+Revoke an ingest credential
+
+`gregale debug issue token revoke --app <SLUG> <token-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+##### debug issue token list
+
+List ingest credentials
+
+`gregale debug issue token list --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+#### debug issue impact-alert
+
+Read or configure customer-impact alert threshold
+
+`gregale debug issue impact-alert [get|set] --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+##### debug issue impact-alert get
+
+Read or configure customer-impact alert threshold
+
+`gregale debug issue impact-alert get --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+##### debug issue impact-alert set
+
+Read or configure customer-impact alert threshold
+
+`gregale debug issue impact-alert set --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+#### debug issue ownership-rule
+
+get · set
+
+`gregale debug issue ownership-rule <get|set>`
+
+##### debug issue ownership-rule get
+
+Read or replace automatic assignment rules
+
+`gregale debug issue ownership-rule get --app <SLUG> [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--rules-file <PATH>` | JSON policy file to replace rules; use - for stdin |  |
+
+##### debug issue ownership-rule set
+
+Read or replace automatic assignment rules
+
+`gregale debug issue ownership-rule set --app <SLUG> [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--rules-file <PATH>` | JSON policy file to replace rules; use - for stdin |  |
+
+#### debug issue frequency
+
+get · set
+
+`gregale debug issue frequency <get|set>`
+
+##### debug issue frequency get
+
+Read or replace event-rate alert rules
+
+`gregale debug issue frequency get --app <SLUG> [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--rules-file <PATH>` | JSON {&#34;rules&#34;: [...]} to replace the rules; use - for stdin |  |
+
+##### debug issue frequency set
+
+Read or replace event-rate alert rules
+
+`gregale debug issue frequency set --app <SLUG> [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--rules-file <PATH>` | JSON {&#34;rules&#34;: [...]} to replace the rules; use - for stdin |  |
+
+#### debug issue lifecycle-alert
+
+Read, save or preview new-issue/regression alert filters
+
+`gregale debug issue lifecycle-alert [get|set] --app <SLUG> [--environments <ENVS>] [--cooldown-seconds <N>] [--expected-revision <N>] [--issue <UUID>] [--event <EVENT>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--environments <ENVS>` | comma-separated exact names; empty means all |  |
+| `--cooldown-seconds <N>` | shared cooldown; zero disables throttling |  |
+| `--expected-revision <N>` | required when saving |  |
+| `--issue <UUID>` | existing issue for draft preview |  |
+| `--event <EVENT>` | created or regressed for preview |  |
+
+##### debug issue lifecycle-alert get
+
+Read the alert filters
+
+`gregale debug issue lifecycle-alert get --app <SLUG> [--environments <ENVS>] [--cooldown-seconds <N>] [--expected-revision <N>] [--issue <UUID>] [--event <EVENT>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--environments <ENVS>` | comma-separated exact names; empty means all |  |
+| `--cooldown-seconds <N>` | shared cooldown; zero disables throttling |  |
+| `--expected-revision <N>` | required when saving |  |
+| `--issue <UUID>` | existing issue for draft preview |  |
+| `--event <EVENT>` | created or regressed for preview |  |
+
+##### debug issue lifecycle-alert set
+
+Save the alert filters
+
+`gregale debug issue lifecycle-alert set --app <SLUG> [--environments <ENVS>] [--cooldown-seconds <N>] [--expected-revision <N>] [--issue <UUID>] [--event <EVENT>] [--dry-run]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--environments <ENVS>` | comma-separated exact names; empty means all |  |
+| `--cooldown-seconds <N>` | shared cooldown; zero disables throttling |  |
+| `--expected-revision <N>` | required when saving |  |
+| `--issue <UUID>` | existing issue for draft preview |  |
+| `--event <EVENT>` | created or regressed for preview |  |
+| `--dry-run` | show the alerts the draft filters would send without saving them |  |
+
+#### debug issue compound-alert
+
+Manage and preview shared-window event and customer conditions
+
+`gregale debug issue compound-alert [get|set|delete] --app <SLUG> [--key <KEY>] [--env <NAME>] [--minimum-events <N>] [--minimum-customers <N>] [--window-seconds <N>] [--cooldown-seconds <N>] [--enabled[=true|false]] [--expected-revision <N>] [--issue <UUID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` | stable rule key |  |
+| `--env <NAME>` | exact environment; empty matches all (also --environment) |  |
+| `--minimum-events <N>` | event threshold in the shared window |  |
+| `--minimum-customers <N>` | verified distinct customer threshold in the shared window |  |
+| `--window-seconds <N>` |  |  |
+| `--cooldown-seconds <N>` |  |  |
+| `--enabled[=true|false]` | use --enabled=false to disable a saved rule | one of `true` · `false` |
+| `--expected-revision <N>` | required for save/remove |  |
+| `--issue <UUID>` | existing issue for an unsaved preview |  |
+
+##### debug issue compound-alert get
+
+Read the compound rules
+
+`gregale debug issue compound-alert get --app <SLUG> [--key <KEY>] [--env <NAME>] [--minimum-events <N>] [--minimum-customers <N>] [--window-seconds <N>] [--cooldown-seconds <N>] [--enabled[=true|false]] [--expected-revision <N>] [--issue <UUID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` | stable rule key |  |
+| `--env <NAME>` | exact environment; empty matches all (also --environment) |  |
+| `--minimum-events <N>` | event threshold in the shared window |  |
+| `--minimum-customers <N>` | verified distinct customer threshold in the shared window |  |
+| `--window-seconds <N>` |  |  |
+| `--cooldown-seconds <N>` |  |  |
+| `--enabled[=true|false]` | use --enabled=false to disable a saved rule | one of `true` · `false` |
+| `--expected-revision <N>` | required for save/remove |  |
+| `--issue <UUID>` | existing issue for an unsaved preview |  |
+
+##### debug issue compound-alert set
+
+Save a compound rule
+
+`gregale debug issue compound-alert set --app <SLUG> [--key <KEY>] [--env <NAME>] [--minimum-events <N>] [--minimum-customers <N>] [--window-seconds <N>] [--cooldown-seconds <N>] [--enabled[=true|false]] [--expected-revision <N>] [--issue <UUID>] [--dry-run]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` | stable rule key |  |
+| `--env <NAME>` | exact environment; empty matches all (also --environment) |  |
+| `--minimum-events <N>` | event threshold in the shared window |  |
+| `--minimum-customers <N>` | verified distinct customer threshold in the shared window |  |
+| `--window-seconds <N>` |  |  |
+| `--cooldown-seconds <N>` |  |  |
+| `--enabled[=true|false]` | use --enabled=false to disable a saved rule | one of `true` · `false` |
+| `--expected-revision <N>` | required for save/remove |  |
+| `--issue <UUID>` | existing issue for an unsaved preview |  |
+| `--dry-run` | preview the rule against retained events without saving it |  |
+
+##### debug issue compound-alert delete
+
+Remove a compound rule
+
+`gregale debug issue compound-alert delete --app <SLUG> [--key <KEY>] [--env <NAME>] [--minimum-events <N>] [--minimum-customers <N>] [--window-seconds <N>] [--cooldown-seconds <N>] [--enabled[=true|false]] [--expected-revision <N>] [--issue <UUID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` | stable rule key |  |
+| `--env <NAME>` | exact environment; empty matches all (also --environment) |  |
+| `--minimum-events <N>` | event threshold in the shared window |  |
+| `--minimum-customers <N>` | verified distinct customer threshold in the shared window |  |
+| `--window-seconds <N>` |  |  |
+| `--cooldown-seconds <N>` |  |  |
+| `--enabled[=true|false]` | use --enabled=false to disable a saved rule | one of `true` · `false` |
+| `--expected-revision <N>` | required for save/remove |  |
+| `--issue <UUID>` | existing issue for an unsaved preview |  |
+
+#### debug issue source-map
+
+Publish, inspect or retire deployment mapping artifacts
+
+`gregale debug issue source-map [get|publish|retire] --app <SLUG> --deployment <UUID> [--directory <PATH>] [--manifest-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--deployment <UUID>` |  | required |
+| `--directory <PATH>` | deployed directory corresponding to the build scan root |  |
+| `--manifest-file <PATH>` | portable source-map manifest file |  |
+
+##### debug issue source-map get
+
+Show a deployment&#39;s mapping artifact
+
+`gregale debug issue source-map get --app <SLUG> --deployment <UUID> [--directory <PATH>] [--manifest-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--deployment <UUID>` |  | required |
+| `--directory <PATH>` | deployed directory corresponding to the build scan root |  |
+| `--manifest-file <PATH>` | portable source-map manifest file |  |
+
+##### debug issue source-map publish
+
+Publish a deployment&#39;s mapping artifact
+
+`gregale debug issue source-map publish --app <SLUG> --deployment <UUID> [--directory <PATH>] [--manifest-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--deployment <UUID>` |  | required |
+| `--directory <PATH>` | deployed directory corresponding to the build scan root |  |
+| `--manifest-file <PATH>` | portable source-map manifest file |  |
+
+##### debug issue source-map retire
+
+Retire a deployment&#39;s mapping artifact
+
+`gregale debug issue source-map retire --app <SLUG> --deployment <UUID> [--directory <PATH>] [--manifest-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--deployment <UUID>` |  | required |
+| `--directory <PATH>` | deployed directory corresponding to the build scan root |  |
+| `--manifest-file <PATH>` | portable source-map manifest file |  |
+
+#### debug issue list
+
+List grouped issues
+
+`gregale debug issue list --app <SLUG> [--all] [--limit <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--all` | follow every page |  |
+| `--limit <N>` | stop after N issues, following pages as needed |  |
+
+#### debug issue get
+
+Read evidence and release history
+
+`gregale debug issue get --app <SLUG> [--interactive] [--since <TIME|DURATION>] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | browse issues by state and order, then inspect one |  |
+| `--since <TIME|DURATION>` | evidence window start, such as 7d (default: last 24h) |  |
+
+Examples:
+
+```sh
+gregale debug issue get --app my-api --interactive
+gregale debug issue get --app <SLUG> <issue-id>
+```
+
+#### debug issue assign
+
+Assign an issue to an account or team
+
+`gregale debug issue assign --app <SLUG> [--interactive] [--team <UUID>] [--assignee <UUID>] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | choose an open issue, assign to yourself or unassign, and confirm ownership |  |
+| `--team <UUID>` | team assignment or shared inbox |  |
+| `--assignee <UUID>` | owner account UUID (empty unassigns) |  |
+
+Examples:
+
+```sh
+gregale debug issue assign --app my-api --interactive
+```
+
+#### debug issue resolve
+
+Resolve in a deployment
+
+`gregale debug issue resolve --app <SLUG> [--interactive] [--release <UUID|vN>] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | choose an open issue and fixing release, then confirm resolution |  |
+| `--release <UUID|vN>` | fixing deployment UUID or vN revision (required unless interactive) (also --deployment) |  |
+
+Examples:
+
+```sh
+gregale debug issue resolve --app my-api --interactive
+```
+
+#### debug issue reopen
+
+Reopen an issue
+
+`gregale debug issue reopen --app <SLUG> [--interactive] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | choose a resolved or ignored issue, review its state, and confirm reopening |  |
+
+Examples:
+
+```sh
+gregale debug issue reopen --app my-api --interactive
+```
+
+#### debug issue ignore
+
+Ignore until a timestamp
+
+`gregale debug issue ignore --app <SLUG> [--interactive] [--until <RFC3339>] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | choose an open issue and duration, then confirm expiry |  |
+| `--until <RFC3339>` | ignore until RFC3339 (required unless interactive) |  |
+
+Examples:
+
+```sh
+gregale debug issue ignore --app my-api --interactive
+```
+
+#### debug issue merge
+
+Merge an issue into another issue group
+
+`gregale debug issue merge --app <SLUG> --target <UUID> <issue-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--target <UUID>` | destination issue UUID | required |
+
+#### debug issue split
+
+Split an original group back out of an issue
+
+`gregale debug issue split --app <SLUG> --member <UUID> <issue-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--member <UUID>` | original group UUID to split out | required |
+
+#### debug issue tickets
+
+Create tracker tickets or preview and apply lifecycle sync
+
+`gregale debug issue tickets --app <SLUG> --issue <UUID> [--provider <PROVIDER>] [--target <TARGET>] [--title <TEXT>] [--request-id <UUID>] [--description <TEXT>] [--token-env <NAME>] [--journal-dir <PATH>] [--recover-url <URL>] [--recover] [--link <UUID>] [--direction <push|pull|outbound|inbound|both>] [--apply] [--deployment <UUID>] [--linear-state <UUID>] [--webhook-secret-env <NAME>] [--linear-open-state <UUID>] [--linear-resolved-state <UUID>] [--native] [--enable] [--disable] [--connect] [--disconnect] [--team <UUID>] <create|sync|auto-sync|linear-connection>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--issue <UUID>` |  | required |
+| `--provider <PROVIDER>` |  |  |
+| `--target <TARGET>` |  |  |
+| `--title <TEXT>` |  |  |
+| `--request-id <UUID>` |  |  |
+| `--description <TEXT>` |  |  |
+| `--token-env <NAME>` |  |  |
+| `--journal-dir <PATH>` |  |  |
+| `--recover-url <URL>` |  |  |
+| `--recover` |  |  |
+| `--link <UUID>` |  |  |
+| `--direction <push|pull|outbound|inbound|both>` |  |  |
+| `--apply` |  |  |
+| `--deployment <UUID>` |  |  |
+| `--linear-state <UUID>` |  |  |
+| `--webhook-secret-env <NAME>` |  |  |
+| `--linear-open-state <UUID>` |  |  |
+| `--linear-resolved-state <UUID>` |  |  |
+| `--native` |  |  |
+| `--enable` |  |  |
+| `--disable` |  |  |
+| `--connect` |  |  |
+| `--disconnect` |  |  |
+| `--team <UUID>` |  |  |
+
+#### debug issue links
+
+Manage GitHub and Linear tracker references
+
+`gregale debug issue links --app <SLUG> --issue <UUID> [--url <URL>] [--title <TEXT>] [--link <UUID>] [--cursor <CURSOR>] <list|save|delete>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--issue <UUID>` |  | required |
+| `--url <URL>` |  |  |
+| `--title <TEXT>` |  |  |
+| `--link <UUID>` |  |  |
+| `--cursor <CURSOR>` |  |  |
+
+#### debug issue teams
+
+Manage team members and shared inboxes
+
+`gregale debug issue teams --app <SLUG> [--key <KEY>] [--name <NAME>] [--members <UUID,UUID>] [--cursor <CURSOR>] <list|get|save|delete|inbox>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` |  |  |
+| `--name <NAME>` |  |  |
+| `--members <UUID,UUID>` |  |  |
+| `--cursor <CURSOR>` |  |  |
+
+#### debug issue codeowners
+
+Preview or replace ownership rules from a bounded CODEOWNERS subset
+
+`gregale debug issue codeowners --file <PATH> --bindings-file <PATH> --source-root <PATH> [--app <SLUG>] [--replace] <preview|apply>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` |  | required |
+| `--bindings-file <PATH>` |  | required |
+| `--source-root <PATH>` |  | required |
+| `--app <SLUG>` |  |  |
+| `--replace` | explicitly replace the existing policy |  |
+
+#### debug issue views
+
+Manage and apply shared saved issue inbox filters
+
+`gregale debug issue views --app <SLUG> [--key <KEY>] [--name <NAME>] [--state <STATE>] [--environment <NAME>] [--team <UUID>] [--assignee <OWNER>] [--sort <ORDER>] [--min-customers <N>] [--tag <KEY=VALUE>] [--cursor <CURSOR>] <list|get|save|delete|apply>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` |  |  |
+| `--name <NAME>` |  |  |
+| `--state <STATE>` |  |  |
+| `--environment <NAME>` |  |  |
+| `--team <UUID>` | team assignment or shared inbox |  |
+| `--assignee <OWNER>` |  |  |
+| `--sort <ORDER>` |  |  |
+| `--min-customers <N>` |  |  |
+| `--tag <KEY=VALUE>` |  |  |
+| `--cursor <CURSOR>` |  |  |
+
+#### debug issue delete
+
+Delete an issue and its retained events
+
+`gregale debug issue delete --app <SLUG> --yes <issue-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--yes` | confirm the delete | required |
+
+#### debug issue update
+
+Atomically triage up to 50 selected issue groups
+
+`gregale debug issue update --issues <ISSUES>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--issues <ISSUES>` | triage up to 50 selected issue groups at once (with --action) (with it: --app, --action, --team, --assignee, --deployment, --until) | required |
 
 ### debug incident
 
@@ -10010,7 +15295,7 @@ Add an alert rule
 | `--app <slug>` | app slug (defaults to the linked app) |  |
 | `--env <ENV>` | project environment the rule watches; a stage watches its own requests, errors, latency, cold starts or failed invocations; omitted is production (also --environment) |  |
 | `--name <NAME>` | rule name (3..120 chars) | required |
-| `--metric <METRIC>` | metric (mcp_tasks_metrics_stale includes the min=0 observer heartbeat) | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
+| `--metric <METRIC>` | metric (mcp_tasks_metrics_stale includes the min=0 observer heartbeat) | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
 | `--comparison <OP>` | gt\|gte\|lt\|lte\|above_baseline\|below_baseline |  |
 | `--threshold <N>` | threshold value |  |
 | `--window-spec <WINDOW>` | 5m\|15m\|1h\|6h\|24h\|7d\|15d |  |
@@ -10083,7 +15368,7 @@ Update one alert rule
 | `--app <slug>` | app slug (linked app or picker in interactive mode) |  |
 | `--name <NAME>` | rule name (3..120 chars) |  |
 | `--enabled` | turn the rule on or off (--enabled=false pauses it) |  |
-| `--metric <METRIC>` | metric | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
+| `--metric <METRIC>` | metric | one of `mcp_protocol_error_rate_pct` · `mcp_protocol_execution_p95_ms` · `route_insights_detected` · `route_monitor_incidents` · `route_health_holds` · `ai_budget_alerts` · `negative_margin_customers` · `oom_kills` · `boot_failures` · `job_failures` · `cron_missed_runs` · `cache_memory_used_pct` · `cache_evicted_keys` · `cache_resets` · `event_recovery_notification_admission_overdue_jobs` · `event_recovery_notification_admission_dead_jobs` · `event_recovery_notification_admission_unknown_jobs` · `event_recovery_notification_admission_no_receivers_jobs` · `event_recovery_notification_execution_overdue_jobs` · `event_recovery_notification_execution_dead_jobs` · `event_recovery_notification_execution_unknown_jobs` · `event_recovery_notification_execution_no_receivers_jobs` · `event_retention_expiring_receipts` · `event_storage_utilization_pct` · `event_execution_dead_letters` · `event_execution_dead_letter_rate_per_second` · `event_handler_failure_pct` · `event_completion_latency_p95_seconds` · `event_recovery_stalled_jobs` · `event_recovery_expiring_jobs` · `event_recovery_execution_waiting_jobs` · `event_recovery_execution_prolonged_wait_jobs` · `event_recovery_execution_unknown_jobs` · `event_recovery_execution_retention_risk_jobs` · `event_recovery_capacity_wait_jobs` · `event_pending_recipients` · `event_oldest_pending_seconds` · `event_retry_rate_per_second` · `event_terminal_failure_pct` · `event_routing_latency_p95_seconds` · `event_paused_seconds` · `event_drain_rate_per_second` · `error_rate_pct` · `latency_p50_ms` · `latency_p95_ms` · `latency_p99_ms` · `cold_start_pct` · `request_count` · `failed_invocations` · `api_up` · `account_spend_eur` · `deployment_failed` · `cert_expiry_seconds` · `cert_issuance_failed` · `queue_depth` · `queue_backlog` · `queue_oldest_age_seconds` · `pre_auth_target_threshold` · `pre_auth_target_signal_gap_pct` · `pre_auth_pressure` · `edge_validation_failures` · `edge_rejections` · `edge_waf_detections` · `workflow_failures` · `workflow_schedule_quota_skips` · `workflow_pending_age_seconds` · `workflow_waiting_age_seconds` · `workflow_due_age_seconds` · `log_error_lines` · `log_warn_lines` · `edge_rule_hits` · `edge_rule_log_hits` · `edge_rule_activity` · `cache_refresh_wakes` · `new_error_fingerprint` · `cold_wake_rate_pct` · `daily_cost_cents` · `slo_burn_rate` · `slo_budget_burn` · `slo_budget_remaining_pct` · `synthetic_check_consecutive_failures` · `synthetic_check_latency_p95_ms` · `canary_stuck_step` · `safedeploy_audit_emit_failing` · `deployment_audit_gc_failing` · `canary_fleet_in_flight_high` · `mcp_tasks_oldest_age_seconds` · `mcp_tasks_metrics_stale` · `mcp_task_promotion_hold_age_seconds` · `mcp_policy_unconverged_gateways` · `mcp_policy_unverified` · `mcp_readiness_unhealthy` · `mcp_catalog_drift` · `mcp_catalog_monitor_unavailable` · `mcp_oauth_reauthorization_required` · `mcp_oauth_renewal_failed` · `mcp_oauth_retirement_expiring` · `mcp_oauth_issuance_unknown` · `custom_metric` · `log_search_matches` |
 | `--comparison <OP>` | gt\|gte\|lt\|lte\|above_baseline\|below_baseline |  |
 | `--threshold <N>` | threshold value |  |
 | `--window-spec <WINDOW>` | 5m\|15m\|1h\|6h\|24h\|7d\|15d |  |
@@ -10158,7 +15443,7 @@ Connect agents, host MCP servers, or call MCP tools
 
 Add Gregale&#39;s hosted MCP server to your agents
 
-`gregale mcp connect [--client <NAME>] [--project] [--toolsets <LIST>] [--headless] [--force] [--dry-run] [--yes] [--check] [--ci] [--repo <OWNER/NAME>] [--scopes <LIST>] [--approvals <LIST>]`
+`gregale mcp connect [--client <NAME>] [--project] [--toolsets <LIST>] [--headless] [--force] [--dry-run] [--yes] [--check] [--ci] [--repo <OWNER/NAME>] [--branch <NAME>] [--key] [--scopes <LIST>] [--approvals <LIST>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -10170,10 +15455,12 @@ Add Gregale&#39;s hosted MCP server to your agents
 | `--dry-run` | show what would be written |  |
 | `--yes` | connect every client found without asking |  |
 | `--check` | only check why an agent does not see Gregale; changes nothing |  |
-| `--ci` | set up an agent in GitHub Actions: key, repository secret, workflow |  |
+| `--ci` | set up an agent in GitHub Actions: a keyless agent connection and its workflow |  |
 | `--repo <OWNER/NAME>` | GitHub repository for --ci (default: the current clone&#39;s) |  |
-| `--scopes <LIST>` | agent key scopes for --ci (default agent,deploy:write) |  |
-| `--approvals <LIST>` | kinds of action the --ci key needs approval for (default every kind; none) |  |
+| `--branch <NAME>` | branch the keyless --ci workflow runs on (default: the repository&#39;s default branch) |  |
+| `--key` | with --ci, store an agent key as the repository secret GREGALE_AGENT_KEY instead |  |
+| `--scopes <LIST>` | agent key scopes for --ci (default: what --toolsets needs; agent,deploy:write for core) |  |
+| `--approvals <LIST>` | kinds of action the --ci key needs approval for (default: the account&#39;s, billing only unless changed; all; none) |  |
 
 Examples:
 
@@ -10184,15 +15471,19 @@ gregale mcp connect --client claude-code --project
 gregale mcp connect --headless --yes
 gregale mcp connect --check
 gregale mcp connect --ci --repo acme/api
+gregale mcp connect --ci --repo acme/api --branch release
+gregale mcp connect --headless --toolsets sandbox --yes
 ```
 
 With no --client, connects the clients it finds on this machine, asking for each one in a terminal.
 
-The agent signs in through your browser the first time it connects; nothing secret is written. --headless mints an agent key instead and the config reads it from GREGALE_AGENT_KEY.
+The agent signs in through your browser the first time it connects; nothing secret is written. --headless mints an agent key instead and the config reads it from GREGALE_AGENT_KEY. The key holds deploy:write, or only sandboxes:write when --toolsets is sandbox alone; --ci does the same unless --scopes names the scopes.
 
 Claude Code is configured with claude mcp add; Codex&#39;s ~/.codex/config.toml gets only its [mcp_servers.gregale] table; Cursor, VS Code, Windsurf and Antigravity get a gregale entry in their JSON config, keeping everything else; Antigravity signs in only through the browser, so --headless skips it. Claude Desktop adds remote servers only in its settings, so connect prints those steps.
 
 --check changes nothing: it checks the hosted endpoint, each client&#39;s gregale entry, this directory&#39;s .mcp.json, the agent key in GREGALE_AGENT_KEY, your connected agents and approval requests waiting for you, and names the fix for each problem. It exits 1 when a check fails.
+
+--ci stores no key: it creates an agent connection that only .github/workflows/gregale-agent.yml on the branch (--branch, default the repository&#39;s default) may act as. Each run trades GitHub&#39;s OIDC token for a one-hour token; pull request runs are refused. --key stores an agent key as the GREGALE_AGENT_KEY secret instead. --force on a repository with that secret switches it to keyless, deleting the secret and revoking its key.
 
 ### mcp server
 
@@ -12452,6 +17743,66 @@ Save a reviewed environment policy with revision CAS
 | `--env <SCOPE>` | environment (default default) (also --scope) |  |
 | `--file <PATH>` | reviewed policy JSON | required |
 
+### mcp approval
+
+get · set
+
+#### mcp approval get
+
+Show or choose what your agents ask a person to approve
+
+`gregale mcp approval get [--set <LIST>] [--reset] [<list>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <LIST>` | kinds of action to approve: delete, production, credentials, billing, undo, all or none |  |
+| `--reset` | return to the platform default (billing only) |  |
+
+Examples:
+
+```sh
+gregale mcp approval get
+gregale mcp approval set delete,production,billing
+gregale mcp approval set all
+gregale mcp approval set --reset
+```
+
+By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
+
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production or delete is chosen.
+
+An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
+
+Changing it needs an admin credential; an agent key cannot.
+
+#### mcp approval set
+
+Show or choose what your agents ask a person to approve
+
+`gregale mcp approval set [--set <LIST>] [--reset] [<list>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <LIST>` | kinds of action to approve: delete, production, credentials, billing, undo, all or none |  |
+| `--reset` | return to the platform default (billing only) |  |
+
+Examples:
+
+```sh
+gregale mcp approval get
+gregale mcp approval set delete,production,billing
+gregale mcp approval set all
+gregale mcp approval set --reset
+```
+
+By default an agent asks a person only before billing changes; everything else it does without waiting. Choose more here for every agent of the account that did not choose its own, existing ones included.
+
+Categories: delete, production, credentials, billing, undo; all or none. An undo also asks when production or delete is chosen.
+
+An organization&#39;s approval floor and an agent&#39;s monthly budget still apply whatever you choose.
+
+Changing it needs an admin credential; an agent key cannot.
+
 ### mcp observer
 
 Validate observer credentials, namespace and metric readiness
@@ -12677,9 +18028,18 @@ Verify or change your sign-in email
 
 #### account email verify
 
-Send a new email verification link
+Send a new email verification link, or confirm one
 
-`gregale account email verify`
+`gregale account email verify [LINK|TOKEN]`
+
+Examples:
+
+```sh
+gregale account email verify
+gregale account email verify 'https://gregale.dev/v1/auth/verify-email?token=...'
+```
+
+With no argument, mails a new 24-hour link. With the link from that mail (or its token), verifies the address without a browser, using this CLI&#39;s credentials. A link sent for another account, or by another Gregale, is refused without being used up.
 
 #### account email update
 
@@ -12908,7 +18268,7 @@ Create an org API key; the plaintext is shown once
 | `--scopes <SCOPES>` | comma-separated scopes (default admin) |  |
 | `--role <ROLE>` | cap on the organization role the key acts with (default: follows your role) | one of `admin` · `developer` · `viewer` · `billing` |
 | `--projects <SLUG,...>` | limit an agent key to these projects (comma-separated slugs) |  |
-| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, all or none (default all) |  |
+| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, undo, all or none (default: the account&#39;s, billing only unless changed) |  |
 
 #### org key get
 
@@ -13178,7 +18538,7 @@ Mint a new API key
 | `--agent` | a key for a coding agent: adds the agent scope so risky requests ask a person and always-on cost is held to an agent budget (default scopes agent,apps:read,deploy:write) |  |
 | `--scopes <SCOPE,...>` | comma-separated API key scopes; omit for full admin access |  |
 | `--projects <SLUG,...>` | limit an agent key to these projects (comma-separated slugs) |  |
-| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, all or none (default all) |  |
+| `--approvals <LIST>` | kinds of action an agent key must have a person approve: delete, production, credentials, billing, undo, all or none (default: the account&#39;s, billing only unless changed) |  |
 
 Examples:
 

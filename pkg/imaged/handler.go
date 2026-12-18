@@ -1911,6 +1911,9 @@ func (h *Handler) deleteJobArtifact(ctx context.Context, jobID string) error {
 }
 
 func (h *Handler) deleteJobArtifactKey(ctx context.Context, be storage.StorageBackend, key string) error {
+	if jobID, ok := storagekey.JobLayerJobID(key); ok && key != storagekey.JobLayer(jobID) {
+		return h.deleteLayerArtifact(ctx, be, key)
+	}
 	if retention, ok := h.store.(state.OperationJobImageRetentionStore); ok {
 		retained, err := retention.OperationJobImageRetained(ctx, key)
 		if err != nil {
@@ -4200,6 +4203,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		}
 		if created {
 			h.ops.RecordSnapshotPublication(stored.Tier, wire.SnapshotPublicationPublished)
+			if stored.StorageKey == snapshot.StorageKey && h.isManagedCacheDeployment(ctx, snapshot.DeploymentID) {
+				h.publishManagedCacheCapture(ctx, stored, snapshot.SourceInstanceID)
+			}
 		} else {
 			h.ops.RecordSnapshotPublication(stored.Tier, wire.SnapshotPublicationDuplicate)
 		}
@@ -4272,14 +4278,21 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		return gateErr
 	}
 	phase = "verification"
+	if dep.BypassesBuildCache() {
+		if err := h.verifyCleanRebuild(ctx, dep); err != nil {
+			return err
+		}
+	}
 	// Snapshot candidates are verified through the gateway's authenticated,
 	// deployment-pinned smoke path before the live pointer moves. Keeping the
 	// predecessor live during this phase is the zero-downtime boundary: a slow
 	// candidate restore or failed smoke cannot remove the serving revision.
 	var hostingApp state.App
 	verificationStarted := time.Now()
-	smokeRequired := h.hostingSmokeRequired || (ready == nil && dep.CanaryTotalSteps > 0)
-	hostingReceiptEnabled := ready == nil && (h.hostingSmoke != nil || smokeRequired)
+	stagedResponseRequired := dep.StagedResponsePath() != ""
+	previewResponseRequired := dep.PreviewResponseContractSHA() != ""
+	smokeRequired := h.hostingSmokeRequired || stagedResponseRequired || previewResponseRequired || (ready == nil && dep.CanaryTotalSteps > 0)
+	hostingReceiptEnabled := stagedResponseRequired || previewResponseRequired || (ready == nil && (h.hostingSmoke != nil || smokeRequired))
 	if _, ok := h.store.(state.DeploymentHostingReceiptStore); ready == nil && ok {
 		hostingReceiptEnabled = true
 	}
@@ -5121,7 +5134,7 @@ func (h *Handler) markFailedOnUnhandledError(ctx context.Context, depID string, 
 		return
 	}
 	switch current.Status {
-	case state.DeployFailed, state.DeployLive, state.DeploySuperseded, state.DeployCancelled:
+	case state.DeployFailed, state.DeployLive, state.DeploySuperseded, state.DeployCancelled, state.DeployBuilt:
 		// Inner path already handled it (or it's a success). The
 		// catch-all must NEVER clobber a terminal-good row.
 		return

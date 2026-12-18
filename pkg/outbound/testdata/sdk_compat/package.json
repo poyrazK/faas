@@ -1,0 +1,11 @@
+{
+  "name": "gregale-ai-sdk-compat",
+  "private": true,
+  "type": "module",
+  "description": "Official provider SDKs driven through the AI gateway by TestOfficialSDKsThroughTheGateway (make test-ai-sdk-compat).",
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.11.0",
+    "@google/genai": "3.6.1",
+    "openai": "7.61.0"
+  }
+}

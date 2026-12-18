@@ -42,6 +42,8 @@ import type { ObsServingHealth } from '../models/ObsServingHealth.js';
 import type { ObsWakeTimeline } from '../models/ObsWakeTimeline.js';
 import type { OperatorIntentAcceptedResponse } from '../models/OperatorIntentAcceptedResponse.js';
 import type { OperatorIntentResponse } from '../models/OperatorIntentResponse.js';
+import type { OperatorMultipartRecoveryResponse } from '../models/OperatorMultipartRecoveryResponse.js';
+import type { OperatorMultipartRetryResponse } from '../models/OperatorMultipartRetryResponse.js';
 import type { PublicStatusEvent } from '../models/PublicStatusEvent.js';
 import type { RekeyProgress } from '../models/RekeyProgress.js';
 import type { SweepStuckBuildsResponse } from '../models/SweepStuckBuildsResponse.js';
@@ -2406,6 +2408,124 @@ export class AdminService {
         'id': id,
       },
       query: {
+        'confirm': confirm,
+        'reason': reason,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Inspect the multipart recovery queue for a backend.
+   * Returns bounded queue metadata ordered by first failure time or scheduled recovery time. Requires an enrolled MFA-verified operator session.
+   * @returns OperatorMultipartRecoveryResponse The current queue page.
+   * @throws ApiError
+   */
+  public static getOperatorMultipartRecovery({
+    backend,
+    limit = 50,
+    offset,
+  }: {
+    /**
+     * Storage backend ID from the recovery alert or registry.
+     */
+    backend: string,
+    /**
+     * Maximum number of uploads returned in a page.
+     */
+    limit?: number,
+    /**
+     * Page offset, supplied by next_offset on the preceding response.
+     */
+    offset?: number,
+  }): CancelablePromise<OperatorMultipartRecoveryResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/admin/ops/object-storage/multipart-recovery',
+      query: {
+        'backend': backend,
+        'limit': limit,
+        'offset': offset,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Advance one eligible scheduled multipart retry.
+   * The observed operation and retry time must still match. The recovery
+   * worker claims the upload normally. Requires recent operator MFA step-up
+   * and an Idempotency-Key. The schedule change and audit record commit together.
+   *
+   * @returns OperatorMultipartRetryResponse Retry advanced for the existing recovery worker.
+   * @throws ApiError
+   */
+  public static advanceOperatorMultipartRetry({
+    id,
+    operation,
+    expectedRetryAt,
+    confirm,
+    reason,
+  }: {
+    /**
+     * Gregale upload UUID from the recovery queue.
+     */
+    id: string,
+    /**
+     * Operation from the inspected recovery queue row.
+     */
+    operation: 'initiating' | 'completing' | 'completing_conditional' | 'aborting',
+    /**
+     * Exact retry_at timestamp from the inspected queue row.
+     */
+    expectedRetryAt: string,
+    /**
+     * Acknowledge that the scheduled retry will be advanced.
+     */
+    confirm: 'true',
+    /**
+     * Lowercase reason recorded in the operator audit log.
+     */
+    reason: string,
+  }): CancelablePromise<OperatorMultipartRetryResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/admin/ops/object-storage/multipart-recovery/{id}/retry',
+      path: {
+        'id': id,
+      },
+      query: {
+        'operation': operation,
+        'expected_retry_at': expectedRetryAt,
         'confirm': confirm,
         'reason': reason,
       },

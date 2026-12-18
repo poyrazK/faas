@@ -293,14 +293,14 @@ func cmdStatus(args []string) int {
 func cmdEnv(args []string) int {
 	if len(args) == 0 || args[0] == "clone-status" && !fullEnvironmentCloneCLI() ||
 		args[0] == "resume-automation" && !fullEnvironmentCloneCLI() && !environmentBranchCLI() {
-		usage := "usage: gregale env <set|unset|list|create|pull|push|diff|history|rollback|exec>"
+		usage := "usage: gregale env <set|unset|list|create|pull|push|import|diff|history|rollback|exec>"
 		switch {
 		case fullEnvironmentCloneCLI():
-			usage = "usage: gregale env <set|unset|list|create|clone-status|resume-automation|pull|push|diff|history|rollback|exec>"
+			usage = "usage: gregale env <set|unset|list|create|clone-status|resume-automation|pull|push|import|diff|history|rollback|exec>"
 		case environmentBranchCLI():
 			// Branches copy their parent's automation paused too
 			// (ADR-20261031193635 amendment 2026-11-17).
-			usage = "usage: gregale env <set|unset|list|create|resume-automation|pull|push|diff|history|rollback|exec>"
+			usage = "usage: gregale env <set|unset|list|create|resume-automation|pull|push|import|diff|history|rollback|exec>"
 		}
 		PrintUsage(osStderr, usage, "env")
 		return 1
@@ -322,6 +322,8 @@ func cmdEnv(args []string) int {
 		return envPull(args[1:])
 	case "push":
 		return envPush(args[1:])
+	case "import":
+		return envImport(args[1:])
 	case "diff":
 		// ADR-117 PR-C: env-diff matrix as a text table.
 		// Renders the same wire surface as GET /v1/apps/{slug}/env-diff
@@ -639,18 +641,27 @@ func envPush(args []string) int {
 	if *restart {
 		// Runtime configuration must not use the ordinary snapshot restart:
 		// capturing process memory would preserve the previous environment.
-		out, err := client.RestartAppFresh(context.Background(), *app)
+		// Like `env set --restart`, only the pushed scope's workloads restart.
+		wakeID, parked, err := restartAfterSecretChange(context.Background(), client, *app, *scope)
 		if err != nil {
 			receipt.Result = "restart_failed"
 			return envPushFailure(receipt, "Restart failed", err)
 		}
+		if parked {
+			receipt.Warnings = append(receipt.Warnings, parkedSecretChangeNote)
+			if jsonOutput {
+				return jsonOut(writeJSON(receipt))
+			}
+			PrintOK(osStdout, "%s", parkedSecretChangeNote)
+			return 0
+		}
 		receipt.ApplyMode = "fresh_restart_requested"
-		receipt.RestartRequested, receipt.WakeID = true, out.WakeID
+		receipt.RestartRequested, receipt.WakeID = true, wakeID
 		if jsonOutput {
 			return jsonOut(writeJSON(receipt))
 		}
-		PrintOK(osStdout, "Restart requested after env update (wake_id=%s)", out.WakeID)
-		printSecretUpdateNextSteps(*app, *scope, out.WakeID, receipt.UpdatedKeys...)
+		PrintOK(osStdout, "Restart requested after env update (wake_id=%s)", wakeID)
+		printSecretUpdateNextSteps(*app, *scope, wakeID, receipt.UpdatedKeys...)
 		return 0
 	}
 	// Default semantics are deliberately lazy: the API keeps live
@@ -681,7 +692,7 @@ func envPushOrigin(path string, fromStdin bool) string {
 //	→ STRIPE_SECRET_KEY (.env:12) looks like a stripe_live credential; sealed
 func renderEnvPushScanNotes(findings []secretscan.Finding, w io.Writer) {
 	for _, f := range findings {
-		writeStatus(w, "→", "%s (%s:%d) looks like a %s credential; sealed", f.Key, f.File, f.Line, f.Provider)
+		writeStatus(w, GlyphProgress, "%s (%s:%d) looks like a %s credential; sealed", f.Key, f.File, f.Line, f.Provider)
 	}
 }
 
@@ -1200,11 +1211,19 @@ func cmdAppDispatch(args []string) int {
 		case "costs":
 			return cmdAppCosts(slug, commandArgs)
 		case subRename:
-			if len(args) != 3 {
+			// Rename does not prompt; --yes is accepted for scripts that pass
+			// it to every mutating command (r145: it printed bare usage).
+			renameArgs := make([]string, 0, len(args))
+			for _, a := range args {
+				if a != "--yes" && a != "-y" {
+					renameArgs = append(renameArgs, a)
+				}
+			}
+			if len(renameArgs) != 3 {
 				PrintUsage(os.Stderr, "usage: gregale app <slug> rename <new-slug>", "apps")
 				return 1
 			}
-			return cmdAppRename(slug, args[2])
+			return cmdAppRename(slug, renameArgs[2])
 		case subRestart:
 			return cmdAppRestart(slug, commandArgs)
 		case subExec:

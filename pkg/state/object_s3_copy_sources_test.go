@@ -347,11 +347,40 @@ func testCrossBucketCopyReceipts(t *testing.T, st accountingStore, pool *pgxpool
 	if err = parts.BeginObjectCrossBucketMultipartPart(t.Context(), b.AccountID, b.ID, u.ID, uuid.NewString(), 2, 3, 100, accountingPolicy(), authority); !errors.Is(err, state.ErrConflict) {
 		t.Fatal("revoked source admitted part", err)
 	}
+	copyIntent := state.ObjectMultipartPartCopyIntent{
+		Schema: 1, SourceBucketID: source.ID, SourceBackendID: source.BackendID, SourceBackendFingerprint: source.BackendFingerprint,
+		SourcePhysicalName: source.PhysicalName, SourceKey: authority.Key, SourceSize: 3, SourceETag: `"copy-source"`,
+		OwnedSourceID: uuid.NewString(), OwnedSourceGeneration: uuid.NewString(), OwnedDestinationGeneration: uuid.NewString(),
+		DestinationKey: u.Key, ProviderUploadID: "provider-" + u.ID, ExpectedSize: 3,
+	}
+	writers := st.(state.ObjectMultipartPartRecoveryStore)
+	if _, err := writers.DispatchObjectMultipartPartCopyMutation(t.Context(), b, u.ID, 1, token, copyIntent); !errors.Is(err, state.ErrConflict) {
+		t.Fatal("revoked grant dispatched a previously admitted multipart copy", err)
+	}
 	if err = parts.SettleObjectMultipartPart(t.Context(), b.AccountID, u.ID, 1, token); err != nil {
-		t.Fatal("revocation blocked dispatched part settlement", err)
+		t.Fatal("revocation blocked cleanup of the undispatched attempt", err)
 	}
 	if err = parts.BeginObjectMultipartPart(t.Context(), b.AccountID, b.ID, u.ID, uuid.NewString(), 1, 3, 100, accountingPolicy()); err != nil {
 		t.Fatal("normal replacement retained old source grant", err)
+	}
+	g, err = sources.SetObjectS3CopySource(t.Context(), b.AccountID, b.ID, c.ID, source.ID, "new/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	authority.GrantID = g.ID
+	token = uuid.NewString()
+	if err := parts.BeginObjectCrossBucketMultipartPart(t.Context(), b.AccountID, b.ID, u.ID, token, 2, 3, 100, accountingPolicy(), authority); err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := writers.DispatchObjectMultipartPartCopyMutation(t.Context(), b, u.ID, 2, token, copyIntent)
+	if err != nil {
+		t.Fatal("new grant could not dispatch an owned cross-bucket copy", err)
+	}
+	if err := sources.DeleteObjectS3CopySource(t.Context(), b.AccountID, b.ID, c.ID, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := writers.FinishObjectMultipartPartMutation(t.Context(), receipt); err != nil {
+		t.Fatal("revocation blocked settlement of a dispatched copy", err)
 	}
 	g, err = sources.SetObjectS3CopySource(t.Context(), b.AccountID, b.ID, c.ID, source.ID, "new/")
 	if err != nil {

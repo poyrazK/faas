@@ -1,6 +1,7 @@
 package mcpmanagement
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,8 +22,9 @@ import (
 // (`gregale data-api configure NAME --mcp on`); apid then sends the agent's
 // requests to that Data API with a server key it holds, so row-level
 // security decides what the agent reads and changes. Writes ask a person
-// first through the agent approval gate. This bridge adds no boundary of
-// its own: apid checks scope, app consent and approval.
+// first only when the connection opted into approvals for them
+// (ADR-20261104140058 amendment 2026-12-06). This bridge adds no boundary
+// of its own: apid checks scope, app consent and approval.
 
 type dataTarget struct {
 	App    string `json:"app" jsonschema:"Data API app slug (its owner ran gregale data-api configure APP --mcp on)"`
@@ -82,11 +84,11 @@ func registerDataAPI(s *mcp.Server, m *management) {
 	// AllowWrites is already that grant (an agent key's deploy:write, an
 	// OAuth grant's write scope).
 	if m.opts.AllowWrites && m.hasCapability(api.ScopeDataRead) {
-		registerTool(s, m, "gregale_insert_data", "Insert or upsert rows into a Data API table and return them. A person approves each write: follow the approval_required recovery, then repeat this call with the same inputs. Row-level security applies.", false, m.insertData)
-		registerTool(s, m, "gregale_update_data", "Update the rows a filter picks in a Data API table and return them. A filter is required. A person approves each write first. Row-level security applies.", false, m.updateData)
-		registerTool(s, m, "gregale_delete_data", "Delete the rows a filter picks from a Data API table and return them. A filter is required. A person approves each delete first. Row-level security applies.", false, m.deleteData)
-		registerTool(s, m, "gregale_call_data_write_function", "Call a Data API function that may write, by POST with named arguments. A person approves each call first. Row-level security applies.", false, m.callDataWriteFunction)
-		registerTool(s, m, "gregale_restore_data_history", "Undo a change from a table's row history (one entry, or the row as of it), or every change of one request or of a scheduled job's latest run. Set dry_run to see the change first; a later change to the same columns refuses it unless force. A dry run applies the change and rolls it back, so it is a write too: a person approves every call, dry run or not, and it needs MCP data tools with writes on (not --mcp-read-only). Row-level security applies.", false, m.restoreDataHistory)
+		registerTool(s, m, "gregale_insert_data", "Insert or upsert rows into a Data API table and return them. If the connection asks a person to approve writes, follow the approval_required recovery, then repeat this call with the same inputs. Row-level security applies.", false, m.insertData)
+		registerTool(s, m, "gregale_update_data", "Update the rows a filter picks in a Data API table and return them. A filter is required. If the connection asks approval for writes, follow the approval_required recovery. Row-level security applies.", false, m.updateData)
+		registerTool(s, m, "gregale_delete_data", "Delete the rows a filter picks from a Data API table and return them. A filter is required. If the connection asks approval for deletes, follow the approval_required recovery. Row-level security applies.", false, m.deleteData)
+		registerTool(s, m, "gregale_call_data_write_function", "Call a Data API function that may write, by POST with named arguments. If the connection asks approval for writes, follow the approval_required recovery. Row-level security applies.", false, m.callDataWriteFunction)
+		registerTool(s, m, "gregale_restore_data_history", "Undo a change from a table's row history (one entry, or the row as of it), or every change of one request or of a scheduled job's latest run. Set dry_run to see the change first; a later change to the same columns refuses it unless force. A dry run applies the change and rolls it back, so it is a write too: when the connection asks approval for writes, every call needs it, dry run or not; and it needs MCP data tools with writes on (not --mcp-read-only). Row-level security applies.", false, m.restoreDataHistory)
 	}
 }
 
@@ -271,26 +273,40 @@ func (m *management) callDataFunction(ctx context.Context, a dataFunctionArgs) (
 }
 
 // dataFunctionQuery turns named arguments into the query string a GET RPC
-// takes. Only scalar values fit; objects and arrays need the write function.
+// takes. Scalars go as they are; an object goes as its JSON text, which
+// PostgREST passes to a json or jsonb parameter (a history function's
+// row_key). Numbers and objects keep their raw JSON text, so a bigint beyond
+// 2^53 is not rounded through float64. Arrays need the write function: a GET
+// RPC reads an array parameter as a PostgreSQL array literal, not JSON.
 func dataFunctionQuery(arguments json.RawMessage) (string, error) {
 	if len(arguments) == 0 {
 		return "", nil
 	}
-	var named map[string]any
+	var named map[string]json.RawMessage
 	if json.Unmarshal(arguments, &named) != nil {
 		return "", invalid("invalid_argument", "arguments must be a JSON object")
 	}
 	values := url.Values{}
-	for name, value := range named {
-		switch v := value.(type) {
-		case string:
+	for name, raw := range named {
+		raw = bytes.TrimSpace(raw)
+		switch {
+		case bytes.Equal(raw, []byte("null")):
+		case raw[0] == '"':
+			var v string
+			if json.Unmarshal(raw, &v) != nil {
+				return "", invalid("invalid_argument", "arguments must be a JSON object")
+			}
 			values.Set(name, v)
-		case float64, bool:
-			encoded, _ := json.Marshal(v)
-			values.Set(name, string(encoded))
-		case nil:
-		default:
-			return "", invalid("invalid_argument", "read-only function arguments must be strings, numbers or booleans; use gregale_call_data_write_function for JSON arguments")
+		case raw[0] == '{':
+			var compact bytes.Buffer
+			if json.Compact(&compact, raw) != nil {
+				return "", invalid("invalid_argument", "arguments must be a JSON object")
+			}
+			values.Set(name, compact.String())
+		case raw[0] == '[':
+			return "", invalid("invalid_argument", "read-only function arguments must be strings, numbers, booleans or JSON objects; use gregale_call_data_write_function for arrays")
+		default: // a number, true or false: its JSON text as written
+			values.Set(name, string(raw))
 		}
 	}
 	return values.Encode(), nil

@@ -3327,6 +3327,11 @@ var supersededDrainPoll = time.Second
 // again every supersededDrainPoll until deadline, then drained as before.
 // The wait is re-scheduled rather than slept so it holds no work slot; a
 // dropped re-submission is repaired by drainSupersededReaperRows.
+//
+// A managed cache is the exception (ADR-20261116192126 amendment 9): its
+// replaced VM gets no grace and is stopped, not parked, because its writes
+// are paused and the new VM already holds the data, so every read it still
+// answers is stale (parkIdleSupersededInstances, drainDeploymentInstances).
 func (l *Loop) drainSupersededDeployment(ctx context.Context, deploymentID string, deadline time.Time) {
 	if busy := l.parkIdleSupersededInstances(ctx, deploymentID); busy > 0 && l.now().Before(deadline) && ctx.Err() == nil {
 		time.AfterFunc(supersededDrainPoll, func() {
@@ -3350,7 +3355,9 @@ func (l *Loop) drainSupersededDeployment(ctx context.Context, deploymentID strin
 func (l *Loop) parkIdleSupersededInstances(ctx context.Context, deploymentID string) int {
 	e := l.engine
 	dep, err := e.store.DeploymentByID(ctx, deploymentID)
-	if err != nil {
+	if err != nil || runsManagedValkey(dep) {
+		// A managed cache waits for nothing: drainDeploymentInstances stops
+		// its replaced VM at once (ADR-20261116192126 amendment 9).
 		return 0
 	}
 	app, err := e.store.AppByID(ctx, dep.AppID)
@@ -4434,6 +4441,9 @@ func (h *httpGatewaySynth) invokeWithStatusUsing(ctx context.Context, client *ht
 		dispatch["invocation_replayed_from"] = inv.ReplayedFromInvocationID
 		dispatch["invocation_replay_root"] = inv.ReplayRootInvocationID
 	}
+	if state.IsCronReplay(inv) {
+		dispatch["cron_id"] = *inv.CronID
+	}
 	if inv.Source == state.InvocationExclusiveOperation {
 		if inv.ExclusiveClaim == nil {
 			return inv, 0, errors.New("sched: exclusive operation dispatch has no ownership claim")
@@ -4758,6 +4768,13 @@ func (l *Loop) runScheduledJobsTick(ctx context.Context) {
 				l.log.Warn("schedd: read managed Job schedule binding failed", "job_id", job.ID, "err", bindingErr)
 				continue
 			}
+		}
+		prefixOccurrence := firstDue
+		if job.SchedulePolicy != nil {
+			prefixOccurrence = scheduledFor
+		}
+		if l.scheduleJobPrefixRun(ctx, store, job, cursor, now, prefixOccurrence) {
+			continue
 		}
 		var run state.JobRun
 		var created bool

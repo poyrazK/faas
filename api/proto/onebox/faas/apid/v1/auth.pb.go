@@ -270,7 +270,10 @@ type LinkOAuthConsumerRequest struct {
 	Subject string `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"`
 	Email   string `protobuf:"bytes,5,opt,name=email,proto3" json:"email,omitempty"`
 	// key is the consumer key the caller sent; apid compares its hash.
-	Key           string `protobuf:"bytes,6,opt,name=key,proto3" json:"key,omitempty"`
+	Key string `protobuf:"bytes,6,opt,name=key,proto3" json:"key,omitempty"`
+	// email_verified is the token's email_verified claim. Only verified
+	// addresses get consumer email (ADR-20261209184217 §5).
+	EmailVerified bool `protobuf:"varint,7,opt,name=email_verified,json=emailVerified,proto3" json:"email_verified,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -345,6 +348,13 @@ func (x *LinkOAuthConsumerRequest) GetKey() string {
 		return x.Key
 	}
 	return ""
+}
+
+func (x *LinkOAuthConsumerRequest) GetEmailVerified() bool {
+	if x != nil {
+		return x.EmailVerified
+	}
+	return false
 }
 
 type LinkOAuthConsumerResponse struct {
@@ -522,7 +532,10 @@ type EnrollOAuthConsumerRequest struct {
 	Subject string `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"`
 	// email is the token's email claim, when it has one; it names the
 	// consumer and is never used to match one.
-	Email         string `protobuf:"bytes,5,opt,name=email,proto3" json:"email,omitempty"`
+	Email string `protobuf:"bytes,5,opt,name=email,proto3" json:"email,omitempty"`
+	// email_verified is the token's email_verified claim. Only verified
+	// addresses get consumer email (ADR-20261209184217 §5).
+	EmailVerified bool `protobuf:"varint,6,opt,name=email_verified,json=emailVerified,proto3" json:"email_verified,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -590,6 +603,13 @@ func (x *EnrollOAuthConsumerRequest) GetEmail() string {
 		return x.Email
 	}
 	return ""
+}
+
+func (x *EnrollOAuthConsumerRequest) GetEmailVerified() bool {
+	if x != nil {
+		return x.EmailVerified
+	}
+	return false
 }
 
 type EnrollOAuthConsumerResponse struct {
@@ -1829,7 +1849,7 @@ const file_onebox_faas_apid_v1_auth_proto_rawDesc = "" +
 	"\x04tool\x18\x04 \x01(\tR\x04tool\">\n" +
 	"\x1bConsumerAccountToolResponse\x12\x1f\n" +
 	"\vresult_json\x18\x01 \x01(\fR\n" +
-	"resultJson\"\xaa\x01\n" +
+	"resultJson\"\xd1\x01\n" +
 	"\x18LinkOAuthConsumerRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
@@ -1837,7 +1857,8 @@ const file_onebox_faas_apid_v1_auth_proto_rawDesc = "" +
 	"\x06issuer\x18\x03 \x01(\tR\x06issuer\x12\x18\n" +
 	"\asubject\x18\x04 \x01(\tR\asubject\x12\x14\n" +
 	"\x05email\x18\x05 \x01(\tR\x05email\x12\x10\n" +
-	"\x03key\x18\x06 \x01(\tR\x03key\"l\n" +
+	"\x03key\x18\x06 \x01(\tR\x03key\x12%\n" +
+	"\x0eemail_verified\x18\a \x01(\bR\remailVerified\"l\n" +
 	"\x19LinkOAuthConsumerResponse\x12\x1f\n" +
 	"\vconsumer_id\x18\x01 \x01(\tR\n" +
 	"consumerId\x12.\n" +
@@ -1850,14 +1871,15 @@ const file_onebox_faas_apid_v1_auth_proto_rawDesc = "" +
 	"consumerId\"\\\n" +
 	"\x1bConsumerUpgradeLinkResponse\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12+\n" +
-	"\x12expires_at_unix_ms\x18\x02 \x01(\x03R\x0fexpiresAtUnixMs\"\x9a\x01\n" +
+	"\x12expires_at_unix_ms\x18\x02 \x01(\x03R\x0fexpiresAtUnixMs\"\xc1\x01\n" +
 	"\x1aEnrollOAuthConsumerRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +
 	"\x06app_id\x18\x02 \x01(\tR\x05appId\x12\x16\n" +
 	"\x06issuer\x18\x03 \x01(\tR\x06issuer\x12\x18\n" +
 	"\asubject\x18\x04 \x01(\tR\asubject\x12\x14\n" +
-	"\x05email\x18\x05 \x01(\tR\x05email\"\x95\x01\n" +
+	"\x05email\x18\x05 \x01(\tR\x05email\x12%\n" +
+	"\x0eemail_verified\x18\x06 \x01(\bR\remailVerified\"\x95\x01\n" +
 	"\x1bEnrollOAuthConsumerResponse\x12\x1f\n" +
 	"\vconsumer_id\x18\x01 \x01(\tR\n" +
 	"consumerId\x12\x16\n" +
@@ -1949,7 +1971,7 @@ const file_onebox_faas_apid_v1_auth_proto_rawDesc = "" +
 	"\x15CREDENTIAL_OUTCOME_OK\x10\x01\x12 \n" +
 	"\x1cCREDENTIAL_OUTCOME_NOT_FOUND\x10\x02\x12\x1e\n" +
 	"\x1aCREDENTIAL_OUTCOME_EXPIRED\x10\x03\x12\x1e\n" +
-	"\x1aCREDENTIAL_OUTCOME_REVOKED\x10\x042\x8b\r\n" +
+	"\x1aCREDENTIAL_OUTCOME_REVOKED\x10\x042\x89\x0e\n" +
 	"\x04Auth\x12l\n" +
 	"\x0fAuthenticateKey\x12+.onebox.faas.apid.v1.AuthenticateKeyRequest\x1a,.onebox.faas.apid.v1.AuthenticateKeyResponse\x12\x81\x01\n" +
 	"\x16AuthenticateCredential\x122.onebox.faas.apid.v1.AuthenticateCredentialRequest\x1a3.onebox.faas.apid.v1.AuthenticateCredentialResponse\x12l\n" +
@@ -1962,7 +1984,8 @@ const file_onebox_faas_apid_v1_auth_proto_rawDesc = "" +
 	"\x12DecideAgentRequest\x12..onebox.faas.apid.v1.DecideAgentRequestRequest\x1a/.onebox.faas.apid.v1.DecideAgentRequestResponse\x12x\n" +
 	"\x13RecordAgentActivity\x12/.onebox.faas.apid.v1.RecordAgentActivityRequest\x1a0.onebox.faas.apid.v1.RecordAgentActivityResponse\x12x\n" +
 	"\x13EnrollOAuthConsumer\x12/.onebox.faas.apid.v1.EnrollOAuthConsumerRequest\x1a0.onebox.faas.apid.v1.EnrollOAuthConsumerResponse\x12x\n" +
-	"\x13ConsumerUpgradeLink\x12/.onebox.faas.apid.v1.ConsumerUpgradeLinkRequest\x1a0.onebox.faas.apid.v1.ConsumerUpgradeLinkResponse\x12r\n" +
+	"\x13ConsumerUpgradeLink\x12/.onebox.faas.apid.v1.ConsumerUpgradeLinkRequest\x1a0.onebox.faas.apid.v1.ConsumerUpgradeLinkResponse\x12|\n" +
+	"\x17ConsumerCredentialsLink\x12/.onebox.faas.apid.v1.ConsumerUpgradeLinkRequest\x1a0.onebox.faas.apid.v1.ConsumerUpgradeLinkResponse\x12r\n" +
 	"\x11LinkOAuthConsumer\x12-.onebox.faas.apid.v1.LinkOAuthConsumerRequest\x1a..onebox.faas.apid.v1.LinkOAuthConsumerResponse\x12x\n" +
 	"\x13ConsumerAccountTool\x12/.onebox.faas.apid.v1.ConsumerAccountToolRequest\x1a0.onebox.faas.apid.v1.ConsumerAccountToolResponseBBZ@github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1;apidpbb\x06proto3"
 
@@ -2028,24 +2051,26 @@ var file_onebox_faas_apid_v1_auth_proto_depIdxs = []int32{
 	12, // 12: onebox.faas.apid.v1.Auth.RecordAgentActivity:input_type -> onebox.faas.apid.v1.RecordAgentActivityRequest
 	8,  // 13: onebox.faas.apid.v1.Auth.EnrollOAuthConsumer:input_type -> onebox.faas.apid.v1.EnrollOAuthConsumerRequest
 	6,  // 14: onebox.faas.apid.v1.Auth.ConsumerUpgradeLink:input_type -> onebox.faas.apid.v1.ConsumerUpgradeLinkRequest
-	4,  // 15: onebox.faas.apid.v1.Auth.LinkOAuthConsumer:input_type -> onebox.faas.apid.v1.LinkOAuthConsumerRequest
-	2,  // 16: onebox.faas.apid.v1.Auth.ConsumerAccountTool:input_type -> onebox.faas.apid.v1.ConsumerAccountToolRequest
-	29, // 17: onebox.faas.apid.v1.Auth.AuthenticateKey:output_type -> onebox.faas.apid.v1.AuthenticateKeyResponse
-	27, // 18: onebox.faas.apid.v1.Auth.AuthenticateCredential:output_type -> onebox.faas.apid.v1.AuthenticateCredentialResponse
-	23, // 19: onebox.faas.apid.v1.Auth.MatchCredential:output_type -> onebox.faas.apid.v1.MatchCredentialResponse
-	25, // 20: onebox.faas.apid.v1.Auth.VerifySession:output_type -> onebox.faas.apid.v1.VerifySessionResponse
-	20, // 21: onebox.faas.apid.v1.Auth.SandboxTokenKeys:output_type -> onebox.faas.apid.v1.SandboxTokenKeysResponse
-	16, // 22: onebox.faas.apid.v1.Auth.ResumeSandboxForCall:output_type -> onebox.faas.apid.v1.ResumeSandboxForCallResponse
-	19, // 23: onebox.faas.apid.v1.Auth.ResumeSandboxForPreview:output_type -> onebox.faas.apid.v1.SandboxResumePlacement
-	19, // 24: onebox.faas.apid.v1.Auth.ResumeSandboxForFileLink:output_type -> onebox.faas.apid.v1.SandboxResumePlacement
-	11, // 25: onebox.faas.apid.v1.Auth.DecideAgentRequest:output_type -> onebox.faas.apid.v1.DecideAgentRequestResponse
-	13, // 26: onebox.faas.apid.v1.Auth.RecordAgentActivity:output_type -> onebox.faas.apid.v1.RecordAgentActivityResponse
-	9,  // 27: onebox.faas.apid.v1.Auth.EnrollOAuthConsumer:output_type -> onebox.faas.apid.v1.EnrollOAuthConsumerResponse
-	7,  // 28: onebox.faas.apid.v1.Auth.ConsumerUpgradeLink:output_type -> onebox.faas.apid.v1.ConsumerUpgradeLinkResponse
-	5,  // 29: onebox.faas.apid.v1.Auth.LinkOAuthConsumer:output_type -> onebox.faas.apid.v1.LinkOAuthConsumerResponse
-	3,  // 30: onebox.faas.apid.v1.Auth.ConsumerAccountTool:output_type -> onebox.faas.apid.v1.ConsumerAccountToolResponse
-	17, // [17:31] is the sub-list for method output_type
-	3,  // [3:17] is the sub-list for method input_type
+	6,  // 15: onebox.faas.apid.v1.Auth.ConsumerCredentialsLink:input_type -> onebox.faas.apid.v1.ConsumerUpgradeLinkRequest
+	4,  // 16: onebox.faas.apid.v1.Auth.LinkOAuthConsumer:input_type -> onebox.faas.apid.v1.LinkOAuthConsumerRequest
+	2,  // 17: onebox.faas.apid.v1.Auth.ConsumerAccountTool:input_type -> onebox.faas.apid.v1.ConsumerAccountToolRequest
+	29, // 18: onebox.faas.apid.v1.Auth.AuthenticateKey:output_type -> onebox.faas.apid.v1.AuthenticateKeyResponse
+	27, // 19: onebox.faas.apid.v1.Auth.AuthenticateCredential:output_type -> onebox.faas.apid.v1.AuthenticateCredentialResponse
+	23, // 20: onebox.faas.apid.v1.Auth.MatchCredential:output_type -> onebox.faas.apid.v1.MatchCredentialResponse
+	25, // 21: onebox.faas.apid.v1.Auth.VerifySession:output_type -> onebox.faas.apid.v1.VerifySessionResponse
+	20, // 22: onebox.faas.apid.v1.Auth.SandboxTokenKeys:output_type -> onebox.faas.apid.v1.SandboxTokenKeysResponse
+	16, // 23: onebox.faas.apid.v1.Auth.ResumeSandboxForCall:output_type -> onebox.faas.apid.v1.ResumeSandboxForCallResponse
+	19, // 24: onebox.faas.apid.v1.Auth.ResumeSandboxForPreview:output_type -> onebox.faas.apid.v1.SandboxResumePlacement
+	19, // 25: onebox.faas.apid.v1.Auth.ResumeSandboxForFileLink:output_type -> onebox.faas.apid.v1.SandboxResumePlacement
+	11, // 26: onebox.faas.apid.v1.Auth.DecideAgentRequest:output_type -> onebox.faas.apid.v1.DecideAgentRequestResponse
+	13, // 27: onebox.faas.apid.v1.Auth.RecordAgentActivity:output_type -> onebox.faas.apid.v1.RecordAgentActivityResponse
+	9,  // 28: onebox.faas.apid.v1.Auth.EnrollOAuthConsumer:output_type -> onebox.faas.apid.v1.EnrollOAuthConsumerResponse
+	7,  // 29: onebox.faas.apid.v1.Auth.ConsumerUpgradeLink:output_type -> onebox.faas.apid.v1.ConsumerUpgradeLinkResponse
+	7,  // 30: onebox.faas.apid.v1.Auth.ConsumerCredentialsLink:output_type -> onebox.faas.apid.v1.ConsumerUpgradeLinkResponse
+	5,  // 31: onebox.faas.apid.v1.Auth.LinkOAuthConsumer:output_type -> onebox.faas.apid.v1.LinkOAuthConsumerResponse
+	3,  // 32: onebox.faas.apid.v1.Auth.ConsumerAccountTool:output_type -> onebox.faas.apid.v1.ConsumerAccountToolResponse
+	18, // [18:33] is the sub-list for method output_type
+	3,  // [3:18] is the sub-list for method input_type
 	3,  // [3:3] is the sub-list for extension type_name
 	3,  // [3:3] is the sub-list for extension extendee
 	0,  // [0:3] is the sub-list for field type_name

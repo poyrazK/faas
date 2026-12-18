@@ -82,6 +82,9 @@ profile preserves old byte limits using direct semantics. The role defaults
 to proxied and refuses a mismatched configuration before updating Caddy.
 Caddy transport deadlines follow `transfer.timeout_seconds` plus the existing
 five-second settlement allowance; provider request replay remains disabled.
+The APID drop-in routes managed PostgreSQL backup and verification transfers
+to the colocated S3 gateway on loopback. The gateway verifies the original
+SigV4 host and applies its managed archive transfer deadline on that path.
 The runtime `s3_enabled` flag remains false until an operator explicitly flips
 it after deployment qualification and the branded smoke test pass. Local fixtures
 qualify the implementation without contacting real storage providers.

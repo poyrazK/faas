@@ -3,9 +3,13 @@ package bindingrun
 import (
 	"context"
 	"errors"
-	"github.com/onebox-faas/faas/pkg/api"
+	"maps"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 type creationFake struct {
@@ -101,6 +105,43 @@ func TestReviewedCreationRecovery(t *testing.T) {
 		})
 	}
 }
+func TestReviewedCreationWithRestoredObjectProbe(t *testing.T) {
+	c, review, _, options := creationFixture(false)
+	deadline := c.app.CreatedAt.Add(30 * time.Second).Truncate(time.Second)
+	const prefix = "RESULTS"
+	review.Policy.ObjectStorageRequirements = map[string]string{
+		prefix: "restored:" + strings.Repeat("a", 64) + ":" + strconv.FormatInt(deadline.Unix(), 10),
+	}
+	c.app.Policy = review.Policy
+	c.app.ExpiresAt = deadline
+	options.ObjectStorageProbes = map[string]api.RestoredObjectProbe{
+		prefix: {Bucket: "results", Key: "report.json", ExpiresAt: deadline},
+	}
+	run, err := CreateApp(context.Background(), c, "api", review, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(c.request.ObjectStorageProbes, options.ObjectStorageProbes) || !run.ExpiresAt.Equal(deadline) {
+		t.Fatalf("expected the reviewed probe and deadline, got probes %v and expiry %s", c.request.ObjectStorageProbes, run.ExpiresAt)
+	}
+}
+
+func TestProjectReviewRejectsRestoredObjectProbesBeforeRequest(t *testing.T) {
+	c, _, review, options := creationFixture(true)
+	options.ObjectStorageProbes = map[string]api.RestoredObjectProbe{"RESULTS": {Bucket: "results", Key: "report.json"}}
+	_, createErr := CreateProject(testContext(t), c, "project", "production", review, options)
+	_, reconcileErr := ReconcileProject(testContext(t), c, "project", "production", review, options)
+	for _, err := range []error{createErr, reconcileErr} {
+		var creationErr *CreationError
+		if !errors.As(err, &creationErr) || creationErr.Attempted || !strings.Contains(err.Error(), "require an app verification review") {
+			t.Fatalf("expected a local probe validation error, got %v", err)
+		}
+	}
+	if c.writes != 0 || c.reads != 0 {
+		t.Fatalf("unsupported project options triggered %d writes and %d reads", c.writes, c.reads)
+	}
+}
+
 func TestReviewedCreationRejectsSelectionAndConsent(t *testing.T) {
 	for _, graph := range []bool{false, true} {
 		for _, fault := range []string{"uuid", "consent", "ready", "digest", "scope", "member", "ttl", "budget", "plan", "deadline"} {

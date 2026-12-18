@@ -407,3 +407,50 @@ func (c *Client) ReplayPlatformTenantSelfInvocation(ctx context.Context, id stri
 	var out AsyncInvokeResponse
 	return out, c.do(ctx, "POST", "/v1/platform-tenant-self/invocations/"+url.PathEscape(id)+"/replay", nil, &out)
 }
+
+// GetCustomer360 reads one customer's overview (ADR-20261209093623). id is
+// a tenant UUID or "ref:" followed by its external reference; month is
+// YYYY-MM or empty for this month.
+func (c *Client) GetCustomer360(ctx context.Context, id, month string) (Customer360Response, error) {
+	return c.GetCustomer360User(ctx, id, month, "")
+}
+
+// GetCustomer360User is GetCustomer360 with one end user's activity: subject
+// is their token's sub claim. It is hashed here (SubjectHash), so the sub
+// itself never leaves the caller.
+func (c *Client) GetCustomer360User(ctx context.Context, id, month, subject string) (Customer360Response, error) {
+	var out Customer360Response
+	path := "/v1/account/customers/" + url.PathEscape(id)
+	q := url.Values{}
+	if month != "" {
+		q.Set("month", month)
+	}
+	if subject != "" {
+		q.Set(Customer360UserHashQuery, SubjectHash(subject))
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// ListCustomer360 ranks the account's customers for one month
+// (ADR-20261209093623). Empty arguments take the server's defaults.
+func (c *Client) ListCustomer360(ctx context.Context, month, sort string, limit int) (Customer360ListResponse, error) {
+	var out Customer360ListResponse
+	q := url.Values{}
+	if month != "" {
+		q.Set("month", month)
+	}
+	if sort != "" {
+		q.Set("sort", sort)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/v1/account/customers"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}

@@ -15,7 +15,7 @@ What each plan gets: how many apps you can deploy, how much RAM each instance ha
 
 ## What each limit means
 
-- **Deployed apps** is the maximum number of production app records on the plan. `gregale dev` environments have a separate developer-app allowance.
+- **Deployed apps** is the maximum number of production app records on the plan. `gregale dev` environments have a separate developer-app allowance. One [Gregale Auth](application-auth.md) app per account doesn't count; its running time still counts toward the included GB-RAM-hours.
 - **PR preview environments** is the separate limit for temporary pull-request previews: one per open pull request, however many workloads it runs. One environment runs at most as many workloads as the plan can deploy, and a closed pull request frees its environment at once. See [PR preview environments](preview-environments.md#quota).
 - **Concurrent instances** is the per-app wake/instance ceiling. On every plan one instance takes up to 80 requests at once before Gregale starts another, up to that ceiling; past it, requests wait in the queue set by your [scaling policy](scaling-policy.md).
 - **RAM / app** and **app layer** are hard build/runtime ceilings. Smaller resource profiles remain available where the plan permits them. On every plan an app or function takes at least 64 MB, the smallest guest that boots, as jobs do.
@@ -86,6 +86,25 @@ Each paid plan includes [managed PostgreSQL](postgres.md) databases, with storag
 | **Scale** | 10 | 20 GiB | 200 CU-hours | 20 GiB |
 
 With overage on (`gregale postgres overage on`), compute past the allowance costs $0.2331 per CU-hour, storage past the pool $0.50 per GiB-month, restore history past the included history $0.21 per GB-month and snapshots past it $0.0945 per GB-month. Restore history uses the included history first. With egress overage on, a database's egress past its own 500 GB costs $0.105 per GB. Overage counts toward your [spend cap](billing.md#spend-cap). A GB is 10^9 bytes. See [usage and limits](postgres.md#usage-and-limits).
+
+## Sandbox running time
+
+A running sandbox session counts as compute, like an app or a job: GiB of private memory held for an hour, with a 256 MB floor and 8 MB per running second. Paused and frozen time is free. It draws on your plan's included GB-hours first, then bills at the $0.05 per GB-hour overage rate, and counts toward your [spend cap](billing.md#spend-cap).
+
+Sandbox running time is not billed yet. Accounts that ran sessions in the last 30 days get an email with the date billing starts at least 14 days before it does. Until then, `gregale sandbox session usage <id>` (`GET /v1/sandboxes/{id}/usage`, field `charge`) shows what a session would cost with `billed: false`, and `gregale billing usage summary` shows the month's sandbox GB-hours that would have been billed.
+
+## Sandbox storage
+
+Paused sandbox sessions keep their memory capture, volume backup, browser profiles and recordings in storage. Each paid plan stores an average amount free each month; storage beyond it costs $0.03 per GiB-month. It is separate from the plan's object storage. Free has no persistent sessions.
+
+| Plan | Free sandbox storage | Beyond it |
+|---|---:|---|
+| **Free** | — | — |
+| **Hobby** | 10 GiB | $0.03 per GiB-month |
+| **Pro** | 50 GiB | $0.03 per GiB-month |
+| **Scale** | 250 GiB | $0.03 per GiB-month |
+
+Storage is measured every hour and averaged over the month, so 20 GiB held for half a month counts as 10 GiB. A fork's own capture is not counted. The charge counts toward your [spend cap](billing.md#spend-cap). `GET /v1/sandbox-storage` shows the hours measured so far.
 
 ## Choose a plan
 

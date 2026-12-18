@@ -32,6 +32,8 @@ type fakeBrowse struct {
 	lifetimeS, maxActions int
 	// captureBodies is open's capture_bodies (ADR-20261206083500).
 	captureBodies bool
+	// dialogs is open's dialogs (ADR-20261206152828).
+	dialogs string
 }
 
 func (f *fakeBrowse) admit(_ context.Context, _ state.Account, url string, maxChars int,

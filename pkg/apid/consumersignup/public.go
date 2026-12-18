@@ -223,7 +223,7 @@ func (s *Service) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	// A company app runs on its company's plan, not its creator's.
 	acct, err := state.AppResourceAccount(ctx, s.Host.Store(), app)
-	if err != nil || acct.Plan.ConsumerKeysPerApp() == 0 {
+	if err != nil || !acct.Plan.APIProductsAllowed() {
 		s.failed(ctx, app, "", "the account's plan does not include API consumers")
 		unavailable(w)
 		return
@@ -334,6 +334,10 @@ func (s *Service) Complete(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, api.ErrInternal("could not complete the sign-up"))
 		return
 	}
+	if !acct.Plan.APIProductsAllowed() {
+		unavailable(w)
+		return
+	}
 	consumer, ok := s.completedConsumer(ctx, w, app, set, signup, now)
 	if !ok {
 		return
@@ -414,7 +418,13 @@ func (s *Service) issueKey(ctx context.Context, w http.ResponseWriter, acct stat
 	signup state.APIConsumerSignup, consumer state.APIConsumer) {
 	suffix := make([]byte, 4)
 	_, _ = rand.Read(suffix)
-	key, plaintext, problem := s.Host.IssueConsumerKey(ctx, acct, consumer, "signup-"+hex.EncodeToString(suffix), set.KeyScopes)
+	scopes := s.Host.ReleasedKeyScopes(acct, set.KeyScopes)
+	if len(scopes) == 0 {
+		s.failed(ctx, app, signup.ID, "the key could not be issued: its scopes are no longer available on the seller's plan")
+		unavailable(w)
+		return
+	}
+	key, plaintext, problem := s.Host.IssueConsumerKey(ctx, acct, consumer, "signup-"+hex.EncodeToString(suffix), scopes)
 	if problem != nil {
 		s.failed(ctx, app, signup.ID, "the key could not be issued: "+problem.Detail)
 		unavailable(w)

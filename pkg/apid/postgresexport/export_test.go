@@ -52,13 +52,18 @@ func TestExportDurablePublicationAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	sql, err := os.ReadFile("../../../migrations/20261126223533217_native_postgres_exports.sql")
-	if err != nil {
+	if _, err := pool.Exec(ctx, "CREATE TABLE managed_postgres_databases (id uuid PRIMARY KEY)"); err != nil {
 		t.Fatal(err)
 	}
-	up, _, _ := strings.Cut(string(sql), "-- +goose Down")
-	if _, err := pool.Exec(ctx, up); err != nil {
-		t.Fatal(err)
+	for _, migration := range []string{"20261126223533217_native_postgres_exports.sql", "20261126223533232_native_postgres_backup_schedules.sql"} {
+		raw, err := os.ReadFile("../../../migrations/" + migration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
+		if _, err := pool.Exec(ctx, up); err != nil {
+			t.Fatal(err)
+		}
 	}
 	backend, err := storage.NewLocalStorageBackend(t.TempDir())
 	if err != nil {

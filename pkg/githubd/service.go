@@ -28,6 +28,7 @@ import (
 	githubdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/githubd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
+	"github.com/onebox-faas/faas/pkg/githubrepair"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/reconcile"
 	"github.com/onebox-faas/faas/pkg/reposcan"
@@ -164,9 +165,12 @@ type WritePreviewDestroyComment = WritePreviewDestroyCommentFunc
 type Service struct {
 	DeliveryTargets DeliveryTargetStore
 	// eventAccountID is set only on a delivery-local copy during account fan-out.
-	eventAccountID                   string
-	Log                              *slog.Logger
-	IssueCallbacks                   state.IssueTrackerCallbackStore
+	eventAccountID string
+	Log            *slog.Logger
+	IssueCallbacks state.IssueTrackerCallbackStore
+	RepairComments interface {
+		Enqueue(context.Context, githubrepair.Comment) error
+	}
 	Bindings                         AppBindingStore
 	Installs                         InstallsLookup
 	Source                           SourceFetcher
@@ -263,6 +267,7 @@ func NewService(log *slog.Logger) *Service {
 }
 
 type webhookDeliveryContextKey struct{}
+type webhookReceivedAtKey struct{}
 
 // HandleWebhookDelivery dispatches a durable inbox item. DeliveryID is kept
 // out of the GitHub JSON body and carried through context solely to stamp the
@@ -270,6 +275,10 @@ type webhookDeliveryContextKey struct{}
 func (s *Service) HandleWebhookDelivery(ctx context.Context, delivery WebhookDelivery) error {
 	if delivery.DeliveryID != "" {
 		ctx = context.WithValue(ctx, webhookDeliveryContextKey{}, delivery.DeliveryID)
+		ctx = context.WithValue(ctx, webhookReceivedAtKey{}, delivery.ReceivedAt)
+	}
+	if delivery.EventType == api.PreviewConfigurationRetryEvent {
+		return s.handlePreviewConfigurationRetry(ctx, delivery)
 	}
 	return s.HandleWebhookEvent(ctx, delivery.EventType, delivery.Payload)
 }
@@ -294,6 +303,8 @@ func unprocessableWebhook(err error) error {
 // worker from drifting into push-only behavior.
 func (s *Service) HandleWebhookEvent(ctx context.Context, eventType string, body []byte) error {
 	switch eventType {
+	case "issue_comment":
+		return s.handleRepairComment(ctx, body)
 	case "issues":
 		return s.handleIssueCallback(ctx, body)
 	case "push":
@@ -510,7 +521,7 @@ func (s *Service) handleAccountPush(ctx context.Context, body []byte) (reconcile
 	var boundApps []state.App
 	actionsOnly := false
 	if !isTag || !projectBound {
-		boundApps, actionsOnly, err = s.appsBoundForPush(ctx, binding, install.InstallationID, ev.Repository.FullName, branch, project.ID)
+		boundApps, actionsOnly, err = s.appsBoundForPush(ctx, binding, install.InstallationID, ev.Repository, branch, project.ID, isTag)
 		if err != nil {
 			return reconcile.Result{}, err
 		}
@@ -835,6 +846,9 @@ func (s *Service) handleAccountPush(ctx context.Context, body []byte) (reconcile
 		return result, fmt.Errorf("githubd: order dependency admission: %w", err)
 	}
 	selected, accepted := reconcile.ProjectDeploymentSelection(toEnqueue), make(map[string]bool, len(toEnqueue))
+	// refused holds the workloads apid refused for the commit's own files and
+	// their dependents: a retry of this commit cannot admit any of them.
+	refused := make(map[string]bool, len(toEnqueue))
 	var siblingAddresses map[string]map[string]string
 	if deployProject {
 		s.holdPushOverDeployRate(ctx, project, toEnqueue, held)
@@ -862,6 +876,11 @@ func (s *Service) handleAccountPush(ctx context.Context, body []byte) (reconcile
 			appScope = state.DefaultEnvScope
 		} else if blocker := reconcile.ProjectDependencyAdmissionBlocker(app, selected, accepted); blocker != "" {
 			s.Log.Warn("githubd: dependency admission blocked", "app_id", app.ID, "detail", blocker)
+			if reconcile.ProjectDependencyBlockedOnlyByRefused(app, selected, accepted, refused) {
+				refused[strings.ToLower(app.WorkloadName)] = true
+				s.writeRefusedAppCheck(ctx, install.InstallationID, ev.Repository.FullName, ev.After, app, appScope, blocker)
+				continue
+			}
 			if deliveryID != "" {
 				deliveryErrors = append(deliveryErrors, fmt.Errorf("enqueue app %s: %s", app.ID, blocker))
 			}
@@ -943,10 +962,18 @@ func (s *Service) handleAccountPush(ctx context.Context, body []byte) (reconcile
 			ComposeServiceAddresses: projectSiblingAddresses(siblingAddresses, app, appBound[app.ID]),
 		})
 		if err != nil {
+			s.Log.Warn("githubd: enqueue build", "app_id", app.ID, "err", err, "repo", ev.Repository.FullName, "sha", ev.After)
+			// apid refused the commit's own files. No deployment exists, so
+			// no outbox writes this app's check; write it on every delivery
+			// path, and do not retry: the same commit gets the same answer.
+			if reason, ok := githubdgrpc.SourceRejection(err); ok {
+				refused[strings.ToLower(app.WorkloadName)] = true
+				s.writeRefusedAppCheck(ctx, install.InstallationID, ev.Repository.FullName, ev.After, app, appScope, reason)
+				continue
+			}
 			// Direct compatibility callers keep partial-success. Durable
 			// delivery dispatch aggregates the failure after fan-out so
 			// the inbox retries; already-successful apps are idempotent.
-			s.Log.Warn("githubd: enqueue build", "app_id", app.ID, "err", err, "repo", ev.Repository.FullName, "sha", ev.After)
 			if deliveryID == "" && (s.WriteAppCheck != nil || s.WriteScopedAppCheck != nil) {
 				_ = s.writeAppCheck(ctx, install.InstallationID, ev.Repository.FullName, ev.After,
 					app.Slug, appScope, githubdgrpc.CheckPhaseFailed, fmt.Sprintf("Build enqueue failed (scope: %s): %s", appScope, err.Error()))
@@ -985,6 +1012,19 @@ func (s *Service) handleAccountPush(ctx context.Context, body []byte) (reconcile
 		"files", len(changedFiles),
 		"pusher", ev.Pusher.Name)
 	return result, nil
+}
+
+// writeRefusedAppCheck fails the app's check for a push that cannot deploy
+// this commit: apid refused its files, or a dependency's. No deployment
+// exists, so no outbox writes the check; it is written on every delivery path.
+func (s *Service) writeRefusedAppCheck(ctx context.Context, installationID int64, repo, sha string, app state.App, scope, reason string) {
+	if s.WriteAppCheck == nil && s.WriteScopedAppCheck == nil {
+		return
+	}
+	if err := s.writeAppCheck(ctx, installationID, repo, sha, app.Slug, scope, githubdgrpc.CheckPhaseFailed,
+		fmt.Sprintf("Not deployed (scope: %s): %s", scope, reason)); err != nil {
+		s.Log.Warn("githubd: write refused app check", "app_id", app.ID, "err", err)
+	}
 }
 
 // pushBranchHeadIsCurrent reports whether eventSHA still names the remote
@@ -1644,7 +1684,7 @@ func (s *Service) handlePullRequest(ctx context.Context, body []byte) (reconcile
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	return s.dispatchRepositoryAccounts(ctx, ev.Installation.ID, ev.Repository.FullName, func(ctx context.Context, scoped *Service) (reconcile.Result, error) {
+	return s.dispatchRepositoryAccountsForPR(ctx, ev.Installation.ID, ev.Repository.FullName, ev.Number, func(ctx context.Context, scoped *Service) (reconcile.Result, error) {
 		return scoped.handleAccountPullRequest(ctx, body)
 	})
 }
@@ -1660,6 +1700,11 @@ func (s *Service) handleAccountPullRequest(ctx context.Context, body []byte) (re
 	target, err := s.resolvePullRequestTarget(ctx, ev)
 	if err != nil {
 		return reconcile.Result{WasIgnored: IsIgnored(err)}, err
+	}
+	ev.requireRepositoryIdentity = target.repositoryPreview
+	if retry, ok := previewConfigurationRetry(ctx); ok && (target.parent.ID != retry.ParentAppID ||
+		target.parent.AccountID != retry.AccountID || target.previewsOff != "") {
+		return reconcile.Result{WasIgnored: true}, ErrIgnored
 	}
 
 	// D3 fork refusal: short-circuit BEFORE any app creation. Only a bound
@@ -1717,7 +1762,11 @@ func (s *Service) handleAccountPullRequest(ctx context.Context, body []byte) (re
 	var setup *previewSetupError
 	if errors.As(err, &setup) {
 		// Retrying the delivery cannot fix the head; tell the PR and finish.
-		s.reportPreviewSetupFailure(ctx, ev, target, setup.reason)
+		if setup.configurationRecorded {
+			s.publishPreviewSetupFailure(ctx, ev, target, setup.reason)
+		} else {
+			s.reportPreviewSetupFailure(ctx, ev, target, setup.reason)
+		}
 		return reconcile.Result{WasIgnored: true}, ErrIgnored
 	}
 	return result, err
@@ -1732,7 +1781,9 @@ type pullRequestTarget struct {
 	policy  state.GitHubDeployPolicy
 	// siblings are the other apps bound without a project to the parent's
 	// repository and branch; the PR's preview set previews them too.
-	siblings []state.App
+	siblings          []state.App
+	firstPreview      bool
+	repositoryPreview bool
 	// previewsOff, when set, says why previews are off for this PR's
 	// project or account.
 	previewsOff string
@@ -1745,6 +1796,23 @@ type pullRequestTarget struct {
 // the parent app. ErrNoBinding and ErrIgnored complete the delivery without
 // any GitHub write: the repository is not previewed by this account.
 func (s *Service) resolvePullRequestTarget(ctx context.Context, ev PullRequestEvent) (pullRequestTarget, error) {
+	if target, enrolled, err := s.firstGitPreviewTarget(ctx, ev, false); enrolled || err != nil {
+		return target, err
+	}
+	bound, err := s.resolveBoundPullRequestTarget(ctx, ev)
+	trackingOnly := err == nil && state.IsFirstGitTrackingBinding(bound.binding.BindingID) && bound.binding.PreviewsOff && bound.previewsOff != ""
+	if !IsNoBinding(err) && !trackingOnly {
+		return bound, err
+	}
+	// Preview enrollment supplies the private target independently of a
+	// production-only binding, including when closing an existing preview.
+	if target, enrolled, err := s.firstGitPreviewTarget(ctx, ev, true); enrolled || err != nil {
+		return target, err
+	}
+	return bound, err
+}
+
+func (s *Service) resolveBoundPullRequestTarget(ctx context.Context, ev PullRequestEvent) (pullRequestTarget, error) {
 	// 1. Resolve the (repo) binding. PR previews don't branch-
 	//    filter: any PR opened against a bound repo triggers
 	//    preview provisioning for the parent app.
@@ -1828,6 +1896,12 @@ func (s *Service) resolvePullRequestTarget(ctx context.Context, ev PullRequestEv
 			target.parent, target.siblings = members[0], members[1:]
 		}
 	}
+	// A production-only handoff does not own an existing private preview.
+	// Fall through to the separately approved preview enrollment for updates.
+	if appPreviewsOff && binding.PreviewsOff && state.IsFirstGitTrackingBinding(binding.BindingID) && ev.Action != PullRequestActionClosed {
+		return pullRequestTarget{}, ErrNoBinding
+	}
+
 	// A closed PR still tears its preview down when previews are off; any
 	// other event retires the PR's open previews (handlePullRequest).
 	switch {
@@ -1875,6 +1949,7 @@ func (s *Service) pullRequestTargetStillCurrent(ctx context.Context, ev PullRequ
 		return false
 	}
 	return fresh.previewsOff == "" && fresh.parent.ID == target.parent.ID &&
+		fresh.firstPreview == target.firstPreview && fresh.repositoryPreview == target.repositoryPreview &&
 		fresh.binding.InstallID == target.binding.InstallID && strings.EqualFold(fresh.binding.RepoFullName, target.binding.RepoFullName)
 }
 
@@ -1999,7 +2074,20 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 		return reconcile.Result{}, fmt.Errorf("githubd: derive preview slug: %w", err)
 	}
 	closeExpiresAt := time.Time{}
+	productionReviewID := ""
 	if ev.Action == PullRequestActionClosed {
+		if !target.firstPreview && ev.PullRequest.Merged && ev.PullRequest.State == "closed" && target.branchFallback == "" {
+			if reviews, ok := s.Reconcile.Store.(state.PreviewProductionReviewWriter); ok {
+				productionReviewID, err = reviews.RecordPreviewProductionMerge(ctx, state.PreviewProductionMerge{
+					AppID: parentApp.ID, PreviewSlug: previewSlugVal, InstallationID: install.InstallationID,
+					RepositoryID: ev.Repository.ID, Repository: ev.Repository.FullName, PRNumber: ev.Number,
+					Branch: ev.PullRequest.Base.Ref, HeadSHA: ev.PullRequest.HeadSHA, MergeSHA: ev.PullRequest.MergeCommitSHA,
+				})
+				if err != nil && !errors.Is(err, state.ErrNotFound) {
+					return reconcile.Result{}, fmt.Errorf("githubd: retain preview production review: %w", err)
+				}
+			}
+		}
 		closeExpiresAt = time.Now().Add(state.PRPreviewClosedGrace)
 		if closeErr := s.closePRDependencies(ctx, parentApp, install.InstallationID, ev.Repository.FullName, ev.Number, closeExpiresAt); closeErr != nil {
 			return reconcile.Result{}, fmt.Errorf("githubd: close PR preview siblings: %w", closeErr)
@@ -2074,6 +2162,10 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 		PreviewExpiresAt:    &expiresAt,
 	}
 	previewApp = withParentAccessGates(applyGitHubRootPolicy(previewApp, policy), parentApp)
+	if target.firstPreview {
+		previewApp.Visibility = api.AppVisibilityInternal
+		previewApp.PreviewPrivate = true
+	}
 	// Resolve the account server-side so the separate, bounded PR-preview
 	// allowance comes from the plan table, including dependency previews. It
 	// is the account that owns the project's resources, as for a project
@@ -2139,6 +2231,9 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 			// other apps bound to the branch join the PR's preview set.
 			dependencies = target.siblings
 		}
+		if _, retry := previewConfigurationRetry(ctx); retry && len(dependencies) != 0 {
+			return reconcile.Result{WasIgnored: true}, ErrIgnored
+		}
 		workloads = make(map[string]reposcan.Workload, len(scan.Workloads))
 		available = make(map[string]struct{}, len(scan.Workloads))
 		for _, workload := range scan.Workloads {
@@ -2162,6 +2257,10 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 		// A push rebuilds only the services whose files changed; the others
 		// keep serving their build (ADR-20261108150000).
 		keep = s.previewUnchangedServices(ctx, ev, install.InstallationID, policy, previewed, workloads)
+		if policy.PreviewBrowserSpec != "" && target.branchFallback == "" && len(keep) == len(previewed) {
+			// A spec-only change still needs one deployment event at the new head.
+			delete(keep, strings.ToLower(parentApp.WorkloadName))
+		}
 		if shortfall == "" {
 			shortfall = s.previewDeployShortfall(ctx, account, len(previewed)-len(keep))
 		}
@@ -2331,6 +2430,10 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 			status, detail = "closed", previewCommentClosed
 		}
 		body := previewCommentBody(marker, previewSlugVal, previewURL, ev.PullRequest.HeadSHA, status, detail)
+		if productionReviewID != "" {
+			body += "\n\n[Follow this pull request into production](https://" + PlatformDomain() +
+				api.PreviewProductionReviewPath(parentApp.Slug, productionReviewID) + ")"
+		}
 		if werr := s.writePreviewComment(ctx, install.InstallationID, ev.Repository.FullName,
 			ev.Number, marker, body); werr != nil {
 			s.Log.Warn("githubd: upsert preview status comment", "err", werr,
@@ -2458,6 +2561,9 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 				}
 				return result, fmt.Errorf("githubd: preview verification contract for %q: %w", preview.WorkloadName, contractErr)
 			}
+			if err := s.recheckPreviewConfigurationRetry(ctx, ev, target, preview.ID); err != nil {
+				return result, err
+			}
 			build, enqueueErr := s.Enqueuer.Enqueue(ctx, BuildSpec{
 				App:          preview,
 				DeliveryID:   webhookDeliveryID(ctx),
@@ -2474,6 +2580,16 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 				EventKind:    githubdpb.EnqueueBuildEventKind_EVENT_KIND_PULL_REQUEST,
 			})
 			if enqueueErr != nil {
+				if phase, summary, ok := previewConfigurationRefusal(enqueueErr); ok {
+					if phase == api.PreviewConfigurationProvisioning {
+						if err := s.writePreviewCheck(ctx, install.InstallationID, ev.Repository.FullName, ev.PullRequest.HeadSHA,
+							githubdgrpc.CheckPhaseBuilding, previewURL, summary); err != nil {
+							s.Log.Warn("githubd: write provisioning preview check", "err", err)
+						}
+					} else {
+						return result, &previewSetupError{reason: summary, configurationRecorded: true}
+					}
+				}
 				if setup := enqueueSetupFailure(preview.WorkloadName, enqueueErr); setup != nil {
 					return result, setup
 				}

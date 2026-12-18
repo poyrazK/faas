@@ -6,10 +6,10 @@ from uuid import uuid4
 
 import httpx
 
-from faas_sdk import JobContext
-from faas_sdk._typed_jobs import JobCheckpoint, JobItemOutcome, JobProgress
-from faas_sdk.job_runtime import JobContract, job_bytes, job_hash, prepare_job_input
-from faas_sdk.preview import (
+from gregale import JobContext
+from gregale._typed_jobs import JobCheckpoint, JobItemOutcome, JobProgress
+from gregale.job_runtime import JobContract, job_bytes, job_hash, prepare_job_input
+from gregale.preview import (
     CompensationActor,
     CompensationCommand,
     CompensationSourceStage,
@@ -19,10 +19,10 @@ from faas_sdk.preview import (
     PipelineScope,
     PipelineToolReceipt,
 )
-from faas_sdk.preview._pipeline_compensation_protocol import SQL
-from faas_sdk.preview.pipeline_compensation_state import compensation_contracts
-from faas_sdk.preview.pipeline_gates import PipelineGateRecord
-from faas_sdk.workflows import run_workflow_invocation
+from gregale.preview._pipeline_compensation_protocol import SQL
+from gregale.preview.pipeline_compensation_state import compensation_contracts
+from gregale.preview.pipeline_gates import PipelineGateRecord
+from gregale.workflows import run_workflow_invocation
 
 ROOT = Path(__file__).resolve().parents[1] / "request-contracts"
 if not ROOT.exists():

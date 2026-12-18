@@ -10,8 +10,8 @@ when creating the API, and use verified JWT claims in database policies.
 4. Replay the scenarios after policy, membership or function-body changes.
 
 Generated type compatibility does not prove policy or function-body compatibility.
-Use the [local inspector's guided checks](../data-api.md#guided-rls-checks-from-a-saved-relationship-view)
-and [hosted authorization replay](../data-api.md#replay-authorization-scenarios-against-a-hosted-api).
+Use the [local inspector's guided checks](../data-api-reference.md#guided-rls-checks-from-a-saved-relationship-view)
+and [hosted authorization replay](../data-api-reference.md#replay-authorization-scenarios-against-a-hosted-api).
 
 Anonymous access requires an explicit public-read or public-RPC allowlist.
 Server keys stay in trusted backends and can have narrower permissions. Do not
@@ -23,6 +23,6 @@ closes affected subscriptions before another result is forwarded. This is not
 a global instantaneous revocation guarantee: old nodes and delayed endpoint
 propagation require rollout and operational verification.
 
-See the [RLS reference](../data-api.md#row-level-security-is-required),
-[server-key permissions](../data-api.md#restrict-what-a-server-key-can-do), and
-[authorization lifecycle checks](../data-api.md#authorization-lifecycle-checkpoints).
+See the [RLS reference](../data-api-reference.md#row-level-security-is-required),
+[server-key permissions](../data-api-reference.md#restrict-what-a-server-key-can-do), and
+[authorization lifecycle checks](../data-api-reference.md#authorization-lifecycle-checkpoints).

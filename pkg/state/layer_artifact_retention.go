@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/storagekey"
+
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -156,7 +158,7 @@ func (m *MemStore) rollbackWindowRetainsDeploymentLocked(d Deployment) bool {
 }
 
 func (m *MemStore) layerArtifactReferencedLocked(key string) bool {
-	if m.projectRollbackProtectsArtifactLocked(key) || m.projectRollbackUndoHoldsArtifactLocked(key) {
+	if m.appRollbackProtectsArtifactLocked(key) || m.projectRollbackProtectsArtifactLocked(key) || m.projectRollbackUndoHoldsArtifactLocked(key) {
 		return true
 	}
 	for id, root := range m.sourceBuildRootfs {
@@ -216,7 +218,7 @@ func (m *MemStore) ClaimLayerArtifactDeletion(_ context.Context, key string) (La
 	if row.State == LayerArtifactDeleting {
 		return row.LayerArtifactDeletion, true, nil
 	}
-	if m.layerArtifactReferencedLocked(key) {
+	if m.layerArtifactReferencedLocked(key) || m.jobLayerArtifactReferencedLocked(key) {
 		row = layerArtifactRetentionRecord{LayerArtifactDeletion: LayerArtifactDeletion{StorageKey: key, State: LayerArtifactRetained}, deleteRequested: true}
 		m.layerArtifactRetention[key] = row
 		return row.LayerArtifactDeletion, false, nil
@@ -224,6 +226,17 @@ func (m *MemStore) ClaimLayerArtifactDeletion(_ context.Context, key string) (La
 	row = layerArtifactRetentionRecord{LayerArtifactDeletion: LayerArtifactDeletion{StorageKey: key, DeletionID: uuid.NewString(), State: LayerArtifactDeleting}, deleteRequested: true}
 	m.layerArtifactRetention[key] = row
 	return row.LayerArtifactDeletion, true, nil
+}
+
+func (m *MemStore) jobLayerArtifactReferencedLocked(key string) bool {
+	jobID, ok := storagekey.JobLayerJobID(key)
+	if !ok {
+		return false
+	}
+	job, live := m.jobs[jobID]
+	return (live && job.Status != "deleted" && (job.ImageStorageKey == key ||
+		(job.ImageMaterializationStatus != "ready" && job.ImageMaterializationStatus != "failed"))) ||
+		m.operationJobImageRetainedLocked(key)
 }
 
 func (m *MemStore) CompleteLayerArtifactDeletion(_ context.Context, claim LayerArtifactDeletion) error {

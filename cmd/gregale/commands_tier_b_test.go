@@ -278,14 +278,16 @@ func TestTierB_SecretsAuditPaginatesAndRedactsCiphertext(t *testing.T) {
 	}
 }
 
-func TestTierB_SecretsAuditRequiresAgeThreshold(t *testing.T) {
+// Without --older-than the audit reports from rotation policies
+// (ADR-20261205144951 §3) instead of refusing.
+func TestTierB_SecretsAuditWithoutThresholdReadsRotationReport(t *testing.T) {
 	resetJSONOut(t)
-	api := authedFakeAPI(t, `{"secrets":[],"next_before":""}`, http.StatusOK)
-	if code := secretsAudit(nil); code != 1 {
-		t.Fatalf("secretsAudit without threshold = %d, want 1", code)
+	api := authedFakeAPI(t, `{"items":[],"overdue":0,"due_soon":0}`, http.StatusOK)
+	if code := secretsAudit(nil); code != 0 {
+		t.Fatalf("secretsAudit without threshold = %d, want 0", code)
 	}
-	if api.sawMethod != "" {
-		t.Fatalf("audit without threshold made an API request: %s %s", api.sawMethod, api.sawPath)
+	if api.sawMethod != http.MethodGet || api.sawPath != "/v1/secrets/rotation" {
+		t.Fatalf("audit without threshold requested %s %s, want GET /v1/secrets/rotation", api.sawMethod, api.sawPath)
 	}
 }
 

@@ -12,6 +12,47 @@ The [2026-11-14 verification](evidence/20261114-run-release-preflight/README.md)
 records the Linux build, race regressions, lint and direct CLI checks on the
 internal node, including the expected production-preflight hold.
 
+## Code-runs preview gate (legacy producer, ADR-171 amendment 4)
+
+Production compute runs native process recovery off, adopts running VMs and
+keeps prepared networks, so code runs use the legacy template producer and
+`run-release preflight` below does not apply to them: it accepts only the
+native profile. The preview gate is release-mode `template-clones` evidence.
+
+1. From a compute node, copy the release files it runs into one directory as
+   regular files, read-only: `/opt/faas/releases/<commit>/bin/{vmmd,
+   vmmd-jail-helper,init}`, the kernel named by `release.kernel_digest`
+   (`/srv/fc/base/vmlinux-<version>`) as `vmlinux`, the release Firecracker
+   (`bin/firecracker-vmm`) as `firecracker`, the installed `jailer`, and the
+   signed runner base of every offered runtime as
+   `runner-{node22,node24,python312,python313}-amd64.ext4`. Bases are
+   generation-addressed: take the generation whose digest the release
+   signed (`base/generations/<gen>/runner-<runtime>-amd64.ext4`, cached under
+   `/srv/fc/cache`), not the plain `base/runner-<runtime>-amd64.ext4` key.
+2. On the acceptance host, from an archive of the release commit, run
+   `scripts/ci/run-run-lifecycle-acceptance.sh` with
+   `FAAS_RUN_LIFECYCLE_COHORT=template-clones`,
+   `FAAS_RUN_LIFECYCLE_RELEASE_DIR=<dir>` and `FAAS_TEST_KERNEL=<dir>/vmlinux`.
+   It must exit 0: every template/clone and warm/OOM scenario and one cold
+   boot per runtime on its own release base (`TestSourceRuntimeBasesMetal`)
+   pass, both leakchecks are clean, and `report.json` names the release
+   commit and has `release_binaries: true`.
+3. Check that the cohort ran the release bytes:
+
+   ```sh
+   for f in vmmd vmmd-jail-helper init vmlinux firecracker jailer runner-{node22,node24,python312,python313}-amd64.ext4; do
+     grep -q "$(sha256sum "$DIR/$f" | cut -d' ' -f1)" "$EVIDENCE/artifacts.sha256" || echo "not tested: $f"
+   done
+   ```
+
+   No output means every release file was tested.
+4. With the owner's approval, set `faas_code_runs_enabled` with
+   `faas_execution_template_account_id` and `faas_execution_template_shapes`,
+   converge, then run `TestDisposableCodeRuns` against production.
+
+The native preflight below stays the gate for turning on native process
+recovery on compute nodes.
+
 ## Build the reviewed plan
 
 Obtain candidate and rollback binaries through the normal signed release
@@ -64,6 +105,60 @@ Generate a draft using the actual release paths and qualified source commit:
   --acceptance /var/lib/faas/run-release/native-summary.json \
   > /var/lib/faas/run-release/plan.json
 ```
+
+**Code-runs preview exception (ADR-171 amendment 1).** Until bare-metal
+qualification exists, the code-runs preview may use a reviewed native-recovery
+summary recorded on a nested-KVM host. Add `--evidence-policy
+preview-virtualized` to `prepare`; the plan records it and the preflight result
+carries a passing `evidence_policy` check marked `PREVIEW EXCEPTION`. Only
+`bare_metal_host`, `p0_3_complete`, `runtime_release_eligibility` and the
+evidence host's `virtualization` are relaxed; the summary must still pass
+functionally on KVM and match the source commit, every release pin, all
+required scenarios, the leak exits and the ledger counts, and the **target**
+node must still be bare metal. Beta or GA requires a plan without the policy.
+
+Build that preview summary with `scripts/ci/run-native-summary.py` from the
+passing `native-recovery` cohort directory and the exact release files the
+plan will pin:
+
+```sh
+python3 scripts/ci/run-native-summary.py "$EVIDENCE" \
+  --artifact vmmd=/opt/faas/candidate/vmmd \
+  --artifact kernel=/srv/fc/base/vmlinux \
+  --artifact base=/srv/fc/base/runner-node24-amd64.ext4 \
+  --artifact guest_executor=/opt/faas/candidate/guest-init \
+  --artifact firecracker=/opt/firecracker/firecracker \
+  --artifact jailer=/opt/firecracker/jailer \
+  --artifact jail_helper=/opt/faas/candidate/vmmd-jail-helper \
+  > /var/lib/faas/run-release/native-summary.json
+```
+
+It counts only what the cohort logged after its assertions passed (one
+settlement witness per fixture, KVM-only wake witnesses, post-crash
+leakchecks), checks that the logs are the bytes the functional verdict hashed,
+and refuses any artifact whose SHA-256 is not in the cohort's
+`artifacts.sha256`. It always writes `bare_metal_host` from the observed host
+and `p0_3_complete`/`runtime_release_eligibility` as false, so the summary
+passes only a preview-virtualized plan. Because the release pins must be the
+tested bytes, run the cohort against the candidate release's binaries, guest
+init and the node's runtime base, not a source build. Review the JSON before
+`prepare`.
+
+Release mode (ADR-171 amendment 3): copy the release's `vmmd`,
+`vmmd-jail-helper`, `init`, `vmlinux`, `runner-node24-amd64.ext4` (the
+signed generation the nodes use, not the plain S3 key), `firecracker` and
+`jailer` into one directory as regular files, and run the cohort from the
+release's source commit with `FAAS_RUN_LIFECYCLE_RELEASE_DIR=<dir>` and
+`FAAS_TEST_KERNEL=<dir>/vmlinux`. The runner puts that Firecracker and jailer
+first on its own `PATH` and refuses to start if they are not the binaries it
+runs. The matrix then runs on the
+release vmmd; the six capture-checkpoint scenarios skip there and run in a
+second pass on a `metal`-tagged vmmd built from the same commit. The summary
+gains a `fault_injection` section with that build's hash and its own counts.
+preflight takes checkpoint scenarios only from it and everything else only
+from the release section, refuses a fault-injection vmmd equal to the
+candidate, and expects 22 release-binary runs (six native) plus 11
+fault-injection runs with five post-crash leakchecks.
 
 `prepare` hashes files and emits JSON. It does not approve artifacts, execute
 the referenced rollback binary or attest qualification. Review the paths,

@@ -6,6 +6,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/bindings"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -55,12 +56,20 @@ func (s *server) putQueueBindingReleasePolicy(w http.ResponseWriter, r *http.Req
 
 func (s *server) putBindingReleasePolicyWithRequirements(w http.ResponseWriter, r *http.Request, acct state.Account, route string) {
 	var request api.SetBindingReleasePolicyRequest
-	if err := decodeJSONSized(r, &request, api.RoutePolicyRequestMaxBytes); err != nil {
+	maxBytes := int64(api.RoutePolicyRequestMaxBytes)
+	if route != "base" {
+		maxBytes = api.BindingVerificationRunRestoreRequestMaxBytes
+	}
+	if err := decodeJSONSized(r, &request, maxBytes); err != nil {
 		api.WriteProblem(w, api.ErrValidation("invalid binding release policy request"))
 		return
 	}
 	if err := api.ValidateBindingReleasePolicyRequest(request); err != nil {
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	}
+	if len(request.EnvironmentObjectStorageProbes) > 0 && !middleware.HasScope(r, api.ScopesStorageManageSurface...) {
+		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Storage probe approval unavailable", "Storage management access is required to approve environment probes."))
 		return
 	}
 	app, store, scope, ok := s.bindingReleasePolicyTarget(w, r, acct)

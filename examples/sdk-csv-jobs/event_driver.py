@@ -13,7 +13,7 @@ from typing import Any
 
 import psycopg
 from event_pipeline import ImportRecord, csv_event_pipeline
-from faas_sdk.preview import (
+from gregale.preview import (
     QueryToolError,
     QueryMCPError,
     CompensationError,
@@ -26,7 +26,7 @@ from faas_sdk.preview import (
     PostgresEventPipelineStore,
     StripeWebhookError,
 )
-from faas_sdk.preview.event_consumer_transactions import (
+from gregale.preview.event_consumer_transactions import (
     EventConsumerRequest,
     event_consumer_request_from_headers,
 )

@@ -236,6 +236,30 @@ vmmd's switch and the session path do not change.
    - check a web session leaves through the proxy and its connection appears in the log;
    - drop `sandbox_node_egress` from the manifest.
 
+### N5. Amendment 2026-12-07: a gateway on every compute node (`per_node`)
+
+**Owner decision (2026-12-06):** no separate sandbox nodes; apps and sandbox sessions share compute nodes. So every compute node can host sessions, and N1's "only the named node is a client" would leave every other node's web sessions without the proxy.
+
+- `egress.agent_gateway.per_node: true` places N1's gateway on every compute host, each in its own `faas-agentgw` namespace. It and `node` exclude each other.
+- Each gateway serves only its own node's slice of the tunnel (§2): its one WireGuard peer is the host's `wg-agent`, and agentproxyd takes registrations only from that slice. The tunnel addresses repeat on every node (the gateway is `10.78.0.1` everywhere), which is safe because each tunnel is local to its host.
+- Each node's agent traffic leaves from that node's own address. The connection log stays per node, in each node's `agentproxyd` journal namespace.
+- Per-domain fleet caps (§4) become per-node caps: N gateways allow N times a domain's cap. Accepted while there are two compute nodes. A dedicated gateway host (N3) restores fleet-wide caps.
+- Moving to a dedicated host is still N3: replace `per_node` with the gateway host's fields.
+
+### N6. Amendment 2026-12-07: watching the gateways on compute nodes
+
+**Context.** The scrape jobs and alerts of A3 reach gateway hosts over `wg-obs`. A gateway on a compute node (N1, N5) serves `agentproxyd`'s metrics inside its namespace, on the uplink address `10.79.255.6`, which is the same on every node. Nothing scraped it, and nothing alerted when the namespace's units stopped. Since agents fail closed, an unwatched gateway is a silent outage of every web and registries session on its node.
+
+- **A relay on the host.** `faas-agentgw-metrics.socket` listens on `9473` (`daemonunitspec.AgentProxydNodeMetricsPort`) in the host's namespace, and `systemd-socket-proxyd` hands each scrape to `10.79.255.6:9473` over the uplink veth. It carries metrics only. The node's firewall opens `9473` to the control-plane addresses only, while the node runs the gateway with its proxy. The role installs it with the proxy and removes it with the gateway.
+- **Discovery.** apid serves `/v1/internal/metrics/agentproxyd-node-targets` from the active compute registry, like the other compute daemons. Its targets carry `job="agentproxyd"`, the gateway hosts' job. Prometheus copies each target's `node` to `gateway`, so `FaasAgentProxyDown`, `FaasAgentEgressRefusalSpike` and `FaasAgentEgressUnregisteredRefusals` cover node gateways unchanged.
+- **Only nodes with a gateway.** The manifest renders `faas_agentproxyd_node_scrape` and a regex of node names on the control plane: every compute-only host of the manifest with `per_node`, the named one with `node`. Prometheus keeps only those targets, so a registry node without a gateway is never scraped.
+- **A rollout does not page.** The control plane converges before the nodes, so it scrapes a node before `node_join` gives it the relay and the firewall rule. `FaasAgentProxyDown` counts a node's target only once the node reports `faas-agentgw-metrics.socket` (`and on(node)` its systemd unit state); a gateway host's targets, which have no `node` label, count as before.
+- **The relay does not depend on the proxy.** Stopping `agentproxyd` leaves the relay up, so a stopped proxy shows as `FaasAgentProxyDown` alone. A stopped relay shows as `FaasAgentProxyMetricsRelayDown` (2 minutes) before `FaasAgentProxyDown` (3 minutes).
+- **New alerts:**
+  - `FaasAgentNodeGatewayDown` (page): `faas-agentgw-netns`, `-firewall` or `-wg` not active for 3 minutes, from node_exporter's systemd collector.
+  - `FaasAgentProxyMetricsRelayDown` (warn): the relay socket not active for 2 minutes, so `FaasAgentProxyDown` fires whatever the proxy's state.
+- The connection log is unchanged: it stays in each node's `agentproxyd` journal namespace (N5).
+
 ## Rejected alternatives
 
 - **A dedicated gateway host now.** That is the stronger isolation, and the owner chose speed. It remains a manifest change.

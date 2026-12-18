@@ -106,6 +106,12 @@ func (s *server) listSavedInsights(w http.ResponseWriter, r *http.Request, acct 
 }
 
 func (s *server) createSavedInsight(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	// The plan refusal comes before the platform flag: after the beta flip
+	// saved_insights is off for Free by its plan rule, and Free must get 402
+	// plan_feature_gated, not "an operator releases saved insights".
+	if !analyticsPlanAllows(w, acct) {
+		return
+	}
 	sc, store, ok := s.savedInsightScope(w, r, acct)
 	if !ok {
 		return

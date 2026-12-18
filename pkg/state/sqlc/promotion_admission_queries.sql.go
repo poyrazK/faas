@@ -26,6 +26,22 @@ func (q *Queries) AuthorizePromotionQueueDispatch(ctx context.Context, db DBTX, 
 	return err
 }
 
+const authorizePromotionWriterDispatch = `-- name: AuthorizePromotionWriterDispatch :exec
+SELECT set_config('faas.promotion_writer_dispatch',
+  $1::text || ':' || $2::bigint::text || ':' || $3::text,true)
+`
+
+type AuthorizePromotionWriterDispatchParams struct {
+	PromotionID string
+	Generation  int64
+	LeaseToken  string
+}
+
+func (q *Queries) AuthorizePromotionWriterDispatch(ctx context.Context, db DBTX, arg AuthorizePromotionWriterDispatchParams) error {
+	_, err := db.Exec(ctx, authorizePromotionWriterDispatch, arg.PromotionID, arg.Generation, arg.LeaseToken)
+	return err
+}
+
 const consumePromotionAdmissionApproval = `-- name: ConsumePromotionAdmissionApproval :one
 UPDATE project_environment_approvals SET consumed_at=clock_timestamp()
 WHERE account_id=$1::text::uuid AND project_slug=$2::text
@@ -59,6 +75,21 @@ func (q *Queries) ConsumePromotionAdmissionApproval(ctx context.Context, db DBTX
 	var i ConsumePromotionAdmissionApprovalRow
 	err := row.Scan(&i.ID, &i.TokenKind, &i.ConsumedAt)
 	return i, err
+}
+
+const insertPromotionWriterEvidence = `-- name: InsertPromotionWriterEvidence :exec
+INSERT INTO project_environment_promotion_writer_evidence (promotion_id, payload)
+VALUES ($1::text::uuid, $2::jsonb)
+`
+
+type InsertPromotionWriterEvidenceParams struct {
+	PromotionID string
+	Payload     []byte
+}
+
+func (q *Queries) InsertPromotionWriterEvidence(ctx context.Context, db DBTX, arg InsertPromotionWriterEvidenceParams) error {
+	_, err := db.Exec(ctx, insertPromotionWriterEvidence, arg.PromotionID, arg.Payload)
+	return err
 }
 
 const lockPromotionAdmission = `-- name: LockPromotionAdmission :exec
@@ -105,4 +136,43 @@ func (q *Queries) ReadPromotionAdmissionCounts(ctx context.Context, db DBTX, arg
 		&i.Older,
 	)
 	return i, err
+}
+
+const readPromotionWriterEvidence = `-- name: ReadPromotionWriterEvidence :one
+SELECT e.payload FROM project_environment_promotion_writer_evidence e
+JOIN project_environment_promotions p ON p.id = e.promotion_id
+WHERE p.id = $1::text::uuid
+  AND p.account_id = $2::text::uuid AND p.project_id = $3::text::uuid
+`
+
+type ReadPromotionWriterEvidenceParams struct {
+	PromotionID string
+	AccountID   string
+	ProjectID   string
+}
+
+func (q *Queries) ReadPromotionWriterEvidence(ctx context.Context, db DBTX, arg ReadPromotionWriterEvidenceParams) ([]byte, error) {
+	row := db.QueryRow(ctx, readPromotionWriterEvidence, arg.PromotionID, arg.AccountID, arg.ProjectID)
+	var payload []byte
+	err := row.Scan(&payload)
+	return payload, err
+}
+
+const savePromotionWriterDispatch = `-- name: SavePromotionWriterDispatch :execrows
+UPDATE project_environment_promotion_writer_evidence
+SET payload = jsonb_set(payload, '{receipt,dispatch}', $1::jsonb)
+WHERE promotion_id = $2::text::uuid
+`
+
+type SavePromotionWriterDispatchParams struct {
+	Observation []byte
+	PromotionID string
+}
+
+func (q *Queries) SavePromotionWriterDispatch(ctx context.Context, db DBTX, arg SavePromotionWriterDispatchParams) (int64, error) {
+	result, err := db.Exec(ctx, savePromotionWriterDispatch, arg.Observation, arg.PromotionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

@@ -34,7 +34,7 @@ func (s Service) Check(w http.ResponseWriter, r *http.Request, account state.Acc
 		return
 	}
 	deploymentID := r.PathValue("deployment")
-	if r.URL.RawQuery != "" || request.Validate() != nil || !api.ValidDeploymentResponseCheckID(deploymentID) {
+	if r.URL.RawQuery != "" || request.Method != "" || request.Trace || request.Validate() != nil || !api.ValidDeploymentResponseCheckID(deploymentID) {
 		api.WriteProblem(w, api.ErrValidation("a valid deployment, pinned identities, explicit scope, and app-relative GET path are required; query parameters are not supported"))
 		return
 	}
@@ -42,33 +42,47 @@ func (s Service) Check(w http.ResponseWriter, r *http.Request, account state.Acc
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "App not found", "the app does not match the selected identity"))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), api.DeploymentResponseCheckTimeout)
-	defer cancel()
-	if !s.checkTarget(w, ctx, request, deploymentID) {
-		return
-	}
-	result, err := s.forward(ctx, app.Slug, deploymentID, request)
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("deployment response check is unavailable; retry the same deployment"))
-		return
-	}
-	if !s.checkTarget(w, ctx, request, deploymentID) {
+	result, problem := s.Probe(r.Context(), app.Slug, deploymentID, request)
+	if problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, result)
 }
 
-func (s Service) checkTarget(w http.ResponseWriter, ctx context.Context, request api.DeploymentResponseCheckRequest, deploymentID string) bool {
+// Probe checks one already authorized deployment through the gateway.
+func (s Service) Probe(ctx context.Context, slug, deploymentID string, request api.DeploymentResponseCheckRequest) (api.DeploymentResponseCheckResult, *api.Problem) {
+	ctx, cancel := context.WithTimeout(ctx, api.DeploymentResponseCheckTimeout)
+	defer cancel()
+	if problem := s.checkTarget(ctx, request, deploymentID); problem != nil {
+		return api.DeploymentResponseCheckResult{}, problem
+	}
+	result, err := s.forward(ctx, slug, deploymentID, request)
+	if errors.Is(err, state.ErrConflict) {
+		return api.DeploymentResponseCheckResult{}, targetUnavailable()
+	}
+	if err != nil {
+		return api.DeploymentResponseCheckResult{}, api.ErrCapacity("deployment response check is unavailable; retry the same deployment")
+	}
+	if problem := s.checkTarget(ctx, request, deploymentID); problem != nil {
+		return api.DeploymentResponseCheckResult{}, problem
+	}
+	return result, nil
+}
+
+func (s Service) checkTarget(ctx context.Context, request api.DeploymentResponseCheckRequest, deploymentID string) *api.Problem {
 	_, _, err := deploymentcheck.Resolve(ctx, s.Store, request, deploymentID)
 	if err == nil {
-		return true
+		return nil
 	}
 	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "deployment_check_target_changed", "Deployment target unavailable", "the deployment or its environment no longer matches the selected target"))
-	} else {
-		api.WriteProblem(w, api.ErrCapacity("could not verify deployment response-check identity"))
+		return targetUnavailable()
 	}
-	return false
+	return api.ErrCapacity("could not verify deployment response-check identity")
+}
+
+func targetUnavailable() *api.Problem {
+	return api.NewProblem(http.StatusConflict, "deployment_check_target_changed", "Deployment target unavailable", "the deployment or its environment no longer matches the selected target")
 }
 
 func (s Service) forward(ctx context.Context, slug, deploymentID string, request api.DeploymentResponseCheckRequest) (api.DeploymentResponseCheckResult, error) {
@@ -96,6 +110,9 @@ func (s Service) forward(ctx context.Context, slug, deploymentID string, request
 		return result, err
 	}
 	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode == http.StatusConflict {
+		return result, state.ErrConflict
+	}
 	if response.StatusCode != http.StatusOK {
 		return result, errors.New("gateway check unavailable")
 	}

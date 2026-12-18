@@ -23,6 +23,12 @@ const (
 	// but prefix-disjoint so the two validators don't cross-match.
 	// The middleware dispatches on prefix in pkg/auth/middleware.
 	APIKeyOIDCKeyPrefix = "fp_oidc_"
+	// AgentRunTokenPrefix marks a keyless CI run token: an hour's bearer a
+	// GitHub Actions run exchanged its OIDC token for, which acts as one
+	// agent key (ADR-20261211105719). Prefix-disjoint from
+	// APIKeyOIDCKeyPrefix, so an apid that predates run tokens never
+	// mistakes one for a deploy bearer.
+	AgentRunTokenPrefix = "fp_run_"
 	// DeployTokenPrefix marks long-lived credentials scoped to one app.
 	// Keeping a distinct, registered prefix lets secret scanners identify
 	// leaked CI credentials without confusing them with account keys.
@@ -115,6 +121,18 @@ func GenerateOIDCKey() (plaintext string, hash []byte, err error) {
 		return "", nil, fmt.Errorf("api: generate OIDC key: %w", err)
 	}
 	plaintext = APIKeyOIDCKeyPrefix + hex.EncodeToString(buf)
+	sum := sha256.Sum256([]byte(plaintext))
+	return plaintext, sum[:], nil
+}
+
+// GenerateAgentRunToken mints a keyless CI run token (ADR-20261211105719)
+// with GenerateOIDCKey's entropy. The store keeps only its hash.
+func GenerateAgentRunToken() (plaintext string, hash []byte, err error) {
+	buf := make([]byte, apiKeyRandomBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", nil, fmt.Errorf("api: generate agent run token: %w", err)
+	}
+	plaintext = AgentRunTokenPrefix + hex.EncodeToString(buf)
 	sum := sha256.Sum256([]byte(plaintext))
 	return plaintext, sum[:], nil
 }
@@ -255,6 +273,17 @@ func ValidOIDCKeyFormat(s string) bool {
 	return err == nil
 }
 
+// ValidAgentRunTokenFormat reports whether s looks like a keyless CI run
+// token (ADR-20261211105719).
+func ValidAgentRunTokenFormat(s string) bool {
+	body, ok := strings.CutPrefix(s, AgentRunTokenPrefix)
+	if !ok || len(body) != apiKeyRandomBytes*2 {
+		return false
+	}
+	_, err := hex.DecodeString(body)
+	return err == nil
+}
+
 // ValidDeployTokenFormat reports whether s has the registered deploy-token
 // shape. It is a cheap prefix/hex check performed before a database lookup.
 func ValidDeployTokenFormat(s string) bool {
@@ -360,6 +389,11 @@ const (
 	// without granting deployment or secret-management permissions.
 	ScopeRunsRead  = "runs:read"
 	ScopeRunsWrite = "runs:write"
+	// Sandbox credentials let an agent use sandbox sessions and their
+	// account kit without deploy authority (ADR-20261208082038);
+	// sandboxes:write includes reads.
+	ScopeSandboxesRead  = "sandboxes:read"
+	ScopeSandboxesWrite = "sandboxes:write"
 	// Issue #395 / ADR-045: env:read scopes the GET endpoint;
 	// env:write scopes PUT/DELETE. Distinct codes from secrets:* so
 	// the secret-quota bypass argument is closed — a customer can't
@@ -439,9 +473,16 @@ const (
 	// stored key (ADR-20261102203228). It is not in validScopes: no API key
 	// carries it.
 	ScopePreviewsRead = "previews:read"
+	// ScopePreviewsVerify is issued only by OIDC and binds to a single PR preview app.
+	ScopePreviewsVerify = "previews:verify"
+	// ScopePreviewsRequest is minted only in an app-bound agent token.
+	ScopePreviewsRequest = "previews:request"
 	// ScopeLogsWindowRead is issued only to an app-bound OIDC bearer. It
 	// permits one bounded runtime-log query, never tails or other read APIs.
 	ScopeLogsWindowRead = "logs_window:read"
+	// ScopeLogsRead is minted only as the sole scope of an app-bound token.
+	// It is not in the account-key scope vocabulary.
+	ScopeLogsRead = "logs:read"
 	// Reserved for synthetic principals backed by platform_tenant_access_tokens.
 	// They are deliberately excluded from validScopes and cannot be minted as
 	// account-wide API-key scopes.
@@ -475,6 +516,8 @@ var validScopes = map[string]struct{}{
 	ScopeUsageRead:                  {},
 	ScopeRunsRead:                   {},
 	ScopeRunsWrite:                  {},
+	ScopeSandboxesRead:              {},
+	ScopeSandboxesWrite:             {},
 	ScopeEnvRead:                    {},
 	ScopeEnvWrite:                   {},
 	ScopeRegistryCredentialsRead:    {},
@@ -586,6 +629,12 @@ var (
 	// ScopesRunsWriteSurface retains deploy:write compatibility and allows a
 	// purpose-built runs:write key to submit or cancel disposable executions.
 	ScopesRunsWriteSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeRunsWrite}
+
+	// ScopesSandboxesReadSurface and ScopesSandboxesWriteSurface are the
+	// sandbox session routes and their account kit (ADR-20261208082038).
+	// They keep apps:read and deploy:write compatibility.
+	ScopesSandboxesReadSurface  = []string{ScopeAdmin, ScopeAppsRead, ScopeSandboxesRead, ScopeSandboxesWrite}
+	ScopesSandboxesWriteSurface = []string{ScopeAdmin, ScopeDeployWrite, ScopeSandboxesWrite}
 
 	// ScopesDeploymentReadSurface: read one deployment by opaque ID.
 	// deploy:write is admitted so a least-privilege CI token can poll the

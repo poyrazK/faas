@@ -1535,3 +1535,18 @@ func SetCompletionRetryDelays(t *testing.T, delays ...time.Duration) {
 	completionRetryDelays = delays
 	t.Cleanup(func() { completionRetryDelays = previous })
 }
+
+// SetNodeLocalColdFallback makes restores fall back to a cold boot for this
+// node's reasons, which keep the snapshot live for other nodes.
+func (f *fakeVMM) SetNodeLocalColdFallback() {
+	f.forceColdFallback = true
+	f.restoreFallbackReason = fcvm.RestoreFallbackNodeLocal
+}
+
+// InvocationCapability exposes invocationCapability (ADR-20261026201726
+// amendment 2026-12-10: a cron run replay is gated by crons).
+var InvocationCapability = invocationCapability
+
+// EnvironmentGitOpsPrefixRunFrom exposes environmentGitOpsPrefixRunFrom
+// (ADR-20261211103408 amendment 1: a lookup error is not a contract mismatch).
+var EnvironmentGitOpsPrefixRunFrom = environmentGitOpsPrefixRunFrom

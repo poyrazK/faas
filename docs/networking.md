@@ -182,7 +182,8 @@ client timeouts above the platform wake budget plus your own handler time, and
 note that a fully cold chain (`public-api` → `auth` → `billing`) pays each
 restore in sequence. `min_instances` remains available to trade resident RAM
 for first-call latency, but it is no longer required for an internal
-dependency to be reachable.
+dependency to be reachable. See [Call a service that has scaled to
+zero](internal-services-parked-targets.md).
 
 When a wake cannot produce a replica, the proxy answers `503`. A saturated
 wake queue carries `Retry-After`; a target at its plan concurrency ceiling
@@ -303,6 +304,7 @@ reaches it over HTTP/2.
 
 ## More on this topic
 
+- [Session affinity](session-affinity.md) — Keep a client on one instance when an app runs several.
 - [Internal services](internal-services.md) — Call other apps by name, set deadlines and call scopes, and verify the caller.
 - [Service bindings](service-bindings.md) — The binding inventory, readiness checks in CI, canaries and release enforcement.
 - [Binding verification runs](binding-verification-runs.md) — Durable, resumable verification runs for one app or a whole project.

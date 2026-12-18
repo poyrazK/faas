@@ -1237,10 +1237,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// meterd holds the alerting key.
 	go runAlertTestSends(ctx, evaluator, log)
 	startAgentApprovalNotifications(ctx, store, mailer, evaluator, ops.Registry(), log)
+	startAgentPauseNotifications(ctx, store, mailer, ops.Registry(), log)
 	if pool != nil {
 		startSandboxChallengeNotifications(ctx, agentstore.New(pool), store, mailer, evaluator, ops.Registry(), log)
 	}
 	startSavedInsights(ctx, store, evaluator, release, ops.Registry(), log)
+	startAnalyticsExport(ctx, store, evaluator.UnsealIdentities, log)
 	startFlagNotifications(ctx, store, evaluator, release, ops.Registry(), log)
 	startPlatformAlerts(ctx, store, mailer, promClient, ops.Registry(), log, dashboardURL, release)
 	evaluator.SetRuleRelease(release.ForAccount)
@@ -1404,6 +1406,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go meter.RequestTelemetryPartitionLoop(ctx, partitionDB, meter.RequestTelemetryPartitionInterval, log, requestTelemetryPartitions.observe)
 	go meter.RetentionLoopRequestTelemetry(ctx, partitionDB, meter.RequestTelemetryRetentionInterval, log)
 	go meter.RetentionLoopRequestAudit(ctx, partitionDB, time.Hour, log)
+	// ADR-20261209093623: per-user minutes (subject digests) are kept
+	// api.PlatformTenantUserRetention.
+	go meter.RetentionLoopTenantUsers(ctx, partitionDB, time.Hour, log)
 	go meter.LogEventPartitionLoop(ctx, partitionDB, meter.LogEventMaintenanceInterval, log, logEventMaintenance.observePartition)
 	go meter.LogEventRetentionLoop(ctx, partitionDB, meter.LogEventMaintenanceInterval, log, logEventMaintenance.observeRetention)
 	// ADR-20261102183152: job task output follows the account plan's log

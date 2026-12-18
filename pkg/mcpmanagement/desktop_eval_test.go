@@ -91,7 +91,7 @@ func TestDesktopEvalServerToolsAndSchemas(t *testing.T) {
 		pixels   bool
 		hasTree  bool
 		describe string
-	}{{false, true, desktopActDescription}, {true, false, desktopActPixelsDescription}} {
+	}{{false, true, strings.Replace(desktopActDescription, desktopActHelpNote, "", 1)}, {true, false, desktopActPixelsDescription}} {
 		cs, _ := connectDesktopEval(t, tc.pixels)
 		list, err := cs.ListTools(t.Context(), nil)
 		if err != nil {
@@ -111,6 +111,10 @@ func TestDesktopEvalServerToolsAndSchemas(t *testing.T) {
 			}
 			if tool.Name == "gregale_act_sandbox_desktop" && tool.Description != tc.describe {
 				t.Errorf("pixels=%v: act description %q", tc.pixels, tool.Description)
+			}
+			// The pixels variant refuses element, so its schema never offers it.
+			if tool.Name == "gregale_act_sandbox_desktop" && tc.pixels && strings.Contains(string(raw), "element") {
+				t.Errorf("pixels act schema offers element: %s", raw)
 			}
 		}
 		slices.Sort(names)

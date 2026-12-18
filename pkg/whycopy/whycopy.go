@@ -27,6 +27,7 @@ package whycopy
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -285,6 +286,25 @@ var catalog = map[string]Render{
 		Why:   "the build VM ran your app's install and build steps and one of them exited non-zero; the failing command and its output are in the build log",
 		Fix:   "• read the build log: `gregale logs <slug> --deployment <id>` (`gregale deploy` prints the failing lines)\n• reproduce the step locally, fix it, and deploy again",
 	},
+	// No app at the source root: detection found nothing to build, so no
+	// install or build step ran. observed is the configured source root;
+	// nil (the root of the deployed source) keeps the static copy. A
+	// GitHub-connected app's folder comes from the repository scan of a
+	// project deploy; the deployment policy's root_dir only sets a project's
+	// root app, and an app outside a project has no folder setting.
+	api.CodeBuildUndetected: {
+		Title: "No app found",
+		Hint:  "Gregale found no app to build in the source root, so no build step ran",
+		Why:   "Gregale picks how to build from a " + appMarkerFiles + " at the root of the deployed source (for a GitHub deploy, the repository root) and found none there; an app in a subfolder is found only by deploying the repository as a project",
+		Fix:   "• if the app is in a subfolder, deploy the repository as a project, which finds the app's folder and builds from it on every push: " + projectDeployCommands + "\n• to upload only that folder once: `gregale deploy --path <DIR>`\n• or add a Dockerfile at the root of the deployed source and deploy again",
+		Observed: func(observed any) (why, fix string) {
+			root, _ := observed.(string)
+			if root == "" {
+				return "", ""
+			}
+			return buildUndetectedRootCopy(quotedSourceRoot(root))
+		},
+	},
 	api.CodeBuildInfrastructure: {
 		Title: "Build could not run",
 		Hint:  "a platform problem stopped the build; your code did not cause it",
@@ -356,7 +376,7 @@ var catalog = map[string]Render{
 	// probe 2026-11-21, R4-3: 15, 5, 3 and 6 prod failures in 30 days).
 	api.CodeDeploymentVerificationUnavailable: {
 		Hint: "Gregale could not start your new release to check it; your current release keeps serving",
-		Why:  "the platform check that boots the new release once before it takes traffic could not get a slot or a node in time, usually because the app's instances were all busy or a node was being replaced; nothing in your code was tested",
+		Why:  "the platform check that boots the new release once before it takes traffic could not finish, usually because the app's instances were all busy or a node was being replaced, sometimes because a platform service it needs (such as the one that opens an MCP probe secret) was unavailable; the error message names the cause when it is known; nothing in your code was tested",
 		Fix:  "• deploy again; the previous release is still serving\n• if it repeats, check `gregale app health <slug> --explain` for instances held at the app's concurrency limit\n• include the deployment id in a support report if a third attempt fails",
 	},
 	api.CodeReleaseCommandFailed: {
@@ -378,6 +398,11 @@ var catalog = map[string]Render{
 		Hint: "your new release breaks the MCP tools your paying customers rely on",
 		Why:  "the MCP server has a published listing, so before taking traffic Gregale compared the new release's tools with the contract the listing promised; a tool was removed or its input narrowed, so the release was not promoted and the previous one keeps serving",
 		Fix:  "• run `gregale deployment <id> --json` and read hosting_receipt.smoke.mcp_contract for the breaking changes\n• keep the old tool or argument working, or make the new argument optional\n• to ship the break on purpose: `gregale mcp server deploy --allow-breaking --reason \"...\"`; customers are told through mcp.contract.changed and the listing's changelog",
+	},
+	api.CodeMCPProbeSecretMissing: {
+		Hint: "your MCP listing's probe secret is not set for this deployment; your current release keeps serving",
+		Why:  "the MCP server has a published listing that names a probe secret (--probe-secret), so before taking traffic Gregale lists the new release's tools with that secret as the bearer token; the deployment's environment does not hold it, so the tools could not be listed and the release was not promoted",
+		Fix:  "• set it: `gregale env set --app <slug> <NAME>=<token>` (the name is in the error), then deploy again\n• or republish the listing with another `--probe-secret`, or without one if your server lists tools without a token",
 	},
 	api.CodeImageNotFound: {
 		Hint: "the container image you asked for could not be pulled",
@@ -533,6 +558,27 @@ func appLayerWhy(b api.AppLayerBreakdown) string {
 	}
 	return base + fmt.Sprintf("this build needs %d MB and the %s plan's app filesystem holds %d MB; the largest parts are %s",
 		b.RequiredMB, b.Plan, b.CapMB, strings.Join(names, ", "))
+}
+
+// appMarkerFiles are the files framework detection selects a build from
+// (pkg/markers; builderd's detect error lists the same).
+const appMarkerFiles = "package.json, requirements.txt, pyproject.toml, Pipfile, setup.py, go.mod or Dockerfile"
+
+// projectDeployCommands plan a repository as a project, which gives each app
+// it finds its own folder (docs/compose-deploy.md).
+const projectDeployCommands = "`gregale deploy --project` in a checkout, or `gregale deploy --repo <OWNER/NAME> --ref <BRANCH> --project`"
+
+// buildUndetectedRootCopy is build_undetected's why and fix for an app whose
+// configured source root holds no app. root is already quoted.
+func buildUndetectedRootCopy(root string) (why, fix string) {
+	return fmt.Sprintf("Gregale picks how to build from a %s in the app's source root, %s, and found none there; the app may have moved, or the source root may name the wrong folder", appMarkerFiles, root),
+		fmt.Sprintf("• deploy the repository as a project again so each app gets the folder it is in now: %s\n• for a project's root app, `gregale github setup <slug> --root-dir <DIR>` sets its folder\n• or add a Dockerfile in %s and deploy again", projectDeployCommands, root)
+}
+
+// quotedSourceRoot is a customer's source root for copy: cut to 60 bytes and
+// double-quoted, never in backticks, which mark runnable commands (Commands).
+func quotedSourceRoot(root string) string {
+	return strconv.Quote(strings.ReplaceAll(shortPartName(root), "`", "'"))
 }
 
 // shortPartName keeps a part's name valid UTF-8 and at most 60 bytes, with

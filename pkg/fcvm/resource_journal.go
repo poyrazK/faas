@@ -258,7 +258,18 @@ func readRecord(dir *os.Root, name string) (resourceJournalRecord, error) {
 	if r.Version == 1 && info.Size() > 8192 {
 		return r, errors.New("oversized legacy resource journal record")
 	}
+	r.restorePrivateLease()
 	return r, r.validate()
+}
+
+// restorePrivateLease puts back the lease fields JSON cannot carry but the
+// adoption block does, so the journal's lease and the adopted guest's agree.
+// The Docker mark gives a Docker session's channels the Docker Hub cache's
+// port back (ADR-20261207161113 §6).
+func (r *resourceJournalRecord) restorePrivateLease() {
+	if r.Adoption != nil && r.Adoption.Instance.SandboxDocker {
+		r.Lease.sandboxDocker = true
+	}
 }
 
 func (r resourceJournalRecord) validate() error {

@@ -6,6 +6,9 @@ import (
 )
 
 func (m *MemStore) UpdateDeploymentTrafficReviewed(ctx context.Context, id string, percent int, serving string, review api.AppReleaseReview) (Deployment, error) {
+	if comparisonCanaryRequested(ctx) {
+		return Deployment{}, ErrSafeReleaseLeaseUnavailable
+	}
 	return m.updateDeploymentTraffic(ctx, id, percent, []string{serving}, nil, &review)
 }
 

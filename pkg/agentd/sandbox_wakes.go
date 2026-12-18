@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/volbackup"
@@ -71,10 +72,63 @@ func (w *sessionWakes) wake(id string) {
 	}
 }
 
-// ListenRequests wakes held sessions as apid records requests on them, until
-// ctx ends. Run starts it; a caller driving sessions with ClaimOnce starts it
-// itself.
+// claimWake wakes the claim loop if it is waiting; a wake already pending
+// covers this one.
+func (s *Sandboxes) claimWake() {
+	select {
+	case s.claimable <- struct{}{}:
+	default:
+	}
+}
+
+// waitClaim waits out the claim poll, or less when a session becomes
+// claimable (amendment 21). It reports false once ctx ends.
+func (s *Sandboxes) waitClaim(ctx context.Context) bool {
+	t := time.NewTimer(s.cfg.PollInterval)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+	case <-s.claimable:
+	}
+	return true
+}
+
+// sandboxNudgeSource is the store's session requests and new actions on one
+// subscription (ADR-20261124075005 amendment 20).
+type sandboxNudgeSource interface {
+	SandboxSessionNudges(ctx context.Context, log *slog.Logger) (<-chan agentstore.SandboxNudge, error)
+}
+
+// ListenRequests wakes held sessions as apid records requests on them, and
+// the action pump as apid records an action on a session this replica holds
+// (amendment 20), until ctx ends. Run starts it; a caller driving sessions
+// with ClaimOnce starts it itself.
 func (s *Sandboxes) ListenRequests(ctx context.Context) {
+	if src, ok := s.store.(sandboxNudgeSource); ok {
+		nudges, err := src.SandboxSessionNudges(ctx, s.log)
+		if err != nil {
+			s.log.Warn("agentd: sandbox requests and actions arrive on renewals and ticks only", "err", err)
+			return
+		}
+		for n := range nudges {
+			if n.Channel == db.NotifySandboxSessionClaimable {
+				s.claimWake()
+				continue
+			}
+			// An extraction's answer ends its action on the pump's next
+			// pass (ADR-20261210083758 §3), as a new action starts.
+			if n.Channel == db.NotifySandboxActionCreated || n.Channel == db.NotifySandboxExtractionDone {
+				if s.actions.holds(n.SessionID) {
+					s.actions.actionEnded(s.now())
+				}
+				continue
+			}
+			s.wakes.wake(n.SessionID)
+		}
+		return
+	}
 	src, ok := s.store.(sandboxRequestSource)
 	if !ok {
 		return
@@ -93,7 +147,8 @@ func (s *Sandboxes) ListenRequests(ctx context.Context) {
 // restore: memory, vmstate, private drive, backing and the volume backup.
 func forkCaptureKeys(c agentstore.SandboxCapture) []string {
 	snap := state.Snapshot{StorageKey: c.StorageKey}
-	keys := []string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}
+	// A delta capture rebuilds from its bases, so they count too.
+	keys := append([]string{c.StorageKey, c.VMStateStorageKey, state.SnapshotDriveKey(snap)}, c.DeltaChainKeys...)
 	if c.HasBacking {
 		keys = append(keys, state.SnapshotBackingKey(snap))
 	}
@@ -117,6 +172,11 @@ func (s *Sandboxes) markForkCaptureUploaded(ctx context.Context, c agentstore.Sa
 		if err := s.store.MarkSandboxVolumeBackupStored(ctx, c.VolumeBackupID); err != nil {
 			return true, err
 		}
+	}
+	// A checkpoint whose capture this is is ready now, not at the next
+	// sweep (ADR-20261209094558).
+	if _, err := s.store.MarkSandboxCheckpointsReady(ctx); err != nil {
+		return true, err
 	}
 	s.log.Info("agentd: sandbox fork capture uploaded", "sandbox_id", c.SessionID, "capture_id", c.ID)
 	return true, nil

@@ -16,6 +16,7 @@ type ObjectMultipartPartPutIntent struct {
 	ProviderUploadID string `json:"provider_upload_id"`
 	ExpectedSize     int64  `json:"expected_size"`
 	ExpectedSHA256   string `json:"expected_sha256"`
+	OwnedNodeProof   bool   `json:"owned_node_proof,omitempty"`
 	BodySHA256       string `json:"-"`
 }
 

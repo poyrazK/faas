@@ -65,7 +65,7 @@ func flagExperimentMixing(req api.FlagExperimentCreateRequest) float64 {
 	switch {
 	case req.MixingLift != nil:
 		return *req.MixingLift
-	case req.MetricKind == flags.ExperimentMetricMean || customMetric(req.MetricKind):
+	case flags.NumericMetric(req.MetricKind) || customMetric(req.MetricKind):
 		return api.FlagExperimentMixingEffect
 	}
 	return api.FlagExperimentMixingLift
@@ -78,7 +78,7 @@ func validFlagExperimentRequest(req api.FlagExperimentCreateRequest) *api.Proble
 	}
 	switch {
 	case req.MetricKind != "" && !flags.ValidMetricKind(req.MetricKind):
-		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Invalid experiment", "metric_kind is conversion, mean, funnel, retention, ratio or percentile")
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Invalid experiment", "metric_kind is conversion, mean, funnel, retention, ratio, percentile or ai_cost")
 	case !flags.ValidExperimentKey(req.Key):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Invalid experiment", "key is 1 to 64 lowercase letters, digits and hyphens")
 	case !(lift > 0 && lift <= 1):
@@ -107,7 +107,7 @@ func (s *server) listFlagExperiments(w http.ResponseWriter, r *http.Request, acc
 
 func (s *server) createFlagExperiment(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	scope, flagStore, store, ok := s.flagExperimentScope(w, r, acct)
-	if !ok {
+	if !ok || !analyticsPlanAllows(w, acct) {
 		return
 	}
 	var req api.FlagExperimentCreateRequest
@@ -268,9 +268,14 @@ type flagExperimentReport struct {
 	arms       []flags.Arm
 	crossed    int64
 	errs, slow []flags.RatioArm
-	latency    map[string]map[int]int64
-	cuped      flagExperimentCupedInput
-	extras     flagExperimentExtras
+	// aiCost is the AI cost guardrail's arms, nil while it is off.
+	aiCost  []flags.Arm
+	latency map[string]map[int]int64
+	cuped   flagExperimentCupedInput
+	extras  flagExperimentExtras
+	// spend is nil when the store cannot fold it or the units are
+	// subjects (ADR-20261215190241).
+	spend []state.FlagExperimentSpendArm
 }
 
 func loadFlagExperimentReport(ctx context.Context, store state.FlagExperimentStore, x state.FlagExperiment, analyticsOn bool) (flagExperimentReport, error) {
@@ -282,14 +287,27 @@ func loadFlagExperimentReport(ctx context.Context, store state.FlagExperimentSto
 	if in.cuped, err = loadFlagExperimentCuped(ctx, store, x, analyticsOn); err != nil {
 		return in, err
 	}
+	if in.aiCost, err = flagExperimentAICostArms(ctx, store, x); err != nil {
+		return in, err
+	}
 	if in.errs, in.slow, err = store.FlagExperimentGuardrailArms(ctx, x.ID); err != nil {
 		return in, err
 	}
 	if in.latency, err = store.FlagExperimentLatency(ctx, x.ID); err != nil {
 		return in, err
 	}
-	in.extras, err = loadFlagExperimentExtras(ctx, store, x)
-	return in, err
+	if in.extras, err = loadFlagExperimentExtras(ctx, store, x); err != nil {
+		return in, err
+	}
+	if spend, ok := store.(state.FlagExperimentSpendStore); ok && !x.SubjectUnits() {
+		if in.spend, err = spend.FlagExperimentSpendArms(ctx, x.ID); err != nil {
+			return in, err
+		}
+		if in.spend == nil {
+			in.spend = []state.FlagExperimentSpendArm{}
+		}
+	}
+	return in, nil
 }
 
 func (s *server) shipFlagExperiment(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -348,7 +366,7 @@ func flagExperimentResults(x state.FlagExperiment, arms []flags.Arm, cuped flagE
 func flagExperimentResultsResponse(x state.FlagExperiment, in flagExperimentReport, project, environment string) api.FlagExperimentResults {
 	arms, crossed := in.arms, in.crossed
 	res := flagExperimentResultsFor(x, arms, in.cuped, in.extras)
-	guardrails := flagExperimentGuardrails(x, in.errs, in.slow)
+	guardrails := flagExperimentGuardrails(x, in.errs, in.slow, in.aiCost)
 	rec := flags.Recommend(flags.RecommendInput{Results: res, Kind: x.MetricKind, Running: x.Status == flags.ExperimentRunning,
 		StopReason: x.StopReason, Guardrails: guardrails})
 	if x.Allocation == flags.ExperimentAllocationBandit && x.StopReason != flags.StopGuardrailBreach {
@@ -358,7 +376,7 @@ func flagExperimentResultsResponse(x state.FlagExperiment, in flagExperimentRepo
 	switch {
 	case customMetric(x.MetricKind):
 		value = func(a flags.Arm) float64 { return customArmValue(x, in.extras, a.Variant) }
-	case x.MetricKind == flags.ExperimentMetricMean:
+	case flags.NumericMetric(x.MetricKind):
 		value = flags.Arm.Mean
 	}
 	arm := func(a flags.Arm) api.FlagExperimentArm {
@@ -376,6 +394,9 @@ func flagExperimentResultsResponse(x state.FlagExperiment, in flagExperimentRepo
 			vr.Lift, vr.RelativeLift, vr.Low, vr.High, vr.PValue = &c.Lift, &c.RelativeLift, &c.Low, &c.High, &c.PValue
 		}
 		out.Variants = append(out.Variants, vr)
+	}
+	if in.spend != nil {
+		out.Spend, out.SpendThrough = flagExperimentSpendResponse(x.Control, in.spend), x.SpendThrough
 	}
 	out.Cuped = cupedResponse(res.Cuped)
 	out.FixedHorizon = x.MetricKind == flags.ExperimentMetricPercentile

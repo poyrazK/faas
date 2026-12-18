@@ -11,15 +11,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -84,6 +88,70 @@ type SandboxActionArgs struct {
 	ScaleFrom string `json:"scale_from,omitempty"`
 	// ADR-20261206083500 §4: a capture read's fields.
 	api.SandboxBrowserCapture
+	// ADR-20261206152828 §3: the answer to the tab's open JavaScript
+	// dialog, or to the first one the action opens.
+	Dialog *api.SandboxBrowserDialogAnswer `json:"dialog,omitempty"`
+	// ADR-20261206194509 §2: a storage state action's workspace file, never
+	// the file itself (§5).
+	StorageState *api.SandboxBrowserStorageState `json:"storage_state,omitempty"`
+	// ADR-20261207200000 §2: an exec session action's fields.
+	Exec *api.SandboxExecAction `json:"exec,omitempty"`
+	// A capture names its reserved archive. A restored session's first
+	// listing names its source. Neither field goes to the guest.
+	CheckpointID  string `json:"checkpoint_id,omitempty"`
+	WorkspaceFork bool   `json:"workspace_fork,omitempty"`
+	ArtifactName  string `json:"artifact_name,omitempty"`
+	// Pin an asynchronous import to its original queue grant.
+	ArtifactAccessID  string     `json:"artifact_access_id,omitempty"`
+	ArtifactQueue     string     `json:"artifact_queue,omitempty"`
+	ArtifactExpiresAt *time.Time `json:"artifact_expires_at,omitempty"`
+	// ADR-20261208072512: a screenshot of the whole page (§1), and a pdf
+	// action's file and print options (§2).
+	FullPage bool                   `json:"full_page,omitempty"`
+	PDF      *api.SandboxBrowserPDF `json:"pdf,omitempty"`
+	// ADR-20261210083758 §1: an extract action's integration, model,
+	// schema, instruction and selector.
+	Extract *api.SandboxBrowserExtract `json:"extract,omitempty"`
+	// ADR-20261211201414: a browser action's CSS selector beside Ref,
+	// click's count (its button is Button), drag's target and check's
+	// state.
+	api.SandboxBrowserForm
+	// ADR-20261124075005 amendment 23: a desktop_steps action's steps, in
+	// order; Screenshot and SettleMS above are the last step's.
+	Steps []SandboxDesktopStep `json:"steps,omitempty"`
+	// ADR-20261214102716 §3: a request_rules action's list and revision,
+	// or a read.
+	RequestRules *api.SandboxBrowserRequestRulesAction `json:"request_rules,omitempty"`
+}
+
+// SandboxDesktopStep is one step of a desktop_steps action
+// (ADR-20261124075005 amendment 23): a step kind and that kind's fields,
+// as a desktop action of the kind takes them.
+type SandboxDesktopStep struct {
+	Kind          string   `json:"kind"`
+	X             *int     `json:"x,omitempty"`
+	Y             *int     `json:"y,omitempty"`
+	ToX           *int     `json:"to_x,omitempty"`
+	ToY           *int     `json:"to_y,omitempty"`
+	Button        string   `json:"button,omitempty"`
+	Double        bool     `json:"double,omitempty"`
+	Triple        bool     `json:"triple,omitempty"`
+	Direction     string   `json:"direction,omitempty"`
+	Amount        int      `json:"amount,omitempty"`
+	Text          string   `json:"text,omitempty"`
+	Keys          []string `json:"keys,omitempty"`
+	App           string   `json:"app,omitempty"`
+	AppArgs       []string `json:"app_args,omitempty"`
+	Target        string   `json:"target,omitempty"`
+	Ref           int      `json:"ref,omitempty"`
+	ElementAction string   `json:"element_action,omitempty"`
+}
+
+// Args is the step's fields as a desktop action's.
+func (st SandboxDesktopStep) Args() SandboxActionArgs {
+	return SandboxActionArgs{X: st.X, Y: st.Y, ToX: st.ToX, ToY: st.ToY, Button: st.Button, Double: st.Double, Triple: st.Triple,
+		Direction: st.Direction, Amount: st.Amount, Text: st.Text, Keys: st.Keys, App: st.App, AppArgs: st.AppArgs, Target: st.Target,
+		Ref: st.Ref, ElementAction: st.ElementAction}
 }
 
 // ValidateSandboxAction checks an action's fields for kind with the rules
@@ -99,6 +167,31 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 	if a.MaxChars < 0 || a.MaxChars > api.SandboxBrowseMaxChars {
 		return fmt.Sprintf("max_chars must be 1-%d", api.SandboxBrowseMaxChars)
 	}
+	if refusal := api.ValidateSandboxBrowserDialogAnswer(kind, a.Dialog); refusal != "" {
+		return refusal
+	}
+	if refusal := api.ValidateSandboxBrowserStorageState(kind, a.StorageState); refusal != "" {
+		return refusal
+	}
+	if refusal := api.ValidateSandboxBrowserPDF(kind, a.PDF); refusal != "" {
+		return refusal
+	}
+	if refusal := api.ValidateSandboxBrowserExtract(kind, a.Extract); refusal != "" {
+		return refusal
+	}
+	if refusal := api.ValidateSandboxBrowserFullPage(kind, a.Screenshot, a.FullPage); refusal != "" {
+		return refusal
+	}
+	if a.RequestRules != nil && kind != api.SandboxBrowserActionRequestRules {
+		return kind + " takes no request rules"
+	}
+	if slices.Contains(api.SandboxBrowserActionKinds, kind) {
+		// ADR-20261211201414 §1–§5: the target (ref or selector), click's
+		// button and count, drag's target and check's state.
+		if refusal := api.ValidateSandboxBrowserForm(kind, a.Ref, a.Button, a.WaitFor, a.SandboxBrowserForm); refusal != "" {
+			return refusal
+		}
+	}
 	switch kind {
 	case "navigate", "tab_open":
 		if !api.ValidSandboxActionURL(a.URL, network) {
@@ -107,14 +200,8 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 			}
 			return "url must be an http URL on the session's own localhost (the session has no web access)"
 		}
-	case "click", "hover":
-		if a.Ref < 1 {
-			return kind + " needs the ref of an element from the last snapshot"
-		}
+	case "click", "hover", api.SandboxBrowserActionDrag, api.SandboxBrowserActionCheck:
 	case "type":
-		if a.Ref < 1 {
-			return "type needs a ref from the last snapshot and the text to enter"
-		}
 		if utf8.RuneCountInString(a.Text) > api.SandboxBrowserTypeMaxChars || !utf8.ValidString(a.Text) || strings.ContainsRune(a.Text, 0) {
 			return fmt.Sprintf("text is longer than %d characters", api.SandboxBrowserTypeMaxChars)
 		}
@@ -128,9 +215,6 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 		}
 	case "back", "snapshot":
 	case "select":
-		if a.Ref < 1 {
-			return "select needs the ref of a select element from the last snapshot"
-		}
 		if len(a.Values) == 0 || len(a.Values) > api.SandboxBrowserSelectValuesMax {
 			return fmt.Sprintf("select takes 1-%d values (option values or labels)", api.SandboxBrowserSelectValuesMax)
 		}
@@ -140,9 +224,6 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 			}
 		}
 	case "upload":
-		if a.Ref < 1 {
-			return "upload needs the ref of a file input from the last snapshot"
-		}
 		if len(a.Paths) == 0 || len(a.Paths) > api.SandboxBrowserUploadPathsMax {
 			return fmt.Sprintf("upload takes 1-%d paths", api.SandboxBrowserUploadPathsMax)
 		}
@@ -165,7 +246,7 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 			if a.WaitMS < 1 || a.WaitMS > int64(timeoutSec)*1000 {
 				return fmt.Sprintf("wait_ms must be 1-%d", timeoutSec*1000)
 			}
-		case "load":
+		case "load", api.SandboxBrowserWaitSelector, api.SandboxBrowserWaitNetworkIdle:
 		default:
 			return "wait_for must be one of " + strings.Join(api.SandboxBrowserWaitFor, ", ")
 		}
@@ -180,6 +261,16 @@ func ValidateSandboxAction(kind string, a SandboxActionArgs, network string, tim
 			return kind + " reads the capture and takes no screenshot"
 		}
 		return api.ValidateSandboxBrowserCapture(kind, a.SandboxBrowserCapture)
+	case api.SandboxBrowserActionStorageStateImport, api.SandboxBrowserActionStorageStateExport, api.SandboxBrowserActionPDF,
+		api.SandboxBrowserActionExtract:
+		if a.Screenshot {
+			return kind + " takes no screenshot"
+		}
+	case api.SandboxBrowserActionRequestRules:
+		if a.Screenshot {
+			return kind + " takes no screenshot"
+		}
+		return api.ValidateSandboxBrowserRequestRulesAction(a.RequestRules)
 	default:
 		return "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
@@ -203,6 +294,12 @@ type SandboxActionsFullError struct {
 	// CaptureReads: the session ran its capture reads, which count apart
 	// from its actions (ADR-20261206083500 amendment 1).
 	CaptureReads bool
+	// PDFs: the session ran its SandboxBrowserPDFsPerSessionMax pdf
+	// actions (ADR-20261208072512 §3).
+	PDFs bool
+	// Extracts: the session ran its SandboxBrowserExtractsPerSessionMax
+	// extract actions (ADR-20261210083758 §5).
+	Extracts bool
 }
 
 func (e *SandboxActionsFullError) Error() string { return ErrSandboxActionsFull.Error() }
@@ -235,12 +332,10 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 	if kind == "" || idempotencyKey == "" || len(idempotencyKey) > 255 {
 		return SandboxAction{}, false, errors.New("create sandbox action: incomplete action")
 	}
-	raw, err := json.Marshal(args)
+	params, err := apiActionParams(accountID, sessionID, kind, args, idempotencyKey, maxActions)
 	if err != nil {
-		return SandboxAction{}, false, fmt.Errorf("encode sandbox action: %w", err)
+		return SandboxAction{}, false, err
 	}
-	params := sqlc.InsertSandboxAPIActionParams{Kind: kind, Args: raw, IdempotencyKey: idempotencyKey, SessionID: sessionID,
-		AccountID: accountID, MaxActions: int32(maxActions), CaptureKinds: api.SandboxBrowserCaptureKinds}
 	row, err := s.q.InsertSandboxAPIAction(ctx, s.pool, params)
 	// Two actions posted at once read the same max(seq); the one that loses
 	// the (session_id, seq) race takes the next seq. An Idempotency-Key
@@ -250,6 +345,7 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 	}
 	switch {
 	case err == nil:
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionCreated, sessionID)
 		return SandboxAction{ID: row.ID, SessionID: sessionID, Seq: int(row.Seq), Kind: kind, Args: args}, false, nil
 	case isUniqueViolation(err):
 		return SandboxAction{}, false, ErrSandboxActionBusy
@@ -263,6 +359,20 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 		return found, ok, err
 	}
 	return SandboxAction{}, false, s.apiActionRefusal(ctx, accountID, sessionID, kind, maxActions)
+}
+
+// apiActionParams is an HTTP API action's insert. Read kinds (capture reads
+// and request_rules, api.SandboxBrowserReadBudgetKinds) count against their
+// own budget, not the session's action cap.
+func apiActionParams(accountID, sessionID, kind string, args SandboxActionArgs, idempotencyKey string,
+	maxActions int) (sqlc.InsertSandboxAPIActionParams, error) {
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return sqlc.InsertSandboxAPIActionParams{}, fmt.Errorf("encode sandbox action: %w", err)
+	}
+	return sqlc.InsertSandboxAPIActionParams{Kind: kind, Args: raw, IdempotencyKey: idempotencyKey, SessionID: sessionID,
+		AccountID: accountID, MaxActions: int32(maxActions), CaptureKinds: api.SandboxBrowserReadBudgetKinds,
+		MaxPdfs: int32(api.SandboxBrowserPDFsPerSessionMax), MaxExtracts: int32(api.SandboxBrowserExtractsPerSessionMax)}, nil
 }
 
 // apiActionByKey reads the session's action recorded under key, if any.
@@ -298,12 +408,16 @@ func (s *Store) apiActionRefusal(ctx context.Context, accountID, sessionID, kind
 	}
 	th, err := s.BrowserSessionThread(ctx, accountID, sessionID)
 	live := !slices.Contains([]string{"closed", "expired", "failed"}, th.State)
-	if api.IsSandboxBrowserCaptureKind(kind) {
+	if api.IsSandboxBrowserReadBudgetKind(kind) {
 		if err == nil && th.CaptureReads >= maxActions && live {
 			return &SandboxActionsFullError{Limit: maxActions, CaptureReads: true}
 		}
 	} else if limit := api.SessionActionsCap(maxActions, th.MaxActions); err == nil && th.Actions >= limit && live {
 		return &SandboxActionsFullError{Limit: limit}
+	} else if err == nil && kind == api.SandboxBrowserActionPDF && th.PDFs >= api.SandboxBrowserPDFsPerSessionMax && live {
+		return &SandboxActionsFullError{Limit: api.SandboxBrowserPDFsPerSessionMax, PDFs: true}
+	} else if err == nil && kind == api.SandboxBrowserActionExtract && th.Extracts >= api.SandboxBrowserExtractsPerSessionMax && live {
+		return &SandboxActionsFullError{Limit: api.SandboxBrowserExtractsPerSessionMax, Extracts: true}
 	}
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
@@ -325,6 +439,8 @@ type SandboxActionSummary struct {
 	CreatedAt       time.Time
 	FinishedAt      *time.Time
 	ScreenshotBytes int64
+	// PDFBytes is a pdf action's kept PDF's size, or 0.
+	PDFBytes int64
 }
 
 // ListSandboxActions lists up to limit of the account's session's actions
@@ -344,7 +460,7 @@ func (s *Store) ListSandboxActions(ctx context.Context, accountID, sessionID str
 	out := make([]SandboxActionSummary, 0, len(rows))
 	for _, row := range rows {
 		a := SandboxActionSummary{ID: row.ID, Seq: int(row.Seq), Kind: row.Kind, State: row.State, CreatedAt: row.CreatedAt.Time.UTC(),
-			ScreenshotBytes: row.ScreenshotBytes}
+			ScreenshotBytes: row.ScreenshotBytes, PDFBytes: row.PdfBytes}
 		if err := json.Unmarshal(row.Args, &a.Args); err != nil {
 			return nil, fmt.Errorf("decode sandbox action %d: %w", row.Seq, err)
 		}
@@ -368,6 +484,20 @@ type SandboxScreenshot struct {
 	Bytes int64
 }
 
+// SandboxPDF is a pdf action's kept PDF: its artifact key and size
+// (ADR-20261208072512 §3). The zero value is none.
+type SandboxPDF struct {
+	Key   string
+	Bytes int64
+}
+
+// SandboxActionKept is what an action kept in the artifact store: its
+// screenshot, or a pdf action's PDF. The zero value is nothing.
+type SandboxActionKept struct {
+	Screenshot SandboxScreenshot
+	PDF        SandboxPDF
+}
+
 // SandboxAction is an action as agentd sends it to its session.
 type SandboxAction struct {
 	ID        string
@@ -382,17 +512,24 @@ type SandboxAction struct {
 // retried invocation acts once.
 func (s *Store) CreateSandboxAction(ctx context.Context, accountID, sessionID, kind string, args SandboxActionArgs,
 	call SandboxTaskCall) (a SandboxAction, existing bool, err error) {
-	if !isUUID(sessionID) || !isUUID(call.EndpointID) || call.ThreadID == "" || call.ToolCallID == "" || kind == "" {
+	session, parseErr := uuid.Parse(sessionID)
+	if parseErr != nil || !isUUID(call.EndpointID) || call.ThreadID == "" || call.ToolCallID == "" || kind == "" {
 		return SandboxAction{}, false, errors.New("create sandbox action: incomplete action")
+	}
+	var actionID string
+	if kind == api.SandboxExecActionCheckpoint {
+		actionID = uuid.NewString()
+		args.CheckpointID = sandboxproto.JobArchiveSnapshotID(session.String(), actionID)
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return SandboxAction{}, false, fmt.Errorf("encode sandbox action: %w", err)
 	}
-	row, err := s.q.InsertSandboxAction(ctx, s.pool, sqlc.InsertSandboxActionParams{SessionID: sessionID, AccountID: accountID,
+	row, err := s.q.InsertSandboxAction(ctx, s.pool, sqlc.InsertSandboxActionParams{ActionID: optText(actionID), SessionID: sessionID, AccountID: accountID,
 		Kind: kind, Args: raw, EndpointID: call.EndpointID, ThreadID: call.ThreadID, ToolCallID: call.ToolCallID,
 		IssuedAt: pgtype.Timestamptz{Time: call.IssuedAt, Valid: true}})
 	if err == nil {
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionCreated, sessionID)
 		return SandboxAction{ID: row.ID, SessionID: sessionID, Seq: int(row.Seq), Kind: kind, Args: args}, false, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -402,6 +539,9 @@ func (s *Store) CreateSandboxAction(ctx context.Context, accountID, sessionID, k
 		ThreadID: call.ThreadID, ToolCallID: call.ToolCallID})
 	if err != nil {
 		return SandboxAction{}, false, fmt.Errorf("read sandbox action: %w", err)
+	}
+	if kind == api.SandboxExecActionCheckpoint {
+		args.CheckpointID = sandboxproto.JobArchiveSnapshotID(found.SessionID, found.ID)
 	}
 	return SandboxAction{ID: found.ID, SessionID: found.SessionID, Seq: int(found.Seq), Kind: kind, Args: args}, true, nil
 }
@@ -438,21 +578,54 @@ func (s *Store) StartSandboxAction(ctx context.Context, id, token string) (bool,
 	return n == 1, nil
 }
 
-// FinishSandboxAction records a running action's end, and its screenshot
-// if one was kept, under its session's lease. A nil exitCode is an action
+// FinishSandboxAction records a running action's end, and the screenshot
+// or PDF it kept, under its session's lease. A nil exitCode is an action
 // that never ran to its end.
-func (s *Store) FinishSandboxAction(ctx context.Context, id, token string, exitCode *int, output []byte, shot SandboxScreenshot) error {
+func (s *Store) FinishSandboxAction(ctx context.Context, id, token string, exitCode *int, output []byte, kept SandboxActionKept) error {
 	code := pgtype.Int4{}
 	if exitCode != nil {
 		code = pgtype.Int4{Int32: int32(*exitCode), Valid: true}
 	}
 	params := sqlc.FinishSandboxActionParams{ExitCode: code, Output: output, ID: id, LeaseToken: token}
-	if shot.Key != "" && shot.Bytes > 0 {
+	if shot := kept.Screenshot; shot.Key != "" && shot.Bytes > 0 {
 		params.ScreenshotKey = pgtype.Text{String: shot.Key, Valid: true}
 		params.ScreenshotBytes = pgtype.Int8{Int64: shot.Bytes, Valid: true}
 	}
-	if _, err := s.q.FinishSandboxAction(ctx, s.pool, params); err != nil {
-		return fmt.Errorf("finish sandbox action: %w", err)
+	if pdf := kept.PDF; pdf.Key != "" && pdf.Bytes > 0 {
+		params.PdfKey = pgtype.Text{String: pdf.Key, Valid: true}
+		params.PdfBytes = pgtype.Int8{Int64: pdf.Bytes, Valid: true}
+	}
+	// No row: the action is not running or the lease is gone, as before
+	// the session id was returned; nothing ended, so nothing is nudged.
+	// ADR-20261214102716 §3: a request_rules action that ran to a clean end
+	// means the guest runs its revision. The action's end and that revision
+	// commit together, so a failed second write is retried with the first.
+	var row sqlc.FinishSandboxActionRow
+	found := true
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		row, err = s.q.FinishSandboxAction(ctx, tx, params)
+		if errors.Is(err, pgx.ErrNoRows) {
+			found = false
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("finish sandbox action: %w", err)
+		}
+		if row.Kind == api.SandboxBrowserActionRequestRules && exitCode != nil && *exitCode == 0 && row.RequestRulesRevision > 0 {
+			if _, err := s.q.MarkSandboxSessionRequestRulesApplied(ctx, tx, sqlc.MarkSandboxSessionRequestRulesAppliedParams{
+				SessionID: row.SessionID, Revision: row.RequestRulesRevision, LeaseToken: token}); err != nil {
+				return fmt.Errorf("mark sandbox request rules applied: %w", err)
+			}
+		}
+		return nil
+	})
+	if err != nil || !found {
+		return err
+	}
+	// An HTTP API action is settled as it ends: apid has nothing to post.
+	if row.Deliver {
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionEnded, row.SessionID)
 	}
 	return nil
 }
@@ -461,11 +634,92 @@ func (s *Store) FinishSandboxAction(ctx context.Context, id, token string, exitC
 // running ones on a fresh claim, whose VM is gone, and every open one as
 // the session ends.
 func (s *Store) EndOpenSandboxActions(ctx context.Context, sessionID, token string, states ...string) error {
-	if _, err := s.q.EndOpenSandboxActions(ctx, s.pool, sqlc.EndOpenSandboxActionsParams{SessionID: sessionID, States: states,
-		LeaseToken: token}); err != nil {
+	toDeliver, err := s.q.EndOpenSandboxActions(ctx, s.pool, sqlc.EndOpenSandboxActionsParams{SessionID: sessionID, States: states,
+		LeaseToken: token})
+	if err != nil {
 		return fmt.Errorf("end sandbox actions: %w", err)
 	}
+	if toDeliver > 0 {
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionEnded, sessionID)
+	}
 	return nil
+}
+
+// nudgeSandboxAction sends channel, db.NotifySandboxActionCreated or
+// db.NotifySandboxActionEnded, for session id (ADR-20261124075005
+// amendment 20). Best effort: the row is recorded, and the receiver's poll
+// finds it if the nudge is lost.
+func (s *Store) nudgeSandboxAction(ctx context.Context, channel, id string) {
+	if channel == db.NotifySandboxActionCreated {
+		_ = s.q.NotifySandboxActionCreated(ctx, s.pool, id)
+		return
+	}
+	_ = s.q.NotifySandboxActionEnded(ctx, s.pool, id)
+}
+
+// SandboxNudge is one of agentd's notifications: a request on a session
+// (db.NotifySandboxSessionRequest), a new action on it
+// (db.NotifySandboxActionCreated), or a session that became claimable
+// (db.NotifySandboxSessionClaimable, with no SessionID).
+type SandboxNudge struct {
+	Channel   string
+	SessionID string
+}
+
+// SandboxSessionNudges streams agentd's session requests and new actions
+// through one subscription, so agentd parks one LISTEN connection for both
+// even with the notify hub off (FAAS_DB_NOTIFY_HUB=0), where each
+// subscription parks its own. A full buffer drops a nudge: the lease
+// renewal and the action tick catch up.
+func (s *Store) SandboxSessionNudges(ctx context.Context, log *slog.Logger) (<-chan SandboxNudge, error) {
+	channels := []string{db.NotifySandboxSessionRequest, db.NotifySandboxActionCreated, db.NotifySandboxSessionClaimable,
+		db.NotifySandboxExtractionDone}
+	notes, err := db.SubscribeWithReconnect(ctx, s.pool, channels, log)
+	if err != nil {
+		return nil, fmt.Errorf("listen for sandbox session nudges: %w", err)
+	}
+	out := make(chan SandboxNudge, 64)
+	go func() {
+		defer close(out)
+		for n := range notes {
+			if !slices.Contains(channels, n.Channel) || (n.Channel != db.NotifySandboxSessionClaimable && !isUUID(n.Payload)) {
+				continue
+			}
+			nudge := SandboxNudge{Channel: n.Channel, SessionID: n.Payload}
+			if n.Channel == db.NotifySandboxSessionClaimable {
+				nudge.SessionID = ""
+			}
+			select {
+			case out <- nudge:
+			default:
+			}
+		}
+	}()
+	return out, nil
+}
+
+// SandboxActionNudges streams the session ids sent on channel,
+// db.NotifySandboxActionCreated or db.NotifySandboxActionEnded, until ctx
+// ends. A full buffer drops a nudge: the consumer's poll catches up.
+func (s *Store) SandboxActionNudges(ctx context.Context, channel string, log *slog.Logger) (<-chan string, error) {
+	notes, err := db.SubscribeWithReconnect(ctx, s.pool, []string{channel}, log)
+	if err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", channel, err)
+	}
+	ids := make(chan string, 64)
+	go func() {
+		defer close(ids)
+		for n := range notes {
+			if n.Channel != channel || !isUUID(n.Payload) {
+				continue
+			}
+			select {
+			case ids <- n.Payload:
+			default:
+			}
+		}
+	}()
+	return ids, nil
 }
 
 // CreateBrowserSession admits a gregale_browser session and records its
@@ -490,11 +744,19 @@ type SandboxThread struct {
 	// CaptureReads counts (ADR-20261206083500 amendment 1).
 	Actions      int
 	CaptureReads int
+	// PDFs counts the session's pdf actions (ADR-20261208072512 §3).
+	PDFs int
+	// Extracts counts the session's extract actions (ADR-20261210083758 §5).
+	Extracts int
 	// Record: the session records its browser (ADR-20261201081510 §2).
 	Record bool
 	// Desktop: the session is a gregale_desktop session, not a browser
 	// (ADR-20261124075005 amendment 4).
 	Desktop bool
+	// Browser: the session runs a browser; Exec: gregale_sandbox opened it
+	// (ADR-20261207200000 §2), so it takes the exec kinds and no others.
+	Browser bool
+	Exec    bool
 	// MaxActions is the session's own action cap, 0 for the plan's
 	// (ADR-20261203195815 §4).
 	MaxActions int
@@ -544,6 +806,12 @@ type BrowserOpen struct {
 	// CaptureBodies keeps bodies in the session's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// Dialogs is the session's dialog policy (ADR-20261206152828 §2); ""
+	// is auto.
+	Dialogs string
+	// RequestRules are the session's request rules from its first page
+	// (ADR-20261214102716 §6).
+	RequestRules api.SandboxBrowserRequestRules
 }
 
 // BrowserSessionThread reads the account's gregale_browser session id. A
@@ -553,7 +821,7 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 		return SandboxThread{}, ErrNotFound
 	}
 	row, err := s.q.SandboxActionThread(ctx, s.pool, sqlc.SandboxActionThreadParams{SessionID: id, AccountID: accountID,
-		CaptureKinds: api.SandboxBrowserCaptureKinds})
+		CaptureKinds: api.SandboxBrowserReadBudgetKinds})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxThread{}, ErrNotFound
 	}
@@ -561,10 +829,10 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 		return SandboxThread{}, fmt.Errorf("read browser session: %w", err)
 	}
 	return SandboxThread{State: row.State, EndpointID: row.EndpointID, ThreadID: row.ThreadID, Actions: int(row.Actions),
-		CaptureReads: int(row.CaptureReads), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions),
+		CaptureReads: int(row.CaptureReads), PDFs: int(row.Pdfs), Extracts: int(row.Extracts), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions),
 		DesktopResolution: row.DesktopResolution, LastShot: row.LastShot, LastShotScaleFrom: row.LastShotScaleFrom,
 		KeptShotSeq: int(row.KeptShotSeq), KeptShotScaleFrom: row.KeptShotScaleFrom,
-		LastShotSeq: int(row.LastShotSeq)}, nil
+		LastShotSeq: int(row.LastShotSeq), Browser: row.Browser, Exec: api.IsSandboxExecActionKind(row.FirstKind)}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet
@@ -580,6 +848,8 @@ type SandboxActionEnd struct {
 	OutcomeCode  string
 	// ScreenshotBytes is the kept screenshot's size, or 0.
 	ScreenshotBytes int64
+	// PDFBytes is a pdf action's kept PDF's size, or 0.
+	PDFBytes int64
 }
 
 // UndeliveredSandboxActions lists up to limit ended actions not yet
@@ -593,8 +863,8 @@ func (s *Store) UndeliveredSandboxActions(ctx context.Context, limit int) ([]San
 	for _, row := range rows {
 		end := SandboxActionEnd{SandboxAction: SandboxAction{ID: row.ID, SessionID: row.SessionID, Seq: int(row.Seq), Kind: row.Kind},
 			AccountID: row.AccountID, Output: row.Output, SessionState: row.SessionState, OutcomeCode: row.OutcomeCode,
-			ScreenshotBytes: row.ScreenshotBytes,
-			Call:            SandboxTaskCall{EndpointID: row.EndpointID, ThreadID: row.ThreadID, ToolCallID: row.ToolCallID, IssuedAt: row.IssuedAt.Time.UTC()}}
+			ScreenshotBytes: row.ScreenshotBytes, PDFBytes: row.PdfBytes,
+			Call: SandboxTaskCall{EndpointID: row.EndpointID, ThreadID: row.ThreadID, ToolCallID: row.ToolCallID, IssuedAt: row.IssuedAt.Time.UTC()}}
 		if err := json.Unmarshal(row.Args, &end.Args); err != nil {
 			return nil, fmt.Errorf("decode sandbox action %s: %w", row.ID, err)
 		}
@@ -625,6 +895,7 @@ type SandboxActionResult struct {
 	ExitCode   *int
 	Output     []byte
 	Screenshot SandboxScreenshot
+	PDF        SandboxPDF
 }
 
 // SandboxActionResult reads the account's session id's action seq.
@@ -640,7 +911,8 @@ func (s *Store) SandboxActionResult(ctx context.Context, accountID, id string, s
 		return SandboxActionResult{}, fmt.Errorf("read sandbox action: %w", err)
 	}
 	out := SandboxActionResult{Kind: row.Kind, State: row.State, Output: row.Output,
-		Screenshot: SandboxScreenshot{Key: row.ScreenshotKey, Bytes: row.ScreenshotBytes}}
+		Screenshot: SandboxScreenshot{Key: row.ScreenshotKey, Bytes: row.ScreenshotBytes},
+		PDF:        SandboxPDF{Key: row.PdfKey, Bytes: row.PdfBytes}}
 	if err := json.Unmarshal(row.Args, &out.Args); err != nil {
 		return SandboxActionResult{}, fmt.Errorf("decode sandbox action: %w", err)
 	}
@@ -676,6 +948,30 @@ func (s *Store) ExpiredSandboxScreenshots(ctx context.Context, retention time.Du
 func (s *Store) ClearSandboxScreenshot(ctx context.Context, actionID string) error {
 	if err := s.q.ClearSandboxScreenshot(ctx, s.pool, actionID); err != nil {
 		return fmt.Errorf("clear sandbox screenshot: %w", err)
+	}
+	return nil
+}
+
+// ExpiredSandboxPDFs lists up to limit kept PDFs of sessions that ended at
+// least retention ago (ADR-20261208072512 §3), as ExpiredSandboxScreenshot
+// names a screenshot.
+func (s *Store) ExpiredSandboxPDFs(ctx context.Context, retention time.Duration, limit int) ([]ExpiredSandboxScreenshot, error) {
+	rows, err := s.q.ExpiredSandboxPDFs(ctx, s.pool, sqlc.ExpiredSandboxPDFsParams{RetentionS: int32(retention.Seconds()),
+		MaxRows: int32(limit)})
+	if err != nil {
+		return nil, fmt.Errorf("list expired sandbox pdfs: %w", err)
+	}
+	out := make([]ExpiredSandboxScreenshot, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, ExpiredSandboxScreenshot{ActionID: row.ID, Key: row.PdfKey})
+	}
+	return out, nil
+}
+
+// ClearSandboxPDF forgets a deleted PDF's key.
+func (s *Store) ClearSandboxPDF(ctx context.Context, actionID string) error {
+	if err := s.q.ClearSandboxPDF(ctx, s.pool, actionID); err != nil {
+		return fmt.Errorf("clear sandbox pdf: %w", err)
 	}
 	return nil
 }

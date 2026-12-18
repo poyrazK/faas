@@ -166,7 +166,7 @@ func (s *server) admitAppTaskSession(r *http.Request, acct state.Account, app st
 		return state.AppTask{}, problem
 	}
 	kind, schemaBinding := state.AppTaskKindManual, schemaRunBinding{}
-	if api.IsAppTaskSQLCommand(resolved.Command) {
+	if api.IsAppTaskSchemaCommand(resolved.Command) {
 		if schemaBinding, problem = s.admitSchemaRun(r, acct, app, deployment, resolved.Command); problem != nil {
 			return state.AppTask{}, problem
 		}
@@ -180,7 +180,8 @@ func (s *server) admitAppTaskSession(r *http.Request, acct state.Account, app st
 		}
 		return state.AppTask{}, api.ErrInternal("could not capture binding verification metadata")
 	}
-	if (resolved.VerificationDeploymentID != "" || len(resolved.Command) > 0 && (resolved.Command[0] == api.AppTaskOutboundBindingProbeCommand || resolved.Command[0] == api.AppTaskObjectStorageWriteProbeCommand)) && pin == nil {
+	if (resolved.VerificationDeploymentID != "" || api.IsObjectStorageReadProbeCommand(resolved.Command, resolved.CommandShell) ||
+		len(resolved.Command) > 0 && (resolved.Command[0] == api.AppTaskOutboundBindingProbeCommand || resolved.Command[0] == api.AppTaskObjectStorageWriteProbeCommand)) && pin == nil {
 		return state.AppTask{}, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Binding verification unavailable", "The selected binding is not available for verification with this request.")
 	}
 	command, err := bindingVerificationTaskCommand(resolved.Command, pin)

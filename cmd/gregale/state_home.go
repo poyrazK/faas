@@ -46,7 +46,7 @@ func gregaleStateHome() (dir, fallbackFrom string, err error) {
 // created 0700. A directory that already exists must be this user's, private
 // and not a symlink, so on a shared /tmp another user cannot plant it.
 func tempStateHome() (string, error) {
-	dir := filepath.Join(os.TempDir(), fmt.Sprintf("gregale-state-%d", os.Getuid()))
+	dir := tempStateHomePath()
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
@@ -64,6 +64,10 @@ func tempStateHome() (string, error) {
 		return "", err
 	}
 	return dir, nil
+}
+
+func tempStateHomePath() string {
+	return filepath.Join(os.TempDir(), fmt.Sprintf("gregale-state-%d", os.Getuid()))
 }
 
 // probeWritableDir creates dir if needed and proves a file can be written

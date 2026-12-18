@@ -119,6 +119,9 @@ type requestTelemetryReceiver struct {
 	// routeResources, when set, stores gateway route minutes
 	// (ADR-20261121170000).
 	routeResources *RouteResources
+	// apiStatus, when set, counts applied consumer usage events into apps'
+	// call status (ADR-20261209184217).
+	apiStatus *APIStatus
 	// dbErrorLoggedAt throttles the db_error warning to one a minute.
 	dbErrorLoggedAt atomic.Int64
 	// invalidLoggedAt throttles the invalid-row warning to one a minute.
@@ -157,12 +160,14 @@ func (r *requestTelemetryReceiver) RecordConsumerUsage(ctx context.Context, req 
 		ConsumerKey: consumerKey, PlatformTenantID: req.GetPlatformTenantId(),
 		PlatformTenantSurfaceID:              req.GetPlatformTenantSurfaceId(),
 		PlatformTenantJWTAuthorizationRuleID: req.GetPlatformTenantJwtAuthorizationRuleId(),
+		SubjectHash:                          req.GetSubjectHash(),
 		WindowStart:                          time.UnixMilli(req.GetWindowStartUnixMs()).UTC(),
 		RequestCount:                         req.GetRequestCount(), ErrorCount: req.GetErrorCount(), BillableUnits: req.GetBillableUnits(),
 		DiscoveredRoute:        req.GetDiscoveredRoute(),
 		DiscoveredDeploymentID: req.GetDiscoveredDeploymentId(),
 		BillingRoute:           req.GetBillingRoute(),
 		ComputeMS:              req.GetComputeMs(),
+		UnbilledComputeMS:      req.GetUnbilledComputeMs(),
 		MeterUnits:             req.GetMeterUnits(),
 		ResponseBytes:          req.GetResponseBytes(),
 	}
@@ -189,6 +194,11 @@ func (r *requestTelemetryReceiver) RecordConsumerUsage(ctx context.Context, req 
 	applied, err := usageStore.RecordAPIConsumerUsage(ctx, event)
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "record consumer usage: %v", err)
+	}
+	if applied {
+		// A redelivered event is not applied again, so it is not counted
+		// twice.
+		r.apiStatus.add(req)
 	}
 	return &apidpb.ConsumerUsageReceipt{
 		Applied:       applied,
@@ -305,13 +315,17 @@ func (r *requestTelemetryReceiver) IncrementRequestTelemetry(stream apidpb.Reque
 	if !r.enabled {
 		return status.Error(codes.Unavailable, "request_telemetry disabled by FAAS_REQUEST_TELEMETRY_ENABLED")
 	}
-	ctx := stream.Context()
+	// A drain ends only the wait for the next record (RecvUntilDone below);
+	// records already read are handed over, written and answered on the
+	// work context, which ends only when the gateway goes away.
+	drained := stream.Context()
+	ctx := wire.StreamWorkContext(drained)
 	recv := make(chan *apidpb.IncrementRequestTelemetryRequest, api.RequestTelemetryReceiveGroupMax)
 	go func() {
 		defer close(recv)
 		for {
 			// io.EOF (the client half-closed) or a cancelled stream ends it.
-			req, err := stream.Recv()
+			req, err := wire.RecvUntilDone(drained, stream.Recv)
 			if err != nil {
 				return
 			}
@@ -364,7 +378,7 @@ func collectTelemetryGroup(recv <-chan *apidpb.IncrementRequestTelemetryRequest,
 // keep together, and sends the outcomes in record order. The group holds
 // one ingest gate slot, as it uses one database connection at a time.
 func (r *requestTelemetryReceiver) handleGroup(stream apidpb.RequestTelemetry_IncrementRequestTelemetryServer, group []*apidpb.IncrementRequestTelemetryRequest) error {
-	ctx := stream.Context()
+	ctx := wire.StreamWorkContext(stream.Context())
 	release, err := r.gate.acquire(ctx)
 	if err != nil {
 		return err
@@ -408,8 +422,17 @@ func (r *requestTelemetryReceiver) insertGroup(ctx context.Context, pending []st
 		}
 	}
 	for i := range pending {
-		r.finishInsert(outs[i], r.store.InsertRequestTelemetryWithLogEvent(ctx, pending[i].Params, pending[i].EventID))
+		r.finishInsert(outs[i], r.insertTelemetry(ctx, pending[i]))
 	}
+}
+
+func (r *requestTelemetryReceiver) insertTelemetry(ctx context.Context, row state.RequestTelemetryInsert) error {
+	if row.PublicRequestID != "" {
+		if batch, ok := r.store.(state.RequestTelemetryBatchLogStore); ok {
+			return batch.InsertRequestTelemetryBatchWithLogEvents(ctx, []state.RequestTelemetryInsert{row})
+		}
+	}
+	return r.store.InsertRequestTelemetryWithLogEvent(ctx, row.Params, row.EventID)
 }
 
 // HandleOne processes a single record and returns its outcome. Never
@@ -418,7 +441,7 @@ func (r *requestTelemetryReceiver) insertGroup(ctx context.Context, pending []st
 func (r *requestTelemetryReceiver) HandleOne(ctx context.Context, req *apidpb.IncrementRequestTelemetryRequest) *apidpb.IncrementRequestTelemetryResponse {
 	out, pending := r.prepareOne(ctx, req)
 	if pending != nil {
-		r.finishInsert(out, r.store.InsertRequestTelemetryWithLogEvent(ctx, pending.Params, pending.EventID))
+		r.finishInsert(out, r.insertTelemetry(ctx, *pending))
 	}
 	r.countReceived(req, out)
 	return out
@@ -664,7 +687,12 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 	if sumMS, _, ok := exactRowLatency(req, count); ok {
 		latencySum = pgtype.Int8{Int64: sumMS, Valid: true}
 	}
-	return out, &state.RequestTelemetryInsert{EventID: eventID, Params: sqlc.InsertRequestTelemetryParams{
+	publicRequestID := req.GetPublicRequestId()
+	if _, minted := wire.RequestIDMintedAt(publicRequestID); !minted || len(publicRequestID) != 32 ||
+		strings.ToLower(publicRequestID) != publicRequestID || count != 1 || req.GetPlatformRefusal() {
+		publicRequestID = ""
+	}
+	return out, &state.RequestTelemetryInsert{EventID: eventID, PublicRequestID: publicRequestID, Params: sqlc.InsertRequestTelemetryParams{
 		AccountID:                   state.NewPgtypeUUID(accountID),
 		AppID:                       state.NewPgtypeUUID(appID),
 		DeploymentID:                state.NewPgtypeUUID(deploymentID),
@@ -707,7 +735,28 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 		DeploymentTag:               req.GetDeploymentTag(),
 		DeploymentCreatedAt:         req.GetDeploymentCreatedAt(),
 		ImageDigest:                 req.GetImageDigest(),
+		SubjectDigest:               r.subjectDigest(ctx, accountID.String(), platformTenantID, count, req.GetSubjectHash()),
 	}}
+}
+
+// subjectDigest is the stored digest of an exact row's end user
+// (ADR-20261209093623 slice 3c). It is nil for a row without a tenant, a
+// collapsed row or a store that cannot digest; a failure drops only the user,
+// never the row.
+func (r *requestTelemetryReceiver) subjectDigest(ctx context.Context, accountID, tenantID string, count int, hash string) []byte {
+	if tenantID == "" || count != 1 || !api.ValidSubjectHash(hash) {
+		return nil
+	}
+	digester, ok := r.store.(state.SubjectDigester)
+	if !ok {
+		return nil
+	}
+	digest, err := digester.SubjectDigest(ctx, accountID, hash)
+	if err != nil {
+		slog.WarnContext(ctx, "request telemetry subject digest unavailable", "err", err)
+		return nil
+	}
+	return digest
 }
 
 // Unrecognized evidence from a gateway must not invalidate the request row.

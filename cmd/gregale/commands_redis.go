@@ -16,7 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const redisUsage = "usage: gregale redis <list|create|get|bind|unbind|cli|connect|resize|update|restart|delete>"
+const redisUsage = "usage: gregale redis <list|create|get|bind|unbind|cli|connect|export|import|resize|update|restart|delete>"
 
 func cmdRedis(args []string) int {
 	if len(args) == 0 {
@@ -38,6 +38,10 @@ func cmdRedis(args []string) int {
 		return cmdRedisCLI(args[1:])
 	case "connect":
 		return cmdRedisConnect(args[1:])
+	case "export":
+		return cmdRedisExport(args[1:])
+	case "import":
+		return cmdRedisImport(args[1:])
 	case "resize":
 		return cmdRedisResize(args[1:])
 	case "update":

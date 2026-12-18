@@ -26,7 +26,9 @@ import (
 )
 
 // TestMetalRestoreTimingBench measures the per-phase cost of a real snapshot
-// restore on a native KVM host. It is the reusable harness behind the §6.3
+// restore on a native KVM host using the legacy jail device path. For the
+// journaled device path use TestMetalNativeJailDeviceHandoff.
+// It is the reusable harness behind the §6.3
 // wake budget: the acceptance gate (scripts/ops/wake_performance_gate.py)
 // needs a whole control plane, which is exactly what a bare acceptance node
 // does not have, so before this there was no way to attribute vmmd's own
@@ -263,9 +265,17 @@ func TestMetalRestoreTimingBench(t *testing.T) {
 	if len(rows) != cycles {
 		t.Fatalf("captured %d restore breakdowns, want %d — the Debug record or its message changed", len(rows), cycles)
 	}
+	// The resource journal option does not enable native process recovery.
+	// Confirm the actual device path before reporting or exporting results.
 	for i, ms := range wall {
+		native, hasNative := rows[i]["jail_device_native"]
+		networkless, hasNetworkless := rows[i]["jail_device_networkless"]
+		if !hasNative || !hasNetworkless || native != 0 || networkless != 0 {
+			t.Fatalf("cycle %d: expected a labeled legacy networked restore, got %v", i, rows[i])
+		}
 		rows[i]["wall_ms"] = ms
 	}
+	t.Log("jail_device_native=false jail_device_networkless=false (legacy networked restore)")
 
 	if pmemDir != "" {
 		logPmemCopies(t, vmm, base)
@@ -445,7 +455,10 @@ var restoreTimingPhases = []string{
 	"pre_boot_files_written",
 	"resume_hook_ms",
 	"connect_ms",
+	"connect_wait_us",
+	"write_ms",
 	"ack_ms",
+	"post_ack_us",
 	"guest_total_us",
 	"guest_outside_us",
 	"guest_userspace_reseed_us",
