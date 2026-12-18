@@ -550,4 +550,3 @@ func TestWebSearchRefusedBeforeApproval(t *testing.T) {
 		})
 	}
 }
-
