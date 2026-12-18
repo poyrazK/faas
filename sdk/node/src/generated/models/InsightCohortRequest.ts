@@ -36,5 +36,9 @@ export type InsightCohortRequest = {
    * funnel: Go duration from the first step to the last, 1h to 720h.
    */
   window?: string;
+  /**
+   * Publish gregale.analytics cohort.entered and cohort.left to the event bus when refreshes change the members (default false). The first computation is a silent baseline; past 1,000 changes in one refresh, one cohort.changed summary carries the counts.
+   */
+  events?: boolean;
 };
 
