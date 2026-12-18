@@ -1,6 +1,7 @@
 package agents_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -147,9 +148,31 @@ func TestSandboxAccountRotation(t *testing.T) {
 	}
 }
 
-// A replica holding an account's oldest session must not hide the rest of
-// that account's backlog from another replica.
-func TestSandboxClaimSkipsLockedHead(t *testing.T) {
+// A replica claiming one account (holding its advisory lock) must not hide
+// other accounts' heads from another replica.
+func TestSandboxClaimPastBusyAccount(t *testing.T) {
+	ctx := t.Context()
+	pool := open(t)
+	s := agents.New(pool)
+	admitSandbox(t, s, agents.SandboxAdmission{})
+	other := admitSandbox(t, s, agents.SandboxAdmission{AccountID: other})
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('agent-runs:' || $1::text, 0))`, account); err != nil {
+		t.Fatal(err)
+	}
+	claim, ok, err := s.ClaimSandbox(ctx, "agentd", uuid.NewString(), time.Minute, func(string) int { return 5 })
+	if err != nil || !ok || claim.ID != other.ID {
+		t.Fatalf("want %s from the idle account, got %s (found %v): %v", other.ID, claim.ID, ok, err)
+	}
+}
+
+// A newer session never starts ahead of its account's older one, even while
+// another transaction holds the older one's row.
+func TestSandboxClaimKeepsAccountFIFO(t *testing.T) {
 	ctx := t.Context()
 	pool := open(t)
 	s := agents.New(pool)
@@ -159,12 +182,18 @@ func TestSandboxClaimSkipsLockedHead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM sandbox_sessions WHERE id=$1 FOR UPDATE`, first.ID); err != nil {
 		t.Fatal(err)
 	}
-	claim, ok, err := s.ClaimSandbox(ctx, "agentd", uuid.NewString(), time.Minute, func(string) int { return 5 })
-	if err != nil || !ok || claim.ID != second.ID {
-		t.Fatalf("want %s behind the locked head, got %s (found %v): %v", second.ID, claim.ID, ok, err)
+	short, cancel := context.WithTimeout(ctx, time.Second)
+	claim, ok, _ := s.ClaimSandbox(short, "agentd", uuid.NewString(), time.Minute, func(string) int { return 5 })
+	cancel()
+	if ok && claim.ID == second.ID {
+		t.Fatalf("%s started ahead of the older %s", second.ID, first.ID)
+	}
+	_ = tx.Rollback(ctx)
+	claim, ok, err = s.ClaimSandbox(ctx, "agentd", uuid.NewString(), time.Minute, func(string) int { return 5 })
+	if err != nil || !ok || claim.ID != first.ID {
+		t.Fatalf("want the older %s first, got %s (found %v): %v", first.ID, claim.ID, ok, err)
 	}
 }

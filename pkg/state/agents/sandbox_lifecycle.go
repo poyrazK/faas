@@ -212,18 +212,12 @@ func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.
 		if err != nil {
 			return fmt.Errorf("list claimable sessions: %w", err)
 		}
-		// An account can hold several candidates; check its capacity once.
-		full := map[string]bool{}
 		for _, c := range candidates {
-			if full[c.AccountID] {
-				continue
-			}
 			ok, err := s.claimable(ctx, tx, c.AccountID, maxLive)
 			if err != nil {
 				return err
 			}
 			if !ok {
-				full[c.AccountID] = true
 				continue
 			}
 			n, err := s.q.StartSandboxSession(ctx, tx, sqlc.StartSandboxSessionParams{LeaseToken: token, LeaseOwner: owner,
