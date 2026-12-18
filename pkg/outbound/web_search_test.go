@@ -550,3 +550,24 @@ func TestWebSearchRefusedBeforeApproval(t *testing.T) {
 		})
 	}
 }
+
+// A policy edit racing the availability check is transient: discovery keeps
+// the tool, and a call reports a temporary failure, not a configuration error.
+func TestWebSearchPolicyRaceStaysListed(t *testing.T) {
+	tool, store, _ := searchFixture(t, false, func(*http.Request) (*http.Response, error) {
+		t.Error("search dispatched")
+		return searchReply(403, ""), nil
+	})
+	store.search.revision.Policy = 42 // resolver still reports the old revision
+	cs := connect(t, serveCapabilities(t, store, tool))
+	if names := listed(t, cs); !slices.Equal(names, []string{"web_search"}) {
+		t.Fatalf("discovery = %v", names)
+	}
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "web_search", Arguments: map[string]any{"query": "hello"}})
+	if err != nil || !res.IsError {
+		t.Fatalf("response %v err %v", res, err)
+	}
+	if msg := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(msg, "temporarily unavailable") {
+		t.Fatalf("message %q", msg)
+	}
+}
