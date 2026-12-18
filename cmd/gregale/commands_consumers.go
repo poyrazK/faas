@@ -95,6 +95,7 @@ type consumerFlags struct {
 	usageBreakdown                       bool
 	plan                                 string
 	maxPerMinute, maxPerMonth            int64
+	members                              int
 	alertAt                              string
 	displayName, plans, keyScopes        string
 	termsURL, returnURL                  string
@@ -121,7 +122,7 @@ var consumerVerbFlags = map[string][]string{
 	"completeness":       {"period-start", "period-end", "month"},
 	"rate-card-create":   {"currency", "price-millicents", "included-units", "tier", "weight", "tool-weight", "model-price", "plan", "effective-from", "unit", "tier-mode", "base-fee-millicents", "minimum-millicents", "prorate-monthly-fees"},
 	"plan-create":        {"name", "max-requests-per-minute", "max-units-per-month", "alert-at", "route-limit", "tool-limit"},
-	"plan-update":        {"plan", "max-requests-per-minute", "max-units-per-month", "alert-at", "route-limit", "tool-limit"},
+	"plan-update":        {"plan", "max-requests-per-minute", "max-units-per-month", "alert-at", "route-limit", "tool-limit", "members"},
 	"set-plan":           {"plan", "effective-from"},
 	"statement-draft":    {"period-start", "period-end", "month", "waiver-file"},
 	"statement-handoff":  {"invoice-id"},
@@ -210,6 +211,7 @@ func registerConsumerMonetizationFlags(fs *flag.FlagSet, f *consumerFlags) {
 	fs.StringVar(&f.plan, "plan", "", "consumer plan name; \"default\" is the app default plan")
 	fs.Int64Var(&f.maxPerMinute, "max-requests-per-minute", -1, "plan limit: requests per consumer per minute; 0 is unlimited")
 	fs.Int64Var(&f.maxPerMonth, "max-units-per-month", -1, "plan limit: weighted units per consumer per UTC month; 0 is unlimited")
+	fs.IntVar(&f.members, "members", 0, "plan seats: how many members a consumer team on this plan may have (1 is a single user)")
 	fs.StringVar(&f.alertAt, "alert-at", "", "comma-separated percentages of the monthly limit that fire consumer.usage_threshold webhooks; none clears")
 	fs.StringVar(&f.displayName, "display-name", "", "name the sign-up page shows (signup-set)")
 	fs.StringVar(&f.plans, "plans", "", "comma-separated plan names customers choose from; default offers the app default plan (signup-set)")
@@ -283,8 +285,8 @@ func buildConsumerRequest(verb string, f consumerFlags) (any, error) {
 		}
 		return nil, nil
 	case "plan-update":
-		if f.plan == "" || f.plan == defaultPlanName || (f.maxPerMinute < 0 && f.maxPerMonth < 0 && f.alertAt == "" && len(f.routeLimits) == 0 && len(f.toolLimits) == 0) {
-			return nil, errors.New("--plan and at least one of --max-requests-per-minute, --max-units-per-month, --alert-at, --route-limit or --tool-limit are required")
+		if f.plan == "" || f.plan == defaultPlanName || (f.maxPerMinute < 0 && f.maxPerMonth < 0 && f.alertAt == "" && len(f.routeLimits) == 0 && len(f.toolLimits) == 0 && f.members == 0) {
+			return nil, errors.New("--plan and at least one of --max-requests-per-minute, --max-units-per-month, --alert-at, --route-limit, --tool-limit or --members are required")
 		}
 		return nil, nil
 	case "set-plan":

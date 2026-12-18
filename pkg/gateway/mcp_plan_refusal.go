@@ -198,6 +198,9 @@ func (h *Handler) writeMCPPlanRefusal(w http.ResponseWriter, r *http.Request, re
 // limit clears.
 func mcpPlanRefusalMessage(decision ConsumerPlanDecision, route string) string {
 	msg := "Plan limit exceeded: " + consumerPlanDenialDetail(decision, route) + "."
+	if decision.Scope == "member_month" {
+		msg = "Member limit exceeded: " + consumerPlanDenialDetail(decision, route) + "; ask your team's owner or an admin."
+	}
 	if decision.Scope == "minute" || decision.Scope == "route_minute" {
 		msg += " It clears in " + strconv.FormatInt(max(1, decision.RetryAfterSeconds), 10) + " s."
 	}
