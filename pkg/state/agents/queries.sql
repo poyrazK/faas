@@ -4433,3 +4433,24 @@ UPDATE agent_mission_work SET cancelled_at = sqlc.arg(as_of)::timestamptz
 UPDATE agent_mission_work w SET state = 'released' FROM agent_missions m
  WHERE m.id = w.mission_id AND w.state = 'reserved'
  AND (w.created_at <= sqlc.arg(as_of)::timestamptz - interval '1 hour' OR m.state <> 'open');
+
+
+-- name: ListAgentMissions :many
+-- The account owner's missions, newest first. A mission past its deadline reads as expired before the
+-- sweep closes it.
+SELECT m.* FROM agent_missions m
+ WHERE m.account_id = sqlc.arg(account_id)
+ AND (sqlc.arg(state_filter)::text = ''
+  OR sqlc.arg(state_filter)::text = 'open' AND m.state = 'open' AND m.deadline_at > sqlc.arg(as_of)::timestamptz
+  OR sqlc.arg(state_filter)::text = 'expired' AND (m.state = 'expired' OR m.state = 'open' AND m.deadline_at <= sqlc.arg(as_of)::timestamptz)
+  OR sqlc.arg(state_filter)::text IN ('finished', 'cancelled') AND m.state = sqlc.arg(state_filter)::text)
+ AND (sqlc.narg(before)::uuid IS NULL OR (m.created_at, m.id) < (SELECT b.created_at, b.id FROM agent_missions b
+  WHERE b.id = sqlc.narg(before)::uuid AND b.account_id = sqlc.arg(account_id)))
+ ORDER BY m.created_at DESC, m.id DESC
+ LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: AccountAgentMission :one
+SELECT * FROM agent_missions WHERE id = $1 AND account_id = $2;
+
+-- name: LockAccountAgentMission :one
+SELECT * FROM agent_missions WHERE id = $1 AND account_id = $2 FOR UPDATE;

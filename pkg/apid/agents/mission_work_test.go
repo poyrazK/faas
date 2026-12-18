@@ -2,10 +2,18 @@ package agents_test
 
 // ADR-20261218143724 slice 1b, against migrated Postgres: queued jobs count
 // against the mission, a worker that claims one joins it, and ending the
-// mission cancels the jobs it started.
+// mission cancels the jobs it started. The account owner lists, reads and
+// cancels missions.
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func TestMissionJobsJoinLimitAndCancel(t *testing.T) {
@@ -59,5 +67,57 @@ func TestMissionJobsJoinLimitAndCancel(t *testing.T) {
 	want := "started,work_started:job,refused:mission_job_limit,work_started:job,job_claimed:job,refused:mission_depth_exceeded,cancelled,work_cancelled:job,work_cancelled:job"
 	if got != want {
 		t.Fatalf("timeline\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestMissionOwnerRoutes(t *testing.T) {
+	f := newMissionFixture(t)
+	acct := f.caller.Account
+	m := mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"title": "Owner view"}), "open")
+	f.now = f.now.Add(time.Second)
+	mission(t, f.call(t, "other-root", "start_mission", "start", map[string]any{"title": "Second"}), "open")
+	serve := func(fn func(http.ResponseWriter, *http.Request, state.Account), method, target, id string, as state.Account) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, target, nil)
+		r.SetPathValue("id", id)
+		w := httptest.NewRecorder()
+		fn(w, r, as)
+		return w
+	}
+	var list api.AgentMissionList
+	w := serve(f.h.ListMissions, "GET", "/v1/agent-missions?limit=1&state=open", "", acct)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Items) != 1 || list.Items[0].Title != "Second" || list.NextBefore == "" {
+		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+	w = serve(f.h.ListMissions, "GET", "/v1/agent-missions?before="+list.NextBefore, "", acct)
+	if json.Unmarshal(w.Body.Bytes(), &list) != nil || len(list.Items) != 1 || list.Items[0].ID != m.ID || list.Items[0].RootThread != "root" ||
+		list.Items[0].Limits.MaxJobs != api.AgentMissionDefaultJobs {
+		t.Fatalf("second page: %s", w.Body)
+	}
+	if w = serve(f.h.ListMissions, "GET", "/v1/agent-missions?state=bogus", "", acct); w.Code != 400 {
+		t.Fatalf("bad state: %d", w.Code)
+	}
+	stranger := acct
+	stranger.ID = "00000000-0000-4000-8000-00000000dead"
+	if w = serve(f.h.GetMission, "GET", "/", m.ID, stranger); w.Code != 404 {
+		t.Fatalf("other account read: %d", w.Code)
+	}
+	if w = serve(f.h.CancelMission, "POST", "/", m.ID, stranger); w.Code != 404 {
+		t.Fatalf("other account cancel: %d", w.Code)
+	}
+	var got api.AgentMission
+	if w = serve(f.h.CancelMission, "POST", "/", m.ID, acct); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.State != "cancelled" {
+		t.Fatalf("cancel: %d %s", w.Code, w.Body)
+	}
+	if w = serve(f.h.CancelMission, "POST", "/", m.ID, acct); w.Code != 200 {
+		t.Fatalf("repeat cancel: %d", w.Code)
+	}
+	if text := f.call(t, "root", "handoff", "late", map[string]any{"agent": "other-app", "task": "x"}); !strings.HasPrefix(text, "mission_closed") {
+		t.Fatal(text)
+	}
+	var events api.AgentMissionEventList
+	w = serve(f.h.MissionEvents, "GET", "/v1/agent-missions/x/events?after=0", m.ID, acct)
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &events) != nil || len(events.Events) != 2 ||
+		events.Events[0].Kind != "started" || events.Events[1].Kind != "cancelled" {
+		t.Fatalf("events: %d %s", w.Code, w.Body)
 	}
 }

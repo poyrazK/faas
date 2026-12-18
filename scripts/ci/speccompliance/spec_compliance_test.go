@@ -620,6 +620,10 @@ var routeExclude = map[string]bool{
 	"POST /v1/agents/{agent}/versions":                       true,
 	"GET /v1/agents/{agent}/versions/{version}":              true,
 	"POST /v1/agents/{agent}/runs":                           true,
+	"GET /v1/agent-missions":                                 true, // ADR-20261218143724 slice 1b, dark behind agent_missions
+	"GET /v1/agent-missions/{id}":                            true, // ADR-20261218143724 slice 1b, dark behind agent_missions
+	"GET /v1/agent-missions/{id}/events":                     true, // ADR-20261218143724 slice 1b, dark behind agent_missions
+	"POST /v1/agent-missions/{id}/cancel":                    true, // ADR-20261218143724 slice 1b, dark behind agent_missions
 	"GET /v1/agent-runs":                                     true,
 	"GET /v1/agent-runs/{id}":                                true,
 	"DELETE /v1/agent-runs/{id}":                             true,

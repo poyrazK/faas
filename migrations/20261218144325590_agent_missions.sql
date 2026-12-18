@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS agent_missions (
 );
 
 CREATE INDEX IF NOT EXISTS agent_missions_open_idx ON agent_missions (account_id) WHERE state = 'open';
+CREATE INDEX IF NOT EXISTS agent_missions_account_idx ON agent_missions (account_id, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS agent_missions_deadline_idx ON agent_missions (deadline_at) WHERE state = 'open';
 CREATE INDEX IF NOT EXISTS agent_missions_gc_idx ON agent_missions (finished_at) WHERE finished_at IS NOT NULL;
 

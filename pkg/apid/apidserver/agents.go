@@ -167,6 +167,21 @@ func (s *server) agentHandlers(w http.ResponseWriter) (*agents.Handler, bool) {
 	return s.agentAPI, true
 }
 
+// agentMissionRoute serves an owner mission route once the agent_missions
+// flag is on for the account and the organization the request acts under
+// (ADR-20261218143724 slice 1b). Before that the routes do not exist.
+func (s *server) agentMissionRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if !s.platformFlagFor(platformflags.AgentMissions, flagSubject(r, acct)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "agent missions are not available for this account"))
+			return
+		}
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
+	}
+}
+
 // withAgentOutputFiles lets the agent API serve output files from the
 // artifact store agentd keeps them in. Startup wiring only.
 func (s *server) withAgentOutputFiles(backend storage.StorageBackend) {

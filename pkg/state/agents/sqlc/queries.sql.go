@@ -116,6 +116,43 @@ func (q *Queries) AccountAgentLoad(ctx context.Context, db DBTX, accountID strin
 	return i, err
 }
 
+const accountAgentMission = `-- name: AccountAgentMission :one
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, created_at, deadline_at, finished_at FROM agent_missions WHERE id = $1 AND account_id = $2
+`
+
+type AccountAgentMissionParams struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+func (q *Queries) AccountAgentMission(ctx context.Context, db DBTX, arg AccountAgentMissionParams) (AgentMission, error) {
+	row := db.QueryRow(ctx, accountAgentMission, arg.ID, arg.AccountID)
+	var i AgentMission
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.RootAppID,
+		&i.RootApp,
+		&i.RootEndpoint,
+		&i.RootThread,
+		&i.RootCall,
+		&i.RootOrg,
+		&i.RootAccount,
+		&i.Title,
+		&i.State,
+		&i.MaxDepth,
+		&i.MaxThreads,
+		&i.MaxHandoffs,
+		&i.MaxJobs,
+		&i.AllowRevisits,
+		&i.CreatedAt,
+		&i.DeadlineAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const ackAgentLockEvent = `-- name: AckAgentLockEvent :exec
 UPDATE agent_resource_locks SET next_attempt_at=NULL WHERE id=$1 AND state=$2
 `
@@ -8693,6 +8730,76 @@ func (q *Queries) ListAgentEventSubscriptions(ctx context.Context, db DBTX, arg 
 	return items, nil
 }
 
+const listAgentMissions = `-- name: ListAgentMissions :many
+SELECT m.id, m.account_id, m.org_id, m.root_app_id, m.root_app, m.root_endpoint, m.root_thread, m.root_call, m.root_org, m.root_account, m.title, m.state, m.max_depth, m.max_threads, m.max_handoffs, m.max_jobs, m.allow_revisits, m.created_at, m.deadline_at, m.finished_at FROM agent_missions m
+ WHERE m.account_id = $1
+ AND ($2::text = ''
+  OR $2::text = 'open' AND m.state = 'open' AND m.deadline_at > $3::timestamptz
+  OR $2::text = 'expired' AND (m.state = 'expired' OR m.state = 'open' AND m.deadline_at <= $3::timestamptz)
+  OR $2::text IN ('finished', 'cancelled') AND m.state = $2::text)
+ AND ($4::uuid IS NULL OR (m.created_at, m.id) < (SELECT b.created_at, b.id FROM agent_missions b
+  WHERE b.id = $4::uuid AND b.account_id = $1))
+ ORDER BY m.created_at DESC, m.id DESC
+ LIMIT $5::integer
+`
+
+type ListAgentMissionsParams struct {
+	AccountID   pgtype.UUID
+	StateFilter string
+	AsOf        pgtype.Timestamptz
+	Before      pgtype.UUID
+	MaxRows     int32
+}
+
+// The account owner's missions, newest first. A mission past its deadline reads as expired before the
+// sweep closes it.
+func (q *Queries) ListAgentMissions(ctx context.Context, db DBTX, arg ListAgentMissionsParams) ([]AgentMission, error) {
+	rows, err := db.Query(ctx, listAgentMissions,
+		arg.AccountID,
+		arg.StateFilter,
+		arg.AsOf,
+		arg.Before,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentMission{}
+	for rows.Next() {
+		var i AgentMission
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.OrgID,
+			&i.RootAppID,
+			&i.RootApp,
+			&i.RootEndpoint,
+			&i.RootThread,
+			&i.RootCall,
+			&i.RootOrg,
+			&i.RootAccount,
+			&i.Title,
+			&i.State,
+			&i.MaxDepth,
+			&i.MaxThreads,
+			&i.MaxHandoffs,
+			&i.MaxJobs,
+			&i.AllowRevisits,
+			&i.CreatedAt,
+			&i.DeadlineAt,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentModelIntegrations = `-- name: ListAgentModelIntegrations :many
 SELECT id::text AS id, ai_provider::text AS ai_provider FROM outbound_integrations
  WHERE account_id=$1::text::uuid AND id::text=ANY($2::text[]) AND enabled AND owner_kind='customer'
@@ -11275,6 +11382,43 @@ func (q *Queries) LiveHumanInput(ctx context.Context, db DBTX, arg LiveHumanInpu
 		&i.AnsweredBy,
 		&i.ClosedAt,
 		&i.NextAttemptAt,
+	)
+	return i, err
+}
+
+const lockAccountAgentMission = `-- name: LockAccountAgentMission :one
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, created_at, deadline_at, finished_at FROM agent_missions WHERE id = $1 AND account_id = $2 FOR UPDATE
+`
+
+type LockAccountAgentMissionParams struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+func (q *Queries) LockAccountAgentMission(ctx context.Context, db DBTX, arg LockAccountAgentMissionParams) (AgentMission, error) {
+	row := db.QueryRow(ctx, lockAccountAgentMission, arg.ID, arg.AccountID)
+	var i AgentMission
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.RootAppID,
+		&i.RootApp,
+		&i.RootEndpoint,
+		&i.RootThread,
+		&i.RootCall,
+		&i.RootOrg,
+		&i.RootAccount,
+		&i.Title,
+		&i.State,
+		&i.MaxDepth,
+		&i.MaxThreads,
+		&i.MaxHandoffs,
+		&i.MaxJobs,
+		&i.AllowRevisits,
+		&i.CreatedAt,
+		&i.DeadlineAt,
+		&i.FinishedAt,
 	)
 	return i, err
 }

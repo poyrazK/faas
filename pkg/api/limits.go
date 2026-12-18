@@ -14005,6 +14005,8 @@ const (
 	AgentMissionWorkPerMinute = 120
 	AgentMissionWorkUnitsMax  = 16
 	AgentMissionCancelBatch   = 32
+	// The owner's GET /v1/agent-missions/{id}/events page.
+	AgentMissionOwnerEventsPage = 100
 
 	// ADR-20261214104700. The question and response must fit together
 	// in a 4096-byte RAP envelope, including escaping and provider IDs.

@@ -131,8 +131,25 @@ After a mission ends, every member thread's further tool calls answer
 `gregale_get_mission_timeline`. Work an agent already did is not undone.
 An ended mission and its timeline are kept for 30 days.
 
+## Manage missions as the account owner
+
+The account that owns the agents' apps can see and stop missions without a
+thread's callback URL:
+
+| CLI | API |
+|---|---|
+| `gregale agent mission list [--state STATE]` | `GET /v1/agent-missions?state=&before=&limit=` |
+| `gregale agent mission get <mission-id>` | `GET /v1/agent-missions/{id}` |
+| `gregale agent mission events <mission-id> [--after SEQ]` | `GET /v1/agent-missions/{id}/events?after=` |
+| `gregale agent mission cancel <mission-id>` | `POST /v1/agent-missions/{id}/cancel` |
+
+Lists are newest first; pass `next_before` as `before` to continue. A
+timeline page holds 100 events; pass `next_after` as `after`. Reads need an
+API key that can read; cancel needs one that can deploy. Cancelling works
+like the root's `gregale_cancel_mission`. A mission that already finished
+or expired answers `409`.
+
 ## Not yet in missions
 
-Missions have no budget yet, and the account owner cannot list them from
-the API or CLI yet. Both are planned
-([ADR-20261218143724](adr/20261218143724-agent-missions.md), slices 1b and 1c).
+Missions have no budget yet. It is planned
+([ADR-20261218143724](adr/20261218143724-agent-missions.md), slice 1c).

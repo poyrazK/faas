@@ -6316,7 +6316,7 @@ var cliCommands = []cliCommand{
 		// (pkg/productcap/catalog.json) keeps it out of customer discovery.
 		Name:    "agents",
 		DocSlug: "agents",
-		Short:   "Answer hosted agent questions and decide run approvals",
+		Short:   "Answer hosted agent questions, decide run approvals and manage missions",
 		Subcommands: []cliSub{
 			{Name: "inputs", Short: "Respond to questions from hosted agents", Subcommands: []cliSub{
 				{Name: subList, Short: "List pending questions, earliest deadline first",
@@ -6329,6 +6329,26 @@ var cliCommands = []cliCommand{
 						{Name: "json", Short: "Print JSON", Bool: true},
 					},
 					Examples: []string{"gregale agent input respond 37d2c238-b3d1-4079-9371-638e34720fa2 --text staging"}},
+			}},
+			// ADR-20261218143724 slice 1b; the agent_missions flag gates the routes.
+			{Name: "missions", Short: "List, read or cancel the account's hosted agent missions", Subcommands: []cliSub{
+				{Name: subList, Short: "List missions, newest first",
+					Flags: []cliFlag{
+						{Name: "state", Short: "only missions in this state: open, finished, cancelled or expired", Value: "STATE"},
+						{Name: "before", Short: "continue after this mission ID", Value: "ID"},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent mission list --state open"}},
+				{Name: "get", Short: "Read a mission's limits and counts", Positionals: []string{"<mission-id>"},
+					Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "events", Short: "Page a mission's timeline, oldest first", Positionals: []string{"<mission-id>"},
+					Flags: []cliFlag{
+						{Name: "after", Short: "continue after this event seq", Value: "SEQ"},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					}},
+				{Name: "cancel", Short: "Cancel a mission: open handoffs are cancelled and started jobs, runs and sandbox sessions stopped", Positionals: []string{"<mission-id>"},
+					Notes: []string{"Every member thread's further tool calls are then refused. A finished or expired mission is refused."},
+					Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 			}},
 			{Name: "runs", Short: "Decide a run's tool calls that need approval", Subcommands: []cliSub{
 				{Name: "approvals", Short: "List a run's approvals, oldest first", Positionals: []string{"<run-id>"},

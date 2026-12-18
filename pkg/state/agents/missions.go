@@ -77,9 +77,9 @@ type MissionStart struct {
 // Mission is the shared record. State reads "expired" once the deadline
 // passes, even before the sweep closes it.
 type Mission struct {
-	ID, Title, State, RootApp         string
-	Limits                            MissionLimits
-	CreatedAt, DeadlineAt, FinishedAt time.Time
+	ID, Title, State, RootApp, RootThread string
+	Limits                                MissionLimits
+	CreatedAt, DeadlineAt, FinishedAt     time.Time
 }
 
 // MissionView is a mission as one member thread sees it.
@@ -105,7 +105,7 @@ type MissionEvent struct {
 }
 
 func missionRow(r sqlc.AgentMission, now time.Time) Mission {
-	m := Mission{ID: r.ID.String(), Title: r.Title, State: r.State, RootApp: r.RootApp,
+	m := Mission{ID: r.ID.String(), Title: r.Title, State: r.State, RootApp: r.RootApp, RootThread: r.RootThread,
 		Limits: MissionLimits{MaxDepth: int(r.MaxDepth), MaxThreads: int(r.MaxThreads), MaxHandoffs: int(r.MaxHandoffs),
 			MaxJobs: int(r.MaxJobs), AllowRevisits: r.AllowRevisits},
 		CreatedAt: r.CreatedAt.Time.UTC(), DeadlineAt: r.DeadlineAt.Time.UTC(), FinishedAt: r.FinishedAt.Time.UTC()}
@@ -328,22 +328,27 @@ func (s *Store) MissionTimeline(ctx context.Context, o EventOwner, after int64, 
 		if err != nil {
 			return err
 		}
-		rows, err := s.q.AgentMissionEvents(ctx, tx, sqlc.AgentMissionEventsParams{MissionID: m.ID, AfterID: after, MaxRows: int32(limit)})
-		if err != nil {
-			return err
-		}
-		out = make([]MissionEvent, 0, len(rows))
-		for _, r := range rows {
-			e := MissionEvent{Seq: r.ID, At: r.At.Time.UTC(), Kind: r.Kind, App: r.App, Thread: r.ThreadID, Depth: int(r.Depth),
-				PeerApp: r.PeerApp, Reason: r.Reason, Ref: r.Ref}
-			if r.HandoffID.Valid {
-				e.HandoffID = r.HandoffID.String()
-			}
-			out = append(out, e)
-		}
-		return nil
+		out, err = s.missionEvents(ctx, tx, m.ID, after, limit)
+		return err
 	})
 	return out, err
+}
+
+func (s *Store) missionEvents(ctx context.Context, db sqlc.DBTX, mission pgtype.UUID, after int64, limit int) ([]MissionEvent, error) {
+	rows, err := s.q.AgentMissionEvents(ctx, db, sqlc.AgentMissionEventsParams{MissionID: mission, AfterID: after, MaxRows: int32(limit)})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MissionEvent, 0, len(rows))
+	for _, r := range rows {
+		e := MissionEvent{Seq: r.ID, At: r.At.Time.UTC(), Kind: r.Kind, App: r.App, Thread: r.ThreadID, Depth: int(r.Depth),
+			PeerApp: r.PeerApp, Reason: r.Reason, Ref: r.Ref}
+		if r.HandoffID.Valid {
+			e.HandoffID = r.HandoffID.String()
+		}
+		out = append(out, e)
+	}
+	return out, nil
 }
 
 // SweepMissions closes missions past their deadline and deletes missions
