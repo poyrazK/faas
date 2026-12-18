@@ -55,7 +55,12 @@ func (r *Runner) RunRetentionFollowUpNotificationsOnce(ctx context.Context) erro
 		attemptCtx, cancel := context.WithTimeout(ctx, retentionFollowUpNotificationLease/2)
 		outcome := r.sendRetentionFollowUpNotification(attemptCtx, notice, now)
 		cancel()
-		if err := store.SettleRetentionFollowUpNotification(ctx, notice, outcome); err != nil {
+		// Record the outcome even while shutting down: an unsettled send would
+		// be claimed again after the lease and posted twice.
+		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseRetryWriteTimeout)
+		err = store.SettleRetentionFollowUpNotification(settleCtx, notice, outcome)
+		cancel()
+		if err != nil {
 			return fmt.Errorf("settle retention follow-up notification: %w", err)
 		}
 	}

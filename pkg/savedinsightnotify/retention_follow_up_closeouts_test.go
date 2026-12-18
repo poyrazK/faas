@@ -19,9 +19,13 @@ import (
 type retentionFollowUpNoticeSender struct {
 	messages map[string][]alertchannels.Message
 	retryID  string
+	onSend   func()
 }
 
 func (s *retentionFollowUpNoticeSender) SendToChannels(_ context.Context, channels []state.NotificationChannel, message alertchannels.Message, _ time.Time) (int, int) {
+	if s.onSend != nil {
+		s.onSend()
+	}
 	delivered := 0
 	for _, channel := range channels {
 		s.messages[channel.ID] = append(s.messages[channel.ID], message)
@@ -30,6 +34,21 @@ func (s *retentionFollowUpNoticeSender) SendToChannels(_ context.Context, channe
 		}
 	}
 	return len(channels), delivered
+}
+
+// settleCheckingStore fails settles on a cancelled context, as Postgres does,
+// and counts those failures.
+type settleCheckingStore struct {
+	*state.MemStore
+	failed int
+}
+
+func (s *settleCheckingStore) SettleRetentionFollowUpNotification(ctx context.Context, notice state.RetentionFollowUpNotification, outcome state.RetentionFollowUpNotificationOutcome) error {
+	if err := ctx.Err(); err != nil {
+		s.failed++
+		return err
+	}
+	return s.MemStore.SettleRetentionFollowUpNotification(ctx, notice, outcome)
 }
 
 func TestRetentionFollowUpNotifiesOnlyMissedTargetsAndRetriesOnlyFailedChannels(t *testing.T) {
@@ -109,7 +128,8 @@ func TestRetentionFollowUpNotifiesOnlyMissedTargetsAndRetriesOnlyFailedChannels(
 	}
 	track(members[0])
 	sender := &retentionFollowUpNoticeSender{messages: make(map[string][]alertchannels.Message), retryID: channelIDs[1]}
-	runner := &savedinsightnotify.Runner{Store: store, Channels: sender, DashboardBaseURL: "https://gregale.example", Now: func() time.Time { return clock }}
+	settling := &settleCheckingStore{MemStore: store}
+	runner := &savedinsightnotify.Runner{Store: settling, Channels: sender, DashboardBaseURL: "https://gregale.example", Now: func() time.Time { return clock }}
 	runNotices := func() {
 		t.Helper()
 		if err := runner.RunRetentionFollowUpNotificationsOnce(ctx); err != nil {
@@ -122,6 +142,15 @@ func TestRetentionFollowUpNotifiesOnlyMissedTargetsAndRetriesOnlyFailedChannels(
 	}
 	if err := runner.RunRetentionFollowUpCloseoutsOnce(ctx); err != nil {
 		t.Fatal(err)
+	}
+	// The worker stops right after the first send; its outcome is still
+	// recorded, so the message is not claimed and sent again.
+	stopping, stop := context.WithCancel(ctx)
+	sender.onSend = stop
+	_ = runner.RunRetentionFollowUpNotificationsOnce(stopping)
+	sender.onSend = nil
+	if settling.failed != 0 {
+		t.Fatalf("settles failed on shutdown: %d", settling.failed)
 	}
 	runNotices()
 	runNotices()
