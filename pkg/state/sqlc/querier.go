@@ -5876,7 +5876,9 @@ type Querier interface {
 	// Serialize receipt consumption with fire acknowledgments and rule deletion.
 	LockAlertWebhookStandDownRule(ctx context.Context, db DBTX, id pgtype.UUID) error
 	// A refresh's view of the cohort's events setting and baseline, locked for
-	// the refresh transaction.
+	// the refresh transaction. Cohorts computed before members_computed existed
+	// count as computed when they hold members or their last refresh succeeded,
+	// so turning events on takes their current members as the baseline.
 	LockAnalyticsCohortEvents(ctx context.Context, db DBTX, id pgtype.UUID) (LockAnalyticsCohortEventsRow, error)
 	LockAnomalyAlertEnvironment(ctx context.Context, db DBTX, arg LockAnomalyAlertEnvironmentParams) (pgtype.UUID, error)
 	// App UPDATE triggers lock their parent account. Acquire it before the app

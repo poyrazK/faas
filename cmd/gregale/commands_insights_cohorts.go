@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -44,6 +45,15 @@ func cmdInsightCohorts(args []string) int {
 		want = 0
 	}
 	defaultLinkedProject(project)
+	// --events is a bool flag: "--events false" sets it true and leaves
+	// "false" behind as a positional. Name the right spelling instead of the
+	// generic usage error.
+	if len(positionals) > 1 {
+		if v, err := strconv.ParseBool(positionals[len(positionals)-1]); err == nil {
+			PrintUsage(os.Stderr, fmt.Sprintf("gregale %s: write --events=%t, with an equals sign", cliTreeSpellPath("insights cohorts "+verb), v), "insights")
+			return 1
+		}
+	}
 	// Literal counts, so the positional guard sees the check before any call.
 	if *project == "" || (want == 0 && len(positionals) != 0) || (want == 1 && len(positionals) != 1) {
 		needs := map[bool]string{true: "", false: " and a cohort KEY"}[want == 0]

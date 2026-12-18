@@ -437,7 +437,8 @@ func (q *Queries) ListAnalyticsCohorts(ctx context.Context, db DBTX, environment
 }
 
 const lockAnalyticsCohortEvents = `-- name: LockAnalyticsCohortEvents :one
-SELECT events, members_computed FROM analytics_cohorts
+SELECT events, (members_computed OR members > 0 OR (refreshed_at IS NOT NULL AND refresh_error = ''))::boolean AS members_computed
+FROM analytics_cohorts
 WHERE id = $1::uuid
 FOR UPDATE
 `
@@ -448,7 +449,9 @@ type LockAnalyticsCohortEventsRow struct {
 }
 
 // A refresh's view of the cohort's events setting and baseline, locked for
-// the refresh transaction.
+// the refresh transaction. Cohorts computed before members_computed existed
+// count as computed when they hold members or their last refresh succeeded,
+// so turning events on takes their current members as the baseline.
 func (q *Queries) LockAnalyticsCohortEvents(ctx context.Context, db DBTX, id pgtype.UUID) (LockAnalyticsCohortEventsRow, error) {
 	row := db.QueryRow(ctx, lockAnalyticsCohortEvents, id)
 	var i LockAnalyticsCohortEventsRow

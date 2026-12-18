@@ -7067,7 +7067,7 @@ var cliCommands = []cliCommand{
 					cliFlag{Name: "events", Short: "publish gregale.analytics cohort.entered/cohort.left when members change"})},
 				{Name: "get", Short: "Show a cohort's definition, members and last refresh", Positionals: []string{"<key>"}, Flags: insightCohortMetaScope()},
 				{Name: "update", Short: "Turn a cohort's membership events on or off", Positionals: []string{"<key>"}, Examples: []string{"gregale insight cohort update power-buyers --events=true --project shop"}, Flags: append(insightCohortMetaScope(),
-					cliFlag{Name: "events", Short: "true or false: publish cohort.entered/cohort.left on the event bus", Value: "BOOL", Req: true})},
+					cliFlag{Name: "events", Short: "--events=true or --events=false (with the equals sign): publish cohort.entered/cohort.left on the event bus", Req: true})},
 				{Name: "delete", Short: "Delete a cohort; rules that target it stop matching", Positionals: []string{"<key>"}, Flags: insightCohortMetaScope()},
 				{Name: "refresh", Short: "Recompute a cohort's members now", Positionals: []string{"<key>"}, Flags: insightCohortMetaScope()},
 			}},

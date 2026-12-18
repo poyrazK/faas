@@ -112,3 +112,57 @@ func analyticsCohortEvents(t *testing.T, st state.Store, ctx context.Context) {
 		t.Fatalf("after events on = %+v; want one entered", got)
 	}
 }
+
+// A cohort computed before members_computed existed (the column defaults to
+// false) still counts as computed: turning events on takes its current
+// members as the baseline and the next refresh publishes its changes.
+func TestPg_AnalyticsCohortEventsPreMigrationBaseline(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	acct, err := s.CreateAccount(ctx, "cohort-events-legacy@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := s.CreateProject(ctx, state.Project{AccountID: acct.ID, Slug: "cohort-legacy", ProductionBranch: "main", ScanSource: state.ProjectScanSourceCompose})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := s.ProjectEnvironmentBySlug(ctx, acct.ID, project.ID, "production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := s.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "cohort-legacy", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 1, IdleTimeoutS: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.UpsertEventSubscription(ctx, acct.ID, app.ID, api.AnalyticsEventSource, "cohort.*", json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, ref := range []string{"a", "b"} {
+		tenant, _, err := s.CreatePlatformTenant(ctx, acct.ID, ref, ref, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, tenant.ID)
+	}
+	c, err := s.CreateAnalyticsCohort(ctx, state.AnalyticsCohort{AccountID: acct.ID, EnvironmentID: env.ID, Key: "legacy",
+		Definition: state.AnalyticsCohortDefinition{Kind: state.CohortDid, Event: "order_completed", WithinDays: 7}, CreatedBy: acct.ID}, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ReplaceAnalyticsCohortMembers(ctx, c, []string{ids[0]}, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE analytics_cohorts SET members_computed = false WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SetAnalyticsCohortEvents(ctx, env.ID, "legacy", true); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ReplaceAnalyticsCohortMembers(ctx, c, ids, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := drainPlatformEvents(ctx, t, s); len(got) != 1 || got[0].Type != api.AnalyticsEventCohortEntered {
+		t.Fatalf("events = %+v; want one cohort.entered", got)
+	}
+}

@@ -116,8 +116,11 @@ RETURNING *;
 
 -- name: LockAnalyticsCohortEvents :one
 -- A refresh's view of the cohort's events setting and baseline, locked for
--- the refresh transaction.
-SELECT events, members_computed FROM analytics_cohorts
+-- the refresh transaction. Cohorts computed before members_computed existed
+-- count as computed when they hold members or their last refresh succeeded,
+-- so turning events on takes their current members as the baseline.
+SELECT events, (members_computed OR members > 0 OR (refreshed_at IS NOT NULL AND refresh_error = ''))::boolean AS members_computed
+FROM analytics_cohorts
 WHERE id = sqlc.arg(id)::uuid
 FOR UPDATE;
 
