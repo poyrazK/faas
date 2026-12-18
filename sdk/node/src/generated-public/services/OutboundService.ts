@@ -3,12 +3,15 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AIDeploymentUsageList } from '../models/AIDeploymentUsageList.js';
+import type { CreatedOutboundAIAccessToken } from '../models/CreatedOutboundAIAccessToken.js';
+import type { CreateOutboundAIAccessTokenRequest } from '../models/CreateOutboundAIAccessTokenRequest.js';
 import type { CreateOutboundAIEvaluationRequest } from '../models/CreateOutboundAIEvaluationRequest.js';
 import type { CreateOutboundAIPromptEvaluationRequest } from '../models/CreateOutboundAIPromptEvaluationRequest.js';
 import type { CreateOutboundAIReplayRequest } from '../models/CreateOutboundAIReplayRequest.js';
 import type { CreateOutboundAIRouteRequest } from '../models/CreateOutboundAIRouteRequest.js';
 import type { CreateOutboundCredentialKeyRequest } from '../models/CreateOutboundCredentialKeyRequest.js';
 import type { CreateOutboundIntegrationRequest } from '../models/CreateOutboundIntegrationRequest.js';
+import type { OutboundAIAccessTokenList } from '../models/OutboundAIAccessTokenList.js';
 import type { OutboundAIBudgetAlertList } from '../models/OutboundAIBudgetAlertList.js';
 import type { OutboundAIContentPolicy } from '../models/OutboundAIContentPolicy.js';
 import type { OutboundAICustomerLimit } from '../models/OutboundAICustomerLimit.js';
@@ -2559,6 +2562,116 @@ export class OutboundService {
       url: '/v1/apps/{slug}/ai-deployments',
       path: {
         'slug': slug,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * List an app's AI gateway access tokens.
+   * Requires MFA and read scope. Newest first, without their secrets.
+   * @returns OutboundAIAccessTokenList The app's tokens.
+   * @throws ApiError
+   */
+  public static listOutboundAiAccessTokens({
+    slug,
+  }: {
+    /**
+     * The app the tokens act as.
+     */
+    slug: string,
+  }): CancelablePromise<OutboundAIAccessTokenList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/ai-access-tokens',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Issue an AI gateway access token for an app.
+   * Requires MFA and deploy-write scope. A caller outside Gregale, such as local development, CI or a notebook, sets its SDK's base URL to the AI gateway's public host and puts the token where the SDK puts its API key (Authorization Bearer, x-api-key, x-goog-api-key or api-key). Its calls are the app's: the app's bindings, guardrails, caps and content policy apply. The secret is returned only in this response. An app holds at most 20 live tokens.
+   * @returns CreatedOutboundAIAccessToken The token and its secret.
+   * @throws ApiError
+   */
+  public static createOutboundAiAccessToken({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * The app the tokens act as.
+     */
+    slug: string,
+    requestBody: CreateOutboundAIAccessTokenRequest,
+  }): CancelablePromise<CreatedOutboundAIAccessToken> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/ai-access-tokens',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        402: `code: plan_feature_gated — the account plan does not include the AI gateway; upgrade to Hobby or above.`,
+        403: `code: outbound_ai_gateway_unavailable — the AI gateway is closed on this platform, or the account is not yet in its staged preview rollout.`,
+        404: `code: not_found`,
+        409: `The app already has a live token with this name, or holds its most live tokens.`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Revoke an AI gateway access token.
+   * Requires MFA and deploy-write scope. The outbound gateway may accept the token for up to 30 seconds more.
+   * @returns void
+   * @throws ApiError
+   */
+  public static revokeOutboundAiAccessToken({
+    slug,
+    token,
+  }: {
+    /**
+     * The app the token acts as.
+     */
+    slug: string,
+    /**
+     * UUID of the access token.
+     */
+    token: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/ai-access-tokens/{token}',
+      path: {
+        'slug': slug,
+        'token': token,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
