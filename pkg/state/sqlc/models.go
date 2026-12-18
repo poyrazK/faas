@@ -1493,6 +1493,8 @@ type AnalyticsCohort struct {
 	CreatedBy           string
 	CreatedAt           pgtype.Timestamptz
 	RefreshClaimedUntil pgtype.Timestamptz
+	Events              bool
+	MembersComputed     bool
 }
 
 type AnalyticsCohortMember struct {

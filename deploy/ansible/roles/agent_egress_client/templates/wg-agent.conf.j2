@@ -3,8 +3,10 @@
 # touching the main table; the default route lives only in the agent table.
 # vmmd owns the policy rules: it marks each agent VM's traffic, routes the
 # mark to this table, and drops marked traffic that finds no route here.
+{% set agent_ipv6 = (faas_agent_egress_ipv6 | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
 [Interface]
-Address = {{ faas_agent_egress_node_address }}
+Address = {{ faas_agent_egress_node_address }}{% if agent_ipv6 %}, {{ faas_agent_egress_node_address6 }}{% endif %}
+
 PrivateKey = {{ faas_agent_egress_private_key }}
 MTU = {{ faas_agent_egress_mtu }}
 Table = off
@@ -12,16 +14,25 @@ Table = off
 # is the public NIC; loose reverse-path filtering accepts them.
 PostUp = sysctl -qw net.ipv4.conf.%i.rp_filter=2
 PostUp = ip route replace default dev %i table {{ faas_agent_egress_route_table }}
+{% if agent_ipv6 %}
+# ADR-20261213134629 amendment 2026-12-18: agent VMs' IPv6 takes the tunnel
+# too; vmmd gives them IPv6 only while this route is there.
+PostUp = ip -6 route replace default dev %i table {{ faas_agent_egress_route_table }}
+{% endif %}
 {% if faas_agent_egress_gateway_address %}
 # vmmd's own calls to the gateway (agentproxyd registrations) take the
 # tunnel from the node's address, so the WireGuard peer vouches for them.
 PostUp = ip route replace {{ faas_agent_egress_gateway_address }}/32 dev %i src {{ faas_agent_egress_node_address | regex_replace('/.*$', '') }}
 {% endif %}
 PreDown = ip route flush table {{ faas_agent_egress_route_table }}
+{% if agent_ipv6 %}
+PreDown = ip -6 route flush table {{ faas_agent_egress_route_table }}
+{% endif %}
 
 [Peer]
 # agent egress gateway
 PublicKey = {{ faas_agent_egress_gateway_public_key }}
 Endpoint = {{ faas_agent_egress_gateway_endpoint }}
-AllowedIPs = 0.0.0.0/0
+AllowedIPs = 0.0.0.0/0{% if agent_ipv6 %}, ::/0{% endif %}
+
 PersistentKeepalive = 25

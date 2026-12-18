@@ -38,6 +38,13 @@ func (f *fakeSandboxKeys) CloseSandboxesCreatedByKey(_ context.Context, keyID, c
 	return []agentstore.SandboxRef{{ID: "00000000-0000-4000-8000-0000000000aa", AccountID: f.accountID}}, nil
 }
 
+func (f *fakeSandboxKeys) CloseAccountSandboxes(_ context.Context, accountID, code, _ string) ([]agentstore.SandboxRef, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = append(f.closed, closedByKey{"account:" + accountID, code})
+	return []agentstore.SandboxRef{{ID: "00000000-0000-4000-8000-0000000000bb", AccountID: accountID}}, nil
+}
+
 func (f *fakeSandboxKeys) DeadKeysWithOpenSandboxes(context.Context, int) ([]string, error) {
 	return f.dead, nil
 }
