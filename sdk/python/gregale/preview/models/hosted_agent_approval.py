@@ -16,6 +16,8 @@ T = TypeVar("T", bound="HostedAgentApproval")
 
 @_attrs_define
 class HostedAgentApproval:
+    """A tool request awaiting or holding a decision."""
+
     id: UUID
     run_id: UUID
     tool: str

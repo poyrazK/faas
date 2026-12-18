@@ -22,10 +22,13 @@ T = TypeVar("T", bound="WorkflowAgentSession")
 
 @_attrs_define
 class WorkflowAgentSession:
+    """A persistent agent session with its state, turns, budget and usage."""
+
     id: UUID
     state: WorkflowAgentSessionState
     expires_at: datetime.datetime
     budget: WorkflowAgentSessionBudget
+    """Limits that apply across all messages of a session."""
     turns: list[WorkflowAgentTurn]
     used: WorkflowAgentSessionUsed
     snapshot_id: UUID | Unset = UNSET

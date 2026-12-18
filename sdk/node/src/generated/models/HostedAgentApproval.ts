@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A tool request awaiting or holding a decision.
+ */
 export type HostedAgentApproval = {
   id: string;
   run_id: string;

@@ -22,6 +22,8 @@ T = TypeVar("T", bound="HostedAgentRun")
 
 @_attrs_define
 class HostedAgentRun:
+    """A run of a hosted agent."""
+
     id: UUID
     agent: str
     agent_id: UUID
@@ -41,6 +43,7 @@ class HostedAgentRun:
     cancel_requested_at: datetime.datetime | Unset = UNSET
     finished_at: datetime.datetime | Unset = UNSET
     outcome: HostedAgentOutcome | Unset = UNSET
+    """How a finished hosted run ended."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -14,9 +14,11 @@ T = TypeVar("T", bound="HostedAgentDecision")
 
 @_attrs_define
 class HostedAgentDecision:
+    """A decision on one tool request."""
+
     decision: HostedAgentDecisionDecision
     note: str | Unset = UNSET
-    """At most 1024 UTF-8 bytes."""
+    """Recorded with the decision, at most 1024 UTF-8 bytes."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

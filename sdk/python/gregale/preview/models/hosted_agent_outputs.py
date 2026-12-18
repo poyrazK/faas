@@ -18,6 +18,8 @@ T = TypeVar("T", bound="HostedAgentOutputs")
 
 @_attrs_define
 class HostedAgentOutputs:
+    """The result, files and log tail of a finished hosted run."""
+
     log_tail: str
     log_truncated: bool
     files: list[HostedAgentOutputsFilesItem]

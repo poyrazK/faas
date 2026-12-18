@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * One message and the workflow run that answers it.
+ */
 export type WorkflowAgentTurn = {
   runId: string;
   retryOf?: string;

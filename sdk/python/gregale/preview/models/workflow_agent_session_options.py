@@ -16,8 +16,11 @@ T = TypeVar("T", bound="WorkflowAgentSessionOptions")
 
 @_attrs_define
 class WorkflowAgentSessionOptions:
+    """Lifetime and budget for a new agent session."""
+
     lifetime_seconds: int | Unset = 86400
     budget: WorkflowAgentSessionBudget | Unset = UNSET
+    """Limits that apply across all messages of a session."""
 
     def to_dict(self) -> dict[str, Any]:
         lifetime_seconds = self.lifetime_seconds

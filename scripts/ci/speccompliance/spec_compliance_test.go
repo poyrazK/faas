@@ -2990,6 +2990,36 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	dtos["ComparisonCanaryAbortGuard"] = dtos["ComparisonCanaryStage"]
 	delete(dtos, "ComparisonCanaryStage")
 
+	// Workflow agent sessions and hosted agent runs keep Go names in their
+	// packages; the full spec (hidden from the public one) uses these names.
+	agentDTOs, err := scanDTOs([]string{
+		filepath.Join(root, "pkg", "agentsessions", "store.go"),
+		filepath.Join(root, "pkg", "agentsessions", "catalog.go"),
+		filepath.Join(root, "pkg", "api", "agents.go"),
+	})
+	if err != nil {
+		t.Fatalf("scan agent DTOs: %v", err)
+	}
+	for goName, schemaName := range map[string]string{
+		"Session":                       "WorkflowAgentSession",
+		"Turn":                          "WorkflowAgentTurn",
+		"Limits":                        "WorkflowAgentSessionBudget",
+		"Options":                       "WorkflowAgentSessionOptions",
+		"SessionSummary":                "WorkflowAgentSessionSummary",
+		"AgentRun":                      "HostedAgentRun",
+		"AgentRunList":                  "HostedAgentRunList",
+		"AgentRunOutcome":               "HostedAgentOutcome",
+		"AgentRunOutputs":               "HostedAgentOutputs",
+		"AgentRunApproval":              "HostedAgentApproval",
+		"AgentRunApprovalList":          "HostedAgentApprovalList",
+		"DecideAgentRunApprovalRequest": "HostedAgentDecision",
+	} {
+		if agentDTOs[goName] == nil {
+			t.Fatalf("missing agent DTO %s", goName)
+		}
+		dtos[schemaName] = agentDTOs[goName]
+	}
+
 	var missingInSpec []string
 	for name := range dtos {
 		if dtoExclude[name] {

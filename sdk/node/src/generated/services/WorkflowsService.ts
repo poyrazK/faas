@@ -2916,12 +2916,21 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
     name: string,
     /**
      * Literal search of up to 128 UTF-8 bytes.
      */
     q?: string,
+    /**
+     * Return sessions older than this session ID (the previous page's next value).
+     */
     after?: string,
+    /**
+     * Sessions per page.
+     */
     limit?: number,
   }): CancelablePromise<{
     next?: string;
@@ -2970,7 +2979,13 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
     name: string,
+    /**
+     * 1 to 128 bytes. A retry with the same key and input returns the first result.
+     */
     idempotencyKey: string,
     requestBody: WorkflowAgentSessionOptions,
   }): CancelablePromise<WorkflowAgentSession> {
@@ -3005,7 +3020,7 @@ export class WorkflowsService {
   /**
    * Read the conversation and cumulative usage.
    * Requires agent access and a production app without platform tenants. Requires read scope.
-   * @returns WorkflowAgentSession The session and its messages.
+   * @returns WorkflowAgentSession The session's turns, budget and usage.
    * @throws ApiError
    */
   public static getWorkflowAgentSession({
@@ -3017,7 +3032,13 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
     name: string,
+    /**
+     * Agent session ID.
+     */
     session: string,
   }): CancelablePromise<WorkflowAgentSession> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3046,8 +3067,8 @@ export class WorkflowsService {
   }
   /**
    * Close a session after its last run finishes.
-   * Requires agent access and a production app without platform tenants. Requires deploy write scope.
-   * @returns WorkflowAgentSession The session and its messages.
+   * Fails with 409 while a run is active; closed sessions keep their history until cleanup. Requires agent access, a production app without platform tenants and deploy write scope.
+   * @returns WorkflowAgentSession The closed session and its messages.
    * @throws ApiError
    */
   public static closeWorkflowAgentSession({
@@ -3059,7 +3080,13 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
     name: string,
+    /**
+     * Agent session ID.
+     */
     session: string,
   }): CancelablePromise<WorkflowAgentSession> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3088,7 +3115,7 @@ export class WorkflowsService {
   }
   /**
    * Admit one message as an independent workflow run.
-   * Requires agent access and a production app without platform tenants. Requires deploy write scope.
+   * Each message runs as its own workflow; a retry with the same Idempotency-Key returns the recorded turn. Requires agent access, a production app without platform tenants and deploy write scope.
    * @returns WorkflowAgentTurn The accepted or replayed turn. Poll the session to read the completed result.
    * @throws ApiError
    */
@@ -3103,8 +3130,17 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
     name: string,
+    /**
+     * Agent session ID.
+     */
     session: string,
+    /**
+     * 1 to 128 bytes. A retry with the same key and input returns the first result.
+     */
     idempotencyKey: string,
     requestBody: {
       /**
@@ -3165,8 +3201,17 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
     name: string,
+    /**
+     * Agent session ID.
+     */
     session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
     run: string,
     requestBody: string,
   }): CancelablePromise<string> {
@@ -3219,10 +3264,25 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
     name: string,
+    /**
+     * Agent session ID.
+     */
     session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
     run: string,
+    /**
+     * Resume after this event ID; EventSource sends it on reconnect.
+     */
     lastEventId?: number,
+    /**
+     * Resume after this event ID when the client cannot set Last-Event-ID.
+     */
     after?: number,
   }): CancelablePromise<string> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3259,7 +3319,7 @@ export class WorkflowsService {
   /**
    * Inspect a pending approval and its input.
    * Requires agent access and deploy write scope for the production app.
-   * @returns any Result for the specified session run.
+   * @returns any The approval request, its input and decision state.
    * @throws ApiError
    */
   public static getWorkflowAgentApproval({
@@ -3273,8 +3333,17 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
     name: string,
+    /**
+     * Agent session ID.
+     */
     session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
     run: string,
     /**
      * The wait name after the run ID and colon in approvalId.
@@ -3314,8 +3383,8 @@ export class WorkflowsService {
   }
   /**
    * Approve or reject a pending tool call.
-   * Requires agent access and deploy write scope for the production app.
-   * @returns any Result for the specified session run.
+   * A decision is final; a second decision returns 409. Requires agent access and deploy write scope for the production app.
+   * @returns any The recorded decision.
    * @throws ApiError
    */
   public static decideWorkflowAgentApproval({
@@ -3330,8 +3399,17 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
     name: string,
+    /**
+     * Agent session ID.
+     */
     session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
     run: string,
     /**
      * The wait name after the run ID and colon in approvalId.
@@ -3340,7 +3418,7 @@ export class WorkflowsService {
     requestBody: {
       approved: boolean;
       /**
-       * At most 1024 UTF-8 bytes.
+       * Shown to the agent with a rejection, at most 1024 UTF-8 bytes.
        */
       reason?: string;
     },
@@ -3378,8 +3456,8 @@ export class WorkflowsService {
   }
   /**
    * Cancel a workflow belonging to this session.
-   * Requires agent access and deploy write scope for the production app.
-   * @returns WorkflowAgentTurn Result for the specified session run.
+   * Cancels only this session's latest turn. Requires agent access and deploy write scope for the production app.
+   * @returns WorkflowAgentTurn The turn after the cancellation request.
    * @throws ApiError
    */
   public static cancelWorkflowAgentTurn({
@@ -3392,8 +3470,17 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
     name: string,
+    /**
+     * Agent session ID.
+     */
     session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
     run: string,
   }): CancelablePromise<WorkflowAgentTurn> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3423,7 +3510,7 @@ export class WorkflowsService {
   }
   /**
    * Submit the last failed or cancelled message as a separate run.
-   * Requires agent access and deploy write scope for the production app.
+   * Only the latest failed or cancelled turn can be retried. Requires agent access and deploy write scope for the production app.
    * @returns WorkflowAgentTurn The newly admitted or replayed turn.
    * @throws ApiError
    */
@@ -3438,9 +3525,21 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
     name: string,
+    /**
+     * Agent session ID.
+     */
     session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
     run: string,
+    /**
+     * 1 to 128 bytes. A retry with the same key and input returns the first result.
+     */
     idempotencyKey: string,
   }): CancelablePromise<WorkflowAgentTurn> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3473,8 +3572,8 @@ export class WorkflowsService {
   }
   /**
    * Read an opt-in workspace patch bounded by the output policy.
-   * Requires agent access and deploy write scope for the production app.
-   * @returns any Result for the specified session run.
+   * Available only when the session workflow saves patches. Requires agent access and deploy write scope for the production app.
+   * @returns any The bounded patch and whether it was truncated.
    * @throws ApiError
    */
   public static getWorkflowAgentPatch({
@@ -3487,8 +3586,17 @@ export class WorkflowsService {
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
     name: string,
+    /**
+     * Agent session ID.
+     */
     session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
     run: string,
   }): CancelablePromise<{
     patch: string;
@@ -3532,10 +3640,25 @@ export class WorkflowsService {
     before,
     limit = 50,
   }: {
+    /**
+     * Only runs of this agent.
+     */
     agent?: string,
+    /**
+     * Only runs for this tenant ID.
+     */
     tenant?: string,
+    /**
+     * Only runs in this state.
+     */
     state?: 'queued' | 'starting' | 'running' | 'delivering' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'out_of_memory' | 'awaiting_approval',
+    /**
+     * Return runs older than this run ID (the previous page's cursor).
+     */
     before?: string,
+    /**
+     * Runs per page.
+     */
     limit?: number,
   }): CancelablePromise<HostedAgentRunList> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3565,13 +3688,16 @@ export class WorkflowsService {
   }
   /**
    * Read a hosted run.
-   * Requires hosted agent access and read scope.
-   * @returns HostedAgentRun Read a hosted run.
+   * Available after the run finishes. Requires hosted agent access and read scope.
+   * @returns HostedAgentRun The run with its state and timestamps.
    * @throws ApiError
    */
   public static getHostedAgentRun({
     id,
   }: {
+    /**
+     * Hosted agent run ID.
+     */
     id: string,
   }): CancelablePromise<HostedAgentRun> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3597,12 +3723,15 @@ export class WorkflowsService {
   /**
    * Request cancellation. Started runs stop asynchronously.
    * Requires hosted agent access and deploy write scope.
-   * @returns HostedAgentRun Request cancellation. Started runs stop asynchronously.
+   * @returns HostedAgentRun The run after the cancellation request.
    * @throws ApiError
    */
   public static cancelHostedAgentRun({
     id,
   }: {
+    /**
+     * Hosted agent run ID.
+     */
     id: string,
   }): CancelablePromise<HostedAgentRun> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3627,13 +3756,16 @@ export class WorkflowsService {
   }
   /**
    * Read the result, file manifest and log tail of a finished run.
-   * Requires hosted agent access and read scope.
-   * @returns HostedAgentOutputs Read the result, file manifest and log tail of a finished run.
+   * Includes open, decided and expired requests. Requires hosted agent access and read scope.
+   * @returns HostedAgentOutputs The result, file manifest and log tail.
    * @throws ApiError
    */
   public static getHostedAgentRunOutputs({
     id,
   }: {
+    /**
+     * Hosted agent run ID.
+     */
     id: string,
   }): CancelablePromise<HostedAgentOutputs> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3660,12 +3792,15 @@ export class WorkflowsService {
   /**
    * Read the tool requests and decisions for a run.
    * Requires hosted agent access and read scope.
-   * @returns HostedAgentApprovalList Read the tool requests and decisions for a run.
+   * @returns HostedAgentApprovalList Tool requests and decisions, oldest first.
    * @throws ApiError
    */
   public static listHostedAgentRunApprovals({
     id,
   }: {
+    /**
+     * Hosted agent run ID.
+     */
     id: string,
   }): CancelablePromise<HostedAgentApprovalList> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3690,8 +3825,8 @@ export class WorkflowsService {
   }
   /**
    * Decide one open tool request. A closed request returns 409.
-   * Requires hosted agent access and deploy write scope.
-   * @returns HostedAgentApproval Decide one open tool request. A closed request returns 409.
+   * Approve or deny, with an optional note. Requires hosted agent access and deploy write scope.
+   * @returns HostedAgentApproval The decided tool request.
    * @throws ApiError
    */
   public static decideHostedAgentRunApproval({
@@ -3699,7 +3834,13 @@ export class WorkflowsService {
     approvalId,
     requestBody,
   }: {
+    /**
+     * Hosted agent run ID.
+     */
     id: string,
+    /**
+     * Tool request ID from the run's approvals.
+     */
     approvalId: string,
     requestBody: HostedAgentDecision,
   }): CancelablePromise<HostedAgentApproval> {

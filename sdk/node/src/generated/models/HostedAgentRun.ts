@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { HostedAgentOutcome } from './HostedAgentOutcome.js';
+/**
+ * A run of a hosted agent.
+ */
 export type HostedAgentRun = {
   id: string;
   agent: string;

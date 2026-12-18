@@ -440,6 +440,24 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/pipelines/{id}":                        true, // internal app/workload Agent continuation receipt
 	"GET /v1/agent-tools/runs/{id}":                             true,
 	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":     true,
+	// Workflow agent sessions and hosted-agent approvals: routes of the same
+	// internal agents capability (IsAgentPath), served by the Node SDK
+	// (agentSessions, defineSessionAgent). model-stream is SDK-internal.
+	"GET /v1/agent-runs/{id}/approvals":                                                              true,
+	"POST /v1/agent-runs/{id}/approvals/{approval_id}":                                               true,
+	"GET /v1/apps/{slug}/session-agents":                                                             true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions":                                            true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions":                                           true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}":                                  true,
+	"DELETE /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}":                               true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/messages":                        true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}":  true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}": true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/events":                true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/patch":                 true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/cancel":               true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/model-stream":         true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/retry":                true,
 
 	// Issue #777 / ADR-091: operator observability backend. Same
 	// operator-only posture as /v1/compute-nodes — admin scope

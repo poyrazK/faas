@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { HostedAgentRun } from './HostedAgentRun.js';
+/**
+ * A page of hosted agent runs.
+ */
 export type HostedAgentRunList = {
   items: Array<HostedAgentRun>;
   next_before?: string;

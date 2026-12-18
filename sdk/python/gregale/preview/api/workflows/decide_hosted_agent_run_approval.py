@@ -101,12 +101,12 @@ def sync_detailed(
 ) -> Response[HostedAgentApproval | Problem]:
     """Decide one open tool request. A closed request returns 409.
 
-     Requires hosted agent access and deploy write scope.
+     Approve or deny, with an optional note. Requires hosted agent access and deploy write scope.
 
     Args:
         id (UUID):
         approval_id (UUID):
-        body (HostedAgentDecision):
+        body (HostedAgentDecision): A decision on one tool request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -138,12 +138,12 @@ def sync(
 ) -> HostedAgentApproval | Problem | None:
     """Decide one open tool request. A closed request returns 409.
 
-     Requires hosted agent access and deploy write scope.
+     Approve or deny, with an optional note. Requires hosted agent access and deploy write scope.
 
     Args:
         id (UUID):
         approval_id (UUID):
-        body (HostedAgentDecision):
+        body (HostedAgentDecision): A decision on one tool request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -170,12 +170,12 @@ async def asyncio_detailed(
 ) -> Response[HostedAgentApproval | Problem]:
     """Decide one open tool request. A closed request returns 409.
 
-     Requires hosted agent access and deploy write scope.
+     Approve or deny, with an optional note. Requires hosted agent access and deploy write scope.
 
     Args:
         id (UUID):
         approval_id (UUID):
-        body (HostedAgentDecision):
+        body (HostedAgentDecision): A decision on one tool request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -205,12 +205,12 @@ async def asyncio(
 ) -> HostedAgentApproval | Problem | None:
     """Decide one open tool request. A closed request returns 409.
 
-     Requires hosted agent access and deploy write scope.
+     Approve or deny, with an optional note. Requires hosted agent access and deploy write scope.
 
     Args:
         id (UUID):
         approval_id (UUID):
-        body (HostedAgentDecision):
+        body (HostedAgentDecision): A decision on one tool request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

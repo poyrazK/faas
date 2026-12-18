@@ -14,6 +14,8 @@ T = TypeVar("T", bound="WorkflowAgentTurn")
 
 @_attrs_define
 class WorkflowAgentTurn:
+    """One message and the workflow run that answers it."""
+
     run_id: UUID
     message: str
     status: str

@@ -18,6 +18,8 @@ T = TypeVar("T", bound="WorkflowAgentSessionSummary")
 
 @_attrs_define
 class WorkflowAgentSessionSummary:
+    """A session in the history list, without answers."""
+
     id: UUID
     title: str
     """First 100 characters of the first user message."""

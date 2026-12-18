@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { WorkflowAgentSessionBudget } from './WorkflowAgentSessionBudget.js';
+/**
+ * Lifetime and budget for a new agent session.
+ */
 export type WorkflowAgentSessionOptions = {
   lifetimeSeconds?: number;
   budget?: WorkflowAgentSessionBudget;

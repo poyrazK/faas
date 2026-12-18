@@ -24,6 +24,7 @@ class HostedAgentOutputsDeliveriesItem:
     url: str | Unset = UNSET
     truncated: bool | Unset = UNSET
     outcome: HostedAgentOutcome | Unset = UNSET
+    """How a finished hosted run ended."""
     finished_at: datetime.datetime | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

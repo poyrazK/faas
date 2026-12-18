@@ -2,10 +2,13 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A decision on one tool request.
+ */
 export type HostedAgentDecision = {
   decision: 'approve' | 'deny';
   /**
-   * At most 1024 UTF-8 bytes.
+   * Recorded with the decision, at most 1024 UTF-8 bytes.
    */
   note?: string;
 };

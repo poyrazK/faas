@@ -68,7 +68,7 @@ func (h Handler) discover(ctx context.Context, scope Scope) (catalog, error) {
 	return out, nil
 }
 
-type sessionSummary struct {
+type SessionSummary struct {
 	ID        string    `json:"id"`
 	Title     string    `json:"title"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -76,14 +76,14 @@ type sessionSummary struct {
 	Count     int       `json:"count"`
 }
 type historyPage struct {
-	Items []sessionSummary `json:"items"`
+	Items []SessionSummary `json:"items"`
 	Next  string           `json:"next,omitempty"`
 }
 
 // Cursor and text predicates are scoped before paging. The history response
 // contains no answers, approval inputs, workspace IDs or idempotency keys.
 func (s Store) history(ctx context.Context, scope Scope, params url.Values) (historyPage, error) {
-	out := historyPage{Items: []sessionSummary{}}
+	out := historyPage{Items: []SessionSummary{}}
 	after, q := params.Get("after"), strings.TrimSpace(params.Get("q"))
 	limit := 20
 	if params.Has("limit") {
@@ -122,7 +122,7 @@ func (s Store) history(ctx context.Context, scope Scope, params url.Values) (his
 			out.Next = out.Items[limit-1].ID
 			break
 		}
-		var item sessionSummary
+		var item SessionSummary
 		var expired bool
 		var data, raw []byte
 		var status, run string

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * A session in the history list, without answers.
+ */
 export type WorkflowAgentSessionSummary = {
   id: string;
   /**

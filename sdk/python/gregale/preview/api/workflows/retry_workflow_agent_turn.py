@@ -103,7 +103,8 @@ def sync_detailed(
 ) -> Response[Problem | WorkflowAgentTurn]:
     """Submit the last failed or cancelled message as a separate run.
 
-     Requires agent access and deploy write scope for the production app.
+     Only the latest failed or cancelled turn can be retried. Requires agent access and deploy write
+    scope for the production app.
 
     Args:
         slug (str):
@@ -146,7 +147,8 @@ def sync(
 ) -> Problem | WorkflowAgentTurn | None:
     """Submit the last failed or cancelled message as a separate run.
 
-     Requires agent access and deploy write scope for the production app.
+     Only the latest failed or cancelled turn can be retried. Requires agent access and deploy write
+    scope for the production app.
 
     Args:
         slug (str):
@@ -184,7 +186,8 @@ async def asyncio_detailed(
 ) -> Response[Problem | WorkflowAgentTurn]:
     """Submit the last failed or cancelled message as a separate run.
 
-     Requires agent access and deploy write scope for the production app.
+     Only the latest failed or cancelled turn can be retried. Requires agent access and deploy write
+    scope for the production app.
 
     Args:
         slug (str):
@@ -225,7 +228,8 @@ async def asyncio(
 ) -> Problem | WorkflowAgentTurn | None:
     """Submit the last failed or cancelled message as a separate run.
 
-     Requires agent access and deploy write scope for the production app.
+     Only the latest failed or cancelled turn can be retried. Requires agent access and deploy write
+    scope for the production app.
 
     Args:
         slug (str):

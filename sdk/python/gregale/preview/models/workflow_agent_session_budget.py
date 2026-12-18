@@ -12,6 +12,8 @@ T = TypeVar("T", bound="WorkflowAgentSessionBudget")
 
 @_attrs_define
 class WorkflowAgentSessionBudget:
+    """Limits that apply across all messages of a session."""
+
     max_runs: int | Unset = 10
     max_tokens: int | Unset = UNSET
     max_tool_calls: int | Unset = UNSET

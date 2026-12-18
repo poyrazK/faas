@@ -107,7 +107,8 @@ def sync_detailed(
 ) -> Response[Problem | WorkflowAgentTurn]:
     """Admit one message as an independent workflow run.
 
-     Requires agent access and a production app without platform tenants. Requires deploy write scope.
+     Each message runs as its own workflow; a retry with the same Idempotency-Key returns the recorded
+    turn. Requires agent access, a production app without platform tenants and deploy write scope.
 
     Args:
         slug (str):
@@ -150,7 +151,8 @@ def sync(
 ) -> Problem | WorkflowAgentTurn | None:
     """Admit one message as an independent workflow run.
 
-     Requires agent access and a production app without platform tenants. Requires deploy write scope.
+     Each message runs as its own workflow; a retry with the same Idempotency-Key returns the recorded
+    turn. Requires agent access, a production app without platform tenants and deploy write scope.
 
     Args:
         slug (str):
@@ -188,7 +190,8 @@ async def asyncio_detailed(
 ) -> Response[Problem | WorkflowAgentTurn]:
     """Admit one message as an independent workflow run.
 
-     Requires agent access and a production app without platform tenants. Requires deploy write scope.
+     Each message runs as its own workflow; a retry with the same Idempotency-Key returns the recorded
+    turn. Requires agent access, a production app without platform tenants and deploy write scope.
 
     Args:
         slug (str):
@@ -229,7 +232,8 @@ async def asyncio(
 ) -> Problem | WorkflowAgentTurn | None:
     """Admit one message as an independent workflow run.
 
-     Requires agent access and a production app without platform tenants. Requires deploy write scope.
+     Each message runs as its own workflow; a retry with the same Idempotency-Key returns the recorded
+    turn. Requires agent access, a production app without platform tenants and deploy write scope.
 
     Args:
         slug (str):

@@ -71281,15 +71281,15 @@ paths:
   /v1/apps/{slug}/workflows/{name}/agent-sessions:
     parameters:
       - $ref: '#/components/parameters/Slug'
-      - { name: name, in: path, required: true, schema: { type: string } }
+      - $ref: '#/components/parameters/WorkflowAgentWorkflowName'
     get:
       tags: [workflows]
       operationId: listWorkflowAgentSessions
       summary: Search session history by user message or session ID, newest first.
       parameters:
         - { name: q, in: query, schema: { type: string, maxLength: 128 }, description: Literal search of up to 128 UTF-8 bytes. }
-        - { name: after, in: query, schema: { type: string, format: uuid } }
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+        - { name: after, in: query, schema: { type: string, format: uuid }, description: Return sessions older than this session ID (the previous page's next value). }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 }, description: Sessions per page. }
       responses:
         '200':
           description: Scoped session summaries and an optional cursor.
@@ -71312,7 +71312,7 @@ paths:
       summary: Create a persistent session for a code workflow.
       description: Requires agent access and a production app without platform tenants. Requires deploy write scope.
       parameters:
-        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+        - $ref: '#/components/parameters/WorkflowAgentIdempotencyKey'
       requestBody:
         required: true
         content:
@@ -71334,8 +71334,8 @@ paths:
   /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}:
     parameters:
       - $ref: '#/components/parameters/Slug'
-      - { name: name, in: path, required: true, schema: { type: string } }
-      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: '#/components/parameters/WorkflowAgentWorkflowName'
+      - $ref: '#/components/parameters/WorkflowAgentSessionID'
     get:
       tags: [workflows]
       operationId: getWorkflowAgentSession
@@ -71343,7 +71343,7 @@ paths:
       description: Requires agent access and a production app without platform tenants. Requires read scope.
       responses:
         '200':
-          description: The session and its messages.
+          description: The session's turns, budget and usage.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/WorkflowAgentSession' }
@@ -71357,10 +71357,10 @@ paths:
       tags: [workflows]
       operationId: closeWorkflowAgentSession
       summary: Close a session after its last run finishes.
-      description: Requires agent access and a production app without platform tenants. Requires deploy write scope.
+      description: Fails with 409 while a run is active; closed sessions keep their history until cleanup. Requires agent access, a production app without platform tenants and deploy write scope.
       responses:
         '200':
-          description: The session and its messages.
+          description: The closed session and its messages.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/WorkflowAgentSession' }
@@ -71374,15 +71374,15 @@ paths:
   /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/messages:
     parameters:
       - $ref: '#/components/parameters/Slug'
-      - { name: name, in: path, required: true, schema: { type: string } }
-      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: '#/components/parameters/WorkflowAgentWorkflowName'
+      - $ref: '#/components/parameters/WorkflowAgentSessionID'
     post:
       tags: [workflows]
       operationId: sendWorkflowAgentMessage
       summary: Admit one message as an independent workflow run.
-      description: Requires agent access and a production app without platform tenants. Requires deploy write scope.
+      description: Each message runs as its own workflow; a retry with the same Idempotency-Key returns the recorded turn. Requires agent access, a production app without platform tenants and deploy write scope.
       parameters:
-        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+        - $ref: '#/components/parameters/WorkflowAgentIdempotencyKey'
       requestBody:
         required: true
         content:
@@ -71404,9 +71404,9 @@ paths:
   /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/model-stream:
     parameters:
       - $ref: '#/components/parameters/Slug'
-      - { name: name, in: path, required: true, schema: { type: string } }
-      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
-      - { name: run, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: '#/components/parameters/WorkflowAgentWorkflowName'
+      - $ref: '#/components/parameters/WorkflowAgentSessionID'
+      - $ref: '#/components/parameters/WorkflowAgentRunID'
     post:
       tags: [workflows]
       operationId: publishWorkflowAgentModelText
@@ -71443,9 +71443,9 @@ paths:
   /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/events:
     parameters:
       - $ref: '#/components/parameters/Slug'
-      - { name: name, in: path, required: true, schema: { type: string } }
-      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
-      - { name: run, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: '#/components/parameters/WorkflowAgentWorkflowName'
+      - $ref: '#/components/parameters/WorkflowAgentSessionID'
+      - $ref: '#/components/parameters/WorkflowAgentRunID'
     get:
       tags: [workflows]
       operationId: streamWorkflowAgentEvents
@@ -71456,8 +71456,8 @@ paths:
         Clear the previous draft on message.started, append message.delta text
         and replace the draft with message.completed text on success.
       parameters:
-        - { name: Last-Event-ID, in: header, schema: { type: integer, minimum: 0 } }
-        - { name: after, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: Last-Event-ID, in: header, schema: { type: integer, minimum: 0 }, description: Resume after this event ID; EventSource sends it on reconnect. }
+        - { name: after, in: query, schema: { type: integer, minimum: 0 }, description: Resume after this event ID when the client cannot set Last-Event-ID. }
       responses:
         '200':
           description: Result for the specified session run.
@@ -71480,9 +71480,9 @@ paths:
   /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}:
     parameters:
       - $ref: '#/components/parameters/Slug'
-      - { name: name, in: path, required: true, schema: { type: string } }
-      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
-      - { name: run, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: '#/components/parameters/WorkflowAgentWorkflowName'
+      - $ref: '#/components/parameters/WorkflowAgentSessionID'
+      - $ref: '#/components/parameters/WorkflowAgentRunID'
       - { name: approval, in: path, required: true, description: The wait name after the run ID and colon in approvalId., schema: { type: string } }
     get:
       tags: [workflows]
@@ -71491,7 +71491,7 @@ paths:
       description: Requires agent access and deploy write scope for the production app.
       responses:
         '200':
-          description: Result for the specified session run.
+          description: The approval request, its input and decision state.
           content:
             application/json:
               schema:
@@ -71512,7 +71512,7 @@ paths:
       tags: [workflows]
       operationId: decideWorkflowAgentApproval
       summary: Approve or reject a pending tool call.
-      description: Requires agent access and deploy write scope for the production app.
+      description: A decision is final; a second decision returns 409. Requires agent access and deploy write scope for the production app.
       requestBody:
         required: true
         content:
@@ -71523,10 +71523,10 @@ paths:
               additionalProperties: false
               properties:
                 approved: { type: boolean }
-                reason: { type: string, maxLength: 1024, description: At most 1024 UTF-8 bytes. }
+                reason: { type: string, maxLength: 1024, description: "Shown to the agent with a rejection, at most 1024 UTF-8 bytes." }
       responses:
         '200':
-          description: Result for the specified session run.
+          description: The recorded decision.
           content:
             application/json:
               schema:
@@ -71545,17 +71545,17 @@ paths:
   /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/cancel:
     parameters:
       - $ref: '#/components/parameters/Slug'
-      - { name: name, in: path, required: true, schema: { type: string } }
-      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
-      - { name: run, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: '#/components/parameters/WorkflowAgentWorkflowName'
+      - $ref: '#/components/parameters/WorkflowAgentSessionID'
+      - $ref: '#/components/parameters/WorkflowAgentRunID'
     post:
       tags: [workflows]
       operationId: cancelWorkflowAgentTurn
       summary: Cancel a workflow belonging to this session.
-      description: Requires agent access and deploy write scope for the production app.
+      description: Cancels only this session's latest turn. Requires agent access and deploy write scope for the production app.
       responses:
         '200':
-          description: Result for the specified session run.
+          description: The turn after the cancellation request.
           content:
             application/json: { schema: { $ref: '#/components/schemas/WorkflowAgentTurn' } }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -71568,16 +71568,16 @@ paths:
   /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/retry:
     parameters:
       - $ref: '#/components/parameters/Slug'
-      - { name: name, in: path, required: true, schema: { type: string } }
-      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
-      - { name: run, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: '#/components/parameters/WorkflowAgentWorkflowName'
+      - $ref: '#/components/parameters/WorkflowAgentSessionID'
+      - $ref: '#/components/parameters/WorkflowAgentRunID'
     post:
       tags: [workflows]
       operationId: retryWorkflowAgentTurn
       summary: Submit the last failed or cancelled message as a separate run.
-      description: Requires agent access and deploy write scope for the production app.
+      description: Only the latest failed or cancelled turn can be retried. Requires agent access and deploy write scope for the production app.
       parameters:
-        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+        - $ref: '#/components/parameters/WorkflowAgentIdempotencyKey'
       responses:
         '202':
           description: The newly admitted or replayed turn.
@@ -71593,17 +71593,17 @@ paths:
   /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/patch:
     parameters:
       - $ref: '#/components/parameters/Slug'
-      - { name: name, in: path, required: true, schema: { type: string } }
-      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
-      - { name: run, in: path, required: true, schema: { type: string, format: uuid } }
+      - $ref: '#/components/parameters/WorkflowAgentWorkflowName'
+      - $ref: '#/components/parameters/WorkflowAgentSessionID'
+      - $ref: '#/components/parameters/WorkflowAgentRunID'
     get:
       tags: [workflows]
       operationId: getWorkflowAgentPatch
       summary: Read an opt-in workspace patch bounded by the output policy.
-      description: Requires agent access and deploy write scope for the production app.
+      description: Available only when the session workflow saves patches. Requires agent access and deploy write scope for the production app.
       responses:
         '200':
-          description: Result for the specified session run.
+          description: The bounded patch and whether it was truncated.
           content:
             application/json:
               schema:
@@ -71626,11 +71626,11 @@ paths:
       summary: List hosted runs for the signed-in account, newest first.
       description: Requires hosted agent access and read scope. The awaiting_approval filter selects running agents with at least one open tool request. The underlying run state remains running.
       parameters:
-        - { name: agent, in: query, schema: { type: string } }
-        - { name: tenant, in: query, schema: { type: string, format: uuid } }
-        - { name: state, in: query, schema: { type: string, enum: [queued, starting, running, delivering, succeeded, failed, cancelled, timed_out, out_of_memory, awaiting_approval] } }
-        - { name: before, in: query, schema: { type: string, format: uuid } }
-        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: agent, in: query, schema: { type: string }, description: Only runs of this agent. }
+        - { name: tenant, in: query, schema: { type: string, format: uuid }, description: Only runs for this tenant ID. }
+        - { name: state, in: query, schema: { type: string, enum: [queued, starting, running, delivering, succeeded, failed, cancelled, timed_out, out_of_memory, awaiting_approval] }, description: Only runs in this state. }
+        - { name: before, in: query, schema: { type: string, format: uuid }, description: Return runs older than this run ID (the previous page's cursor). }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 }, description: Runs per page. }
       responses:
         '200':
           description: Runs and the cursor for the next page.
@@ -71648,12 +71648,12 @@ paths:
       tags: [workflows]
       operationId: getHostedAgentRun
       summary: Read a hosted run.
-      description: Requires hosted agent access and read scope.
+      description: Available after the run finishes. Requires hosted agent access and read scope.
       parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/HostedAgentRunID'
       responses:
         '200':
-          description: Read a hosted run.
+          description: The run with its state and timestamps.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/HostedAgentRun' }
@@ -71667,10 +71667,10 @@ paths:
       summary: Request cancellation. Started runs stop asynchronously.
       description: Requires hosted agent access and deploy write scope.
       parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/HostedAgentRunID'
       responses:
         '200':
-          description: Request cancellation. Started runs stop asynchronously.
+          description: The run after the cancellation request.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/HostedAgentRun' }
@@ -71684,12 +71684,12 @@ paths:
       tags: [workflows]
       operationId: getHostedAgentRunOutputs
       summary: Read the result, file manifest and log tail of a finished run.
-      description: Requires hosted agent access and read scope.
+      description: Includes open, decided and expired requests. Requires hosted agent access and read scope.
       parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/HostedAgentRunID'
       responses:
         '200':
-          description: Read the result, file manifest and log tail of a finished run.
+          description: The result, file manifest and log tail.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/HostedAgentOutputs' }
@@ -71706,10 +71706,10 @@ paths:
       summary: Read the tool requests and decisions for a run.
       description: Requires hosted agent access and read scope.
       parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/HostedAgentRunID'
       responses:
         '200':
-          description: Read the tool requests and decisions for a run.
+          description: Tool requests and decisions, oldest first.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/HostedAgentApprovalList' }
@@ -71723,10 +71723,10 @@ paths:
       tags: [workflows]
       operationId: decideHostedAgentRunApproval
       summary: Decide one open tool request. A closed request returns 409.
-      description: Requires hosted agent access and deploy write scope.
+      description: Approve or deny, with an optional note. Requires hosted agent access and deploy write scope.
       parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-        - { name: approval_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/HostedAgentRunID'
+        - { name: approval_id, in: path, required: true, schema: { type: string, format: uuid }, description: Tool request ID from the run's approvals. }
       requestBody:
         required: true
         content:
@@ -71734,7 +71734,7 @@ paths:
             schema: { $ref: '#/components/schemas/HostedAgentDecision' }
       responses:
         '200':
-          description: Decide one open tool request. A closed request returns 409.
+          description: The decided tool request.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/HostedAgentApproval' }
@@ -93185,6 +93185,36 @@ components:
         example: '</v1/uploads>; rel="successor-version", <https://github.com/poyrazK/faas/blob/main/docs/adr/115-local-tarball-deploy-trust-root.md>; rel="deprecation"'
 
   parameters:
+    WorkflowAgentWorkflowName:
+      name: name
+      in: path
+      required: true
+      description: Name of the code workflow that runs the session agent.
+      schema: { type: string }
+    WorkflowAgentSessionID:
+      name: session
+      in: path
+      required: true
+      description: Agent session ID.
+      schema: { type: string, format: uuid }
+    WorkflowAgentRunID:
+      name: run
+      in: path
+      required: true
+      description: Workflow run ID of one session turn.
+      schema: { type: string, format: uuid }
+    WorkflowAgentIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 1 to 128 bytes. A retry with the same key and input returns the first result.
+      schema: { type: string, minLength: 1, maxLength: 128 }
+    HostedAgentRunID:
+      name: id
+      in: path
+      required: true
+      description: Hosted agent run ID.
+      schema: { type: string, format: uuid }
     JobPrefixRunId:
       name: run
       in: path
@@ -154850,6 +154880,7 @@ components:
       example: {id: "3f2c9a7e-1b4d-4c8e-9f0a-6d5e4c3b2a19", kind: hosted_mcp, client_name: Claude, client_site: claude.ai, label: mcp-login, prefix: "fp_live_ab12cd34", scopes: ["apps:read"], created_at: "2026-10-30T11:25:00Z", last_used_at: "2026-10-30T12:05:00Z", expires_at: "2026-11-06T12:05:00Z"}
 
     HostedAgentRunList:
+      description: A page of hosted agent runs.
       type: object
       required: [items]
       properties:
@@ -154857,6 +154888,7 @@ components:
         next_before: { type: string, format: uuid }
 
     HostedAgentOutcome:
+      description: How a finished hosted run ended.
       type: object
       required: [code]
       properties:
@@ -154864,6 +154896,7 @@ components:
         message: { type: string }
 
     WorkflowAgentSessionSummary:
+      description: A session in the history list, without answers.
       type: object
       required: [id, title, createdAt, state, count]
       properties:
@@ -154873,12 +154906,14 @@ components:
         state: { type: string, enum: [ready, running, exhausted, incomplete, closed, expired] }
         count: { type: integer, minimum: 0 }
     WorkflowAgentSessionOptions:
+      description: Lifetime and budget for a new agent session.
       type: object
       additionalProperties: false
       properties:
         lifetimeSeconds: { type: integer, minimum: 1, maximum: 604800, default: 86400 }
         budget: { $ref: '#/components/schemas/WorkflowAgentSessionBudget' }
     WorkflowAgentSessionBudget:
+      description: Limits that apply across all messages of a session.
       type: object
       additionalProperties: false
       properties:
@@ -154888,6 +154923,7 @@ components:
         maxSandboxJobs: { type: integer, minimum: 1, maximum: 1000000 }
         maxCostUSD: { type: number, exclusiveMinimum: 0 }
     WorkflowAgentTurn:
+      description: One message and the workflow run that answers it.
       type: object
       required: [runId, message, status]
       properties:
@@ -154898,6 +154934,7 @@ components:
         text: { type: string }
         stopReason: { type: string }
     WorkflowAgentSession:
+      description: A persistent agent session with its state, turns, budget and usage.
       type: object
       required: [id, state, expiresAt, budget, used, turns]
       properties:
@@ -154916,6 +154953,7 @@ components:
             toolCalls: { type: integer }
             sandboxJobs: { type: integer }
     HostedAgentRun:
+      description: A run of a hosted agent.
       type: object
       required: [id, agent, agent_id, agent_version, trigger, state, timeout_sec, attempt, queued_at]
       properties:
@@ -154952,12 +154990,14 @@ components:
         outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
 
     HostedAgentApprovalList:
+      description: The tool requests of one hosted run.
       type: object
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/HostedAgentApproval' } }
 
     HostedAgentApproval:
+      description: A tool request awaiting or holding a decision.
       type: object
       required: [id, run_id, tool, arguments_sha256, arguments_summary, state, created_at, expires_at]
       properties:
@@ -154973,13 +155013,15 @@ components:
         decided_at: { type: string, format: date-time }
 
     HostedAgentDecision:
+      description: A decision on one tool request.
       type: object
       required: [decision]
       properties:
         decision: { type: string, enum: [approve, deny] }
-        note: { type: string, description: At most 1024 UTF-8 bytes. }
+        note: { type: string, description: "Recorded with the decision, at most 1024 UTF-8 bytes." }
 
     HostedAgentOutputs:
+      description: The result, files and log tail of a finished hosted run.
       type: object
       required: [files, log_tail, log_truncated]
       properties:

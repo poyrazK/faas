@@ -94,7 +94,8 @@ def sync_detailed(
 ) -> Response[Problem | WorkflowAgentSession]:
     """Close a session after its last run finishes.
 
-     Requires agent access and a production app without platform tenants. Requires deploy write scope.
+     Fails with 409 while a run is active; closed sessions keep their history until cleanup. Requires
+    agent access, a production app without platform tenants and deploy write scope.
 
     Args:
         slug (str):
@@ -131,7 +132,8 @@ def sync(
 ) -> Problem | WorkflowAgentSession | None:
     """Close a session after its last run finishes.
 
-     Requires agent access and a production app without platform tenants. Requires deploy write scope.
+     Fails with 409 while a run is active; closed sessions keep their history until cleanup. Requires
+    agent access, a production app without platform tenants and deploy write scope.
 
     Args:
         slug (str):
@@ -163,7 +165,8 @@ async def asyncio_detailed(
 ) -> Response[Problem | WorkflowAgentSession]:
     """Close a session after its last run finishes.
 
-     Requires agent access and a production app without platform tenants. Requires deploy write scope.
+     Fails with 409 while a run is active; closed sessions keep their history until cleanup. Requires
+    agent access, a production app without platform tenants and deploy write scope.
 
     Args:
         slug (str):
@@ -198,7 +201,8 @@ async def asyncio(
 ) -> Problem | WorkflowAgentSession | None:
     """Close a session after its last run finishes.
 
-     Requires agent access and a production app without platform tenants. Requires deploy write scope.
+     Fails with 409 while a run is active; closed sessions keep their history until cleanup. Requires
+    agent access, a production app without platform tenants and deploy write scope.
 
     Args:
         slug (str):

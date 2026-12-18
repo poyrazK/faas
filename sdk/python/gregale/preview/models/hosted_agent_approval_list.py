@@ -15,6 +15,8 @@ T = TypeVar("T", bound="HostedAgentApprovalList")
 
 @_attrs_define
 class HostedAgentApprovalList:
+    """The tool requests of one hosted run."""
+
     items: list[HostedAgentApproval]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

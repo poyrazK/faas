@@ -14,7 +14,7 @@ T = TypeVar("T", bound="DecideWorkflowAgentApprovalBody")
 class DecideWorkflowAgentApprovalBody:
     approved: bool
     reason: str | Unset = UNSET
-    """At most 1024 UTF-8 bytes."""
+    """Shown to the agent with a rejection, at most 1024 UTF-8 bytes."""
 
     def to_dict(self) -> dict[str, Any]:
         approved = self.approved

@@ -97,7 +97,8 @@ def sync_detailed(
 ) -> Response[Problem | WorkflowAgentTurn]:
     """Cancel a workflow belonging to this session.
 
-     Requires agent access and deploy write scope for the production app.
+     Cancels only this session's latest turn. Requires agent access and deploy write scope for the
+    production app.
 
     Args:
         slug (str):
@@ -137,7 +138,8 @@ def sync(
 ) -> Problem | WorkflowAgentTurn | None:
     """Cancel a workflow belonging to this session.
 
-     Requires agent access and deploy write scope for the production app.
+     Cancels only this session's latest turn. Requires agent access and deploy write scope for the
+    production app.
 
     Args:
         slug (str):
@@ -172,7 +174,8 @@ async def asyncio_detailed(
 ) -> Response[Problem | WorkflowAgentTurn]:
     """Cancel a workflow belonging to this session.
 
-     Requires agent access and deploy write scope for the production app.
+     Cancels only this session's latest turn. Requires agent access and deploy write scope for the
+    production app.
 
     Args:
         slug (str):
@@ -210,7 +213,8 @@ async def asyncio(
 ) -> Problem | WorkflowAgentTurn | None:
     """Cancel a workflow belonging to this session.
 
-     Requires agent access and deploy write scope for the production app.
+     Cancels only this session's latest turn. Requires agent access and deploy write scope for the
+    production app.
 
     Args:
         slug (str):

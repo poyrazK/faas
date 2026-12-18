@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { HostedAgentOutcome } from './HostedAgentOutcome.js';
+/**
+ * The result, files and log tail of a finished hosted run.
+ */
 export type HostedAgentOutputs = {
   result?: any;
   log_tail: string;

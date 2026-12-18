@@ -110,7 +110,8 @@ def sync_detailed(
 ) -> Response[DecideWorkflowAgentApprovalResponse200 | Problem]:
     """Approve or reject a pending tool call.
 
-     Requires agent access and deploy write scope for the production app.
+     A decision is final; a second decision returns 409. Requires agent access and deploy write scope for
+    the production app.
 
     Args:
         slug (str):
@@ -156,7 +157,8 @@ def sync(
 ) -> DecideWorkflowAgentApprovalResponse200 | Problem | None:
     """Approve or reject a pending tool call.
 
-     Requires agent access and deploy write scope for the production app.
+     A decision is final; a second decision returns 409. Requires agent access and deploy write scope for
+    the production app.
 
     Args:
         slug (str):
@@ -197,7 +199,8 @@ async def asyncio_detailed(
 ) -> Response[DecideWorkflowAgentApprovalResponse200 | Problem]:
     """Approve or reject a pending tool call.
 
-     Requires agent access and deploy write scope for the production app.
+     A decision is final; a second decision returns 409. Requires agent access and deploy write scope for
+    the production app.
 
     Args:
         slug (str):
@@ -241,7 +244,8 @@ async def asyncio(
 ) -> DecideWorkflowAgentApprovalResponse200 | Problem | None:
     """Approve or reject a pending tool call.
 
-     Requires agent access and deploy write scope for the production app.
+     A decision is final; a second decision returns 409. Requires agent access and deploy write scope for
+    the production app.
 
     Args:
         slug (str):

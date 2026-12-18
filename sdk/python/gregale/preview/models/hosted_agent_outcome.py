@@ -13,6 +13,8 @@ T = TypeVar("T", bound="HostedAgentOutcome")
 
 @_attrs_define
 class HostedAgentOutcome:
+    """How a finished hosted run ended."""
+
     code: str
     message: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -97,7 +97,8 @@ def sync_detailed(
 ) -> Response[GetWorkflowAgentPatchResponse200 | Problem]:
     """Read an opt-in workspace patch bounded by the output policy.
 
-     Requires agent access and deploy write scope for the production app.
+     Available only when the session workflow saves patches. Requires agent access and deploy write scope
+    for the production app.
 
     Args:
         slug (str):
@@ -137,7 +138,8 @@ def sync(
 ) -> GetWorkflowAgentPatchResponse200 | Problem | None:
     """Read an opt-in workspace patch bounded by the output policy.
 
-     Requires agent access and deploy write scope for the production app.
+     Available only when the session workflow saves patches. Requires agent access and deploy write scope
+    for the production app.
 
     Args:
         slug (str):
@@ -172,7 +174,8 @@ async def asyncio_detailed(
 ) -> Response[GetWorkflowAgentPatchResponse200 | Problem]:
     """Read an opt-in workspace patch bounded by the output policy.
 
-     Requires agent access and deploy write scope for the production app.
+     Available only when the session workflow saves patches. Requires agent access and deploy write scope
+    for the production app.
 
     Args:
         slug (str):
@@ -210,7 +213,8 @@ async def asyncio(
 ) -> GetWorkflowAgentPatchResponse200 | Problem | None:
     """Read an opt-in workspace patch bounded by the output policy.
 
-     Requires agent access and deploy write scope for the production app.
+     Available only when the session workflow saves patches. Requires agent access and deploy write scope
+    for the production app.
 
     Args:
         slug (str):

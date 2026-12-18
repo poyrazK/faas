@@ -18,6 +18,8 @@ T = TypeVar("T", bound="HostedAgentRunList")
 
 @_attrs_define
 class HostedAgentRunList:
+    """A page of hosted agent runs."""
+
     items: list[HostedAgentRun]
     next_before: UUID | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
