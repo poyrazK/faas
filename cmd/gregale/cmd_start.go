@@ -52,6 +52,7 @@ type startRunner struct {
 
 func cmdStart(args []string) (code int) {
 	fs := newFlagSet("start", flag.ContinueOnError)
+	root := fs.String("source-root", "", "GitHub repository-relative FastAPI root")
 	name := fs.String("name", "", "new app slug for a non-interactive first deploy")
 	runID := fs.String("resume", "", "continue a reviewed first-deploy run")
 	yes := fs.Bool("yes", false, "apply the reviewed first-deploy run")
@@ -62,6 +63,15 @@ func cmdStart(args []string) (code int) {
 	if fs.NArg() > 1 {
 		PrintUsage(osStderr, "usage: gregale start [path]; choose one project directory", "deploy")
 		return 1
+	}
+	if strings.Contains(fs.Arg(0), "://") {
+		if *name != "" || *runID != "" || *yes {
+			return printErr("GitHub review required", errors.New("omit --name, --resume and --yes when starting a GitHub preview"))
+		}
+		return runGitStart(fs.Arg(0), *root, *checkPath, "start")
+	}
+	if *root != "" {
+		return printErr("GitHub URL required", errors.New("--source-root applies to GitHub previews"))
 	}
 	if nonInteractive || jsonOutput || *name != "" || *runID != "" || *yes || *checkPath != "" {
 		return cmdFirstDeploy(fs.Args(), *name, *runID, *yes, *checkPath)

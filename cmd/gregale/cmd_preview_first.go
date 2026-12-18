@@ -94,6 +94,10 @@ func cmdPreviewFirst(args []string) int {
 	} else {
 		renderFirstGitPreview(out)
 	}
+	return firstGitExit(out)
+}
+
+func firstGitExit(out api.FirstGitPreview) int {
 	switch out.Status {
 	case "configuration_required", "quota_blocked", "deployment_failed", "response_failed", "review_expired", "review_stale", api.FirstGitActivationWithdrawn, api.FirstGitActivationSuperseded:
 		return 1

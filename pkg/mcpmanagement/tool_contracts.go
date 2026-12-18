@@ -1307,6 +1307,9 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		add("string", "status", "app", "repository", "branch", "head_sha", "serving_commit_sha", "activation_deployment_id", "production_url",
 			"review_token", "review_expires_at", "binding_id", "enabled_at")
 		add("object", "release", "public_proof")
+	case name == listFirstGitPreviewsTool:
+		required = []string{"items"}
+		props["items"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
 	case name == planFirstGitPreviewTool || name == continueFirstGitPreviewTool:
 		required = []string{"status", "commit_sha", "source_root", "framework", "start_command", "check_path", "app", "preview_app", "visibility", "verified"}
 		add("string", "operation_id", "pull_request", "repository_url", "commit_sha", "current_head_sha", "head_status", "source_root", "base_branch", "framework", "start_command",

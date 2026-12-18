@@ -1398,7 +1398,10 @@ from .fire_cron_request_response import FireCronRequestResponse
 from .fire_cron_request_response_status import FireCronRequestResponseStatus
 from .fire_cron_response import FireCronResponse
 from .fire_cron_response_status import FireCronResponseStatus
+from .first_git_next_action import FirstGitNextAction
+from .first_git_next_action_arguments import FirstGitNextActionArguments
 from .first_git_preview import FirstGitPreview
+from .first_git_preview_list import FirstGitPreviewList
 from .first_git_preview_operation import FirstGitPreviewOperation
 from .first_git_preview_plan_request import FirstGitPreviewPlanRequest
 from .first_git_preview_quota import FirstGitPreviewQuota
@@ -5892,7 +5895,10 @@ __all__ = (
     "FireCronRequestResponseStatus",
     "FireCronResponse",
     "FireCronResponseStatus",
+    "FirstGitNextAction",
+    "FirstGitNextActionArguments",
     "FirstGitPreview",
+    "FirstGitPreviewList",
     "FirstGitPreviewOperation",
     "FirstGitPreviewPlanRequest",
     "FirstGitPreviewQuota",
