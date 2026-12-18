@@ -125,29 +125,32 @@ func DebugRouteRolloutWindowBounds(started, completed time.Time) (beforeEnd, aft
 // DebugRouteRecoveryEvidence describes passive request telemetry for one route
 // and one closed window on the scope's serving releases.
 type DebugRouteRecoveryEvidence struct {
-	AppID                   string                           `json:"app_id"`
-	Scope                   string                           `json:"scope"`
-	ProjectID               string                           `json:"project_id,omitempty"`
-	EnvironmentID           string                           `json:"environment_id,omitempty"`
-	Route                   DebugRouteSelector               `json:"route"`
-	WindowStart             time.Time                        `json:"window_start"`
-	WindowEnd               time.Time                        `json:"window_end"`
-	ServingDeploymentIDs    []string                         `json:"serving_deployment_ids"`
-	Coverage                string                           `json:"coverage"`
-	Reason                  string                           `json:"reason,omitempty"`
-	RequestCount            int64                            `json:"request_count"`
-	ServerErrors            int64                            `json:"server_errors"`
-	Example                 *DebugRouteRecoveryExample       `json:"example,omitempty"`
-	FailureSamples          []DebugRouteRecoveryExample      `json:"failure_samples,omitempty"`
-	RolloutComparison       *DebugRouteRolloutComparison     `json:"rollout_comparison,omitempty"`
-	SuccessfulSample        *DebugRouteSuccessfulSample      `json:"successful_sample,omitempty"`
-	RuntimeEvents           []DebugRouteRuntimeEvent         `json:"runtime_events,omitempty"`
-	Latency                 *DebugRouteLatencyWindow         `json:"latency,omitempty"`
-	LatencySample           *DebugRouteLatencySample         `json:"latency_sample,omitempty"`
-	StartupBreakdown        *DebugRouteLatencyStartupWindow  `json:"startup_breakdown,omitempty"`
-	StartupSamples          *DebugRouteLatencyStartupSamples `json:"startup_samples,omitempty"`
-	StartupGroup            string                           `json:"startup_group,omitempty"`
-	StartupComparisonSample *DebugRouteLatencySample         `json:"startup_comparison_sample,omitempty"`
+	AppID                string                       `json:"app_id"`
+	Scope                string                       `json:"scope"`
+	ProjectID            string                       `json:"project_id,omitempty"`
+	EnvironmentID        string                       `json:"environment_id,omitempty"`
+	Route                DebugRouteSelector           `json:"route"`
+	WindowStart          time.Time                    `json:"window_start"`
+	WindowEnd            time.Time                    `json:"window_end"`
+	ServingDeploymentIDs []string                     `json:"serving_deployment_ids"`
+	Coverage             string                       `json:"coverage"`
+	Reason               string                       `json:"reason,omitempty"`
+	RequestCount         int64                        `json:"request_count"`
+	ServerErrors         int64                        `json:"server_errors"`
+	Example              *DebugRouteRecoveryExample   `json:"example,omitempty"`
+	FailureSamples       []DebugRouteRecoveryExample  `json:"failure_samples,omitempty"`
+	RolloutComparison    *DebugRouteRolloutComparison `json:"rollout_comparison,omitempty"`
+	SuccessfulSample     *DebugRouteSuccessfulSample  `json:"successful_sample,omitempty"`
+	RuntimeEvents        []DebugRouteRuntimeEvent     `json:"runtime_events,omitempty"`
+	// RuntimeEventsUnavailable is true when runtime events were requested
+	// but could not be read. An empty list then does not mean "none".
+	RuntimeEventsUnavailable bool                             `json:"runtime_events_unavailable,omitempty"`
+	Latency                  *DebugRouteLatencyWindow         `json:"latency,omitempty"`
+	LatencySample            *DebugRouteLatencySample         `json:"latency_sample,omitempty"`
+	StartupBreakdown         *DebugRouteLatencyStartupWindow  `json:"startup_breakdown,omitempty"`
+	StartupSamples           *DebugRouteLatencyStartupSamples `json:"startup_samples,omitempty"`
+	StartupGroup             string                           `json:"startup_group,omitempty"`
+	StartupComparisonSample  *DebugRouteLatencySample         `json:"startup_comparison_sample,omitempty"`
 }
 
 // DebugRouteLatencyStartupSamples holds individual requests from the slow tail of each startup group.

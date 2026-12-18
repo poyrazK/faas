@@ -39,6 +39,10 @@ export type DebugRouteRecoveryEvidence = {
    * Matching terminal events, newest first. Omitted when unavailable or incomplete.
    */
   runtime_events?: Array<DebugRouteRuntimeEvent>;
+  /**
+   * True when runtime events were requested but could not be read. An omitted runtime_events list then does not mean no events.
+   */
+  runtime_events_unavailable?: boolean;
   latency?: DebugRouteLatencyWindow;
   latency_sample?: DebugRouteLatencySample;
   startup_breakdown?: DebugRouteLatencyStartupWindow;

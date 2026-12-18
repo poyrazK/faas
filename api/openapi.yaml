@@ -171662,6 +171662,9 @@ components:
           maxItems: 6
           description: Matching terminal events, newest first. Omitted when unavailable or incomplete.
           items: { $ref: '#/components/schemas/DebugRouteRuntimeEvent' }
+        runtime_events_unavailable:
+          type: boolean
+          description: True when runtime events were requested but could not be read. An omitted runtime_events list then does not mean no events.
         latency: { $ref: '#/components/schemas/DebugRouteLatencyWindow' }
         latency_sample: { $ref: '#/components/schemas/DebugRouteLatencySample' }
         startup_breakdown: { $ref: '#/components/schemas/DebugRouteLatencyStartupWindow' }

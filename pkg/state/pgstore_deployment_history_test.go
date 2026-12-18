@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/cursor"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -57,6 +58,42 @@ func TestPgDeploymentHistorySnapshot(t *testing.T) {
 		create(at.Add(-2*time.Hour), 4)
 		create(at.Add(time.Hour), 5)
 	})
+}
+
+// Rows copied by a dump/restore or logical-replication move keep the source
+// cluster's transaction IDs, which can lie past this cluster's next ID. They
+// predate every local snapshot and must stay visible to a pinned walk, and a
+// token minted by another cluster must not hide them either.
+func TestPgDeploymentHistorySnapshotForeignXID(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	_, app := snapshotOwner(t, s)
+	var copied string
+	if err := pool.QueryRow(ctx, `insert into deployments(app_id,image_digest,status,created_at,revision)
+		values ($1,'sha256:test','building',$2,1) returning id::text`, app, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)).Scan(&copied); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `update deployments
+		set history_insert_xid=(pg_current_xact_id()::text::bigint + 1000000000)::text::xid8 where id=$1`, copied); err != nil {
+		t.Fatal(err)
+	}
+	var foreign string
+	if err := pool.QueryRow(ctx, `select (n::text || ':' || n::text || ':')
+		from (select pg_current_xact_id()::text::bigint + 2000000000 as n) x`).Scan(&foreign); err != nil {
+		t.Fatal(err)
+	}
+	for name, token := range map[string]string{"local": "", "foreign": foreign} {
+		history, _, err := s.DeploymentHistorySnapshot(ctx, token)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		page, err := history.ListAppDeploymentPage(ctx, app, cursor.Key{}, 10)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if len(page) != 1 || page[0].ID != copied {
+			t.Fatalf("%s snapshot hid copied deployment: %+v", name, page)
+		}
+	}
 }
 
 func TestPgDeploymentCommitHistory(t *testing.T) {

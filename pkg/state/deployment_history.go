@@ -283,7 +283,17 @@ func (h pgDeploymentHistory) deploymentPage(ctx context.Context, query, owner st
 	}
 	if h.snapshot != "" {
 		args = append(args, h.snapshot)
-		query += " and (d.history_insert_xid is null or pg_visible_in_snapshot(d.history_insert_xid, $" + strconv.Itoa(len(args)) + "::text::pg_snapshot))"
+		snap := "$" + strconv.Itoa(len(args)) + "::text::pg_snapshot"
+		// Only transaction IDs this cluster issued can be judged against the
+		// snapshot. A dump/restore or logical-replication move keeps the
+		// source cluster's IDs, which may lie past this cluster's next ID;
+		// such rows predate the move and so predate every snapshot taken
+		// here. Likewise, a token whose xmax lies past this cluster's next ID
+		// came from another cluster and cannot pin anything here.
+		query += " and (d.history_insert_xid is null" +
+			" or d.history_insert_xid >= (select pg_snapshot_xmax(pg_current_snapshot()))" +
+			" or pg_snapshot_xmax(" + snap + ") > (select pg_snapshot_xmax(pg_current_snapshot()))" +
+			" or pg_visible_in_snapshot(d.history_insert_xid, " + snap + "))"
 	}
 	rows, err := h.store.pool.Query(ctx, query+" order by d.created_at desc, d.id desc limit $2", args...)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -86,45 +87,86 @@ func (s *PgStore) ReadDebugRouteRecovery(ctx context.Context, accountID, appID, 
 		example.ReceivedAt = receivedAt.UTC()
 		out.Example = &example
 	}
+	// Each optional read runs under its own savepoint with a server-side
+	// deadline, so a failed or timed-out read cannot abort the transaction
+	// and silently empty the other. Runtime events go first: the rollout
+	// comparison spans several statements under one client deadline.
+	if opts.IncludeRuntime && len(instances) > 0 && len(out.ServingDeploymentIDs) == 1 && len(out.FailureSamples) >= 3 {
+		events, err := readRouteRuntimeEvents(ctx, tx, out, instances)
+		out.RuntimeEvents = events
+		out.RuntimeEventsUnavailable = err != nil
+	}
 	if opts.CompareRollout && serverErrors >= api.AppHealthMinServerErrors {
 		comparisonCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		out.RolloutComparison = readDebugRouteRollout(comparisonCtx, tx, accountID, out)
-	}
-	if opts.IncludeRuntime && len(instances) > 0 && len(out.ServingDeploymentIDs) == 1 && len(out.FailureSamples) >= 3 {
-		out.RuntimeEvents = readRouteRuntimeEvents(ctx, tx, out, instances)
+		err := withOptionalRead(comparisonCtx, tx, 2*time.Second, func(child pgx.Tx) error {
+			out.RolloutComparison = readDebugRouteRollout(comparisonCtx, child, accountID, out)
+			return nil
+		})
+		if err != nil {
+			out.RolloutComparison = &api.DebugRouteRolloutComparison{Reason: "comparison_unavailable"}
+		}
 	}
 	return out, nil
 }
 
+// withOptionalRead runs read under a savepoint with a server-side statement
+// timeout, then rolls the savepoint back. A failed read, or one cancelled by
+// the server, leaves the enclosing read-only transaction usable.
+func withOptionalRead(ctx context.Context, tx pgx.Tx, timeout time.Duration, read func(pgx.Tx) error) error {
+	child, err := tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = child.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := child.Exec(ctx, `select set_config('statement_timeout', $1, true)`, strconv.FormatInt(timeout.Milliseconds(), 10)); err != nil {
+		return err
+	}
+	return read(child)
+}
+
+// errRuntimeEventsOverflow marks a result too large to report whole.
+var errRuntimeEventsOverflow = errors.New("route runtime events exceed limit")
+
 // Read only terminal signals for the same scoped release and sampled
-// instances. Run last so unavailable optional evidence cannot discard the
-// route counts or rollout comparison. Never return partial event lists.
-func readRouteRuntimeEvents(ctx context.Context, tx pgx.Tx, out api.DebugRouteRecoveryEvidence, instances []string) []api.DebugRouteRuntimeEvent {
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
+// instances. Never return partial event lists: on any failure the caller
+// marks runtime evidence unavailable rather than reporting no events.
+func readRouteRuntimeEvents(ctx context.Context, tx pgx.Tx, out api.DebugRouteRecoveryEvidence, instances []string) ([]api.DebugRouteRuntimeEvent, error) {
+	// The server deadline fires first and leaves the connection usable;
+	// the client deadline is only a backstop.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	// There is at most one terminal transition per sampled instance. Allow
 	// one successful control and fetch one more to detect overflow.
 	const maxEvents = api.DebugRouteFailureSampleLimit + 1
-	rows, err := tx.Query(ctx, `
+	var result []api.DebugRouteRuntimeEvent
+	err := withOptionalRead(ctx, tx, time.Second, func(child pgx.Tx) error {
+		// Malformed sizes read as 0 instead of failing the whole read.
+		rows, err := child.Query(ctx, `
 		SELECT at, kind, data->>'app_id', data->>'deployment_id', data->>'instance_id',
-		       COALESCE((data->>'peak_mb')::int,0), COALESCE((data->>'plan_mb')::int,0)
+		       CASE WHEN data->>'peak_mb' ~ '^[0-9]{1,9}$' THEN (data->>'peak_mb')::int ELSE 0 END,
+		       CASE WHEN data->>'plan_mb' ~ '^[0-9]{1,9}$' THEN (data->>'plan_mb')::int ELSE 0 END
 		FROM events
 		WHERE kind IN ('instances.workload_oom_failed','instances.liveness_failed')
 		  AND at >= $1 AND at < $2
 		  AND data->>'app_id' = $3 AND data->>'deployment_id' = $4
 		  AND data->>'instance_id' = ANY($5::text[])
-		  AND NOT COALESCE((data->>'deployment_failed')::boolean, false)
+		  AND NOT COALESCE(lower(data->>'deployment_failed') IN ('true','t','1','yes','on','y'), false)
 		ORDER BY at DESC, id DESC LIMIT $6`,
-		out.WindowStart, out.WindowEnd, out.AppID, out.ServingDeploymentIDs[0], instances, maxEvents+1)
+			out.WindowStart, out.WindowEnd, out.AppID, out.ServingDeploymentIDs[0], instances, maxEvents+1)
+		if err != nil {
+			return err
+		}
+		result, err = pgx.CollectRows(rows, pgx.RowToStructByPos[api.DebugRouteRuntimeEvent])
+		return err
+	})
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read route runtime events: %w", err)
 	}
-	result, err := pgx.CollectRows(rows, pgx.RowToStructByPos[api.DebugRouteRuntimeEvent])
-	if err != nil || len(result) > maxEvents {
-		return nil
+	if len(result) > maxEvents {
+		return nil, errRuntimeEventsOverflow
 	}
-	return result
+	return result, nil
 }
 
 // Extended evidence must fit the current full-traffic period. The promotion
