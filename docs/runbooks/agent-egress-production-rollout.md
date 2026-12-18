@@ -124,6 +124,15 @@ Verify on that node:
 Leave it a day, then roll the drop-in to every agent-pool node. Move it into
 the manifest or env contract only once it has run clean.
 
+Production, 2026-12-18 (rc.409): on bhs-3 since 10:25 UTC
+(`60-agent-egress.conf`, vmmd restart adopted its three running VMs). The
+priority 95/96 rules appeared at the first session's wake, the handshake was
+96 s old. A `registries` session's `git ls-remote` and `pip download` and a
+`web` session's HTTPS request went through, each connection logged
+`accepted` with its sandbox, none `unregistered`; registries mode still
+refused other hosts. Traffic still leaves from bhs-3's own address
+(15.235.50.109): the gateway is node-placed. bhs-2 follows after a day.
+
 ## 6. Web mode
 
 The gating rule for customer features applies: the owner tests it in
