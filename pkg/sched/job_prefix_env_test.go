@@ -80,7 +80,8 @@ func TestJobPrefixDispatchEnv(t *testing.T) {
 	}
 	base := "https://api.example.test/v1/runtime/job-runs/" + l.RunID + "/tasks/0"
 	for key, want := range map[string]string{
-		"AWS_CONTAINER_CREDENTIALS_FULL_URI": base + "/object-credentials",
+		"AWS_CONTAINER_CREDENTIALS_FULL_URI": api.JobPrefixTaskCredentialsEndpoint,
+		api.JobPrefixTaskCredentialsURLEnv:   base + "/object-credentials",
 		"AWS_CONTAINER_AUTHORIZATION_TOKEN":  state.JobPrefixTaskCapability(l.RunID, 0, instanceID, lease),
 		"AWS_ENDPOINT_URL_S3":                "https://s3.example.test",
 		"AWS_REGION":                         "us-east-1",

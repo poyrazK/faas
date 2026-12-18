@@ -333,6 +333,7 @@ AWS SDKs and the AWS CLI pick the credential up with no code:
 | Variable | Value |
 |---|---|
 | `AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_CONTAINER_AUTHORIZATION_TOKEN` | where the SDK fetches the credential, and the token for this attempt |
+| `GREGALE_INPUT_CREDENTIALS_URL` | the public credential URL behind the SDK's loopback one (`http://127.0.0.1:2773/...`), for clients that are not AWS SDKs |
 | `AWS_ENDPOINT_URL_S3`, `AWS_REGION` | the Gregale S3 endpoint |
 | `GREGALE_INPUT_BUCKET`, `GREGALE_INPUT_PREFIX` | the bucket name and prefix |
 | `GREGALE_OUTPUT_PREFIX` | the output prefix, when set |

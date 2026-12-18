@@ -96,3 +96,20 @@ type JobPrefixTaskCredentialResponse struct {
 	Token           string    `json:"Token"`
 	Expiration      time.Time `json:"Expiration"`
 }
+
+// JobPrefixTaskCredentialsPath is the guest-init loopback route a prefix
+// run's task reads its credential from (ADR-20261211103408 amendment 3).
+// botocore and the AWS CLI fetch container credentials only from loopback or
+// AWS's own hosts, so schedd cannot point AWS_CONTAINER_CREDENTIALS_FULL_URI
+// at the public API: guest-init forwards this route to
+// JobPrefixTaskCredentialsURLEnv with the caller's Authorization header.
+const JobPrefixTaskCredentialsPath = "/v1/credentials/job-task"
+
+// JobPrefixTaskCredentialsEndpoint is the loopback URL schedd stamps as a
+// prefix task's AWS_CONTAINER_CREDENTIALS_FULL_URI.
+const JobPrefixTaskCredentialsEndpoint = "http://127.0.0.1:2773" + JobPrefixTaskCredentialsPath
+
+// JobPrefixTaskCredentialsURLEnv names the task's public
+// .../object-credentials URL, which guest-init forwards the loopback route
+// to. Its presence is what starts the job VM's loopback listener.
+const JobPrefixTaskCredentialsURLEnv = "GREGALE_INPUT_CREDENTIALS_URL"
