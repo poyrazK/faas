@@ -7670,42 +7670,54 @@ func (s *server) listDeployments(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	actor := actorAccount(r, acct)
-	rows, more, err := appaccess.VisibleDeploymentPage(requestCtx, s.store, actor, acct.ID, history, before, limit)
-	if errors.Is(err, appaccess.ErrDeploymentScanLimit) {
-		api.WriteProblem(w, api.ErrValidation("Deployment visibility scan limit reached. List deployments for a specific app."))
-		return
-	}
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not list deployments"))
-		return
-	}
-	// Recheck current ownership and visibility after reading history. Batch-load
-	// app data for BuildPlan without an AppByID lookup per deployment.
-	pageApps := make(map[string]bool, len(rows))
-	for _, row := range rows {
-		pageApps[row.AppID] = true
-	}
+	var rows, visible []state.Deployment
 	var apps []state.App
-	if len(rows) > 0 {
-		apps, err = s.store.ListApps(requestCtx, acct.ID)
-		if err == nil {
-			apps = slices.DeleteFunc(apps, func(a state.App) bool { return !pageApps[a.ID] })
-			apps, err = appaccess.VisibleApps(r, s.store, actor, apps)
+	var appByID map[string]state.App
+	var more bool
+	// A final recheck can hide every row of a page with more after it, when
+	// access changed mid-read. Never publish a cursor for a hidden row; read
+	// the same page again instead, which now skips the revoked app.
+	for attempt := 0; ; attempt++ {
+		rows, more, err = appaccess.VisibleDeploymentPage(requestCtx, s.store, actor, acct.ID, history, before, limit)
+		if errors.Is(err, appaccess.ErrDeploymentScanLimit) {
+			api.WriteProblem(w, api.ErrValidation("Deployment visibility scan limit reached. List deployments for a specific app."))
+			return
 		}
-	}
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not authorize deployment inventory"))
-		return
-	}
-	appByID := make(map[string]state.App, len(apps))
-	for _, a := range apps {
-		appByID[a.ID] = a
-	}
-	visible := make([]state.Deployment, 0, len(rows))
-	for _, d := range rows {
-		if _, ok := appByID[d.AppID]; ok {
-			visible = append(visible, d)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not list deployments"))
+			return
 		}
+		// Recheck current ownership and visibility after reading history. Batch-load
+		// app data for BuildPlan without an AppByID lookup per deployment.
+		pageApps := make(map[string]bool, len(rows))
+		for _, row := range rows {
+			pageApps[row.AppID] = true
+		}
+		if len(rows) > 0 {
+			apps, err = s.store.ListApps(requestCtx, acct.ID)
+			if err == nil {
+				apps = slices.DeleteFunc(apps, func(a state.App) bool { return !pageApps[a.ID] })
+				apps, err = appaccess.VisibleApps(r, s.store, actor, apps)
+			}
+		}
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not authorize deployment inventory"))
+			return
+		}
+		appByID = make(map[string]state.App, len(apps))
+		for _, a := range apps {
+			appByID[a.ID] = a
+		}
+		visible = make([]state.Deployment, 0, len(rows))
+		for _, d := range rows {
+			if _, ok := appByID[d.AppID]; ok {
+				visible = append(visible, d)
+			}
+		}
+		if !more || len(visible) > 0 || attempt == 2 {
+			break
+		}
+		apps = nil
 	}
 	resp := api.DeploymentListResponse{
 		Snapshot: snapshot,

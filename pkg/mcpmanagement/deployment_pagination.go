@@ -9,7 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"reflect"
+	"net/http"
 	"strings"
 	"time"
 	"unicode"
@@ -207,6 +207,11 @@ func (p *visibleDeploymentPage) visible(ctx context.Context, m *management, app 
 		for _, id := range grant.Apps {
 			if id == d.AppID {
 				if err := m.deploymentAccess(ctx, d); err != nil {
+					// A stale grant entry hides the row, as before; only
+					// transport and API failures fail the listing.
+					if deploymentAccessDenied(err) {
+						return false, nil
+					}
 					return false, err
 				}
 				p.checked[key] = true
@@ -215,6 +220,23 @@ func (p *visibleDeploymentPage) visible(ctx context.Context, m *management, app 
 		}
 	}
 	return false, nil
+}
+
+// deploymentAccessDenied reports a consent refusal, or an app that no longer
+// resolves, as opposed to a failure to check.
+func deploymentAccessDenied(err error) bool {
+	var input *inputError
+	if errors.As(err, &input) {
+		return input.code == "app_access_denied" || input.code == "environment_access_denied"
+	}
+	var native *api.APIError
+	return errors.As(err, &native) && native.Problem.Status == http.StatusNotFound
+}
+
+// sameDeploymentIdentity compares the fields a row cannot change. Status,
+// traffic and drain fields move during a rollout between two reads.
+func sameDeploymentIdentity(a, b api.DeploymentResponse) bool {
+	return a.ID == b.ID && a.AppID == b.AppID && a.CreatedAt == b.CreatedAt && a.Scope == b.Scope && a.CommitSHA == b.CommitSHA
 }
 
 func matchingDeployments(page api.DeploymentListResponse, appID string, filter api.DeploymentHistoryFilter, returned map[string]api.DeploymentResponse) ([]bool, error) {
@@ -234,7 +256,7 @@ func matchingDeployments(page api.DeploymentListResponse, appID string, filter a
 			prior, duplicate = page.Items[index], true
 		}
 		if duplicate {
-			if !reflect.DeepEqual(prior, d) {
+			if !sameDeploymentIdentity(prior, d) {
 				return nil, invalid("invalid_response", "conflicting deployment rows. History is incomplete")
 			}
 			continue
@@ -268,6 +290,7 @@ func (m *management) visibleDeploymentHistory(ctx context.Context, app, appID, b
 	returned := make(map[string]api.DeploymentResponse)
 	seen := map[string]bool{before: true}
 	reads := 0
+	pinnedApp := filter.Environment != "" && (m.opts.Environments != nil || m.opts.AllowedApps != nil)
 	read := func(cursor string, size int) (api.DeploymentListResponse, error) {
 		if reads >= deploymentScanReads {
 			return api.DeploymentListResponse{}, invalid("deployment_scan_limit", "Deployment history scan limit reached. Narrow the search by app, environment, status or time range")
@@ -282,6 +305,11 @@ func (m *management) visibleDeploymentHistory(ctx context.Context, app, appID, b
 	size := limit
 scan:
 	for {
+		if restricted && len(out.items) == limit && reads >= deploymentScanReads {
+			// The page is full but the lookahead ran out of reads. Return
+			// it with its continuation; the next call may find nothing.
+			break scan
+		}
 		page, err := read(before, size)
 		if err != nil {
 			return nil, err
@@ -300,6 +328,11 @@ scan:
 		for i, d := range page.Items {
 			if filtered && !matches[i] {
 				continue
+			}
+			// The server filtered to one app and environment, which consent
+			// already covered. Check every row anyway.
+			if pinnedApp && (appID != "" && d.AppID != appID || normalizedScope(d.Scope) != normalizedScope(filter.Environment)) {
+				return nil, invalid("invalid_response", "deployment is outside the requested app or environment")
 			}
 			if restricted {
 				visible, err := out.visible(ctx, m, app, d)
@@ -335,11 +368,16 @@ scan:
 	if prefix != nil {
 		// Display timestamps may be rounded. Ask the API for the precise
 		// boundary only after lookahead succeeds, and reject a shifted page.
-		exact, err := read(replayFrom, len(prefix))
+		// The replay is one bounded extra read beyond the scan budget.
+		exact, err := m.readDeploymentPage(ctx, app, replayFrom, len(prefix), filter)
 		if err != nil {
 			return nil, err
 		}
-		if exact.NextBefore == "" || seen[exact.NextBefore] || !reflect.DeepEqual(exact.Items, prefix) {
+		same := len(exact.Items) == len(prefix)
+		for i := 0; same && i < len(prefix); i++ {
+			same = sameDeploymentIdentity(exact.Items[i], prefix[i])
+		}
+		if exact.NextBefore == "" || seen[exact.NextBefore] || !same {
 			return nil, invalid("invalid_response", "deployment history changed during pagination. Restart the search")
 		}
 		boundary = exact.NextBefore

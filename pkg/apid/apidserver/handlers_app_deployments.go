@@ -73,6 +73,17 @@ func (s *server) listAppDeployments(w http.ResponseWriter, r *http.Request, acct
 	var rows []state.Deployment
 	var more bool
 	var legacyBoundary *state.Deployment
+	// The internal reader keeps cleared deployments; public history omits
+	// them. Page on the unfiltered rows so a full page whose last rows were
+	// cleared still continues.
+	legacyPage := func() ([]state.Deployment, error) {
+		rows, err := s.listDeploymentsForAppBefore(r.Context(), app.ID, before.CreatedAt, limit)
+		if len(rows) == limit && limit > 0 {
+			last := rows[len(rows)-1]
+			legacyBoundary = &last
+		}
+		return slices.DeleteFunc(rows, func(d state.Deployment) bool { return d.DeletedAt != nil }), err
+	}
 	switch {
 	case filter != (api.DeploymentHistoryFilter{}):
 		// Look ahead by one match so even a full final page can terminate.
@@ -80,6 +91,12 @@ func (s *server) listAppDeployments(w http.ResponseWriter, r *http.Request, acct
 			rows, err = reader.ListFilteredAppDeploymentPage(r.Context(), app.ID, filter, before, limit+1)
 		} else if reader, ok := history.(state.DeploymentCommitHistoryStore); ok && !filter.RequiresConfirmation() {
 			rows, err = reader.ListAppDeploymentCommitPage(r.Context(), app.ID, filter.CommitSHA, before, limit+1)
+		} else if history == nil && !filter.RequiresConfirmation() {
+			// An old store adapter ignores commit_sha, as servers did before
+			// filtering. Serve the unfiltered page without filters_applied;
+			// clients check each commit themselves.
+			rows, err = legacyPage()
+			break
 		} else {
 			api.WriteProblem(w, api.ErrCapacity("deployment filtering is unavailable"))
 			return
@@ -91,15 +108,7 @@ func (s *server) listAppDeployments(w http.ResponseWriter, r *http.Request, acct
 	case keyset:
 		rows, err = history.ListAppDeploymentPage(r.Context(), app.ID, before, limit)
 	default:
-		rows, err = s.listDeploymentsForAppBefore(r.Context(), app.ID, before.CreatedAt, limit)
-		// The internal reader keeps cleared deployments; public history
-		// omits them. Page on the unfiltered rows so a full page whose
-		// last rows were cleared still continues.
-		if len(rows) == limit && limit > 0 {
-			last := rows[len(rows)-1]
-			legacyBoundary = &last
-		}
-		rows = slices.DeleteFunc(rows, func(d state.Deployment) bool { return d.DeletedAt != nil })
+		rows, err = legacyPage()
 	}
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not list app deployments"))
