@@ -108,16 +108,40 @@ func TestBuildPlanRefusesValuesOverTheLimit(t *testing.T) {
 }
 
 func TestDigestIsOrderFreeKeyedAndValueSensitive(t *testing.T) {
-	a := secretsync.Digest([]byte("k"), pairs("A", "1", "B", "2"))
-	if a != secretsync.Digest([]byte("k"), pairs("B", "2", "A", "1")) {
+	d := func(key string, in secretsync.DigestInput) string { return secretsync.Digest([]byte(key), in) }
+	base := secretsync.DigestInput{Pairs: pairs("A", "1", "B", "2"), Owned: []string{"A", "B"}}
+	a := d("k", base)
+	if a != d("k", secretsync.DigestInput{Pairs: pairs("B", "2", "A", "1"), Owned: []string{"B", "A"}}) {
 		t.Fatal("digest depends on order")
 	}
-	if a == secretsync.Digest([]byte("k"), pairs("A", "1", "B", "3")) || a == secretsync.Digest([]byte("other"), pairs("A", "1", "B", "2")) {
-		t.Fatal("digest ignores the value or the key")
+	for name, other := range map[string]string{
+		"value":  d("k", secretsync.DigestInput{Pairs: pairs("A", "1", "B", "3"), Owned: base.Owned}),
+		"key":    d("other", base),
+		"prefix": d("k", secretsync.DigestInput{Pairs: base.Pairs, Owned: base.Owned, Prefix: "APP_"}),
+		"only":   d("k", secretsync.DigestInput{Pairs: base.Pairs, Owned: base.Owned, Only: []string{"A"}}),
+		"owned":  d("k", secretsync.DigestInput{Pairs: base.Pairs, Owned: []string{"A"}}),
+	} {
+		if other == a {
+			t.Errorf("digest ignores the %s", name)
+		}
 	}
-	// The separator keeps "AB"="" apart from "A"="B".
-	if secretsync.Digest([]byte("k"), pairs("AB", "")) == secretsync.Digest([]byte("k"), pairs("A", "B")) {
-		t.Fatal("digest is ambiguous")
+	// Length prefixes keep a value with NUL bytes apart from two pairs.
+	if d("k", secretsync.DigestInput{Pairs: pairs("A", "x\x00B\x00y")}) == d("k", secretsync.DigestInput{Pairs: pairs("A", "x", "B", "y")}) {
+		t.Fatal("digest is ambiguous across NUL bytes")
+	}
+	// Equal keys hash the same whatever their order.
+	if d("k", secretsync.DigestInput{Pairs: pairs("A", "1", "A", "2")}) != d("k", secretsync.DigestInput{Pairs: pairs("A", "2", "A", "1")}) {
+		t.Fatal("digest of duplicate keys depends on order")
+	}
+}
+
+func TestBuildPlanRefusesDuplicateSourceKeys(t *testing.T) {
+	p := secretsync.BuildPlan(pairs("DB_URL", "a", "DB_URL", "b", "X", "1"), secretsync.Target{Owned: owned("DB_URL", "a")}, secretsync.Options{Fingerprint: fp})
+	if !reflect.DeepEqual(p.Duplicates, []string{"DB_URL"}) || len(p.Remove) != 0 || len(p.Update) != 0 {
+		t.Fatalf("plan = %+v; want DB_URL duplicated, kept, not written", p)
+	}
+	if secretsync.ErrorCode(p.Blocked()) != secretsync.CodeSourceInvalid {
+		t.Fatalf("blocked = %v", p.Blocked())
 	}
 }
 
@@ -143,6 +167,9 @@ func TestDopplerFetch(t *testing.T) {
 		{name: "rate limited", status: 429, code: secretsync.CodeProviderRateLimited},
 		{name: "outage", status: 503, code: secretsync.CodeProviderUnavailable},
 		{name: "not JSON", status: 200, body: `<html>`, code: secretsync.CodeSourceInvalid},
+		{name: "empty config", status: 200, body: `{}`, code: secretsync.CodeSourceInvalid},
+		{name: "null", status: 200, body: `null`, code: secretsync.CodeSourceInvalid},
+		{name: "only Doppler's own keys", status: 200, body: `{"DOPPLER_CONFIG":"prd","DOPPLER_PROJECT":"shop"}`, code: secretsync.CodeSourceInvalid},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

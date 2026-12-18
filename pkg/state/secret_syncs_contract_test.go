@@ -38,6 +38,9 @@ func testSecretSyncs(t *testing.T, store secretSyncTestStore) {
 	if _, err := store.CreateSecretSync(ctx, newSync(), 1); !errors.Is(err, state.ErrSecretSyncLimit) {
 		t.Fatalf("create over the limit = %v", err)
 	}
+	if _, err := store.CreateSecretSync(ctx, newSync(), 0); !errors.Is(err, state.ErrSecretSyncLimit) {
+		t.Fatalf("create on a plan without syncs = %v, want the limit error", err)
+	}
 	bad := newSync()
 	bad.ProjectEnvironmentID = f.app.ID // two targets
 	if _, err := store.CreateSecretSync(ctx, bad, 2); err == nil {

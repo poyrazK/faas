@@ -2,14 +2,14 @@
 
 package api
 
-// SecretSyncTokenNamespace labels a secret sync's provider token sealed as
-// an account value (ADR 20261022111812); apid opens it only to read the
-// provider.
-const SecretSyncTokenNamespace = "secret-sync-token"
+// SecretSyncTokenNamespacePrefix labels a secret sync's provider token
+// sealed as an account value (ADR 20261022111812); the owning account's ID
+// follows, so a token copied to another owner's sync does not open there.
+const SecretSyncTokenNamespacePrefix = "secret-sync-token:"
 
-// SecretSyncWebhookSecretNamespace labels a sync's provider webhook signing
-// secret sealed as an account value.
-const SecretSyncWebhookSecretNamespace = "secret-sync-webhook-secret"
+// SecretSyncWebhookSecretNamespacePrefix labels a sync's provider webhook
+// signing secret sealed as an account value, followed by the owner's ID.
+const SecretSyncWebhookSecretNamespacePrefix = "secret-sync-webhook-secret:"
 
 // SecretSyncWebhookSecretMaxBytes caps a webhook signing secret.
 const SecretSyncWebhookSecretMaxBytes = 256

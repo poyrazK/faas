@@ -139,6 +139,12 @@ func (d Doppler) Fetch(ctx context.Context, token string) ([]secretimport.Pair, 
 	if err != nil {
 		return nil, &FetchError{Code: CodeSourceInvalid, Err: fmt.Errorf("could not read Doppler output: %w", err)}
 	}
+	// An empty answer (`{}`, `null`, or only Doppler's own DOPPLER_* keys)
+	// is never read as "every key was removed": it fails the run and the
+	// target keeps its last good values (ADR-20261218082208 §3).
+	if len(pairs) == 0 {
+		return nil, &FetchError{Code: CodeSourceInvalid, Err: errors.New("Doppler answered with no secrets")}
+	}
 	return pairs, nil
 }
 

@@ -40,7 +40,8 @@ func secretSyncTime(t time.Time) pgtype.Timestamptz {
 }
 
 func (s *PgStore) CreateSecretSync(ctx context.Context, sync SecretSync, max int) (SecretSync, error) {
-	if !sync.valid() || max < 1 {
+	// max 0 is a plan without syncs (Free): the limit error, not a bad argument.
+	if !sync.valid() || max < 0 {
 		return SecretSync{}, ErrInvalidArgument
 	}
 	tx, err := s.pool.Begin(ctx)

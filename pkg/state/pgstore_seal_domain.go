@@ -1069,11 +1069,14 @@ func (s *PgStore) ListAccountSealedValues(ctx context.Context, kind, afterID str
 		           SELECT rule_id::text || '/' || destination AS k, signing_secret_sealed FROM mcp_readiness_pagerduty_acknowledgements
 		         ) a WHERE k > $1 ORDER BY k LIMIT $2`, afterID
 	case AccountSealedSecretSyncToken:
-		query = `SELECT id::text, token_sealed, '' FROM secret_syncs
-		          WHERE id > $1::uuid ORDER BY id LIMIT $2`
+		query, after = `SELECT k, token_sealed, '' FROM (
+		           SELECT id::text || '/' || account_id::text AS k, token_sealed FROM secret_syncs
+		         ) s WHERE k > $1 ORDER BY k LIMIT $2`, afterID
 	case AccountSealedSecretSyncWebhook:
-		query = `SELECT id::text, webhook_secret_sealed, '' FROM secret_syncs
-		          WHERE octet_length(webhook_secret_sealed) > 0 AND id > $1::uuid ORDER BY id LIMIT $2`
+		query, after = `SELECT k, webhook_secret_sealed, '' FROM (
+		           SELECT id::text || '/' || account_id::text AS k, webhook_secret_sealed FROM secret_syncs
+		            WHERE octet_length(webhook_secret_sealed) > 0
+		         ) s WHERE k > $1 ORDER BY k LIMIT $2`, afterID
 	default:
 		return nil, fmt.Errorf("state: list account sealed values: unknown kind %q", kind)
 	}
@@ -1191,12 +1194,17 @@ func (s *PgStore) ResealAccountValue(ctx context.Context, v AccountSealedValue, 
 		}
 		tag, err = s.pool.Exec(ctx, `UPDATE mcp_readiness_pagerduty_acknowledgements SET signing_secret_sealed = $4
 		                             WHERE rule_id = $1::uuid AND destination = $2 AND signing_secret_sealed = $3`, rule, destination, v.Sealed, sealed)
-	case AccountSealedSecretSyncToken:
-		tag, err = s.pool.Exec(ctx, `UPDATE secret_syncs SET token_sealed = $3
-		                             WHERE id = $1::uuid AND token_sealed = $2`, v.ID, v.Sealed, sealed)
-	case AccountSealedSecretSyncWebhook:
-		tag, err = s.pool.Exec(ctx, `UPDATE secret_syncs SET webhook_secret_sealed = $3
-		                             WHERE id = $1::uuid AND webhook_secret_sealed = $2`, v.ID, v.Sealed, sealed)
+	case AccountSealedSecretSyncToken, AccountSealedSecretSyncWebhook:
+		syncID, _, ok := strings.Cut(v.ID, "/")
+		if !ok {
+			return false, fmt.Errorf("state: reseal secret sync value: malformed id %q", v.ID)
+		}
+		column := "token_sealed"
+		if v.Kind == AccountSealedSecretSyncWebhook {
+			column = "webhook_secret_sealed"
+		}
+		tag, err = s.pool.Exec(ctx, `UPDATE secret_syncs SET `+column+` = $3
+		                             WHERE id = $1::uuid AND `+column+` = $2`, syncID, v.Sealed, sealed)
 	default:
 		return false, fmt.Errorf("state: reseal account value: unknown kind %q", v.Kind)
 	}

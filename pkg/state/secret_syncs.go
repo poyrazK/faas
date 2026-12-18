@@ -140,7 +140,8 @@ func cloneSecretSync(s SecretSync) SecretSync {
 }
 
 func (m *MemStore) CreateSecretSync(_ context.Context, sync SecretSync, max int) (SecretSync, error) {
-	if !sync.valid() || max < 1 {
+	// max 0 is a plan without syncs (Free): the limit error, not a bad argument.
+	if !sync.valid() || max < 0 {
 		return SecretSync{}, ErrInvalidArgument
 	}
 	m.mu.Lock()

@@ -28,8 +28,7 @@ func TestPostgresMigrateAccountIntegrations(t *testing.T) {
 	for _, kind := range []string{state.AccountSealedGitLabOAuth, state.AccountSealedSlackInstallation, state.AccountSealedSlackInteraction,
 		state.AccountSealedSlackDestination, state.AccountSealedSlackOAuthFlow, state.AccountSealedLinearConnection, state.AccountSealedLinearOAuthFlow,
 		state.AccountSealedProductEmailGrant, state.AccountSealedProductEmailPause, state.AccountSealedProductEmailRecipient, state.AccountSealedProductEmailUnsubscribe,
-		state.AccountSealedRealtimeCallback, state.AccountSealedRealtimeAuth, state.AccountSealedRealtimeAuthPrevious,
-		state.AccountSealedSecretSyncToken, state.AccountSealedSecretSyncWebhook} {
+		state.AccountSealedRealtimeCallback, state.AccountSealedRealtimeAuth, state.AccountSealedRealtimeAuthPrevious} {
 		if _, err := store.ListAccountSealedValues(ctx, kind, "", 10); err != nil {
 			t.Fatalf("list %s: %v", kind, err)
 		}
@@ -40,6 +39,8 @@ func TestPostgresMigrateAccountIntegrations(t *testing.T) {
 	for kind, id := range map[string]string{
 		state.AccountSealedRealtimePushDevice:   uuid.NewString() + ":" + strings.Repeat("a", 64) + ":phone",
 		state.AccountSealedRealtimePushProvider: uuid.NewString() + ":apns",
+		state.AccountSealedSecretSyncToken:      uuid.NewString() + "/" + uuid.NewString(),
+		state.AccountSealedSecretSyncWebhook:    uuid.NewString() + "/" + uuid.NewString(),
 	} {
 		if _, err := store.ListAccountSealedValues(ctx, kind, "", 10); err != nil {
 			t.Fatalf("list %s: %v", kind, err)

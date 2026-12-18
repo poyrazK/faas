@@ -5,9 +5,13 @@ package secretsync
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretimport"
@@ -49,6 +53,10 @@ type Plan struct {
 	SkippedInvalid  []string `json:"skipped_invalid"`
 	SkippedEmpty    []string `json:"skipped_empty"`
 	TooLarge        []string `json:"too_large"`
+	// Duplicates are keys two source fields map to (a 1Password label
+	// repeated across sections, or two keys equal after the prefix). Which
+	// value is meant is ambiguous, so the run is not applied.
+	Duplicates []string `json:"duplicates"`
 	// LargeRemoval is set when the run would remove every owned key, or more
 	// than half of more than LargeRemovalFloor; the run is not applied
 	// without ConfirmRemovals.
@@ -70,6 +78,9 @@ func (p Plan) NewKeys() int { return len(p.Create) - len(p.Remove) }
 // Blocked is why the plan must not be applied, or nil: values over the
 // per-value limit, or a large removal that was not confirmed.
 func (p Plan) Blocked() error {
+	if len(p.Duplicates) > 0 {
+		return &FetchError{Code: CodeSourceInvalid, Err: errors.New("two source fields map to " + strings.Join(p.Duplicates, ", ") + "; rename one in the source")}
+	}
 	if len(p.TooLarge) > 0 {
 		return &FetchError{Code: CodeTargetLimit, Err: fmt.Errorf("%d value(s) are over the plan's per-secret limit: %v", len(p.TooLarge), p.TooLarge)}
 	}
@@ -84,10 +95,18 @@ func (p Plan) Blocked() error {
 // named, so one stray key in Doppler does not stop every later run. An empty
 // value never removes a key; only a key missing from the source does.
 func BuildPlan(source []secretimport.Pair, target Target, opts Options) Plan {
-	plan := Plan{Remove: []string{}, SkippedExisting: []string{}, SkippedInvalid: []string{}, SkippedEmpty: []string{}, TooLarge: []string{}}
+	plan := Plan{Remove: []string{}, SkippedExisting: []string{}, SkippedInvalid: []string{}, SkippedEmpty: []string{}, TooLarge: []string{}, Duplicates: []string{}}
 	only := map[string]bool{}
 	for _, k := range opts.Only {
 		only[k] = true
+	}
+	// First pass: the keys in scope and how often each appears.
+	count := map[string]int{}
+	for _, p := range source {
+		key := opts.Prefix + p.Key
+		if (len(only) == 0 || only[key]) && api.ValidateSecretKey(key) == nil {
+			count[key]++
+		}
 	}
 	seen := map[string]bool{}
 	for _, p := range source {
@@ -95,8 +114,16 @@ func BuildPlan(source []secretimport.Pair, target Target, opts Options) Plan {
 		if len(only) > 0 && !only[key] {
 			continue
 		}
-		if api.ValidateSecretKey(key) != nil || seen[key] {
+		if api.ValidateSecretKey(key) != nil {
 			plan.SkippedInvalid = append(plan.SkippedInvalid, key)
+			continue
+		}
+		if count[key] > 1 {
+			// Neither copy is written, and an owned key is kept, not removed.
+			if !seen[key] {
+				plan.Duplicates = append(plan.Duplicates, key)
+			}
+			seen[key] = true
 			continue
 		}
 		seen[key] = true
@@ -135,6 +162,7 @@ func BuildPlan(source []secretimport.Pair, target Target, opts Options) Plan {
 	}
 	sort.Strings(plan.Remove)
 	sort.Strings(plan.SkippedInvalid)
+	sort.Strings(plan.Duplicates)
 	owned := len(target.Owned)
 	removed := len(plan.Remove)
 	plan.LargeRemoval = !opts.ConfirmRemovals && removed > 0 &&
@@ -142,18 +170,53 @@ func BuildPlan(source []secretimport.Pair, target Target, opts Options) Plan {
 	return plan
 }
 
-// Digest is a keyed fingerprint of a source's pairs. A run whose digest
-// matches the last applied one writes nothing. It is keyed so the stored
-// digest says nothing about the values.
-func Digest(key []byte, pairs []secretimport.Pair) string {
-	sorted := append([]secretimport.Pair{}, pairs...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Key < sorted[j].Key })
+// DigestInput is everything that decides what a run writes: the source
+// pairs, the sync's options and the keys it owns. A run whose digest matches
+// the last applied one writes nothing, so a changed --prefix or --only, or a
+// key detached or removed in Gregale, changes the digest and is applied.
+type DigestInput struct {
+	Pairs  []secretimport.Pair
+	Prefix string
+	Only   []string
+	Owned  []string
+}
+
+// Digest is a keyed fingerprint of in. It is keyed so the stored digest says
+// nothing about the values, and every field is length-prefixed, so no two
+// different inputs encode to the same bytes (a value may contain NUL).
+func Digest(key []byte, in DigestInput) string {
+	pairs := slices.Clone(in.Pairs)
+	sort.SliceStable(pairs, func(i, j int) bool {
+		if pairs[i].Key != pairs[j].Key {
+			return pairs[i].Key < pairs[j].Key
+		}
+		return pairs[i].Value < pairs[j].Value
+	})
 	mac := hmac.New(sha256.New, key)
-	for _, p := range sorted {
-		_, _ = mac.Write([]byte(p.Key))
-		_, _ = mac.Write([]byte{0})
-		_, _ = mac.Write([]byte(p.Value))
-		_, _ = mac.Write([]byte{0})
+	field := func(s string) {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(s)))
+		_, _ = mac.Write(n[:])
+		_, _ = mac.Write([]byte(s))
 	}
+	list := func(tag string, items []string) {
+		field(tag)
+		sorted := slices.Clone(items)
+		sort.Strings(sorted)
+		field(fmt.Sprint(len(sorted)))
+		for _, s := range sorted {
+			field(s)
+		}
+	}
+	field("pairs")
+	field(fmt.Sprint(len(pairs)))
+	for _, p := range pairs {
+		field(p.Key)
+		field(p.Value)
+	}
+	field("prefix")
+	field(in.Prefix)
+	list("only", in.Only)
+	list("owned", in.Owned)
 	return hex.EncodeToString(mac.Sum(nil))
 }
