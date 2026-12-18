@@ -44,12 +44,17 @@ func (s *server) debugRouteRecoveryHandler(w http.ResponseWriter, r *http.Reques
 		api.WriteProblem(w, api.ErrValidation("compare_success must be true or false"))
 		return
 	}
+	runtime := q.Get("include_runtime")
+	if runtime != "" && runtime != "true" && runtime != "false" {
+		api.WriteProblem(w, api.ErrValidation("include_runtime must be true or false"))
+		return
+	}
 	signal := q.Get("signal")
 	if signal != "" && signal != "errors" && signal != "latency" {
 		api.WriteProblem(w, api.ErrValidation("signal must be errors or latency"))
 		return
 	}
-	if signal == "latency" && (compare == "true" || success == "true") {
+	if signal == "latency" && (compare == "true" || success == "true" || runtime == "true") {
 		api.WriteProblem(w, api.ErrValidation("latency cannot be combined with 5xx comparison options"))
 		return
 	}
@@ -65,7 +70,7 @@ func (s *server) debugRouteRecoveryHandler(w http.ResponseWriter, r *http.Reques
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), api.MCPIncidentSectionTimeout)
 	defer cancel()
-	opts := api.DebugRouteRecoveryOptions{CompareRollout: compare == "true", CompareSuccess: success == "true",
+	opts := api.DebugRouteRecoveryOptions{CompareRollout: compare == "true", CompareSuccess: success == "true", IncludeRuntime: runtime == "true",
 		Signal: signal, StartupGroup: startupGroup, WindowMinutes: minutes}
 	out, err := reader.ReadDebugRouteRecovery(ctx, acct.ID, target.app.ID, target.scope, route, target.until, opts)
 	if s.checkDebugRouteRead(w, target, out.ProjectID, "read route recovery evidence", err) {

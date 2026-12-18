@@ -153,21 +153,25 @@ func (m *management) captureTopErrorFinding(ctx context.Context, out *scopedInci
 
 // RouteIncident reports the evidence for an explicitly selected route.
 type RouteIncident struct {
-	Selector          api.DebugRouteSelector  `json:"selector"`
-	Verdict           string                  `json:"verdict"`
-	Reason            string                  `json:"reason"`
-	Summary           string                  `json:"summary"`
-	Coverage          string                  `json:"coverage"`
-	Observation       *recoveryObservation    `json:"observation,omitempty"`
-	FailurePatterns   *RouteFailurePatterns   `json:"failure_patterns,omitempty"`
-	RolloutComparison *RouteRolloutComparison `json:"rollout_comparison,omitempty"`
-	InvestigationLead *RouteInvestigationLead `json:"investigation_lead,omitempty"`
-	RequestComparison *RouteRequestComparison `json:"request_comparison,omitempty"`
-	Latency           *RouteLatencyIncident   `json:"latency,omitempty"`
-	FindingWindow     *RouteFindingWindow     `json:"finding_window,omitempty"`
-	Refresh           *Recovery               `json:"refresh,omitempty"`
+	Selector          api.DebugRouteSelector    `json:"selector"`
+	Verdict           string                    `json:"verdict"`
+	Reason            string                    `json:"reason"`
+	Summary           string                    `json:"summary"`
+	Coverage          string                    `json:"coverage"`
+	Observation       *recoveryObservation      `json:"observation,omitempty"`
+	FailurePatterns   *RouteFailurePatterns     `json:"failure_patterns,omitempty"`
+	RolloutComparison *RouteRolloutComparison   `json:"rollout_comparison,omitempty"`
+	VariablesChanged  bool                      `json:"variables_changed,omitempty"`
+	InvestigationLead *RouteInvestigationLead   `json:"investigation_lead,omitempty"`
+	RequestComparison *RouteRequestComparison   `json:"request_comparison,omitempty"`
+	Postgres          *incidentPostgresEvidence `json:"postgres,omitempty"`
+	Runtime           *incidentRuntimeEvidence  `json:"runtime,omitempty"`
+	Latency           *RouteLatencyIncident     `json:"latency,omitempty"`
+	FindingWindow     *RouteFindingWindow       `json:"finding_window,omitempty"`
+	Refresh           *Recovery                 `json:"refresh,omitempty"`
 
 	servingReleasesChanged bool
+	postgresCalls          []incidentPostgresCall
 	captureRetryable       bool
 	retryAt                *time.Time
 }
@@ -194,7 +198,7 @@ func (m *management) captureRouteIncident(ctx context.Context, out *scopedIncide
 	}
 	readCtx, cancel := context.WithTimeout(ctx, api.MCPIncidentSectionTimeout)
 	evidence, err := m.client.GetAppDebugRouteRecoveryWithOptions(readCtx, out.App, environment, selector, until,
-		api.DebugRouteRecoveryOptions{CompareRollout: true, CompareSuccess: true})
+		api.DebugRouteRecoveryOptions{CompareRollout: true, CompareSuccess: true, IncludeRuntime: m.toolNames["gregale_get_scoped_incident_bundle"]})
 	cancel()
 
 	environmentID := out.EnvironmentID
@@ -273,6 +277,10 @@ func (m *management) captureRouteIncident(ctx context.Context, out *scopedIncide
 	route.FailurePatterns = sampling.patterns
 	enrichment.Wait()
 	route.InvestigationLead = routeInvestigationLead(sampling, route.RequestComparison, route.RolloutComparison.ReleaseDiff, driverChange, out.Recovery)
+	route.postgresCalls = sampling.postgresCalls
+	if m.toolNames["gregale_get_scoped_incident_bundle"] {
+		route.Runtime = correlateIncidentRuntime(out.requestScope(), evidence, sampling, route.RequestComparison)
+	}
 	return true
 }
 

@@ -1,4 +1,4 @@
-# Deploying schema changes
+# Deploying Data API schema changes
 
 Create a coordinated workflow in an existing project:
 
@@ -54,7 +54,7 @@ instead of replacing applied SQL with generated output.
 After changing a hooked table's key names, schema/table identity or excluded
 columns, re-enable its hook with the current relation and intended payload and
 exclusions. Capture fails with SQLSTATE 55000 until metadata agrees. Apply
-`hooks sql --upgrade` to update both enable and capture functions; INCLUDE
+`hooks export --upgrade` to update both enable and capture functions; INCLUDE
 columns are never primary-key attributes. Historical queued events retain their
 captured schema meaning; review/discard malformed events from an affected old
 installation before resuming publication.

@@ -46,7 +46,7 @@ func registeredToolOutputSchema(name string) *jsonschema.Schema {
 func toolOutputSchema(name string) map[string]any {
 	schema := toolResponseSchema(name, false)
 	if !compactReleaseDiscovery(name, schema) && toolsetOf[name] == ToolsetCore {
-		compactCoreDiscovery(schema)
+		compactCoreDiscovery(name, schema)
 	}
 	omitSchemaDefaults(schema)
 	return schema
@@ -93,12 +93,23 @@ func compactReleaseDiscovery(name string, schema map[string]any) bool {
 
 // Core discovery keeps required fields and the identifiers and continuations
 // used to resume work. The complete contract still validates every response.
-func compactCoreDiscovery(schema map[string]any) {
+func compactCoreDiscovery(tool string, schema map[string]any) {
+	// Clients use these fields to discover workflows and interpret partial
+	// results. Keep them local to each tool to avoid expanding every listing.
+	var fields []string
+	switch tool {
+	case "gregale_context":
+		fields = []string{"workflow_tools", "workflow_next", "access", "server_version"}
+	case "gregale_get_health":
+		fields = []string{"triage", "serving_deployment_ids", "routes"}
+	case "gregale_get_logs":
+		fields = []string{"source", "truncated", "items"}
+	}
 	properties, _ := schema["properties"].(map[string]any)
 	required, _ := schema["required"].([]string)
 	strict := schema["additionalProperties"] == false
 	for name, value := range properties {
-		if !strict && !slices.Contains(required, name) && !coreContinuationField(name) {
+		if !strict && !slices.Contains(required, name) && !coreContinuationField(name) && !slices.Contains(fields, name) {
 			delete(properties, name)
 			continue
 		}
@@ -146,6 +157,20 @@ func toolResponseSchema(name string, detailed bool) map[string]any {
 			// Keep the continuation shape in discovery. The full recovery
 			// contract is available at gregale://contracts/errors.
 			defs["recovery"] = map[string]any{"type": "object", "required": []string{"action"}}
+		}
+	}
+	// A single reference to a top-level recovery or verification field
+	// costs more than its inline definition. Keep shared and nested references
+	// intact, and never rewrite the detailed schemas used to validate results.
+	if !detailed && len(defs) != 0 {
+		props, _ := schema["properties"].(map[string]any)
+		for field, definition := range defs {
+			property, _ := props[field].(map[string]any)
+			ref := "#/$defs/" + field
+			if len(property) == 1 && property["$ref"] == ref && bytes.Count(raw, []byte(ref)) == 1 {
+				props[field] = definition
+				delete(defs, field)
+			}
 		}
 	}
 	if len(defs) > 0 {
@@ -1333,6 +1358,7 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 			add("object", "comparison_abort")
 		}
 		if name == "gregale_plan_rollback" {
+			add("object", "apply_if_approved", "verify_after_apply")
 			add("string", "comparison_id", "target_deployment_id", "expected_current_deployment_id", "rollback_verify_path")
 			add("array", "rollback_checks")
 		}
@@ -1418,11 +1444,47 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 			add("integer", "total", "next_offset")
 			add("string", "next_before", "next_cursor")
 		}
+	case name == findToolsName:
+		required = []string{"tools", "added", "remaining_unlisted", "note"}
+		add("array", "tools", "removed")
+		add("integer", "added", "remaining_unlisted")
+		add("string", "note")
 	case name == "gregale_context":
 		required = []string{"profile", "api_base", "read_only", "account", "capabilities", "toolsets"}
-		add("object", "account", "request_access")
+		add("object", "account", "request_access", "capabilities", "access", "workflow_tools", "workflow_next")
+		add("array", "toolsets")
 		add("boolean", "read_only")
-		add("string", "profile", "api_base")
+		add("string", "profile", "api_base", "server_version")
+	case name == scanIncidentSignalsTool:
+		add("object", "route_freshness")
+		required = []string{"app", "app_id", "scope", "resource_uri", "status", "window_end", "partial", "checks", "findings"}
+		add("string", "app", "app_id", "scope", "project_id", "environment_id", "status", "window_end", "resource_uri")
+		add("boolean", "partial")
+		add("array", "checks", "findings", "follow_up", "serving_deployment_ids")
+	case name == "gregale_get_scoped_incident_bundle":
+		add("object", "freshness")
+		add("boolean", "compact")
+		required = []string{"schema_version", "app", "app_id", "scope", "status", "generated_at"}
+		add("string", "schema_version", "app", "app_id", "scope", "project_id", "environment_id", "status", "generated_at")
+		add("object", "triage", "health", "evidence", "route_selection", "route", "request_window", "verification_baseline", "diagnosis", "rollback_review", "remediation", "recovery")
+	case name == "gregale_verify_incident_recovery":
+		required = []string{"schema_version", "app", "app_id", "scope", "verdict", "reason", "summary", "checked_at"}
+		add("string", "schema_version", "app", "app_id", "scope", "project_id", "environment_id", "verdict", "reason", "summary", "checked_at", "retry_at", "rollback_plan_id")
+		add("object", "traffic", "baseline", "current", "current_window", "route", "change", "rollback_operation", "latency", "recovery", "next", "effectiveness")
+	case name == "gregale_get_health":
+		add("string", "status", "evaluated_at", "latest_deployment_id")
+		add("integer", "valid_for_seconds")
+		add("object", "triage", "routes", "next")
+		props["serving_deployment_ids"] = map[string]any{"type": []string{"array", "null"}, "items": map[string]any{"type": "string"}}
+	case name == "gregale_wait_deployment":
+		required = []string{"terminal", "pending"}
+		add("boolean", "terminal", "pending")
+		add("object", "deployment", "serving_verification")
+		add("string", "status", "deployment_id", "promotion_attempt_id")
+	case name == "gregale_get_logs":
+		add("array", "items", "gaps")
+		add("boolean", "truncated")
+		add("string", "source")
 	case name == "gregale_create_source_upload":
 		add("string", "upload_id", "upload_url", "method", "expires_at", "command", "next")
 		add("integer", "max_bytes")
@@ -1502,6 +1564,12 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		props["status"] = map[string]any{"type": "string", "enum": []string{"review_required", "applying", "pending", "configuration_pending", "configuration_failed", "deployment_failed", "response_failed", "verified"}}
 		props["recovery"] = map[string]any{"$ref": "#/$defs/recovery"}
 	case name == "gregale_get_plan" || name == "gregale_verify_plan":
+		if name == "gregale_verify_plan" {
+			add("object", "release_comparison")
+			if detailed {
+				props["release_comparison"] = releaseComparisonSchema()
+			}
+		}
 		required = []string{"schema_version", "plan_id", "action", "status", "expires_at", "recovery"}
 		add("string", "plan_id", "app", "action", "scope", "status", "expires_at")
 		props["status"] = map[string]any{"type": "string", "enum": planStatuses}
@@ -1522,11 +1590,25 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		props["status"] = map[string]any{"type": "string", "enum": provisionStatuses}
 		props["recovery"] = map[string]any{"$ref": "#/$defs/recovery"}
 	case name == "gregale_preflight":
+		add("boolean", "compact")
 		required = []string{"app_id", "scope", "operation", "checked_at", "checks", "authorization_preview"}
 		add("string", "app_id", "scope", "project_id", "environment_id", "operation", "basis", "limitations")
 		props["operation"] = map[string]any{"type": "string", "enum": []string{"deploy", "restart", "scale", "env_change"}}
 		props["checked_at"] = map[string]any{"type": "string", "format": "date-time"}
-		add("object", "checks")
+		add("object", "checks", "configuration_preflight")
+		finding := map[string]any{"type": "object", "required": []string{"code", "action"},
+			"properties": map[string]any{"code": map[string]any{"type": "string"}, "action": map[string]any{"type": "string"}}}
+		findings := map[string]any{"type": "array", "items": finding}
+		props["deployment_readiness"] = map[string]any{
+			"type": "object", "required": []string{"status", "execution_mode", "blockers", "unknowns", "warnings", "deferred_checks"},
+			"properties": map[string]any{
+				"status":         map[string]any{"type": "string", "enum": []string{"blocked", "inconclusive", "needs_attention", "no_observed_blockers"}},
+				"execution_mode": map[string]any{"type": "string"},
+				"blockers":       findings, "unknowns": findings, "warnings": findings,
+				"deferred_checks": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"review":          map[string]any{"type": "object", "required": []string{"status", "tool", "pinned_arguments", "required_inputs"}},
+			},
+		}
 		props["authorization_preview"] = map[string]any{"type": []string{"object", "null"}}
 	case name == "gregale_get_costs":
 		required = []string{"app_id", "app_slug", "scope", "currency", "period_start", "period_end", "as_of", "known_usage_millicents", "meters", "scope_description", "bill_estimate_available", "missing_bill_components"}

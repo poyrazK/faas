@@ -37,6 +37,11 @@ func (f *fakeApprovalStore) RequestApproval(_ context.Context, _ AgentRunIdentit
 	if f.refuse {
 		return ToolApproval{}, ErrApprovalRefused
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if req.ToolCallBudget != nil && f.calls >= *req.ToolCallBudget {
+		return ToolApproval{}, errApprovalBudget
+	}
 	f.requests = append(f.requests, req)
 	return ToolApproval{ID: "ap-1", ExpiresAt: f.expires}, nil
 }

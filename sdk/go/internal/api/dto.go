@@ -1111,16 +1111,13 @@ type UsageResponse struct {
 	IncludedGBHours int64 `json:"included_gb_hours"`
 }
 
-// DeploymentListResponse is the page shape for GET /v1/deployments.
-// Items is the page (in created_at DESC order); NextBefore is the
-// cursor the caller should pass on the next request to page BACKWARDS
-// (the dashboard's "older deploys" link). Empty NextBefore means the
-// page is the end of the list.
-//
-// Cursor format: RFC3339Nano (matches state.Deployment.CreatedAt).
+// DeploymentListResponse is one page of deployment history, newest first.
+// Pass NextCursor as before to include other deployments at the same timestamp.
+// Older servers provide only NextBefore. Both fields are empty on the last page.
 type DeploymentListResponse struct {
 	Items      []DeploymentResponse `json:"items"`
 	NextBefore string               `json:"next_before,omitempty"`
+	NextCursor string               `json:"next_cursor,omitempty"`
 }
 
 // SetDeploymentAliasRequest points a customer-managed name at one exact

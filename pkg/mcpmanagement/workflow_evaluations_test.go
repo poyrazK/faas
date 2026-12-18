@@ -2,6 +2,7 @@
 package mcpmanagement
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,11 @@ type workflowDriver struct {
 func workflowAgent(t *testing.T, backend *httptest.Server, opts Options) *workflowDriver {
 	t.Helper()
 	client, ctx := connectSelectedTestServer(t, backend, opts, "2026-07-28")
+	return catalogWorkflowAgent(t, client, ctx)
+}
+
+func catalogWorkflowAgent(t *testing.T, client *mcp.ClientSession, ctx context.Context) *workflowDriver {
+	t.Helper()
 	page, err := client.ListTools(ctx, nil)
 	if err != nil || page.NextCursor != "" {
 		t.Fatalf("catalog: %v", err)

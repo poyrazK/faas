@@ -529,6 +529,9 @@ INFRA_RULES = [
     # ADR-20261127170000: vmmd closes port 80 on the entry addresses when the
     # edge runs no HTTP redirect listener.
     r"^public-entry-http$",
+    # ADR-20261022184951 amendment 2: openat2 with a userspace fallback for
+    # units whose RestrictSUIDSGID filter answers the syscall with ENOSYS.
+    r"^openat2$",
 ]
 
 

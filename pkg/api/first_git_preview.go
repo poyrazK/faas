@@ -8,10 +8,10 @@ import (
 
 // FirstGitPreviewPlanRequest describes a private preview of a connected GitHub source.
 type FirstGitPreviewPlanRequest struct {
-	PullRequest   string `json:"pull_request,omitempty" jsonschema:"GitHub pull request URL from an already connected repository; provide either pull_request or repository_url"`
-	RepositoryURL string `json:"repository_url,omitempty" jsonschema:"Connected GitHub repository URL for a preview of its default branch without a pull request"`
-	SourceRoot    string `json:"source_root,omitempty" jsonschema:"Repository-relative FastAPI root; defaults to the repository root"`
-	CheckPath     string `json:"check_path,omitempty" jsonschema:"Application GET route to verify; defaults to inferred health route or /"`
+	PullRequest   string `json:"pull_request,omitempty"`
+	RepositoryURL string `json:"repository_url,omitempty"`
+	SourceRoot    string `json:"source_root,omitempty" jsonschema:"FastAPI directory, default repo root"`
+	CheckPath     string `json:"check_path,omitempty" jsonschema:"GET, default health route or /"`
 }
 
 type FirstGitPreviewOperation struct {
