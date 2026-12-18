@@ -31,7 +31,7 @@ can set each of its customers' daily AI tokens and cost in every integration.
 Editing the plan changes the limit for every customer on it at the next call:
 
 ```sh
-gregale platform-tenants plan-update --plan pro --ai-daily-tokens 2000000 --ai-daily-cost-millicents 2000000
+gregale api tenant plan update --plan pro --ai-daily-tokens 2000000 --ai-daily-cost-millicents 2000000
 ```
 
 For each kind, a customer's own limit on an integration wins. Otherwise its
