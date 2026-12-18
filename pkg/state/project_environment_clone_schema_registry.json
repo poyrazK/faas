@@ -28121,5 +28121,96 @@
       "updated_at"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "agent_context_packages",
+    "columns": [
+      "account_id",
+      "created_at",
+      "description",
+      "id",
+      "live_version",
+      "name",
+      "next_version",
+      "previous_live_version",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "agent_context_package_versions",
+    "columns": [
+      "account_id",
+      "created_at",
+      "digest",
+      "file_count",
+      "manifest",
+      "note",
+      "package_id",
+      "total_bytes",
+      "total_tokens",
+      "version",
+      "warnings"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "agent_context_version_files",
+    "columns": [
+      "account_id",
+      "description",
+      "package_id",
+      "path",
+      "sha256",
+      "size",
+      "title",
+      "tokens",
+      "version"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "agent_context_blobs",
+    "columns": [
+      "account_id",
+      "body",
+      "created_at",
+      "sha256",
+      "size"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "agent_context_resolutions",
+    "columns": [
+      "account_id",
+      "body",
+      "created_at",
+      "digest",
+      "id",
+      "root_package_id",
+      "root_version"
+    ],
+    "kind": "operational"
   }
 ]
