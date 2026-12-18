@@ -725,6 +725,52 @@ type AgentMemoryCall struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AgentMission struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	OrgID         pgtype.UUID
+	RootAppID     pgtype.UUID
+	RootApp       string
+	RootEndpoint  pgtype.UUID
+	RootThread    string
+	RootCall      string
+	RootOrg       string
+	RootAccount   string
+	Title         string
+	State         string
+	MaxDepth      int32
+	MaxThreads    int32
+	MaxHandoffs   int32
+	AllowRevisits bool
+	CreatedAt     pgtype.Timestamptz
+	DeadlineAt    pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+}
+
+type AgentMissionEvent struct {
+	ID        int64
+	MissionID pgtype.UUID
+	At        pgtype.Timestamptz
+	Kind      string
+	App       string
+	ThreadID  string
+	Depth     int32
+	HandoffID pgtype.UUID
+	PeerApp   string
+	Reason    string
+}
+
+type AgentMissionThread struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+	MissionID  pgtype.UUID
+	AppID      pgtype.UUID
+	Depth      int32
+	Lineage    []pgtype.UUID
+	HandoffID  pgtype.UUID
+	JoinedAt   pgtype.Timestamptz
+}
+
 // ADR-20261213183141 §4: emails about agent connection pauses; apid inserts, meterd sends.
 type AgentPauseNotification struct {
 	ID          pgtype.UUID

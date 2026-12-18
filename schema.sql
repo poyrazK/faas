@@ -40139,6 +40139,98 @@ CREATE TABLE public.agent_memory_calls (
 
 
 --
+-- Name: agent_mission_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mission_events (
+    id bigint NOT NULL,
+    mission_id uuid NOT NULL,
+    at timestamp with time zone NOT NULL,
+    kind text NOT NULL,
+    app text DEFAULT ''::text NOT NULL,
+    thread_id text DEFAULT ''::text NOT NULL,
+    depth integer DEFAULT 0 NOT NULL,
+    handoff_id uuid,
+    peer_app text DEFAULT ''::text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    CONSTRAINT agent_mission_events_depth_check CHECK (((depth >= 0) AND (depth <= 8))),
+    CONSTRAINT agent_mission_events_kind_check CHECK ((kind = ANY (ARRAY['started'::text, 'handoff_offered'::text, 'handoff_accepted'::text, 'handoff_completed'::text, 'handoff_cancelled'::text, 'handoff_expired'::text, 'refused'::text, 'finished'::text, 'cancelled'::text, 'expired'::text]))),
+    CONSTRAINT agent_mission_events_reason_check CHECK ((char_length(reason) <= 64)),
+    CONSTRAINT agent_mission_events_thread_id_check CHECK ((char_length(thread_id) <= 64))
+);
+
+
+--
+-- Name: agent_mission_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.agent_mission_events ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.agent_mission_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
+-- Name: agent_mission_threads; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mission_threads (
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    mission_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    depth integer NOT NULL,
+    lineage uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    handoff_id uuid,
+    joined_at timestamp with time zone NOT NULL,
+    CONSTRAINT agent_mission_threads_check CHECK ((cardinality(lineage) = depth)),
+    CONSTRAINT agent_mission_threads_check1 CHECK (((depth = 0) = (handoff_id IS NULL))),
+    CONSTRAINT agent_mission_threads_depth_check CHECK (((depth >= 0) AND (depth <= 8))),
+    CONSTRAINT agent_mission_threads_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64)))
+);
+
+
+--
+-- Name: agent_missions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_missions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    org_id uuid,
+    root_app_id uuid NOT NULL,
+    root_app text NOT NULL,
+    root_endpoint uuid NOT NULL,
+    root_thread text NOT NULL,
+    root_call text NOT NULL,
+    root_org text DEFAULT ''::text NOT NULL,
+    root_account text DEFAULT ''::text NOT NULL,
+    title text NOT NULL,
+    state text DEFAULT 'open'::text NOT NULL,
+    max_depth integer NOT NULL,
+    max_threads integer NOT NULL,
+    max_handoffs integer NOT NULL,
+    allow_revisits boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    deadline_at timestamp with time zone NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_missions_check CHECK (((deadline_at > created_at) AND (deadline_at <= (created_at + '30 days'::interval)))),
+    CONSTRAINT agent_missions_check1 CHECK (((state = 'open'::text) = (finished_at IS NULL))),
+    CONSTRAINT agent_missions_max_depth_check CHECK (((max_depth >= 1) AND (max_depth <= 8))),
+    CONSTRAINT agent_missions_max_handoffs_check CHECK (((max_handoffs >= 1) AND (max_handoffs <= 1024))),
+    CONSTRAINT agent_missions_max_threads_check CHECK (((max_threads >= 1) AND (max_threads <= 128))),
+    CONSTRAINT agent_missions_root_call_check CHECK (((char_length(root_call) >= 1) AND (char_length(root_call) <= 512))),
+    CONSTRAINT agent_missions_root_thread_check CHECK (((char_length(root_thread) >= 1) AND (char_length(root_thread) <= 64))),
+    CONSTRAINT agent_missions_state_check CHECK ((state = ANY (ARRAY['open'::text, 'finished'::text, 'cancelled'::text, 'expired'::text]))),
+    CONSTRAINT agent_missions_title_check CHECK (((char_length(title) >= 1) AND (char_length(title) <= 200)))
+);
+
+
+--
 -- Name: agent_pause_notifications; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -80201,6 +80293,38 @@ ALTER TABLE ONLY public.agent_memory_calls
 
 
 --
+-- Name: agent_mission_events agent_mission_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_events
+    ADD CONSTRAINT agent_mission_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_mission_threads agent_mission_threads_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_threads
+    ADD CONSTRAINT agent_mission_threads_pkey PRIMARY KEY (endpoint_id, thread_id);
+
+
+--
+-- Name: agent_missions agent_missions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_missions
+    ADD CONSTRAINT agent_missions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_missions agent_missions_root_endpoint_root_thread_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_missions
+    ADD CONSTRAINT agent_missions_root_endpoint_root_thread_key UNIQUE (root_endpoint, root_thread);
+
+
+--
 -- Name: agent_pause_notifications agent_pause_notifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -98350,6 +98474,48 @@ CREATE INDEX agent_memory_calls_account_idx ON public.agent_memory_calls USING b
 --
 
 CREATE INDEX agent_memory_calls_expiry_idx ON public.agent_memory_calls USING btree (created_at);
+
+
+--
+-- Name: agent_mission_events_mission_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_events_mission_idx ON public.agent_mission_events USING btree (mission_id, id);
+
+
+--
+-- Name: agent_mission_threads_handoff_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_mission_threads_handoff_idx ON public.agent_mission_threads USING btree (handoff_id) WHERE (handoff_id IS NOT NULL);
+
+
+--
+-- Name: agent_mission_threads_mission_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_threads_mission_idx ON public.agent_mission_threads USING btree (mission_id);
+
+
+--
+-- Name: agent_missions_deadline_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_missions_deadline_idx ON public.agent_missions USING btree (deadline_at) WHERE (state = 'open'::text);
+
+
+--
+-- Name: agent_missions_gc_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_missions_gc_idx ON public.agent_missions USING btree (finished_at) WHERE (finished_at IS NOT NULL);
+
+
+--
+-- Name: agent_missions_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_missions_open_idx ON public.agent_missions USING btree (account_id) WHERE (state = 'open'::text);
 
 
 --
@@ -122759,6 +122925,62 @@ ALTER TABLE ONLY public.agent_memory_calls
 
 ALTER TABLE ONLY public.agent_memory_calls
     ADD CONSTRAINT agent_memory_calls_endpoint_id_fkey FOREIGN KEY (endpoint_id) REFERENCES public.managed_realtime_endpoints(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_events agent_mission_events_mission_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_events
+    ADD CONSTRAINT agent_mission_events_mission_id_fkey FOREIGN KEY (mission_id) REFERENCES public.agent_missions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_threads agent_mission_threads_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_threads
+    ADD CONSTRAINT agent_mission_threads_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_threads agent_mission_threads_endpoint_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_threads
+    ADD CONSTRAINT agent_mission_threads_endpoint_id_fkey FOREIGN KEY (endpoint_id) REFERENCES public.managed_realtime_endpoints(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_threads agent_mission_threads_mission_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_threads
+    ADD CONSTRAINT agent_mission_threads_mission_id_fkey FOREIGN KEY (mission_id) REFERENCES public.agent_missions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_missions agent_missions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_missions
+    ADD CONSTRAINT agent_missions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_missions agent_missions_root_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_missions
+    ADD CONSTRAINT agent_missions_root_app_id_fkey FOREIGN KEY (root_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_missions agent_missions_root_endpoint_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_missions
+    ADD CONSTRAINT agent_missions_root_endpoint_fkey FOREIGN KEY (root_endpoint) REFERENCES public.managed_realtime_endpoints(id) ON DELETE CASCADE;
 
 
 --
