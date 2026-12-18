@@ -5336,7 +5336,7 @@ HTTP 403 Forbidden · Traffic revoked
 
 ### `traffic_serving_changed`
 
-HTTP 409 Conflict · Production revision changed; Traffic split changed
+HTTP 409 Conflict · Production revision changed; Serving deployment changed; Traffic split changed
 
 See [Progressive rollouts](rollouts.md), [Deploy a new version without traffic, then promote](rollouts-dark-deploy.md).
 

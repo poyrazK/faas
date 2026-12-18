@@ -54,7 +54,11 @@ func cmdBindingsCheckInteractive(slug string, timeout, interval time.Duration) i
 			live = append(live, deployment)
 			labels = append(labels, fmt.Sprintf("%s · scope %s · %s", deploymentLabel(deployment), oneLine(scopeOrDefault(deployment.Scope)), deployment.ID))
 		}
-		more := history.NextBefore != ""
+		next, err := nextDeploymentCursor(history, cursor, seen)
+		if err != nil {
+			return printErr("Invalid deployment pagination", err)
+		}
+		more := next != ""
 		if len(live) == 0 && !more {
 			PrintProgress(osStdout, "No live deployments available on this history page for %s.", slug)
 			return 0
@@ -71,11 +75,7 @@ func cmdBindingsCheckInteractive(slug string, timeout, interval time.Duration) i
 			return 0
 		}
 		if more && choice == len(live) {
-			if history.NextBefore == cursor || seen[history.NextBefore] {
-				return printErr("Invalid pagination", errors.New("the server repeated a deployment cursor"))
-			}
-			seen[history.NextBefore] = true
-			cursor = history.NextBefore
+			cursor = next
 			continue
 		}
 		target = live[choice]

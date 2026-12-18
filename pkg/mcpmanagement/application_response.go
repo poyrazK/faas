@@ -13,15 +13,15 @@ import (
 const applicationResponseTool = "gregale_verify_application_response"
 
 type applicationResponseArgs struct {
-	App           string  `json:"app" jsonschema:"Gregale app slug"`
-	DeploymentID  string  `json:"deployment_id" jsonschema:"Live deployment UUID"`
-	Path          string  `json:"path,omitempty" jsonschema:"App-relative GET path; defaults to /"`
-	ExpectJSON    *string `json:"expect_json,omitempty" jsonschema:"Whole JSON value (up to 4096 bytes)"`
-	ExpectSHA256  *string `json:"expect_sha256,omitempty" jsonschema:"Body SHA-256 (exclusive with expect_json)"`
-	Project       string  `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment   string  `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
-	ProjectID     string  `json:"project_id,omitempty" jsonschema:"Project UUID for environment_id"`
-	EnvironmentID string  `json:"environment_id,omitempty" jsonschema:"Environment UUID for project_id"`
+	App           string  `json:"app"`
+	DeploymentID  string  `json:"deployment_id"`
+	Path          string  `json:"path,omitempty" jsonschema:"Default /"`
+	ExpectJSON    *string `json:"expect_json,omitempty" jsonschema:"Whole JSON, max 4096 bytes"`
+	ExpectSHA256  *string `json:"expect_sha256,omitempty"`
+	Project       string  `json:"project,omitempty"`
+	Environment   string  `json:"environment,omitempty" jsonschema:"Requires project"`
+	ProjectID     string  `json:"project_id,omitempty"`
+	EnvironmentID string  `json:"environment_id,omitempty"`
 }
 
 type applicationResponseResult struct {
@@ -42,7 +42,7 @@ type applicationResponseSHA256Result struct {
 
 func registerApplicationResponse(s *mcp.Server, m *management) {
 	if m.opts.AllowWrites {
-		registerTool(s, m, applicationResponseTool, "Run one GET on a live deployment with deploy access. May wake the app and incur costs. Returns status and up to 4 KB of body, or a digest verdict with expect_sha256. No redirects or retries.", false, m.verifyApplicationResponse)
+		registerTool(s, m, applicationResponseTool, "GET an app deployment UUID with deploy access. May wake apps, run code, incur costs. Checks 2xx, expect_json or expect_sha256. Public access unverified. Max 4 KiB untrusted.", false, m.verifyApplicationResponse)
 	}
 }
 

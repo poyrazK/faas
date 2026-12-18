@@ -34635,6 +34635,10 @@ paths:
           in: query
           schema: { type: boolean, default: false }
           description: Include observed rollout windows and any reason they cannot be compared.
+        - name: include_runtime
+          in: query
+          schema: { type: boolean, default: false }
+          description: Include terminal runtime events for sampled instances when at least three failures belong to one serving release. Cannot be combined with the latency signal.
         - name: compare_success
           in: query
           schema: { type: boolean, default: false }
@@ -36812,20 +36816,51 @@ paths:
       operationId: listAppDeployments
       summary: List deployments for an app.
       description: |
-        Paged backwards (newest first) for the app identified by `slug`.
-        `next_before` is an opaque RFC3339Nano cursor from the last row in
-        the page; pass it as `before` to fetch older deployments. Unknown or
+        Newest first for the app identified by `slug`, ordered by creation
+        time and then deployment ID, both descending. Pass `next_cursor` as
+        `before` to include ties. A legacy timestamp excludes the entire
+        timestamp from the next page. Unknown or
         cross-account app slugs return the same IDOR-safe 404 surface as the
         other app-scoped endpoints.
+        Cleared deployments are omitted; their audit records are kept.
+        Filters combine with AND before pagination. Specify each at most
+        once and repeat the same selection with every snapshot. Status is
+        evaluated on each read. Time bounds are inclusive and since must
+        be at or before until. Time-filtered results preserve fractional
+        seconds in created_at.
       parameters:
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
           description: Page size for this app (1–200; default 50).
-        - name: before
+        - name: commit_sha
+          in: query
+          schema: { type: string, pattern: '^[0-9a-f]{40}$' }
+          description: Match one full lowercase Git SHA before applying the page limit. Repeat the same value with each snapshot continuation.
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, building, imaging, snapshotting, live, failed, superseded, cancelled, built] }
+          description: Current deployment status.
+        - name: environment
+          in: query
+          schema: { type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$' }
+          description: Exact deployment scope. The legacy default scope and named production environment are distinct.
+        - name: since
           in: query
           schema: { type: string, format: date-time }
-          description: RFC3339Nano cursor from a previous response's next_before.
+          description: Created at or after this RFC3339 timestamp with up to nine fractional digits.
+        - name: until
+          in: query
+          schema: { type: string, format: date-time }
+          description: Created at or before this RFC3339 timestamp with up to nine fractional digits.
+        - name: before
+          in: query
+          schema: { type: string, maxLength: 256 }
+          description: Opaque next_cursor or a legacy RFC3339Nano timestamp.
+        - name: snapshot
+          in: query
+          schema: { type: string, maxLength: 4096 }
+          description: Send start to exclude later inserts, then echo the returned snapshot on this endpoint with each next_cursor.
         - name: include_production_graph
           in: query
           schema: { type: boolean }
@@ -36838,6 +36873,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/DeploymentListResponse'
                 example: {"items":[],"next_before":null}
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -43521,7 +43557,7 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Scaling revision changed, request ID reused, or environment protected.
+          description: Scaling revision or serving deployment changed, request ID reused, or environment protected.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -44541,9 +44577,10 @@ paths:
       operationId: listDeployments
       summary: List deployments across all apps on the account.
       description: |
-        Paged backwards (newest first). `next_before` is an opaque cursor
-        (RFC3339Nano of the `created_at`); pass it on the next request to
-        page backwards. Empty `next_before` means end of list.
+        Newest first, ordered by creation time and then deployment ID, both
+        descending. Pass `next_cursor` as `before` to include ties. A legacy
+        timestamp excludes the entire timestamp from the next page.
+        Cleared deployments are omitted; their audit records are kept.
       parameters:
         - name: limit
           in: query
@@ -44551,8 +44588,12 @@ paths:
           description: Page size (1–200, default 50).
         - name: before
           in: query
-          schema: { type: string, format: date-time }
-          description: RFC3339Nano cursor from a previous response's `next_before`.
+          schema: { type: string, maxLength: 256 }
+          description: Pass next_cursor from the previous account page to include tied deployments, or a legacy RFC3339Nano timestamp to exclude ties.
+        - name: snapshot
+          in: query
+          schema: { type: string, maxLength: 4096 }
+          description: Send start on the first account page, then reuse its snapshot to exclude later inserts. App visibility is checked on every page.
       responses:
         '200':
           description: A paginated list of deployments.
@@ -123696,6 +123737,7 @@ components:
         cpu_millicores: { type: integer, minimum: 1 }
         max_concurrency: { type: integer, minimum: 1 }
         min_instances: { type: integer, minimum: 0 }
+        expected_current_deployment_id: { type: string, format: uuid, description: Require this deployment to serve all traffic in the selected scope at commit time. }
     AppScalingReceipt:
       description: Original atomic scaling configuration commit; does not establish runtime readiness.
       allOf:
@@ -133089,7 +133131,12 @@ components:
             $ref: '#/components/schemas/BindingCheckReport'
 
     DeploymentListResponse:
-      description: "Paginated deployment list with a `next_before` cursor for backward pagination."
+      description: |
+        Pass next_cursor unchanged as before on the same endpoint. Use
+        next_before only for older servers that omit next_cursor. If both
+        are absent, the page is terminal. A full final page can be followed
+        by an empty page. A snapshot pins insertion membership only.
+        Visibility and deployment state are evaluated on each page.
       type: object
       required: [items]
       properties:
@@ -133105,6 +133152,17 @@ components:
           type: string
           format: uuid
           description: The app's deployment in the Production canary graph while it is receiving traffic.
+        next_cursor:
+          type: string
+          maxLength: 256
+          description: Opaque boundary including the last visible deployment's creation time and ID.
+        snapshot:
+          type: string
+          maxLength: 4096
+          description: Opaque insertion snapshot bound to the account, app and filters. Omitted for live history.
+        filters_applied:
+          type: boolean
+          description: True when the app history API applies a status, environment, since or until filter. Omitted for unfiltered and commit-only requests.
 
     LatestDeploymentsByAppResponse:
       description: "At most one newest deployment for each non-deleted app owned by the authenticated account."
@@ -172615,6 +172673,19 @@ components:
         status: { type: integer, minimum: 500, maximum: 599 }
         received_at: { type: string, format: date-time }
 
+    DebugRouteRuntimeEvent:
+      type: object
+      description: Terminal scheduler observation for an instance in the route sample. Excludes the event body.
+      required: [at, kind, app_id, deployment_id, instance_id]
+      properties:
+        at: { type: string, format: date-time }
+        kind: { type: string, enum: [instances.workload_oom_failed, instances.liveness_failed] }
+        app_id: { type: string, format: uuid }
+        deployment_id: { type: string, format: uuid }
+        instance_id: { type: string }
+        peak_mb: { type: integer }
+        plan_mb: { type: integer }
+
     DebugRouteRecoveryEvidence:
       type: object
       description: Request counts and retained evidence for one route and window.
@@ -172641,6 +172712,14 @@ components:
           items: { $ref: '#/components/schemas/DebugRouteRecoveryExample' }
         rollout_comparison: { $ref: '#/components/schemas/DebugRouteRolloutComparison' }
         successful_sample: { $ref: '#/components/schemas/DebugRouteSuccessfulSample' }
+        runtime_events:
+          type: array
+          maxItems: 6
+          description: Matching terminal events, newest first. Omitted when unavailable or incomplete.
+          items: { $ref: '#/components/schemas/DebugRouteRuntimeEvent' }
+        runtime_events_unavailable:
+          type: boolean
+          description: True when runtime events were requested but could not be read. An omitted runtime_events list then does not mean no events.
         latency: { $ref: '#/components/schemas/DebugRouteLatencyWindow' }
         latency_sample: { $ref: '#/components/schemas/DebugRouteLatencySample' }
         startup_breakdown: { $ref: '#/components/schemas/DebugRouteLatencyStartupWindow' }
