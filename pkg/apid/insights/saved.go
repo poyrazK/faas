@@ -404,12 +404,13 @@ func RunSaved(ctx context.Context, store Store, s state.SavedInsight, retentionD
 		if q.Trend != nil && (q.Trend.Metric == "units" || q.Trend.Metric == "cohort_percent") {
 			// Unique accounts across the whole range: per-bucket counts
 			// cannot be added up.
-			accounts, err := savedTrendAccounts(ctx, store, s.EnvironmentID, q, out.From, out.Until)
+			accounts, err := savedTrendAccounts(ctx, store, s.EnvironmentID, q, series.Cohort, out.From, out.Until)
 			if err != nil {
 				return api.SavedInsightResult{}, err
 			}
 			v := float64(accounts)
 			if q.Trend.Metric == "cohort_percent" {
+				// series.Cohort is the membership the count was checked against.
 				if series.Cohort == nil || series.Cohort.Members == 0 {
 					break
 				}
@@ -505,11 +506,17 @@ func Compare(value float64, comparison string, threshold float64) bool {
 }
 
 // savedTrendAccounts counts the distinct accounts that sent a saved trend's
-// event, in its cohort when it has one, between from and until.
-func savedTrendAccounts(ctx context.Context, store Store, environmentID string, q *api.InsightEventsQuery, from, until time.Time) (int64, error) {
+// event, in its cohort when it has one, between from and until. seen is the
+// cohort membership the trend's series used: the count uses the same refresh
+// or fails with ErrTrendCohortChanged, so a share of the cohort never mixes two
+// memberships.
+func savedTrendAccounts(ctx context.Context, store Store, environmentID string, q *api.InsightEventsQuery, seen *api.InsightTrendCohort, from, until time.Time) (int64, error) {
 	cohort, err := liveAnalyticsCohort(ctx, store, environmentID, q.Trend.Cohort)
 	if err != nil {
 		return 0, err
+	}
+	if cohort != nil && (seen == nil || cohort.RefreshedAt == nil || !cohort.RefreshedAt.Equal(seen.RefreshedAt)) {
+		return 0, ErrTrendCohortChanged
 	}
 	match := state.AnalyticsMatch{EnvironmentID: environmentID, Name: q.Event, From: from, Until: until, Properties: q.Where}
 	if cohort != nil {
@@ -523,5 +530,5 @@ func savedTrendAccounts(ctx context.Context, store Store, environmentID string, 
 	if err != nil {
 		return 0, err
 	}
-	return res.TotalAccounts, nil
+	return res.TotalAccounts, checkLiveAnalyticsCohort(ctx, store, cohort)
 }

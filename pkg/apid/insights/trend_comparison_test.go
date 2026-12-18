@@ -17,6 +17,20 @@ type trendComparisonRefreshStore struct {
 	refresh func() error
 }
 
+// accountsRefreshStore refreshes a cohort right after counting its accounts.
+type accountsRefreshStore struct {
+	*state.MemStore
+	refresh func() error
+}
+
+func (s accountsRefreshStore) AnalyticsEventAccountsPage(ctx context.Context, match state.AnalyticsMatch, after string, limit int) (state.AnalyticsEventAccounts, error) {
+	page, err := s.MemStore.AnalyticsEventAccountsPage(ctx, match, after, limit)
+	if err == nil {
+		err = s.refresh()
+	}
+	return page, err
+}
+
 func (s trendComparisonRefreshStore) CompareAnalyticsTrendCohorts(ctx context.Context, q state.AnalyticsSeriesQuery, primary, other string) (map[string][]state.AnalyticsSeriesRow, error) {
 	rows, err := s.MemStore.CompareAnalyticsTrendCohorts(ctx, q, primary, other)
 	if err == nil {
@@ -99,6 +113,13 @@ func TestTrendCohortComparisonCountsBothCohortsAndReopensSavedReport(t *testing.
 		result.ComparisonEvents.Cohort.Members != 0 || len(result.ComparisonEvents.Points) != 0 ||
 		len(result.Events.Points) != 1 || result.Value == nil || *result.Value != 2.0/3 {
 		t.Fatalf("reopened comparison did not use current membership: %+v, %v", result, err)
+	}
+	// A refresh while the accounts are counted must not mix two memberships.
+	refreshing := accountsRefreshStore{MemStore: f.store, refresh: func() error {
+		return f.store.ReplaceAnalyticsCohortMembers(f.ctx, first, []string{a}, false, first.RefreshRequestedAt.Add(3*time.Minute))
+	}}
+	if _, err := insights.RunSaved(f.ctx, refreshing, saved, 30, f.now); !errors.Is(err, insights.ErrTrendCohortChanged) {
+		t.Fatalf("share of cohort across a refresh = %v", err)
 	}
 	result.ComparisonEvents = &got.Comparison
 	var csv strings.Builder
