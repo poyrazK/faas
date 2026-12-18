@@ -76,8 +76,8 @@ func (s *server) listAppDeployments(w http.ResponseWriter, r *http.Request, acct
 	// The internal reader keeps cleared deployments; public history omits
 	// them. Page on the unfiltered rows so a full page whose last rows were
 	// cleared still continues.
-	legacyPage := func() ([]state.Deployment, error) {
-		rows, err := s.listDeploymentsForAppBefore(r.Context(), app.ID, before.CreatedAt, limit)
+	legacyPage := func(ctx context.Context) ([]state.Deployment, error) {
+		rows, err := s.listDeploymentsForAppBefore(ctx, app.ID, before.CreatedAt, limit)
 		if len(rows) == limit && limit > 0 {
 			last := rows[len(rows)-1]
 			legacyBoundary = &last
@@ -95,7 +95,7 @@ func (s *server) listAppDeployments(w http.ResponseWriter, r *http.Request, acct
 			// An old store adapter ignores commit_sha, as servers did before
 			// filtering. Serve the unfiltered page without filters_applied;
 			// clients check each commit themselves.
-			rows, err = legacyPage()
+			rows, err = legacyPage(r.Context())
 			break
 		} else {
 			api.WriteProblem(w, api.ErrCapacity("deployment filtering is unavailable"))
@@ -108,7 +108,7 @@ func (s *server) listAppDeployments(w http.ResponseWriter, r *http.Request, acct
 	case keyset:
 		rows, err = history.ListAppDeploymentPage(r.Context(), app.ID, before, limit)
 	default:
-		rows, err = legacyPage()
+		rows, err = legacyPage(r.Context())
 	}
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not list app deployments"))

@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -108,6 +109,11 @@ type Options struct {
 
 type management struct {
 	deploymentCursors cipher.AEAD
+	// deploymentCursorKey is persisted lazily, on the first sealed
+	// continuation, so starting a bridge never writes state by itself.
+	deploymentCursorKey   []byte
+	deploymentCursorSaved atomic.Bool
+	deploymentCursorMu    sync.Mutex
 	// channelTests holds each notification channel's last test send time,
 	// for gregale_test_notification_channel's rate limit.
 	channelTests sync.Map

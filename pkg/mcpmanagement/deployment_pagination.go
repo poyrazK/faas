@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 	"unicode"
@@ -52,28 +53,50 @@ func deploymentCursorCipher(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCMWithRandomNonce(block)
 }
 
-// loadDeploymentCursorCipher keeps the cursor key in the durable bridge state
-// so a continuation survives a restart or a lease handover to another
-// bridge, as restored plans do. Without durable state the key is per process.
+type storedDeploymentCursorKey struct {
+	Key []byte `json:"key"`
+}
+
+// loadDeploymentCursorCipher reads the cursor key from the durable bridge
+// state so a continuation survives a restart or a lease handover, as
+// restored plans do. A missing key is generated in memory and saved only
+// when the first continuation is sealed. Without durable state the key is
+// per process.
 func (m *management) loadDeploymentCursorCipher() (cipher.AEAD, error) {
 	if m.opts.planStore == nil {
+		m.deploymentCursorSaved.Store(true)
 		return newDeploymentCursorCipher()
 	}
-	namespace := deploymentCursorKeyNamespace + m.opts.planNamespace
-	var stored struct {
-		Key []byte `json:"key"`
-	}
-	if err := m.opts.planStore.read(namespace, &stored); err != nil {
+	var stored storedDeploymentCursorKey
+	if err := m.opts.planStore.read(deploymentCursorKeyNamespace+m.opts.planNamespace, &stored); err != nil {
 		return nil, err
 	}
-	if len(stored.Key) != 32 {
+	if len(stored.Key) == 32 {
+		m.deploymentCursorSaved.Store(true)
+	} else {
 		stored.Key = make([]byte, 32)
 		rand.Read(stored.Key)
-		if err := m.opts.planStore.update(namespace, stored); err != nil {
-			return nil, err
-		}
 	}
+	m.deploymentCursorKey = stored.Key
 	return deploymentCursorCipher(stored.Key)
+}
+
+// saveDeploymentCursorKey persists the key before the first continuation
+// that depends on it leaves the bridge.
+func (m *management) saveDeploymentCursorKey() error {
+	if m.deploymentCursorSaved.Load() {
+		return nil
+	}
+	m.deploymentCursorMu.Lock()
+	defer m.deploymentCursorMu.Unlock()
+	if m.deploymentCursorSaved.Load() {
+		return nil
+	}
+	if err := m.opts.planStore.update(deploymentCursorKeyNamespace+m.opts.planNamespace, storedDeploymentCursorKey{Key: m.deploymentCursorKey}); err != nil {
+		return err
+	}
+	m.deploymentCursorSaved.Store(true)
+	return nil
 }
 
 func (m *management) validDeploymentCursor(s string) bool {
@@ -154,6 +177,9 @@ func (m *management) readDeploymentPage(ctx context.Context, app, before string,
 		return page, invalid("invalid_response", "deployment cursor did not advance or match the last row. History is incomplete")
 	}
 	if page.NextCursor != "" {
+		if err := m.saveDeploymentCursorKey(); err != nil {
+			return page, err
+		}
 		blob := m.deploymentCursors.Seal(nil, nil, []byte(next+"\x00"+page.Snapshot), binding) //nolint:gosec // G407: NewGCMWithRandomNonce generates and prepends a fresh nonce.
 		page.NextBefore = deploymentCursorPrefix + base64.RawURLEncoding.EncodeToString(blob)
 		if !m.validDeploymentCursor(page.NextBefore) {
@@ -256,7 +282,9 @@ func matchingDeployments(page api.DeploymentListResponse, appID string, filter a
 			prior, duplicate = page.Items[index], true
 		}
 		if duplicate {
-			if !sameDeploymentIdentity(prior, d) {
+			// Duplicates come from overlapping native pages, so they must be
+			// byte-identical; a changed copy means the rows shifted.
+			if !reflect.DeepEqual(prior, d) {
 				return nil, invalid("invalid_response", "conflicting deployment rows. History is incomplete")
 			}
 			continue
@@ -305,11 +333,6 @@ func (m *management) visibleDeploymentHistory(ctx context.Context, app, appID, b
 	size := limit
 scan:
 	for {
-		if restricted && len(out.items) == limit && reads >= deploymentScanReads {
-			// The page is full but the lookahead ran out of reads. Return
-			// it with its continuation; the next call may find nothing.
-			break scan
-		}
 		page, err := read(before, size)
 		if err != nil {
 			return nil, err

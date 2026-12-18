@@ -1,6 +1,10 @@
 package mcpmanagement
 
-import "testing"
+import (
+	"bytes"
+	"os"
+	"testing"
+)
 
 // A deployment continuation must survive a bridge restart: the cursor key
 // lives in the durable state, per grant namespace.
@@ -9,6 +13,13 @@ func TestDeploymentCursorKeySurvivesRestart(t *testing.T) {
 	first := &management{opts: Options{planStore: store, planNamespace: "grant-a"}}
 	sealer, err := first.loadDeploymentCursorCipher()
 	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(path)
+	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+		t.Fatal("starting the bridge wrote state")
+	}
+	if err := first.saveDeploymentCursorKey(); err != nil {
 		t.Fatal(err)
 	}
 	blob := sealer.Seal(nil, nil, []byte("cursor\x00ds1.x"), []byte("app"))
