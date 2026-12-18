@@ -5,11 +5,10 @@ integration. Your app uses the provider's own SDK with a Gregale base URL; the
 gateway holds the provider key, enforces token and cost caps before a call
 reaches the provider, and records usage and cost per app, model and end user.
 
-The AI gateway and managed prompts ([SDK helpers](#sdk-helpers)) are in
-**beta** on Hobby, Pro and Scale. `gregale feature list` (or
-`GET /v1/capabilities`) shows whether they are on for your account. Access
-tokens ([Outside Gregale](#outside-gregale)) are still in preview and are
-enabled per account; contact support to have them turned on.
+The AI gateway, managed prompts ([SDK helpers](#sdk-helpers)) and access
+tokens ([Outside Gregale](#outside-gregale)) are in **beta** on Hobby, Pro
+and Scale. `gregale feature list` (or `GET /v1/capabilities`) shows whether
+they are on for your account.
 
 ## What you get
 
@@ -56,7 +55,7 @@ enabled per account; contact support to have them turned on.
 - **Evaluations.** Before a canary, replay your latest real calls on the new
   model and let a judge model compare its answers with the current ones. A
   passing evaluation can start the canary for you.
-- **Access tokens (preview).** Call the gateway from your laptop, CI or a notebook as one
+- **Access tokens.** Call the gateway from your laptop, CI or a notebook as one
   of your apps, with the same caps and usage, using an expiring token in place
   of the provider key.
 - **Batches.** OpenAI, Azure OpenAI and Anthropic batch jobs are capped before
