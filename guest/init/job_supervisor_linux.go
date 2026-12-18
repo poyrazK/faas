@@ -93,6 +93,12 @@ func RunJob(log *slog.Logger) error {
 			LeaseToken: manifest.LeaseToken,
 		}, log)
 	}
+	// A prefix run's task reads its credential through a loopback route
+	// (ADR-20261211103408 amendment 3); other jobs start no listener.
+	if err := startJobTaskCredentialsProxy(apiEnv, log); err != nil {
+		log.Error("runJob: job task credentials proxy", "err", err)
+		return shipAndPoweroff(JobExitPayload{ExitCode: 75, ErrorClass: "infra", LeaseToken: manifest.LeaseToken}, log)
+	}
 	proc, failure := prepareJobProcess(*manifest, secrets, log)
 	if failure != nil {
 		return shipAndPoweroff(*failure, log)

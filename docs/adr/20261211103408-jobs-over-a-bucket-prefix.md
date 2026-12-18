@@ -184,7 +184,7 @@ environment (the reserved `GREGALE_` keys cannot be overridden):
 
 | Variable | Value |
 |---|---|
-| `AWS_CONTAINER_CREDENTIALS_FULL_URI` | `<GREGALE_API_URL>/v1/runtime/job-runs/{run}/tasks/{index}/object-credentials` |
+| `AWS_CONTAINER_CREDENTIALS_FULL_URI` | `<GREGALE_API_URL>/v1/runtime/job-runs/{run}/tasks/{index}/object-credentials` (amendment 3: guest-init's loopback route, with this URL in `GREGALE_INPUT_CREDENTIALS_URL`) |
 | `AWS_CONTAINER_AUTHORIZATION_TOKEN` | the attempt's capability (below) |
 | `AWS_ENDPOINT_URL_S3`, `AWS_REGION` | the run's recorded endpoint and region |
 | `GREGALE_INPUT_BUCKET` | the bucket's name |
@@ -425,3 +425,35 @@ prefix holds now:
    same ready image, plan limits) is unchanged.
 4. **No schema change.** The replay is a listing row and object rows of the
    existing tables.
+
+## Amendment 3 (2026-12-18) · The credential is served on loopback
+
+The prod beta journey (2026-12-18) failed its first task: the AWS CLI
+refused `AWS_CONTAINER_CREDENTIALS_FULL_URI` with "Unsupported host
+'api.gregale.dev'. Can only retrieve metadata from a loopback address or one
+of these hosts: 169.254.170.2, 169.254.170.23, fd00:ec2::23, localhost".
+botocore (Python SDK and AWS CLI) accepts only loopback or AWS's own hosts
+for container credentials, whatever the scheme; the Go and JavaScript SDKs
+accept any https host, which is why the unit and integration tests passed.
+
+1. **Env.** schedd now sets `AWS_CONTAINER_CREDENTIALS_FULL_URI` to
+   `http://127.0.0.1:2773/v1/credentials/job-task` and puts the public
+   `.../object-credentials` URL in `GREGALE_INPUT_CREDENTIALS_URL` (reserved,
+   like every `GREGALE_INPUT_` key). `AWS_CONTAINER_AUTHORIZATION_TOKEN` is
+   unchanged.
+2. **Guest-init.** A job VM whose environment names
+   `GREGALE_INPUT_CREDENTIALS_URL` (https only) starts a loopback listener on
+   `127.0.0.1:2773`, the address keyless bindings use in app VMs, serving
+   that one route. It forwards the request's `Authorization` header to the
+   public URL and relays apid's status and body; it holds no secret, caches
+   nothing and adds no identity, so the task can do nothing through it that
+   it could not do with the token it already has. Other jobs start no
+   listener. A listener that cannot start fails the attempt as `infra`
+   (retried).
+3. **Release order.** The env change ships with schedd (control plane) and
+   the listener with guest-init (runtime), which deploys last; until the
+   runtime converges a prefix task gets a refused connection on loopback.
+   The capability stays off (one internal account) until the release that
+   carries both has converged and the journey has passed.
+4. **No apid or schema change.** The public route, its capability check and
+   its metrics are unchanged.
