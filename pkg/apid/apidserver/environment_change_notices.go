@@ -28,7 +28,7 @@ func (s *server) announceEnvironmentChange(ctx context.Context, c state.Environm
 func (s *server) notifyEnvironmentChannels(ctx context.Context, c state.EnvironmentChange, view api.EnvironmentChange, event, actor, comment string) {
 	changes, ok := s.environmentChanges()
 	events, eventsOK := s.store.(state.ReleaseApprovalEventStore)
-	if !ok || !eventsOK || c.DeploymentID == "" || c.AppID == "" {
+	if !ok || !eventsOK || c.Release() == "" || c.AppID == "" {
 		return
 	}
 	policy, err := changes.EnvironmentChangePolicy(ctx, c.EnvironmentID)
@@ -43,7 +43,7 @@ func (s *server) notifyEnvironmentChannels(ctx context.Context, c state.Environm
 		return
 	}
 	if _, err := events.EnqueueReleaseApprovalEvent(ctx, state.ReleaseApprovalEvent{
-		AccountID: c.AccountID, AppID: c.AppID, DeploymentID: c.DeploymentID, Event: event,
+		AccountID: c.AccountID, AppID: c.AppID, DeploymentID: c.Release(), Event: event,
 		ChannelIDs: policy.NotifyChannelIDs, Payload: payload,
 	}, time.Now()); err != nil && s.log != nil {
 		s.log.Warn("apid: record held change notice", "change", c.ID, "event", event, "err", err)
@@ -73,7 +73,7 @@ func (s *server) recordEnvironmentDecision(ctx context.Context, acct state.Accou
 	}
 	if s.audit != nil {
 		s.audit.Emit(ctx, audit, &acct.ID, map[string]any{
-			"change": decided.ID, "deployment": decided.DeploymentID, "environment_id": decided.EnvironmentID,
+			"change": decided.ID, "deployment": decided.Release(), "kind": string(decided.Kind), "environment_id": decided.EnvironmentID,
 			"requested_by": decided.RequestedByPrincipal, "actor": decided.DecidedByPrincipal,
 		})
 	}
@@ -114,7 +114,7 @@ func (s *server) sweepExpiredEnvironmentChanges(ctx context.Context, now time.Ti
 		s.announceEnvironmentChange(ctx, c, view, state.ReleaseApprovalEventEnvironmentChangeExpired, "", "")
 		if s.audit != nil {
 			s.audit.Emit(ctx, "environment.change_expired", &c.AccountID, map[string]any{
-				"change": c.ID, "deployment": c.DeploymentID, "environment_id": c.EnvironmentID,
+				"change": c.ID, "deployment": c.Release(), "kind": string(c.Kind), "environment_id": c.EnvironmentID,
 				"requested_by": c.RequestedByPrincipal,
 			})
 		}

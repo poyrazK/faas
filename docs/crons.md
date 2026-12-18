@@ -38,7 +38,9 @@ gregale cron create --app my-api --interactive   # pick a path, preview run time
 
 `--schedule` takes the standard five-field expression (minute, hour, day of
 month, month, day of week). The finest granularity is one minute. A schedule
-that can never fire, such as `0 0 30 2 *`, is rejected.
+that can never fire, such as `0 0 30 2 *`, is rejected. To read an expression
+in plain English and see its next runs in any time zone, paste it into the
+[cron expression generator](https://gregale.dev/tools/cron).
 
 `--path` is the request path on your app and defaults to `/`. It starts with a
 single `/`, may carry a query string, and is at most 2,048 bytes; whitespace,

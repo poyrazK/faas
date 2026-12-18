@@ -63,5 +63,9 @@ export type ExecutionResponse = {
   created_at: string;
   started_at?: string | null;
   finished_at?: string | null;
+  /**
+   * When the result, stdout, stderr and inline artifacts were cleared at the end of the plan's output window. Status, failure and usage remain.
+   */
+  output_expired_at?: string | null;
 };
 

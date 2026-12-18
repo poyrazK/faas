@@ -55,6 +55,7 @@ func consumerAuthKeyOf(key state.ConsumerKey, err error) (gateway.ConsumerAuthKe
 		RevokedAt:  key.RevokedAt,
 		// A stage key's consumer is not billed (ADR-20261104120000).
 		EnvironmentID: key.EnvironmentID,
+		MemberID:      key.MemberID,
 	}, nil
 }
 

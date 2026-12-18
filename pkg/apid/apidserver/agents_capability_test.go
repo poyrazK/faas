@@ -28,6 +28,9 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 	requests := func() []*httptest.ResponseRecorder {
 		return []*httptest.ResponseRecorder{
 			e.do(t, http.MethodPost, "/v1/agents", nil, nil),
+			e.do(t, http.MethodGet, "/v1/agent-tools/inputs", nil, nil),
+			e.do(t, http.MethodGet, "/v1/apps/reports/agent-artifacts/00000000-0000-4000-8000-0000000000aa", nil, nil),
+			e.do(t, http.MethodPost, "/v1/agent-tools/inputs/00000000-0000-4000-8000-0000000000aa/answer", nil, nil),
 			e.do(t, http.MethodGet, "/v1/agents", nil, nil),
 			e.do(t, http.MethodGet, "/v1/agents/triage", nil, nil),
 			e.do(t, http.MethodDelete, "/v1/agents/triage", nil, nil),
@@ -76,6 +79,9 @@ func TestAgentsHiddenUntilReleased(t *testing.T) {
 		t.Fatalf("released account = %d %s", res.Code, res.Body.String())
 	}
 	assertUnregisteredRoute(t, e.do(t, http.MethodPut, "/v1/agents/triage", nil, nil))
+	if res := e.do(t, http.MethodGet, "/v1/agent-tools/inputs", nil, nil); !strings.Contains(res.Body.String(), "capacity_unavailable") {
+		t.Fatalf("released account, agent inputs = %d %s", res.Code, res.Body.String())
+	}
 	if res := e.do(t, http.MethodGet, "/v1/sandboxes", nil, nil); res.Code == http.StatusNotFound {
 		t.Fatalf("released account, sandboxes = %d %s", res.Code, res.Body.String())
 	}

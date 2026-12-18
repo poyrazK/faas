@@ -3,6 +3,7 @@ package apidserver_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -97,13 +98,62 @@ func TestConsumerControlPlaneLifecycle(t *testing.T) {
 	}
 }
 
-func TestConsumerControlPlaneFreePlanGate(t *testing.T) {
+// TestFlagCustomerBasicsOnFreePlan pins ADR-20261210122852 amendment 3:
+// Free registers flag customers (tenants, consumers, keys) within its
+// 10/10 consumer key quota, and the API products on top stay closed.
+func TestFlagCustomerBasicsOnFreePlan(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanFree)
-	// App access resolves the addressed app before any handler runs (#4882),
-	// so the gate is observed on an app the caller owns.
-	apidserver.MustSeedApp(t, e, "consumer-gate")
-	rec := e.Do(t, http.MethodGet, "/v1/apps/consumer-gate/consumers", nil, nil)
-	apidserver.AssertProblem(t, rec, http.StatusPaymentRequired, api.CodeConsumerKeysNotAllowed)
+	apidserver.MustSeedApp(t, e, "flags-free")
+
+	tenantRec := e.Do(t, http.MethodPost, "/v1/account/platform-tenants", api.CreatePlatformTenantRequest{ExternalRef: "acme", Name: "Acme"}, nil)
+	if tenantRec.Code != http.StatusCreated {
+		t.Fatalf("create tenant on Free: code=%d body=%s", tenantRec.Code, tenantRec.Body)
+	}
+	var tenant api.PlatformTenantResponse
+	if err := json.Unmarshal(tenantRec.Body.Bytes(), &tenant); err != nil {
+		t.Fatal(err)
+	}
+	consumerRec := e.Do(t, http.MethodPost, "/v1/apps/flags-free/consumers", api.CreateAPIConsumerRequest{ExternalRef: "user-1", Name: "User 1"}, nil)
+	if consumerRec.Code != http.StatusCreated {
+		t.Fatalf("create consumer on Free: code=%d body=%s", consumerRec.Code, consumerRec.Body)
+	}
+	var consumer api.APIConsumerResponse
+	if err := json.Unmarshal(consumerRec.Body.Bytes(), &consumer); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.Do(t, http.MethodPost, "/v1/account/platform-tenants/"+tenant.ID+"/consumers", api.LinkPlatformTenantConsumerRequest{ConsumerID: consumer.ID}, nil); rec.Code/100 != 2 {
+		t.Fatalf("link consumer on Free: code=%d body=%s", rec.Code, rec.Body)
+	}
+	keys := "/v1/apps/flags-free/consumers/" + consumer.ID + "/keys"
+	for i := range api.PlanFree.ConsumerKeysPerApp() {
+		if rec := e.Do(t, http.MethodPost, keys, api.CreateConsumerKeyRequest{Name: fmt.Sprintf("k%d", i), Scopes: []string{"read"}}, nil); rec.Code != http.StatusCreated {
+			t.Fatalf("key %d on Free: code=%d body=%s", i, rec.Code, rec.Body)
+		}
+	}
+	over := e.Do(t, http.MethodPost, keys, api.CreateConsumerKeyRequest{Name: "over", Scopes: []string{"read"}}, nil)
+	apidserver.AssertProblem(t, over, http.StatusForbidden, api.CodePlanConsumerKeyQuotaReached)
+
+	// Consumers are capped for the account's lifetime: a revoked one still
+	// counts (they are never hard-deleted).
+	if rec := e.Do(t, http.MethodDelete, "/v1/apps/flags-free/consumers/"+consumer.ID, nil, nil); rec.Code/100 != 2 {
+		t.Fatalf("revoke consumer on Free: code=%d body=%s", rec.Code, rec.Body)
+	}
+	for i := 1; i < api.PlanFree.APIConsumersPerAccount(); i++ {
+		if rec := e.Do(t, http.MethodPost, "/v1/apps/flags-free/consumers", api.CreateAPIConsumerRequest{ExternalRef: fmt.Sprintf("user-%d", i+1), Name: "User"}, nil); rec.Code != http.StatusCreated {
+			t.Fatalf("consumer %d on Free: code=%d body=%s", i+1, rec.Code, rec.Body)
+		}
+	}
+	extra := e.Do(t, http.MethodPost, "/v1/apps/flags-free/consumers", api.CreateAPIConsumerRequest{ExternalRef: "user-over", Name: "User"}, nil)
+	apidserver.AssertProblem(t, extra, http.StatusForbidden, api.CodePlanAPIConsumerQuotaReached)
+
+	for _, path := range []string{
+		"/v1/apps/flags-free/consumers/" + consumer.ID + "/usage",
+		"/v1/apps/flags-free/rate-cards",
+		"/v1/account/platform-tenants/" + tenant.ID + "/usage",
+		"/v1/account/platform-tenants/" + tenant.ID + "/credentials",
+	} {
+		apidserver.AssertProblem(t, e.Do(t, http.MethodGet, path, nil, nil), http.StatusPaymentRequired, api.CodeConsumerKeysNotAllowed)
+	}
 }
 
 func TestAPIConsumerUsageReadSurface(t *testing.T) {
@@ -194,12 +244,14 @@ func TestUpdateAppConsumerAuthMode(t *testing.T) {
 	apidserver.AssertProblem(t, rec, http.StatusUnprocessableEntity, api.CodeConsumerAuthModeInvalid)
 }
 
-func TestUpdateAppConsumerAuthModeFreePlanGate(t *testing.T) {
+func TestUpdateAppConsumerAuthModeOnFreePlan(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanFree)
 	apidserver.MustSeedApp(t, e, "consumer-mode-free")
 	mode := api.ConsumerAuthModeRequired
 	rec := e.Do(t, http.MethodPatch, "/v1/apps/consumer-mode-free", api.UpdateAppRequest{ConsumerAuthMode: &mode}, nil)
-	apidserver.AssertProblem(t, rec, http.StatusPaymentRequired, api.CodeConsumerKeysNotAllowed)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("consumer_auth_mode=required on Free: code=%d body=%s", rec.Code, rec.Body)
+	}
 }
 
 func TestUpdateAppPlatformTenantRequired(t *testing.T) {
@@ -227,12 +279,14 @@ func TestUpdateAppPlatformTenantRequired(t *testing.T) {
 	}
 }
 
-func TestUpdateAppPlatformTenantRequiredFreePlanGate(t *testing.T) {
+func TestUpdateAppPlatformTenantRequiredOnFreePlan(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanFree)
 	apidserver.MustSeedApp(t, e, "platform-app-free")
 	required := true
 	rec := e.Do(t, http.MethodPatch, "/v1/apps/platform-app-free", api.UpdateAppRequest{PlatformTenantRequired: &required}, nil)
-	apidserver.AssertProblem(t, rec, http.StatusPaymentRequired, api.CodePlanPlatformTenantRequiredNotAllowed)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("platform_tenant_required on Free: code=%d body=%s", rec.Code, rec.Body)
+	}
 }
 
 func TestCreateAppPlatformTenantRequired(t *testing.T) {
@@ -260,8 +314,9 @@ func TestCreateAppPlatformTenantRequired(t *testing.T) {
 	}
 
 	free := apidserver.Setup(t, api.PlanFree)
-	denied := free.Do(t, http.MethodPost, "/v1/apps", api.CreateAppRequest{
+	if rec := free.Do(t, http.MethodPost, "/v1/apps", api.CreateAppRequest{
 		Slug: "tenant-free", PlatformTenantRequired: &required,
-	}, nil)
-	apidserver.AssertProblem(t, denied, http.StatusPaymentRequired, api.CodePlanPlatformTenantRequiredNotAllowed)
+	}, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("create tenant-required app on Free: code=%d body=%s", rec.Code, rec.Body)
+	}
 }

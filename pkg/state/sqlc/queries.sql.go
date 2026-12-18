@@ -8952,6 +8952,7 @@ UPDATE deployments SET deleted_at=$1::timestamptz,deleted_by_principal='system'
 WHERE app_id=$2::uuid AND status IN ('superseded','failed','cancelled')
  AND created_at<$3::timestamptz AND deleted_at IS NULL
  AND NOT EXISTS(SELECT 1 FROM environment_recovery_retained_deployments p WHERE p.deployment_id=deployments.id)
+ AND NOT EXISTS(SELECT 1 FROM app_rollback_protections p WHERE p.deployment_id=deployments.id AND greatest(p.automatic_until,p.manual_until,p.undo_until)>clock_timestamp())
  AND id NOT IN (SELECT id FROM (SELECT id,row_number() OVER(PARTITION BY app_id ORDER BY created_at DESC,id) rn FROM deployments WHERE app_id=$2::uuid) recent WHERE rn<=2)
  -- A superseded deployment in its scope's rollback window (the newest
  -- rollback_generations live or superseded deployments, as
@@ -18266,6 +18267,56 @@ func (q *Queries) EffectiveWorkflowDefinitions(ctx context.Context, db DBTX, arg
 	var column_1 []byte
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const enableFirstGitPreviewRepository = `-- name: EnableFirstGitPreviewRepository :execrows
+INSERT INTO first_git_preview_repositories (
+    account_id, installation_id, repository_id, repo_full_name, parent_app_id, base_branch, source_root, check_path
+)
+SELECT $1::uuid, $2::bigint, $3::bigint,
+       $4::text, parent.id, $5::text, parent.root_dir,
+       $6::text
+FROM apps parent
+WHERE parent.id = $7::uuid AND parent.account_id = $1
+  AND parent.visibility IN ('internal', 'public') AND parent.project_id IS NULL AND parent.status = 'active'
+  AND parent.deleted_at IS NULL
+  AND (parent.github_install_binding_id IS NULL OR
+    (parent.github_install_binding_id LIKE 'first-git-production-%' AND parent.github_preview_enabled IS FALSE
+     AND parent.github_install_id = $2::bigint AND parent.github_install_account_id = $1::uuid
+     AND parent.github_repo_id = $3::bigint
+     AND lower(parent.github_repo_full_name) = lower($4::text)))
+ON CONFLICT (account_id, installation_id, repository_id) DO UPDATE
+SET repo_full_name = EXCLUDED.repo_full_name
+WHERE first_git_preview_repositories.parent_app_id = EXCLUDED.parent_app_id
+  AND first_git_preview_repositories.base_branch = EXCLUDED.base_branch
+  AND first_git_preview_repositories.source_root = EXCLUDED.source_root
+  AND first_git_preview_repositories.check_path = EXCLUDED.check_path
+`
+
+type EnableFirstGitPreviewRepositoryParams struct {
+	AccountID      pgtype.UUID
+	InstallationID int64
+	RepositoryID   int64
+	RepoFullName   string
+	BaseBranch     string
+	CheckPath      string
+	ParentAppID    pgtype.UUID
+}
+
+func (q *Queries) EnableFirstGitPreviewRepository(ctx context.Context, db DBTX, arg EnableFirstGitPreviewRepositoryParams) (int64, error) {
+	result, err := db.Exec(ctx, enableFirstGitPreviewRepository,
+		arg.AccountID,
+		arg.InstallationID,
+		arg.RepositoryID,
+		arg.RepoFullName,
+		arg.BaseBranch,
+		arg.CheckPath,
+		arg.ParentAppID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const enqueueAppHealthNotification = `-- name: EnqueueAppHealthNotification :exec
@@ -27945,7 +27996,7 @@ func (q *Queries) GetApplicationStandardAssignmentInventory(ctx context.Context,
 const getApplicationStandardConsumerRoster = `-- name: GetApplicationStandardConsumerRoster :one
 WITH read_clock AS MATERIALIZED (SELECT clock_timestamp() AS read_at),
  app_scope AS MATERIALIZED (
- SELECT a.id, a.account_id, a.slug, a.type, a.runtime, a.ram_mb, a.idle_timeout_s, a.max_concurrency, a.status, a.created_at, a.manifest, a.github_install_id, a.github_repo_full_name, a.github_production_branch, a.min_instances, a.egress_allowlist, a.autoscale_target_rps, a.autoscale_target_cpu_pct, a.github_install_binding_id, a.github_install_account_id, a.github_install_linked_at, a.project_id, a.root_dir, a.workload_name, a.workload_class, a.start_command, a.streaming_enabled, a.scaling_policy, a.last_scale_out_at, a.last_scale_in_at, a.require_signed, a.node_id, a.reassigned_at, a.org_id, a.migrated_at, a.warm_snapshot_enabled, a.warm_snapshot_min_requests, a.warm_snapshot_min_ms, a.eviction_priority, a.require_authn, a.public_auth_mode, a.public_auth_basic, a.websocket_enabled, a.auth_default_flipped_at, a.overflow_node, a.route_metrics_enabled, a.preview_of_slug, a.preview_pr_number, a.preview_pr_state, a.preview_expires_at, a.cors_default_enabled, a.cors_default_origins, a.maintenance_mode, a.public_auth_ip_allowlist, a.static_egress_ip, a.static_egress_ip_set_at, a.preview_destroy_commented_at, a.app_protocol, a.cpu_millicores, a.last_deploy_failed_email_at, a.deleted_at, a.delete_grace_until, a.consumer_auth_mode, a.only_declared_routes, a.declared_routes, a.purge_claimed_at, a.visibility, a.retry_policy, a.warm_pool_size, a.security_policy, a.egress_allowlist_revision, a.scaling_policy_revision, a.app_cpu_policy_revision, a.request_rate_limit_rps, a.request_rate_limit_burst, a.github_owner_id, a.github_repo_id, a.park_transition_id, a.wake_transition_id, a.egress_ports, a.platform_tenant_required, a.managed_postgres_admission_cutover_id, a.managed_postgres_admission_fenced_at, a.service_address_index, a.deployment_policy_revision, a.deployment_policy_owner, a.deployment_policy_fingerprint, a.deployment_cron_revision, a.deployment_cron_owner, a.deployment_cron_fingerprint, a.deployment_cron_before, a.deployment_mail_revision, a.labels, a.github_production_trigger, a.github_preview_enabled, a.scaling_revision, a.sandbox_template, a.owner_home_node_id, a.route_of_app_id, a.github_ci_gate, a.managed_kind, a.github_native_preview_required,e.desired_revision,e.persisted_revision,e.effective_hash,e.state AS enrollment_state
+ SELECT a.id, a.account_id, a.slug, a.type, a.runtime, a.ram_mb, a.idle_timeout_s, a.max_concurrency, a.status, a.created_at, a.manifest, a.github_install_id, a.github_repo_full_name, a.github_production_branch, a.min_instances, a.egress_allowlist, a.autoscale_target_rps, a.autoscale_target_cpu_pct, a.github_install_binding_id, a.github_install_account_id, a.github_install_linked_at, a.project_id, a.root_dir, a.workload_name, a.workload_class, a.start_command, a.streaming_enabled, a.scaling_policy, a.last_scale_out_at, a.last_scale_in_at, a.require_signed, a.node_id, a.reassigned_at, a.org_id, a.migrated_at, a.warm_snapshot_enabled, a.warm_snapshot_min_requests, a.warm_snapshot_min_ms, a.eviction_priority, a.require_authn, a.public_auth_mode, a.public_auth_basic, a.websocket_enabled, a.auth_default_flipped_at, a.overflow_node, a.route_metrics_enabled, a.preview_of_slug, a.preview_pr_number, a.preview_pr_state, a.preview_expires_at, a.cors_default_enabled, a.cors_default_origins, a.maintenance_mode, a.public_auth_ip_allowlist, a.static_egress_ip, a.static_egress_ip_set_at, a.preview_destroy_commented_at, a.app_protocol, a.cpu_millicores, a.last_deploy_failed_email_at, a.deleted_at, a.delete_grace_until, a.consumer_auth_mode, a.only_declared_routes, a.declared_routes, a.purge_claimed_at, a.visibility, a.retry_policy, a.warm_pool_size, a.security_policy, a.egress_allowlist_revision, a.scaling_policy_revision, a.app_cpu_policy_revision, a.request_rate_limit_rps, a.request_rate_limit_burst, a.github_owner_id, a.github_repo_id, a.park_transition_id, a.wake_transition_id, a.egress_ports, a.platform_tenant_required, a.managed_postgres_admission_cutover_id, a.managed_postgres_admission_fenced_at, a.service_address_index, a.deployment_policy_revision, a.deployment_policy_owner, a.deployment_policy_fingerprint, a.deployment_cron_revision, a.deployment_cron_owner, a.deployment_cron_fingerprint, a.deployment_cron_before, a.deployment_mail_revision, a.labels, a.github_production_trigger, a.github_preview_enabled, a.scaling_revision, a.sandbox_template, a.owner_home_node_id, a.route_of_app_id, a.github_ci_gate, a.managed_kind, a.github_native_preview_required, a.preview_private, a.preview_close_revision,e.desired_revision,e.persisted_revision,e.effective_hash,e.state AS enrollment_state
  FROM apps a LEFT JOIN app_application_standards e ON e.app_id=a.id
  WHERE a.id=$1::uuid AND a.org_id=$2::uuid AND a.status<>'deleted'
  ), live AS MATERIALIZED (
@@ -39242,8 +39293,8 @@ func (q *Queries) InsertProjectEnvironmentCloneCron(ctx context.Context, db DBTX
 const insertProjectEnvironmentCloneDatabase = `-- name: InsertProjectEnvironmentCloneDatabase :one
 INSERT INTO managed_postgres_databases(id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero,
     storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, restore_source_database_id, restore_source_resource_id,
-    restore_point_in_time, environment_clone_operation_id, state, desired_generation, observed_generation, clone_resource_role)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'provisioning',1,0,$17) RETURNING id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero, storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, provider_resource_id, state, desired_generation, observed_generation, last_error_code, lease_token, lease_until, created_at, updated_at, deleted_at, attempt_count, retry_at, restore_source_database_id, restore_source_resource_id, restore_point_in_time, cutover_id, environment_clone_operation_id, data_resource_id, clone_resource_role, accounting_required, org_id, purge_after, restore_slot_until, labels, previews, preview_source_database_id, preview_environment_id, preview_pr_number, expires_at, data_api_inspection_revision, recovery_region, restore_from_recovery, restore_recovery_timeline
+    restore_point_in_time, environment_clone_operation_id, state, desired_generation, observed_generation, clone_resource_role, accounting_required)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'provisioning',1,0,$17,$18::boolean) RETURNING id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero, storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, provider_resource_id, state, desired_generation, observed_generation, last_error_code, lease_token, lease_until, created_at, updated_at, deleted_at, attempt_count, retry_at, restore_source_database_id, restore_source_resource_id, restore_point_in_time, cutover_id, environment_clone_operation_id, data_resource_id, clone_resource_role, accounting_required, org_id, purge_after, restore_slot_until, labels, previews, preview_source_database_id, preview_environment_id, preview_pr_number, expires_at, data_api_inspection_revision, recovery_region, restore_from_recovery, restore_recovery_timeline
 `
 
 type InsertProjectEnvironmentCloneDatabaseParams struct {
@@ -39264,8 +39315,12 @@ type InsertProjectEnvironmentCloneDatabaseParams struct {
 	RestorePointInTime          pgtype.Timestamptz
 	EnvironmentCloneOperationID pgtype.UUID
 	CloneResourceRole           string
+	AccountingRequired          bool
 }
 
+// ADR-581 amendment 2026-12-17: a new clone reservation has begun no
+// provider I/O and records no obligation yet; adopting a restore that may
+// already exist upstream records one. Callers state which.
 func (q *Queries) InsertProjectEnvironmentCloneDatabase(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneDatabaseParams) (ManagedPostgresDatabase, error) {
 	row := db.QueryRow(ctx, insertProjectEnvironmentCloneDatabase,
 		arg.ID,
@@ -39285,6 +39340,7 @@ func (q *Queries) InsertProjectEnvironmentCloneDatabase(ctx context.Context, db 
 		arg.RestorePointInTime,
 		arg.EnvironmentCloneOperationID,
 		arg.CloneResourceRole,
+		arg.AccountingRequired,
 	)
 	var i ManagedPostgresDatabase
 	err := row.Scan(
@@ -55452,6 +55508,56 @@ func (q *Queries) ListFinishedWorkflowRunAttempts(ctx context.Context, db DBTX, 
 	return items, nil
 }
 
+const listFirstGitPreviewRepositories = `-- name: ListFirstGitPreviewRepositories :many
+SELECT r.account_id, r.installation_id, r.repository_id, r.repo_full_name, r.parent_app_id, r.base_branch, r.source_root, r.check_path FROM first_git_preview_repositories r
+JOIN apps parent ON parent.id = r.parent_app_id AND parent.account_id = r.account_id
+WHERE ($1::bigint = 0 OR r.installation_id = $1)
+  AND lower(r.repo_full_name) = lower($2::text)
+  AND ($3::text = '' OR r.account_id::text = $3)
+  AND parent.root_dir = r.source_root
+  AND parent.visibility IN ('internal', 'public') AND parent.project_id IS NULL AND parent.status = 'active'
+  AND parent.deleted_at IS NULL
+  AND (parent.github_install_binding_id IS NULL OR
+    (parent.github_install_binding_id LIKE 'first-git-production-%' AND parent.github_preview_enabled IS FALSE
+     AND parent.github_install_id = r.installation_id AND parent.github_install_account_id = r.account_id
+     AND parent.github_repo_id = r.repository_id AND lower(parent.github_repo_full_name) = lower(r.repo_full_name)))
+`
+
+type ListFirstGitPreviewRepositoriesParams struct {
+	InstallationID int64
+	RepoFullName   string
+	AccountID      string
+}
+
+func (q *Queries) ListFirstGitPreviewRepositories(ctx context.Context, db DBTX, arg ListFirstGitPreviewRepositoriesParams) ([]FirstGitPreviewRepository, error) {
+	rows, err := db.Query(ctx, listFirstGitPreviewRepositories, arg.InstallationID, arg.RepoFullName, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []FirstGitPreviewRepository{}
+	for rows.Next() {
+		var i FirstGitPreviewRepository
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.InstallationID,
+			&i.RepositoryID,
+			&i.RepoFullName,
+			&i.ParentAppID,
+			&i.BaseBranch,
+			&i.SourceRoot,
+			&i.CheckPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFirstSuccessfulRequestsForAccountsCreatedSince = `-- name: ListFirstSuccessfulRequestsForAccountsCreatedSince :many
 select a.account_id, min(i.last_request_at)::timestamptz as first_success_at
 from instances i
@@ -55678,7 +55784,7 @@ func (q *Queries) ListInvoiceSnapshots(ctx context.Context, db DBTX, arg ListInv
 }
 
 const listLatestDeploymentPerApp = `-- name: ListLatestDeploymentPerApp :many
-select distinct on (d.app_id) d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture
+select distinct on (d.app_id) d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture, d.history_insert_xid
 from deployments d
 join apps a on a.id = d.app_id
 where a.account_id = $1 and a.status <> 'deleted' and d.deleted_at IS NULL
@@ -55813,6 +55919,7 @@ func (q *Queries) ListLatestDeploymentPerApp(ctx context.Context, db DBTX, accou
 			&i.CommitChangesAttemptAt,
 			&i.RouteProductionServingGaps,
 			&i.ReleaseConfigCapture,
+			&i.HistoryInsertXid,
 		); err != nil {
 			return nil, err
 		}
@@ -107554,6 +107661,53 @@ func (q *Queries) RecordProjectFallbackWindow(ctx context.Context, db DBTX, arg 
 	return err
 }
 
+const recordRepositoryPreviewVerification = `-- name: RecordRepositoryPreviewVerification :execrows
+UPDATE deployments d
+SET stage_state = CASE
+    WHEN stage_state->'preview_verification'->>'verified' = 'true' THEN stage_state
+    ELSE coalesce(stage_state, '{}'::jsonb) || jsonb_build_object('preview_verification', $1::jsonb)
+END
+FROM apps preview
+JOIN apps parent ON parent.id = $7::uuid
+    AND parent.account_id = preview.account_id AND parent.org_id IS NOT DISTINCT FROM preview.org_id
+    AND parent.slug = preview.preview_of_slug AND parent.preview_of_slug IS NULL AND parent.deleted_at IS NULL
+    AND parent.root_dir IS NOT DISTINCT FROM preview.root_dir
+WHERE preview.id = $2::uuid AND preview.account_id = $3::uuid
+  -- The app writer stores 0 for previews created without a pull request.
+  AND preview.slug = $4::text AND coalesce(preview.preview_pr_number, 0) = 0
+  AND preview.visibility = 'internal' AND preview.project_id IS NULL AND preview.preview_pr_state = 'open'
+  AND preview.deleted_at IS NULL AND preview.preview_expires_at > now()
+  AND d.id = $5::uuid AND d.app_id = preview.id AND d.pr_number IS NULL
+  AND d.kind = 'preview' AND d.scope = 'default' AND d.deleted_at IS NULL
+  AND d.status = 'live' AND d.commit_sha = $6::text
+`
+
+type RecordRepositoryPreviewVerificationParams struct {
+	Proof        []byte
+	PreviewAppID pgtype.UUID
+	AccountID    pgtype.UUID
+	PreviewSlug  string
+	DeploymentID pgtype.UUID
+	CommitSha    string
+	ParentAppID  pgtype.UUID
+}
+
+func (q *Queries) RecordRepositoryPreviewVerification(ctx context.Context, db DBTX, arg RecordRepositoryPreviewVerificationParams) (int64, error) {
+	result, err := db.Exec(ctx, recordRepositoryPreviewVerification,
+		arg.Proof,
+		arg.PreviewAppID,
+		arg.AccountID,
+		arg.PreviewSlug,
+		arg.DeploymentID,
+		arg.CommitSha,
+		arg.ParentAppID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordRequestIDJournal = `-- name: RecordRequestIDJournal :one
 INSERT INTO request_id_journal (
     id, account_id, app_id, request_id, trace_id, received_at, expires_at
@@ -109796,24 +109950,26 @@ UPDATE gateway_traffic_runtime_observations SET reported_at = clock_timestamp(),
     security_revocation = $7::boolean,
     managed_http = $8::boolean,
     managed_circuit = $9::boolean,
-    edge_header_secrets_boot = CASE WHEN $10::boolean THEN boot_id END
-WHERE node_name = $11::text AND generation = $12::bigint AND boot_id = $13::uuid
+    edge_header_secrets_boot = CASE WHEN $10::boolean THEN boot_id END,
+    progressive_rollback_boot = CASE WHEN $11::boolean THEN boot_id END
+WHERE node_name = $12::text AND generation = $13::bigint AND boot_id = $14::uuid
 `
 
 type ReportGatewayTrafficRuntimeParams struct {
-	RetryEnabled       bool
-	RateCounterMode    string
-	RetryCounterMode   string
-	RetryBackendID     string
-	DeadlineSigning    bool
-	PolicySnapshot     bool
-	SecurityRevocation bool
-	ManagedHttp        bool
-	ManagedCircuit     bool
-	EdgeHeaderSecrets  bool
-	NodeName           string
-	Generation         int64
-	BootID             pgtype.UUID
+	RetryEnabled        bool
+	RateCounterMode     string
+	RetryCounterMode    string
+	RetryBackendID      string
+	DeadlineSigning     bool
+	PolicySnapshot      bool
+	SecurityRevocation  bool
+	ManagedHttp         bool
+	ManagedCircuit      bool
+	EdgeHeaderSecrets   bool
+	ProgressiveRollback bool
+	NodeName            string
+	Generation          int64
+	BootID              pgtype.UUID
 }
 
 func (q *Queries) ReportGatewayTrafficRuntime(ctx context.Context, db DBTX, arg ReportGatewayTrafficRuntimeParams) (int64, error) {
@@ -109828,6 +109984,7 @@ func (q *Queries) ReportGatewayTrafficRuntime(ctx context.Context, db DBTX, arg 
 		arg.ManagedHttp,
 		arg.ManagedCircuit,
 		arg.EdgeHeaderSecrets,
+		arg.ProgressiveRollback,
 		arg.NodeName,
 		arg.Generation,
 		arg.BootID,
@@ -113704,7 +113861,7 @@ func (q *Queries) RetainStagedProjectRelease(ctx context.Context, db DBTX, arg R
 
 const retainedLayerBytesWithClonePins = `-- name: RetainedLayerBytesWithClonePins :one
 WITH retained_deployments AS (
-    SELECT d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture FROM deployments d JOIN apps a ON a.id = d.app_id
+    SELECT d.id, d.app_id, d.build_id, d.image_digest, d.rootfs_path, d.rootfs_bytes, d.status, d.error, d.created_at, d.kind, d.source_path, d.source_bytes, d.handler, d.log_path, d.error_code, d.rootfs_key, d.source_url, d.commit_sha, d.override_entrypoint, d.override_cmd, d.override_env, d.override_env_secrets, d.override_port, d.override_healthcheck, d.sidecars, d.min_instances, d.scan_result, d.scan_status, d.scanned_at, d.override_liveness_probe, d.parked_reason, d.parked_at, d.traffic_percent, d.scope, d.secret_findings, d.secret_scanned_at, d.error_hint, d.error_why, d.error_fix, d.error_relevant_logs, d.stage_state, d.deployed_by_user_id, d.deployed_via, d.deployed_from_ip, d.pusher_login, d.reason, d.tag, d.deployed_by, d.pr_number, d.rollback_on_5xx, d.first_wake_at, d.first_5xx_window_ends_at, d.first_5xx_count, d.last_auto_rollback_at, d.last_auto_rollback_reason, d.liveness_restart_count, d.canary_preset, d.canary_step, d.canary_total_steps, d.canary_step_started_at, d.rollout_state, d.rollout_started_at, d.rollout_completed_at, d.rollout_aborted_at, d.rollout_aborted_reason, d.cancelled_at, d.cancelled_by_principal, d.cancel_reason, d.deleted_at, d.deleted_by_principal, d.priority, d.reordered_at, d.reordered_by_principal, d.canary_stages, d.snapshot_miss_count, d.snapshot_miss_last_at, d.snapshot_miss_backoff_until, d.workflows, d.source_root, d.full_rootfs_allow_auto, d.full_rootfs_override, d.source_sha256, d.api_hosting_receipt, d.inferred_profile, d.traffic_percent_explicit, d.revision, d.service_rollout_handoff, d.release_command, d.release_command_shell, d.disable_startup_cpu_boost, d.override_main_depends_on, d.override_readiness_probe, d.secret_reload_signal, d.github_source_ref, d.github_installation_id, d.environment_workload_runtime, d.serving_ended_at, d.runtime_upgrade_routing_token, d.environment_workload_held, d.rollback_prepared_at, d.rollout_decision, d.snapshot_recovery_generation, d.runtime_base, d.mail_failure_revision, d.mail_failed_at, d.mail_failure_account_id, d.mail_failure_account_revision, d.mail_failure_app_revision, d.mail_failure_success_revision, d.promoted_at, d.rollback_release_review, d.before_checkpoint_hook, d.build_registry_scope, d.commit_changes_intent, d.commit_changes_reconciled_at, d.commit_changes_attempt_at, d.route_production_serving_gaps, d.release_config_capture, d.history_insert_xid FROM deployments d JOIN apps a ON a.id = d.app_id
     WHERE d.app_id = $1::uuid AND a.status <> 'deleted'
       AND (d.deleted_at IS NULL
            OR EXISTS (SELECT 1 FROM environment_recovery_retained_deployments p WHERE p.deployment_id=d.id)

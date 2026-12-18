@@ -9,6 +9,8 @@ import (
 )
 
 type watchRolloutResult struct {
+	rolloutDecision *api.RolloutDecision
+	protected       bool
 	AppID           string                        `json:"app_id"`
 	Scope           string                        `json:"scope"`
 	ProjectID       string                        `json:"project_id,omitempty"`
@@ -146,6 +148,8 @@ func (m *management) readRolloutSnapshot(ctx context.Context, args waitArgs, inc
 		return out, invalid("invalid_response", "rollout identity changed during observation")
 	}
 	out.CheckedAt = time.Now().UTC()
+	out.protected = env.Protected || finalEnv.Protected
+	out.rolloutDecision = d.RolloutDecision
 	deriveRolloutWatch(&out, d)
 	return out, nil
 }

@@ -45,22 +45,24 @@ type Store interface {
 
 // Handler serves the agent routes.
 type Handler struct {
-	Store Store
+	Store            Store
+	WebSearchEnabled bool
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
-	Files storage.StorageBackend
-	Audit func(ctx context.Context, action, accountID string, fields map[string]any)
-	Log   *slog.Logger
+	Files       storage.StorageBackend
+	Audit       func(ctx context.Context, action, accountID string, fields map[string]any)
+	Log         *slog.Logger
+	ToolMetrics *ToolMetrics
 	// Agent callbacks (ADR-20261030125501 §3, callbacks.go). Callbacks signs
 	// tokens and Inbox publishes them; without both the callback routes
 	// answer capacity_unavailable. CallbackBaseURL is the public API origin
 	// callback URLs start with. AgentsEnabled reports whether the agents
-	// capability is on for an account: a callback for any other account is
-	// refused like an unknown route. Now is time.Now unless set.
+	// capability is on for an account. A lookup error must leave durable
+	// work pending for retry. Now is time.Now unless set.
 	Callbacks       *CallbackSigner
 	Inbox           CallbackInbox
 	CallbackBaseURL string
-	AgentsEnabled   func(ctx context.Context, accountID string) bool
+	AgentsEnabled   func(ctx context.Context, accountID string) (bool, error)
 	Now             func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.
@@ -71,6 +73,8 @@ type Handler struct {
 	// Sleeps holds gregale_sleep's wake-ups (ADR-20261030125501 §4,
 	// tools.go); without it the toolset routes answer capacity_unavailable.
 	Sleeps SleepSchedules
+	// SchedulesEnabled follows the retained realtime worker switch.
+	SchedulesEnabled func() bool
 	// RunCallbacks lists and settles finished gregale_run runs (run_tool.go);
 	// without it no apid delivers them.
 	RunCallbacks           RunCallbackStore
@@ -88,6 +92,9 @@ type Handler struct {
 	// GitHubSubscriptions holds gregale_github_subscribe's subscriptions
 	// (github_subscribe_tool.go); nil leaves the tool unavailable.
 	GitHubSubscriptions GitHubSubscriptionStore
+	// EventSubscriptions persists thread-scoped platform and webhook subscriptions.
+	EventSubscriptions EventSubscriptionStore
+	WorkQueues         WorkQueueStore
 	// Browse admits gregale_browse's browser tasks (browse_tool.go) and
 	// SandboxTasks lists and settles the ended ones; without Browse the
 	// tool answers that browser sandboxes are off.
@@ -155,7 +162,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, prob)
 		return
 	}
-	spec, prob := versionSpec(body.AgentVersionSpec, acct.Plan)
+	spec, prob := h.versionSpec(body.AgentVersionSpec, acct.Plan)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -219,7 +226,7 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	if !httpkit.DecodeJSONLimit(w, r, &body, api.AgentRequestMaxBytes) {
 		return
 	}
-	spec, prob := versionSpec(body, acct.Plan)
+	spec, prob := h.versionSpec(body, acct.Plan)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -428,6 +435,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	switch {
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
+	case errors.Is(err, agentstore.ErrSearchIntegration):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Search integration not usable",
+			"web.search must name an enabled search integration of this account with the required route, budget and credential")
 	case errors.As(err, &integration):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Model integration not usable",
 			fmt.Sprintf("integrations.%s must name an enabled customer %s AI integration of the account", integration.Provider, integration.Provider))

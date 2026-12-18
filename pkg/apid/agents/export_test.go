@@ -2,6 +2,10 @@ package agents
 
 import "fmt"
 
+func (h *Handler) HasToolHandler(name string) bool {
+	return h.toolHandler(name) != nil
+}
+
 // RunSandboxActionCallbacks is the action delivery loop, for its test.
 var RunSandboxActionCallbacks = (*Handler).runSandboxActionCallbacks
 

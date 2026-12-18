@@ -145,13 +145,69 @@ Each invite carries a random token (stored hashed, valid
 
 1. Schema (members, plan `max_members`, key and identity `member_id`,
    member usage days), limits, state store with Mem/Pg contract tests.
+   Built: migrations `20261218143450100`–`500`, `api.ConsumerTeam*` in
+   `pkg/api/limits.go`, `state.APIConsumerTeamStore`
+   (`pkg/state/api_consumer_members.go`). The store creates the owner row
+   lazily inside the first invite, retires expired invites before counting
+   seats, and stores only the invite token's hash. Clone copies of keys do
+   not carry `member_id`, because members are not cloned.
 2. apid: plan `--members`, consumer team API, invites, join page for key
    apps, hosted team page, CLI.
+   Built: `pkg/apid/consumerteam` (consumer API `/v1/consumer-team/APP/…`,
+   join at `/v1/consumer-signup/APP/join`, hosted page at
+   `/v1/consumer-signup/APP/team`), `gregale api consumer plan-update
+   --members N` for the seller, and `gregale mcp server team
+   list|invite|remove|role|cap|transfer|usage` for members, next to the
+   other consumer-key verbs under `mcp server` instead of the `consumer
+   team` the Surfaces section names. A plan change that leaves the team with
+   more seats than the plan allows is refused on all three paths (seller
+   assignment, upgrade page, billing self-service). A member's first key
+   takes the sign-up key scopes, or on an API without self-serve sign-up the
+   owner's key scopes without `admin` and `billing`. Members manage no keys
+   of their own yet: consumers have no key API today.
 3. Gateway attribution (`MemberID` on lookups and usage events), member
    usage rollup, member caps in admission, OAuth join on verified email.
+   Built: the key lookup returns the key's member, or for a member-less key
+   the consumer's owner member, so solo consumers (no team rows) carry no
+   member and cost no rollup write. OAuth enrollment answers the member
+   bound to the identity, else the owner (`EnrollOAuthConsumerResponse.
+   member_id`). Usage events carry `member_id` (`ConsumerUsageEvent` field
+   23); apid adds an applied event to the member's day after recording it,
+   so a redelivery is not counted twice and a failed rollup never fails the
+   bill. The plan policy carries the team's active members; a capped
+   member is admitted against `api_consumer_member_admissions` (migration
+   `20261218143450600`), locked after the consumer's and route's rows, and
+   a denial consumes nothing and crosses no team alert. The plan refusal's
+   upgrade link goes only to owners and admins; the member-cap 429 carries
+   none. The OAuth join runs inside enrollment: an invite found by the
+   verified address is accepted in the same transaction that links the
+   identity to the team (`APIConsumerIdentityLink.InviteMemberID`), which
+   closes the caller's own free consumer as `linked:<id>`. The OAuth path
+   has no response to put a `409 consumer_team_join_has_subscription` on,
+   so a caller whose own consumer is on a paid plan stays on it, the invite
+   stays pending, and apid audits `api_consumer.member_join_refused`. A
+   caller enrolled before the invite joins at the gateway's next OAuth
+   lookup, after its cached answer expires. Removing a member also deletes
+   the OAuth identity bound to them, in the same transaction as the key
+   revocation, so they lose the team within the gateway's 15 s OAuth cache
+   and their next sign-in enrolls on their own.
 4. Invite email (needs ADR-20261209184217 §5), webhooks, docs, journey
    (`tests/journeys`: invite, join, member key call, member cap 429,
    remove revokes key).
+   Built: the invite is emailed when the seller turned consumer email on
+   and the server status is released (ADR-20261209184217 §5); the answer's
+   `emailed` says whether it was sent, and `join_url` is always there. The
+   invite email has no unsubscribe link and does not count against the
+   server's daily email limit: a person on the team asked for this one
+   message, and the invite rate (`api.ConsumerTeamInvitesPerHour`) bounds
+   it. A failed send is logged and leaves the invite valid.
+   `consumer.member_joined` is enqueued in the transaction that activates
+   the member (key join and OAuth join), `consumer.member_removed` in the
+   one that removes a joined member; a withdrawn invite sends nothing. The
+   source id is the member id, so each fires once per member. Migrations
+   `20261218143450700`–`900` widen the outbox event CHECK in three steps.
+   `consumer.usage_threshold` carries `member_id` for a team member's call
+   (not stored on the alert row). Journey `TestConsumerTeams`.
 
 ## Compatibility
 

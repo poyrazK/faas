@@ -177,7 +177,7 @@ func (s *server) sandboxSuiteCurrentRelease(ctx context.Context, run state.APISa
 
 func (s *server) sandboxSuiteEntitled(ctx context.Context, acct state.Account, app state.App) (bool, error) {
 	limits, _ := api.ManagedPostgresLimitsFor(acct.Plan)
-	if acct.Plan.ConsumerKeysPerApp() == 0 || managedPostgresNotInPlan(acct.Plan) || !limits.DevelopmentAllowed {
+	if !acct.Plan.APIProductsAllowed() || managedPostgresNotInPlan(acct.Plan) || !limits.DevelopmentAllowed {
 		return false, nil
 	}
 	if app.OrgID == "" {

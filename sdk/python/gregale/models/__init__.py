@@ -46,6 +46,9 @@ from .activity_actor_response import ActivityActorResponse
 from .activity_actor_response_type import ActivityActorResponseType
 from .activity_resource_response import ActivityResourceResponse
 from .add_org_owner_request import AddOrgOwnerRequest
+from .admit_data_api_shared_budget_body import AdmitDataAPISharedBudgetBody
+from .admit_data_api_shared_budget_body_version import AdmitDataAPISharedBudgetBodyVersion
+from .admit_data_api_shared_budget_response_200 import AdmitDataAPISharedBudgetResponse200
 from .advance_canary_request import AdvanceCanaryRequest
 from .advance_deployment_canary_response_202 import AdvanceDeploymentCanaryResponse202
 from .advance_stored_workflow_live_suite_request import AdvanceStoredWorkflowLiveSuiteRequest
@@ -130,6 +133,8 @@ from .analytics_export_event import AnalyticsExportEvent
 from .analytics_export_event_flags import AnalyticsExportEventFlags
 from .analytics_export_event_properties import AnalyticsExportEventProperties
 from .analytics_export_event_source import AnalyticsExportEventSource
+from .api_consumer_member_webhook_payload import APIConsumerMemberWebhookPayload
+from .api_consumer_member_webhook_payload_role import APIConsumerMemberWebhookPayloadRole
 from .api_key_export_response import APIKeyExportResponse
 from .api_key_export_response_scopes_item import APIKeyExportResponseScopesItem
 from .api_key_response import APIKeyResponse
@@ -316,6 +321,12 @@ from .app_response_visibility import AppResponseVisibility
 from .app_response_workload_class import AppResponseWorkloadClass
 from .app_restart_not_running_response import AppRestartNotRunningResponse
 from .app_restart_response import AppRestartResponse
+from .app_rollback_protection import AppRollbackProtection
+from .app_rollback_protection_request import AppRollbackProtectionRequest
+from .app_rollback_target import AppRollbackTarget
+from .app_rollback_targets import AppRollbackTargets
+from .app_rollback_undo_preview import AppRollbackUndoPreview
+from .app_rollback_undo_request import AppRollbackUndoRequest
 from .app_scaling_receipt import AppScalingReceipt
 from .app_scaling_settings import AppScalingSettings
 from .app_scaling_snapshot import AppScalingSnapshot
@@ -605,6 +616,14 @@ from .consumer_credential_status import ConsumerCredentialStatus
 from .consumer_credentials_response import ConsumerCredentialsResponse
 from .consumer_identity import ConsumerIdentity
 from .consumer_identity_list_response import ConsumerIdentityListResponse
+from .consumer_team_member import ConsumerTeamMember
+from .consumer_team_member_role import ConsumerTeamMemberRole
+from .consumer_team_member_status import ConsumerTeamMemberStatus
+from .consumer_team_response import ConsumerTeamResponse
+from .consumer_team_response_your_role import ConsumerTeamResponseYourRole
+from .consumer_team_usage_member import ConsumerTeamUsageMember
+from .consumer_team_usage_member_role import ConsumerTeamUsageMemberRole
+from .consumer_team_usage_response import ConsumerTeamUsageResponse
 from .container_options import ContainerOptions
 from .control_project_release_action import ControlProjectReleaseAction
 from .control_workflow_recovery_policy_request import ControlWorkflowRecoveryPolicyRequest
@@ -650,6 +669,9 @@ from .create_binding_verification_run_request_service_targets import CreateBindi
 from .create_cors_preset_request import CreateCorsPresetRequest
 from .create_cron_request import CreateCronRequest
 from .create_custom_domain_request import CreateCustomDomainRequest
+from .create_data_api_contract_task_output import CreateDataAPIContractTaskOutput
+from .create_data_api_contract_task_request import CreateDataAPIContractTaskRequest
+from .create_data_api_contract_task_request_kind import CreateDataAPIContractTaskRequestKind
 from .create_data_api_inspection_request import CreateDataAPIInspectionRequest
 from .create_database_switch_request import CreateDatabaseSwitchRequest
 from .create_deploy_token_request import CreateDeployTokenRequest
@@ -727,6 +749,7 @@ from .create_org_api_key_request_role import CreateOrgAPIKeyRequestRole
 from .create_org_api_key_request_scopes_item import CreateOrgAPIKeyRequestScopesItem
 from .create_org_object_bucket_body import CreateOrgObjectBucketBody
 from .create_org_request import CreateOrgRequest
+from .create_outbound_ai_access_token_request import CreateOutboundAIAccessTokenRequest
 from .create_outbound_ai_evaluation_request import CreateOutboundAIEvaluationRequest
 from .create_outbound_ai_prompt_evaluation_request import CreateOutboundAIPromptEvaluationRequest
 from .create_outbound_ai_prompt_evaluation_request_cases_item import CreateOutboundAIPromptEvaluationRequestCasesItem
@@ -739,11 +762,14 @@ from .create_outbound_integration_request import CreateOutboundIntegrationReques
 from .create_outbound_integration_request_ai_provider import CreateOutboundIntegrationRequestAiProvider
 from .create_outbound_integration_request_allowed_methods_item import CreateOutboundIntegrationRequestAllowedMethodsItem
 from .create_preview_request import CreatePreviewRequest
+from .create_route_split_request import CreateRouteSplitRequest
+from .create_route_split_request_kind import CreateRouteSplitRequestKind
 from .create_scenario_objects_request import CreateScenarioObjectsRequest
 from .create_scenario_postgres_request import CreateScenarioPostgresRequest
 from .create_secret_group_link_request import CreateSecretGroupLinkRequest
 from .create_secret_group_request import CreateSecretGroupRequest
 from .create_workflow_callback_webhook_binding_request import CreateWorkflowCallbackWebhookBindingRequest
+from .created_outbound_ai_access_token import CreatedOutboundAIAccessToken
 from .cron_response import CronResponse
 from .cron_response_kind import CronResponseKind
 from .cron_response_suspended_reason import CronResponseSuspendedReason
@@ -762,19 +788,73 @@ from .custom_stage import CustomStage
 from .daily_usage_list_response import DailyUsageListResponse
 from .daily_usage_point import DailyUsagePoint
 from .daily_usage_response import DailyUsageResponse
+from .data_api_access_config import DataAPIAccessConfig
+from .data_api_access_config_version import DataAPIAccessConfigVersion
+from .data_api_change_event import DataAPIChangeEvent
+from .data_api_change_event_batch import DataAPIChangeEventBatch
+from .data_api_change_event_batch_response import DataAPIChangeEventBatchResponse
+from .data_api_change_event_batch_version import DataAPIChangeEventBatchVersion
+from .data_api_change_hook_report import DataAPIChangeHookReport
+from .data_api_change_hook_report_publishing import DataAPIChangeHookReportPublishing
+from .data_api_change_hook_report_version import DataAPIChangeHookReportVersion
+from .data_api_change_hook_status import DataAPIChangeHookStatus
+from .data_api_change_hook_status_publishing import DataAPIChangeHookStatusPublishing
 from .data_api_change_webhook_payload import DataAPIChangeWebhookPayload
 from .data_api_change_webhook_test_request import DataAPIChangeWebhookTestRequest
 from .data_api_change_webhook_test_request_op import DataAPIChangeWebhookTestRequestOp
+from .data_api_connection_budgets import DataAPIConnectionBudgets
+from .data_api_connection_budgets_state import DataAPIConnectionBudgetsState
+from .data_api_connection_budgets_version import DataAPIConnectionBudgetsVersion
+from .data_api_embedding_report import DataAPIEmbeddingReport
+from .data_api_embedding_report_version import DataAPIEmbeddingReportVersion
+from .data_api_embedding_status import DataAPIEmbeddingStatus
+from .data_api_embedding_table_report import DataAPIEmbeddingTableReport
 from .data_api_inspection_response import DataAPIInspectionResponse
 from .data_api_inspection_response_binding_identity import DataAPIInspectionResponseBindingIdentity
 from .data_api_inspection_response_binding_identity_status import DataAPIInspectionResponseBindingIdentityStatus
 from .data_api_inspection_response_observation import DataAPIInspectionResponseObservation
 from .data_api_inspection_response_task_status import DataAPIInspectionResponseTaskStatus
+from .data_api_runtime import DataAPIRuntime
+from .data_api_runtime_connection_report import DataAPIRuntimeConnectionReport
+from .data_api_runtime_connection_report_runtime_model import DataAPIRuntimeConnectionReportRuntimeModel
+from .data_api_runtime_connection_report_state import DataAPIRuntimeConnectionReportState
+from .data_api_runtime_connection_report_version import DataAPIRuntimeConnectionReportVersion
+from .data_api_server_key import DataAPIServerKey
+from .data_api_server_key_permission_set import DataAPIServerKeyPermissionSet
+from .data_api_server_key_permission_set_access import DataAPIServerKeyPermissionSetAccess
+from .data_api_server_key_slot import DataAPIServerKeySlot
 from .data_api_signed_link import DataAPISignedLink
+from .data_api_status import DataAPIStatus
+from .data_api_status_runtime_reports import DataAPIStatusRuntimeReports
+from .data_api_usage import DataAPIUsage
+from .data_api_usage_bucket import DataAPIUsageBucket
+from .data_api_usage_counts import DataAPIUsageCounts
+from .data_api_usage_granularity import DataAPIUsageGranularity
+from .data_api_usage_hour import DataAPIUsageHour
+from .data_api_usage_month_to_date import DataAPIUsageMonthToDate
+from .data_api_usage_report import DataAPIUsageReport
+from .data_api_usage_report_response import DataAPIUsageReportResponse
+from .data_api_usage_report_version import DataAPIUsageReportVersion
+from .data_api_user_auth import DataAPIUserAuth
+from .data_apimcp_agent_scope import DataAPIMCPAgentScope
+from .data_apimcp_agent_scope_request import DataAPIMCPAgentScopeRequest
+from .data_apimcp_agents_mode_request import DataAPIMCPAgentsModeRequest
+from .data_apimcp_agents_mode_request_mode import DataAPIMCPAgentsModeRequestMode
+from .data_apimcp_agents_response import DataAPIMCPAgentsResponse
+from .data_apimcp_agents_response_mode import DataAPIMCPAgentsResponseMode
+from .data_apimcp_request import DataAPIMCPRequest
+from .data_apimcp_request_operation import DataAPIMCPRequestOperation
+from .data_apimcp_response import DataAPIMCPResponse
+from .data_apimcp_settings_request import DataAPIMCPSettingsRequest
+from .data_apimcp_settings_response import DataAPIMCPSettingsResponse
 from .database_switch import DatabaseSwitch
 from .database_switch_drain import DatabaseSwitchDrain
+from .database_switch_health_policy import DatabaseSwitchHealthPolicy
 from .database_switch_list import DatabaseSwitchList
 from .database_switch_phase import DatabaseSwitchPhase
+from .database_switch_probe import DatabaseSwitchProbe
+from .database_switch_verification import DatabaseSwitchVerification
+from .database_switch_verification_run import DatabaseSwitchVerificationRun
 from .debug_compare_before_after import DebugCompareBeforeAfter
 from .debug_compare_before_after_source import DebugCompareBeforeAfterSource
 from .debug_compare_response import DebugCompareResponse
@@ -931,6 +1011,10 @@ from .deployment_stage_history_entry_name import DeploymentStageHistoryEntryName
 from .deployment_stage_history_entry_status import DeploymentStageHistoryEntryStatus
 from .deployment_stage_state import DeploymentStageState
 from .deployment_stage_state_current import DeploymentStageStateCurrent
+from .deployment_stage_state_first_git_production_activation import DeploymentStageStateFirstGitProductionActivation
+from .deployment_stage_state_first_git_production_activation_status import (
+    DeploymentStageStateFirstGitProductionActivationStatus,
+)
 from .deployment_stage_state_preview_fix_publication import DeploymentStageStatePreviewFixPublication
 from .deployment_stage_state_preview_route_publications import DeploymentStageStatePreviewRoutePublications
 from .deployment_stage_state_preview_route_publications_additional_property import (
@@ -1314,10 +1398,25 @@ from .fire_cron_request_response import FireCronRequestResponse
 from .fire_cron_request_response_status import FireCronRequestResponseStatus
 from .fire_cron_response import FireCronResponse
 from .fire_cron_response_status import FireCronResponseStatus
+from .first_git_preview import FirstGitPreview
+from .first_git_preview_operation import FirstGitPreviewOperation
+from .first_git_preview_plan_request import FirstGitPreviewPlanRequest
+from .first_git_preview_quota import FirstGitPreviewQuota
+from .first_git_preview_secret_entry import FirstGitPreviewSecretEntry
+from .first_git_preview_secret_entry_scope import FirstGitPreviewSecretEntryScope
+from .first_git_preview_visibility import FirstGitPreviewVisibility
+from .first_git_production_activation import FirstGitProductionActivation
+from .first_git_production_activation_visibility import FirstGitProductionActivationVisibility
+from .first_git_production_stage import FirstGitProductionStage
+from .first_git_production_stage_scope import FirstGitProductionStageScope
+from .first_git_production_tracking import FirstGitProductionTracking
+from .first_git_production_tracking_status import FirstGitProductionTrackingStatus
+from .first_git_tracking_request import FirstGitTrackingRequest
 from .gdpr_audit_export_response import GdprAuditExportResponse
 from .gdpr_audit_export_response_action import GdprAuditExportResponseAction
 from .gdpr_audit_export_response_data import GdprAuditExportResponseData
 from .gdpr_audit_export_response_source import GdprAuditExportResponseSource
+from .get_app_data_api_usage_granularity import GetAppDataAPIUsageGranularity
 from .get_app_edge_protection_range import GetAppEdgeProtectionRange
 from .get_app_execution_path_history_method import GetAppExecutionPathHistoryMethod
 from .get_app_log_drain_analytics_window import GetAppLogDrainAnalyticsWindow
@@ -1334,6 +1433,7 @@ from .get_app_wake_timeline_pagination import GetAppWakeTimelinePagination
 from .get_apps_metrics_range import GetAppsMetricsRange
 from .get_build_sbom_response_200 import GetBuildSbomResponse200
 from .get_builds_status import GetBuildsStatus
+from .get_data_api_contract_task_output import GetDataAPIContractTaskOutput
 from .get_edge_rule_stats_window import GetEdgeRuleStatsWindow
 from .get_edge_waf_emergency_window import GetEdgeWAFEmergencyWindow
 from .get_financial_costs_by import GetFinancialCostsBy
@@ -1379,6 +1479,7 @@ from .git_hub_production_smoke_report import GitHubProductionSmokeReport
 from .git_hub_production_smoke_report_status import GitHubProductionSmokeReportStatus
 from .git_hub_push_actions_run import GitHubPushActionsRun
 from .git_hub_push_failed_job import GitHubPushFailedJob
+from .git_hub_push_production import GitHubPushProduction
 from .git_hub_push_release import GitHubPushRelease
 from .git_hub_push_release_check import GitHubPushReleaseCheck
 from .git_hub_push_run_failure import GitHubPushRunFailure
@@ -1424,6 +1525,9 @@ from .instance_response_lifecycle_failure_reason_type_2_type_1 import InstanceRe
 from .instance_response_lifecycle_failure_reason_type_3_type_1 import InstanceResponseLifecycleFailureReasonType3Type1
 from .invitation_list_response import InvitationListResponse
 from .invitation_with_token_response import InvitationWithTokenResponse
+from .invite_consumer_team_member_request import InviteConsumerTeamMemberRequest
+from .invite_consumer_team_member_request_role import InviteConsumerTeamMemberRequestRole
+from .invite_consumer_team_member_response import InviteConsumerTeamMemberResponse
 from .invite_member_request import InviteMemberRequest
 from .invite_member_request_role import InviteMemberRequestRole
 from .invocation import Invocation
@@ -1591,6 +1695,7 @@ from .list_account_workflow_readiness_follow_ups_impact_priority import (
 from .list_account_workflow_readiness_follow_ups_sort import ListAccountWorkflowReadinessFollowUpsSort
 from .list_account_workflow_readiness_follow_ups_view import ListAccountWorkflowReadinessFollowUpsView
 from .list_account_workflow_readiness_queue_requirement import ListAccountWorkflowReadinessQueueRequirement
+from .list_app_deployments_status import ListAppDeploymentsStatus
 from .list_app_release_performance_snapshots_view import ListAppReleasePerformanceSnapshotsView
 from .list_audit_events_response import ListAuditEventsResponse
 from .list_audit_log_response import ListAuditLogResponse
@@ -2604,6 +2709,8 @@ from .org_response_status import OrgResponseStatus
 from .org_security_policy import OrgSecurityPolicy
 from .org_with_role import OrgWithRole
 from .org_with_role_role import OrgWithRoleRole
+from .outbound_ai_access_token import OutboundAIAccessToken
+from .outbound_ai_access_token_list import OutboundAIAccessTokenList
 from .outbound_ai_budget_alert import OutboundAIBudgetAlert
 from .outbound_ai_budget_alert_budget import OutboundAIBudgetAlertBudget
 from .outbound_ai_budget_alert_list import OutboundAIBudgetAlertList
@@ -3124,6 +3231,9 @@ from .public_status_update import PublicStatusUpdate
 from .public_status_update_components_item import PublicStatusUpdateComponentsItem
 from .public_status_update_impact import PublicStatusUpdateImpact
 from .public_status_update_state import PublicStatusUpdateState
+from .publish_event_batch_result import PublishEventBatchResult
+from .publish_event_batch_result_status import PublishEventBatchResultStatus
+from .publish_event_response import PublishEventResponse
 from .publish_issue_source_maps_request import PublishIssueSourceMapsRequest
 from .publish_managed_realtime_channel_delivery import PublishManagedRealtimeChannelDelivery
 from .publish_stored_workflow_request import PublishStoredWorkflowRequest
@@ -3420,6 +3530,7 @@ from .release_timeline_event_kind import ReleaseTimelineEventKind
 from .release_timeline_phase import ReleaseTimelinePhase
 from .release_traffic_deployment import ReleaseTrafficDeployment
 from .release_traffic_snapshot import ReleaseTrafficSnapshot
+from .remove_consumer_team_member_response import RemoveConsumerTeamMemberResponse
 from .rename_app_request import RenameAppRequest
 from .reorder_deployment_body import ReorderDeploymentBody
 from .reorder_deployment_response_200 import ReorderDeploymentResponse200
@@ -3484,13 +3595,23 @@ from .review_binding_verification_request_service_targets import ReviewBindingVe
 from .rollback_cache_status import RollbackCacheStatus
 from .rollback_cache_status_first_hit_state import RollbackCacheStatusFirstHitState
 from .rollback_cache_status_status import RollbackCacheStatusStatus
+from .rollback_comparison_metrics import RollbackComparisonMetrics
+from .rollback_comparison_window import RollbackComparisonWindow
 from .rollback_crossed_release import RollbackCrossedRelease
 from .rollback_database_restore_preview import RollbackDatabaseRestorePreview
 from .rollback_edge_rules_request import RollbackEdgeRulesRequest
+from .rollback_health_recheck_request import RollbackHealthRecheckRequest
+from .rollback_live_traffic import RollbackLiveTraffic
 from .rollback_operation import RollbackOperation
 from .rollback_operation_status import RollbackOperationStatus
 from .rollback_operation_trigger import RollbackOperationTrigger
+from .rollback_pre_cutover_health import RollbackPreCutoverHealth
+from .rollback_regression_guard import RollbackRegressionGuard
 from .rollback_request import RollbackRequest
+from .rollback_route_comparison import RollbackRouteComparison
+from .rollback_routing import RollbackRouting
+from .rollback_stage import RollbackStage
+from .rollback_stage_comparison import RollbackStageComparison
 from .rollout_aborted_webhook_payload import RolloutAbortedWebhookPayload
 from .rollout_aborted_webhook_payload_rollout_state import RolloutAbortedWebhookPayloadRolloutState
 from .rollout_completed_webhook_payload import RolloutCompletedWebhookPayload
@@ -3565,7 +3686,15 @@ from .route_monitor_customer_impact_group_by import RouteMonitorCustomerImpactGr
 from .route_monitor_webhook_escalation import RouteMonitorWebhookEscalation
 from .route_monitor_webhook_payload import RouteMonitorWebhookPayload
 from .route_monitor_webhook_payload_status import RouteMonitorWebhookPayloadStatus
+from .route_resource_attribution import RouteResourceAttribution
+from .route_resource_split import RouteResourceSplit
+from .route_resource_split_kind import RouteResourceSplitKind
+from .route_resources_response import RouteResourcesResponse
 from .route_row import RouteRow
+from .route_split import RouteSplit
+from .route_split_kind import RouteSplitKind
+from .route_split_phase import RouteSplitPhase
+from .route_splits_response import RouteSplitsResponse
 from .run_budget_kind import RunBudgetKind
 from .run_budget_refusal import RunBudgetRefusal
 from .run_budget_refusal_metric import RunBudgetRefusalMetric
@@ -3597,6 +3726,8 @@ from .safe_apply_project_project_progressive import SafeApplyProjectProjectProgr
 from .safe_apply_project_project_release_mode import SafeApplyProjectProjectReleaseMode
 from .safe_apply_project_project_stabilization import SafeApplyProjectProjectStabilization
 from .safe_apply_project_project_worker_health import SafeApplyProjectProjectWorkerHealth
+from .sandbox_usage_summary_response import SandboxUsageSummaryResponse
+from .sandbox_usage_summary_response_billing_mode import SandboxUsageSummaryResponseBillingMode
 from .save_release_performance_snapshot_request import SaveReleasePerformanceSnapshotRequest
 from .save_stored_workflow_draft_request import SaveStoredWorkflowDraftRequest
 from .save_stored_workflow_live_suite_request import SaveStoredWorkflowLiveSuiteRequest
@@ -4023,6 +4154,7 @@ from .traffic_runtime_status import TrafficRuntimeStatus
 from .traffic_runtime_status_enforcement_status import TrafficRuntimeStatusEnforcementStatus
 from .traffic_runtime_status_scope import TrafficRuntimeStatusScope
 from .traffic_runtime_status_state import TrafficRuntimeStatusState
+from .transfer_consumer_team_request import TransferConsumerTeamRequest
 from .transfer_ownership_request import TransferOwnershipRequest
 from .trigger_kind import TriggerKind
 from .ulimit import Ulimit
@@ -4083,6 +4215,8 @@ from .update_app_webhook_request import UpdateAppWebhookRequest
 from .update_app_webhook_request_delivery_format import UpdateAppWebhookRequestDeliveryFormat
 from .update_app_webhook_request_event_filter_item import UpdateAppWebhookRequestEventFilterItem
 from .update_app_webhook_request_retry_policy import UpdateAppWebhookRequestRetryPolicy
+from .update_consumer_team_member_request import UpdateConsumerTeamMemberRequest
+from .update_consumer_team_member_request_role import UpdateConsumerTeamMemberRequestRole
 from .update_cors_preset_request import UpdateCorsPresetRequest
 from .update_cron_request import UpdateCronRequest
 from .update_deployment_min_instances_body import UpdateDeploymentMinInstancesBody
@@ -4128,6 +4262,7 @@ from .upload_start_request import UploadStartRequest
 from .upload_start_response import UploadStartResponse
 from .usage_export_response import UsageExportResponse
 from .usage_response import UsageResponse
+from .usage_response_kind import UsageResponseKind
 from .usage_summary_response import UsageSummaryResponse
 from .usage_summary_response_egress_billing_mode import UsageSummaryResponseEgressBillingMode
 from .validate_stored_workflow_request import ValidateStoredWorkflowRequest
@@ -4435,6 +4570,9 @@ __all__ = (
     "ActivityActorResponseType",
     "ActivityResourceResponse",
     "AddOrgOwnerRequest",
+    "AdmitDataAPISharedBudgetBody",
+    "AdmitDataAPISharedBudgetBodyVersion",
+    "AdmitDataAPISharedBudgetResponse200",
     "AdvanceCanaryRequest",
     "AdvanceDeploymentCanaryResponse202",
     "AdvanceStoredWorkflowLiveSuiteRequest",
@@ -4519,6 +4657,8 @@ __all__ = (
     "AnalyticsExportEventFlags",
     "AnalyticsExportEventProperties",
     "AnalyticsExportEventSource",
+    "APIConsumerMemberWebhookPayload",
+    "APIConsumerMemberWebhookPayloadRole",
     "APIKeyExportResponse",
     "APIKeyExportResponseScopesItem",
     "APIKeyResponse",
@@ -4711,6 +4851,12 @@ __all__ = (
     "AppResponseWorkloadClass",
     "AppRestartNotRunningResponse",
     "AppRestartResponse",
+    "AppRollbackProtection",
+    "AppRollbackProtectionRequest",
+    "AppRollbackTarget",
+    "AppRollbackTargets",
+    "AppRollbackUndoPreview",
+    "AppRollbackUndoRequest",
     "AppScalingReceipt",
     "AppScalingSettings",
     "AppScalingSnapshot",
@@ -4992,6 +5138,14 @@ __all__ = (
     "ConsumerCredentialStatus",
     "ConsumerIdentity",
     "ConsumerIdentityListResponse",
+    "ConsumerTeamMember",
+    "ConsumerTeamMemberRole",
+    "ConsumerTeamMemberStatus",
+    "ConsumerTeamResponse",
+    "ConsumerTeamResponseYourRole",
+    "ConsumerTeamUsageMember",
+    "ConsumerTeamUsageMemberRole",
+    "ConsumerTeamUsageResponse",
     "ContainerOptions",
     "ControlProjectReleaseAction",
     "ControlWorkflowRecoveryPolicyRequest",
@@ -5035,6 +5189,9 @@ __all__ = (
     "CreateCorsPresetRequest",
     "CreateCronRequest",
     "CreateCustomDomainRequest",
+    "CreateDataAPIContractTaskOutput",
+    "CreateDataAPIContractTaskRequest",
+    "CreateDataAPIContractTaskRequestKind",
     "CreateDataAPIInspectionRequest",
     "CreateDatabaseSwitchRequest",
     "CreateDeploymentFilesBody",
@@ -5051,6 +5208,7 @@ __all__ = (
     "CreateDeploymentRequestTagType3Type1",
     "CreateDeployTokenRequest",
     "CreateDeployTokenRequestScopesItem",
+    "CreatedOutboundAIAccessToken",
     "CreateEdgeRuleListRequest",
     "CreateEdgeRuleListRequestKind",
     "CreateEdgeRuleRequest",
@@ -5104,6 +5262,7 @@ __all__ = (
     "CreateOrgAPIKeyRequestScopesItem",
     "CreateOrgObjectBucketBody",
     "CreateOrgRequest",
+    "CreateOutboundAIAccessTokenRequest",
     "CreateOutboundAIEvaluationRequest",
     "CreateOutboundAIPromptEvaluationRequest",
     "CreateOutboundAIPromptEvaluationRequestCasesItem",
@@ -5116,6 +5275,8 @@ __all__ = (
     "CreateOutboundIntegrationRequestAiProvider",
     "CreateOutboundIntegrationRequestAllowedMethodsItem",
     "CreatePreviewRequest",
+    "CreateRouteSplitRequest",
+    "CreateRouteSplitRequestKind",
     "CreateScenarioObjectsRequest",
     "CreateScenarioPostgresRequest",
     "CreateSecretGroupLinkRequest",
@@ -5139,19 +5300,73 @@ __all__ = (
     "DailyUsageListResponse",
     "DailyUsagePoint",
     "DailyUsageResponse",
+    "DataAPIAccessConfig",
+    "DataAPIAccessConfigVersion",
+    "DataAPIChangeEvent",
+    "DataAPIChangeEventBatch",
+    "DataAPIChangeEventBatchResponse",
+    "DataAPIChangeEventBatchVersion",
+    "DataAPIChangeHookReport",
+    "DataAPIChangeHookReportPublishing",
+    "DataAPIChangeHookReportVersion",
+    "DataAPIChangeHookStatus",
+    "DataAPIChangeHookStatusPublishing",
     "DataAPIChangeWebhookPayload",
     "DataAPIChangeWebhookTestRequest",
     "DataAPIChangeWebhookTestRequestOp",
+    "DataAPIConnectionBudgets",
+    "DataAPIConnectionBudgetsState",
+    "DataAPIConnectionBudgetsVersion",
+    "DataAPIEmbeddingReport",
+    "DataAPIEmbeddingReportVersion",
+    "DataAPIEmbeddingStatus",
+    "DataAPIEmbeddingTableReport",
     "DataAPIInspectionResponse",
     "DataAPIInspectionResponseBindingIdentity",
     "DataAPIInspectionResponseBindingIdentityStatus",
     "DataAPIInspectionResponseObservation",
     "DataAPIInspectionResponseTaskStatus",
+    "DataAPIMCPAgentScope",
+    "DataAPIMCPAgentScopeRequest",
+    "DataAPIMCPAgentsModeRequest",
+    "DataAPIMCPAgentsModeRequestMode",
+    "DataAPIMCPAgentsResponse",
+    "DataAPIMCPAgentsResponseMode",
+    "DataAPIMCPRequest",
+    "DataAPIMCPRequestOperation",
+    "DataAPIMCPResponse",
+    "DataAPIMCPSettingsRequest",
+    "DataAPIMCPSettingsResponse",
+    "DataAPIRuntime",
+    "DataAPIRuntimeConnectionReport",
+    "DataAPIRuntimeConnectionReportRuntimeModel",
+    "DataAPIRuntimeConnectionReportState",
+    "DataAPIRuntimeConnectionReportVersion",
+    "DataAPIServerKey",
+    "DataAPIServerKeyPermissionSet",
+    "DataAPIServerKeyPermissionSetAccess",
+    "DataAPIServerKeySlot",
     "DataAPISignedLink",
+    "DataAPIStatus",
+    "DataAPIStatusRuntimeReports",
+    "DataAPIUsage",
+    "DataAPIUsageBucket",
+    "DataAPIUsageCounts",
+    "DataAPIUsageGranularity",
+    "DataAPIUsageHour",
+    "DataAPIUsageMonthToDate",
+    "DataAPIUsageReport",
+    "DataAPIUsageReportResponse",
+    "DataAPIUsageReportVersion",
+    "DataAPIUserAuth",
     "DatabaseSwitch",
     "DatabaseSwitchDrain",
+    "DatabaseSwitchHealthPolicy",
     "DatabaseSwitchList",
     "DatabaseSwitchPhase",
+    "DatabaseSwitchProbe",
+    "DatabaseSwitchVerification",
+    "DatabaseSwitchVerificationRun",
     "DebugCompareBeforeAfter",
     "DebugCompareBeforeAfterSource",
     "DebugCompareResponse",
@@ -5305,6 +5520,8 @@ __all__ = (
     "DeploymentStageHistoryEntryStatus",
     "DeploymentStageState",
     "DeploymentStageStateCurrent",
+    "DeploymentStageStateFirstGitProductionActivation",
+    "DeploymentStageStateFirstGitProductionActivationStatus",
     "DeploymentStageStatePreviewFixPublication",
     "DeploymentStageStatePreviewRoutePublications",
     "DeploymentStageStatePreviewRoutePublicationsAdditionalProperty",
@@ -5675,10 +5892,25 @@ __all__ = (
     "FireCronRequestResponseStatus",
     "FireCronResponse",
     "FireCronResponseStatus",
+    "FirstGitPreview",
+    "FirstGitPreviewOperation",
+    "FirstGitPreviewPlanRequest",
+    "FirstGitPreviewQuota",
+    "FirstGitPreviewSecretEntry",
+    "FirstGitPreviewSecretEntryScope",
+    "FirstGitPreviewVisibility",
+    "FirstGitProductionActivation",
+    "FirstGitProductionActivationVisibility",
+    "FirstGitProductionStage",
+    "FirstGitProductionStageScope",
+    "FirstGitProductionTracking",
+    "FirstGitProductionTrackingStatus",
+    "FirstGitTrackingRequest",
     "GdprAuditExportResponse",
     "GdprAuditExportResponseAction",
     "GdprAuditExportResponseData",
     "GdprAuditExportResponseSource",
+    "GetAppDataAPIUsageGranularity",
     "GetAppEdgeProtectionRange",
     "GetAppExecutionPathHistoryMethod",
     "GetAppLogDrainAnalyticsWindow",
@@ -5695,6 +5927,7 @@ __all__ = (
     "GetAppWakeTimelinePagination",
     "GetBuildSbomResponse200",
     "GetBuildsStatus",
+    "GetDataAPIContractTaskOutput",
     "GetEdgeRuleStatsWindow",
     "GetEdgeWAFEmergencyWindow",
     "GetFinancialCostsBy",
@@ -5738,6 +5971,7 @@ __all__ = (
     "GitHubProductionSmokeReportStatus",
     "GitHubPushActionsRun",
     "GitHubPushFailedJob",
+    "GitHubPushProduction",
     "GitHubPushRelease",
     "GitHubPushReleaseCheck",
     "GitHubPushRunFailure",
@@ -5783,6 +6017,9 @@ __all__ = (
     "InstanceResponseLifecycleFailureReasonType3Type1",
     "InvitationListResponse",
     "InvitationWithTokenResponse",
+    "InviteConsumerTeamMemberRequest",
+    "InviteConsumerTeamMemberRequestRole",
+    "InviteConsumerTeamMemberResponse",
     "InviteMemberRequest",
     "InviteMemberRequestRole",
     "Invocation",
@@ -5942,6 +6179,7 @@ __all__ = (
     "ListAccountWorkflowReadinessFollowUpsSort",
     "ListAccountWorkflowReadinessFollowUpsView",
     "ListAccountWorkflowReadinessQueueRequirement",
+    "ListAppDeploymentsStatus",
     "ListAppReleasePerformanceSnapshotsView",
     "ListAuditEventsResponse",
     "ListAuditLogResponse",
@@ -6835,6 +7073,8 @@ __all__ = (
     "OrgSecurityPolicy",
     "OrgWithRole",
     "OrgWithRoleRole",
+    "OutboundAIAccessToken",
+    "OutboundAIAccessTokenList",
     "OutboundAIBudgetAlert",
     "OutboundAIBudgetAlertBudget",
     "OutboundAIBudgetAlertList",
@@ -7339,6 +7579,9 @@ __all__ = (
     "PublicStatusUpdateComponentsItem",
     "PublicStatusUpdateImpact",
     "PublicStatusUpdateState",
+    "PublishEventBatchResult",
+    "PublishEventBatchResultStatus",
+    "PublishEventResponse",
     "PublishIssueSourceMapsRequest",
     "PublishManagedRealtimeChannelDelivery",
     "PublishStoredWorkflowRequest",
@@ -7607,6 +7850,7 @@ __all__ = (
     "ReleaseTimelinePhase",
     "ReleaseTrafficDeployment",
     "ReleaseTrafficSnapshot",
+    "RemoveConsumerTeamMemberResponse",
     "RenameAppRequest",
     "ReorderDeploymentBody",
     "ReorderDeploymentResponse200",
@@ -7669,13 +7913,23 @@ __all__ = (
     "RollbackCacheStatus",
     "RollbackCacheStatusFirstHitState",
     "RollbackCacheStatusStatus",
+    "RollbackComparisonMetrics",
+    "RollbackComparisonWindow",
     "RollbackCrossedRelease",
     "RollbackDatabaseRestorePreview",
     "RollbackEdgeRulesRequest",
+    "RollbackHealthRecheckRequest",
+    "RollbackLiveTraffic",
     "RollbackOperation",
     "RollbackOperationStatus",
     "RollbackOperationTrigger",
+    "RollbackPreCutoverHealth",
+    "RollbackRegressionGuard",
     "RollbackRequest",
+    "RollbackRouteComparison",
+    "RollbackRouting",
+    "RollbackStage",
+    "RollbackStageComparison",
     "RolloutAbortedWebhookPayload",
     "RolloutAbortedWebhookPayloadRolloutState",
     "RolloutCompletedWebhookPayload",
@@ -7742,7 +7996,15 @@ __all__ = (
     "RouteMonitorWebhookEscalation",
     "RouteMonitorWebhookPayload",
     "RouteMonitorWebhookPayloadStatus",
+    "RouteResourceAttribution",
+    "RouteResourceSplit",
+    "RouteResourceSplitKind",
+    "RouteResourcesResponse",
     "RouteRow",
+    "RouteSplit",
+    "RouteSplitKind",
+    "RouteSplitPhase",
+    "RouteSplitsResponse",
     "RunBudgetKind",
     "RunBudgetRefusal",
     "RunBudgetRefusalMetric",
@@ -7774,6 +8036,8 @@ __all__ = (
     "SafeApplyProjectProjectReleaseMode",
     "SafeApplyProjectProjectStabilization",
     "SafeApplyProjectProjectWorkerHealth",
+    "SandboxUsageSummaryResponse",
+    "SandboxUsageSummaryResponseBillingMode",
     "SavedPreviewRollout",
     "SaveReleasePerformanceSnapshotRequest",
     "SaveStoredWorkflowDraftRequest",
@@ -8188,6 +8452,7 @@ __all__ = (
     "TrafficRuntimeStatusEnforcementStatus",
     "TrafficRuntimeStatusScope",
     "TrafficRuntimeStatusState",
+    "TransferConsumerTeamRequest",
     "TransferOwnershipRequest",
     "TriggerKind",
     "Ulimit",
@@ -8244,6 +8509,8 @@ __all__ = (
     "UpdateAppWebhookRequestDeliveryFormat",
     "UpdateAppWebhookRequestEventFilterItem",
     "UpdateAppWebhookRequestRetryPolicy",
+    "UpdateConsumerTeamMemberRequest",
+    "UpdateConsumerTeamMemberRequestRole",
     "UpdateCorsPresetRequest",
     "UpdateCronRequest",
     "UpdateDeploymentMinInstancesBody",
@@ -8283,6 +8550,7 @@ __all__ = (
     "UploadStartResponse",
     "UsageExportResponse",
     "UsageResponse",
+    "UsageResponseKind",
     "UsageSummaryResponse",
     "UsageSummaryResponseEgressBillingMode",
     "ValidateStoredWorkflowRequest",

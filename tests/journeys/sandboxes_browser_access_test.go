@@ -27,7 +27,9 @@ func TestSandboxBrowserAccess(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
 	j := &sandboxJourney{tg: tg, label: tg.slug("sbxa")}
-	j.key = tg.scopedKey(t, "sandbox-browser", "deploy:write")
+	// /mcp takes agent keys only (agent + apps:read); sandboxes:write
+	// gives it the sandbox write tools.
+	j.key = tg.scopedKey(t, "sandbox-browser", "agent", "apps:read", "sandboxes:write")
 	s := newStory(t)
 	s.check("mcp_drives_a_browser", j.mcpBrowser)
 	s.check("egress_proxy_browse", j.egressProxyBrowse)

@@ -11,8 +11,9 @@ an account. Every switch below is safe to set before that.
 
 Production state on 2026-12-05: on, agent pool `bhs-3`, flag released to one
 internal account. Persisted workspaces, previews, public TCP ports and
-desktops are still off. Desktops (with request_help) switched on
-2026-12-17, still for the one internal account; see section 6.
+desktops are still off. Desktops (with request_help) switched on with
+rc.409 and passed section 6 on 2026-12-18, still for the one internal
+account.
 
 ## 0. Prerequisites
 
@@ -143,7 +144,9 @@ way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
 `FAAS_SANDBOX_EGRESS_POLICY` (web-mode domain policies) from
 `faas_sandbox_egress_policy`, which needs web mode on;
 `FAAS_SANDBOX_EGRESS_ADDRESS_RULES` (port and IPv4 range rules, needs
-policies on) from `faas_sandbox_egress_address_rules`; and
+policies on) from `faas_sandbox_egress_address_rules`;
+`FAAS_SANDBOX_EGRESS_IPV6` (IPv6 ranges in those rules, once the compute
+nodes have manifest `egress.tenant_ipv6`) from `faas_sandbox_egress_ipv6`; and
 `FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
 mode) from `faas_sandbox_network_update`
 (`group_vars/control_plane/sandbox_sessions.yml`). With browser sessions on,
@@ -227,18 +230,70 @@ on the agent-run nodes (ADR-20261208174206). Turn
 
 Verify on the released account:
 
-- `{"preset":"desktop"}` reaches `ready`, an action with `screenshot: true`
-  keeps a JPEG, and `POST /v1/sandboxes/{id}/live` returns a link that opens
-  the noVNC view.
-- A `request_help` action emails the account holder and the session reports
-  the help request until a person connects to the live view.
+- `{"preset":"desktop"}` reaches `ready` (about 7 s on 2026-12-18).
+  `gregale sandbox session exec <id> -- gregale-desktop screenshot` writes a
+  PNG. The HTTP actions API takes only `desktop_request_help` and
+  `desktop_type_secret` on a desktop session; other desktop actions come from
+  the agent tools (`gregale_desktop`, the MCP `act` tool) and hosted runs.
+- `GET /v1/sandboxes/{id}/ports/6080` (or `gregale sandbox session watch
+  <id>`) returns the private noVNC live view with a preview token. With the
+  token the page serves `Gregale desktop` and `/websockify` upgrades to an
+  RFB 003.00x stream; without it the preview answers 404. The desktop live
+  view is this preview, not `POST /v1/sandboxes/{id}/live`, which is the
+  browser's (`FAAS_SANDBOX_BROWSER_LIVE`).
+- `POST /v1/sandboxes/{id}/actions` with
+  `{"kind":"desktop_request_help","reason":"other"}` finishes `done` with
+  `asked: true`, a `sandbox_browser_challenges` row of kind `desktop_help`
+  goes `sent`, and meterd logs `mail.resend.ok` for the help email. In the
+  guest, `gregale-desktop help-status` prints the help state.
 - With brokered and typed credentials on: a typed credential (`use: "type"`,
   bound to a site) on create, then `type_secret` into a field on that site,
   types the value; the action result and the trace never carry it.
 
 Off: set `faas_agent_desktop_help` / `faas_agent_desktop_type_secret` false
 (or `faas_sandbox_desktop` false for all three) and converge the control
-plane. Open desktop sessions run to their idle timeout.
+plane. Turning help off turns desktop runs (section 7) off too, since a run
+asks a person through request_help. Open desktop sessions run to their idle timeout.
+
+## 7. Desktop runs
+
+Hosted computer-use runs (ADR-20261215080439): a desktop session works
+toward a goal with the account's Anthropic AI gateway integration choosing
+each step. They need section 6 done and the desktop image with help status
+(the `imaged_sandbox_desktop_base_ref` pin from main ea47699d38 or later, or
+the release's own `release.sandbox_desktop_digest`) staged on the agent-run
+nodes, and `faas_agent_desktop_help` on: a run asks a person through
+request_help, which agentd sends itself, so every runs switch renders off
+without it. The control-plane play converges apid before agentd, so turn them
+on in two converges:
+
+1. `faas_sandbox_desktop_run_workers: true`
+   (`group_vars/control_plane/sandbox_presets.yml`). agentd gets
+   `FAAS_AGENTD_SANDBOX_DESKTOP_RUNS=1` (tool calls and help waits) and
+   outboundd `FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS=1`
+   (`98-faas-outboundd-desktop-runs.conf`; the model turns). Converge, then
+   check both drop-ins and that agentd and outboundd are active.
+2. `faas_sandbox_desktop_runs: true`. apid gets `FAAS_SANDBOX_DESKTOP_RUNS=1`
+   and serves `POST/GET /v1/sandboxes/{id}/runs`; before that it answers
+   `sandbox_desktop_run_unavailable`.
+
+Verify on the released account, which needs an Anthropic integration:
+
+- On a ready desktop session, `POST /v1/sandboxes/{id}/runs` with `goal`,
+  `integration_id` and `model` returns a run in `queued`. `GET
+  /v1/sandboxes/{id}/runs/{run_id}?wait=30` moves it through `thinking` and
+  `acting` to `succeeded` with a text result. The steps carry actions with
+  screenshot links, and the usage counts calls and tokens.
+- A run whose goal needs a person (a sign-in) reaches `waiting_for_person`
+  and emails the account holder. Connecting to the live view and finishing
+  the step lets it go on.
+- `POST .../runs/{run_id}/cancel` ends a running one in `cancelled`, and a
+  second run on a session with an active one is refused with
+  `sandbox_desktop_run_active`.
+- agentd's `sandbox_desktop_run_actions_total` counts the actions.
+
+Off: `faas_sandbox_desktop_runs: false` closes the routes at the next
+converge; then `faas_sandbox_desktop_run_workers: false` stops the workers.
 
 ## Off switch
 

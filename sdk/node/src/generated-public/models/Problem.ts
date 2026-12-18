@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { AgentApprovalPendingInfo } from './AgentApprovalPendingInfo.js';
 import type { BindingCheckReport } from './BindingCheckReport.js';
+import type { EnvironmentChange } from './EnvironmentChange.js';
 import type { EventLossPromotionReport } from './EventLossPromotionReport.js';
 import type { FieldError } from './FieldError.js';
 import type { LogExcerpt } from './LogExcerpt.js';
@@ -68,7 +69,7 @@ export type Problem = {
   expected_sequence?: number;
   bindings_check?: BindingCheckReport;
   /**
-   * rollback_crosses_release: release commands the rollback would not undo.
+   * Release commands crossed by a code rollback or undone by a database restore.
    */
   crossed_releases?: Array<RollbackCrossedRelease>;
   /**
@@ -76,10 +77,19 @@ export type Problem = {
    */
   restore_points?: Array<ReleaseRestorePoint>;
   /**
+   * Review hash for a database restore awaiting confirmation.
+   */
+  restore_plan_hash?: string;
+  /**
    * release_frozen: the freezes refusing the release.
    */
   freezes?: Array<ReleaseFreeze>;
   release_approval?: ReleaseApprovalStatus;
+  environment_change?: EnvironmentChange;
+  /**
+   * With environment_change_approval_required, the path to poll for the held change's state; repeat the request once it is approved.
+   */
+  environment_change_path?: string;
   type?: string;
   title: string;
   status: number;

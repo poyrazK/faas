@@ -86,6 +86,10 @@ type Handler struct {
 	// CreatorCaps returns the open-session caps a session the calling key
 	// starts counts against (ADR-20261213183141 §1–§2); nil caps nothing.
 	CreatorCaps func(ctx context.Context, acct state.Account) (agentstore.CreatorCaps, *api.Problem)
+	// UsageCharge prices a session's billable MB-seconds against the
+	// account's month (ADR-20261214155209 amendment 1); nil prices it all
+	// at the overage rate, unbilled.
+	UsageCharge func(ctx context.Context, acct state.Account, mbSeconds int64) (api.SandboxUsageCharge, error)
 	Log         *slog.Logger
 	Now         func() time.Time
 	// PreviewDomain is FAAS_SANDBOX_PREVIEW_DOMAIN: preview hosts are
@@ -182,6 +186,10 @@ type Handler struct {
 	// the agents capability, so a create from a checkpoint or with named
 	// volumes asks it for sandbox-checkpoints or sandbox-named-volumes.
 	CapabilityOn func(acct state.Account, capability string) bool
+	// SDKArchive is the signed release's sandbox-sdk.tar beside apid: the
+	// SDK package files GET /v1/sandbox-sdk serves. Missing, the routes
+	// answer sandbox_unsupported.
+	SDKArchive string
 	// CodeInterpreterImage is FAAS_SANDBOX_CODE_INTERPRETER_IMAGE: the
 	// image preset code-interpreter boots (ADR-20261027090013 step 14).
 	// Empty, the preset is sandbox_unsupported.

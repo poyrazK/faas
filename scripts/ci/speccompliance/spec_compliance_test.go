@@ -445,6 +445,16 @@ var routeExclude = map[string]bool{
 	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
 	"GET /v1/consumer-signup/{slug}/credentials":                                   true, // hosted HTML credentials page over the documented credential API (ADR-20261206150000)
 	"GET /v1/consumer-signup/{slug}/credentials.js":                                true,
+	"GET /v1/consumer-signup/{slug}/join":                                          true, // hosted HTML join page over the documented join API (ADR-20261209184216)
+	"GET /v1/consumer-signup/{slug}/join.js":                                       true,
+	"GET /v1/consumer-signup/{slug}/team":                                          true, // hosted HTML team page; its JSON mirrors the documented consumer team API with the page's signed link (ADR-20261209184216)
+	"GET /v1/consumer-signup/{slug}/team.js":                                       true,
+	"GET /v1/consumer-signup/{slug}/team/state":                                    true,
+	"GET /v1/consumer-signup/{slug}/team/usage":                                    true,
+	"POST /v1/consumer-signup/{slug}/team/members":                                 true,
+	"PATCH /v1/consumer-signup/{slug}/team/members/{member_id}":                    true,
+	"DELETE /v1/consumer-signup/{slug}/team/members/{member_id}":                   true,
+	"POST /v1/consumer-signup/{slug}/team/transfer":                                true,
 	"POST /v1/platform-tenant-self/product/submissions/lookup":                     true,
 	"POST /v1/product-control/customer/{slug}/session":                             true,
 	"GET /v1/product-control/customer/{slug}/account-recovery":                     true,
@@ -526,6 +536,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
+	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
+	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
+	"GET /v1/apps/{slug}/agent-artifacts/{id}":                  true, // private downloads under the internal agents capability
 	"POST /v1/sandboxes":                                        true,
 	"GET /v1/sandboxes":                                         true,
 	"GET /v1/sandboxes/{id}":                                    true,
@@ -536,19 +550,22 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/fork":                              true,
 	"POST /v1/sandboxes:batch_create":                           true,
 	// ADR-20261209094558 §1, dark behind FAAS_SANDBOX_CHECKPOINTS.
-	"POST /v1/sandboxes/{id}/checkpoints":                    true,
-	"GET /v1/sandbox-checkpoints":                            true,
-	"GET /v1/sandbox-checkpoints/{id}":                       true,
-	"DELETE /v1/sandbox-checkpoints/{id}":                    true,
-	"POST /v1/sandbox-checkpoints/{id}/start":                true,
-	"POST /v1/sandbox-volumes":                               true,
-	"GET /v1/sandbox-volumes":                                true,
-	"GET /v1/sandbox-volumes/{id}":                           true,
-	"GET /v1/sandbox-volumes/{id}/versions":                  true,
-	"POST /v1/sandbox-volumes/{id}/versions":                 true,
-	"PATCH /v1/sandbox-volumes/{id}":                         true,
-	"DELETE /v1/sandbox-volumes/{id}":                        true,
-	"GET /v1/sandbox-storage":                                true,
+	"POST /v1/sandboxes/{id}/checkpoints":     true,
+	"GET /v1/sandbox-checkpoints":             true,
+	"GET /v1/sandbox-checkpoints/{id}":        true,
+	"DELETE /v1/sandbox-checkpoints/{id}":     true,
+	"POST /v1/sandbox-checkpoints/{id}/start": true,
+	"POST /v1/sandbox-volumes":                true,
+	"GET /v1/sandbox-volumes":                 true,
+	"GET /v1/sandbox-volumes/{id}":            true,
+	"GET /v1/sandbox-volumes/{id}/versions":   true,
+	"POST /v1/sandbox-volumes/{id}/versions":  true,
+	"PATCH /v1/sandbox-volumes/{id}":          true,
+	"DELETE /v1/sandbox-volumes/{id}":         true,
+	"GET /v1/sandbox-storage":                 true,
+	// ADR-20261027090013 §12 amendment 2026-12-17: beta SDK package files.
+	"GET /v1/sandbox-sdk":                                    true,
+	"GET /v1/sandbox-sdk/{file}":                             true,
 	"GET /v1/sandboxes/{id}/usage":                           true, // ADR-20261214155209 §1
 	"GET /v1/sandbox-snapshots":                              true,
 	"GET /v1/sandbox-snapshots/{id}":                         true,
@@ -1426,8 +1443,9 @@ var codeExclude = map[string]bool{
 // to a standalone Go struct: aliases, inline anonymous structs, or pure-
 // documentation shapes (such as error envelopes).
 var schemaSpecOnly = map[string]bool{
-	"RunBudgetKind":  true, // Closed route selector; Go clients use a string.
-	"RunBindingKind": true, // Closed route selector; Go clients use a string.
+	"AgentHumanAnswer": true, // String or field map carried as json.RawMessage.
+	"RunBudgetKind":    true, // Closed route selector; Go clients use a string.
+	"RunBindingKind":   true, // Closed route selector; Go clients use a string.
 	// Canary modes are string values in ObjectStorageReleaseRequirements.
 	"ObjectStorageReleaseRequirementsAdditionalProperty": true,
 	// Browser management envelopes are anonymous structs in
@@ -2084,6 +2102,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "deployment_rebuild.go"),
 		filepath.Join(root, "pkg", "api", "github_ci_gate.go"),
 		filepath.Join(root, "pkg", "api", "github_push_release.go"),
+		filepath.Join(root, "pkg", "api", "first_git_preview.go"),
+		filepath.Join(root, "pkg", "api", "first_git_production_tracking.go"),
 		filepath.Join(root, "pkg", "api", "github_release_check.go"),
 		filepath.Join(root, "pkg", "api", "preview_browser_check.go"),
 		filepath.Join(root, "pkg", "api", "preview_browser_fix.go"),
@@ -2533,6 +2553,15 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "rollout_recovery.go"),
 		filepath.Join(root, "pkg", "api", "service_rollout_bindings.go"),
 		filepath.Join(root, "pkg", "api", "checked_rollback.go"),
+		filepath.Join(root, "pkg", "api", "app_rollback_targets.go"),
+		filepath.Join(root, "pkg", "api", "app_rollback_undo.go"),
+		filepath.Join(root, "pkg", "api", "database_switch_verification.go"),
+		filepath.Join(root, "pkg", "api", "rollback_health.go"),
+		filepath.Join(root, "pkg", "api", "rollback_live_traffic.go"),
+		filepath.Join(root, "pkg", "api", "rollback_pre_cutover.go"),
+		filepath.Join(root, "pkg", "api", "rollback_routing.go"),
+		filepath.Join(root, "pkg", "api", "rollback_stage.go"),
+		filepath.Join(root, "pkg", "api", "rollback_stage_comparison.go"),
 		filepath.Join(root, "pkg", "api", "cache_check.go"),
 		filepath.Join(root, "pkg", "api", "cache_preflight.go"),
 		filepath.Join(root, "pkg", "api", "cache_refresh.go"),
@@ -2603,6 +2632,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "apid", "apidserver", "handlers_api_monetization_funnel.go"),
 		filepath.Join(root, "pkg", "api", "consumer_signup.go"),      // ADR-20261021143000 consumer self-service sign-up
 		filepath.Join(root, "pkg", "api", "consumer_credentials.go"), // ADR-20261206150000 per-consumer upstream credentials
+		filepath.Join(root, "pkg", "api", "consumer_team.go"),        // ADR-20261209184216 consumer teams
+		filepath.Join(root, "pkg", "api", "mcp_server_status.go"),    // ADR-20261209184217 server status
+		filepath.Join(root, "pkg", "api", "mcp_consumer_email.go"),   // ADR-20261209184217 §5 consumer email
 		filepath.Join(root, "pkg", "api", "mcp_seller_stats.go"),     // ADR-20261126082046 seller stats
 		filepath.Join(root, "pkg", "api", "mcp_listing.go"),          // ADR-20261126175800 server listing
 		filepath.Join(root, "pkg", "api", "mcp_server_status.go"),    // ADR-20261209184217 seller server status
@@ -2722,8 +2754,12 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	// Both scenario save handlers decode the same DTO, while the library
 	// endpoint always requires expected_revision and has a separate schema.
 	dtos["APISandboxLibraryScenarioSaveRequest"] = dtos["APISandboxScenarioSaveRequest"]
-	// The preview response embeds the stable database switch's fields.
+	// Migration activation keeps the serving release, so its response omits
+	// the rollback health verification fields of the embedded switch.
 	for field := range dtos["DatabaseSwitch"] {
+		if field == "health_status" || field == "verification" {
+			continue
+		}
 		dtos["MigrationDatabaseSwitch"][field] = true
 	}
 	// The latency sample also serializes the embedded request evidence fields.
@@ -2949,6 +2985,19 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		dtos[schemaName] = dtos[goName]
 		delete(dtos, goName)
 	}
+
+	// AgentInput embeds AgentQuestion. The AST scanner only sees tagged fields.
+	inputs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "agent_inputs.go")})
+	if err != nil {
+		t.Fatalf("scan agent input DTOs: %v", err)
+	}
+	if inputs["AgentInput"] == nil || inputs["AgentQuestion"] == nil {
+		t.Fatal("missing agent input or question DTO")
+	}
+	for field := range inputs["AgentQuestion"] {
+		inputs["AgentInput"][field] = true
+	}
+	dtos["AgentHumanInput"] = inputs["AgentInput"]
 
 	// The abort guard uses the same wire shape as the captured comparison stage.
 	dtos["ComparisonCanaryAbortGuard"] = dtos["ComparisonCanaryStage"]

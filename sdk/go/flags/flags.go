@@ -41,6 +41,10 @@ const (
 	// GregaleFlagCohortsHeader lists the verified customer's analytics
 	// cohorts, "-" for none; rules read it as gregale.cohort.
 	GregaleFlagCohortsHeader = "X-Faas-Flag-Cohorts"
+	// GregaleFlagTenantPlanHeader is the verified customer's tenant plan
+	// name, or "-" for none; the SDK reads it as gregale.tenant_plan
+	// (ADR-20261217171317). Clients cannot author it.
+	GregaleFlagTenantPlanHeader = "X-Faas-Flag-Tenant-Plan"
 
 	maxFlagEvidence          = 32
 	maxFlagEvidenceBytes     = 16 << 10

@@ -235,7 +235,63 @@ The switch is apid's hot runtime config `sandbox_running_billing_mode`
 3. Journey: a session's use appears as shadow, then counts under `live`
    (test account), and `charge` matches.
 
+### Slice 2 as built
+
+- **`charge`.** apid prices the session's billed MB-seconds (whole
+  MB-seconds of `billable_mb_ms` × k) as the month's newest use: the month's
+  usage, plus the session while the mode is not `live`, goes through the
+  same billed-compute math as the usage summary (plan history,
+  ADR-20261101113742), and the part of the session past the allowance is
+  `overage` at `OverageMillicentsPerGBHour`. A session spanning two months
+  is priced at the current month's position.
+- **Usage summary.** `GET /v1/usage/summary` gains `sandboxes`
+  (`billing_mode`, `sessions`, `gb_hours` billed and already in
+  `used_gb_hours`, `shadow_gb_hours`), omitted while both are zero.
+  `GET /v1/usage` rows that are sessions carry `kind: sandbox`, so a list
+  names them instead of showing an unnamed app. The dashboard line is the
+  console's (not this repo).
+- **Notice.** A second hot key, `sandbox_running_billing_live_date`
+  (`YYYY-MM-DD`, empty by default), names the live date. While the mode is
+  `shadow` and the date is at least `SandboxRunningBillingNoticeDays` (14)
+  away, apid's sweep (at most every 10 minutes) mails each account with
+  sandbox use in the last `SandboxRunningBillingNoticeRecentDays` (30) days,
+  `SandboxRunningBillingNoticeBatch` (50) a pass, through the platform
+  mailer: send, then record in `sandbox_running_billing_notices` (one row
+  per account and date), the managed Postgres notices' pattern. An account
+  with nobody to mail is recorded without an email. Accounts that start
+  using sandboxes within the last 14 days are not mailed; the plans page
+  and `charge` tell them. Setting the date does not switch billing on.
+
 ### Open
 
 - The financial model (`ex44_faas_financial_model.xlsx`) needs a sandbox row
   at k = 1 before `live`; CLAUDE.md says code never contradicts it.
+
+## Amendment 2: the disk read after a call, on idle-ladder nodes (2026-12-17)
+
+**Finding.** On production (rc.408, bhs-3, idle ladder on) a session that
+wrote 64 MiB to `/workspace` kept showing the disk use from before the
+write. Session VMs quiet-pause between calls (`QuietPauseAfter`,
+ADR-20261027090013 §5), and with the idle ladder on vmmd pauses them
+`IdleLadderQuietPauseAfterMillis` (1 s) after a call. §2's read after a call
+waited a sample interval (5 s) of quiet and skips a quiet-paused VM, so it
+never ran; the next interval read found the VM paused too. The journey
+`TestSandboxes/usage_and_live_stats` caught it.
+
+**Change.** vmmd reads the disk as soon as the last call in flight ends,
+no longer a sample interval later. The call's end raises a quiet-pause fence
+in vmmd's activity tracker, while the call itself still holds the VM awake,
+and wakes the sampler, which reads only if no reading has seen that call
+yet and then drops the fence. The quiet pause waits for the fence (a few
+milliseconds; at most the read's 2 s timeout). The fence is not a request:
+it does not add to the request count schedd scales on, and it moves neither
+the last-request time nor the quiet time, so the idle clock still runs from
+the call's end. It never brings back the tracker entry of a VM that went,
+and a call that ends as its session closes reads nothing. The read still
+takes the hold that fences a pause capture, marks no session activity and
+thaws nothing. The interval read and the quiet-for-a-sample rule stay for
+nodes without the ladder.
+
+**Cost.** One `fs_usage` round trip over vsock per call that leaves the
+session quiet. A session with calls in flight back to back is read once its
+last one ends, and at the interval.

@@ -93,17 +93,18 @@ func TestPGDatabaseFullCloneOfComposeShapedProjectPublishes(t *testing.T) {
 }
 
 // The checkpoint path hands each stage login the one endpoint the provider
-// assigned, with no direct-endpoint guarantee, so it refuses a migration
-// login before capturing anything (ADR-590 amendment 2026-12-15).
+// assigned, with no direct-endpoint guarantee, so it refuses a migration or
+// session login before capturing anything (ADR-590 amendments 2026-12-15,
+// 2026-12-17).
 func TestPGCheckpointCloneRefusesMigrationLogins(t *testing.T) {
-	for _, migration := range []bool{false, true} {
+	for _, access := range []managedpostgres.CredentialAccess{"", managedpostgres.CredentialMigration, managedpostgres.CredentialSession} {
 		d := newDatabaseCloneFixture(t)
 		ctx := t.Context()
 		web := (*d.f.Apps())[0]
-		if migration {
+		if access != "" {
 			if _, err := (*(*d.f.Srv()).ManagedPostgresBindings()).Create(ctx, managedpostgres.CreateBindingRequest{AccountID: d.acct.ID, DatabaseID: d.stageDatabase(web.ID, "production"),
-				AppID: web.ID, Scope: "production", EnvironmentKey: "MIGRATION_DATABASE_URL", Access: managedpostgres.CredentialMigration}); err != nil {
-				t.Fatal(err)
+				AppID: web.ID, Scope: "production", EnvironmentKey: "DIRECT_DATABASE_URL", Access: access}); err != nil {
+				t.Fatal(access, err)
 			}
 		}
 		admitted := d.admitted("stage", "checkpoint")
@@ -112,12 +113,47 @@ func TestPGCheckpointCloneRefusesMigrationLogins(t *testing.T) {
 			t.Fatal(err)
 		}
 		err = (*d.f.Srv()).RefuseCheckpointDirectOnlyPostgresLoginsForTest(ctx, op)
-		if migration && !errors.Is(err, apidserver.ErrCloneCheckpointUnavailable) {
-			t.Fatalf("a migration login must keep the clone off the checkpoint path: %v", err)
+		if access != "" && !errors.Is(err, apidserver.ErrCloneCheckpointUnavailable) {
+			t.Fatalf("a %s login must keep the clone off the checkpoint path: %v", access, err)
 		}
-		if !migration && err != nil {
+		if access == "" && err != nil {
 			t.Fatalf("read-write logins must not be refused: %v", err)
 		}
+	}
+}
+
+// A session login is a read_write login that bypasses the pooler. The stage
+// gets its own session login on its restored copy, as it does a migration
+// login (ADR-590 amendment 2026-12-17).
+func TestPGDatabaseFullCloneCopiesSessionLogins(t *testing.T) {
+	d := newDatabaseCloneFixture(t)
+	ctx := t.Context()
+	pool := *d.f.Pool()
+	web := (*d.f.Apps())[0]
+	if _, err := (*(*d.f.Srv()).ManagedPostgresBindings()).Create(ctx, managedpostgres.CreateBindingRequest{AccountID: d.acct.ID, DatabaseID: d.stageDatabase(web.ID, "production"),
+		AppID: web.ID, Scope: "production", EnvironmentKey: "SESSION_DATABASE_URL", Access: managedpostgres.CredentialSession}); err != nil {
+		t.Fatal("session binding: ", err)
+	}
+	op := d.admitted("stage", "session-login")
+	current := d.step(op.OperationID)
+	for range 8 {
+		if current.Status == state.CloneOperationReady || current.Status == state.CloneOperationCompensated || current.ErrorCode != "" {
+			break
+		}
+		current = d.step(op.OperationID)
+	}
+	if current.Status != state.CloneOperationReady {
+		t.Fatalf("a clone with a session login must publish: %+v", current)
+	}
+	target := databaseResources(current)[0].TargetID
+	var database, access string
+	if err := pool.QueryRow(ctx, `SELECT b.database_id::text, b.access FROM app_secrets s
+		JOIN managed_postgres_bindings b ON b.id = s.managed_postgres_binding_id
+		WHERE s.app_id = $1 AND s.scope = 'stage' AND s.key = 'SESSION_DATABASE_URL' AND b.state <> 'deleted'`, web.ID).Scan(&database, &access); err != nil {
+		t.Fatal("stage SESSION_DATABASE_URL: ", err)
+	}
+	if database != target || access != string(managedpostgres.CredentialSession) {
+		t.Fatalf("stage session login binds %s with %s access, want the restored copy %s with session access", database, access, target)
 	}
 }
 

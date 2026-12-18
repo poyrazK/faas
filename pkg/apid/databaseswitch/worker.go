@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -54,6 +55,7 @@ type Releases interface {
 	DeploymentByID(ctx context.Context, id string) (state.Deployment, error)
 	PrepareDeploymentRollback(ctx context.Context, appID, targetDeploymentID string) (state.Deployment, error)
 	MarkDeploymentLive(ctx context.Context, id string) error
+	OwnsDatabaseSwitchPromotion(ctx context.Context, sw state.DatabaseSwitch) (bool, error)
 }
 
 // Event names a step an Observer records.
@@ -63,6 +65,10 @@ const (
 	EventFenced          Event = "fenced"
 	EventReleaseSwitched Event = "release_switched"
 	EventActivated       Event = "activated"
+	EventCheckingHealth  Event = "checking_health"
+	EventRecheckPassed   Event = "recheck_passed"
+	EventRecheckFailed   Event = "recheck_failed"
+	EventHealthFailed    Event = "health_failed"
 	EventCompleted       Event = "completed"
 	EventAborting        Event = "aborting"
 	EventFailed          Event = "failed"
@@ -102,8 +108,13 @@ type Worker struct {
 	// compensation. The database cutover independently verifies the copy's
 	// staged credentials before publishing them and lifting the app fence.
 	PromoteRelease func(context.Context, state.DatabaseSwitch, string) error
-	Log            *slog.Logger
-	Now            func() time.Time
+	// CheckHealth observes normal traffic after activation and resume.
+	// Health checks and their Observe and Report callbacks can overlap
+	// across apps in the same batch.
+	// Workers without a serving observer retain the legacy lifecycle.
+	CheckHealth func(context.Context, state.DatabaseSwitch) HealthReport
+	Log         *slog.Logger
+	Now         func() time.Time
 }
 
 func (w *Worker) promoteRelease(ctx context.Context, sw state.DatabaseSwitch, id string) error {
@@ -144,13 +155,26 @@ func (w *Worker) log() *slog.Logger {
 	return slog.Default()
 }
 
-// Run advances due switches every api.DatabaseSwitchCheckInterval until ctx
-// ends.
+// Run polls lifecycle steps and serving verification independently. A slow
+// database operation can hold its own lease without delaying other apps' probes.
 func (w *Worker) Run(ctx context.Context) {
+	checks := databaseSwitchChecks{active: make(chan struct{}, api.DatabaseSwitchBatch)}
+	var verificationLoop sync.WaitGroup
+	verificationLoop.Go(func() {
+		defer checks.workers.Wait()
+		pollSwitches(ctx, func() { w.startChecks(ctx, &checks) })
+	})
+	defer verificationLoop.Wait()
+	pollSwitches(ctx, func() {
+		w.advanceSteps(ctx, w.claim(ctx, api.DatabaseSwitchBatch, false))
+	})
+}
+
+func pollSwitches(ctx context.Context, tick func()) {
 	ticker := time.NewTicker(api.DatabaseSwitchCheckInterval)
 	defer ticker.Stop()
-	for {
-		w.Tick(ctx)
+	for ctx.Err() == nil {
+		tick()
 		select {
 		case <-ctx.Done():
 			return
@@ -159,23 +183,60 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
-// Tick claims the due switches and advances each one step.
+// Tick advances one batch from each queue and waits for them to finish.
 func (w *Worker) Tick(ctx context.Context) {
+	steps := w.claim(ctx, api.DatabaseSwitchBatch, false)
+	checks := databaseSwitchChecks{active: make(chan struct{}, api.DatabaseSwitchBatch)}
+	defer checks.workers.Wait()
+	w.startChecks(ctx, &checks)
+	w.advanceSteps(ctx, steps)
+}
+
+func (w *Worker) claim(ctx context.Context, limit int, verification bool) []state.DatabaseSwitch {
+	claim, lease := w.Store.ClaimDueDatabaseSwitchSteps, api.DatabaseSwitchLease
+	if verification {
+		claim, lease = w.Store.ClaimDueDatabaseSwitchChecks, databaseSwitchCheckLease
+	}
 	now := w.now()
-	due, err := w.Store.ClaimDueDatabaseSwitches(ctx, uuid.NewString(), now, now.Add(api.DatabaseSwitchLease), api.DatabaseSwitchBatch)
+	due, err := claim(ctx, uuid.NewString(), now, now.Add(lease), limit)
 	if err != nil {
 		if ctx.Err() == nil {
-			w.log().Warn("database switch: claim due switches", "err", err)
+			w.log().Warn("database switch: claim due work", "verification", verification, "err", err)
 			w.report(false, now)
 		}
-		return
+		return nil
 	}
-	w.report(true, now)
+	if !verification {
+		w.report(true, now)
+	}
+	return due
+}
+
+func (w *Worker) advanceSteps(ctx context.Context, due []state.DatabaseSwitch) {
 	for _, sw := range due {
 		if ctx.Err() != nil {
 			return
 		}
 		w.Advance(ctx, sw)
+	}
+}
+
+type databaseSwitchChecks struct {
+	active  chan struct{}
+	workers sync.WaitGroup
+}
+
+func (w *Worker) startChecks(ctx context.Context, checks *databaseSwitchChecks) {
+	available := cap(checks.active) - len(checks.active)
+	if available == 0 {
+		return
+	}
+	for _, sw := range w.claim(ctx, available, true) {
+		checks.active <- struct{}{}
+		checks.workers.Go(func() {
+			defer func() { <-checks.active }()
+			w.Advance(ctx, sw)
+		})
 	}
 }
 
@@ -186,27 +247,52 @@ func (w *Worker) Advance(ctx context.Context, sw state.DatabaseSwitch) state.Dat
 		return sw
 	}
 	sw = leased
-	stepParent, cancel := context.WithTimeout(ctx, sw.LeaseUntil.Sub(w.now()))
-	defer cancel()
-	stepParent = state.WithDatabaseSwitchLease(stepParent, sw)
+	saveCtx := ctx
 	var next state.DatabaseSwitch
-	stepCtx, err := w.ownership(stepParent, sw)
-	if err != nil {
-		w.log().Warn("database switch: app ownership", "switch", sw.ID, "app", sw.AppID, "err", err)
-		next = w.retry(sw, errorCode(err))
+	checking := sw.CheckingHealth()
+	if checking {
+		var leaseUntil time.Time
+		next, leaseUntil = w.checkHealthWithLease(ctx, sw)
+		remaining := leaseUntil.Sub(w.now())
+		if ctx.Err() != nil || remaining <= 0 {
+			return sw
+		}
+		var cancel context.CancelFunc
+		saveCtx, cancel = context.WithTimeout(ctx, remaining)
+		defer cancel()
 	} else {
-		next = w.step(stepCtx, sw)
+		stepParent, cancel := context.WithTimeout(ctx, sw.LeaseUntil.Sub(w.now()))
+		defer cancel()
+		stepParent = state.WithDatabaseSwitchLease(stepParent, sw)
+		if stepCtx, err := w.ownership(stepParent, sw); err != nil {
+			w.log().Warn("database switch: app ownership", "switch", sw.ID, "app", sw.AppID, "err", err)
+			next = w.retry(sw, errorCode(err))
+		} else {
+			next = w.step(stepCtx, sw)
+		}
 	}
 	if next.LastErrorCode != "" && next.AttemptCount > sw.AttemptCount {
 		w.report(false, w.now())
 	}
-	saved, err := w.Store.SaveDatabaseSwitch(ctx, next, w.now())
+	saved, err := w.Store.SaveDatabaseSwitch(saveCtx, next, w.now())
+	if checking && err != nil && !errors.Is(err, state.ErrConflict) {
+		if saveCtx.Err() == nil {
+			// The token fences a retry if the first write committed or
+			// another worker has already taken the lease.
+			saved, err = w.Store.SaveDatabaseSwitch(saveCtx, next, w.now())
+		}
+		if err != nil {
+			if committed, ok := w.committedVerification(ctx, next); ok {
+				saved, err = committed, nil
+			}
+		}
+	}
 	if err != nil {
 		w.log().Warn("database switch: save progress", "switch", sw.ID, "phase", next.Phase, "err", err)
 		return next
 	}
-	if saved.Phase != sw.Phase {
-		w.log().Info("database switch: phase", "switch", saved.ID, "app", saved.AppID, "from", sw.Phase, "to", saved.Phase,
+	if PublicPhase(saved) != PublicPhase(sw) {
+		w.log().Info("database switch: phase", "switch", saved.ID, "app", saved.AppID, "from", PublicPhase(sw), "to", PublicPhase(saved),
 			"failure", saved.FailureCode)
 	}
 	if w.Observe != nil {
@@ -217,9 +303,40 @@ func (w *Worker) Advance(ctx context.Context, sw state.DatabaseSwitch) state.Dat
 	return saved
 }
 
+// A terminal write releases the lease. If its reply was lost, confirm the
+// exact result by reading the receipt before delivering its completion event.
+func (w *Worker) committedVerification(ctx context.Context, next state.DatabaseSwitch) (state.DatabaseSwitch, bool) {
+	if next.Verification == nil || next.Verification.Current == nil || next.Verification.Current.FinishedAt == nil {
+		return state.DatabaseSwitch{}, false
+	}
+	run := next.Verification.Current
+	if ctx.Err() != nil {
+		return state.DatabaseSwitch{}, false
+	}
+	readCtx, cancel := context.WithTimeout(ctx, api.DatabaseSwitchCheckInterval)
+	defer cancel()
+	current, err := w.Store.DatabaseSwitch(readCtx, next.AccountID, next.ID)
+	if err != nil || current.Phase != next.Phase || current.HealthStatus != next.HealthStatus ||
+		current.LeaseToken != "" || current.Verification == nil || current.Verification.Current == nil {
+		return state.DatabaseSwitch{}, false
+	}
+	saved := current.Verification.Current
+	return current, saved.ID == run.ID && saved.Status == run.Status && saved.Code == run.Code &&
+		saved.Rounds == run.Rounds && saved.StartedAt.Equal(run.StartedAt) &&
+		saved.FinishedAt != nil && saved.FinishedAt.Equal(*run.FinishedAt)
+}
+
 // transitionEvents lists the steps a save recorded, in order.
 func transitionEvents(before, after state.DatabaseSwitch) []Event {
 	var events []Event
+	if before.Phase == state.DatabaseSwitchCompleted && after.Verification != nil && after.Verification.Current != nil {
+		switch after.Verification.Current.Status {
+		case "passed":
+			return []Event{EventRecheckPassed}
+		case "failed":
+			return []Event{EventRecheckFailed}
+		}
+	}
 	if before.FencedAt == nil && after.FencedAt != nil {
 		events = append(events, EventFenced)
 	}
@@ -229,10 +346,17 @@ func transitionEvents(before, after state.DatabaseSwitch) []Event {
 	if before.ActivatedAt == nil && after.ActivatedAt != nil {
 		events = append(events, EventActivated)
 	}
+	if before.HealthStatus != "checking" && after.HealthStatus == "checking" {
+		events = append(events, EventCheckingHealth)
+	}
 	if before.Phase != after.Phase {
 		switch after.Phase {
 		case state.DatabaseSwitchCompleted:
-			events = append(events, EventCompleted)
+			if after.HealthStatus == "failed" {
+				events = append(events, EventHealthFailed)
+			} else {
+				events = append(events, EventCompleted)
+			}
 		case state.DatabaseSwitchAborting:
 			events = append(events, EventAborting)
 		case state.DatabaseSwitchFailed:
@@ -244,12 +368,28 @@ func transitionEvents(before, after state.DatabaseSwitch) []Event {
 	return events
 }
 
+// Reserved restores already have a durable target before the first tick.
+// Older switches and independent restores keep their previous behavior.
+type reservedRecovery interface {
+	CheckSwitchRecovery(context.Context, state.DatabaseSwitch) error
+	ReleaseSwitchRecovery(context.Context, state.DatabaseSwitch) error
+}
+
 func (w *Worker) step(ctx context.Context, sw state.DatabaseSwitch) state.DatabaseSwitch {
 	if sw.CancelRequestedAt != nil && state.DatabaseSwitchCancellable(sw.Phase) {
 		return w.beginAbort(sw, codeCancelled, "Cancelled on request before the switch.")
 	}
 	if w.migrationActivationExpired(sw) && state.DatabaseSwitchCancellable(sw.Phase) {
 		return w.abortExpiredMigration(sw)
+	}
+	if recovery, ok := w.Databases.(reservedRecovery); ok && !sw.KeepsRelease() && sw.TargetDatabaseID != "" &&
+		(sw.Phase == state.DatabaseSwitchRestoring || sw.Phase == state.DatabaseSwitchStaging || sw.Phase == state.DatabaseSwitchFencing) {
+		if err := recovery.CheckSwitchRecovery(ctx, sw); err != nil {
+			if errors.Is(err, managedpostgres.ErrConflict) || errors.Is(err, managedpostgres.ErrNotFound) {
+				return w.beginAbort(sw, api.CodeRestorePlanChanged, "The reserved database or its source changed after approval.")
+			}
+			return w.retry(sw, errorCode(err))
+		}
 	}
 	switch sw.Phase {
 	case state.DatabaseSwitchRestoring:
@@ -390,7 +530,7 @@ func (w *Worker) currentLease(ctx context.Context, sw state.DatabaseSwitch) (sta
 	if err != nil {
 		return current, err
 	}
-	if sw.LeaseToken == "" || current.LeaseToken != sw.LeaseToken || current.LeaseUntil == nil || !current.LeaseUntil.After(w.now()) || current.Phase != sw.Phase || state.DatabaseSwitchTerminal(current.Phase) {
+	if sw.LeaseToken == "" || current.LeaseToken != sw.LeaseToken || current.LeaseUntil == nil || !current.LeaseUntil.After(w.now()) || current.Phase != sw.Phase || !current.WorkPending() {
 		return current, state.ErrDatabaseSwitchLeaseLost
 	}
 	return current, nil
