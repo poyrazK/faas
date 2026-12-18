@@ -1346,7 +1346,8 @@ func TestSourceRef_Idempotency(t *testing.T) {
 	}
 }
 
-func TestSourceRef_ActionsReplayPreservesNewerSettings(t *testing.T) {
+func actionsReplayFixture(t *testing.T, manifest string) (sourceRefTestEnv, state.Account, state.App, state.GitHubPushRunIdentity, func(int)) {
+	t.Helper()
 	t.Setenv("FAAS_STORAGE_BACKEND", "local")
 	e := newSourceRefTestServer(t, api.PlanPro, "fixture", 7777)
 	ctx := t.Context()
@@ -1371,7 +1372,7 @@ func TestSourceRef_ActionsReplayPreservesNewerSettings(t *testing.T) {
 	}
 	ctx = authmw.WithPrincipal(ctx, acct, &state.APIKey{AppID: app.ID, AccountID: acct.ID, GitHubPush: run, Scopes: api.ScopesAdminOnly}, nil)
 	e.gh.branchFound, e.gh.branchSHA, e.gh.streamSHA = true, run.Commit, run.Commit
-	archive := buildSourceRefTarGzWithManifest(t, "scaling:\n  min_instances: 1\n  max_instances: 3\n  target: {metric: rps, value: 10}\n")
+	archive := buildSourceRefTarGzWithManifest(t, manifest)
 	body, err := json.Marshal(api.SourceRefDeployRequest{Repo: repo, Ref: run.Commit, SourceBranch: run.Branch})
 	if err != nil {
 		t.Fatal(err)
@@ -1388,6 +1389,36 @@ func TestSourceRef_ActionsReplayPreservesNewerSettings(t *testing.T) {
 			t.Fatalf("submit = %d %s", rec.Code, rec.Body)
 		}
 	}
+	return e, acct, app, run, submit
+}
+
+func TestSourceRef_ActionsResumeBuildAccess(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		e, _, app, run, submit := actionsReplayFixture(t, "access: public\n")
+		id, build := apidsource.OperationIDs(run.OperationID(), app.ID)
+		// Simulate a stop after CreateDeployment but before CreateBuildWithID.
+		_, err := e.store.CreateDeployment(t.Context(), state.Deployment{
+			ID: id, AppID: app.ID, CommitSHA: run.Commit, Kind: state.DeploymentKindGitHub,
+			Status: state.DeployPending, TrafficPercentExplicit: dark,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		submit(http.StatusAccepted)
+		if d, err := e.store.DeploymentByID(t.Context(), id); err != nil || d.BuildID != build {
+			t.Fatalf("resumed build = %q, %v", d.BuildID, err)
+		}
+		got, err := e.store.AppByID(t.Context(), app.ID)
+		if err != nil || dark && got.ManifestAccess() != app.ManifestAccess() ||
+			!dark && (got.Manifest.DeclaredAccess != api.ServiceAccessPublic || got.RequireAuthn || got.PublicAuthMode != api.AppPublicAuthModeOpen) {
+			t.Fatalf("resumed access (dark=%v) = %+v, %v", dark, got.ManifestAccess(), err)
+		}
+	}
+}
+
+func TestSourceRef_ActionsReplayPreservesNewerSettings(t *testing.T) {
+	e, acct, app, run, submit := actionsReplayFixture(t, "scaling:\n  min_instances: 1\n  max_instances: 3\n  target: {metric: rps, value: 10}\n")
+	ctx := t.Context()
 	id, build := apidsource.OperationIDs(run.OperationID(), app.ID)
 	claim, err := e.store.BeginDelivery(ctx, id, build, nil)
 	if err != nil {

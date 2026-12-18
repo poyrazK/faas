@@ -179,6 +179,9 @@ type EnqueueParams struct {
 	// OperationID is a trusted APID workflow identity, persisted before enqueue.
 	// It is separate from authenticated GitHub delivery identities.
 	OperationID string
+	// ResumeBuildContext restores settings committed with the build itself.
+	// Only a pending operation missing its build needs this, never a full replay.
+	ResumeBuildContext func(context.Context, state.Deployment) context.Context
 	// RetryOf preserves the original deployment and copies its input settings.
 	// RetryFrom records the requested stage; retained source is rebuilt when
 	// intermediate stage checkpoints are unavailable.
@@ -610,6 +613,9 @@ func resumeOperation(ctx context.Context, store Store, notif Notifier, p Enqueue
 		}
 		if existing.Status != state.DeployPending || existing.DeletedAt != nil || existing.BuildID != "" {
 			return EnqueueResult{DeploymentID: existing.ID}, state.ErrConflict
+		}
+		if p.ResumeBuildContext != nil {
+			ctx = p.ResumeBuildContext(ctx, existing)
 		}
 		out, err := ResumeOperationBuild(ctx, store, notif, p, existing)
 		out.DeploymentID = existing.ID

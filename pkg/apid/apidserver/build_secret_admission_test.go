@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,8 +15,10 @@ import (
 	githubdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/githubd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
+	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
+	"github.com/onebox-faas/faas/pkg/reposcan"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/statetest"
 	"google.golang.org/grpc/codes"
@@ -89,6 +92,24 @@ func TestEnqueueBuild_SecretAdmissionAndDeliveryQuota(t *testing.T) {
 		t.Fatalf("redelivery = %v, %v", again, err)
 	}
 	check(1)
+
+	// A different durable delivery must wait for the owner's actual reset.
+	if err := store.UpsertAppSecretInScope(ctx, acct.ID, app.ID, api.DefaultEnvScope, "NPM_TOKEN", []byte("sealed")); err != nil {
+		t.Fatal(err)
+	}
+	limit := acct.Plan.DeploysPerHour()
+	rate, err := store.ReserveAccountDeployRate(ctx, acct.ResourceOwnerID(), limit, limit-1, time.Now())
+	if err != nil || rate.Remaining != 0 {
+		t.Fatalf("fill quota: %+v, %v", rate, err)
+	}
+	req.DeliveryId = "next-delivery"
+	req.CommitSha = strings.Repeat("b", 40)
+	before := time.Now()
+	_, err = bridge.EnqueueBuild(ctx, req)
+	delay := githubdgrpc.DeliveryRetryDelay(err)
+	if status.Code(err) != codes.ResourceExhausted || delay < time.Until(rate.WindowResetsAt) || delay > rate.WindowResetsAt.Sub(before) {
+		t.Fatalf("quota refusal = %v, delay = %v, reset = %v", err, delay, rate.WindowResetsAt)
+	}
 }
 
 func TestProjectApplyDiscardsRejectedBuildArchive(t *testing.T) {
@@ -348,5 +369,139 @@ func TestBuildSecretAdmissionUsesEnvironmentWorkload(t *testing.T) {
 				t.Fatalf("unexpected deployment result: %v", err)
 			}
 		})
+	}
+}
+
+func TestProjectReleaseGuardsBeforeReservation(t *testing.T) {
+	t.Setenv("FAAS_STORAGE_BACKEND", "local")
+	t.Setenv("FAAS_SPOOL_ROOT", t.TempDir())
+	e := setup(t, api.PlanScale)
+	ctx := t.Context()
+	project, err := e.store.CreateProject(ctx, state.Project{AccountID: e.acct.ID, Slug: "release-guards"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	var apps []state.App
+	var workloads []reposcan.Workload
+	for _, name := range []string{"frozen", "approval", "eligible"} {
+		app, err := e.store.CreateApp(ctx, state.App{AccountID: e.acct.ID, ProjectID: project.ID, Slug: name,
+			Type: state.AppTypeApp, Status: state.AppActive, WorkloadName: name, WorkloadClass: state.WorkloadClassHTTP,
+			RootDir: name, RAMMB: 256, MaxConcurrency: 4})
+		if err != nil {
+			t.Fatal(err)
+		}
+		apps = append(apps, app)
+		workloads = append(workloads, reposcan.Workload{Name: name, RootDir: name, Class: reposcan.ClassHTTP})
+		if err := os.Mkdir(filepath.Join(root, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name, "Dockerfile"), []byte("FROM alpine\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	if _, err := e.store.CreateReleaseFreeze(ctx, state.ReleaseFreeze{AccountID: e.acct.ID, AppID: apps[0].ID,
+		Kind: state.ReleaseFreezeWindow, StartsAt: &now, Reason: "launch week", CreatedBy: "ops"}, api.ReleaseFreezesMax, now); err != nil {
+		t.Fatal(err)
+	}
+	live, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: apps[1].ID, Scope: api.DefaultEnvScope, Kind: state.DeploymentKindImage, ImageDigest: "sha256:guard"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []state.DeploymentStatus{state.DeployBuilding, state.DeployImaging, state.DeploySnapshotting} {
+		if err := e.store.UpdateDeploymentStatus(ctx, live.ID, status, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.store.SetDeploymentRootfs(ctx, live.ID, "/tmp/r.ext4", "apps/"+apps[1].ID+"/"+live.ID+".ext4", 4096); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.MarkDeploymentLive(ctx, live.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.SetReleaseApprovalPolicy(ctx, state.ReleaseApprovalPolicy{AppID: apps[1].ID, AccountID: e.acct.ID,
+		RequiredApprovals: 1, AfterStage: 1, TimeoutMinutes: 60, Approvers: state.ReleaseApproversAdmin}, now); err != nil {
+		t.Fatal(err)
+	}
+	limit := e.acct.Plan.DeploysPerHour()
+	if _, err := e.store.ReserveAccountDeployRate(ctx, e.acct.ResourceOwnerID(), limit, limit-1, now); err != nil {
+		t.Fatal(err)
+	}
+	builds := e.s.applyBuildsForAddedChangedOrdered(ctx, httptest.NewRequest("POST", "/v1/projects", nil), e.acct, project,
+		root, workloads, nil, nil, apps, "production", "", false, nil)
+	if len(builds) != 3 {
+		t.Fatalf("expected three services: %+v", builds)
+	}
+	for _, b := range builds {
+		if b.AppID == apps[2].ID {
+			if b.DeploymentID == "" || b.Error != "" {
+				t.Fatalf("eligible service should get the last slot: %+v", b)
+			}
+		} else if b.DeploymentID != "" || b.Error == "" || strings.Contains(b.Error, "deploys for its services") {
+			t.Fatalf("expected release refusal, got %+v", b)
+		}
+	}
+	if rate, err := e.store.ReadAccountDeployRate(ctx, e.acct.ResourceOwnerID(), limit, time.Now()); err != nil || rate.Used != limit {
+		t.Fatalf("expected one charge: %+v, %v", rate, err)
+	}
+}
+
+func TestHTTPSourceBuildUsesScopedInlineDockerfile(t *testing.T) {
+	t.Setenv("FAAS_STORAGE_BACKEND", "local")
+	t.Setenv("FAAS_SPOOL_ROOT", t.TempDir())
+	ctx := t.Context()
+	e := setup(t, api.PlanPro)
+	project, err := e.store.CreateProject(ctx, state.Project{AccountID: e.acct.ID, Slug: "inline-project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := e.store.CreateApp(ctx, state.App{AccountID: e.acct.ID, ProjectID: project.ID, Slug: "inline-web",
+		Type: state.AppTypeApp, WorkloadClass: state.WorkloadClassHTTP, Status: state.AppActive, RAMMB: 256, MaxConcurrency: 4,
+		Manifest: state.AppManifest{DockerfileBuild: &api.DockerfileBuildOptions{Inline: "FROM node:22\n",
+			Secrets: []api.DockerfileBuildSecret{{ID: "npm", Secret: "PROD_TOKEN"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{ProjectID: project.ID, AccountID: e.acct.ID, Slug: "staging"}); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := state.WorkloadSettingsFromApp(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const inline = "FROM node:24\nCMD [\"node\", \"index.js\"]\n"
+	settings.Manifest.DockerfileBuild = &api.DockerfileBuildOptions{Inline: inline}
+	if _, err := e.store.PutProjectEnvironmentWorkloadSpec(ctx, e.acct.ID, project.ID, "staging", app.ID, 0, settings); err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{"/source-tarball", ""} {
+		files := map[string]multipartPart{
+			"source":      {filename: "src.tar.gz", body: buildSourceRefTarGzWithManifest(t, "schema_version: 1\n")},
+			"environment": {body: []byte("staging")},
+		}
+		if route != "" {
+			files = map[string]multipartPart{"tarball": files["source"], "sidecar": {body: []byte("{\"environment\":\"staging\"}")}}
+		}
+		body, ct := multipartUpload(t, files)
+		req := httptest.NewRequest("POST", "/v1/apps/"+app.Slug+"/deployments"+route, body)
+		req.Header.Set("Content-Type", ct)
+		req.Header.Set("Authorization", "Bearer "+e.key)
+		req.Header.Set("Idempotency-Key", "scoped-inline-"+strings.TrimPrefix(route, "/"))
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("%s returned %d: %s", req.URL.Path, rec.Code, rec.Body)
+		}
+		var out api.DeploymentResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		d, err := e.store.DeploymentByID(ctx, out.ID)
+		var profile frameworkprofile.Profile
+		if err != nil || d.Scope != "staging" || json.Unmarshal(d.InferredProfile, &profile) != nil ||
+			profile.DockerfileBuild.InlineDockerfile() != inline || len(profile.DockerfileBuild.SecretNames()) != 0 {
+			t.Fatalf("%s got scope %q profile %s, %v", req.URL.Path, d.Scope, d.InferredProfile, err)
+		}
 	}
 }

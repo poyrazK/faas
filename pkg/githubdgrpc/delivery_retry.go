@@ -10,7 +10,10 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
-const admissionBusy = "delivery admission in progress"
+const (
+	admissionBusy   = "delivery admission in progress"
+	deployRateLimit = "DEPLOY_RATE_LIMITED"
+)
 
 // DeliveryInProgress distinguishes an active publication lease from an outage.
 func DeliveryInProgress(remaining time.Duration) error {
@@ -22,8 +25,22 @@ func DeliveryInProgress(remaining time.Duration) error {
 	return retry.Err()
 }
 
-// DeliveryRetryDelay waits for the last busy app in a webhook fan-out. Other
-// Unavailable responses still count towards the normal retry budget.
+// DeliveryRateLimited preserves the hourly reset across the RPC boundary.
+// Other ResourceExhausted errors (for example a full queue) still spend retries.
+func DeliveryRateLimited(message string, remaining time.Duration) error {
+	st := status.New(codes.ResourceExhausted, message)
+	retry, err := st.WithDetails(
+		&errdetails.ErrorInfo{Domain: "gregale.dev", Reason: deployRateLimit},
+		&errdetails.RetryInfo{RetryDelay: durationpb.New(max(remaining, time.Second))},
+	)
+	if err != nil {
+		return st.Err()
+	}
+	return retry.Err()
+}
+
+// DeliveryRetryDelay waits for the last admission lease or deploy window
+// in a webhook fan-out. Ordinary failures retain their finite retry budget.
 func DeliveryRetryDelay(err error) time.Duration {
 	var joined interface{ Unwrap() []error }
 	if errors.As(err, &joined) {
@@ -38,13 +55,23 @@ func DeliveryRetryDelay(err error) time.Duration {
 		return 0
 	}
 	st := rpc.GRPCStatus()
-	if st == nil || st.Code() != codes.Unavailable || st.Message() != admissionBusy {
+	if st == nil {
 		return 0
 	}
+	deferAdmission := st.Code() == codes.Unavailable && st.Message() == admissionBusy
+	var delay time.Duration
 	for _, detail := range st.Details() {
-		if retry, ok := detail.(*errdetails.RetryInfo); ok {
-			return retry.RetryDelay.AsDuration()
+		switch d := detail.(type) {
+		case *errdetails.ErrorInfo:
+			if st.Code() == codes.ResourceExhausted && d.Domain == "gregale.dev" && d.Reason == deployRateLimit {
+				deferAdmission = true
+			}
+		case *errdetails.RetryInfo:
+			delay = d.RetryDelay.AsDuration()
 		}
+	}
+	if deferAdmission {
+		return delay
 	}
 	return 0
 }

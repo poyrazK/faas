@@ -226,30 +226,35 @@ func (s *server) handleSourceTarballDeploy(w http.ResponseWriter, r *http.Reques
 		api.WriteProblem(w, prob)
 		return
 	}
-	if app.RootDir != "" {
-		resolved, present, rootErr := resolveArchiveSourceRoot(spoolPath, app.RootDir, false)
+	buildApp, scopeProblem := s.sourceBuildApp(r.Context(), app, rolloutReq)
+	if scopeProblem != nil {
+		api.WriteProblem(w, scopeProblem)
+		return
+	}
+	if buildApp.RootDir != "" {
+		resolved, present, rootErr := resolveArchiveSourceRoot(spoolPath, buildApp.RootDir, false)
 		if rootErr != nil {
 			api.WriteProblem(w, api.ErrSourceInvalid(rootErr.Error()))
 			return
 		}
 		if !present {
-			api.WriteProblem(w, sourceRootMissingProblem(app.RootDir, false))
+			api.WriteProblem(w, sourceRootMissingProblem(buildApp.RootDir, false))
 			return
 		}
 		// The build reads the root from the app; a cropped archive builds
 		// from its own root.
-		app.RootDir = resolved
+		buildApp.RootDir = resolved
 	}
-	if prob := scanForAppStatefulShapeAtRoot(spoolPath, false, app.RootDir, "", app); prob != nil {
+	if prob := scanForAppStatefulShapeAtRoot(spoolPath, false, buildApp.RootDir, "", buildApp); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
-	manifest, manifestProblem := loadSourceRefManifest(spoolPath, app, acct.Plan, s.agentStepsAllowed(acct))
+	manifest, manifestProblem := loadSourceRefManifest(spoolPath, buildApp, acct.Plan, s.agentStepsAllowed(acct))
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
 		return
 	}
-	sourceBuild, hasSourceBuild, buildProblem := resolveSourceDockerfileBuild(spoolPath, app.RootDir, app, manifest)
+	sourceBuild, hasSourceBuild, buildProblem := resolveSourceDockerfileBuild(spoolPath, buildApp.RootDir, buildApp, manifest)
 	if buildProblem != nil {
 		api.WriteProblem(w, buildProblem)
 		return
@@ -263,7 +268,7 @@ func (s *server) handleSourceTarballDeploy(w http.ResponseWriter, r *http.Reques
 		api.WriteProblem(w, prob)
 		return
 	}
-	releaseCommand, releaseProblem := resolveSourceReleaseCommand(spoolPath, app, manifest, s.releasePhaseOff)
+	releaseCommand, releaseProblem := resolveSourceReleaseCommand(spoolPath, buildApp, manifest, s.releasePhaseOff)
 	if releaseProblem != nil {
 		api.WriteProblem(w, releaseProblem)
 		return
@@ -305,13 +310,13 @@ func (s *server) handleSourceTarballDeploy(w http.ResponseWriter, r *http.Reques
 		Kind:                      kind,
 		SourcePath:                spoolPath,
 		SourceBytes:               spoolBytes,
-		SourceRoot:                app.RootDir,
+		SourceRoot:                buildApp.RootDir,
 		DockerfilePath:            sourceBuild.path,
 		DockerfileBuild:           sourceBuild.options,
 		SourceURL:                 sourceURL,
 		CommitSHA:                 commitSHA,
 		Scope:                     rollout.Scope,
-		FunctionRuntime:           functionRuntimeForApp(app),
+		FunctionRuntime:           functionRuntimeForApp(buildApp),
 		LogSpool:                  spoolRoot(),
 		Log:                       s.log,
 		// Issue #606 / SAFE-RELEASES-E.1: server-stamped actor

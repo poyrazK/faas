@@ -178,13 +178,13 @@ func (s *PGWebhookStore) CompleteSkipped(ctx context.Context, deliveryID, reason
 	return nil
 }
 
-// DeferDelivery returns the attempt spent observing a live admission lease.
+// DeferDelivery returns the attempt spent waiting for a lease or hourly quota.
 // Only the current claim can defer, even if an older worker finishes late.
 func (s *PGWebhookStore) DeferDelivery(ctx context.Context, delivery WebhookDelivery, delay time.Duration) error {
 	_, err := s.pool.Exec(ctx, `
 		update github_webhook_deliveries
 		set status = 'pending', attempts = attempts - 1, next_attempt_at = clock_timestamp() + $3::interval,
-		    updated_at = now(), last_error = 'delivery admission in progress'
+		    updated_at = now(), last_error = 'waiting for deployment admission'
 		where delivery_id = $1 and status = 'processing' and attempts = $2`,
 		delivery.DeliveryID, delivery.Attempts, delay)
 	return err
@@ -455,7 +455,7 @@ func RunWebhookDeliveryWorker(ctx context.Context, store WebhookDeliveryStore, s
 			}
 			if delay := githubdgrpc.DeliveryRetryDelay(dispatchErr); delay > 0 {
 				if err := store.DeferDelivery(ctx, delivery, delay); err != nil {
-					log.Error("githubd: defer busy webhook delivery", "delivery_id", delivery.DeliveryID, "err", err)
+					log.Error("githubd: defer webhook admission", "delivery_id", delivery.DeliveryID, "err", err)
 				}
 				continue
 			}

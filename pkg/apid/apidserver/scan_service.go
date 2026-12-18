@@ -1079,7 +1079,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 	}
 	// The whole selection deploys or none of it: a budget that runs out
 	// part-way left the project on mixed releases.
-	admissions, refused := s.projectBuildSecretAdmissions(ctx, r, touched, environment, scanDir, cronPlans)
+	admissions, refused := s.projectBuildAdmissions(ctx, r, acct, touched, environment, overrideFreeze, scanDir, cronPlans)
 	propagateProjectRefusals(touched, selected, refused)
 	// Reattaching a pending cron deployment still satisfies dependencies
 	// but never creates a deployment or consumes another slot.
@@ -1593,7 +1593,7 @@ func propagateProjectRefusals(apps []state.App, selected map[string]bool, refuse
 // A batch reserves capacity before the first service is staged. Exclude
 // rejected builds from that reservation and keep independent services eligible.
 // A single service is charged by Enqueue after its normal preflight.
-func (s *server) projectBuildSecretAdmissions(ctx context.Context, r *http.Request, apps []state.App, scope, scanDir string, plans map[string]projectDeploymentCronPlan) (map[string]*apidsource.BuildSecretAdmission, map[string]string) {
+func (s *server) projectBuildAdmissions(ctx context.Context, r *http.Request, acct state.Account, apps []state.App, scope, overrideFreeze, scanDir string, plans map[string]projectDeploymentCronPlan) (map[string]*apidsource.BuildSecretAdmission, map[string]string) {
 	admissions := make(map[string]*apidsource.BuildSecretAdmission)
 	refused := make(map[string]string)
 	for _, app := range apps {
@@ -1603,7 +1603,21 @@ func (s *server) projectBuildSecretAdmissions(ctx context.Context, r *http.Reque
 			s.log.Warn("apid: project cron planning failed", "app_id", app.ID, "err", plan.err)
 			continue
 		}
-		if len(apps) < 2 || plan.plan.Reuse != nil {
+		if len(apps) < 2 {
+			continue
+		}
+		// Check without auditing an override until the service is actually
+		// processed. Recheck at enqueue since a freeze or policy can change
+		// while earlier services are staged.
+		if problem, _ := s.checkReleaseFreeze(r, acct, app, scope, overrideFreeze); problem != nil {
+			refused[app.ID] = problem.Detail
+			continue
+		}
+		if problem := s.releaseApprovalCanaryProblem(ctx, app, &api.CreateDeploymentRequest{Scope: scope}); problem != nil {
+			refused[app.ID] = problem.Detail
+			continue
+		}
+		if plan.plan.Reuse != nil {
 			continue
 		}
 		if !reconcileProductionEnvironment(scope) {

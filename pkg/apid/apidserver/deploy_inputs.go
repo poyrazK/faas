@@ -421,12 +421,6 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			"Source required", "multipart deploys require a 'source' file field"))
 		return
 	}
-	explicitSourceRoot := strings.TrimSpace(sourceRoot) != ""
-	sourceRoot, err = sourcecontext.DeploymentRoot(sourceRoot, app.RootDir)
-	if err != nil {
-		api.WriteProblem(w, api.ErrSourceInvalid("invalid source_root: "+err.Error()))
-		return
-	}
 	if prob := validateSourceProvenance(sourceURL, commitSHA); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -458,6 +452,17 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 	}
 	if prob := validateAnnotationForm(ann); prob != nil {
 		api.WriteProblem(w, prob)
+		return
+	}
+	buildApp, scopeProblem := s.sourceBuildApp(r.Context(), app, rolloutReq)
+	if scopeProblem != nil {
+		api.WriteProblem(w, scopeProblem)
+		return
+	}
+	explicitSourceRoot := strings.TrimSpace(sourceRoot) != ""
+	sourceRoot, err = sourcecontext.DeploymentRoot(sourceRoot, buildApp.RootDir)
+	if err != nil {
+		api.WriteProblem(w, api.ErrSourceInvalid("invalid source_root: "+err.Error()))
 		return
 	}
 	var devPatch devPatchPlan
@@ -519,7 +524,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 	//   - Source root: a database file under a `data/` or `db/` directory
 	//     at the selected root (pkg/statelessshape).
 	// Both pass the same spooled tarball — no extra I/O.
-	if prob := scanForAppStatefulShapeAtRoot(sourcePath, dockerfile, sourceRoot, "", app); prob != nil {
+	if prob := scanForAppStatefulShapeAtRoot(sourcePath, dockerfile, sourceRoot, "", buildApp); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -527,14 +532,14 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 		api.WriteProblem(w, prob)
 		return
 	}
-	manifestApp := app
+	manifestApp := buildApp
 	manifestApp.RootDir = sourceRoot
 	manifest, manifestProblem := loadSourceRefManifest(sourcePath, manifestApp, acct.Plan, s.agentStepsAllowed(acct))
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
 		return
 	}
-	sourceBuild, hasSourceBuild, buildProblem := resolveSourceDockerfileBuild(sourcePath, manifestApp.RootDir, app, manifest)
+	sourceBuild, hasSourceBuild, buildProblem := resolveSourceDockerfileBuild(sourcePath, manifestApp.RootDir, buildApp, manifest)
 	if buildProblem != nil {
 		api.WriteProblem(w, buildProblem)
 		return
@@ -638,7 +643,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			CommitSHA:                 commitSHA,
 			Scope:                     rollout.Scope,
 			Handler:                   handler,
-			FunctionRuntime:           functionRuntimeForApp(app),
+			FunctionRuntime:           functionRuntimeForApp(buildApp),
 			LogSpool:                  spoolRoot(),
 			Log:                       s.log,
 			ActorUserID:               actorAccount(r, acct).ID,

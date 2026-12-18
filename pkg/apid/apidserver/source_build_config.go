@@ -1,12 +1,27 @@
 package apidserver
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/state"
 )
+
+// Resolve the workload before inspecting the archive or freezing an inline
+// Dockerfile. Keep the original app for settings writes and compensation.
+// Reviewed releases already resolved their pinned workload in reviewedEnvironmentApp.
+func (s *server) sourceBuildApp(ctx context.Context, app state.App, req *api.CreateDeploymentRequest) (state.App, *api.Problem) {
+	if req.ExpectedReview != nil && req.ExpectedReview.EnvironmentID != "" {
+		return app, nil
+	}
+	resolved, err := state.ResolveAppForEnvironment(ctx, s.store, app, req.Scope)
+	if err != nil {
+		return state.App{}, api.ErrCapacity("could not load environment workload settings")
+	}
+	return resolved, nil
+}
 
 // sourceDockerfileBuild is a gregale.yaml build: section resolved against the
 // uploaded source (ADR-20261026152731): the Dockerfile it selects, relative

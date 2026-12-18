@@ -1052,7 +1052,7 @@ func (g *githubdBridge) asGRPC(op string, err error) error {
 	}
 	var rate *state.DeliveryRateLimitError
 	if errors.As(err, &rate) {
-		return status.Errorf(codes.ResourceExhausted, "EnqueueBuild: %s", rate.Error())
+		return githubdgrpc.DeliveryRateLimited("EnqueueBuild: "+rate.Error(), rate.Snapshot.WindowResetsAt.Sub(timeNow()))
 	}
 	// First try the RFC 7807 path. The cmd/apid pgstore wraps
 	// platform errors with errors.Join, so we walk the chain
