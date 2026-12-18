@@ -119,6 +119,22 @@ func (m *MemStore) ApplyAppScaling(ctx context.Context, in AppScalingChange) (ap
 	if revision != *in.Request.ExpectedRevision {
 		return api.AppScalingReceipt{}, ErrScalingRevisionConflict
 	}
+	// Replays above return the original receipt even after a rollout.
+	if expected := in.Request.ExpectedCurrentDeploymentID; expected != "" {
+		matched := false
+		for _, d := range m.deployments {
+			if d.AppID != app.ID || normalizedDeploymentScope(d.Scope) != in.Scope || d.DeletedAt != nil || !deploymentServing(d) {
+				continue
+			}
+			if matched || d.TrafficPercent != 100 || !scalingIdentityMatches(d.ID, expected) {
+				return api.AppScalingReceipt{}, ErrTrafficServingChanged
+			}
+			matched = true
+		}
+		if !matched {
+			return api.AppScalingReceipt{}, ErrTrafficServingChanged
+		}
+	}
 	if in.Validate != nil {
 		if err := in.Validate(app); err != nil {
 			return api.AppScalingReceipt{}, err

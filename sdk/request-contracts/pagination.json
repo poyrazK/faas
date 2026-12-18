@@ -289,6 +289,93 @@
       "ids": [],
       "calls": 1,
       "outcome": "not_found"
+    },
+    {
+      "name": "lost keyset cursor on tied rows",
+      "route": "app",
+      "pages": [
+        {
+          "ids": [
+            "a"
+          ],
+          "next_before": "2026-11-14T00:00:00Z",
+          "next_cursor": "opaque-key"
+        },
+        {
+          "ids": [
+            "b"
+          ],
+          "next_before": "2026-11-14T00:00:00Z"
+        }
+      ],
+      "ids": [
+        "a"
+      ],
+      "calls": 2,
+      "cursors": [
+        null,
+        "opaque-key"
+      ],
+      "outcome": "invalid_page"
+    },
+    {
+      "name": "resumed keyset rejects timestamp continuation",
+      "route": "account",
+      "before": "d1.boundary",
+      "pages": [
+        {
+          "ids": [
+            "b"
+          ],
+          "next_before": "2026-11-14T00:00:00Z"
+        }
+      ],
+      "ids": [],
+      "calls": 1,
+      "outcome": "invalid_page"
+    },
+    {
+      "name": "empty keyset cannot hide timestamp continuation",
+      "route": "app",
+      "pages": [
+        {
+          "ids": [
+            "b"
+          ],
+          "next_before": "2026-11-14T00:00:00Z",
+          "next_cursor": ""
+        }
+      ],
+      "ids": [],
+      "calls": 1,
+      "outcome": "invalid_page"
+    },
+    {
+      "name": "keyset accepts terminal page",
+      "route": "account",
+      "pages": [
+        {
+          "ids": [
+            "a"
+          ],
+          "next_before": "2026-11-14T00:00:00Z",
+          "next_cursor": "d1.precise"
+        },
+        {
+          "ids": [
+            "b"
+          ]
+        }
+      ],
+      "ids": [
+        "a",
+        "b"
+      ],
+      "calls": 2,
+      "cursors": [
+        null,
+        "d1.precise"
+      ]
     }
   ]
 }

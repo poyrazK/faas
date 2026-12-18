@@ -2526,6 +2526,22 @@ HTTP 409 Conflict · Organization slug in use
 
 See [Account and organization management](account.md).
 
+### `outbound_access_token_invalid`
+
+An AI gateway access token is required; The AI gateway access token is unknown, revoked or expired
+
+### `outbound_access_token_not_allowed`
+
+This access token cannot use this outbound integration
+
+### `outbound_access_token_rate_limited`
+
+Too many unknown AI gateway access tokens from this network; retry later
+
+### `outbound_access_token_unavailable`
+
+AI gateway access tokens are unavailable
+
 ### `outbound_account_suspended`
 
 The account is suspended
@@ -2533,6 +2549,16 @@ The account is suspended
 ### `outbound_admission_unavailable`
 
 Outbound admission is temporarily unavailable
+
+### `outbound_ai_access_token_exists`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_access_token_limit`
+
+HTTP 409 Conflict · AI access token limit reached
+
+See [CLI guide](cli-setup.md).
 
 ### `outbound_ai_account_rate_limited`
 
@@ -2759,6 +2785,10 @@ Outbound provider is temporarily unavailable
 ### `outbound_circuit_breaker_unavailable`
 
 Outbound circuit breaker is unavailable
+
+### `outbound_credential_exists`
+
+The response's `title` and `detail` describe the failure.
 
 ### `outbound_credential_key_limit`
 
@@ -5166,7 +5196,7 @@ HTTP 403 Forbidden · Traffic revoked
 
 ### `traffic_serving_changed`
 
-HTTP 409 Conflict · Production revision changed; Traffic split changed
+HTTP 409 Conflict · Production revision changed; Serving deployment changed; Traffic split changed
 
 See [Progressive rollouts](rollouts.md), [Deploy a new version without traffic, then promote](rollouts-dark-deploy.md).
 

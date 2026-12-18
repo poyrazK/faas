@@ -50,6 +50,9 @@
 //	FAAS_POLAR_MANAGED_POSTGRES_BILLING_FROM  UTC-month activation boundary for shadow/live
 //	FAAS_POLAR_MANAGED_POSTGRES_HISTORY_BILLING_FROM  first UTC month restore history is charged; empty: never (ADR-20261123062111)
 //	FAAS_POLAR_MANAGED_POSTGRES_METER_ID      separate charge_millicents meter for shadow/live
+//	FAAS_POLAR_SANDBOX_STORAGE_BILLING_MODE  off | shadow | live; default off (ADR-20261122132055 §8)
+//	FAAS_POLAR_SANDBOX_STORAGE_BILLING_FROM  UTC-month activation boundary for shadow/live
+//	FAAS_POLAR_SANDBOX_STORAGE_METER_ID      separate charge_millicents meter for shadow/live
 //	FAAS_POLAR_BASE_URL    optional; private API proxy / contract-test endpoint
 //
 // TOML config precedence: env > TOML > Defaults. The daemon's
@@ -237,6 +240,18 @@ func resolvedPolarConfig(cfg *RootBillingConfig, env func(string) string) polar.
 	}
 	if v := env("FAAS_POLAR_MANAGED_POSTGRES_METER_ID"); v != "" {
 		out.ManagedPostgresMeterID = v
+	}
+	if v := env("FAAS_POLAR_SANDBOX_STORAGE_BILLING_MODE"); v != "" {
+		out.SandboxStorageBillingMode = v
+	}
+	if v := env("FAAS_POLAR_SANDBOX_STORAGE_BILLING_FROM"); v != "" {
+		out.SandboxStorageBillingFrom = v
+	}
+	if v := env("FAAS_POLAR_SANDBOX_STORAGE_USAGE_EVENT_NAME"); v != "" {
+		out.SandboxStorageUsageEventName = v
+	}
+	if v := env("FAAS_POLAR_SANDBOX_STORAGE_METER_ID"); v != "" {
+		out.SandboxStorageMeterID = v
 	}
 	if v := env("FAAS_POLAR_SUCCESS_URL"); v != "" {
 		out.SuccessURL = v

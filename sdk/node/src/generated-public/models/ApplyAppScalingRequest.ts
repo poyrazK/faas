@@ -20,5 +20,9 @@ export type ApplyAppScalingRequest = {
   cpu_millicores?: number;
   max_concurrency?: number;
   min_instances?: number;
+  /**
+   * Require this deployment to serve all traffic in the selected scope at commit time.
+   */
+  expected_current_deployment_id?: string;
 };
 
