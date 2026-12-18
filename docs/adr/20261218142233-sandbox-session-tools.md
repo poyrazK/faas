@@ -119,7 +119,7 @@ The previous release never writes the new columns, so it runs beside this one.
 ## Slices
 
 1. Publish: checks, pipeline, disk-only starts, `GET`/`DELETE`, CLI `gregale sandbox tool publish|list|get|delete`. Dark behind `FAAS_SANDBOX_TOOLS`.
-2. Calls: API, CLI, receipts (built, see below); output files (2b).
+2. Calls: API, CLI, receipts, output files (built, see below).
 3. MCP toolset, dynamic `tools/list`, grants.
 4. Checkpoint cache warming and the start metric.
 5. Price and listing through MCP seller billing.
@@ -165,4 +165,12 @@ Known gaps in slice 1:
 - **Limits.** `SandboxToolCallsActiveMax` 0/5/20/100 bounds an account's queued and running calls, checked under its agent lock. Each running call is also one ephemeral session, under the account's session limits.
 - **CLI.** `gregale sandbox tool call <name>[@N] (--input FILE | --input-json JSON | --input -) [--key KEY] [--no-wait]` prints the output object; a tool error exits 1 with the exit code and the stderr tail.
 
-Not in this slice: files under `/workspace/.gregale/out/` returned as signed links (slice 2b), the MCP toolset and grants (slice 3).
+- **Files (2b).** After a call's command ends, a foreground check looks for entries under `/workspace/.gregale/out`. When there are any, the directory is archived as a workspace snapshot through the sandbox jobs' archive path (`workspace:persist`), and the call records the archive (`sandbox_tool_calls.files`). Reading the call returns it with a download link signed for that read, as `archive-link` signs one; the link is empty once the archive expires. The archive's attempt id is recorded under the lease before it is requested; a reclaimed call looks up the snapshot that attempt made (`JobArchiveSnapshotID`) and fails with `files_failed` when there is none, so files are never archived twice. Examples at publish do not archive files.
+- **CLI.** `call` prints the result on stdout and the archive's size, expiry and link on stderr.
+
+Known gaps in slice 2:
+
+- **Large archives.** The archive is written within one step (45 s under a 60 s lease, without renewal); a slower archive fails the call with `files_failed` unless the snapshot is committed by the time of the lookup.
+- **Stale run state on a reclaim before dispatch.** As in slice 1, a worker that dies between starting a call's session and saving its id leaves that session until it expires (the call's budget plus a minute); the call itself times out with `call_timeout`.
+
+Not in this slice: the MCP toolset and grants (slice 3).
