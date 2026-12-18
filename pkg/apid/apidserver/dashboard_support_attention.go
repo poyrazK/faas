@@ -183,7 +183,7 @@ func (s *server) supportAttentionWrite(w http.ResponseWriter, r *http.Request, a
 		write = s.attentionContactWrite(signal, data.Contact)
 	}
 	response := &attentionWriteResponse{header: http.Header{}, status: http.StatusOK}
-	s.requireSameOrigin(s.requireSessionPrincipal(s.requireStepUpStrict(5*time.Minute)(write)))(response, r, acct)
+	s.requireSameOrigin(s.requireSessionPrincipal(s.requireStepUpStrict(operatorStepUpTTL)(write)))(response, r, acct)
 	if response.status >= 400 {
 		var problem api.Problem
 		_ = json.Unmarshal(response.body.Bytes(), &problem)
