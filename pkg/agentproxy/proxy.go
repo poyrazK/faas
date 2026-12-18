@@ -127,10 +127,7 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 	if err != nil || !validHostname(host) {
 		return OutcomeNoSNI
 	}
-	domain, err := publicsuffix.EffectiveTLDPlusOne(host)
-	if err != nil {
-		return OutcomeNoSNI
-	}
+	domain := capDomain(host)
 	if p.Blocklist.Blocks(host) {
 		return OutcomeBlocklist
 	}
@@ -233,6 +230,16 @@ var deniedV4 = []netip.Prefix{
 	netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("224.0.0.0/3"),
+}
+
+// capDomain is the registrable domain the per-domain caps count against.
+// A name that is itself on the public suffix list (httpbin.org,
+// postman-echo.com, s3.amazonaws.com) has no eTLD+1 and counts as itself.
+func capDomain(host string) string {
+	if domain, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
+		return domain
+	}
+	return host
 }
 
 // validHostname is a lowercase DNS name of at least two labels, not an
