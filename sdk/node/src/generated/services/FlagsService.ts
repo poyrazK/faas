@@ -3529,6 +3529,56 @@ export class FlagsService {
     });
   }
   /**
+   * Delete a saved account cohort.
+   * Removes its members, pending follow-up and recovery closeouts, and queued notifications. Dashboard cards that pinned it show it as unavailable.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteSavedAccountCohort({
+    slug,
+    environment,
+    cohortId,
+  }: {
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    /**
+     * ID of the saved cohort to delete.
+     */
+    cohortId: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/projects/{slug}/environments/{environment}/insights/saved-cohorts/{cohort_id}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'cohort_id': cohortId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
    * Read the return count for a saved retention follow-up cohort.
    * @returns RetentionFollowUpProgress Follow-up progress or the immutable closeout result when finalized.
    * @throws ApiError
@@ -4969,7 +5019,7 @@ export class FlagsService {
     });
   }
   /**
-   * Replace the dashboard’s ordered report list.
+   * Replace the dashboard’s ordered report list or rename it.
    * @returns AnalyticsDashboard Replace the dashboard’s ordered report list.
    * @throws ApiError
    */
@@ -5006,6 +5056,56 @@ export class FlagsService {
         404: `code: not_found`,
         409: `code: conflict`,
         422: `code: validation_failed | env_var_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Delete a dashboard.
+   * Deletes the dashboard. Its pinned reports and saved cohorts are kept.
+   * @returns void
+   * @throws ApiError
+   */
+  public static deleteProjectAnalyticsDashboard({
+    slug,
+    environment,
+    dashboard,
+  }: {
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    /**
+     * ID of the dashboard to delete.
+     */
+    dashboard: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/projects/{slug}/environments/{environment}/insights/dashboards/{dashboard}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'dashboard': dashboard,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -6529,6 +6629,62 @@ export class FlagsService {
         404: `code: not_found`,
         409: `A cohort already has this name, the environment is at its cohort limit, or accounts changed during capture.`,
         422: `code: validation_failed | env_var_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Delete a saved account cohort in an organization project.
+   * For an organization project. Removes its members, pending follow-up and recovery closeouts, and queued notifications. Dashboard cards that pinned it show it as unavailable.
+   * @returns void
+   * @throws ApiError
+   */
+  public static orgDeleteSavedAccountCohort({
+    organization,
+    slug,
+    environment,
+    cohortId,
+  }: {
+    /**
+     * Organization slug for the project.
+     */
+    organization: string,
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    /**
+     * ID of the organization project saved cohort to delete.
+     */
+    cohortId: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved-cohorts/{cohort_id}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'cohort_id': cohortId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -8184,7 +8340,7 @@ export class FlagsService {
     });
   }
   /**
-   * Replace the dashboard’s ordered report list.
+   * Replace the dashboard’s ordered report list or rename it.
    * @returns AnalyticsDashboard Replace the dashboard’s ordered report list.
    * @throws ApiError
    */
@@ -8224,6 +8380,62 @@ export class FlagsService {
         404: `code: not_found`,
         409: `code: conflict`,
         422: `code: validation_failed | env_var_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Delete an organization project dashboard.
+   * Deletes a dashboard in an organization project. Its pinned reports and saved cohorts are kept.
+   * @returns void
+   * @throws ApiError
+   */
+  public static orgDeleteProjectAnalyticsDashboard({
+    organization,
+    slug,
+    environment,
+    dashboard,
+  }: {
+    /**
+     * Organization that owns the project.
+     */
+    organization: string,
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    /**
+     * ID of the organization project dashboard to delete.
+     */
+    dashboard: string,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/dashboards/{dashboard}',
+      path: {
+        'organization': organization,
+        'slug': slug,
+        'environment': environment,
+        'dashboard': dashboard,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

@@ -3,11 +3,18 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AnalyticsDashboardCard } from './AnalyticsDashboardCard.js';
+/**
+ * Replaces the dashboard's cards, renames it, or both. A rename alone may leave out report_keys and cards.
+ */
 export type AnalyticsDashboardUpdateRequest = {
   /**
    * Latest dashboard revision used to guard against concurrent edits.
    */
   revision: number;
+  /**
+   * New dashboard name
+   */
+  name?: string;
   /**
    * Replacement report order. Keeps pinned comparisons.
    */
