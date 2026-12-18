@@ -49,9 +49,12 @@ func WithAgentInboxEventDeadline(ctx context.Context, expiresAt time.Time) conte
 	return context.WithValue(ctx, agentInboxEventGuardKey{}, agentInboxEventGuard{expiresAt: expiresAt})
 }
 
-// WithHostedApprovalInboxEvent also requires a live originating key through
-// the decision event's publication transaction.
-func WithHostedApprovalInboxEvent(ctx context.Context, scope HostedApprovalScope) context.Context {
+// WithHostedApprovalInboxEvent protects the originating key and completes the
+// watch in the same transaction as its decision event.
+func WithHostedApprovalInboxEvent(ctx context.Context, scope HostedApprovalScope, complete func(context.Context, pgx.Tx) error) context.Context {
+	if complete != nil {
+		ctx = context.WithValue(ctx, agentInboxCommitKey{}, complete)
+	}
 	return context.WithValue(ctx, agentInboxEventGuardKey{}, agentInboxEventGuard{expiresAt: scope.ExpiresAt, approval: &scope})
 }
 

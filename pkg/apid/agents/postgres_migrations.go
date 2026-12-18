@@ -104,13 +104,19 @@ func (a *PostgresAccess) plan(ctx context.Context, app state.App, args postgresA
 	if err != nil || deployment == "" {
 		return postgresPlan{}, state.ErrNotFound
 	}
-	summary := fmt.Sprintf("%s / %s: %s Nullable. Requires an exclusive table lock.", app.Slug, b.Name, statement)
-	if len(summary) > api.MaxAgentReasonChars {
-		return postgresPlan{}, state.ErrInvalidArgument
-	}
+	summary := postgresApprovalReason(app.Slug, b.Name, statement)
 	raw, _ := json.Marshal([]any{"hosted-postgres-column-v2", app.ID, app.Slug, b, deployment, rows, statement})
 	digest := sha256.Sum256(raw)
 	return postgresPlan{b, deployment, hex.EncodeToString(digest[:]), statement, summary, script}, nil
+}
+
+func postgresApprovalReason(app, database, statement string) string {
+	summary := fmt.Sprintf("%s / %s: %s Nullable. Requires an exclusive table lock.", app, database, statement)
+	if len(summary) <= api.MaxAgentReasonChars {
+		return summary
+	}
+	// The approval path identifies the app. Retain the database and exact SQL.
+	return fmt.Sprintf("DB %s (exclusive lock): %s", database, statement)
 }
 
 func (h *Handler) postgresMigration(ctx context.Context, g CallbackToken, inv rapInvocation, c *CallbackCaller, app state.App, args postgresArgs) (any, error) {

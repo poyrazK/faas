@@ -92,7 +92,7 @@ func (s *PgStore) AppendManagedRealtimeChannelConditional(ctx context.Context, e
 	return s.appendManagedRealtimeChannel(ctx, endpointID, channel, data, binary, idempotencyKey, metadata, expected, nil, nil)
 }
 
-type agentInboxRegistrationKey struct{}
+type agentInboxCommitKey struct{}
 
 // AppendAgentInboxSubscription publishes the receipt and activates its delivery
 // in the same transaction. The registrar uses only that transaction.
@@ -100,7 +100,7 @@ func (s *PgStore) AppendAgentInboxSubscription(ctx context.Context, endpointID s
 	if register == nil || metadata["kind"] != api.AgentCallbackKindToolResult {
 		return ManagedRealtimeChannelMessage{}, ErrInvalidArgument
 	}
-	ctx = context.WithValue(ctx, agentInboxRegistrationKey{}, register)
+	ctx = context.WithValue(ctx, agentInboxCommitKey{}, register)
 	return s.AppendManagedRealtimeChannelMetadata(ctx, endpointID, api.AgentInboxChannel, data, false, key, metadata)
 }
 
@@ -133,7 +133,7 @@ func (s *PgStore) appendManagedRealtimeChannel(ctx context.Context, endpointID, 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	commitAppend := func() error {
-		if register, ok := ctx.Value(agentInboxRegistrationKey{}).(func(context.Context, pgx.Tx) error); ok {
+		if register, ok := ctx.Value(agentInboxCommitKey{}).(func(context.Context, pgx.Tx) error); ok {
 			if err := register(ctx, tx); err != nil {
 				return err
 			}

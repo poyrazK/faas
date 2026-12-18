@@ -201,9 +201,21 @@ func TestAgentHostedApprovalInbox(t *testing.T) {
 	if _, err := s.UpdateManagedRealtimeEndpoint(ctx, endpoint.ID, state.UpdateManagedRealtimeEndpointParams{Enabled: &enabled}); err != nil {
 		t.Fatal(err)
 	}
+	// Fail the completion write after the event would have been appended.
+	// Neither write may survive, and the leased decision must remain retryable.
+	f.sql(t, "ALTER TABLE hosted_agent_approval_threads ADD CONSTRAINT test_block_watch_completion CHECK (watch_finished_at IS NULL) NOT VALID")
+	f.now = f.now.Add(time.Minute)
+	if err := f.h.DeliverHostedApprovalWatches(ctx); err == nil || len(messages()) != n {
+		t.Fatal("decision was visible without watch completion", err)
+	}
+	f.sql(t, "ALTER TABLE hosted_agent_approval_threads DROP CONSTRAINT test_block_watch_completion")
 	f.now = f.now.Add(time.Minute)
 	if err := f.h.DeliverHostedApprovalWatches(ctx); err != nil || len(messages()) != n+1 {
 		t.Fatal("decision did not reach the inbox", err)
+	}
+	var finished bool
+	if err := f.pool.QueryRow(ctx, "SELECT watch_finished_at IS NOT NULL FROM hosted_agent_approval_threads WHERE approval_id=$1", id).Scan(&finished); err != nil || !finished {
+		t.Fatal("published decision did not finish its watch", err)
 	}
 	var event struct {
 		Type string `json:"type"`

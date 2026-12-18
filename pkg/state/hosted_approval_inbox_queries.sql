@@ -55,7 +55,7 @@ RETURNING a.id, a.key_id, a.account_id, a.org_id, a.created_at, a.decided_at, a.
           t.app_id, t.endpoint_id, t.thread_id, t.callback_issued_ns, t.callback_expires_at, t.kind,
           coalesce(t.watch_call_id, '')::text AS call_id, coalesce(t.watch_status, '')::text AS notice_status;
 
--- name: FinishHostedApprovalWatch :exec
+-- name: FinishHostedApprovalWatch :execrows
 UPDATE hosted_agent_approval_threads AS t SET watch_finished_at = sqlc.arg(now_at)::timestamptz
  WHERE t.approval_id = sqlc.arg(approval_id)::uuid AND t.watch_call_id = sqlc.arg(call_id)::text
    AND t.watch_finished_at IS NULL;

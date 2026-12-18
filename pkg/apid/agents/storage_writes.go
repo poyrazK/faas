@@ -89,13 +89,26 @@ func (h *Handler) planStorage(ctx context.Context, g CallbackToken, c *CallbackC
 		p.Size, p.ETag = *head.SizeBytes, head.ETag
 		p.Summary = fmt.Sprintf("Permanently delete %s / %s / %s version %s (%d bytes). An older version may become visible.", app.Slug, b.Name, a.Key, a.Version, p.Size)
 	}
-	if len(p.Summary) > api.MaxAgentReasonChars {
-		return p, state.ErrInvalidArgument
-	}
 	raw, _ := json.Marshal([]any{"hosted-storage-review-v1", app.ID, app.Slug, b.ID, b.Name, b.BackendID, b.BackendFingerprint, b.PhysicalName, p})
 	hash := sha256.Sum256(raw)
 	p.Review = hex.EncodeToString(hash[:])
 	return p, nil
+}
+
+func (p storagePlan) approvalReason() string {
+	if len(p.Summary) <= api.MaxAgentReasonChars {
+		return p.Summary
+	}
+	// The request path identifies the app and bucket. Keep the exact key,
+	// source or version, and integrity information visible in the reason.
+	switch {
+	case p.Artifact != "":
+		return fmt.Sprintf("Copy artifact %s to key %s (%d bytes). No overwrite. SHA-256 %s", p.Artifact, p.Key, p.Size, p.Digest)
+	case p.Digest != "":
+		return fmt.Sprintf("Create key %s (%d bytes, application/octet-stream). No overwrite. SHA-256 %s", p.Key, p.Size, p.Digest)
+	default:
+		return fmt.Sprintf("Permanently delete key %s version %s (%d bytes). An older version may become visible.", p.Key, p.Version, p.Size)
+	}
 }
 
 func (h *Handler) storageWrite(ctx context.Context, g CallbackToken, inv rapInvocation, c *CallbackCaller, app state.App, a storageArgs) (any, error) {
@@ -161,7 +174,7 @@ func (h *Handler) submitStorage(ctx context.Context, g CallbackToken, c *Callbac
 			if p := check(); p != nil {
 				return p
 			}
-			request.Reason = plan.Summary
+			request.Reason = plan.approvalReason()
 			return nil
 		})
 	}

@@ -94,7 +94,7 @@ func (q *Queries) ClaimHostedApprovalWatches(ctx context.Context, db DBTX, arg C
 	return items, nil
 }
 
-const finishHostedApprovalWatch = `-- name: FinishHostedApprovalWatch :exec
+const finishHostedApprovalWatch = `-- name: FinishHostedApprovalWatch :execrows
 UPDATE hosted_agent_approval_threads AS t SET watch_finished_at = $1::timestamptz
  WHERE t.approval_id = $2::uuid AND t.watch_call_id = $3::text
    AND t.watch_finished_at IS NULL
@@ -106,9 +106,12 @@ type FinishHostedApprovalWatchParams struct {
 	CallID     string
 }
 
-func (q *Queries) FinishHostedApprovalWatch(ctx context.Context, db DBTX, arg FinishHostedApprovalWatchParams) error {
-	_, err := db.Exec(ctx, finishHostedApprovalWatch, arg.NowAt, arg.ApprovalID, arg.CallID)
-	return err
+func (q *Queries) FinishHostedApprovalWatch(ctx context.Context, db DBTX, arg FinishHostedApprovalWatchParams) (int64, error) {
+	result, err := db.Exec(ctx, finishHostedApprovalWatch, arg.NowAt, arg.ApprovalID, arg.CallID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getHostedApprovalInbox = `-- name: GetHostedApprovalInbox :one

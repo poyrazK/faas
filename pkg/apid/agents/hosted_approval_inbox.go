@@ -176,14 +176,14 @@ func (h *Handler) deliverHostedApprovalWatch(ctx context.Context, n state.Hosted
 	g := CallbackToken{AccountID: sc.AccountID, EndpointID: sc.EndpointID, ThreadID: sc.ThreadID,
 		IssuedAt: sc.IssuedAt, ExpiresAt: sc.ExpiresAt, Kinds: []string{api.AgentCallbackKindEvent}}
 	if !h.now().Before(g.ExpiresAt) {
-		return h.ApprovalInbox.FinishHostedApprovalWatch(ctx, n, h.now())
+		return h.ApprovalInbox.FinishHostedApprovalWatch(ctx, nil, n, h.now())
 	}
 	exists, err := h.threadExists(ctx, g)
 	if err != nil {
 		return err
 	}
 	if !exists {
-		return h.ApprovalInbox.FinishHostedApprovalWatch(ctx, n, h.now())
+		return h.ApprovalInbox.FinishHostedApprovalWatch(ctx, nil, n, h.now())
 	}
 	// A live thread can be temporarily unavailable during a pause. Keep its
 	// frozen decision pending so it can be delivered after the next lease.
@@ -205,9 +205,11 @@ func (h *Handler) deliverHostedApprovalWatch(ctx context.Context, n state.Hosted
 	body, _ := json.Marshal(hostedApprovalEvidence(n.Receipt, n.Receipt.Status))
 	publication, cancel := context.WithDeadline(ctx, sc.ExpiresAt)
 	defer cancel()
-	publication = state.WithHostedApprovalInboxEvent(publication, sc)
+	publication = state.WithHostedApprovalInboxEvent(publication, sc, func(ctx context.Context, tx pgx.Tx) error {
+		return h.ApprovalInbox.FinishHostedApprovalWatch(ctx, tx, n, h.now())
+	})
 	if problem := h.publishSubscriptionEvent(publication, g, "approval-"+n.Receipt.ID, n.CallID, "decision", body); problem != nil {
 		return errors.New(problem.Title)
 	}
-	return h.ApprovalInbox.FinishHostedApprovalWatch(ctx, n, h.now())
+	return nil
 }

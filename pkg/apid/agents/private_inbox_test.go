@@ -192,7 +192,7 @@ func TestHostedApprovalInboxEventRequiresLiveKey(t *testing.T) {
 		EndpointID: eventEndpoint, ThreadID: "approval-notice", IssuedAt: now, ExpiresAt: now.Add(time.Hour),
 	}
 	ctx = state.WithPrivateAgentInbox(ctx, state.AgentInboxGrant{AccountID: scope.AccountID, IssuedAt: scope.IssuedAt})
-	ctx = state.WithHostedApprovalInboxEvent(ctx, scope)
+	ctx = state.WithHostedApprovalInboxEvent(ctx, scope, nil)
 	appendEvent := func(id string) error {
 		md := map[string]string{"thread_id": scope.ThreadID, "message_id": id, "kind": api.AgentCallbackKindEvent}
 		_, err := pg.AppendManagedRealtimeChannelMetadata(ctx, scope.EndpointID, api.AgentInboxChannel,

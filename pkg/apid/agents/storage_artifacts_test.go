@@ -173,6 +173,27 @@ func TestAgentStorageArtifactUpload(t *testing.T) {
 	}
 	put(data)
 	invoke(request, "uploaded")
+
+	originalBucketName := s.b.Name
+	s.b.Name = "daily-import-report-assets"
+	longKey := strings.Repeat("r", 96)
+	long := map[string]any{"bucket_id": s.b.ID, "key": longKey, "artifact_id": id}
+	var longPlan, longRequest map[string]any
+	if body := call(plan, long); json.Unmarshal([]byte(body), &longPlan) != nil || longPlan["status"] != "planned" {
+		t.Fatal(body)
+	}
+	long["review_id"] = longPlan["review_id"]
+	if body := call(request, long); json.Unmarshal([]byte(body), &longRequest) != nil || longRequest["status"] != "requested" {
+		t.Fatal(body)
+	}
+	longApproval, err := st.AgentApproval(ctx, longRequest["approval_id"].(string))
+	if err != nil || longApproval.Path != "/v1/apps/my-api/buckets/"+s.b.ID+"/signed-url" ||
+		len(longApproval.Reason) > api.MaxAgentReasonChars || !strings.Contains(longApproval.Reason, longKey) ||
+		!strings.Contains(longApproval.Reason, id) || !strings.Contains(longApproval.Reason, digest) {
+		t.Fatal(longApproval, err)
+	}
+	s.b.Name = originalBucketName
+
 	if got := f.call(t, "worker", "delete_artifact", "delete", map[string]string{"artifact_id": id}); !strings.Contains(got, `"deleted":true`) {
 		t.Fatal(got)
 	}

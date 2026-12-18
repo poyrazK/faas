@@ -115,7 +115,7 @@ type HostedApprovalInboxStore interface {
 	GetHostedApprovalInbox(context.Context, HostedApprovalScope, string) (HostedApprovalReceipt, error)
 	RegisterHostedApprovalWatch(context.Context, pgx.Tx, HostedApprovalScope, string, string, time.Time) (string, error)
 	ClaimHostedApprovalWatches(context.Context, time.Time, int) ([]HostedApprovalNotice, error)
-	FinishHostedApprovalWatch(context.Context, HostedApprovalNotice, time.Time) error
+	FinishHostedApprovalWatch(context.Context, pgx.Tx, HostedApprovalNotice, time.Time) error
 }
 
 func (s *PgStore) BindHostedApproval(ctx context.Context, a AgentApproval) error {
@@ -204,8 +204,21 @@ func (s *PgStore) ClaimHostedApprovalWatches(ctx context.Context, now time.Time,
 	return out, nil
 }
 
-func (s *PgStore) FinishHostedApprovalWatch(ctx context.Context, n HostedApprovalNotice, now time.Time) error {
-	return mapErr(sqlc.New().FinishHostedApprovalWatch(ctx, s.pool, sqlc.FinishHostedApprovalWatchParams{
+// FinishHostedApprovalWatch closes a watch that can no longer deliver when
+// tx is nil. A publishing transaction must settle the watch or roll back.
+func (s *PgStore) FinishHostedApprovalWatch(ctx context.Context, tx pgx.Tx, n HostedApprovalNotice, now time.Time) error {
+	var db sqlc.DBTX = s.pool
+	if tx != nil {
+		db = tx
+	}
+	rows, err := sqlc.New().FinishHostedApprovalWatch(ctx, db, sqlc.FinishHostedApprovalWatchParams{
 		ApprovalID: mustPgUUID(n.Receipt.ID), CallID: n.CallID, NowAt: pgTime(now),
-	}))
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	if tx != nil && rows != 1 {
+		return ErrConflict
+	}
+	return nil
 }
