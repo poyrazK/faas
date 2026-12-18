@@ -67,7 +67,9 @@ faas_agent_desktop_type_secret: false
 # (FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS). Once a converge has them on,
 # faas_sandbox_desktop_runs opens the routes on apid
 # (FAAS_SANDBOX_DESKTOP_RUNS; POST/GET /v1/sandboxes/{id}/runs). All three
-# render only while faas_sandbox_desktop is on, and need the desktop image
+# render only while faas_sandbox_desktop and faas_agent_desktop_help are on
+# (a run asks a person through request_help, which agentd sends without
+# apid, so turning help off turns runs off too), and need the desktop image
 # with help status (agent_base.yml pin, #8920) staged on the agent-run nodes.
 faas_sandbox_desktop_run_workers: true
 faas_sandbox_desktop_runs: false

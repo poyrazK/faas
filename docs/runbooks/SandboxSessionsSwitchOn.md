@@ -250,7 +250,8 @@ Verify on the released account:
 
 Off: set `faas_agent_desktop_help` / `faas_agent_desktop_type_secret` false
 (or `faas_sandbox_desktop` false for all three) and converge the control
-plane. Open desktop sessions run to their idle timeout.
+plane. Turning help off turns desktop runs (section 7) off too, since a run
+asks a person through request_help. Open desktop sessions run to their idle timeout.
 
 ## 7. Desktop runs
 
@@ -259,8 +260,10 @@ toward a goal with the account's Anthropic AI gateway integration choosing
 each step. They need section 6 done and the desktop image with help status
 (the `imaged_sandbox_desktop_base_ref` pin from main ea47699d38 or later, or
 the release's own `release.sandbox_desktop_digest`) staged on the agent-run
-nodes. The control-plane play converges apid before agentd, so turn them on
-in two converges:
+nodes, and `faas_agent_desktop_help` on: a run asks a person through
+request_help, which agentd sends itself, so every runs switch renders off
+without it. The control-plane play converges apid before agentd, so turn them
+on in two converges:
 
 1. `faas_sandbox_desktop_run_workers: true`
    (`group_vars/control_plane/sandbox_presets.yml`). agentd gets
