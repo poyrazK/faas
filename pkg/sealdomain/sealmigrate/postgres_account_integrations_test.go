@@ -29,7 +29,7 @@ func TestPostgresMigrateAccountIntegrations(t *testing.T) {
 		state.AccountSealedSlackDestination, state.AccountSealedSlackOAuthFlow, state.AccountSealedLinearConnection, state.AccountSealedLinearOAuthFlow,
 		state.AccountSealedProductEmailGrant, state.AccountSealedProductEmailPause, state.AccountSealedProductEmailRecipient, state.AccountSealedProductEmailUnsubscribe,
 		state.AccountSealedRealtimeCallback, state.AccountSealedRealtimeAuth, state.AccountSealedRealtimeAuthPrevious,
-		state.AccountSealedSecretSyncToken} {
+		state.AccountSealedSecretSyncToken, state.AccountSealedSecretSyncWebhook} {
 		if _, err := store.ListAccountSealedValues(ctx, kind, "", 10); err != nil {
 			t.Fatalf("list %s: %v", kind, err)
 		}

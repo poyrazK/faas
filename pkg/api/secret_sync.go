@@ -7,6 +7,13 @@ package api
 // provider.
 const SecretSyncTokenNamespace = "secret-sync-token"
 
+// SecretSyncWebhookSecretNamespace labels a sync's provider webhook signing
+// secret sealed as an account value.
+const SecretSyncWebhookSecretNamespace = "secret-sync-webhook-secret"
+
+// SecretSyncWebhookSecretMaxBytes caps a webhook signing secret.
+const SecretSyncWebhookSecretMaxBytes = 256
+
 // SecretSyncTokenMaxBytes caps a provider token before sealing; a Doppler
 // service token or 1Password service account token is far smaller.
 const SecretSyncTokenMaxBytes = 2048

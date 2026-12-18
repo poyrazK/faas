@@ -967,8 +967,10 @@ const (
 	AccountSealedRealtimeAuthPrevious = "realtime_auth_previous"
 	AccountSealedRealtimePushDevice   = "realtime_push_device"
 	AccountSealedRealtimePushProvider = "realtime_push_provider"
-	// Secret sync: a sync's provider token (ADR-20261218082208).
-	AccountSealedSecretSyncToken = "secret_sync_token"
+	// Secret sync: a sync's provider token and its provider webhook
+	// signing secret (ADR-20261218082208).
+	AccountSealedSecretSyncToken   = "secret_sync_token"
+	AccountSealedSecretSyncWebhook = "secret_sync_webhook"
 )
 
 // AccountSealedValue is one sealed account value, listed for the account
@@ -1069,6 +1071,9 @@ func (s *PgStore) ListAccountSealedValues(ctx context.Context, kind, afterID str
 	case AccountSealedSecretSyncToken:
 		query = `SELECT id::text, token_sealed, '' FROM secret_syncs
 		          WHERE id > $1::uuid ORDER BY id LIMIT $2`
+	case AccountSealedSecretSyncWebhook:
+		query = `SELECT id::text, webhook_secret_sealed, '' FROM secret_syncs
+		          WHERE octet_length(webhook_secret_sealed) > 0 AND id > $1::uuid ORDER BY id LIMIT $2`
 	default:
 		return nil, fmt.Errorf("state: list account sealed values: unknown kind %q", kind)
 	}
@@ -1189,6 +1194,9 @@ func (s *PgStore) ResealAccountValue(ctx context.Context, v AccountSealedValue, 
 	case AccountSealedSecretSyncToken:
 		tag, err = s.pool.Exec(ctx, `UPDATE secret_syncs SET token_sealed = $3
 		                             WHERE id = $1::uuid AND token_sealed = $2`, v.ID, v.Sealed, sealed)
+	case AccountSealedSecretSyncWebhook:
+		tag, err = s.pool.Exec(ctx, `UPDATE secret_syncs SET webhook_secret_sealed = $3
+		                             WHERE id = $1::uuid AND webhook_secret_sealed = $2`, v.ID, v.Sealed, sealed)
 	default:
 		return false, fmt.Errorf("state: reseal account value: unknown kind %q", v.Kind)
 	}
