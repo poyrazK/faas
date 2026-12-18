@@ -33,6 +33,9 @@ type Host interface {
 	// SetTenantRequestBudget sets a tenant's request budget (ADR-240).
 	SetTenantRequestBudget(ctx context.Context, acct state.Account, tenantID string, perMinute, perDay int64) error
 	Audit(ctx context.Context, event, accountID string, fields map[string]any)
+	// FlagsNamingTenantPlan lists enabled flags whose rules name the plan
+	// (ADR-20261217171317 §1); ok is false when it cannot say.
+	FlagsNamingTenantPlan(ctx context.Context, accountID, plan string) (flags []string, ok bool)
 }
 
 // Service serves tenant plans.
@@ -188,6 +191,10 @@ func (s *Service) UpdatePlan(w http.ResponseWriter, r *http.Request, acct state.
 		return
 	}
 	plan.ID = r.PathValue("plan_id")
+	if problem := s.renameAllowed(r.Context(), store, acct.ID, plan); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	updated, err := store.UpdatePlatformTenantPlan(r.Context(), plan)
 	if err != nil {
 		api.WriteProblem(w, storeProblem(err))
@@ -195,6 +202,30 @@ func (s *Service) UpdatePlan(w http.ResponseWriter, r *http.Request, acct state.
 	}
 	s.Host.Audit(r.Context(), "platform_tenant_plan.updated", acct.ID, map[string]any{"plan_id": updated.ID, "name": updated.Name})
 	httpkit.WriteJSON(w, http.StatusOK, planResponse(updated))
+}
+
+// renameAllowed refuses renaming a plan while a flag rule targets
+// it by name: the rule would silently stop matching (ADR-20261217171317 §1).
+func (s *Service) renameAllowed(ctx context.Context, store state.PlatformTenantPlanStore, accountID string, plan state.PlatformTenantPlan) *api.Problem {
+	prior, err := store.GetPlatformTenantPlan(ctx, accountID, plan.ID)
+	if errors.Is(err, state.ErrNotFound) {
+		return nil // the update reports a missing plan itself
+	}
+	if err != nil {
+		return api.ErrInternal("could not read the plan")
+	}
+	if prior.Name == plan.Name {
+		return nil
+	}
+	named, ok := s.Host.FlagsNamingTenantPlan(ctx, accountID, prior.Name)
+	if !ok {
+		return api.ErrInternal("could not check flags that target this plan")
+	}
+	if len(named) == 0 {
+		return nil
+	}
+	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Plan targeted by flags",
+		fmt.Sprintf("flag rules target tenant plan %q by name (%s); change those rules before renaming it", prior.Name, strings.Join(named, ", ")))
 }
 
 // AssignPlan creates the tenant's rate card from the plan, effective the

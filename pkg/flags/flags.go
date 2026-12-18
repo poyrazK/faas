@@ -55,7 +55,13 @@ const (
 	AttributeUAFamily = "gregale.ua_family"
 	// AttributeCohort is the gateway-stamped cohorts of the request's
 	// customer (ADR 20261119102741 §4).
-	AttributeCohort    = "gregale.cohort"
+	AttributeCohort = "gregale.cohort"
+	// AttributeTenantPlan is the gateway-stamped tenant plan name of the
+	// request's customer, or TenantPlanNone (ADR-20261217171317 §1).
+	AttributeTenantPlan = "gregale.tenant_plan"
+	// TenantPlanNone is the gregale.tenant_plan value of a customer on no
+	// tenant plan.
+	TenantPlanNone     = "-"
 	AppAttributePrefix = "app."
 	// CohortsNone is the gregale.cohort value of a customer in no cohort.
 	CohortsNone = "-"
@@ -68,15 +74,44 @@ const (
 var (
 	appAttributeNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 	countryPattern          = regexp.MustCompile(`^[A-Z]{2}$`)
+	// tenantPlanPattern mirrors platform_tenant_plans_name_chk.
+	tenantPlanPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 )
 
 // ValidAttributeName accepts the gateway attributes and app.<name>.
 func ValidAttributeName(name string) bool {
-	if name == AttributeCountry || name == AttributeUAFamily || name == AttributeCohort {
+	if name == AttributeCountry || name == AttributeUAFamily || name == AttributeCohort || name == AttributeTenantPlan {
 		return true
 	}
 	rest, ok := strings.CutPrefix(name, AppAttributePrefix)
 	return ok && appAttributeNamePattern.MatchString(rest)
+}
+
+// ValidTenantPlanValue accepts a tenant plan name or TenantPlanNone.
+func ValidTenantPlanValue(v string) bool {
+	return v == TenantPlanNone || tenantPlanPattern.MatchString(v)
+}
+
+// TenantPlanPlans returns the plan names (not TenantPlanNone) the config's
+// gregale.tenant_plan conditions name, sorted and unique.
+func TenantPlanPlans(c Config) []string {
+	var out []string
+	for _, f := range c.Flags {
+		for _, r := range f.Rules {
+			for _, cond := range r.Attributes {
+				if cond.Attribute != AttributeTenantPlan {
+					continue
+				}
+				for _, v := range cond.Values {
+					if v != TenantPlanNone {
+						out = append(out, v)
+					}
+				}
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 // ValidAppAttributeName accepts the <name> an application supplies.
@@ -716,10 +751,10 @@ func validateConditions(conditions []Condition) error {
 	}
 	for _, c := range conditions {
 		if !ValidAttributeName(c.Attribute) {
-			return fmt.Errorf("invalid attribute %q: use gregale.country, gregale.ua_family, gregale.cohort or app.<name>", c.Attribute)
+			return fmt.Errorf("invalid attribute %q: use gregale.country, gregale.ua_family, gregale.cohort, gregale.tenant_plan or app.<name>", c.Attribute)
 		}
-		if c.Attribute == AttributeCohort && c.Op == OpEndsWith {
-			return fmt.Errorf("gregale.cohort takes in or not_in")
+		if (c.Attribute == AttributeCohort || c.Attribute == AttributeTenantPlan) && c.Op == OpEndsWith {
+			return fmt.Errorf("%s takes in or not_in", c.Attribute)
 		}
 		switch c.Op {
 		case OpIn, OpNotIn:
@@ -743,6 +778,9 @@ func validateConditions(conditions []Condition) error {
 			}
 			if c.Attribute == AttributeCohort && !ValidKey(v) {
 				return fmt.Errorf("gregale.cohort values are cohort keys, not %q", v)
+			}
+			if c.Attribute == AttributeTenantPlan && !ValidTenantPlanValue(v) {
+				return fmt.Errorf("gregale.tenant_plan values are tenant plan names or %q, not %q", TenantPlanNone, v)
 			}
 			seen[v] = true
 		}

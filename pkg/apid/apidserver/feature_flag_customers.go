@@ -1,0 +1,148 @@
+package apidserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/flags"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// ADR-20261217171317: flag rules name customers by ref:EXTERNAL_REF as well
+// as UUID, resolved here so the stored configuration keeps UUIDs (§2), and
+// gregale.tenant_plan conditions must name plans the account has (§1).
+
+// prepareFlagCustomers resolves customer references in rules and groups and
+// checks tenant plan names, for the configuration's owning account. It edits
+// cfg in place.
+func (s *server) prepareFlagCustomers(ctx context.Context, accountID string, cfg *flags.Config) *api.Problem {
+	resolved := map[string]string{}
+	resolve := func(id string) (string, *api.Problem) {
+		ref, ok := strings.CutPrefix(id, "ref:")
+		if !ok {
+			return id, nil
+		}
+		if out, done := resolved[ref]; done {
+			return out, nil
+		}
+		if len(resolved) >= api.FlagsMaxCustomerRefsPerUpdate {
+			return "", api.ErrValidation(fmt.Sprintf("a flags update may name at most %d distinct ref: customers", api.FlagsMaxCustomerRefsPerUpdate))
+		}
+		resolver, ok := s.store.(state.PlatformTenantExternalRefResolver)
+		if !ok {
+			return "", api.ErrInternal("platform tenants are unavailable")
+		}
+		tenant, err := resolver.ResolvePlatformTenantExternalRef(ctx, accountID, ref)
+		if errors.Is(err, state.ErrNotFound) || err == nil && tenant.Status != state.PlatformTenantActive {
+			return "", api.ErrValidation(fmt.Sprintf("customer %s is not an active platform customer of this account", id))
+		}
+		if err != nil {
+			return "", api.ErrInternal("platform tenants are unavailable")
+		}
+		resolved[ref] = tenant.ID
+		return tenant.ID, nil
+	}
+	for i := range cfg.Flags {
+		for j := range cfg.Flags[i].Rules {
+			customers := cfg.Flags[i].Rules[j].Customers
+			for k, id := range customers {
+				var p *api.Problem
+				if customers[k], p = resolve(id); p != nil {
+					return p
+				}
+			}
+		}
+	}
+	for name, members := range cfg.Groups {
+		for k, id := range members {
+			var p *api.Problem
+			if members[k], p = resolve(id); p != nil {
+				return p
+			}
+		}
+		cfg.Groups[name] = members
+	}
+	return s.checkFlagTenantPlans(ctx, accountID, *cfg)
+}
+
+// checkFlagTenantPlans refuses gregale.tenant_plan values that name no plan
+// of the account, so a typo does not silently match nobody.
+func (s *server) checkFlagTenantPlans(ctx context.Context, accountID string, cfg flags.Config) *api.Problem {
+	missing, p := s.missingTenantPlans(ctx, accountID, flags.TenantPlanPlans(cfg))
+	if p != nil {
+		return p
+	}
+	if len(missing) > 0 {
+		return api.ErrValidation(fmt.Sprintf("gregale.tenant_plan names no tenant plan of this account: %s", strings.Join(missing, ", ")))
+	}
+	return nil
+}
+
+// missingTenantPlans returns the names that are no tenant plan of the
+// account.
+func (s *server) missingTenantPlans(ctx context.Context, accountID string, names []string) ([]string, *api.Problem) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	plans, ok := s.store.(state.PlatformTenantPlanStore)
+	if !ok {
+		return nil, api.ErrInternal("tenant plans are unavailable")
+	}
+	list, err := plans.ListPlatformTenantPlans(ctx, accountID)
+	if err != nil {
+		return nil, api.ErrInternal("tenant plans are unavailable")
+	}
+	have := make(map[string]bool, len(list))
+	for _, p := range list {
+		have[p.Name] = true
+	}
+	var missing []string
+	for _, n := range names {
+		if !have[n] {
+			missing = append(missing, n)
+		}
+	}
+	return missing, nil
+}
+
+// flagRulesNamingTenantPlan lists "project/environment: flag" for enabled
+// flags whose rules name the plan, across the account's latest
+// configurations; at most limit entries. ok is false when the store cannot
+// say.
+func (s *server) flagRulesNamingTenantPlan(ctx context.Context, accountID, plan string, limit int) ([]string, bool) {
+	reader, ok := s.store.(state.FlagCustomerReader)
+	if !ok {
+		return nil, false
+	}
+	configs, err := reader.FeatureFlagLatestConfigs(ctx, accountID, api.FlagsMaxEnvironmentsScanned)
+	if err != nil {
+		return nil, false
+	}
+	var out []string
+	for _, c := range configs {
+		for _, f := range c.Version.Flags {
+			// Disabled flags count too: saving any of the environment's flags
+			// checks every rule, and enabling one does not re-check.
+			if !flagNamesTenantPlan(f, plan) {
+				continue
+			}
+			out = append(out, fmt.Sprintf("%s/%s: %s", c.ProjectSlug, c.EnvironmentSlug, f.Key))
+			if len(out) >= limit {
+				return out, true
+			}
+		}
+	}
+	return out, true
+}
+
+func flagNamesTenantPlan(f flags.Flag, plan string) bool {
+	for _, name := range flags.TenantPlanPlans(flags.Config{Flags: []flags.Flag{f}}) {
+		if name == plan {
+			return true
+		}
+	}
+	return false
+}

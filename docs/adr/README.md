@@ -2682,3 +2682,4 @@ A renumber plus a CI uniqueness gate is worth its own PR.
 - [ADR-20261215125900 · Dependencies between agent queue jobs](20261215125900-agent-work-dependencies.md) — proposed
 - [ADR-20261215140800 · Named artifact outputs for dependent queue jobs](20261215140800-agent-work-publications.md) — proposed
 - [ADR-20261215160800 · Output contracts for hosted queue work](20261215160800-agent-work-contracts.md) — proposed
+- [ADR-20261217171317: Flags target customers by tenant plan and reference](20261217171317-flag-targeting-by-tenant-plan.md) — proposed (owner decisions 2026-12-17); `gregale.tenant_plan` gateway attribute, `ref:EXTERNAL_REF` customers in rules, Customer 360 flags block, experiment results by plan; `gregale.auth_org` deferred
