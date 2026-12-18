@@ -4494,7 +4494,58 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/{name}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createWorkflowRun))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/{name}/agent-sessions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.workflowAgentSession))))
 	mux.HandleFunc("GET /v1/apps/{slug}/session-agents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.workflowAgentSession))))
-	mux.HandleFunc("GET /v1/apps/{slug}/workflows/{name}/agent-sessions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.workflowAgentSession))))
+	// Session lists (/workflows/{name}/agent-sessions) overlap run-start
+	// lookups (/workflows/run-starts/{name}) and stored workflow reads
+	// (/workflows/stored/{name}), which ServeMux rejects at registration.
+	// Dispatch the two-segment reads here; the literal namespaces win, so a
+	// workflow named run-starts or stored cannot list sessions by this path.
+	listAgentSessions := s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.workflowAgentSession)))
+	lookupRunStart := s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.lookupWorkflowRunStart)))
+	getStoredWorkflow := s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.storedWorkflowScope(true)(s.getStoredWorkflow))))
+	mux.HandleFunc("/v1/apps/{slug}/workflows/{workflow}/{child}", func(w http.ResponseWriter, r *http.Request) {
+		first, child := r.PathValue("workflow"), r.PathValue("child")
+		isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
+		var allow string
+		switch {
+		case first == "run-starts":
+			if isRead {
+				r.SetPathValue("name", child)
+				r.Pattern = "GET /v1/apps/{slug}/workflows/run-starts/{name}"
+				lookupRunStart(w, r)
+				return
+			}
+			allow = "GET, HEAD"
+		case first == "stored":
+			if isRead {
+				r.SetPathValue("name", child)
+				r.Pattern = "GET /v1/apps/{slug}/workflows/stored/{name}"
+				getStoredWorkflow(w, r)
+				return
+			}
+			allow = "DELETE, GET, HEAD, PUT"
+		case first == "schedules" && child == "occurrences":
+			allow = "GET, HEAD"
+		case first == "schedules" && (child == "occurrences:replay" || child == "occurrences:replay-preview"):
+			allow = "POST"
+		case child == "agent-sessions":
+			if isRead {
+				r.SetPathValue("name", first)
+				r.Pattern = "GET /v1/apps/{slug}/workflows/{name}/agent-sessions"
+				listAgentSessions(w, r)
+				return
+			}
+			allow = "GET, HEAD, POST"
+		case child == "runs":
+			allow = "POST"
+		default:
+			r.Pattern = ""
+			http.NotFound(w, r)
+			return
+		}
+		r.Pattern = ""
+		w.Header().Set("Allow", allow)
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	})
 	mux.HandleFunc("GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.workflowAgentSession))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/messages", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.workflowAgentSession))))
 	mux.HandleFunc("GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/events", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.workflowAgentSession))))
@@ -4514,7 +4565,6 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/platform-tenant-self/workflows/runs/{id}/callbacks", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsRead)(s.listPlatformTenantSelfWorkflowCallbacks)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/workflows/runs/{id}/callbacks/{callback_id}", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsManage)(s.completePlatformTenantSelfWorkflowCallback)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/workflows/runs/{id}/events", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsManage)(s.idempotent(s.injectPlatformTenantSelfWorkflowEvent))))
-	mux.HandleFunc("GET /v1/apps/{slug}/workflows/run-starts/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.lookupWorkflowRunStart))))
 	mux.HandleFunc("GET /v1/apps/{slug}/workflows/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listWorkflowRuns))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/runs:cancel-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.previewUnstartedWorkflowRunCancellations))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/runs:cancel-queued", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.cancelUnstartedWorkflowRuns))))
@@ -4539,7 +4589,6 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/stored/{name}/tests/run", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.storedWorkflowScope(false)(s.runStoredWorkflowTests)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/stored/{name}/publish-check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.storedWorkflowScope(false)(s.checkStoredWorkflowPublication)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/workflows/stored", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.storedWorkflowScope(true)(s.listStoredWorkflows)))))
-	mux.HandleFunc("GET /v1/apps/{slug}/workflows/stored/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.storedWorkflowScope(true)(s.getStoredWorkflow)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/workflows/stored/{name}/failure-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.storedWorkflowScope(false)(s.getStoredWorkflowFailurePolicy)))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/workflows/stored/{name}/failure-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.storedWorkflowScope(false)(s.setStoredWorkflowFailurePolicy)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/stored/{name}/failure-policy/resume", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.storedWorkflowScope(false)(s.resumeStoredWorkflowFailurePause)))))
