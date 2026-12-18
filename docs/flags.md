@@ -120,7 +120,12 @@ configuration version. Owner and expiry never change evaluation.
 Flags are scoped to a project and named environment. A project app's `default`
 deployment scope reads `production`; other scopes must match the environment
 registry. Standalone apps and PR preview apps do not currently read runtime flags.
-Use existing platform tenant UUIDs, not external customer references.
+Rules and groups name platform tenants by UUID or by `ref:EXTERNAL_REF`
+(the tenant's external reference, for example `ref:acme`). Gregale resolves
+a reference to the tenant's UUID when the change is saved, so the stored rule
+keeps working if the reference is renamed; an unknown or inactive reference is
+refused. `gregale flag inspect`, `flag requests` and `flag outcomes` accept
+`--customer-id ref:acme` too.
 
 A protected environment other than production takes flag changes, rollbacks and
 rollout promotions from an approved project plan or promotion, like its other
@@ -265,6 +270,13 @@ constraints:
   `flags.WithAttributes(ctx, map[string]string{"plan": "pro"})` in Go. Names
   are lowercase identifiers, at most 16 per request; values are printable ASCII
   up to 128 bytes, and an invalid value is dropped.
+- `gregale.tenant_plan` is the name of the verified customer's
+  [tenant plan](platform-tenants.md) in effect, or `-` for a customer on
+  none. Rules may only name plans that exist (a rollback to a version that
+  names a removed plan is refused too); a plan any rule names, enabled or
+  not, cannot be renamed until the rule changes. A new assignment reaches rules
+  within about a minute; if the lookup fails the attribute is missing.
+  Runtime SDKs need capability `tenant-plan-targeting-v1`.
 - Operators are `in`, `not_in` and, for `app.*` only, `ends_with`. A condition
   on a missing attribute never matches, including `not_in`.
 - A verified customer is still required: anonymous requests use the default.
@@ -275,10 +287,11 @@ constraints:
 
 From the CLI, `--attr country=DE,FR` means `in`, `--attr 'plan!=free'` means
 `not_in` and `--attr 'email$=@example.com'` means `ends_with`. `country` and
-`ua_family` and `cohort` are the gateway's attributes; any other bare name is `app.<name>`:
+`ua_family`, `cohort` and `tenant_plan` are the gateway's attributes; any other bare name is `app.<name>`:
 
 ```bash
 gregale flag rule create new-export --id eu-pro --attr country=DE,FR --attr plan=pro --project exports
+gregale flag rule create new-export --id paid --attr tenant_plan=growth,enterprise --project exports
 gregale flag inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --attr country=DE --attr plan=pro
 ```
 
@@ -909,6 +922,11 @@ p-values adjusted for the number of comparisons (Benjamini–Hochberg). Use
 segments to explore; the recommendation ignores them. Binary metrics of
 customer experiments only.
 
+`--segment plan:growth` splits by [tenant plan](platform-tenants.md) instead
+(`plan:-` for customers on none). Customers are grouped by the plan they are
+on now, not the plan they had when exposed, and each segment says
+`segment_basis: "current_plan"`.
+
 ### Let a bandit allocate traffic
 
 With `--allocation bandit`, Gregale moves traffic toward the variant that
@@ -1137,7 +1155,9 @@ so rules use `in` and `not_in` on cohort keys like any other gateway
 attribute; `ends_with` is refused. Membership seen by a request can lag a
 refresh by up to a minute, and if the lookup fails the attribute is missing,
 so neither `in` nor `not_in` matches. Runtime SDKs need capability
-`cohort-targeting-v1`.
+`cohort-targeting-v1`; older SDKs receive `426 flags_sdk_capability_required`
+while an enabled flag targets a cohort. Edge-routed flags see a verified
+customer's cohorts and tenant plan too.
 
 ### Save, share and export an insight
 

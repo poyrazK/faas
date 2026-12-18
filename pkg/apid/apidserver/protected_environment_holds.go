@@ -387,7 +387,7 @@ func (s *server) auditDeploymentHeld(r *http.Request, acct state.Account, app st
 		})
 	}
 	s.audit.Emit(r.Context(), "environment.change_requested", &acct.ID, map[string]any{
-		"app": app.ID, "change": held.Created.ID, "deployment": held.Created.DeploymentID,
+		"app": app.ID, "change": held.Created.ID, "deployment": held.Created.Release(),
 		"environment_id": held.Created.EnvironmentID, "kind": string(held.Created.Kind), "actor": actor,
 	})
 }

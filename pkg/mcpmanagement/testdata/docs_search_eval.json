@@ -229,6 +229,11 @@
     {"query": "deploy a Rust function", "want": ["runtimes/binary"]},
     {"query": "keep a Go function handler alive between requests", "want": ["runtimes/go124#persistent-handlers"]},
     {"query": "keep paused instances ready for faster wakes", "want": ["scale-to-zero-keep-warm#keep-paused-instances-ready-warm-pool"]},
-    {"query": "canary a new prompt version", "want": ["ai-gateway#managed-prompts"]}
+    {"query": "canary a new prompt version", "want": ["ai-gateway#managed-prompts"]},
+    {"query": "report exceptions from my node app to gregale issues", "want": ["issues-report-exceptions"]},
+    {"query": "show original typescript source in minified node stack traces", "want": ["issues-source-maps"]},
+    {"query": "merge two issues that are the same error", "want": ["issues-grouping#merge-issues-that-are-one-failure", "issues-grouping"]},
+    {"query": "alert me when an error spikes 50 times in five minutes", "want": ["issues-alerts#alert-when-an-issue-spikes", "issues-alerts"]},
+    {"query": "assign new issues to a team from codeowners", "want": ["issues-ownership#import-rules-from-codeowners", "issues-ownership", "issues#route-issues-to-owners"]}
   ]
 }

@@ -2007,7 +2007,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/security#browser-challenge-preview",
+      "docs_url": "/docs/security#browser-challenge",
       "acceptance_test": "cmd/e2e/edge_rules_challenge_e2e_test.go::TestEdgeRulesChallenge_E2E"
     },
     {
@@ -3146,7 +3146,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-alerts",
       "acceptance_test": "pkg/apid/apidserver/handlers_issue_compound_alerts_test.go::TestIssueCompoundAlertsHTTPAndDashboardPostgres",
       "parent": "issues",
       "routes": [
@@ -3171,7 +3171,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-report-exceptions",
       "acceptance_test": "pkg/apid/apidserver/handlers_issues_security_test.go::TestIssueOTLPThroughProductionRouter",
       "parent": "issues",
       "routes": [
@@ -3190,7 +3190,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-ownership",
       "acceptance_test": "pkg/apid/apidserver/handlers_issue_teams_test.go::TestIssueTeamManagementRoutingAndInbox",
       "parent": "issues",
       "routes": [
@@ -3211,7 +3211,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-ownership#save-views-your-team-shares",
       "acceptance_test": "pkg/apid/apidserver/handlers_issue_saved_views_test.go::TestIssueSavedViewsAndSymbolicatedOwnershipRoutes",
       "parent": "issues",
       "routes": [
@@ -3250,7 +3250,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-grouping#split-part-of-an-issue-into-its-own-issue",
       "acceptance_test": "pkg/apid/apidserver/handlers_issues_split_rules_test.go::TestIssueSplitRuleCreationSerializesWithCaptures",
       "parent": "issues",
       "routes": [
