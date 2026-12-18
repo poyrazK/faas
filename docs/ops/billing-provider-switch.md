@@ -106,6 +106,28 @@ use USD, the billing currency (ADR-1430).
   only once every `apid` runs a release with daily steps: an older `apid`
   closing a month would bill the whole month again.
 
+Paused sandbox storage past the plan's included GiB (ADR-20261122132055 §8
+amendment 2) has its own default-off gate. Two settings work together:
+
+- `FAAS_SANDBOX_STORAGE_BILLING=record` makes `apid` close each ended UTC
+  month of paused sandbox storage into billing records. Without it nothing is
+  recorded and the variables below have nothing to send.
+- The Polar settings decide what happens to those records:
+
+| Variable | Purpose |
+|---|---|
+| `FAAS_POLAR_SANDBOX_STORAGE_BILLING_MODE` | `off` (default), `shadow` (recorded, never sent) or `live` |
+| `FAAS_POLAR_SANDBOX_STORAGE_BILLING_FROM` | RFC3339 UTC-month boundary, for example `2027-02-01T00:00:00Z`; earlier months are never sent |
+| `FAAS_POLAR_SANDBOX_STORAGE_METER_ID` | Separate meter that sums `charge_millicents`; must differ from every other meter |
+| `FAAS_POLAR_SANDBOX_STORAGE_USAGE_EVENT_NAME` | Event filter; default `faas_sandbox_storage_usage` |
+
+Put all of them in `/etc/faas/sealed.env` (and the Polar ones in
+`/etc/faas/secrets/meterd/billing.env`, so both daemons validate the same
+catalog). Those files survive a release; a value set any other way does not.
+`shadow` and `live` refuse to start without a UTC-month boundary and a
+separate meter, so create the Polar meter first. Use `shadow` for at least one
+month close before `live`.
+
 Create one active monthly recurring product per paid plan in the selected
 Polar environment. Each product must contain the fixed monthly price and the
 enabled metered USD prices backed by their configured meters. The compute meter must sum the
