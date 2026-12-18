@@ -18,8 +18,11 @@ const (
 	flagAttributeUAFamily = "gregale.ua_family"
 	// flagAttributeCohort is the gateway's X-Faas-Flag-Cohorts value
 	// (ADR 20261119102741 §4).
-	flagAttributeCohort  = "gregale.cohort"
-	flagAppAttributePref = "app."
+	flagAttributeCohort = "gregale.cohort"
+	// flagAttributeTenantPlan is the gateway's X-Faas-Flag-Tenant-Plan
+	// value: the customer's tenant plan name or "-" (ADR-20261217171317).
+	flagAttributeTenantPlan = "gregale.tenant_plan"
+	flagAppAttributePref    = "app."
 
 	maxFlagConditions      = 8
 	maxFlagConditionValues = 100
@@ -28,8 +31,9 @@ const (
 
 var (
 	flagCountryPattern       = regexp.MustCompile(`^[A-Z]{2}$`)
+	flagTenantPlanPattern    = regexp.MustCompile(`^([a-z0-9][a-z0-9-]{0,62}|-)$`)
 	flagAppAttributePattern  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
-	flagAttributeNamePattern = regexp.MustCompile(`^(gregale\.(country|ua_family|cohort)|app\.[a-z][a-z0-9_]{0,31})$`)
+	flagAttributeNamePattern = regexp.MustCompile(`^(gregale\.(country|ua_family|cohort|tenant_plan)|app\.[a-z][a-z0-9_]{0,31})$`)
 )
 
 // parseFlagCohorts reads a gregale.cohort value: cohort keys, "-" for none;

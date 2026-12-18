@@ -2968,14 +2968,17 @@ const StatusAPIAvailabilityQuery = statusAPIAvailabilityQuery
 // Claim exposes the claimable-deploys service (ADR-20261124080000).
 func (r *server) Claim() *claim.Service { return &r.claim }
 
-// StageSourceDeploymentManifest exposes the source deploy manifest staging
-// (ADR-20261124090000 amendment 1 applies access there).
+// StageSourceDeploymentManifest exposes source deploy manifest staging.
 func (r *server) StageSourceDeploymentManifest(p0 *http.Request, p1 state.Account, p2 state.App, p3 *gregalemanifest.Manifest, p4 state.Deployment, p5 bool) (sourceRefManifestStaged, *api.Problem) {
 	return r.stageSourceDeploymentManifest(p0, p1, p2, p3, p4, p5)
 }
 
 // SourceRefManifestStaged is the staged manifest a rollback undoes.
 type SourceRefManifestStaged = sourceRefManifestStaged
+
+func (staged sourceRefManifestStaged) BuildContext(ctx context.Context) context.Context {
+	return staged.buildContext(ctx)
+}
 
 // PlanWorkloadReleaseCommand exposes the dry-run's release command for a
 // project workload, read from the scan directory.
@@ -3120,6 +3123,13 @@ var ErrCloneCheckpointUnavailable = errCloneCheckpointUnavailable
 // CloneCoordinatorErrorCode is the stable failure category a clone records.
 var CloneCoordinatorErrorCode = cloneCoordinatorErrorCode
 
+// DirectCloneFailure is the failure code a directly compensable clone ends
+// with, or "" while it may still finish.
+var DirectCloneFailure = directCloneFailure
+
+// CloneDatabaseRefusal wraps a restore refusal as the clone worker does.
+var CloneDatabaseRefusal = cloneDatabaseRefusal
+
 // ManagedPostgresNoticeMailHarness is DigestMailHarness with a notice mail
 // linker, and managed_postgres_notice_email_enabled on when enabled.
 func ManagedPostgresNoticeMailHarness(t *testing.T, store state.Store, linker managedpostgres.NoticeMailLinker, enabled bool) (*server, *recordingMailer) {
@@ -3163,3 +3173,40 @@ func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes bool) *htt
 	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
 	return recorder
 }
+
+// Sandbox running-time billing, slice 2 (ADR-20261214155209 amendment 1).
+const (
+	RuntimeConfigSandboxRunningBillingModeKey     = runtimeConfigSandboxRunningBillingMode
+	RuntimeConfigSandboxRunningBillingLiveDateKey = runtimeConfigSandboxRunningBillingLiveDate
+)
+
+// ValidateSandboxRunningBillingLiveDateForTest checks a live date value.
+func ValidateSandboxRunningBillingLiveDateForTest(value json.RawMessage) error {
+	return validateSandboxRunningBillingLiveDate(value)
+}
+
+// SetSandboxBillingForTest swaps the sandbox billing store.
+func (s *server) SetSandboxBillingForTest(st sandboxBillingStore) { s.sandboxBilling = st }
+
+// SandboxUsageChargeForTest prices a session's billed MB-seconds.
+func (s *server) SandboxUsageChargeForTest(ctx context.Context, acct state.Account, mbSeconds int64) (api.SandboxUsageCharge, error) {
+	return s.sandboxUsageCharge(ctx, acct, mbSeconds)
+}
+
+// MailSandboxRunningBillingNoticesForTest runs one notice pass.
+func (s *server) MailSandboxRunningBillingNoticesForTest(ctx context.Context) {
+	s.mailSandboxRunningBillingNotices(ctx)
+}
+
+// ResetSandboxNoticeClockForTest lets the next notice pass run at once.
+func (s *server) ResetSandboxNoticeClockForTest() { s.sandboxNoticeAt.Store(0) }
+
+// EnvironmentBranchDataStatusForTest is the data error a failed copy attempt
+// leaves on a branch.
+func EnvironmentBranchDataStatusForTest(err error, attempts int, failed bool) string {
+	return environmentBranchDataStatus(err, attempts, failed)
+}
+
+// ErrEnvironmentBranchPreviewDatabaseLimitForTest is the preview database
+// limit a branch copy reports at once.
+var ErrEnvironmentBranchPreviewDatabaseLimitForTest = errEnvironmentBranchPreviewDatabaseLimit

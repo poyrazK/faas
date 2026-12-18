@@ -107,11 +107,10 @@ func (e *CapEnforcer) planExcessEnforced() bool {
 // also holds a database inside the plan keeps running. In shadow, or while
 // the compute cap is not on, it only logs. It returns the databases it
 // suspends, by reason.
-func (e *CapEnforcer) suspendPlanExcess(subjectID string, databases []Database, limits CapLimits, plan *computeCapPlan, summary *CapSweepSummary) map[string]string {
+func (e *CapEnforcer) suspendPlanExcess(subjectID string, excess map[string]string, plan *computeCapPlan, summary *CapSweepSummary) map[string]string {
 	if e.planExcess == CapEnforcementOff {
 		return nil
 	}
-	excess := PlanExcess(databases, limits.Entitlement)
 	if len(excess) == 0 {
 		return nil
 	}

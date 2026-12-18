@@ -34,6 +34,12 @@ func UnitOutboundd() daemonunit.Unit {
 		// between them; 256M was one process's.
 		MemoryMax: "512M",
 
+		// outboundd serves loopback ports and dials third-party APIs; it
+		// never needs a host capability. Emit an empty bounding set so
+		// nothing can widen it.
+		CapabilityBoundingSet: []string{},
+		AmbientCapabilities:   []string{""},
+
 		EnvironmentFile: "-/etc/faas/compute-db.env -/etc/faas/secrets/outboundd/outboundd.env -/etc/faas/otel.env",
 		Environment: []daemonunit.KV{
 			{Key: "FAAS_FLEET_AGE_IDENTITY_PATH", Value: "%d/faas_fleet_age_identity"},
@@ -49,13 +55,24 @@ func UnitOutboundd() daemonunit.Unit {
 			{Name: "faas_fleet_age_identity_previous", Path: "/etc/faas/secrets/fleet.age.previous", Optional: true},
 		},
 
-		NoNewPrivileges:       true,
-		ProtectSystem:         "strict",
-		ProtectHome:           true,
-		PrivateTmp:            daemonunit.BoolPtr(true),
-		ProtectKernelTunables: true,
-		ProtectKernelModules:  true,
-		ProtectControlGroups:  true,
+		NoNewPrivileges:         true,
+		ProtectSystem:           "strict",
+		ProtectHome:             true,
+		PrivateTmp:              daemonunit.BoolPtr(true),
+		PrivateDevices:          true,
+		ProtectKernelTunables:   true,
+		ProtectKernelModules:    true,
+		ProtectKernelLogs:       true,
+		ProtectControlGroups:    true,
+		SystemCallArchitectures: "native",
+		LockPersonality:         true,
+		RestrictNamespaces:      true,
+		RestrictRealtime:        true,
+		RestrictSUIDSGID:        true,
+		RestrictAddressFamilies: []string{"AF_UNIX", "AF_INET", "AF_INET6"},
+		ProtectHostname:         true,
+		ProtectClock:            true,
+		ProtectProc:             "invisible",
 
 		ReadOnlyPaths:  []string{"/etc/faas"},
 		ReadWritePaths: []string{"/var/log/faas"},

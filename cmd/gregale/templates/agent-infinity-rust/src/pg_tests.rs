@@ -268,12 +268,12 @@ async fn state_store_contract() {
 
 /// Holds its call in the store, as `lookup` does without TOOL_URL, but needs
 /// no Gregale API to issue a callback URL.
-struct HeldTool(Db);
+struct HeldTool(Db, &'static str);
 
 #[async_trait]
 impl Tool<GregaleSender> for HeldTool {
     fn name(&self) -> &str {
-        "lookup"
+        self.1
     }
     fn description(&self) -> &str {
         "Look up a fact."
@@ -288,12 +288,158 @@ impl Tool<GregaleSender> for HeldTool {
         _call_id: Option<ProviderCallId>,
         context: &ToolContext<GregaleSender>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let invocation = serde_json::json!({ "operation": "lookup", "arguments": args, "id": id });
+        let invocation =
+            serde_json::json!({ "operation": self.name(), "arguments": args, "id": id });
         Ok(self
             .0
             .hold_tool_call(context.group_id.as_str(), id.as_str(), &invocation)
             .await?)
     }
+}
+
+async fn step_with_tools(db: &Db, input: InputMessage, dedup: &str, names: &[&'static str]) {
+    let sender = GregaleSender {
+        platform: Platform::from_env(),
+        endpoint_id: "ep-test".into(),
+    };
+    let mut system = AgentSystemBuilder::new(
+        PgConversationStore(db.clone()),
+        PgStateStore(db.clone()),
+        crate::model::scripted(input.group_id.as_str()),
+        sender,
+    )
+    .tools(
+        names
+            .iter()
+            .map(|name| Box::new(HeldTool(db.clone(), name)) as Box<dyn Tool<GregaleSender>>)
+            .collect::<Vec<_>>(),
+    )
+    .build();
+    system
+        .step(
+            vec![(input, dedup.to_owned())],
+            &EventCollector::new(),
+            &mut NoDeferral,
+        )
+        .await
+        .unwrap();
+}
+
+fn answer(thread: &ThreadId, call_id: &str, text: &str) -> InputMessage {
+    let result = RapCallback::ToolResult(RapToolResult {
+        group_id: thread.clone(),
+        id: ToolCallId::from(call_id.to_owned()),
+        call_id: None,
+        text: Some(text.into()),
+        content: None,
+        display_as: None,
+        subscription: None,
+    });
+    let infinity_rap_bridge::CallbackDelivery::Input { message, .. } =
+        infinity_rap_bridge::prepare_callback(result)
+    else {
+        panic!("a tool result is agent input")
+    };
+    *message
+}
+
+#[tokio::test]
+async fn pool_worker_claims_and_completes_once() {
+    let Some(db) = db().await else { return };
+    let thread = fresh("pool-worker");
+    let tools = ["gregale_claim_work", "gregale_complete_work"];
+    let wake = InputMessage::user_text(thread.clone(), "claim-work jobs");
+    step_with_tools(&db, wake.clone(), "assignment-c", &tools).await;
+    step_with_tools(&db, wake, "assignment-c", &tools).await;
+    let view = db.thread_view(thread.as_str()).await.unwrap();
+    let held = view["held_tool_calls"].as_array().unwrap();
+    assert_eq!(held.len(), 1, "{view}");
+    assert_eq!(held[0]["operation"], "gregale_claim_work");
+    let trace = db.thread_trace(thread.as_str(), i64::MAX).await.unwrap();
+    assert_eq!(trace["waiting"], 1, "{trace}");
+    assert_eq!(trace["calls"][0]["tool"], "gregale_claim_work");
+    let data = r#"{"status":"claimed","queue":"jobs","claim_id":"c","payload":"one two three"}"#;
+    let result = answer(&thread, held[0]["id"].as_str().unwrap(), data);
+    step_with_tools(&db, result.clone(), "claim", &tools).await;
+    step_with_tools(&db, result, "claim", &tools).await;
+    let view = db.thread_view(thread.as_str()).await.unwrap();
+    let held = view["held_tool_calls"].as_array().unwrap();
+    assert_eq!(held.len(), 1, "{view}");
+    assert_eq!(held[0]["operation"], "gregale_complete_work");
+    assert_eq!(
+        held[0]["arguments"],
+        serde_json::json!({"queue":"jobs","claim_id":"c","result":{"words":3}})
+    );
+    let result = answer(
+        &thread,
+        held[0]["id"].as_str().unwrap(),
+        r#"{"status":"completed"}"#,
+    );
+    step_with_tools(&db, result, "done", &tools).await;
+    let trace = db.thread_trace(thread.as_str(), i64::MAX).await.unwrap();
+    assert_eq!(trace["calls"].as_array().unwrap().len(), 2, "{trace}");
+    assert_eq!(trace["calls"][0]["status"], "completed", "{trace}");
+    assert_eq!(trace["calls"][1]["status"], "claimed");
+    assert_eq!(trace["waiting"], 0);
+    assert!(!trace.to_string().contains("one two three"));
+    let view = db.thread_view(thread.as_str()).await.unwrap();
+    assert_eq!(view["held_tool_calls"], serde_json::json!([]), "{view}");
+}
+
+#[tokio::test]
+async fn pool_controller_keeps_callbacks_after_answering() {
+    let Some(db) = db().await else { return };
+    let thread = fresh("controller");
+    let tools = ["gregale_create_worker_pool"];
+    let start = InputMessage::user_text(thread.clone(), "create-worker-pool jobs worker-count 2 5");
+    step_with_tools(&db, start, "start", &tools).await;
+    let view = db.thread_view(thread.as_str()).await.unwrap();
+    let call = &view["held_tool_calls"][0];
+    assert_eq!(call["operation"], "gregale_create_worker_pool");
+    let data = r#"{"pool_id":"p","status":"active","expires_unix":100}"#;
+    step_with_tools(
+        &db,
+        answer(&thread, call["id"].as_str().unwrap(), data),
+        "created",
+        &tools,
+    )
+    .await;
+    let history = PgConversationStore(db)
+        .load_history_up_to(&thread, None, None)
+        .await
+        .unwrap();
+    assert!(matches!(
+        history.last(),
+        Some(InfinityMessage::Assistant { .. })
+    ));
+    assert!(crate::model::has_live_work(&history, 99), "{history:?}");
+    assert!(!crate::model::has_live_work(&history, 100));
+}
+
+#[tokio::test]
+async fn producer_keeps_access_for_recovery_after_answering() {
+    let Some(db) = db().await else { return };
+    let thread = fresh("producer");
+    let tools = ["gregale_enqueue_batch"];
+    let start = InputMessage::user_text(thread.clone(), r#"enqueue-batch jobs ["one","two"]"#);
+    step_with_tools(&db, start, "start", &tools).await;
+    let view = db.thread_view(thread.as_str()).await.unwrap();
+    let call = &view["held_tool_calls"][0];
+    assert_eq!(call["operation"], "gregale_enqueue_batch");
+    let data = r#"{"batch_id":"b","status":"queued","retain_until_unix":100}"#;
+    step_with_tools(
+        &db,
+        answer(&thread, call["id"].as_str().unwrap(), data),
+        "queued",
+        &tools,
+    )
+    .await;
+    let history = PgConversationStore(db)
+        .load_history_up_to(&thread, None, None)
+        .await
+        .unwrap();
+    assert!(crate::model::has_live_work(&history, 99));
+    assert!(!crate::model::has_live_work(&history, 100));
 }
 
 /// Two slices of one thread through `AgentSystem::step` on these stores: a
@@ -303,32 +449,8 @@ impl Tool<GregaleSender> for HeldTool {
 async fn two_slices_answer_through_step_mode() {
     let Some(db) = db().await else { return };
     let thread = fresh("agent");
-    let step = |input: InputMessage, dedup: &str| {
-        let db = db.clone();
-        let dedup = dedup.to_owned();
-        async move {
-            let sender = GregaleSender {
-                platform: Platform::from_env(),
-                endpoint_id: "ep-test".into(),
-            };
-            let mut system = AgentSystemBuilder::new(
-                PgConversationStore(db.clone()),
-                PgStateStore(db.clone()),
-                crate::model::scripted(),
-                sender,
-            )
-            .tools([Box::new(HeldTool(db)) as Box<dyn Tool<GregaleSender>>])
-            .build();
-            system
-                .step(
-                    vec![(input, dedup)],
-                    &EventCollector::new(),
-                    &mut NoDeferral,
-                )
-                .await
-                .unwrap();
-        }
-    };
+    let step =
+        |input: InputMessage, dedup: &'static str| step_with_tools(&db, input, dedup, &["lookup"]);
     let question = InputMessage::user_text(thread.clone(), "capital of Malta?");
     step(question.clone(), "q-1").await;
     step(question, "q-1").await;
@@ -341,21 +463,13 @@ async fn two_slices_answer_through_step_mode() {
     );
     let call_id = held[0]["id"].as_str().unwrap().to_owned();
 
-    let result = RapCallback::ToolResult(RapToolResult {
-        group_id: thread.clone(),
-        id: ToolCallId::from(call_id.clone()),
-        call_id: None,
-        text: Some("Valletta".into()),
-        content: None,
-        display_as: None,
-        subscription: None,
-    });
-    let infinity_rap_bridge::CallbackDelivery::Input { message, .. } =
-        infinity_rap_bridge::prepare_callback(result)
-    else {
-        panic!("a tool result is agent input")
-    };
-    step(*message, &format!("rap-tool-result-{call_id}")).await;
+    step_with_tools(
+        &db,
+        answer(&thread, &call_id, "Valletta"),
+        &format!("rap-tool-result-{call_id}"),
+        &["lookup"],
+    )
+    .await;
     let history = PgConversationStore(db.clone())
         .load_history_up_to(&thread, None, None)
         .await
@@ -373,4 +487,38 @@ async fn two_slices_answer_through_step_mode() {
         view["held_tool_calls"].as_array().unwrap().is_empty(),
         "an answered call is no longer held: {view}"
     );
+}
+
+#[tokio::test]
+async fn trace_is_thread_scoped_bounded_and_redacted() {
+    let Some(db) = db().await else { return };
+    let a = fresh("trace");
+    let b = fresh("foreign");
+    let call = serde_json::json!({"kind":"tool_call","call":{"id":"private-id","function":{"name":"gregale_complete_work","arguments":{"secret":"private-args"}}}});
+    let result = serde_json::json!({"kind":"tool_result","result":{"id":"private-id","content":[{"type":"text","text":r#"{"status":"invalid","validation_errors":{"result":"private-error","missing_artifacts":["private.pdf"]}}"#}]}});
+    for (thread, n, value) in [
+        (&a, 1i64, &call),
+        (&b, 2, &result),
+        (&a, 3, &call),
+        (&a, 4, &result),
+    ] {
+        db.0.execute("INSERT INTO infinity_messages(thread_id,message_order,message_id,message) VALUES ($1,$2,$3,$4)",&[&thread.as_str(),&n,&n.to_string(),&value]).await.unwrap();
+    }
+    let trace = db.thread_trace(a.as_str(), i64::MAX).await.unwrap();
+    assert_eq!(trace["attention"], 2, "{trace}");
+    assert_eq!(
+        trace["calls"][0]["issues"],
+        serde_json::json!(["result_schema", "missing_artifacts"])
+    );
+    assert_eq!(trace["calls"][1]["status"], "superseded");
+    assert!(!trace.to_string().contains("private"));
+    db.0.execute("INSERT INTO infinity_messages(thread_id,message_order,message_id,message) SELECT $1,n,n::text,$2 FROM generate_series(5,55) n",&[&a.as_str(),&call]).await.unwrap();
+    let trace = db.thread_trace(a.as_str(), i64::MAX).await.unwrap();
+    assert_eq!(trace["calls"].as_array().unwrap().len(), 50);
+    assert_eq!(trace["next_before"], 6);
+    assert_eq!(trace["waiting"], 1);
+    let older = db.thread_trace(a.as_str(), 6).await.unwrap();
+    assert_eq!(older["calls"].as_array().unwrap().len(), 3);
+    assert_eq!(older["calls"][0]["order"], 5);
+    assert_eq!(older["waiting"], 0);
 }

@@ -151,3 +151,8 @@ is a complete FastAPI app with a durable job queue in PostgreSQL, with no
 Redis and no always-on worker. Its `gregale.yaml` creates the database and
 runs the migration as the release command. Clone it, or create your own
 repository from it as a GitHub template.
+
+To serve a React frontend and FastAPI behind the same hostname, see
+[Deploy React and FastAPI on one domain](https://gregale.dev/articles/deploy-react-fastapi-same-domain).
+
+For incremental responses, [deploy a FastAPI SSE endpoint and check for buffering at the public URL](https://gregale.dev/articles/deploy-fastapi-sse-streaming).

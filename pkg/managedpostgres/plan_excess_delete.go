@@ -168,9 +168,21 @@ func (s *Service) RetirePastPlan(ctx context.Context, bindings RestoreSlotBindin
 	if s == nil || bindings == nil {
 		return false, ErrInvalid
 	}
-	pending, err := revokeDatabaseBindings(ctx, bindings, database)
-	if err != nil || pending {
-		return true, err
+	// A recovery source can still serve another app. Never revoke its
+	// bindings to make room. ScheduleDelete checks dependants under lock.
+	var protected bool
+	if store, ok := s.store.(replacementReader); ok {
+		var err error
+		protected, err = store.replacedSource(ctx, database.ID)
+		if err != nil {
+			return true, err
+		}
+	}
+	if !protected {
+		pending, err := revokeDatabaseBindings(ctx, bindings, database)
+		if err != nil || pending {
+			return true, err
+		}
 	}
 	if _, err := s.ScheduleDelete(ctx, database.AccountID, database.ID); err != nil {
 		// A binding still being deleted holds the delete; the next sweep

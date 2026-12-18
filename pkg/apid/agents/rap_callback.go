@@ -9,13 +9,13 @@ package agents
 import (
 	"bytes"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
 
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 )
@@ -96,15 +96,7 @@ func rapPost(grant CallbackToken, raw json.RawMessage) (api.AgentCallbackPost, b
 	return post, true, nil
 }
 
-// rapMessageID is prefix+id when that is a valid message ID, and otherwise
-// prefix plus a digest of id, so any tool call ID maps to one message ID.
-func rapMessageID(prefix, id string) string {
-	if ValidCallbackID(prefix+id, api.AgentCallbackMessageIDMaxBytes) {
-		return prefix + id
-	}
-	sum := sha256.Sum256([]byte(id))
-	return prefix + "h" + hex.EncodeToString(sum[:16])
-}
+func rapMessageID(prefix, id string) string { return agentinbox.MessageID(prefix, id) }
 
 func randomHex(n int) string {
 	b := make([]byte, n)

@@ -262,6 +262,7 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/database-switches/rollback-preview": authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/database-switches/{id}":             authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/database-switches/{id}/cancel":     authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/database-switches/{id}/verify":     authz.OrgActionDeployApp,
 	// A managed Postgres migration activation switches the app's database
 	// like a database switch.
 	"GET /v1/apps/{slug}/database-switches/migration":              authz.OrgActionReadApp,
@@ -775,6 +776,8 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/product/customers/activity":                        authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/product/customers/overview":                        authz.OrgActionManageAppSecurity,
 	"PUT /v1/apps/{slug}/product/customers/{tenant}":                        authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/product/customers/{tenant}/keys":                   authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/product/customers/{tenant}/keys/{key}":          authz.OrgActionManageAppSecurity,
 	"DELETE /v1/apps/{slug}/product/customers/{tenant}/trial":               authz.OrgActionManageAppSecurity,
 	"PUT /v1/apps/{slug}/product/customers/{tenant}/trial":                  authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/product/doctor":                                    authz.OrgActionManageAppSecurity,

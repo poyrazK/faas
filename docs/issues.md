@@ -8,8 +8,18 @@ and tells you when a fixed issue comes back.
 Issues is available on Hobby, Pro and Scale. For company-owned apps, Issues uses
 the company's current plan and status.
 
-This page covers the everyday tasks. Every option, API field and integration is
-in the [Issues reference](issues-reference.md).
+This page covers the everyday tasks. Step-by-step guides:
+
+- [Report exceptions](issues-report-exceptions.md) from Node, Python, Go, the
+  REST API or OpenTelemetry.
+- [Show original source in Node stack traces](issues-source-maps.md) with
+  source maps.
+- [Control how errors group](issues-grouping.md), and merge or split issues.
+- [Get alerted on new issues, regressions and spikes](issues-alerts.md).
+- [Route issues to owners and share triage views](issues-ownership.md).
+
+Every option, API field and integration is in the
+[Issues reference](issues-reference.md).
 
 ## What Issues records
 
@@ -292,7 +302,7 @@ gregale debug issue ownership-rule set --app exports --rules-file issue-routing.
 The first matching rule assigns each new issue; existing and manually assigned
 issues are left alone. Create teams with `gregale debug issue teams save`, or
 import a `CODEOWNERS` file with `gregale debug issue codeowners apply`. See
-[Teams and CODEOWNERS](issues-reference.md#teams-and-codeowners).
+[Route issues to owners](issues-ownership.md).
 
 ### Merge and split issues
 
@@ -306,7 +316,7 @@ Merges keep every original issue's history and can be undone with
 `gregale debug issue split`. To pull part of an issue out, such as one route of
 an HTTP issue, use **Preview splitting matching occurrences** in the dashboard
 and then **Apply split rule**; future matching occurrences follow the new issue.
-See [Reversible manual grouping](issues-reference.md#reversible-manual-grouping).
+See [Merge and split issues](issues-grouping.md#merge-issues-that-are-one-failure).
 
 ### Compare two releases
 
@@ -368,7 +378,7 @@ gregale debug issue frequency set --app exports --rules-file frequency.json
 Webhook deliveries are signed and retried at least once; deduplicate them by
 delivery ID.
 
-**Slack (preview).** Slack alerts belong to the `issue-trackers` preview and
+**Slack (preview).** Slack alerts are a preview (`issue-slack`) and
 appear only for accounts in it. Choose **Connect Slack** on the Issues page, pick a channel per team,
 and select which alerts to send. Slack messages carry the alert and a link to
 the issue, never stack traces or titles. Responders can acknowledge or snooze an
@@ -377,7 +387,7 @@ backup team. See [Slack alerts](issues-reference.md#slack-alerts).
 
 ## GitHub and Linear
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -429,6 +439,9 @@ and counts only unless you add text yourself.
 
 ## Next steps
 
+- [Report exceptions](issues-report-exceptions.md), [source maps](issues-source-maps.md),
+  [grouping](issues-grouping.md), [alerts](issues-alerts.md) and
+  [owners and views](issues-ownership.md): step-by-step guides.
 - [Issues reference](issues-reference.md): every option, endpoint and integration.
 - `gregale debug request REQUEST_ID`: inspect the request behind an occurrence.
 - [Alerts](alerts.md): app-wide alerting beyond Issues.

@@ -54,11 +54,16 @@ func Validate(request api.SetRouteHealthGateRequest) error {
 // Windows selects closed UTC minutes behind an ingestion allowance. Evidence
 // before the current stage or configuration update cannot authorize progress.
 func Windows(now time.Time) []api.RouteHealthWindowEvidence {
+	return WindowsOfLength(now, api.RouteHealthWindow)
+}
+
+// WindowsOfLength returns consecutive settled windows aligned to UTC minutes.
+func WindowsOfLength(now time.Time, length time.Duration) []api.RouteHealthWindowEvidence {
 	end := now.UTC().Add(-api.RouteHealthIngestionLag).Truncate(api.RouteHealthWindow)
 	out := make([]api.RouteHealthWindowEvidence, api.RouteHealthWindows)
 	for i := range out {
-		out[i].End = end.Add(-time.Duration(len(out)-1-i) * api.RouteHealthWindow)
-		out[i].Start = out[i].End.Add(-api.RouteHealthWindow)
+		out[i].End = end.Add(-time.Duration(len(out)-1-i) * length)
+		out[i].Start = out[i].End.Add(-length)
 	}
 	return out
 }

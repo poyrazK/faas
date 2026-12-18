@@ -18,6 +18,8 @@ import type { AgentConnectionsResponse } from '../models/AgentConnectionsRespons
 import type { AgentConnectionsRevokeAllResponse } from '../models/AgentConnectionsRevokeAllResponse.js';
 import type { AgentGitHubActionsTrustRequest } from '../models/AgentGitHubActionsTrustRequest.js';
 import type { AgentGitHubActionsTrustResponse } from '../models/AgentGitHubActionsTrustResponse.js';
+import type { AgentHumanAnswer } from '../models/AgentHumanAnswer.js';
+import type { AgentHumanInput } from '../models/AgentHumanInput.js';
 import type { AgentUndoPlan } from '../models/AgentUndoPlan.js';
 import type { AgentUndoRequest } from '../models/AgentUndoRequest.js';
 import type { AgentUndoResult } from '../models/AgentUndoResult.js';
@@ -145,6 +147,84 @@ export class KeysService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List pending hosted agent questions for the signed-in account.
+   * Requires the agents capability and app access. Use a dashboard session or a non-agent account key with deploy write scope.
+   * @returns any Questions in earliest deadline order.
+   * @throws ApiError
+   */
+  public static listAgentInputs(): CancelablePromise<{
+    items: Array<AgentHumanInput>;
+  }> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agent-tools/inputs',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Answer one open hosted agent question.
+   * Requires the same account and app access as listing. A reply supplies data only. It never approves an action.
+   * @returns AgentHumanInput The answered question.
+   * @throws ApiError
+   */
+  public static answerAgentInput({
+    id,
+    requestBody,
+  }: {
+    /**
+     * The input_id returned by listAgentInputs for the pending question.
+     */
+    id: string,
+    requestBody: {
+      answer: AgentHumanAnswer;
+    },
+  }): CancelablePromise<AgentHumanInput> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/agent-tools/inputs/{id}/answer',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        413: `code: payload_too_large — the PATCH chunk body exceeds the per-plan or per-account cap. Distinct from \`source_too_large\` (POST /v1/uploads when total_size exceeds SourceTarballMaxMB), this fires mid-upload when the customer's chunk size or accumulated spool crosses the limit.`,
+        422: `code: validation_failed | env_var_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });

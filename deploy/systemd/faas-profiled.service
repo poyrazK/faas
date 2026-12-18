@@ -13,6 +13,8 @@ Restart=on-failure
 RestartSec=2s
 Slice=faas-cp.slice
 MemoryMax=512M
+CapabilityBoundingSet=
+AmbientCapabilities=
 EnvironmentFile=-/etc/faas/profiling.env
 EnvironmentFile=-/etc/faas/otel.env
 Environment=FAAS_PROFILE_SOCKET=/run/faas/profiled.sock
@@ -23,6 +25,7 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
+ProtectKernelLogs=yes
 ProtectControlGroups=yes
 SystemCallArchitectures=native
 LockPersonality=yes

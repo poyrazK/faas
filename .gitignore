@@ -88,3 +88,6 @@ deploy/cloudflare/*/wrangler.toml
 
 # Customer journey suite reports (scripts/e2e-journeys.sh)
 /.e2e-journeys/
+
+# make sandbox-sdk-pack output
+/dist/sandbox-sdk/
