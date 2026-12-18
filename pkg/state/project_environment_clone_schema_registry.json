@@ -22934,6 +22934,50 @@
     "kind": "account_identity"
   },
   {
+    "table": "secret_syncs",
+    "columns": [
+      "account_id",
+      "app_id",
+      "applied_digest",
+      "created_at",
+      "created_by",
+      "failing_since",
+      "id",
+      "interval_seconds",
+      "key_prefix",
+      "last_changed_keys",
+      "last_error_code",
+      "last_run_at",
+      "last_success_at",
+      "lease_owner",
+      "lease_until",
+      "next_run_at",
+      "only_keys",
+      "project_environment_id",
+      "provider",
+      "restart_on_change",
+      "scope",
+      "secret_group_id",
+      "source_ref",
+      "status",
+      "target_kind",
+      "token_sealed",
+      "updated_at",
+      "webhook_secret_sealed"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "secret_sync_keys",
+    "columns": [
+      "created_at",
+      "key",
+      "sync_id",
+      "target"
+    ],
+    "kind": "account_identity"
+  },
+  {
     "table": "secret_rotation_digest_notices",
     "columns": [
       "mailed_at",
