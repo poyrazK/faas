@@ -63,7 +63,7 @@ print(env.from_string(pathlib.Path(sys.argv[1]).read_text()).render(**json.loads
 		}},
 		{filepath.Join(roles, "agent_egress_node_gateway", "templates", "gateway.conf.j2"), []string{
 			"Address = 10.78.0.1/16, fd64:fa01::a4e:1/128\n",
-			"AllowedIPs = 10.78.8.0/22, fd64:fa01::a4e:800/118\n",
+			"AllowedIPs = 10.78.8.0/22, fd64:fa01::a4e:800/118",
 		}},
 		{filepath.Join(roles, "agent_egress_node_gateway", "templates", "faas-agentgw-netns.j2"), []string{
 			"ip addr replace fd64:fa02::a4f:ff05/126 dev agwup-h nodad\n",

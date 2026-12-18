@@ -389,26 +389,26 @@ func TestAgentEgressIPv6(t *testing.T) {
 			t.Errorf("missing %q: %v", want, runner.commands)
 		}
 	}
-	if m.tenantIPv6For(req) {
+	if m.tenantIPv6For(t.Context(), req) {
 		t.Fatal("IPv6 without a route in the agent table")
 	}
 	probe.mu.Lock()
 	probe.routes6 = "default dev wg-agent metric 1024 pref medium\n"
 	probe.mu.Unlock()
-	if m.tenantIPv6For(req) {
+	if m.tenantIPv6For(t.Context(), req) {
 		t.Fatal("the missing route must be trusted until the recheck")
 	}
 	m.agentEgress.now = func() time.Time { return now.Add(agentEgressIPv6RouteRecheck) }
-	if !m.tenantIPv6For(req) {
+	if !m.tenantIPv6For(t.Context(), req) {
 		t.Fatal("no IPv6 with the route in place")
 	}
 	m.WithTenantIPv6(false)
-	if m.tenantIPv6For(req) {
+	if m.tenantIPv6For(t.Context(), req) {
 		t.Fatal("IPv6 without tenant IPv6 on the node")
 	}
 	m.WithTenantIPv6(true)
 	m.agentEgress.cfg.IPv6 = false
-	if m.tenantIPv6For(req) {
+	if m.tenantIPv6For(t.Context(), req) {
 		t.Fatal("IPv6 with the tunnel's IPv6 off")
 	}
 	if r := agentEgressRule(m.agentEgress.cfg, lease.HostIP, netip.MustParseAddr("10.78.8.2"), "a", "s"); r.PerVMHostIP6.IsValid() {

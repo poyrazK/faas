@@ -247,7 +247,7 @@ const agentEgressIPv6RouteRecheck = 10 * time.Second
 // tunnel gets IPv6 now: the tunnel carries it and the agent table holds an
 // IPv6 default route (the agent_egress_client role's PostUp). Without the
 // route a session keeps IPv4, and its IPv6 hits the unreachable rule.
-func (m *Manager) agentEgressIPv6Ready() bool {
+func (m *Manager) agentEgressIPv6Ready(ctx context.Context) bool {
 	cfg := m.agentEgress.cfg
 	if cfg == nil || !cfg.IPv6 || m.captureRunner == nil {
 		return false
@@ -259,7 +259,7 @@ func (m *Manager) agentEgressIPv6Ready() bool {
 	if !s.ipv6RouteSeen.IsZero() && now.Sub(s.ipv6RouteSeen) < agentEgressIPv6RouteRecheck {
 		return s.ipv6Route
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	raw, err := m.captureRunner.RunCapture(ctx, []string{"ip", "-6", "route", "show", "table", strconv.Itoa(cfg.Table)})
 	ok := err == nil && hasDefaultRouteVia(string(raw), cfg.Iface)

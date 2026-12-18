@@ -46,7 +46,7 @@ func (m *Manager) tenantIPv6Default() bool {
 // from the node, or through an agent egress gateway that carries IPv6
 // (amendment 2026-12-18). Builders,
 // executions, quarantined and rehearsal VMs stay IPv4.
-func (m *Manager) tenantIPv6For(req WakeRequest) bool {
+func (m *Manager) tenantIPv6For(ctx context.Context, req WakeRequest) bool {
 	if !m.tenantIPv6Default() || req.Quarantine || req.RehearsalRunID != "" || req.ExportDir != "" || req.environmentBranch != nil {
 		// A contained environment branch's inet chain drops IPv6 too.
 		return false
@@ -56,7 +56,7 @@ func (m *Manager) tenantIPv6For(req WakeRequest) bool {
 		if m.agentEgressOn() {
 			// Through the agent tunnel only when it carries IPv6
 			// (ADR-20261213134629 amendment 2026-12-18, G1).
-			return m.agentEgressIPv6Ready()
+			return m.agentEgressIPv6Ready(ctx)
 		}
 		return true
 	}
