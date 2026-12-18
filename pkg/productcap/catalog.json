@@ -83,6 +83,7 @@
         "/v1/agent-runs",
         "/v1/agent-tools",
         "/v1/agents",
+        "/v1/apps/{}/agent-artifacts",
         "/v1/browser-profiles",
         "/v1/browser-recordings",
         "/v1/desktop-profiles",
@@ -192,7 +193,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/ai-gateway",
+      "docs_url": "/docs/ai-gateway#managed-prompts",
       "acceptance_test": "pkg/apid/outboundai/prompts_test.go::TestPromptAPILifecycle",
       "parent": "ai-gateway",
       "routes": [
@@ -214,7 +215,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/ai-gateway",
+      "docs_url": "/docs/ai-gateway#replay-a-call-on-other-models",
       "acceptance_test": "pkg/apid/apidserver/handlers_outbound_ai_content_test.go::TestOutboundAIReplay",
       "parent": "ai-gateway",
       "routes": [
@@ -490,7 +491,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/apps",
+      "docs_url": "/docs/debug-status#is-my-app-ok",
       "acceptance_test": "pkg/apid/apidserver/handlers_app_health_history_test.go::TestAppHealthHistoryAPI",
       "routes": [
         "/dashboard/apps/{}/health",
@@ -1152,7 +1153,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/networking",
+      "docs_url": "/docs/edge-cors#share-one-cors-setup-between-rules",
       "acceptance_test": "pkg/apid/apidserver/handlers_cors_presets_test.go::TestGetCorsPreset_HappyPath",
       "settings": [
         "app.cors_default_enabled",
@@ -1277,7 +1278,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/apps",
+      "docs_url": "/docs/scaling-policy#custom-metrics",
       "acceptance_test": "pkg/api/custom_metrics_validation_test.go::TestCustomMetricsPlanGate",
       "routes": [
         "/dashboard/apps/{}/custom-metrics",
@@ -1392,7 +1393,7 @@
       "name": "Data API",
       "category": "data",
       "description": "Serve a managed Postgres database over a generated HTTP API.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -1520,7 +1521,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/cli",
+      "docs_url": "/docs/debug-status",
       "acceptance_test": "pkg/apid/apidserver/handlers_debug_running_test.go::TestDebugRunning_IsPlanGated",
       "routes": [
         "/v1/apps/{}/debug"
@@ -1540,7 +1541,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/cli",
+      "docs_url": "/docs/debug-regressions#dependency-latency",
       "acceptance_test": "pkg/apid/apidserver/handlers_debug_dependency_deployments_test.go::TestBuildDebugDependencyDeploymentComparison",
       "parent": "debug",
       "routes": [
@@ -1561,7 +1562,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/cli",
+      "docs_url": "/docs/debug-regressions",
       "acceptance_test": "pkg/apid/apidserver/handlers_admin_obs_regression_test.go::TestObsRegressionFailedJob",
       "parent": "debug",
       "routes": [
@@ -2006,7 +2007,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/security#browser-challenge-preview",
+      "docs_url": "/docs/security#browser-challenge",
       "acceptance_test": "cmd/e2e/edge_rules_challenge_e2e_test.go::TestEdgeRulesChallenge_E2E"
     },
     {
@@ -2997,7 +2998,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "https://gregale.dev/docs/runtime-node",
+      "docs_url": "/docs/networking#public-grpc",
       "acceptance_test": "pkg/gateway/forwardproxy_grpc_duplex_test.go::TestGRPCDuplexThroughPublicAndForwarderHTTPHops",
       "parent": "streaming-and-grpc",
       "settings": [
@@ -3145,7 +3146,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-alerts",
       "acceptance_test": "pkg/apid/apidserver/handlers_issue_compound_alerts_test.go::TestIssueCompoundAlertsHTTPAndDashboardPostgres",
       "parent": "issues",
       "routes": [
@@ -3170,7 +3171,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-report-exceptions",
       "acceptance_test": "pkg/apid/apidserver/handlers_issues_security_test.go::TestIssueOTLPThroughProductionRouter",
       "parent": "issues",
       "routes": [
@@ -3189,7 +3190,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-ownership",
       "acceptance_test": "pkg/apid/apidserver/handlers_issue_teams_test.go::TestIssueTeamManagementRoutingAndInbox",
       "parent": "issues",
       "routes": [
@@ -3210,7 +3211,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-ownership#save-views-your-team-shares",
       "acceptance_test": "pkg/apid/apidserver/handlers_issue_saved_views_test.go::TestIssueSavedViewsAndSymbolicatedOwnershipRoutes",
       "parent": "issues",
       "routes": [
@@ -3229,7 +3230,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-grouping#split-part-of-an-issue-into-its-own-issue",
       "acceptance_test": "pkg/apid/apidserver/handlers_issues_split_rules_test.go::TestIssueSplitRuleCreationSerializesWithCaptures",
       "parent": "issues",
       "routes": [
@@ -3685,7 +3686,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/mcp-hosting",
+      "docs_url": "/docs/mcp-hosting#readiness-checks-and-alerts",
       "acceptance_test": "pkg/apid/apidserver/handlers_dashboard_mcp_alerts_test.go::TestMCPReadinessAlertScopeAPIRoundTrip",
       "parent": "mcp-hosting",
       "routes": [
@@ -5937,12 +5938,16 @@
     },
     {
       "id": "route-resource-peaks",
-      "name": "Route resource peaks",
+      "name": "Route resource peaks and splits",
       "category": "observability",
-      "description": "Show which routes an app's memory and CPU peaks come from, from per-minute app memory and CPU joined with the routes each instance served in the same minutes.",
-      "maturity": "internal",
-      "plans": [],
-      "docs_url": "/docs/adr/20261121170000-route-resource-peaks",
+      "description": "See which route sizes an app's memory and CPU, and move a heavy route to its own app so the rest of the app runs smaller.",
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/route-splits",
       "acceptance_test": "pkg/routeresources/analyze_test.go::TestAnalyzeFindsHeavyRoute",
       "parent": "metrics",
       "routes": [
@@ -5984,7 +5989,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/functions",
+      "docs_url": "/docs/runtime-binary",
       "acceptance_test": "pkg/api/deploy_validation_test.go::TestFunctionBinaryRuntime",
       "parent": "function-runtimes",
       "settings": [
@@ -6003,7 +6008,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/functions",
+      "docs_url": "/docs/runtime-go",
       "acceptance_test": "pkg/builderd/profile_test.go::TestFunctionRuntimeFramework",
       "parent": "function-runtimes",
       "settings": [
@@ -6172,7 +6177,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/cli",
+      "docs_url": "/docs/sdks",
       "acceptance_test": "sdk/go/preview/application_standard_assignments_test.go::TestApplicationStandardSDKAssignmentInventory",
       "always_on": true
     },
@@ -6852,7 +6857,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/scale-to-zero",
+      "docs_url": "/docs/scale-to-zero-keep-warm#keep-paused-instances-ready-warm-pool",
       "acceptance_test": "pkg/sched/warm_pool_test.go::TestWarmPoolResumePhaseMetric",
       "settings": [
         "app.warm_pool_size",
@@ -6933,7 +6938,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/faas_openapi_spec",
+      "docs_url": "/docs/stored-workflows-recovery",
       "acceptance_test": "cmd/e2e/workflows_e2e_test.go::TestE2E_Workflows_Lifecycle",
       "parent": "workflows-and-jobs",
       "routes": [
@@ -6956,7 +6961,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/faas_openapi_spec",
+      "docs_url": "/docs/stored-workflows-recovery",
       "acceptance_test": "pkg/apid/apidserver/handlers_workflow_recovery_policy_test.go::TestWorkflowRecoveryPolicyHTTP",
       "parent": "workflows-and-jobs",
       "routes": [
@@ -6975,7 +6980,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/faas_openapi_spec",
+      "docs_url": "/docs/stored-workflows-schedules",
       "acceptance_test": "pkg/apid/apidserver/handlers_platform_tenant_workflow_schedules_test.go::TestPlatformTenantSelfWorkflowScheduleOverrides",
       "parent": "workflows-and-jobs",
       "routes": [

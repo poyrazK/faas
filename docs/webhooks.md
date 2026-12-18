@@ -58,6 +58,9 @@ The events most apps use:
 | `app.health.changed` | the app's health changes; only sent when you name it |
 | `job.finished` | an [async invocation](async-invocations.md) or [delayed task](delayed-tasks.md) that named this webhook as its destination ends |
 
+A product's app can also send [Product Control events](product-control.md#webhooks-for-your-own-systems)
+(`product.*`), which you must name.
+
 `gregale webhook create --help` lists every event name. An event is sent once
 per change: creating a webhook does not replay old events.
 

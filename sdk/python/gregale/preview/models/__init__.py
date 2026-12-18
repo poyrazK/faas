@@ -140,6 +140,11 @@ from .agent_connections_revoke_all_response import AgentConnectionsRevokeAllResp
 from .agent_execution_file_grant import AgentExecutionFileGrant
 from .agent_git_hub_actions_trust_request import AgentGitHubActionsTrustRequest
 from .agent_git_hub_actions_trust_response import AgentGitHubActionsTrustResponse
+from .agent_human_answer_type_1 import AgentHumanAnswerType1
+from .agent_human_input import AgentHumanInput
+from .agent_human_input_fields_item import AgentHumanInputFieldsItem
+from .agent_human_input_fields_item_type import AgentHumanInputFieldsItemType
+from .agent_human_input_state import AgentHumanInputState
 from .agent_limit_value import AgentLimitValue
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
@@ -216,6 +221,7 @@ from .analytics_ingest_key_list import AnalyticsIngestKeyList
 from .analytics_settings import AnalyticsSettings
 from .anonymous_session_request import AnonymousSessionRequest
 from .anonymous_session_response import AnonymousSessionResponse
+from .answer_agent_input_body import AnswerAgentInputBody
 from .api_consumer_billing_invoice_progress import APIConsumerBillingInvoiceProgress
 from .api_consumer_billing_invoice_progress_payment_status import APIConsumerBillingInvoiceProgressPaymentStatus
 from .api_consumer_billing_policy_response import APIConsumerBillingPolicyResponse
@@ -539,6 +545,12 @@ from .app_response_visibility import AppResponseVisibility
 from .app_response_workload_class import AppResponseWorkloadClass
 from .app_restart_not_running_response import AppRestartNotRunningResponse
 from .app_restart_response import AppRestartResponse
+from .app_rollback_protection import AppRollbackProtection
+from .app_rollback_protection_request import AppRollbackProtectionRequest
+from .app_rollback_target import AppRollbackTarget
+from .app_rollback_targets import AppRollbackTargets
+from .app_rollback_undo_preview import AppRollbackUndoPreview
+from .app_rollback_undo_request import AppRollbackUndoRequest
 from .app_routes_response import AppRoutesResponse
 from .app_routes_response_source import AppRoutesResponseSource
 from .app_scaling_receipt import AppScalingReceipt
@@ -1605,8 +1617,12 @@ from .data_upstream_response_kind import DataUpstreamResponseKind
 from .data_upstream_response_source import DataUpstreamResponseSource
 from .database_switch import DatabaseSwitch
 from .database_switch_drain import DatabaseSwitchDrain
+from .database_switch_health_policy import DatabaseSwitchHealthPolicy
 from .database_switch_list import DatabaseSwitchList
 from .database_switch_phase import DatabaseSwitchPhase
+from .database_switch_probe import DatabaseSwitchProbe
+from .database_switch_verification import DatabaseSwitchVerification
+from .database_switch_verification_run import DatabaseSwitchVerificationRun
 from .dead_letter_event import DeadLetterEvent
 from .dead_letter_event_error_detail import DeadLetterEventErrorDetail
 from .dead_letter_event_headers import DeadLetterEventHeaders
@@ -3380,6 +3396,7 @@ from .list_account_workflow_readiness_follow_ups_sort import ListAccountWorkflow
 from .list_account_workflow_readiness_follow_ups_view import ListAccountWorkflowReadinessFollowUpsView
 from .list_account_workflow_readiness_queue_requirement import ListAccountWorkflowReadinessQueueRequirement
 from .list_admin_status_events_kind import ListAdminStatusEventsKind
+from .list_agent_inputs_response_200 import ListAgentInputsResponse200
 from .list_app_debug_requests_method import ListAppDebugRequestsMethod
 from .list_app_release_performance_snapshots_view import ListAppReleasePerformanceSnapshotsView
 from .list_app_route_release_reviews_scope import ListAppRouteReleaseReviewsScope
@@ -7384,15 +7401,25 @@ from .revoke_platform_tenant_self_consumers_request import RevokePlatformTenantS
 from .rollback_cache_status import RollbackCacheStatus
 from .rollback_cache_status_first_hit_state import RollbackCacheStatusFirstHitState
 from .rollback_cache_status_status import RollbackCacheStatusStatus
+from .rollback_comparison_metrics import RollbackComparisonMetrics
+from .rollback_comparison_window import RollbackComparisonWindow
 from .rollback_crossed_release import RollbackCrossedRelease
 from .rollback_database_restore_preview import RollbackDatabaseRestorePreview
 from .rollback_edge_rules_request import RollbackEdgeRulesRequest
 from .rollback_feature_flags_request import RollbackFeatureFlagsRequest
+from .rollback_health_recheck_request import RollbackHealthRecheckRequest
+from .rollback_live_traffic import RollbackLiveTraffic
 from .rollback_operation import RollbackOperation
 from .rollback_operation_status import RollbackOperationStatus
 from .rollback_operation_trigger import RollbackOperationTrigger
 from .rollback_operator_runtime_config_request import RollbackOperatorRuntimeConfigRequest
+from .rollback_pre_cutover_health import RollbackPreCutoverHealth
+from .rollback_regression_guard import RollbackRegressionGuard
 from .rollback_request import RollbackRequest
+from .rollback_route_comparison import RollbackRouteComparison
+from .rollback_routing import RollbackRouting
+from .rollback_stage import RollbackStage
+from .rollback_stage_comparison import RollbackStageComparison
 from .rollout_aborted_webhook_payload import RolloutAbortedWebhookPayload
 from .rollout_aborted_webhook_payload_rollout_state import RolloutAbortedWebhookPayloadRolloutState
 from .rollout_completed_webhook_payload import RolloutCompletedWebhookPayload
@@ -9151,6 +9178,11 @@ __all__ = (
     "AgentExecutionFileGrant",
     "AgentGitHubActionsTrustRequest",
     "AgentGitHubActionsTrustResponse",
+    "AgentHumanAnswerType1",
+    "AgentHumanInput",
+    "AgentHumanInputFieldsItem",
+    "AgentHumanInputFieldsItemType",
+    "AgentHumanInputState",
     "AgentLimitValue",
     "AgentUndoItem",
     "AgentUndoItemKind",
@@ -9225,6 +9257,7 @@ __all__ = (
     "AnalyticsSettings",
     "AnonymousSessionRequest",
     "AnonymousSessionResponse",
+    "AnswerAgentInputBody",
     "APIConsumerBillingInvoiceProgress",
     "APIConsumerBillingInvoiceProgressPaymentStatus",
     "APIConsumerBillingPolicyResponse",
@@ -9643,6 +9676,12 @@ __all__ = (
     "AppResponseWorkloadClass",
     "AppRestartNotRunningResponse",
     "AppRestartResponse",
+    "AppRollbackProtection",
+    "AppRollbackProtectionRequest",
+    "AppRollbackTarget",
+    "AppRollbackTargets",
+    "AppRollbackUndoPreview",
+    "AppRollbackUndoRequest",
     "AppRoutesResponse",
     "AppRoutesResponseSource",
     "ApproveApplicationStandardExceptionRequest",
@@ -10488,8 +10527,12 @@ __all__ = (
     "DataAPIUserAuth",
     "DatabaseSwitch",
     "DatabaseSwitchDrain",
+    "DatabaseSwitchHealthPolicy",
     "DatabaseSwitchList",
     "DatabaseSwitchPhase",
+    "DatabaseSwitchProbe",
+    "DatabaseSwitchVerification",
+    "DatabaseSwitchVerificationRun",
     "DataConnection",
     "DataConnectionCheck",
     "DataConnectionCheckMode",
@@ -12293,6 +12336,7 @@ __all__ = (
     "ListAccountWorkflowReadinessFollowUpsView",
     "ListAccountWorkflowReadinessQueueRequirement",
     "ListAdminStatusEventsKind",
+    "ListAgentInputsResponse200",
     "ListAppDebugRequestsMethod",
     "ListAppReleasePerformanceSnapshotsView",
     "ListAppRouteReleaseReviewsScope",
@@ -16015,15 +16059,25 @@ __all__ = (
     "RollbackCacheStatus",
     "RollbackCacheStatusFirstHitState",
     "RollbackCacheStatusStatus",
+    "RollbackComparisonMetrics",
+    "RollbackComparisonWindow",
     "RollbackCrossedRelease",
     "RollbackDatabaseRestorePreview",
     "RollbackEdgeRulesRequest",
     "RollbackFeatureFlagsRequest",
+    "RollbackHealthRecheckRequest",
+    "RollbackLiveTraffic",
     "RollbackOperation",
     "RollbackOperationStatus",
     "RollbackOperationTrigger",
     "RollbackOperatorRuntimeConfigRequest",
+    "RollbackPreCutoverHealth",
+    "RollbackRegressionGuard",
     "RollbackRequest",
+    "RollbackRouteComparison",
+    "RollbackRouting",
+    "RollbackStage",
+    "RollbackStageComparison",
     "RolloutAbortedWebhookPayload",
     "RolloutAbortedWebhookPayloadRolloutState",
     "RolloutCompletedWebhookPayload",

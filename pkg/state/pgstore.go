@@ -32,6 +32,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/cursor"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -67,6 +68,7 @@ func newPgCore(pool *pgxpool.Pool) pgCore {
 // PgStore implements Store against Postgres. It holds a connection pool and
 // is safe for concurrent use.
 type PgStore struct {
+	agentPayloads agentpayload.Keys
 	pgCore
 	trafficAppsSuffix                  string
 	trafficScopedBinding               bool
@@ -12140,6 +12142,9 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 			 where id = $1`, id); err != nil {
 			return fmt.Errorf("state: mark stable deployment live: %w", err)
 		}
+		if err := recordDatabaseSwitchPromotionTx(ctx, tx, dep); err != nil {
+			return err
+		}
 		snap, policySnap, err := s.captureDeploymentOpenAPISnapshotTx(ctx, tx, dep)
 		if err != nil {
 			return err
@@ -12667,6 +12672,14 @@ func (s *PgStore) ClearDeployment(ctx context.Context, id, principal string) err
 	if status.IsCancelEligible() {
 		return ErrClearInFlightForbidden
 	}
+	var protected bool
+	if err := tx.QueryRow(ctx, `select exists (select 1 from app_rollback_protections
+		where deployment_id=$1 and greatest(automatic_until,manual_until,undo_until)>clock_timestamp())`, id).Scan(&protected); err != nil {
+		return err
+	}
+	if protected {
+		return ErrConflict
+	}
 	now := time.Now().UTC()
 	if _, err := tx.Exec(ctx, `
 		UPDATE deployments
@@ -12699,6 +12712,10 @@ func (s *PgStore) ClearObsoleteDeployments(ctx context.Context, appID string, ol
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	now := time.Now().UTC()
+	// Take a fresh statement snapshot after any concurrent protection writer.
+	if _, err := tx.Exec(ctx, "SELECT id FROM apps WHERE id=$1 FOR NO KEY UPDATE", appID); err != nil {
+		return 0, err
+	}
 	// Subquery "retention_id" returns the most-recent 2
 	// deployment_ids per app_id (the current + immediate previous
 	// snapshot retention). We explicitly do NOT touch them.

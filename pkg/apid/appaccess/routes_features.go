@@ -262,6 +262,7 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/database-switches/rollback-preview": authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/database-switches/{id}":             authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/database-switches/{id}/cancel":     authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/database-switches/{id}/verify":     authz.OrgActionDeployApp,
 	// A managed Postgres migration activation switches the app's database
 	// like a database switch.
 	"GET /v1/apps/{slug}/database-switches/migration":              authz.OrgActionReadApp,

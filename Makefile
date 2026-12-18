@@ -503,8 +503,18 @@ version-skew-check: ## Fail a proto or guest-protocol change an N-1 peer cannot 
 migration-lint: ## Expand/contract lint of the migrations added since BASE (default merge-base with origin/main)
 	python3 scripts/ci/check_migration_expand_contract.py $(if $(BASE),--base $(BASE))
 
+.PHONY: agent-tools-check-test
+agent-tools-check-test: ## Test the hosted agent tool manifest checker
+	python3 -B -m unittest discover -s scripts/agent-tools
+
+.PHONY: agent-tools-readiness
+agent-tools-readiness: agent-tools-check-test ## Verify hosted RAP discovery, dispatch and output contracts without a live account
+	@set -eu; manifest=$$(mktemp); trap 'rm -f "$$manifest"' EXIT; \
+	  GREGALE_TEST_AGENT_MANIFEST="$$manifest" $(GO_TEST) -count=1 -run '^TestAgentToolsetRelease$$' ./pkg/apid/agents; \
+	  python3 -B scripts/agent-tools/verify.py --origin https://api.example.test "$$manifest"
+
 .PHONY: release-safety-check-test
-release-safety-check-test: ## Unit tests of the version-skew check, migration linter and post-deploy SLO gate
+release-safety-check-test: agent-tools-check-test ## Test version skew, migration safety, agent tools and the post-deploy SLO gate
 	python3 scripts/ci/check_migration_expand_contract_test.py
 	python3 scripts/ci/slo_gate_test.py
 	python3 scripts/migrations_land_test.py
@@ -1942,6 +1952,15 @@ test-mastra-sandbox: ## @gregale/mastra-sandbox (Mastra workspace sandbox, ADR-2
 	@cd sdk/mastra-sandbox && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
 
 SANDBOX_SMOKE_ADAPTERS ?= langchain-gregale openai-agents-gregale deepagents-sandbox mastra-sandbox
+
+SANDBOX_SDK_OUT ?= dist/sandbox-sdk
+
+.PHONY: sandbox-sdk-pack
+sandbox-sdk-pack: ## Pack the sandbox SDKs (sdk/SANDBOX_SDK_VERSION) into $(SANDBOX_SDK_OUT) as npm tarballs and wheels for beta accounts, then install them in a clean project and venv and import each; LIVE=1 also runs the adapter live smokes against the installed copies (needs GREGALE_API_KEY)
+	@python3 scripts/sandbox_sdk_pack.py check
+	@rm -rf $(SANDBOX_SDK_OUT)
+	@python3 scripts/sandbox_sdk_pack.py pack --out $(SANDBOX_SDK_OUT)
+	@python3 scripts/sandbox_sdk_pack.py verify --out $(SANDBOX_SDK_OUT) $(if $(LIVE),--live)
 
 .PHONY: sandbox-adapters-smoke
 sandbox-adapters-smoke: ## Live smoke of the sandbox framework adapters against a deployed Gregale: opens and closes real sessions; needs GREGALE_API_KEY (GREGALE_API_BASE, GREGALE_SMOKE_LABEL, ADAPTERS="a b" optional), Python 3.12+, Node 22.13+

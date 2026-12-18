@@ -31,7 +31,19 @@ func checkedRollbackAttemptID(ctx context.Context) (string, error) {
 func checkedRollbackAttemptError(ctx context.Context, r api.RollbackOperation, app, target, current, reason string) error {
 	source := rollbackVerificationFrom(ctx)
 	proposed := api.RollbackRequest{TargetDeploymentID: &target, ExpectedCurrentDeploymentID: &current,
-		Reason: reason, PromotionAttemptID: source.attempt, RestoreLastPassing: source.restoreLastPassing, ComparisonID: source.comparison}
+		CutoverWithinSeconds: cutoverWithin(ctx),
+		Reason:               reason, PromotionAttemptID: source.attempt, RestoreLastPassing: source.restoreLastPassing, ComparisonID: source.comparison}
+	if cfg, ok := ctx.Value(rollbackHealthKey{}).(rollbackHealthConfig); ok {
+		proposed.Verify, proposed.HealthPolicy = true, &cfg.policy
+		proposed.VerifyBeforeCutover = cfg.beforeCutover
+		proposed.UndoOnHealthFailure = cfg.undoOnHealthFailure
+		proposed.VerifyLiveTraffic, proposed.UndoOnLiveTrafficFailure = cfg.liveTraffic, cfg.undoOnTrafficFailure
+		proposed.UndoOnLatencyFailure = cfg.undoOnLatencyFailure
+		proposed.VerifyLatency = cfg.verifyLatency
+		proposed.Progressive = cfg.progressive
+		proposed.GuardRegressions = cfg.guardRegressions
+		proposed.TrafficWindowSeconds = cfg.trafficWindowSeconds
+	}
 	if api.RollbackRequestHash(r.AppID, r.CheckedRequest()) != api.RollbackRequestHash(app, proposed) || r.Scope != api.DefaultEnvScope || r.Trigger != "" {
 		return ErrRollbackAttemptConflict
 	}

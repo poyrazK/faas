@@ -370,6 +370,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
+	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
+	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
+	"GET /v1/apps/{slug}/agent-artifacts/{id}":                  true, // private downloads under the internal agents capability
 	"POST /v1/sandboxes":                                        true,
 	"POST /v1/sandboxes:batch_create":                           true,
 	"GET /v1/sandboxes":                                         true,
@@ -1791,6 +1795,12 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/alert-rollbacks/{fire}":                      "GetAlertRollback",
 	"GET /v1/apps/{slug}/rollbacks/{operation}":                       "GetRollbackOperation",
 	"GET /v1/apps/{slug}/rollbacks/preflight":                         "PreflightCheckedRollback",
+	"GET /v1/apps/{slug}/rollbacks/targets":                           "AppRollbackTargets",
+	"POST /v1/apps/{slug}/rollbacks/protect":                          "ProtectAppRollback",
+	"POST /v1/apps/{slug}/rollbacks/{operation}/cancel":               "CancelCheckedRollback",
+	"POST /v1/apps/{slug}/rollbacks/{operation}/recheck":              "RecheckRollbackHealth",
+	"GET /v1/apps/{slug}/rollbacks/{operation}/undo/preview":          "PreviewAppRollbackUndo",
+	"POST /v1/apps/{slug}/rollbacks/{operation}/undo":                 "UndoAppRollback",
 	"GET /v1/apps/{slug}/operational-summary":                         "GetAppOperationalSummary",
 	// The hyphenated path uses its explicit OpenAPI operationId in the Go SDK.
 	"GET /v1/service-caller-keys": "GetServiceCallerKeys",
@@ -1811,6 +1821,8 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/orgs/{slug}/invitations/{invitation_id}":                 "RevokeInvitation",
 	"GET /v1/github/repos":                                               "ListGitHubRepositories",
 	"DELETE /v1/keys/{id}":                                               "DeleteKey",
+	"GET /v1/agent-tools/inputs":                                         "ListAgentInputs",
+	"POST /v1/agent-tools/inputs/{id}/answer":                            "AnswerAgentInput",
 	"GET /v1/agent-connections":                                          "ListAgentConnections",
 	"GET /v1/agent-approvals":                                            "ListAgentApprovals",
 	"GET /v1/agent-approvals/{id}":                                       "GetAgentApproval",
@@ -1900,6 +1912,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/database-switches/migration/{id}/cancel":       "CancelMigrationDatabaseSwitch",
 	"GET /v1/apps/{slug}/database-switches/{id}":                         "GetDatabaseSwitch",
 	"POST /v1/apps/{slug}/database-switches/{id}/cancel":                 "CancelDatabaseSwitch",
+	"POST /v1/apps/{slug}/database-switches/{id}/verify":                 "VerifyDatabaseSwitch",
 	"PUT /v1/apps/{slug}/secrets/{key}":                                  "SetSecret",
 	"POST /v1/apps/{slug}/secrets/{key}/undo":                            "UndoAppSecret",
 	"DELETE /v1/apps/{slug}/secrets/{key}/versions":                      "PurgeAppSecretHistory",

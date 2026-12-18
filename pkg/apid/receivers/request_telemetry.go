@@ -167,6 +167,7 @@ func (r *requestTelemetryReceiver) RecordConsumerUsage(ctx context.Context, req 
 		DiscoveredDeploymentID: req.GetDiscoveredDeploymentId(),
 		BillingRoute:           req.GetBillingRoute(),
 		ComputeMS:              req.GetComputeMs(),
+		UnbilledComputeMS:      req.GetUnbilledComputeMs(),
 		MeterUnits:             req.GetMeterUnits(),
 		ResponseBytes:          req.GetResponseBytes(),
 	}

@@ -56,9 +56,9 @@ func (j *sandboxJourney) persistent(t *testing.T) {
 	if paused.PausedAt == "" {
 		t.Errorf("a paused session's view has no paused_at")
 	}
-	if paused.Token != "" {
-		t.Errorf("a paused session's view still carries a data-plane token")
-	}
+	// A paused session's view carries a token on purpose: the first
+	// data-plane call with it resumes the session (ADR-20261122132055,
+	// implicit resume).
 
 	start = time.Now()
 	if res := j.tg.apiCall(http.MethodPost, "/v1/sandboxes/"+id+"/resume", map[string]any{}, j.key); res.err != nil || res.status/100 != 2 {

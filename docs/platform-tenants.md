@@ -249,19 +249,27 @@ GET /v1/account/customers/{tenant-uuid}
 GET /v1/account/customers/ref:customer-42?month=2026-11
 ```
 
-- **Identity:** linked consumers and surfaces, and the tenant plan in effect.
+- **Identity:** linked consumers and surfaces, and the tenant plan in effect
+  (flag rules can target it as `gregale.tenant_plan`, see [flags](flags.md)).
 - **Billing:** the current revision of the month's statement; revenue sums
   the statements in the tenant's currency.
 - **Usage:** requests, errors, compute time and response bytes per app.
 - **Cost:** an estimate, not a bill. Each app's Gregale cost for the month
-  (the same figure as `GET /v1/account/financial/costs`) is shared by the
-  customer's compute time over the app's total request time. Apps with no
-  recorded request time are listed in `unshared_apps` and left out.
-  AI gateway calls attributed to the customer add their cost on top
-  (`cost.compute_cost_millicents` and `cost.ai_cost_millicents` split the
-  total; method `app_cost_by_request_time_share_plus_ai_gateway_v2`).
+  (the same figure as `GET /v1/account/financial/costs`) plus a share of
+  your plan fee is shared by the customer's execution time over the app's
+  total request time. The plan fee is prorated to the part of the month
+  that has passed (the whole fee for a closed month) and split between apps
+  by their compute use; `cost.plan_fee_millicents` shows the customer's
+  part. Execution time includes requests that were not billed to the
+  customer (platform failures, gateway refusals, MCP protocol overhead),
+  since they still ran on your plan. Apps with no recorded request time are
+  listed in `unshared_apps` and left out. AI gateway calls attributed to the
+  customer add their cost on top (`cost.compute_cost_millicents` and
+  `cost.ai_cost_millicents` split the total; method
+  `app_cost_by_execution_share_plus_plan_fee_plus_ai_gateway_v3`).
   **Margin** is revenue minus cost, shown only when both are in the same
-  currency.
+  currency. To hear about customers that cost more than they pay, see
+  [negative margin alerts](alerts.md#negative-margin-alerts).
 - **AI:** requests, tokens and USD cost of the customer's AI gateway calls
   this month, per integration and calling app (see
   [AI gateway: spend per customer](ai-gateway.md)). The ranking shows
@@ -275,9 +283,12 @@ GET /v1/account/customers/ref:customer-42?month=2026-11
   at least 1% and at least twice the app's, `ok` otherwise, and `unknown`
   with fewer than 20 requests on either side.
 - **Flags:** every enabled flag in every project environment, evaluated for
-  the customer alone (no subject or request attributes), as
+  the customer and its tenant plan (`gregale.tenant_plan`), as
   `gregale flag inspect --customer-id` gives it. Variant flags that split
-  traffic are marked as experiments.
+  traffic are marked as experiments. A flag is marked `conditional` when a
+  rule up to the one that decided needs something only a request has (a
+  subject, a per-user rollout, or an attribute other than the tenant plan),
+  so the customer's users may see another value.
 - **Timeline:** issues first seen and resolved, deployments of the apps the
   customer used, plan changes and finalized statements, newest first, with
   at most 100 entries. It also shows the customer's own records (an entry's

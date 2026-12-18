@@ -263,7 +263,9 @@ evaluate with their own environment and verified customer.
   customer, from each customer's first exposure: AI calls from the project's
   apps, issue events from the environment's deployments.
   `change_vs_control` is the relative change of the mean. Descriptive, no
-  test; counted up to `spend_through`, about 5 minutes behind.
+  test; AI use counted up to `spend_through`, about 5 minutes behind, and
+  issue events up to 67 minutes before it, once their customer attribution
+  has settled.
 
 ## API
 

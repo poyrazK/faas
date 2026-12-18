@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -60,38 +61,44 @@ type DatabaseSwitchDrain struct {
 // UndoneDeploymentIDs are the deployments whose release commands the
 // restore undoes; none when the switch keeps the release.
 type DatabaseSwitch struct {
-	ID                   string
-	AccountID            string
-	AppID                string
-	Scope                string
-	FromDeploymentID     string
-	TargetDeploymentID   string
-	UndoneDeploymentIDs  []string
-	SourceDatabaseID     string
-	TargetDatabaseID     string
-	TargetName           string
-	RestorePoint         time.Time
-	MigrationOperationID string
-	CutoverID            string
-	Phase                string
-	FailureCode          string
-	FailureDetail        string
-	RequestedBy          string
-	CancelRequestedAt    *time.Time
-	FencedAt             *time.Time
-	DrainRequestedAt     *time.Time
-	ReleaseSwitchedAt    *time.Time
-	ActivatedAt          *time.Time
-	FinishedAt           *time.Time
-	PhaseStartedAt       time.Time
-	Drain                DatabaseSwitchDrain
-	AttemptCount         int
-	LastErrorCode        string
-	LeaseToken           string
-	LeaseUntil           *time.Time
-	RetryAt              time.Time
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	ID                    string
+	AccountID             string
+	AppID                 string
+	Scope                 string
+	FromDeploymentID      string
+	TargetDeploymentID    string
+	UndoneDeploymentIDs   []string
+	releaseReviewHash     string
+	releasePromotionEpoch *time.Time
+	SourceDatabaseID      string
+	TargetDatabaseID      string
+	TargetName            string
+	RestorePoint          time.Time
+	MigrationOperationID  string
+	CutoverID             string
+	Phase                 string
+	// HealthStatus tracks serving separately from the irreversible binding
+	// move. The catalog phase remains resuming while checks are pending.
+	HealthStatus      string
+	Verification      *api.DatabaseSwitchVerification
+	FailureCode       string
+	FailureDetail     string
+	RequestedBy       string
+	CancelRequestedAt *time.Time
+	FencedAt          *time.Time
+	DrainRequestedAt  *time.Time
+	ReleaseSwitchedAt *time.Time
+	ActivatedAt       *time.Time
+	FinishedAt        *time.Time
+	PhaseStartedAt    time.Time
+	Drain             DatabaseSwitchDrain
+	AttemptCount      int
+	LastErrorCode     string
+	LeaseToken        string
+	LeaseUntil        *time.Time
+	RetryAt           time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 // DatabaseSwitchStore persists database switches. apid writes them; schedd
@@ -108,6 +115,13 @@ type DatabaseSwitchStore interface {
 	// ClaimDueDatabaseSwitches leases up to limit active switches whose
 	// retry time has come and whose lease is free or expired.
 	ClaimDueDatabaseSwitches(ctx context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error)
+	// Lifecycle steps and HTTP verification have independent claim loops and
+	// share the same lease so each switch has only one worker at a time.
+	ClaimDueDatabaseSwitchSteps(ctx context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error)
+	ClaimDueDatabaseSwitchChecks(ctx context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error)
+	// RenewDatabaseSwitchCheckLease extends a live verification lease for
+	// the same worker and returns ErrConflict after expiration or replacement.
+	RenewDatabaseSwitchCheckLease(ctx context.Context, id, token string, now, until time.Time) error
 	// SaveDatabaseSwitch writes a leased switch's progress and releases the
 	// lease. It returns ErrConflict when the lease was lost. A cancellation
 	// request recorded meanwhile is kept.
@@ -119,13 +133,16 @@ type DatabaseSwitchStore interface {
 	// plan, oldest first.
 	DrainingDatabaseSwitches(ctx context.Context, limit int) ([]DatabaseSwitch, error)
 	// ReleasesUndoneByDatabaseSwitches lists the deployments whose release
-	// commands a completed switch undid in an app scope.
+	// commands an activated switch undid, even while health is pending.
 	ReleasesUndoneByDatabaseSwitches(ctx context.Context, appID, scope string) ([]string, error)
 }
 
 var _ DatabaseSwitchStore = (*MemStore)(nil)
 
 func validNewDatabaseSwitch(sw DatabaseSwitch) bool {
+	if v := sw.Verification; v != nil && (sw.KeepsRelease() || v.Policy.Validate() != nil || v.Current != nil || len(v.History) > 0) {
+		return false
+	}
 	for _, id := range []string{sw.AccountID, sw.AppID, sw.TargetDeploymentID, sw.SourceDatabaseID} {
 		if _, err := uuid.Parse(id); err != nil {
 			return false
@@ -168,6 +185,21 @@ func (sw DatabaseSwitch) KeepsRelease() bool {
 }
 
 func (m *MemStore) CreateDatabaseSwitch(_ context.Context, sw DatabaseSwitch) (DatabaseSwitch, error) {
+	return m.createDatabaseSwitch(sw, nil)
+}
+
+func (m *MemStore) CreateReservedDatabaseSwitch(ctx context.Context, sw DatabaseSwitch, reviewHash string, reserve func(pgx.Tx) error) (DatabaseSwitch, error) {
+	if reserve == nil || !validReservedSwitch(sw) || !api.ValidRollbackPlanHash(reviewHash) {
+		return DatabaseSwitch{}, ErrInvalidArgument
+	}
+	if err := ctx.Err(); err != nil {
+		return DatabaseSwitch{}, err
+	}
+	sw.releaseReviewHash = reviewHash
+	return m.createDatabaseSwitch(sw, reserve)
+}
+
+func (m *MemStore) createDatabaseSwitch(sw DatabaseSwitch, reserve func(pgx.Tx) error) (DatabaseSwitch, error) {
 	if !validNewDatabaseSwitch(sw) {
 		return DatabaseSwitch{}, ErrInvalidArgument
 	}
@@ -207,10 +239,22 @@ func (m *MemStore) CreateDatabaseSwitch(_ context.Context, sw DatabaseSwitch) (D
 	sw.CutoverID = ""
 	if sw.MigrationOperationID != "" {
 		sw.Phase = DatabaseSwitchStaging
+	} else if reserve != nil {
+		sw.Phase = DatabaseSwitchRestoring
+		if err := m.checkDatabaseSwitchReleaseReviewLocked(sw); err != nil {
+			return DatabaseSwitch{}, err
+		}
+		if err := reserve(nil); err != nil {
+			return DatabaseSwitch{}, err
+		}
 	} else {
 		sw.Phase, sw.TargetDatabaseID = DatabaseSwitchRestoring, ""
 	}
 	sw.FailureCode, sw.FailureDetail, sw.LastErrorCode = "", "", ""
+	sw.HealthStatus = ""
+	if sw.Verification != nil {
+		sw.Verification = &api.DatabaseSwitchVerification{Policy: sw.Verification.Policy}
+	}
 	sw.CancelRequestedAt, sw.FencedAt, sw.DrainRequestedAt = nil, nil, nil
 	sw.ReleaseSwitchedAt, sw.ActivatedAt, sw.FinishedAt = nil, nil, nil
 	sw.Drain, sw.AttemptCount, sw.LeaseToken, sw.LeaseUntil = DatabaseSwitchDrain{}, 0, "", nil
@@ -251,6 +295,18 @@ func (m *MemStore) ListDatabaseSwitches(_ context.Context, accountID, appID stri
 }
 
 func (m *MemStore) ClaimDueDatabaseSwitches(_ context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error) {
+	return m.claimDueDatabaseSwitches(token, now, until, limit, nil)
+}
+
+func (m *MemStore) ClaimDueDatabaseSwitchSteps(_ context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error) {
+	return m.claimDueDatabaseSwitches(token, now, until, limit, new(false))
+}
+
+func (m *MemStore) ClaimDueDatabaseSwitchChecks(_ context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error) {
+	return m.claimDueDatabaseSwitches(token, now, until, limit, new(true))
+}
+
+func (m *MemStore) claimDueDatabaseSwitches(token string, now, until time.Time, limit int, verificationOnly *bool) ([]DatabaseSwitch, error) {
 	if token == "" || !until.After(now) || limit <= 0 {
 		return nil, ErrInvalidArgument
 	}
@@ -258,7 +314,8 @@ func (m *MemStore) ClaimDueDatabaseSwitches(_ context.Context, token string, now
 	defer m.mu.Unlock()
 	var due []DatabaseSwitch
 	for _, sw := range m.databaseSwitches {
-		if DatabaseSwitchTerminal(sw.Phase) || sw.RetryAt.After(now) || (sw.LeaseUntil != nil && sw.LeaseUntil.After(now)) {
+		if !sw.WorkPending() || sw.RetryAt.After(now) || (sw.LeaseUntil != nil && sw.LeaseUntil.After(now)) ||
+			(verificationOnly != nil && sw.CheckingHealth() != *verificationOnly) {
 			continue
 		}
 		due = append(due, sw)
@@ -282,6 +339,29 @@ func (m *MemStore) ClaimDueDatabaseSwitches(_ context.Context, token string, now
 	return out, nil
 }
 
+func (m *MemStore) RenewDatabaseSwitchCheckLease(ctx context.Context, id, token string, now, until time.Time) error {
+	if token == "" || !until.After(now) {
+		return ErrInvalidArgument
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	sw, ok := m.databaseSwitches[id]
+	if !ok || !sw.CheckingHealth() || sw.MigrationOperationID != "" || sw.LeaseToken != token ||
+		sw.LeaseUntil == nil || !sw.LeaseUntil.After(now) {
+		return ErrConflict
+	}
+	leaseUntil := sw.LeaseUntil.UTC()
+	if until.After(leaseUntil) {
+		leaseUntil = until.UTC()
+	}
+	sw.LeaseUntil = &leaseUntil
+	m.databaseSwitches[id] = sw
+	return nil
+}
+
 func (m *MemStore) SaveDatabaseSwitch(_ context.Context, sw DatabaseSwitch, now time.Time) (DatabaseSwitch, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -295,6 +375,19 @@ func (m *MemStore) SaveDatabaseSwitch(_ context.Context, sw DatabaseSwitch, now 
 	if err := validDatabaseSwitchProgress(sw); err != nil {
 		return DatabaseSwitch{}, err
 	}
+	if current.TargetDatabaseID != "" && sw.TargetDatabaseID != current.TargetDatabaseID {
+		return DatabaseSwitch{}, ErrConflict
+	}
+	if current.RecheckingHealth() {
+		if !sameVerificationRun(current, sw) {
+			return DatabaseSwitch{}, ErrConflict
+		}
+		current.Verification, current.RetryAt = sw.Verification, sw.RetryAt
+		current.LeaseToken, current.LeaseUntil, current.UpdatedAt = "", nil, now.UTC()
+		m.databaseSwitches[sw.ID] = copyDatabaseSwitch(current)
+		m.enqueueAppRollbackHealthLocked(databaseSwitchHealthDelivery(current))
+		return copyDatabaseSwitch(current), nil
+	}
 	if current.CancelRequestedAt != nil && DatabaseSwitchCancellable(current.Phase) && sw.Phase == DatabaseSwitchSwitching {
 		// A cancel accepted while the drain step ran: hold the phase, due
 		// now, so the next step aborts.
@@ -304,6 +397,7 @@ func (m *MemStore) SaveDatabaseSwitch(_ context.Context, sw DatabaseSwitch, now 
 	applyDatabaseSwitchProgress(&saved, sw)
 	saved.LeaseToken, saved.LeaseUntil, saved.UpdatedAt = "", nil, now.UTC()
 	m.databaseSwitches[sw.ID] = saved
+	m.enqueueAppRollbackHealthLocked(databaseSwitchHealthDelivery(saved))
 	return copyDatabaseSwitch(saved), nil
 }
 
@@ -352,7 +446,7 @@ func (m *MemStore) releasesUndoneByDatabaseSwitchesLocked(appID, scope string) [
 	scope = normalizedDeploymentScope(scope)
 	var out []string
 	for _, sw := range m.databaseSwitches {
-		if sw.AppID != appID || sw.Scope != scope || sw.Phase != DatabaseSwitchCompleted {
+		if sw.AppID != appID || sw.Scope != scope || sw.ActivatedAt == nil {
 			continue
 		}
 		for _, id := range sw.UndoneDeploymentIDs {
@@ -367,6 +461,23 @@ func (m *MemStore) releasesUndoneByDatabaseSwitchesLocked(appID, scope string) [
 
 // validDatabaseSwitchProgress checks the fields a save may change.
 func validDatabaseSwitchProgress(sw DatabaseSwitch) error {
+	if sw.HealthStatus != "" {
+		if sw.ActivatedAt == nil || sw.KeepsRelease() {
+			return ErrInvalidArgument
+		}
+		switch sw.HealthStatus {
+		case "checking":
+			if sw.Phase != DatabaseSwitchResuming {
+				return ErrInvalidArgument
+			}
+		case "passed", "skipped", "failed":
+			if sw.Phase != DatabaseSwitchCompleted || (sw.HealthStatus == "failed") != (sw.FailureCode != "") {
+				return ErrInvalidArgument
+			}
+		default:
+			return ErrInvalidArgument
+		}
+	}
 	switch sw.Phase {
 	case DatabaseSwitchRestoring, DatabaseSwitchStaging, DatabaseSwitchVerifying, DatabaseSwitchFencing,
 		DatabaseSwitchSettling, DatabaseSwitchDraining, DatabaseSwitchSwitching, DatabaseSwitchResuming,
@@ -390,6 +501,8 @@ func validDatabaseSwitchProgress(sw DatabaseSwitch) error {
 }
 
 func applyDatabaseSwitchProgress(dst *DatabaseSwitch, src DatabaseSwitch) {
+	dst.HealthStatus = src.HealthStatus
+	dst.Verification = copyVerification(src.Verification)
 	dst.TargetDatabaseID, dst.CutoverID, dst.Phase = src.TargetDatabaseID, src.CutoverID, src.Phase
 	dst.FailureCode, dst.FailureDetail, dst.LastErrorCode = src.FailureCode, src.FailureDetail, src.LastErrorCode
 	dst.FencedAt, dst.DrainRequestedAt = utcTimePtr(src.FencedAt), utcTimePtr(src.DrainRequestedAt)
@@ -407,9 +520,10 @@ func utcTimePtr(t *time.Time) *time.Time {
 }
 
 func copyDatabaseSwitch(sw DatabaseSwitch) DatabaseSwitch {
+	sw.Verification = copyVerification(sw.Verification)
 	sw.UndoneDeploymentIDs = append([]string{}, sw.UndoneDeploymentIDs...)
 	for _, p := range []**time.Time{&sw.CancelRequestedAt, &sw.FencedAt, &sw.DrainRequestedAt, &sw.ReleaseSwitchedAt,
-		&sw.ActivatedAt, &sw.FinishedAt, &sw.LeaseUntil} {
+		&sw.ActivatedAt, &sw.FinishedAt, &sw.LeaseUntil, &sw.releasePromotionEpoch} {
 		*p = utcTimePtr(*p)
 	}
 	return sw
