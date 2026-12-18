@@ -517,6 +517,8 @@ func bucketMultipartCompletionRejection(code string) *api.APIError {
 	var status int
 	var detail string
 	switch code {
+	case "completion_unsupported":
+		status, detail = http.StatusNotImplemented, "The bucket's storage backend cannot verify this multipart completion."
 	case "precondition_failed":
 		status, detail = http.StatusPreconditionFailed, "The destination no longer matches the upload's write condition."
 	case "conditional_conflict":

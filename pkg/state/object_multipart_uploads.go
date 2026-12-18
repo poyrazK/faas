@@ -341,7 +341,8 @@ func multipartCompletionOperation(c api.ObjectWriteConditions) string {
 }
 
 func validMultipartCompletionFailure(code string) bool {
-	return code == "precondition_failed" || code == "conditional_conflict" || code == "conditional_not_found"
+	return code == "precondition_failed" || code == "conditional_conflict" || code == "conditional_not_found" ||
+		code == "completion_unsupported"
 }
 
 func cloneObjectMultipartUpload(u ObjectMultipartUpload) ObjectMultipartUpload {

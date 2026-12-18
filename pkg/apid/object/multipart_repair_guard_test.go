@@ -131,10 +131,16 @@ func TestMultipartRepairDestinationGuardBeforeDispatch(t *testing.T) {
 }
 
 func TestRepairWithoutResultCompletionRejectsTerminally(t *testing.T) {
-	if code := objectstorage.MultipartCompletionFailureCode(errRepairNeedsResultCompletion); code != "precondition_failed" {
+	if code := objectstorage.MultipartCompletionFailureCode(errRepairNeedsResultCompletion); code != "completion_unsupported" {
 		t.Fatalf("guarded repair on a plain backend must reject terminally, got code %q", code)
 	}
 	if !errors.Is(errRepairNeedsResultCompletion, objectstorage.ErrUnsupported) {
 		t.Fatal("rejection lost its unsupported cause")
+	}
+	if errors.Is(errRepairNeedsResultCompletion, objectstorage.ErrPreconditionFailed) {
+		t.Fatal("a missing backend capability must not read as a destination precondition")
+	}
+	if !errors.Is(objectstorage.MultipartCompletionFailure("completion_unsupported"), objectstorage.ErrUnsupported) {
+		t.Fatal("the persisted code does not map back to an unsupported failure")
 	}
 }

@@ -261,7 +261,10 @@ func (s DeletionService) prepare(ctx context.Context, b state.ObjectBucket, j st
 	// cannot disappear while preparation binds the complete prior history.
 	entries, e := s.history(ctx, b, j.Key, api.ObjectDeletionHistoryPages)
 	if e != nil {
-		if j.ExpectedCurrentVersionID != "" {
+		// Only a failed provider or metering call can heal on retry; a
+		// structurally unusable history or a missing capability cannot.
+		var listing deletionListingError
+		if j.ExpectedCurrentVersionID != "" && errors.As(e, &listing) && retryableGuardError(listing.cause) {
 			return nil, status, deletionPreparationPending{e}
 		}
 		return nil, status, e
@@ -269,9 +272,11 @@ func (s DeletionService) prepare(ctx context.Context, b state.ObjectBucket, j st
 	if j.ExpectedCurrentVersionID != "" {
 		if err := s.verifyExpectedDeletionHead(ctx, b, j, entries); errors.Is(err, ErrConflict) {
 			return nil, status, fmt.Errorf("%w: %w", errDeletionPreconditionFailed, err)
-		} else if err != nil {
+		} else if err != nil && retryableGuardError(err) {
 			// A listing race or store hiccup is not a precondition verdict.
 			return nil, status, deletionPreparationPending{err}
+		} else if err != nil {
+			return nil, status, err
 		}
 	}
 	baseline := []string{}
@@ -344,11 +349,11 @@ func (s DeletionService) history(ctx context.Context, b state.ObjectBucket, key 
 	cursors := map[string]bool{}
 	for range pages {
 		if e := s.before(ctx); e != nil {
-			return nil, e
+			return nil, deletionListingError{e}
 		}
 		page, e := p.ListObjectVersionPage(ctx, b.PhysicalName, request)
 		if e != nil {
-			return nil, e
+			return nil, deletionListingError{e}
 		}
 		if len(page.Items) > api.MaxObjectS3ListItems || len(page.CommonPrefixes) != 0 {
 			return nil, ErrUnavailable
@@ -424,6 +429,19 @@ type deletionPreparationPending struct{ cause error }
 
 func (e deletionPreparationPending) Error() string { return e.cause.Error() }
 func (e deletionPreparationPending) Unwrap() error { return e.cause }
+
+// deletionListingError marks a failed provider or metering call while reading
+// history, as opposed to a history the deletion cannot use.
+type deletionListingError struct{ cause error }
+
+func (e deletionListingError) Error() string { return e.cause.Error() }
+func (e deletionListingError) Unwrap() error { return e.cause }
+
+// retryableGuardError reports whether a guarded head check may succeed later.
+// Missing capabilities and invalid configuration never do.
+func retryableGuardError(err error) bool {
+	return !errors.Is(err, ErrUnsupported) && !errors.Is(err, ErrConfiguration) && !errors.Is(err, ErrInvalid)
+}
 func (s DeletionService) fail(ctx context.Context, j state.ObjectDeletion, code string, cause error) (state.ObjectDeletion, error) {
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.ObjectDeletionRetry)
 	defer cancel()

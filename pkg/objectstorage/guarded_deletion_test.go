@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -186,5 +187,39 @@ func TestGuardedMarkerDeletionDefersTransientHeadCheck(t *testing.T) {
 				t.Fatalf("recovery did not verify the marker: %+v, %v", j, err)
 			}
 		})
+	}
+}
+
+func TestGuardedMarkerDeletionFailsUnusableHistoryAtOnce(t *testing.T) {
+	ctx := t.Context()
+	f := newLifecycleServiceFixture(t, false)
+	f.enableVersioning(t)
+	b := f.bucket
+	refs, err := f.st.RecordObjectVersions(ctx, b.AccountID, b.ID, []state.ObjectVersionIdentity{{Key: "key", ProviderVersionID: "private-current"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	modified := time.Now().UTC().Format(time.RFC3339)
+	provider := historyTestProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		switch {
+		case r.URL.Query().Has("versioning"):
+			_, _ = io.WriteString(w, `<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`)
+		case r.URL.Query().Has("versions"):
+			// History longer than the deletion may bind: every page continues
+			// on the same key, so the page budget runs out. Retrying cannot help.
+			page := len(r.URL.Query().Get("version-id-marker"))
+			_, _ = fmt.Fprintf(w, `<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>true</IsTruncated><NextKeyMarker>key</NextKeyMarker><NextVersionIdMarker>%s</NextVersionIdMarker>`, strings.Repeat("v", page+1))
+			_, _ = fmt.Fprintf(w, `<Version><Key>key</Key><VersionId>%s</VersionId><IsLatest>%t</IsLatest><LastModified>%s</LastModified><Size>1</Size><ETag>"same"</ETag></Version></ListVersionsResult>`, strings.Repeat("v", page+1), page == 0, modified)
+		default:
+			t.Errorf("unexpected provider request: %s %s", r.Method, r.URL)
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	})).(*S3)
+	service := DeletionService{Store: f.st, Provider: provider}
+	req := api.ObjectDeletionRequest{ID: uuid.NewString(), Key: "key", ExpectedCurrentVersionID: refs[0].ID}
+	j, err := service.StartRequest(ctx, b, req, f.policy)
+	if !errors.Is(err, ErrUnavailable) || j.State != "failed" || j.LastErrorCode != "preparation_failed" {
+		t.Fatalf("unusable history must fail preparation at once: %+v, %v", j, err)
 	}
 }

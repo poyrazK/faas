@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -302,8 +303,15 @@ func CompleteMultipart(ctx context.Context, p Provider, bucket string, r Multipa
 	return completer.CompleteConditionalMultipartUpload(ctx, bucket, r, c)
 }
 
+// ErrCompletionUnsupported rejects a completion the backend cannot perform
+// with the required result verification. It is an ErrUnsupported, persisted
+// as completion_unsupported rather than as a destination precondition.
+var ErrCompletionUnsupported = fmt.Errorf("%w: multipart completion needs result verification", ErrUnsupported)
+
 func MultipartCompletionFailure(code string) error {
 	switch code {
+	case "completion_unsupported":
+		return ErrCompletionUnsupported
 	case "precondition_failed":
 		return ErrPreconditionFailed
 	case "conditional_conflict":
@@ -317,6 +325,8 @@ func MultipartCompletionFailure(code string) error {
 
 func MultipartCompletionFailureCode(err error) string {
 	switch {
+	case errors.Is(err, ErrCompletionUnsupported):
+		return "completion_unsupported"
 	case errors.Is(err, ErrPreconditionFailed):
 		return "precondition_failed"
 	case errors.Is(err, ErrConditionalConflict):
