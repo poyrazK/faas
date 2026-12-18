@@ -2682,3 +2682,4 @@ A renumber plus a CI uniqueness gate is worth its own PR.
 - [ADR-20261215125900 · Dependencies between agent queue jobs](20261215125900-agent-work-dependencies.md) — proposed
 - [ADR-20261215140800 · Named artifact outputs for dependent queue jobs](20261215140800-agent-work-publications.md) — proposed
 - [ADR-20261215160800 · Output contracts for hosted queue work](20261215160800-agent-work-contracts.md) — proposed
+- [ADR-20261218081654: GitHub and Linear trackers join beta; Slack splits out and stays preview](20261218081654-issue-trackers-beta.md) — proposed (owner decisions 2026-12-18); new preview capability `issue-slack` takes the Slack routes; `issue-trackers` (GitHub, Linear) moves to beta on Hobby/Pro/Scale after the Gregale Linear OAuth app is provisioned and `TestIssueTrackers` passes on production
