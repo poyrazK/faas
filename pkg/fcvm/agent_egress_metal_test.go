@@ -36,7 +36,9 @@ const (
 	agMetalIface   = "wg-fcag"
 	agMetalTable   = 51829
 	agMetalGateway = "fcag_gw"
-	agMetalInet    = "45.0.0.10"
+	// agMetalInet is the gateway side's "internet" address: TEST-NET-3,
+	// which no public route carries, so a leak cannot reach a third party.
+	agMetalInet = "203.0.113.10"
 )
 
 var agMetalSlice = netip.MustParsePrefix("10.79.4.0/22")
@@ -119,17 +121,26 @@ func agRun(t *testing.T, argv ...string) string {
 // and returns the renderer that loads the test's policy until then.
 func agMetalHost(t *testing.T, dir string) nftRenderer {
 	t.Helper()
-	saved := agRun(t, "nft", "list", "ruleset")
+	// Only a host whose firewall is Gregale's own host table is touched: a
+	// replay of that listing restores it, and a check-only load proves so
+	// before anything changes.
+	if tables := agRun(t, "nft", "list", "tables"); tables != "table inet faas" {
+		t.Skipf("the host's firewall is not only Gregale's host table (%q); the test would not restore it faithfully", tables)
+	}
+	restore := filepath.Join(dir, "restore.nft")
+	if err := os.WriteFile(restore, []byte("flush ruleset\n"+agRun(t, "nft", "list", "ruleset")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("nft", "-c", "-f", restore).CombinedOutput(); err != nil {
+		t.Skipf("the host's ruleset does not load back as listed: %v\n%s", err, out)
+	}
 	oldPolicy := *netns.ActiveHostPolicyForRender()
 	renderer := nftRenderer{dir: dir, closed: &atomic.Bool{}}
 	t.Cleanup(func() {
 		renderer.closed.Store(true)
 		netns.SwapActiveHostPolicy(oldPolicy)
-		path := filepath.Join(dir, "restore.nft")
-		if err := os.WriteFile(path, []byte("flush ruleset\n"+saved+"\n"), 0o600); err == nil {
-			if out, err := exec.Command("nft", "-f", path).CombinedOutput(); err != nil {
-				t.Errorf("restore the host ruleset: %v\n%s", err, out)
-			}
+		if out, err := exec.Command("nft", "-f", restore).CombinedOutput(); err != nil {
+			t.Errorf("restore the host ruleset from %s: %v\n%s", restore, err, out)
 		}
 		for _, prio := range []string{agentEgressLookupPriority, agentEgressUnreachablePriority} {
 			for exec.Command("ip", "-4", "rule", "del", "priority", prio).Run() == nil {
@@ -268,6 +279,18 @@ func agMetalServe(t *testing.T, dir string) func() []string {
 	}
 }
 
+// agEventually polls get for up to five seconds until it holds n entries.
+func agEventually(get func() []string, n int) []string {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := get()
+		if len(got) >= n || time.Now().After(deadline) {
+			return got
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 // agMetalDiagnose logs where a connection through the tunnel stopped.
 func agMetalDiagnose(t *testing.T, hostIP netip.Addr, vmns string) {
 	t.Helper()
@@ -295,7 +318,7 @@ func TestMetalSandboxBootsThroughAgentEgressGateway(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("needs root")
 	}
-	for _, bin := range []string{"ip", "nft", "wg", "python3"} {
+	for _, bin := range []string{"ip", "nft", "wg", "python3", "conntrack"} {
 		if _, err := exec.LookPath(bin); err != nil {
 			t.Skipf("%s not on PATH", bin)
 		}
@@ -347,15 +370,27 @@ func TestMetalSandboxBootsThroughAgentEgressGateway(t *testing.T) {
 		agMetalDiagnose(t, inst.Net.HostIP, inst.Net.Netns)
 		t.Fatalf("through the tunnel (exit %d):\n%s\nwant:\n%s", code, out, want)
 	}
-	if got := peers(); len(got) != 1 || got[0] != agentIP.String() {
+	// The server records a connection after the guest's handshake ends.
+	if got := agEventually(func() []string { return peers() }, 1); len(got) != 1 || got[0] != agentIP.String() {
 		t.Fatalf("the gateway saw %q, want one connection from %s", got, agentIP)
 	}
 
 	// The tunnel loses its route: the session fails closed, not out of the
 	// node's own address.
 	agRun(t, "ip", "-4", "route", "del", "default", "dev", agMetalIface, "table", fmt.Sprint(agMetalTable))
-	if out, _ := rootExec(t, m, req.Instance, req.SandboxID, sandboxWebProbe+agMetalInet+":443"); out != agMetalInet+" 443 closed\n" {
-		t.Fatalf("with the tunnel's route gone: %s", out)
+	mark := fmt.Sprintf("%#x", netns.AgentEgressRoutingMark)
+	if out, err := exec.Command("ip", "-4", "route", "get", agMetalInet, "from", inst.Net.HostIP.String(), "iif", netns.TenantBridge,
+		"mark", mark).CombinedOutput(); err == nil {
+		t.Fatalf("with the tunnel's route gone the session's traffic still routes: %s", out)
+	}
+	// A flow that left by any interface is tracked; one refused at routing
+	// is not. Forget the tunnel's earlier flow first.
+	_ = exec.Command("conntrack", "-D", "-d", agMetalInet).Run()
+	if out, code := rootExec(t, m, req.Instance, req.SandboxID, sandboxWebProbe+agMetalInet+":443"); code != 0 || out != agMetalInet+" 443 closed\n" {
+		t.Fatalf("with the tunnel's route gone (exit %d): %s", code, out)
+	}
+	if out := agRun(t, "conntrack", "-L", "-d", agMetalInet); strings.Contains(out, "src=") {
+		t.Fatalf("with the tunnel's route gone a flow left the node:\n%s", out)
 	}
 	if got := peers(); len(got) != 1 {
 		t.Fatalf("the gateway saw %q after the tunnel lost its route", got)
@@ -366,7 +401,8 @@ func TestMetalSandboxBootsThroughAgentEgressGateway(t *testing.T) {
 	if err := m.Destroy(ctx, req.Instance); err != nil {
 		t.Fatal(err)
 	}
-	if got := proxy.seen(); len(got) != 2 || got[1] != "unregister "+agentIP.String() {
+	// The address is unregistered after Destroy returns.
+	if got := agEventually(proxy.seen, 2); len(got) != 2 || got[1] != "unregister "+agentIP.String() {
 		t.Fatalf("proxy calls after destroy %q, want the address unregistered", got)
 	}
 	if ruleset := agRun(t, "nft", "list", "ruleset"); strings.Contains(ruleset, agentIP.String()) {
