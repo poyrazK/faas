@@ -5468,6 +5468,11 @@ func (s *PgStore) deleteAppPermanentlyOnce(ctx context.Context, id string) error
 	// An unfinished restore switch re-reads its rehearsal copy's pinned
 	// request when it fences admission. Purging the copy first would fail an
 	// accepted switch with restore_switch_plan_changed, so the copy waits.
+	// Locking the copy's runs first orders this count with CreateDatabaseSwitch,
+	// which key-share locks the run it names before inserting the switch.
+	if _, err := tx.Exec(ctx, `select 1 from api_sandbox_runs where sandbox_app_id = $1 for update`, id); err != nil {
+		return fmt.Errorf("state: lock app rehearsal runs: %w", err)
+	}
 	var rehearsalRefs int64
 	if err := tx.QueryRow(ctx,
 		`select count(*) from release_database_switches s

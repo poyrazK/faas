@@ -226,11 +226,13 @@ func recordRecoveryAlertChanges(ctx context.Context, tx pgx.Tx, source Database,
 		schedule = &record
 	}
 	evidence, revision, err := recoveryAlertDrillEvidence(ctx, tx, source, *policy, schedule)
-	if errors.Is(err, ErrConflict) {
+	checksUnreadable := errors.Is(err, ErrConflict) && schedule != nil
+	if checksUnreadable {
 		// Unreadable checks or mismatched verdicts are this database's
 		// problem: alert on missing checked evidence and save the evaluation,
 		// so the claim order does not retry this policy ahead of all others.
-		evidence, revision, err = restoreDrillSummaryEvidence{}, "", nil
+		// The alert keeps the live revision so delivery still sends it.
+		evidence, revision, err = restoreDrillSummaryEvidence{}, schedule.id, nil
 	}
 	if err != nil {
 		return err
@@ -268,7 +270,9 @@ func recordRecoveryAlertChanges(ctx context.Context, tx pgx.Tx, source Database,
 			if scheduled {
 				alertRevision = revision
 				if change.condition == "stale" {
-					if alertRevision != "" {
+					if checksUnreadable {
+						change.code, change.nextAction = "restore_drill_schedule_checks_required", "inspect_restore_drill_schedule"
+					} else if alertRevision != "" {
 						change.nextAction = "run_restore_drill_schedule"
 					} else {
 						change.code, change.nextAction = "restore_drill_schedule_checks_required", "inspect_restore_drill_schedule"

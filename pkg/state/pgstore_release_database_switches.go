@@ -90,7 +90,26 @@ func (s *PgStore) CreateDatabaseSwitch(ctx context.Context, sw DatabaseSwitch) (
 	} else {
 		target = dbSwitchNullUUID(sw.TargetDatabaseID)
 	}
-	row, err := sqlc.New().InsertReleaseDatabaseSwitch(ctx, s.pool, sqlc.InsertReleaseDatabaseSwitchParams{
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return DatabaseSwitch{}, fmt.Errorf("state: begin database switch insert: %w", mapErr(err))
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if sw.RehearsalRunID != "" {
+		// The key-share lock conflicts with app purge's lock on the copy's
+		// runs: either the purge sees this switch and waits, or the switch
+		// sees the purged copy (sandbox_app_id nulled) and is refused.
+		var held int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM api_sandbox_runs WHERE id = $1 AND sandbox_app_id IS NOT NULL FOR KEY SHARE`,
+			dbSwitchNullUUID(sw.RehearsalRunID)).Scan(&held)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return DatabaseSwitch{}, ErrDatabaseSwitchRehearsalGone
+		}
+		if err != nil {
+			return DatabaseSwitch{}, fmt.Errorf("state: lock restore switch rehearsal run: %w", mapErr(err))
+		}
+	}
+	row, err := sqlc.New().InsertReleaseDatabaseSwitch(ctx, tx, sqlc.InsertReleaseDatabaseSwitchParams{
 		ID: mustPgUUID(sw.ID), AccountID: mustPgUUID(sw.AccountID), AppID: mustPgUUID(sw.AppID),
 		Scope: normalizedDeploymentScope(sw.Scope), FromDeploymentID: dbSwitchNullUUID(sw.FromDeploymentID),
 		TargetDeploymentID: mustPgUUID(sw.TargetDeploymentID), UndoneDeploymentIds: pgUUIDList(sw.UndoneDeploymentIDs),
@@ -107,6 +126,9 @@ func (s *PgStore) CreateDatabaseSwitch(ctx context.Context, sw DatabaseSwitch) (
 			return DatabaseSwitch{}, ErrDatabaseSwitchesActive
 		}
 		return DatabaseSwitch{}, fmt.Errorf("state: insert database switch: %w", mapErr(err))
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return DatabaseSwitch{}, fmt.Errorf("state: commit database switch: %w", mapErr(err))
 	}
 	return databaseSwitchFromRow(row), nil
 }

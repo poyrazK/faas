@@ -95,15 +95,17 @@ func pollPostgresRestoreSwitch(ctx context.Context, client *api.Client, app, id 
 		out, err := client.GetPostgresRestoreSwitchStatus(ctx, app, id)
 		if err == nil {
 			last = out
+			// A read that saw the final phase wins over a deadline that
+			// passed after it returned.
+			if api.DatabaseSwitchFinished(out.Switch.Phase) {
+				return last, nil
+			}
 		}
 		if ctx.Err() != nil {
 			return last, ctx.Err()
 		}
 		if err != nil {
 			return last, err
-		}
-		if api.DatabaseSwitchFinished(out.Switch.Phase) {
-			return last, nil
 		}
 		if !jsonOutput {
 			if line := databaseSwitchLine(app, out.Switch); line != previousLine {

@@ -40,6 +40,11 @@ func DatabaseSwitchTerminal(phase string) bool {
 // api.DatabaseSwitchesActivePerAccount unfinished switches.
 var ErrDatabaseSwitchesActive = errors.New("state: too many unfinished database switches for the account")
 
+// ErrDatabaseSwitchRehearsalGone means the rehearsal run a restore switch
+// names no longer has its sandbox copy (it was purged), so the switch's
+// admission fence could not re-read the reviewed request.
+var ErrDatabaseSwitchRehearsalGone = errors.New("state: restore switch rehearsal copy is gone")
+
 func DatabaseSwitchCancellable(phase string) bool {
 	switch phase {
 	case DatabaseSwitchRestoring, DatabaseSwitchStaging, DatabaseSwitchVerifying,

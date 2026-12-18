@@ -216,6 +216,8 @@ func databaseSwitchCreateProblem(app state.App, err error) *api.Problem {
 			WithHint(fmt.Sprintf("Follow it with gregale rollback switches %s, or cancel it before it starts switching.", app.Slug))
 	case errors.Is(err, state.ErrDatabaseSwitchesActive):
 		return api.ErrDatabaseSwitchesActive(api.DatabaseSwitchesActivePerAccount)
+	case errors.Is(err, state.ErrDatabaseSwitchRehearsalGone):
+		return restoreSwitchPlanChanged()
 	}
 	return api.NewProblem(http.StatusServiceUnavailable, api.CodeCapacity, "Database switch temporarily unavailable",
 		"Gregale could not record the database switch.").WithHint("Retry the request in a moment; if it continues, contact support.")
