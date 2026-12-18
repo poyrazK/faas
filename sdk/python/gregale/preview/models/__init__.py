@@ -1760,6 +1760,8 @@ from .decide_environment_change_request import DecideEnvironmentChangeRequest
 from .decide_environment_change_response import DecideEnvironmentChangeResponse
 from .decide_release_approval_request import DecideReleaseApprovalRequest
 from .decide_release_approval_request_decision import DecideReleaseApprovalRequestDecision
+from .decide_workflow_agent_approval_body import DecideWorkflowAgentApprovalBody
+from .decide_workflow_agent_approval_response_200 import DecideWorkflowAgentApprovalResponse200
 from .declared_route import DeclaredRoute
 from .declared_route_methods_item import DeclaredRouteMethodsItem
 from .delayed_task_after_request import DelayedTaskAfterRequest
@@ -1968,6 +1970,7 @@ from .diff_request import DiffRequest
 from .diff_request_env_by_scope import DiffRequestEnvByScope
 from .diff_response import DiffResponse
 from .diff_response_plan import DiffResponsePlan
+from .discover_workflow_session_agents_response_200 import DiscoverWorkflowSessionAgentsResponse200
 from .discovered_api_route import DiscoveredAPIRoute
 from .discovered_routes_response import DiscoveredRoutesResponse
 from .discovered_routes_response_source import DiscoveredRoutesResponseSource
@@ -3025,6 +3028,8 @@ from .get_secret_rotation_report_status import GetSecretRotationReportStatus
 from .get_service_map_range import GetServiceMapRange
 from .get_slow_routes_view import GetSlowRoutesView
 from .get_worker_rollout_observation_scope import GetWorkerRolloutObservationScope
+from .get_workflow_agent_approval_response_200 import GetWorkflowAgentApprovalResponse200
+from .get_workflow_agent_patch_response_200 import GetWorkflowAgentPatchResponse200
 from .get_workflow_operation_execution_control_x_gregale_operation_execution_kind import (
     GetWorkflowOperationExecutionControlXGregaleOperationExecutionKind,
 )
@@ -3080,6 +3085,20 @@ from .guarded_debug_regression_action_request_action import GuardedDebugRegressi
 from .held_link_review import HeldLinkReview
 from .held_links_response import HeldLinksResponse
 from .host_entry import HostEntry
+from .hosted_agent_approval import HostedAgentApproval
+from .hosted_agent_approval_list import HostedAgentApprovalList
+from .hosted_agent_approval_state import HostedAgentApprovalState
+from .hosted_agent_decision import HostedAgentDecision
+from .hosted_agent_decision_decision import HostedAgentDecisionDecision
+from .hosted_agent_outcome import HostedAgentOutcome
+from .hosted_agent_outputs import HostedAgentOutputs
+from .hosted_agent_outputs_deliveries_item import HostedAgentOutputsDeliveriesItem
+from .hosted_agent_outputs_files_item import HostedAgentOutputsFilesItem
+from .hosted_agent_run import HostedAgentRun
+from .hosted_agent_run_checkout import HostedAgentRunCheckout
+from .hosted_agent_run_github import HostedAgentRunGithub
+from .hosted_agent_run_list import HostedAgentRunList
+from .hosted_agent_run_state import HostedAgentRunState
 from .hosted_task_binding_check import HostedTaskBindingCheck
 from .hosted_task_binding_result import HostedTaskBindingResult
 from .hosted_task_binding_result_name import HostedTaskBindingResultName
@@ -3442,6 +3461,7 @@ from .list_event_subscription_deadlines_status import ListEventSubscriptionDeadl
 from .list_event_subscription_deadlines_waiting_reason import ListEventSubscriptionDeadlinesWaitingReason
 from .list_execution_environments_response_200 import ListExecutionEnvironmentsResponse200
 from .list_executions_status import ListExecutionsStatus
+from .list_hosted_agent_runs_state import ListHostedAgentRunsState
 from .list_incidents_status import ListIncidentsStatus
 from .list_instances_response import ListInstancesResponse
 from .list_invocations_response import ListInvocationsResponse
@@ -3543,6 +3563,7 @@ from .list_tenant_workflow_schedules_response import ListTenantWorkflowSchedules
 from .list_trigger_dead_letter_response import ListTriggerDeadLetterResponse
 from .list_trigger_records_response import ListTriggerRecordsResponse
 from .list_wake_timeline_pagination import ListWakeTimelinePagination
+from .list_workflow_agent_sessions_response_200 import ListWorkflowAgentSessionsResponse200
 from .list_workflow_callbacks_response import ListWorkflowCallbacksResponse
 from .list_workflow_resumes_response import ListWorkflowResumesResponse
 from .list_workflow_runs_response import ListWorkflowRunsResponse
@@ -8075,6 +8096,7 @@ from .send_email_batch_result import SendEmailBatchResult
 from .send_email_request import SendEmailRequest
 from .send_email_request_headers import SendEmailRequestHeaders
 from .send_stripe_invoice_request import SendStripeInvoiceRequest
+from .send_workflow_agent_message_body import SendWorkflowAgentMessageBody
 from .service_abort_receipt import ServiceAbortReceipt
 from .service_authorization_check import ServiceAuthorizationCheck
 from .service_authorization_check_result import ServiceAuthorizationCheckResult
@@ -8795,6 +8817,14 @@ from .worker_rollout_observation import WorkerRolloutObservation
 from .worker_rollout_observation_basis import WorkerRolloutObservationBasis
 from .worker_scaling import WorkerScaling
 from .worker_scaling_metric import WorkerScalingMetric
+from .workflow_agent_session import WorkflowAgentSession
+from .workflow_agent_session_budget import WorkflowAgentSessionBudget
+from .workflow_agent_session_options import WorkflowAgentSessionOptions
+from .workflow_agent_session_state import WorkflowAgentSessionState
+from .workflow_agent_session_summary import WorkflowAgentSessionSummary
+from .workflow_agent_session_summary_state import WorkflowAgentSessionSummaryState
+from .workflow_agent_session_used import WorkflowAgentSessionUsed
+from .workflow_agent_turn import WorkflowAgentTurn
 from .workflow_callback_response import WorkflowCallbackResponse
 from .workflow_callback_webhook_binding_response import WorkflowCallbackWebhookBindingResponse
 from .workflow_callback_webhook_receipt_response import WorkflowCallbackWebhookReceiptResponse
@@ -10758,6 +10788,8 @@ __all__ = (
     "DecideEnvironmentChangeResponse",
     "DecideReleaseApprovalRequest",
     "DecideReleaseApprovalRequestDecision",
+    "DecideWorkflowAgentApprovalBody",
+    "DecideWorkflowAgentApprovalResponse200",
     "DeclaredRoute",
     "DeclaredRouteMethodsItem",
     "DelayedTaskAfterRequest",
@@ -10963,6 +10995,7 @@ __all__ = (
     "DiscoveredAPIRoute",
     "DiscoveredRoutesResponse",
     "DiscoveredRoutesResponseSource",
+    "DiscoverWorkflowSessionAgentsResponse200",
     "DispatchInvocationBatchBody",
     "DispatchInvocationBatchBodyRecordsItem",
     "DispatchInvocationBatchBodyRecordsItemHeaders",
@@ -11975,6 +12008,8 @@ __all__ = (
     "GetServiceMapRange",
     "GetSlowRoutesView",
     "GetWorkerRolloutObservationScope",
+    "GetWorkflowAgentApprovalResponse200",
+    "GetWorkflowAgentPatchResponse200",
     "GetWorkflowOperationExecutionControlXGregaleOperationExecutionKind",
     "GitHubAccountConnection",
     "GitHubAccountConnectionHealth",
@@ -12027,6 +12062,20 @@ __all__ = (
     "GuardedDebugRegressionActionRequestAction",
     "HeldLinkReview",
     "HeldLinksResponse",
+    "HostedAgentApproval",
+    "HostedAgentApprovalList",
+    "HostedAgentApprovalState",
+    "HostedAgentDecision",
+    "HostedAgentDecisionDecision",
+    "HostedAgentOutcome",
+    "HostedAgentOutputs",
+    "HostedAgentOutputsDeliveriesItem",
+    "HostedAgentOutputsFilesItem",
+    "HostedAgentRun",
+    "HostedAgentRunCheckout",
+    "HostedAgentRunGithub",
+    "HostedAgentRunList",
+    "HostedAgentRunState",
     "HostedTaskBindingCheck",
     "HostedTaskBindingResult",
     "HostedTaskBindingResultName",
@@ -12380,6 +12429,7 @@ __all__ = (
     "ListEventSubscriptionDeadlinesWaitingReason",
     "ListExecutionEnvironmentsResponse200",
     "ListExecutionsStatus",
+    "ListHostedAgentRunsState",
     "ListIncidentsStatus",
     "ListInstancesResponse",
     "ListInvocationsResponse",
@@ -12449,6 +12499,7 @@ __all__ = (
     "ListTriggerDeadLetterResponse",
     "ListTriggerRecordsResponse",
     "ListWakeTimelinePagination",
+    "ListWorkflowAgentSessionsResponse200",
     "ListWorkflowCallbacksResponse",
     "ListWorkflowResumesResponse",
     "ListWorkflowRunsResponse",
@@ -16721,6 +16772,7 @@ __all__ = (
     "SendEmailRequest",
     "SendEmailRequestHeaders",
     "SendStripeInvoiceRequest",
+    "SendWorkflowAgentMessageBody",
     "ServiceAbortReceipt",
     "ServiceAuthorizationCheck",
     "ServiceAuthorizationCheckResult",
@@ -17399,6 +17451,14 @@ __all__ = (
     "WorkerRolloutObservationBasis",
     "WorkerScaling",
     "WorkerScalingMetric",
+    "WorkflowAgentSession",
+    "WorkflowAgentSessionBudget",
+    "WorkflowAgentSessionOptions",
+    "WorkflowAgentSessionState",
+    "WorkflowAgentSessionSummary",
+    "WorkflowAgentSessionSummaryState",
+    "WorkflowAgentSessionUsed",
+    "WorkflowAgentTurn",
     "WorkflowCallbackResponse",
     "WorkflowCallbackWebhookBindingResponse",
     "WorkflowCallbackWebhookReceiptResponse",

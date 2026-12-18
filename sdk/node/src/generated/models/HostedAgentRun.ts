@@ -1,0 +1,35 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { HostedAgentOutcome } from './HostedAgentOutcome.js';
+export type HostedAgentRun = {
+  id: string;
+  agent: string;
+  agent_id: string;
+  agent_version: number;
+  trigger: string;
+  tenant?: string;
+  dedupe_key?: string;
+  checkout?: {
+    repository: string;
+    commit: string;
+    installation_id?: number;
+  };
+  github?: {
+    repository: string;
+    number: number;
+    installation_id?: number;
+  };
+  state: 'queued' | 'starting' | 'running' | 'delivering' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'out_of_memory';
+  ram_mb?: number;
+  timeout_sec: number;
+  attempt: number;
+  queued_at: string;
+  started_at?: string;
+  running_at?: string;
+  cancel_requested_at?: string;
+  finished_at?: string;
+  outcome?: HostedAgentOutcome;
+};
+
