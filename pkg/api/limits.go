@@ -13581,6 +13581,26 @@ var (
 	SandboxCheckpointsMax       = [4]int{0, 3, 20, 100}
 	SandboxCheckpointCaptureSec = 600
 	SandboxCheckpointUploadSec  = 3600
+	// SandboxToolsMax bounds an account's sandbox tools and
+	// SandboxToolVersionsMax the live (publishing or ready) versions of one
+	// (ADR-20261218142233 §10). A version's checkpoints are not the
+	// account's: they never count toward SandboxCheckpointsMax.
+	SandboxToolsMax        = [4]int{0, 5, 50, 200}
+	SandboxToolVersionsMax = [4]int{0, 5, 20, 50}
+	// SandboxToolExamplesMax bounds a version's examples, each run at
+	// publish. SandboxToolSchemaMaxBytes bounds an input or output schema,
+	// SandboxToolInputMaxBytes one input and SandboxToolOutputMaxBytes one
+	// result. SandboxToolExampleLogMaxBytes is the stderr a failed example
+	// keeps. A version without a timeout_sec runs for
+	// SandboxToolTimeoutDefaultSec, and one not ready within
+	// SandboxToolPublishSec fails.
+	SandboxToolExamplesMax        = 5
+	SandboxToolSchemaMaxBytes     = 64 << 10
+	SandboxToolInputMaxBytes      = 256 << 10
+	SandboxToolOutputMaxBytes     = 1 << 20
+	SandboxToolExampleLogMaxBytes = 4 << 10
+	SandboxToolTimeoutDefaultSec  = 60
+	SandboxToolPublishSec         = 1800
 	// SandboxNamedVolumesMax bounds an account's named volumes and
 	// SandboxVolumeAttachMax the named volumes one session attaches
 	// (ADR-20261209094558 §2.6). A named volume's size is bounded by

@@ -2872,16 +2872,18 @@ SELECT sb.state, (sb.task_kind IS NOT NULL)::boolean AS is_task,
 
 -- name: CountSandboxCheckpoints :one
 -- An account's checkpoints (SandboxCheckpointsMax), failed ones too: each
--- keeps its name until deleted.
-SELECT count(*)::bigint FROM sandbox_checkpoints WHERE account_id=sqlc.arg(account_id)::text::uuid AND deleted_at IS NULL;
+-- keeps its name until deleted. A tool version's own are not the account's
+-- (ADR-20261218142233 §10).
+SELECT count(*)::bigint FROM sandbox_checkpoints WHERE account_id=sqlc.arg(account_id)::text::uuid AND deleted_at IS NULL
+ AND tool_version_id IS NULL;
 
 -- name: InsertSandboxCheckpoint :one
 -- A checkpoint takes its source session's shape and waits, saving, for the
 -- capture agentd records.
 INSERT INTO sandbox_checkpoints (account_id, name, source_session_id, labels, kind, preset, ram_mb, vcpu, network_mode,
-  volume_gb, browser, docker, image_ref)
+  volume_gb, browser, docker, image_ref, tool_version_id)
 SELECT src.account_id, sqlc.arg(name)::text, src.id, sqlc.arg(labels)::jsonb, src.kind, src.preset, src.ram_mb, src.vcpu,
-  src.network_mode, src.volume_gb, src.browser, src.docker, src.image_ref
+  src.network_mode, src.volume_gb, src.browser, src.docker, src.image_ref, NULLIF(sqlc.arg(tool_version_id)::text, '')::uuid
  FROM sandbox_sessions src WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
 ON CONFLICT (account_id, name) WHERE deleted_at IS NULL DO NOTHING
 RETURNING id::text AS id;
@@ -2985,6 +2987,8 @@ UPDATE sandbox_session_captures cap SET state='consumed', consumed_at=now()
 
 -- name: ListSandboxCheckpoints :many
 -- An account's checkpoints, newest first; ref narrows to one by id or name.
+-- tool_version_id '' lists the account's own, a version's id that
+-- version's (ADR-20261218142233 §4).
 SELECT k.id::text AS id, k.account_id::text AS account_id, k.name, k.state,
   coalesce(k.outcome_code, '')::text AS outcome_code, coalesce(k.outcome_message, '')::text AS outcome_message,
   k.source_session_id::text AS source_session_id, coalesce(k.capture_id::text, '')::text AS capture_id, k.labels,
@@ -2999,15 +3003,17 @@ SELECT k.id::text AS id, k.account_id::text AS account_id, k.name, k.state,
  LEFT JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
  WHERE k.account_id=sqlc.arg(account_id)::text::uuid AND k.deleted_at IS NULL
    AND (sqlc.arg(ref)::text = '' OR k.name=sqlc.arg(ref)::text OR k.id::text=sqlc.arg(ref)::text)
+   AND k.tool_version_id IS NOT DISTINCT FROM NULLIF(sqlc.arg(tool_version_id)::text, '')::uuid
  ORDER BY k.created_at DESC, k.id DESC LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: DeleteSandboxCheckpoint :one
 -- A deleted checkpoint frees its name; its capture is consumed by the
 -- orphan sweep and deleted once no session restoring it is starting.
-UPDATE sandbox_checkpoints SET deleted_at=now(), updated_at=now()
- WHERE account_id=sqlc.arg(account_id)::text::uuid AND deleted_at IS NULL
-   AND (name=sqlc.arg(ref)::text OR id::text=sqlc.arg(ref)::text)
-RETURNING id::text AS id;
+UPDATE sandbox_checkpoints k SET deleted_at=now(), updated_at=now()
+ WHERE k.account_id=sqlc.arg(account_id)::text::uuid AND k.deleted_at IS NULL
+   AND (k.name=sqlc.arg(ref)::text OR k.id::text=sqlc.arg(ref)::text)
+   AND k.tool_version_id IS NOT DISTINCT FROM NULLIF(sqlc.arg(tool_version_id)::text, '')::uuid
+RETURNING k.id::text AS id;
 
 -- name: GetUsableSandboxCheckpoint :one
 -- The capture sessions from a checkpoint restore, locked against a delete
@@ -3016,6 +3022,7 @@ SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capt
  FROM sandbox_checkpoints k
  WHERE k.account_id=sqlc.arg(account_id)::text::uuid AND k.deleted_at IS NULL
    AND (k.name=sqlc.arg(ref)::text OR k.id::text=sqlc.arg(ref)::text)
+   AND k.tool_version_id IS NOT DISTINCT FROM NULLIF(sqlc.arg(tool_version_id)::text, '')::uuid
  FOR SHARE OF k;
 
 -- name: InsertSandboxFromCheckpoint :one
@@ -3031,7 +3038,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only)
 SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, k.ram_mb, src.network_mode,
   coalesce(sqlc.narg(idle_timeout_sec)::integer, src.idle_timeout_sec),
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
@@ -3041,7 +3048,7 @@ SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, k.ram_mb
   src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
   src.credentials_sealed,src.credentials_set,src.credentials,sqlc.narg(created_by_key_id)::text::uuid,
-  sqlc.narg(created_by_run_token_id)::text::uuid
+  sqlc.narg(created_by_run_token_id)::text::uuid, sqlc.arg(disk_only)::boolean
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=sqlc.arg(checkpoint_id)::text::uuid AND k.source_session_id=src.id
  WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid
 RETURNING id::text AS id;
@@ -4259,3 +4266,105 @@ LIMIT sqlc.arg(batch)::int;
 INSERT INTO sandbox_running_billing_notices (account_id, live_date, mail_id)
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(live_date)::date, sqlc.arg(mail_id)::uuid)
 ON CONFLICT (account_id, live_date) DO NOTHING;
+
+-- name: LockSandboxTool :one
+-- ADR-20261218142233 §2: the account's live tool of that name, locked so a
+-- new version takes the next number alone.
+SELECT t.id::text AS id FROM sandbox_tools t
+ WHERE t.account_id=sqlc.arg(account_id)::text::uuid AND t.name=sqlc.arg(name)::text AND t.deleted_at IS NULL
+ FOR UPDATE OF t;
+
+-- name: CountSandboxTools :one
+-- An account's live tools (SandboxToolsMax).
+SELECT count(*)::bigint FROM sandbox_tools WHERE account_id=sqlc.arg(account_id)::text::uuid AND deleted_at IS NULL;
+
+-- name: InsertSandboxTool :one
+INSERT INTO sandbox_tools (account_id, name) VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name)::text)
+RETURNING id::text AS id;
+
+-- name: SandboxToolVersionCounts :one
+-- A tool's live versions (SandboxToolVersionsMax), whether one still
+-- publishes, and the next number.
+SELECT count(*) FILTER (WHERE v.deleted_at IS NULL AND v.state <> 'failed')::bigint AS live,
+  count(*) FILTER (WHERE v.state='publishing')::bigint AS publishing,
+  (coalesce(max(v.n), 0) + 1)::integer AS next_n
+ FROM sandbox_tool_versions v WHERE v.tool_id=sqlc.arg(tool_id)::text::uuid;
+
+-- name: InsertSandboxToolVersion :one
+INSERT INTO sandbox_tool_versions (id, tool_id, account_id, n, source_session_id, command, description, input_schema,
+  output_schema, examples, timeout_sec, progress)
+VALUES (sqlc.arg(id)::text::uuid, sqlc.arg(tool_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(n)::integer,
+  sqlc.arg(source_session_id)::text::uuid, sqlc.arg(command)::text[], sqlc.arg(description)::text,
+  sqlc.arg(input_schema)::jsonb, sqlc.narg(output_schema)::jsonb, sqlc.arg(examples)::jsonb, sqlc.arg(timeout_sec)::integer,
+  sqlc.arg(progress)::jsonb)
+RETURNING id::text AS id;
+
+-- name: ListSandboxTools :many
+-- An account's live tools, newest first; name narrows to one. latest_n is
+-- the newest ready version, 0 for none.
+SELECT t.id::text AS id, t.name, t.created_at,
+  coalesce((SELECT max(v.n) FROM sandbox_tool_versions v WHERE v.tool_id=t.id AND v.state='ready'
+    AND v.deleted_at IS NULL), 0)::integer AS latest_n
+ FROM sandbox_tools t
+ WHERE t.account_id=sqlc.arg(account_id)::text::uuid AND t.deleted_at IS NULL
+   AND (sqlc.arg(name)::text = '' OR t.name=sqlc.arg(name)::text)
+ ORDER BY t.created_at DESC, t.id DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ListSandboxToolVersions :many
+-- A tool's versions, newest first; n narrows to one (0: all).
+SELECT v.id::text AS id, v.tool_id::text AS tool_id, v.account_id::text AS account_id, v.n, v.state, v.step,
+  v.source_session_id::text AS source_session_id, v.command, v.description, v.input_schema, v.output_schema,
+  v.examples, v.timeout_sec, v.progress, coalesce(v.error_code, '')::text AS error_code,
+  coalesce(v.error_message, '')::text AS error_message, v.created_at, v.ready_at
+ FROM sandbox_tool_versions v
+ WHERE v.tool_id=sqlc.arg(tool_id)::text::uuid AND v.deleted_at IS NULL
+   AND (sqlc.arg(n)::integer = 0 OR v.n=sqlc.arg(n)::integer)
+ ORDER BY v.n DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: DeleteSandboxTool :one
+-- A deleted tool frees its name. Its versions are deleted with it; the
+-- worker's cleanup step deletes their checkpoints and closes their
+-- sessions.
+WITH t AS (
+  UPDATE sandbox_tools SET deleted_at=now(), updated_at=now()
+   WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text AND deleted_at IS NULL
+  RETURNING id
+), v AS (
+  UPDATE sandbox_tool_versions sv SET deleted_at=now(), updated_at=now(), next_at=now(),
+    step=CASE WHEN sv.step='done' AND sv.state='ready' THEN 'cleanup' ELSE sv.step END
+   FROM t WHERE sv.tool_id=t.id AND sv.deleted_at IS NULL
+  RETURNING sv.id
+)
+SELECT t.id::text AS id, (SELECT count(*) FROM v)::bigint AS versions FROM t;
+
+-- name: ClaimSandboxToolVersion :one
+-- The publish worker leases one version whose pipeline has a step due.
+UPDATE sandbox_tool_versions AS v
+SET lease_token=sqlc.arg(token)::text, lease_until=now() + make_interval(secs => sqlc.arg(lease_seconds)::int)
+FROM (
+  SELECT id FROM sandbox_tool_versions
+   WHERE step <> 'done' AND next_at <= now() AND (lease_until IS NULL OR lease_until <= now())
+   ORDER BY next_at, id
+   LIMIT 1 FOR UPDATE SKIP LOCKED
+) AS work
+WHERE v.id=work.id
+RETURNING v.id::text AS id, v.tool_id::text AS tool_id, v.account_id::text AS account_id, v.n, v.state, v.step,
+  v.source_session_id::text AS source_session_id, v.command, v.description, v.input_schema, v.output_schema,
+  v.examples, v.timeout_sec, v.progress, coalesce(v.error_code, '')::text AS error_code,
+  coalesce(v.error_message, '')::text AS error_message, v.created_at, v.ready_at, (v.deleted_at IS NOT NULL)::boolean AS deleted,
+  (SELECT t.name FROM sandbox_tools t WHERE t.id=v.tool_id)::text AS tool_name;
+
+-- name: SaveSandboxToolVersion :execrows
+-- The worker records a step under its lease and releases it until next_at.
+UPDATE sandbox_tool_versions
+SET state=sqlc.arg(new_state)::text, step=sqlc.arg(new_step)::text, progress=sqlc.arg(new_progress)::jsonb,
+  error_code=NULLIF(sqlc.arg(error_code)::text, ''), error_message=NULLIF(sqlc.arg(error_message)::text, ''),
+  ready_at=CASE WHEN sqlc.arg(new_state)::text='ready' THEN coalesce(ready_at, now()) ELSE ready_at END,
+  next_at=now() + make_interval(secs => sqlc.arg(delay_seconds)::int),
+  lease_token=NULL, lease_until=NULL, updated_at=now()
+WHERE id=sqlc.arg(version_id)::text::uuid AND lease_token=sqlc.arg(token)::text AND lease_until > now();
+
+-- name: SetSandboxToolVersionProgress :execrows
+-- Publish records the version's source checkpoint once both rows exist.
+UPDATE sandbox_tool_versions SET progress=sqlc.arg(progress)::jsonb, updated_at=now()
+ WHERE id=sqlc.arg(version_id)::text::uuid;

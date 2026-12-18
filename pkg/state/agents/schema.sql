@@ -307,6 +307,7 @@ CREATE TABLE sandbox_sessions (
  fork_local_refused_at timestamptz,
  checkpoint_requested_at timestamptz,
  checkpoint_id uuid,
+ checkpoint_disk_only boolean NOT NULL DEFAULT false,
  pause_requested_at timestamptz,
  resume_requested_at timestamptz,
  paused_at timestamptz,
@@ -404,9 +405,45 @@ CREATE TABLE sandbox_checkpoints (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
  ready_at timestamptz,
- deleted_at timestamptz
+ deleted_at timestamptz,
+ tool_version_id uuid
 );
 CREATE UNIQUE INDEX sandbox_checkpoints_name ON sandbox_checkpoints (account_id, name) WHERE deleted_at IS NULL;
+CREATE TABLE sandbox_tools (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ name text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ deleted_at timestamptz
+);
+CREATE UNIQUE INDEX sandbox_tools_name ON sandbox_tools (account_id, name) WHERE deleted_at IS NULL;
+CREATE TABLE sandbox_tool_versions (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ tool_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ n integer NOT NULL,
+ state text NOT NULL DEFAULT 'publishing',
+ step text NOT NULL DEFAULT 'source_checkpoint',
+ source_session_id uuid NOT NULL,
+ command text[] NOT NULL,
+ description text NOT NULL,
+ input_schema jsonb NOT NULL,
+ output_schema jsonb,
+ examples jsonb NOT NULL,
+ timeout_sec integer NOT NULL,
+ progress jsonb NOT NULL DEFAULT '{}',
+ error_code text,
+ error_message text,
+ lease_token text,
+ lease_until timestamptz,
+ next_at timestamptz NOT NULL DEFAULT now(),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ ready_at timestamptz,
+ deleted_at timestamptz
+);
+CREATE UNIQUE INDEX sandbox_tool_versions_n ON sandbox_tool_versions (tool_id, n);
 CREATE TABLE sandbox_volumes (
  session_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,

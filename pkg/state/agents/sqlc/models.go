@@ -821,6 +821,7 @@ type SandboxCheckpoint struct {
 	UpdatedAt       pgtype.Timestamptz
 	ReadyAt         pgtype.Timestamptz
 	DeletedAt       pgtype.Timestamptz
+	ToolVersionID   pgtype.UUID
 }
 
 type SandboxCheckpointVolume struct {
@@ -1066,6 +1067,7 @@ type SandboxSession struct {
 	ForkLocalRefusedAt          pgtype.Timestamptz
 	CheckpointRequestedAt       pgtype.Timestamptz
 	CheckpointID                pgtype.UUID
+	CheckpointDiskOnly          bool
 	PauseRequestedAt            pgtype.Timestamptz
 	ResumeRequestedAt           pgtype.Timestamptz
 	PausedAt                    pgtype.Timestamptz
@@ -1241,6 +1243,41 @@ type SandboxTemplate struct {
 	ReadyTimeoutS int32
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+}
+
+type SandboxTool struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+	DeletedAt pgtype.Timestamptz
+}
+
+type SandboxToolVersion struct {
+	ID              pgtype.UUID
+	ToolID          pgtype.UUID
+	AccountID       pgtype.UUID
+	N               int32
+	State           string
+	Step            string
+	SourceSessionID pgtype.UUID
+	Command         []string
+	Description     string
+	InputSchema     []byte
+	OutputSchema    []byte
+	Examples        []byte
+	TimeoutSec      int32
+	Progress        []byte
+	ErrorCode       pgtype.Text
+	ErrorMessage    pgtype.Text
+	LeaseToken      pgtype.Text
+	LeaseUntil      pgtype.Timestamptz
+	NextAt          pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	ReadyAt         pgtype.Timestamptz
+	DeletedAt       pgtype.Timestamptz
 }
 
 type SandboxVolume struct {

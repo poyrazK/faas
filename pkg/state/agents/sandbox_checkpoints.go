@@ -80,6 +80,10 @@ type SandboxCheckpointCreate struct {
 	// Max is the plan's SandboxCheckpointsMax, checked under the account's
 	// agent lock.
 	Max int
+	// ToolVersionID makes the checkpoint a sandbox tool version's own
+	// (ADR-20261218142233 §4): hidden from the account's checkpoints and
+	// not counted toward Max.
+	ToolVersionID string
 }
 
 // CreateSandboxCheckpoint records a saving checkpoint of a.SessionID and
@@ -100,6 +104,9 @@ func (s *Store) CreateSandboxCheckpoint(ctx context.Context, a SandboxCheckpoint
 	if err != nil {
 		return SandboxCheckpoint{}, err
 	}
+	if a.ToolVersionID != "" {
+		return s.ToolSandboxCheckpoint(ctx, a.AccountID, a.ToolVersionID, id)
+	}
 	return s.SandboxCheckpoint(ctx, a.AccountID, id)
 }
 
@@ -119,15 +126,17 @@ func (s *Store) insertCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCheckp
 	if err != nil {
 		return "", err
 	}
-	n, err := s.q.CountSandboxCheckpoints(ctx, tx, a.AccountID)
-	if err != nil {
-		return "", fmt.Errorf("count checkpoints: %w", err)
-	}
-	if int(n) >= a.Max {
-		return "", &LimitError{Limit: "SandboxCheckpointsMax", Max: a.Max, Observed: int(n) + 1}
+	if a.ToolVersionID == "" {
+		n, err := s.q.CountSandboxCheckpoints(ctx, tx, a.AccountID)
+		if err != nil {
+			return "", fmt.Errorf("count checkpoints: %w", err)
+		}
+		if int(n) >= a.Max {
+			return "", &LimitError{Limit: "SandboxCheckpointsMax", Max: a.Max, Observed: int(n) + 1}
+		}
 	}
 	id, err := s.q.InsertSandboxCheckpoint(ctx, tx, sqlc.InsertSandboxCheckpointParams{Name: a.Name, Labels: labels,
-		SourceID: a.SessionID, AccountID: a.AccountID})
+		SourceID: a.SessionID, AccountID: a.AccountID, ToolVersionID: a.ToolVersionID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrCheckpointExists
 	}
@@ -158,10 +167,16 @@ const sandboxCheckpointListMax = 500
 // SandboxCheckpoint returns the account's live checkpoint ref (an id or a
 // name).
 func (s *Store) SandboxCheckpoint(ctx context.Context, accountID, ref string) (SandboxCheckpoint, error) {
+	return s.ToolSandboxCheckpoint(ctx, accountID, "", ref)
+}
+
+// ToolSandboxCheckpoint returns the live checkpoint ref that tool version
+// toolVersionID owns; "" names the account's own checkpoints.
+func (s *Store) ToolSandboxCheckpoint(ctx context.Context, accountID, toolVersionID, ref string) (SandboxCheckpoint, error) {
 	if ref == "" {
 		return SandboxCheckpoint{}, ErrNotFound
 	}
-	out, err := s.sandboxCheckpoints(ctx, accountID, ref, 1)
+	out, err := s.sandboxCheckpoints(ctx, accountID, toolVersionID, ref, 1)
 	if err != nil {
 		return SandboxCheckpoint{}, err
 	}
@@ -173,12 +188,12 @@ func (s *Store) SandboxCheckpoint(ctx context.Context, accountID, ref string) (S
 
 // SandboxCheckpoints lists the account's live checkpoints, newest first.
 func (s *Store) SandboxCheckpoints(ctx context.Context, accountID string) ([]SandboxCheckpoint, error) {
-	return s.sandboxCheckpoints(ctx, accountID, "", sandboxCheckpointListMax)
+	return s.sandboxCheckpoints(ctx, accountID, "", "", sandboxCheckpointListMax)
 }
 
-func (s *Store) sandboxCheckpoints(ctx context.Context, accountID, ref string, limit int) ([]SandboxCheckpoint, error) {
+func (s *Store) sandboxCheckpoints(ctx context.Context, accountID, toolVersionID, ref string, limit int) ([]SandboxCheckpoint, error) {
 	rows, err := s.q.ListSandboxCheckpoints(ctx, s.pool, sqlc.ListSandboxCheckpointsParams{AccountID: accountID, Ref: ref,
-		MaxRows: int32(limit)}) //nolint:gosec // G115: a small bound.
+		ToolVersionID: toolVersionID, MaxRows: int32(limit)}) //nolint:gosec // G115: a small bound.
 	if err != nil {
 		return nil, fmt.Errorf("list checkpoints: %w", err)
 	}
@@ -201,7 +216,14 @@ func (s *Store) sandboxCheckpoints(ctx context.Context, accountID, ref string, l
 // capture is consumed by the orphan sweep and deleted once no session
 // restoring it is still starting; sessions already started keep running.
 func (s *Store) DeleteSandboxCheckpoint(ctx context.Context, accountID, ref string) error {
-	_, err := s.q.DeleteSandboxCheckpoint(ctx, s.pool, sqlc.DeleteSandboxCheckpointParams{AccountID: accountID, Ref: ref})
+	return s.DeleteToolSandboxCheckpoint(ctx, accountID, "", ref)
+}
+
+// DeleteToolSandboxCheckpoint deletes the live checkpoint ref that tool
+// version toolVersionID owns ("" for the account's own).
+func (s *Store) DeleteToolSandboxCheckpoint(ctx context.Context, accountID, toolVersionID, ref string) error {
+	_, err := s.q.DeleteSandboxCheckpoint(ctx, s.pool, sqlc.DeleteSandboxCheckpointParams{AccountID: accountID, Ref: ref,
+		ToolVersionID: toolVersionID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -231,6 +253,11 @@ type SandboxCheckpointStart struct {
 	// Caps bounds the connection's and keyless run's open sessions
 	// (ADR-20261213183141).
 	Caps CreatorCaps
+	// ToolVersionID names a checkpoint that tool version owns ("" for the
+	// account's own), and DiskOnly boots its captured disk without its
+	// memory (ADR-20261218142233 §5).
+	ToolVersionID string
+	DiskOnly      bool
 }
 
 // StartSandboxCheckpoint queues a's sessions, each restoring the
@@ -260,7 +287,8 @@ func (s *Store) StartSandboxCheckpoint(ctx context.Context, a SandboxCheckpointS
 }
 
 func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCheckpointStart, labels []byte) ([]string, error) {
-	k, err := s.q.GetUsableSandboxCheckpoint(ctx, tx, sqlc.GetUsableSandboxCheckpointParams{AccountID: a.AccountID, Ref: a.Ref})
+	k, err := s.q.GetUsableSandboxCheckpoint(ctx, tx, sqlc.GetUsableSandboxCheckpointParams{AccountID: a.AccountID, Ref: a.Ref,
+		ToolVersionID: a.ToolVersionID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -287,7 +315,7 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 		id, err := s.q.InsertSandboxFromCheckpoint(ctx, tx, sqlc.InsertSandboxFromCheckpointParams{Kind: a.Kind,
 			IdleTimeoutSec: idle, ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels,
 			CheckpointID: k.ID, CaptureID: k.CaptureID, SourceID: k.SourceSessionID, AccountID: a.AccountID,
-			CreatedByKeyID: optText(a.CreatedByKeyID), CreatedByRunTokenID: optText(a.Caps.RunTokenID)})
+			CreatedByKeyID: optText(a.CreatedByKeyID), CreatedByRunTokenID: optText(a.Caps.RunTokenID), DiskOnly: a.DiskOnly})
 		if err != nil {
 			return nil, fmt.Errorf("insert session from checkpoint: %w", err)
 		}

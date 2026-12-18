@@ -1959,6 +1959,80 @@ func (q *Queries) ClaimSandboxJob(ctx context.Context, db DBTX, arg ClaimSandbox
 	return i, err
 }
 
+const claimSandboxToolVersion = `-- name: ClaimSandboxToolVersion :one
+UPDATE sandbox_tool_versions AS v
+SET lease_token=$1::text, lease_until=now() + make_interval(secs => $2::int)
+FROM (
+  SELECT id FROM sandbox_tool_versions
+   WHERE step <> 'done' AND next_at <= now() AND (lease_until IS NULL OR lease_until <= now())
+   ORDER BY next_at, id
+   LIMIT 1 FOR UPDATE SKIP LOCKED
+) AS work
+WHERE v.id=work.id
+RETURNING v.id::text AS id, v.tool_id::text AS tool_id, v.account_id::text AS account_id, v.n, v.state, v.step,
+  v.source_session_id::text AS source_session_id, v.command, v.description, v.input_schema, v.output_schema,
+  v.examples, v.timeout_sec, v.progress, coalesce(v.error_code, '')::text AS error_code,
+  coalesce(v.error_message, '')::text AS error_message, v.created_at, v.ready_at, (v.deleted_at IS NOT NULL)::boolean AS deleted,
+  (SELECT t.name FROM sandbox_tools t WHERE t.id=v.tool_id)::text AS tool_name
+`
+
+type ClaimSandboxToolVersionParams struct {
+	Token        string
+	LeaseSeconds int32
+}
+
+type ClaimSandboxToolVersionRow struct {
+	ID              string
+	ToolID          string
+	AccountID       string
+	N               int32
+	State           string
+	Step            string
+	SourceSessionID string
+	Command         []string
+	Description     string
+	InputSchema     []byte
+	OutputSchema    []byte
+	Examples        []byte
+	TimeoutSec      int32
+	Progress        []byte
+	ErrorCode       string
+	ErrorMessage    string
+	CreatedAt       pgtype.Timestamptz
+	ReadyAt         pgtype.Timestamptz
+	Deleted         bool
+	ToolName        string
+}
+
+// The publish worker leases one version whose pipeline has a step due.
+func (q *Queries) ClaimSandboxToolVersion(ctx context.Context, db DBTX, arg ClaimSandboxToolVersionParams) (ClaimSandboxToolVersionRow, error) {
+	row := db.QueryRow(ctx, claimSandboxToolVersion, arg.Token, arg.LeaseSeconds)
+	var i ClaimSandboxToolVersionRow
+	err := row.Scan(
+		&i.ID,
+		&i.ToolID,
+		&i.AccountID,
+		&i.N,
+		&i.State,
+		&i.Step,
+		&i.SourceSessionID,
+		&i.Command,
+		&i.Description,
+		&i.InputSchema,
+		&i.OutputSchema,
+		&i.Examples,
+		&i.TimeoutSec,
+		&i.Progress,
+		&i.ErrorCode,
+		&i.ErrorMessage,
+		&i.CreatedAt,
+		&i.ReadyAt,
+		&i.Deleted,
+		&i.ToolName,
+	)
+	return i, err
+}
+
 const clearSandboxBrowserChallengeChannels = `-- name: ClearSandboxBrowserChallengeChannels :exec
 DELETE FROM sandbox_browser_challenge_channels WHERE account_id=$1::text::uuid
 `
@@ -2643,10 +2717,12 @@ func (q *Queries) CountSandboxCheckpointVolumes(ctx context.Context, db DBTX, ch
 
 const countSandboxCheckpoints = `-- name: CountSandboxCheckpoints :one
 SELECT count(*)::bigint FROM sandbox_checkpoints WHERE account_id=$1::text::uuid AND deleted_at IS NULL
+ AND tool_version_id IS NULL
 `
 
 // An account's checkpoints (SandboxCheckpointsMax), failed ones too: each
-// keeps its name until deleted.
+// keeps its name until deleted. A tool version's own are not the account's
+// (ADR-20261218142233 §10).
 func (q *Queries) CountSandboxCheckpoints(ctx context.Context, db DBTX, accountID string) (int64, error) {
 	row := db.QueryRow(ctx, countSandboxCheckpoints, accountID)
 	var column_1 int64
@@ -2751,6 +2827,18 @@ func (q *Queries) CountSandboxSessionsVolumeBehind(ctx context.Context, db DBTX,
 	var sessions int64
 	err := row.Scan(&sessions)
 	return sessions, err
+}
+
+const countSandboxTools = `-- name: CountSandboxTools :one
+SELECT count(*)::bigint FROM sandbox_tools WHERE account_id=$1::text::uuid AND deleted_at IS NULL
+`
+
+// An account's live tools (SandboxToolsMax).
+func (q *Queries) CountSandboxTools(ctx context.Context, db DBTX, accountID string) (int64, error) {
+	row := db.QueryRow(ctx, countSandboxTools, accountID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const createHumanInput = `-- name: CreateHumanInput :one
@@ -3007,21 +3095,23 @@ func (q *Queries) DeleteSandboxBrowserRecordingSegment(ctx context.Context, db D
 }
 
 const deleteSandboxCheckpoint = `-- name: DeleteSandboxCheckpoint :one
-UPDATE sandbox_checkpoints SET deleted_at=now(), updated_at=now()
- WHERE account_id=$1::text::uuid AND deleted_at IS NULL
-   AND (name=$2::text OR id::text=$2::text)
-RETURNING id::text AS id
+UPDATE sandbox_checkpoints k SET deleted_at=now(), updated_at=now()
+ WHERE k.account_id=$1::text::uuid AND k.deleted_at IS NULL
+   AND (k.name=$2::text OR k.id::text=$2::text)
+   AND k.tool_version_id IS NOT DISTINCT FROM NULLIF($3::text, '')::uuid
+RETURNING k.id::text AS id
 `
 
 type DeleteSandboxCheckpointParams struct {
-	AccountID string
-	Ref       string
+	AccountID     string
+	Ref           string
+	ToolVersionID string
 }
 
 // A deleted checkpoint frees its name; its capture is consumed by the
 // orphan sweep and deleted once no session restoring it is starting.
 func (q *Queries) DeleteSandboxCheckpoint(ctx context.Context, db DBTX, arg DeleteSandboxCheckpointParams) (string, error) {
-	row := db.QueryRow(ctx, deleteSandboxCheckpoint, arg.AccountID, arg.Ref)
+	row := db.QueryRow(ctx, deleteSandboxCheckpoint, arg.AccountID, arg.Ref, arg.ToolVersionID)
 	var id string
 	err := row.Scan(&id)
 	return id, err
@@ -3133,6 +3223,40 @@ func (q *Queries) DeleteSandboxTemplate(ctx context.Context, db DBTX, arg Delete
 	var app_id string
 	err := row.Scan(&app_id)
 	return app_id, err
+}
+
+const deleteSandboxTool = `-- name: DeleteSandboxTool :one
+WITH t AS (
+  UPDATE sandbox_tools SET deleted_at=now(), updated_at=now()
+   WHERE account_id=$1::text::uuid AND name=$2::text AND deleted_at IS NULL
+  RETURNING id
+), v AS (
+  UPDATE sandbox_tool_versions sv SET deleted_at=now(), updated_at=now(), next_at=now(),
+    step=CASE WHEN sv.step='done' AND sv.state='ready' THEN 'cleanup' ELSE sv.step END
+   FROM t WHERE sv.tool_id=t.id AND sv.deleted_at IS NULL
+  RETURNING sv.id
+)
+SELECT t.id::text AS id, (SELECT count(*) FROM v)::bigint AS versions FROM t
+`
+
+type DeleteSandboxToolParams struct {
+	AccountID string
+	Name      string
+}
+
+type DeleteSandboxToolRow struct {
+	ID       string
+	Versions int64
+}
+
+// A deleted tool frees its name. Its versions are deleted with it; the
+// worker's cleanup step deletes their checkpoints and closes their
+// sessions.
+func (q *Queries) DeleteSandboxTool(ctx context.Context, db DBTX, arg DeleteSandboxToolParams) (DeleteSandboxToolRow, error) {
+	row := db.QueryRow(ctx, deleteSandboxTool, arg.AccountID, arg.Name)
+	var i DeleteSandboxToolRow
+	err := row.Scan(&i.ID, &i.Versions)
+	return i, err
 }
 
 const deleteSandboxVolume = `-- name: DeleteSandboxVolume :execrows
@@ -5834,12 +5958,14 @@ SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capt
  FROM sandbox_checkpoints k
  WHERE k.account_id=$1::text::uuid AND k.deleted_at IS NULL
    AND (k.name=$2::text OR k.id::text=$2::text)
+   AND k.tool_version_id IS NOT DISTINCT FROM NULLIF($3::text, '')::uuid
  FOR SHARE OF k
 `
 
 type GetUsableSandboxCheckpointParams struct {
-	AccountID string
-	Ref       string
+	AccountID     string
+	Ref           string
+	ToolVersionID string
 }
 
 type GetUsableSandboxCheckpointRow struct {
@@ -5852,7 +5978,7 @@ type GetUsableSandboxCheckpointRow struct {
 // The capture sessions from a checkpoint restore, locked against a delete
 // until they are inserted.
 func (q *Queries) GetUsableSandboxCheckpoint(ctx context.Context, db DBTX, arg GetUsableSandboxCheckpointParams) (GetUsableSandboxCheckpointRow, error) {
-	row := db.QueryRow(ctx, getUsableSandboxCheckpoint, arg.AccountID, arg.Ref)
+	row := db.QueryRow(ctx, getUsableSandboxCheckpoint, arg.AccountID, arg.Ref, arg.ToolVersionID)
 	var i GetUsableSandboxCheckpointRow
 	err := row.Scan(
 		&i.ID,
@@ -6966,19 +7092,20 @@ func (q *Queries) InsertSandboxCLIApp(ctx context.Context, db DBTX, arg InsertSa
 
 const insertSandboxCheckpoint = `-- name: InsertSandboxCheckpoint :one
 INSERT INTO sandbox_checkpoints (account_id, name, source_session_id, labels, kind, preset, ram_mb, vcpu, network_mode,
-  volume_gb, browser, docker, image_ref)
+  volume_gb, browser, docker, image_ref, tool_version_id)
 SELECT src.account_id, $1::text, src.id, $2::jsonb, src.kind, src.preset, src.ram_mb, src.vcpu,
-  src.network_mode, src.volume_gb, src.browser, src.docker, src.image_ref
- FROM sandbox_sessions src WHERE src.id=$3::text::uuid AND src.account_id=$4::text::uuid
+  src.network_mode, src.volume_gb, src.browser, src.docker, src.image_ref, NULLIF($3::text, '')::uuid
+ FROM sandbox_sessions src WHERE src.id=$4::text::uuid AND src.account_id=$5::text::uuid
 ON CONFLICT (account_id, name) WHERE deleted_at IS NULL DO NOTHING
 RETURNING id::text AS id
 `
 
 type InsertSandboxCheckpointParams struct {
-	Name      string
-	Labels    []byte
-	SourceID  string
-	AccountID string
+	Name          string
+	Labels        []byte
+	ToolVersionID string
+	SourceID      string
+	AccountID     string
 }
 
 // A checkpoint takes its source session's shape and waits, saving, for the
@@ -6987,6 +7114,7 @@ func (q *Queries) InsertSandboxCheckpoint(ctx context.Context, db DBTX, arg Inse
 	row := db.QueryRow(ctx, insertSandboxCheckpoint,
 		arg.Name,
 		arg.Labels,
+		arg.ToolVersionID,
 		arg.SourceID,
 		arg.AccountID,
 	)
@@ -7220,7 +7348,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id,checkpoint_disk_only)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, k.ram_mb, src.network_mode,
   coalesce($2::integer, src.idle_timeout_sec),
   $3::timestamptz, $4::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
@@ -7230,9 +7358,9 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, k.ram_mb, src.networ
   src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
   src.credentials_sealed,src.credentials_set,src.credentials,$7::text::uuid,
-  $8::text::uuid
+  $8::text::uuid, $9::boolean
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=$5::text::uuid AND k.source_session_id=src.id
- WHERE src.id=$9::text::uuid AND src.account_id=$10::text::uuid
+ WHERE src.id=$10::text::uuid AND src.account_id=$11::text::uuid
 RETURNING id::text AS id
 `
 
@@ -7245,6 +7373,7 @@ type InsertSandboxFromCheckpointParams struct {
 	CaptureID           string
 	CreatedByKeyID      pgtype.Text
 	CreatedByRunTokenID pgtype.Text
+	DiskOnly            bool
 	SourceID            string
 	AccountID           string
 }
@@ -7267,6 +7396,7 @@ func (q *Queries) InsertSandboxFromCheckpoint(ctx context.Context, db DBTX, arg 
 		arg.CaptureID,
 		arg.CreatedByKeyID,
 		arg.CreatedByRunTokenID,
+		arg.DiskOnly,
 		arg.SourceID,
 		arg.AccountID,
 	)
@@ -7675,6 +7805,68 @@ func (q *Queries) InsertSandboxTemplate(ctx context.Context, db DBTX, arg Insert
 		arg.StartCmd,
 		arg.ReadyCmd,
 		arg.ReadyTimeoutS,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertSandboxTool = `-- name: InsertSandboxTool :one
+INSERT INTO sandbox_tools (account_id, name) VALUES ($1::text::uuid, $2::text)
+RETURNING id::text AS id
+`
+
+type InsertSandboxToolParams struct {
+	AccountID string
+	Name      string
+}
+
+func (q *Queries) InsertSandboxTool(ctx context.Context, db DBTX, arg InsertSandboxToolParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxTool, arg.AccountID, arg.Name)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertSandboxToolVersion = `-- name: InsertSandboxToolVersion :one
+INSERT INTO sandbox_tool_versions (id, tool_id, account_id, n, source_session_id, command, description, input_schema,
+  output_schema, examples, timeout_sec, progress)
+VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4::integer,
+  $5::text::uuid, $6::text[], $7::text,
+  $8::jsonb, $9::jsonb, $10::jsonb, $11::integer,
+  $12::jsonb)
+RETURNING id::text AS id
+`
+
+type InsertSandboxToolVersionParams struct {
+	ID              string
+	ToolID          string
+	AccountID       string
+	N               int32
+	SourceSessionID string
+	Command         []string
+	Description     string
+	InputSchema     []byte
+	OutputSchema    []byte
+	Examples        []byte
+	TimeoutSec      int32
+	Progress        []byte
+}
+
+func (q *Queries) InsertSandboxToolVersion(ctx context.Context, db DBTX, arg InsertSandboxToolVersionParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxToolVersion,
+		arg.ID,
+		arg.ToolID,
+		arg.AccountID,
+		arg.N,
+		arg.SourceSessionID,
+		arg.Command,
+		arg.Description,
+		arg.InputSchema,
+		arg.OutputSchema,
+		arg.Examples,
+		arg.TimeoutSec,
+		arg.Progress,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -8835,13 +9027,15 @@ SELECT k.id::text AS id, k.account_id::text AS account_id, k.name, k.state,
  LEFT JOIN sandbox_volume_backups b ON b.id=c.volume_backup_id AND b.state <> 'deleted'
  WHERE k.account_id=$1::text::uuid AND k.deleted_at IS NULL
    AND ($2::text = '' OR k.name=$2::text OR k.id::text=$2::text)
- ORDER BY k.created_at DESC, k.id DESC LIMIT $3::integer
+   AND k.tool_version_id IS NOT DISTINCT FROM NULLIF($3::text, '')::uuid
+ ORDER BY k.created_at DESC, k.id DESC LIMIT $4::integer
 `
 
 type ListSandboxCheckpointsParams struct {
-	AccountID string
-	Ref       string
-	MaxRows   int32
+	AccountID     string
+	Ref           string
+	ToolVersionID string
+	MaxRows       int32
 }
 
 type ListSandboxCheckpointsRow struct {
@@ -8871,8 +9065,15 @@ type ListSandboxCheckpointsRow struct {
 }
 
 // An account's checkpoints, newest first; ref narrows to one by id or name.
+// tool_version_id ” lists the account's own, a version's id that
+// version's (ADR-20261218142233 §4).
 func (q *Queries) ListSandboxCheckpoints(ctx context.Context, db DBTX, arg ListSandboxCheckpointsParams) ([]ListSandboxCheckpointsRow, error) {
-	rows, err := db.Query(ctx, listSandboxCheckpoints, arg.AccountID, arg.Ref, arg.MaxRows)
+	rows, err := db.Query(ctx, listSandboxCheckpoints,
+		arg.AccountID,
+		arg.Ref,
+		arg.ToolVersionID,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -9844,6 +10045,134 @@ func (q *Queries) ListSandboxTemplates(ctx context.Context, db DBTX, arg ListSan
 	return items, nil
 }
 
+const listSandboxToolVersions = `-- name: ListSandboxToolVersions :many
+SELECT v.id::text AS id, v.tool_id::text AS tool_id, v.account_id::text AS account_id, v.n, v.state, v.step,
+  v.source_session_id::text AS source_session_id, v.command, v.description, v.input_schema, v.output_schema,
+  v.examples, v.timeout_sec, v.progress, coalesce(v.error_code, '')::text AS error_code,
+  coalesce(v.error_message, '')::text AS error_message, v.created_at, v.ready_at
+ FROM sandbox_tool_versions v
+ WHERE v.tool_id=$1::text::uuid AND v.deleted_at IS NULL
+   AND ($2::integer = 0 OR v.n=$2::integer)
+ ORDER BY v.n DESC LIMIT $3::integer
+`
+
+type ListSandboxToolVersionsParams struct {
+	ToolID  string
+	N       int32
+	MaxRows int32
+}
+
+type ListSandboxToolVersionsRow struct {
+	ID              string
+	ToolID          string
+	AccountID       string
+	N               int32
+	State           string
+	Step            string
+	SourceSessionID string
+	Command         []string
+	Description     string
+	InputSchema     []byte
+	OutputSchema    []byte
+	Examples        []byte
+	TimeoutSec      int32
+	Progress        []byte
+	ErrorCode       string
+	ErrorMessage    string
+	CreatedAt       pgtype.Timestamptz
+	ReadyAt         pgtype.Timestamptz
+}
+
+// A tool's versions, newest first; n narrows to one (0: all).
+func (q *Queries) ListSandboxToolVersions(ctx context.Context, db DBTX, arg ListSandboxToolVersionsParams) ([]ListSandboxToolVersionsRow, error) {
+	rows, err := db.Query(ctx, listSandboxToolVersions, arg.ToolID, arg.N, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxToolVersionsRow{}
+	for rows.Next() {
+		var i ListSandboxToolVersionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ToolID,
+			&i.AccountID,
+			&i.N,
+			&i.State,
+			&i.Step,
+			&i.SourceSessionID,
+			&i.Command,
+			&i.Description,
+			&i.InputSchema,
+			&i.OutputSchema,
+			&i.Examples,
+			&i.TimeoutSec,
+			&i.Progress,
+			&i.ErrorCode,
+			&i.ErrorMessage,
+			&i.CreatedAt,
+			&i.ReadyAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxTools = `-- name: ListSandboxTools :many
+SELECT t.id::text AS id, t.name, t.created_at,
+  coalesce((SELECT max(v.n) FROM sandbox_tool_versions v WHERE v.tool_id=t.id AND v.state='ready'
+    AND v.deleted_at IS NULL), 0)::integer AS latest_n
+ FROM sandbox_tools t
+ WHERE t.account_id=$1::text::uuid AND t.deleted_at IS NULL
+   AND ($2::text = '' OR t.name=$2::text)
+ ORDER BY t.created_at DESC, t.id DESC LIMIT $3::integer
+`
+
+type ListSandboxToolsParams struct {
+	AccountID string
+	Name      string
+	MaxRows   int32
+}
+
+type ListSandboxToolsRow struct {
+	ID        string
+	Name      string
+	CreatedAt pgtype.Timestamptz
+	LatestN   int32
+}
+
+// An account's live tools, newest first; name narrows to one. latest_n is
+// the newest ready version, 0 for none.
+func (q *Queries) ListSandboxTools(ctx context.Context, db DBTX, arg ListSandboxToolsParams) ([]ListSandboxToolsRow, error) {
+	rows, err := db.Query(ctx, listSandboxTools, arg.AccountID, arg.Name, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxToolsRow{}
+	for rows.Next() {
+		var i ListSandboxToolsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.CreatedAt,
+			&i.LatestN,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSandboxVolumeBackupIDs = `-- name: ListSandboxVolumeBackupIDs :many
 SELECT b.id::text AS id FROM sandbox_volume_backups b
  WHERE b.session_id=$1::text::uuid AND b.state <> 'deleted'
@@ -10748,6 +11077,26 @@ SELECT pg_advisory_xact_lock(hashtext('sandbox_tcp_public_ports')::bigint)
 func (q *Queries) LockSandboxTCPPublicPorts(ctx context.Context, db DBTX) error {
 	_, err := db.Exec(ctx, lockSandboxTCPPublicPorts)
 	return err
+}
+
+const lockSandboxTool = `-- name: LockSandboxTool :one
+SELECT t.id::text AS id FROM sandbox_tools t
+ WHERE t.account_id=$1::text::uuid AND t.name=$2::text AND t.deleted_at IS NULL
+ FOR UPDATE OF t
+`
+
+type LockSandboxToolParams struct {
+	AccountID string
+	Name      string
+}
+
+// ADR-20261218142233 §2: the account's live tool of that name, locked so a
+// new version takes the next number alone.
+func (q *Queries) LockSandboxTool(ctx context.Context, db DBTX, arg LockSandboxToolParams) (string, error) {
+	row := db.QueryRow(ctx, lockSandboxTool, arg.AccountID, arg.Name)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const markAgentDeleted = `-- name: MarkAgentDeleted :execrows
@@ -14751,6 +15100,28 @@ func (q *Queries) SandboxTemplateBuildAvailable(ctx context.Context, db DBTX, ar
 	return available, err
 }
 
+const sandboxToolVersionCounts = `-- name: SandboxToolVersionCounts :one
+SELECT count(*) FILTER (WHERE v.deleted_at IS NULL AND v.state <> 'failed')::bigint AS live,
+  count(*) FILTER (WHERE v.state='publishing')::bigint AS publishing,
+  (coalesce(max(v.n), 0) + 1)::integer AS next_n
+ FROM sandbox_tool_versions v WHERE v.tool_id=$1::text::uuid
+`
+
+type SandboxToolVersionCountsRow struct {
+	Live       int64
+	Publishing int64
+	NextN      int32
+}
+
+// A tool's live versions (SandboxToolVersionsMax), whether one still
+// publishes, and the next number.
+func (q *Queries) SandboxToolVersionCounts(ctx context.Context, db DBTX, toolID string) (SandboxToolVersionCountsRow, error) {
+	row := db.QueryRow(ctx, sandboxToolVersionCounts, toolID)
+	var i SandboxToolVersionCountsRow
+	err := row.Scan(&i.Live, &i.Publishing, &i.NextN)
+	return i, err
+}
+
 const sandboxWorkspaceCanceled = `-- name: SandboxWorkspaceCanceled :one
 SELECT EXISTS (
     SELECT FROM idempotency_keys
@@ -14950,6 +15321,45 @@ func (q *Queries) SaveSandboxJob(ctx context.Context, db DBTX, arg SaveSandboxJo
 	return result.RowsAffected(), nil
 }
 
+const saveSandboxToolVersion = `-- name: SaveSandboxToolVersion :execrows
+UPDATE sandbox_tool_versions
+SET state=$1::text, step=$2::text, progress=$3::jsonb,
+  error_code=NULLIF($4::text, ''), error_message=NULLIF($5::text, ''),
+  ready_at=CASE WHEN $1::text='ready' THEN coalesce(ready_at, now()) ELSE ready_at END,
+  next_at=now() + make_interval(secs => $6::int),
+  lease_token=NULL, lease_until=NULL, updated_at=now()
+WHERE id=$7::text::uuid AND lease_token=$8::text AND lease_until > now()
+`
+
+type SaveSandboxToolVersionParams struct {
+	NewState     string
+	NewStep      string
+	NewProgress  []byte
+	ErrorCode    string
+	ErrorMessage string
+	DelaySeconds int32
+	VersionID    string
+	Token        string
+}
+
+// The worker records a step under its lease and releases it until next_at.
+func (q *Queries) SaveSandboxToolVersion(ctx context.Context, db DBTX, arg SaveSandboxToolVersionParams) (int64, error) {
+	result, err := db.Exec(ctx, saveSandboxToolVersion,
+		arg.NewState,
+		arg.NewStep,
+		arg.NewProgress,
+		arg.ErrorCode,
+		arg.ErrorMessage,
+		arg.DelaySeconds,
+		arg.VersionID,
+		arg.Token,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const serializeAgentLocks = `-- name: SerializeAgentLocks :exec
 SELECT pg_advisory_xact_lock(hashtextextended('agent-locks:' || $1::text, 0))
 `
@@ -15105,6 +15515,25 @@ func (q *Queries) SetSandboxTCPPublicPort(ctx context.Context, db DBTX, arg SetS
 		&i.TcpPublicPort,
 	)
 	return i, err
+}
+
+const setSandboxToolVersionProgress = `-- name: SetSandboxToolVersionProgress :execrows
+UPDATE sandbox_tool_versions SET progress=$1::jsonb, updated_at=now()
+ WHERE id=$2::text::uuid
+`
+
+type SetSandboxToolVersionProgressParams struct {
+	Progress  []byte
+	VersionID string
+}
+
+// Publish records the version's source checkpoint once both rows exist.
+func (q *Queries) SetSandboxToolVersionProgress(ctx context.Context, db DBTX, arg SetSandboxToolVersionProgressParams) (int64, error) {
+	result, err := db.Exec(ctx, setSandboxToolVersionProgress, arg.Progress, arg.VersionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const settleCapturedEmailDeliveries = `-- name: SettleCapturedEmailDeliveries :many
