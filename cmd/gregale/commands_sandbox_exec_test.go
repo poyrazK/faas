@@ -519,3 +519,35 @@ func TestSandboxSessionLogsLegacyWaitFallback(t *testing.T) {
 		t.Fatalf("follow returned %d: %s %s", code, stdout, stderr)
 	}
 }
+
+// When other followers hold every command wait, a follow polls instead of
+// failing.
+func TestSandboxSessionLogsBusyWaitFallback(t *testing.T) {
+	var mu sync.Mutex
+	var polls int
+	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if sandboxCommandRoute(t, w, r, "busy-session") {
+			return
+		}
+		polls++
+		q := r.URL.Query()
+		if polls == 1 {
+			if q.Get("wait_for") != "output" {
+				t.Errorf("missing initial wait: %v", q)
+			}
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"type":"about:blank","title":"Too Many Requests","status":429,"code":"sandbox_busy","detail":"the session already has 8 command waits"}`))
+			return
+		}
+		if q.Has("wait_for") || q.Has("wait_ms") {
+			t.Errorf("busy follow kept waiting: %v", q)
+		}
+		_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: commandHandle, ExitCode: new(int)}, Stdout: []byte("done\n"), StdoutOffset: 5})
+	})
+	if code := main.Run([]string{"sandbox", "session", "logs", commandSandboxID, commandHandle, "--follow"}); code != 0 || stdout.String() != "done\n" {
+		t.Fatalf("follow returned %d: %s %s", code, stdout, stderr)
+	}
+}

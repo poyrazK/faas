@@ -158,6 +158,13 @@ func readSandboxLogs(ctx context.Context, session *sandboxSessionConnection, han
 	wait := opts.follow
 	for {
 		out, err := session.readOutput(ctx, handle, opts.stdoutOffset, opts.stderrOffset, wait)
+		var apiErr *api.APIError
+		if err != nil && wait && errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxBusy {
+			// The session's command waits are all taken by other followers.
+			// Poll for the rest of this follow instead of failing it.
+			wait = false
+			continue
+		}
 		if err != nil {
 			return 1, err
 		}
