@@ -57,3 +57,7 @@ func (h tenantPlansHost) SetTenantRequestBudget(ctx context.Context, acct state.
 func (h tenantPlansHost) Audit(ctx context.Context, event, accountID string, fields map[string]any) {
 	h.s.audit.Emit(ctx, event, &accountID, fields)
 }
+
+func (h tenantPlansHost) FlagsNamingTenantPlan(ctx context.Context, accountID, plan string) ([]string, bool) {
+	return h.s.flagRulesNamingTenantPlan(ctx, accountID, plan, api.FlagsTenantPlanRenameListed)
+}

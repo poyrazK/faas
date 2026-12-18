@@ -27360,6 +27360,7 @@
       "decided_at",
       "decided_by_account_id",
       "decided_by_principal",
+      "applied_at",
       "decision_comment",
       "deployment_id",
       "environment_id",
@@ -27369,7 +27370,9 @@
       "kind",
       "project_id",
       "requested_by_account_id",
+      "request_fingerprint",
       "requested_by_principal",
+      "rollback_deployment_id",
       "state",
       "summary"
     ],

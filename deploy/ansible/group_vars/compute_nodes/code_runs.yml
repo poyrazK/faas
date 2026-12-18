@@ -1,0 +1,15 @@
+# Code runs preview on production compute (ADR-171 amendments 1, 2, 4).
+#
+# Turn on only after the release-mode template-clones evidence for the
+# release being rolled out passes (docs/ops/run-release-preflight.md, "Code-runs
+# preview gate") and with the owner's approval. Set together with
+# group_vars/control_plane/code_runs.yml. Converging restarts schedd, imaged and
+# (with a template account) vmmd on every compute node.
+faas_code_runs_enabled: true
+# The dedicated active Scale platform account that owns template captures.
+# Empty leaves templates off: every run cold boots.
+faas_execution_template_account_id: "022d0347-c6d2-4908-b583-dee2026873bf"  # code-runs template platform account (Scale, complimentary; created 2026-12-18)
+faas_execution_template_shapes:
+  - runtime: node24
+    memory_mb: 512
+    ephemeral_disk_mb: 512
