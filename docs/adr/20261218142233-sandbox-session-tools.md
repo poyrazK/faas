@@ -1,0 +1,139 @@
+# ADR-20261218142233 · Publish a sandbox session as a versioned tool
+
+- **Status:** proposed (owner decisions, 2026-12-18)
+- **Date:** 2026-12-18
+- **Builds on:** ADR-20261209094558 (sandbox checkpoints; cold fallback keeps the captured drive1), ADR-20261206154100 (disposable sandbox jobs), ADR-20261122132055 (forks: a restore gets a new identity), ADR-20261127191645 (MCP tool contract gate), ADR-20261128135329 (MCP tool safety scan), ADR-20261113100001 (scoped tool grants), ADR-20261208174206 (credential brokering).
+- **Amends (when accepted):** ADR-20261209094558 §1.1 (a checkpoint may be owned by a tool version: hidden from the account's checkpoint list, count and names) and §1.4 (a start may ask for the disk only).
+
+## Context
+
+An agent writes a script in a sandbox session, installs what it needs and gets it working. Today the work ends with the session. To reuse it, the agent must build an MCP server project, deploy it and publish it through the tool registry (ADR-20261112210001). That is a different program, a build, and an app that scales to zero but still exists between calls.
+
+The session already holds everything a call needs: the interpreter, the packages and the script. Main also has the pieces to run it again on demand: checkpoints keep a session's disk until deleted, a checkpoint whose memory cannot restore cold-boots its captured drive1, sessions start from a checkpoint in a few hundred milliseconds, and the guest runs commands with bounded output.
+
+## Decision
+
+Owner's choices, 2026-12-18:
+
+1. **Freeze the disk only.** A version keeps the session's root filesystem and workspace, never its memory. A clean session is cold-booted from that disk, and its idle state is checkpointed as the version's **ready checkpoint**. Calls restore the ready checkpoint.
+2. **The publisher sets the price** through the existing MCP seller billing (slice 5).
+3. **Private by default.** Only the publishing account can call a tool; others need an exact owner grant (`pkg/toolgrant`, slice 3).
+4. **JSON in, JSON out.** The input is the script's stdin and `/workspace/.gregale/input.json`. The result is the JSON object on stdout, or `/workspace/.gregale/output.json` when the script writes it. Files under `/workspace/.gregale/out/` come back as signed links (slice 2).
+
+Nothing runs between calls: a call is one session started from the ready checkpoint and closed when the command ends.
+
+### 1. Model
+
+- A **sandbox tool** is an account-owned name (`^[a-z][a-z0-9_-]{0,62}$`, unique per account among live tools).
+- A **version** is immutable once ready: `n` (1, 2, …), `state` (`publishing`, `ready`, `failed`), the frozen disk (its ready checkpoint), `command` (argv), `description`, `input_schema`, optional `output_schema`, `examples`, `timeout_sec`, the source session's shape (preset, RAM, vCPU, network mode, egress), and `error {code, message}` when failed.
+- A tool's newest ready version is `latest`. A call may pin `name@n`.
+- Secrets are never part of a version. A tool that needs one names secret groups or brokered credentials at publish (slice 2); the checkpoint refuses session env as ADR-20261209094558 §1.2 already does.
+
+### 2. API (slice 1)
+
+- `POST /v1/sandbox-tools {sandbox_id, name, command | entrypoint, description, input_schema, output_schema?, examples[{name, input}], timeout_sec?}` answers `202` with the tool and the new version, `state: "publishing"`. A tool of that name gets its next version; otherwise the tool is created.
+  - `entrypoint` is a path relative to `/workspace`. Its interpreter comes from its extension: `.py` → `python3`, `.js`/`.mjs` → `node`, `.ts` → `bun`, `.sh` → `sh`. Any other file needs an explicit `command`.
+  - Refusals: `sandbox_tool_invalid` (422, the field and why), `sandbox_not_checkpointable` (409), `sandbox_tool_publishing` (409: the tool's previous version is still publishing), `sandbox_tool_unsafe` (422: the safety scan's finding), `agent_limit_exceeded` (`SandboxToolsMax`, `SandboxToolVersionsMax`), `sandbox_unsupported` (`FAAS_SANDBOX_TOOLS` or `FAAS_SANDBOX_CHECKPOINTS` off).
+- `GET /v1/sandbox-tools` lists the account's tools with their latest ready version.
+- `GET /v1/sandbox-tools/{name}` returns the tool and its versions, newest first.
+- `GET /v1/sandbox-tools/{name}/versions/{n}` returns one version, with each example's outcome.
+- `DELETE /v1/sandbox-tools/{name}` deletes the tool and all its versions. Their checkpoints are deleted and swept as any checkpoint is.
+
+### 3. Checks at publish (apid, before anything is recorded)
+
+- `input_schema` and `output_schema` compile as JSON Schema 2020-12 (`santhosh-tekuri/jsonschema/v6`). The input schema's root is `type: object`, as MCP requires. Each is at most `SandboxToolSchemaMaxBytes`.
+- One to `SandboxToolExamplesMax` examples. Each input validates against the input schema and is at most `SandboxToolInputMaxBytes`.
+- The name, description and both schemas pass the MCP tool safety scan (`pkg/mcptoolscan`) as a listing does.
+- `timeout_sec` is 1 to the plan's `SandboxExecTimeoutMaxSec`; it defaults to `SandboxToolTimeoutDefaultSec`.
+
+### 4. Publish pipeline (apid worker, one leased step at a time)
+
+Each step is recorded on the version before the next starts, so a worker that restarts resumes it.
+
+1. **source_checkpoint:** a checkpoint of the source session (ADR-20261209094558 §1.3), owned by the version.
+2. **clean_boot:** once that checkpoint is ready, a session from it with **disk only** (§5). It boots the captured drive1 with no memory: no process, no shell history in memory, no variable of the agent's survives. The source checkpoint is deleted once this session is ready.
+3. **ready_checkpoint:** a checkpoint of the clean session while idle, owned by the version. The clean session closes once the checkpoint is ready.
+4. **examples:** for each example, a session from the ready checkpoint (a normal memory restore, exactly as a call starts), the input written to `/workspace/.gregale/input.json`, the command run with that file as stdin and the version's timeout. It passes when the command exits 0 and its result (§6) is a JSON object that matches `output_schema` when one is given. The session closes after each example.
+5. **ready:** every example passed. The version is `ready` and becomes `latest`.
+
+Any failure fails the version with a stable `error.code` (`source_checkpoint_failed`, `clean_boot_failed`, `ready_checkpoint_failed`, `example_failed`, `publish_timeout`) and the failing example's exit code and up to `SandboxToolExampleLogMaxBytes` of its stderr. Every session the pipeline started is closed and every checkpoint it owns is deleted. A version that is not ready within `SandboxToolPublishSec` fails with `publish_timeout`.
+
+The pipeline's sessions and checkpoints are the account's, billed as sandbox time and storage as any other, and counted against the account's queued-session limit. They are labelled `gregale.tool=<name>` and `gregale.tool_version=<n>`.
+
+### 5. Disk-only starts
+
+A session from a checkpoint may ask for its disk only (`sandbox_sessions.checkpoint_disk_only`, set only by the publish pipeline in this slice):
+
+- agentd sends `SandboxRunResume{fork: true, disk_only: true}` (new field 9).
+- vmmd and fcvm skip the memory restore and cold-boot the capture's drive1 (`sandboxColdLayerKey`), the path ADR-20261209094558 §1.4 already takes when a restore fails.
+- **Old nodes.** A node from before this change ignores the field and restores the memory. agentd checks the start: a disk-only session that reports `WAKE_RESTORE` is closed at once with outcome `unsupported_node`, which fails the version with `clean_boot_failed`. Memory therefore never reaches a version, whatever the release mix.
+
+### 6. Calls (slice 2)
+
+`POST /v1/sandbox-tools/{name}[@n]/calls {input}`, the `gregale sandbox tool call` command and the MCP tool:
+
+1. The input is validated against the version's schema (`sandbox_tool_input_invalid`, 422, with the schema error's path).
+2. A session starts from the ready checkpoint (a fork restore: new identity and reseeded entropy, invariant 5).
+3. The input is written and the command is run as in §4.4.
+4. The result is `/workspace/.gregale/output.json` if the script wrote it, else stdout parsed as one JSON object. A non-zero exit, a timeout, output that is not a JSON object, or output that fails `output_schema` is an MCP tool error (`isError: true`) with the exit code and the stderr tail; the platform's own failures are JSON-RPC errors.
+5. The session closes. Each call records a receipt (`pkg/toolinvocation`), so a lost reply is not run twice.
+
+### 7. Discovery and access (slice 3)
+
+- A `tools` toolset in the Gregale MCP: `sandbox_tool_publish`, `sandbox_tool_search`, `sandbox_tool_describe`, `sandbox_tool_call`.
+- Every sandbox tool the caller may call is also listed in `tools/list` under its own name (`<name>` for the caller's own, `<owner-slug>.<name>` for granted ones), with `notifications/tools/list_changed` when versions or grants change.
+- Other accounts and API keys call a tool only with an exact owner grant (`pkg/toolgrant`): tool, version range, expiry.
+
+### 8. Fast starts (slice 4)
+
+A call already restores memory: the ready checkpoint is a booted, idle guest. Slice 4 keeps that checkpoint cached on the nodes most likely to serve it, and measures `sandbox_tool_call_start_seconds` against the checkpoint start's p95.
+
+### 9. Price (slice 5)
+
+The publisher sets a per-call price through the MCP seller billing (listing, consumers, per-tool price, seller stats). The publisher's account pays the sandbox time of calls, as a seller pays for the app that serves its MCP server. A call from the publisher's own account is not charged a price.
+
+### 10. Limits (`pkg/api/limits.go`)
+
+| | Free | Hobby | Pro | Scale |
+|---|---|---|---|---|
+| `SandboxToolsMax` | 0 | 5 | 50 | 200 |
+| `SandboxToolVersionsMax` (live, per tool) | 0 | 5 | 20 | 50 |
+
+`SandboxToolExamplesMax` 5, `SandboxToolSchemaMaxBytes` 64 KiB, `SandboxToolInputMaxBytes` 256 KiB, `SandboxToolOutputMaxBytes` 1 MiB, `SandboxToolTimeoutDefaultSec` 60, `SandboxToolPublishSec` 1800, `SandboxToolExampleLogMaxBytes` 4 KiB.
+
+A version's ready checkpoint does not count toward `SandboxCheckpointsMax`; it is billed as checkpoint storage (GB-month).
+
+### 11. Schema (expand only)
+
+- `sandbox_tools (id, account_id, name, created_at, deleted_at)`, unique `(account_id, name)` among live rows.
+- `sandbox_tool_versions (id, tool_id, account_id, n, state, step, source_session_id, source_checkpoint_id, clean_session_id, ready_checkpoint_id, example_session_id, example_index, command, description, input_schema, output_schema, examples, example_results, timeout_sec, error_code, error_message, lease_token, lease_expires_at, next_step_at, created_at, ready_at)`, CHECKs on `state` and `step`.
+- `sandbox_checkpoints.tool_version_id` (nullable): set for checkpoints a version owns. The account's checkpoint list, count and name uniqueness skip them.
+- `sandbox_sessions.checkpoint_disk_only boolean NOT NULL DEFAULT false`.
+
+The previous release never writes the new columns, so it runs beside this one.
+
+### Metrics
+
+`sandbox_tool_publishes_total{outcome}` (`ready`, or the failure code), `sandbox_tool_publish_seconds`.
+
+## Slices
+
+1. Publish: checks, pipeline, disk-only starts, `GET`/`DELETE`, CLI `gregale sandbox tool publish|list|get|delete`. Dark behind `FAAS_SANDBOX_TOOLS`.
+2. Calls: API, CLI, receipts, output files.
+3. MCP toolset, dynamic `tools/list`, grants.
+4. Checkpoint cache warming and the start metric.
+5. Price and listing through MCP seller billing.
+
+## Consequences
+
+- An agent's working script becomes a tool without a server project, a build or a deployment, and nothing runs between calls.
+- A version costs one checkpoint's storage, and each call costs one short session's time.
+- Freezing the disk alone keeps the agent's memory out of every call. What the agent wrote to the disk ships: the docs say to keep secrets out of files and to use credential brokering.
+- A call starts no faster than a checkpoint start (a few hundred milliseconds), not the tens of milliseconds of a warm app.
+- The publish pipeline takes a capture, a cold boot, a second capture and one session per example: tens of seconds, reported per step.
+
+## Alternatives considered
+
+- **Restore the agent's session memory** (the source checkpoint as is): fastest to build and start, but every call would carry the agent's processes and anything held in memory.
+- **Add a `sandbox` kind to the tool registry's publications:** that registry's records are built around a deployment, its runtime catalog and protocol checks. A sandbox version has none of them; it reuses the registry's grants and receipts instead (slices 2–3).
+- **Workspace snapshot plus a template** (what jobs start from): it keeps `/workspace` only, so packages installed elsewhere in the root filesystem would be lost.
