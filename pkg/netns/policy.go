@@ -384,13 +384,21 @@ func (p *ServiceTCPHostPolicy) validate(masquerade netip.Prefix, overlays []stri
 type LocalUplink struct {
 	Iface  string
 	Prefix netip.Prefix
+	// Prefix6 is the link's IPv6 prefix when the gateway carries IPv6
+	// (ADR-20261213134629 amendment 2026-12-18); invalid renders none.
+	Prefix6 netip.Prefix
 }
 
 type AgentEgressRule struct {
 	PerVMHostIP netip.Addr
 	AgentIP     netip.Addr
-	AccountID   string
-	SandboxID   string
+	// PerVMHostIP6 and AgentIP6 are the VM's per-VM IPv6 host address and
+	// its IPv6 tunnel address, when it has IPv6 through the gateway
+	// (ADR-20261213134629 amendment 2026-12-18). Both or neither.
+	PerVMHostIP6 netip.Addr
+	AgentIP6     netip.Addr
+	AccountID    string
+	SandboxID    string
 }
 
 type StaticEgressRule struct {
@@ -670,14 +678,15 @@ func (h HostPolicy) Render() string {
 			panic(fmt.Sprintf("netns: HostPolicy.Render: StaticEgressRules has invalid PerVMHostIP for app=%s account=%s", r.AppID, r.AccountID))
 		}
 	}
-	if u := h.AgentGatewayUplink; u != nil && (u.Iface == "" || !u.Prefix.IsValid()) {
+	if u := h.AgentGatewayUplink; u != nil && (u.Iface == "" || !u.Prefix.IsValid() || (u.Prefix6.IsValid() && !u.Prefix6.Addr().Is6())) {
 		panic("netns: HostPolicy.Render: AgentGatewayUplink needs an interface and a prefix")
 	}
 	if len(h.AgentEgressRules) > 0 && h.AgentEgressIface == "" {
 		panic("netns: HostPolicy.Render: AgentEgressRules without AgentEgressIface")
 	}
 	for _, r := range h.AgentEgressRules {
-		if !r.PerVMHostIP.Is4() || !r.AgentIP.Is4() {
+		if !r.PerVMHostIP.Is4() || !r.AgentIP.Is4() || r.PerVMHostIP6.IsValid() != r.AgentIP6.IsValid() ||
+			(r.PerVMHostIP6.IsValid() && (!r.PerVMHostIP6.Is6() || !r.AgentIP6.Is6())) {
 			panic(fmt.Sprintf("netns: HostPolicy.Render: AgentEgressRules has an invalid address for sandbox=%s account=%s", r.SandboxID, r.AccountID))
 		}
 	}
@@ -768,6 +777,9 @@ func (h HostPolicy) Render() string {
 		b.WriteString("    type filter hook prerouting priority mangle; policy accept;\n")
 		for _, r := range h.AgentEgressRules {
 			fmt.Fprintf(&b, "    iifname %q ip saddr %s meta mark set meta mark | %#x\n", h.BridgeName, r.PerVMHostIP, AgentEgressRoutingMark)
+			if r.PerVMHostIP6.IsValid() {
+				fmt.Fprintf(&b, "    iifname %q ip6 saddr %s meta mark set meta mark | %#x\n", h.BridgeName, r.PerVMHostIP6, AgentEgressRoutingMark)
+			}
 		}
 		b.WriteString("  }\n")
 	}
@@ -937,11 +949,18 @@ func (h HostPolicy) Render() string {
 	for _, r := range h.AgentEgressRules {
 		fmt.Fprintf(&b, "    iifname %q ip saddr %s oifname %q accept\n", h.BridgeName, r.PerVMHostIP, h.AgentEgressIface)
 		fmt.Fprintf(&b, "    iifname %q ip saddr %s drop comment %q\n", h.BridgeName, r.PerVMHostIP, "faas agent egress only via the agent tunnel")
+		if r.PerVMHostIP6.IsValid() {
+			fmt.Fprintf(&b, "    iifname %q ip6 saddr %s oifname %q accept\n", h.BridgeName, r.PerVMHostIP6, h.AgentEgressIface)
+			fmt.Fprintf(&b, "    iifname %q ip6 saddr %s drop comment %q\n", h.BridgeName, r.PerVMHostIP6, "faas agent egress only via the agent tunnel")
+		}
 	}
 	// A node-placed agent gateway leaves from the node's address, after the
 	// deny block so it reaches no private range either.
 	if u := h.AgentGatewayUplink; u != nil {
 		fmt.Fprintf(&b, "    iifname %q ip saddr %s oifname %q accept comment %q\n", u.Iface, u.Prefix.Masked(), h.PublicIface, "faas agent gateway uplink")
+		if u.Prefix6.IsValid() {
+			fmt.Fprintf(&b, "    iifname %q ip6 saddr %s oifname %q accept comment %q\n", u.Iface, u.Prefix6.Masked(), h.PublicIface, "faas agent gateway uplink")
+		}
 	}
 	// Mega-PR-B Commit 2: per-overlay accept rules emitted AFTER the
 	// per-CIDR deny block and BEFORE the broad bridged-tenant allow.
@@ -1022,9 +1041,16 @@ func (h HostPolicy) Render() string {
 	for _, r := range h.AgentEgressRules {
 		fmt.Fprintf(&b, "    ip saddr %s oifname %q snat to %s     # account=%s sandbox=%s\n",
 			r.PerVMHostIP, h.AgentEgressIface, r.AgentIP, r.AccountID, r.SandboxID)
+		if r.PerVMHostIP6.IsValid() {
+			fmt.Fprintf(&b, "    ip6 saddr %s oifname %q snat ip6 to %s     # account=%s sandbox=%s\n",
+				r.PerVMHostIP6, h.AgentEgressIface, r.AgentIP6, r.AccountID, r.SandboxID)
+		}
 	}
 	if u := h.AgentGatewayUplink; u != nil {
 		fmt.Fprintf(&b, "    ip saddr %s oifname %q masquerade\n", u.Prefix.Masked(), h.PublicIface)
+		if u.Prefix6.IsValid() {
+			fmt.Fprintf(&b, "    ip6 saddr %s oifname %q masquerade\n", u.Prefix6.Masked(), h.PublicIface)
+		}
 	}
 	tenantOut := h.PublicIface
 	if h.TenantEgressIface != "" {

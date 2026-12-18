@@ -10412,6 +10412,18 @@ const (
 	// keep waiting for build disk before it fails with the disk-full error
 	// instead of being requeued (H83).
 	BuildDiskCapacityMaxWait = 15 * time.Minute
+	// BuildVMMInterruptionRetryDelay is how long builderd waits, after vmmd
+	// went away under a build (a release restart or a crash), before it
+	// stops any leftover builder VM and returns the build to the queue. It
+	// gives a restarting vmmd time to accept builds again, so the retry does
+	// not fail at spawn.
+	BuildVMMInterruptionRetryDelay = 30 * time.Second
+	// BuildVMMInterruptionMaxWait is how long after it was enqueued a build
+	// whose vmmd went away is still returned to the queue. Past it the build
+	// fails as a build infrastructure failure, so a vmmd that stays down, or
+	// a build that keeps taking vmmd down, cannot hold its deployment in
+	// "building".
+	BuildVMMInterruptionMaxWait = 15 * time.Minute
 	// SnapshotPrimeCapacityMaxWait is how long after its snapshot_prepare
 	// stage started a built deployment keeps waiting for a compute node with
 	// room for its first boot. Inside the window a node-budget refusal

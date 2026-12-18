@@ -640,6 +640,24 @@ UPDATE sandbox_sessions SET state='closed', outcome_code=sqlc.arg(outcome_code):
  WHERE created_by_key_id=sqlc.arg(key_id)::text::uuid AND state='queued'
 RETURNING id::text AS id, account_id::text AS account_id;
 
+-- name: CloseQueuedSandboxSessionsByAccount :many
+-- An operator closes every session of an account (the sandbox beta runbook):
+-- queued sessions have no VM yet, so apid closes them itself.
+UPDATE sandbox_sessions SET state='closed', outcome_code=sqlc.arg(outcome_code)::text,
+  outcome_message=sqlc.arg(outcome_message)::text, closed_at=now(), updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND state='queued'
+RETURNING id::text AS id, account_id::text AS account_id;
+
+-- name: RequestSandboxSessionsCloseByAccount :many
+-- The account's claimed sessions, paused ones included, are agentd's: apid
+-- asks for their close with the operator's reason; a session already asked is
+-- not returned again.
+UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF(sqlc.arg(outcome_code)::text, ''),
+  close_reason_message=NULLIF(sqlc.arg(outcome_message)::text, ''), updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND close_requested_at IS NULL
+ AND state IN ('starting','ready','frozen','pausing','paused','resuming')
+RETURNING id::text AS id, account_id::text AS account_id;
+
 -- name: RequestSandboxSessionsCloseByKey :many
 -- ADR-20261209153953 §2: the key's claimed sessions are agentd's, so apid
 -- asks for their close with the reason their end records (amendment 1); a

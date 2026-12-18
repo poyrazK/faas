@@ -39,6 +39,8 @@ export type { AccountRiskLink } from './models/AccountRiskLink.js';
 export type { AccountRiskResponse } from './models/AccountRiskResponse.js';
 export type { AccountRiskSignup } from './models/AccountRiskSignup.js';
 export type { AccountRiskStrike } from './models/AccountRiskStrike.js';
+export type { AccountSandboxCloseAction } from './models/AccountSandboxCloseAction.js';
+export type { AccountSandboxCloseResponse } from './models/AccountSandboxCloseResponse.js';
 export type { AccountSLOResponse } from './models/AccountSLOResponse.js';
 export type { AccountTraceInvocation } from './models/AccountTraceInvocation.js';
 export type { AccountTraceLookupError } from './models/AccountTraceLookupError.js';
