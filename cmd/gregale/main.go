@@ -1126,7 +1126,7 @@ func printLocalCommandHelpDetail(w io.Writer, command cliCommand, showAll bool) 
 	case "rollback":
 		_, _ = fmt.Fprintf(w, "%s\n\nUsage:\n  %s\n", command.Short, strings.TrimPrefix(rollbackUsage, "usage: "))
 		_, _ = fmt.Fprintf(w, "  %s\n", strings.TrimPrefix(rollbackCheckUsage, "usage: "))
-		_, _ = fmt.Fprintln(w, "  gregale rollback targets [<slug>|--app <slug>] [--json]")
+		_, _ = fmt.Fprintln(w, "  gregale release rollback target list [<slug>|--app <slug>] [--json]")
 		_, _ = fmt.Fprintln(w, "  gregale rollback protect [<slug>|--app <slug>] --to <deployment_id|vN> [--ttl 168h] [--json]")
 		_, _ = fmt.Fprintf(w, "  %s\n", strings.TrimPrefix(rollbackStatusUsage, "usage: "))
 		_, _ = fmt.Fprintln(w, "  gregale rollback cancel <slug> --operation UUID [--json]")

@@ -9441,7 +9441,7 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{
 			{Name: "targets", Short: "List production rollback targets, health evidence, protection and blockers",
 				Positionals: []string{"[<slug>]"}, FlagsAfterPositionals: true,
-				Examples: []string{"gregale rollback targets my-api"},
+				Examples: []string{"gregale release rollback target list my-api"},
 				Flags: []cliFlag{{Name: "app", Short: "app slug (defaults to the linked app)", Value: "SLUG"},
 					{Name: "cursor", Short: "continuation cursor from the previous page", Value: "TOKEN"},
 					{Name: "before-revision", Short: "list targets older than this revision", Value: "N"},

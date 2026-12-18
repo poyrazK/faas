@@ -199,15 +199,18 @@ type Querier interface {
 	// account admission lock as ordinary pull claims.
 	AgentPoolWorkerRoute(ctx context.Context, db DBTX, arg AgentPoolWorkerRouteParams) (pgtype.UUID, error)
 	AgentQueueCallByKey(ctx context.Context, db DBTX, arg AgentQueueCallByKeyParams) (AgentQueueCall, error)
-	AgentQueueCallUsage(ctx context.Context, db DBTX, accountID pgtype.UUID) (AgentQueueCallUsageRow, error)
 	AgentQueueClaimByID(ctx context.Context, db DBTX, arg AgentQueueClaimByIDParams) (AgentQueueCall, error)
+	AgentQueueDailyCalls(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error)
 	AgentQueueDepth(ctx context.Context, db DBTX, arg AgentQueueDepthParams) (AgentQueueDepthRow, error)
 	// ADR-20261214193800. Validate the live production endpoint and callback
 	// cutoff for both synchronous calls and resumed waiters.
 	// Replay a committed mutation against its original binding even after
 	// name reuse. The store still checks the full request hash and issuer.
-	// New calls and parked waiters resolve the requested name.
+	// A positive wait can finish immediately. Only next_attempt_at marks
+	// a parked call. Resumes and new calls resolve the requested name.
 	AgentQueueRoute(ctx context.Context, db DBTX, arg AgentQueueRouteParams) (AgentQueueRouteRow, error)
+	// Retried deliveries keep their slot until acknowledged, even across the daily cutoff.
+	AgentQueueWaiters(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error)
 	AgentResultCallByKey(ctx context.Context, db DBTX, arg AgentResultCallByKeyParams) (AgentResultCall, error)
 	AgentSharedWorkOutputs(ctx context.Context, db DBTX, arg AgentSharedWorkOutputsParams) ([]AgentSharedWorkOutputsRow, error)
 	// Check all receipts before dispatch, even when the new tool isn't a queue

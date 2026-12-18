@@ -204,6 +204,9 @@ func TestChatGPTPluginMCPServer(t *testing.T) {
 // outside the core toolset may appear only next to the "Diagnose and
 // recover" choice that adds it.
 func TestChatGPTPluginSkills(t *testing.T) {
+	// The local core catalog includes shared tools such as preview
+	// inspection. ToolsetOf also covers hosted-only tools such as uploads.
+	core := managementToolNames(t, mcpmanagement.ToolsetCore)
 	skills, err := filepath.Glob(filepath.Join(chatgptPluginDir, "skills", "*", "SKILL.md"))
 	if err != nil || len(skills) == 0 {
 		t.Fatalf("no skills found: %v", err)
@@ -229,7 +232,7 @@ func TestChatGPTPluginSkills(t *testing.T) {
 				continue
 			}
 			for _, name := range mcpToolNameRE.FindAllString(block, -1) {
-				if set, _ := mcpmanagement.ToolsetOf(name); set != mcpmanagement.ToolsetCore {
+				if set, _ := mcpmanagement.ToolsetOf(name); !core[name] && set != mcpmanagement.ToolsetCore {
 					t.Errorf("%s: %s is not a core tool; name the \"Diagnose and recover\" choice in the same item (in %q)", path, name, block)
 				}
 			}

@@ -39,6 +39,8 @@ func loadResultCall(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sqlc
 	if err != nil || len(raw) > 4096 {
 		return call, ErrInvalidArgument
 	}
+	// AgentQueueRoute matches this digest against routing and uuid_send(b.id)
+	// before we verify the caller's actual request here.
 	hash := sha256.Sum256(append(raw, r.BindingID.Bytes[:]...))
 	call, err = resultCallByKey(ctx, tx, in)
 	if err == nil {
@@ -53,7 +55,9 @@ func loadResultCall(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sqlc
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return call, err
 	}
-	if in.ResumeID != "" {
+	// A receipt swept between route lookup and row lock cannot authorize
+	// a new mutation against a queue chosen by the old receipt.
+	if in.ResumeID != "" || r.ReceiptReplay {
 		return call, ErrNotFound
 	}
 	q := sqlc.New()
@@ -159,7 +163,11 @@ func cancelAgentWork(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sql
 func saveResultCall(ctx context.Context, tx pgx.Tx, call sqlc.AgentResultCall, out AgentQueueResult, now time.Time) error {
 	p := sqlc.SaveAgentResultCallParams{ID: call.ID}
 	if out.Status == "waiting" {
-		p.NextAttemptAt = agentQueueTime(minQueueTime(now.Add(3*time.Second), call.WaitUntil.Time))
+		next, err := nextAgentQueueWait(ctx, tx, call.AccountID, call.NextAttemptAt.Valid, now, call.WaitUntil.Time)
+		if err != nil {
+			return err
+		}
+		p.NextAttemptAt = next
 	} else {
 		raw, err := json.Marshal(out)
 		if err != nil {

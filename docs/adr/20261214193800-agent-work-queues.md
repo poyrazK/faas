@@ -42,15 +42,19 @@ attempt.
 For a legacy message with no binding ID, match the current receipt and
 attempt to the hosted claim using the indexed lease fingerprint. Charge
 the live lease to that claim's binding across a rename. Native receipts
-without a hosted claim continue to use the queue name. When a synchronous
-queue mutation has a receipt, a retry resolves the original binding by
-thread, operation and call ID. Check the original request hash and issuer
-before returning the receipt, even if a different queue now uses the old
-name. Parked calls still require the name to match their binding.
+without a hosted claim continue to use the queue name.
 
-A positive wait creates a durable pending call if the queue is empty or
-at capacity. The existing callback loop takes due waiters with skip-locked
-selection and a short retry lease. No open database connection or running
+Look up synchronous receipts in both call tables by endpoint, thread,
+operation and call ID. Queue receipts record their binding ID directly.
+Result receipts identify it through the digest of the stored routing
+bytes and binding UUID. Check the incoming request hash and issuer before
+returning either receipt, even if a different queue now uses the old name.
+
+A positive wait sets a deadline. Check the shared waiter limit under the
+account lock only when a claim or result wait needs to park. A scheduled
+retry identifies a parked call, which still requires the name to match
+its binding. The callback loop takes due waiters with skip-locked selection
+and a short retry lease. No open database connection or running
 agent is needed between checks. It publishes a normal tool result using
 the original RAP ID and acknowledges delivery after the append. A lost
 acknowledgement reuses the same message key. The callback loop also

@@ -455,20 +455,25 @@ consumes a worker-pool attempt.
 
 - A claim takes one due job. Without `wait_seconds` it returns `empty`
   immediately when no job or slot is available. Set `wait_seconds` to an
-  integer up to 3,600 to park the thread. The original tool call receives
-  its result when a job is leased or `timeout` when the wait expires.
+  integer up to 3,600 to allow the thread to park. A claim or result wait
+  that can finish immediately still succeeds when all 128 waiting slots
+  are in use. A parked claim returns a job when one becomes available or
+  `timeout` when the wait expires.
   A background worker checks periodically, so wake-ups can take a few
   seconds. No model polling is needed. A claim handles one job. Make a new
   claim to get the next one.
 - After a queue rename, use the new name to settle existing claims, read
   results and start new dependency file imports. A live hosted lease still
   counts against the original queue’s concurrency limit, even for an older
-  message addressed only by name. If a reply was lost after Gregale accepted
-  an enqueue, completion or import, retry with the original call ID and
-  arguments, including the old name.
-  The original binding must still be enabled. If the old name disappears
-  or points to another binding, parked claims and result waits receive an
-  unavailable response. Start a new call with the new name.
+  message addressed only by name.
+- To recover a lost reply for an accepted enqueue, completion, cancellation,
+  replay or import, retry with the original call ID and arguments, including
+  the old name. This also works for a claim or result wait that finished
+  immediately with `wait_seconds` set. The original binding must still be
+  enabled and a claimed job must still have a live lease.
+- If the old name disappears or points to another binding, parked claims
+  and result waits receive an unavailable response. Start a new call with
+  the new name.
 - Visibility defaults to 30 seconds. Only the claiming thread can extend,
   complete or retry its live claim. If the worker stops, native queue
   recovery can redeliver the job under a new claim ID. Delivery is at least
