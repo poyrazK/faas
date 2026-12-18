@@ -148,6 +148,8 @@ func (s *server) firstGitRecoveryActions(r *http.Request, acct state.Account, p 
 		return
 	}
 	if _, problem := appaccess.AuthorizeRoute(r, s.store, nil, acct, app, "POST /v1/apps/{slug}/deployments/source-ref"); problem != nil {
+		// This caller cannot deploy production, and a stage may already exist.
+		withhold("", nil)
 		return
 	}
 	dep, problem := s.firstGitProductionDeployment(ctx, p, app)

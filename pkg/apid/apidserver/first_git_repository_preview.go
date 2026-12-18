@@ -76,7 +76,8 @@ func (s *server) repositoryPreviewResponseProof(ctx context.Context, acct state.
 	}
 	var stages state.StageState
 	if json.Unmarshal(saved.StageState, &stages) != nil || stages.PreviewVerification == nil ||
-		!stages.PreviewVerification.Matches(app.Slug, dep.CommitSHA, dep.ID) {
+		!stages.PreviewVerification.Matches(app.Slug, dep.CommitSHA, dep.ID) ||
+		stages.PreviewVerification.CheckedPath != out.CheckPath || out.Verified && !stages.PreviewVerification.Verified {
 		return api.ErrSourceRefStale("the selected repository preview changed before its check could be saved")
 	}
 	out.Proof = stages.PreviewVerification

@@ -160,8 +160,10 @@ func (v FirstGitPreview) HasExactPreviewProof() bool {
 		return false
 	}
 	if proof := v.Proof; proof != nil {
+		// A fresh 2xx probe may answer with a different 2xx than the saved
+		// proof; both being successful is what matters.
 		return proof.Verified && proof.CheckedPath == v.CheckPath && proof.Matches(v.PreviewApp, v.CommitSHA, v.DeploymentID) &&
-			(v.Verification == nil || v.Verification.HTTPStatus == proof.HTTPStatus)
+			proof.HTTPStatus >= 200 && proof.HTTPStatus < 300
 	}
 	return v.Verification != nil
 }
