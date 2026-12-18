@@ -95,9 +95,9 @@ func TestWebSearchProviderCooldown(t *testing.T) {
 		minDelay, maxDelay time.Duration
 		stallCircuit       bool
 	}{
-		{"seconds", 429, "60", time.Minute, time.Minute, true},
+		{"seconds", 429, "60", 59 * time.Second, time.Minute, true},
 		{"date", 503, "", 55 * time.Second, time.Minute, false},
-		{"bounded", 429, "7200", maxProviderCooldown, maxProviderCooldown, false},
+		{"bounded", 429, "7200", maxProviderCooldown - time.Second, maxProviderCooldown, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tool, store, resolver := searchFixture(t, false, func(*http.Request) (*http.Response, error) {
@@ -288,24 +288,24 @@ func TestWebSearchLeaseAfterAdmission(t *testing.T) {
 	}
 }
 
-func testSearchStaleCooldown(t *testing.T, backend ProviderCooldownBackend, id string) {
+func testSearchStaleCooldown(t *testing.T, backend ProviderCooldownBackend, id string, current, stale int64) {
 	t.Helper()
 	ctx := t.Context()
-	if err := backend.RecordProviderCooldown(ctx, id, 2, time.Minute); err != nil {
+	if err := backend.RecordProviderCooldown(ctx, id, current, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	check := func() {
 		t.Helper()
-		d, err := backend.AllowProviderRequest(ctx, id, 2)
+		d, err := backend.AllowProviderRequest(ctx, id, current)
 		if err != nil || d.Allowed || d.RetryAfter < 50*time.Second {
 			t.Fatalf("newer cooldown lost: %+v err=%v", d, err)
 		}
 	}
-	if d, err := backend.AllowProviderRequest(ctx, id, 1); err == nil || d.Allowed {
+	if d, err := backend.AllowProviderRequest(ctx, id, stale); err == nil || d.Allowed {
 		t.Fatalf("stale dispatch gate=%+v err=%v", d, err)
 	}
 	check()
-	if err := backend.RecordProviderCooldown(ctx, id, 1, time.Second); err == nil {
+	if err := backend.RecordProviderCooldown(ctx, id, stale, time.Second); err == nil {
 		t.Error("accepted stale provider response")
 	}
 	check()
@@ -321,7 +321,7 @@ func TestWebSearchStaleCooldown(t *testing.T) {
 	if err := backend.Release(t.Context(), s.IntegrationID, d.LeaseID); err != nil {
 		t.Fatal(err)
 	}
-	testSearchStaleCooldown(t, backend, s.IntegrationID)
+	testSearchStaleCooldown(t, backend, s.IntegrationID, 2, 1)
 }
 
 func TestWebSearchFallbackRetryGuidance(t *testing.T) {
@@ -397,5 +397,25 @@ func TestWebSearchFallbackRetryGuidance(t *testing.T) {
 				t.Fatalf("incorrect retry guidance: %s", msg)
 			}
 		})
+	}
+}
+
+func TestWebSearchRetryExpiresWhileFallbackRuns(t *testing.T) {
+	tool, store, resolver := searchFixture(t, true, func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "api.search.brave.com" {
+			resp := searchReply(http.StatusTooManyRequests, "")
+			resp.Header.Set("Retry-After", "1")
+			return resp, nil
+		}
+		time.Sleep(1050 * time.Millisecond)
+		return searchReply(http.StatusServiceUnavailable, ""), nil
+	})
+	i := resolver[secondSearchID]
+	i.RequestTimeout = 3 * time.Second
+	resolver[secondSearchID] = i
+	msg, failed, err := tool.Call(t.Context(), capabilityTestRun, []byte(`{"query":"weather"}`))
+	var reply map[string]any
+	if err != nil || !failed || json.Unmarshal([]byte(msg), &reply) != nil || reply["reason"] != "provider_rate_limit" || reply["fallback_reason"] != "transient" || reply["retry_after_seconds"] != nil || len(store.search.attempts) != 2 {
+		t.Fatalf("expired retry hint: %s err=%v attempts=%v", msg, err, store.search.attempts)
 	}
 }

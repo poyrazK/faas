@@ -137,7 +137,11 @@ func Parse(raw json.RawMessage) (*Policy, error) {
 }
 
 func validDomain(d string) bool {
-	if len(d) > 253 || !strings.Contains(d, ".") || net.ParseIP(d) != nil {
+	return strings.Contains(d, ".") && net.ParseIP(d) == nil && validDNSName(d)
+}
+
+func validDNSName(d string) bool {
+	if len(d) > 253 {
 		return false
 	}
 	for _, label := range strings.Split(d, ".") {

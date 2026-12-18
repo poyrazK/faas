@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 
@@ -52,7 +53,7 @@ func cmdAddSearch(args []string) int {
 	if parseInterspersed(fs, args) != nil || fs.NArg() != 0 {
 		return printErr("Invalid arguments", errors.New("usage: gregale add search --provider PROVIDER [--endpoint URL] [--key-stdin]"))
 	}
-	req, key, err := s.prepare()
+	req, err := s.prepare()
 	if err != nil {
 		return printErr("Invalid search configuration", err)
 	}
@@ -60,7 +61,7 @@ func cmdAddSearch(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	binding, err := s.apply(context.Background(), client, req, key)
+	binding, err := s.apply(context.Background(), client, req)
 	if err != nil {
 		return printErr("Search setup failed", err)
 	}
@@ -76,55 +77,64 @@ func cmdAddSearch(args []string) int {
 	return jsonOut(writeJSON(policy))
 }
 
-func (s searchSetup) prepare() (api.CreateOutboundIntegrationRequest, string, error) {
+func (s searchSetup) prepare() (api.CreateOutboundIntegrationRequest, error) {
 	var req api.CreateOutboundIntegrationRequest
 	origin, path, err := agentsearch.Route(s.provider, s.endpoint)
 	if err != nil {
-		return req, "", err
+		return req, err
 	}
 	if s.daily < 1 || s.daily > api.MaxOutboundRequestsPerDay {
-		return req, "", errors.New("invalid --daily-limit")
+		return req, errors.New("invalid --daily-limit")
 	}
 	if s.keyStdin && (s.keyEnv != "" || s.keyFile != "") || s.keyEnv != "" && s.keyFile != "" {
-		return req, "", errors.New("use only one key source")
+		return req, errors.New("use only one key source")
 	}
 	name := "search-" + s.provider
 	if s.name != "" {
 		if !addBucketNameRE.MatchString(s.name) || strings.HasSuffix(s.name, "-") {
-			return req, "", errors.New("invalid --name suffix")
+			return req, errors.New("invalid --name suffix")
 		}
 		name += "-" + s.name
 		if len(name) > 63 {
-			return req, "", errors.New("integration name including the search provider prefix exceeds 63 characters")
+			return req, errors.New("integration name including the search provider prefix exceeds 63 characters")
 		}
+	}
+	req = api.CreateOutboundIntegrationRequest{Name: name, Origin: origin, AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{path}, DailyRequestLimit: &s.daily}
+	return req, nil
+}
+
+// A configured integration needs no local credential unless the caller
+// explicitly selected a key source for rotation.
+func (s searchSetup) credential(configured bool) (string, error) {
+	if configured && !s.explicitKey() {
+		return "", nil
 	}
 	defaultEnv := map[string]string{agentsearch.Brave: "BRAVE_API_KEY", agentsearch.Tavily: "TAVILY_API_KEY", agentsearch.Exa: "EXA_API_KEY"}[s.provider]
 	key, err := readAIProviderKey(s.provider, defaultEnv, s.keyEnv, s.keyStdin, s.keyFile, !s.explicitKey())
 	if err != nil {
-		return req, "", err
+		return "", err
 	}
 	if key != "" {
 		key = strings.TrimPrefix(key, "Bearer ")
 		if key == "" || strings.IndexFunc(key, func(c rune) bool { return c < 33 || c > 126 }) >= 0 {
-			return req, "", errors.New("invalid search key")
+			return "", errors.New("invalid search key")
 		}
 		key = "Bearer " + key
 		if len(key) > outbound.ManagedAuthorizationMaxBytes {
-			return req, "", fmt.Errorf("search key exceeds %d bytes", outbound.ManagedAuthorizationMaxBytes-len("Bearer "))
+			return "", fmt.Errorf("search key exceeds %d bytes", outbound.ManagedAuthorizationMaxBytes-len("Bearer "))
 		}
 		// Match the API client's encoding before creating an integration.
 		body, err := json.Marshal(api.PutOutboundCredentialRequest{Authorization: key})
 		if err != nil || len(body) > api.MaxOutboundCredentialRequestBytes {
-			return req, "", errors.New("encoded search credential exceeds the API request limit")
+			return "", errors.New("encoded search credential exceeds the API request limit")
 		}
 	}
-	req = api.CreateOutboundIntegrationRequest{Name: name, Origin: origin, AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{path}, DailyRequestLimit: &s.daily}
-	return req, key, nil
+	return key, nil
 }
 
 // Re-running after a partial create can install a missing key. Never rotate
 // an existing key implicitly or reuse an integration with a different origin.
-func (s searchSetup) apply(ctx context.Context, c *api.Client, req api.CreateOutboundIntegrationRequest, key string) (agentsearch.Binding, error) {
+func (s searchSetup) apply(ctx context.Context, c *api.Client, req api.CreateOutboundIntegrationRequest) (agentsearch.Binding, error) {
 	b := agentsearch.Binding{Provider: s.provider}
 	offers, err := c.ListOutboundIntegrationOffers(ctx)
 	if err != nil {
@@ -137,8 +147,11 @@ func (s searchSetup) apply(ctx context.Context, c *api.Client, req api.CreateOut
 			break
 		}
 	}
-	// An existing sealed key is sufficient to print the policy. A new or
-	// incomplete hosted/custom integration still needs a key before creation.
+	// Validate any key we will use before creating the integration.
+	key, err := s.credential(offer.CredentialConfigured)
+	if err != nil {
+		return b, err
+	}
 	if !offer.CredentialConfigured && key == "" && s.provider != agentsearch.SearXNG {
 		return b, errors.New("a search key is required, set the provider key or pass --key-env, --key-stdin or --key-file")
 	}
@@ -156,8 +169,16 @@ func (s searchSetup) apply(ctx context.Context, c *api.Client, req api.CreateOut
 	}
 	b.IntegrationID = offer.ID
 	b.Anonymous = s.provider == agentsearch.SearXNG && !offer.CredentialConfigured && key == ""
-	if key != "" && (!offer.CredentialConfigured || s.explicitKey()) {
-		if err := c.PutOutboundCredential(ctx, offer.ID, key); err != nil {
+	if key != "" {
+		write := c.CreateOutboundCredential
+		if s.explicitKey() && offer.CredentialConfigured {
+			write = c.PutOutboundCredential
+		}
+		if err := write(ctx, offer.ID, key); err != nil {
+			var problem *api.APIError
+			if errors.As(err, &problem) && problem.Problem.Status == http.StatusPreconditionFailed {
+				return b, errors.New("a credential was installed during setup, rerun without key flags to use it")
+			}
 			return b, errors.New("credential could not be stored, rerun with the same name to finish setup")
 		}
 	}

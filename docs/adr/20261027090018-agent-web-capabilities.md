@@ -163,7 +163,9 @@ Search has no dependency on direct fetching. It does not open the returned URLs.
 - The CLI switch `GREGALE_EXPERIMENTAL_WEB_SEARCH=1` adds the setup command
   to CLI dispatch and discovery. It uses the existing outbound integration
   endpoints. The CLI switch alone can provision a generic integration,
-  but cannot grant an agent access.
+  but cannot grant an agent access. Upgrade all apid instances before
+  enabling the experimental CLI. The new CLI relies on the server honoring
+  `If-None-Match: *` for initial credential installation.
 - For an isolated test cell, restart outboundd with the switch first, then
   apid. To stop new provider requests, unset it on all outboundd instances
   and restart them, then disable admission on apid. In-flight calls may
@@ -204,9 +206,11 @@ created. Rerun setup with a valid key after a failed upload to finish it.
 Before creating an integration the CLI checks both the complete authorization
 value and the 10 KiB limit on the encoded credential request. For an existing
 integration with a stored key, omit the key flags to print the policy without
-a local key. This also retains authenticated
-SearXNG. An explicit key flag rotates the key. An ambient variable keeps the
-stored key. Use a different name for another origin or daily budget.
+a local key. The CLI skips ambient keys in that case, including malformed
+ones. This also retains authenticated SearXNG. An explicit key flag rotates
+an existing key. Initial uploads are conditional. If another setup installs
+a key first, apid returns HTTP 412 and keeps that key. Rerun without key
+flags to reuse it. Use a different name for another origin or daily budget.
 
 ### Agent policy
 
@@ -258,9 +262,11 @@ provider, omit `fallback`.
   across all users of that integration. Use separate integrations for
   independent agent quotas. Default CLI limit is 500 per day, subject to
   plan ceilings. Ordinary rate, concurrency, circuit and cooldown gates apply.
-  The admission lease starts after lock waits. Its remaining lifetime bounds
+  Search counts live leases and computes retry times using the database
+  clock after acquiring the admission lock. The new lease starts after lock waits. Its remaining lifetime bounds
   dispatch and reading the response. An expired grant cannot start a request.
-  Older policy revisions cannot clear or overwrite a newer cooldown.
+  A cooldown reset or write must match the currently stored policy revision.
+  Concurrent policy changes can commit in a different order from when they began.
   For HTTP 429 and 503 the gateway honors a valid `Retry-After` in seconds
   or HTTP-date form, up to the shared one-hour cooldown ceiling. The tool
   returns a JSON error for rate limits, daily quota, concurrency, cooldown,
@@ -273,7 +279,8 @@ provider, omit `fallback`.
   configured fallback. The gateway checks the lease again. Local limits,
   revocation, redirects, invalid bodies and transport errors do not trigger it.
   If both providers fail, retry guidance describes the primary because
-  each call starts there. An optional `fallback_reason` records the second
+  each call starts there. The delay reflects the time left after cleanup and
+  fallback. An elapsed delay is omitted. An optional `fallback_reason` records the second
   failure. Authorization and audit failures take precedence.
   No automatic retries, result cache or model-provider fallback.
 - The model supplies only `query` (1–512 Unicode code points, nonblank with
@@ -284,7 +291,8 @@ provider, omit `fallback`.
 - Each attempt has a 10-second deadline including up to 500 ms for cleanup.
   A malformed or oversized response (over 1 MiB) counts as a circuit failure.
   A null item or a missing, relative or malformed URL invalidates the
-  response, including entries beyond the result cap. An empty list or a
+  response, including entries beyond the result cap. Validation covers
+  empty DNS labels and out-of-range ports. An empty list or a
   list entirely removed by domain filters is valid.
   Titles, URLs and snippets are bounded at 256, 2048 and 768 bytes
   respectively. Up to 32 combined domain rules filter

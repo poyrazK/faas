@@ -200,7 +200,7 @@ func (w *WebSearch) prepare(ctx context.Context, run AgentRunIdentity, raw json.
 			case "ok", "partial", "not_authorized", "audit_error":
 				result = secondary
 			case "configuration":
-				if result.retryAfter == 0 {
+				if !result.retryAt.After(time.Now()) {
 					return capabilityFailure(w.Name(), errCapabilityConfiguration), true, nil
 				}
 				return result.retryMessage(secondary.outcome), true, nil

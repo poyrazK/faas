@@ -8,13 +8,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/safetext"
+	"golang.org/x/net/idna"
 )
 
 // Query is the entire model-controlled input surface. The provider,
@@ -151,6 +154,27 @@ type hit struct {
 	Highlights  []string `json:"highlights"`
 }
 
+// URL parsing alone accepts empty DNS labels and out-of-range numeric
+// ports. Check syntax before policy filtering, including for truncated hits.
+func validResultHost(u *url.URL) bool {
+	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return false
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	host := u.Hostname()
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true // IP literals are valid URLs, but excluded by Policy.Allows.
+	}
+	ascii, err := idna.Lookup.ToASCII(host)
+	if err != nil || ascii == "" || strings.HasPrefix(u.Host, "[") {
+		return false
+	}
+	return validDNSName(strings.TrimSuffix(ascii, "."))
+}
+
 // Normalize selects citation fields only. Drop hits echoing a plaintext key.
 // Result text is still untrusted, even when it comes from a fixed origin.
 func (p Policy) Normalize(provider string, limit int, data []byte, auth string) (Response, error) {
@@ -195,7 +219,7 @@ func (p Policy) Normalize(provider string, limit int, data []byte, auth string) 
 		if u.Scheme != "https" && u.Scheme != "http" {
 			continue
 		}
-		if _, err := url.QueryUnescape(u.RawQuery); err != nil || u.Hostname() == "" || strings.ContainsAny(h.URL, " \\") {
+		if _, err := url.QueryUnescape(u.RawQuery); err != nil || !validResultHost(u) || strings.ContainsAny(h.URL, " \\") {
 			return Response{}, invalid
 		}
 		if out.Truncated || len(h.URL) > api.AgentSearchMaxURLBytes || u.User != nil || u.Port() != "" || !p.Allows(u.Hostname()) {

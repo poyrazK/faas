@@ -537,7 +537,18 @@ func (s *server) putOutboundCredential(w http.ResponseWriter, r *http.Request, a
 	if !ok {
 		return
 	}
-	if err := store.SetOutboundCredential(r.Context(), acct.ID, integrationID, sealed); errors.Is(err, state.ErrNotFound) {
+	write := store.SetOutboundCredential
+	if values := r.Header.Values("If-None-Match"); len(values) != 0 {
+		if len(values) != 1 || strings.TrimSpace(values[0]) != "*" {
+			outboundBindingProblem(w, http.StatusBadRequest, api.CodeValidation, "Only If-None-Match: * is supported")
+			return
+		}
+		write = store.CreateOutboundCredential
+	}
+	if err := write(r.Context(), acct.ID, integrationID, sealed); errors.Is(err, state.ErrConflict) {
+		outboundBindingProblem(w, http.StatusPreconditionFailed, "outbound_credential_exists", "The integration already has a credential")
+		return
+	} else if errors.Is(err, state.ErrNotFound) {
 		s.notFound(w, "outbound integration not found")
 		return
 	} else if err != nil {

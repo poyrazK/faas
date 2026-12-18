@@ -90,7 +90,7 @@ func TestMemoryAISettlementCountsALeaseOnce(t *testing.T) {
 
 func TestMemoryAdmissionReportsTheBreakerAndCooldown(t *testing.T) {
 	backend := NewMemoryBackend()
-	testAdmissionReportsTheBreakerAndCooldown(t, backend, AdmissionSpec{IntegrationID: "integration-1",
+	testAdmissionReportsTheBreakerAndCooldown(t, backend, AdmissionSpec{IntegrationID: "integration-1", PolicyRevision: 7,
 		RatePerSecond: 100, Burst: 100, MaxInFlight: 100, LeaseTTL: time.Minute,
 		CircuitBreakerFailureThreshold: 1, CircuitBreakerOpenSeconds: 30})
 }
@@ -105,7 +105,6 @@ type gateBackend interface {
 func testAdmissionReportsTheBreakerAndCooldown(t *testing.T, backend gateBackend, spec AdmissionSpec) {
 	t.Helper()
 	ctx := context.Background()
-	spec.PolicyRevision = 7
 	admit := func() Decision {
 		t.Helper()
 		decision, err := backend.Admit(ctx, spec)

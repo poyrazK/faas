@@ -22,11 +22,11 @@ func searchWorkContext(ctx context.Context, started time.Time) (context.Context,
 }
 
 type searchResult struct {
-	outcome    string
-	text       string
-	count      int
-	circuit    CircuitBreakerOutcome
-	retryAfter time.Duration
+	outcome string
+	text    string
+	count   int
+	circuit CircuitBreakerOutcome
+	retryAt time.Time
 }
 
 // Only a provider response can authorize fallback or start a new cooldown.
@@ -35,12 +35,20 @@ func (r searchResult) providerTransient() bool {
 	return r.outcome == "transient" || r.outcome == "provider_rate_limit"
 }
 
+// Keep an absolute deadline so cleanup and a fallback consume the same delay.
+func searchRetryAt(delay time.Duration) time.Time {
+	if delay <= 0 {
+		return time.Time{}
+	}
+	return time.Now().Add(delay)
+}
+
 // Return only a gateway-defined reason and a rounded delay, never raw
 // provider headers or response text. Omit the delay when none was given.
 func (r searchResult) retryMessage(fallback string) string {
 	msg := fmt.Sprintf(`{"error":"web_search","reason":%q`, r.outcome)
-	if r.retryAfter > 0 {
-		msg += `,"retry_after_seconds":` + retryAfterSeconds(r.retryAfter)
+	if delay := time.Until(r.retryAt); delay > 0 {
+		msg += `,"retry_after_seconds":` + retryAfterSeconds(delay)
 	}
 	if fallback != "" {
 		msg += fmt.Sprintf(`,"fallback_reason":%q`, fallback)
@@ -63,7 +71,7 @@ func (w *WebSearch) attempt(parent context.Context, cr capabilityRun, p *agentse
 	case d.Reason == ReasonMissingDailyLimit:
 		result.outcome = "configuration"
 	case !d.Granted:
-		result = searchResult{outcome: "limit", retryAfter: d.RetryAfter}
+		result = searchResult{outcome: "limit", retryAt: searchRetryAt(d.RetryAfter)}
 		switch d.Reason {
 		case ReasonRate, ReasonConcurrency, ReasonDailyLimit:
 			result.outcome = d.Reason
@@ -108,7 +116,7 @@ func (w *WebSearch) send(ctx context.Context, cr capabilityRun, r searchRequest,
 			gate = &g
 		}
 		if !gate.Allowed {
-			return searchResult{outcome: ReasonProviderCooldown, retryAfter: gate.RetryAfter}
+			return searchResult{outcome: ReasonProviderCooldown, retryAt: searchRetryAt(gate.RetryAfter)}
 		}
 	}
 	if d.CircuitBreakerFailureThreshold > 0 {
@@ -122,7 +130,7 @@ func (w *WebSearch) send(ctx context.Context, cr capabilityRun, r searchRequest,
 				return unavailable
 			}
 			if !gate.Allowed {
-				return searchResult{outcome: ReasonCircuitOpen, retryAfter: gate.RetryAfter}
+				return searchResult{outcome: ReasonCircuitOpen, retryAt: searchRetryAt(gate.RetryAfter)}
 			}
 		}
 	}
@@ -142,8 +150,9 @@ func (w *WebSearch) send(ctx context.Context, cr capabilityRun, r searchRequest,
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
-		if delay, valid := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); valid {
-			result.retryAfter = delay
+		now := time.Now()
+		if delay, valid := parseRetryAfter(resp.Header.Get("Retry-After"), now); valid {
+			result.retryAt = now.Add(delay)
 		}
 	}
 	switch {
@@ -209,9 +218,10 @@ func (w *WebSearch) finishAttempt(parent context.Context, run AgentRunIdentity, 
 				w.cleanupErrors.WithLabelValues(r.binding.Provider, "circuit").Inc()
 			}
 		}
-		if cooldown, ok := backend.(ProviderCooldownBackend); ok && result.providerTransient() && result.retryAfter > 0 {
+		delay := time.Until(result.retryAt)
+		if cooldown, ok := backend.(ProviderCooldownBackend); ok && result.providerTransient() && delay > 0 {
 			record, done := context.WithDeadline(ctx, now.Add(2*slot))
-			err := cooldown.RecordProviderCooldown(record, i.ID, i.PolicyRevision, result.retryAfter)
+			err := cooldown.RecordProviderCooldown(record, i.ID, i.PolicyRevision, delay)
 			done()
 			if err != nil {
 				w.cleanupErrors.WithLabelValues(r.binding.Provider, "cooldown").Inc()

@@ -136,12 +136,20 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		}
 	}
 	state, err := lockAdmissionState(ctx, tx, admissionLock{
-		integrationID: integrationID, now: now, burst: spec.Burst, bindingAppID: bindingAppID,
+		integrationID: integrationID, now: now, burst: spec.Burst, bindingAppID: bindingAppID, search: spec.RequireDailyLimit,
 		today: today, minuteWindow: utcNow.Truncate(time.Minute), endUser: spec.AIEndUser, userLimited: userLimited, customer: customer,
 		tags: spec.AITags, traceID: tracedForLimits(spec.AITraceID, policy.traceLimits),
 	})
 	if err != nil {
 		return Decision{}, err
+	}
+	// Search has no app or AI sub-budgets. Use the same post-lock instant
+	// for lease counts, retry hints, day boundaries and the cooldown gate.
+	if spec.RequireDailyLimit {
+		now = state.checkedAt
+		utcNow = now.UTC()
+		today = utcNow.Truncate(24 * time.Hour)
+		thisMonth = time.Date(utcNow.Year(), utcNow.Month(), 1, 0, 0, 0, 0, time.UTC)
 	}
 	if state.circuitPolicyThreshold != spec.CircuitBreakerFailureThreshold || state.circuitPolicyOpenSeconds != spec.CircuitBreakerOpenSeconds {
 		state.circuitFailureCount = 0
@@ -352,6 +360,7 @@ func scanAdmissionPolicy(results pgx.BatchResults, bindingAppID uuid.UUID, unbou
 
 // admissionLock names what the locked read needs.
 type admissionLock struct {
+	search        bool
 	integrationID uuid.UUID
 	now           time.Time
 	burst         int
@@ -375,6 +384,7 @@ type admissionLock struct {
 // it locked, with the app's binding counters, the live leases and, for an
 // end user with limits, that user's day.
 type lockedAdmission struct {
+	checkedAt                                           time.Time
 	tokens                                              float64
 	lastRefill, usageDate, usageMonth                   time.Time
 	dailyRequestCount, dailyAITokenCount, dailyAICost   int64
@@ -448,9 +458,12 @@ func lockAdmissionState(ctx context.Context, tx pgx.Tx, lock admissionLock) (loc
 	// query sees the leases as of the statement start, so it filters out the
 	// expired ones itself.
 	batch.Queue(`
-		WITH expired AS (
-		    DELETE FROM outbound_admission_leases WHERE integration_id = $1 AND expires_at <= $2 RETURNING lease_id)
-		SELECT count(*)::int, COALESCE(min(expires_at), $2),
+		WITH cutoff AS MATERIALIZED (
+		    SELECT CASE WHEN $4::boolean THEN clock_timestamp() ELSE $2::timestamptz END AS checked_at
+		), expired AS (
+		    DELETE FROM outbound_admission_leases
+		     WHERE integration_id = $1 AND expires_at <= (SELECT checked_at FROM cutoff) RETURNING lease_id)
+		SELECT (SELECT checked_at FROM cutoff), count(*)::int, COALESCE(min(expires_at), (SELECT checked_at FROM cutoff)),
 		       -- ADR-1431: a created batch's reservation counts until it settles.
 		       (COALESCE(sum(ai_reserved_tokens), 0) +
 		        (SELECT COALESCE(sum(reserved_tokens), 0) FROM outbound_ai_batches
@@ -464,7 +477,7 @@ func lockAdmissionState(ctx context.Context, tx pgx.Tx, lock admissionLock) (loc
 		       COALESCE(bool_or(lease_id = (SELECT circuit_probe_lease_id FROM outbound_admission_state
 		                                     WHERE integration_id = $1)), false)
 		  FROM outbound_admission_leases
-		 WHERE integration_id = $1 AND expires_at > $2`, lock.integrationID, lock.now, lock.bindingAppID)
+		 WHERE integration_id = $1 AND expires_at > (SELECT checked_at FROM cutoff)`, lock.integrationID, lock.now, lock.bindingAppID, lock.search)
 	if lock.userLimited {
 		queueAIUserState(batch, lock.integrationID, lock.today, lock.endUser)
 	}
@@ -504,7 +517,7 @@ func scanLockedAdmission(results pgx.BatchResults, lock admissionLock) (lockedAd
 			return state, err
 		}
 	}
-	if err := results.QueryRow().Scan(&state.inFlight, &state.earliestExpiry, &state.inflightTokens,
+	if err := results.QueryRow().Scan(&state.checkedAt, &state.inFlight, &state.earliestExpiry, &state.inflightTokens,
 		&state.inflightBindingTokens, &state.inflightCost, &state.probeLeaseLive); err != nil {
 		return state, err
 	}
@@ -761,16 +774,18 @@ func (b *PostgresBackend) AllowProviderRequest(ctx context.Context, integrationI
 		return ProviderCooldownDecision{}, fmt.Errorf("%w: integration id must be a UUID", ErrInvalidIntegration)
 	}
 	for range 3 {
-		var now time.Time
+		var now, updatedAt time.Time
 		var cooldownUntil pgtype.Timestamptz
 		var storedRevision int64
 		if err := b.pool.QueryRow(ctx, `
-			SELECT now(), provider_cooldown_until, provider_cooldown_policy_revision
-			  FROM outbound_admission_state
-			 WHERE integration_id = $1`, integrationUUID).Scan(&now, &cooldownUntil, &storedRevision); err != nil {
+			SELECT now(), s.provider_cooldown_until, s.provider_cooldown_policy_revision, i.updated_at
+			  FROM outbound_admission_state s JOIN outbound_integrations i ON i.id = s.integration_id
+			 WHERE s.integration_id = $1`, integrationUUID).Scan(&now, &cooldownUntil, &storedRevision, &updatedAt); err != nil {
 			return ProviderCooldownDecision{}, err
 		}
-		if storedRevision > policyRevision {
+		// updated_at is a transaction timestamp, not a commit sequence.
+		// A later commit can legitimately have a smaller revision.
+		if updatedAt.UnixNano() != policyRevision {
 			return ProviderCooldownDecision{}, errStaleCooldownPolicy
 		}
 		if storedRevision == policyRevision {
@@ -785,8 +800,10 @@ func (b *PostgresBackend) AllowProviderRequest(ctx context.Context, integrationI
 			UPDATE outbound_admission_state
 			   SET provider_cooldown_until = NULL,
 			       provider_cooldown_policy_revision = $2
-			 WHERE integration_id = $1 AND provider_cooldown_policy_revision = $3
-			RETURNING now(), provider_cooldown_until`, integrationUUID, policyRevision, storedRevision).Scan(&now, &cooldownUntil)
+			 WHERE integration_id = (SELECT id FROM outbound_integrations
+			                          WHERE id = $1 AND updated_at = $4 FOR SHARE)
+			   AND provider_cooldown_policy_revision = $3
+			RETURNING now(), provider_cooldown_until`, integrationUUID, policyRevision, storedRevision, updatedAt).Scan(&now, &cooldownUntil)
 		if err == nil {
 			return ProviderCooldownDecision{Allowed: true}, nil
 		}
@@ -817,12 +834,14 @@ func (b *PostgresBackend) RecordProviderCooldown(ctx context.Context, integratio
 		       ELSE now() + ($3::bigint * interval '1 microsecond')
 		   END,
 		       provider_cooldown_policy_revision = $2
-		 WHERE integration_id = $1 AND provider_cooldown_policy_revision <= $2`, integrationUUID, policyRevision, delay.Microseconds())
+		 WHERE integration_id = (SELECT id FROM outbound_integrations
+		                          WHERE id = $1 AND updated_at = $4 FOR SHARE)`,
+		integrationUUID, policyRevision, delay.Microseconds(), time.Unix(0, policyRevision))
 	if err != nil {
 		return err
 	}
 	if result.RowsAffected() != 1 {
-		return fmt.Errorf("outbound admission state is missing or policy has changed")
+		return errStaleCooldownPolicy
 	}
 	return nil
 }

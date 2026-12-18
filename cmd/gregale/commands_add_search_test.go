@@ -67,6 +67,12 @@ func TestCmdAddSearchReuseAndRotate(t *testing.T) {
 	if main.CmdAdd(args) != 0 || len(f.calls) != 0 {
 		t.Fatal("an ambient key must never overwrite a stored credential")
 	}
+	for _, ignored := range []string{"malformed key", strings.Repeat("&", 2000)} {
+		t.Setenv("TAVILY_API_KEY", ignored)
+		if main.CmdAdd(args) != 0 || len(f.calls) != 0 {
+			t.Fatal("unused ambient key blocked reuse")
+		}
+	}
 	if main.CmdAdd(append(args, "--key-env", "SEARCH_ROTATION")) != 0 || len(f.calls) != 1 ||
 		f.calls[0] != "PUT /v1/outbound/integrations/"+id+"/credential" || f.bodies[0]["authorization"] != "Bearer test-rotated-key" {
 		t.Fatal("explicit rotation did not target the expected credential")
@@ -107,6 +113,9 @@ func TestCmdAddSearch(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(api.OutboundIntegrationOffer{ID: id, Name: req.Name, Origin: req.Origin, AllowedMethods: req.AllowedMethods, AllowedPathPrefixes: req.AllowedPathPrefixes, Enabled: true, OwnerKind: "customer", CredentialSource: "customer_sealed", DailyRequestLimit: req.DailyRequestLimit})
 				case "PUT /v1/outbound/integrations/" + id + "/credential":
 					puts.Add(1)
+					if r.Header.Get("If-None-Match") != "*" {
+						t.Error("first installation must not overwrite a concurrent setup")
+					}
 					var req api.PutOutboundCredentialRequest
 					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Authorization != "Bearer "+key || r.ContentLength != api.MaxOutboundCredentialRequestBytes {
 						t.Error("bad key upload")
@@ -189,5 +198,42 @@ func TestCmdAddSearchValidatesKeyBeforeCreation(t *testing.T) {
 		if main.CmdAdd([]string{"search", "--provider", "tavily"}) == 0 || len(f.calls) != 0 {
 			t.Fatalf("invalid key of %d bytes caused mutations %v", len(key), f.calls)
 		}
+	}
+}
+
+func TestCmdAddSearchConcurrentInstall(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	limit := int64(api.AgentSearchDefaultDailyLimit)
+	offer := api.OutboundIntegrationOffer{ID: id, Name: "search-brave", Origin: "https://api.search.brave.com", DailyRequestLimit: &limit,
+		AllowedMethods: []string{http.MethodPost}, AllowedPathPrefixes: []string{"/res/v1/web/search"},
+		OwnerKind: "customer", CredentialSource: "customer_sealed", Enabled: true}
+	var puts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/outbound/integrations":
+			_ = json.NewEncoder(w).Encode(api.OutboundIntegrationOfferList{Items: []api.OutboundIntegrationOffer{offer}})
+		case "PUT /v1/outbound/integrations/" + id + "/credential":
+			// Another setup completed just after the GET snapshot.
+			puts.Add(1)
+			if r.Header.Get("If-None-Match") != "*" {
+				t.Error("unconditional credential overwrite")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			w.WriteHeader(http.StatusPreconditionFailed)
+			_ = json.NewEncoder(w).Encode(api.NewProblem(http.StatusPreconditionFailed, "outbound_credential_exists", "Credential exists", ""))
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_live_test")
+	t.Setenv("GREGALE_EXPERIMENTAL_WEB_SEARCH", "1")
+	t.Setenv("BRAVE_API_KEY", "test-ambient")
+	out := captureAddDatadogStdout(t)
+	if main.CmdAdd([]string{"search", "--provider", "brave"}) == 0 || puts.Load() != 1 || strings.Contains(out.String(), "web_search") {
+		t.Fatalf("expected one conditional write and no policy, puts=%d", puts.Load())
 	}
 }

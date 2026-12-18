@@ -394,6 +394,8 @@ func TestWebSearchCircuitAndCleanup(t *testing.T) {
 		{"valid", `{"web":{"results":[]}}`, CircuitOutcomeSuccess, false},
 		{"invalid", `{"web":`, CircuitOutcomeFailure, true},
 		{"relative URL", `{"web":{"results":[{"url":"/docs"}]}}`, CircuitOutcomeFailure, false},
+		{"invalid host", `{"web":{"results":[{"url":"https://bad..example.com/x"}]}}`, CircuitOutcomeFailure, false},
+		{"invalid port", `{"web":{"results":[{"url":"https://example.com:70000/path"}]}}`, CircuitOutcomeFailure, false},
 		{"malformed URL", `{"web":{"results":[{"url":"https://example.org/%zz"}]}}`, CircuitOutcomeFailure, false},
 		{"null hit", `{"web":{"results":[null]}}`, CircuitOutcomeFailure, false},
 		{"oversize", strings.Repeat(" ", api.AgentSearchMaxResponseBytes+1), CircuitOutcomeFailure, false},

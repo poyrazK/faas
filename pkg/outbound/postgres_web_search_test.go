@@ -88,7 +88,7 @@ func TestPostgresWebSearchBindingAdmissionAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	testSearchStaleCooldown(t, backend, offer.ID)
+	testSearchStaleCooldown(t, backend, offer.ID, assertReady(true).Policy, initial.Policy)
 
 	event := WebSearchAttempt{RunID: run.RunID, IntegrationID: offer.ID, Provider: binding.Provider, DurationMS: 123, ResultCount: 2, Outcome: "ok"}
 	if err := runs.RecordWebSearchAttempt(ctx, run.AccountID, event); err != nil {
@@ -177,5 +177,51 @@ func TestPostgresWebSearchLeaseAfterLockWait(t *testing.T) {
 	}
 	if err != nil || failed || sent != 1 || elapsed < 500*time.Millisecond || len(store.search.attempts) != 1 || store.search.attempts[0].Outcome != "ok" {
 		t.Fatalf("after lock wait %s: sends=%d err=%v failed=%t result=%s audit=%v", elapsed, sent, err, failed, reply, store.search.attempts)
+	}
+}
+
+func TestPostgresWebSearchIgnoresLeasesExpiredDuringWait(t *testing.T) {
+	f := newAIPreviewFixture(t, okChatCompletion, state.OutboundAIPolicy{})
+	ctx := t.Context()
+	limit := int64(10)
+	offer, err := f.store.CreateOutboundIntegration(ctx, state.OutboundIntegrationOffer{
+		ID: firstSearchID, AccountID: f.account.ID, Name: "search-brave", Origin: "https://api.search.brave.com",
+		AllowedMethods: []string{http.MethodPost}, AllowedPathPrefixes: []string{"/res/v1/web/search"}, Enabled: true,
+		CredentialSource: CredentialSourceCustomerSealed, OwnerKind: IntegrationOwnerCustomer, DailyRequestLimit: &limit,
+		RequestPolicy: api.OutboundRequestPolicy{RatePerSecond: 20, Burst: 5, MaxInFlight: 1, RequestTimeoutMS: 500},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend, err := NewPostgresBackend(f.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := AdmissionSpec{IntegrationID: offer.ID, AgentRun: true, RequireDailyLimit: true, RatePerSecond: 20, Burst: 5, MaxInFlight: 1, LeaseTTL: 500 * time.Millisecond, DailyRequestLimit: &limit}
+	first, err := backend.Admit(ctx, spec)
+	if err != nil || !first.Granted {
+		t.Fatal(first, err)
+	}
+	// Hold the admission state lock until the existing lease expires. This
+	// exercises the last lock wait, after the policy has already been read.
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, "SELECT integration_id FROM outbound_admission_state WHERE integration_id=$1 FOR UPDATE", offer.ID); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	unlock := make(chan error, 1)
+	time.AfterFunc(time.Second, func() { unlock <- tx.Commit(ctx) })
+	second, err := backend.Admit(ctx, spec)
+	if e := <-unlock; e != nil {
+		t.Fatal(e)
+	}
+	if err != nil || !second.Granted || !second.LeaseDeadline.After(time.Now()) {
+		t.Fatalf("admission after lease expiry: %+v err=%v", second, err)
+	}
+	if err := backend.Release(ctx, offer.ID, second.LeaseID); err != nil {
+		t.Fatal(err)
 	}
 }
