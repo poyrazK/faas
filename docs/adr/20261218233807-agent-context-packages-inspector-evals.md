@@ -1,0 +1,293 @@
+# ADR-20261218233807 · Agent contexts, part 2: context packages, a context inspector and context evaluations
+
+- **Status:** proposed. Owner decisions 2026-12-18:
+  - **Delivery:** pull by default. Agents read `/context`, MCP resources or the HTTP API themselves. Gateway injection is available only when the builder opts in.
+  - **Product:** inside Gregale Agents, behind its own capability `agent-contexts`.
+  - **First customers:** builders running their own agent loop, and hosted Gregale agents, both from the first slices.
+  - **Capture:** content capture stays opt-in per integration (ADR-996). The inspector works on metadata without it.
+  - **Injection placement:** the rendered package goes at the start of the system prompt, followed by its own cache breakpoint.
+  - **Relation to ADR-20261027090019:** this ADR amends it. There is one "context" concept.
+  - **Sharing in version 1:** the account and its organization only. There is no cross-account sharing or public registry.
+- **Date:** 2026-12-18
+- **Amends (when accepted):**
+  - ADR-20261027090019 §1, §2 and §3. A context may name **packages** besides its repository and dependencies. A context version gets a third read-only image, the **context image**, mounted at `/context`.
+  - ADR-20261027090015 §1. Preset snapshots carry three empty context drive slots, not two.
+  - ADR-1437. A request with an injected package gets a breakpoint after the package (§3), even when the caller set its own breakpoints, within the providers' limit of four.
+- **Builds on:**
+  - ADR-20261114180740 (managed prompts: versions, live and previous live, canaries, evaluations, stats);
+  - ADR-996 and ADR-997 (content capture, redaction, replay);
+  - ADR-1431 (evaluations and the judge, access tokens for callers outside Gregale);
+  - ADR-1435 (request rewriting before admission) and ADR-1437 (automatic prompt caching);
+  - ADR-20261214191500 (scoped agent memory: the writable tier);
+  - ADR-20261122132055 (persistent sandbox sessions and N-way forks);
+  - ADR-20261215190241 (AI cost per experiment variant);
+  - ADR-101 (secret scan), ADR-1250 (management MCP resources), ADR-20261023115741 (capability flags).
+- **Related, not on main:** ADR-20261218143724 (agent missions, branch `feat/agent-missions-adr`). Inheritance across agents (§9) will use mission handoffs once they merge.
+
+## Context
+
+What an agent is shown decides most of what it does well. That means instructions, conventions, examples, skills and earlier decisions. Builders hand-roll it today. They keep prompt files in a repository, paste them into system prompts, and cannot see which parts reached the model on a given turn. They also cannot tell whether a change to that text made the agent better.
+
+ADR-20261027090019 made the *environment* part of context a platform object: code and dependencies built once into read-only drives. It left out the *knowledge* part, the text an agent reads. It also offered no way to see or measure what the model received.
+
+Gregale already owns most of the pieces:
+
+- **The AI gateway sees every model call** of an app, an agent run, or any outside caller with an access token (ADR-1431). It parses every request body before admission (ADR-1435), and it settles input, cached and cache-write tokens per call.
+- **Managed prompts** are versioned, diffable recipes with live and previous-live versions, canaries with automatic rollback, per-version stats and judged evaluations. A prompt is a single template, though, not a bundle of files with dependencies.
+- **Captures and replay** (ADR-996/997) keep redacted request and response bodies. The limits are the first 32 KiB, 3 days, and 1,000 calls per integration per day. Replay resends a capture to another target.
+- **Agent memory** (ADR-20261214191500) is the writable, scoped store for what an agent learns.
+- **Forks** (ADR-20261122132055) start N sessions from one capture. That gives identical starting states for repeated trials.
+
+Gregale builds no agent loop: builders bring their own harness (Claude Code, Codex, OpenCode, any image). So Gregale cannot decide *when* a piece of knowledge enters a conversation. The agent decides, by reading. Gregale can make reading cheap, give builders an opt-in way to place fixed text, show what reached the model, and measure versions against each other.
+
+## Decision
+
+### 1. A context package is a versioned bundle of text files
+
+- **Ownership.** A package belongs to an account or an organization. Its name is a DNS label, unique per owner.
+- **Versions.**
+  - `agent_context_packages` holds the name, an optional description, the live version and the previous live version.
+  - `agent_context_package_versions` holds immutable versions numbered from 1. Each version stores its manifest, its file list (path, size, SHA-256, token estimate) and an optional note.
+  - File bytes live in the account's object storage under a content-addressed prefix. They count against the plan's included object storage, as context images do (ADR-20261027090019).
+- **Layout.** These top-level directories have a meaning. Any other path is plain knowledge.
+  - `instructions/`: always-relevant guidance. Pinned by default (§3).
+  - `knowledge/`: reference material, read on demand.
+  - `examples/`, with `examples/good/` and `examples/bad/` when used.
+  - `skills/<name>/SKILL.md`: the Agent Skills layout (front matter with `name` and `description`, plus files beside it). It is copied unchanged, so a package's skills work in harnesses that already load skills.
+- **Manifest.** `context.yaml` at the root:
+  - `name`, `description`;
+  - `requires:` a list of `name@N` or `name@live` of the same account or its organization;
+  - `pinned:` paths, or path globs, rendered for injection. Default: `instructions/**`;
+  - `overrides:` paths this package replaces in a dependency;
+  - `budget_tokens:` an advisory budget, used only for warnings (§5).
+- **Allowed content.** Text only in version 1: UTF-8 files with no NUL bytes. A version has at most `AgentContextFilesMax` (1,024) files and `AgentContextVersionBytesMax` (16 MiB). Push refuses binaries with `400 agent_context_binary_file`.
+- **Secret scan.** The ADR-101 scanner runs on push. A finding refuses the push with `422 agent_context_secret_found` and names the path and rule, never the value.
+- **Pushing.**
+  - `POST /v1/agent-contexts/{name}/versions` takes a tar archive.
+  - Behaviour mirrors managed prompts: the first version becomes live; later versions become live only with `"live": true`.
+  - A push identical to the latest version (same file digests and manifest) returns that version with `200`, so `gregale agent context push` can run on every deploy.
+  - Each package keeps `AgentContextVersionsMax` (200) versions. Pushing one more deletes the oldest version that is neither live, previous live, in a canary, nor named by a resolution that is still retained.
+- **Going live.**
+  - `PUT …/live {"version": N}` makes a version live.
+  - `gregale agent context rollback` puts the previous live version back.
+  - `diff` compares two versions file by file.
+- **Resolution.**
+  - Resolving a package walks `requires` to exact versions: depth ≤ 8, ≤ 32 packages in total.
+  - It refuses a cycle with `409 agent_context_cycle`.
+  - It refuses two packages that supply the same path with `409 agent_context_path_conflict`, which names the path and both packages. The exception is a path the root package lists in `overrides`.
+  - The result is an immutable **resolution** (`agent_context_resolutions`, ID `ctxres_…`): the ordered, exact package versions and the merged file list.
+  - The resolution's digest identifies it. Resolving the same inputs again returns the same resolution.
+- **Sharing.** Packages and dependencies resolve only within the account and its organization (owner decision).
+  - Organization members can read organization packages.
+  - Pushing, promoting and deleting follow the organization's existing write roles.
+- **CLI.** `gregale agent context push|list|get|diff|resolve|promote|rollback|rm`.
+
+### 2. Pull delivery: the agent reads its context
+
+One resolution is served three ways, from the same bytes:
+
+1. **HTTP.** `GET /v1/agent-contexts/{name}/versions/{v}/files/{path}`, `GET …/index` and `POST …/search`.
+   - Search is literal or keyword search over file text, bounded like agent memory search. There is no embedding service in version 1.
+   - It needs the `agent-contexts:read` scope.
+   - Outside callers use an API key or a workload identity. Agent runs and sessions use the capability gateway (ADR-20261027090016).
+2. **MCP.**
+   - The management MCP and hosted MCP list resources `gregale://context/{name}/{version}/{path}`.
+   - They also add three read tools: `gregale_context_index`, `gregale_context_read` and `gregale_context_search`.
+   - Resources cost nothing per turn (ADR-1250). The index tool returns each file's path, title, description and token estimate, so an agent can decide what to read.
+3. **A `/context` drive for hosted agents.**
+   - A run or session that names a context gets a third read-only ext4 image, built from the resolution by the ADR-20261027090019 image pipeline and mounted at `/context`.
+   - guest-init writes nothing there. The image carries a generated `/context/INDEX.md`, the same content as the index tool.
+   - What the agent learns goes to agent memory (ADR-20261214191500), never to `/context`.
+
+**Read events.** An HTTP or MCP read that carries a context run (§4) records a read event: the path, the version and the bytes. Reads from the `/context` drive are reads of a block device. They are not observed, and the inspector says so for drive-delivered runs.
+
+### 3. Opt-in injection: the gateway prefixes pinned parts
+
+- **Opting in.** A call opts in with `X-Gregale-Agent-Context: <name>@<N|live>`, or through an AI binding or route that names `context` and `inject: pinned`. A call that names no context is never changed.
+- **What is rendered.** The gateway renders the resolution's pinned files, in resolution order, into one text block. Each file is preceded by a `<!-- context: package@N/path -->` line.
+- **Placement** (owner decision: prefix):
+  - **Anthropic Messages, Vertex and Bedrock Claude:** a new first system block. If the caller's system prompt is a string, it becomes the second block.
+  - **OpenAI chat format:** a new first `system` message.
+  - **Responses API:** prepended to `instructions`.
+  - **Converse:** a new first system entry.
+- **Caching.**
+  - The injected block gets its own cache breakpoint (ADR-1437 wire forms) when it reaches `OutboundAIPromptCacheMinTokens`. This applies whatever `auto_prompt_cache` says and even when the caller set its own breakpoints, unless the request already holds four, in which case none is added.
+  - The pinned text changes only with the version, so the prefix stays cached across turns, across agents and across runs.
+- **Before admission.** Injection happens in the ADR-1435 rewrite step, before admission. The added tokens are reserved, capped and billed like any input.
+- **Size.**
+  - A resolution whose pinned text exceeds `AgentContextInjectMaxBytes` (128 KiB, about 32,000 tokens) cannot be bound: `422 agent_context_pinned_too_large`.
+  - A per-call header naming such a resolution is refused with the same code.
+- **Response headers.** The response carries `X-Gregale-Agent-Context: <name>@<N>;res=<ctxres_…>`, so the caller always sees what was added.
+- **Unsupported calls.** Embeddings, image, audio and batch calls are never injected. A header on them answers `400 agent_context_injection_unsupported`.
+
+### 4. Context runs tie model calls to a context
+
+- **Own-loop builders.** A context run is named by `X-Gregale-Context-Run: <key>` on gateway calls and context reads.
+  - The key is chosen by the caller: at most 128 bytes, printable ASCII, scoped to the account. A row is created on first use.
+  - The first call that names a context (by header, binding or injection) pins the run's resolution. A later call naming a different resolution is recorded as a **context change** on the timeline, not refused.
+- **Hosted agents.** Agent runs and sandbox sessions are context runs automatically. Their key is the run or session ID, and their resolution is the one the run or session named.
+- **Outcome.** `POST /v1/agent-contexts/runs/{key}/outcome {"result": "success"|"failure"|"abandoned", "score"?, "note"?}` records the run's result. One outcome per run; a later post replaces it.
+  - Hosted agent runs record `success` or `failure` from their exit status. The builder can overwrite it.
+  - Outcomes are what canaries and evaluations compare (§7).
+- **Retention.** Context runs and everything under them are kept `AgentContextRunRetentionDays` by plan (Hobby 7, Pro 30, Scale 90). A bounded skip-locked sweep removes them.
+
+### 5. The context inspector shows what reached the model
+
+- **Segmenting each request.** For every gateway call of a context run, outboundd segments the request body it already parsed for admission. The segment kinds are:
+  - injected context;
+  - the caller's system prompt;
+  - each tool definition;
+  - each message, by role;
+  - each tool result, keyed to its tool name through the matching tool use;
+  - images and documents.
+- **Per segment, outboundd records:**
+  - the byte count;
+  - a token estimate (four bytes per token, then scaled per call so that the segments add up to the provider's reported input tokens);
+  - whether the segment fell in the cached prefix;
+  - a digest: an HMAC-SHA-256 of the segment text, keyed per account. It lets turns be compared without storing text. The key stops cross-account correlation and dictionary guesses by anyone without the key.
+- **Limits.** At most `AgentContextTurnSegmentsMax` (256) segments per turn. The rest fold into one `other` segment.
+- **Storage.** Turn rows go to `agent_context_turns`. They hold no content.
+- **Writes.**
+  - Rows are written in the settle path in batches, never in admission. `TestAIGatewayRoundTripBudget` keeps its counts.
+  - Segmenting is CPU only, bounded by the existing request-size limits.
+- **Content.**
+  - When the integration has content capture on (owner decision: opt-in, unchanged), the inspector links each segment to its text inside the captured 32 KiB.
+  - Without capture, or beyond the cut, the inspector shows sizes, kinds, tool names, digests and diffs, and says the text was not kept.
+- **What the inspector derives from these rows:**
+  - **Turn diffs:** segments added, removed or unchanged since the previous turn, by digest.
+  - **Duplicates:** the same digest twice or more in one turn, with the tokens they cost.
+  - **Budget:** turns over the package's advisory `budget_tokens`, as a warning. Nothing is cut (see the rejected alternatives).
+  - **Cache:** the cached share of input per turn and per run.
+  - **Context use:** which package files were read (§2), injected (§3) or never read across the package's runs in the retention window.
+- **Surfaces.**
+  - API: `GET /v1/agent-contexts/runs`, `…/runs/{key}` (the timeline of turns, reads, needs, cost and outcome), `…/runs/{key}/turns/{n}`, and `…/runs/{key}:diff?against={other}`.
+  - CLI: `gregale agent context runs list|show|diff`.
+  - MCP: a read tool `gregale_get_context_run`.
+
+### 6. Agents can say what they do not know
+
+- **Asking.** An agent calls `gregale_context_need` (MCP), or `POST /v1/agent-contexts/runs/{key}/needs`, with `topic`, `question` and an optional `reason`.
+- **Answering from the resolution.** Gregale first searches the run's resolution (§2) and returns the hits.
+  - The need is recorded either way, marked `answered_by: search` or `open`.
+- **Owner view.** Owners see open needs grouped by normalized topic, with counts across runs: `gregale agent context needs list|answer`.
+- **Answering.** An answer is stored on the need and creates a **draft version** of a package the owner names. The answer goes into a file the owner names (§8).
+  - It never goes live without a promote.
+  - Version 1 has no specialist-agent routing; that follows missions.
+
+### 7. Evaluations: replay, canaries, then suites
+
+1. **Replay evaluation** (`POST /v1/agent-contexts/{name}/evaluations`) compares a candidate version with the live version, using real turns that had the live version injected.
+   - Only whole captures are used: not truncated, and on an integration with capture on.
+   - For each turn, outboundd swaps the injected block for the candidate's rendered pinned text and calls the same target.
+   - The ADR-1431 judge compares the two answers, in random order. The same pass rule applies.
+   - Calls settle under the `evaluation` caller.
+   - **The limit, stated plainly:** only *injected* context can be replayed. What an agent pulled has already been read, and changing it would change the trajectory, which a single call cannot reproduce.
+2. **Package canaries** (`PUT …/canary`) send 1–50% of new context runs to a candidate version.
+   - Assignment is sticky per run. This applies to injection, and to `@live` reads and hosted runs.
+   - A canary is judged on run outcomes (success rate), tokens per run and cost per run. It uses the prompt-canary thresholds plus `max_success_rate_drop`, and it rolls back on its own.
+   - Outcome-based results follow the experiment-variant AI cost rows (ADR-20261215190241).
+3. **Suite evaluations** (a later slice) run a list of tasks, each a prompt plus a check command, N trials per version.
+   - Each trial runs in a fresh sandbox session forked from one checkpoint (ADR-20261122132055).
+   - The report covers success rate, input tokens, cost and approvals asked.
+   - Trials are billed as sandbox compute and capped by `AgentContextSuiteTrialsMax`.
+   - Suites that start agent runs follow the `agents` capability and agent compute billing.
+
+### 8. Corrections become proposed versions
+
+- **Creating a proposal.** `POST /v1/agent-contexts/{name}/proposals {"run": key, "correction": text, "path"?, "draft_with"?}` creates a draft version: the live version plus an edit.
+  - Without `draft_with`, the correction is appended to `path`, or to `instructions/corrections.md`.
+  - With `draft_with` naming one of the account's AI integrations, Gregale asks that model to propose the edit as a unified diff against the live files. The call settles under the `evaluation` caller.
+  - Either way the result is a draft: it is never live without a promote.
+- **Evaluating it.** A proposal links to the runs that used the live version, so `evaluate` (§7.1) can run straight away. The draft can then be promoted, put in a canary or discarded.
+
+### 9. Inheritance across agents
+
+- **What a child gets.** When one hosted agent hands work to another (missions, once merged), the handoff may carry `context: {"include": [globs], "exclude": [globs]}`. The child's resolution is the parent's narrowed to those paths.
+- **Bounds.** It can never be wider than the parent's resolution or the child's own grants.
+- **Timing.** This is the last slice, after missions merge.
+
+### 10. Capability, plans and limits
+
+- **Capability.** `agent-contexts` is its own capability under Gregale Agents (owner decision). It starts internal, then preview.
+- **Release without agent billing.** These slices bill only as AI gateway usage, API reads and object storage, and do not wait for agent compute billing:
+  - packages;
+  - HTTP and MCP pull;
+  - injection;
+  - the inspector;
+  - needs, replay evaluations, canaries and proposals.
+- **Tied to the `agents` capability.** The `/context` drive and suites that start agent runs follow `agents`, which stays internal until agent compute billing ships.
+- **Plans.** Free has no AI gateway and no `agent-contexts`. Per-plan limits go in `pkg/api/limits.go`:
+
+  | Limit | Hobby | Pro | Scale |
+  |---|---|---|---|
+  | `AgentContextPackagesMax` | 10 | 100 | 500 |
+  | `AgentContextRunRetentionDays` | 7 | 30 | 90 |
+
+  Hot-config overrides follow the usual operator path.
+- **Platform flag.** `agent_contexts` is default off, under the `agents` parent flag for the hosted parts.
+
+## Why
+
+- **Context is what decides agent quality, and builders have no tools for it.** They cannot version it, compose it, see it per turn or measure a change. Gregale sees every model call and can do all four without an SDK.
+- **Pull keeps builders in control and keeps prompt caching working.** Gregale builds no agent loop. Rewriting requests on its own initiative would surprise builders and break cached prefixes.
+- **Injection serves builders who want zero code.** It is opt-in, labelled on every response, and always placed as a stable prefix, so it lowers cost instead of raising it.
+- **Reuse beats a second pipeline.** Packages copy managed prompts' version model, and evaluations reuse the ADR-1431 judge. Captures, replay, canaries, forks and agent memory already exist.
+- **One concept, not two.** ADR-20261027090019 already calls a context "declared, versioned intent attached to runs". Knowledge is one more kind of source, so this ADR amends it rather than adding a parallel product.
+- **Own-loop builders are the larger market and are not blocked.** Everything outside the `/context` drive and agent-run suites ships without agent compute billing.
+
+## Consequences
+
+- **New tables:**
+  - `agent_context_packages`, `agent_context_package_versions` and `agent_context_resolutions` are customer intent. They follow project environment clones the way managed prompts do.
+  - `agent_context_runs`, `agent_context_turns`, `agent_context_reads`, `agent_context_needs`, `agent_context_evaluations` and `agent_context_proposals` are operational. They are not cloned.
+- **outboundd:**
+  - It gains request segmentation and a turn writer in the settle path.
+  - It gains injection in the ADR-1435 rewrite step.
+  - Its evaluation worker learns the context-swap replay.
+  - The admission round-trip budget is unchanged.
+- **Turn rows are the main storage cost.** A 40-turn run with 60 segments per turn is 2,400 rows. Segments are bounded per turn, runs by retention, and both are counted in the usage audit before beta.
+- **Digests are derived from content.** They are keyed per account, never shown to other accounts, and removed with the run.
+- **Content stays behind the capture opt-in.** With the 32 KiB cut, the inspector shows the text of most short turns but not the whole of long agent prompts. See the open questions.
+- **Replay evaluations need capture and injection.** A package delivered only by pull is measured by canaries and suites, not by replay.
+- **The `/context` drive adds a third drive slot.** It must be proven on metal before the warm path is on, as ADR-20261027090019 §3 requires for its two slots.
+- **Skills use the Agent Skills layout.** A package's `skills/` directory works unchanged in harnesses that load skills from disk.
+
+## Rejected alternatives
+
+- **Server-side lifecycle hooks** (`on("file.open")`, `on("test.failed")`) that change context mid-run. They need Gregale to own the agent loop, which it does not. Builders who own their loop already decide what to read; the inspector shows them what happened.
+- **Enforcing token budgets in the gateway** by cutting or compacting conversations. Silently changing what the model sees is the worst failure for a builder. Budgets warn; compaction, if built, is an endpoint the builder calls.
+- **Injection by default.** It breaks caller-written prompt caching, surprises builders, and makes the gateway a hidden author (owner decision: opt-in only).
+- **Appending injected text after the caller's system prompt.** The caller's text would keep priority, but the shared, version-stable part would no longer be the prefix, so cache hits across callers would be lost (owner decision: prefix).
+- **Embedding-based retrieval in version 1.** It needs an embedding service and per-version indexes. Keyword search plus an index the agent reads covers the first use, and agent memory made the same call. The Data API embeddings pipeline can serve it later.
+- **A writable `/context`.** Concurrent writers and unreviewed changes would reach every agent. Writable state belongs in agent memory, and shared changes go through proposals and promotion.
+- **A separate "Contexts" product, or managed prompts extended in place.** Owner decision: contexts belong to Gregale Agents. Prompts stay single-call recipes.
+- **Cross-account grants or a public registry in version 1** (owner decision). A registry has a cold start and needs moderation. Private, organization-scoped packages are the product first.
+- **Capture on by default for context runs** (owner decision). Capture stores redacted prompt text unencrypted (ADR-996), so customers keep opting in per integration.
+- **virtiofs or 9p for `/context`.** The security rules forbid sharing host directories into guests (ADR-20261027090019).
+
+## Slices
+
+Each slice sits behind `agent_contexts` and the `agent-contexts` capability:
+
+1. **Packages:**
+   - tables, push, diff, live and rollback, resolution, storage and secret scan;
+   - HTTP and MCP pull with read events;
+   - CLI `gregale agent context`.
+2. **Context runs and the inspector:**
+   - the run header and outcome API;
+   - hosted runs and sessions tagged automatically;
+   - segmentation and turn rows, the timeline, diffs and warnings;
+   - the CLI and MCP read tool.
+3. **Opt-in injection:** the header and binding, prefix placement, the cache breakpoint and the response header.
+4. **Needs and proposals:** search-first needs, the owner queue, draft versions, and `draft_with`.
+5. **Replay evaluations and package canaries.**
+6. **The `/context` drive:** needs ADR-20261027090019's drives built, and the metal proof of the third slot.
+7. **Suite evaluations in forked sandboxes, and inheritance across handoffs:** follow `agents` billing and the merge of missions.
+
+Slices 1 and 2 serve both first customers: own-loop builders through HTTP, MCP and the gateway, and hosted agents through the capability gateway.
+
+## Open questions
+
+- **Capture size for context runs.** Should integrations that opt in to capture keep more than 32 KiB per body for context-run calls (for example 1 MiB, with a lower daily count)? Without that, the content view and replay evaluations cover only short agent prompts.
+- **Token estimates for providers that report only totals.** Segments are scaled to the reported input tokens. Are per-segment estimates for non-Claude models good enough to show, or should they be marked approximate?
+- **Outcome for own-loop runs that never post one.** Count them as `abandoned` after the retention window, or exclude them from canary judgement?
