@@ -86,8 +86,9 @@ func (s *server) getPostgresRestoreSwitchStatus(w http.ResponseWriter, r *http.R
 	if maxAge > 0 {
 		var confirm func(*api.PostgresRestoreSwitchCheck)
 		if requireCurrent {
+			ctx := r.Context()
 			confirm = func(check *api.PostgresRestoreSwitchCheck) {
-				s.requireCurrentRestoreSwitchTarget(r.Context(), app, sw, out.LatestAttempt, check)
+				s.requireCurrentRestoreSwitchTarget(ctx, app, sw, out.LatestAttempt, check)
 			}
 		}
 		check := evaluateRestoreSwitchVerification(out, maxAge, time.Now, confirm)
