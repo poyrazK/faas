@@ -591,6 +591,40 @@ func (q *Queries) ProductControlPutRevision(ctx context.Context, db DBTX, arg Pr
 	return err
 }
 
+const productControlRecordCapNotice = `-- name: ProductControlRecordCapNotice :exec
+INSERT INTO product_control_cap_notices(id,account_id,app_id,tenant_id,feature,kind,period,customer_key_id,limit_value)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING
+`
+
+type ProductControlRecordCapNoticeParams struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	TenantID      pgtype.UUID
+	Feature       string
+	Kind          string
+	Period        string
+	CustomerKeyID pgtype.UUID
+	LimitValue    int64
+}
+
+// ADR-20261217075549: the first refusal of a month by a plan or key cap;
+// the insert's trigger publishes product.cap_reached.
+func (q *Queries) ProductControlRecordCapNotice(ctx context.Context, db DBTX, arg ProductControlRecordCapNoticeParams) error {
+	_, err := db.Exec(ctx, productControlRecordCapNotice,
+		arg.ID,
+		arg.AccountID,
+		arg.AppID,
+		arg.TenantID,
+		arg.Feature,
+		arg.Kind,
+		arg.Period,
+		arg.CustomerKeyID,
+		arg.LimitValue,
+	)
+	return err
+}
+
 const productControlResolveTrial = `-- name: ProductControlResolveTrial :exec
 UPDATE product_control_customers SET trial_resolved_at=$1::timestamptz, plan=COALESCE($2::text, plan),
   trial_outcome=$3::text

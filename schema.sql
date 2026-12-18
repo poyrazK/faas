@@ -30542,6 +30542,22 @@ $$;
 
 
 --
+-- Name: publish_product_cap_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_product_cap_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.cap_reached', jsonb_build_object(
+        'app_id', NEW.app_id, 'tenant_id', NEW.tenant_id, 'feature', NEW.feature, 'cap', NEW.kind,
+        'limit', NEW.limit_value, 'period', NEW.period, 'customer_key_id', NEW.customer_key_id));
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: publish_product_customer_platform_events(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -30550,36 +30566,122 @@ CREATE FUNCTION public.publish_product_customer_platform_events() RETURNS trigge
     AS $$
 DECLARE
     base jsonb := jsonb_build_object('app_id', NEW.app_id, 'tenant_id', NEW.tenant_id);
-    producer text := 'app:' || NEW.app_id::text;
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.created',
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.customer.created',
             base || jsonb_build_object('plan', NEW.plan, 'revision', NEW.revision,
-                                       'trial', NEW.trial_ends_at IS NOT NULL), NULL, producer);
+                                       'trial', NEW.trial_ends_at IS NOT NULL));
         RETURN NULL;
     END IF;
     IF OLD.trial_resolved_at IS NULL AND NEW.trial_resolved_at IS NOT NULL THEN
         IF NEW.plan IS DISTINCT FROM OLD.plan THEN
-            PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.trial_fell_back',
-                base || jsonb_build_object('plan', NEW.plan, 'previous_plan', OLD.plan), NULL, producer);
+            PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.customer.trial_fell_back',
+                base || jsonb_build_object('plan', NEW.plan, 'previous_plan', OLD.plan));
         ELSE
-            PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.trial_converted',
-                base || jsonb_build_object('plan', NEW.plan), NULL, producer);
+            PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.customer.trial_converted',
+                base || jsonb_build_object('plan', NEW.plan));
         END IF;
     ELSIF NEW.plan IS DISTINCT FROM OLD.plan OR NEW.revision IS DISTINCT FROM OLD.revision THEN
-        PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.plan_changed',
-            base || jsonb_build_object('plan', NEW.plan, 'previous_plan', OLD.plan, 'revision', NEW.revision),
-            NULL, producer);
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.customer.plan_changed',
+            base || jsonb_build_object('plan', NEW.plan, 'previous_plan', OLD.plan, 'revision', NEW.revision));
     END IF;
     IF (OLD.payment_method_at IS NULL) <> (NEW.payment_method_at IS NULL) THEN
-        PERFORM publish_platform_event(NEW.account_id, 'gregale.product',
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id,
             CASE WHEN NEW.payment_method_at IS NULL THEN 'product.customer.payment_method_removed'
-                 ELSE 'product.customer.payment_method_saved' END, base, NULL, producer);
+                 ELSE 'product.customer.payment_method_saved' END, base);
     END IF;
     IF NEW.suspended IS DISTINCT FROM OLD.suspended THEN
-        PERFORM publish_platform_event(NEW.account_id, 'gregale.product',
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id,
             CASE WHEN NEW.suspended THEN 'product.customer.suspended' ELSE 'product.customer.unsuspended' END,
-            base, NULL, producer);
+            base);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_product_document_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_product_document_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.kind = 'statement' THEN
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.statement.issued', jsonb_build_object(
+            'app_id', NEW.app_id, 'tenant_id', NEW.tenant_id, 'statement_id', NEW.id,
+            'period', NEW.period, 'currency', NEW.currency, 'amount_millicents', NEW.amount_millicents));
+    ELSE
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.credit.issued', jsonb_build_object(
+            'app_id', NEW.app_id, 'tenant_id', NEW.tenant_id, 'credit_id', NEW.id,
+            'statement_id', NEW.statement_id, 'operation_id', NEW.operation_id, 'target', NEW.credit_target,
+            'period', NEW.period, 'currency', NEW.currency, 'amount_millicents', NEW.amount_millicents));
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_product_event(uuid, uuid, text, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_product_event(p_account uuid, p_app uuid, p_type text, p_data jsonb) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    event_id uuid := gen_random_uuid();
+    payload jsonb := jsonb_strip_nulls(p_data);
+BEGIN
+    INSERT INTO events (actor, kind, subject, data, at)
+    VALUES ('platform', 'event.published', p_account,
+            jsonb_build_object(
+                'specversion', '1.0',
+                'id', event_id::text,
+                'source', 'gregale.product',
+                'type', p_type,
+                'time', now(),
+                'datacontenttype', 'application/json',
+                'accountid', p_account::text,
+                'producer', 'app:' || p_app::text)
+            || jsonb_build_object('data', payload),
+            now());
+    -- Only a webhook that names the event receives it: a webhook with no
+    -- filter does not (ADR-20261217075549).
+    INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
+    SELECT w.id, w.app_id, w.account_id, p_type, payload, event_id
+      FROM app_webhooks w
+     WHERE w.account_id = p_account AND w.app_id = p_app AND w.scope = 'app' AND w.enabled
+       AND p_type = ANY(w.event_filter)
+    ON CONFLICT DO NOTHING;
+END;
+$$;
+
+
+--
+-- Name: publish_product_key_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_product_key_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    base jsonb := jsonb_build_object('app_id', NEW.app_id, 'tenant_id', NEW.tenant_id,
+                                     'key_id', NEW.id, 'prefix', NEW.prefix);
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id,
+            CASE WHEN NEW.replaces_key_id IS NULL THEN 'product.key.created' ELSE 'product.key.rotated' END,
+            base || jsonb_build_object('permissions', to_jsonb(NEW.permissions),
+                                       'features', to_jsonb(NEW.features),
+                                       'expires_at', NEW.expires_at,
+                                       'replaces_key_id', NEW.replaces_key_id));
+        RETURN NULL;
+    END IF;
+    IF OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL THEN
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.key.revoked',
+            base || jsonb_build_object('revoked_by', NEW.revoked_by, 'revoked_at', NEW.revoked_at));
     END IF;
     RETURN NULL;
 END;
@@ -30595,10 +30697,9 @@ CREATE FUNCTION public.publish_product_overdue_platform_events() RETURNS trigger
     AS $$
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.overdue_blocked',
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.customer.overdue_blocked',
             jsonb_build_object('app_id', NEW.app_id, 'tenant_id', NEW.tenant_id,
-                               'document_id', NEW.document_id, 'due_at', NEW.due_at),
-            NULL, 'app:' || NEW.app_id::text);
+                               'document_id', NEW.document_id, 'due_at', NEW.due_at));
         RETURN NULL;
     END IF;
     -- A hold removed because its app or account is going away (a cascade
@@ -30607,9 +30708,39 @@ BEGIN
                     WHERE a.id = OLD.app_id AND a.status <> 'deleted' AND ac.status <> 'deleted_pending') THEN
         RETURN NULL;
     END IF;
-    PERFORM publish_platform_event(OLD.account_id, 'gregale.product', 'product.customer.overdue_unblocked',
-        jsonb_build_object('app_id', OLD.app_id, 'tenant_id', OLD.tenant_id, 'document_id', OLD.document_id),
-        NULL, 'app:' || OLD.app_id::text);
+    PERFORM publish_product_event(OLD.account_id, OLD.app_id, 'product.customer.overdue_unblocked',
+        jsonb_build_object('app_id', OLD.app_id, 'tenant_id', OLD.tenant_id, 'document_id', OLD.document_id));
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_product_receipt_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_product_receipt_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.resolved_state <> '' OR NEW.resolved_state = '' THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.run.finished', jsonb_build_object(
+        'app_id', NEW.app_id,
+        'tenant_id', NEW.tenant_id,
+        'operation_id', NEW.operation_id,
+        'feature', NEW.feature,
+        'plan', NEW.plan,
+        'period', NEW.period,
+        'outcome', NEW.resolved_state,
+        'currency', NEW.currency,
+        'charge_millicents', CASE WHEN NEW.resolved_state = 'succeeded'
+                                  THEN NEW.unit_price_millicents + NEW.usage_amount_millicents ELSE 0 END,
+        'units', CASE WHEN NEW.max_units > 0 THEN NEW.units END,
+        'unit', NULLIF(NEW.usage_unit, ''),
+        'customer_key_id', NEW.customer_key_id,
+        'finished_at', NEW.resolved_at));
     RETURN NULL;
 END;
 $$;
@@ -65260,6 +65391,31 @@ CREATE TABLE public.product_control_billing_documents (
 
 
 --
+-- Name: product_control_cap_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.product_control_cap_notices (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    feature text NOT NULL,
+    kind text NOT NULL,
+    period text NOT NULL,
+    customer_key_id uuid,
+    limit_value bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT product_control_cap_notices_check CHECK (((kind = ANY (ARRAY['product_key_monthly_starts'::text, 'product_key_monthly_units'::text])) = (customer_key_id IS NOT NULL))),
+    CONSTRAINT product_control_cap_notices_created_at_check CHECK (isfinite(created_at)),
+    CONSTRAINT product_control_cap_notices_feature_check CHECK ((feature ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT product_control_cap_notices_id_check CHECK ((id <> '00000000-0000-0000-0000-000000000000'::uuid)),
+    CONSTRAINT product_control_cap_notices_kind_check CHECK ((kind = ANY (ARRAY['product_monthly_starts'::text, 'product_usage_limit'::text, 'product_key_monthly_starts'::text, 'product_key_monthly_units'::text]))),
+    CONSTRAINT product_control_cap_notices_limit_value_check CHECK ((limit_value >= 0)),
+    CONSTRAINT product_control_cap_notices_period_check CHECK ((period ~ '^[0-9]{4}-[0-9]{2}$'::text))
+);
+
+
+--
 -- Name: product_control_credit_note_exports; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -90264,6 +90420,14 @@ ALTER TABLE ONLY public.product_control_billing_documents
 
 
 --
+-- Name: product_control_cap_notices product_control_cap_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_cap_notices
+    ADD CONSTRAINT product_control_cap_notices_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: product_control_credit_note_exports product_control_credit_note_exports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -105973,6 +106137,13 @@ CREATE INDEX product_control_billing_period ON public.product_control_receipts U
 
 
 --
+-- Name: product_control_cap_notices_customer; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX product_control_cap_notices_customer ON public.product_control_cap_notices USING btree (account_id, app_id, tenant_id, period);
+
+
+--
 -- Name: product_control_credit_note_exports_account; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -117138,6 +117309,27 @@ CREATE TRIGGER private_network_set_updated_at_trg BEFORE UPDATE ON public.privat
 
 
 --
+-- Name: product_control_billing_documents product_control_billing_documents_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER product_control_billing_documents_platform_events AFTER INSERT ON public.product_control_billing_documents FOR EACH ROW EXECUTE FUNCTION public.publish_product_document_events();
+
+
+--
+-- Name: product_control_cap_notices product_control_cap_notices_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER product_control_cap_notices_platform_events AFTER INSERT ON public.product_control_cap_notices FOR EACH ROW EXECUTE FUNCTION public.publish_product_cap_events();
+
+
+--
+-- Name: product_control_customer_keys product_control_customer_keys_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER product_control_customer_keys_platform_events AFTER INSERT OR UPDATE OF revoked_at ON public.product_control_customer_keys FOR EACH ROW EXECUTE FUNCTION public.publish_product_key_events();
+
+
+--
 -- Name: product_control_customers product_control_customers_platform_events; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -117149,6 +117341,13 @@ CREATE TRIGGER product_control_customers_platform_events AFTER INSERT OR UPDATE 
 --
 
 CREATE TRIGGER product_control_overdue_holds_platform_events AFTER INSERT OR DELETE ON public.product_control_overdue_holds FOR EACH ROW EXECUTE FUNCTION public.publish_product_overdue_platform_events();
+
+
+--
+-- Name: product_control_receipts product_control_receipts_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER product_control_receipts_platform_events AFTER UPDATE OF resolved_state ON public.product_control_receipts FOR EACH ROW EXECUTE FUNCTION public.publish_product_receipt_events();
 
 
 --
@@ -133478,6 +133677,30 @@ ALTER TABLE ONLY public.product_control_billing_documents
 
 ALTER TABLE ONLY public.product_control_billing_documents
     ADD CONSTRAINT product_control_billing_documents_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_control_cap_notices product_control_cap_notices_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_cap_notices
+    ADD CONSTRAINT product_control_cap_notices_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_control_cap_notices product_control_cap_notices_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_cap_notices
+    ADD CONSTRAINT product_control_cap_notices_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_control_cap_notices product_control_cap_notices_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_cap_notices
+    ADD CONSTRAINT product_control_cap_notices_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
 
 
 --
