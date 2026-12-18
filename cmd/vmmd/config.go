@@ -1508,7 +1508,7 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 		c.ComputeNode.TenantEgressIface = iface
 	}
 	if err := validateAgentGatewayUplink6(c.ComputeNode.AgentGatewayUplinkIface, c.ComputeNode.AgentGatewayUplinkCIDR6); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validateAgentGatewayUplink(c.ComputeNode.AgentGatewayUplinkIface, c.ComputeNode.AgentGatewayUplinkCIDR); err != nil {
 		return nil, err
