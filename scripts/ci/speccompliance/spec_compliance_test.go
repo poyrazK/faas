@@ -526,6 +526,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
+	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
+	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
+	"GET /v1/apps/{slug}/agent-artifacts/{id}":                  true, // private downloads under the internal agents capability
 	"POST /v1/sandboxes":                                        true,
 	"GET /v1/sandboxes":                                         true,
 	"GET /v1/sandboxes/{id}":                                    true,
@@ -1426,8 +1430,9 @@ var codeExclude = map[string]bool{
 // to a standalone Go struct: aliases, inline anonymous structs, or pure-
 // documentation shapes (such as error envelopes).
 var schemaSpecOnly = map[string]bool{
-	"RunBudgetKind":  true, // Closed route selector; Go clients use a string.
-	"RunBindingKind": true, // Closed route selector; Go clients use a string.
+	"AgentHumanAnswer": true, // String or field map carried as json.RawMessage.
+	"RunBudgetKind":    true, // Closed route selector; Go clients use a string.
+	"RunBindingKind":   true, // Closed route selector; Go clients use a string.
 	// Canary modes are string values in ObjectStorageReleaseRequirements.
 	"ObjectStorageReleaseRequirementsAdditionalProperty": true,
 	// Browser management envelopes are anonymous structs in
@@ -2535,6 +2540,15 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "rollout_recovery.go"),
 		filepath.Join(root, "pkg", "api", "service_rollout_bindings.go"),
 		filepath.Join(root, "pkg", "api", "checked_rollback.go"),
+		filepath.Join(root, "pkg", "api", "app_rollback_targets.go"),
+		filepath.Join(root, "pkg", "api", "app_rollback_undo.go"),
+		filepath.Join(root, "pkg", "api", "database_switch_verification.go"),
+		filepath.Join(root, "pkg", "api", "rollback_health.go"),
+		filepath.Join(root, "pkg", "api", "rollback_live_traffic.go"),
+		filepath.Join(root, "pkg", "api", "rollback_pre_cutover.go"),
+		filepath.Join(root, "pkg", "api", "rollback_routing.go"),
+		filepath.Join(root, "pkg", "api", "rollback_stage.go"),
+		filepath.Join(root, "pkg", "api", "rollback_stage_comparison.go"),
 		filepath.Join(root, "pkg", "api", "cache_check.go"),
 		filepath.Join(root, "pkg", "api", "cache_preflight.go"),
 		filepath.Join(root, "pkg", "api", "cache_refresh.go"),
@@ -2724,8 +2738,12 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	// Both scenario save handlers decode the same DTO, while the library
 	// endpoint always requires expected_revision and has a separate schema.
 	dtos["APISandboxLibraryScenarioSaveRequest"] = dtos["APISandboxScenarioSaveRequest"]
-	// The preview response embeds the stable database switch's fields.
+	// Migration activation keeps the serving release, so its response omits
+	// the rollback health verification fields of the embedded switch.
 	for field := range dtos["DatabaseSwitch"] {
+		if field == "health_status" || field == "verification" {
+			continue
+		}
 		dtos["MigrationDatabaseSwitch"][field] = true
 	}
 	// The latency sample also serializes the embedded request evidence fields.
@@ -2951,6 +2969,19 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		dtos[schemaName] = dtos[goName]
 		delete(dtos, goName)
 	}
+
+	// AgentInput embeds AgentQuestion. The AST scanner only sees tagged fields.
+	inputs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "agent_inputs.go")})
+	if err != nil {
+		t.Fatalf("scan agent input DTOs: %v", err)
+	}
+	if inputs["AgentInput"] == nil || inputs["AgentQuestion"] == nil {
+		t.Fatal("missing agent input or question DTO")
+	}
+	for field := range inputs["AgentQuestion"] {
+		inputs["AgentInput"][field] = true
+	}
+	dtos["AgentHumanInput"] = inputs["AgentInput"]
 
 	// The abort guard uses the same wire shape as the captured comparison stage.
 	dtos["ComparisonCanaryAbortGuard"] = dtos["ComparisonCanaryStage"]

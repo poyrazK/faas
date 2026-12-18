@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/agentsearch"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
@@ -270,10 +271,17 @@ type RunFilter struct {
 
 // Store reads and writes agents, agent_versions and agent_runs.
 type Store struct {
-	pool *pgxpool.Pool
-	q    *sqlc.Queries
+	payloads agentpayload.Keys
+	pool     *pgxpool.Pool
+	q        *sqlc.Queries
 	// ephemeralDetach: see WithSandboxEphemeralDetach.
 	ephemeralDetach bool
+}
+
+// WithAgentPayloadKeys configures hosted tool payload encryption at startup.
+func (s *Store) WithAgentPayloadKeys(keys agentpayload.Keys) *Store {
+	s.payloads = keys
+	return s
 }
 
 // WithSandboxEphemeralDetach lets an ephemeral session without a task wait

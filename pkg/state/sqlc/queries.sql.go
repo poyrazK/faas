@@ -8952,6 +8952,7 @@ UPDATE deployments SET deleted_at=$1::timestamptz,deleted_by_principal='system'
 WHERE app_id=$2::uuid AND status IN ('superseded','failed','cancelled')
  AND created_at<$3::timestamptz AND deleted_at IS NULL
  AND NOT EXISTS(SELECT 1 FROM environment_recovery_retained_deployments p WHERE p.deployment_id=deployments.id)
+ AND NOT EXISTS(SELECT 1 FROM app_rollback_protections p WHERE p.deployment_id=deployments.id AND greatest(p.automatic_until,p.manual_until,p.undo_until)>clock_timestamp())
  AND id NOT IN (SELECT id FROM (SELECT id,row_number() OVER(PARTITION BY app_id ORDER BY created_at DESC,id) rn FROM deployments WHERE app_id=$2::uuid) recent WHERE rn<=2)
  -- A superseded deployment in its scope's rollback window (the newest
  -- rollback_generations live or superseded deployments, as
@@ -109948,24 +109949,26 @@ UPDATE gateway_traffic_runtime_observations SET reported_at = clock_timestamp(),
     security_revocation = $7::boolean,
     managed_http = $8::boolean,
     managed_circuit = $9::boolean,
-    edge_header_secrets_boot = CASE WHEN $10::boolean THEN boot_id END
-WHERE node_name = $11::text AND generation = $12::bigint AND boot_id = $13::uuid
+    edge_header_secrets_boot = CASE WHEN $10::boolean THEN boot_id END,
+    progressive_rollback_boot = CASE WHEN $11::boolean THEN boot_id END
+WHERE node_name = $12::text AND generation = $13::bigint AND boot_id = $14::uuid
 `
 
 type ReportGatewayTrafficRuntimeParams struct {
-	RetryEnabled       bool
-	RateCounterMode    string
-	RetryCounterMode   string
-	RetryBackendID     string
-	DeadlineSigning    bool
-	PolicySnapshot     bool
-	SecurityRevocation bool
-	ManagedHttp        bool
-	ManagedCircuit     bool
-	EdgeHeaderSecrets  bool
-	NodeName           string
-	Generation         int64
-	BootID             pgtype.UUID
+	RetryEnabled        bool
+	RateCounterMode     string
+	RetryCounterMode    string
+	RetryBackendID      string
+	DeadlineSigning     bool
+	PolicySnapshot      bool
+	SecurityRevocation  bool
+	ManagedHttp         bool
+	ManagedCircuit      bool
+	EdgeHeaderSecrets   bool
+	ProgressiveRollback bool
+	NodeName            string
+	Generation          int64
+	BootID              pgtype.UUID
 }
 
 func (q *Queries) ReportGatewayTrafficRuntime(ctx context.Context, db DBTX, arg ReportGatewayTrafficRuntimeParams) (int64, error) {
@@ -109980,6 +109983,7 @@ func (q *Queries) ReportGatewayTrafficRuntime(ctx context.Context, db DBTX, arg 
 		arg.ManagedHttp,
 		arg.ManagedCircuit,
 		arg.EdgeHeaderSecrets,
+		arg.ProgressiveRollback,
 		arg.NodeName,
 		arg.Generation,
 		arg.BootID,

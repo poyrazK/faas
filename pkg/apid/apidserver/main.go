@@ -882,6 +882,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		})
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runComparisonApprovalWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCheckedRollbackWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runRollbackHealthWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runAppRollbackHealthDelivery(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectRollbackWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAlertRollbackWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runRollbackOn5xxWorker(ctx) })

@@ -51,7 +51,7 @@ func (s *MemoryStore) ReserveCutover(_ context.Context, r PrepareCutoverRequest,
 	if !sourceOK || !targetOK || source.AccountID != r.AccountID || target.AccountID != r.AccountID {
 		return Cutover{}, false, ErrNotFound
 	}
-	if !target.RestoreSlotUntil.IsZero() {
+	if !target.RestoreSlotUntil.IsZero() || s.reservedForOtherSwitch(target.ID, r.ID) {
 		return Cutover{}, false, ErrConflict
 	}
 	for _, c := range s.cutovers {
