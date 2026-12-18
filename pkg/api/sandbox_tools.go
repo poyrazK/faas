@@ -44,6 +44,12 @@ const (
 	CodeSandboxToolPublishing = "sandbox_tool_publishing"
 	CodeSandboxToolUnsafe     = "sandbox_tool_unsafe"
 	CodeSandboxToolNotFound   = "sandbox_tool_not_found"
+	// CodeSandboxToolInputInvalid: a call's input fails the version's
+	// input schema (422).
+	CodeSandboxToolInputInvalid = "sandbox_tool_input_invalid"
+	// CodeSandboxToolNotReady: the tool has no ready version, or the one
+	// named is not ready (409).
+	CodeSandboxToolNotReady = "sandbox_tool_not_ready"
 )
 
 // SandboxToolIODir is the guest directory a call's input and result use:
@@ -139,4 +145,55 @@ type PublishSandboxToolResponse struct {
 // ListSandboxToolsResponse is GET /v1/sandbox-tools.
 type ListSandboxToolsResponse struct {
 	Tools []SandboxTool `json:"tools"`
+}
+
+// Sandbox tool call states (ADR-20261218142233 §6).
+const (
+	SandboxToolCallQueued    = "queued"
+	SandboxToolCallRunning   = "running"
+	SandboxToolCallSucceeded = "succeeded"
+	SandboxToolCallFailed    = "failed"
+)
+
+// Call failure codes. SandboxToolCallErrTool is the command's own failure
+// (a non-zero exit, a timeout, a result that is not a JSON object or fails
+// the output schema), an MCP tool error; the rest are the platform's.
+const (
+	SandboxToolCallErrTool     = "tool_error"
+	SandboxToolCallErrStart    = "start_failed"
+	SandboxToolCallErrDispatch = "dispatch_failed"
+	SandboxToolCallErrTimeout  = "call_timeout"
+	SandboxToolCallErrDeleted  = "deleted"
+)
+
+// CallSandboxToolRequest is POST /v1/sandbox-tools/{name}/calls: Input
+// for the tool's newest ready version, or Version when set. An
+// Idempotency-Key header makes a repeated request answer with the call the
+// first made.
+type CallSandboxToolRequest struct {
+	Input   json.RawMessage `json:"input"`
+	Version int             `json:"version,omitempty"`
+}
+
+// SandboxToolCall is one call of a sandbox tool. Output is the result once
+// succeeded; a failed call has Error, and its exit code and stderr tail
+// when its command ran.
+type SandboxToolCall struct {
+	ID         string            `json:"id"`
+	Tool       string            `json:"tool"`
+	Version    int               `json:"version"`
+	State      string            `json:"state"`
+	Output     json.RawMessage   `json:"output,omitempty"`
+	ExitCode   *int              `json:"exit_code,omitempty"`
+	StderrTail string            `json:"stderr_tail,omitempty"`
+	Error      *SandboxToolError `json:"error,omitempty"`
+	CreatedAt  time.Time         `json:"created_at"`
+	StartedAt  *time.Time        `json:"started_at,omitempty"`
+	FinishedAt *time.Time        `json:"finished_at,omitempty"`
+	DurationMS int64             `json:"duration_ms,omitempty"`
+}
+
+// Done reports a call that will not change again.
+func (c SandboxToolCall) Done() bool {
+	return c.State == SandboxToolCallSucceeded || c.State == SandboxToolCallFailed
 }

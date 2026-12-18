@@ -40,31 +40,38 @@ type SandboxTool struct {
 	CreatedAt time.Time
 }
 
+// SandboxToolRun is one command run's durable progress: an example at
+// publish or a call (ADR-20261218142233 §4.4, §6). SessionID is its
+// session once started, Handle its command once dispatched, StartedAt when
+// its session started.
+type SandboxToolRun struct {
+	SessionID string `json:"session_id,omitempty"`
+	Handle    string `json:"handle,omitempty"`
+	// Dispatching is set before the command is sent and cleared with its
+	// handle: a worker that finds it set does not know whether the command
+	// runs, so it fails the run rather than run it twice.
+	Dispatching bool       `json:"dispatching,omitempty"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	// Stdout and Stderr hold the output read so far, bounded by
+	// SandboxToolOutputMaxBytes and SandboxToolExampleLogMaxBytes; the
+	// offsets are the guest's.
+	Stdout       []byte `json:"stdout,omitempty"`
+	Stderr       []byte `json:"stderr,omitempty"`
+	StdoutOffset int64  `json:"stdout_offset,omitempty"`
+	StderrOffset int64  `json:"stderr_offset,omitempty"`
+	Overflow     bool   `json:"overflow,omitempty"`
+}
+
 // SandboxToolProgress is a version's durable pipeline progress
 // (ADR-20261218142233 §4): what it made and which example it is on.
 type SandboxToolProgress struct {
 	SourceCheckpointID string `json:"source_checkpoint_id,omitempty"`
 	CleanSessionID     string `json:"clean_session_id,omitempty"`
 	ReadyCheckpointID  string `json:"ready_checkpoint_id,omitempty"`
-	// Example is the index of the example running or next to run;
-	// ExampleSessionID its session once started, ExampleHandle its
-	// command once dispatched, ExampleStartedAt when its session started.
-	Example          int    `json:"example,omitempty"`
-	ExampleSessionID string `json:"example_session_id,omitempty"`
-	ExampleHandle    string `json:"example_handle,omitempty"`
-	// ExampleDispatching is set before the command is sent and cleared
-	// with its handle: a worker that finds it set does not know whether the
-	// command runs, so it fails the example rather than run it twice.
-	ExampleDispatching bool       `json:"example_dispatching,omitempty"`
-	ExampleStartedAt   *time.Time `json:"example_started_at,omitempty"`
-	// ExampleStdout and ExampleStderr hold the running example's output
-	// read so far, bounded by SandboxToolOutputMaxBytes and
-	// SandboxToolExampleLogMaxBytes; the offsets are the guest's.
-	ExampleStdout       []byte `json:"example_stdout,omitempty"`
-	ExampleStderr       []byte `json:"example_stderr,omitempty"`
-	ExampleStdoutOffset int64  `json:"example_stdout_offset,omitempty"`
-	ExampleStderrOffset int64  `json:"example_stderr_offset,omitempty"`
-	ExampleOverflow     bool   `json:"example_overflow,omitempty"`
+	// Example is the index of the example running or next to run, Run its
+	// run.
+	Example int            `json:"example,omitempty"`
+	Run     SandboxToolRun `json:"run"`
 	// Results are the finished examples' outcomes, in order.
 	Results []api.SandboxToolExampleResult `json:"results,omitempty"`
 	// FinalState is the state the version ends in once cleanup has run.

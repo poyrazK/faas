@@ -4177,6 +4177,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-tools/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetTool)))))
 	mux.HandleFunc("GET /v1/sandbox-tools/{name}/versions/{n}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetToolVersion)))))
 	mux.HandleFunc("DELETE /v1/sandbox-tools/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteTool)))))
+	mux.HandleFunc("POST /v1/sandbox-tools/{name}/calls", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CallTool)))))))
+	mux.HandleFunc("GET /v1/sandbox-tools/{name}/calls/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetToolCall)))))
 	mux.HandleFunc("POST /v1/sandbox-volumes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateVolume)))))))
 	mux.HandleFunc("GET /v1/sandbox-volumes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListVolumes)))))
 	mux.HandleFunc("GET /v1/sandbox-volumes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetVolume)))))

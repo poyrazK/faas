@@ -10,19 +10,12 @@ package sandboxes
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
 	"strconv"
 	"time"
 
-	"github.com/santhosh-tekuri/jsonschema/v6"
-
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/sandboxproto"
-	"github.com/onebox-faas/faas/pkg/sandboxtool"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -150,7 +143,7 @@ func (h *Handler) toolSourceCheckpoint(ctx context.Context, store ToolStore, acc
 	if !ready {
 		return toolStepDelay, nil
 	}
-	id, refused, err := h.startToolSession(ctx, store, acct, v, k, true)
+	id, refused, err := h.startToolSession(ctx, store, acct, versionRunSpec(v, k.ID), true)
 	switch {
 	case err != nil:
 		return 0, err
@@ -163,57 +156,18 @@ func (h *Handler) toolSourceCheckpoint(ctx context.Context, store ToolStore, acc
 	return toolStepDelay, nil
 }
 
-// startToolSession starts one ephemeral session from a checkpoint v owns,
-// labelled with the tool, expiring with the publish window. A plan limit
-// refuses it with the problem's detail.
-func (h *Handler) startToolSession(ctx context.Context, store ToolStore, acct state.Account, v *agentstore.SandboxToolVersion,
-	k agentstore.SandboxCheckpoint, diskOnly bool) (string, string, error) {
-	idx := acct.Plan.PlanIndex()
-	sessions, err := store.StartSandboxCheckpoint(ctx, agentstore.SandboxCheckpointStart{AccountID: v.AccountID, Ref: k.ID, Count: 1,
-		Kind: api.SandboxKindEphemeral, ToolVersionID: v.ID, DiskOnly: diskOnly,
-		Labels:    map[string]string{"gregale.tool": v.ToolName, "gregale.tool_version": strconv.Itoa(v.N)},
-		ExpiresAt: v.CreatedAt.Add(time.Duration(api.SandboxToolPublishSec) * time.Second).Add(time.Minute),
-		QueuedMax: api.AgentRunQueuedPerAccount[idx], PersistentMax: api.SandboxPersistentMax[idx]})
-	var limit *agentstore.LimitError
-	switch {
-	case errors.As(err, &limit):
-		return "", h.problem(acct, "sandbox.tool.publish", err).Detail, nil
-	case err != nil:
-		return "", "", err
-	case len(sessions) != 1:
-		return "", "", errors.New("sandbox tool: checkpoint start returned no session")
-	}
-	return sessions[0].ID, "", nil
-}
-
-// toolSession reads a pipeline session; ok when it runs (ready or frozen).
-// One that ended fails v with code.
-func (h *Handler) toolSession(ctx context.Context, v *agentstore.SandboxToolVersion, id, code string) (agentstore.Sandbox, bool, error) {
-	sb, err := h.Store.Sandbox(ctx, v.AccountID, id)
-	if errors.Is(err, agentstore.ErrNotFound) {
-		failTool(v, code, "the session is gone")
-		return sb, false, nil
-	}
-	if err != nil {
-		return sb, false, err
-	}
-	if agentstore.SandboxTerminal(sb.State) || sb.CloseRequestedAt != nil {
-		msg := "the session ended before it was ready"
-		if sb.OutcomeCode != "" {
-			msg = fmt.Sprintf("the session ended (%s): %s", sb.OutcomeCode, sb.OutcomeMessage)
-		}
-		failTool(v, code, msg)
-		return sb, false, nil
-	}
-	return sb, sb.State == agentstore.SandboxReady || sb.State == agentstore.SandboxFrozen, nil
-}
-
 // toolCleanBoot waits for the clean session, then checkpoints it idle as
 // the ready checkpoint. The source checkpoint is no longer needed.
 func (h *Handler) toolCleanBoot(ctx context.Context, store ToolStore, _ state.Account, v *agentstore.SandboxToolVersion) (time.Duration, error) {
-	_, ok, err := h.toolSession(ctx, v, v.Progress.CleanSessionID, api.SandboxToolErrCleanBoot)
-	if err != nil || !ok {
-		return toolStepDelay, err
+	ready, ended, err := h.toolSession(ctx, v.AccountID, v.Progress.CleanSessionID)
+	switch {
+	case err != nil:
+		return 0, err
+	case ended != "":
+		failTool(v, api.SandboxToolErrCleanBoot, ended)
+		return 0, nil
+	case !ready:
+		return toolStepDelay, nil
 	}
 	name := agentstore.SandboxToolCheckpointName(v.ID, "r")
 	k, err := store.CreateSandboxCheckpoint(ctx, agentstore.SandboxCheckpointCreate{AccountID: v.AccountID,
@@ -250,17 +204,6 @@ func deleteToolCheckpoint(ctx context.Context, store ToolStore, v *agentstore.Sa
 	return err
 }
 
-func (h *Handler) closeToolSession(ctx context.Context, store ToolStore, v *agentstore.SandboxToolVersion, id string) error {
-	if id == "" {
-		return nil
-	}
-	_, err := store.CloseSandbox(ctx, v.AccountID, id)
-	if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, agentstore.ErrFinished) || errors.Is(err, agentstore.ErrSandboxNotLive) {
-		return nil
-	}
-	return err
-}
-
 // toolReadyCheckpoint waits for the ready checkpoint, then closes the clean
 // session and moves to the examples.
 func (h *Handler) toolReadyCheckpoint(ctx context.Context, store ToolStore, _ state.Account, v *agentstore.SandboxToolVersion) (time.Duration, error) {
@@ -268,7 +211,7 @@ func (h *Handler) toolReadyCheckpoint(ctx context.Context, store ToolStore, _ st
 	if err != nil || !ready {
 		return toolStepDelay, err
 	}
-	if err := h.closeToolSession(ctx, store, v, v.Progress.CleanSessionID); err != nil {
+	if err := h.closeToolSession(ctx, store, v.AccountID, v.Progress.CleanSessionID); err != nil {
 		return 0, err
 	}
 	v.Progress.CleanSessionID = ""
@@ -276,8 +219,17 @@ func (h *Handler) toolReadyCheckpoint(ctx context.Context, store ToolStore, _ st
 	return 0, nil
 }
 
-// toolExample advances the current example: start its session, dispatch
-// the command with the input, poll it, judge the result.
+// versionRunSpec is what a run of v from checkpoint k executes: its
+// command and output schema, until the publish window ends.
+func versionRunSpec(v *agentstore.SandboxToolVersion, checkpointID string) toolRunSpec {
+	return toolRunSpec{AccountID: v.AccountID, VersionID: v.ID, ToolName: v.ToolName, N: v.N, CheckpointID: checkpointID,
+		Command: v.Command, TimeoutSec: v.TimeoutSec, OutputSchema: v.OutputSchema,
+		ExpiresAt: v.CreatedAt.Add(time.Duration(api.SandboxToolPublishSec) * time.Second).Add(time.Minute)}
+}
+
+// toolExample runs the current example as a call runs (§4.4) and records
+// its result: the next example follows a pass, cleanup a failure or the
+// last one.
 func (h *Handler) toolExample(ctx context.Context, store ToolStore, acct state.Account, v *agentstore.SandboxToolVersion) (time.Duration, error) {
 	p := &v.Progress
 	if p.Example >= len(v.Examples) {
@@ -285,172 +237,20 @@ func (h *Handler) toolExample(ctx context.Context, store ToolStore, acct state.A
 		v.Step = api.SandboxToolStepCleanup
 		return 0, nil
 	}
-	if p.ExampleSessionID == "" {
-		k, err := store.ToolSandboxCheckpoint(ctx, v.AccountID, v.ID, p.ReadyCheckpointID)
-		if err != nil {
-			return 0, err
-		}
-		id, refused, err := h.startToolSession(ctx, store, acct, v, k, false)
-		if err != nil {
-			return 0, err
-		}
-		if refused != "" {
-			return h.finishExample(ctx, store, v, exampleResult(v, nil, refused))
-		}
-		now := h.now().UTC()
-		p.ExampleSessionID, p.ExampleStartedAt = id, &now
-		return toolStepDelay, nil
+	ex := v.Examples[p.Example]
+	spec := versionRunSpec(v, p.ReadyCheckpointID)
+	spec.Input = ex.Input
+	delay, res, err := h.stepToolRun(ctx, store, acct, spec, &p.Run, func() error {
+		return store.SaveSandboxToolVersion(ctx, *v, 0, false)
+	})
+	if err != nil || res == nil {
+		return delay, err
 	}
-	sb, ok, err := h.toolSession(ctx, v, p.ExampleSessionID, api.SandboxToolErrExample)
-	if err != nil || !ok {
-		if v.Step == api.SandboxToolStepCleanup {
-			v.Progress.Results = append(v.Progress.Results, exampleResult(v, nil, v.ErrorMessage))
-		}
-		return toolStepDelay, err
-	}
-	token := h.view(acct, sb, true).Token
-	if token == "" {
-		return h.finishExample(ctx, store, v, exampleResult(v, nil, "the sandbox could not authorize the command"))
-	}
-	if p.ExampleHandle == "" {
-		return h.dispatchExample(ctx, store, v, token)
-	}
-	return h.pollExample(ctx, store, v, token)
-}
-
-// dispatchExample starts the command in the background, then writes the
-// input to its stdin and ends it.
-func (h *Handler) dispatchExample(ctx context.Context, store ToolStore, v *agentstore.SandboxToolVersion, token string) (time.Duration, error) {
-	p := &v.Progress
-	if p.ExampleDispatching {
-		return h.finishExample(ctx, store, v, exampleResult(v, nil, "the worker stopped while starting the command"))
-	}
-	p.ExampleDispatching = true
-	if err := store.SaveSandboxToolVersion(ctx, *v, 0, false); err != nil {
-		return 0, err
-	}
-	body := struct {
-		Cmd            []string `json:"cmd"`
-		Workdir        string   `json:"workdir"`
-		Background     bool     `json:"background"`
-		TimeoutMS      int      `json:"timeout_ms"`
-		MaxOutputBytes int      `json:"max_output_bytes"`
-	}{sandboxtool.CallArgv(v.Command), "/workspace", true, v.TimeoutSec * 1000, api.SandboxToolOutputMaxBytes + api.SandboxToolExampleLogMaxBytes + 1}
-	raw, err := h.JobClient.SandboxData(ctx, p.ExampleSessionID, token, http.MethodPost, "/exec", nil, body)
-	var res sandboxproto.ExecResult
-	if err != nil || json.Unmarshal(raw, &res) != nil || res.Handle == "" {
-		return h.finishExample(ctx, store, v, exampleResult(v, nil, "could not start the command in the sandbox"))
-	}
-	p.ExampleHandle, p.ExampleDispatching = res.Handle, false
-	input := struct {
-		Data []byte `json:"data"`
-		EOF  bool   `json:"eof"`
-	}{v.Examples[p.Example].Input, true}
-	if _, err := h.JobClient.SandboxData(ctx, p.ExampleSessionID, token, http.MethodPost,
-		"/exec/"+url.PathEscape(res.Handle)+"/input", nil, input); err != nil {
-		return h.finishExample(ctx, store, v, exampleResult(v, nil, "could not send the input to the command"))
-	}
-	return toolPollDelay, nil
-}
-
-// pollExample reads the command's new output and judges it once it ends.
-func (h *Handler) pollExample(ctx context.Context, store ToolStore, v *agentstore.SandboxToolVersion, token string) (time.Duration, error) {
-	p := &v.Progress
-	q := url.Values{"stdout_offset": {strconv.FormatInt(p.ExampleStdoutOffset, 10)},
-		"stderr_offset": {strconv.FormatInt(p.ExampleStderrOffset, 10)}, "max_bytes": {strconv.Itoa(api.SandboxMCPStreamMaxBytes)}}
-	raw, err := h.JobClient.SandboxData(ctx, p.ExampleSessionID, token, http.MethodGet, "/exec/"+url.PathEscape(p.ExampleHandle), q, nil)
-	if err != nil {
-		var remote *api.APIError
-		if errors.As(err, &remote) && remote.Problem.Status < http.StatusInternalServerError && remote.Problem.Status != http.StatusTooManyRequests {
-			return h.finishExample(ctx, store, v, exampleResult(v, nil, "could not read the command's result"))
-		}
-		return toolPollDelay, nil
-	}
-	var out sandboxproto.ExecOutput
-	if json.Unmarshal(raw, &out) != nil || out.Handle != p.ExampleHandle {
-		return h.finishExample(ctx, store, v, exampleResult(v, nil, "the sandbox returned an unreadable command result"))
-	}
-	appendExampleOutput(p, out)
-	if out.Running {
-		return toolPollDelay, nil
-	}
-	code, _ := out.Exited()
-	return h.finishExample(ctx, store, v, judgeExample(v, code, out.Signal))
-}
-
-// appendExampleOutput keeps the result's stdout up to the result bound (and
-// marks overflow past it) and the last SandboxToolExampleLogMaxBytes of
-// stderr.
-func appendExampleOutput(p *agentstore.SandboxToolProgress, out sandboxproto.ExecOutput) {
-	room := api.SandboxToolOutputMaxBytes - len(p.ExampleStdout)
-	if len(out.Stdout) > room || out.SkippedOutput {
-		p.ExampleOverflow = true
-	}
-	p.ExampleStdout = append(p.ExampleStdout, out.Stdout[:min(len(out.Stdout), max(room, 0))]...)
-	p.ExampleStderr = append(p.ExampleStderr, out.Stderr...)
-	if n := len(p.ExampleStderr) - api.SandboxToolExampleLogMaxBytes; n > 0 {
-		p.ExampleStderr = p.ExampleStderr[n:]
-	}
-	p.ExampleStdoutOffset, p.ExampleStderrOffset = out.StdoutOffset, out.StderrOffset
-}
-
-// judgeExample turns a finished command into the example's result: it
-// passes on exit 0 with one JSON object, matching the output schema.
-func judgeExample(v *agentstore.SandboxToolVersion, code, signal int) api.SandboxToolExampleResult {
-	p := &v.Progress
-	res := exampleResult(v, &code, "")
-	switch {
-	case signal != 0:
-		res.Error = fmt.Sprintf("the command was killed by signal %d (it may have run past timeout_sec %d)", signal, v.TimeoutSec)
-	case code != 0:
-		res.Error = fmt.Sprintf("the command exited %d", code)
-	case p.ExampleOverflow:
-		res.Error = fmt.Sprintf("the result is larger than %d bytes", api.SandboxToolOutputMaxBytes)
-	default:
-		var sch *jsonschema.Schema
-		if sandboxtool.HasSchema(v.OutputSchema) {
-			var err error
-			if sch, err = sandboxtool.CompileSchema("output_schema", v.OutputSchema, true); err != nil {
-				res.Error = err.Error()
-				break
-			}
-		}
-		result, err := sandboxtool.Result(sch, p.ExampleStdout)
-		if err != nil {
-			res.Error = err.Error()
-			break
-		}
-		res.Passed, res.Output = true, result
-	}
-	return res
-}
-
-func exampleResult(v *agentstore.SandboxToolVersion, code *int, msg string) api.SandboxToolExampleResult {
-	p := v.Progress
-	res := api.SandboxToolExampleResult{ExitCode: code, Error: msg,
-		StderrTail: sandboxtool.Tail(p.ExampleStderr, api.SandboxToolExampleLogMaxBytes)}
-	if p.Example < len(v.Examples) {
-		res.Name = v.Examples[p.Example].Name
-	}
-	if p.ExampleStartedAt != nil {
-		res.DurationMS = time.Since(*p.ExampleStartedAt).Milliseconds()
-	}
-	return res
-}
-
-// finishExample records res, closes the example's session and moves on:
-// to the next example, or to cleanup when res failed or none is left.
-func (h *Handler) finishExample(ctx context.Context, store ToolStore, v *agentstore.SandboxToolVersion, res api.SandboxToolExampleResult) (time.Duration, error) {
-	p := &v.Progress
-	if err := h.closeToolSession(ctx, store, v, p.ExampleSessionID); err != nil {
-		return 0, err
-	}
-	p.Results = append(p.Results, res)
+	p.Results = append(p.Results, api.SandboxToolExampleResult{Name: ex.Name, Passed: res.Passed, ExitCode: res.ExitCode,
+		Output: res.Output, Error: res.Error, StderrTail: res.StderrTail, DurationMS: res.DurationMS})
 	p.Example++
-	p.ExampleSessionID, p.ExampleHandle, p.ExampleStartedAt, p.ExampleDispatching = "", "", nil, false
-	p.ExampleStdout, p.ExampleStderr, p.ExampleStdoutOffset, p.ExampleStderrOffset, p.ExampleOverflow = nil, nil, 0, 0, false
 	if !res.Passed {
-		failTool(v, api.SandboxToolErrExample, fmt.Sprintf("example %q failed: %s", res.Name, res.Error))
+		failTool(v, api.SandboxToolErrExample, fmt.Sprintf("example %q failed: %s", ex.Name, res.Error))
 	}
 	return 0, nil
 }
@@ -461,12 +261,12 @@ func (h *Handler) finishExample(ctx context.Context, store ToolStore, v *agentst
 // tool keeps state ready, for the record; its row is deleted.
 func (h *Handler) toolCleanup(ctx context.Context, store ToolStore, v *agentstore.SandboxToolVersion) error {
 	p := &v.Progress
-	for _, id := range []string{p.CleanSessionID, p.ExampleSessionID} {
-		if err := h.closeToolSession(ctx, store, v, id); err != nil {
+	for _, id := range []string{p.CleanSessionID, p.Run.SessionID} {
+		if err := h.closeToolSession(ctx, store, v.AccountID, id); err != nil {
 			return err
 		}
 	}
-	p.CleanSessionID, p.ExampleSessionID = "", ""
+	p.CleanSessionID, p.Run = "", agentstore.SandboxToolRun{}
 	final := p.FinalState
 	switch {
 	case v.State == api.SandboxToolReady:

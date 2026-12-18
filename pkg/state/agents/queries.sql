@@ -4369,3 +4369,74 @@ WHERE id=sqlc.arg(version_id)::text::uuid AND lease_token=sqlc.arg(token)::text 
 -- Publish records the version's source checkpoint once both rows exist.
 UPDATE sandbox_tool_versions SET progress=sqlc.arg(progress)::jsonb, updated_at=now()
  WHERE id=sqlc.arg(version_id)::text::uuid;
+
+-- name: CountActiveSandboxToolCalls :one
+-- A call's create counts the account's queued and running calls under its
+-- agent lock (SandboxToolCallsActiveMax).
+SELECT count(*) FROM sandbox_tool_calls
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND state IN ('queued','running');
+
+-- name: SandboxToolCallIDByKey :one
+-- A create that repeats an Idempotency-Key answers with the call it made.
+SELECT id::text AS id FROM sandbox_tool_calls
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND idempotency_key=sqlc.arg(idempotency_key)::text;
+
+-- name: InsertSandboxToolCall :one
+-- A call of a ready, live version; no row when the version is no longer
+-- either.
+INSERT INTO sandbox_tool_calls (account_id, tool_id, version_id, idempotency_key, input)
+SELECT v.account_id, v.tool_id, v.id, NULLIF(sqlc.arg(idempotency_key)::text, ''), sqlc.arg(input)::jsonb
+  FROM sandbox_tool_versions v
+ WHERE v.id=sqlc.arg(version_id)::text::uuid AND v.account_id=sqlc.arg(account_id)::text::uuid
+   AND v.state='ready' AND v.deleted_at IS NULL
+RETURNING id::text AS id;
+
+-- name: GetSandboxToolCall :one
+-- One of the account's calls with its tool's name and version number.
+SELECT c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS tool_id, c.version_id::text AS version_id,
+  t.name::text AS tool_name, v.n, c.state, c.input, c.progress, c.output, c.exit_code,
+  coalesce(c.stderr_tail, '')::text AS stderr_tail, coalesce(c.error_code, '')::text AS error_code,
+  coalesce(c.error_message, '')::text AS error_message, coalesce(c.idempotency_key, '')::text AS idempotency_key,
+  c.created_at, c.started_at, c.finished_at
+  FROM sandbox_tool_calls c
+  JOIN sandbox_tools t ON t.id=c.tool_id
+  JOIN sandbox_tool_versions v ON v.id=c.version_id
+ WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.id=sqlc.arg(id)::text::uuid;
+
+-- name: ClaimSandboxToolCall :one
+-- The call worker leases one queued or running call with a step due, with
+-- what its version runs.
+UPDATE sandbox_tool_calls AS c
+SET lease_token=sqlc.arg(token)::text, lease_until=now() + make_interval(secs => sqlc.arg(lease_seconds)::int)
+FROM (
+  SELECT id FROM sandbox_tool_calls
+   WHERE state IN ('queued','running') AND next_at <= now() AND (lease_until IS NULL OR lease_until <= now())
+   ORDER BY next_at, id
+   LIMIT 1 FOR UPDATE SKIP LOCKED
+) AS work, sandbox_tool_versions AS v, sandbox_tools AS t
+WHERE c.id=work.id AND v.id=c.version_id AND t.id=c.tool_id
+RETURNING c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS tool_id, c.version_id::text AS version_id,
+  t.name::text AS tool_name, v.n, c.state, c.input, c.progress, c.created_at, c.started_at,
+  v.command, v.timeout_sec, v.output_schema, coalesce(v.progress->>'ready_checkpoint_id', '')::text AS ready_checkpoint_id,
+  (v.deleted_at IS NOT NULL OR t.deleted_at IS NOT NULL)::boolean AS deleted;
+
+-- name: SaveSandboxToolCall :execrows
+-- The worker records a call's step under its lease; a final state stamps
+-- finished_at.
+UPDATE sandbox_tool_calls
+SET state=sqlc.arg(new_state)::text, progress=sqlc.arg(new_progress)::jsonb, output=sqlc.narg(output)::jsonb,
+  exit_code=sqlc.narg(exit_code)::int, stderr_tail=NULLIF(sqlc.arg(stderr_tail)::text, ''),
+  error_code=NULLIF(sqlc.arg(error_code)::text, ''), error_message=NULLIF(sqlc.arg(error_message)::text, ''),
+  started_at=CASE WHEN sqlc.arg(new_state)::text <> 'queued' THEN coalesce(started_at, now()) ELSE started_at END,
+  finished_at=CASE WHEN sqlc.arg(new_state)::text IN ('succeeded','failed') THEN coalesce(finished_at, now()) ELSE NULL END,
+  next_at=now() + make_interval(secs => sqlc.arg(delay_seconds)::int),
+  lease_token=CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_token END,
+  lease_until=CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_until END, updated_at=now()
+WHERE id=sqlc.arg(call_id)::text::uuid AND lease_token=sqlc.arg(token)::text AND lease_until > now();
+
+-- name: PruneSandboxToolCalls :execrows
+-- Finished calls past their retention are deleted in bounded batches.
+DELETE FROM sandbox_tool_calls
+ WHERE id IN (SELECT id FROM sandbox_tool_calls
+               WHERE finished_at < now() - make_interval(days => sqlc.arg(retention_days)::int)
+               ORDER BY finished_at LIMIT 500);

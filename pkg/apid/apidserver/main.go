@@ -2638,6 +2638,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		// ADR-20261218142233 §4: the sandbox tool publish pipeline; it
 		// returns at once while FAAS_SANDBOX_TOOLS is off.
 		go srv.sandboxAPI.RunTools(ctx)
+		go srv.sandboxAPI.RunToolCalls(ctx)
 	}
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)
 	go srv.runWorkflowReadinessReminderWorker(ctx)

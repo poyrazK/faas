@@ -22,6 +22,10 @@ import (
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
+// The sandbox handler finds sandbox tools (ADR-20261218142233) by asserting
+// its store; this keeps the Postgres store from silently losing them.
+var _ sandboxes.ToolStore = (*agentstore.Store)(nil)
+
 // configureSandboxes wires ADR-20261027090013's sandbox session intents.
 // Their routes belong to the agents capability, like the agent API. The
 // token key derives from the session key, which every apid replica shares;

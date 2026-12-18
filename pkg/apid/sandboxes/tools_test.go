@@ -33,6 +33,7 @@ type toolStore struct {
 	starts      []agentstore.SandboxCheckpointStart
 	published   *agentstore.SandboxToolPublish
 	seq         int
+	calls       []*agentstore.SandboxToolCall
 }
 
 func newToolStore(f *fakeStore) *toolStore {
@@ -61,12 +62,21 @@ func (s *toolStore) PublishSandboxTool(_ context.Context, a agentstore.SandboxTo
 }
 
 func (s *toolStore) SandboxTools(context.Context, string, string) ([]agentstore.SandboxTool, error) {
-	return []agentstore.SandboxTool{{ID: "t-1", Name: "analyze-report"}}, nil
-}
-
-func (s *toolStore) SandboxToolVersions(context.Context, string, int) ([]agentstore.SandboxToolVersion, error) {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
+	t := agentstore.SandboxTool{ID: "t-1", Name: "analyze-report"}
+	if s.version != nil && s.version.State == api.SandboxToolReady {
+		t.LatestN = s.version.N
+	}
+	return []agentstore.SandboxTool{t}, nil
+}
+
+func (s *toolStore) SandboxToolVersions(_ context.Context, _ string, n int) ([]agentstore.SandboxToolVersion, error) {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	if s.version == nil || (n > 0 && n != s.version.N) {
+		return nil, nil
+	}
 	return []agentstore.SandboxToolVersion{*s.version}, nil
 }
 
@@ -317,10 +327,10 @@ func runExample(t *testing.T, f *fixture, ts *toolStore) agentstore.SandboxToolV
 	t.Helper()
 	v := step(t, f, ts)
 	last := ts.starts[len(ts.starts)-1]
-	if v.Progress.ExampleSessionID == "" || last.DiskOnly || last.Ref != v.Progress.ReadyCheckpointID {
+	if v.Progress.Run.SessionID == "" || last.DiskOnly || last.Ref != v.Progress.ReadyCheckpointID {
 		t.Fatalf("example start = %+v from %+v", v.Progress, last)
 	}
-	ts.setSession(v.Progress.ExampleSessionID, agentstore.SandboxReady)
+	ts.setSession(v.Progress.Run.SessionID, agentstore.SandboxReady)
 	for range 5 { // dispatch, poll and judge, end the examples, clean up
 		if v = step(t, f, ts); v.Step == api.SandboxToolStepDone {
 			return v

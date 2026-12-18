@@ -444,6 +444,30 @@ CREATE TABLE sandbox_tool_versions (
  deleted_at timestamptz
 );
 CREATE UNIQUE INDEX sandbox_tool_versions_n ON sandbox_tool_versions (tool_id, n);
+CREATE TABLE sandbox_tool_calls (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ tool_id uuid NOT NULL,
+ version_id uuid NOT NULL,
+ idempotency_key text,
+ state text NOT NULL DEFAULT 'queued',
+ input jsonb NOT NULL,
+ progress jsonb NOT NULL DEFAULT '{}',
+ output jsonb,
+ exit_code integer,
+ stderr_tail text,
+ error_code text,
+ error_message text,
+ lease_token text,
+ lease_until timestamptz,
+ next_at timestamptz NOT NULL DEFAULT now(),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ started_at timestamptz,
+ finished_at timestamptz
+);
+CREATE UNIQUE INDEX sandbox_tool_calls_idempotency ON sandbox_tool_calls (account_id, idempotency_key)
+ WHERE idempotency_key IS NOT NULL;
 CREATE TABLE sandbox_volumes (
  session_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,

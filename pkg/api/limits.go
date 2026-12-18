@@ -13601,6 +13601,17 @@ var (
 	SandboxToolExampleLogMaxBytes = 4 << 10
 	SandboxToolTimeoutDefaultSec  = 60
 	SandboxToolPublishSec         = 1800
+	// SandboxToolCallsActiveMax bounds an account's queued and running
+	// sandbox tool calls (ADR-20261218142233 §6); each running call is one
+	// session, which the session limits bound as well. A finished call is
+	// kept SandboxToolCallRetentionDays for its result, then pruned.
+	// SandboxToolCallStartSec bounds the wait for a call's session before
+	// its command's own timeout starts, and SandboxToolCallWaitMaxSec a
+	// request's wait for the result.
+	SandboxToolCallsActiveMax    = [4]int{0, 5, 20, 100}
+	SandboxToolCallRetentionDays = 7
+	SandboxToolCallStartSec      = 300
+	SandboxToolCallWaitMaxSec    = 60
 	// SandboxNamedVolumesMax bounds an account's named volumes and
 	// SandboxVolumeAttachMax the named volumes one session attaches
 	// (ADR-20261209094558 §2.6). A named volume's size is bounded by

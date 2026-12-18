@@ -36,6 +36,11 @@ type ToolStore interface {
 	ToolSandboxCheckpoint(ctx context.Context, accountID, toolVersionID, ref string) (agentstore.SandboxCheckpoint, error)
 	DeleteToolSandboxCheckpoint(ctx context.Context, accountID, toolVersionID, ref string) error
 	CloseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
+	CreateSandboxToolCall(ctx context.Context, a agentstore.SandboxToolCallCreate) (agentstore.SandboxToolCall, bool, error)
+	SandboxToolCall(ctx context.Context, accountID, id string) (agentstore.SandboxToolCall, error)
+	ClaimSandboxToolCall(ctx context.Context) (agentstore.SandboxToolCall, error)
+	SaveSandboxToolCall(ctx context.Context, c agentstore.SandboxToolCall, delay time.Duration, release bool) error
+	PruneSandboxToolCalls(ctx context.Context) error
 }
 
 // toolsCapability is the product capability of the sandbox tool routes.

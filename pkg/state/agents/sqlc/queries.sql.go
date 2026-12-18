@@ -1959,6 +1959,72 @@ func (q *Queries) ClaimSandboxJob(ctx context.Context, db DBTX, arg ClaimSandbox
 	return i, err
 }
 
+const claimSandboxToolCall = `-- name: ClaimSandboxToolCall :one
+UPDATE sandbox_tool_calls AS c
+SET lease_token=$1::text, lease_until=now() + make_interval(secs => $2::int)
+FROM (
+  SELECT id FROM sandbox_tool_calls
+   WHERE state IN ('queued','running') AND next_at <= now() AND (lease_until IS NULL OR lease_until <= now())
+   ORDER BY next_at, id
+   LIMIT 1 FOR UPDATE SKIP LOCKED
+) AS work, sandbox_tool_versions AS v, sandbox_tools AS t
+WHERE c.id=work.id AND v.id=c.version_id AND t.id=c.tool_id
+RETURNING c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS tool_id, c.version_id::text AS version_id,
+  t.name::text AS tool_name, v.n, c.state, c.input, c.progress, c.created_at, c.started_at,
+  v.command, v.timeout_sec, v.output_schema, coalesce(v.progress->>'ready_checkpoint_id', '')::text AS ready_checkpoint_id,
+  (v.deleted_at IS NOT NULL OR t.deleted_at IS NOT NULL)::boolean AS deleted
+`
+
+type ClaimSandboxToolCallParams struct {
+	Token        string
+	LeaseSeconds int32
+}
+
+type ClaimSandboxToolCallRow struct {
+	ID                string
+	AccountID         string
+	ToolID            string
+	VersionID         string
+	ToolName          string
+	N                 int32
+	State             string
+	Input             []byte
+	Progress          []byte
+	CreatedAt         pgtype.Timestamptz
+	StartedAt         pgtype.Timestamptz
+	Command           []string
+	TimeoutSec        int32
+	OutputSchema      []byte
+	ReadyCheckpointID string
+	Deleted           bool
+}
+
+// The call worker leases one queued or running call with a step due, with
+// what its version runs.
+func (q *Queries) ClaimSandboxToolCall(ctx context.Context, db DBTX, arg ClaimSandboxToolCallParams) (ClaimSandboxToolCallRow, error) {
+	row := db.QueryRow(ctx, claimSandboxToolCall, arg.Token, arg.LeaseSeconds)
+	var i ClaimSandboxToolCallRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.ToolID,
+		&i.VersionID,
+		&i.ToolName,
+		&i.N,
+		&i.State,
+		&i.Input,
+		&i.Progress,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.Command,
+		&i.TimeoutSec,
+		&i.OutputSchema,
+		&i.ReadyCheckpointID,
+		&i.Deleted,
+	)
+	return i, err
+}
+
 const claimSandboxToolVersion = `-- name: ClaimSandboxToolVersion :one
 UPDATE sandbox_tool_versions AS v
 SET lease_token=$1::text, lease_until=now() + make_interval(secs => $2::int)
@@ -2425,6 +2491,20 @@ func (q *Queries) CountActiveAgents(ctx context.Context, db DBTX, accountID stri
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const countActiveSandboxToolCalls = `-- name: CountActiveSandboxToolCalls :one
+SELECT count(*) FROM sandbox_tool_calls
+ WHERE account_id=$1::text::uuid AND state IN ('queued','running')
+`
+
+// A call's create counts the account's queued and running calls under its
+// agent lock (SandboxToolCallsActiveMax).
+func (q *Queries) CountActiveSandboxToolCalls(ctx context.Context, db DBTX, accountID string) (int64, error) {
+	row := db.QueryRow(ctx, countActiveSandboxToolCalls, accountID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const countAgentArtifacts = `-- name: CountAgentArtifacts :one
@@ -5939,6 +6019,71 @@ func (q *Queries) GetSandboxTaskResult(ctx context.Context, db DBTX, arg GetSand
 	return i, err
 }
 
+const getSandboxToolCall = `-- name: GetSandboxToolCall :one
+SELECT c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS tool_id, c.version_id::text AS version_id,
+  t.name::text AS tool_name, v.n, c.state, c.input, c.progress, c.output, c.exit_code,
+  coalesce(c.stderr_tail, '')::text AS stderr_tail, coalesce(c.error_code, '')::text AS error_code,
+  coalesce(c.error_message, '')::text AS error_message, coalesce(c.idempotency_key, '')::text AS idempotency_key,
+  c.created_at, c.started_at, c.finished_at
+  FROM sandbox_tool_calls c
+  JOIN sandbox_tools t ON t.id=c.tool_id
+  JOIN sandbox_tool_versions v ON v.id=c.version_id
+ WHERE c.account_id=$1::text::uuid AND c.id=$2::text::uuid
+`
+
+type GetSandboxToolCallParams struct {
+	AccountID string
+	ID        string
+}
+
+type GetSandboxToolCallRow struct {
+	ID             string
+	AccountID      string
+	ToolID         string
+	VersionID      string
+	ToolName       string
+	N              int32
+	State          string
+	Input          []byte
+	Progress       []byte
+	Output         []byte
+	ExitCode       pgtype.Int4
+	StderrTail     string
+	ErrorCode      string
+	ErrorMessage   string
+	IdempotencyKey string
+	CreatedAt      pgtype.Timestamptz
+	StartedAt      pgtype.Timestamptz
+	FinishedAt     pgtype.Timestamptz
+}
+
+// One of the account's calls with its tool's name and version number.
+func (q *Queries) GetSandboxToolCall(ctx context.Context, db DBTX, arg GetSandboxToolCallParams) (GetSandboxToolCallRow, error) {
+	row := db.QueryRow(ctx, getSandboxToolCall, arg.AccountID, arg.ID)
+	var i GetSandboxToolCallRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.ToolID,
+		&i.VersionID,
+		&i.ToolName,
+		&i.N,
+		&i.State,
+		&i.Input,
+		&i.Progress,
+		&i.Output,
+		&i.ExitCode,
+		&i.StderrTail,
+		&i.ErrorCode,
+		&i.ErrorMessage,
+		&i.IdempotencyKey,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const getTenantStatus = `-- name: GetTenantStatus :one
 SELECT status FROM platform_tenants WHERE id=$1::text::uuid AND account_id=$2::text::uuid
 `
@@ -7825,6 +7970,36 @@ type InsertSandboxToolParams struct {
 
 func (q *Queries) InsertSandboxTool(ctx context.Context, db DBTX, arg InsertSandboxToolParams) (string, error) {
 	row := db.QueryRow(ctx, insertSandboxTool, arg.AccountID, arg.Name)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const insertSandboxToolCall = `-- name: InsertSandboxToolCall :one
+INSERT INTO sandbox_tool_calls (account_id, tool_id, version_id, idempotency_key, input)
+SELECT v.account_id, v.tool_id, v.id, NULLIF($1::text, ''), $2::jsonb
+  FROM sandbox_tool_versions v
+ WHERE v.id=$3::text::uuid AND v.account_id=$4::text::uuid
+   AND v.state='ready' AND v.deleted_at IS NULL
+RETURNING id::text AS id
+`
+
+type InsertSandboxToolCallParams struct {
+	IdempotencyKey string
+	Input          []byte
+	VersionID      string
+	AccountID      string
+}
+
+// A call of a ready, live version; no row when the version is no longer
+// either.
+func (q *Queries) InsertSandboxToolCall(ctx context.Context, db DBTX, arg InsertSandboxToolCallParams) (string, error) {
+	row := db.QueryRow(ctx, insertSandboxToolCall,
+		arg.IdempotencyKey,
+		arg.Input,
+		arg.VersionID,
+		arg.AccountID,
+	)
 	var id string
 	err := row.Scan(&id)
 	return id, err
@@ -12214,6 +12389,22 @@ func (q *Queries) PruneSandboxJobs(ctx context.Context, db DBTX) error {
 	return err
 }
 
+const pruneSandboxToolCalls = `-- name: PruneSandboxToolCalls :execrows
+DELETE FROM sandbox_tool_calls
+ WHERE id IN (SELECT id FROM sandbox_tool_calls
+               WHERE finished_at < now() - make_interval(days => $1::int)
+               ORDER BY finished_at LIMIT 500)
+`
+
+// Finished calls past their retention are deleted in bounded batches.
+func (q *Queries) PruneSandboxToolCalls(ctx context.Context, db DBTX, retentionDays int32) (int64, error) {
+	result, err := db.Exec(ctx, pruneSandboxToolCalls, retentionDays)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const putSandboxEgressPolicy = `-- name: PutSandboxEgressPolicy :one
 INSERT INTO sandbox_egress_policies (account_id, allow_rules, deny_rules)
 VALUES ($1::text::uuid, $2::text[], $3::text[])
@@ -15102,6 +15293,24 @@ func (q *Queries) SandboxTemplateBuildAvailable(ctx context.Context, db DBTX, ar
 	return available, err
 }
 
+const sandboxToolCallIDByKey = `-- name: SandboxToolCallIDByKey :one
+SELECT id::text AS id FROM sandbox_tool_calls
+ WHERE account_id=$1::text::uuid AND idempotency_key=$2::text
+`
+
+type SandboxToolCallIDByKeyParams struct {
+	AccountID      string
+	IdempotencyKey string
+}
+
+// A create that repeats an Idempotency-Key answers with the call it made.
+func (q *Queries) SandboxToolCallIDByKey(ctx context.Context, db DBTX, arg SandboxToolCallIDByKeyParams) (string, error) {
+	row := db.QueryRow(ctx, sandboxToolCallIDByKey, arg.AccountID, arg.IdempotencyKey)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const sandboxToolVersionCounts = `-- name: SandboxToolVersionCounts :one
 SELECT count(*) FILTER (WHERE v.deleted_at IS NULL AND v.state <> 'failed')::bigint AS live,
   count(*) FILTER (WHERE v.state='publishing')::bigint AS publishing,
@@ -15316,6 +15525,55 @@ func (q *Queries) SaveSandboxJob(ctx context.Context, db DBTX, arg SaveSandboxJo
 		arg.JobID,
 		arg.Token,
 		arg.CancelRequested,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const saveSandboxToolCall = `-- name: SaveSandboxToolCall :execrows
+UPDATE sandbox_tool_calls
+SET state=$1::text, progress=$2::jsonb, output=$3::jsonb,
+  exit_code=$4::int, stderr_tail=NULLIF($5::text, ''),
+  error_code=NULLIF($6::text, ''), error_message=NULLIF($7::text, ''),
+  started_at=CASE WHEN $1::text <> 'queued' THEN coalesce(started_at, now()) ELSE started_at END,
+  finished_at=CASE WHEN $1::text IN ('succeeded','failed') THEN coalesce(finished_at, now()) ELSE NULL END,
+  next_at=now() + make_interval(secs => $8::int),
+  lease_token=CASE WHEN $9::boolean THEN NULL ELSE lease_token END,
+  lease_until=CASE WHEN $9::boolean THEN NULL ELSE lease_until END, updated_at=now()
+WHERE id=$10::text::uuid AND lease_token=$11::text AND lease_until > now()
+`
+
+type SaveSandboxToolCallParams struct {
+	NewState     string
+	NewProgress  []byte
+	Output       []byte
+	ExitCode     pgtype.Int4
+	StderrTail   string
+	ErrorCode    string
+	ErrorMessage string
+	DelaySeconds int32
+	Release      bool
+	CallID       string
+	Token        string
+}
+
+// The worker records a call's step under its lease; a final state stamps
+// finished_at.
+func (q *Queries) SaveSandboxToolCall(ctx context.Context, db DBTX, arg SaveSandboxToolCallParams) (int64, error) {
+	result, err := db.Exec(ctx, saveSandboxToolCall,
+		arg.NewState,
+		arg.NewProgress,
+		arg.Output,
+		arg.ExitCode,
+		arg.StderrTail,
+		arg.ErrorCode,
+		arg.ErrorMessage,
+		arg.DelaySeconds,
+		arg.Release,
+		arg.CallID,
+		arg.Token,
 	)
 	if err != nil {
 		return 0, err

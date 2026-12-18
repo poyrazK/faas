@@ -35,3 +35,26 @@ func (c *Client) GetSandboxToolVersion(ctx context.Context, name string, n int) 
 func (c *Client) DeleteSandboxTool(ctx context.Context, name string) error {
 	return c.do(ctx, "DELETE", "/v1/sandbox-tools/"+url.PathEscape(name), nil, nil)
 }
+
+// CallSandboxTool starts a call of tool name; key, when set, is sent as
+// the Idempotency-Key. waitSec asks the server to answer once the call is
+// done or after that many seconds (at most SandboxToolCallWaitMaxSec).
+func (c *Client) CallSandboxTool(ctx context.Context, name string, req CallSandboxToolRequest, key string, waitSec int) (SandboxToolCall, error) {
+	var out SandboxToolCall
+	target := "/v1/sandbox-tools/" + url.PathEscape(name) + "/calls"
+	if waitSec > 0 {
+		target += "?wait=" + strconv.Itoa(waitSec)
+	}
+	return out, c.doWithIdempotencyKey(ctx, "POST", target, req, &out, key)
+}
+
+// GetSandboxToolCall reads call id of tool name, waiting up to waitSec
+// seconds for it to finish.
+func (c *Client) GetSandboxToolCall(ctx context.Context, name, id string, waitSec int) (SandboxToolCall, error) {
+	var out SandboxToolCall
+	target := "/v1/sandbox-tools/" + url.PathEscape(name) + "/calls/" + url.PathEscape(id)
+	if waitSec > 0 {
+		target += "?wait=" + strconv.Itoa(waitSec)
+	}
+	return out, c.do(ctx, "GET", target, nil, &out)
+}

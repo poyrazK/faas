@@ -2,7 +2,8 @@
 -- ADR-20261218142233: a sandbox session published as a versioned tool. A
 -- version's publish pipeline (apid worker, leased steps) checkpoints the
 -- source session, boots its disk only into a clean session, checkpoints that
--- as the version's ready checkpoint and runs the examples from it.
+-- as the version's ready checkpoint and runs the examples from it. A call runs
+-- in one session from the ready checkpoint and records its result.
 -- Checkpoints a version owns carry tool_version_id: the account's own
 -- checkpoint list, count and starts skip them. A disk-only session from a
 -- checkpoint cold boots the capture's drive1 without its memory.
@@ -56,6 +57,42 @@ CREATE TABLE IF NOT EXISTS sandbox_tool_versions (
 CREATE UNIQUE INDEX IF NOT EXISTS sandbox_tool_versions_n ON sandbox_tool_versions (tool_id, n);
 CREATE INDEX IF NOT EXISTS sandbox_tool_versions_work ON sandbox_tool_versions (next_at)
  WHERE step <> 'done';
+CREATE TABLE IF NOT EXISTS sandbox_tool_calls (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ tool_id uuid NOT NULL REFERENCES sandbox_tools(id) ON DELETE CASCADE,
+ version_id uuid NOT NULL REFERENCES sandbox_tool_versions(id) ON DELETE CASCADE,
+ idempotency_key text CHECK (idempotency_key IS NULL OR char_length(idempotency_key) BETWEEN 1 AND 255),
+ -- queued: no session yet; running: its session started; succeeded: the
+ -- command exited 0 with a valid result; failed: error_code says why
+ -- (tool_error is the command's own failure, the rest the platform's).
+ state text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued','running','succeeded','failed')),
+ input jsonb NOT NULL,
+ -- The run's durable progress: its session, command handle and output.
+ progress jsonb NOT NULL DEFAULT '{}',
+ output jsonb,
+ exit_code integer,
+ stderr_tail text CHECK (stderr_tail IS NULL OR octet_length(stderr_tail) <= 4096),
+ error_code text CHECK (error_code IS NULL OR char_length(error_code) BETWEEN 1 AND 64),
+ error_message text CHECK (error_message IS NULL OR char_length(error_message) <= 4096),
+ lease_token text,
+ lease_until timestamptz,
+ next_at timestamptz NOT NULL DEFAULT now(),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ started_at timestamptz,
+ finished_at timestamptz,
+ CHECK (state <> 'failed' OR error_code IS NOT NULL),
+ CHECK (state <> 'succeeded' OR output IS NOT NULL),
+ CHECK ((state IN ('succeeded','failed')) = (finished_at IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sandbox_tool_calls_idempotency ON sandbox_tool_calls (account_id, idempotency_key)
+ WHERE idempotency_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sandbox_tool_calls_work ON sandbox_tool_calls (next_at)
+ WHERE state IN ('queued','running');
+CREATE INDEX IF NOT EXISTS sandbox_tool_calls_tool ON sandbox_tool_calls (tool_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS sandbox_tool_calls_finished ON sandbox_tool_calls (finished_at)
+ WHERE finished_at IS NOT NULL;
 ALTER TABLE sandbox_checkpoints ADD COLUMN IF NOT EXISTS tool_version_id uuid;
 -- migration-lint: allow index-build sandbox_checkpoints: checkpoints are dark (FAAS_SANDBOX_CHECKPOINTS off), so the table holds no rows on production
 CREATE INDEX IF NOT EXISTS sandbox_checkpoints_tool_version ON sandbox_checkpoints (tool_version_id)
@@ -65,6 +102,8 @@ COMMENT ON TABLE sandbox_tools IS
     'ADR-20261218142233 §1: an account-owned tool name whose versions are frozen sandbox sessions.';
 COMMENT ON TABLE sandbox_tool_versions IS
     'ADR-20261218142233 §1, §4: one immutable tool version and its publish pipeline.';
+COMMENT ON TABLE sandbox_tool_calls IS
+    'ADR-20261218142233 §6: one call of a ready tool version, run in a session from its ready checkpoint.';
 COMMENT ON COLUMN sandbox_checkpoints.tool_version_id IS
     'ADR-20261218142233 §4: the tool version that owns this checkpoint; NULL for the account''s own.';
 COMMENT ON COLUMN sandbox_sessions.checkpoint_disk_only IS
@@ -74,5 +113,6 @@ COMMENT ON COLUMN sandbox_sessions.checkpoint_disk_only IS
 ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS checkpoint_disk_only;
 DROP INDEX IF EXISTS sandbox_checkpoints_tool_version;
 ALTER TABLE sandbox_checkpoints DROP COLUMN IF EXISTS tool_version_id;
+DROP TABLE IF EXISTS sandbox_tool_calls;
 DROP TABLE IF EXISTS sandbox_tool_versions;
 DROP TABLE IF EXISTS sandbox_tools;
