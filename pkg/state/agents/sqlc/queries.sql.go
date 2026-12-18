@@ -5489,7 +5489,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   (sb.close_requested_at IS NOT NULL)::boolean AS close_requested,
   coalesce(ws.storage_key, '')::text AS workspace_key,
   (sb.workspace_snapshot_id IS NOT NULL AND (ws.id IS NULL OR ws.state <> 'ready' OR ws.delete_requested_at IS NOT NULL OR ws.expires_at <= now()))::boolean AS workspace_missing,
-  coalesce(sb.checkpoint_id::text, '')::text AS checkpoint_id,
+  coalesce(sb.checkpoint_id::text, '')::text AS checkpoint_id, sb.checkpoint_disk_only,
   coalesce(sb.pinned_template_rootfs_key, sb.pinned_registry_rootfs_key,
     CASE WHEN NOT sb.requires_app_read AND j.status <> 'deleted' AND j.image_materialization_status='ready' THEN j.image_storage_key END,
     tpl.rootfs_key, '')::text AS image_key,
@@ -5560,6 +5560,7 @@ type GetSandboxSessionClaimRow struct {
 	WorkspaceKey                string
 	WorkspaceMissing            bool
 	CheckpointID                string
+	CheckpointDiskOnly          bool
 	ImageKey                    string
 	FromImage                   bool
 	TemplateBuildID             string
@@ -5637,6 +5638,7 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.WorkspaceKey,
 		&i.WorkspaceMissing,
 		&i.CheckpointID,
+		&i.CheckpointDiskOnly,
 		&i.ImageKey,
 		&i.FromImage,
 		&i.TemplateBuildID,

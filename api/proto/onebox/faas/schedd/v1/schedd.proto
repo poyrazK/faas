@@ -1448,6 +1448,9 @@ message SandboxRunResume {
   // forked_from is the fork's source session; the guest learns it once the
   // fork restores (GREGALE_FORKED_FROM, §3). Only with fork.
   string forked_from = 8;
+  // disk_only: boot the capture's disk without its memory
+  // (ADR-20261218142233 §5). Only with fork.
+  bool disk_only = 9;
 }
 
 // SandboxLocale is a browser session's locale, timezone and location

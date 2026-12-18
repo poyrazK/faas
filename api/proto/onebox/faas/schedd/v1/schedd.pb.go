@@ -3860,7 +3860,10 @@ type SandboxRunResume struct {
 	Fork bool `protobuf:"varint,7,opt,name=fork,proto3" json:"fork,omitempty"`
 	// forked_from is the fork's source session; the guest learns it once the
 	// fork restores (GREGALE_FORKED_FROM, §3). Only with fork.
-	ForkedFrom    string `protobuf:"bytes,8,opt,name=forked_from,json=forkedFrom,proto3" json:"forked_from,omitempty"`
+	ForkedFrom string `protobuf:"bytes,8,opt,name=forked_from,json=forkedFrom,proto3" json:"forked_from,omitempty"`
+	// disk_only: boot the capture's disk without its memory
+	// (ADR-20261218142233 §5). Only with fork.
+	DiskOnly      bool `protobuf:"varint,9,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3949,6 +3952,13 @@ func (x *SandboxRunResume) GetForkedFrom() string {
 		return x.ForkedFrom
 	}
 	return ""
+}
+
+func (x *SandboxRunResume) GetDiskOnly() bool {
+	if x != nil {
+		return x.DiskOnly
+	}
+	return false
 }
 
 // SandboxLocale is a browser session's locale, timezone and location
@@ -13275,7 +13285,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x0fSandboxRunPause\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x12$\n" +
-	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\"\x90\x02\n" +
+	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\"\xad\x02\n" +
 	"\x10SandboxRunResume\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +
@@ -13287,7 +13297,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\frequire_node\x18\x06 \x01(\bR\vrequireNode\x12\x12\n" +
 	"\x04fork\x18\a \x01(\bR\x04fork\x12\x1f\n" +
 	"\vforked_from\x18\b \x01(\tR\n" +
-	"forkedFrom\"\xb5\x01\n" +
+	"forkedFrom\x12\x1b\n" +
+	"\tdisk_only\x18\t \x01(\bR\bdiskOnly\"\xb5\x01\n" +
 	"\rSandboxLocale\x12\x16\n" +
 	"\x06locale\x18\x01 \x01(\tR\x06locale\x12\x1a\n" +
 	"\btimezone\x18\x02 \x01(\tR\btimezone\x12\x17\n" +

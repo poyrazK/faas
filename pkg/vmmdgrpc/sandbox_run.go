@@ -1206,11 +1206,12 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 				return fcvm.SandboxWakeRequest{}, invalid("forked_from must be another session's id")
 			}
 			wake.ForkedFrom = from
+			wake.DiskOnly = start.GetDiskOnly()
 		}
 		return wake, nil
 	}
-	if start.GetForkedFrom() != "" {
-		return fcvm.SandboxWakeRequest{}, invalid("forked_from goes only with a session capture")
+	if start.GetForkedFrom() != "" || start.GetDiskOnly() {
+		return fcvm.SandboxWakeRequest{}, invalid("forked_from and disk_only go only with a session capture")
 	}
 	if snap := start.GetSnapshot(); snap != nil {
 		if !storagekey.IsSandboxSnapshotKey(snap.GetStorageKey(), wake.AccountID, wake.ImageKey != "") ||

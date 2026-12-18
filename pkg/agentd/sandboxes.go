@@ -620,7 +620,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		start.WorkspaceKey = ""
 		start.Resume = &scheddpb.SandboxRunResume{StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey,
 			FcVersion: c.FCVersion, MemBytes: c.MemBytes, NodeId: c.NodeID, Fork: true, RequireNode: localFork(claim),
-			ForkedFrom: claim.ForkOf}
+			ForkedFrom: claim.ForkOf, DiskOnly: claim.DiskOnly}
 	}
 	if claim.Resuming {
 		// A resumed session's workspace is in its capture; one without a

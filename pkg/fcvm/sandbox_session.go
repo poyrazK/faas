@@ -127,6 +127,10 @@ type SandboxWakeRequest struct {
 	// a restore runs none of them again. A cold-boot fallback (ADR-005) runs
 	// them as for a new session.
 	SessionCapture bool
+	// DiskOnly boots a fork capture's drive1 cold, without its memory
+	// (ADR-20261218142233 §5): what was installed survives, no process or
+	// memory of the source does.
+	DiskOnly bool
 	// ForkedFrom is the source session of a fork restored from its fork
 	// capture (ADR-20261122132055 §3). Once the guest answers, it is told,
 	// so commands see GREGALE_FORKED_FROM and those that asked reseed.
@@ -216,6 +220,17 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 	if req.SessionCapture && req.Snapshot == nil {
 		return nil, errors.New("fcvm: a session capture restore needs its snapshot")
 	}
+	// A disk-only start (ADR-20261218142233 §5) boots the capture's disk
+	// cold: its drive1, or the workspace volume restored beside it. The
+	// memory is never restored, so no process or memory of the source
+	// reaches the new session.
+	coldLayer := sandboxColdLayerKey(req)
+	if req.DiskOnly {
+		if !req.SessionCapture || req.ForkedFrom == "" {
+			return nil, errors.New("fcvm: a disk-only start needs a fork capture")
+		}
+		req.Snapshot = nil
+	}
 	if req.Volume != "" && !req.SessionCapture {
 		req.Snapshot = nil
 	}
@@ -303,7 +318,7 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 		BaseKey: req.BaseKey, LayerKey: layer, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,
 		CPUMillicores: req.CPUMillicores, QuietPauseAfter: req.QuietPauseAfter, Snapshot: req.Snapshot,
 		sandboxVolume: req.Volume, sandboxNamedVolumes: req.NamedVolumes, sandboxLayerBytes: layerBytes,
-		sandboxColdLayerKey: sandboxColdLayerKey(req),
+		sandboxColdLayerKey: coldLayer,
 		sandboxTrackDirty:   req.Snapshot != nil, sandboxEgressProxy: upstream, sandboxBroker: broker,
 		sandboxDocker: req.Docker && req.Network != api.SandboxNetworkNone,
 	})
@@ -372,7 +387,9 @@ func (m *Manager) WakeSandbox(ctx context.Context, req SandboxWakeRequest) (*Ins
 			return destroy(err)
 		}
 	}
-	if req.ForkedFrom != "" {
+	if req.ForkedFrom != "" && !req.DiskOnly {
+		// A disk-only start booted fresh: nothing of the source runs in it
+		// to be told it was forked.
 		m.markSandboxForked(ctx, dialer, req)
 	}
 	return inst, nil
