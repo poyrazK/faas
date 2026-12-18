@@ -324,13 +324,26 @@ func (s *Store) claimSandboxJob(ctx context.Context, skipArchiving bool) (Sandbo
 	}
 	// A durable worker, independent of the workflow VM, checks before each
 	// phase. Use the ordinary cancellation fence, including archive cleanup.
+	// This is a read of the parent, not a lock: the terminal save and the
+	// cancellation fence each lock the parent in their own transaction.
 	_, err = s.q.LockSandboxJobWorkflow(ctx, s.pool, sqlc.LockSandboxJobWorkflowParams{
 		RunID: job.Request.WorkflowRunID, AccountID: job.AccountID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		job, err = s.CancelSandboxJob(ctx, job.AccountID, job.ID)
+		return s.CancelSandboxJob(ctx, job.AccountID, job.ID)
 	}
-	return job, err
+	if err != nil {
+		// The caller drops a job it could not claim. Give the lease back so
+		// another worker picks the job up now, not after the lease expires.
+		// Use a fresh deadline: the check may have failed on ctx itself.
+		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, releaseErr := s.q.ReleaseSandboxJob(release, s.pool, sqlc.ReleaseSandboxJobParams{JobID: job.ID, Token: job.Lease}); releaseErr != nil && !errors.Is(releaseErr, pgx.ErrNoRows) {
+			err = errors.Join(err, fmt.Errorf("release sandbox job %s: %w", job.ID, releaseErr))
+		}
+		return SandboxJob{}, fmt.Errorf("check sandbox job %s workflow: %w", job.ID, err)
+	}
+	return job, nil
 }
 
 // RenewSandboxJobLease extends ownership of an in-flight archive write.

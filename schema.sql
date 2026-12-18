@@ -110607,6 +110607,13 @@ CREATE INDEX workflow_agent_drafts_session ON public.workflow_agent_drafts USING
 
 
 --
+-- Name: workflow_agent_sessions_app_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workflow_agent_sessions_app_expiry ON public.workflow_agent_sessions USING btree (app_id, expires_at);
+
+
+--
 -- Name: workflow_agent_sessions_expiry; Type: INDEX; Schema: public; Owner: -
 --
 

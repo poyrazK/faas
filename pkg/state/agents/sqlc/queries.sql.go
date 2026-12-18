@@ -8298,7 +8298,7 @@ const lockSandboxJobWorkflow = `-- name: LockSandboxJobWorkflow :one
 SELECT w.id::text AS id FROM workflow_runs w JOIN apps a ON a.id = w.app_id
 WHERE w.id = $1::text::uuid AND a.account_id = $2::text::uuid
   AND w.platform_tenant_id IS NULL AND jsonb_typeof(w.definition_snapshot->'code') = 'object'
-  AND w.status IN ('pending', 'running', 'awaiting_event')
+  AND w.status IN ('pending', 'running', 'awaiting_event') AND w.cancelled_at IS NULL
 FOR UPDATE OF w
 `
 
@@ -10334,7 +10334,7 @@ WHERE id = $2::text::uuid AND lease_token = $3::text AND lease_until > now()
   AND (NOT (request ? 'workflow_run_id') OR EXISTS (
       SELECT 1 FROM workflow_runs w
       WHERE w.id = (sandbox_jobs.request->>'workflow_run_id')::uuid
-        AND w.status IN ('pending', 'running', 'awaiting_event')
+        AND w.status IN ('pending', 'running', 'awaiting_event') AND w.cancelled_at IS NULL
   ))
 `
 

@@ -965,4 +965,5 @@ type WorkflowRun struct {
 	DefinitionSnapshot []byte
 	ScheduledFor       pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
+	CancelledAt        pgtype.Timestamptz
 }

@@ -1,10 +1,12 @@
 package agentsessions
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -63,6 +65,12 @@ type Handler struct {
 
 func (h Handler) Serve(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App) {
 	w.Header().Set("Cache-Control", "no-store")
+	// A retried message gets its recorded turn before any plan, tenant,
+	// deployment or runtime gate: those may have changed since it was admitted.
+	msg, handled := h.replayMessage(w, r, Scope{acct.ID, app.ID, r.PathValue("name")})
+	if handled {
+		return
+	}
 	if app.PlatformTenantRequired {
 		api.WriteProblem(w, api.ErrWorkflowTenantIdentityUnavailable())
 		return
@@ -112,28 +120,27 @@ func (h Handler) Serve(w http.ResponseWriter, r *http.Request, acct state.Accoun
 			api.WriteProblem(w, api.ErrValidation("supply one Idempotency-Key of 1 to 128 bytes"))
 			return
 		}
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
-		dec.DisallowUnknownFields()
 		if id == "" {
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
+			dec.DisallowUnknownFields()
 			opts, valid := sessionOptions(dec)
 			if !valid {
 				api.WriteProblem(w, api.ErrValidation("invalid session options"))
 				return
 			}
-			result, replay, err = h.Sessions.Create(ctx, scope, keys[0], opts)
-			status = http.StatusCreated
-		} else {
-			var body struct {
-				Message string `json:"message"`
-			}
-			if runID == "" && (dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF) {
-				api.WriteProblem(w, api.ErrValidation("expected a message"))
+			if problem := h.creatable(ctx, scope); problem != nil {
+				api.WriteProblem(w, problem)
 				return
 			}
-			if turn, found, replayErr := h.Sessions.Replayed(ctx, scope, id, keys[0], body.Message, runID); replayErr != nil || found {
-				result, err, replay, status = turn, replayErr, true, http.StatusAccepted
-				break
+			result, replay, err = h.Sessions.Create(ctx, scope, keys[0], opts)
+			var limit *LimitError
+			if errors.As(err, &limit) {
+				api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "AgentSessionsLivePerApp", limit.Max, limit.Observed+1))
+				return
 			}
+			status = http.StatusCreated
+		} else {
+			body := struct{ Message string }{msg}
 			started, startErr := workflowstart.Start(ctx, h.Workflows, workflowstart.Request{
 				Plan: acct.Plan, App: app, Workflow: scope.Workflow, RuntimeDisabled: h.RuntimeDisabled,
 				AdmitCode: func(run *state.WorkflowRun, maxActive, maxParked int) (int, bool, error) {
@@ -179,4 +186,59 @@ func sessionProblem(w http.ResponseWriter, err error) {
 	default:
 		api.WriteProblem(w, api.ErrCapacity("could not access agent session"))
 	}
+}
+
+// replayMessage reads a message or retry POST, and answers it when its
+// Idempotency-Key already admitted a turn. Otherwise it returns the message
+// for the normal path. Requests it cannot parse are left to that path, which
+// reports them after its gates.
+func (h Handler) replayMessage(w http.ResponseWriter, r *http.Request, scope Scope) (string, bool) {
+	id, runID := r.PathValue("session"), r.PathValue("run")
+	retry := runID != "" && r.PathValue("approval") == "" && strings.HasSuffix(r.URL.Path, "/retry")
+	if r.Method != http.MethodPost || id == "" || (runID != "" && !retry) {
+		return "", false
+	}
+	keys := r.Header.Values("Idempotency-Key")
+	if len(keys) != 1 || !validKey(keys[0]) {
+		return "", false
+	}
+	var body struct {
+		Message string `json:"message"`
+	}
+	if !retry {
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF {
+			api.WriteProblem(w, api.ErrValidation("expected a message"))
+			return "", true
+		}
+	}
+	turn, found, err := h.Sessions.Replayed(r.Context(), scope, id, keys[0], body.Message, runID)
+	if errors.Is(err, ErrMissing) || (err == nil && !found) {
+		// Unknown sessions are reported after the gates, as before.
+		return body.Message, false
+	}
+	if err != nil {
+		sessionProblem(w, err)
+		return "", true
+	}
+	w.Header().Set("Idempotent-Replayed", "true")
+	httpkit.WriteJSON(w, http.StatusAccepted, turn)
+	return "", true
+}
+
+// creatable admits a new session only for an enabled, deployed code workflow
+// that opted in as a session agent, the same rule the catalog shows.
+func (h Handler) creatable(ctx context.Context, scope Scope) *api.Problem {
+	if h.RuntimeDisabled {
+		return api.ErrWorkflowDeploymentUnavailable()
+	}
+	agents, err := h.discover(ctx, scope)
+	if err != nil {
+		return api.ErrCapacity("could not check the workflow")
+	}
+	if !slices.Contains(agents.Items, scope.Workflow) {
+		return api.ErrWorkflowDefinitionNotFound()
+	}
+	return nil
 }

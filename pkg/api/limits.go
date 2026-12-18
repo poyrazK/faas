@@ -555,6 +555,12 @@ const CLILoginKeysMax = 5
 // sessions sign in again first.
 const RecentSignInWindow = 15 * time.Minute
 
+// AgentSessionsLivePerApp caps an app's unexpired workflow agent sessions
+// (all workflows together). A session row lives up to 7 days, then 7 more
+// until cleanup, so an uncapped create loop would grow the table without
+// bound. Closed sessions count until they expire.
+const AgentSessionsLivePerApp = 1000
+
 // DashboardSessionIdleTimeout ends a dashboard session after this long
 // without a request, within its 7-day maximum lifetime (ADR 20261110120000).
 // Activity is sessions.last_seen_at, touched at most every 5 minutes.

@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS workflow_agent_sessions (
     UNIQUE (account_id, app_id, workflow_name, create_key)
 );
 CREATE INDEX IF NOT EXISTS workflow_agent_sessions_expiry ON workflow_agent_sessions (expires_at);
+-- Bounds the per-app live-session count that admits a new session.
+CREATE INDEX IF NOT EXISTS workflow_agent_sessions_app_expiry ON workflow_agent_sessions (app_id, expires_at);
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

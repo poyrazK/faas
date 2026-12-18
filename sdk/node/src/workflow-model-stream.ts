@@ -60,7 +60,9 @@ export async function readOpenAI(response: Response, stream: ModelStream) {
       if (!finish) invalid();
       const tools = Array.from({ length: calls.size }, (_, index) => {
         const call = calls.get(index);
-        if (!call?.id || !call.function.name || finish !== 'tool_calls') invalid();
+        // Like the JSON adapter, accept tool calls under any finish reason:
+        // compatible providers and forced tool_choice may report 'stop'.
+        if (!call?.id || !call.function.name) invalid();
         // Never dispatch a partial argument object, even on a normal EOF.
         parse(call.function.arguments);
         return call;
@@ -95,6 +97,13 @@ export async function readOpenAI(response: Response, stream: ModelStream) {
   invalid();
 }
 
+const KNOWN_DELTAS = new Set(['text_delta', 'input_json_delta', 'thinking_delta', 'signature_delta', 'citations_delta']);
+
+// tool_use, server_tool_use, mcp_tool_use and similar blocks carry an input.
+function hasInput(block: any): boolean {
+  return 'input' in block || /(^|_)tool_use$/.test(block.type);
+}
+
 export async function readAnthropic(response: Response, stream: ModelStream) {
   const content: any[] = [];
   let block: any;
@@ -110,8 +119,10 @@ export async function readAnthropic(response: Response, stream: ModelStream) {
       usage = part.message?.usage;
       continue;
     }
-    if (!started) invalid();
-    switch (part?.type) {
+    if (!started || typeof part?.type !== 'string') invalid();
+    switch (part.type) {
+      case 'message_start':
+        invalid(); // Only one message per stream.
       case 'content_block_start':
         if (block || stop || part.index !== content.length || !part.content_block?.type) invalid();
         block = part.content_block;
@@ -124,7 +135,7 @@ export async function readAnthropic(response: Response, stream: ModelStream) {
         if (d?.type === 'text_delta' && block.type === 'text' && typeof d.text === 'string') {
           block.text = (block.text ?? '') + d.text;
           if (d.text) stream.onText(d.text);
-        } else if (d?.type === 'input_json_delta' && block.type === 'tool_use' && typeof d.partial_json === 'string') {
+        } else if (d?.type === 'input_json_delta' && hasInput(block) && typeof d.partial_json === 'string') {
           args += d.partial_json;
         } else if (d?.type === 'thinking_delta' && block.type === 'thinking') {
           block.thinking = (block.thinking ?? '') + d.thinking;
@@ -132,15 +143,17 @@ export async function readAnthropic(response: Response, stream: ModelStream) {
           block.signature = (block.signature ?? '') + d.signature;
         } else if (d?.type === 'citations_delta' && block.type === 'text') {
           (block.citations ??= []).push(d.citation);
-        } else invalid();
+        } else if (KNOWN_DELTAS.has(d?.type)) {
+          invalid(); // A known delta on the wrong kind of block.
+        }
+        // Pass newer delta types through, as the JSON adapter keeps their blocks.
         break;
       }
       case 'content_block_stop':
         if (!block || part.index !== content.length) invalid();
-        if (block.type === 'tool_use') {
-          if (!block.id || !block.name) invalid();
-          if (args) block.input = parse(args);
-        }
+        if (block.type === 'tool_use' && (!block.id || !block.name)) invalid();
+        // Server and MCP tool blocks stream their input the same way.
+        if (args) block.input = parse(args);
         content.push(block);
         block = undefined;
         break;
@@ -152,7 +165,9 @@ export async function readAnthropic(response: Response, stream: ModelStream) {
       case 'message_stop':
         if (block || !stop || (stop !== 'tool_use' && content.some(b => b.type === 'tool_use'))) invalid();
         return { content, usage, stop_reason: stop };
-      default: invalid();
+      case 'error':
+        invalid();
+      // Anthropic may add event types; ignore ones this reader does not know.
     }
   }
   invalid();

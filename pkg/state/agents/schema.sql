@@ -234,7 +234,8 @@ CREATE TABLE workflow_runs (
  platform_tenant_id uuid,
  definition_snapshot jsonb NOT NULL,
  scheduled_for timestamptz NOT NULL,
- updated_at timestamptz NOT NULL
+ updated_at timestamptz NOT NULL,
+ cancelled_at timestamptz
 );
 CREATE TABLE workflow_events (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

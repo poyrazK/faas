@@ -551,7 +551,7 @@ Both POST operations require an `Idempotency-Key` of 1–128 bytes.
 | Method | Suffix | Request and result |
 | --- | --- | --- |
 | GET | Base path | Returns a page of session summaries for the signed-in account, app and workflow. |
-| POST | Base path | Accepts `{}` or `{ lifetimeSeconds, budget }` and returns a session. |
+| POST | Base path | Accepts `{}` or `{ lifetimeSeconds, budget }` and returns a session. The workflow must be a deployed code workflow with `agent_session: true` (404 otherwise). An app holds at most 1,000 unexpired sessions across its workflows (403 `agent_limit`); closed sessions count until they expire. |
 | POST | `/{session}/messages` | Accepts `{ message }` and returns a turn with `runId`. |
 | GET | `/{session}` | Returns state, turns, snapshot ID, usage and expiry. |
 | DELETE | `/{session}` | Closes an idle session and returns the final view. |

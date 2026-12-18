@@ -20,7 +20,7 @@ import (
 type deployedWorkflow struct{ workflowstart.Store }
 
 func (deployedWorkflow) LiveDeploymentForScope(context.Context, string, string) (state.Deployment, error) {
-	return state.Deployment{ID: uuid.NewString(), Workflows: json.RawMessage(`[{"name":"repair","code":{"path":"/run"}},{"name":"dag","steps":[]}]`)}, nil
+	return state.Deployment{ID: uuid.NewString(), Workflows: json.RawMessage(`[{"name":"repair","code":{"path":"/run","agent_session":true}},{"name":"dag","steps":[]}]`)}, nil
 }
 
 func service(t *testing.T) (Handler, Scope) {
@@ -345,5 +345,68 @@ func TestMessageReplayBeforeStartGates(t *testing.T) {
 	check(t, call(h, s, "POST", session.ID, "same", `{"message":"other"}`), 409, nil)
 	if r = call(h, s, "POST", session.ID, "fresh", `{"message":"fix"}`); r.Code == 202 {
 		t.Fatal("a new key passed the disabled runtime")
+	}
+}
+
+func TestCreateRequiresOptedInWorkflowAndCap(t *testing.T) {
+	h, s := service(t)
+	ctx := t.Context()
+	for _, name := range []string{"dag", "missing"} {
+		check(t, call(h, Scope{s.Account, s.App, name}, "POST", "", "create", "{}"), 404, nil)
+	}
+	h.RuntimeDisabled = true
+	if r := call(h, s, "POST", "", "create", "{}"); r.Code == 201 {
+		t.Fatal("created with the runtime disabled")
+	}
+	h.RuntimeDisabled = false
+	var first Session
+	check(t, call(h, s, "POST", "", "create", "{}"), 201, &first)
+	if _, err := h.Sessions.Pool.Exec(ctx, `INSERT INTO workflow_agent_sessions(account_id,app_id,workflow_name,create_key,fingerprint,expires_at,data)
+ SELECT $1,$2,$3,decode(lpad(to_hex(n),8,'0'),'hex'),'\x00',now()+interval '1 day','{}' FROM generate_series(1,$4::int-1) n`,
+		s.Account, s.App, s.Workflow, api.AgentSessionsLivePerApp); err != nil {
+		t.Fatal(err)
+	}
+	var problem api.Problem
+	check(t, call(h, s, "POST", "", "other", "{}"), 403, &problem)
+	if problem.Limit == nil || *problem.Limit != api.AgentSessionsLivePerApp || problem.Observed == nil || *problem.Observed != api.AgentSessionsLivePerApp+1 {
+		t.Fatalf("%+v", problem)
+	}
+	// A replay of an admitted create is not a new session.
+	var again Session
+	check(t, call(h, s, "POST", "", "create", "{}"), 201, &again)
+	if again.ID != first.ID {
+		t.Fatal(again)
+	}
+	// Expired sessions free their slot.
+	if _, err := h.Sessions.Pool.Exec(ctx, `UPDATE workflow_agent_sessions SET expires_at=now()-interval '1 minute' WHERE id=$1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(t, call(h, s, "POST", "", "other", "{}"), 201, nil)
+}
+
+func TestMessageReplayAfterPlanDowngrade(t *testing.T) {
+	h, s := service(t)
+	var session Session
+	check(t, call(h, s, "POST", "", "create", "{}"), 201, &session)
+	var first, again Turn
+	check(t, call(h, s, "POST", session.ID, "same", `{"message":"fix"}`), 202, &first)
+	req := httptest.NewRequest("POST", "/", strings.NewReader(`{"message":"fix"}`))
+	req.SetPathValue("name", s.Workflow)
+	req.SetPathValue("session", session.ID)
+	req.Header.Set("Idempotency-Key", "same")
+	w := httptest.NewRecorder()
+	h.Serve(w, req, state.Account{ID: s.Account, Plan: api.PlanFree}, state.App{ID: s.App})
+	check(t, w, 202, &again)
+	if again.RunID != first.RunID {
+		t.Fatal(again)
+	}
+	req = httptest.NewRequest("POST", "/", strings.NewReader(`{"message":"fix"}`))
+	req.SetPathValue("name", s.Workflow)
+	req.SetPathValue("session", session.ID)
+	req.Header.Set("Idempotency-Key", "fresh")
+	w = httptest.NewRecorder()
+	h.Serve(w, req, state.Account{ID: s.Account, Plan: api.PlanFree}, state.App{ID: s.App})
+	if w.Code == 202 {
+		t.Fatal("a new message passed the plan gate")
 	}
 }

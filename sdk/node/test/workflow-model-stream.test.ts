@@ -215,3 +215,43 @@ test('a session cost limit on an agent without pricing fails once, before any mo
   assert.match(result.error!, /no budget.pricing/);
   assert.equal(result.journal.filter(op => op.status === 'retrying').length, 0);
 });
+
+test('streamed tool calls match the JSON adapters: any finish reason, server tool blocks, newer events', async () => {
+  const oa = openai({ model: 'fixture', apiKey: 'test', fetch: async () => fragmented(
+    { choices: [{ delta: { tool_calls: [{ index: 0, id: 'a', function: { name: 'edit', arguments: '{"x":1}' } }] } }] },
+    { choices: [{ delta: {}, finish_reason: 'stop' }] }, '[DONE]') });
+  const forced = await oa.call(request, context, listen([]));
+  assert.deepEqual(forced.toolCalls, [{ id: 'a', name: 'edit', input: { x: 1 } }]);
+  assert.equal(forced.stopReason, 'stop');
+
+  const chunks: string[] = [];
+  const an = anthropic({ model: 'fixture', apiKey: 'test', fetch: async () => fragmented(
+    { type: 'message_start', message: { usage: { input_tokens: 4 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'server_tool_use', id: 's', name: 'web_search', input: {} } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"query":' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '"gregale"}' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'some_future_event', detail: true },
+    { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 1, delta: { type: 'future_delta', value: 1 } },
+    { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'found it' } },
+    { type: 'content_block_stop', index: 1 },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 3 } },
+    { type: 'message_stop' }) });
+  const searched = await an.call(request, context, listen(chunks));
+  assert.equal(searched.text, 'found it');
+  assert.deepEqual(chunks, ['found it']);
+  assert.deepEqual((searched.message as { content: unknown[] }).content[0],
+    { type: 'server_tool_use', id: 's', name: 'web_search', input: { query: 'gregale' } });
+  assert.deepEqual(searched.toolCalls, []);
+
+  for (const bad of [
+    { type: 'error', error: { type: 'overloaded_error' } },
+    { type: 'message_start', message: {} },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'x' } },
+  ]) {
+    const model = anthropic({ model: 'fixture', apiKey: 'test', fetch: async () => fragmented(
+      { type: 'message_start', message: {} }, bad, { type: 'message_delta', delta: { stop_reason: 'end_turn' } }, { type: 'message_stop' }) });
+    await assert.rejects(model.call(request, context, listen([])), /invalid model stream/);
+  }
+});

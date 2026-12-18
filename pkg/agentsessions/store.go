@@ -8,12 +8,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 var (
@@ -23,6 +25,13 @@ var (
 	ErrBusy     = errors.New("an agent session run is still active")
 	ErrEnded    = errors.New("agent session is closed, expired, incomplete or out of budget")
 )
+
+// LimitError refuses a new session past api.AgentSessionsLivePerApp.
+type LimitError struct{ Max, Observed int }
+
+func (e *LimitError) Error() string {
+	return fmt.Sprintf("app has %d live agent sessions; the limit is %d", e.Observed, e.Max)
+}
 
 type Scope struct{ Account, App, Workflow string }
 
@@ -130,14 +139,37 @@ func (s Store) Create(ctx context.Context, scope Scope, key string, opts Options
  ORDER BY expires_at LIMIT 32 FOR UPDATE SKIP LOCKED)`); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `INSERT INTO workflow_agent_sessions(account_id,app_id,workflow_name,create_key,fingerprint,expires_at,data)
+		// Replays never count against the cap. Serialize creates per app so
+		// concurrent requests cannot all pass the count.
+		var prior []byte
+		err := tx.QueryRow(ctx, `SELECT id::text,fingerprint FROM workflow_agent_sessions
+ WHERE account_id=$1 AND app_id=$2 AND workflow_name=$3 AND create_key=$4`, scope.Account, scope.App, scope.Workflow, keyHash[:]).Scan(&id, &prior)
+		if err == nil {
+			replay = true
+			if !bytes.Equal(prior, hash[:]) {
+				return ErrConflict
+			}
+			return nil
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('workflow_agent_sessions:'||$1::text,0))`, scope.App); err != nil {
+			return err
+		}
+		var live int
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM workflow_agent_sessions WHERE app_id=$1 AND expires_at>now()`, scope.App).Scan(&live); err != nil {
+			return err
+		}
+		if live >= api.AgentSessionsLivePerApp {
+			return &LimitError{Max: api.AgentSessionsLivePerApp, Observed: live}
+		}
+		err = tx.QueryRow(ctx, `INSERT INTO workflow_agent_sessions(account_id,app_id,workflow_name,create_key,fingerprint,expires_at,data)
  VALUES($1,$2,$3,$4,$5,now()+make_interval(secs=>$6),$7)
  ON CONFLICT DO NOTHING RETURNING id::text`, scope.Account, scope.App, scope.Workflow, keyHash[:], hash[:], opts.LifetimeSeconds, data).Scan(&id)
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		replay = true
-		var prior []byte
 		err = tx.QueryRow(ctx, `SELECT id::text,fingerprint FROM workflow_agent_sessions
  WHERE account_id=$1 AND app_id=$2 AND workflow_name=$3 AND create_key=$4`, scope.Account, scope.App, scope.Workflow, keyHash[:]).Scan(&id, &prior)
 		if err != nil {

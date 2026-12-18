@@ -59,7 +59,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL, app_id uuid, platform_tenant_id uuid,
 			definition_snapshot jsonb NOT NULL DEFAULT '{}', scheduled_for timestamptz NOT NULL DEFAULT now(),
-			updated_at timestamptz NOT NULL DEFAULT now());
+			updated_at timestamptz NOT NULL DEFAULT now(), cancelled_at timestamptz);
 		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL,
 			payload jsonb NOT NULL DEFAULT '{}', received_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);

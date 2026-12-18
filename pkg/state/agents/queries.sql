@@ -2526,7 +2526,7 @@ RETURNING *;
 SELECT w.id::text AS id FROM workflow_runs w JOIN apps a ON a.id = w.app_id
 WHERE w.id = sqlc.arg(run_id)::text::uuid AND a.account_id = sqlc.arg(account_id)::text::uuid
   AND w.platform_tenant_id IS NULL AND jsonb_typeof(w.definition_snapshot->'code') = 'object'
-  AND w.status IN ('pending', 'running', 'awaiting_event')
+  AND w.status IN ('pending', 'running', 'awaiting_event') AND w.cancelled_at IS NULL
 FOR UPDATE OF w;
 
 -- name: SignalSandboxJobWorkflow :exec
@@ -2563,7 +2563,7 @@ WHERE id = sqlc.arg(job_id)::text::uuid AND lease_token = sqlc.arg(token)::text 
   AND (NOT (request ? 'workflow_run_id') OR EXISTS (
       SELECT 1 FROM workflow_runs w
       WHERE w.id = (sandbox_jobs.request->>'workflow_run_id')::uuid
-        AND w.status IN ('pending', 'running', 'awaiting_event')
+        AND w.status IN ('pending', 'running', 'awaiting_event') AND w.cancelled_at IS NULL
   ));
 
 -- name: SaveSandboxJob :execrows
