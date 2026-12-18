@@ -50,6 +50,10 @@ type Host interface {
 // the history preview at boot (see its With* setters); DrainWake is a
 // 1-buffered channel created by newServer.
 type Service struct {
+	// CheckAgentSchedule rechecks a hosted thread's authority on each wake.
+	CheckAgentSchedule func(context.Context, state.ManagedRealtimeSchedule) (bool, error)
+	// AuthorizeAgentSleep returns the original reservation for a one-shot wake.
+	AuthorizeAgentSleep   func(context.Context, state.ManagedRealtimeSchedule) (state.AgentDeferredReply, error)
 	AccessPreviewEnabled  bool
 	TicketsPreviewEnabled bool
 	claimWaiters          claimWaiters

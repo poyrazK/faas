@@ -50,6 +50,10 @@ type Event struct {
 	// ComputeMS and ResponseBytes measure a billable consumer request for
 	// rate cards that price compute time or response size (ADR-1308).
 	ComputeMS int64 `json:"compute_ms,omitempty"`
+	// UnbilledComputeMS is the execution time of a tenant-attributed request
+	// with no billable units, for Customer 360's cost share only
+	// (ADR-20261209093623 amendment 1).
+	UnbilledComputeMS int64 `json:"unbilled_compute_ms,omitempty"`
 	// MeterUnits are the units the app reported for a billable consumer
 	// request, by meter (ADR-1318).
 	MeterUnits    map[string]int64 `json:"meter_units,omitempty"`

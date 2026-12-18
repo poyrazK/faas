@@ -261,7 +261,7 @@ func ReservedAppWebhookEvent(typ string) bool {
 	if strings.HasPrefix(typ, ReservedPlatformTenantWebhookEventPrefix) {
 		return true
 	}
-	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, AllowedAccountSandboxWebhookEvents, DatadogWebhookEvents} {
+	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, AllowedAccountSandboxWebhookEvents, ProductWebhookEvents, DatadogWebhookEvents} {
 		if slices.Contains(set, typ) {
 			return true
 		}

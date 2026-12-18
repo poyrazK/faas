@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Whether Gregale emails a sold MCP server's consumers about outages and plan limits (ADR-20261209184217 §5).
+ * Whether Gregale emails a sold MCP server's consumers (breaking tool changes, invites).
  */
 export type MCPConsumerEmailResponse = {
   app: string;

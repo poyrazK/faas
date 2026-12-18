@@ -139,10 +139,11 @@ func executionFromSQL(row sqlc.Execution) Execution {
 			CPUTimeMS:    row.CpuTimeMs,
 			PeakMemoryMB: int(row.PeakMemoryMb),
 		},
-		StartedAt:  timestamptzToTimePtr(row.StartedAt),
-		FinishedAt: timestamptzToTimePtr(row.FinishedAt),
-		CreatedAt:  timestamptzToTime(row.CreatedAt),
-		UpdatedAt:  timestamptzToTime(row.UpdatedAt),
+		StartedAt:       timestamptzToTimePtr(row.StartedAt),
+		FinishedAt:      timestamptzToTimePtr(row.FinishedAt),
+		OutputExpiredAt: timestamptzToTimePtr(row.OutputExpiredAt),
+		CreatedAt:       timestamptzToTime(row.CreatedAt),
+		UpdatedAt:       timestamptzToTime(row.UpdatedAt),
 	}
 }
 

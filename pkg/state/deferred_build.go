@@ -32,8 +32,8 @@ var (
 )
 
 // CreateDeferredBuildWithID mirrors PgStore.CreateDeferredBuildWithID.
-func (m *MemStore) CreateDeferredBuildWithID(_ context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, notBefore time.Time, activity *OrgActivity) (Build, int64, error) {
-	return m.createBuildWithID(id, deploymentID, kind, sourceBytes, logPath, activity, &notBefore)
+func (m *MemStore) CreateDeferredBuildWithID(ctx context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, notBefore time.Time, activity *OrgActivity) (Build, int64, error) {
+	return m.createBuildWithID(ctx, id, deploymentID, kind, sourceBytes, logPath, activity, &notBefore)
 }
 
 // StartDeferredBuild mirrors PgStore.StartDeferredBuild.

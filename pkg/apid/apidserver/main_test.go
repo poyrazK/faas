@@ -203,6 +203,7 @@ func TestRejectProductionDevEnvironment(t *testing.T) {
 func TestRunAppErrorsServer_RejectsPlaintextRemoteTarget(t *testing.T) {
 	_, _, err := runAppErrorsServer(
 		context.Background(),
+		nil,
 		"tcp://127.0.0.1:9093",
 		nil,
 		nil,

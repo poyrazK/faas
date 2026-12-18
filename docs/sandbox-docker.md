@@ -6,7 +6,7 @@ session as they do on a laptop: the session's VM is the boundary, so even
 `--privileged` containers reach nothing the session's root cannot. The rules
 in one place are under
 [Run Docker in a session](sandbox-migration.md#run-docker-in-a-session); this
-page walks through the common tasks (ADR-20261207161113).
+page walks through the common tasks.
 
 ## Start a session with Docker
 
@@ -61,9 +61,12 @@ gregale sandbox session exec <id> -- docker run -d -p 8080:80 nginx:alpine
 
 Then expose 8080: pass `ports: [8080]` at create, call
 `sandbox.exposePort(8080)` in an SDK, or `POST /v1/sandboxes/{id}/ports` with
-`{"port": 8080}`. The preview URL is private behind a token by default. For a
+`{"port": 8080}`. The preview URL is private behind a token by default.
+Preview URLs need the installation's preview domain; where it has none,
+exposing a port answers `sandbox_previews_off`. For that case, and for a
 database or another TCP service,
-`gregale sandbox session port-forward <id> 5432` forwards a local port to it.
+`gregale sandbox session port-forward <id> 5432` forwards a local port over
+the session's own tunnel, with no preview URL.
 A port published to a container address only (`-p 172.30.0.2:8080:80`) cannot
 be exposed.
 

@@ -111,11 +111,17 @@ type Problem struct {
 	// (ADR-1448).
 	CrossedReleases []RollbackCrossedRelease `json:"crossed_releases,omitempty"`
 	RestorePoints   []ReleaseRestorePoint    `json:"restore_points,omitempty"`
+	RestorePlanHash string                   `json:"restore_plan_hash,omitempty"`
 	// ActiveOperationID identifies the running project rollback behind a conflict.
 	ActiveOperationID string `json:"active_operation_id,omitempty"`
 	// AgentApproval is the request behind approval_required: the link a
 	// person opens to approve it (ADR-20261104140058).
 	AgentApproval *AgentApprovalPendingInfo `json:"agent_approval,omitempty"`
+	// EnvironmentChange is the held change behind
+	// environment_change_approval_required, and EnvironmentChangePath the
+	// path its status is read from (ADR-20261205155648 amendment 6).
+	EnvironmentChange     *EnvironmentChange `json:"environment_change,omitempty"`
+	EnvironmentChangePath string             `json:"environment_change_path,omitempty"`
 	// Freezes lists the active freezes behind release_frozen
 	// (ADR-20261019071733).
 	Freezes []ReleaseFreeze `json:"freezes,omitempty"`
@@ -1120,11 +1126,12 @@ const (
 	// state, but its immutable cold-boot artifact or attestation cannot be
 	// verified. The current serving deployment is left untouched.
 	CodeRollbackTargetUnavailable = "rollback_target_unavailable"
-	// CodeRollbackCrossesRelease means release commands ran after the
-	// rollback target last served (ADR-1448). Rollback does not undo them,
-	// so the caller must acknowledge them; the problem lists them with
-	// restore points for managed PostgreSQL databases.
+	// CodeRollbackCrossesRelease lists release commands requiring approval.
+	// A code rollback leaves their changes in place. A database switch
+	// restores a copy from before them, including the replacing release.
 	CodeRollbackCrossesRelease = "rollback_crosses_release"
+	// CodeRestorePlanChanged means the reviewed database restore is stale.
+	CodeRestorePlanChanged = "restore_plan_changed"
 	// CodeProjectReleaseRollbackRequired means a graph still selects another
 	// deployment, so changing app weights cannot recover the environment.
 	CodeProjectReleaseRollbackRequired = "project_release_rollback_required"
@@ -4324,10 +4331,16 @@ const CodePlanAlertPresetsNotAllowed = "plan_alert_presets_not_allowed"
 // prose body — same shape as CodePlanAlertRuleQuota.
 const CodePlanConsumerKeyQuotaReached = "plan_consumer_key_quota_reached"
 
+// CodePlanAPIConsumerQuotaReached is returned (403) when an account on a
+// plan without API products has created as many API consumers as its plan
+// allows (api.Limits.APIConsumersPerAccount; revoked ones count).
+const CodePlanAPIConsumerQuotaReached = "plan_api_consumer_quota_reached"
+
 // CodeConsumerKeysNotAllowed is the RFC 7807 stable code returned when
-// the customer's plan is gated off the consumer_keys feature entirely
-// (Free tier today; mirrors CronLimitPerApp posture). The apid handler
-// returns 402 plan_not_allowed with this code on POST attempts.
+// the customer's plan does not include the API products built on
+// consumers and platform tenants (Free today, Limits.APIProductsAllowed;
+// ADR-20261210122852 am. 3), or has no consumer key quota at all. The
+// apid handler answers 402 with this code.
 // Why stable: mirrors CodePlanAlertRulesNotAllowed shape so SDK
 // authors can write a single switch on plan-gated codes.
 const CodeConsumerKeysNotAllowed = "consumer_keys_not_allowed"

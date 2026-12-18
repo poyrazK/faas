@@ -26,14 +26,14 @@ export type MCPServerStatusWindow = {
    */
   refusals: number;
   enough_calls: boolean;
+  /**
+   * hours overlapping a readiness maintenance window; their calls are left out of availability only
+   */
+  maintenance_hours?: number;
   availability_percent: number;
   error_percent: number;
   p50_ms: number;
   p95_ms: number;
   latency_max_ms: number;
-  /**
-   * Hours overlapping a readiness maintenance window; their calls are left out of availability.
-   */
-  maintenance_hours?: number;
 };
 

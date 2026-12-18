@@ -127,7 +127,7 @@ export class ConsumersService {
   }
   /**
    * List your team's members and seats, with your consumer key.
-   * For an app's customers (ADR-20261209184216). A key issued before
+   * For an app's customers. A key issued before
    * teams belongs to the owner. Owner and admins also get page_url, a
    * one-hour signed link to the hosted team page.
    *

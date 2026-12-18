@@ -13,7 +13,7 @@ export type MCPListingStatusSpan = {
   p50_ms?: number;
   p95_ms?: number;
   /**
-   * Hours inside a maintenance window, left out of availability.
+   * hours in a readiness maintenance window, left out of availability
    */
   maintenance_hours?: number;
 };

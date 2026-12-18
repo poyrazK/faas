@@ -10,7 +10,7 @@ export type MCPListingStatusDay = {
   enough_calls: boolean;
   availability_percent?: number;
   /**
-   * Hours of the day inside a maintenance window, left out of availability.
+   * this day's hours of scheduled maintenance, not counted against availability
    */
   maintenance_hours?: number;
 };

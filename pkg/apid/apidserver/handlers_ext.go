@@ -2773,6 +2773,38 @@ func (s *server) rollbackApp(w http.ResponseWriter, r *http.Request, acct state.
 			return
 		}
 	}
+	if seconds := req.CutoverWithinSeconds; seconds != nil && (*seconds <= 0 || req.RestoreDatabases || req.AlertRuleID != nil || req.TargetDeploymentID == nil || req.ExpectedCurrentDeploymentID == nil) {
+		api.WriteProblem(w, api.ErrValidation("cutover_within_seconds requires a positive duration and an exact checked code rollback"))
+		return
+	}
+	if req.Progressive || req.GuardRegressions || req.TrafficWindowSeconds != 0 || req.Verify || req.VerifyBeforeCutover || req.UndoOnHealthFailure || req.VerifyLiveTraffic || req.VerifyLatency || req.UndoOnLiveTrafficFailure || req.UndoOnLatencyFailure {
+		if problem := s.requireRollbackHealth(app, &req); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
+	if req.HealthPolicy != nil {
+		if !req.RestoreDatabases && !req.Verify {
+			api.WriteProblem(w, api.ErrValidation("health_policy requires restore_databases or verify"))
+			return
+		}
+		if err := req.HealthPolicy.Validate(); err != nil {
+			api.WriteProblem(w, api.ErrValidation(err.Error()))
+			return
+		}
+	}
+	if req.RestorePlanHash != nil && (!req.RestoreDatabases || !req.AcknowledgeReleases || !api.ValidRollbackPlanHash(*req.RestorePlanHash)) {
+		api.WriteProblem(w, api.ErrValidation("restore_plan_hash requires an acknowledged database restore and a lowercase SHA-256 digest"))
+		return
+	}
+	if req.LastHealthy {
+		pinned, problem := s.pinLastHealthy(r, app, &req)
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+		r = pinned
+	}
 	attempt, problem := s.rollbackAttempt(r.Context(), r, acct, app, req)
 	if problem != nil {
 		api.WriteProblem(w, problem)
@@ -2824,6 +2856,9 @@ func (s *server) rollbackApp(w http.ResponseWriter, r *http.Request, acct state.
 	trigger := state.RollbackTriggerManual
 	if req.AlertRuleID != nil && *req.AlertRuleID != "" {
 		trigger = state.RollbackTriggerAlert
+	}
+	if s.heldPlainRollback(w, r, acct, app, req) {
+		return
 	}
 	target, operation, problem := s.rollbackAppCore(r, acct, app, req, trigger)
 	if problem != nil {
@@ -3015,7 +3050,7 @@ func rollbackTargetArtifactsReclaimed() *api.Problem {
 	return api.ErrRollbackTargetIneligible("the rollback target's build artifacts were reclaimed, so it cannot start; redeploy that release instead")
 }
 
-func (s *server) rollbackAppCore(r *http.Request, acct state.Account, app state.App, req api.RollbackRequest, trigger string) (state.Deployment, *api.RollbackOperation, *api.Problem) {
+func (s *server) rollbackAppCore(r *http.Request, acct state.Account, app state.App, req api.RollbackRequest, trigger string) (_ state.Deployment, _ *api.RollbackOperation, problem *api.Problem) {
 	ctx := r.Context()
 	alertRuleID := uuid.Nil
 	if req.AlertRuleID != nil && *req.AlertRuleID != "" {
@@ -3026,6 +3061,14 @@ func (s *server) rollbackAppCore(r *http.Request, acct state.Account, app state.
 	plan, problem := s.planRollback(r, acct, app, req)
 	if problem != nil {
 		return state.Deployment{}, nil, problem
+	}
+	if personRollbackTrigger(trigger) {
+		use, p := s.useRollbackApproval(ctx, app, plan.target, plan.current.ID)
+		if p != nil {
+			return state.Deployment{}, nil, p
+		}
+		// An approval is used only by a rollback that applies.
+		defer func() { s.settleRollbackApproval(ctx, use, problem == nil) }()
 	}
 	target, current, mode, crossed := plan.target, plan.current, plan.mode, plan.crossed
 	var err error
@@ -3186,7 +3229,10 @@ func (s *server) planRollback(r *http.Request, acct state.Account, app state.App
 			return rollbackPlan{}, api.NewProblem(http.StatusConflict, api.CodeBindingReleaseRequired, "Exact rollback required", "Use target_deployment_id and expected_current_deployment_id to start a checked historical rollback.")
 		}
 	}
-	crossed, problem := s.rollbackReleaseGuard(ctx, app, target, req.AcknowledgeReleases)
+	// A database switch needs the replacing release as well. Defer its
+	// acknowledgement until the full restore has been planned. The guard
+	// still rejects targets invalidated by a previous database restore.
+	crossed, problem := s.rollbackReleaseGuard(ctx, app, target, req.AcknowledgeReleases || req.RestoreDatabases)
 	if problem != nil {
 		return rollbackPlan{}, problem
 	}
@@ -6015,6 +6061,7 @@ func (s *server) getUsage(w http.ResponseWriter, r *http.Request, acct state.Acc
 			ColdBootCount: u.ColdBootCount,
 		})
 	}
+	s.labelSandboxUsageRows(r.Context(), acct.ID, out)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -7966,7 +8013,12 @@ func (s *server) buildUsageSummary(ctx context.Context, acct state.Account, mont
 			Cancelled:    usage.Cancelled,
 		}
 	}
+	sandboxes, err := s.sandboxUsageSummary(ctx, acct, month)
+	if err != nil {
+		return api.UsageSummaryResponse{}, err
+	}
 	return api.UsageSummaryResponse{
+		Sandboxes:             sandboxes,
 		Month:                 monthStr,
 		UsedGBHours:           usedGB,
 		IncludedGBHours:       included,

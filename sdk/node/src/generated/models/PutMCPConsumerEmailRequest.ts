@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Turns a sold MCP server's consumer email on or off.
+ * Turn consumer email on or off for one MCP server.
  */
 export type PutMCPConsumerEmailRequest = {
   enabled: boolean;

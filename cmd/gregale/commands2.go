@@ -5419,7 +5419,7 @@ func validateDeploymentReason(reason string) error {
 }
 
 // rollbackValueFlags take a separate value argument, which is never the slug.
-var rollbackValueFlags = map[string]bool{"--to": true, "--expected-current": true, "--from-promotion": true, "--from-incident": true, "--from-comparison": true, "--to-last-passing": true, "--reason": true, "--timeout": true, "--poll-interval": true}
+var rollbackValueFlags = map[string]bool{"--cutover-within": true, "--traffic-window": true, "--health-timeout": true, "--stabilize-for": true, "--consecutive-successes": true, "--to": true, "--expected-current": true, "--from-promotion": true, "--from-incident": true, "--from-comparison": true, "--to-last-passing": true, "--reason": true, "--timeout": true, "--poll-interval": true, "--restore-plan-hash": true}
 
 // splitRollbackSlug takes the app from the one <slug> positional or --app,
 // wherever they appear, and returns the remaining flags in order. Rollback
@@ -5465,7 +5465,7 @@ func splitRollbackSlug(args []string) (string, []string, error) {
 	return merged[0], flags, nil
 }
 
-const rollbackUsage = "usage: gregale rollback <slug>|--app <slug> [--interactive] [--to <deployment_id|vN>] [--expected-current <deployment_id|vN>] [--reason TEXT] [--acknowledge-releases] [--restore-databases] [--wait|--no-wait] [--timeout 10m] [--poll-interval 2s] [--json]\n       gregale release rollback --from-promotion ATTEMPT_ID [--to-last-passing DEPLOYMENT_ID] [--app SLUG] [--reason TEXT] [--yes]\n       gregale release rollback --from-incident INCIDENT_ID [--app SLUG] [--reason TEXT] [--yes]\n       gregale release rollback --from-comparison COMPARISON_ID [--app SLUG] [--reason TEXT] [--yes]"
+const rollbackUsage = "usage: gregale rollback <slug>|--app <slug> [--interactive] [--to <deployment_id|vN>|--last-healthy] [--expected-current <deployment_id|vN>] [--cutover-within DURATION] [--progressive [--guard-regressions [--traffic-window 3m] [--undo-on-latency-failure]]] [--verify [--verify-before-cutover] [--undo-on-health-failure] [--verify-latency] [--verify-live-traffic [--undo-on-live-traffic-failure]]] [--reason TEXT] [--acknowledge-releases] [--restore-databases] [--restore-plan-hash <SHA256>] [--health-timeout 2m] [--stabilize-for 30s] [--consecutive-successes 3] [--wait|--wait-for-recovery|--no-wait] [--timeout 10m] [--poll-interval 2s] [--json]\n       gregale release rollback --from-promotion ATTEMPT_ID [--to-last-passing DEPLOYMENT_ID] [--app SLUG] [--reason TEXT] [--yes]\n       gregale release rollback --from-incident INCIDENT_ID [--app SLUG] [--reason TEXT] [--yes]\n       gregale release rollback --from-comparison COMPARISON_ID [--app SLUG] [--reason TEXT] [--yes]"
 
 // cmdRollback, cmdPark, cmdWake implement their eponymous routes.
 //
@@ -5477,6 +5477,21 @@ const rollbackUsage = "usage: gregale rollback <slug>|--app <slug> [--interactiv
 // superseded deployment. --json (top-level) emits the
 // DeploymentResponse on stdout for SDK / e2e consumers.
 func cmdRollback(args []string) int {
+	if len(args) > 0 && args[0] == "cancel" {
+		return cmdRollbackCancel(args[1:])
+	}
+	if len(args) > 0 && args[0] == "undo" {
+		return cmdRollbackUndo(args[1:])
+	}
+	if len(args) > 0 && (args[0] == "targets" || args[0] == "protect") {
+		return cmdRollbackTargets(args[0], args[1:])
+	}
+	if len(args) > 0 && (args[0] == "diagnose" || args[0] == "verify") {
+		return cmdRollbackVerification(args[0], args[1:])
+	}
+	if len(args) > 0 && args[0] == "check" {
+		return cmdRollbackCheck(args[1:])
+	}
 	if len(args) > 0 && args[0] == "status" {
 		return cmdRollbackStatus(args[1:])
 	}
@@ -5497,24 +5512,91 @@ func cmdRollback(args []string) int {
 	}
 	var to, current, reason, fromPromotion, fromIncident, fromComparison, lastPassing string
 	lastPassingSet := false
+	lastHealthy, toSet := false, false
+	verify, beforeCutover, undoOnHealthFailure := false, false, false
+	var progressive, guardRegressions, verifyLiveTraffic, verifyLatency, undoOnLiveTrafficFailure, undoOnLatencyFailure, waitForRecovery bool
+	var cutoverWithin *int32
+	var trafficWindowSeconds int32
 	fromPromotionSet, fromIncidentSet, fromComparisonSet, yes := false, false, false, false
 	interactive := false
 	checked := false
 	acknowledgeReleases := false
 	restoreDatabases := false
+	var restorePlanHash *string
+	var healthPolicy *api.DatabaseSwitchHealthPolicy
 	timeoutSet := false
 	var err error
 	wait, noWait := false, false
 	timeout, interval := 10*time.Minute, 2*time.Second
 	for i := 0; i < len(rest); i++ {
 		a := rest[i] //nolint:gosec // G602: i starts at zero and the loop condition bounds it by len(rest).
+		toSet = toSet || a == "--to" || strings.HasPrefix(a, "--to=")
 		switch {
+		case a == "--last-healthy":
+			lastHealthy = true
+		case a == "--verify":
+			verify = true
+		case a == "--progressive":
+			progressive, verify, beforeCutover, verifyLiveTraffic, verifyLatency = true, true, true, true, true
+		case a == "--guard-regressions":
+			guardRegressions = true
+		case a == "--traffic-window" || strings.HasPrefix(a, "--traffic-window="):
+			_, value, inline := strings.Cut(a, "=")
+			if !inline && i+1 < len(rest) {
+				i++
+				value = rest[i]
+			}
+			if trafficWindowSeconds, err = parseRollbackTrafficWindow(value); err != nil {
+				return printErr("Invalid traffic window", err)
+			}
+		case a == "--verify-latency":
+			verifyLatency, verifyLiveTraffic = true, true
+		case a == "--verify-live-traffic":
+			verifyLiveTraffic = true
+		case a == "--wait-for-recovery":
+			waitForRecovery, wait = true, true
+		case a == "--undo-on-live-traffic-failure":
+			undoOnLiveTrafficFailure = true
+		case a == "--undo-on-latency-failure":
+			undoOnLatencyFailure = true
+		case a == "--undo-on-health-failure":
+			undoOnHealthFailure = true
+		case a == "--verify-before-cutover":
+			beforeCutover = true
+		case a == "--cutover-within" || strings.HasPrefix(a, "--cutover-within="):
+			_, value, inline := strings.Cut(a, "=")
+			if !inline && i+1 < len(rest) {
+				i++
+				value = rest[i]
+			}
+			if err := setCutoverWithin(&cutoverWithin, value); err != nil {
+				return printErr("Invalid cutover deadline", err)
+			}
 		case a == "--interactive":
 			interactive = true
 		case a == "--acknowledge-releases":
 			acknowledgeReleases = true
+		case a == "--health-timeout" || a == "--stabilize-for" || a == "--consecutive-successes" || strings.HasPrefix(a, "--health-timeout=") || strings.HasPrefix(a, "--stabilize-for=") || strings.HasPrefix(a, "--consecutive-successes="):
+			key, value, inline := strings.Cut(a, "=")
+			if !inline && i+1 < len(rest) {
+				i++
+				value = rest[i]
+			}
+			if err := setRollbackHealthFlag(&healthPolicy, key, value); err != nil {
+				return printErr("Invalid health policy", err)
+			}
 		case a == "--restore-databases":
 			restoreDatabases = true
+		case a == "--restore-plan-hash" || strings.HasPrefix(a, "--restore-plan-hash="):
+			_, value, inline := strings.Cut(a, "=")
+			if !inline && i+1 < len(rest) {
+				i++
+				value = rest[i]
+			}
+			if restorePlanHash != nil || !api.ValidRollbackPlanHash(value) {
+				return printErr("Invalid rollback", errors.New("--restore-plan-hash requires one lowercase SHA-256 digest from --restore-impact"))
+			}
+			restorePlanHash = &value
 		case a == "--to":
 			i++
 			if i >= len(rest) {
@@ -5592,6 +5674,74 @@ func cmdRollback(args []string) int {
 			return printErr("Unexpected argument", fmt.Errorf("%q (rollback takes one <slug>; pass the target with --to)", a))
 		}
 	}
+	if cutoverWithin != nil && (restoreDatabases || interactive || fromPromotionSet || fromIncidentSet || fromComparisonSet || !lastHealthy && (!validDeploymentRef(to) || !validDeploymentRef(current))) {
+		return printErr("Invalid rollback", errors.New("--cutover-within requires --last-healthy or an exact --to and --expected-current pair for a code rollback"))
+	}
+	if undoOnLatencyFailure && (!progressive || !guardRegressions) {
+		return printErr("Invalid rollback", errors.New("--undo-on-latency-failure requires --progressive and --guard-regressions"))
+	}
+	if waitForRecovery {
+		if noWait {
+			return printErr("Invalid rollback", errors.New("--wait-for-recovery cannot be combined with --no-wait"))
+		}
+		if !verifyLiveTraffic || !undoOnLiveTrafficFailure && !undoOnHealthFailure && !undoOnLatencyFailure {
+			return printErr("Invalid rollback", errors.New("--wait-for-recovery requires --verify-live-traffic and an automatic undo option"))
+		}
+		if !timeoutSet {
+			timeout = rollbackRecoveryTimeout
+		}
+	}
+	if guardRegressions && !progressive {
+		return printErr("Invalid rollback", errors.New("--guard-regressions requires --progressive"))
+	}
+	if !api.ValidRollbackTrafficWindow(trafficWindowSeconds, progressive, guardRegressions) {
+		return printErr("Invalid rollback", errors.New("--traffic-window requires --progressive and --guard-regressions"))
+	}
+	if progressive && !timeoutSet {
+		stageTimeout := api.RollbackTrafficStageTimeout
+		if trafficWindowSeconds != 0 {
+			stageTimeout = api.RollbackExtendedTrafficStageTimeout
+		}
+		timeout += 2 * stageTimeout
+	}
+	if undoOnLiveTrafficFailure && !verifyLiveTraffic {
+		return printErr("Invalid rollback", errors.New("--undo-on-live-traffic-failure requires --verify-live-traffic"))
+	}
+	if verifyLatency && !verify {
+		return printErr("Invalid rollback", errors.New("--verify-latency requires --verify"))
+	}
+	if verifyLiveTraffic && !verify {
+		return printErr("Invalid rollback", errors.New("--verify-live-traffic requires --verify"))
+	}
+	if undoOnHealthFailure && !verify {
+		return printErr("Invalid rollback", errors.New("--undo-on-health-failure requires --verify"))
+	}
+	if beforeCutover && !verify {
+		return printErr("Invalid rollback", errors.New("--verify-before-cutover requires --verify"))
+	}
+	if verify {
+		if restoreDatabases || interactive || fromPromotionSet || fromIncidentSet || fromComparisonSet || (!lastHealthy && (!validDeploymentRef(to) || !validDeploymentRef(current))) {
+			return printErr("Invalid rollback", errors.New("--verify requires --last-healthy or an exact --to and --expected-current pair for a code rollback"))
+		}
+		if healthPolicy == nil {
+			policy := api.DefaultDatabaseSwitchHealthPolicy()
+			healthPolicy = &policy
+		}
+	}
+	if healthPolicy != nil {
+		if !restoreDatabases && !verify {
+			return printErr("Invalid rollback", errors.New("health verification options require --restore-databases or --verify"))
+		}
+		if err := healthPolicy.Validate(); err != nil {
+			return printErr("Invalid health policy", err)
+		}
+	}
+	if restorePlanHash != nil && (!restoreDatabases || !acknowledgeReleases) {
+		return printErr("Invalid rollback", errors.New("--restore-plan-hash requires --restore-databases and --acknowledge-releases"))
+	}
+	if lastHealthy && (toSet || fromPromotionSet || fromIncidentSet || fromComparisonSet || lastPassingSet || interactive || restoreDatabases || acknowledgeReleases || yes || checked && !validDeploymentRef(current)) {
+		return printErr("Invalid rollback", errors.New("--last-healthy selects a checked code rollback and cannot be combined with another selector, release acknowledgement or database restore"))
+	}
 	if lastPassingSet && (!fromPromotionSet || fromIncidentSet || fromComparisonSet || !api.ValidDeploymentResponseCheckID(lastPassing)) {
 		return printErr("Invalid last passing rollback", errors.New("--to-last-passing requires an exact deployment ID and --from-promotion"))
 	}
@@ -5644,6 +5794,20 @@ func cmdRollback(args []string) int {
 	if wait && noWait {
 		return printErr("Invalid rollback", errors.New("--wait and --no-wait are mutually exclusive"))
 	}
+	waitOptions := rollbackWaitOptions{wait: wait, recovery: waitForRecovery, interval: interval}
+	checkedRequest := api.RollbackRequest{
+		Reason: reason, LastHealthy: lastHealthy, CutoverWithinSeconds: cutoverWithin,
+		Verify: verify, VerifyBeforeCutover: beforeCutover, HealthPolicy: healthPolicy, UndoOnHealthFailure: undoOnHealthFailure,
+		Progressive: progressive, GuardRegressions: guardRegressions, TrafficWindowSeconds: trafficWindowSeconds,
+		VerifyLiveTraffic: verifyLiveTraffic, VerifyLatency: verifyLatency, UndoOnLiveTrafficFailure: undoOnLiveTrafficFailure,
+		UndoOnLatencyFailure: undoOnLatencyFailure,
+	}
+	if lastHealthy {
+		if err := validateRollbackFlags(false, "", "", "", wait, timeout, interval); err != nil {
+			return printErr("Invalid rollback", err)
+		}
+		return cmdCheckedRollback(slug, "", current, checkedRequest, false, timeout, waitOptions)
+	}
 	if err := validateRollbackFlags(checked, to, current, reason, wait, timeout, interval); err != nil {
 		return printErr("Invalid rollback", err)
 	}
@@ -5654,10 +5818,10 @@ func cmdRollback(args []string) int {
 		if !timeoutSet {
 			timeout = databaseSwitchDefaultTimeout
 		}
-		return cmdRollbackRestoreDatabases(slug, to, acknowledgeReleases, noWait, timeout, interval)
+		return cmdRollbackRestoreDatabases(slug, to, restorePlanHash, healthPolicy, acknowledgeReleases, noWait, timeout, interval)
 	}
 	if current != "" {
-		return cmdCheckedRollback(slug, to, current, reason, acknowledgeReleases, wait, timeout, interval)
+		return cmdCheckedRollback(slug, to, current, checkedRequest, acknowledgeReleases, timeout, waitOptions)
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -7615,6 +7779,16 @@ func renderUsageSummary(w io.Writer, s api.UsageSummaryResponse) {
 			s.Executions.Failed, s.Executions.Cancelled)
 		_, _ = fmt.Fprintf(w, "  %-*s %d ms wall / %d ms CPU\n",
 			labelWidth, "Run compute:", s.Executions.WallTimeMS, s.Executions.CPUTimeMS)
+	}
+	// ADR-20261214155209 amendment 1: sandbox running time, billed (part
+	// of Used) or, in shadow mode, what would have been.
+	if sb := s.Sandboxes; sb != nil {
+		if sb.GBHours > 0 {
+			_, _ = fmt.Fprintf(w, "  %-*s %.3f GB-hours across %d sessions (in Used)\n", labelWidth, "Sandboxes:", sb.GBHours, sb.Sessions)
+		}
+		if sb.ShadowGBHours > 0 {
+			_, _ = fmt.Fprintf(w, "  %-*s %.3f GB-hours would have been billed (not billed)\n", labelWidth, "Sandboxes:", sb.ShadowGBHours)
+		}
 	}
 	if s.EgressBillingMode != "" {
 		_, _ = fmt.Fprintf(w, "  %-*s %s\n", labelWidth, "Egress mode:", s.EgressBillingMode)

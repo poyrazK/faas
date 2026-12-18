@@ -6,6 +6,8 @@
     "mrr": 0.99
   },
   "cases": [
+    {"query": "data api per-user request rate limit", "want": ["data-api-reference#per-user-request-rate-limits"]},
+    {"query": "make a Data API function public so anonymous visitors can call it", "want": ["data-api-reference#public-rpcs"]},
     {"query": "deploy a Dockerfile", "want": ["deploys#dockerfile-builds"]},
     {"query": "deploy from GitHub Actions", "want": ["deploys#github-actions", "source-ref#github-actions", "deploys#deploy-from-github"]},
     {"query": "deploy token for CI", "want": ["deploys#deploy-tokens", "github-deploy-tokens"]},
@@ -48,7 +50,7 @@
     {"query": "build timeout", "want": ["build#timeout", "plans#builds"]},
     {"query": "preview environment for each pull request", "want": ["preview-environments", "multi-service-apps#pull-request-previews"]},
     {"query": "run my app locally", "want": ["gregale-dev#run-http-apps-locally"]},
-    {"query": "where do I store user uploaded files", "want": ["storage"]},
+    {"query": "where do I store user uploaded files", "want": ["storage", "data-api-file-storage"]},
     {"query": "spend cap", "want": ["billing#spend-cap", "cost-controls#set-your-spend-cap"]},
     {"query": "upgrade my plan", "want": ["billing#upgrades", "billing#changing-plan", "billing-change-plan"]},
     {"query": "export my data and delete my account", "want": ["account#export-and-deletion", "account-export-delete"]},
@@ -221,6 +223,25 @@
     {"query": "run a request in the background and read the result later", "want": ["async-invocations#start-one", "async-invocations#read-the-result", "async-invocations"]},
     {"query": "how many times is an async invocation retried", "want": ["async-invocations#how-many-times-gregale-retries", "async-invocations"]},
     {"query": "schedule a request to my app in 30 minutes", "want": ["delayed-tasks#schedule-a-request", "delayed-tasks"]},
-    {"query": "cancel a delayed task", "want": ["delayed-tasks#list-read-and-cancel", "delayed-tasks"]}
+    {"query": "cancel a delayed task", "want": ["delayed-tasks#list-read-and-cancel", "delayed-tasks"]},
+    {"query": "a route got slower after my last deploy", "want": ["debug-regressions"]},
+    {"query": "why is my app still running and not scaling to zero", "want": ["debug-regressions#find-out-why-an-app-is-still-running"]},
+    {"query": "deploy a Rust function", "want": ["runtimes/binary"]},
+    {"query": "keep a Go function handler alive between requests", "want": ["runtimes/go124#persistent-handlers"]},
+    {"query": "keep paused instances ready for faster wakes", "want": ["scale-to-zero-keep-warm#keep-paused-instances-ready-warm-pool"]},
+    {"query": "canary a new prompt version", "want": ["ai-gateway#managed-prompts"]},
+    {"query": "report exceptions from my node app to gregale issues", "want": ["issues-report-exceptions"]},
+    {"query": "show original typescript source in minified node stack traces", "want": ["issues-source-maps"]},
+    {"query": "merge two issues that are the same error", "want": ["issues-grouping#merge-issues-that-are-one-failure", "issues-grouping"]},
+    {"query": "alert me when an error spikes 50 times in five minutes", "want": ["issues-alerts#alert-when-an-issue-spikes", "issues-alerts"]},
+    {"query": "assign new issues to a team from codeowners", "want": ["issues-ownership#import-rules-from-codeowners", "issues-ownership", "issues#route-issues-to-owners"]},
+    {"query": "let signed-in users upload and download files through my Data API with row-level security", "want": ["data-api-file-storage"]},
+    {"query": "subscribe to a Postgres query and get new rows as they are written, Supabase realtime style", "want": ["data-api-live-reads"]},
+    {"query": "call a webhook every time a row is inserted or updated in a Data API table", "want": ["data-api-change-hooks#send-changes-to-a-webhook", "data-api-change-hooks"]},
+    {"query": "semantic search over my table with pgvector embeddings on the Data API", "want": ["data-api-vector-search"]},
+    {"query": "see who changed an order's address and restore the previous value", "want": ["data-api-row-history#restore-from-history", "data-api-row-history"]},
+    {"query": "delete expired sessions every night with a database function on a schedule", "want": ["data-api-scheduled-jobs"]},
+    {"query": "share one tenant's request budget across every Data API replica", "want": ["data-api/operations#shared-request-budgets", "data-api/operations"]},
+    {"query": "resume an upload to Data API file storage after the network drops", "want": ["data-api/workflows#resumable-storage-and-upload-receipts", "data-api/workflows"]}
   ]
 }

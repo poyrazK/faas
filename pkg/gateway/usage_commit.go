@@ -119,6 +119,10 @@ func (h *Handler) usageEvent(r *http.Request, in usageEventInput) usageoutbox.Ev
 			if len(in.meterUnits) > 0 {
 				event.MeterUnits = in.meterUnits
 			}
+		} else if event.PlatformTenantID != "" {
+			// Not billed, but the customer's share of the app's cost still
+			// counts it (ADR-20261209093623 amendment 1).
+			event.UnbilledComputeMS = max(in.computeMS, 0)
 		}
 	}
 	if (h.requestAuditEnabled || h.apiDiscoveryEnabled) && api.RouteDiscoverableStatus(in.status) {

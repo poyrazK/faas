@@ -8,6 +8,7 @@
 // - kind event with data {"infinity_input": ...}: the runtime's loopback
 //   (platform.rs), an InputMessage it sent itself.
 
+use crate::platform::{Platform, PlatformError};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use infinity_agent_core::message::InputMessage;
@@ -33,15 +34,51 @@ pub struct Record {
     pub input: Option<InputMessage>,
 }
 
-/// Parse a trigger record. None means the body is not an inbox record.
-/// A record whose data is display-only (a RAP view update) has no input.
-pub fn parse(body: &[u8]) -> Option<Record> {
+fn decode(body: &[u8]) -> Option<(RawRecord, serde_json::Value)> {
     let raw: RawRecord = serde_json::from_slice(body).ok()?;
+    let data = serde_json::from_slice(&STANDARD.decode(&raw.data_base64).ok()?).ok()?;
+    Some((raw, data))
+}
+
+fn private_request(raw: &RawRecord, data: &serde_json::Value) -> Option<serde_json::Value> {
+    let kind = raw.metadata.get("kind")?.as_str();
+    if !matches!(kind, "tool_result" | "event") {
+        return None;
+    }
+    Some(serde_json::json!({
+        "gregale_inbox_payload": data.get("gregale_inbox_payload")?.as_str()?,
+        "endpoint_id": raw.endpoint_id,
+        "thread_id": raw.metadata.get("thread_id")?,
+        "message_id": raw.metadata.get("message_id")?,
+        "kind": kind,
+    }))
+}
+
+// A transient failure must retry the trigger instead of acknowledging a
+// reference which has never reached the RAP bridge.
+pub async fn resolve(body: &[u8], platform: &Platform) -> Result<Option<Record>, PlatformError> {
+    let Some((raw, mut data)) = decode(body) else {
+        return Ok(None);
+    };
+    if let Some(request) = private_request(&raw, &data) {
+        let Some(opened) = platform.resolve_inbox(request).await? else {
+            return Ok(None);
+        };
+        data = opened;
+    }
+    Ok(parse_input(raw, data))
+}
+
+#[cfg(test)]
+fn parse(body: &[u8]) -> Option<Record> {
+    let (raw, data) = decode(body)?;
+    parse_input(raw, data)
+}
+
+fn parse_input(raw: RawRecord, data: serde_json::Value) -> Option<Record> {
     let thread_id = raw.metadata.get("thread_id")?.clone();
     let message_id = raw.metadata.get("message_id")?.clone();
     let kind = raw.metadata.get("kind")?.as_str();
-    let data: serde_json::Value =
-        serde_json::from_slice(&STANDARD.decode(raw.data_base64).ok()?).ok()?;
     let input = match kind {
         "user" => Some(InputMessage::user_text(
             thread_id.clone(),
@@ -101,6 +138,28 @@ mod tests {
     }
 
     #[test]
+    fn resolve_only_private_callbacks_on_their_original_lane() {
+        for kind in ["event", "tool_result", "user"] {
+            let body = record(
+                kind,
+                "t-1",
+                serde_json::json!({"gregale_inbox_payload":"ref"}),
+            );
+            let (raw, data) = decode(&body).unwrap();
+            let req = private_request(&raw, &data);
+            if kind == "user" {
+                assert!(req.is_none());
+            } else {
+                assert_eq!(
+                    req.unwrap(),
+                    serde_json::json!({"gregale_inbox_payload":"ref",
+                    "endpoint_id":"ep-1","thread_id":"t-1","message_id":"m-1","kind":kind})
+                );
+            }
+        }
+    }
+
+    #[test]
     fn user_text_and_rap_results_become_input() {
         let user = parse(&record("user", "t-1", serde_json::json!({ "text": "hi" }))).unwrap();
         assert_eq!(
@@ -132,6 +191,25 @@ mod tests {
                 .input
                 .is_some()
         );
+    }
+
+    #[test]
+    fn repeated_schedule_events_keep_distinct_inbox_ids() {
+        let tick = serde_json::json!({
+            "type":"subscription_event","group_id":"t-1","tool_call_id":"c",
+            "text":serde_json::json!({"type":"schedule.tick","schedule_id":"agent-sched-a","task":"report"}).to_string()
+        });
+        for n in 1..=2 {
+            let mut raw: serde_json::Value =
+                serde_json::from_slice(&record("event", "t-1", tick.clone())).unwrap();
+            let id = format!("agent-sched-a-{n}");
+            raw["metadata"]["message_id"] = serde_json::json!(id);
+            raw["metadata"]["schedule_id"] = serde_json::json!("agent-sched-a");
+            raw["metadata"]["schedule_occurrence"] = serde_json::json!(n.to_string());
+            let parsed = parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
+            assert_eq!(parsed.message_id, id);
+            assert!(parsed.input.is_some());
+        }
     }
 
     #[test]

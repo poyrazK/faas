@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * One member of a consumer team (ADR-20261209184216).
+ * One member of a consumer team.
  */
 export type ConsumerTeamMember = {
   id: string;

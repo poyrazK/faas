@@ -69,6 +69,7 @@ func (s *server) guardSandboxKeys(ctx context.Context) {
 		s.closeKeySandboxes(ctx, st, keyID, agentstore.SandboxOutcomeKeyRevoked, sandboxKeyRevokedMessage)
 	}
 	s.meterSandboxRunningUse(ctx, st)
+	s.mailSandboxRunningBillingNotices(ctx)
 	charges, err := st.ChargeSandboxBudgets(ctx, api.OverageMillicentsPerGBHour, api.ScopeAgent, api.MCPLoginKeyLabel)
 	if err != nil {
 		s.log.Warn("sandbox_key_guard.charge", "err", err)
