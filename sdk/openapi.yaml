@@ -3567,6 +3567,206 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /v1/consumer-team/{slug}/members:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose team members your consumer key lists or invites to.
+        schema: {type: string}
+    get:
+      tags: [consumers]
+      operationId: listConsumerTeamMembers
+      summary: List your team's members and seats, with your consumer key.
+      description: |
+        For an app's customers. A key issued before
+        teams belongs to the owner. Owner and admins also get page_url, a
+        one-hour signed link to the hosted team page.
+      security:
+        - consumerKey: []
+      parameters:
+        - name: all
+          in: query
+          description: true lists removed members too.
+          schema: {type: boolean}
+      responses:
+        '200':
+          description: The team.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConsumerTeamResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429':
+          description: Too many team calls with this consumer key (`consumer_team_rate_limited`).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    post:
+      tags: [consumers]
+      operationId: inviteConsumerTeamMember
+      summary: Invite an address to your team, with your consumer key.
+      description: |
+        Owner and admins only. Active members and unexpired invites count
+        against the plan's seats. The join URL is returned only here; the
+        invite expires after 7 days.
+      security:
+        - consumerKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InviteConsumerTeamMemberRequest'}
+      responses:
+        '201':
+          description: The invite and its join URL.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InviteConsumerTeamMemberResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: Your role cannot invite (`consumer_team_forbidden`), or the API takes no new members (`consumer_teams_not_released`).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '409':
+          description: Every seat is taken (`consumer_team_member_cap`, with limit and observed), or the address is already on the team.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429':
+          description: More than 20 invites this hour (`consumer_team_invite_rate_limited`) or too many calls (`consumer_team_rate_limited`).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/consumer-team/{slug}/members/{member_id}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose team member your consumer key changes or removes.
+        schema: {type: string}
+      - name: member_id
+        in: path
+        required: true
+        description: The member to change or remove.
+        schema: {type: string}
+    patch:
+      tags: [consumers]
+      operationId: updateConsumerTeamMember
+      summary: Change a member's role or monthly unit cap, with your consumer key.
+      description: Owner and admins only. The owner changes only by transfer.
+      security:
+        - consumerKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateConsumerTeamMemberRequest'}
+      responses:
+        '200':
+          description: The member.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConsumerTeamMember'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: Your role cannot change members, or the target is the owner (`consumer_team_forbidden`).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The member was removed.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    delete:
+      tags: [consumers]
+      operationId: removeConsumerTeamMember
+      summary: Remove a member or cancel an invite, with your consumer key.
+      description: |
+        Owner and admins remove anyone but the owner; a member may remove
+        themselves. The member's keys are revoked in the same step.
+      security:
+        - consumerKey: []
+      responses:
+        '200':
+          description: The removed member and how many keys were revoked.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RemoveConsumerTeamMemberResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: Your role cannot remove this member (`consumer_team_forbidden`).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /v1/consumer-team/{slug}/transfer:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose team ownership your consumer key transfers.
+        schema: {type: string}
+    post:
+      tags: [consumers]
+      operationId: transferConsumerTeam
+      summary: Make another active member the owner, with your consumer key.
+      description: Owner only. The old owner becomes an admin.
+      security:
+        - consumerKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TransferConsumerTeamRequest'}
+      responses:
+        '204': {description: Ownership moved.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: Only the owner transfers (`consumer_team_forbidden`).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The member is not active.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/consumer-team/{slug}/usage:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose team usage your consumer key reads.
+        schema: {type: string}
+    get:
+      tags: [consumers]
+      operationId: getConsumerTeamUsage
+      summary: Read each member's share of the team's usage, with your consumer key.
+      description: |
+        Sums whole UTC months, the current one included. Owner and admins
+        see every member; a member sees only their own row.
+      security:
+        - consumerKey: []
+      parameters:
+        - name: months
+          in: query
+          description: Months to sum, 1 (default) to 12.
+          schema: {type: integer, minimum: 1, maximum: 12}
+      responses:
+        '200':
+          description: Per-member usage.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConsumerTeamUsageResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
   /v1/status/incidents/{public_id}:
     get:
       tags: [status]
@@ -76094,6 +76294,88 @@ components:
           type: string
           maxLength: 4096
           description: The credential value; sealed at rest and never returned.
+    ConsumerTeamMember:
+      type: object
+      description: One member of a consumer team.
+      required: [id, role, status, monthly_unit_cap, created_at]
+      properties:
+        id: {type: string}
+        role: {type: string, enum: [owner, admin, member]}
+        status: {type: string, enum: [invited, active, removed]}
+        email: {type: string}
+        monthly_unit_cap: {type: integer, format: int64, description: The member's own cap inside the shared pool; 0 is none.}
+        invite_expires_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        joined_at: {type: string, format: date-time}
+        removed_at: {type: string, format: date-time}
+    ConsumerTeamResponse:
+      type: object
+      description: A consumer team, its seats, and the caller's own member.
+      required: [members, seats, seats_used, you, your_role]
+      properties:
+        members:
+          type: array
+          items: {$ref: '#/components/schemas/ConsumerTeamMember'}
+        seats: {type: integer, description: Seats the current plan allows.}
+        seats_used: {type: integer, description: Active members plus unexpired invites.}
+        you: {type: string, description: The caller's member ID.}
+        your_role: {type: string, enum: [owner, admin, member]}
+        page_url: {type: string, format: uri, description: A one-hour signed link to the hosted team page; owner and admins only.}
+    InviteConsumerTeamMemberRequest:
+      type: object
+      description: Invites one address to the team.
+      required: [email]
+      properties:
+        email: {type: string, format: email, maxLength: 320}
+        role: {type: string, enum: [admin, member], description: Defaults to member.}
+    InviteConsumerTeamMemberResponse:
+      type: object
+      description: The new invite and its join URL, shown only here.
+      required: [member, join_url, emailed]
+      properties:
+        member: {$ref: '#/components/schemas/ConsumerTeamMember'}
+        join_url: {type: string, format: uri}
+        emailed: {type: boolean, description: "Whether Gregale emailed the invite; true only when consumer email is on for the server and the send succeeded. Otherwise share join_url yourself."}
+    UpdateConsumerTeamMemberRequest:
+      type: object
+      description: Changes a member below owner; omitted fields stay.
+      properties:
+        role: {type: string, enum: [admin, member]}
+        monthly_unit_cap: {type: integer, format: int64, minimum: 0}
+    RemoveConsumerTeamMemberResponse:
+      type: object
+      description: The removed member and how many of their keys were revoked.
+      required: [member, keys_revoked]
+      properties:
+        member: {$ref: '#/components/schemas/ConsumerTeamMember'}
+        keys_revoked: {type: integer}
+    TransferConsumerTeamRequest:
+      type: object
+      description: Hands ownership to an active member.
+      required: [member_id]
+      properties:
+        member_id: {type: string}
+    ConsumerTeamUsageMember:
+      type: object
+      description: One member's share of the team's usage.
+      required: [member_id, role, requests, errors, billable_units]
+      properties:
+        member_id: {type: string}
+        email: {type: string}
+        role: {type: string, enum: [owner, admin, member]}
+        requests: {type: integer, format: int64}
+        errors: {type: integer, format: int64}
+        billable_units: {type: integer, format: int64}
+    ConsumerTeamUsageResponse:
+      type: object
+      description: Per-member usage over whole UTC months.
+      required: [from, to, members]
+      properties:
+        from: {type: string, format: date-time}
+        to: {type: string, format: date-time}
+        members:
+          type: array
+          items: {$ref: '#/components/schemas/ConsumerTeamUsageMember'}
     ConsumerIdentity:
       description: "An OAuth sign-in of an app's MCP server and the consumer it bills to."
       type: object
@@ -76114,6 +76396,18 @@ components:
         identities:
           type: array
           items: {$ref: '#/components/schemas/ConsumerIdentity'}
+    APIConsumerMemberWebhookPayload:
+      type: object
+      description: Data delivered with consumer.member_joined when an invited person joins a consumer's team, and with consumer.member_removed when a joined member is removed. Withdrawn invites send nothing.
+      required: [app_id, consumer_id, external_ref, member_id, email, role, occurred_at]
+      properties:
+        app_id: {type: string, format: uuid}
+        consumer_id: {type: string, format: uuid}
+        external_ref: {type: string}
+        member_id: {type: string, format: uuid}
+        email: {type: string, format: email}
+        role: {type: string, enum: [owner, admin, member]}
+        occurred_at: {type: string, format: date-time}
     PlatformTenantHostnameVerifiedWebhookPayload:
       type: object
       description: DNS ownership verification for a hostname on a surface explicitly linked to this tenant. It does not imply certificate issuance or routing, and never contains the DNS challenge token.
