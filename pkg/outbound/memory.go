@@ -431,7 +431,7 @@ func (b *MemoryBackend) RecordProviderCooldown(ctx context.Context, integrationI
 		return fmt.Errorf("outbound admission state is missing")
 	}
 	if state.providerCooldownRevision > policyRevision {
-		return errStaleCooldownPolicy
+		return staleCooldownPolicyError{current: state.providerCooldownRevision}
 	}
 	if state.providerCooldownRevision != policyRevision {
 		state.providerCooldownUntil = time.Time{}

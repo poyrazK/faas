@@ -46,6 +46,19 @@ func allowProviderRequestCurrent(ctx context.Context, cooldown ProviderCooldownB
 	return gate, err
 }
 
+// recordProviderCooldownCurrent records a provider-requested cooldown for an
+// ordinary request. The request may have passed the gate under a newer policy
+// revision (allowProviderRequestCurrent); the provider's backoff still
+// applies, so record it under the current revision instead of dropping it.
+func recordProviderCooldownCurrent(ctx context.Context, cooldown ProviderCooldownBackend, integrationID string, policyRevision int64, delay time.Duration) error {
+	err := cooldown.RecordProviderCooldown(ctx, integrationID, policyRevision, delay)
+	var stale staleCooldownPolicyError
+	if errors.As(err, &stale) && stale.current != policyRevision {
+		return cooldown.RecordProviderCooldown(ctx, integrationID, stale.current, delay)
+	}
+	return err
+}
+
 const (
 	ReasonRate              = "rate_limit"
 	ReasonConcurrency       = "concurrency_limit"

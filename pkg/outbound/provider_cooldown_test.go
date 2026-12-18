@@ -75,6 +75,29 @@ func TestOrdinaryProviderGateRechecksUnderCurrentPolicyRevision(t *testing.T) {
 	}
 }
 
+func TestOrdinaryProviderCooldownRecordsUnderCurrentPolicyRevision(t *testing.T) {
+	ctx := context.Background()
+	backend := NewMemoryBackend()
+	spec := AdmissionSpec{IntegrationID: "provider-cooldown-record-stale", RatePerSecond: 100, Burst: 20, MaxInFlight: 20, LeaseTTL: time.Minute}
+	if decision, err := backend.Admit(ctx, spec); err != nil || !decision.Granted {
+		t.Fatalf("admission = %+v, %v", decision, err)
+	}
+	const stale, current = int64(7), int64(8)
+	if _, err := backend.AllowProviderRequest(ctx, spec.IntegrationID, current); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.RecordProviderCooldown(ctx, spec.IntegrationID, stale, 10*time.Second); !errors.Is(err, errStaleCooldownPolicy) {
+		t.Fatalf("strict record err = %v; want errStaleCooldownPolicy", err)
+	}
+	if err := recordProviderCooldownCurrent(ctx, backend, spec.IntegrationID, stale, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	gate, err := backend.AllowProviderRequest(ctx, spec.IntegrationID, current)
+	if err != nil || gate.Allowed || gate.RetryAfter <= 0 {
+		t.Fatalf("gate = %+v, %v; want the recorded cooldown under the current revision", gate, err)
+	}
+}
+
 func TestHandlerSharesProviderRetryAfterAndPreserves429(t *testing.T) {
 	var calls atomic.Int32
 	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

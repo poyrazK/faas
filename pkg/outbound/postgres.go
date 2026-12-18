@@ -841,7 +841,11 @@ func (b *PostgresBackend) RecordProviderCooldown(ctx context.Context, integratio
 		return err
 	}
 	if result.RowsAffected() != 1 {
-		return errStaleCooldownPolicy
+		var current time.Time
+		if err := b.pool.QueryRow(ctx, `SELECT updated_at FROM outbound_integrations WHERE id = $1`, integrationUUID).Scan(&current); err != nil {
+			return errStaleCooldownPolicy
+		}
+		return staleCooldownPolicyError{current: current.UnixNano()}
 	}
 	return nil
 }
