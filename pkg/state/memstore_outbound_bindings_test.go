@@ -177,6 +177,12 @@ func TestMemStore_OutboundCustomerIntegrationLifecycle(t *testing.T) {
 		t.Fatalf("cross-account usage = %v, want ErrNotFound", err)
 	}
 
+	if err := m.CreateOutboundCredential(ctx, account.ID, created.ID, []byte("original")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.CreateOutboundCredential(ctx, account.ID, created.ID, []byte("other")); !errors.Is(err, ErrConflict) || string(m.outboundCredentials[created.ID]) != "original" {
+		t.Fatalf("conditional create changed stored credential: %v", err)
+	}
 	if err := m.SetOutboundCredential(ctx, account.ID, created.ID, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("empty credential = %v, want ErrNotFound", err)
 	}

@@ -3956,6 +3956,9 @@ const (
 	PlatformFlagsMaxRampIntervalSeconds = 7 * 24 * 3600
 )
 
+// MaxOutboundCredentialRequestBytes bounds the entire JSON credential request.
+const MaxOutboundCredentialRequestBytes = 10 << 10
+
 // MaxOutboundRequestsPerDay is the structural upper bound for a
 // customer-configured daily request budget on one integration. Plan ceilings
 // below are at or below this value. See ADR-257.
@@ -13867,9 +13870,23 @@ const (
 	// AgentWebFetchMaxBytes of one response within AgentWebFetchTimeoutSec,
 	// following at most AgentWebFetchRedirectsMax redirects.
 	AgentCapabilityPolicyToolsMax = 64
-	AgentWebFetchMaxBytes         = 1 << 20
-	AgentWebFetchTimeoutSec       = 20
-	AgentWebFetchRedirectsMax     = 5
+	// Agent web search bounds both the provider request and the content sent to a model.
+	AgentSearchMaxResults          = 10
+	AgentSearchDefaultResults      = 5
+	AgentSearchMaxQueryChars       = 512
+	AgentSearchTavilyMaxQueryChars = 400
+	AgentSearchBraveMaxWords       = 75
+	AgentSearchCleanupMillis       = 500
+	AgentSearchMaxResponseBytes    = 1 << 20
+	AgentSearchMaxSnippetBytes     = 768
+	AgentSearchMaxTitleBytes       = 256
+	AgentSearchMaxURLBytes         = 2048
+	AgentSearchMaxDomains          = 32
+	AgentSearchTimeoutSec          = 10
+	AgentSearchDefaultDailyLimit   = 500
+	AgentWebFetchMaxBytes          = 1 << 20
+	AgentWebFetchTimeoutSec        = 20
+	AgentWebFetchRedirectsMax      = 5
 	// Run approvals (ADR-20261027090016 amendment 2). An approval expires
 	// after AgentRunApprovalTimeoutSec, and never later than the run's
 	// deadline less AgentRunApprovalDeadlineMarginSec. A run holds at most
