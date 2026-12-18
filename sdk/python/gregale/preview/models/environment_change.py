@@ -27,7 +27,10 @@ class EnvironmentChange:
     project: str
     environment: str
     kind: EnvironmentChangeKind
-    """deploy is a release staged with no traffic that starts once approved."""
+    """deploy is a release staged with no traffic that starts once approved; rollback is a rollback to an earlier
+    release that applies when the requester repeats it once approved, while the release it replaces still serves;
+    config, scaling and routing are held requests (env/secrets/flags, scale, routes) that apply when the developer
+    repeats them once approved."""
     state: EnvironmentChangeState
     requested_by: str
     created_at: datetime.datetime
@@ -35,6 +38,8 @@ class EnvironmentChange:
     app: str | Unset = UNSET
     deployment: str | Unset = UNSET
     """The staged release a held deploy starts."""
+    rollback_to: str | Unset = UNSET
+    """The earlier release a held rollback restores."""
     summary: EnvironmentChangeSummary | Unset = UNSET
     """What the approver is shown, such as the release's source. Never a secret value."""
     decided_by: str | Unset = UNSET
@@ -65,6 +70,8 @@ class EnvironmentChange:
         app = self.app
 
         deployment = self.deployment
+
+        rollback_to = self.rollback_to
 
         summary: dict[str, Any] | Unset = UNSET
         if not isinstance(self.summary, Unset):
@@ -100,6 +107,8 @@ class EnvironmentChange:
             field_dict["app"] = app
         if deployment is not UNSET:
             field_dict["deployment"] = deployment
+        if rollback_to is not UNSET:
+            field_dict["rollback_to"] = rollback_to
         if summary is not UNSET:
             field_dict["summary"] = summary
         if decided_by is not UNSET:
@@ -140,6 +149,8 @@ class EnvironmentChange:
 
         deployment = d.pop("deployment", UNSET)
 
+        rollback_to = d.pop("rollback_to", UNSET)
+
         _summary = d.pop("summary", UNSET)
         summary: EnvironmentChangeSummary | Unset
         if isinstance(_summary, Unset):
@@ -173,6 +184,7 @@ class EnvironmentChange:
             expires_at=expires_at,
             app=app,
             deployment=deployment,
+            rollback_to=rollback_to,
             summary=summary,
             decided_by=decided_by,
             comment=comment,
