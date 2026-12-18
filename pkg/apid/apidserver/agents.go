@@ -58,6 +58,14 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		}
 		return s.platformFlagFor(platformflags.AgentMissions, appFlagSubject(acct, app))
 	}
+	// ADR-20261218143724 §2: the agent directory has its own flag.
+	h.DirectoryReleased = func(ctx context.Context, acct state.Account, appID string) bool {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != acct.ID {
+			return false
+		}
+		return s.platformFlagFor(platformflags.AgentDirectory, appFlagSubject(acct, app))
+	}
 	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
@@ -174,6 +182,20 @@ func (s *server) agentMissionRoute(serve func(*agents.Handler, http.ResponseWrit
 	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		if !s.platformFlagFor(platformflags.AgentMissions, flagSubject(r, acct)) {
 			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "agent missions are not available for this account"))
+			return
+		}
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
+	}
+}
+
+// agentDirectoryRoute serves an owner directory route once the
+// agent_directory flag is on for the account (ADR-20261218143724 §2).
+func (s *server) agentDirectoryRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if !s.platformFlagFor(platformflags.AgentDirectory, flagSubject(r, acct)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "the agent directory is not available for this account"))
 			return
 		}
 		if h, ok := s.agentHandlers(w); ok {

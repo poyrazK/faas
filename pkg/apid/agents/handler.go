@@ -89,7 +89,10 @@ type Handler struct {
 	TaskToolEnabled        bool
 	// MissionsReleased decides the agent_missions platform flag
 	// (ADR-20261218143724). Nil leaves the mission tools off.
-	MissionsReleased   MissionsReleasedFunc
+	MissionsReleased MissionsReleasedFunc
+	// DirectoryReleased decides the agent_directory platform flag
+	// (ADR-20261218143724 §2). Nil leaves the directory off.
+	DirectoryReleased  DirectoryReleasedFunc
 	taskDeliveryMu     sync.Mutex
 	taskCallbackCursor string
 	// GitHubSubscriptions holds gregale_github_subscribe's subscriptions

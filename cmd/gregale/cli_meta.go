@@ -6330,6 +6330,22 @@ var cliCommands = []cliCommand{
 					},
 					Examples: []string{"gregale agent input respond 37d2c238-b3d1-4079-9371-638e34720fa2 --text staging"}},
 			}},
+			// ADR-20261218143724 slice 2; the agent_directory flag gates the routes.
+			{Name: "directory", Short: "Find the account's hosted agents by their cards", Subcommands: []cliSub{
+				{Name: subList, Short: "List agents with a live card, by app",
+					Notes: []string{"An agent appears once it takes handoffs and its live production release declares agent.card in gregale.yaml."},
+					Flags: []cliFlag{
+						{Name: "query", Short: "only cards whose name, description, skill IDs or tags contain this text", Value: "TEXT"},
+						{Name: "after", Short: "continue after this app slug", Value: "APP"},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent directory list --query review"}},
+				{Name: "get", Short: "Read an agent's live card and its skills", Positionals: []string{"<app>"},
+					Flags: []cliFlag{
+						{Name: "a2a", Short: "Print the card as an A2A agent card", Bool: true},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					}},
+			}},
 			// ADR-20261218143724 slice 1b; the agent_missions flag gates the routes.
 			{Name: "missions", Short: "List, read or cancel the account's hosted agent missions", Subcommands: []cliSub{
 				{Name: subList, Short: "List missions, newest first",

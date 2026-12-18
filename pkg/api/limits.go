@@ -14017,6 +14017,23 @@ const (
 	AgentMissionSpendBatch          = 32
 	AgentMissionAITagKey            = "mission"
 
+	// Agent cards and the directory (ADR-20261218143724 §2, slice 2). A card
+	// is declared under agent.card in gregale.yaml and served from the app's
+	// live production release. gregale_find_agent pages summaries small
+	// enough for one RAP tool result.
+	AgentCardMaxBytes            = 64 * 1024
+	AgentCardMaxSkills           = 32
+	AgentCardNameMaxBytes        = 100
+	AgentCardDescriptionMaxBytes = 1000
+	AgentSkillIDMaxBytes         = 64
+	AgentSkillTagsMax            = 8
+	AgentSkillTagMaxBytes        = 32
+	AgentSkillMaxPriceCents      = 100_000
+	AgentDirectoryQueryMaxBytes  = 200
+	AgentDirectoryPageSize       = 10
+	AgentDirectoryOwnerPageSize  = 50
+	AgentDirectorySummaryBytes   = 240
+
 	// ADR-20261214104700. The question and response must fit together
 	// in a 4096-byte RAP envelope, including escaping and provider IDs.
 	AgentInputDefinitionMaxBytes = 1600

@@ -478,7 +478,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
 		OperationID:                 operationID,
 		Rebuild:                     rebuildSource,
-		PrepareBuild:                s.stagePostgresChangesForBuild(acct, app, stagedManifest),
+		PrepareBuild:                s.prepareSourceBuild(acct, app, stagedManifest),
 		ExpectedReview:              rolloutReq.ExpectedReview,
 		ReviewedRolloutMode:         req.NativeRollout,
 		ReviewedSettings:            reviewedSettings,

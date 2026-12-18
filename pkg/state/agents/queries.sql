@@ -4513,3 +4513,43 @@ UPDATE agent_missions
        budget_reached_at = CASE WHEN spent_millicents >= sqlc.arg(budget_cents)::bigint * 1000 THEN budget_reached_at END
  WHERE id = sqlc.arg(id)
 RETURNING *;
+
+-- Slice 2 (ADR-20261218143724 §2). A production deployment's card, stored
+-- when its build is prepared. A retried prepare rewrites the same row.
+-- name: SaveAgentCard :execrows
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, a.id, a.account_id, sqlc.arg(card)::jsonb, sqlc.arg(search)::text
+  FROM deployments d JOIN apps a ON a.id = d.app_id
+ WHERE d.id = sqlc.arg(deployment_id) AND a.id = sqlc.arg(app_id) AND a.account_id = sqlc.arg(account_id)
+ON CONFLICT (deployment_id) DO UPDATE SET card = EXCLUDED.card, search = EXCLUDED.search;
+
+-- The directory: apps that take handoffs (an enabled handoffs endpoint)
+-- and whose live production release declares a card. The live release is
+-- the production deployment with the most traffic, so a canary's card
+-- shows once it carries the release. org_scoped limits it to one
+-- organization, as handoffs are.
+-- name: AgentDirectory :many
+SELECT a.slug, live.id AS deployment_id, c.card
+  FROM apps a
+  JOIN LATERAL (
+    SELECT d.id FROM deployments d
+     WHERE d.app_id = a.id AND d.deleted_at IS NULL AND d.status = 'live' AND d.traffic_percent > 0
+       AND d.scope IN ('', 'default', 'production')
+     ORDER BY d.traffic_percent DESC, d.created_at DESC, d.id DESC
+     LIMIT 1) live ON true
+  JOIN agent_cards c ON c.deployment_id = live.id
+ WHERE a.account_id = sqlc.arg(account_id) AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
+   AND (NOT sqlc.arg(org_scoped)::boolean OR a.org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid)
+   AND a.id IS DISTINCT FROM sqlc.narg(exclude_app)::uuid
+   AND (sqlc.arg(slug)::text = '' OR a.slug = sqlc.arg(slug))
+   AND (sqlc.arg(query)::text = '' OR strpos(c.search, sqlc.arg(query)) > 0)
+   AND a.slug > sqlc.arg(after)::text
+   AND EXISTS (SELECT 1 FROM managed_realtime_endpoints e
+                WHERE e.app_id = a.id AND e.account_id = a.account_id AND e.slug = 'handoffs' AND e.enabled)
+ ORDER BY a.slug
+ LIMIT sqlc.arg(max_rows);
+
+-- The calling thread's app, which scopes the directory to its organization.
+-- name: AgentDirectoryCaller :one
+SELECT a.id, a.org_id FROM managed_realtime_endpoints e JOIN apps a ON a.id = e.app_id AND a.account_id = e.account_id
+ WHERE e.id = sqlc.arg(endpoint_id) AND e.account_id = sqlc.arg(account_id);

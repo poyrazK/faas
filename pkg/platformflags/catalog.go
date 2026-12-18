@@ -65,6 +65,10 @@ const (
 	// AgentMissions lists and runs the hosted agent mission tools
 	// (ADR-20261218143724) for the accounts it releases.
 	AgentMissions = "agent_missions"
+	// AgentDirectory serves hosted agent cards, gregale_find_agent and
+	// handoffs to a skill (ADR-20261218143724 §2) for the accounts it
+	// releases.
+	AgentDirectory = "agent_directory"
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
@@ -488,6 +492,16 @@ var catalog = []Spec{
 		Key:         AgentMissions,
 		Label:       "Agent missions",
 		Description: "Let a hosted agent thread start a mission: handoffs from it and from every thread that receives one join the mission, count against its depth, thread and handoff limits, and appear on its timeline, and its root thread can finish or cancel all of it. Needs the agents capability too. Off, the mission tools answer that missions are unavailable; existing missions keep enforcing their limits.",
+		ADR:         "ADR-20261218143724",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentDirectory,
+		Label:       "Agent directory",
+		Description: "Let hosted agent threads find other agents in their account and organization by the card each declares under agent.card in gregale.yaml (gregale_find_agent, GET /v1/agent-directory), and hand work to one of an agent's skills, with the handoff's context checked against the skill's input schema. Needs the agents capability too. Off, gregale_find_agent answers that the directory is unavailable, handoffs refuse a skill, and the routes do not exist; cards are still stored with deployments.",
 		ADR:         "ADR-20261218143724",
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},

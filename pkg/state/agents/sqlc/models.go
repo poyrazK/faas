@@ -75,6 +75,15 @@ type AgentCallbackRevocation struct {
 	RevokedAt  pgtype.Timestamptz
 }
 
+type AgentCard struct {
+	DeploymentID pgtype.UUID
+	AppID        pgtype.UUID
+	AccountID    pgtype.UUID
+	Card         []byte
+	Search       string
+	CreatedAt    pgtype.Timestamptz
+}
+
 type AgentDelivery struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -661,13 +670,15 @@ type AppWebhookDelivery struct {
 }
 
 type Deployment struct {
-	ID        pgtype.UUID
-	AppID     pgtype.UUID
-	Status    string
-	Error     pgtype.Text
-	RootfsKey string
-	DeletedAt pgtype.Timestamptz
-	CreatedAt pgtype.Timestamptz
+	ID             pgtype.UUID
+	AppID          pgtype.UUID
+	Status         string
+	Scope          string
+	TrafficPercent int32
+	Error          pgtype.Text
+	RootfsKey      string
+	DeletedAt      pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
 }
 
 type Execution struct {

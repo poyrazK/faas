@@ -827,6 +827,8 @@ CREATE TABLE deployments (
  id uuid NOT NULL,
  app_id uuid NOT NULL,
  status text NOT NULL,
+ scope text NOT NULL DEFAULT '',
+ traffic_percent integer NOT NULL DEFAULT 100,
  error text,
  rootfs_key text NOT NULL DEFAULT '',
  deleted_at timestamptz,
@@ -1370,4 +1372,14 @@ CREATE TABLE outbound_ai_tag_usage_daily (
     tag text NOT NULL,
     cost_millicents bigint NOT NULL DEFAULT 0,
     PRIMARY KEY (integration_id, usage_date, tag)
+);
+
+-- Slice 2 (ADR-20261218143724 §2): cards stored with production deployments.
+CREATE TABLE agent_cards (
+    deployment_id uuid PRIMARY KEY,
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    card jsonb NOT NULL,
+    search text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
 );

@@ -496,6 +496,102 @@ func (q *Queries) AgentCallbacksRevokedAt(ctx context.Context, db DBTX, arg Agen
 	return revoked_at, err
 }
 
+const agentDirectory = `-- name: AgentDirectory :many
+SELECT a.slug, live.id AS deployment_id, c.card
+  FROM apps a
+  JOIN LATERAL (
+    SELECT d.id FROM deployments d
+     WHERE d.app_id = a.id AND d.deleted_at IS NULL AND d.status = 'live' AND d.traffic_percent > 0
+       AND d.scope IN ('', 'default', 'production')
+     ORDER BY d.traffic_percent DESC, d.created_at DESC, d.id DESC
+     LIMIT 1) live ON true
+  JOIN agent_cards c ON c.deployment_id = live.id
+ WHERE a.account_id = $1 AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
+   AND (NOT $2::boolean OR a.org_id IS NOT DISTINCT FROM $3::uuid)
+   AND a.id IS DISTINCT FROM $4::uuid
+   AND ($5::text = '' OR a.slug = $5)
+   AND ($6::text = '' OR strpos(c.search, $6) > 0)
+   AND a.slug > $7::text
+   AND EXISTS (SELECT 1 FROM managed_realtime_endpoints e
+                WHERE e.app_id = a.id AND e.account_id = a.account_id AND e.slug = 'handoffs' AND e.enabled)
+ ORDER BY a.slug
+ LIMIT $8
+`
+
+type AgentDirectoryParams struct {
+	AccountID  pgtype.UUID
+	OrgScoped  bool
+	OrgID      pgtype.UUID
+	ExcludeApp pgtype.UUID
+	Slug       string
+	Query      string
+	After      string
+	MaxRows    int32
+}
+
+type AgentDirectoryRow struct {
+	Slug         string
+	DeploymentID pgtype.UUID
+	Card         []byte
+}
+
+// The directory: apps that take handoffs (an enabled handoffs endpoint)
+// and whose live production release declares a card. The live release is
+// the production deployment with the most traffic, so a canary's card
+// shows once it carries the release. org_scoped limits it to one
+// organization, as handoffs are.
+func (q *Queries) AgentDirectory(ctx context.Context, db DBTX, arg AgentDirectoryParams) ([]AgentDirectoryRow, error) {
+	rows, err := db.Query(ctx, agentDirectory,
+		arg.AccountID,
+		arg.OrgScoped,
+		arg.OrgID,
+		arg.ExcludeApp,
+		arg.Slug,
+		arg.Query,
+		arg.After,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentDirectoryRow{}
+	for rows.Next() {
+		var i AgentDirectoryRow
+		if err := rows.Scan(&i.Slug, &i.DeploymentID, &i.Card); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentDirectoryCaller = `-- name: AgentDirectoryCaller :one
+SELECT a.id, a.org_id FROM managed_realtime_endpoints e JOIN apps a ON a.id = e.app_id AND a.account_id = e.account_id
+ WHERE e.id = $1 AND e.account_id = $2
+`
+
+type AgentDirectoryCallerParams struct {
+	EndpointID pgtype.UUID
+	AccountID  pgtype.UUID
+}
+
+type AgentDirectoryCallerRow struct {
+	ID    pgtype.UUID
+	OrgID pgtype.UUID
+}
+
+// The calling thread's app, which scopes the directory to its organization.
+func (q *Queries) AgentDirectoryCaller(ctx context.Context, db DBTX, arg AgentDirectoryCallerParams) (AgentDirectoryCallerRow, error) {
+	row := db.QueryRow(ctx, agentDirectoryCaller, arg.EndpointID, arg.AccountID)
+	var i AgentDirectoryCallerRow
+	err := row.Scan(&i.ID, &i.OrgID)
+	return i, err
+}
+
 const agentEventHistory = `-- name: AgentEventHistory :many
 SELECT event_body, received_at, delivered_at, event_id, true AS webhook FROM agent_webhook_receipts
  WHERE subscription_id = $2::uuid AND received_at >= $3::timestamptz
@@ -16034,6 +16130,38 @@ func (q *Queries) SandboxWorkspaceCanceled(ctx context.Context, db DBTX, arg San
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const saveAgentCard = `-- name: SaveAgentCard :execrows
+INSERT INTO agent_cards (deployment_id, app_id, account_id, card, search)
+SELECT d.id, a.id, a.account_id, $1::jsonb, $2::text
+  FROM deployments d JOIN apps a ON a.id = d.app_id
+ WHERE d.id = $3 AND a.id = $4 AND a.account_id = $5
+ON CONFLICT (deployment_id) DO UPDATE SET card = EXCLUDED.card, search = EXCLUDED.search
+`
+
+type SaveAgentCardParams struct {
+	Card         []byte
+	Search       string
+	DeploymentID pgtype.UUID
+	AppID        pgtype.UUID
+	AccountID    pgtype.UUID
+}
+
+// Slice 2 (ADR-20261218143724 §2). A production deployment's card, stored
+// when its build is prepared. A retried prepare rewrites the same row.
+func (q *Queries) SaveAgentCard(ctx context.Context, db DBTX, arg SaveAgentCardParams) (int64, error) {
+	result, err := db.Exec(ctx, saveAgentCard,
+		arg.Card,
+		arg.Search,
+		arg.DeploymentID,
+		arg.AppID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const saveAgentLockCall = `-- name: SaveAgentLockCall :exec

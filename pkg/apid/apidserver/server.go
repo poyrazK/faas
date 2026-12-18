@@ -4267,6 +4267,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-missions/{id}/events", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionRoute((*agents.Handler).MissionEvents)))))
 	mux.HandleFunc("POST /v1/agent-missions/{id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionRoute((*agents.Handler).CancelMission)))))
 	mux.HandleFunc("POST /v1/agent-missions/{id}/budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionRoute((*agents.Handler).RaiseMissionBudget)))))
+	mux.HandleFunc("GET /v1/agent-directory", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentDirectoryRoute((*agents.Handler).ListDirectory)))))
+	mux.HandleFunc("GET /v1/agent-directory/{app}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentDirectoryRoute((*agents.Handler).GetDirectoryAgent)))))
 	// ADR-20261030125501 §3: a callback URL for one thread of an agent
 	// inbox, and the token-only route a tool posts its result to.
 	mux.HandleFunc("POST /v1/agent-callbacks", s.agentCallbackCallerRoute(s.createAgentCallback))
