@@ -17,6 +17,7 @@ import (
 	"errors"
 	"flag"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/onebox-faas/faas/cmd/gregale/templates"
@@ -85,7 +86,8 @@ func visibleCliCommands() []cliCommand {
 func visibleCliCommandsWith(auth, realtimePreview, monetization, mcpGateway bool) []cliCommand {
 	fullClone := fullEnvironmentCloneCLI()
 	branches := environmentBranchCLI()
-	if auth && monetization && realtimePreview && fullClone && branches && mcpGateway {
+	search := searchCLI()
+	if !search && auth && monetization && realtimePreview && fullClone && branches && mcpGateway {
 		return cliCommands
 	}
 	visible := make([]cliCommand, 0, len(cliCommands))
@@ -111,6 +113,9 @@ func visibleCliCommandsWith(auth, realtimePreview, monetization, mcpGateway bool
 		}
 		if !mcpGateway {
 			command = withoutMCPGatewayPreview(command)
+		}
+		if search && command.Name == "add" {
+			command.Subcommands = append(slices.Clone(command.Subcommands), searchSubcommand())
 		}
 		visible = append(visible, command)
 	}

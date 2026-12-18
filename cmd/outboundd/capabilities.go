@@ -22,3 +22,6 @@ func capabilityTools(log *slog.Logger) []outbound.CapabilityTool {
 	}
 	return []outbound.CapabilityTool{webFetch}
 }
+
+// Independent of the direct web_fetch rollout.
+func webSearchEnabled() bool { return strings.TrimSpace(os.Getenv("FAAS_AGENT_WEB_SEARCH")) == "1" }
