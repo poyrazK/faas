@@ -90,6 +90,10 @@ func (s *server) createDatabaseSwitch(w http.ResponseWriter, r *http.Request, ac
 			api.WriteProblem(w, problem)
 			return
 		}
+		if selection.blocker != nil {
+			api.WriteProblem(w, selection.blocker)
+			return
+		}
 		if evidence := preview.Rehearsal; evidence != nil && evidence.Status != "matched" {
 			api.WriteProblem(w, rehearsalConflict(evidence.Code, evidence.Detail).WithHint(evidence.NextAction))
 			return
@@ -119,6 +123,10 @@ type restoreSwitchSelection struct {
 	bindings  []managedpostgres.Binding
 	otherApps []string
 	outside   int
+	// blocker is the admission problem (quota, active switch, target name,
+	// binding, restore window) that blocked the preview, so apply can return
+	// it as is instead of a generic plan change.
+	blocker *api.Problem
 }
 
 // keepReleaseSwitchFor resolves the same release, source and binding set for

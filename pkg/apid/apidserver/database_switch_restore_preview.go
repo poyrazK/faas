@@ -90,6 +90,7 @@ func (s *server) inspectRestoreSwitch(r *http.Request, acct state.Account, app s
 	}
 	if problem == nil {
 		problem = s.restoreSwitchBlocker(r, acct, selection, switches, &preview)
+		selection.blocker = problem
 	}
 	if problem != nil {
 		if problem.Status >= http.StatusInternalServerError {

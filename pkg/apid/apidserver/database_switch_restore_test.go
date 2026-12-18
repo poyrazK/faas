@@ -187,6 +187,10 @@ func TestRestoreSwitchPreviewPinsReviewedBindings(t *testing.T) {
 	if blocked.Status != "blocked" || blocked.Code != api.CodeDatabaseSwitchInProgress || blocked.PlanHash != "" {
 		t.Fatalf("active switch preview = %+v", blocked)
 	}
+	// A reviewed apply reports the admission blocker itself, not a plan change.
+	if res := f.do(t, http.MethodPost, path, req); res.Code != http.StatusConflict || switchProblemCode(t, res) != api.CodeDatabaseSwitchInProgress {
+		t.Fatalf("reviewed apply while a switch is active = %d %s", res.Code, res.Body)
+	}
 }
 
 func TestRestoreSwitchPreviewKeepsPolicyOnlyEvidenceUnknown(t *testing.T) {
