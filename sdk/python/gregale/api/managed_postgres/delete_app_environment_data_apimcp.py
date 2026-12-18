@@ -66,9 +66,9 @@ def sync_detailed(
 ) -> Response[DataAPIMCPResponse | Problem]:
     """Delete rows through MCP data tools in a stage
 
-     Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete
-    category). A filter is required. An API key needs both deploy:write and data:read, because the
-    answer carries the deleted rows.
+     In the stage, deletes the rows a filter picks. An agent key needs a person's approval for every
+    request (delete category). A filter is required. An API key needs both deploy:write and data:read,
+    because the answer carries the deleted rows.
 
     Args:
         slug (str):
@@ -105,9 +105,9 @@ def sync(
 ) -> DataAPIMCPResponse | Problem | None:
     """Delete rows through MCP data tools in a stage
 
-     Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete
-    category). A filter is required. An API key needs both deploy:write and data:read, because the
-    answer carries the deleted rows.
+     In the stage, deletes the rows a filter picks. An agent key needs a person's approval for every
+    request (delete category). A filter is required. An API key needs both deploy:write and data:read,
+    because the answer carries the deleted rows.
 
     Args:
         slug (str):
@@ -139,9 +139,9 @@ async def asyncio_detailed(
 ) -> Response[DataAPIMCPResponse | Problem]:
     """Delete rows through MCP data tools in a stage
 
-     Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete
-    category). A filter is required. An API key needs both deploy:write and data:read, because the
-    answer carries the deleted rows.
+     In the stage, deletes the rows a filter picks. An agent key needs a person's approval for every
+    request (delete category). A filter is required. An API key needs both deploy:write and data:read,
+    because the answer carries the deleted rows.
 
     Args:
         slug (str):
@@ -176,9 +176,9 @@ async def asyncio(
 ) -> DataAPIMCPResponse | Problem | None:
     """Delete rows through MCP data tools in a stage
 
-     Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete
-    category). A filter is required. An API key needs both deploy:write and data:read, because the
-    answer carries the deleted rows.
+     In the stage, deletes the rows a filter picks. An agent key needs a person's approval for every
+    request (delete category). A filter is required. An API key needs both deploy:write and data:read,
+    because the answer carries the deleted rows.
 
     Args:
         slug (str):

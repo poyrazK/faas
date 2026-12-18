@@ -66,10 +66,10 @@ def sync_detailed(
 ) -> Response[DataAPIMCPResponse | Problem]:
     """Write data through MCP data tools in a stage
 
-     Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval
-    for every request (production category, on any app). Update needs at least one filter. Refused with
-    data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and
-    data:read, because the answer carries the written rows.
+     In the stage, sends an insert, update or write RPC to the app's Data API. An agent key needs a
+    person's approval for every request (production category, on any app). Update needs at least one
+    filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs
+    both deploy:write and data:read, because the answer carries the written rows.
 
     Args:
         slug (str):
@@ -106,10 +106,10 @@ def sync(
 ) -> DataAPIMCPResponse | Problem | None:
     """Write data through MCP data tools in a stage
 
-     Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval
-    for every request (production category, on any app). Update needs at least one filter. Refused with
-    data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and
-    data:read, because the answer carries the written rows.
+     In the stage, sends an insert, update or write RPC to the app's Data API. An agent key needs a
+    person's approval for every request (production category, on any app). Update needs at least one
+    filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs
+    both deploy:write and data:read, because the answer carries the written rows.
 
     Args:
         slug (str):
@@ -141,10 +141,10 @@ async def asyncio_detailed(
 ) -> Response[DataAPIMCPResponse | Problem]:
     """Write data through MCP data tools in a stage
 
-     Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval
-    for every request (production category, on any app). Update needs at least one filter. Refused with
-    data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and
-    data:read, because the answer carries the written rows.
+     In the stage, sends an insert, update or write RPC to the app's Data API. An agent key needs a
+    person's approval for every request (production category, on any app). Update needs at least one
+    filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs
+    both deploy:write and data:read, because the answer carries the written rows.
 
     Args:
         slug (str):
@@ -179,10 +179,10 @@ async def asyncio(
 ) -> DataAPIMCPResponse | Problem | None:
     """Write data through MCP data tools in a stage
 
-     Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval
-    for every request (production category, on any app). Update needs at least one filter. Refused with
-    data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and
-    data:read, because the answer carries the written rows.
+     In the stage, sends an insert, update or write RPC to the app's Data API. An agent key needs a
+    person's approval for every request (production category, on any app). Update needs at least one
+    filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs
+    both deploy:write and data:read, because the answer carries the written rows.
 
     Args:
         slug (str):

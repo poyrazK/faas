@@ -71,7 +71,7 @@ def sync_detailed(
 ) -> Response[DataAPIMCPAgentScope | Problem]:
     """Give an agent connection its own MCP data scope in a stage
 
-     Adds or replaces the scope named name for one agent connection (the id
+     In the stage, adds or replaces the scope named name for one agent connection (the id
     `gregale mcp connection list` shows; hosted OAuth connections keep it).
     With neither tables nor functions the agent reaches everything; once
     either is given both are allowlists. The agent acts as subject and every
@@ -119,7 +119,7 @@ def sync(
 ) -> DataAPIMCPAgentScope | Problem | None:
     """Give an agent connection its own MCP data scope in a stage
 
-     Adds or replaces the scope named name for one agent connection (the id
+     In the stage, adds or replaces the scope named name for one agent connection (the id
     `gregale mcp connection list` shows; hosted OAuth connections keep it).
     With neither tables nor functions the agent reaches everything; once
     either is given both are allowlists. The agent acts as subject and every
@@ -162,7 +162,7 @@ async def asyncio_detailed(
 ) -> Response[DataAPIMCPAgentScope | Problem]:
     """Give an agent connection its own MCP data scope in a stage
 
-     Adds or replaces the scope named name for one agent connection (the id
+     In the stage, adds or replaces the scope named name for one agent connection (the id
     `gregale mcp connection list` shows; hosted OAuth connections keep it).
     With neither tables nor functions the agent reaches everything; once
     either is given both are allowlists. The agent acts as subject and every
@@ -208,7 +208,7 @@ async def asyncio(
 ) -> DataAPIMCPAgentScope | Problem | None:
     """Give an agent connection its own MCP data scope in a stage
 
-     Adds or replaces the scope named name for one agent connection (the id
+     In the stage, adds or replaces the scope named name for one agent connection (the id
     `gregale mcp connection list` shows; hosted OAuth connections keep it).
     With neither tables nor functions the agent reaches everything; once
     either is given both are allowlists. The agent acts as subject and every

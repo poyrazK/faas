@@ -52,8 +52,8 @@ def sync_detailed(
 ) -> Response[Any | Problem]:
     """Turn MCP data tools off in a stage
 
-     Forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the
-    slot m hash from the app's settings.
+     In the stage, forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also
+    removes the slot m hash from the app's settings.
 
     Args:
         slug (str):
@@ -87,8 +87,8 @@ def sync(
 ) -> Any | Problem | None:
     """Turn MCP data tools off in a stage
 
-     Forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the
-    slot m hash from the app's settings.
+     In the stage, forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also
+    removes the slot m hash from the app's settings.
 
     Args:
         slug (str):
@@ -117,8 +117,8 @@ async def asyncio_detailed(
 ) -> Response[Any | Problem]:
     """Turn MCP data tools off in a stage
 
-     Forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the
-    slot m hash from the app's settings.
+     In the stage, forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also
+    removes the slot m hash from the app's settings.
 
     Args:
         slug (str):
@@ -150,8 +150,8 @@ async def asyncio(
 ) -> Any | Problem | None:
     """Turn MCP data tools off in a stage
 
-     Forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the
-    slot m hash from the app's settings.
+     In the stage, forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also
+    removes the slot m hash from the app's settings.
 
     Args:
         slug (str):

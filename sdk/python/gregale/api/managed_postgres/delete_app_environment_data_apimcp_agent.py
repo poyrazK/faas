@@ -55,8 +55,8 @@ def sync_detailed(
 ) -> Response[Any | Problem]:
     """Remove an agent's MCP data scope in a stage
 
-     The connection then gets the API-wide settings, or is refused when only listed agents may connect.
-    Needs deploy:write and MFA.
+     In the stage, the connection then gets the API-wide settings, or is refused when only listed agents
+    may connect. Needs deploy:write and MFA.
 
     Args:
         slug (str):
@@ -93,8 +93,8 @@ def sync(
 ) -> Any | Problem | None:
     """Remove an agent's MCP data scope in a stage
 
-     The connection then gets the API-wide settings, or is refused when only listed agents may connect.
-    Needs deploy:write and MFA.
+     In the stage, the connection then gets the API-wide settings, or is refused when only listed agents
+    may connect. Needs deploy:write and MFA.
 
     Args:
         slug (str):
@@ -126,8 +126,8 @@ async def asyncio_detailed(
 ) -> Response[Any | Problem]:
     """Remove an agent's MCP data scope in a stage
 
-     The connection then gets the API-wide settings, or is refused when only listed agents may connect.
-    Needs deploy:write and MFA.
+     In the stage, the connection then gets the API-wide settings, or is refused when only listed agents
+    may connect. Needs deploy:write and MFA.
 
     Args:
         slug (str):
@@ -162,8 +162,8 @@ async def asyncio(
 ) -> Any | Problem | None:
     """Remove an agent's MCP data scope in a stage
 
-     The connection then gets the API-wide settings, or is refused when only listed agents may connect.
-    Needs deploy:write and MFA.
+     In the stage, the connection then gets the API-wide settings, or is refused when only listed agents
+    may connect. Needs deploy:write and MFA.
 
     Args:
         slug (str):

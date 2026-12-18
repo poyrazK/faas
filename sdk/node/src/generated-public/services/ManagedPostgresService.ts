@@ -1456,9 +1456,9 @@ export class ManagedPostgresService {
   }
   /**
    * Read whether MCP data tools are on in a stage
-   * Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
-   * @returns DataAPIMCPSettingsResponse MCP data tool settings without the key
-   * @returns Problem App lookup or settings storage failure
+   * In the stage, whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
+   * @returns DataAPIMCPSettingsResponse In the stage, MCP data tool settings without the key
+   * @returns Problem In the stage, app lookup or settings storage failure
    * @throws ApiError
    */
   public static getAppEnvironmentDataApimcp({
@@ -1485,14 +1485,14 @@ export class ManagedPostgresService {
   }
   /**
    * Turn MCP data tools on in a stage
-   * Hands Gregale the Data API server key stored in the app's slot m, which
+   * In the stage, hands Gregale the Data API server key stored in the app's slot m, which
    * Gregale seals and sends MCP data tool requests with. `gregale data-api
    * configure NAME --mcp on` makes the key, stores its hash in the app's
    * settings and calls this route. An agent key needs a person's approval
    * (credentials).
    *
-   * @returns DataAPIMCPSettingsResponse MCP data tools are on
-   * @returns Problem Validation, app lookup, sealing or storage failure
+   * @returns DataAPIMCPSettingsResponse In the stage, MCP data tools are on
+   * @returns Problem In the stage, validation, app lookup, sealing or storage failure
    * @throws ApiError
    */
   public static enableAppEnvironmentDataApimcp({
@@ -1523,8 +1523,8 @@ export class ManagedPostgresService {
   }
   /**
    * Turn MCP data tools off in a stage
-   * Forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the slot m hash from the app's settings.
-   * @returns Problem App lookup or storage failure
+   * In the stage, forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the slot m hash from the app's settings.
+   * @returns Problem In the stage, app lookup or storage failure
    * @throws ApiError
    */
   public static disableAppEnvironmentDataApimcp({
@@ -1551,9 +1551,9 @@ export class ManagedPostgresService {
   }
   /**
    * Read data through MCP data tools in a stage
-   * Sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
-   * @returns DataAPIMCPResponse The Data API's answer
-   * @returns Problem Validation, disabled tools, unreachable Data API or an answer above 1 MiB
+   * In the stage, sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+   * @returns DataAPIMCPResponse In the stage, the Data API's answer
+   * @returns Problem In the stage, validation, disabled tools, unreachable Data API or an answer above 1 MiB
    * @throws ApiError
    */
   public static readAppEnvironmentDataApimcp({
@@ -1584,9 +1584,9 @@ export class ManagedPostgresService {
   }
   /**
    * Write data through MCP data tools in a stage
-   * Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and data:read, because the answer carries the written rows.
-   * @returns DataAPIMCPResponse The Data API's answer to the write
-   * @returns Problem Validation, approval, read-only, disabled tools or unreachable Data API
+   * In the stage, sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and data:read, because the answer carries the written rows.
+   * @returns DataAPIMCPResponse In the stage, the Data API's answer to the write
+   * @returns Problem In the stage, validation, approval, read-only, disabled tools or unreachable Data API
    * @throws ApiError
    */
   public static writeAppEnvironmentDataApimcp({
@@ -1617,9 +1617,9 @@ export class ManagedPostgresService {
   }
   /**
    * Delete rows through MCP data tools in a stage
-   * Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required. An API key needs both deploy:write and data:read, because the answer carries the deleted rows.
-   * @returns DataAPIMCPResponse The Data API's answer to the delete
-   * @returns Problem Validation, approval, read-only, disabled tools or unreachable Data API for a delete
+   * In the stage, deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required. An API key needs both deploy:write and data:read, because the answer carries the deleted rows.
+   * @returns DataAPIMCPResponse In the stage, the Data API's answer to the delete
+   * @returns Problem In the stage, validation, approval, read-only, disabled tools or unreachable Data API for a delete
    * @throws ApiError
    */
   public static deleteAppEnvironmentDataApimcp({
@@ -1650,9 +1650,9 @@ export class ManagedPostgresService {
   }
   /**
    * List per-agent MCP data scopes in a stage
-   * The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
-   * @returns DataAPIMCPAgentsResponse The agents mode and scopes
-   * @returns Problem App lookup, disabled tools or storage failure
+   * In the stage, the agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
+   * @returns DataAPIMCPAgentsResponse In the stage, the agents mode and scopes
+   * @returns Problem In the stage, app lookup, disabled tools or storage failure
    * @throws ApiError
    */
   public static listAppEnvironmentDataApimcpAgents({
@@ -1679,7 +1679,7 @@ export class ManagedPostgresService {
   }
   /**
    * Give an agent connection its own MCP data scope in a stage
-   * Adds or replaces the scope named name for one agent connection (the id
+   * In the stage, adds or replaces the scope named name for one agent connection (the id
    * `gregale mcp connection list` shows; hosted OAuth connections keep it).
    * With neither tables nor functions the agent reaches everything; once
    * either is given both are allowlists. The agent acts as subject and every
@@ -1687,8 +1687,8 @@ export class ManagedPostgresService {
    * Needs deploy:write and MFA; agent credentials are refused with
    * data_api_mcp_agent_credential. At most 20 scopes per Data API.
    *
-   * @returns DataAPIMCPAgentScope The stored scope
-   * @returns Problem Validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
+   * @returns DataAPIMCPAgentScope In the stage, the stored scope
+   * @returns Problem In the stage, validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
    * @throws ApiError
    */
   public static putAppEnvironmentDataApimcpAgent({
@@ -1706,7 +1706,7 @@ export class ManagedPostgresService {
      */
     environment: string,
     /**
-     * The agent's name on this Data API.
+     * The agent's name on the stage's Data API.
      */
     name: string,
     requestBody: DataAPIMCPAgentScopeRequest,
@@ -1725,8 +1725,8 @@ export class ManagedPostgresService {
   }
   /**
    * Remove an agent's MCP data scope in a stage
-   * The connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
-   * @returns Problem Unknown agent, an agent credential, disabled tools or storage failure
+   * In the stage, the connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
+   * @returns Problem In the stage, unknown agent, an agent credential, disabled tools or storage failure
    * @throws ApiError
    */
   public static deleteAppEnvironmentDataApimcpAgent({
@@ -1743,7 +1743,7 @@ export class ManagedPostgresService {
      */
     environment: string,
     /**
-     * The agent's name on this Data API.
+     * The agent's name on the stage's Data API.
      */
     name: string,
   }): CancelablePromise<Problem> {
@@ -1759,9 +1759,9 @@ export class ManagedPostgresService {
   }
   /**
    * Let unlisted agents use MCP data tools, or refuse them in a stage
-   * all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
-   * @returns DataAPIMCPAgentsResponse The new agents mode and the scopes it applies to
-   * @returns Problem Validation, an agent credential, disabled tools or storage failure
+   * In the stage, all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
+   * @returns DataAPIMCPAgentsResponse In the stage, the new agents mode and the scopes it applies to
+   * @returns Problem In the stage, validation, an agent credential, disabled tools or storage failure
    * @throws ApiError
    */
   public static setAppEnvironmentDataApimcpAgentsMode({

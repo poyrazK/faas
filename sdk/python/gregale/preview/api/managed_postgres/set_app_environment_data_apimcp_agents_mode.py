@@ -68,7 +68,7 @@ def sync_detailed(
 ) -> Response[DataAPIMCPAgentsResponse | Problem]:
     """Let unlisted agents use MCP data tools, or refuse them in a stage
 
-     all keeps the API-wide settings for unlisted agents; only-listed refuses them with
+     In the stage, all keeps the API-wide settings for unlisted agents; only-listed refuses them with
     data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
 
     Args:
@@ -106,7 +106,7 @@ def sync(
 ) -> DataAPIMCPAgentsResponse | Problem | None:
     """Let unlisted agents use MCP data tools, or refuse them in a stage
 
-     all keeps the API-wide settings for unlisted agents; only-listed refuses them with
+     In the stage, all keeps the API-wide settings for unlisted agents; only-listed refuses them with
     data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
 
     Args:
@@ -139,7 +139,7 @@ async def asyncio_detailed(
 ) -> Response[DataAPIMCPAgentsResponse | Problem]:
     """Let unlisted agents use MCP data tools, or refuse them in a stage
 
-     all keeps the API-wide settings for unlisted agents; only-listed refuses them with
+     In the stage, all keeps the API-wide settings for unlisted agents; only-listed refuses them with
     data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
 
     Args:
@@ -175,7 +175,7 @@ async def asyncio(
 ) -> DataAPIMCPAgentsResponse | Problem | None:
     """Let unlisted agents use MCP data tools, or refuse them in a stage
 
-     all keeps the API-wide settings for unlisted agents; only-listed refuses them with
+     In the stage, all keeps the API-wide settings for unlisted agents; only-listed refuses them with
     data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
 
     Args:

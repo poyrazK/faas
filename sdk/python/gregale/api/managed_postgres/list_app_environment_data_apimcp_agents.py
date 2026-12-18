@@ -58,8 +58,8 @@ def sync_detailed(
 ) -> Response[DataAPIMCPAgentsResponse | Problem]:
     """List per-agent MCP data scopes in a stage
 
-     The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them.
-    connection_live is false when no live connection has the scope's id.
+     In the stage, the agent scopes on this Data API's MCP data tools and whether unlisted agents may use
+    them. connection_live is false when no live connection has the scope's id.
 
     Args:
         slug (str):
@@ -93,8 +93,8 @@ def sync(
 ) -> DataAPIMCPAgentsResponse | Problem | None:
     """List per-agent MCP data scopes in a stage
 
-     The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them.
-    connection_live is false when no live connection has the scope's id.
+     In the stage, the agent scopes on this Data API's MCP data tools and whether unlisted agents may use
+    them. connection_live is false when no live connection has the scope's id.
 
     Args:
         slug (str):
@@ -123,8 +123,8 @@ async def asyncio_detailed(
 ) -> Response[DataAPIMCPAgentsResponse | Problem]:
     """List per-agent MCP data scopes in a stage
 
-     The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them.
-    connection_live is false when no live connection has the scope's id.
+     In the stage, the agent scopes on this Data API's MCP data tools and whether unlisted agents may use
+    them. connection_live is false when no live connection has the scope's id.
 
     Args:
         slug (str):
@@ -156,8 +156,8 @@ async def asyncio(
 ) -> DataAPIMCPAgentsResponse | Problem | None:
     """List per-agent MCP data scopes in a stage
 
-     The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them.
-    connection_live is false when no live connection has the scope's id.
+     In the stage, the agent scopes on this Data API's MCP data tools and whether unlisted agents may use
+    them. connection_live is false when no live connection has the scope's id.
 
     Args:
         slug (str):

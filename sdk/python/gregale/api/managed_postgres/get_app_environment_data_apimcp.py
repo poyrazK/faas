@@ -58,8 +58,8 @@ def sync_detailed(
 ) -> Response[DataAPIMCPSettingsResponse | Problem]:
     """Read whether MCP data tools are on in a stage
 
-     Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act
-    as. The key is never returned.
+     In the stage, whether agents on Gregale's MCP server may use this Data API's data tools, and the
+    subject they act as. The key is never returned.
 
     Args:
         slug (str):
@@ -93,8 +93,8 @@ def sync(
 ) -> DataAPIMCPSettingsResponse | Problem | None:
     """Read whether MCP data tools are on in a stage
 
-     Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act
-    as. The key is never returned.
+     In the stage, whether agents on Gregale's MCP server may use this Data API's data tools, and the
+    subject they act as. The key is never returned.
 
     Args:
         slug (str):
@@ -123,8 +123,8 @@ async def asyncio_detailed(
 ) -> Response[DataAPIMCPSettingsResponse | Problem]:
     """Read whether MCP data tools are on in a stage
 
-     Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act
-    as. The key is never returned.
+     In the stage, whether agents on Gregale's MCP server may use this Data API's data tools, and the
+    subject they act as. The key is never returned.
 
     Args:
         slug (str):
@@ -156,8 +156,8 @@ async def asyncio(
 ) -> DataAPIMCPSettingsResponse | Problem | None:
     """Read whether MCP data tools are on in a stage
 
-     Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act
-    as. The key is never returned.
+     In the stage, whether agents on Gregale's MCP server may use this Data API's data tools, and the
+    subject they act as. The key is never returned.
 
     Args:
         slug (str):
