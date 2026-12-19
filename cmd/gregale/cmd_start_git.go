@@ -113,6 +113,18 @@ func runGitStart(raw, root, path, command string) (code int) {
 		}
 	} else {
 		review, err = r.client.PlanFirstGitPreview(ctx, input)
+		if candidates := firstGitWorkloadCandidates(err); len(candidates) != 0 && input.SourceRoot == "" && !jsonOutput {
+			if !interactive {
+				code := printErr("Choose an app directory", err)
+				renderFirstGitCandidates(osStderr, candidates, firstGitReplanCommand("gregale start", path, raw))
+				return code
+			}
+			input.SourceRoot, err = r.chooseFirstGitCandidate(ctx, candidates)
+			if err != nil {
+				return startInputExit(err)
+			}
+			review, err = r.client.PlanFirstGitPreview(ctx, input)
+		}
 	}
 	if err != nil {
 		return printErr("Could not review the private preview", err)
@@ -156,7 +168,7 @@ func sameGitReview(initial, current api.FirstGitPreview) bool {
 func (r *startRunner) continueGitStart(review api.FirstGitPreview, interactive bool) int {
 	source := gitReviewSource(review)
 	if interactive {
-		_, _ = fmt.Fprintf(osStdout, "Private preview · %s @ %s\n%s · root %q · GET %q\n", source, review.CommitSHA, review.Framework, review.SourceRoot, review.CheckPath)
+		_, _ = fmt.Fprintf(osStdout, "Private preview · %s @ %s\n%s · root %q · GET %q\n", source, review.CommitSHA, firstGitFrameworkLabel(review.Framework), review.SourceRoot, review.CheckPath)
 		if review.StartCommand != "" {
 			_, _ = fmt.Fprintf(osStdout, "Start %q\n", review.StartCommand)
 		}
