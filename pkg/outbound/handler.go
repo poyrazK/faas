@@ -105,6 +105,11 @@ type Handler struct {
 	// (ADR-1700). It replaces AIGatewayEnabled and AIGatewayRollout, so an
 	// operator change applies to the next call without a restart.
 	AIGatewayFlags *platformflags.Set
+	// AgentContextTurns records AI calls of context runs, and
+	// AgentContextsEnabled decides the agent-contexts capability for an
+	// account (ADR-20261218233807 §4–5); either nil records nothing.
+	AgentContextTurns    AgentContextTurnRecorder
+	AgentContextsEnabled func(accountID string, plan api.Plan) bool
 	// aiContainers charges each code-interpreter container once per
 	// session window (ADR-1433).
 	aiContainers aiContainerSessions
@@ -501,6 +506,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, mark := range marks {
 			h.Metrics.ObserveAIPromptCacheMark(metricIntegrationID, mark)
 		}
+	}
+	// ADR-20261218233807 §4: the call's context run, segmented when it settles.
+	runCaller := contextRunCaller{}
+	if isAgentRun {
+		runCaller.agentRunID = agentRun.RunID
+	} else if isExecution {
+		runCaller.executionID = executionIdentity.ExecutionID
+	}
+	contextRun, ok := h.contextRunFor(w, r, integration, aiPlan, aiReq, runCaller)
+	if !ok {
+		h.Metrics.ObserveRejection(metricIntegrationID, "agent_context_run_invalid")
+		return
 	}
 	// ADR-1431: a batch creation is admitted at the batch's estimate.
 	var batch *AIBatch
@@ -905,6 +922,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			prompt:     promptCallFromContext(r.Context()),
 			moderation: moderation,
 			response:   check, cacheHit: cacheHit,
+			contextRun: contextRun,
 		}
 		if aiPlan != nil {
 			settlement.reserve, settlement.billable = aiPlan.reserve, aiPlan.endpoint.billable()

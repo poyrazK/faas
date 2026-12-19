@@ -4268,6 +4268,12 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-context-resolutions/{id}/index", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Index)))))
 	mux.HandleFunc("GET /v1/agent-context-resolutions/{id}/files/{path...}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).File)))))
 	mux.HandleFunc("POST /v1/agent-context-resolutions/{id}/search", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Search)))))
+	// ADR-20261218233807 §4–5: context runs and the inspector.
+	mux.HandleFunc("GET /v1/agent-context-runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).ListRuns)))))
+	mux.HandleFunc("GET /v1/agent-context-runs/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).GetRun)))))
+	mux.HandleFunc("GET /v1/agent-context-runs/{key}/turns/{n}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).GetTurn)))))
+	mux.HandleFunc("GET /v1/agent-context-runs/{key}/diff", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).DiffRuns)))))
+	mux.HandleFunc("POST /v1/agent-context-runs/{key}/outcome", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).SetOutcome)))))
 	mux.HandleFunc("POST /v1/agents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createAgent)))))
 	mux.HandleFunc("GET /v1/agents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgents))))
 	mux.HandleFunc("GET /v1/agents/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgent))))

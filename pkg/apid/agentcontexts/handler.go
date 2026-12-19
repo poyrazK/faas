@@ -361,10 +361,16 @@ func (h *Handler) Resolve(w http.ResponseWriter, r *http.Request, acct state.Acc
 
 // Index answers GET …/index: the resolution and its INDEX.md.
 func (h *Handler) Index(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	runKey, ok := readRunKey(w, r)
+	if !ok {
+		return
+	}
 	_, res, ok := h.resolution(w, r, acct)
 	if !ok {
 		return
 	}
+	h.recordRead(r, acct, runKey, store.ReadEvent{Kind: api.AgentContextEventIndex, Resolution: res,
+		Package: res.Root.Name, Version: res.Root.Version})
 	httpkit.WriteJSON(w, http.StatusOK, api.AgentContextIndex{Resolution: res, Markdown: RenderIndex(res)})
 }
 
@@ -375,6 +381,10 @@ func RenderIndex(res api.AgentContextResolution) string {
 
 // File answers GET …/files/{path...} with the file's bytes as UTF-8 text.
 func (h *Handler) File(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	runKey, ok := readRunKey(w, r)
+	if !ok {
+		return
+	}
 	s, res, ok := h.resolution(w, r, acct)
 	if !ok {
 		return
@@ -383,6 +393,8 @@ func (h *Handler) File(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	if h.fail(w, r, "read agent context file", err) {
 		return
 	}
+	h.recordRead(r, acct, runKey, store.ReadEvent{Kind: api.AgentContextEventRead, Resolution: res,
+		Package: f.Package, Version: f.Version, Path: f.Path})
 	hdr := w.Header()
 	hdr.Set("Content-Type", contentType(f.Path))
 	hdr.Set("ETag", `"`+f.SHA256+`"`)
@@ -409,6 +421,10 @@ func contentType(p string) string {
 
 // Search answers POST …/search.
 func (h *Handler) Search(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	runKey, ok := readRunKey(w, r)
+	if !ok {
+		return
+	}
 	var req api.AgentContextSearchRequest
 	if err := httpkit.DecodeJSONSized(r, &req, 4<<10); err != nil {
 		problem(w, http.StatusBadRequest, api.CodeValidation, `The body must be {"query": "...", "limit": N}`)
@@ -418,6 +434,8 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !ok {
 		return
 	}
+	h.recordRead(r, acct, runKey, store.ReadEvent{Kind: api.AgentContextEventSearch, Resolution: res,
+		Package: res.Root.Name, Version: res.Root.Version, Path: truncateQuery(req.Query)})
 	docs, truncated, err := s.Docs(r.Context(), acct.ID, res)
 	if h.fail(w, r, "load agent context files", err) {
 		return
@@ -431,4 +449,13 @@ func (h *Handler) Search(w http.ResponseWriter, r *http.Request, acct state.Acco
 		out.Hits[i] = api.AgentContextSearchHit{Path: hit.Path, Line: hit.Line, Text: hit.Text, MatchedTerms: hit.Matched}
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// truncateQuery keeps a search event's query short; the event stores it in
+// its path column.
+func truncateQuery(q string) string {
+	if len(q) > 200 {
+		return q[:200]
+	}
+	return q
 }

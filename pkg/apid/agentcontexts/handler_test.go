@@ -46,6 +46,11 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route("GET /v1/agent-context-resolutions/{id}/index", h.Index)
 	route("GET /v1/agent-context-resolutions/{id}/files/{path...}", h.File)
 	route("POST /v1/agent-context-resolutions/{id}/search", h.Search)
+	route("GET /v1/agent-context-runs", h.ListRuns)
+	route("GET /v1/agent-context-runs/{key}", h.GetRun)
+	route("GET /v1/agent-context-runs/{key}/turns/{n}", h.GetTurn)
+	route("GET /v1/agent-context-runs/{key}/diff", h.DiffRuns)
+	route("POST /v1/agent-context-runs/{key}/outcome", h.SetOutcome)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv
@@ -86,7 +91,16 @@ func tgz(t *testing.T, files map[string]string) io.Reader {
 
 func do(t *testing.T, method, url string, body io.Reader, out any) (*http.Response, string) {
 	t.Helper()
+	return doRun(t, method, url, "", body, out)
+}
+
+// doRun is do with an X-Gregale-Context-Run header when run is set.
+func doRun(t *testing.T, method, url, run string, body io.Reader, out any) (*http.Response, string) {
+	t.Helper()
 	req, _ := http.NewRequest(method, url, body)
+	if run != "" {
+		req.Header.Set(api.AgentContextRunHeader, run)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

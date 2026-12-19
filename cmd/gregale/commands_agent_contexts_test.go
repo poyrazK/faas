@@ -68,6 +68,22 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 		case "PUT /v1/agent-contexts/frontend/live":
 			v := 2
 			_ = json.NewEncoder(w).Encode(api.AgentContextPackage{Name: "frontend", LiveVersion: &v, PreviousLiveVersion: &live})
+		case "GET /v1/agent-context-runs":
+			_ = json.NewEncoder(w).Encode(api.AgentContextRunList{Runs: []api.AgentContextRun{{Key: "task-1", Source: "header", Context: "frontend@2", Turns: 3}}})
+		case "GET /v1/agent-context-runs/task-1":
+			_ = json.NewEncoder(w).Encode(api.AgentContextRunDetail{AgentContextRun: api.AgentContextRun{Key: "task-1", Source: "header", Turns: 1},
+				TurnList: []api.AgentContextTurnSummary{{N: 1, Model: "gpt-4o", InputTokens: 40}}, Warnings: []string{"2 turns over budget"},
+				Unread: []string{"knowledge/drawers.md"}})
+		case "GET /v1/agent-context-runs/task-1/turns/1":
+			_ = json.NewEncoder(w).Encode(api.AgentContextTurn{AgentContextTurnSummary: api.AgentContextTurnSummary{N: 1}, Run: "task-1",
+				Segments: []api.AgentContextSegment{{Kind: "tool", Name: "read_file", Bytes: 400, Tokens: 100, Estimate: true}}})
+		case "GET /v1/agent-context-runs/task-1/diff":
+			f.query = r.URL.RawQuery
+			_ = json.NewEncoder(w).Encode(api.AgentContextRunDiff{Run: api.AgentContextRun{Key: "task-1"}, Against: api.AgentContextRun{Key: "task-2"}, Shared: 4})
+		case "POST /v1/agent-context-runs/task-1/outcome":
+			var req api.AgentContextOutcomeRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(api.AgentContextRun{Key: "task-1", Outcome: &api.AgentContextOutcome{Result: req.Result, Score: req.Score}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -139,5 +155,32 @@ func TestAgentContextReadListSearchPromote(t *testing.T) {
 	}
 	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "search", "frontend", "x", "--version", "zero"); code != 1 {
 		t.Fatalf("bad --version accepted: %d", code)
+	}
+}
+
+func TestAgentContextRuns(t *testing.T) {
+	f := &fakeAgentContextAPI{}
+	srv := f.serve(t)
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "runs", "list"); code != 0 || !strings.Contains(out, "task-1") || !strings.Contains(out, "frontend@2") {
+		t.Fatalf("runs list: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "runs", "show", "task-1"); code != 0 ||
+		!strings.Contains(out, "2 turns over budget") || !strings.Contains(out, "knowledge/drawers.md") {
+		t.Fatalf("runs show: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "runs", "show", "task-1", "--turn", "1"); code != 0 ||
+		!strings.Contains(out, "tool read_file") || !strings.Contains(out, "~100") {
+		t.Fatalf("runs show --turn: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "runs", "diff", "task-1", "task-2"); code != 0 ||
+		!strings.Contains(out, "4 segments shared") || f.query != "against=task-2" {
+		t.Fatalf("runs diff: %d %q query %q", code, out, f.query)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "runs", "outcome", "task-1", "success", "--score", "0.9"); code != 0 ||
+		!strings.Contains(out, "Recorded success for task-1") {
+		t.Fatalf("runs outcome: %d %q", code, out)
+	}
+	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "runs", "outcome", "task-1", "success", "--score", "2"); code != 1 {
+		t.Fatalf("a score over 1 was accepted: %d", code)
 	}
 }

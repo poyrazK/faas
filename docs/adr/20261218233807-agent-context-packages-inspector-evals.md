@@ -315,6 +315,21 @@ Slice 1 (packages and pull) is on `feat/agent-context-packages-adr`. It differs 
 - **MCP.** `gregale_context_index`, `gregale_context_read` and `gregale_context_search` are in the opt-in `sandbox` toolset, gated on `agent-contexts`.
 - **Capability.** `agent-contexts` is internal, with parent `agents`. Its flag `agent_contexts` is generated and default off.
 
+## Amendment 2 (2026-12-19): slice 2 as built
+
+Slice 2 (context runs and the inspector) is on `feat/agent-context-packages-adr`. It differs from §4, §5 and §10 in these ways:
+
+- **Hosted run keys.** A hosted agent run's key is `agent-run:<id>` and a disposable Run's is `run:<id>`, so neither can collide with a key a builder chose. A hosted call's identity wins over any `X-Gregale-Context-Run` header it sends. Sandbox sessions are not tagged yet: their AI calls reach the gateway as their app or Run, and they get a key when sessions carry their own identity to outboundd.
+- **Which calls are turns.** Only customer AI integrations, and only generation calls the segmenter reads: OpenAI Chat and Responses, Anthropic Messages (and Bedrock invoke), Gemini and Converse. Embeddings, media, batch and cache-served calls are not turns. A call whose usage reads as an error is not recorded.
+- **Gating.** outboundd records turns only while the `agent-contexts` capability (and its `agents` parent) is on for the account; it decides with `pkg/capflags` from its existing platform-flag watcher, and is listed as a consumer of the capability. While the capability is off the header is ignored, like every `X-Gregale-*` header, which is never forwarded. A malformed key answers `400 agent_context_run_invalid` before the provider is called.
+- **Writes.** The turn is written once per call in the settle path, after the response and after the usage record, with a 2-second bound. A failure counts `outbound_ai_usage_record_events_total{event="context_turn_error"}` and never touches the call. Writes are per call, not batched; batching follows if the usage audit before beta shows the write rate needs it.
+- **Read events.** HTTP index, file and search reads record events when they carry `X-Gregale-Context-Run`. A search event stores its query (at most 200 bytes) in the event's path. Recording never fails the read. The MCP read tools take an optional `run` argument that sends the header.
+- **Routes.** Runs live under their own prefix, `/v1/agent-context-runs`, as resolutions do: `/v1/agent-contexts/runs/{key}` would overlap `/v1/agent-contexts/{name}/versions` in Go's router. The routes are `GET` (`?before=&limit=`), `GET /{key}`, `GET /{key}/turns/{n}`, `GET /{key}/diff?against={other}` (not `:diff`, which the router cannot match) and `POST /{key}/outcome`. Reads take the read surface and the outcome the deploy-write surface.
+- **Hosted outcomes.** Hosted agent runs do not yet record `success` or `failure` from their exit status; the builder posts outcomes. This follows with agent compute billing.
+- **Retention.** apid sweeps every 10 minutes, `AgentContextRunSweepBatch` (500) runs per plan per batch, with skip-locked deletes, until a batch comes back short.
+- **CLI.** `gregale agent context runs list|show|diff|outcome`; `show --turn N` prints one turn's segments.
+- **MCP.** `gregale_get_context_run` (the run's timeline, or one turn with `turn`) joins the opt-in `sandbox` toolset, gated on `agent-contexts`.
+
 ## Resolved questions
 
 Owner, 2026-12-18:

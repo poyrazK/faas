@@ -6061,6 +6061,21 @@ var cliCommands = []cliCommand{
 			{Name: "promote", Short: "Make a version live", Positionals: []string{"<name>", "<version>"}},
 			{Name: "rollback", Short: "Put the previous live version back", Positionals: []string{"<name>"}},
 			{Name: subRm, Short: "Delete a package and all its versions", Positionals: []string{"<name>"}},
+			// ADR-20261218233807 §4–5.
+			{Name: "runs", Short: "Inspect context runs: what reached the model on each turn", Subcommands: []cliSub{
+				{Name: subList, Short: "List context runs, newest activity first", Flags: []cliFlag{
+					{Name: "limit", Short: "most runs to show", Value: "N"},
+					{Name: "before", Short: "the cursor a previous page printed", Value: "CURSOR"},
+				}},
+				{Name: "show", Short: "Show a run's timeline, or one turn's segments", Positionals: []string{"<key>"}, Flags: []cliFlag{
+					{Name: "turn", Short: "show this turn's segments", Value: "N"},
+				}, Examples: []string{"gregale agent context runs show task-142", "gregale agent context runs show task-142 --turn 7"}},
+				{Name: "diff", Short: "Compare two runs' totals and last turns", Positionals: []string{"<key>", "<other-key>"}},
+				{Name: "outcome", Short: "Record a run's result; a later one replaces it", Positionals: []string{"<key>", "<success|failure|abandoned>"}, Flags: []cliFlag{
+					{Name: "score", Short: "a score from 0 to 1", Value: "S"},
+					{Name: "note", Short: "a note stored with the outcome", Value: "TEXT"},
+				}, Examples: []string{"gregale agent context runs outcome task-142 success --score 0.9"}},
+			}},
 		},
 	},
 	{

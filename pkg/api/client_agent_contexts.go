@@ -37,6 +37,15 @@ func escapeFilePath(p string) string {
 	return strings.Join(parts, "/")
 }
 
+// contextRunHeaders carries the client's context run on reads; doBytes adds
+// it itself.
+func (c *Client) contextRunHeaders() http.Header {
+	if c.contextRun == "" {
+		return nil
+	}
+	return http.Header{AgentContextRunHeader: []string{c.contextRun}}
+}
+
 // PushAgentContext uploads a tar archive (gzip-compressed or not) as the
 // next version of a package.
 func (c *Client) PushAgentContext(ctx context.Context, name string, archive io.Reader, size int64, note string, live bool) (AgentContextPushResult, error) {
@@ -122,7 +131,7 @@ func (c *Client) ResolveAgentContext(ctx context.Context, name string, version i
 // GetAgentContextIndex returns a resolution's index and INDEX.md.
 func (c *Client) GetAgentContextIndex(ctx context.Context, name string, version int) (AgentContextIndex, error) {
 	var out AgentContextIndex
-	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "versions", AgentContextVersionRef(version), "index"), nil, &out)
+	return out, c.doWithHeaders(ctx, http.MethodGet, agentContextPath(name, "versions", AgentContextVersionRef(version), "index"), nil, &out, c.contextRunHeaders())
 }
 
 // ReadAgentContextFile returns one file of a version's resolution.
@@ -135,5 +144,59 @@ func (c *Client) ReadAgentContextFile(ctx context.Context, name string, version 
 // SearchAgentContext runs a keyword search over a version's resolution.
 func (c *Client) SearchAgentContext(ctx context.Context, name string, version int, req AgentContextSearchRequest) (AgentContextSearchResult, error) {
 	var out AgentContextSearchResult
-	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "versions", AgentContextVersionRef(version), "search"), req, &out)
+	return out, c.doWithHeaders(ctx, http.MethodPost, agentContextPath(name, "versions", AgentContextVersionRef(version), "search"), req, &out, c.contextRunHeaders())
+}
+
+// Context runs and the inspector (ADR-20261218233807 §4–5).
+
+const agentContextRunsPath = "/v1/agent-context-runs"
+
+func agentContextRunPath(key string, rest ...string) string {
+	p := agentContextRunsPath + "/" + url.PathEscape(key)
+	for _, r := range rest {
+		p += "/" + r
+	}
+	return p
+}
+
+// ListAgentContextRuns lists context runs, newest activity first; before
+// is the previous page's Next cursor and limit 0 takes the server's.
+func (c *Client) ListAgentContextRuns(ctx context.Context, before string, limit int) (AgentContextRunList, error) {
+	var out AgentContextRunList
+	q := url.Values{}
+	if before != "" {
+		q.Set("before", before)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	p := agentContextRunsPath
+	if len(q) > 0 {
+		p += "?" + q.Encode()
+	}
+	return out, c.do(ctx, http.MethodGet, p, nil, &out)
+}
+
+// GetAgentContextRun returns a run's timeline.
+func (c *Client) GetAgentContextRun(ctx context.Context, key string) (AgentContextRunDetail, error) {
+	var out AgentContextRunDetail
+	return out, c.do(ctx, http.MethodGet, agentContextRunPath(key), nil, &out)
+}
+
+// GetAgentContextTurn returns one turn of a run with its segments.
+func (c *Client) GetAgentContextTurn(ctx context.Context, key string, n int) (AgentContextTurn, error) {
+	var out AgentContextTurn
+	return out, c.do(ctx, http.MethodGet, agentContextRunPath(key, "turns", strconv.Itoa(n)), nil, &out)
+}
+
+// DiffAgentContextRuns compares a run with another.
+func (c *Client) DiffAgentContextRuns(ctx context.Context, key, against string) (AgentContextRunDiff, error) {
+	var out AgentContextRunDiff
+	return out, c.do(ctx, http.MethodGet, agentContextRunPath(key, "diff")+"?against="+url.QueryEscape(against), nil, &out)
+}
+
+// SetAgentContextRunOutcome records a run's outcome, replacing any earlier.
+func (c *Client) SetAgentContextRunOutcome(ctx context.Context, key string, req AgentContextOutcomeRequest) (AgentContextRun, error) {
+	var out AgentContextRun
+	return out, c.do(ctx, http.MethodPost, agentContextRunPath(key, "outcome"), req, &out)
 }

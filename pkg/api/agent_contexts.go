@@ -150,6 +150,10 @@ type AgentContextSearchResult struct {
 	Truncated bool `json:"truncated,omitempty"`
 }
 
+// AgentContextsCapability is the pkg/productcap capability that releases
+// agent context packages, runs and the inspector.
+const AgentContextsCapability = "agent-contexts"
+
 // AgentContextRunHeader names a context run on gateway calls and context
 // reads (ADR-20261218233807 §4). The value is the caller's key.
 const AgentContextRunHeader = "X-Gregale-Context-Run"

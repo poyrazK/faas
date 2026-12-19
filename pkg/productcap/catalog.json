@@ -81,10 +81,14 @@
       "parent": "agents",
       "routes": [
         "/v1/agent-context-resolutions",
+        "/v1/agent-context-runs",
         "/v1/agent-contexts"
       ],
       "cli": [
         "agent-contexts"
+      ],
+      "consumers": [
+        "outboundd"
       ]
     },
     {

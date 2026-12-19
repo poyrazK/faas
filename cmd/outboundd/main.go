@@ -14,6 +14,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apidgrpc"
+	"github.com/onebox-faas/faas/pkg/capflags"
 	"github.com/onebox-faas/faas/pkg/credhash"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/gateway"
@@ -21,6 +22,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentcontextstore "github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	"github.com/onebox-faas/faas/pkg/trace"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -272,6 +274,16 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.MaxBodyBytes = cfg.MaxBodyBytes
 	// ADR-1700: the gate and rollout are the live ai_gateway platform flag.
 	handler.AIGatewayFlags = aiGatewayFlags
+	// ADR-20261218233807 §4–5: AI calls of context runs become turns while
+	// the agent-contexts capability is on for the account.
+	capabilityFlags, err := capflags.Load(aiGatewayFlags.Snapshot)
+	if err != nil {
+		return fmt.Errorf("outboundd: load capability catalog: %w", err)
+	}
+	handler.AgentContextTurns = agentcontextstore.New(pool)
+	handler.AgentContextsEnabled = func(accountID string, plan api.Plan) bool {
+		return capabilityFlags.Enabled(api.AgentContextsCapability, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
+	}
 	_, flagVersion, _ := aiGatewayFlags.Snapshot().Definition(platformflags.AIGateway)
 	log.Info("outbound AI gateway release gate", "enabled", aiGatewayFlags.Snapshot().GloballyEnabled(platformflags.AIGateway),
 		"platform_flag_version", flagVersion)
