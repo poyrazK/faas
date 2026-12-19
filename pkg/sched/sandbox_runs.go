@@ -289,6 +289,8 @@ type SandboxBooted struct {
 	// CredentialsUpdate: a live update can give the VM brokered
 	// credentials (ADR-20261210094342 §3).
 	CredentialsUpdate bool
+	// IPv6: the VM has IPv6 egress (ADR-20261213134629 §7).
+	IPv6 bool
 	// Reattached: the running VM took the new stream (ADR-20261122132055
 	// §7); nothing booted.
 	Reattached bool
@@ -1132,7 +1134,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				b := event.GetBooted()
 				err = hooks.Booted(ctx, SandboxBooted{Method: b.GetMethod().String(), BootMs: b.GetBootMs(), Actions: b.GetActions(), EgressPolicy: b.GetEgressPolicy(),
 					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached(), CredentialBroker: b.GetCredentialBroker(),
-					NetworkUpdate: b.GetNetworkUpdate(), CredentialsUpdate: b.GetCredentialsUpdate()})
+					NetworkUpdate: b.GetNetworkUpdate(), CredentialsUpdate: b.GetCredentialsUpdate(), IPv6: b.GetIpv6()})
 			}
 		case event.GetActivity() != nil:
 			if hooks.Activity != nil {

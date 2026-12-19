@@ -1,4 +1,4 @@
--- filename: 20261219103140110_release_recovery_retention_captures.sql
+-- filename: 20261219145501110_release_recovery_retention_captures.sql
 -- migration-compat: expand
 
 -- +goose Up

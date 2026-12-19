@@ -1,4 +1,4 @@
--- filename: 20261219103140170_saved_retention_follow_up_notifications.sql
+-- filename: 20261219145501170_saved_retention_follow_up_notifications.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 
