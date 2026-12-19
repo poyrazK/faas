@@ -101,6 +101,11 @@ The owner chose the same rule everywhere:
 2. Account keys (no organization, which predate organizations) keep acting
    as their holder.
 3. Keys bound to the organization, and app-bound keys, are unchanged.
+4. Rotation keeps a key's label, so an interactive sign-in key (`signup`,
+   `cli-login`, `mcp-login`) is rotated only by itself or from a browser
+   session (`refuseSignInKeyRotation`, on `/v1/keys/{id}/rotate` and the
+   organization twin). Otherwise a confined key could rotate its holder's
+   sign-in key into a fresh copy that acts as the person.
 
 Automation that manages a company organization uses a key minted in it. An
 agent connected through the hosted MCP server with the personal workspace's
