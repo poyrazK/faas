@@ -1,4 +1,4 @@
--- filename: 20261218161946665_secret_syncs_group_target.sql
+-- filename: 20261219004902206_secret_syncs_group_target.sql
 
 -- ADR-20261218082208: a secret sync can target a secret group, and every sync
 -- targets exactly one app scope, project environment or secret group. Split

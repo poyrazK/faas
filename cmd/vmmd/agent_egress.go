@@ -45,5 +45,8 @@ func agentEgressConfigFromEnv(getenv func(string) string) (fcvm.AgentEgressConfi
 		cfg.Proxy = client
 		cfg.ProxyRenewEvery = time.Duration(api.AgentEgressRegistrationTTLSec) * time.Second / 3
 	}
+	// ADR-20261213134629 amendment 2026-12-18: the tunnel carries IPv6 too.
+	// main keeps it off when the node has no tenant IPv6.
+	cfg.IPv6 = strings.TrimSpace(getenv("FAAS_AGENT_EGRESS_IPV6")) == "1"
 	return cfg, nil
 }

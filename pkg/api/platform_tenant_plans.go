@@ -32,6 +32,15 @@ type PlatformTenantPlanRequest struct {
 	BaseFeeMillicentsPerMonth int64 `json:"base_fee_millicents_per_month,omitempty"`
 	MinimumMillicentsPerMonth int64 `json:"minimum_millicents_per_month,omitempty"`
 	ProrateMonthlyFees        bool  `json:"prorate_monthly_fees,omitempty"`
+	// AI terms (ADR-20261218203421): the daily limits cap each customer on
+	// the plan in every AI integration of the account and follow plan edits
+	// at once; a customer's own override on an integration wins over them.
+	// The markup is copied into the rate card an assignment creates. They
+	// are sent as null when unset: on update, null clears a term and a
+	// missing key keeps it, so clients from before them keep a plan's terms.
+	AICustomerDailyTokenLimit          *int64 `json:"ai_customer_daily_token_limit"`
+	AICustomerDailyCostLimitMillicents *int64 `json:"ai_customer_daily_cost_limit_millicents"`
+	AIMarkupBasisPoints                *int64 `json:"ai_markup_basis_points"`
 }
 
 // PlatformTenantPlanResponse is one tenant plan.
@@ -47,11 +56,18 @@ type PlatformTenantPlanResponse struct {
 	Unit                   string                    `json:"unit"`
 	TierMode               string                    `json:"tier_mode"`
 	// Monthly base fee and minimum spend (ADR-1322, ADR-1325).
-	BaseFeeMillicentsPerMonth int64     `json:"base_fee_millicents_per_month,omitempty"`
-	MinimumMillicentsPerMonth int64     `json:"minimum_millicents_per_month,omitempty"`
-	ProrateMonthlyFees        bool      `json:"prorate_monthly_fees,omitempty"`
-	CreatedAt                 time.Time `json:"created_at"`
-	UpdatedAt                 time.Time `json:"updated_at"`
+	BaseFeeMillicentsPerMonth int64 `json:"base_fee_millicents_per_month,omitempty"`
+	MinimumMillicentsPerMonth int64 `json:"minimum_millicents_per_month,omitempty"`
+	ProrateMonthlyFees        bool  `json:"prorate_monthly_fees,omitempty"`
+	// AI terms (ADR-20261218203421): the daily limits cap each customer on
+	// the plan in every AI integration of the account and follow plan edits
+	// at once; a customer's own override on an integration wins over them.
+	// The markup is copied into the rate card an assignment creates.
+	AICustomerDailyTokenLimit          *int64    `json:"ai_customer_daily_token_limit,omitempty"`
+	AICustomerDailyCostLimitMillicents *int64    `json:"ai_customer_daily_cost_limit_millicents,omitempty"`
+	AIMarkupBasisPoints                *int64    `json:"ai_markup_basis_points,omitempty"`
+	CreatedAt                          time.Time `json:"created_at"`
+	UpdatedAt                          time.Time `json:"updated_at"`
 }
 
 // PlatformTenantPlanListResponse lists an account's tenant plans by name.

@@ -1159,6 +1159,29 @@ so neither `in` nor `not_in` matches. Runtime SDKs need capability
 while an enabled flag targets a cohort. Edge-routed flags see a verified
 customer's cohorts and tenant plan too.
 
+#### React when customers enter or leave a cohort
+
+With events on, each refresh that changes a cohort's members publishes to the
+[event bus](events.md#platform-events): `cohort.entered` and `cohort.left`
+from source `gregale.analytics`, with the cohort and the customer's tenant ID.
+A workflow or subscription on them can email a nudge or open a task. The
+cohort's first computation is the baseline and publishes nothing, as does
+turning events on. One refresh publishes at most 1,000 per-customer events;
+past that it adds one `cohort.changed` summary with the counts, so read the
+members list for the rest. Events go to the cohort's environment's
+subscriptions, and only production cohorts start workflows.
+
+```bash
+gregale insight cohort create quiet-14d --kind did_not --event order_completed --days 14 --events --project shop
+gregale insight cohort update power-buyers --events=true --project shop
+```
+
+```yaml
+event_triggers:
+  - source: gregale.analytics
+    type: cohort.entered
+```
+
 ### Save, share and export an insight
 
 A saved insight is a named events, funnel or retention query over the last

@@ -40,8 +40,16 @@ type PlatformTenantPlan struct {
 	// both nil when the plan leaves the tenant's budget alone (ADR-240).
 	MaxRequestsPerMinute *int64
 	MaxRequestsPerDay    *int64
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	// AICustomerDailyTokenLimit and AICustomerDailyCostLimitMillicents cap
+	// each customer on the plan per UTC day in every AI integration of the
+	// account, read live by admission (ADR-20261218203421 §2-§4); nil
+	// leaves the integration's default. AIMarkupBasisPoints is copied into
+	// the rate card an assignment creates (§5).
+	AICustomerDailyTokenLimit          *int64
+	AICustomerDailyCostLimitMillicents *int64
+	AIMarkupBasisPoints                *int64
+	CreatedAt                          time.Time
+	UpdatedAt                          time.Time
 }
 
 // PlatformTenantPlanAssignment records one assignment and the card it
@@ -113,6 +121,23 @@ func ValidatePlatformTenantPlan(p PlatformTenantPlan) error {
 		(p.MaxRequestsPerMinute != nil && (*p.MaxRequestsPerMinute < 0 || *p.MaxRequestsPerDay < 0)) {
 		return fmt.Errorf("%w: a plan budget needs both non-negative ceilings", ErrInvalidArgument)
 	}
+	return validatePlatformTenantPlanAI(p)
+}
+
+// validatePlatformTenantPlanAI checks the plan's AI terms
+// (ADR-20261218203421 §1): limits in the per-customer override's range, a
+// markup only on USD request plans as on a rate card.
+func validatePlatformTenantPlanAI(p PlatformTenantPlan) error {
+	if t := p.AICustomerDailyTokenLimit; t != nil && (*t < 1 || *t > api.MaxOutboundAITokensPerDay) {
+		return fmt.Errorf("%w: ai_customer_daily_token_limit must be 1 to %d", ErrInvalidArgument, api.MaxOutboundAITokensPerDay)
+	}
+	if c := p.AICustomerDailyCostLimitMillicents; c != nil && (*c < 1 || *c > api.MaxOutboundAICostMillicents) {
+		return fmt.Errorf("%w: ai_customer_daily_cost_limit_millicents must be 1 to %d", ErrInvalidArgument, api.MaxOutboundAICostMillicents)
+	}
+	if m := p.AIMarkupBasisPoints; m != nil && (*m < 0 || *m > api.PlatformTenantAIMarkupMaxBasisPoints ||
+		p.Currency != api.BillingCurrency || (p.Unit != "" && p.Unit != PlatformTenantRateCardUnitRequest)) {
+		return fmt.Errorf("%w: ai_markup_basis_points must be 0 to %d on a USD request plan", ErrInvalidArgument, api.PlatformTenantAIMarkupMaxBasisPoints)
+	}
 	return nil
 }
 
@@ -129,6 +154,9 @@ func normalizePlatformTenantPlan(p PlatformTenantPlan) PlatformTenantPlan {
 	if len(p.RouteWeights) == 0 {
 		p.RouteWeights = nil
 	}
+	p.AICustomerDailyTokenLimit = copyInt64Ptr(p.AICustomerDailyTokenLimit)
+	p.AICustomerDailyCostLimitMillicents = copyInt64Ptr(p.AICustomerDailyCostLimitMillicents)
+	p.AIMarkupBasisPoints = copyInt64Ptr(p.AIMarkupBasisPoints)
 	return p
 }
 

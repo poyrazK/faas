@@ -81,8 +81,18 @@ Revoking the flag hides the routes. It does not end sessions:
 So before `disable`, ask the account to close what it keeps:
 `gregale sandbox session list --paused`, then
 `gregale sandbox session delete <id>` for each. If the account is gone or
-does not answer, the paused sessions end with their lifetime; operators have
-no route that closes another account's sessions today.
+does not answer, close every session it has, paused ones included:
+
+```sh
+gregalectl accounts close-sandboxes --account-id <uuid> --note "<why>" --yes
+```
+
+It needs an operator login with MFA and a recent step-up, like the other
+`gregalectl accounts` changes. Queued sessions close at once; agentd ends
+running ones and the lease sweep ends paused ones soon after. Each ends with
+the outcome `operator_closed` and the message "a Gregale operator closed this sandbox";
+the note goes only to the audit log (`sandbox.closed` events). The command
+does not delete the account's checkpoints or named volumes.
 
 ## Rolling back
 

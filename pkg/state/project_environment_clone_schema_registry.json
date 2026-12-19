@@ -114,6 +114,17 @@
     "kind": "operational"
   },
   {
+    "table": "first_git_preview_reviews",
+    "kind": "operational",
+    "columns": [
+      "account_id",
+      "attempt_id",
+      "expires_at",
+      "operation_id",
+      "submitted"
+    ]
+  },
+  {
     "table": "project_postgres_promotion_capture_decisions",
     "columns": [
       "capture_expires_at",
@@ -17213,6 +17224,9 @@
     "table": "platform_tenant_plans",
     "columns": [
       "account_id",
+      "ai_customer_daily_cost_limit_millicents",
+      "ai_customer_daily_token_limit",
+      "ai_markup_basis_points",
       "base_fee_millicents_per_month",
       "created_at",
       "currency",
@@ -24417,6 +24431,34 @@
     "kind": "operational"
   },
   {
+    "table": "workflow_agent_sessions",
+    "columns": [
+      "account_id",
+      "app_id",
+      "create_key",
+      "created_at",
+      "data",
+      "expires_at",
+      "fingerprint",
+      "id",
+      "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "workflow_agent_drafts",
+    "columns": [
+      "chunks",
+      "first_slot",
+      "invocation",
+      "run_id",
+      "seq",
+      "session_id",
+      "turn"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "workflow_webhook_bindings",
     "columns": [
       "endpoint_id",
@@ -26795,9 +26837,11 @@
       "created_by",
       "definition",
       "environment_id",
+      "events",
       "id",
       "key",
       "members",
+      "members_computed",
       "refresh_claimed_until",
       "refresh_error",
       "refresh_requested_at",

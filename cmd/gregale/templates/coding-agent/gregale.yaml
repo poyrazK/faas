@@ -1,0 +1,9 @@
+functions:
+  - name: review
+    handler: handler.js
+    runtime: node24
+    workflow:
+      timeout: 45s
+      retry:
+        max_attempts: 3
+        backoff: exponential
