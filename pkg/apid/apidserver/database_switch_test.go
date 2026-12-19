@@ -43,9 +43,9 @@ type switchFixture struct {
 	v1, v2, v3 state.Deployment
 }
 
-func newSwitchFixture(t *testing.T) switchFixture {
+func newSwitchFixture(t *testing.T, provider ...apidserver.SourceRefManagedPostgresProvider) switchFixture {
 	t.Helper()
-	env, _, prepare := cutoverAPIFixture(t)
+	env, _, prepare := cutoverAPIFixture(t, provider...)
 	env.SetDatabaseSwitchDrain(switchDrain{})
 	if !env.DatabaseSwitchWorkerConfigured() {
 		t.Fatal("database switch worker not configured")

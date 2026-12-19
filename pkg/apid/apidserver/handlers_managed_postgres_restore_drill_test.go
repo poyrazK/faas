@@ -47,6 +47,11 @@ func (p *restoreDrillAPIProvider) QueryReadOnly(_ context.Context, req managedpo
 		}
 		return result, nil
 	}
+	if strings.HasPrefix(req.ProviderResourceID, "PRIVATE_BRANCH_") && req.RestoreDrillTable == `"public"."orders"` &&
+		slices.Equal(req.Arguments, []string{"fixture-101"}) {
+		found := "t"
+		return managedpostgres.ReadOnlyQueryResult{Rows: [][]*string{{&found}}, RowCount: 1}, nil
+	}
 	if !strings.HasPrefix(req.ProviderResourceID, "PRIVATE_BRANCH_") || req.SQL != "SELECT 1" {
 		return managedpostgres.ReadOnlyQueryResult{}, managedpostgres.ErrInvalid
 	}
@@ -124,7 +129,8 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &plan); err != nil || rec.Code != http.StatusOK ||
 			rec.Header().Get("Cache-Control") != "no-store" || plan.Status != status || plan.Code != code ||
 			plan.SourceDatabaseID != source.ID || plan.CopyTTLSeconds != 7200 || plan.Billing != "standard_branch_usage" ||
-			(plan.Status == "ready") != (len(plan.CommandArgs) > 0) || strings.Contains(rec.Body.String(), "PRIVATE_") {
+			(plan.Status == "ready") != (len(plan.CommandArgs) > 0) ||
+			(len(plan.VerificationCommandArgs) > 0) != plan.CanVerifyPolicyPoint() || strings.Contains(rec.Body.String(), "PRIVATE_") {
 			t.Fatalf("plan = %d %s (%v), want %s %s", rec.Code, rec.Body, err, status, code)
 		}
 		return plan
@@ -180,9 +186,17 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 		t.Fatalf("point outside confirmed history = %d %s", rec.Code, rec.Body)
 	}
 	provider.oldestRecoverable = time.Time{}
-	policyOnly := planDrill("?point_in_time="+explicitPoint, "unknown", "restore_history_bounds_unverified")
-	if policyOnly.BranchCapacity == nil || policyOnly.BranchCapacity.Available != 1 || policyOnly.PointInTime != nil {
-		t.Fatalf("policy-only plan must show known capacity without claiming restore evidence: %+v", policyOnly)
+	policyOnly := planDrill("?expect_table=public.orders&point_in_time="+explicitPoint, "unknown", "restore_history_bounds_unverified")
+	args := policyOnly.VerificationCommandArgs
+	wantArgs := []string{"gregale", "postgres", "restore-drill-run", source.ID, "--point-in-time", explicitPoint, "--expect-table", "public.orders", "--run-id"}
+	if policyOnly.BranchCapacity == nil || policyOnly.BranchCapacity.Available != 1 || policyOnly.PointInTime == nil ||
+		policyOnly.RestoreReadiness.Range != nil || len(args) != 12 || !slices.Equal(args[:9], wantArgs) ||
+		uuid.Validate(args[9]) != nil || !slices.Equal(args[10:], []string{"--wait", "--json"}) {
+		t.Fatalf("policy-only plan must pin a verification command without claiming restore evidence: %+v", policyOnly)
+	}
+	policyDefault := planDrill("", "unknown", "restore_history_bounds_unverified")
+	if policyDefault.PointInTime == nil || !policyDefault.PointInTime.Equal(now.Add(-managedpostgres.LatestRestoreLag)) {
+		t.Fatalf("policy-only suggested point = %+v", policyDefault)
 	}
 	provider.retentionSeconds = 10
 	planDrill("?point_in_time="+explicitPoint, "blocked", "restore_drill_point_outside_window")
@@ -426,4 +440,154 @@ func TestManagedPostgresRestoreDrillHTTP(t *testing.T) {
 			t.Fatalf("billing-only member read the recovery brief: %d %s", rec.Code, rec.Body)
 		}
 	})
+}
+
+func TestManagedPostgresRestoreDrillScheduleRunNowHTTP(t *testing.T) {
+	ctx := t.Context()
+	e := apidserver.SetupPGHandler(t, api.PlanPro)
+	account := (*e.Acct()).ID
+	if err := (*e.Store()).MarkAccountEmailVerified(ctx, account); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	clock := now.Add(-time.Minute)
+	provider := &restoreDrillAPIProvider{retentionSeconds: 3600, oldestRecoverable: clock}
+	service, _, _ := newRestoreDrillAPIService(t, *e.Pool(), provider, func() time.Time { return clock })
+	source, err := service.Create(ctx, managedpostgres.CreateRequest{
+		AccountID: account, Name: "immediate-drill", Spec: graceTestSpec(managedpostgres.ClassDevelopment),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock = now
+	(*e.S()).WithManagedPostgres(service, nil, nil, nil, nil, nil)
+	collection := "/v1/postgres/databases/" + source.ID + "/restore-drill-runs"
+	schedulePath := collection + "/schedule"
+	rec := e.Do(t, http.MethodPut, schedulePath, api.SetManagedPostgresRestoreDrillScheduleRequest{
+		EverySeconds: 3600, CreateOnly: true,
+		Checks: []api.ManagedPostgresRestoreDrillRowCheck{{
+			Name: "marker", Kind: api.RestoreDrillRowExists, Table: "public.orders", KeyColumn: "id", KeyValue: "fixture-101",
+		}},
+	}, nil)
+	var schedule api.ManagedPostgresRestoreDrillSchedule
+	if err := json.Unmarshal(rec.Body.Bytes(), &schedule); err != nil || rec.Code != http.StatusOK ||
+		schedule.ScheduleRevision == "" || schedule.NextDueAt == nil {
+		t.Fatalf("schedule: %d %s (%v)", rec.Code, rec.Body, err)
+	}
+
+	rec = e.Do(t, http.MethodPut, schedulePath, api.SetManagedPostgresRestoreDrillScheduleRequest{
+		EverySeconds: 43200, CreateOnly: true,
+	}, nil)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "restore_drill_schedule_already_configured") {
+		t.Fatalf("setup replaced an active schedule: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = e.Do(t, http.MethodGet, schedulePath+"?every_seconds=43200", nil, nil)
+	var preview api.ManagedPostgresRestoreDrillSchedule
+	if err := json.Unmarshal(rec.Body.Bytes(), &preview); err != nil || rec.Code != http.StatusOK ||
+		preview.ScheduleRevision != schedule.ScheduleRevision || preview.EverySeconds != 3600 || preview.UpdatePreview == nil ||
+		preview.UpdatePreview.EverySeconds != 43200 || !slices.Equal(preview.UpdatePreview.CheckNames, []string{"marker"}) ||
+		!preview.UpdatePreview.ChangesRevision || preview.UpdatePreview.StrictEvidence != "fresh_run_required" ||
+		strings.Contains(rec.Body.String(), "fixture-101") {
+		t.Fatalf("preview: %d %s (%v)", rec.Code, rec.Body, err)
+	}
+	args := []string{"gregale", "postgres", "drill", "schedule", "update", source.ID,
+		"--schedule-revision", schedule.ScheduleRevision, "--every", "12h0m0s", "--json"}
+	if !slices.Equal(preview.UpdatePreview.ApplyCommandArgs, args) {
+		t.Fatalf("preview returned the wrong apply command: %+v", preview.UpdatePreview)
+	}
+	every := 43200
+	edit := api.UpdateManagedPostgresRestoreDrillScheduleRequest{EverySeconds: &every, ScheduleRevision: schedule.ScheduleRevision}
+	rec = e.Do(t, http.MethodPatch, schedulePath, edit, nil)
+	oldRevision := schedule.ScheduleRevision
+	schedule = api.ManagedPostgresRestoreDrillSchedule{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &schedule); err != nil || rec.Code != http.StatusOK ||
+		schedule.ScheduleRevision == "" || schedule.ScheduleRevision == oldRevision || schedule.EverySeconds != every ||
+		!slices.Equal(schedule.CheckNames, []string{"marker"}) || schedule.NextDueAt == nil {
+		t.Fatalf("apply: %d %s (%v)", rec.Code, rec.Body, err)
+	}
+	rec = e.Do(t, http.MethodPatch, schedulePath, edit, nil)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "restore_drill_schedule_revision_changed") {
+		t.Fatalf("a stale review applied: %d %s", rec.Code, rec.Body)
+	}
+
+	gatePath := collection + "/check?max_age=48h&require_scheduled_checks=true"
+	rec = e.Do(t, http.MethodGet, gatePath, nil, nil)
+	var missing api.ManagedPostgresRestoreDrillCheck
+	want := []string{"gregale", "postgres", "drill", "schedule", "run-now", source.ID,
+		"--schedule-revision", schedule.ScheduleRevision, "--wait", "--json"}
+	if err := json.Unmarshal(rec.Body.Bytes(), &missing); err != nil || rec.Code != http.StatusOK ||
+		missing.Status != "missing" || !slices.Equal(missing.RunNowCommandArgs, want) {
+		t.Fatalf("missing evidence follow-up: %d %s (%v)", rec.Code, rec.Body, err)
+	}
+
+	req := api.RunManagedPostgresRestoreDrillScheduleRequest{RequestID: uuid.NewString(), ScheduleRevision: schedule.ScheduleRevision}
+	for _, code := range []int{http.StatusAccepted, http.StatusOK} {
+		rec = e.Do(t, http.MethodPost, schedulePath+"/run-now", req, nil)
+		var run api.ManagedPostgresRestoreDrillRun
+		if err := json.Unmarshal(rec.Body.Bytes(), &run); err != nil || rec.Code != code ||
+			run.RunID != req.RunID(source.ID) || run.ScheduleRevision != schedule.ScheduleRevision ||
+			rec.Header().Get("Location") != collection+"/"+run.RunID || strings.Contains(rec.Body.String(), "fixture-101") {
+			t.Fatalf("run-now: %d %s (%v)", rec.Code, rec.Body, err)
+		}
+	}
+	reconciler, err := managedpostgres.NewReconciler(service, managedpostgres.ReconcilerOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reconciler.SweepRestoreDrills(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rec = e.Do(t, http.MethodGet, gatePath, nil, nil)
+	var gate api.ManagedPostgresRestoreDrillCheck
+	if err := json.Unmarshal(rec.Body.Bytes(), &gate); err != nil || rec.Code != http.StatusOK || !gate.Passed ||
+		gate.LatestAttempt == nil || gate.LatestAttempt.RunID != req.RunID(source.ID) {
+		t.Fatalf("scheduled evidence: %d %s (%v)", rec.Code, rec.Body, err)
+	}
+	rec = e.Do(t, http.MethodGet, schedulePath, nil, nil)
+	var after api.ManagedPostgresRestoreDrillSchedule
+	if err := json.Unmarshal(rec.Body.Bytes(), &after); err != nil || rec.Code != http.StatusOK ||
+		after.NextDueAt == nil || !after.NextDueAt.Equal(*schedule.NextDueAt) {
+		t.Fatalf("cadence after run-now: %d %s (%v)", rec.Code, rec.Body, err)
+	}
+	replacement := api.UpdateManagedPostgresRestoreDrillScheduleRequest{Checks: []api.ManagedPostgresRestoreDrillRowCheck{{
+		Name: "marker", Kind: api.RestoreDrillRowAbsent, Table: "public.orders", KeyColumn: "id", KeyValue: "fixture-102",
+	}}}
+	rec = e.Do(t, http.MethodPost, schedulePath+"/preview-update", replacement, nil)
+	var review api.ManagedPostgresRestoreDrillSchedule
+	if err := json.Unmarshal(rec.Body.Bytes(), &review); err != nil || rec.Code != http.StatusOK ||
+		review.ScheduleRevision != schedule.ScheduleRevision || review.UpdatePreview == nil || review.UpdatePreview.CheckChanges == nil ||
+		!slices.Equal(review.UpdatePreview.CheckChanges.Modified, []string{"marker"}) ||
+		!slices.Equal(review.UpdatePreview.ApplyCommandArgs, replacement.CommandArgs(source.ID, "", schedule.ScheduleRevision)) ||
+		strings.Contains(rec.Body.String(), "fixture-10") {
+		t.Fatalf("replacement review: %d %s (%v)", rec.Code, rec.Body, err)
+	}
+	replacement.ScheduleRevision, replacement.ReviewDigest = review.ScheduleRevision, review.UpdatePreview.ReviewDigest
+	changed := replacement
+	changed.Checks = slices.Clone(replacement.Checks)
+	changed.Checks[0].KeyValue = "different-fixture"
+	rec = e.Do(t, http.MethodPatch, schedulePath, changed, nil)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "restore_drill_schedule_review_changed") {
+		t.Fatalf("changed review applied: %d %s", rec.Code, rec.Body)
+	}
+	rec = e.Do(t, http.MethodPatch, schedulePath, replacement, nil)
+	var replaced api.ManagedPostgresRestoreDrillSchedule
+	if err := json.Unmarshal(rec.Body.Bytes(), &replaced); err != nil || rec.Code != http.StatusOK ||
+		replaced.ScheduleRevision == schedule.ScheduleRevision || replaced.UpdateVerification == nil ||
+		!slices.Contains(replaced.UpdateVerification.RunNowCommandArgs, replaced.ScheduleRevision) ||
+		!slices.Contains(replaced.UpdateVerification.StrictCheckCommandTemplate, "--require-scheduled-checks") ||
+		slices.Contains(replaced.UpdateVerification.StrictCheckCommandTemplate, "--schedule-revision") ||
+		!slices.Equal(replaced.UpdateVerification.PinnedCheckCommandTemplate, []string{
+			"gregale", "postgres", "drill", "check", source.ID, "--max-age", "<MAX_AGE>",
+			"--require-scheduled-checks", "--schedule-revision", replaced.ScheduleRevision, "--json",
+		}) ||
+		strings.Contains(rec.Body.String(), "fixture-10") {
+		t.Fatalf("replacement omitted verification or echoed a key: %d %s (%v)", rec.Code, rec.Body, err)
+	}
+	rec = e.Do(t, http.MethodGet, gatePath, nil, nil)
+	gate = api.ManagedPostgresRestoreDrillCheck{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &gate); err != nil || rec.Code != http.StatusOK || gate.Passed ||
+		gate.ScheduleRevision != replaced.ScheduleRevision || gate.Status != "missing" {
+		t.Fatalf("replacement reused prior strict evidence: %d %s (%v)", rec.Code, rec.Body, err)
+	}
 }

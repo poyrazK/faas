@@ -3475,6 +3475,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	// need to know the convention; for app templates we leave them
 	// unset so imaged auto-detects.
 	if *templateName != "" {
+		if *templateName == "coding-agent" {
+			return printErr("Deploy the functions project from source", errors.New("run gregale init --template coding-agent --path reviewer and follow README.md in that directory"))
+		}
 		if templates.CategoryFor(*templateName) == "operations" && !*createOnly {
 			return printErr("Prepare the Operations starter first", fmt.Errorf("use gregale init --template %s --path %s, install the local SDK bundle and follow README.md, then deploy that source directory", *templateName, *templateName))
 		}
