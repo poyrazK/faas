@@ -31,6 +31,7 @@ type fakeSandboxToolsAPI struct {
 	callReads int
 	callFails bool
 	grants    []api.GrantSandboxToolRequest
+	prices    []api.SetSandboxToolPriceRequest
 }
 
 func (f *fakeSandboxToolsAPI) serve(t *testing.T) {
@@ -78,6 +79,12 @@ func (f *fakeSandboxToolsAPI) serve(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(api.SandboxToolGrant{ID: "grant-1", Tool: "analyze-report",
 				Grantee: api.SandboxToolGrantee{Kind: api.SandboxToolGranteeAccount, Label: req.Grantee}, MinVersion: 1,
 				CallsPerDay: req.CallsPerDay})
+		case r.Method == http.MethodPut && r.URL.Path == "/v1/sandbox-tools/analyze-report/price":
+			var req api.SetSandboxToolPriceRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.prices = append(f.prices, req)
+			_ = json.NewEncoder(w).Encode(api.SandboxToolVersion{N: max(req.Version, 1), State: api.SandboxToolReady,
+				PriceMillicents: req.PriceMillicents})
 		default:
 			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
 		}
@@ -229,5 +236,27 @@ func TestSandboxToolGrantSendsTheGrant(t *testing.T) {
 	}
 	if len(f.grants) != 1 {
 		t.Fatalf("refused grants were sent: %+v", f.grants)
+	}
+}
+
+func TestSandboxToolPriceSendsDollarsAsMillicents(t *testing.T) {
+	f := &fakeSandboxToolsAPI{}
+	f.serve(t)
+	stdout, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"sandbox-tools", "price", "analyze-report@2", "0.05"})
+	restore()
+	if code != 0 || len(f.prices) != 1 || f.prices[0] != (api.SetSandboxToolPriceRequest{Version: 2, PriceMillicents: 5000}) ||
+		!strings.Contains(stdout.String(), "USD 0.05/call") {
+		t.Fatalf("price = %d %+v %q", code, f.prices, stdout)
+	}
+	if code := main.Run([]string{"sandbox-tools", "price", "analyze-report", "-1"}); code != 1 {
+		t.Errorf("negative price = %d, want 1", code)
+	}
+	code = main.Run([]string{"sandbox-tools", "grant", "analyze-report", "--to", "b@example.com", "--calls-per-day", "5", "--price", "0"})
+	if code != 0 || len(f.grants) != 1 || f.grants[0].PriceMillicents == nil || *f.grants[0].PriceMillicents != 0 {
+		t.Fatalf("grant with a free price = %d %+v", code, f.grants)
+	}
+	if len(f.prices) != 1 {
+		t.Fatalf("refused prices were sent: %+v", f.prices)
 	}
 }
