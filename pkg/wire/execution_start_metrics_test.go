@@ -12,7 +12,7 @@ func TestOpsMetrics_ExecutionStartPathAndTemplateReady(t *testing.T) {
 	m := wire.NewOpsMetrics("schedd")
 	m.ObserveExecutionRestore("node24", wire.ExecutionStartTemplate, 300*time.Millisecond)
 	m.ObserveExecutionRestore("node24", wire.ExecutionStartColdBoot, 2*time.Second)
-	m.ObserveExecutionRestore("node24", "warm-pool", time.Second)
+	m.ObserveExecutionRestore("node24", "unbounded-start-path", time.Second)
 	m.ObserveExecutionRestore("node24", wire.ExecutionStartTemplate, -time.Second)
 	m.SetExecutionTemplateReady("node24", true)
 	m.SetExecutionTemplateReady("python313", false)
@@ -30,7 +30,7 @@ func TestOpsMetrics_ExecutionStartPathAndTemplateReady(t *testing.T) {
 			t.Errorf("missing execution start metric %q in:\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, "warm-pool") {
+	if strings.Contains(body, "unbounded-start-path") {
 		t.Fatalf("unknown start path escaped the closed label vocabulary:\n%s", body)
 	}
 	if strings.Contains(body, `schedd_execution_template_ready{runtime="node22"}`) {
