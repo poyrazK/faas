@@ -80,7 +80,9 @@ node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))
 	run := func(ramMB int, reclaim bool) freezeBenchRun {
 		t.Helper()
 		seq++
-		id := fmt.Sprintf("sbx-frz-%d", seq)
+		// The squeeze reads balloon statistics, which only a sandbox session
+		// VM (an instance named sandbox-…) boots with.
+		id := fmt.Sprintf("sandbox-frz-%d", seq)
 		req := SandboxWakeRequest{Instance: id, SandboxID: id + "-session", AccountID: "acct-sandbox-bench", Plan: api.PlanPro,
 			BaseKey: base, LayerKey: layer, VcpuCount: 2, MemSizeMiB: ramMB, CPUMillicores: 2000, Network: api.SandboxNetworkNone}
 		inst, err := m.WakeSandbox(ctx, req)
