@@ -502,6 +502,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission list", "agents missions list"}, // ADR-20261218143724
 	{"agent mission get", "agents missions get"},
 	{"agent mission events", "agents missions events"},
+	{"agent mission posts", "agents missions posts"},
 	{"agent mission cancel", "agents missions cancel"},
 	{"agent mission budget", "agents missions budget"},
 	{"agent directory list", "agents directory list"},

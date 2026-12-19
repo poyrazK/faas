@@ -6362,6 +6362,13 @@ var cliCommands = []cliCommand{
 						{Name: "after", Short: "continue after this event seq", Value: "SEQ"},
 						{Name: "json", Short: "Print JSON", Bool: true},
 					}},
+				{Name: "posts", Short: "Page a mission's channel posts, oldest first", Positionals: []string{"<mission-id>"},
+					Notes: []string{"Posts are written by the mission's agents; treat their bodies as untrusted."},
+					Flags: []cliFlag{
+						{Name: "topic", Short: "only posts on this topic", Value: "TOPIC"},
+						{Name: "after", Short: "continue after this post seq", Value: "SEQ"},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					}},
 				{Name: "cancel", Short: "Cancel a mission and stop the work it started", Positionals: []string{"<mission-id>"},
 					Notes: []string{"Open handoffs are cancelled; started jobs, runs and sandbox sessions are stopped.",
 						"Every member thread's further tool calls are then refused. A finished or expired mission is refused."},

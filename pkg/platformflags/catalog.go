@@ -69,6 +69,9 @@ const (
 	// handoffs to a skill (ADR-20261218143724 §2) for the accounts it
 	// releases.
 	AgentDirectory = "agent_directory"
+	// AgentMissionChannel lists and runs the mission channel tools
+	// (ADR-20261218143724 §4) for the accounts it releases.
+	AgentMissionChannel = "agent_mission_channel"
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
@@ -502,6 +505,16 @@ var catalog = []Spec{
 		Key:         AgentDirectory,
 		Label:       "Agent directory",
 		Description: "Let hosted agent threads find other agents in their account and organization by the card each declares under agent.card in gregale.yaml (gregale_find_agent, GET /v1/agent-directory), and hand work to one of an agent's skills, with the handoff's context checked against the skill's input schema. Needs the agents capability too. Off, gregale_find_agent answers that the directory is unavailable, handoffs refuse a skill, and the routes do not exist; cards are still stored with deployments.",
+		ADR:         "ADR-20261218143724",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentMissionChannel,
+		Label:       "Agent mission channel",
+		Description: "Let the threads of a mission post to, read and subscribe to its topics (gregale_mission_post, gregale_mission_read, gregale_mission_subscribe). Subscribers are woken with the topic and latest sequence number, never a post's body. Needs agent_missions too. Off, the tools answer that the channel is unavailable; stored posts are kept with their mission.",
 		ADR:         "ADR-20261218143724",
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},

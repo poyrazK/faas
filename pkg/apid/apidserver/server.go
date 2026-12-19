@@ -4265,6 +4265,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-missions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionRoute((*agents.Handler).ListMissions)))))
 	mux.HandleFunc("GET /v1/agent-missions/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionRoute((*agents.Handler).GetMission)))))
 	mux.HandleFunc("GET /v1/agent-missions/{id}/events", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionRoute((*agents.Handler).MissionEvents)))))
+	mux.HandleFunc("GET /v1/agent-missions/{id}/posts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionRoute((*agents.Handler).MissionPosts)))))
 	mux.HandleFunc("POST /v1/agent-missions/{id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionRoute((*agents.Handler).CancelMission)))))
 	mux.HandleFunc("POST /v1/agent-missions/{id}/budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionRoute((*agents.Handler).RaiseMissionBudget)))))
 	mux.HandleFunc("GET /v1/agent-directory", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentDirectoryRoute((*agents.Handler).ListDirectory)))))

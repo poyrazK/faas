@@ -327,6 +327,8 @@ type AgentMission struct {
 	CreatedAt       pgtype.Timestamptz
 	DeadlineAt      pgtype.Timestamptz
 	FinishedAt      pgtype.Timestamptz
+	Posts           int32
+	Topics          int32
 }
 
 type AgentMissionEvent struct {
@@ -343,6 +345,36 @@ type AgentMissionEvent struct {
 	Ref       string
 }
 
+type AgentMissionPost struct {
+	MissionID  pgtype.UUID
+	Seq        int64
+	Topic      string
+	App        string
+	EndpointID pgtype.UUID
+	ThreadID   string
+	CallID     string
+	Body       []byte
+	Artifacts  []string
+	CreatedAt  pgtype.Timestamptz
+}
+
+type AgentMissionSubscription struct {
+	MissionID      pgtype.UUID
+	Topic          string
+	EndpointID     pgtype.UUID
+	ThreadID       string
+	AccountID      pgtype.UUID
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	IssuedAt       pgtype.Timestamptz
+	ToolCallID     string
+	NotifiedSeq    int64
+	DueSeq         int64
+	NextAttemptAt  pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}
+
 type AgentMissionThread struct {
 	EndpointID pgtype.UUID
 	ThreadID   string
@@ -353,6 +385,14 @@ type AgentMissionThread struct {
 	HandoffID  pgtype.UUID
 	WorkID     pgtype.UUID
 	JoinedAt   pgtype.Timestamptz
+}
+
+type AgentMissionTopic struct {
+	MissionID pgtype.UUID
+	Name      string
+	Audience  string
+	LastSeq   int64
+	CreatedAt pgtype.Timestamptz
 }
 
 type AgentMissionWork struct {

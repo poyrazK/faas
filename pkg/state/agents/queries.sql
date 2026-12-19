@@ -4553,3 +4553,86 @@ SELECT a.slug, live.id AS deployment_id, c.card
 -- name: AgentDirectoryCaller :one
 SELECT a.id, a.org_id FROM managed_realtime_endpoints e JOIN apps a ON a.id = e.app_id AND a.account_id = e.account_id
  WHERE e.id = sqlc.arg(endpoint_id) AND e.account_id = sqlc.arg(account_id);
+
+-- name: EnsureAgentMissionTopic :one
+-- ADR-20261218143724 §4. Run under the mission row lock. A new topic counts
+-- against the mission's 32; an existing one keeps its audience.
+WITH added AS (
+ INSERT INTO agent_mission_topics (mission_id, name, audience, created_at)
+ SELECT sqlc.arg(mission_id), sqlc.arg(name), sqlc.arg(audience), sqlc.arg(at)
+  WHERE (SELECT m.topics FROM agent_missions m WHERE m.id = sqlc.arg(mission_id)) < sqlc.arg(max_topics)::integer
+ ON CONFLICT (mission_id, name) DO NOTHING
+ RETURNING mission_id, name, audience, last_seq, created_at
+), counted AS (
+ UPDATE agent_missions SET topics = topics + 1 WHERE id = sqlc.arg(mission_id) AND EXISTS (SELECT 1 FROM added)
+)
+SELECT a.mission_id, a.name, a.audience, a.last_seq, a.created_at, true AS created FROM added a
+UNION ALL
+SELECT t.mission_id, t.name, t.audience, t.last_seq, t.created_at, false AS created FROM agent_mission_topics t
+ WHERE t.mission_id = sqlc.arg(mission_id) AND t.name = sqlc.arg(name);
+
+-- name: AgentMissionPostByCall :one
+SELECT * FROM agent_mission_posts WHERE endpoint_id = $1 AND thread_id = $2 AND call_id = $3;
+
+-- name: InsertAgentMissionPost :one
+WITH seq AS (
+ UPDATE agent_missions SET posts = posts + 1 WHERE id = sqlc.arg(mission_id) RETURNING posts
+), topic AS (
+ UPDATE agent_mission_topics t SET last_seq = (SELECT posts FROM seq)
+  WHERE t.mission_id = sqlc.arg(mission_id) AND t.name = sqlc.arg(topic)
+), wake AS (
+ -- One pending wake-up per subscribed thread; the poster is not woken.
+ UPDATE agent_mission_subscriptions s SET due_seq = (SELECT posts FROM seq),
+  next_attempt_at = coalesce(s.next_attempt_at, sqlc.arg(at)::timestamptz)
+  WHERE s.mission_id = sqlc.arg(mission_id) AND s.topic = sqlc.arg(topic)
+  AND NOT (s.endpoint_id = sqlc.arg(endpoint_id) AND s.thread_id = sqlc.arg(thread_id))
+)
+INSERT INTO agent_mission_posts (mission_id, seq, topic, app, endpoint_id, thread_id, call_id, body, artifacts, created_at)
+SELECT sqlc.arg(mission_id), seq.posts, sqlc.arg(topic), coalesce((SELECT a.slug FROM apps a WHERE a.id = sqlc.arg(app_id)::uuid), ''), sqlc.arg(endpoint_id), sqlc.arg(thread_id),
+ sqlc.arg(call_id), sqlc.arg(body), sqlc.arg(artifacts)::text[], sqlc.arg(at) FROM seq
+RETURNING *;
+
+-- name: AgentMissionPosts :many
+SELECT * FROM agent_mission_posts WHERE mission_id = sqlc.arg(mission_id)
+ AND (sqlc.arg(topic)::text = '' OR topic = sqlc.arg(topic)) AND seq > sqlc.arg(after_seq)
+ ORDER BY seq LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: AgentMissionTopics :many
+SELECT * FROM agent_mission_topics WHERE mission_id = $1 ORDER BY name;
+
+-- name: UpsertAgentMissionSubscription :one
+-- Subscribing again replaces the call the wake-ups answer and the grant
+-- that delivers them; the read position is kept.
+INSERT INTO agent_mission_subscriptions (mission_id, topic, endpoint_id, thread_id, account_id, issuer_org, issuer_account,
+ issuer_revision, issued_at, tool_call_id, notified_seq, due_seq, created_at)
+VALUES (sqlc.arg(mission_id), sqlc.arg(topic), sqlc.arg(endpoint_id), sqlc.arg(thread_id), sqlc.arg(account_id), sqlc.arg(issuer_org),
+ sqlc.arg(issuer_account), sqlc.arg(issuer_revision), sqlc.arg(issued_at), sqlc.arg(tool_call_id), sqlc.arg(last_seq), sqlc.arg(last_seq), sqlc.arg(at))
+ON CONFLICT (mission_id, topic, endpoint_id, thread_id) DO UPDATE SET issuer_org = excluded.issuer_org,
+ issuer_account = excluded.issuer_account, issuer_revision = excluded.issuer_revision, issued_at = excluded.issued_at,
+ tool_call_id = excluded.tool_call_id
+RETURNING *;
+
+-- name: ClaimAgentMissionWakeups :many
+-- Lease due wake-ups of open missions. A closed mission's are dropped.
+WITH closed AS (
+ UPDATE agent_mission_subscriptions s SET next_attempt_at = NULL FROM agent_missions m
+  WHERE m.id = s.mission_id AND s.next_attempt_at IS NOT NULL AND m.state <> 'open'
+), due AS (
+ SELECT s.mission_id, s.topic, s.endpoint_id, s.thread_id FROM agent_mission_subscriptions s
+  JOIN agent_missions m ON m.id = s.mission_id AND m.state = 'open'
+  WHERE s.next_attempt_at <= sqlc.arg(as_of)::timestamptz
+  ORDER BY s.next_attempt_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF s SKIP LOCKED
+)
+UPDATE agent_mission_subscriptions s SET next_attempt_at = sqlc.arg(as_of)::timestamptz + interval '30 seconds'
+ FROM due d WHERE s.mission_id = d.mission_id AND s.topic = d.topic AND s.endpoint_id = d.endpoint_id AND s.thread_id = d.thread_id
+ RETURNING s.*;
+
+-- name: MarkAgentMissionWakeup :exec
+-- A post that arrived during delivery keeps the wake-up due.
+UPDATE agent_mission_subscriptions SET notified_seq = sqlc.arg(seq),
+ next_attempt_at = CASE WHEN due_seq > sqlc.arg(seq) THEN sqlc.arg(as_of)::timestamptz END
+ WHERE mission_id = sqlc.arg(mission_id) AND topic = sqlc.arg(topic) AND endpoint_id = sqlc.arg(endpoint_id)
+ AND thread_id = sqlc.arg(thread_id) AND notified_seq <= sqlc.arg(seq);
+
+-- name: DeleteAgentMissionSubscription :exec
+DELETE FROM agent_mission_subscriptions WHERE mission_id = $1 AND topic = $2 AND endpoint_id = $3 AND thread_id = $4;

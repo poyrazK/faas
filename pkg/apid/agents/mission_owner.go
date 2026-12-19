@@ -23,6 +23,7 @@ type missionOwnerStore interface {
 	CancelAccountMission(ctx context.Context, accountID, id string, now time.Time) (agentstore.MissionView, error)
 	AccountMissionCosts(ctx context.Context, accountID, id string, now time.Time) (agentstore.MissionView, []agentstore.MissionCost, int64, error)
 	RaiseAccountMissionBudget(ctx context.Context, accountID, id string, cents int64, now time.Time) (agentstore.MissionView, error)
+	AccountMissionPosts(ctx context.Context, accountID, id, topic string, after int64, limit int) ([]agentstore.MissionPost, error)
 }
 
 var _ missionOwnerStore = (*agentstore.Store)(nil)
@@ -178,4 +179,43 @@ func (h *Handler) CancelMission(w http.ResponseWriter, r *http.Request, acct sta
 		h.Audit(r.Context(), "agent_mission.cancelled", acct.ID, map[string]any{"mission_id": v.ID})
 	}
 	httpkit.WriteJSON(w, http.StatusOK, missionAPI(v))
+}
+
+// MissionPosts handles GET /v1/agent-missions/{id}/posts: the owner reads
+// a mission's channel (ADR-20261218143724 §4), optionally one topic.
+func (h *Handler) MissionPosts(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store, ok := h.missionOwner(w)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	topic := q.Get("topic")
+	if topic != "" && !agentstore.ValidTopic(topic) {
+		api.WriteProblem(w, api.ErrValidation("topic must be 1-48 lowercase letters, digits or hyphens"))
+		return
+	}
+	var after int64
+	if raw := q.Get("after"); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 0 {
+			api.WriteProblem(w, api.ErrValidation("after must be a non-negative post seq"))
+			return
+		}
+		after = n
+	}
+	limit := api.AgentMissionOwnerEventsPage
+	rows, err := store.AccountMissionPosts(r.Context(), acct.ID, r.PathValue("id"), topic, after, limit+1)
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_mission.posts", err))
+		return
+	}
+	out := api.AgentMissionPostList{Posts: make([]api.AgentMissionPost, 0, min(len(rows), limit))}
+	for i, p := range rows {
+		if i == limit {
+			out.NextAfter = rows[i-1].Seq
+			break
+		}
+		out.Posts = append(out.Posts, api.AgentMissionPost(p))
+	}
+	httpkit.WriteJSON(w, http.StatusOK, out)
 }

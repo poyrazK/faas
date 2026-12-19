@@ -15,10 +15,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const agentMissionsUsage = "usage: gregale agent mission list [--state STATE] [--before ID] | get <mission-id> | events <mission-id> [--after SEQ] | cancel <mission-id> | budget <mission-id> --set USD [--json]"
+const agentMissionsUsage = "usage: gregale agent mission list [--state STATE] [--before ID] | get <mission-id> | events <mission-id> [--after SEQ] | posts <mission-id> [--topic TOPIC] [--after SEQ] | cancel <mission-id> | budget <mission-id> --set USD [--json]"
 
 func cmdAgentMissions(args []string) int {
-	if len(args) == 0 || !slices.Contains([]string{"list", "get", "events", "cancel", "budget"}, args[0]) {
+	if len(args) == 0 || !slices.Contains([]string{"list", "get", "events", "posts", "cancel", "budget"}, args[0]) {
 		PrintUsage(os.Stderr, agentMissionsUsage, "agents")
 		return 1
 	}
@@ -27,6 +27,7 @@ func cmdAgentMissions(args []string) int {
 	before := fs.String("before", "", "continue after this mission ID")
 	after := fs.Int64("after", 0, "continue after this event seq")
 	set := fs.String("set", "", "new budget in US dollars")
+	topic := fs.String("topic", "", "only posts on this topic")
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
 	}
@@ -35,7 +36,7 @@ func cmdAgentMissions(args []string) int {
 		wantArgs = 0
 	}
 	if fs.NArg() != wantArgs || (*state != "" && !slices.Contains(api.AgentMissionStates, *state)) ||
-		(args[0] != "list" && (flagWasSet(fs, "state") || flagWasSet(fs, "before"))) || (args[0] != "events" && flagWasSet(fs, "after")) ||
+		(args[0] != "list" && (flagWasSet(fs, "state") || flagWasSet(fs, "before"))) || (args[0] != "events" && args[0] != "posts" && flagWasSet(fs, "after")) || (args[0] != "posts" && flagWasSet(fs, "topic")) ||
 		(args[0] == "budget") != flagWasSet(fs, "set") {
 		PrintUsage(os.Stderr, agentMissionsUsage, "agents")
 		return 1
@@ -67,6 +68,12 @@ func cmdAgentMissions(args []string) int {
 		}
 		printAgentMission(m)
 		return 0
+	case "posts":
+		out, err := client.ListAgentMissionPosts(ctx, fs.Arg(0), *topic, *after)
+		if err != nil {
+			return printErr("Could not read the mission's posts", err)
+		}
+		return printAgentMissionPosts(out)
 	case "events":
 		out, err := client.ListAgentMissionEvents(ctx, fs.Arg(0), *after)
 		if err != nil {
@@ -151,6 +158,27 @@ func printAgentMissionEvents(out api.AgentMissionEventList) int {
 	_ = tw.Flush()
 	if out.NextAfter != 0 {
 		_, _ = fmt.Fprintf(osStdout, "More: gregale agent mission events <mission-id> --after %d\n", out.NextAfter)
+	}
+	return 0
+}
+
+func printAgentMissionPosts(out api.AgentMissionPostList) int {
+	if jsonOutput {
+		return jsonOut(writeJSON(out))
+	}
+	if len(out.Posts) == 0 {
+		_, _ = fmt.Fprintln(osStdout, "No posts.")
+		return 0
+	}
+	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "SEQ\tAT\tTOPIC\tAPP\tBODY")
+	for _, p := range out.Posts {
+		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", p.Seq, p.At.UTC().Format(time.RFC3339), p.Topic, terminalSafe(p.App),
+			terminalSafe(terminalSafeLine(string(p.Body), 120)))
+	}
+	_ = tw.Flush()
+	if out.NextAfter != 0 {
+		_, _ = fmt.Fprintf(osStdout, "More: gregale agent mission posts <mission-id> --after %d\n", out.NextAfter)
 	}
 	return 0
 }

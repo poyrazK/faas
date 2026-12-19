@@ -191,6 +191,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents missions events` | `gregale agent mission events` |
 | `gregale agents missions get` | `gregale agent mission get` |
 | `gregale agents missions list` | `gregale agent mission list` |
+| `gregale agents missions posts` | `gregale agent mission posts` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |

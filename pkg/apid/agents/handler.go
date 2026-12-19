@@ -92,9 +92,12 @@ type Handler struct {
 	MissionsReleased MissionsReleasedFunc
 	// DirectoryReleased decides the agent_directory platform flag
 	// (ADR-20261218143724 §2). Nil leaves the directory off.
-	DirectoryReleased  DirectoryReleasedFunc
-	taskDeliveryMu     sync.Mutex
-	taskCallbackCursor string
+	DirectoryReleased DirectoryReleasedFunc
+	// MissionChannelReleased decides the agent_mission_channel platform
+	// flag (ADR-20261218143724 §4). Nil leaves the channel off.
+	MissionChannelReleased MissionsReleasedFunc
+	taskDeliveryMu         sync.Mutex
+	taskCallbackCursor     string
 	// GitHubSubscriptions holds gregale_github_subscribe's subscriptions
 	// (github_subscribe_tool.go); nil leaves the tool unavailable.
 	GitHubSubscriptions GitHubSubscriptionStore

@@ -14020,6 +14020,15 @@ const (
 	AgentMissionSpendBatch          = 32
 	AgentMissionAITagKey            = "mission"
 
+	// Mission channel (ADR-20261218143724 §4). A post's body is bounded
+	// after RAP text escaping, so one post always fits a 4 KiB tool result.
+	AgentMissionTopicsMax     = 32
+	AgentMissionPostsMax      = 10000
+	AgentMissionPostBodyBytes = 2048
+	AgentMissionPostArtifacts = 4
+	AgentMissionPostsPageSize = 10
+	AgentMissionWakeupBatch   = 64
+
 	// Agent cards and the directory (ADR-20261218143724 §2, slice 2). A card
 	// is declared under agent.card in gregale.yaml and served from the app's
 	// live production release. gregale_find_agent pages summaries small

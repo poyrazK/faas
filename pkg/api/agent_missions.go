@@ -5,6 +5,7 @@ package api
 // routes stay out of the public OpenAPI spec, like the other agent routes.
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"strconv"
 	"time"
@@ -121,6 +122,41 @@ func (c *Client) ListAgentMissionEvents(ctx context.Context, id string, after in
 		path += "?after=" + strconv.FormatInt(after, 10)
 	}
 	var out AgentMissionEventList
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// AgentMissionPost is one post on a mission's channel
+// (ADR-20261218143724 §4). Its body is untrusted agent output.
+type AgentMissionPost struct {
+	Seq       int64           `json:"seq"`
+	Topic     string          `json:"topic"`
+	App       string          `json:"app"`
+	Thread    string          `json:"thread_id"`
+	Body      json.RawMessage `json:"body"`
+	Artifacts []string        `json:"artifacts,omitempty"`
+	At        time.Time       `json:"at"`
+}
+
+// AgentMissionPostList is a page of a mission's posts; NextAfter
+// continues it.
+type AgentMissionPostList struct {
+	Posts     []AgentMissionPost `json:"posts"`
+	NextAfter int64              `json:"next_after,omitempty"`
+}
+
+func (c *Client) ListAgentMissionPosts(ctx context.Context, id, topic string, after int64) (AgentMissionPostList, error) {
+	q := url.Values{}
+	if topic != "" {
+		q.Set("topic", topic)
+	}
+	if after > 0 {
+		q.Set("after", strconv.FormatInt(after, 10))
+	}
+	path := "/v1/agent-missions/" + url.PathEscape(id) + "/posts"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	var out AgentMissionPostList
 	return out, c.do(ctx, "GET", path, nil, &out)
 }
 

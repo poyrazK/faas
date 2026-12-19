@@ -1291,7 +1291,51 @@ CREATE TABLE agent_missions (
     created_at timestamptz NOT NULL,
     deadline_at timestamptz NOT NULL,
     finished_at timestamptz,
+    posts integer NOT NULL DEFAULT 0,
+    topics integer NOT NULL DEFAULT 0,
     UNIQUE (root_endpoint, root_thread)
+);
+
+CREATE TABLE agent_mission_topics (
+    mission_id uuid NOT NULL,
+    name text NOT NULL,
+    audience text NOT NULL,
+    last_seq bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (mission_id, name)
+);
+
+CREATE TABLE agent_mission_posts (
+    mission_id uuid NOT NULL,
+    seq bigint NOT NULL,
+    topic text NOT NULL,
+    app text NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    call_id text NOT NULL,
+    body jsonb NOT NULL,
+    artifacts text[] NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (mission_id, seq),
+    UNIQUE (endpoint_id, thread_id, call_id)
+);
+
+CREATE TABLE agent_mission_subscriptions (
+    mission_id uuid NOT NULL,
+    topic text NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    account_id uuid NOT NULL,
+    issuer_org text NOT NULL DEFAULT '',
+    issuer_account text NOT NULL DEFAULT '',
+    issuer_revision bigint NOT NULL DEFAULT 0,
+    issued_at timestamptz NOT NULL,
+    tool_call_id text NOT NULL,
+    notified_seq bigint NOT NULL DEFAULT 0,
+    due_seq bigint NOT NULL DEFAULT 0,
+    next_attempt_at timestamptz,
+    created_at timestamptz NOT NULL,
+    PRIMARY KEY (mission_id, topic, endpoint_id, thread_id)
 );
 
 CREATE TABLE agent_mission_threads (

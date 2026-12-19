@@ -203,6 +203,9 @@ func (h *Handler) toolset() rapToolset {
 	if h.directoryStore() != nil {
 		manifest.Tools = append(manifest.Tools, directoryTools()...)
 	}
+	if h.missionChannelStore() != nil {
+		manifest.Tools = append(manifest.Tools, missionChannelTools()...)
+	}
 	return manifest
 }
 
@@ -296,6 +299,8 @@ func (h *Handler) toolHandler(operation string) toolHandler {
 		return h.missionTool
 	case toolFindAgent:
 		return h.findAgentTool
+	case toolMissionPost, toolMissionRead, toolMissionSubscribe:
+		return h.missionChannelTool
 	case toolRemember, toolRecall, toolListMemories, toolSearchMemory, toolForget:
 		return h.memoryTool
 	case toolCreatePool, toolGetPool, toolScalePool, toolPausePool, toolDeletePool:

@@ -66,6 +66,14 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		}
 		return s.platformFlagFor(platformflags.AgentDirectory, appFlagSubject(acct, app))
 	}
+	// ADR-20261218143724 §4: the mission channel has its own flag.
+	h.MissionChannelReleased = func(ctx context.Context, acct state.Account, appID string) bool {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != acct.ID {
+			return false
+		}
+		return s.platformFlagFor(platformflags.AgentMissionChannel, appFlagSubject(acct, app))
+	}
 	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep

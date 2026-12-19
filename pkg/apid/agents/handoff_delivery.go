@@ -56,6 +56,9 @@ func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 		if err := h.CancelMissionWork(ctx); err != nil {
 			h.warn("cancel mission work", "err", err)
 		}
+		if err := h.deliverMissionWakeups(ctx); err != nil {
+			h.warn("deliver mission wake-ups", "err", err)
+		}
 	}
 	batch, err := store.ClaimHandoffs(ctx, h.now(), runCallbackBatch)
 	if err != nil {

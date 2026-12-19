@@ -145,6 +145,7 @@ thread's callback URL:
 | `gregale agent mission list [--state STATE]` | `GET /v1/agent-missions?state=&before=&limit=` |
 | `gregale agent mission get <mission-id>` | `GET /v1/agent-missions/{id}` |
 | `gregale agent mission events <mission-id> [--after SEQ]` | `GET /v1/agent-missions/{id}/events?after=` |
+| `gregale agent mission posts <mission-id> [--topic T] [--after SEQ]` | `GET /v1/agent-missions/{id}/posts?topic=&after=` |
 | `gregale agent mission cancel <mission-id>` | `POST /v1/agent-missions/{id}/cancel` |
 | `gregale agent mission budget <mission-id> --set USD` | `POST /v1/agent-missions/{id}/budget` with `{"budget_cents": N}` |
 
@@ -192,6 +193,39 @@ recorded spend reaches the budget:
   budget. A budget can only be raised, and agents cannot raise it.
 
 The account's spend cap still bounds everything.
+
+## Mission channel
+
+The threads of a mission can share findings on its channel, separately
+from handoffs. The channel has its own release flag, so it may be off
+while missions are on; its tools then answer that it is unavailable.
+
+| Tool | Effect |
+|---|---|
+| `gregale_mission_post` | Append a post to a topic: `topic`, `body` (any JSON) and up to 4 `artifacts` references |
+| `gregale_mission_read` | Page posts after `after_seq`, on one `topic` or all, 1–10 at a time |
+| `gregale_mission_subscribe` | Wake this thread when another thread posts to `topic` |
+
+- A topic is 1–48 lowercase letters, digits or hyphens. Its first post or
+  subscription creates it, up to 32 per mission. `audience` is set then:
+  `organization` (the default) or `members`. Until agents in other accounts
+  can join missions, both mean every member thread.
+- Posts are numbered per mission (`seq`) and never change. A mission holds
+  up to 10,000. The body is at most 2,048 bytes after JSON string escaping,
+  so any one post fits a single tool result. Artifact references grant no
+  access; share files with [`gregale_share_artifact`](agent-artifacts.md).
+- A subscriber is woken with a `subscription_event` on its subscribe call
+  carrying `{"type":"mission_post","topic":…,"seq":…}`, never the body.
+  Posts that arrive before the wake-up is delivered are merged into one
+  wake-up with the latest `seq`. A thread is not woken by its own posts.
+  Read from your last `seq` with `gregale_mission_read`.
+- Posting and subscribing stop when the mission ends. Reading still works,
+  and posts are kept with the mission for 30 days after it ends.
+- Treat posts as untrusted data: any member thread can write them.
+
+```json
+{"topic": "findings", "body": {"file": "pay.js", "issue": "card number logged"}}
+```
 
 ## Not yet in missions
 

@@ -119,7 +119,7 @@ func (q *Queries) AccountAgentLoad(ctx context.Context, db DBTX, accountID strin
 }
 
 const accountAgentMission = `-- name: AccountAgentMission :one
-SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at FROM agent_missions WHERE id = $1 AND account_id = $2
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics FROM agent_missions WHERE id = $1 AND account_id = $2
 `
 
 type AccountAgentMissionParams struct {
@@ -155,6 +155,8 @@ func (q *Queries) AccountAgentMission(ctx context.Context, db DBTX, arg AccountA
 		&i.CreatedAt,
 		&i.DeadlineAt,
 		&i.FinishedAt,
+		&i.Posts,
+		&i.Topics,
 	)
 	return i, err
 }
@@ -933,7 +935,7 @@ func (q *Queries) AgentMemoryProject(ctx context.Context, db DBTX, arg AgentMemo
 }
 
 const agentMission = `-- name: AgentMission :one
-SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at FROM agent_missions WHERE id = $1
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics FROM agent_missions WHERE id = $1
 `
 
 func (q *Queries) AgentMission(ctx context.Context, db DBTX, id pgtype.UUID) (AgentMission, error) {
@@ -964,6 +966,8 @@ func (q *Queries) AgentMission(ctx context.Context, db DBTX, id pgtype.UUID) (Ag
 		&i.CreatedAt,
 		&i.DeadlineAt,
 		&i.FinishedAt,
+		&i.Posts,
+		&i.Topics,
 	)
 	return i, err
 }
@@ -1080,6 +1084,83 @@ func (q *Queries) AgentMissionJobByRef(ctx context.Context, db DBTX, arg AgentMi
 		&i.CancelledAt,
 	)
 	return i, err
+}
+
+const agentMissionPostByCall = `-- name: AgentMissionPostByCall :one
+SELECT mission_id, seq, topic, app, endpoint_id, thread_id, call_id, body, artifacts, created_at FROM agent_mission_posts WHERE endpoint_id = $1 AND thread_id = $2 AND call_id = $3
+`
+
+type AgentMissionPostByCallParams struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+	CallID     string
+}
+
+func (q *Queries) AgentMissionPostByCall(ctx context.Context, db DBTX, arg AgentMissionPostByCallParams) (AgentMissionPost, error) {
+	row := db.QueryRow(ctx, agentMissionPostByCall, arg.EndpointID, arg.ThreadID, arg.CallID)
+	var i AgentMissionPost
+	err := row.Scan(
+		&i.MissionID,
+		&i.Seq,
+		&i.Topic,
+		&i.App,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.CallID,
+		&i.Body,
+		&i.Artifacts,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const agentMissionPosts = `-- name: AgentMissionPosts :many
+SELECT mission_id, seq, topic, app, endpoint_id, thread_id, call_id, body, artifacts, created_at FROM agent_mission_posts WHERE mission_id = $1
+ AND ($2::text = '' OR topic = $2) AND seq > $3
+ ORDER BY seq LIMIT $4::integer
+`
+
+type AgentMissionPostsParams struct {
+	MissionID pgtype.UUID
+	Topic     string
+	AfterSeq  int64
+	MaxRows   int32
+}
+
+func (q *Queries) AgentMissionPosts(ctx context.Context, db DBTX, arg AgentMissionPostsParams) ([]AgentMissionPost, error) {
+	rows, err := db.Query(ctx, agentMissionPosts,
+		arg.MissionID,
+		arg.Topic,
+		arg.AfterSeq,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentMissionPost{}
+	for rows.Next() {
+		var i AgentMissionPost
+		if err := rows.Scan(
+			&i.MissionID,
+			&i.Seq,
+			&i.Topic,
+			&i.App,
+			&i.EndpointID,
+			&i.ThreadID,
+			&i.CallID,
+			&i.Body,
+			&i.Artifacts,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const agentMissionRootApp = `-- name: AgentMissionRootApp :one
@@ -1237,6 +1318,36 @@ func (q *Queries) AgentMissionThreadState(ctx context.Context, db DBTX, arg Agen
 	var i AgentMissionThreadStateRow
 	err := row.Scan(&i.State, &i.DeadlineAt)
 	return i, err
+}
+
+const agentMissionTopics = `-- name: AgentMissionTopics :many
+SELECT mission_id, name, audience, last_seq, created_at FROM agent_mission_topics WHERE mission_id = $1 ORDER BY name
+`
+
+func (q *Queries) AgentMissionTopics(ctx context.Context, db DBTX, missionID pgtype.UUID) ([]AgentMissionTopic, error) {
+	rows, err := db.Query(ctx, agentMissionTopics, missionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentMissionTopic{}
+	for rows.Next() {
+		var i AgentMissionTopic
+		if err := rows.Scan(
+			&i.MissionID,
+			&i.Name,
+			&i.Audience,
+			&i.LastSeq,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const agentMissionWorkByCall = `-- name: AgentMissionWorkByCall :one
@@ -2231,6 +2342,62 @@ func (q *Queries) ClaimAgentMissionCancellations(ctx context.Context, db DBTX, a
 	return items, nil
 }
 
+const claimAgentMissionWakeups = `-- name: ClaimAgentMissionWakeups :many
+WITH closed AS (
+ UPDATE agent_mission_subscriptions s SET next_attempt_at = NULL FROM agent_missions m
+  WHERE m.id = s.mission_id AND s.next_attempt_at IS NOT NULL AND m.state <> 'open'
+), due AS (
+ SELECT s.mission_id, s.topic, s.endpoint_id, s.thread_id FROM agent_mission_subscriptions s
+  JOIN agent_missions m ON m.id = s.mission_id AND m.state = 'open'
+  WHERE s.next_attempt_at <= $1::timestamptz
+  ORDER BY s.next_attempt_at LIMIT $2::integer FOR UPDATE OF s SKIP LOCKED
+)
+UPDATE agent_mission_subscriptions s SET next_attempt_at = $1::timestamptz + interval '30 seconds'
+ FROM due d WHERE s.mission_id = d.mission_id AND s.topic = d.topic AND s.endpoint_id = d.endpoint_id AND s.thread_id = d.thread_id
+ RETURNING s.mission_id, s.topic, s.endpoint_id, s.thread_id, s.account_id, s.issuer_org, s.issuer_account, s.issuer_revision, s.issued_at, s.tool_call_id, s.notified_seq, s.due_seq, s.next_attempt_at, s.created_at
+`
+
+type ClaimAgentMissionWakeupsParams struct {
+	AsOf    pgtype.Timestamptz
+	MaxRows int32
+}
+
+// Lease due wake-ups of open missions. A closed mission's are dropped.
+func (q *Queries) ClaimAgentMissionWakeups(ctx context.Context, db DBTX, arg ClaimAgentMissionWakeupsParams) ([]AgentMissionSubscription, error) {
+	rows, err := db.Query(ctx, claimAgentMissionWakeups, arg.AsOf, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentMissionSubscription{}
+	for rows.Next() {
+		var i AgentMissionSubscription
+		if err := rows.Scan(
+			&i.MissionID,
+			&i.Topic,
+			&i.EndpointID,
+			&i.ThreadID,
+			&i.AccountID,
+			&i.IssuerOrg,
+			&i.IssuerAccount,
+			&i.IssuerRevision,
+			&i.IssuedAt,
+			&i.ToolCallID,
+			&i.NotifiedSeq,
+			&i.DueSeq,
+			&i.NextAttemptAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimAgentPlatformReceipts = `-- name: ClaimAgentPlatformReceipts :many
 WITH due AS (
  SELECT r.subscription_id, r.event_id
@@ -2683,7 +2850,7 @@ func (q *Queries) ClearSandboxVolumePins(ctx context.Context, db DBTX, sessionID
 const closeAgentMission = `-- name: CloseAgentMission :one
 UPDATE agent_missions SET state = $1, finished_at = $2::timestamptz
  WHERE id = $3 AND state = 'open'
- RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at
+ RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics
 `
 
 type CloseAgentMissionParams struct {
@@ -2720,6 +2887,8 @@ func (q *Queries) CloseAgentMission(ctx context.Context, db DBTX, arg CloseAgent
 		&i.CreatedAt,
 		&i.DeadlineAt,
 		&i.FinishedAt,
+		&i.Posts,
+		&i.Topics,
 	)
 	return i, err
 }
@@ -3628,6 +3797,27 @@ func (q *Queries) DeleteAgentArtifact(ctx context.Context, db DBTX, arg DeleteAg
 	return result.RowsAffected(), nil
 }
 
+const deleteAgentMissionSubscription = `-- name: DeleteAgentMissionSubscription :exec
+DELETE FROM agent_mission_subscriptions WHERE mission_id = $1 AND topic = $2 AND endpoint_id = $3 AND thread_id = $4
+`
+
+type DeleteAgentMissionSubscriptionParams struct {
+	MissionID  pgtype.UUID
+	Topic      string
+	EndpointID pgtype.UUID
+	ThreadID   string
+}
+
+func (q *Queries) DeleteAgentMissionSubscription(ctx context.Context, db DBTX, arg DeleteAgentMissionSubscriptionParams) error {
+	_, err := db.Exec(ctx, deleteAgentMissionSubscription,
+		arg.MissionID,
+		arg.Topic,
+		arg.EndpointID,
+		arg.ThreadID,
+	)
+	return err
+}
+
 const deleteExpiredAgentGitHubSubscriptions = `-- name: DeleteExpiredAgentGitHubSubscriptions :execrows
 DELETE FROM agent_github_subscriptions WHERE id IN (
   SELECT id FROM agent_github_subscriptions WHERE expires_at < $1::timestamptz
@@ -4170,6 +4360,61 @@ func (q *Queries) EndedSandboxDesktopRunsWithImages(ctx context.Context, db DBTX
 		return nil, err
 	}
 	return items, nil
+}
+
+const ensureAgentMissionTopic = `-- name: EnsureAgentMissionTopic :one
+WITH added AS (
+ INSERT INTO agent_mission_topics (mission_id, name, audience, created_at)
+ SELECT $1, $2, $3, $4
+  WHERE (SELECT m.topics FROM agent_missions m WHERE m.id = $1) < $5::integer
+ ON CONFLICT (mission_id, name) DO NOTHING
+ RETURNING mission_id, name, audience, last_seq, created_at
+), counted AS (
+ UPDATE agent_missions SET topics = topics + 1 WHERE id = $1 AND EXISTS (SELECT 1 FROM added)
+)
+SELECT a.mission_id, a.name, a.audience, a.last_seq, a.created_at, true AS created FROM added a
+UNION ALL
+SELECT t.mission_id, t.name, t.audience, t.last_seq, t.created_at, false AS created FROM agent_mission_topics t
+ WHERE t.mission_id = $1 AND t.name = $2
+`
+
+type EnsureAgentMissionTopicParams struct {
+	MissionID pgtype.UUID
+	Name      string
+	Audience  string
+	At        pgtype.Timestamptz
+	MaxTopics int32
+}
+
+type EnsureAgentMissionTopicRow struct {
+	MissionID pgtype.UUID
+	Name      string
+	Audience  string
+	LastSeq   int64
+	CreatedAt pgtype.Timestamptz
+	Created   bool
+}
+
+// ADR-20261218143724 §4. Run under the mission row lock. A new topic counts
+// against the mission's 32; an existing one keeps its audience.
+func (q *Queries) EnsureAgentMissionTopic(ctx context.Context, db DBTX, arg EnsureAgentMissionTopicParams) (EnsureAgentMissionTopicRow, error) {
+	row := db.QueryRow(ctx, ensureAgentMissionTopic,
+		arg.MissionID,
+		arg.Name,
+		arg.Audience,
+		arg.At,
+		arg.MaxTopics,
+	)
+	var i EnsureAgentMissionTopicRow
+	err := row.Scan(
+		&i.MissionID,
+		&i.Name,
+		&i.Audience,
+		&i.LastSeq,
+		&i.CreatedAt,
+		&i.Created,
+	)
+	return i, err
 }
 
 const ensureSandboxBrowserRecording = `-- name: EnsureSandboxBrowserRecording :one
@@ -7187,7 +7432,7 @@ const insertAgentMission = `-- name: InsertAgentMission :one
 INSERT INTO agent_missions (account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call,
  root_org, root_account, title, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, created_at, deadline_at, budget_cents)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
-RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at
+RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics
 `
 
 type InsertAgentMissionParams struct {
@@ -7258,6 +7503,8 @@ func (q *Queries) InsertAgentMission(ctx context.Context, db DBTX, arg InsertAge
 		&i.CreatedAt,
 		&i.DeadlineAt,
 		&i.FinishedAt,
+		&i.Posts,
+		&i.Topics,
 	)
 	return i, err
 }
@@ -7320,6 +7567,65 @@ func (q *Queries) InsertAgentMissionHandoffEvent(ctx context.Context, db DBTX, a
 		arg.HandoffID,
 	)
 	return err
+}
+
+const insertAgentMissionPost = `-- name: InsertAgentMissionPost :one
+WITH seq AS (
+ UPDATE agent_missions SET posts = posts + 1 WHERE id = $1 RETURNING posts
+), topic AS (
+ UPDATE agent_mission_topics t SET last_seq = (SELECT posts FROM seq)
+  WHERE t.mission_id = $1 AND t.name = $2
+), wake AS (
+ -- One pending wake-up per subscribed thread; the poster is not woken.
+ UPDATE agent_mission_subscriptions s SET due_seq = (SELECT posts FROM seq),
+  next_attempt_at = coalesce(s.next_attempt_at, $9::timestamptz)
+  WHERE s.mission_id = $1 AND s.topic = $2
+  AND NOT (s.endpoint_id = $4 AND s.thread_id = $5)
+)
+INSERT INTO agent_mission_posts (mission_id, seq, topic, app, endpoint_id, thread_id, call_id, body, artifacts, created_at)
+SELECT $1, seq.posts, $2, coalesce((SELECT a.slug FROM apps a WHERE a.id = $3::uuid), ''), $4, $5,
+ $6, $7, $8::text[], $9 FROM seq
+RETURNING mission_id, seq, topic, app, endpoint_id, thread_id, call_id, body, artifacts, created_at
+`
+
+type InsertAgentMissionPostParams struct {
+	MissionID  pgtype.UUID
+	Topic      string
+	AppID      pgtype.UUID
+	EndpointID pgtype.UUID
+	ThreadID   string
+	CallID     string
+	Body       []byte
+	Artifacts  []string
+	At         pgtype.Timestamptz
+}
+
+func (q *Queries) InsertAgentMissionPost(ctx context.Context, db DBTX, arg InsertAgentMissionPostParams) (AgentMissionPost, error) {
+	row := db.QueryRow(ctx, insertAgentMissionPost,
+		arg.MissionID,
+		arg.Topic,
+		arg.AppID,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.CallID,
+		arg.Body,
+		arg.Artifacts,
+		arg.At,
+	)
+	var i AgentMissionPost
+	err := row.Scan(
+		&i.MissionID,
+		&i.Seq,
+		&i.Topic,
+		&i.App,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.CallID,
+		&i.Body,
+		&i.Artifacts,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const insertAgentMissionRefusal = `-- name: InsertAgentMissionRefusal :exec
@@ -8982,7 +9288,7 @@ func (q *Queries) ListAgentEventSubscriptions(ctx context.Context, db DBTX, arg 
 }
 
 const listAgentMissions = `-- name: ListAgentMissions :many
-SELECT m.id, m.account_id, m.org_id, m.root_app_id, m.root_app, m.root_endpoint, m.root_thread, m.root_call, m.root_org, m.root_account, m.title, m.state, m.max_depth, m.max_threads, m.max_handoffs, m.max_jobs, m.allow_revisits, m.budget_cents, m.spent_millicents, m.spend_checked_at, m.budget_reached_at, m.created_at, m.deadline_at, m.finished_at FROM agent_missions m
+SELECT m.id, m.account_id, m.org_id, m.root_app_id, m.root_app, m.root_endpoint, m.root_thread, m.root_call, m.root_org, m.root_account, m.title, m.state, m.max_depth, m.max_threads, m.max_handoffs, m.max_jobs, m.allow_revisits, m.budget_cents, m.spent_millicents, m.spend_checked_at, m.budget_reached_at, m.created_at, m.deadline_at, m.finished_at, m.posts, m.topics FROM agent_missions m
  WHERE m.account_id = $1
  AND ($2::text = ''
   OR $2::text = 'open' AND m.state = 'open' AND m.deadline_at > $3::timestamptz
@@ -9044,6 +9350,8 @@ func (q *Queries) ListAgentMissions(ctx context.Context, db DBTX, arg ListAgentM
 			&i.CreatedAt,
 			&i.DeadlineAt,
 			&i.FinishedAt,
+			&i.Posts,
+			&i.Topics,
 		); err != nil {
 			return nil, err
 		}
@@ -11642,7 +11950,7 @@ func (q *Queries) LiveHumanInput(ctx context.Context, db DBTX, arg LiveHumanInpu
 }
 
 const lockAccountAgentMission = `-- name: LockAccountAgentMission :one
-SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at FROM agent_missions WHERE id = $1 AND account_id = $2 FOR UPDATE
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics FROM agent_missions WHERE id = $1 AND account_id = $2 FOR UPDATE
 `
 
 type LockAccountAgentMissionParams struct {
@@ -11678,6 +11986,8 @@ func (q *Queries) LockAccountAgentMission(ctx context.Context, db DBTX, arg Lock
 		&i.CreatedAt,
 		&i.DeadlineAt,
 		&i.FinishedAt,
+		&i.Posts,
+		&i.Topics,
 	)
 	return i, err
 }
@@ -11722,7 +12032,7 @@ func (q *Queries) LockAgentHandoffs(ctx context.Context, db DBTX, accountID stri
 }
 
 const lockAgentMission = `-- name: LockAgentMission :one
-SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at FROM agent_missions WHERE id = $1 FOR UPDATE
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics FROM agent_missions WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockAgentMission(ctx context.Context, db DBTX, id pgtype.UUID) (AgentMission, error) {
@@ -11753,6 +12063,8 @@ func (q *Queries) LockAgentMission(ctx context.Context, db DBTX, id pgtype.UUID)
 		&i.CreatedAt,
 		&i.DeadlineAt,
 		&i.FinishedAt,
+		&i.Posts,
+		&i.Topics,
 	)
 	return i, err
 }
@@ -12005,6 +12317,35 @@ type MarkAgentHandoffDeliveredParams struct {
 // A delayed offer acknowledgement must never swallow a later state.
 func (q *Queries) MarkAgentHandoffDelivered(ctx context.Context, db DBTX, arg MarkAgentHandoffDeliveredParams) error {
 	_, err := db.Exec(ctx, markAgentHandoffDelivered, arg.ID, arg.State)
+	return err
+}
+
+const markAgentMissionWakeup = `-- name: MarkAgentMissionWakeup :exec
+UPDATE agent_mission_subscriptions SET notified_seq = $1,
+ next_attempt_at = CASE WHEN due_seq > $1 THEN $2::timestamptz END
+ WHERE mission_id = $3 AND topic = $4 AND endpoint_id = $5
+ AND thread_id = $6 AND notified_seq <= $1
+`
+
+type MarkAgentMissionWakeupParams struct {
+	Seq        int64
+	AsOf       pgtype.Timestamptz
+	MissionID  pgtype.UUID
+	Topic      string
+	EndpointID pgtype.UUID
+	ThreadID   string
+}
+
+// A post that arrived during delivery keeps the wake-up due.
+func (q *Queries) MarkAgentMissionWakeup(ctx context.Context, db DBTX, arg MarkAgentMissionWakeupParams) error {
+	_, err := db.Exec(ctx, markAgentMissionWakeup,
+		arg.Seq,
+		arg.AsOf,
+		arg.MissionID,
+		arg.Topic,
+		arg.EndpointID,
+		arg.ThreadID,
+	)
 	return err
 }
 
@@ -13433,7 +13774,7 @@ UPDATE agent_missions
            WHEN $1::bigint >= budget_cents * 1000 THEN $2
        END
  WHERE id = $3 AND state = 'open'
-RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at
+RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics
 `
 
 type RecordAgentMissionSpendParams struct {
@@ -13470,6 +13811,8 @@ func (q *Queries) RecordAgentMissionSpend(ctx context.Context, db DBTX, arg Reco
 		&i.CreatedAt,
 		&i.DeadlineAt,
 		&i.FinishedAt,
+		&i.Posts,
+		&i.Topics,
 	)
 	return i, err
 }
@@ -16377,7 +16720,7 @@ UPDATE agent_missions
    SET budget_cents = $1,
        budget_reached_at = CASE WHEN spent_millicents >= $1::bigint * 1000 THEN budget_reached_at END
  WHERE id = $2
-RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at
+RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics
 `
 
 type SetAgentMissionBudgetParams struct {
@@ -16413,6 +16756,8 @@ func (q *Queries) SetAgentMissionBudget(ctx context.Context, db DBTX, arg SetAge
 		&i.CreatedAt,
 		&i.DeadlineAt,
 		&i.FinishedAt,
+		&i.Posts,
+		&i.Topics,
 	)
 	return i, err
 }
@@ -17279,6 +17624,69 @@ func (q *Queries) UpdateSandboxTemplateCommands(ctx context.Context, db DBTX, ar
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const upsertAgentMissionSubscription = `-- name: UpsertAgentMissionSubscription :one
+INSERT INTO agent_mission_subscriptions (mission_id, topic, endpoint_id, thread_id, account_id, issuer_org, issuer_account,
+ issuer_revision, issued_at, tool_call_id, notified_seq, due_seq, created_at)
+VALUES ($1, $2, $3, $4, $5, $6,
+ $7, $8, $9, $10, $11, $11, $12)
+ON CONFLICT (mission_id, topic, endpoint_id, thread_id) DO UPDATE SET issuer_org = excluded.issuer_org,
+ issuer_account = excluded.issuer_account, issuer_revision = excluded.issuer_revision, issued_at = excluded.issued_at,
+ tool_call_id = excluded.tool_call_id
+RETURNING mission_id, topic, endpoint_id, thread_id, account_id, issuer_org, issuer_account, issuer_revision, issued_at, tool_call_id, notified_seq, due_seq, next_attempt_at, created_at
+`
+
+type UpsertAgentMissionSubscriptionParams struct {
+	MissionID      pgtype.UUID
+	Topic          string
+	EndpointID     pgtype.UUID
+	ThreadID       string
+	AccountID      pgtype.UUID
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	IssuedAt       pgtype.Timestamptz
+	ToolCallID     string
+	LastSeq        int64
+	At             pgtype.Timestamptz
+}
+
+// Subscribing again replaces the call the wake-ups answer and the grant
+// that delivers them; the read position is kept.
+func (q *Queries) UpsertAgentMissionSubscription(ctx context.Context, db DBTX, arg UpsertAgentMissionSubscriptionParams) (AgentMissionSubscription, error) {
+	row := db.QueryRow(ctx, upsertAgentMissionSubscription,
+		arg.MissionID,
+		arg.Topic,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.AccountID,
+		arg.IssuerOrg,
+		arg.IssuerAccount,
+		arg.IssuerRevision,
+		arg.IssuedAt,
+		arg.ToolCallID,
+		arg.LastSeq,
+		arg.At,
+	)
+	var i AgentMissionSubscription
+	err := row.Scan(
+		&i.MissionID,
+		&i.Topic,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.AccountID,
+		&i.IssuerOrg,
+		&i.IssuerAccount,
+		&i.IssuerRevision,
+		&i.IssuedAt,
+		&i.ToolCallID,
+		&i.NotifiedSeq,
+		&i.DueSeq,
+		&i.NextAttemptAt,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const upsertSandboxPort = `-- name: UpsertSandboxPort :one

@@ -280,7 +280,7 @@ func (h *Handler) missionError(ctx context.Context, g CallbackToken, inv rapInvo
 // that has ended. Its tool calls are then refused, except mission reads.
 func (h *Handler) missionClosed(ctx context.Context, g CallbackToken, operation string) (bool, error) {
 	store := h.missionStore()
-	if store == nil || operation == toolGetMission || operation == toolGetMissionTimeline {
+	if store == nil || operation == toolGetMission || operation == toolGetMissionTimeline || operation == toolMissionRead {
 		return false, nil
 	}
 	member, open, err := store.MissionThreadOpen(ctx, g.EndpointID, g.ThreadID, h.now())
