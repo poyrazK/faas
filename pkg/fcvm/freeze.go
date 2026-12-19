@@ -209,6 +209,33 @@ func (m *Manager) Freeze(ctx context.Context, instance string, opts FreezeOption
 	return rep, nil
 }
 
+// CompressFrozen compresses a frozen instance's memory into memory-only swap
+// and reports whether it was frozen; a running instance is left alone, where
+// Freeze with Reclaim would pause it. vmmd uses it for sandbox sessions
+// frozen while the node had memory to spare (ADR-20261205174347 amendment
+// 3). It fails with ErrCompressUnavailable on a host whose swap is not
+// memory-only, and with ErrInstanceBusy while another operation holds the
+// instance.
+func (m *Manager) CompressFrozen(ctx context.Context, instance string) (FreezeReport, bool, error) {
+	f, ok := m.vmm.(vmFreezer)
+	if !ok {
+		return FreezeReport{}, false, fmt.Errorf("compress %s: VMM cannot freeze", instance)
+	}
+	_, inst, flight, err := m.registerLiveInstanceFlight(ctx, instance)
+	if err != nil {
+		return FreezeReport{}, false, fmt.Errorf("compress %s: %w", instance, err)
+	}
+	defer m.finishInstanceFlight(instance, flight)
+	if !m.isFrozen(inst) {
+		return FreezeReport{}, false, nil
+	}
+	rep, err := m.compressFrozen(f, inst)
+	if err != nil {
+		return rep, true, fmt.Errorf("compress %s: %w", instance, err)
+	}
+	return rep, true, nil
+}
+
 // SqueezeRunning squeezes a running instance's balloon (ADR-20261205174347
 // §5.1): a sandbox session with a call in flight never reaches its idle
 // freeze, so vmmd squeezes it on a timer. A frozen instance is left alone;

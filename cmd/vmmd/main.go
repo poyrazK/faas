@@ -2274,6 +2274,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		WithAgentRuns(strings.TrimSpace(os.Getenv("FAAS_VMMD_AGENT_RUNS")) == "1").
 		// ADR-20261205174347 §5: squeeze and compress idle sandbox sessions.
 		WithSandboxFreezeReclaim(cfg.SandboxFreezeReclaim).
+		WithSandboxReclaimWatermark(cfg.SandboxReclaimWatermarkPercent, cfg.ComputeNode.AdmissionCeilingMB).
 		WithSandboxAdoption(cfg.AdoptRunningVMs && cfg.AdoptSandboxSessions).
 		// ADR-20261027090013 step 7: sandbox workspaces persist to, and
 		// sessions start from, this node's artifact store.

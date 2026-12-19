@@ -190,3 +190,38 @@ func TestCompressFrozenInstance(t *testing.T) {
 		t.Fatalf("compress without memory-only swap = %v, want ErrCompressUnavailable", err)
 	}
 }
+
+// CompressFrozen compresses a frozen instance and leaves a running one
+// running: unlike Freeze with Reclaim, it never pauses.
+func TestCompressFrozenLeavesARunningInstanceAlone(t *testing.T) {
+	m, v := newSwappingManager(t, true)
+	rep, frozen, err := m.CompressFrozen(t.Context(), "f")
+	if err != nil || frozen || rep != (FreezeReport{}) {
+		t.Fatalf("CompressFrozen of a running instance = %+v, %v, %v; want nothing done", rep, frozen, err)
+	}
+	if calls := v.callList(); len(calls) != 0 {
+		t.Fatalf("VMM calls on a running instance = %v, want none", calls)
+	}
+	if isFrozen, _ := m.FrozenState("f"); isFrozen {
+		t.Fatal("CompressFrozen froze a running instance")
+	}
+
+	if _, err := m.Freeze(t.Context(), "f", FreezeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	rep, frozen, err = m.CompressFrozen(t.Context(), "f")
+	if err != nil || !frozen || rep.BeforeBytes != 200<<20 || rep.AfterBytes != 60<<20 {
+		t.Fatalf("CompressFrozen of a frozen instance = %+v, %v, %v", rep, frozen, err)
+	}
+	if calls := v.callList(); !slices.Equal(calls, []string{"pause:f", "reclaim:f"}) {
+		t.Fatalf("VMM calls = %v, want the freeze's pause then one reclaim", calls)
+	}
+
+	m2, _ := newSwappingManager(t, false)
+	if _, err := m2.Freeze(t.Context(), "f", FreezeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m2.CompressFrozen(t.Context(), "f"); !errors.Is(err, ErrCompressUnavailable) {
+		t.Fatalf("CompressFrozen without memory-only swap = %v, want ErrCompressUnavailable", err)
+	}
+}

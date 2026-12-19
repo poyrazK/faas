@@ -14095,6 +14095,14 @@ const (
 	// it runs. On bhs-3 a squeeze right after a build took a session from
 	// 547 to 163 MB, and the next build ran 787 ms against ~630 ms.
 	SandboxRunningSqueezeSec = 120
+	// SandboxReclaimWatermarkPercentMax bounds vmmd's
+	// FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT (ADR-20261205174347 amendment
+	// 3): with a watermark set, sandbox sessions are squeezed and compressed
+	// only while the tenant slice's charged memory is at least that share
+	// of the node's admission ceiling. Above 80 the reclaim would start
+	// after schedd's SandboxThawHeadroomPercent stop for new sessions
+	// (90%) had nearly been reached, leaving it no room to work.
+	SandboxReclaimWatermarkPercentMax = 80
 
 	// AgentdSandboxConcurrencyDefault is the sessions one agentd replica
 	// holds at once unless FAAS_AGENTD_SANDBOX_CONCURRENCY sets it, up to

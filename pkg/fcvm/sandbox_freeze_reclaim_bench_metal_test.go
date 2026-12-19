@@ -4,7 +4,8 @@
 // compression cost and return for a sandbox session that did work: the
 // freeze's duration and CPU, the memory the host holds afterwards, and how
 // long the first commands take after the thaw. It compares a plain pause with
-// the squeeze and reclaim, interleaved round by round on the same host, and
+// the squeeze and reclaim, and with a reclaim of anonymous memory only,
+// interleaved round by round on the same host, and
 // asserts nothing about the numbers. It runs only when
 // FAAS_TEST_SANDBOX_BENCH is set; the host needs memory-only zswap
 // (frozenSwapReady) for the reclaim to compress anything.
@@ -12,6 +13,7 @@ package fcvm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -77,7 +79,16 @@ cat /workspace/blob >/dev/null
 node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))'`
 
 	seq := 0
-	run := func(ramMB int, reclaim bool) freezeBenchRun {
+	// The modes compared: a plain pause, production's squeeze and reclaim,
+	// and a squeeze followed by a reclaim of anonymous memory only, which
+	// leaves the host's page cache of the session's drives in place.
+	const (
+		modePause = iota
+		modeReclaim
+		modeAnonOnly
+	)
+	modeNames := []string{"pause only", "squeeze+reclaim", "squeeze+anon"}
+	run := func(ramMB int, mode int) freezeBenchRun {
 		t.Helper()
 		seq++
 		// The squeeze reads balloon statistics, which only a sandbox session
@@ -105,12 +116,15 @@ node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))
 		r.beforeMB = sandboxChargeMB(t, scope)
 		vmCPU, hostCPU := cgroupCPUms(t, scope), processCPUms(t)
 		started := time.Now()
-		rep, err := m.Freeze(ctx, id, FreezeOptions{Squeeze: reclaim, Reclaim: reclaim})
+		rep, err := m.Freeze(ctx, id, FreezeOptions{Squeeze: mode != modePause, Reclaim: mode == modeReclaim})
 		if err != nil {
 			t.Fatalf("freeze: %v", err)
 		}
-		r.freezeMS = time.Since(started).Milliseconds()
 		r.squeezeMS, r.reclaimMS = rep.Squeeze.Took.Milliseconds(), rep.Reclaim.Milliseconds()
+		if mode == modeAnonOnly {
+			r.reclaimMS = reclaimAnonOnly(t, scope).Milliseconds()
+		}
+		r.freezeMS = time.Since(started).Milliseconds()
 		r.hostCPUms, r.vmFreezeCPUms = processCPUms(t)-hostCPU, cgroupCPUms(t, scope)-vmCPU
 		time.Sleep(2 * time.Second)
 		r.afterMB = sandboxChargeMB(t, scope)
@@ -137,19 +151,15 @@ node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))
 	}
 
 	for _, ramMB := range sizes {
-		results := map[bool][]freezeBenchRun{}
+		results := map[int][]freezeBenchRun{}
 		for range n {
-			for _, reclaim := range []bool{false, true} {
-				results[reclaim] = append(results[reclaim], run(ramMB, reclaim))
+			for mode := range modeNames {
+				results[mode] = append(results[mode], run(ramMB, mode))
 			}
 		}
 		t.Logf("%d MB session, %d rounds, median (min–max):", ramMB, n)
-		for _, reclaim := range []bool{false, true} {
-			name := "pause only"
-			if reclaim {
-				name = "squeeze+reclaim"
-			}
-			rs := results[reclaim]
+		for mode, name := range modeNames {
+			rs := results[mode]
 			col := func(get func(freezeBenchRun) int64) string {
 				vals := make([]int64, 0, len(rs))
 				for _, r := range rs {
@@ -168,6 +178,36 @@ node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))
 				col(func(r freezeBenchRun) int64 { return r.rereadMS }), col(func(r freezeBenchRun) int64 { return r.vmThawCPUms }))
 		}
 	}
+}
+
+// reclaimAnonOnly moves a frozen VM's anonymous and shmem pages to swap and
+// leaves its file pages: memory.reclaim's swappiness=200 takes anonymous
+// memory only. It keeps to ReclaimVMMemory's chunks and budget.
+func reclaimAnonOnly(t *testing.T, scope string) time.Duration {
+	t.Helper()
+	stat, err := readCgroupStat(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := stat["anon"] + stat["shmem"]
+	started := time.Now()
+	deadline := started.Add(reclaimBudget)
+	for requested := int64(0); requested < target; {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		n := min(int64(reclaimChunkBytes), target-requested)
+		err := writeWithDeadline(scope+"/memory.reclaim", strconv.FormatInt(n, 10)+" swappiness=200", remaining)
+		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("anon-only reclaim: %v", err)
+		}
+		requested += n
+	}
+	return time.Since(started)
 }
 
 // sandboxChargeMB is the memory schedd charges a session for

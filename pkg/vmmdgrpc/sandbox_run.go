@@ -80,7 +80,10 @@ type sandboxActivity struct {
 	// brokerLive then says whether the VM holds brokered credentials, which
 	// a reattach reports in place of its start's (ADR-20261210094342 §3).
 	networkUpdated atomic.Bool
-	brokerLive     atomic.Bool
+	// frozenUncompressed marks a session frozen below the reclaim
+	// watermark: paused, its memory neither squeezed nor compressed.
+	frozenUncompressed atomic.Bool
+	brokerLive         atomic.Bool
 
 	mu       sync.Mutex
 	inFlight int
@@ -716,7 +719,9 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				// The close's profile save needs the VM running.
 				ev = &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_FreezeRefused{FreezeRefused: &vmmdpb.RunSandboxFreezeRefused{Reason: "busy"}}}
 			case msg.GetFreeze() != nil:
-				ev = s.freezeSandbox(ctx, instance)
+				var reclaimed bool
+				ev, reclaimed = s.freezeSandbox(ctx, instance)
+				act.frozenUncompressed.Store(ev.GetFrozen() != nil && !reclaimed && s.sandboxFreezeReclaim)
 			case msg.GetPause() != nil:
 				paused, refused, err := s.pauseSandbox(ctx, instance, act, msg.GetPause())
 				if err != nil {
@@ -789,7 +794,13 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 		case <-squeezeTick:
 			// Synchronous, so it never races this loop's freeze; a close
 			// saving its profile needs the guest's memory as it is.
-			if closeSaved == nil {
+			if closeSaved == nil && s.sandboxReclaimNow() {
+				// A session frozen while the node had memory to spare was
+				// only paused: compress it now that the node needs the
+				// memory. SqueezeRunning skips a frozen VM.
+				if act.frozenUncompressed.Load() && s.compressFrozenSandbox(ctx, instance) {
+					act.frozenUncompressed.Store(false)
+				}
 				s.squeezeRunningSandbox(ctx, instance)
 			}
 		case <-usageTick.C:
@@ -865,17 +876,43 @@ func (s *Server) squeezeRunningSandbox(ctx context.Context, instance string) {
 	}
 }
 
+// frozenCompressor compresses an instance only if it is frozen;
+// *fcvm.Manager implements it.
+type frozenCompressor interface {
+	CompressFrozen(ctx context.Context, instance string) (fcvm.FreezeReport, bool, error)
+}
+
+// compressFrozenSandbox compresses a session a freeze below the reclaim
+// watermark left only paused, and reports whether there is nothing left to
+// do for it: it was compressed, or is no longer frozen. A busy instance is
+// tried again at the next tick; any other failure is logged and not retried.
+func (s *Server) compressFrozenSandbox(ctx context.Context, instance string) bool {
+	c, ok := s.vmm.(frozenCompressor)
+	if !ok {
+		return true
+	}
+	_, _, err := c.CompressFrozen(ctx, instance)
+	if errors.Is(err, fcvm.ErrInstanceBusy) {
+		return false
+	}
+	if err != nil {
+		s.log.Warn("sandbox: compress frozen session failed", "instance", instance, "err", err)
+	}
+	return true
+}
+
 // freezeSandbox pauses the idle VM in place. A call in flight refuses the
 // freeze; so does any failure, which leaves the guest running.
-func (s *Server) freezeSandbox(ctx context.Context, instance string) *vmmdpb.RunSandboxEvent {
-	refused := func(reason string) *vmmdpb.RunSandboxEvent {
-		return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_FreezeRefused{FreezeRefused: &vmmdpb.RunSandboxFreezeRefused{Reason: reason}}}
+func (s *Server) freezeSandbox(ctx context.Context, instance string) (ev *vmmdpb.RunSandboxEvent, reclaimed bool) {
+	refused := func(reason string) (*vmmdpb.RunSandboxEvent, bool) {
+		return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_FreezeRefused{FreezeRefused: &vmmdpb.RunSandboxFreezeRefused{Reason: reason}}}, false
 	}
 	f, ok := s.vmm.(freezer)
 	if !ok {
 		return refused("unsupported")
 	}
-	opts := fcvm.FreezeOptions{Squeeze: s.sandboxFreezeReclaim, Reclaim: s.sandboxFreezeReclaim}
+	reclaim := s.sandboxReclaimNow()
+	opts := fcvm.FreezeOptions{Squeeze: reclaim, Reclaim: reclaim}
 	if _, err := f.Freeze(ctx, instance, opts); err != nil {
 		if errors.Is(err, fcvm.ErrInstanceBusy) {
 			return refused("busy")
@@ -883,7 +920,7 @@ func (s *Server) freezeSandbox(ctx context.Context, instance string) *vmmdpb.Run
 		s.log.Warn("sandbox: freeze failed", "instance", instance, "err", err)
 		return refused("failed")
 	}
-	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Frozen{Frozen: &vmmdpb.RunSandboxFrozen{}}}
+	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_Frozen{Frozen: &vmmdpb.RunSandboxFrozen{}}}, reclaim
 }
 
 // sandboxPauser captures a persistent session's VM and destroys it

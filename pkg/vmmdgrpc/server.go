@@ -329,8 +329,13 @@ type Server struct {
 	// sandboxFreezeReclaim squeezes and compresses an idle sandbox session
 	// on its freeze (ADR-20261205174347 §5: off by default).
 	sandboxFreezeReclaim bool
-	fcVer                string
-	log                  *slog.Logger
+	// sandboxReclaimWatermarkPct gates that reclaim on the tenant slice's
+	// charged memory reaching this share of sandboxReclaimCeilingBytes
+	// (ADR-20261205174347 amendment 3); 0 reclaims on every freeze.
+	sandboxReclaimWatermarkPct int
+	sandboxReclaimCeilingBytes int64
+	fcVer                      string
+	log                        *slog.Logger
 	// baseReadiness answers Ping's base generation report (ADR-20261022184531).
 	baseReadiness *CachedBaseGenerationReadiness
 	// diverged (ADR-740) lists instances that were served a developer live
