@@ -11,9 +11,9 @@
 # call sudo work. The VM is the boundary.
 #
 # Node 22 comes from the official Debian build (Ubuntu 24.04's nodejs is 18).
-FROM mirror.gcr.io/library/node:22-bookworm-slim@sha256:d20a7b8b4184bf74fe77499b5460a3d69e582bc733d50287e40c3fe791764851 AS node
+FROM mirror.gcr.io/library/node:22-bookworm-slim@sha256:3f85f6ebae3420802287ac84c5d8f12390b5b594d1348c23940151ea59a2e3e6 AS node
 
-FROM mirror.gcr.io/library/ubuntu:24.04@sha256:9a04f13b3f80ef056361e30868593b1cfd2279fe19e4081cb93a90bf56819d6a
+FROM mirror.gcr.io/library/ubuntu:24.04@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
 # Issue #197 B3.6: mutable tags pinned via images/Dockerfile.lock.
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -73,6 +73,9 @@ ARG DOCKER_BUILDX_VERSION=0.39.1
 ARG DOCKER_BUILDX_SHA256=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
 ARG CONTAINERD_VERSION=2.4.3
 ARG CONTAINERD_SHA256=3c04696609939393e9943924009ce39177bdf0718d742b35796cb2b42adcbf05
+# runc over Docker's bundled 1.5.3 (CVE-2026-151720); see install-docker-engine.sh.
+ARG RUNC_VERSION=1.5.4
+ARG RUNC_SHA256=cb3340bc6f990d86cb1bd0167f2e74fdf0c035238adac367960f623838f95a1c
 COPY --chmod=0755 images/install-docker-engine.sh /tmp/install-docker-engine.sh
 RUN apt-get update && \
     apt-get install -y --no-install-recommends iptables && \

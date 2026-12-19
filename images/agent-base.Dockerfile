@@ -27,7 +27,7 @@
 #
 # Node 22 on Alpine (musl), the same digest as runner-node22: every harness
 # ships a musl build, and the memory experiment measured this base.
-FROM mirror.gcr.io/library/node:22-alpine@sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c
+FROM mirror.gcr.io/library/node:22-alpine@sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975
 # Issue #197 B3.6: mutable tag pinned via images/Dockerfile.lock.
 
 # Node 22 bundles npm 10.9, whose own dependencies carry fixed HIGH advisories
@@ -116,6 +116,9 @@ ARG DOCKER_BUILDX_VERSION=0.39.1
 ARG DOCKER_BUILDX_SHA256=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
 ARG CONTAINERD_VERSION=2.4.3
 ARG CONTAINERD_SHA256=3c04696609939393e9943924009ce39177bdf0718d742b35796cb2b42adcbf05
+# runc over Docker's bundled 1.5.3 (CVE-2026-151720); see install-docker-engine.sh.
+ARG RUNC_VERSION=1.5.4
+ARG RUNC_SHA256=cb3340bc6f990d86cb1bd0167f2e74fdf0c035238adac367960f623838f95a1c
 COPY --chmod=0755 images/install-docker-engine.sh /tmp/install-docker-engine.sh
 RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
     apk add --no-cache iptables iptables-legacy && \
