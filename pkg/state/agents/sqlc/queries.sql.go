@@ -3583,6 +3583,51 @@ func (q *Queries) DueSandboxCachePolicies(ctx context.Context, db DBTX, batchSiz
 	return items, nil
 }
 
+const dueSandboxJobWaiters = `-- name: DueSandboxJobWaiters :many
+SELECT w.job_id::text AS job_id, w.account_id::text AS account_id, w.group_name
+FROM sandbox_job_waiters w JOIN sandbox_sessions sb ON sb.id=w.sandbox_id
+WHERE w.deadline<=now() OR sb.state<>'queued' OR (
+  NOT EXISTS (SELECT 1 FROM sandbox_job_waiters earlier
+      WHERE earlier.account_id=w.account_id AND earlier.group_name=w.group_name AND earlier.ticket<w.ticket)
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_jobs j WHERE j.account_id=w.account_id
+      AND j.state NOT IN ('succeeded','failed','cancelled')
+      AND j.request->'concurrency'->>'group'=w.group_name
+      AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters held WHERE held.job_id=j.id)
+  )
+)
+ORDER BY w.ticket LIMIT $1::int
+`
+
+type DueSandboxJobWaitersRow struct {
+	JobID     string
+	AccountID string
+	GroupName string
+}
+
+// Only the cleanup worker polls for waiting jobs. It handles every due waiter
+// in one tick, up to a cap, so one account's timeouts cannot delay another's
+// release. Recheck each under the account lock before releasing a session.
+func (q *Queries) DueSandboxJobWaiters(ctx context.Context, db DBTX, maxWaiters int32) ([]DueSandboxJobWaitersRow, error) {
+	rows, err := db.Query(ctx, dueSandboxJobWaiters, maxWaiters)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DueSandboxJobWaitersRow{}
+	for rows.Next() {
+		var i DueSandboxJobWaitersRow
+		if err := rows.Scan(&i.JobID, &i.AccountID, &i.GroupName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const dueSandboxRunningBillingNotices = `-- name: DueSandboxRunningBillingNotices :many
 SELECT DISTINCT u.account_id FROM sandbox_session_usage u
 WHERE u.updated_at > now() - make_interval(days => $1::int)
@@ -12436,37 +12481,6 @@ func (q *Queries) NextSandboxActions(ctx context.Context, db DBTX, sessionIds []
 		return nil, err
 	}
 	return items, nil
-}
-
-const nextSandboxJobWaiter = `-- name: NextSandboxJobWaiter :one
-SELECT w.job_id::text AS job_id, w.account_id::text AS account_id, w.group_name
-FROM sandbox_job_waiters w JOIN sandbox_sessions sb ON sb.id=w.sandbox_id
-WHERE w.deadline<=now() OR sb.state<>'queued' OR (
-  NOT EXISTS (SELECT 1 FROM sandbox_job_waiters earlier
-      WHERE earlier.account_id=w.account_id AND earlier.group_name=w.group_name AND earlier.ticket<w.ticket)
-  AND NOT EXISTS (
-    SELECT 1 FROM sandbox_jobs j WHERE j.account_id=w.account_id
-      AND j.state NOT IN ('succeeded','failed','cancelled')
-      AND j.request->'concurrency'->>'group'=w.group_name
-      AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters held WHERE held.job_id=j.id)
-  )
-)
-ORDER BY w.ticket LIMIT 1
-`
-
-type NextSandboxJobWaiterRow struct {
-	JobID     string
-	AccountID string
-	GroupName string
-}
-
-// Only the cleanup worker polls for waiting jobs.
-// Recheck under the account lock before releasing a session.
-func (q *Queries) NextSandboxJobWaiter(ctx context.Context, db DBTX) (NextSandboxJobWaiterRow, error) {
-	row := db.QueryRow(ctx, nextSandboxJobWaiter)
-	var i NextSandboxJobWaiterRow
-	err := row.Scan(&i.JobID, &i.AccountID, &i.GroupName)
-	return i, err
 }
 
 const notifySandboxActionCreated = `-- name: NotifySandboxActionCreated :exec

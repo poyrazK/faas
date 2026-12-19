@@ -41,16 +41,33 @@ func (s *Store) loadJobQueue(ctx context.Context, db sqlc.DBTX, j *SandboxJob) e
 	return err
 }
 
-// Do one transition per cleanup tick. Replicas may choose the same candidate,
-// so recheck the ticket and the active job under the account admission lock.
+// maxJobQueueMoves caps the waiters one cleanup tick handles, so a burst of
+// timeouts cannot hold a tick open for long. The rest go next tick.
+const maxJobQueueMoves = 100
+
+// Handle every due waiter in one cleanup tick, across all accounts, oldest
+// ticket first. Replicas may choose the same candidates, so recheck the
+// ticket and the active job under the account admission lock. A failure on
+// one waiter does not stop the others.
 func (s *Store) advanceJobQueue(ctx context.Context) error {
-	next, err := s.q.NextSandboxJobWaiter(ctx, s.pool)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
+	due, err := s.q.DueSandboxJobWaiters(ctx, s.pool, maxJobQueueMoves)
 	if err != nil {
 		return err
 	}
+	var errs []error
+	for _, next := range due {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
+		if err := s.moveJobWaiter(ctx, next); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Store) moveJobWaiter(ctx context.Context, next sqlc.DueSandboxJobWaitersRow) error {
 	return s.locked(ctx, next.AccountID, func(tx pgx.Tx) error {
 		w, err := s.q.LockSandboxJobWaiter(ctx, tx, sqlc.LockSandboxJobWaiterParams{AccountID: next.AccountID, JobID: next.JobID})
 		if errors.Is(err, pgx.ErrNoRows) {

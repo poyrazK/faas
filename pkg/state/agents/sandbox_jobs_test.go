@@ -342,11 +342,25 @@ func TestSandboxJobQueueTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, "UPDATE sandbox_job_waiters SET deadline=now()-interval '1 second' WHERE job_id=$1", waiter.ID); err != nil {
+	// A second group's waiter is due at the same moment: one cleanup tick
+	// must end both, not one per tick.
+	lint := req
+	lint.Concurrency = &api.SandboxJobConcurrency{Group: "lint", Policy: api.SandboxJobQueueFIFO, QueueTimeoutSeconds: 60}
+	if _, err := s.CreateSandboxJob(ctx, a, "3", lint, a.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateSandboxJob(ctx, a, "4", lint, a.ExpiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE sandbox_job_waiters SET deadline=now()-interval '1 second' WHERE job_id IN ($1, $2)", waiter.ID, other.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.ClaimSandboxJobWithoutArchiving(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if done, err := s.SandboxJob(ctx, account, other.ID); err != nil || done.State != api.SandboxJobFailed {
+		t.Fatalf("second group timeout in the same tick %s %v", done.State, err)
 	}
 	done, err := s.SandboxJob(ctx, account, waiter.ID)
 	if err != nil || done.State != api.SandboxJobFailed || done.View().Failure == nil || done.View().Failure.Code != api.CodeSandboxJobQueueTimeout || done.View().Outcome.CommandStatus != api.SandboxJobCommandNotStarted {

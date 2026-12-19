@@ -3200,9 +3200,10 @@ FROM sandbox_job_waiters w JOIN sandbox_jobs j ON j.id=w.job_id
 WHERE w.account_id=sqlc.arg(account_id)::text::uuid AND w.group_name=sqlc.arg(group_name)
 ORDER BY w.ticket LIMIT 1;
 
--- name: NextSandboxJobWaiter :one
--- Only the cleanup worker polls for waiting jobs.
--- Recheck under the account lock before releasing a session.
+-- name: DueSandboxJobWaiters :many
+-- Only the cleanup worker polls for waiting jobs. It handles every due waiter
+-- in one tick, up to a cap, so one account's timeouts cannot delay another's
+-- release. Recheck each under the account lock before releasing a session.
 SELECT w.job_id::text AS job_id, w.account_id::text AS account_id, w.group_name
 FROM sandbox_job_waiters w JOIN sandbox_sessions sb ON sb.id=w.sandbox_id
 WHERE w.deadline<=now() OR sb.state<>'queued' OR (
@@ -3215,7 +3216,7 @@ WHERE w.deadline<=now() OR sb.state<>'queued' OR (
       AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters held WHERE held.job_id=j.id)
   )
 )
-ORDER BY w.ticket LIMIT 1;
+ORDER BY w.ticket LIMIT sqlc.arg(max_waiters)::int;
 
 -- name: LockSandboxJobWaiter :one
 SELECT w.job_id::text AS job_id, w.sandbox_id::text AS sandbox_id, w.deadline, sb.state,

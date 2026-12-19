@@ -368,7 +368,7 @@ func (s *server) rotateOrgAPIKey(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	existing, ok := s.ownOrgAPIKey(w, r, acct, mem.OrgID, r.PathValue("id"))
-	if !ok {
+	if !ok || refuseSignInKeyRotation(w, r, existing) {
 		return
 	}
 	// Resolve grace window from the per-account override (the
