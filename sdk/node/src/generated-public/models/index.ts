@@ -1073,6 +1073,7 @@ export type { ObjectDownloadPlanRequest } from './ObjectDownloadPlanRequest.js';
 export type { ObjectDownloadResumeRange } from './ObjectDownloadResumeRange.js';
 export type { ObjectDownloadSignedPart } from './ObjectDownloadSignedPart.js';
 export type { ObjectEncryption } from './ObjectEncryption.js';
+export type { ObjectHTTPMetadata } from './ObjectHTTPMetadata.js';
 export type { ObjectMultipartCompletedPart } from './ObjectMultipartCompletedPart.js';
 export type { ObjectMultipartDownloadChecksum } from './ObjectMultipartDownloadChecksum.js';
 export type { ObjectMultipartDownloadPart } from './ObjectMultipartDownloadPart.js';

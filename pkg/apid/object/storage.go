@@ -250,6 +250,8 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		status, code, detail = 501, "object_storage_unsupported", "This object storage operation is not supported by the selected provider."
 	case errors.Is(err, objectstorage.ErrNotEmpty):
 		status, code, detail = 409, "bucket_not_empty", "Empty the bucket, including any versions, before deleting it."
+	case errors.Is(err, state.ErrObjectDeletionNeedsVersioning):
+		status, code, detail = 412, "object_storage_versioning_required", "A guarded deletion needs versioning Enabled on the bucket. Re-enable versioning, then retry."
 	case errors.Is(err, state.ErrObjectBucketTransition):
 		status, code, detail = 503, "object_storage_bucket_transition", "The bucket is finishing a versioning or capacity inventory; retry after the Retry-After delay."
 		w.Header().Set("Retry-After", strconv.Itoa(api.ObjectBucketTransitionRetryAfterSeconds))
@@ -288,7 +290,11 @@ func BucketProblem(w http.ResponseWriter, err error) {
 }
 
 func decodeBucketRequest(w http.ResponseWriter, r *http.Request, out any) bool {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	return decodeBucketRequestLimit(w, r, out, api.MaxObjectControlRequestBytes)
+}
+
+func decodeBucketRequestLimit(w http.ResponseWriter, r *http.Request, out any, limit int64) bool {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	d.DisallowUnknownFields()
 	var extra any
 	if d.Decode(out) != nil || d.Decode(&extra) != io.EOF {
@@ -799,12 +805,16 @@ func (s *Service) DeleteBucketObject(w http.ResponseWriter, r *http.Request, acc
 
 func (s *Service) SignBucketObject(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	w.Header().Set("Cache-Control", "no-store")
-	var req objectstorage.SignRequest
+	var req api.ObjectRecoverySignRequest
 	if !decodeBucketRequest(w, r, &req) {
 		return
 	}
+	if req.Recovery != nil && !req.ValidRecoveryRead() {
+		BucketProblem(w, objectstorage.ErrInvalid)
+		return
+	}
 	handler := func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-		s.issueSignedBucketObject(w, r, acct, req)
+		s.issueSignedBucketObject(w, r, acct, objectstorage.SignRequest(req.ObjectSignRequest), req.Recovery)
 	}
 	if req.Method == http.MethodPut {
 		s.Host.RequireScope(api.ScopesStorageWriteSurface...)(handler)(w, r, acct)
