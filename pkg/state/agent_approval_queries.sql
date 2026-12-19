@@ -54,6 +54,54 @@ WHERE id = (
 )
 RETURNING id;
 
+-- name: LockLiveHostedApprovalKey :one
+-- Hold the key stable through the approval's committed effect. Evaluate
+-- expiry after acquiring the lock, since a key update can delay admission.
+WITH locked AS MATERIALIZED (
+    SELECT id, status, revoked_at, expires_at FROM api_keys
+    WHERE id = sqlc.arg(key_id)::uuid AND account_id = sqlc.arg(account_id)::uuid
+      AND (org_id IS NULL OR org_id = sqlc.arg(org_id)::uuid)
+    FOR SHARE
+)
+SELECT id FROM locked WHERE status IN ('active','grace') AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > clock_timestamp());
+
+-- name: HostedApprovalDispatchAllowed :one
+-- All authority predicates share a statement snapshot taken at dispatch.
+SELECT EXISTS (
+    SELECT 1
+    FROM managed_realtime_endpoints e
+    JOIN accounts owner ON owner.id = e.account_id
+    JOIN api_keys k ON k.account_id = e.account_id
+    WHERE e.id = sqlc.arg(endpoint_id)::uuid AND e.account_id = sqlc.arg(account_id)::uuid
+      AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
+      AND e.app_id = sqlc.arg(app_id)::uuid AND e.enabled
+      AND k.id = sqlc.arg(key_id)::uuid AND (k.org_id IS NULL OR k.org_id = sqlc.arg(org_id)::uuid)
+      AND k.status IN ('active', 'grace') AND k.revoked_at IS NULL
+      AND (k.expires_at IS NULL OR k.expires_at > clock_timestamp())
+      AND sqlc.arg(callback_expires_at)::timestamptz > clock_timestamp()
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_callback_revocations r
+          WHERE r.endpoint_id = e.id AND r.thread_id = sqlc.arg(thread_id)::text
+            AND r.revoked_at >= sqlc.arg(callback_issued_at)::timestamptz
+      )
+);
+
+-- name: ConsumeLiveHostedApproval :execrows
+-- Evaluate expiries after taking the approval lock. The caller already holds
+-- the key row and the callback thread stable through commit.
+WITH locked AS MATERIALIZED (
+    SELECT id, key_id, expires_at FROM agent_approval_requests
+    WHERE id=sqlc.arg(approval_id)::uuid AND status='approved'
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE agent_approval_requests a
+SET status='consumed', consumed_at=clock_timestamp()
+FROM locked l JOIN api_keys k ON k.id=l.key_id
+WHERE a.id=l.id AND l.expires_at > clock_timestamp()
+  AND (k.expires_at IS NULL OR k.expires_at > clock_timestamp())
+  AND sqlc.arg(callback_expires_at)::timestamptz > clock_timestamp();
+
 -- name: GetAgentApproval :one
 SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
        created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,

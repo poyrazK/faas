@@ -782,7 +782,7 @@ See [Deploys](deploys.md#limits).
 
 ### `deploy_settings_conflict`
 
-HTTP 409 Conflict · Deploy settings changed
+HTTP 409 Conflict · Deploy settings changed; Review the active release
 
 ### `deploy_signature_invalid`
 
@@ -2852,6 +2852,10 @@ Outbound integration is unavailable
 
 The gateway's own call cannot use this outbound integration
 
+### `outbound_mcp_session`
+
+MCP connections require a stateless server
+
 ### `outbound_method_not_allowed`
 
 AI prompts take POST requests; CONNECT is not supported; Feedback takes POST
@@ -2898,7 +2902,7 @@ The replay cannot use this outbound integration
 
 ### `outbound_request_invalid`
 
-Outbound request could not be constructed
+Outbound request could not be constructed; Run request body could not be read
 
 ### `outbound_request_too_large`
 
@@ -2914,11 +2918,11 @@ Outbound provider response headers exceed the gateway limit
 
 ### `outbound_response_sensitive`
 
-Workflow outbound response contains sensitive authorization data
+Outbound response contains sensitive authorization data
 
 ### `outbound_response_too_large`
 
-Outbound provider response exceeds the gateway limit; Workflow outbound response is incomplete or exceeds the limit
+Outbound provider response exceeds the gateway limit; Outbound response is incomplete or exceeds the limit
 
 ### `outbound_retry_budget_exhausted`
 
@@ -4663,6 +4667,10 @@ HTTP 409 Conflict · Handler retry unavailable
 ### `retry_batch_key_conflict`
 
 HTTP 409 Conflict · Retry batch key already used
+
+### `review_changed`
+
+HTTP 409 Conflict · Review required; Plan changed
 
 ### `reviewed_environment_changed`
 

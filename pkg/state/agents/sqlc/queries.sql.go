@@ -11,6 +11,25 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const abandonObjectImportBatch = `-- name: AbandonObjectImportBatch :exec
+DELETE FROM agent_object_import_batches WHERE id=$1 AND items IS NULL
+`
+
+func (q *Queries) AbandonObjectImportBatch(ctx context.Context, db DBTX, id pgtype.UUID) error {
+	_, err := db.Exec(ctx, abandonObjectImportBatch, id)
+	return err
+}
+
+const abandonObjectImportReservation = `-- name: AbandonObjectImportReservation :exec
+UPDATE agent_artifacts f SET deleted_at=now(), sweep_after=least(f.sweep_after,now()+interval '1 minute')
+ WHERE f.id=$1 AND f.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM sandbox_actions a WHERE a.id=f.id)
+`
+
+func (q *Queries) AbandonObjectImportReservation(ctx context.Context, db DBTX, artifactID pgtype.UUID) error {
+	_, err := db.Exec(ctx, abandonObjectImportReservation, artifactID)
+	return err
+}
+
 const acceptAgentHandoff = `-- name: AcceptAgentHandoff :one
 UPDATE agent_handoffs SET state = 'accepted', accepted_at = $1::timestamptz,
  recipient_call = $2, recipient_issued_at = $3, recipient_org = $4,
@@ -335,12 +354,14 @@ func (q *Queries) AddSandboxBrowserChallengeChannel(ctx context.Context, db DBTX
 const agentArtifactDownload = `-- name: AgentArtifactDownload :one
 SELECT f.name,f.receipt FROM agent_ready_artifacts f
  WHERE f.account_id=$1 AND f.app_id=$2 AND f.id=$3
+   AND ($4::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=f.id))
 `
 
 type AgentArtifactDownloadParams struct {
-	AccountID pgtype.UUID
-	AppID     pgtype.UUID
-	ID        pgtype.UUID
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	ID           pgtype.UUID
+	ReadPostgres bool
 }
 
 type AgentArtifactDownloadRow struct {
@@ -349,7 +370,12 @@ type AgentArtifactDownloadRow struct {
 }
 
 func (q *Queries) AgentArtifactDownload(ctx context.Context, db DBTX, arg AgentArtifactDownloadParams) (AgentArtifactDownloadRow, error) {
-	row := db.QueryRow(ctx, agentArtifactDownload, arg.AccountID, arg.AppID, arg.ID)
+	row := db.QueryRow(ctx, agentArtifactDownload,
+		arg.AccountID,
+		arg.AppID,
+		arg.ID,
+		arg.ReadPostgres,
+	)
 	var i AgentArtifactDownloadRow
 	err := row.Scan(&i.Name, &i.Receipt)
 	return i, err
@@ -1146,6 +1172,10 @@ SELECT EXISTS (
   AND c.thread_id=a.thread_id AND c.revoked_at>=a.issued_at)
  AND ((a.kind='artifact_save' AND EXISTS (SELECT 1 FROM agent_artifacts f WHERE f.id=a.id AND f.deleted_at IS NULL
   AND f.expires_at>now() AND f.app_id=l.app_id AND f.org_id IS NOT DISTINCT FROM l.org_id AND f.thread_id=a.thread_id))
+ OR (a.kind='artifact_import' AND a.args->>'artifact_access_id'='object-import' AND EXISTS (
+  SELECT 1 FROM agent_artifacts f WHERE f.id=a.id AND f.id::text=a.args->>'key'
+   AND f.account_id=a.account_id AND f.endpoint_id=a.endpoint_id AND f.thread_id=a.thread_id
+   AND f.app_id=l.app_id AND f.org_id IS NOT DISTINCT FROM l.org_id AND f.deleted_at IS NULL AND f.expires_at>now()))
  OR (a.kind='artifact_import' AND EXISTS (
   SELECT 1 FROM agent_ready_artifacts f JOIN agent_file_access r ON r.id=f.id
   WHERE f.account_id=a.account_id AND f.id::text=a.args->>'key' AND r.endpoint_id=a.endpoint_id AND r.thread_id=a.thread_id
@@ -1215,6 +1245,19 @@ type CancelAgentEventSubscriptionParams struct {
 
 func (q *Queries) CancelAgentEventSubscription(ctx context.Context, db DBTX, arg CancelAgentEventSubscriptionParams) error {
 	_, err := db.Exec(ctx, cancelAgentEventSubscription, arg.Now, arg.ID)
+	return err
+}
+
+const cancelPendingPostgresExport = `-- name: CancelPendingPostgresExport :exec
+WITH retired AS (
+ DELETE FROM agent_postgres_exports x WHERE x.artifact_id=$1 AND x.receipt IS NULL RETURNING x.artifact_id
+)
+UPDATE agent_artifacts f SET deleted_at=coalesce(f.deleted_at,now()), sweep_after=least(f.sweep_after,now()+interval '1 minute')
+ FROM retired x WHERE f.id=x.artifact_id
+`
+
+func (q *Queries) CancelPendingPostgresExport(ctx context.Context, db DBTX, artifactID pgtype.UUID) error {
+	_, err := db.Exec(ctx, cancelPendingPostgresExport, artifactID)
 	return err
 }
 
@@ -1382,7 +1425,8 @@ const claimAgentArtifactCleanup = `-- name: ClaimAgentArtifactCleanup :many
 WITH due AS (
  SELECT f.id FROM agent_artifacts f WHERE f.sweep_after<=now()
  OR (f.deleted_at IS NULL AND EXISTS (SELECT 1 FROM sandbox_actions a WHERE a.id=f.id
-   AND a.state='done' AND a.exit_code IS DISTINCT FROM 0 AND a.finished_at<now()-interval '5 minutes'))
+   AND a.state='done' AND (a.exit_code IS DISTINCT FROM 0 OR a.args->>'artifact_access_id'='object-import')
+   AND a.finished_at<now()-interval '5 minutes'))
  ORDER BY f.sweep_after,f.id LIMIT 32 FOR UPDATE OF f SKIP LOCKED
 )
 UPDATE agent_artifacts f SET deleted_at=coalesce(deleted_at,now()),sweep_after=now()+interval '2 minutes'
@@ -2239,6 +2283,24 @@ func (q *Queries) CloseQueuedSandboxSessionsByKey(ctx context.Context, db DBTX, 
 	return items, nil
 }
 
+const completeObjectImportBatch = `-- name: CompleteObjectImportBatch :execrows
+UPDATE agent_object_import_batches SET items=$2, expires_at=clock_timestamp()+interval '24 hours'
+ WHERE id=$1 AND items IS NULL AND expires_at>clock_timestamp()
+`
+
+type CompleteObjectImportBatchParams struct {
+	ID    pgtype.UUID
+	Items []byte
+}
+
+func (q *Queries) CompleteObjectImportBatch(ctx context.Context, db DBTX, arg CompleteObjectImportBatchParams) (int64, error) {
+	result, err := db.Exec(ctx, completeObjectImportBatch, arg.ID, arg.Items)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const completeSandboxBrowserRecordingSegment = `-- name: CompleteSandboxBrowserRecordingSegment :one
 WITH seg AS (
   UPDATE sandbox_browser_recording_segments g SET state='stored', bytes=$1::bigint, sha256=$3::text
@@ -2435,8 +2497,8 @@ func (q *Queries) CountActiveAgents(ctx context.Context, db DBTX, accountID stri
 }
 
 const countAgentArtifacts = `-- name: CountAgentArtifacts :one
-SELECT count(*)::int FROM agent_artifacts f JOIN sandbox_actions a ON a.id=f.id
- WHERE f.account_id=$1 AND f.deleted_at IS NULL AND f.expires_at>now() AND (a.state<>'done' OR a.exit_code=0)
+SELECT count(*)::int FROM agent_artifacts f LEFT JOIN sandbox_actions a ON a.id=f.id
+ WHERE f.account_id=$1 AND f.deleted_at IS NULL AND f.expires_at>now() AND (a.id IS NULL OR a.state<>'done' OR a.exit_code=0)
 `
 
 // ADR-20261214153100. The transfer row and the retention record are
@@ -2967,7 +3029,8 @@ const deleteAgentArtifact = `-- name: DeleteAgentArtifact :execrows
 UPDATE agent_artifacts f SET deleted_at=coalesce(f.deleted_at,now()), sweep_after=least(f.sweep_after,now())
  WHERE f.id=$1 AND f.account_id=$2 AND f.app_id=$3 AND f.endpoint_id=$4 AND f.thread_id=$5
  AND f.issuer_org=$6 AND f.issuer_account=$7 AND f.issuer_revision=$8
- AND EXISTS (SELECT 1 FROM sandbox_actions a WHERE a.id=f.id AND a.state='done')
+ AND (EXISTS (SELECT 1 FROM sandbox_actions a WHERE a.id=f.id AND a.state='done')
+   OR EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=f.id AND x.receipt IS NOT NULL))
 `
 
 type DeleteAgentArtifactParams struct {
@@ -4212,6 +4275,97 @@ func (q *Queries) FindDedupedRun(ctx context.Context, db DBTX, arg FindDedupedRu
 	return id, err
 }
 
+const findObjectImportBatchByCall = `-- name: FindObjectImportBatchByCall :one
+SELECT b.id, b.account_id, b.inbox_app_id, b.org_id, b.endpoint_id, b.thread_id, b.issuer_org, b.issuer_account, b.issuer_revision, b.tool_call_id, b.request_sha256, b.session_id, b.items, b.expires_at FROM agent_object_import_batches b
+ WHERE b.endpoint_id=$1 AND b.thread_id=$2 AND b.tool_call_id=$3 AND b.account_id=$4
+`
+
+type FindObjectImportBatchByCallParams struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+	ToolCallID string
+	AccountID  pgtype.UUID
+}
+
+func (q *Queries) FindObjectImportBatchByCall(ctx context.Context, db DBTX, arg FindObjectImportBatchByCallParams) (AgentObjectImportBatch, error) {
+	row := db.QueryRow(ctx, findObjectImportBatchByCall,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.ToolCallID,
+		arg.AccountID,
+	)
+	var i AgentObjectImportBatch
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.InboxAppID,
+		&i.OrgID,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.IssuerOrg,
+		&i.IssuerAccount,
+		&i.IssuerRevision,
+		&i.ToolCallID,
+		&i.RequestSha256,
+		&i.SessionID,
+		&i.Items,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
+const findPostgresExport = `-- name: FindPostgresExport :one
+SELECT f.id, f.app_id, f.org_id, f.issuer_org, f.issuer_account, f.issuer_revision, f.expires_at,
+ f.deleted_at, f.expires_at>clock_timestamp() AS live, x.request_sha256, x.receipt
+ FROM agent_postgres_exports x JOIN agent_artifacts f ON f.id=x.artifact_id
+ WHERE x.endpoint_id=$1 AND x.thread_id=$2 AND x.tool_call_id=$3 AND f.account_id=$4
+`
+
+type FindPostgresExportParams struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+	ToolCallID string
+	AccountID  pgtype.UUID
+}
+
+type FindPostgresExportRow struct {
+	ID             pgtype.UUID
+	AppID          pgtype.UUID
+	OrgID          pgtype.UUID
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	ExpiresAt      pgtype.Timestamptz
+	DeletedAt      pgtype.Timestamptz
+	Live           bool
+	RequestSha256  []byte
+	Receipt        []byte
+}
+
+func (q *Queries) FindPostgresExport(ctx context.Context, db DBTX, arg FindPostgresExportParams) (FindPostgresExportRow, error) {
+	row := db.QueryRow(ctx, findPostgresExport,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.ToolCallID,
+		arg.AccountID,
+	)
+	var i FindPostgresExportRow
+	err := row.Scan(
+		&i.ID,
+		&i.AppID,
+		&i.OrgID,
+		&i.IssuerOrg,
+		&i.IssuerAccount,
+		&i.IssuerRevision,
+		&i.ExpiresAt,
+		&i.DeletedAt,
+		&i.Live,
+		&i.RequestSha256,
+		&i.Receipt,
+	)
+	return i, err
+}
+
 const findSandboxJobSecret = `-- name: FindSandboxJobSecret :one
 SELECT s.id::text FROM sandbox_job_secrets s JOIN project_environments e ON e.id=s.environment_id
  WHERE e.account_id=$1::text::uuid AND e.id=$2::text::uuid
@@ -4287,11 +4441,20 @@ func (q *Queries) FindSandboxSourceSnapshot(ctx context.Context, db DBTX, arg Fi
 }
 
 const finishAgentArtifactCleanup = `-- name: FinishAgentArtifactCleanup :exec
-DELETE FROM agent_artifacts WHERE id=$1 AND (deleted_at IS NOT NULL OR expires_at<=now())
+WITH retained AS (
+ UPDATE agent_artifacts f SET sweep_after=f.expires_at
+ WHERE f.id=$1 AND f.expires_at>now() AND f.deleted_at IS NOT NULL
+   AND EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=f.id AND x.receipt IS NOT NULL)
+ RETURNING f.id
+)
+DELETE FROM agent_artifacts f WHERE f.id=$1 AND (f.deleted_at IS NOT NULL OR f.expires_at<=now())
+ AND NOT EXISTS (SELECT 1 FROM retained r WHERE r.id=f.id)
 `
 
-func (q *Queries) FinishAgentArtifactCleanup(ctx context.Context, db DBTX, id pgtype.UUID) error {
-	_, err := db.Exec(ctx, finishAgentArtifactCleanup, id)
+// Keep the receipt's call binding after an early deletion. The bytes are
+// already gone, and the normal expiry retires the remaining metadata.
+func (q *Queries) FinishAgentArtifactCleanup(ctx context.Context, db DBTX, artifactID pgtype.UUID) error {
+	_, err := db.Exec(ctx, finishAgentArtifactCleanup, artifactID)
 	return err
 }
 
@@ -4470,6 +4633,31 @@ func (q *Queries) FinishEndedSandboxBrowserRecordings(ctx context.Context, db DB
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const finishPostgresExport = `-- name: FinishPostgresExport :one
+WITH finished AS (
+ UPDATE agent_artifacts f SET expires_at=$2, sweep_after=$2
+ FROM agent_postgres_exports x
+ WHERE f.id=$3 AND x.artifact_id=f.id AND x.receipt IS NULL
+   AND f.deleted_at IS NULL AND f.expires_at>clock_timestamp()
+ RETURNING f.id, f.expires_at
+)
+UPDATE agent_postgres_exports x SET receipt=$1 FROM finished f
+ WHERE x.artifact_id=f.id RETURNING f.expires_at
+`
+
+type FinishPostgresExportParams struct {
+	Receipt    []byte
+	NewExpiry  pgtype.Timestamptz
+	ArtifactID pgtype.UUID
+}
+
+func (q *Queries) FinishPostgresExport(ctx context.Context, db DBTX, arg FinishPostgresExportParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, finishPostgresExport, arg.Receipt, arg.NewExpiry, arg.ArtifactID)
+	var expires_at pgtype.Timestamptz
+	err := row.Scan(&expires_at)
+	return expires_at, err
 }
 
 const finishSandboxAction = `-- name: FinishSandboxAction :one
@@ -6105,6 +6293,7 @@ SELECT d.artifact_id,d.receipt,d.access_id FROM agent_dependency_artifacts d
  WHERE d.claim_id=$1 AND d.publication_id=$2 AND b.queue_name=$3 AND d.account_id=$4
  AND d.app_id=$5 AND d.endpoint_id=$6 AND d.thread_id=$7 AND d.issuer_account=$8
  AND d.issuer_org=$9 AND d.issuer_revision=$10
+ AND ($11::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=d.artifact_id))
 `
 
 type ImportAgentDependencyArtifactParams struct {
@@ -6118,6 +6307,7 @@ type ImportAgentDependencyArtifactParams struct {
 	IssuerAccount  string
 	IssuerOrg      string
 	IssuerRevision int64
+	ReadPostgres   bool
 }
 
 type ImportAgentDependencyArtifactRow struct {
@@ -6140,6 +6330,7 @@ func (q *Queries) ImportAgentDependencyArtifact(ctx context.Context, db DBTX, ar
 		arg.IssuerAccount,
 		arg.IssuerOrg,
 		arg.IssuerRevision,
+		arg.ReadPostgres,
 	)
 	var i ImportAgentDependencyArtifactRow
 	err := row.Scan(&i.ArtifactID, &i.Receipt, &i.AccessID)
@@ -6831,6 +7022,70 @@ func (q *Queries) InsertAgentWebhookReceipt(ctx context.Context, db DBTX, arg In
 		arg.SubscriptionID,
 		arg.ReceivedAt,
 		arg.EventBody,
+	)
+	return err
+}
+
+const insertObjectImportBatch = `-- name: InsertObjectImportBatch :exec
+INSERT INTO agent_object_import_batches
+ (id,account_id,inbox_app_id,org_id,endpoint_id,thread_id,issuer_org,issuer_account,issuer_revision,
+  tool_call_id,request_sha256,session_id,expires_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,clock_timestamp()+interval '2 minutes')
+`
+
+type InsertObjectImportBatchParams struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	InboxAppID     pgtype.UUID
+	OrgID          pgtype.UUID
+	EndpointID     pgtype.UUID
+	ThreadID       string
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	ToolCallID     string
+	RequestSha256  []byte
+	SessionID      pgtype.UUID
+}
+
+func (q *Queries) InsertObjectImportBatch(ctx context.Context, db DBTX, arg InsertObjectImportBatchParams) error {
+	_, err := db.Exec(ctx, insertObjectImportBatch,
+		arg.ID,
+		arg.AccountID,
+		arg.InboxAppID,
+		arg.OrgID,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.IssuerOrg,
+		arg.IssuerAccount,
+		arg.IssuerRevision,
+		arg.ToolCallID,
+		arg.RequestSha256,
+		arg.SessionID,
+	)
+	return err
+}
+
+const insertPostgresExport = `-- name: InsertPostgresExport :exec
+INSERT INTO agent_postgres_exports (artifact_id,endpoint_id,thread_id,tool_call_id,request_sha256)
+ VALUES ($1,$2,$3,$4,$5)
+`
+
+type InsertPostgresExportParams struct {
+	ArtifactID    pgtype.UUID
+	EndpointID    pgtype.UUID
+	ThreadID      string
+	ToolCallID    string
+	RequestSha256 []byte
+}
+
+func (q *Queries) InsertPostgresExport(ctx context.Context, db DBTX, arg InsertPostgresExportParams) error {
+	_, err := db.Exec(ctx, insertPostgresExport,
+		arg.ArtifactID,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.ToolCallID,
+		arg.RequestSha256,
 	)
 	return err
 }
@@ -7848,6 +8103,7 @@ WITH visible AS (
  WHERE f.account_id=$4 AND r.endpoint_id=$5
    AND r.thread_id=$6 AND r.issuer_org=$7
    AND r.issuer_account=$8 AND r.issuer_revision=$9
+   AND ($10::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=f.id))
  ORDER BY f.id,r.owned DESC,(r.access_id='') DESC,r.expires_at DESC,r.access_id
 )
 SELECT v.id,v.name,v.created_at,v.app_slug,v.receipt,v.owned,v.expires_at,v.access_id FROM visible v
@@ -7867,6 +8123,7 @@ type ListAgentArtifactsParams struct {
 	IssuerOrg      string
 	IssuerAccount  string
 	IssuerRevision int64
+	ReadPostgres   bool
 }
 
 type ListAgentArtifactsRow struct {
@@ -7891,6 +8148,7 @@ func (q *Queries) ListAgentArtifacts(ctx context.Context, db DBTX, arg ListAgent
 		arg.IssuerOrg,
 		arg.IssuerAccount,
 		arg.IssuerRevision,
+		arg.ReadPostgres,
 	)
 	if err != nil {
 		return nil, err
@@ -10601,6 +10859,31 @@ func (q *Queries) LiveHumanInput(ctx context.Context, db DBTX, arg LiveHumanInpu
 	return i, err
 }
 
+const liveObjectImportReservation = `-- name: LiveObjectImportReservation :one
+SELECT EXISTS (SELECT 1 FROM agent_artifacts f
+ WHERE f.id=$1 AND f.account_id=$2 AND f.app_id=$3 AND f.org_id IS NOT DISTINCT FROM $4::uuid
+ AND f.deleted_at IS NULL AND f.expires_at>clock_timestamp())::boolean
+`
+
+type LiveObjectImportReservationParams struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	OrgID     pgtype.UUID
+}
+
+func (q *Queries) LiveObjectImportReservation(ctx context.Context, db DBTX, arg LiveObjectImportReservationParams) (bool, error) {
+	row := db.QueryRow(ctx, liveObjectImportReservation,
+		arg.ID,
+		arg.AccountID,
+		arg.AppID,
+		arg.OrgID,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const lockAccountAgents = `-- name: LockAccountAgents :exec
 SELECT pg_advisory_xact_lock(hashtextextended('agent-runs:' || $1::text, 0))
 `
@@ -11740,6 +12023,102 @@ func (q *Queries) NotifySandboxSessionRequest(ctx context.Context, db DBTX, sess
 	return err
 }
 
+const objectImportBatchActions = `-- name: ObjectImportBatchActions :many
+SELECT a.id,a.state,a.exit_code,a.output FROM sandbox_actions a
+ WHERE a.id=ANY($1::uuid[]) AND a.session_id=$2 AND a.account_id=$3
+   AND a.endpoint_id=$4 AND a.thread_id=$5
+   AND a.kind='artifact_import' AND a.args->>'artifact_access_id'='object-import'
+`
+
+type ObjectImportBatchActionsParams struct {
+	ActionIds  []pgtype.UUID
+	SessionID  pgtype.UUID
+	AccountID  pgtype.UUID
+	EndpointID pgtype.UUID
+	ThreadID   string
+}
+
+type ObjectImportBatchActionsRow struct {
+	ID       pgtype.UUID
+	State    string
+	ExitCode pgtype.Int4
+	Output   []byte
+}
+
+func (q *Queries) ObjectImportBatchActions(ctx context.Context, db DBTX, arg ObjectImportBatchActionsParams) ([]ObjectImportBatchActionsRow, error) {
+	rows, err := db.Query(ctx, objectImportBatchActions,
+		arg.ActionIds,
+		arg.SessionID,
+		arg.AccountID,
+		arg.EndpointID,
+		arg.ThreadID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ObjectImportBatchActionsRow{}
+	for rows.Next() {
+		var i ObjectImportBatchActionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.ExitCode,
+			&i.Output,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const objectImportBatchForThread = `-- name: ObjectImportBatchForThread :one
+SELECT b.session_id,b.items FROM agent_object_import_batches b
+ JOIN agent_lock_routes r ON r.endpoint_id=b.endpoint_id AND r.account_id=b.account_id AND r.app_id=b.inbox_app_id
+   AND r.org_id IS NOT DISTINCT FROM b.org_id
+ WHERE b.id=$1 AND b.account_id=$2 AND b.endpoint_id=$3
+   AND b.thread_id=$4 AND b.issuer_org=$5 AND b.issuer_account=$6
+   AND b.issuer_revision=$7 AND b.items IS NOT NULL AND b.expires_at>clock_timestamp()
+   AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations c WHERE c.endpoint_id=b.endpoint_id
+      AND c.thread_id=b.thread_id AND c.revoked_at >= $8::timestamptz)
+`
+
+type ObjectImportBatchForThreadParams struct {
+	BatchID        pgtype.UUID
+	AccountID      pgtype.UUID
+	EndpointID     pgtype.UUID
+	ThreadID       string
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	IssuedAt       pgtype.Timestamptz
+}
+
+type ObjectImportBatchForThreadRow struct {
+	SessionID pgtype.UUID
+	Items     []byte
+}
+
+func (q *Queries) ObjectImportBatchForThread(ctx context.Context, db DBTX, arg ObjectImportBatchForThreadParams) (ObjectImportBatchForThreadRow, error) {
+	row := db.QueryRow(ctx, objectImportBatchForThread,
+		arg.BatchID,
+		arg.AccountID,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.IssuerOrg,
+		arg.IssuerAccount,
+		arg.IssuerRevision,
+		arg.IssuedAt,
+	)
+	var i ObjectImportBatchForThreadRow
+	err := row.Scan(&i.SessionID, &i.Items)
+	return i, err
+}
+
 const pauseExpiredPersistentSandboxSessions = `-- name: PauseExpiredPersistentSandboxSessions :execrows
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
   durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,
@@ -11936,6 +12315,19 @@ type PromoteAgentLocksParams struct {
 // waiter is eligible only once its subscription has landed in the inbox.
 func (q *Queries) PromoteAgentLocks(ctx context.Context, db DBTX, arg PromoteAgentLocksParams) error {
 	_, err := db.Exec(ctx, promoteAgentLocks, arg.AsOf, arg.AccountID)
+	return err
+}
+
+const pruneObjectImportBatches = `-- name: PruneObjectImportBatches :exec
+WITH due AS (
+ SELECT b.id FROM agent_object_import_batches b WHERE b.expires_at<=now()
+ ORDER BY b.expires_at,b.id LIMIT 128 FOR UPDATE SKIP LOCKED
+)
+DELETE FROM agent_object_import_batches b USING due WHERE b.id=due.id
+`
+
+func (q *Queries) PruneObjectImportBatches(ctx context.Context, db DBTX) error {
+	_, err := db.Exec(ctx, pruneObjectImportBatches)
 	return err
 }
 

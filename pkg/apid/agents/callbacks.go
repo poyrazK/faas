@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -220,8 +222,25 @@ func (h *Handler) admitIssuer(ctx context.Context, grant CallbackToken, endpoint
 
 // publish puts one message into the thread's lane of the inbox.
 func (h *Handler) publish(ctx context.Context, grant CallbackToken, post api.AgentCallbackPost) (state.ManagedRealtimeChannelMessage, *api.Problem) {
-	message, err := h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false,
-		callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
+	return h.publishCallback(ctx, grant, post, nil)
+}
+
+type subscriptionInbox interface {
+	AppendAgentInboxSubscription(context.Context, string, []byte, string, map[string]string, func(context.Context, pgx.Tx) error) (state.ManagedRealtimeChannelMessage, error)
+}
+
+func (h *Handler) publishCallback(ctx context.Context, grant CallbackToken, post api.AgentCallbackPost, register func(context.Context, pgx.Tx) error) (state.ManagedRealtimeChannelMessage, *api.Problem) {
+	key := callbackIdempotencyKey(grant.ThreadID, post.MessageID)
+	metadata := callbackMetadata(grant.ThreadID, post)
+	var message state.ManagedRealtimeChannelMessage
+	var err error
+	if register == nil {
+		message, err = h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false, key, metadata)
+	} else if inbox, ok := h.Inbox.(subscriptionInbox); ok {
+		message, err = inbox.AppendAgentInboxSubscription(ctx, grant.EndpointID, post.Data, key, metadata, register)
+	} else {
+		return message, api.ErrCapacity("subscription inbox unavailable")
+	}
 	if errors.Is(err, state.ErrAgentQueueAnswered) {
 		// The queue already checked the request fingerprint and authority.
 		// There need not be a retained message to return on this retry.
