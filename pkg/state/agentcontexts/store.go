@@ -409,8 +409,9 @@ func (s *Store) move(ctx context.Context, accountID, name string, next func(sqlc
 	return out, err
 }
 
-// Delete removes a package, its versions and resolutions, and file bytes no
-// other package uses.
+// Delete removes a package, its versions and resolutions, the AI bindings
+// that inject it (their calls go on without it), and file bytes no other
+// package uses.
 func (s *Store) Delete(ctx context.Context, accountID, name string) error {
 	return s.write(ctx, accountID, func(tx pgx.Tx, acct pgtype.UUID) error {
 		p, err := s.q.PackageByName(ctx, tx, sqlc.PackageByNameParams{AccountID: acct, Name: name})
@@ -422,6 +423,9 @@ func (s *Store) Delete(ctx context.Context, accountID, name string) error {
 			return err
 		}
 		if err := s.q.DeletePackage(ctx, tx, p.ID); err != nil {
+			return err
+		}
+		if err := s.q.DeleteBindingsForPackage(ctx, tx, sqlc.DeleteBindingsForPackageParams{AccountID: acct, Package: name}); err != nil {
 			return err
 		}
 		if len(shas) == 0 {
@@ -596,4 +600,57 @@ func (s *Store) Docs(ctx context.Context, accountID string, res api.AgentContext
 		}
 	}
 	return docs, truncated, nil
+}
+
+// ErrPinnedTooLarge is a resolution whose pinned text exceeds
+// api.AgentContextInjectMaxBytes (ADR-20261218233807 §3).
+var ErrPinnedTooLarge = errors.New("agentcontexts: pinned text too large to inject")
+
+// Pinned resolves a package version (0 for live) and returns the
+// resolution with its pinned files' text, in resolution order, for
+// injection. Pinned text over api.AgentContextInjectMaxBytes is refused
+// before any bytes are read.
+func (s *Store) Pinned(ctx context.Context, accountID, name string, version int) (api.AgentContextResolution, []agentcontext.PinnedFile, error) {
+	res, err := s.Resolve(ctx, accountID, name, version)
+	if err != nil {
+		return res, nil, err
+	}
+	var shas []string
+	size := 0
+	for _, f := range res.Files {
+		if f.Pinned {
+			size += f.Size
+			shas = append(shas, f.SHA256)
+		}
+	}
+	if size > api.AgentContextInjectMaxBytes {
+		return res, nil, ErrPinnedTooLarge
+	}
+	acct, err := id(accountID)
+	if err != nil {
+		return res, nil, err
+	}
+	rows, err := s.q.GetBlobs(ctx, s.pool, sqlc.GetBlobsParams{AccountID: acct, Shas: shas})
+	if err != nil {
+		return res, nil, err
+	}
+	bodies := make(map[string][]byte, len(rows))
+	for _, r := range rows {
+		bodies[r.Sha256] = r.Body
+	}
+	var files []agentcontext.PinnedFile
+	for _, f := range res.Files {
+		if !f.Pinned {
+			continue
+		}
+		body, ok := bodies[f.SHA256]
+		if !ok {
+			return res, nil, ErrFileGone
+		}
+		files = append(files, agentcontext.PinnedFile{Package: f.Package, Version: f.Version, Path: f.Path, Text: body})
+	}
+	if agentcontext.PinnedBytes(files) > api.AgentContextInjectMaxBytes {
+		return res, nil, ErrPinnedTooLarge
+	}
+	return res, files, nil
 }

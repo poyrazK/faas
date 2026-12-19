@@ -49,7 +49,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 			h.WorkQueues = pg.WithAgentPayloadKeys(keys)
 		}
 	}
-	s.agentContexts = &agentcontextsapi.Handler{Log: s.log}
+	s.agentContexts = &agentcontextsapi.Handler{Log: s.log, LoadApp: s.loadApp}
 	if pool != nil {
 		s.agentContexts.Store = agentcontextstore.New(pool)
 	}

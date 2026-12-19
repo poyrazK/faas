@@ -44,6 +44,9 @@ var _ Store = (*store.Store)(nil)
 type Handler struct {
 	Store Store
 	Log   *slog.Logger
+	// LoadApp finds an account's app by slug, answering 404 itself; the
+	// binding routes need it.
+	LoadApp func(w http.ResponseWriter, r *http.Request, acct state.Account, slug string) (state.App, bool)
 }
 
 func problem(w http.ResponseWriter, status int, code, detail string) {
@@ -398,7 +401,7 @@ func (h *Handler) File(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	hdr := w.Header()
 	hdr.Set("Content-Type", contentType(f.Path))
 	hdr.Set("ETag", `"`+f.SHA256+`"`)
-	hdr.Set("X-Gregale-Agent-Context", fmt.Sprintf("%s@%d;res=%s", f.Package, f.Version, res.ID))
+	hdr.Set(api.AgentContextHeader, fmt.Sprintf("%s@%d;res=%s", f.Package, f.Version, res.ID))
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	if match := r.Header.Get("If-None-Match"); match != "" && strings.Contains(match, f.SHA256) {
 		w.WriteHeader(http.StatusNotModified)

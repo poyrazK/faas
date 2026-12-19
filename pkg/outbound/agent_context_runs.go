@@ -27,6 +27,9 @@ type contextRunCall struct {
 	source string
 	format agentcontext.Format
 	body   []byte
+	// injected is the context the gateway injected into the call, which
+	// pins the run's resolution.
+	injected *contextInjection
 }
 
 // contextRunCaller is what decides a call's context run: a hosted agent
@@ -43,7 +46,7 @@ type contextRunCaller struct {
 // ignored, as any X-Gregale header is never forwarded. A malformed key is
 // refused, so a builder learns of a typo on the first call.
 func (h *Handler) contextRunFor(w http.ResponseWriter, r *http.Request, integration Integration, plan *aiCallPlan,
-	ai *aiRequest, caller contextRunCaller) (*contextRunCall, bool) {
+	ai *aiRequest, caller contextRunCaller, injected *contextInjection) (*contextRunCall, bool) {
 	header := strings.TrimSpace(r.Header.Get(api.AgentContextRunHeader))
 	if header != "" && caller.agentRunID == "" && caller.executionID == "" && !agentcontext.ValidRunKey(header) {
 		writeProblem(w, http.StatusBadRequest, "agent_context_run_invalid",
@@ -57,7 +60,7 @@ func (h *Handler) contextRunFor(w http.ResponseWriter, r *http.Request, integrat
 	if !ok {
 		return nil, true
 	}
-	call := &contextRunCall{format: format}
+	call := &contextRunCall{format: format, injected: injected}
 	switch {
 	case caller.agentRunID != "":
 		call.source, call.key = api.AgentContextRunSourceAgentRun, agentcontext.HostedRunKey(api.AgentContextRunSourceAgentRun, caller.agentRunID)
@@ -105,16 +108,23 @@ func (h *Handler) recordContextTurn(ctx context.Context, integration Integration
 	if run == nil || h.AgentContextTurns == nil || settled.outcome == AIUsageOutcomeError {
 		return
 	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentContextTurnTimeout)
+	defer cancel()
+	if err := h.recordContextInject(writeCtx, integration, run); err != nil {
+		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "context_turn_error")
+	}
+	segments := agentcontext.SegmentRequest(run.format, run.body)
+	if run.injected != nil {
+		agentcontext.MarkInjectedSegment(run.format, run.body, segments)
+	}
 	usage := settled.usage
 	turn := agentcontext.Turn{
 		AccountID: integration.AccountID, RunKey: run.key, Source: run.source, IntegrationID: integration.ID,
 		CallID: settlement.callID, Model: usage.Model, UsageKnown: settled.outcome == AIUsageOutcomeKnown,
 		InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens, OutputTokens: usage.OutputTokens,
-		CostMillicents: cost, Segments: agentcontext.SegmentRequest(run.format, run.body),
+		CostMillicents: cost, Segments: segments,
 		ContentKept: integration.AIRequestLogEnabled && settled.capture != nil,
 	}
-	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentContextTurnTimeout)
-	defer cancel()
 	if err := h.AgentContextTurns.RecordTurn(writeCtx, turn); err != nil {
 		h.Metrics.ObserveAIUsageRecord(metricIntegrationID, "context_turn_error")
 		if h.Log != nil {

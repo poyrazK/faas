@@ -330,6 +330,20 @@ Slice 2 (context runs and the inspector) is on `feat/agent-context-packages-adr`
 - **CLI.** `gregale agent context runs list|show|diff|outcome`; `show --turn N` prints one turn's segments.
 - **MCP.** `gregale_get_context_run` (the run's timeline, or one turn with `turn`) joins the opt-in `sandbox` toolset, gated on `agent-contexts`.
 
+## Amendment 3 (2026-12-19): slice 3 as built
+
+Slice 3 (opt-in injection) is on `feat/agent-context-packages-adr`. It differs from §3 in these ways:
+
+- **Bindings have their own table and route.** An app's AI binding opts in through `agent_context_bindings` (app, integration, package, version where 0 means live, `inject` = `pinned`). Its foreign key to `outbound_app_bindings` cascades, so removing AI from an app removes the opt-in. The guardrails `PUT` replaces every field, so the opt-in is not a guardrail field. The routes are `GET /v1/agent-context-bindings` (read surface), and `PUT` and `DELETE /v1/agent-context-bindings/{slug}/{integration}` (deploy-write surface). Binding checks the pinned size first, so an oversized resolution answers `422 agent_context_pinned_too_large`, and an unknown package or version `404 agent_context_not_found`. Deleting a package deletes its bindings; calls go on uninjected. Routes (`gregale.yaml` AI routes) naming `context` follow with route config.
+- **Loading.** outboundd's resolver loads a binding's context with a LEFT JOIN in its existing per-call query, so there is no extra round trip. A rendered resolution is cached in outboundd for `AgentContextInjectCacheSeconds` (15 s, up to `AgentContextInjectCacheEntries`), so a promoted `live` version reaches calls within 15 seconds. A pinned `name@N` never changes.
+- **Header wins.** A call's `X-Gregale-Agent-Context` header overrides its binding. A binding silently skips calls it cannot inject (embeddings, media, batch); only a header on them answers `400 agent_context_injection_unsupported`. Replays and platform-internal calls are never injected.
+- **Gemini.** Gemini `generateContent` is injected too, as a new first `systemInstruction` part.
+- **Segments.** On Anthropic, Converse and OpenAI Chat the inspector labels the injected block as segment kind `context`. Responses `instructions` and Gemini `systemInstruction` are one segment each, so there the injected text stays inside the system segment.
+- **Breakpoint.** The injected block's breakpoint is added after ADR-1437 auto-caching, on Anthropic (and Bedrock and Vertex Claude) and Converse, which take explicit breakpoints. It counts in `outbound_ai_prompt_cache_marks_total` with mark `context`. OpenAI-style providers cache prefixes on their own, and the prefix placement is what keeps them cached.
+- **Errors.** While `agent-contexts` is off a header answers `403 agent_contexts_unavailable` (unlike the run header, which is ignored, an injection header changes the request, so silently dropping it would hide a mistake). A malformed reference answers `400 agent_context_invalid`, a file removed since resolution `409 agent_context_file_gone`, and a store failure `503`. The provider is never called on any of them.
+- **Runs.** An injected call's turn records an `inject` read event naming the resolution, so the inspector shows what reached the model.
+- **CLI.** `gregale agent context bind <name>@<N|live> --app SLUG --integration ID|NAME`, `unbind --app --integration` and `bindings`.
+
 ## Resolved questions
 
 Owner, 2026-12-18:

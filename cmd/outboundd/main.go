@@ -280,7 +280,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("outboundd: load capability catalog: %w", err)
 	}
-	handler.AgentContextTurns = agentcontextstore.New(pool)
+	contextStore := agentcontextstore.New(pool)
+	handler.AgentContextTurns = contextStore
+	handler.AgentContextPins = contextStore
 	handler.AgentContextsEnabled = func(accountID string, plan api.Plan) bool {
 		return capabilityFlags.Enabled(api.AgentContextsCapability, platformflags.Subject{AccountID: accountID, Plan: string(plan)})
 	}

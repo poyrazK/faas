@@ -4,8 +4,8 @@
 -- a package, its immutable numbered versions, each version's files, the
 -- account's content-addressed file bytes (deduplicated across versions and
 -- packages), and resolutions pinned to exact versions; then context runs
--- (§4–5, below). New tables only, so
--- older binaries keep working while this lands.
+-- (§4–5, below), and the context an AI binding injects (§3). New tables
+-- only, so older binaries keep working while this lands.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
@@ -147,12 +147,31 @@ CREATE TABLE IF NOT EXISTS agent_context_run_outcomes (
     recorded_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- ADR-20261218233807 §3: an app's AI binding can name a context to inject
+-- into every call it makes through that integration. The row goes with the
+-- binding.
+CREATE TABLE IF NOT EXISTS agent_context_bindings (
+    app_id         uuid NOT NULL,
+    integration_id uuid NOT NULL,
+    account_id     uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    package        text NOT NULL CHECK (package ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+    version        integer NOT NULL DEFAULT 0 CHECK (version >= 0),
+    inject         text NOT NULL DEFAULT 'pinned' CHECK (inject IN ('pinned')),
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    updated_at     timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (app_id, integration_id),
+    FOREIGN KEY (app_id, integration_id) REFERENCES outbound_app_bindings (app_id, integration_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS agent_context_bindings_account_idx ON agent_context_bindings (account_id);
+COMMENT ON TABLE agent_context_bindings IS 'ADR-20261218233807 §3 the context an AI binding injects (version 0 is live); apid writes, outboundd reads.';
+
 COMMENT ON TABLE agent_context_turns IS 'ADR-20261218233807 §5 one model call of a context run: sizes, token shares and keyed digests, never text; outboundd only.';
 COMMENT ON TABLE agent_context_digest_keys IS 'ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.';
 -- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
+DROP TABLE IF EXISTS agent_context_bindings;
 DROP TABLE IF EXISTS agent_context_run_outcomes;
 DROP TABLE IF EXISTS agent_context_run_events;
 DROP TABLE IF EXISTS agent_context_turns;

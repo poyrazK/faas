@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/onebox-faas/faas/migrations"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agentcontexts"
@@ -51,6 +53,9 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route("GET /v1/agent-context-runs/{key}/turns/{n}", h.GetTurn)
 	route("GET /v1/agent-context-runs/{key}/diff", h.DiffRuns)
 	route("POST /v1/agent-context-runs/{key}/outcome", h.SetOutcome)
+	route("GET /v1/agent-context-bindings", h.ListBindings)
+	route("PUT /v1/agent-context-bindings/{slug}/{integration}", h.PutBinding)
+	route("DELETE /v1/agent-context-bindings/{slug}/{integration}", h.DeleteBinding)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv
@@ -58,10 +63,20 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
+	s, _ := openStoreWithPool(t)
+	return s
+}
+
+func openStoreWithPool(t *testing.T) (*store.Store, *pgxpool.Pool) {
+	t.Helper()
 	pool := pgtest.Open(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
-		INSERT INTO accounts (id) VALUES ('`+acctID+`')`); err != nil {
+		INSERT INTO accounts (id) VALUES ('`+acctID+`');
+		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'running');
+		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid, name text NOT NULL, ai_provider text);
+		CREATE TABLE outbound_app_bindings (account_id uuid NOT NULL, app_id uuid NOT NULL, integration_id uuid NOT NULL,
+			PRIMARY KEY (app_id, integration_id));`); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := migrations.FS.ReadFile("20261218210122914_agent_context_packages.sql")
@@ -72,7 +87,7 @@ func openStore(t *testing.T) *store.Store {
 	if _, err := pool.Exec(ctx, up); err != nil {
 		t.Fatal(err)
 	}
-	return store.New(pool)
+	return store.New(pool), pool
 }
 
 func tgz(t *testing.T, files map[string]string) io.Reader {

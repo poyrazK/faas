@@ -31,6 +31,39 @@ func (q *Queries) CountPackages(ctx context.Context, db DBTX, accountID pgtype.U
 	return column_1, err
 }
 
+const deleteBinding = `-- name: DeleteBinding :execrows
+DELETE FROM agent_context_bindings
+ WHERE account_id = $1 AND app_id = $2 AND integration_id = $3
+`
+
+type DeleteBindingParams struct {
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	IntegrationID pgtype.UUID
+}
+
+func (q *Queries) DeleteBinding(ctx context.Context, db DBTX, arg DeleteBindingParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteBinding, arg.AccountID, arg.AppID, arg.IntegrationID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteBindingsForPackage = `-- name: DeleteBindingsForPackage :exec
+DELETE FROM agent_context_bindings WHERE account_id = $1 AND package = $2
+`
+
+type DeleteBindingsForPackageParams struct {
+	AccountID pgtype.UUID
+	Package   string
+}
+
+func (q *Queries) DeleteBindingsForPackage(ctx context.Context, db DBTX, arg DeleteBindingsForPackageParams) error {
+	_, err := db.Exec(ctx, deleteBindingsForPackage, arg.AccountID, arg.Package)
+	return err
+}
+
 const deletePackage = `-- name: DeletePackage :exec
 DELETE FROM agent_context_packages WHERE id = $1
 `
@@ -479,6 +512,54 @@ func (q *Queries) LatestVersion(ctx context.Context, db DBTX, packageID pgtype.U
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listBindings = `-- name: ListBindings :many
+SELECT app.slug, binding.integration_id, integration.name AS integration_name, binding.package, binding.version,
+       binding.inject, binding.updated_at
+  FROM agent_context_bindings binding
+  JOIN apps app ON app.id = binding.app_id
+  JOIN outbound_integrations integration ON integration.id = binding.integration_id
+ WHERE binding.account_id = $1 AND app.status <> 'deleted'
+ ORDER BY app.slug, integration.name
+`
+
+type ListBindingsRow struct {
+	Slug            string
+	IntegrationID   pgtype.UUID
+	IntegrationName string
+	Package         string
+	Version         int32
+	Inject          string
+	UpdatedAt       pgtype.Timestamptz
+}
+
+func (q *Queries) ListBindings(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListBindingsRow, error) {
+	rows, err := db.Query(ctx, listBindings, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListBindingsRow{}
+	for rows.Next() {
+		var i ListBindingsRow
+		if err := rows.Scan(
+			&i.Slug,
+			&i.IntegrationID,
+			&i.IntegrationName,
+			&i.Package,
+			&i.Version,
+			&i.Inject,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listPackages = `-- name: ListPackages :many
@@ -1147,6 +1228,59 @@ func (q *Queries) UpdatePackage(ctx context.Context, db DBTX, arg UpdatePackageP
 		&i.PreviousLiveVersion,
 		&i.NextVersion,
 		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const upsertBinding = `-- name: UpsertBinding :one
+INSERT INTO agent_context_bindings (app_id, integration_id, account_id, package, version, inject)
+SELECT binding.app_id, binding.integration_id, binding.account_id, $1::text, $2::int, $3::text
+  FROM outbound_app_bindings binding
+  JOIN outbound_integrations integration ON integration.id = binding.integration_id
+ WHERE binding.account_id = $4 AND binding.app_id = $5
+   AND binding.integration_id = $6
+   AND integration.account_id = $4 AND integration.ai_provider IS NOT NULL
+ON CONFLICT (app_id, integration_id) DO UPDATE
+   SET package = EXCLUDED.package, version = EXCLUDED.version, inject = EXCLUDED.inject, updated_at = now()
+RETURNING app_id, integration_id, package, version, inject, updated_at
+`
+
+type UpsertBindingParams struct {
+	Package       string
+	Version       int32
+	Inject        string
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	IntegrationID pgtype.UUID
+}
+
+type UpsertBindingRow struct {
+	AppID         pgtype.UUID
+	IntegrationID pgtype.UUID
+	Package       string
+	Version       int32
+	Inject        string
+	UpdatedAt     pgtype.Timestamptz
+}
+
+// The binding must exist, be the account's, and be on an AI integration.
+func (q *Queries) UpsertBinding(ctx context.Context, db DBTX, arg UpsertBindingParams) (UpsertBindingRow, error) {
+	row := db.QueryRow(ctx, upsertBinding,
+		arg.Package,
+		arg.Version,
+		arg.Inject,
+		arg.AccountID,
+		arg.AppID,
+		arg.IntegrationID,
+	)
+	var i UpsertBindingRow
+	err := row.Scan(
+		&i.AppID,
+		&i.IntegrationID,
+		&i.Package,
+		&i.Version,
+		&i.Inject,
 		&i.UpdatedAt,
 	)
 	return i, err

@@ -225,3 +225,32 @@ DELETE FROM agent_context_runs WHERE id IN (
   WHERE (a.plan = ANY(@plans::text[])) = @in_plans::boolean AND r.last_at < @cutoff
   ORDER BY r.last_at LIMIT @batch
   FOR UPDATE OF r SKIP LOCKED);
+
+-- name: UpsertBinding :one
+-- The binding must exist, be the account's, and be on an AI integration.
+INSERT INTO agent_context_bindings (app_id, integration_id, account_id, package, version, inject)
+SELECT binding.app_id, binding.integration_id, binding.account_id, sqlc.arg(package)::text, sqlc.arg(version)::int, sqlc.arg(inject)::text
+  FROM outbound_app_bindings binding
+  JOIN outbound_integrations integration ON integration.id = binding.integration_id
+ WHERE binding.account_id = sqlc.arg(account_id) AND binding.app_id = sqlc.arg(app_id)
+   AND binding.integration_id = sqlc.arg(integration_id)
+   AND integration.account_id = sqlc.arg(account_id) AND integration.ai_provider IS NOT NULL
+ON CONFLICT (app_id, integration_id) DO UPDATE
+   SET package = EXCLUDED.package, version = EXCLUDED.version, inject = EXCLUDED.inject, updated_at = now()
+RETURNING app_id, integration_id, package, version, inject, updated_at;
+
+-- name: DeleteBinding :execrows
+DELETE FROM agent_context_bindings
+ WHERE account_id = sqlc.arg(account_id) AND app_id = sqlc.arg(app_id) AND integration_id = sqlc.arg(integration_id);
+
+-- name: ListBindings :many
+SELECT app.slug, binding.integration_id, integration.name AS integration_name, binding.package, binding.version,
+       binding.inject, binding.updated_at
+  FROM agent_context_bindings binding
+  JOIN apps app ON app.id = binding.app_id
+  JOIN outbound_integrations integration ON integration.id = binding.integration_id
+ WHERE binding.account_id = sqlc.arg(account_id) AND app.status <> 'deleted'
+ ORDER BY app.slug, integration.name;
+
+-- name: DeleteBindingsForPackage :exec
+DELETE FROM agent_context_bindings WHERE account_id = sqlc.arg(account_id) AND package = sqlc.arg(package);

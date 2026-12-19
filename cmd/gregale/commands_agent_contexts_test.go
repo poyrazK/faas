@@ -84,6 +84,17 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 			var req api.AgentContextOutcomeRequest
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			_ = json.NewEncoder(w).Encode(api.AgentContextRun{Key: "task-1", Outcome: &api.AgentContextOutcome{Result: req.Result, Score: req.Score}})
+		case "GET /v1/apps/web/outbound-bindings":
+			_ = json.NewEncoder(w).Encode(api.OutboundAppBindingList{Items: []api.OutboundAppBinding{{Integration: api.OutboundIntegrationOffer{ID: "int-1", Name: "openai"}}}})
+		case "PUT /v1/agent-context-bindings/web/int-1":
+			var req api.PutAgentContextBindingRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.query = req.Context
+			_ = json.NewEncoder(w).Encode(api.AgentContextBinding{App: "web", IntegrationID: "int-1", Context: req.Context, Inject: req.Inject, PinnedTokens: 9})
+		case "DELETE /v1/agent-context-bindings/web/int-1":
+			w.WriteHeader(http.StatusNoContent)
+		case "GET /v1/agent-context-bindings":
+			_ = json.NewEncoder(w).Encode(api.AgentContextBindingList{Bindings: []api.AgentContextBinding{{App: "web", IntegrationName: "openai", Context: "frontend@live", Inject: "pinned"}}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -182,5 +193,26 @@ func TestAgentContextRuns(t *testing.T) {
 	}
 	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "runs", "outcome", "task-1", "success", "--score", "2"); code != 1 {
 		t.Fatalf("a score over 1 was accepted: %d", code)
+	}
+}
+
+func TestAgentContextBindings(t *testing.T) {
+	f := &fakeAgentContextAPI{}
+	srv := f.serve(t)
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "bind", "frontend@live", "--app", "web", "--integration", "openai"); code != 0 ||
+		f.query != "frontend@live" || !strings.Contains(out, "web now injects frontend@live") {
+		t.Fatalf("bind: %d %q (sent %q)", code, out, f.query)
+	}
+	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "bind", "frontend@live", "--app", "web", "--integration", "stripe"); code != 1 {
+		t.Fatalf("binding through an integration the app lacks = %d", code)
+	}
+	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "bind", "Bad Name", "--app", "web", "--integration", "int-1"); code != 1 {
+		t.Fatalf("a malformed context was accepted: %d", code)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "bindings"); code != 0 || !strings.Contains(out, "frontend@live") {
+		t.Fatalf("bindings: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "unbind", "--app", "web", "--integration", "int-1"); code != 0 || !strings.Contains(out, "no longer injects") {
+		t.Fatalf("unbind: %d %q", code, out)
 	}
 }

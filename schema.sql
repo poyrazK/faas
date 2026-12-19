@@ -39096,6 +39096,32 @@ COMMENT ON TABLE public.agent_connection_pauses IS 'ADR-20261213183141 §4: the 
 
 
 --
+-- Name: agent_context_bindings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_bindings (
+    app_id uuid NOT NULL,
+    integration_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    package text NOT NULL,
+    version integer DEFAULT 0 NOT NULL,
+    inject text DEFAULT 'pinned'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_bindings_inject_check CHECK ((inject = 'pinned'::text)),
+    CONSTRAINT agent_context_bindings_package_check CHECK ((package ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT agent_context_bindings_version_check CHECK ((version >= 0))
+);
+
+
+--
+-- Name: TABLE agent_context_bindings; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_bindings IS 'ADR-20261218233807 §3 the context an AI binding injects (version 0 is live); apid writes, outboundd reads.';
+
+
+--
 -- Name: agent_context_blobs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -39116,6 +39142,25 @@ CREATE TABLE public.agent_context_blobs (
 --
 
 COMMENT ON TABLE public.agent_context_blobs IS 'ADR-20261218233807 §1 content-addressed package file bytes per account; plain text, never sealed; apid only.';
+
+
+--
+-- Name: agent_context_digest_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_digest_keys (
+    account_id uuid NOT NULL,
+    key bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_digest_keys_key_check CHECK ((octet_length(key) = 32))
+);
+
+
+--
+-- Name: TABLE agent_context_digest_keys; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_digest_keys IS 'ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.';
 
 
 --
@@ -39190,6 +39235,110 @@ CREATE TABLE public.agent_context_resolutions (
     CONSTRAINT agent_context_resolutions_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT agent_context_resolutions_root_version_check CHECK ((root_version >= 1))
 );
+
+
+--
+-- Name: agent_context_run_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_run_events (
+    run_id uuid NOT NULL,
+    seq integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    kind text NOT NULL,
+    resolution_id uuid,
+    package text DEFAULT ''::text NOT NULL,
+    version integer DEFAULT 0 NOT NULL,
+    path text DEFAULT ''::text NOT NULL,
+    CONSTRAINT agent_context_run_events_kind_check CHECK ((kind = ANY (ARRAY['read'::text, 'index'::text, 'search'::text, 'pin'::text, 'context_change'::text, 'inject'::text, 'outcome'::text]))),
+    CONSTRAINT agent_context_run_events_package_check CHECK ((octet_length(package) <= 64)),
+    CONSTRAINT agent_context_run_events_path_check CHECK ((octet_length(path) <= 512)),
+    CONSTRAINT agent_context_run_events_seq_check CHECK ((seq >= 1)),
+    CONSTRAINT agent_context_run_events_version_check CHECK ((version >= 0))
+);
+
+
+--
+-- Name: agent_context_run_outcomes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_run_outcomes (
+    run_id uuid NOT NULL,
+    result text NOT NULL,
+    score double precision,
+    note text DEFAULT ''::text NOT NULL,
+    recorded_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_run_outcomes_note_check CHECK ((octet_length(note) <= 280)),
+    CONSTRAINT agent_context_run_outcomes_result_check CHECK ((result = ANY (ARRAY['success'::text, 'failure'::text, 'abandoned'::text]))),
+    CONSTRAINT agent_context_run_outcomes_score_check CHECK (((score IS NULL) OR ((score >= (0)::double precision) AND (score <= (1)::double precision))))
+);
+
+
+--
+-- Name: agent_context_runs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_runs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    run_key text NOT NULL,
+    source text NOT NULL,
+    resolution_id uuid,
+    turn_count integer DEFAULT 0 NOT NULL,
+    event_count integer DEFAULT 0 NOT NULL,
+    input_tokens bigint DEFAULT 0 NOT NULL,
+    cached_input_tokens bigint DEFAULT 0 NOT NULL,
+    output_tokens bigint DEFAULT 0 NOT NULL,
+    cost_millicents bigint DEFAULT 0 NOT NULL,
+    context_changes integer DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_runs_cached_input_tokens_check CHECK ((cached_input_tokens >= 0)),
+    CONSTRAINT agent_context_runs_context_changes_check CHECK ((context_changes >= 0)),
+    CONSTRAINT agent_context_runs_cost_millicents_check CHECK ((cost_millicents >= 0)),
+    CONSTRAINT agent_context_runs_event_count_check CHECK ((event_count >= 0)),
+    CONSTRAINT agent_context_runs_input_tokens_check CHECK ((input_tokens >= 0)),
+    CONSTRAINT agent_context_runs_output_tokens_check CHECK ((output_tokens >= 0)),
+    CONSTRAINT agent_context_runs_run_key_check CHECK ((run_key ~ '^[A-Za-z0-9._:@+=|-]{1,128}$'::text)),
+    CONSTRAINT agent_context_runs_source_check CHECK ((source = ANY (ARRAY['header'::text, 'agent_run'::text, 'execution'::text]))),
+    CONSTRAINT agent_context_runs_turn_count_check CHECK ((turn_count >= 0))
+);
+
+
+--
+-- Name: agent_context_turns; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_turns (
+    run_id uuid NOT NULL,
+    n integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    integration_id uuid,
+    call_id text DEFAULT ''::text NOT NULL,
+    model text DEFAULT ''::text NOT NULL,
+    usage_known boolean NOT NULL,
+    input_tokens bigint NOT NULL,
+    cached_input_tokens bigint NOT NULL,
+    output_tokens bigint NOT NULL,
+    cost_millicents bigint NOT NULL,
+    content_kept boolean DEFAULT false NOT NULL,
+    segments jsonb NOT NULL,
+    CONSTRAINT agent_context_turns_cached_input_tokens_check CHECK ((cached_input_tokens >= 0)),
+    CONSTRAINT agent_context_turns_call_id_check CHECK ((octet_length(call_id) <= 128)),
+    CONSTRAINT agent_context_turns_cost_millicents_check CHECK ((cost_millicents >= 0)),
+    CONSTRAINT agent_context_turns_input_tokens_check CHECK ((input_tokens >= 0)),
+    CONSTRAINT agent_context_turns_model_check CHECK ((octet_length(model) <= 256)),
+    CONSTRAINT agent_context_turns_n_check CHECK ((n >= 1)),
+    CONSTRAINT agent_context_turns_output_tokens_check CHECK ((output_tokens >= 0)),
+    CONSTRAINT agent_context_turns_segments_check CHECK (((jsonb_typeof(segments) = 'array'::text) AND (octet_length((segments)::text) <= 262144)))
+);
+
+
+--
+-- Name: TABLE agent_context_turns; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_turns IS 'ADR-20261218233807 §5 one model call of a context run: sizes, token shares and keyed digests, never text; outboundd only.';
 
 
 --
@@ -80238,11 +80387,27 @@ ALTER TABLE ONLY public.agent_connection_pauses
 
 
 --
+-- Name: agent_context_bindings agent_context_bindings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_bindings
+    ADD CONSTRAINT agent_context_bindings_pkey PRIMARY KEY (app_id, integration_id);
+
+
+--
 -- Name: agent_context_blobs agent_context_blobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.agent_context_blobs
     ADD CONSTRAINT agent_context_blobs_pkey PRIMARY KEY (account_id, sha256);
+
+
+--
+-- Name: agent_context_digest_keys agent_context_digest_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_digest_keys
+    ADD CONSTRAINT agent_context_digest_keys_pkey PRIMARY KEY (account_id);
 
 
 --
@@ -80283,6 +80448,46 @@ ALTER TABLE ONLY public.agent_context_resolutions
 
 ALTER TABLE ONLY public.agent_context_resolutions
     ADD CONSTRAINT agent_context_resolutions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_context_run_events agent_context_run_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_run_events
+    ADD CONSTRAINT agent_context_run_events_pkey PRIMARY KEY (run_id, seq);
+
+
+--
+-- Name: agent_context_run_outcomes agent_context_run_outcomes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_run_outcomes
+    ADD CONSTRAINT agent_context_run_outcomes_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: agent_context_runs agent_context_runs_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_runs
+    ADD CONSTRAINT agent_context_runs_key UNIQUE (account_id, run_key);
+
+
+--
+-- Name: agent_context_runs agent_context_runs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_runs
+    ADD CONSTRAINT agent_context_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_context_turns agent_context_turns_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_turns
+    ADD CONSTRAINT agent_context_turns_pkey PRIMARY KEY (run_id, n);
 
 
 --
@@ -98372,6 +98577,13 @@ CREATE INDEX agent_callback_revocations_account_idx ON public.agent_callback_rev
 
 
 --
+-- Name: agent_context_bindings_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_bindings_account_idx ON public.agent_context_bindings USING btree (account_id);
+
+
+--
 -- Name: agent_context_package_versions_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -98383,6 +98595,27 @@ CREATE INDEX agent_context_package_versions_account_idx ON public.agent_context_
 --
 
 CREATE INDEX agent_context_resolutions_root_idx ON public.agent_context_resolutions USING btree (root_package_id, root_version);
+
+
+--
+-- Name: agent_context_runs_recent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_runs_recent_idx ON public.agent_context_runs USING btree (account_id, last_at DESC, id);
+
+
+--
+-- Name: agent_context_runs_resolution_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_runs_resolution_idx ON public.agent_context_runs USING btree (resolution_id) WHERE (resolution_id IS NOT NULL);
+
+
+--
+-- Name: agent_context_runs_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_runs_sweep_idx ON public.agent_context_runs USING btree (last_at);
 
 
 --
@@ -122897,11 +123130,35 @@ ALTER TABLE ONLY public.agent_connection_pauses
 
 
 --
+-- Name: agent_context_bindings agent_context_bindings_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_bindings
+    ADD CONSTRAINT agent_context_bindings_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_bindings agent_context_bindings_app_id_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_bindings
+    ADD CONSTRAINT agent_context_bindings_app_id_integration_id_fkey FOREIGN KEY (app_id, integration_id) REFERENCES public.outbound_app_bindings(app_id, integration_id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_context_blobs agent_context_blobs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.agent_context_blobs
     ADD CONSTRAINT agent_context_blobs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_digest_keys agent_context_digest_keys_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_digest_keys
+    ADD CONSTRAINT agent_context_digest_keys_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
@@ -122942,6 +123199,46 @@ ALTER TABLE ONLY public.agent_context_resolutions
 
 ALTER TABLE ONLY public.agent_context_resolutions
     ADD CONSTRAINT agent_context_resolutions_root_package_id_fkey FOREIGN KEY (root_package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_run_events agent_context_run_events_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_run_events
+    ADD CONSTRAINT agent_context_run_events_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_context_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_run_outcomes agent_context_run_outcomes_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_run_outcomes
+    ADD CONSTRAINT agent_context_run_outcomes_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_context_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_runs agent_context_runs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_runs
+    ADD CONSTRAINT agent_context_runs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_runs agent_context_runs_resolution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_runs
+    ADD CONSTRAINT agent_context_runs_resolution_id_fkey FOREIGN KEY (resolution_id) REFERENCES public.agent_context_resolutions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_context_turns agent_context_turns_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_turns
+    ADD CONSTRAINT agent_context_turns_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_context_runs(id) ON DELETE CASCADE;
 
 
 --

@@ -108,6 +108,9 @@ type ReadEvent struct {
 	Package    string
 	Version    int
 	Path       string
+	// Source names how a run created by this event is keyed; empty is a
+	// caller's header.
+	Source string
 }
 
 // RecordRead records a context read, index or search under the run key.
@@ -126,7 +129,11 @@ func (s *Store) RecordRead(ctx context.Context, accountID, runKey string, ev Rea
 		return ErrInvalidRun
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		run, err := s.q.TouchRun(ctx, tx, sqlc.TouchRunParams{AccountID: acct, RunKey: runKey, Source: api.AgentContextRunSourceHeader})
+		source := ev.Source
+		if !validSource(source) {
+			source = api.AgentContextRunSourceHeader
+		}
+		run, err := s.q.TouchRun(ctx, tx, sqlc.TouchRunParams{AccountID: acct, RunKey: runKey, Source: source})
 		if err != nil {
 			return err
 		}

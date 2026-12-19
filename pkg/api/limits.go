@@ -14067,6 +14067,12 @@ const (
 	AgentContextRunSweepBatch     = 500
 	AgentContextTurnBodyMaxBytes  = 8 << 20
 	AgentContextRunTurnsMax       = 10_000
+	// Opt-in injection (ADR-20261218233807 §3): the most pinned text a call
+	// may inject (about 32,000 tokens), and how long outboundd reuses a
+	// rendered resolution of name@live before resolving it again.
+	AgentContextInjectMaxBytes     = 128 << 10
+	AgentContextInjectCacheSeconds = 15
+	AgentContextInjectCacheEntries = 1024
 
 	// Hosted pull queue tools (ADR-20261214193800). Bound parked claims,
 	// replay storage and the escaped JSON carried by one RAP result.

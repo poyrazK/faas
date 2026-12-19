@@ -129,3 +129,35 @@ CREATE TABLE agent_context_run_outcomes (
     note        text NOT NULL DEFAULT '' CHECK (octet_length(note) <= 280),
     recorded_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE apps (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ slug text NOT NULL,
+ status text NOT NULL
+);
+
+CREATE TABLE outbound_integrations (
+ id uuid NOT NULL,
+ account_id uuid,
+ name text NOT NULL,
+ ai_provider text
+);
+
+CREATE TABLE outbound_app_bindings (
+ account_id uuid NOT NULL,
+ app_id uuid NOT NULL,
+ integration_id uuid NOT NULL
+);
+
+CREATE TABLE agent_context_bindings (
+    app_id         uuid NOT NULL,
+    integration_id uuid NOT NULL,
+    account_id     uuid NOT NULL,
+    package        text NOT NULL,
+    version        integer NOT NULL DEFAULT 0,
+    inject         text NOT NULL DEFAULT 'pinned',
+    created_at     timestamptz NOT NULL DEFAULT now(),
+    updated_at     timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (app_id, integration_id)
+);

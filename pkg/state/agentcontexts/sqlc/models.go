@@ -13,6 +13,17 @@ type Account struct {
 	Plan string
 }
 
+type AgentContextBinding struct {
+	AppID         pgtype.UUID
+	IntegrationID pgtype.UUID
+	AccountID     pgtype.UUID
+	Package       string
+	Version       int32
+	Inject        string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type AgentContextBlob struct {
 	AccountID pgtype.UUID
 	Sha256    string
@@ -125,4 +136,24 @@ type AgentContextVersionFile struct {
 	Tokens      int32
 	Title       string
 	Description string
+}
+
+type App struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Slug      string
+	Status    string
+}
+
+type OutboundAppBinding struct {
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	IntegrationID pgtype.UUID
+}
+
+type OutboundIntegration struct {
+	ID         pgtype.UUID
+	AccountID  pgtype.UUID
+	Name       string
+	AiProvider pgtype.Text
 }

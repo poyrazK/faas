@@ -200,3 +200,25 @@ func (c *Client) SetAgentContextRunOutcome(ctx context.Context, key string, req 
 	var out AgentContextRun
 	return out, c.do(ctx, http.MethodPost, agentContextRunPath(key, "outcome"), req, &out)
 }
+
+// Context bindings (ADR-20261218233807 §3).
+
+const agentContextBindingsPath = "/v1/agent-context-bindings"
+
+// SetAgentContextBinding makes an app's AI binding inject a context.
+func (c *Client) SetAgentContextBinding(ctx context.Context, slug, integrationID string, req PutAgentContextBindingRequest) (AgentContextBinding, error) {
+	var out AgentContextBinding
+	p := agentContextBindingsPath + "/" + url.PathEscape(slug) + "/" + url.PathEscape(integrationID)
+	return out, c.do(ctx, http.MethodPut, p, req, &out)
+}
+
+// DeleteAgentContextBinding stops an app's AI binding injecting a context.
+func (c *Client) DeleteAgentContextBinding(ctx context.Context, slug, integrationID string) error {
+	return c.do(ctx, http.MethodDelete, agentContextBindingsPath+"/"+url.PathEscape(slug)+"/"+url.PathEscape(integrationID), nil, nil)
+}
+
+// ListAgentContextBindings lists the account's context bindings.
+func (c *Client) ListAgentContextBindings(ctx context.Context) (AgentContextBindingList, error) {
+	var out AgentContextBindingList
+	return out, c.do(ctx, http.MethodGet, agentContextBindingsPath, nil, &out)
+}

@@ -6061,6 +6061,16 @@ var cliCommands = []cliCommand{
 			{Name: "promote", Short: "Make a version live", Positionals: []string{"<name>", "<version>"}},
 			{Name: "rollback", Short: "Put the previous live version back", Positionals: []string{"<name>"}},
 			{Name: subRm, Short: "Delete a package and all its versions", Positionals: []string{"<name>"}},
+			// ADR-20261218233807 §3.
+			{Name: "bind", Short: "Inject a context into every call an app makes through an AI integration", Positionals: []string{"<name>@<version|live>"}, Flags: []cliFlag{
+				{Name: "app", Short: "the bound app's slug", Value: "SLUG", Req: true},
+				{Name: "integration", Short: "the AI integration's ID or name", Value: "ID|NAME", Req: true},
+			}, Examples: []string{"gregale agent context bind frontend@live --app web --integration openai"}},
+			{Name: "unbind", Short: "Stop injecting a context into an app's AI calls", Flags: []cliFlag{
+				{Name: "app", Short: "the bound app's slug", Value: "SLUG", Req: true},
+				{Name: "integration", Short: "the AI integration's ID or name", Value: "ID|NAME", Req: true},
+			}},
+			{Name: "bindings", Short: "List the contexts AI bindings inject"},
 			// ADR-20261218233807 §4–5.
 			{Name: "runs", Short: "Inspect context runs: what reached the model on each turn", Subcommands: []cliSub{
 				{Name: subList, Short: "List context runs, newest activity first", Flags: []cliFlag{

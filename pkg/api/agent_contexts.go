@@ -154,6 +154,11 @@ type AgentContextSearchResult struct {
 // agent context packages, runs and the inspector.
 const AgentContextsCapability = "agent-contexts"
 
+// AgentContextHeader opts a gateway call into injection with
+// <name>@<N|live>; the response carries <name>@<N>;res=<id> for what was
+// added (ADR-20261218233807 §3). Context file reads answer with it too.
+const AgentContextHeader = "X-Gregale-Agent-Context"
+
 // AgentContextRunHeader names a context run on gateway calls and context
 // reads (ADR-20261218233807 §4). The value is the caller's key.
 const AgentContextRunHeader = "X-Gregale-Context-Run"
@@ -338,4 +343,38 @@ type AgentContextRunDiff struct {
 	// TokensByKind sums each last turn's tokens per segment kind.
 	TokensByKind        map[string]int64 `json:"tokens_by_kind"`
 	AgainstTokensByKind map[string]int64 `json:"against_tokens_by_kind"`
+}
+
+// Binding opt-in (ADR-20261218233807 §3): an app's AI binding names a
+// context the gateway injects into every call the app makes through that
+// integration. A call's own X-Gregale-Agent-Context header wins.
+const AgentContextInjectPinned = "pinned"
+
+// PutAgentContextBindingRequest names the context a binding injects:
+// <name>@<N|live>. Inject is "pinned" (the default and only value).
+type PutAgentContextBindingRequest struct {
+	Context string `json:"context"`
+	Inject  string `json:"inject,omitempty"`
+}
+
+// AgentContextBinding is the context one AI binding injects.
+type AgentContextBinding struct {
+	App             string `json:"app"`
+	IntegrationID   string `json:"integration_id"`
+	IntegrationName string `json:"integration_name,omitempty"`
+	Context         string `json:"context"`
+	Inject          string `json:"inject"`
+	// PinnedTokens is the pinned text's size when the binding was set.
+	PinnedTokens int       `json:"pinned_tokens,omitempty"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+// AgentContextBindingList lists an account's context bindings.
+type AgentContextBindingList struct {
+	Bindings []AgentContextBinding `json:"bindings"`
+}
+
+// AgentContextRefString spells name@N, or name@live for version 0.
+func AgentContextRefString(name string, version int) string {
+	return name + "@" + AgentContextVersionRef(version)
 }

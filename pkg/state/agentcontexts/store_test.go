@@ -31,7 +31,11 @@ func open(t *testing.T) (*agentcontexts.Store, *pgxpool.Pool) {
 	pool := pgtest.Open(t)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, `CREATE TABLE accounts (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro');
-		INSERT INTO accounts (id) VALUES ('`+acct+`'), ('`+other+`'), ('`+free+`')`); err != nil {
+		INSERT INTO accounts (id) VALUES ('`+acct+`'), ('`+other+`'), ('`+free+`');
+		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'running');
+		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid, name text NOT NULL, ai_provider text);
+		CREATE TABLE outbound_app_bindings (account_id uuid NOT NULL, app_id uuid NOT NULL, integration_id uuid NOT NULL,
+			PRIMARY KEY (app_id, integration_id));`); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := migrations.FS.ReadFile("20261218210122914_agent_context_packages.sql")

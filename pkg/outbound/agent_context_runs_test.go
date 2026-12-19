@@ -2,6 +2,8 @@ package outbound
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentcontext"
 	"github.com/onebox-faas/faas/pkg/api"
+	agentcontextstore "github.com/onebox-faas/faas/pkg/state/agentcontexts"
 )
 
 type fakeTurnRecorder struct {
@@ -96,7 +99,7 @@ func TestContextRunForDecidesKey(t *testing.T) {
 				r.Header.Set(api.AgentContextRunHeader, tc.header)
 			}
 			w := httptest.NewRecorder()
-			call, ok := h.contextRunFor(w, r, tc.integration, plan, &aiRequest{body: []byte(`{}`)}, tc.caller)
+			call, ok := h.contextRunFor(w, r, tc.integration, plan, &aiRequest{body: []byte(`{}`)}, tc.caller, nil)
 			if tc.wantStatus != 0 {
 				if ok || w.Code != tc.wantStatus || !strings.Contains(w.Body.String(), "agent_context_run_invalid") {
 					t.Fatalf("got ok=%v %d %s; want refusal %d", ok, w.Code, w.Body.String(), tc.wantStatus)
@@ -205,5 +208,196 @@ func TestAIGatewayRecordsContextRunTurn(t *testing.T) {
 	}
 	if len(forwarded) != 2 {
 		t.Fatalf("provider calls = %d; want 2 (the malformed key is refused first)", len(forwarded))
+	}
+}
+
+type fakePinner struct {
+	calls int
+	files []agentcontext.PinnedFile
+	err   error
+}
+
+func (f *fakePinner) Pinned(_ context.Context, _, name string, version int) (api.AgentContextResolution, []agentcontext.PinnedFile, error) {
+	f.calls++
+	if f.err != nil {
+		return api.AgentContextResolution{}, nil, f.err
+	}
+	if version == 0 {
+		version = 3
+	}
+	return api.AgentContextResolution{ID: "res-1", Root: api.AgentContextPackageRef{Name: name, Version: version}}, f.files, nil
+}
+
+type fakeContextRecorder struct {
+	fakeTurnRecorder
+	events []agentcontextstore.ReadEvent
+}
+
+func (f *fakeContextRecorder) RecordRead(_ context.Context, _, _ string, ev agentcontextstore.ReadEvent) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events = append(f.events, ev)
+	return nil
+}
+
+// contextGateway is a customer OpenAI integration behind a handler whose
+// upstream keeps each request body.
+type contextGateway struct {
+	handler     *Handler
+	integration Integration
+	bodies      *[]string
+	call        func(path, body string, headers map[string]string) *httptest.ResponseRecorder
+}
+
+func newContextGateway(t *testing.T, configure func(*Integration)) contextGateway {
+	t.Helper()
+	bodies := &[]string{}
+	var mu sync.Mutex
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		*bodies = append(*bodies, string(raw))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"model":"gpt-4o","usage":{"prompt_tokens":40,"completion_tokens":10}}`))
+	}))
+	t.Cleanup(upstream.Close)
+	integration, err := NewIntegration("integration-1", upstream.URL, "token", []string{"app-1"}, 100, 10, 10, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	integration.AIProvider = api.OutboundAIProviderOpenAI
+	integration.ProviderAuthMode = ProviderAuthManaged
+	integration.CredentialSource = CredentialSourceCustomerSealed
+	integration.OwnerKind = IntegrationOwnerCustomer
+	integration.AccountID = uuid.NewString()
+	integration.AccountPlan = api.PlanPro
+	integration.AllowedMethods = []string{http.MethodPost}
+	integration.AllowedPathPrefixes = []string{"/v1"}
+	integration.CustomerAppRoutes = map[string]RoutePolicy{
+		"app-1": {AllowedMethods: []string{http.MethodPost}, AllowedPathPrefixes: []string{"/v1"}},
+	}
+	resolver, err := NewStaticResolver([]Integration{integration})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := NewHandler(resolver, NewMemoryBackend(), upstream.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, jwks := testWorkloadSigner(t, "https://identity.gregale.dev")
+	if handler.IdentityVerifier, err = NewWorkloadIdentityVerifier(jwks, "https://identity.gregale.dev"); err != nil {
+		t.Fatal(err)
+	}
+	handler.CredentialResolver = &changingCredential{value: "Bearer provider-secret"}
+	handler.AIGatewayEnabled = true
+	handler.AgentContextsEnabled = func(account string, _ api.Plan) bool { return account == integration.AccountID }
+	call := func(path, body string, headers map[string]string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, Prefix+integration.ID+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set(WorkloadIdentityHeader, testWorkloadToken(t, signer, time.Now(), "app-1", integration.ID))
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	return contextGateway{handler: handler, integration: integration, bodies: bodies, call: call}
+}
+
+func TestAIGatewayInjectsAgentContext(t *testing.T) {
+	g := newContextGateway(t, nil)
+	pinner := &fakePinner{files: []agentcontext.PinnedFile{{Package: "frontend", Version: 3, Path: "instructions/ui.md", Text: []byte("Use the Dialog component.\n")}}}
+	recorder := &fakeContextRecorder{}
+	g.handler.AgentContextPins, g.handler.AgentContextTurns = pinner, recorder
+	chat := `{"model":"gpt-4o","max_tokens":5,"messages":[{"role":"system","content":"Be terse."},{"role":"user","content":"Hello"}]}`
+
+	headers := map[string]string{api.AgentContextHeader: "frontend@live", api.AgentContextRunHeader: "task-9"}
+	for i := 0; i < 2; i++ {
+		got := g.call("/v1/chat/completions", chat, headers)
+		if got.Code != http.StatusOK {
+			t.Fatalf("call = %d %s", got.Code, got.Body.String())
+		}
+		if h := got.Header().Get(api.AgentContextHeader); h != "frontend@3;res=res-1" {
+			t.Fatalf("response %s = %q", api.AgentContextHeader, h)
+		}
+	}
+	if pinner.calls != 1 {
+		t.Fatalf("resolved %d times; a conversation's turns reuse the render", pinner.calls)
+	}
+	var sent struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte((*g.bodies)[0]), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent.Messages) != 3 || sent.Messages[0].Role != "system" ||
+		sent.Messages[0].Content != "<!-- context: frontend@3/instructions/ui.md -->\nUse the Dialog component.\n" || sent.Messages[1].Content != "Be terse." {
+		t.Fatalf("provider body = %s", (*g.bodies)[0])
+	}
+	turns := recorder.recorded()
+	if len(turns) != 2 || turns[0].Segments[0].Kind != api.AgentContextSegmentInjected || turns[0].Segments[1].Kind != api.AgentContextSegmentSystem {
+		t.Fatalf("turns = %+v", turns)
+	}
+	recorder.mu.Lock()
+	events := append([]agentcontextstore.ReadEvent(nil), recorder.events...)
+	recorder.mu.Unlock()
+	if len(events) != 2 || events[0].Kind != api.AgentContextEventInject || events[0].Resolution.ID != "res-1" || events[0].Source != api.AgentContextRunSourceHeader {
+		t.Fatalf("inject events = %+v", events)
+	}
+
+	before := len(*g.bodies)
+	for _, tc := range []struct {
+		name, path, value string
+		pinErr            error
+		off               bool
+		code              int
+		want              string
+	}{
+		{name: "malformed", path: "/v1/chat/completions", value: "Front End", code: http.StatusBadRequest, want: "agent_context_invalid"},
+		{name: "embeddings", path: "/v1/embeddings", value: "frontend", code: http.StatusBadRequest, want: "agent_context_injection_unsupported"},
+		{name: "unknown package", path: "/v1/chat/completions", value: "nope", pinErr: agentcontextstore.ErrNotFound, code: http.StatusNotFound, want: "agent_context_not_found"},
+		{name: "too large", path: "/v1/chat/completions", value: "big@2", pinErr: agentcontextstore.ErrPinnedTooLarge, code: http.StatusUnprocessableEntity, want: "agent_context_pinned_too_large"},
+		{name: "capability off", path: "/v1/chat/completions", value: "frontend@1", off: true, code: http.StatusForbidden, want: "agent_contexts_unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g.handler.AgentContextPins = &fakePinner{err: tc.pinErr}
+			g.handler.AgentContextsEnabled = func(string, api.Plan) bool { return !tc.off }
+			got := g.call(tc.path, `{"model":"gpt-4o","input":"x","messages":[]}`, map[string]string{api.AgentContextHeader: tc.value})
+			if got.Code != tc.code || !strings.Contains(got.Body.String(), tc.want) {
+				t.Fatalf("= %d %s; want %d %s", got.Code, got.Body.String(), tc.code, tc.want)
+			}
+		})
+	}
+	if len(*g.bodies) != before {
+		t.Fatal("a refused injection reached the provider")
+	}
+}
+
+func TestAIGatewayInjectsBindingContext(t *testing.T) {
+	g := newContextGateway(t, func(i *Integration) {
+		i.BindingContexts = map[string]BindingContext{"app-1": {Package: "frontend", Version: 2}}
+	})
+	pinner := &fakePinner{files: []agentcontext.PinnedFile{{Package: "frontend", Version: 2, Path: "instructions/ui.md", Text: []byte("Use Dialog.\n")}}}
+	g.handler.AgentContextPins = pinner
+	chat := `{"model":"gpt-4o","max_tokens":5,"messages":[{"role":"user","content":"Hello"}]}`
+	got := g.call("/v1/chat/completions", chat, nil)
+	if got.Code != http.StatusOK || got.Header().Get(api.AgentContextHeader) != "frontend@2;res=res-1" {
+		t.Fatalf("bound call = %d %q %s", got.Code, got.Header().Get(api.AgentContextHeader), got.Body.String())
+	}
+	if !strings.Contains((*g.bodies)[0], "<!-- context: frontend@2/instructions/ui.md -->") {
+		t.Fatalf("binding context not injected: %s", (*g.bodies)[0])
+	}
+	got = g.call("/v1/chat/completions", chat, map[string]string{api.AgentContextHeader: "other@live"})
+	if got.Code != http.StatusOK || got.Header().Get(api.AgentContextHeader) != "other@3;res=res-1" {
+		t.Fatalf("the header must win over the binding: %d %q", got.Code, got.Header().Get(api.AgentContextHeader))
+	}
+	got = g.call("/v1/embeddings", `{"model":"text-embedding-3-small","input":"x"}`, nil)
+	if got.Code != http.StatusOK || got.Header().Get(api.AgentContextHeader) != "" || strings.Contains((*g.bodies)[2], "context:") {
+		t.Fatalf("a bound embeddings call = %d %q %s; want it served without injection", got.Code, got.Header().Get(api.AgentContextHeader), (*g.bodies)[2])
 	}
 }

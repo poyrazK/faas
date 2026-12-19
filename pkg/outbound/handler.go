@@ -110,6 +110,10 @@ type Handler struct {
 	// account (ADR-20261218233807 §4–5); either nil records nothing.
 	AgentContextTurns    AgentContextTurnRecorder
 	AgentContextsEnabled func(accountID string, plan api.Plan) bool
+	// AgentContextPins resolves packages for X-Gregale-Agent-Context
+	// injection (ADR-20261218233807 §3); nil answers 503 to that header.
+	AgentContextPins AgentContextPinner
+	contextRenders   contextRenders
 	// aiContainers charges each code-interpreter container once per
 	// session window (ADR-1433).
 	aiContainers aiContainerSessions
@@ -472,6 +476,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusBadRequest, "outbound_request_unreadable", "Outbound request body could not be read", "")
 		return
 	}
+	// ADR-20261218233807 §3: an opted-in call gets its context's pinned
+	// files as the first system block, before guardrails and admission.
+	var injection *contextInjection
+	if !isReplay && !isInternal {
+		if injection, ok = h.injectAgentContext(w, r, integration, appID, path, aiReq); !ok {
+			h.Metrics.ObserveRejection(metricIntegrationID, "agent_context_injection")
+			return
+		}
+	}
 	bindingAppID := ""
 	var bindingDailyRequestLimit, bindingDailyAITokenLimit *int64
 	_, explicitlyBound := integration.BindingAppIDs[appID]
@@ -500,7 +513,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, rejection.status, rejection.code, rejection.title, "")
 		return
 	}
-	if marks := h.applyPromptCache(r, integration, aiPlan, aiReq); len(marks) > 0 {
+	marks := h.applyPromptCache(r, integration, aiPlan, aiReq)
+	if markInjectedBreakpoint(injection, aiReq) {
+		marks = append(marks, promptCacheMarkContext)
+	}
+	if len(marks) > 0 {
 		// ADR-1437: the breakpoints the gateway added for the provider's cache.
 		w.Header().Set(AIPromptCacheHeader, strings.Join(marks, ","))
 		for _, mark := range marks {
@@ -514,7 +531,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else if isExecution {
 		runCaller.executionID = executionIdentity.ExecutionID
 	}
-	contextRun, ok := h.contextRunFor(w, r, integration, aiPlan, aiReq, runCaller)
+	contextRun, ok := h.contextRunFor(w, r, integration, aiPlan, aiReq, runCaller, injection)
 	if !ok {
 		h.Metrics.ObserveRejection(metricIntegrationID, "agent_context_run_invalid")
 		return
