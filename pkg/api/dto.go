@@ -4472,6 +4472,18 @@ var MirrorAlwaysStrippedHeaders = []string{
 // (per-deployment URL): the response carries the same deployment_id so
 // -C can build a hostname off it without a wire-shape change.
 type RollbackRequest struct {
+	VerifyLiveTraffic           bool    `json:"verify_live_traffic,omitempty"`
+	VerifyLatency               bool    `json:"verify_latency,omitempty"`
+	Progressive                 bool    `json:"progressive,omitempty"`
+	GuardRegressions            bool    `json:"guard_regressions,omitempty"`
+	TrafficWindowSeconds        int32   `json:"traffic_window_seconds,omitempty"`
+	UndoOnLiveTrafficFailure    bool    `json:"undo_on_live_traffic_failure,omitempty"`
+	UndoOnLatencyFailure        bool    `json:"undo_on_latency_failure,omitempty"`
+	UndoOnHealthFailure         bool    `json:"undo_on_health_failure,omitempty"`
+	CutoverWithinSeconds        *int32  `json:"cutover_within_seconds,omitempty"`
+	VerifyBeforeCutover         bool    `json:"verify_before_cutover,omitempty"`
+	Verify                      bool    `json:"verify,omitempty"`
+	LastHealthy                 bool    `json:"last_healthy,omitempty"`
 	ExpectedCurrentDeploymentID *string `json:"expected_current_deployment_id,omitempty"`
 	Reason                      string  `json:"reason,omitempty"`
 	// TargetDeploymentID is the UUID of the deployment to promote back
@@ -4493,17 +4505,19 @@ type RollbackRequest struct {
 	// underlying endpoint already requires MFA + ScopesDeployWrite.
 	AlertRuleID *string `json:"alert_rule_id,omitempty"`
 
-	// AcknowledgeReleases lets the rollback proceed although release
-	// commands ran after its target last served (ADR-1448). Without it such a
-	// rollback is refused with rollback_crosses_release. Automated rollbacks
-	// never set it.
+	// AcknowledgeReleases confirms the release commands a code rollback
+	// crosses (ADR-1448) or a database switch would undo.
 	AcknowledgeReleases bool `json:"acknowledge_releases,omitempty"`
 
 	// RestoreDatabases also restores the app's managed PostgreSQL database
-	// to just before the earliest crossed release and switches the app to
+	// to before the earliest affected release and switches the app to
 	// that copy (ADR-20261023181931). It requires AcknowledgeReleases; the
 	// response carries the switch, and the code rollback happens inside it.
 	RestoreDatabases bool `json:"restore_databases,omitempty"`
+	// RestorePlanHash pins an acknowledged database switch to the reviewed
+	// restore. Omit it for a single, explicitly acknowledged request.
+	RestorePlanHash *string                     `json:"restore_plan_hash,omitempty"`
+	HealthPolicy    *DatabaseSwitchHealthPolicy `json:"health_policy,omitempty"`
 	// PromotionAttemptID binds the rollback's post-cutover GET to a retained
 	// production failure for the exact guarded deployment pair.
 	PromotionAttemptID string `json:"promotion_attempt_id,omitempty"`
@@ -4565,6 +4579,20 @@ type AccountAbuseHoldActionResponse struct {
 	AccountID string            `json:"account_id"`
 	AbuseHold *AccountAbuseHold `json:"abuse_hold"`
 	Changed   bool              `json:"changed"`
+}
+
+// AccountSandboxCloseAction is an operator's request to close every sandbox
+// session of an account. Note (3..500 characters) is kept in the audit log
+// only; the account sees a fixed outcome message.
+type AccountSandboxCloseAction struct {
+	Note string `json:"note"`
+}
+
+// AccountSandboxCloseResponse lists the sessions an operator close closed or
+// asked agentd to close. A session asked before is not listed again.
+type AccountSandboxCloseResponse struct {
+	AccountID string   `json:"account_id"`
+	Closed    []string `json:"closed"`
 }
 
 // AccountResponse is the whoami payload. Limits is the plan's
@@ -5430,15 +5458,14 @@ func (u UsageResponse) TotalEgressGB() float64 {
 
 // DeploymentListResponse is the page shape for GET /v1/deployments and
 // GET /v1/apps/{slug}/deployments.
-// Items is the page (in created_at DESC order); NextBefore is the
-// cursor the caller should pass on the next request to page BACKWARDS
-// (the dashboard's "older deploys" link). Empty NextBefore means the
-// page is the end of the list.
-//
-// Cursor format: RFC3339Nano (matches state.Deployment.CreatedAt).
+// Prefer NextCursor for (created_at, id) descending order. NextBefore
+// remains a bare RFC3339Nano timestamp for older clients.
 type DeploymentListResponse struct {
+	FiltersApplied                       bool                 `json:"filters_applied,omitempty"`
 	Items                                []DeploymentResponse `json:"items"`
 	NextBefore                           string               `json:"next_before,omitempty"`
+	NextCursor                           string               `json:"next_cursor,omitempty"`
+	Snapshot                             string               `json:"snapshot,omitempty"`
 	ProductionGraphDeploymentID          string               `json:"production_graph_deployment_id,omitempty"`
 	ProductionGraphCandidateDeploymentID string               `json:"production_graph_candidate_deployment_id,omitempty"`
 }

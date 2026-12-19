@@ -3,8 +3,13 @@ package managedpostgres
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"time"
 )
+
+// ErrDatabaseSwitchReleaseStillServing keeps the catalog fenced until the
+// pre-switch release is restored or the live release otherwise changes.
+var ErrDatabaseSwitchReleaseStillServing = fmt.Errorf("%w: database switch release still serves", ErrConflict)
 
 type CutoverState string
 
@@ -87,7 +92,10 @@ func (c Cutover) VerificationFresh(now time.Time) bool {
 	return true
 }
 
-type PrepareCutoverRequest struct{ ID, AccountID, AppID, Scope, SourceDatabaseID, TargetDatabaseID string }
+type PrepareCutoverRequest struct {
+	ID, AccountID, AppID, Scope, SourceDatabaseID, TargetDatabaseID string
+	ExpectedSourceHash                                              string
+}
 
 type CutoverStore interface {
 	ReserveCutover(context.Context, PrepareCutoverRequest, time.Time) (Cutover, bool, error)

@@ -31,6 +31,8 @@ func UnitEdgednsd() daemonunit.Unit {
 
 		EnvironmentFile: "-/etc/faas/secrets/edgednsd/edgednsd.env -/etc/faas/otel.env",
 
+		CapabilityBoundingSet:   []string{},
+		AmbientCapabilities:     []string{""},
 		NoNewPrivileges:         true,
 		ProtectSystem:           "strict",
 		ProtectHome:             true,
@@ -38,6 +40,8 @@ func UnitEdgednsd() daemonunit.Unit {
 		PrivateDevices:          true,
 		ProtectKernelTunables:   true,
 		ProtectKernelModules:    true,
+		ProtectKernelLogs:       true,
+		SystemCallLog:           syscallLogOutsideServiceSet(),
 		ProtectControlGroups:    true,
 		SystemCallArchitectures: "native",
 		LockPersonality:         true,

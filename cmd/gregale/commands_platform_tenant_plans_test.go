@@ -54,6 +54,21 @@ func TestCmdPlatformTenantPlans(t *testing.T) {
 	if updated.PriceMillicentsPerUnit != 30 || updated.RouteWeights["POST /generate"] != 5 || updated.RequestBudget == nil {
 		t.Fatalf("updated = %+v, want the price changed and the rest kept", updated)
 	}
+	// adr: 20261218203421 — AI terms: plan-update keeps the plan's, "none" clears one.
+	tokens, markup := int64(50000), int64(2000)
+	existing.AICustomerDailyTokenLimit, existing.AIMarkupBasisPoints = &tokens, &markup
+	updated = api.PlatformTenantPlanRequest{}
+	if code := main.CmdPlatformTenants([]string{"plan-update", "--plan", "growth", "--ai-daily-tokens", "none",
+		"--ai-daily-cost-millicents", "900000"}); code != 0 {
+		t.Fatalf("plan-update ai exit %d", code)
+	}
+	if updated.AICustomerDailyTokenLimit != nil || updated.AICustomerDailyCostLimitMillicents == nil ||
+		*updated.AICustomerDailyCostLimitMillicents != 900000 || updated.AIMarkupBasisPoints == nil || *updated.AIMarkupBasisPoints != 2000 {
+		t.Fatalf("updated = %+v, want tokens cleared, cost set, markup kept", updated)
+	}
+	if code := main.CmdPlatformTenants([]string{"plan-update", "--plan", "growth", "--ai-daily-tokens", "lots"}); code == 0 {
+		t.Fatal("plan-update with a non-numeric AI limit succeeded")
+	}
 	if code := main.CmdPlatformTenants([]string{"set-plan", "--id", "t1", "--plan", "growth"}); code != 0 {
 		t.Fatalf("set-plan exit %d", code)
 	}

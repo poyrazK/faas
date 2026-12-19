@@ -351,19 +351,21 @@ func (s *Service) RestoreWithResult(ctx context.Context, request RestoreDatabase
 	return s.restoreWithResult(ctx, request, nil)
 }
 
-func (s *Service) restoreWithResult(ctx context.Context, request RestoreDatabaseRequest, drill *restoreDrillRun) (Database, bool, error) {
+// prepareRestore resolves the same restore intent for a dry run and a write.
+// Only restoreWithResult may reserve a row, reconcile a copy or start provider work.
+func (s *Service) prepareRestore(ctx context.Context, request RestoreDatabaseRequest, drill *restoreDrillRun) (restorePlan, error) {
 	// A restore copies a database that exists, so it is recovery, not a new
 	// database: the operations gate decides (ADR-20261103091657).
 	if !s.operationsEnabled() {
-		return Database{}, false, ErrProvisioningClosed
+		return restorePlan{}, ErrProvisioningClosed
 	}
 	regional := request.RecoveryRegion != ""
 	if regional && (request.TTL != 0 || request.SourceDefinition != nil) {
-		return Database{}, false, ErrInvalid
+		return restorePlan{}, ErrInvalid
 	}
 	if request.Latest {
 		if !request.PointInTime.IsZero() {
-			return Database{}, false, ErrInvalid
+			return restorePlan{}, ErrInvalid
 		}
 		if !regional {
 			request.PointInTime = s.now().Add(-LatestRestoreLag)
@@ -377,30 +379,30 @@ func (s *Service) restoreWithResult(ctx context.Context, request RestoreDatabase
 	request.PointInTime = request.PointInTime.UTC().Truncate(time.Microsecond)
 	if request.AccountID == "" || request.SourceDatabaseID == "" || !ValidName(request.Name) || request.PointInTime.IsZero() && (!regional || !request.Latest) || !validBranchTTL(request.TTL) ||
 		request.WithinLimit && request.TTL > 0 {
-		return Database{}, false, ErrInvalid
+		return restorePlan{}, ErrInvalid
 	}
 	if !s.provisioningAllowed(ctx, request.AccountID) {
-		return Database{}, false, ErrProvisioningClosed
+		return restorePlan{}, ErrProvisioningClosed
 	}
 	source, err := s.Get(ctx, request.AccountID, request.SourceDatabaseID)
 	if err != nil {
-		return Database{}, false, err
+		return restorePlan{}, err
 	}
 	if drill != nil && !drill.matchesSource(source) {
-		return Database{}, false, errRestoreDrillSourceChanged
+		return restorePlan{}, errRestoreDrillSourceChanged
 	}
 	if !source.Preview.IsZero() {
-		return Database{}, false, ErrPreviewDatabase
+		return restorePlan{}, ErrPreviewDatabase
 	}
 	now := s.now()
 	currentRestoreWindow := source.Spec.RestoreWindowSeconds
 	if request.SourceDefinition != nil {
 		definition := *request.SourceDefinition
 		if definition.Spec.Validate() != nil || definition.Spec.RestoreWindowSeconds <= 0 || definition.BackendID == "" || definition.BackendFingerprint == "" || definition.ProviderResourceID == "" || definition.DataResourceID != "" && !validDataResourceID(definition.DataResourceID) {
-			return Database{}, false, ErrInvalid
+			return restorePlan{}, ErrInvalid
 		}
 		if source.BackendID != definition.BackendID || source.BackendFingerprint != definition.BackendFingerprint || source.ProviderResourceID != definition.ProviderResourceID || source.DataResourceID != definition.DataResourceID {
-			return Database{}, false, ErrConflict
+			return restorePlan{}, ErrConflict
 		}
 		source.Spec = definition.Spec
 	}
@@ -410,56 +412,47 @@ func (s *Service) restoreWithResult(ctx context.Context, request RestoreDatabase
 	if err == nil {
 		if drill != nil {
 			if !drill.ownsCopy(existing) {
-				return Database{}, false, errRestoreDrillCopyConflict
+				return restorePlan{}, errRestoreDrillCopyConflict
 			}
 		} else if _, err := s.Get(ctx, existing.AccountID, existing.ID); err != nil {
-			return Database{}, false, err
+			return restorePlan{}, err
 		}
-		if existing.IsMaskedBranch() || existing.RestoreSourceDatabaseID != request.SourceDatabaseID || !request.Latest && !existing.RestorePointInTime.Equal(request.PointInTime) ||
-			!branchExpiryMatches(existing, request.TTL) || existing.RestoreFromRecovery != regional ||
-			regional && existing.Spec.Region != request.RecoveryRegion {
-			return Database{}, false, ErrConflict
+		if err := validateRestoreCopy(existing, source, request); err != nil {
+			return restorePlan{}, err
 		}
-		if request.SourceDefinition != nil && !restoreMatchesSourceDefinition(existing, source) {
-			return Database{}, false, ErrConflict
-		}
-		if request.WithinLimit && !existing.RestoreSlotUntil.IsZero() {
-			return Database{}, false, ErrQuotaExceeded
-		}
-		if existing.State == StateReady {
-			return existing, false, nil
-		}
-		database, err := s.Reconcile(ctx, existing.AccountID, existing.ID)
-		if errors.Is(err, ErrConflict) && database.ID == "" {
-			database = s.restoreInProgress(ctx, existing)
-		}
-		return database, false, err
+		return restorePlan{request: request, source: source, existing: &existing}, nil
 	}
 	if !errors.Is(err, ErrNotFound) {
-		return Database{}, false, err
+		return restorePlan{}, err
 	}
 	// Readiness admits a new restore. An already reserved target owns its
 	// recovery intent even if the source is now updating or being deleted.
 	if source.State != StateReady || source.ProviderResourceID == "" {
-		return Database{}, false, ErrConflict
+		return restorePlan{source: source}, ErrConflict
 	}
 	target := source
 	if regional {
 		target, request.PointInTime, err = s.prepareRegionalRestore(ctx, source, request, now)
 		if err != nil {
-			return Database{}, false, err
+			return restorePlan{}, err
 		}
 	}
 	if !request.PointInTime.Before(now) || currentRestoreWindow <= 0 || source.Spec.RestoreWindowSeconds <= 0 ||
 		now.Sub(request.PointInTime) > time.Duration(currentRestoreWindow)*time.Second ||
 		now.Sub(request.PointInTime) > time.Duration(source.Spec.RestoreWindowSeconds)*time.Second {
-		return Database{}, false, fmt.Errorf("%w: point in time must be in the past and within the source's %s restore window", ErrInvalid, time.Duration(min(currentRestoreWindow, source.Spec.RestoreWindowSeconds))*time.Second)
+		return restorePlan{}, fmt.Errorf("%w: point in time must be in the past and within the source's %s restore window", ErrInvalid, time.Duration(min(currentRestoreWindow, source.Spec.RestoreWindowSeconds))*time.Second)
 	}
 	// While the subject's restore history is limited (ADR-20261123062111 D2)
 	// the provider keeps only the limited window. Refuse an older point here,
 	// before a target is reserved, and say why.
-	if limited := s.historyLimitedRestoreWindow(ctx, source); limited > 0 && now.Sub(request.PointInTime) > time.Duration(limited)*time.Second {
-		return Database{}, false, fmt.Errorf("%w: point in time is outside the source's %s restore window: restore history this month passed twice the plan's included history with overage off, so older history was dropped; "+
+	var observation switchRestoreObservation
+	if request.WithinLimit {
+		observation = s.observeSwitchRestore(ctx, source, request.PointInTime, now)
+		if observation.blocked {
+			return restorePlan{observation: observation}, ErrInvalid
+		}
+	} else if limited := s.historyLimitedRestoreWindow(ctx, source); limited > 0 && now.Sub(request.PointInTime) > time.Duration(limited)*time.Second {
+		return restorePlan{}, fmt.Errorf("%w: point in time is outside the source's %s restore window: restore history this month passed twice the plan's included history with overage off, so older history was dropped; "+
 			"turn overage on (gregale postgres overage on) to keep the full window again from the next sweep", ErrInvalid, time.Duration(limited)*time.Second)
 	}
 	// No database has history from before it existed. The provider rejects
@@ -467,9 +460,9 @@ func (s *Service) restoreWithResult(ctx context.Context, request RestoreDatabase
 	// on the account's database quota (production-us hunt #9).
 	if request.PointInTime.Before(source.CreatedAt) {
 		if request.Latest {
-			return Database{}, false, fmt.Errorf("%w: the source database was created less than %s ago; retry in a few seconds", ErrInvalid, LatestRestoreLag)
+			return restorePlan{}, fmt.Errorf("%w: the source database was created less than %s ago; retry in a few seconds", ErrInvalid, LatestRestoreLag)
 		}
-		return Database{}, false, fmt.Errorf("%w: point in time is before the source database was created (%s)", ErrInvalid, source.CreatedAt.UTC().Format(time.RFC3339))
+		return restorePlan{}, fmt.Errorf("%w: point in time is before the source database was created (%s)", ErrInvalid, source.CreatedAt.UTC().Format(time.RFC3339))
 	}
 	// A major upgrade preserves the older major's recovery archive. Persist
 	// that historical major before any target or quota slot is reserved.
@@ -477,15 +470,58 @@ func (s *Service) restoreWithResult(ctx context.Context, request RestoreDatabase
 		target.RestoreRecoveryTimeline = 0
 		target.Spec, err = s.resolveRestoreSpec(ctx, source, request.PointInTime, request.SourceDefinition != nil)
 		if err != nil {
-			return Database{}, false, err
+			return restorePlan{}, err
 		}
 		source.Spec = target.Spec
 	}
 	reservationLimit, err := s.AdmitRestoreReservation(ctx, request.AccountID, RestoreSourceDefinition{
 		Spec: target.Spec, BackendID: target.BackendID, BackendFingerprint: target.BackendFingerprint, ProviderResourceID: source.ProviderResourceID, DataResourceID: source.DataResourceID})
 	if err != nil {
+		return restorePlan{}, err
+	}
+	return restorePlan{request: request, source: source, target: target, now: now, reservationLimit: reservationLimit, observation: observation}, nil
+}
+
+// Check the name lookup and the actual reservation identically. Another
+// restore may take the name between the two operations.
+func validateRestoreCopy(database, source Database, request RestoreDatabaseRequest) error {
+	regional := request.RecoveryRegion != ""
+	if database.IsMaskedBranch() || database.RestoreSourceDatabaseID != request.SourceDatabaseID || !request.Latest && !database.RestorePointInTime.Equal(request.PointInTime.UTC()) ||
+		!branchExpiryMatches(database, request.TTL) || database.RestoreFromRecovery != regional ||
+		regional && database.Spec.Region != request.RecoveryRegion {
+		return ErrConflict
+	}
+	if request.SourceDefinition != nil && !restoreMatchesSourceDefinition(database, source) {
+		return ErrConflict
+	}
+	if request.WithinLimit && !database.RestoreSlotUntil.IsZero() {
+		return ErrQuotaExceeded
+	}
+	if request.WithinLimit && database.RestoreSourceResourceID != databaseDataResource(source) {
+		return ErrConflict
+	}
+	return nil
+}
+
+func (s *Service) restoreWithResult(ctx context.Context, request RestoreDatabaseRequest, drill *restoreDrillRun) (Database, bool, error) {
+	plan, err := s.prepareRestore(ctx, request, drill)
+	if err != nil {
 		return Database{}, false, err
 	}
+	if existing := plan.existing; existing != nil {
+		if existing.State == StateReady {
+			return *existing, false, nil
+		}
+		database, err := s.Reconcile(ctx, existing.AccountID, existing.ID)
+		if errors.Is(err, ErrConflict) && database.ID == "" {
+			database = s.restoreInProgress(ctx, *existing)
+		}
+		return database, false, err
+	}
+	request = plan.request
+	regional := request.RecoveryRegion != ""
+	source, target := plan.source, plan.target
+	now, reservationLimit := plan.now, plan.reservationLimit
 	if request.WithinLimit {
 		ctx = reserveWithinLimit(ctx)
 	}
@@ -532,16 +568,8 @@ func (s *Service) restoreWithResult(ctx context.Context, request RestoreDatabase
 	if drill != nil && !drill.ownsCopy(database) {
 		return Database{}, false, errRestoreDrillCopyConflict
 	}
-	if database.IsMaskedBranch() || database.RestoreSourceDatabaseID != request.SourceDatabaseID || !request.Latest && !database.RestorePointInTime.Equal(request.PointInTime.UTC()) ||
-		!branchExpiryMatches(database, request.TTL) || database.RestoreFromRecovery != regional ||
-		regional && database.Spec.Region != request.RecoveryRegion {
-		return Database{}, false, ErrConflict
-	}
-	if request.SourceDefinition != nil && !restoreMatchesSourceDefinition(database, source) {
-		return Database{}, false, ErrConflict
-	}
-	if request.WithinLimit && !database.RestoreSlotUntil.IsZero() {
-		return Database{}, false, ErrQuotaExceeded
+	if err := validateRestoreCopy(database, source, request); err != nil {
+		return Database{}, false, err
 	}
 	if database.State == StateReady {
 		return database, created, nil

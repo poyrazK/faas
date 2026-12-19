@@ -88,6 +88,9 @@ func (f *GregaleFlags) newRequestState(headers http.Header) *flagRequestState {
 			attributes[flagAttributeCohort] = cohorts
 		}
 	}
+	if plan := singleFlagHeader(headers, GregaleFlagTenantPlanHeader); flagTenantPlanPattern.MatchString(plan) {
+		attributes[flagAttributeTenantPlan] = plan
+	}
 	kills := map[string]struct{}{}
 	for _, part := range strings.Split(singleFlagHeader(headers, GregaleFlagKillsHeader), ",") {
 		if key := strings.TrimSpace(part); validFlagKey(key) && len(kills) < 100 {

@@ -67,10 +67,12 @@ func (w *Worker) restore(ctx context.Context, sw state.DatabaseSwitch) state.Dat
 func (w *Worker) stage(ctx context.Context, sw state.DatabaseSwitch) state.DatabaseSwitch {
 	if sw.CutoverID == "" {
 		c, err := w.Cutovers.Prepare(ctx, managedpostgres.PrepareCutoverRequest{ID: sw.ID, AccountID: sw.AccountID, AppID: sw.AppID,
-			Scope: sw.Scope, SourceDatabaseID: sw.SourceDatabaseID, TargetDatabaseID: sw.TargetDatabaseID})
+			Scope: sw.Scope, SourceDatabaseID: sw.SourceDatabaseID, TargetDatabaseID: sw.TargetDatabaseID, ExpectedSourceHash: sw.ReviewedSourceHash})
 		switch {
+		case errors.Is(err, managedpostgres.ErrRestoreSwitchPlanChanged):
+			return w.beginAbort(sw, "restore_switch_plan_changed", "The reviewed source or bindings changed. Preview the restore switch again.")
 		case err == nil:
-			if sw.MigrationOperationID != "" && c.ID != sw.ID {
+			if (sw.MigrationOperationID != "" || sw.ReviewedSourceHash != "") && c.ID != sw.ID {
 				return w.beginAbort(sw, codeStagingFailed, "Another cutover already owns the app environment.")
 			}
 			sw.CutoverID = c.ID
@@ -154,6 +156,9 @@ func (w *Worker) fence(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 		return w.advanceTo(sw, state.DatabaseSwitchVerifying)
 	}
 	f, err := w.Cutovers.Fence(ctx, sw.AccountID, sw.CutoverID)
+	if errors.Is(err, managedpostgres.ErrRestoreSwitchPlanChanged) {
+		return w.beginAbort(sw, "restore_switch_plan_changed", "The reviewed release, source or bindings changed. Preview the restore switch again.")
+	}
 	if errors.Is(err, managedpostgres.ErrConflict) {
 		sw = w.retry(sw, "fence_conflict")
 		if sw.AttemptCount >= 3 && sw.Phase == state.DatabaseSwitchFencing {
@@ -256,6 +261,15 @@ func (w *Worker) switchOver(ctx context.Context, sw state.DatabaseSwitch) state.
 	if c.State == managedpostgres.CutoverActivated {
 		return w.activated(sw)
 	}
+	if !sw.KeepsRelease() {
+		owns, err := w.Releases.OwnsDatabaseSwitchPromotion(ctx, sw)
+		if err != nil {
+			return w.retry(sw, errorCode(err))
+		}
+		if !owns {
+			return w.beginAbort(sw, codeReleaseChanged, "The database switch no longer owns the serving release.")
+		}
+	}
 	if w.migrationActivationExpired(sw) {
 		return w.abortExpiredMigration(sw)
 	}
@@ -350,7 +364,23 @@ func (w *Worker) switchRelease(ctx context.Context, sw state.DatabaseSwitch) sta
 			}
 		}
 		if err := w.promoteRelease(ctx, sw, sw.TargetDeploymentID); err != nil {
-			return w.beginAbort(sw, codeReleaseSwitchFailed, "The rollback target could not be made live: "+errorCode(err)+".")
+			switch {
+			case errors.Is(err, state.ErrDatabaseSwitchReviewChanged):
+				return w.beginAbort(sw, api.CodeRestorePlanChanged, "The migration history changed after approval. Review a new restore plan.")
+			case errors.Is(err, state.ErrDatabaseSwitchPromotionChanged):
+				return w.beginAbort(sw, codeReleaseChanged, "Another release started serving after the switch was requested.")
+			default:
+				return w.beginAbort(sw, codeReleaseSwitchFailed, "The rollback target could not be made live: "+errorCode(err)+".")
+			}
+		}
+	} else if !sw.KeepsRelease() {
+		// Only our own promotion can be resumed after a lost checkpoint.
+		owns, err := w.Releases.OwnsDatabaseSwitchPromotion(ctx, sw)
+		if err != nil {
+			return w.retry(sw, errorCode(err))
+		}
+		if !owns {
+			return w.beginAbort(sw, codeReleaseChanged, "The rollback target was promoted by another operation.")
 		}
 	}
 	at := w.now()
@@ -402,13 +432,22 @@ func (w *Worker) resume(ctx context.Context, sw state.DatabaseSwitch) state.Data
 		return sw
 	}
 	sw.LastErrorCode = ""
+	if !sw.KeepsRelease() && w.CheckHealth != nil {
+		// Save the start of the observation window before making any
+		// requests. A new worker must not repeat resume or restart the clock.
+		sw.HealthStatus = "checking"
+		sw = w.advanceTo(sw, state.DatabaseSwitchResuming)
+		startVerification(&sw)
+		return sw
+	}
 	return w.finish(sw, state.DatabaseSwitchCompleted)
 }
 
 // abort undoes everything done before the activation transaction: it makes
 // the previous release live again if the target was switched in, then
 // cancels the cutover, whose cancellation revokes the staged credentials and
-// lifts the fence and the pins. The restored database is kept.
+// lifts the fence and the pins. Only a new copy owned by this rollback
+// is eligible for cleanup after compensation.
 //
 // An activation that committed first wins: the bindings already point at the
 // copy, so the switch finishes with the target live. The cutover is read
@@ -419,9 +458,10 @@ func (w *Worker) abort(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 	var c managedpostgres.Cutover
 	var cutoverErr error
 	cutoverID := sw.CutoverID
-	recoveringCutover := cutoverID == "" && sw.MigrationOperationID != ""
+	recoveringCutover := cutoverID == "" && sw.TargetDatabaseID != "" && (sw.MigrationOperationID != "" || !sw.KeepsRelease())
 	if recoveringCutover {
-		// Preparation and the guest seal may commit before the switch save.
+		// Preparation may commit before the switch saves its cutover ID.
+		// Recover the exact match before trying to remove a pinned target.
 		cutoverID = sw.ID
 	}
 	if cutoverID != "" {
@@ -441,22 +481,19 @@ func (w *Worker) abort(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 			return w.activated(sw)
 		}
 	}
-	// A promotion can commit before its reply (or our progress save) is
-	// lost. Once we fenced the app, reconcile traffic rather than using the
-	// checkpoint as proof that the code change did not happen.
-	// A switch that keeps its release never changed the code, so there is
-	// no release to put back (ADR-20261023181931 amendment 3).
+	// Compensate only this switch's promotion, even if its progress save was lost.
 	if sw.FencedAt != nil && sw.FromDeploymentID != "" && !sw.KeepsRelease() {
-		live, err := w.Releases.LiveDeploymentForScope(ctx, sw.AppID, sw.Scope)
-		if err != nil && !errors.Is(err, state.ErrNotFound) {
+		owns, err := w.Releases.OwnsDatabaseSwitchPromotion(ctx, sw)
+		if err != nil {
 			return w.retry(sw, errorCode(err))
 		}
-		if live.ID == sw.TargetDeploymentID {
+		if owns {
 			if _, err := w.prepareRelease(ctx, sw, sw.FromDeploymentID, sw.TargetDeploymentID); err != nil &&
 				!errors.Is(err, state.ErrRollbackTargetAlreadyLive) {
 				return w.retry(sw, errorCode(err))
 			}
-			if err := w.promoteRelease(ctx, sw, sw.FromDeploymentID); err != nil {
+			if err := w.promoteRelease(ctx, sw, sw.FromDeploymentID); err != nil &&
+				!errors.Is(err, state.ErrDatabaseSwitchPromotionChanged) {
 				return w.retry(sw, errorCode(err))
 			}
 		}
@@ -464,6 +501,12 @@ func (w *Worker) abort(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 	if sw.CutoverID != "" && cutoverErr == nil && c.State != managedpostgres.CutoverCancelled {
 		if c.State != managedpostgres.CutoverCancelling {
 			if _, err := w.Cutovers.Cancel(ctx, sw.AccountID, sw.CutoverID); err != nil {
+				if errors.Is(err, managedpostgres.ErrDatabaseSwitchReleaseStillServing) {
+					sw.LastErrorCode = "release_reconciliation_required"
+					sw.FailureDetail = "The rollback target still serves and its publication could not be attributed to this switch. Restore the pre-switch release to let cancellation lift the database fence."
+					sw.RetryAt = w.now().Add(transientBackoffCeiling)
+					return sw
+				}
 				return w.retry(sw, errorCode(err))
 			}
 		}
@@ -478,6 +521,14 @@ func (w *Worker) abort(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 		if err := w.MigrationTargets.AbortMigrationTarget(ctx, sw.AccountID, sw.CutoverID, sw.TargetDatabaseID, sw.MigrationOperationID); err != nil &&
 			!errors.Is(err, managedpostgres.ErrNotFound) && !errors.Is(err, managedpostgres.ErrUnsupported) {
 			return w.retry(sw, "migration_abort_"+errorCode(err))
+		}
+	}
+	if recovery, ok := w.Databases.(reservedRecovery); ok && !sw.KeepsRelease() && sw.TargetDatabaseID != "" {
+		if _, err := w.currentLease(ctx, sw); err != nil {
+			return sw
+		}
+		if err := recovery.ReleaseSwitchRecovery(ctx, sw); err != nil {
+			return w.retry(sw, errorCode(err))
 		}
 	}
 	if sw.FailureCode == codeCancelled {

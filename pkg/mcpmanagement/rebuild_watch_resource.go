@@ -30,7 +30,7 @@ func toolAppResource(tool string) string {
 		return previewReviewURI
 	case getDeploymentRebuildTool, openReleaseTool:
 		return rebuildWatchURI
-	case getGitHubPushReleaseTool:
+	case getGitHubPushReleaseTool, verifyGitHubPushReleaseTool:
 		return githubPushWatchURI
 	default:
 		return ""

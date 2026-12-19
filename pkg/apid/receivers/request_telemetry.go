@@ -84,6 +84,12 @@ type consumerUsageStore interface {
 	RecordAPIConsumerUsage(context.Context, state.APIConsumerUsageEvent) (bool, error)
 }
 
+// memberUsageStore rolls team member usage up (ADR-20261209184216 §5): the
+// one method of state.APIConsumerTeamStore the receiver needs.
+type memberUsageStore interface {
+	AddAPIConsumerMemberUsage(ctx context.Context, accountID string, u state.APIConsumerMemberUsageDay) error
+}
+
 // telemetryRateLimiter is an alias for *peraccount.Limiter, kept as
 // a named type so the rest of the file (and any external callers
 // from cmd/apid/main.go) compile without churn. The implementation
@@ -147,6 +153,26 @@ func NewRequestTelemetryReceiver(store RequestTelemetryStore, ops *wire.OpsMetri
 // RecordConsumerUsage acknowledges only after the idempotent event and both
 // minute aggregates commit. It intentionally ignores the debugger kill switch
 // and its plan/rate gates; accounting must not depend on debug entitlement.
+// addMemberUsage rolls an applied consumer event into its team member's day
+// (ADR-20261209184216 §5). Attribution only: a failure is logged and the
+// consumer's own usage, already recorded, stays the bill.
+func (r *requestTelemetryReceiver) addMemberUsage(ctx context.Context, req *apidpb.ConsumerUsageEvent) {
+	if req.GetMemberId() == "" || req.GetConsumerId() == "" {
+		return
+	}
+	team, ok := r.store.(memberUsageStore)
+	if !ok {
+		return
+	}
+	err := team.AddAPIConsumerMemberUsage(ctx, req.GetAccountId(), state.APIConsumerMemberUsageDay{
+		ConsumerID: req.GetConsumerId(), MemberID: req.GetMemberId(),
+		Day:      time.UnixMilli(req.GetWindowStartUnixMs()).UTC(),
+		Requests: req.GetRequestCount(), Errors: req.GetErrorCount(), BillableUnits: req.GetBillableUnits()})
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		slog.WarnContext(ctx, "consumer member usage not recorded", "err", err, "app_id", req.GetAppId())
+	}
+}
+
 func (r *requestTelemetryReceiver) RecordConsumerUsage(ctx context.Context, req *apidpb.ConsumerUsageEvent) (*apidpb.ConsumerUsageReceipt, error) {
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "consumer usage event is required")
@@ -167,6 +193,7 @@ func (r *requestTelemetryReceiver) RecordConsumerUsage(ctx context.Context, req 
 		DiscoveredDeploymentID: req.GetDiscoveredDeploymentId(),
 		BillingRoute:           req.GetBillingRoute(),
 		ComputeMS:              req.GetComputeMs(),
+		UnbilledComputeMS:      req.GetUnbilledComputeMs(),
 		MeterUnits:             req.GetMeterUnits(),
 		ResponseBytes:          req.GetResponseBytes(),
 	}
@@ -198,6 +225,7 @@ func (r *requestTelemetryReceiver) RecordConsumerUsage(ctx context.Context, req 
 		// A redelivered event is not applied again, so it is not counted
 		// twice.
 		r.apiStatus.add(req)
+		r.addMemberUsage(ctx, req)
 	}
 	return &apidpb.ConsumerUsageReceipt{
 		Applied:       applied,

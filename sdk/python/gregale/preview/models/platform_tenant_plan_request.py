@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -44,6 +44,16 @@ class PlatformTenantPlanRequest:
     """Prorate the first month's fees."""
     tier_mode: PlatformTenantPlanRequestTierMode | Unset = "graduated"
     """How the plan's ladder prices a tenant's month; volume needs tiers."""
+    ai_customer_daily_token_limit: int | None | Unset = UNSET
+    """AI tokens each customer on the plan may use per UTC day in every AI integration of the account. Applies at
+    once to customers on the plan; a customer's own limit on an integration wins. On update, null clears it and a
+    missing key keeps it."""
+    ai_customer_daily_cost_limit_millicents: int | None | Unset = UNSET
+    """AI cost in USD millicents each customer on the plan may use per UTC day in every AI integration of the
+    account. Same rules as ai_customer_daily_token_limit."""
+    ai_markup_basis_points: int | None | Unset = UNSET
+    """AI gateway markup the rate card an assignment creates bills (USD request plans only). On update, null clears
+    it and a missing key keeps it."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -82,6 +92,24 @@ class PlatformTenantPlanRequest:
         if not isinstance(self.tier_mode, Unset):
             tier_mode = self.tier_mode
 
+        ai_customer_daily_token_limit: int | None | Unset
+        if isinstance(self.ai_customer_daily_token_limit, Unset):
+            ai_customer_daily_token_limit = UNSET
+        else:
+            ai_customer_daily_token_limit = self.ai_customer_daily_token_limit
+
+        ai_customer_daily_cost_limit_millicents: int | None | Unset
+        if isinstance(self.ai_customer_daily_cost_limit_millicents, Unset):
+            ai_customer_daily_cost_limit_millicents = UNSET
+        else:
+            ai_customer_daily_cost_limit_millicents = self.ai_customer_daily_cost_limit_millicents
+
+        ai_markup_basis_points: int | None | Unset
+        if isinstance(self.ai_markup_basis_points, Unset):
+            ai_markup_basis_points = UNSET
+        else:
+            ai_markup_basis_points = self.ai_markup_basis_points
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -109,6 +137,12 @@ class PlatformTenantPlanRequest:
             field_dict["prorate_monthly_fees"] = prorate_monthly_fees
         if tier_mode is not UNSET:
             field_dict["tier_mode"] = tier_mode
+        if ai_customer_daily_token_limit is not UNSET:
+            field_dict["ai_customer_daily_token_limit"] = ai_customer_daily_token_limit
+        if ai_customer_daily_cost_limit_millicents is not UNSET:
+            field_dict["ai_customer_daily_cost_limit_millicents"] = ai_customer_daily_cost_limit_millicents
+        if ai_markup_basis_points is not UNSET:
+            field_dict["ai_markup_basis_points"] = ai_markup_basis_points
 
         return field_dict
 
@@ -165,6 +199,37 @@ class PlatformTenantPlanRequest:
         else:
             tier_mode = check_platform_tenant_plan_request_tier_mode(_tier_mode)
 
+        def _parse_ai_customer_daily_token_limit(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        ai_customer_daily_token_limit = _parse_ai_customer_daily_token_limit(
+            d.pop("ai_customer_daily_token_limit", UNSET)
+        )
+
+        def _parse_ai_customer_daily_cost_limit_millicents(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        ai_customer_daily_cost_limit_millicents = _parse_ai_customer_daily_cost_limit_millicents(
+            d.pop("ai_customer_daily_cost_limit_millicents", UNSET)
+        )
+
+        def _parse_ai_markup_basis_points(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        ai_markup_basis_points = _parse_ai_markup_basis_points(d.pop("ai_markup_basis_points", UNSET))
+
         platform_tenant_plan_request = cls(
             name=name,
             currency=currency,
@@ -178,6 +243,9 @@ class PlatformTenantPlanRequest:
             minimum_millicents_per_month=minimum_millicents_per_month,
             prorate_monthly_fees=prorate_monthly_fees,
             tier_mode=tier_mode,
+            ai_customer_daily_token_limit=ai_customer_daily_token_limit,
+            ai_customer_daily_cost_limit_millicents=ai_customer_daily_cost_limit_millicents,
+            ai_markup_basis_points=ai_markup_basis_points,
         )
 
         platform_tenant_plan_request.additional_properties = d

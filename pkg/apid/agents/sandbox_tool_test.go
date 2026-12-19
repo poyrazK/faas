@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -162,6 +163,16 @@ func TestSandboxRefusalsAreToolResults(t *testing.T) {
 		{"unknown field", map[string]any{"action": "exec", "session_id": "sbx-exec", "cmd": "ls"}, "gregale_sandbox: arguments must be an object"},
 		{"unknown action", map[string]any{"action": "spawn", "session_id": "sbx-exec"}, "gregale_sandbox: action must be open, exec"},
 		{"no session", map[string]any{"action": "exec", "shell": "ls"}, "gregale_sandbox: exec needs the session_id"},
+		{"checkpoint needs session", map[string]any{"action": "checkpoint"}, "gregale_sandbox: checkpoint needs the session_id"},
+		{"checkpoint cannot change path", map[string]any{"action": "checkpoint", "session_id": "sbx-exec", "path": "subdir"}, "gregale_sandbox: checkpoint takes only session_id"},
+		{"checkpoint foreign", map[string]any{"action": "checkpoint", "session_id": "sbx-exec-other"}, "gregale_sandbox: no sandbox session"},
+		{"checkpoint ended", map[string]any{"action": "checkpoint", "session_id": "sbx-exec-ended"}, "gregale_sandbox: the session ended"},
+		{"no checkpoint on open", map[string]any{"action": "open", "checkpoint_id": changeID}, "gregale_sandbox: checkpoint_id is only for restore and fork"},
+		{"no raw snapshot", map[string]any{"action": "restore", "snapshot_id": changeID}, "gregale_sandbox: arguments must be an object"},
+		{"malformed restore", map[string]any{"action": "restore", "checkpoint_id": "missing"}, "gregale_sandbox: restore needs a checkpoint_id"},
+		{"restore with session", map[string]any{"action": "restore", "checkpoint_id": changeID, "session_id": "sbx-exec"}, "gregale_sandbox: restore needs a checkpoint_id"},
+		{"fork with overrides", map[string]any{"action": "fork", "checkpoint_id": changeID, "network": "web"}, "gregale_sandbox: fork needs a checkpoint_id"},
+		{"invalid cursor", map[string]any{"action": "list_checkpoints", "before": "bad"}, "gregale_sandbox: list_checkpoints takes only"},
 		{"open field later", map[string]any{"action": "exec", "session_id": "sbx-exec", "shell": "ls", "network": "web"}, "gregale_sandbox: preset, image, template"},
 		{"exec field on open", map[string]any{"action": "open", "shell": "ls"}, "gregale_sandbox: open takes preset"},
 		{"exec field on close", map[string]any{"action": "close", "session_id": "sbx-exec", "shell": "rm -rf build"}, "gregale_sandbox: close takes only session_id"},
@@ -182,7 +193,7 @@ func TestSandboxRefusalsAreToolResults(t *testing.T) {
 		{"ended", map[string]any{"action": "exec", "session_id": "sbx-exec-ended", "shell": "ls"}, "gregale_sandbox: the session ended"},
 		{"full", map[string]any{"action": "exec", "session_id": "sbx-exec-full", "shell": "ls"}, "gregale_sandbox: the session ran its"},
 	} {
-		code := f.invokeAs(t, sandboxInvocation(token, "t-1", "call_r"+string(rune('a'+i)), tc.args), &caller)
+		code := f.invokeAs(t, sandboxInvocation(token, "t-1", "call_r"+strconv.Itoa(i), tc.args), &caller)
 		if code != http.StatusOK || len(f.inbox.messages) != i+1 || !strings.HasPrefix(resultText(t, f.inbox.messages[i]), tc.want) {
 			got := ""
 			if len(f.inbox.messages) > i {

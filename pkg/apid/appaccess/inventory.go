@@ -23,6 +23,9 @@ func VisibleAppsContext(ctx context.Context, store Store, actor state.Account, a
 	visible := make([]state.App, 0, len(apps))
 	loginKey := authmw.LoginKeyActsAsPerson(ctx, store, key, actor.ID)
 	for _, app := range apps {
+		if state.IsPostgresAppRehearsal(app) {
+			continue
+		}
 		if key != nil && (key.AppID != "" && key.AppID != app.ID || key.OrgID != "" && app.OrgID != "" && key.OrgID != app.OrgID && !loginKey || authmw.AppOutsideKeyProjects(key, app)) {
 			continue
 		}

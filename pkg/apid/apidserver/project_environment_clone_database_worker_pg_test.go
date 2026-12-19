@@ -56,7 +56,8 @@ type cloneDatabaseDeadlineProvider struct {
 
 func (p *cloneDatabaseDeadlineProvider) Capabilities() managedpostgres.Capabilities {
 	c := p.environmentClonePostgresProvider.Capabilities()
-	c.CredentialAccess = []managedpostgres.CredentialAccess{managedpostgres.CredentialReadWrite, managedpostgres.CredentialReadOnly, managedpostgres.CredentialMigration}
+	c.CredentialAccess = []managedpostgres.CredentialAccess{managedpostgres.CredentialReadWrite, managedpostgres.CredentialReadOnly, managedpostgres.CredentialMigration,
+		managedpostgres.CredentialSession, managedpostgres.CredentialDataAPI, managedpostgres.CredentialAuth}
 	return c
 }
 
@@ -75,7 +76,8 @@ func (p *cloneDatabaseDeadlineProvider) IssueCredentials(ctx context.Context, re
 	case request.Access == managedpostgres.CredentialReadOnly:
 		role = managedpostgres.EndpointReadOnly
 	case request.Access.DirectOnly():
-		// Migration logins bypass the pooler, as Neon's direct endpoint does.
+		// Migration and session logins bypass the pooler, as Neon's direct
+		// endpoint does.
 		role = managedpostgres.EndpointDirect
 	}
 	return managedpostgres.CredentialMaterial{ProviderIdentityID: "identity-" + request.IdentityKey, Username: "u_" + request.IdentityKey, Password: "password-" + request.IdentityKey,

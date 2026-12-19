@@ -63,8 +63,8 @@ func (m *management) approvalRecovery(p ToolError) Recovery {
 }
 
 type waitForApprovalArgs struct {
-	ApprovalID  string `json:"approval_id" jsonschema:"approval.id from the error"`
-	WaitSeconds int    `json:"wait_seconds,omitempty" jsonschema:"1 to 50 (default 30)"`
+	ApprovalID  string `json:"approval_id" jsonschema:"From error approval.id"`
+	WaitSeconds int    `json:"wait_seconds,omitempty" jsonschema:"1–50 (default 30)"`
 }
 
 type approvalWaitResult struct {
@@ -81,17 +81,17 @@ type approvalWaitResult struct {
 }
 
 type agentActivityArgs struct {
-	Cursor string `json:"cursor,omitempty" jsonschema:"next_before from an earlier page"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"1 to 200 (default 50)"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"next_before"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"1–200 (default 50)"`
 }
 
 func registerAgentApprovals(s *mcp.Server, m *management) {
-	register(s, m, waitForApprovalTool, "Wait for the person's decision or the result of an approved comparison advance. Follow the returned recovery action.", m.waitForApproval)
-	register(s, m, agentActivityTool, "List this agent's last seven days of writes with status and approvals.", m.agentActivity)
+	register(s, m, waitForApprovalTool, "Wait for a human decision or approved comparison advance result. Follow recovery.", m.waitForApproval)
+	register(s, m, agentActivityTool, "List this agent's writes, status and approvals over 7 days.", m.agentActivity)
 	register(s, m, agentBudgetTool, "Read this agent's monthly always-on budget and committed cost.", m.agentBudget)
-	register(s, m, planUndoTool, "Review undoing this agent's writes, newest first. Pass plan_digest to gregale_apply_undo.", m.planUndo)
+	register(s, m, planUndoTool, "Review this agent's writes newest first. Pass plan_digest to gregale_apply_undo.", m.planUndo)
 	if m.opts.AllowWrites {
-		registerTool(s, m, applyUndoTool, "Undo your own changes from a plan. If the connection asks approval for undo, production or delete changes, follow the approval_required recovery, then repeat this call with the same inputs.", false, m.applyUndo)
+		registerTool(s, m, applyUndoTool, "Undo this agent's changes with the reviewed plan_digest. On approval_required follow recovery and retry unchanged.", false, m.applyUndo)
 	}
 }
 
@@ -105,9 +105,9 @@ const (
 
 type undoArgs struct {
 	Since      string   `json:"since,omitempty" jsonschema:"RFC3339 (default 24h ago, max 7d)"`
-	Entries    []string `json:"entries,omitempty" jsonschema:"Activity IDs in place of since"`
+	Entries    []string `json:"entries,omitempty" jsonschema:"Activity IDs instead of since"`
 	Force      bool     `json:"force,omitempty" jsonschema:"Include changes updated since"`
-	PlanDigest string   `json:"plan_digest,omitempty" jsonschema:"Digest of the reviewed undo plan"`
+	PlanDigest string   `json:"plan_digest,omitempty"`
 }
 
 func (a undoArgs) request() api.AgentUndoRequest {

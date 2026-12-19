@@ -50,6 +50,10 @@ type Event struct {
 	// ComputeMS and ResponseBytes measure a billable consumer request for
 	// rate cards that price compute time or response size (ADR-1308).
 	ComputeMS int64 `json:"compute_ms,omitempty"`
+	// UnbilledComputeMS is the execution time of a tenant-attributed request
+	// with no billable units, for Customer 360's cost share only
+	// (ADR-20261209093623 amendment 1).
+	UnbilledComputeMS int64 `json:"unbilled_compute_ms,omitempty"`
 	// MeterUnits are the units the app reported for a billable consumer
 	// request, by meter (ADR-1318).
 	MeterUnits    map[string]int64 `json:"meter_units,omitempty"`
@@ -63,6 +67,9 @@ type Event struct {
 	// SubjectHash is hex SHA-256 of a verified JWT sub that attributed the
 	// request to PlatformTenantID; never the sub itself (ADR-20261209093623).
 	SubjectHash string `json:"subject_hash,omitempty"`
+	// MemberID is the consumer's team member the request is attributed to
+	// (ADR-20261209184216 §5).
+	MemberID string `json:"member_id,omitempty"`
 }
 
 // AuditEvidence is opt-in request metadata attached to the same fsynced

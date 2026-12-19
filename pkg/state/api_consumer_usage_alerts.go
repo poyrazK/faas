@@ -31,6 +31,10 @@ type APIConsumerUsageAlert struct {
 	LimitUnits       int64
 	UsedUnits        int64
 	CrossedAt        time.Time
+	// MemberID is the team member whose request crossed the threshold
+	// (ADR-20261209184216 §5). It travels with the webhook and is not
+	// stored with the alert.
+	MemberID string
 }
 
 // normalizeAPIConsumerPlanAlerts sorts thresholds and returns a non-nil
@@ -94,7 +98,7 @@ func consumerUsageThresholdWebhookPayload(alert APIConsumerUsageAlert, externalR
 	return json.Marshal(api.APIConsumerUsageThresholdWebhookPayload{
 		AlertID: alert.ID, AppID: alert.AppID, ConsumerID: alert.ConsumerID, ExternalRef: externalRef,
 		PlanID: alert.PlanID, ThresholdPercent: alert.ThresholdPercent, LimitUnits: alert.LimitUnits,
-		UsedUnits: alert.UsedUnits, MonthStart: alert.MonthStart.UTC(), CrossedAt: alert.CrossedAt.UTC(),
+		UsedUnits: alert.UsedUnits, MonthStart: alert.MonthStart.UTC(), CrossedAt: alert.CrossedAt.UTC(), MemberID: alert.MemberID,
 	})
 }
 
@@ -113,7 +117,7 @@ func (m *MemStore) recordAPIConsumerUsageAlertsLocked(accountID, consumerID stri
 		}
 		alert := APIConsumerUsageAlert{ID: uuid.NewString(), AccountID: accountID, AppID: consumer.AppID, ConsumerID: consumerID,
 			PlanID: policy.PlanID, MonthStart: counter.MonthStart, ThresholdPercent: threshold,
-			LimitUnits: policy.MaxUnitsPerMonth, UsedUnits: counter.MonthUsed, CrossedAt: now}
+			LimitUnits: policy.MaxUnitsPerMonth, UsedUnits: counter.MonthUsed, CrossedAt: now, MemberID: policy.MemberID}
 		m.apiConsumerUsageAlerts = append(m.apiConsumerUsageAlerts, alert)
 		if err := m.enqueueConsumerUsageThresholdLocked(alert, consumer.ExternalRef, now); err != nil {
 			return err
@@ -202,6 +206,7 @@ func recordAPIConsumerUsageAlertsTx(ctx context.Context, tx pgx.Tx, accountID, c
 			rows.Close()
 			return fmt.Errorf("scan consumer usage alert: %w", err)
 		}
+		alert.MemberID = policy.MemberID
 		alerts = append(alerts, alert)
 	}
 	rows.Close()

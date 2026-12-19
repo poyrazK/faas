@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -20,6 +21,9 @@ if TYPE_CHECKING:
     from ..models.deployment_hosting_verification import DeploymentHostingVerification
     from ..models.deployment_retry_intent import DeploymentRetryIntent
     from ..models.deployment_stage_history_entry import DeploymentStageHistoryEntry
+    from ..models.deployment_stage_state_first_git_production_activation import (
+        DeploymentStageStateFirstGitProductionActivation,
+    )
     from ..models.deployment_stage_state_preview_fix_publication import DeploymentStageStatePreviewFixPublication
     from ..models.deployment_stage_state_preview_route_publications import DeploymentStageStatePreviewRoutePublications
     from ..models.deployment_stage_state_preview_verifications_by_head import (
@@ -28,6 +32,7 @@ if TYPE_CHECKING:
     from ..models.deployment_stage_state_rebuild import DeploymentStageStateRebuild
     from ..models.deployment_stage_state_staged_github_check import DeploymentStageStateStagedGithubCheck
     from ..models.deployment_stage_state_staged_preview_route_checks import DeploymentStageStateStagedPreviewRouteChecks
+    from ..models.first_git_production_tracking import FirstGitProductionTracking
     from ..models.preview_browser_check import PreviewBrowserCheck
     from ..models.preview_verification_response import PreviewVerificationResponse
 
@@ -69,6 +74,16 @@ class DeploymentStageState:
     while the hosting receipt records its verdict."""
     preview_response_contract_sha256: str | Unset = UNSET
     """Digest of the verification contract selected for a PR preview."""
+    first_git_production_preview_id: UUID | Unset = UNSET
+    """Private repository preview that supplied this staged production build."""
+    first_git_production_proof: PreviewVerificationResponse | Unset = UNSET
+    """The response check recorded against a specific preview deployment and commit."""
+    first_git_production_resume_until: datetime.datetime | Unset = UNSET
+    """Deadline for resuming an accepted first production stage whose build has not queued."""
+    first_git_production_tracking: FirstGitProductionTracking | Unset = UNSET
+    """The saved production tracking review, repository binding, or exact push and response evidence."""
+    first_git_production_activation: DeploymentStageStateFirstGitProductionActivation | Unset = UNSET
+    """Saved state of the exact first release activation and its public response check."""
     rebuild: DeploymentStageStateRebuild | Unset = UNSET
     """Exact deployment and cache mode selected when this rebuild was accepted."""
     preview_verification: PreviewVerificationResponse | Unset = UNSET
@@ -141,6 +156,26 @@ class DeploymentStageState:
 
         preview_response_contract_sha256 = self.preview_response_contract_sha256
 
+        first_git_production_preview_id: str | Unset = UNSET
+        if not isinstance(self.first_git_production_preview_id, Unset):
+            first_git_production_preview_id = str(self.first_git_production_preview_id)
+
+        first_git_production_proof: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.first_git_production_proof, Unset):
+            first_git_production_proof = self.first_git_production_proof.to_dict()
+
+        first_git_production_resume_until: str | Unset = UNSET
+        if not isinstance(self.first_git_production_resume_until, Unset):
+            first_git_production_resume_until = self.first_git_production_resume_until.isoformat()
+
+        first_git_production_tracking: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.first_git_production_tracking, Unset):
+            first_git_production_tracking = self.first_git_production_tracking.to_dict()
+
+        first_git_production_activation: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.first_git_production_activation, Unset):
+            first_git_production_activation = self.first_git_production_activation.to_dict()
+
         rebuild: dict[str, Any] | Unset = UNSET
         if not isinstance(self.rebuild, Unset):
             rebuild = self.rebuild.to_dict()
@@ -211,6 +246,16 @@ class DeploymentStageState:
             field_dict["hosting_verification"] = hosting_verification
         if preview_response_contract_sha256 is not UNSET:
             field_dict["preview_response_contract_sha256"] = preview_response_contract_sha256
+        if first_git_production_preview_id is not UNSET:
+            field_dict["first_git_production_preview_id"] = first_git_production_preview_id
+        if first_git_production_proof is not UNSET:
+            field_dict["first_git_production_proof"] = first_git_production_proof
+        if first_git_production_resume_until is not UNSET:
+            field_dict["first_git_production_resume_until"] = first_git_production_resume_until
+        if first_git_production_tracking is not UNSET:
+            field_dict["first_git_production_tracking"] = first_git_production_tracking
+        if first_git_production_activation is not UNSET:
+            field_dict["first_git_production_activation"] = first_git_production_activation
         if rebuild is not UNSET:
             field_dict["rebuild"] = rebuild
         if preview_verification is not UNSET:
@@ -251,6 +296,9 @@ class DeploymentStageState:
         from ..models.deployment_hosting_verification import DeploymentHostingVerification
         from ..models.deployment_retry_intent import DeploymentRetryIntent
         from ..models.deployment_stage_history_entry import DeploymentStageHistoryEntry
+        from ..models.deployment_stage_state_first_git_production_activation import (
+            DeploymentStageStateFirstGitProductionActivation,
+        )
         from ..models.deployment_stage_state_preview_fix_publication import DeploymentStageStatePreviewFixPublication
         from ..models.deployment_stage_state_preview_route_publications import (
             DeploymentStageStatePreviewRoutePublications,
@@ -263,6 +311,7 @@ class DeploymentStageState:
         from ..models.deployment_stage_state_staged_preview_route_checks import (
             DeploymentStageStateStagedPreviewRouteChecks,
         )
+        from ..models.first_git_production_tracking import FirstGitProductionTracking
         from ..models.preview_browser_check import PreviewBrowserCheck
         from ..models.preview_verification_response import PreviewVerificationResponse
 
@@ -331,6 +380,43 @@ class DeploymentStageState:
             hosting_verification = DeploymentHostingVerification.from_dict(_hosting_verification)
 
         preview_response_contract_sha256 = d.pop("preview_response_contract_sha256", UNSET)
+
+        _first_git_production_preview_id = d.pop("first_git_production_preview_id", UNSET)
+        first_git_production_preview_id: UUID | Unset
+        if isinstance(_first_git_production_preview_id, Unset):
+            first_git_production_preview_id = UNSET
+        else:
+            first_git_production_preview_id = UUID(_first_git_production_preview_id)
+
+        _first_git_production_proof = d.pop("first_git_production_proof", UNSET)
+        first_git_production_proof: PreviewVerificationResponse | Unset
+        if isinstance(_first_git_production_proof, Unset):
+            first_git_production_proof = UNSET
+        else:
+            first_git_production_proof = PreviewVerificationResponse.from_dict(_first_git_production_proof)
+
+        _first_git_production_resume_until = d.pop("first_git_production_resume_until", UNSET)
+        first_git_production_resume_until: datetime.datetime | Unset
+        if isinstance(_first_git_production_resume_until, Unset):
+            first_git_production_resume_until = UNSET
+        else:
+            first_git_production_resume_until = datetime.datetime.fromisoformat(_first_git_production_resume_until)
+
+        _first_git_production_tracking = d.pop("first_git_production_tracking", UNSET)
+        first_git_production_tracking: FirstGitProductionTracking | Unset
+        if isinstance(_first_git_production_tracking, Unset):
+            first_git_production_tracking = UNSET
+        else:
+            first_git_production_tracking = FirstGitProductionTracking.from_dict(_first_git_production_tracking)
+
+        _first_git_production_activation = d.pop("first_git_production_activation", UNSET)
+        first_git_production_activation: DeploymentStageStateFirstGitProductionActivation | Unset
+        if isinstance(_first_git_production_activation, Unset):
+            first_git_production_activation = UNSET
+        else:
+            first_git_production_activation = DeploymentStageStateFirstGitProductionActivation.from_dict(
+                _first_git_production_activation
+            )
 
         _rebuild = d.pop("rebuild", UNSET)
         rebuild: DeploymentStageStateRebuild | Unset
@@ -419,6 +505,11 @@ class DeploymentStageState:
             build_dependency_gate=build_dependency_gate,
             hosting_verification=hosting_verification,
             preview_response_contract_sha256=preview_response_contract_sha256,
+            first_git_production_preview_id=first_git_production_preview_id,
+            first_git_production_proof=first_git_production_proof,
+            first_git_production_resume_until=first_git_production_resume_until,
+            first_git_production_tracking=first_git_production_tracking,
+            first_git_production_activation=first_git_production_activation,
             rebuild=rebuild,
             preview_verification=preview_verification,
             preview_verifications_by_head=preview_verifications_by_head,

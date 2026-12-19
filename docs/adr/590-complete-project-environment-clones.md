@@ -10423,3 +10423,138 @@ admission and `clone_fence_rejected` in the coordinator.
 
 Verification: `TestPGDatabaseFullCloneNamesUnsupportedLogin`,
 `TestCloneCoordinatorNamesBindingRefusals` (pkg/apid/apidserver).
+
+## Amendment 2026-12-17: a clone copies session and replica-only logins
+
+`session` and `replica_only` logins are routing variants of `read_write` and
+`read_only` (ADR-20261109180000): the same privileges, reached through the
+direct endpoint or the standby's endpoint. A full clone now captures them like
+the others, and the stage gets its own login of the same access on its
+restored copy, issued through the provider.
+
+- Only the restore path copies them. The checkpoint path hands each stage
+  login the one endpoint the provider assigned, so it refuses a session login
+  (direct-only, as migration logins are) and a replica-only login before
+  capturing anything.
+- A replica-only login exists only on a production-class database of a
+  backend with standbys. The restored copy keeps the source's spec, so it is
+  issued once the copy's standby is up; until then the provider refuses it and
+  the clone retries the login on its next pass, within the clone's deadline.
+- `data_api` and `auth` logins are still refused at admission
+  (`postgres_access_unsupported`): their privilege contracts belong to the
+  environment's Data API and Auth configuration, which a clone does not copy.
+- During a rollout an apid of the previous release that picks up such a clone
+  fails it closed: it cannot capture the binding and the clone compensates.
+
+Verification: `TestPGDatabaseFullCloneCopiesSessionLogins`,
+`TestPGCheckpointCloneRefusesMigrationLogins` (now also session logins),
+`TestPGDatabaseFullCloneNamesUnsupportedLogin` (pkg/apid/apidserver).
+
+## Amendment 2026-12-18: a clone copies Data API and Auth logins safely
+
+Status: accepted (decisions 2026-12-18); built in three slices.
+
+A full clone refuses `data_api` and `auth` logins (`postgres_access_unsupported`).
+The logins could be issued on the restored copy the same way session logins are,
+because their privileges live in the database that the restore copies. What is
+unsafe is the configuration the clone already copies with them:
+
+- Gregale Auth signs with `AUTH_JWT_KEY_<ID>` secrets. A copied key lets the
+  stage issue tokens that production accepts.
+- Auth's `AUTH_EXTERNAL_URL` and `AUTH_SITE_URL`, and the Data API's
+  `DATA_API_JWKS_URL`, `DATA_API_ISSUER` and `DATA_API_AUTH_URL`, name
+  production hosts. The stage's Data API would trust production's Auth, and the
+  stage's Auth would send its links to production.
+- The restored database holds real users' addresses and phone numbers, so a
+  stage Auth with production's mail or SMS provider writes to real people.
+- Data API MCP keys and agent scopes are stored per app, so a stage would share
+  production's.
+
+Decisions:
+
+1. **Fresh signing keys.** The stage gets one new ES256 key and signer instead
+   of the source's `AUTH_JWT_KEY_*`/`AUTH_JWT_SIGNER_*`, and its own
+   `AUTH_JWT_SECRET` (GoTrue's HS256 secret). Tokens do not cross between the
+   stage and production, so users sign in again on the stage. An app is Auth
+   when it holds either kind of key, so an Auth app made before signing keys
+   existed gets its own secret and held providers too.
+2. **In-project URLs are rewritten.** In the five keys above, a URL whose host
+   is a production host of an app in the same project (its default host or one
+   of its domains) is rewritten to that app's stage host
+   (`gateway.BuildEnvironmentHost`). Any other URL is copied unchanged.
+3. **Outbound messages are held.** The stage's Auth starts without the email
+   provider (`AUTH_EMAIL_PROVIDER`, `AUTH_EMAIL_FROM`, `AUTH_EMAIL_API_KEY`) or
+   an SMS provider. Flows that send fail with `email_provider_unconfigured`
+   until the owner configures the stage's provider (`gregale auth email` on the
+   stage). SMS is held too: it writes to real users in the same way. So is
+   `AUTH_EVENTS_KEY`, the account API key Auth publishes workflow events with;
+   `gregale auth create --workflows --scope <stage>` mints the stage its own.
+4. **Per-environment MCP keys.** Data API MCP keys and agent scopes gain an
+   environment, and the clone issues the stage its own key. Agent scopes are
+   copied to the stage's key.
+
+Slices:
+
+- **4A, value transforms:** the materialization transaction calls a
+  transform from apid once the stage environment exists (its ID names the
+  stage hosts) and writes the changed values in place of the captured ones.
+  The transform only computes; apid reads the production hosts beforehand.
+  apid never opens a customer secret (ADR-20261110210000): it seals the new
+  signing key and the rewritten URLs itself, and it rewrites a URL *secret*
+  only when the secret's value fingerprint (`value_hash`) matches a production
+  URL it can name: `http(s)://<host>` with no path, `/`, `/auth/v1`, or the
+  JWKS document under either, the forms the CLI writes. Any other URL secret
+  is copied unchanged. URL *variables* are rewritten by parsing them. The new
+  key is the only plaintext apid creates, as `gregale auth keys rotate` does on
+  the client. Publication checks that a stage's values are the captured ones,
+  so the same transaction records, per changed app, the SHA-256 of how the
+  stage's customer values differ from the capture
+  (`project_environment_clone_value_transforms`); publication accepts a stage
+  whose difference has exactly that digest and whose managed credentials still
+  match their preparations. Production's SAML key is still copied: a new one
+  would make each identity provider distrust the stage's copy of the SSO
+  configuration.
+- **4B, per-environment MCP keys:** a stage's key and agent scopes live in
+  `data_api_mcp_environment_keys` and `data_api_mcp_environment_agent_scopes`,
+  keyed by app and environment; production's stay where they are. Side tables
+  rather than a new column, because `data_api_mcp_keys` is keyed by `app_id`
+  alone and release N-1 upserts on it, so no contract step follows. A stage's
+  MCP routes are `/v1/apps/{slug}/environments/{environment}/data-api/mcp…`:
+  the key's seal namespace names the environment, and requests go to the
+  stage's host. The stage is a path segment, not a query parameter, because
+  an apid of the previous release would ignore an unknown parameter and act
+  on production; it answers 404 for the path. The CLI takes
+  `--scope <stage>` on `data-api configure --mcp` and `data-api agents`,
+  storing the key's hash in the stage's scope.
+- **4C, admission:** `data_api` and `auth` logins become cloneable, and the
+  clone issues the stage's MCP key. Until 4C ships, both are still refused, so
+  4A and 4B alone change nothing a customer can reach. Before the
+  materialization apid reads which of the project's apps have MCP data tools
+  on in the source environment. For each, the transform makes a new Data API
+  server key, puts its SHA-256 in the stage's slot m
+  (`DATA_API_SERVER_KEY_M_SHA256`) in place of the source key's hash, and
+  seals the key to the stage's namespace. The materialization transaction
+  stores it in `data_api_mcp_environment_keys` with the source key's subject,
+  read-only and agents modes, and copies the source's agent scopes; a source
+  key removed in between fails the transaction. An app whose tools are off in
+  the source loses the copied slot m settings, so no key apid holds for
+  another environment works on the stage. No access is refused any more; the
+  `postgres_access_unsupported` code stays for a future access. The previous
+  release still refuses both accesses when it decodes the captured workload
+  records, which its materialization and publication do, so a copier of that
+  release never copies these values untransformed. apid builds the transform
+  only while the stage does not exist yet: a retry after the materialization
+  committed replays its receipt, which ignores the transform, so a source
+  changed or deleted since does not block it. Sealing is required only when an
+  app gets a new secret value. Cloning a stage also maps that stage's own app
+  hosts, so its URLs move to the new stage. Only a capture that holds a `data_api` or `auth` login is transformed:
+  the previous release refuses such a capture outright, and would fail to
+  publish any other capture whose values differ from it, so any other capture
+  is copied exactly as captured. A fresh materialization of a capture with
+  such a login and no transform is refused
+  (`ErrProjectEnvironmentCloneValueTransformRequired`). The plan's secret and
+  variable quotas are checked again on the transformed values. Auth delivery
+  settings are held whether they are secrets or plain variables;
+  `GOTRUE_SMS_TEST_OTP` and its expiry are kept so test users still sign in
+  by phone. `gregale data-api configure --scope <stage>` restarts only the
+  stage's copy.

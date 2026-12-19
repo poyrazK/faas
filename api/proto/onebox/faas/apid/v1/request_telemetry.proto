@@ -195,6 +195,15 @@ message ConsumerUsageEvent {
   string status_outcome = 21;
   // Latency of a call the guest answered, in milliseconds; 0 otherwise.
   int32 latency_ms = 22;
+  // Execution time of a tenant-attributed request with no billable units,
+  // measured as compute_ms is (ADR-20261209093623 amendment 1). Customer
+  // 360 shares app cost by it; billing never reads it. An older apid
+  // ignores it, which loses only that share.
+  int64 unbilled_compute_ms = 23;
+  // member_id is the consumer's team member the request is attributed to
+  // (ADR-20261209184216 §5); empty for a consumer without a team and from
+  // older gateways.
+  string member_id = 24;
 }
 
 message ConsumerUsageReceipt {

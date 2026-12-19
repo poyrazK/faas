@@ -27,6 +27,18 @@ export type PlatformTenantPlanResponse = {
    * How the plan's ladder prices a month.
    */
   tier_mode?: 'graduated' | 'volume';
+  /**
+   * AI tokens per customer per UTC day in every AI integration; absent when unset.
+   */
+  ai_customer_daily_token_limit?: number;
+  /**
+   * AI cost in USD millicents per customer per UTC day in every AI integration; absent when unset.
+   */
+  ai_customer_daily_cost_limit_millicents?: number;
+  /**
+   * AI markup an assignment copies into the rate card; absent when unset.
+   */
+  ai_markup_basis_points?: number;
   created_at: string;
   updated_at: string;
 };
