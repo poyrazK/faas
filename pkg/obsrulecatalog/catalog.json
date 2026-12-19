@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "57d867e15b29e04409df236eefa3af056d8254e11619e2e09778db589d00a850",
+      "revision": "7a5aff7e8b647418e5061c0abe8b6259e7802b26f87c67e2bc2d8c019af2fc7f",
       "files": [
         "faas.rules.yml"
       ],
@@ -1419,11 +1419,11 @@
           "group_name": "faas_billing",
           "rule_name": "FaasRequestTelemetryUnaccounted",
           "definition": {
-            "expression_hash": "8e81a707e1b661927bfe372570355efa57896f265ddede627f5c989f563d8b70",
+            "expression_hash": "1ab580fcc4297de7b2bbb0abfbc9202596488e27a43083bee3924fc984c521f5",
             "labels_hash": "2164a7a574f26a8a44bc06f46174dafd04315fed7ba842b810f16cbc00dd9e3a",
             "for_seconds": 1800,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "7ae8c83ea54029aadfacb304477ff9d43c3182a89bb4b9da237f5701e4ead930"
+            "fingerprint": "5a9d74cfabeef636446e6a3c5a377760acea0ecfc385df115b7b6efb1897c1f1"
           }
         },
         {
@@ -7787,7 +7787,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "7a6a160f7c58f1a0e70294a6b061b14d95f3217c4ed4d2527290d8c5bf5d422d",
+      "revision": "ce17ba25f9d156b1fc71d3f9049f716dd88343ab9ae58e261fe19bbd710f5c67",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -9284,11 +9284,11 @@
           "group_name": "faas_billing",
           "rule_name": "FaasRequestTelemetryUnaccounted",
           "definition": {
-            "expression_hash": "8e81a707e1b661927bfe372570355efa57896f265ddede627f5c989f563d8b70",
+            "expression_hash": "1ab580fcc4297de7b2bbb0abfbc9202596488e27a43083bee3924fc984c521f5",
             "labels_hash": "2164a7a574f26a8a44bc06f46174dafd04315fed7ba842b810f16cbc00dd9e3a",
             "for_seconds": 1800,
             "keep_firing_for_seconds": 0,
-            "fingerprint": "7ae8c83ea54029aadfacb304477ff9d43c3182a89bb4b9da237f5701e4ead930"
+            "fingerprint": "5a9d74cfabeef636446e6a3c5a377760acea0ecfc385df115b7b6efb1897c1f1"
           }
         },
         {

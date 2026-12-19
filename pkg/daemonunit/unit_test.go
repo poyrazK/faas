@@ -443,6 +443,39 @@ func TestDiff_FiresOnMemoryHigh(t *testing.T) {
 	}
 }
 
+// SystemCallLog renders one directive per entry, in order, after the filter
+// block. systemd merges the entries in turn (the first one picks whether the
+// list names the logged calls or the exempt ones), so order is part of the
+// unit.
+func TestRender_SystemCallLogRoundTrip(t *testing.T) {
+	u := Unit{
+		Type: "simple", ExecStart: "/bin/true",
+		SystemCallArchitectures: "native",
+		SystemCallLog:           []string{"~@system-service", "@privileged"},
+		LockPersonality:         true,
+	}
+	rendered := string(u.Render())
+	want := "SystemCallArchitectures=native\nSystemCallLog=~@system-service\nSystemCallLog=@privileged\nLockPersonality=yes\n"
+	if !strings.Contains(rendered, want) {
+		t.Fatalf("rendered unit lacks the log block %q:\n%s", want, rendered)
+	}
+	decoded, err := Decode([]byte(rendered))
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if d := Diff(u, decoded); len(d) != 0 {
+		t.Fatalf("round trip changed the unit: %v", d)
+	}
+	reordered := u
+	reordered.SystemCallLog = []string{"@privileged", "~@system-service"}
+	if d := Diff(u, reordered); len(d) != 1 || !strings.Contains(d[0], "SystemCallLog") {
+		t.Fatalf("Diff should fire on a reordered log list; got %v", d)
+	}
+	if strings.Contains(string(Unit{Type: "simple", ExecStart: "/bin/true"}.Render()), "SystemCallLog") {
+		t.Fatal("a unit without SystemCallLog entries must not render the directive")
+	}
+}
+
 // SystemCallFilter renders one directive per entry, in order, after
 // SystemCallArchitectures; systemd applies them in turn, so a reordering is a
 // real change.

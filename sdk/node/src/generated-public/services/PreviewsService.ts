@@ -4,6 +4,13 @@
 /* eslint-disable */
 import type { AppResponse } from '../models/AppResponse.js';
 import type { CreatePreviewRequest } from '../models/CreatePreviewRequest.js';
+import type { DeploymentResponse } from '../models/DeploymentResponse.js';
+import type { FirstGitPreview } from '../models/FirstGitPreview.js';
+import type { FirstGitPreviewList } from '../models/FirstGitPreviewList.js';
+import type { FirstGitPreviewOperation } from '../models/FirstGitPreviewOperation.js';
+import type { FirstGitPreviewPlanRequest } from '../models/FirstGitPreviewPlanRequest.js';
+import type { FirstGitProductionTracking } from '../models/FirstGitProductionTracking.js';
+import type { FirstGitTrackingRequest } from '../models/FirstGitTrackingRequest.js';
 import type { PreviewBrowserCheck } from '../models/PreviewBrowserCheck.js';
 import type { PreviewBrowserFixComparison } from '../models/PreviewBrowserFixComparison.js';
 import type { PreviewBrowserRetry } from '../models/PreviewBrowserRetry.js';
@@ -32,6 +39,244 @@ import { OpenAPI } from '../../generated/core/OpenAPI.js';
 import { request as __request } from '../../generated/core/request.js';
 export class PreviewsService {
   protected static readonly clientConfig?: typeof OpenAPI;
+  /**
+   * Find recent private Git previews to resume from another client.
+   * Requires personal workspace deploy access. Returns up to 20 recent reviews with any accepted deployment identity. Refresh the selected review before applying. This read never starts a build or wakes a preview.
+   * @returns FirstGitPreviewList Retained preview reviews, newest first.
+   * @throws ApiError
+   */
+  public static listFirstGitPreviews(): CancelablePromise<FirstGitPreviewList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/first-git-previews',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Review a private first preview from a GitHub repository or pull request URL.
+   * Requires account-wide deploy access. Resolves the exact head through the connected installation, reports quota for a repository preview, and inspects one FastAPI workload without allocating an app or build.
+   * @returns FirstGitPreview Reviewed first Git preview source and configuration requirements.
+   * @throws ApiError
+   */
+  public static planFirstGitPreview({
+    requestBody,
+  }: {
+    requestBody: FirstGitPreviewPlanRequest,
+  }): CancelablePromise<FirstGitPreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/first-git-previews/plan',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Apply the reviewed preview, production stage, or first activation.
+   * Requires account-wide deploy access and a current signed review for this account. When a preview key is missing, secret request access lets the caller obtain a signed-in owner entry link. Apply the same operation again after the owner sets the test value. Set stage_production to stage a verified repository preview's commit in the default production scope with zero traffic. Set activate_production with the signed activation_review to publish the exact staged production release after approval. Retries recover the exact accepted deployment or activation.
+   * @returns FirstGitPreview Configuration is required or the review has changed, or the production activation receipt is available. Missing keys include the signed-in owner entry link.
+   * @returns DeploymentResponse The exact deployment was accepted.
+   * @throws ApiError
+   */
+  public static applyFirstGitPreview({
+    requestBody,
+  }: {
+    requestBody: FirstGitPreviewOperation,
+  }): CancelablePromise<FirstGitPreview | DeploymentResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/first-git-previews/apply',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Review configuration or recover the accepted first Git deployment.
+   * Requires account-wide deploy access and the operation ID. Reports missing keys in the requested scope before acceptance and the retained deployment identity afterward. Set activate_production to review or read the activation receipt without probing.
+   * @returns FirstGitPreview Resumable first Git preview operation and its accepted deployment, when available.
+   * @throws ApiError
+   */
+  public static getFirstGitPreviewStatus({
+    requestBody,
+  }: {
+    requestBody: FirstGitPreviewOperation,
+  }): CancelablePromise<FirstGitPreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/first-git-previews/status',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Verify the response of the exact first Git deployment.
+   * Requires account-wide deploy access and the operation ID. Runs the reviewed GET against the accepted deployment once it is ready. With stage_production, the result contains the saved production response metadata. With activate_production, returns the activation review or checks the public response against the exact activated deployment. The application request may wake the app.
+   * @returns FirstGitPreview Exact preview or production response evidence from the approved check.
+   * @throws ApiError
+   */
+  public static verifyFirstGitPreview({
+    requestBody,
+  }: {
+    requestBody: FirstGitPreviewOperation,
+  }): CancelablePromise<FirstGitPreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/first-git-previews/verify',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Review or follow the production branch after verified first activation.
+   * Requires account-wide deploy and GitHub management access. Request with the original operation ID to review the repository and branch tip. Submit the review token after explicit approval to enable future production pushes. Supply a commit SHA to see the deployment initiated by that push and check its exact response on the canonical production hostname.
+   * @returns FirstGitProductionTracking The production tracking review, durable binding receipt, or push and public response evidence.
+   * @throws ApiError
+   */
+  public static firstGitProductionTracking({
+    requestBody,
+  }: {
+    requestBody: FirstGitTrackingRequest,
+  }): CancelablePromise<FirstGitProductionTracking> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/first-git-previews/production-tracking',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Enable automatic private previews after verifying the reviewed release.
+   * Requires account-wide deploy access and explicit approval. Records the verified exact release and enables private builds on subsequent pushes to this pull request. With repository_scope, approves future same-repository pull requests targeting the reviewed base branch. The application check may wake the app.
+   * @returns FirstGitPreview Saved approval for future private GitHub pull request previews.
+   * @throws ApiError
+   */
+  public static enableFirstGitPreviewAutomation({
+    requestBody,
+  }: {
+    requestBody: FirstGitPreviewOperation,
+  }): CancelablePromise<FirstGitPreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/first-git-previews/enable-previews',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
   /**
    * Get a first-class preview resource.
    * Returns preview identity, public URL, expiration, latest preview and

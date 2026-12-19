@@ -11,8 +11,9 @@ an account. Every switch below is safe to set before that.
 
 Production state on 2026-12-05: on, agent pool `bhs-3`, flag released to one
 internal account. Persisted workspaces, previews, public TCP ports and
-desktops are still off. Desktops (with request_help) switched on
-2026-12-17, still for the one internal account; see section 6.
+desktops are still off. Desktops (with request_help) switched on with
+rc.409 and passed section 6 on 2026-12-18, still for the one internal
+account.
 
 ## 0. Prerequisites
 
@@ -143,7 +144,9 @@ way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
 `FAAS_SANDBOX_EGRESS_POLICY` (web-mode domain policies) from
 `faas_sandbox_egress_policy`, which needs web mode on;
 `FAAS_SANDBOX_EGRESS_ADDRESS_RULES` (port and IPv4 range rules, needs
-policies on) from `faas_sandbox_egress_address_rules`; and
+policies on) from `faas_sandbox_egress_address_rules`;
+`FAAS_SANDBOX_EGRESS_IPV6` (IPv6 ranges in those rules, once the compute
+nodes have manifest `egress.tenant_ipv6`) from `faas_sandbox_egress_ipv6`; and
 `FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
 mode) from `faas_sandbox_network_update`
 (`group_vars/control_plane/sandbox_sessions.yml`). With browser sessions on,
@@ -220,25 +223,115 @@ it. Then turn the switch on and converge the control plane: schedd gets
 agent-run nodes), and apid `FAAS_SANDBOX_DESKTOP_BASE=1`,
 `FAAS_AGENT_DESKTOP_HELP` and `FAAS_AGENT_DESKTOP_TYPE_SECRET`
 (`faas_agent_desktop_help`, `faas_agent_desktop_type_secret`; ADR-20261124075005
-amendment 27). Typed credentials are brokered credentials: apid refuses every
-`credentials` entry until `FAAS_SANDBOX_CREDENTIALS=1`, which needs agentproxyd
-on the agent-run nodes (ADR-20261208174206). Turn
-`faas_agent_desktop_type_secret` on only after that.
+amendment 27). Typed credentials are brokered credentials, so
+`FAAS_AGENT_DESKTOP_TYPE_SECRET` renders on only with `faas_sandbox_credentials`
+(section 8).
 
 Verify on the released account:
 
-- `{"preset":"desktop"}` reaches `ready`, an action with `screenshot: true`
-  keeps a JPEG, and `POST /v1/sandboxes/{id}/live` returns a link that opens
-  the noVNC view.
-- A `request_help` action emails the account holder and the session reports
-  the help request until a person connects to the live view.
-- With brokered and typed credentials on: a typed credential (`use: "type"`,
-  bound to a site) on create, then `type_secret` into a field on that site,
-  types the value; the action result and the trace never carry it.
+- `{"preset":"desktop"}` reaches `ready` (about 7 s on 2026-12-18).
+  `gregale sandbox session exec <id> -- gregale-desktop screenshot` writes a
+  PNG. The HTTP actions API takes only `desktop_request_help` and
+  `desktop_type_secret` on a desktop session; other desktop actions come from
+  the agent tools (`gregale_desktop`, the MCP `act` tool) and hosted runs.
+- `GET /v1/sandboxes/{id}/ports/6080` (or `gregale sandbox session watch
+  <id>`) returns the private noVNC live view with a preview token. With the
+  token the page serves `Gregale desktop` and `/websockify` upgrades to an
+  RFB 003.00x stream; without it the preview answers 404. The desktop live
+  view is this preview, not `POST /v1/sandboxes/{id}/live`, which is the
+  browser's (`FAAS_SANDBOX_BROWSER_LIVE`).
+- `POST /v1/sandboxes/{id}/actions` with
+  `{"kind":"desktop_request_help","reason":"other"}` finishes `done` with
+  `asked: true`, a `sandbox_browser_challenges` row of kind `desktop_help`
+  goes `sent`, and meterd logs `mail.resend.ok` for the help email. In the
+  guest, `gregale-desktop help-status` prints the help state.
+- With credentials on (section 8): create a desktop session with
+  `{"preset":"desktop","credentials":[{"use":"type","name":"login","hosts":["<site>"],"value":"<test value>"}]}`,
+  open a page on that site with a focused field, and send `type_secret` with
+  the name `login`: the field gets the value, and the action result never
+  carries it.
 
 Off: set `faas_agent_desktop_help` / `faas_agent_desktop_type_secret` false
 (or `faas_sandbox_desktop` false for all three) and converge the control
-plane. Open desktop sessions run to their idle timeout.
+plane. Turning help off turns desktop runs (section 7) off too, since a run
+asks a person through request_help. Open desktop sessions run to their idle timeout.
+
+## 7. Desktop runs
+
+Hosted computer-use runs (ADR-20261215080439): a desktop session works
+toward a goal with the account's Anthropic AI gateway integration choosing
+each step. They need section 6 done and the desktop image with help status
+(the `imaged_sandbox_desktop_base_ref` pin from main ea47699d38 or later, or
+the release's own `release.sandbox_desktop_digest`) staged on the agent-run
+nodes, and `faas_agent_desktop_help` on: a run asks a person through
+request_help, which agentd sends itself, so every runs switch renders off
+without it. The control-plane play converges apid before agentd, so turn them
+on in two converges:
+
+1. `faas_sandbox_desktop_run_workers: true`
+   (`group_vars/control_plane/sandbox_presets.yml`). agentd gets
+   `FAAS_AGENTD_SANDBOX_DESKTOP_RUNS=1` (tool calls and help waits) and
+   outboundd `FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS=1`
+   (`98-faas-outboundd-desktop-runs.conf`; the model turns). Converge, then
+   check both drop-ins and that agentd and outboundd are active.
+2. `faas_sandbox_desktop_runs: true`. apid gets `FAAS_SANDBOX_DESKTOP_RUNS=1`
+   and serves `POST/GET /v1/sandboxes/{id}/runs`; before that it answers
+   `sandbox_desktop_run_unavailable`.
+
+Verify on the released account, which needs an Anthropic integration:
+
+- On a ready desktop session, `POST /v1/sandboxes/{id}/runs` with `goal`,
+  `integration_id` and `model` returns a run in `queued`. `GET
+  /v1/sandboxes/{id}/runs/{run_id}?wait=30` moves it through `thinking` and
+  `acting` to `succeeded` with a text result. The steps carry actions with
+  screenshot links, and the usage counts calls and tokens.
+- A run whose goal needs a person (a sign-in) reaches `waiting_for_person`
+  and emails the account holder. Connecting to the live view and finishing
+  the step lets it go on.
+- `POST .../runs/{run_id}/cancel` ends a running one in `cancelled`, and a
+  second run on a session with an active one is refused with
+  `sandbox_desktop_run_active`.
+- agentd's `sandbox_desktop_run_actions_total` counts the actions.
+
+Off: `faas_sandbox_desktop_runs: false` closes the routes at the next
+converge; then `faas_sandbox_desktop_run_workers: false` stops the workers.
+
+## 8. Brokered credentials
+
+`faas_sandbox_credentials` in `group_vars/control_plane/sandbox_sessions.yml`
+renders apid's `FAAS_SANDBOX_CREDENTIALS` (ADR-20261208174206). Inline values
+only: secret-group values also need `faas_sandbox_group_credentials_enabled`,
+which gives apid its secretd leaf. Before the switch:
+
+- every agent-run node runs `faas-agentproxyd` (`systemctl is-active
+  faas-agentproxyd`) on a release with brokering (#8625, rc.409 and later);
+- every agent-run node's vmmd sends sessions through the agent gateway:
+  `systemctl show faas-vmmd -p Environment` has `FAAS_AGENT_EGRESS_GATEWAY=1`
+  and `FAAS_AGENT_EGRESS_PROXY_URL` ([agent-egress-production-rollout.md](agent-egress-production-rollout.md)
+  step 5). Without the gateway switch vmmd refuses every session with
+  credentials, typed ones included (`credential_broker_unsupported`), even
+  though agentproxyd is running;
+- apid has `FAAS_FLEET_AGE_RECIPIENT_PATH`; vmmd opens with its host
+  identities, as for sealed app secrets.
+
+Verify on the released account, with a private HTTPS echo you control (one of
+the account's apps that returns its request headers):
+
+- Create a web session with
+  `{"network":{"mode":"web"},"credentials":[{"env":"ECHO_TOKEN","hosts":["<echo host>"],"value":"<test value>"}]}`.
+  `printenv ECHO_TOKEN` in the guest shows a `gregale_ph_` placeholder, never
+  the value.
+- `curl -H "Authorization: Bearer $ECHO_TOKEN" https://<echo host>/` succeeds
+  and the echo shows the real value; the same request to another host carries
+  the placeholder unchanged.
+- A request to the echo's address with a different `Host` header is answered
+  421.
+- agentproxyd's log line for the connection says `brokered: true` and never
+  carries the value or the placeholder.
+
+Off: `faas_sandbox_credentials: false` and converge; apid refuses
+`credentials` again (`sandbox_unsupported`). Running sessions keep theirs until
+they end.
 
 ## Off switch
 

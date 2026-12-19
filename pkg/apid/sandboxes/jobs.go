@@ -335,6 +335,8 @@ func (h *Handler) rerunJob(r *http.Request, acct state.Account, origin, key stri
 	// Keep the original request. Admission resolves its effective network
 	// again using the account policy in force for this new job.
 	input := original.Request
+	// Manual reruns have their own lifetime, even after the workflow ends.
+	input.WorkflowRunID = ""
 	input.RerunOf = original.ID
 	input.WorkspaceSource = nil
 	if input.SnapshotID == "" {
@@ -446,6 +448,8 @@ func (h *Handler) sandboxJobProblem(acct state.Account, err error) *api.Problem 
 	switch {
 	case errors.Is(err, agentstore.ErrNotFound):
 		return api.NewProblem(http.StatusNotFound, api.CodeSandboxNotFound, "Sandbox job not found", "the account has no such sandbox job")
+	case errors.Is(err, agentstore.ErrSandboxJobWorkflowUnavailable):
+		return api.ErrValidation("workflow_run_id must reference an active code workflow in this account")
 	case errors.Is(err, agentstore.ErrSandboxJobKeyReused):
 		return sandboxJobKeyReused()
 	default:

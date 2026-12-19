@@ -159,10 +159,16 @@ const (
 	// errors, latency from real calls) to its seller and, opted in, its
 	// listing, and consumer email (ADR-20261209184217).
 	MCPServerStatus = "mcp_server_status"
+	// APIConsumerTeams lets a seller give consumer plans more than one seat,
+	// so one subscription has members (ADR-20261209184216).
+	APIConsumerTeams = "api_consumer_teams"
 	// PublicSourceDeploys lets source-ref deploys and scans read a public
 	// GitHub repository no installation of the account sees
 	// (ADR-20261126164847).
 	PublicSourceDeploys = "public_source_deploys"
+	// FirstGitFrameworks lets first Git deploy plan every inferred HTTP
+	// server framework, not only FastAPI (ADR-20261218222848).
+	FirstGitFrameworks = "first_git_frameworks"
 	// OneClickStarters lets the console deploy a starter that needs no setup
 	// from the archive the CLI uploads (ADR-20261206162856).
 	OneClickStarters = "one_click_starters"
@@ -829,12 +835,33 @@ var catalog = []Spec{
 		RetireBy:   "2027-06-30",
 	},
 	{
+		Key:   APIConsumerTeams,
+		Label: "API consumer teams",
+		Description: "Let a seller give a consumer plan more than one seat, so one subscription has an owner, admins and members " +
+			"who share its usage pool. Off, apid refuses new seats above 1 and new invites; existing teams keep working.",
+		ADR:        "ADR-20261209184216",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
 		Key:   PublicSourceDeploys,
 		Label: "Public repository deploys",
 		Description: "Let source-ref deploys and project scans read a public GitHub repository that no installation of the account sees, " +
 			"through githubd's public-read path, pinned to one commit and with no push-to-deploy binding. Decided by account and plan. " +
 			"Off, apid answers such a repository with the installation refusal it always gave.",
 		ADR:        "ADR-20261126164847",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   FirstGitFrameworks,
+		Label: "First Git deploy frameworks",
+		Description: "Let first Git deploy (start, resume and promote from a GitHub repository or pull request) plan every HTTP server " +
+			"framework whose start command is inferred: FastAPI, Django, Flask, Express, Hono, Fastify, NestJS, Node and Go. " +
+			"Off, it plans FastAPI workloads only, as before.",
+		ADR:        "ADR-20261218222848",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",

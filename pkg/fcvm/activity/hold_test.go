@@ -48,3 +48,51 @@ func TestHoldAndObserve(t *testing.T) {
 		t.Fatalf("empty or no-op calls created state: size %d", c.Size())
 	}
 }
+
+// A fence holds off the quiet pause without counting a request or moving
+// the idle clock, and never brings back a forgotten instance
+// (ADR-20261214155209 amendment 2).
+func TestFenceHoldsQuietWithoutActivity(t *testing.T) {
+	clock := time.Unix(1_800_000_000, 0)
+	a := New(func() time.Time { return clock })
+	if a.Fence("vm") {
+		t.Fatal("fenced an instance never seen")
+	}
+	a.Begin("vm")
+	a.End("vm")
+	clock = clock.Add(time.Second)
+	if !a.Fence("vm") {
+		t.Fatal("fence refused on a tracked instance")
+	}
+	if n, _, _ := a.Quiet("vm"); n != 1 {
+		t.Fatalf("quiet sees %d in flight under a fence, want 1", n)
+	}
+	if n, _ := a.Inflight("vm"); n != 0 {
+		t.Fatalf("a fence showed as a request in flight: %d", n)
+	}
+	// A request that ends under the fence still sets the quiet time.
+	a.Begin("vm")
+	clock = clock.Add(time.Second)
+	a.End("vm")
+	_, endedAt, _ := a.Quiet("vm")
+	if !endedAt.Equal(clock) {
+		t.Fatalf("quiet since %s, want the request's end %s", endedAt, clock)
+	}
+	clock = clock.Add(time.Second)
+	a.Unfence("vm")
+	n, since, _ := a.Quiet("vm")
+	if n != 0 || !since.Equal(endedAt) {
+		t.Fatalf("after unfence: %d in flight since %s, want 0 since %s", n, since, endedAt)
+	}
+	if total, _ := a.Total("vm"); total != 2 {
+		t.Fatalf("total %d, want the 2 requests", total)
+	}
+	a.Forget("vm")
+	if a.Fence("vm") {
+		t.Fatal("fenced a forgotten instance")
+	}
+	a.Unfence("vm")
+	if _, ok := a.Inflight("vm"); ok {
+		t.Fatal("unfence brought back a forgotten instance")
+	}
+}

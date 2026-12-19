@@ -26,7 +26,19 @@ func (a consumerPlanStore) ConsumerPlanPolicy(ctx context.Context, accountID, ap
 		MaxUnitsPerMonth: policy.MaxUnitsPerMonth, RouteWeights: policy.RouteWeights, RouteLimits: gatewayRouteLimits(policy.RouteLimits),
 		AlertThresholdsPercent: policy.AlertThresholdsPercent, SpendCapped: policy.SpendCapped,
 		SpendCapMillicents: policy.SpendCapMillicents, SpendDueMillicents: policy.SpendDueMillicents,
-		SpendCurrency: policy.SpendCurrency, OverdueBlocked: policy.OverdueBlocked, OverdueDueAt: policy.OverdueDueAt}, err
+		SpendCurrency: policy.SpendCurrency, OverdueBlocked: policy.OverdueBlocked, OverdueDueAt: policy.OverdueDueAt,
+		Members: gatewayPlanMembers(policy.Members)}, err
+}
+
+func gatewayPlanMembers(in map[string]state.APIConsumerPolicyMember) map[string]gateway.ConsumerPlanMember {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]gateway.ConsumerPlanMember, len(in))
+	for id, m := range in {
+		out[id] = gateway.ConsumerPlanMember{MonthlyUnitCap: m.MonthlyUnitCap, Manager: m.Manager}
+	}
+	return out
 }
 
 func (a consumerPlanStore) AdmitConsumerPlanRequest(ctx context.Context, accountID, consumerID string, policy gateway.ConsumerPlanPolicy, route string, units int64) (gateway.ConsumerPlanDecision, error) {
@@ -34,6 +46,7 @@ func (a consumerPlanStore) AdmitConsumerPlanRequest(ctx context.Context, account
 		PlanID: policy.PlanID, AppID: policy.AppID, MaxRequestsPerMinute: policy.MaxRequestsPerMinute,
 		MaxUnitsPerMonth: policy.MaxUnitsPerMonth, RouteWeights: policy.RouteWeights, RouteLimits: stateRouteLimits(policy.RouteLimits),
 		AlertThresholdsPercent: policy.AlertThresholdsPercent,
+		MemberID:               policy.MemberID, MemberMonthlyUnitCap: policy.MemberMonthlyUnitCap,
 	}, route, units)
 	return gateway.ConsumerPlanDecision{Allowed: decision.Allowed, Scope: decision.Scope, Limit: decision.Limit,
 		Observed: decision.Observed, RetryAfterSeconds: decision.RetryAfterSeconds}, err

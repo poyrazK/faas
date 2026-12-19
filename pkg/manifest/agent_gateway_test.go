@@ -4,6 +4,7 @@
 package manifest
 
 import (
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -146,5 +147,36 @@ func TestAgentEgressGatewayValidatePerNode(t *testing.T) {
 	named := AgentEgressGateway{TunnelCIDR: "10.78.0.0/16", Node: "fsn-2"}
 	if !named.PlacedOn("fsn-2.faas", "fsn-2") || named.PlacedOn("fsn-3", "fsn-3.faas") {
 		t.Fatal("a named node gateway is placed on the wrong hosts")
+	}
+}
+
+// adr: 20261213134629 amendment 2026-12-18 G1 — IPv6 through the agent
+// gateway needs a node-placed gateway and the fleet's tenant IPv6.
+func TestAgentEgressGatewayValidateIPv6(t *testing.T) {
+	node := &AgentEgressGateway{TunnelCIDR: "10.78.0.0/16", PerNode: true, IPv6: true}
+	if errs := node.validateIPv6(true, nil); len(errs) != 0 {
+		t.Fatalf("valid ipv6 rejected: %v", errs)
+	}
+	host := &AgentEgressGateway{Endpoint: "gw.example.net:51821", PublicKey: testAgentGatewayKey, TunnelCIDR: "10.78.0.0/16",
+		Addresses: []string{"198.51.100.7"}, IPv6: true}
+	tenant := &TenantEgressGateway{Endpoint: "gw.example.net:51820", PublicKey: testGatewayKey, TunnelCIDR: "10.66.0.0/24"}
+	for name, errs := range map[string]Errors{
+		"gateway host":   host.validateIPv6(true, nil),
+		"no tenant ipv6": node.validateIPv6(false, nil),
+		"tenant gateway": node.validateIPv6(true, tenant),
+	} {
+		if len(errs) == 0 || !strings.Contains(errs.Error(), "egress.agent_gateway.ipv6") {
+			t.Errorf("%s: %v", name, errs)
+		}
+	}
+	off := &AgentEgressGateway{TunnelCIDR: "10.78.0.0/16", PerNode: true}
+	if errs := off.validateIPv6(false, nil); errs != nil {
+		t.Fatalf("ipv6 off: %v", errs)
+	}
+	if a := MapIPv4(AgentTunnelIPv6Prefix, netip.MustParseAddr("10.78.4.1")); a != netip.MustParseAddr("fd64:fa01::a4e:401") {
+		t.Fatalf("MapIPv4 = %s", a)
+	}
+	if p := MapIPv4Prefix(AgentUplinkIPv6Prefix, netip.MustParsePrefix("10.79.255.4/30")); p != netip.MustParsePrefix("fd64:fa02::a4f:ff04/126") {
+		t.Fatalf("MapIPv4Prefix = %s", p)
 	}
 }

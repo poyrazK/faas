@@ -197,6 +197,7 @@ type SandboxAdmission struct {
 	// WorkspaceSnapshotID starts the session from a persisted workspace,
 	// which must be the account's and ready.
 	WorkspaceSnapshotID string
+	WorkspaceFork       bool
 	// ImageRef and ImageJobID boot the session from a seller image: the
 	// normalized reference and the image-run runner job caching it
 	// (ADR-1161). agentd claims the session once the image is ready.

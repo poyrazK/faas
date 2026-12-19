@@ -138,6 +138,9 @@ func TestRequestTelemetryMetricsExposition(t *testing.T) {
 	m.IncRequestTelemetryOverwritten()
 	m.AddRequestTelemetryDropped(3)
 	m.AddRequestTelemetryShipped(7)
+	m.IncRequestTelemetryRecorded()
+	m.IncRequestTelemetryRecorded()
+	m.IncRequestTelemetryUnrecorded()
 
 	rec := httptest.NewRecorder()
 	m.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
@@ -146,6 +149,8 @@ func TestRequestTelemetryMetricsExposition(t *testing.T) {
 		"gateway_request_telemetry_overwritten_total 1",
 		"gateway_request_telemetry_dropped_total 3",
 		"gateway_request_telemetry_shipped_total 7",
+		"gateway_request_telemetry_recorded_total 2",
+		"gateway_request_telemetry_unrecorded_total 1",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("metrics body missing %q:\n%s", want, body)

@@ -202,17 +202,20 @@ when the iterator is created, so later token/base URL changes apply to new itera
 pages, including empty pages, rather than HTTP retry attempts. `max_items` reduces
 the final request's page size to the remaining row budget; a server returning too
 many rows raises `PaginationError(code="invalid_page")` rather than truncating a
-resumable boundary. Either count set to zero performs no HTTP. Missing, null,
-and empty terminal cursors end traversal; empty pages with a cursor advance.
+resumable boundary. Either count set to zero performs no HTTP. An empty page with a
+continuation still advances. Missing, null and empty legacy cursors end traversal.
 Repeated cursor cycles raise `PaginationError(code="repeated_cursor")` before
 returning the offending page. HTTP/Problem errors propagate without restarting.
 
 Page iterators yield frozen `PaginationPage[T]` objects with `items: tuple[T, ...]`
 and `next_before: str | None`. To resume, process the **whole page**. If
 `page.next_before` is nonempty, save it and pass that exact string as `before` on
-a new iterator with the same filters. Cursors are opaque: do not parse them as dates or decode them.
-Deployment cursors can contain nanoseconds; build cursors can contain opaque keys.
-A checkpoint after only part of a page can skip the remaining rows.
+a new iterator with the same filters. Treat the string as opaque.
+For deployments, this field holds the server's `next_cursor` when available.
+Older servers can supply a timestamp until keyset pagination begins. If a
+later nonterminal page loses its keyset cursor, the iterator raises
+`PaginationError(code="invalid_page")` before yielding that page. Restart
+the search to avoid skipping deployments created at the same instant.
 
 Existing generated `.sync`, `.sync_detailed`, `.asyncio`, and `.asyncio_detailed`
 callers keep their behavior. The generated deployment-list `before` argument now

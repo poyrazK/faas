@@ -244,6 +244,9 @@ table inet faas {
 {% if (faas_agent_egress_node_gateway | default(false) | string | lower) in ["true", "yes", "on", "1"] -%}
 {{ '    ' }}iifname "{{ faas_agent_egress_node_uplink_iface | default('agwup-h') }}" ip saddr {{ faas_agent_egress_node_uplink_network | default('10.79.255.4/30') }} oifname "{{ public_iface }}" accept comment "faas agent gateway uplink"
 {% endif -%}
+{% if (faas_agent_egress_node_gateway | default(false) | string | lower) in ["true", "yes", "on", "1"] and (faas_agent_egress_ipv6 | default(false) | string | lower) in ["true", "yes", "on", "1"] and faas_agent_egress_node_uplink_network6 | default('') -%}
+{{ '    ' }}iifname "{{ faas_agent_egress_node_uplink_iface | default('agwup-h') }}" ip6 saddr {{ faas_agent_egress_node_uplink_network6 }} oifname "{{ public_iface }}" accept comment "faas agent gateway uplink"
+{% endif -%}
 {% if overlay_cidrs is defined and overlay_cidrs -%}
 {% for cidr in overlay_cidrs -%}
 {{ '    ' }}ip saddr {{ cidr }} accept
@@ -284,6 +287,9 @@ table inet faas {
     type nat hook postrouting priority srcnat; policy accept;
 {% if (faas_agent_egress_node_gateway | default(false) | string | lower) in ["true", "yes", "on", "1"] -%}
 {{ '    ' }}ip saddr {{ faas_agent_egress_node_uplink_network | default('10.79.255.4/30') }} oifname "{{ public_iface }}" masquerade
+{% endif -%}
+{% if (faas_agent_egress_node_gateway | default(false) | string | lower) in ["true", "yes", "on", "1"] and (faas_agent_egress_ipv6 | default(false) | string | lower) in ["true", "yes", "on", "1"] and faas_agent_egress_node_uplink_network6 | default('') -%}
+{{ '    ' }}ip6 saddr {{ faas_agent_egress_node_uplink_network6 }} oifname "{{ public_iface }}" masquerade
 {% endif -%}
 {{ '    ' }}ip saddr {{ masquerade_cidr }} oifname "{{ tenant_egress_iface if (tenant_egress_iface is defined and tenant_egress_iface) else public_iface }}" masquerade
 {% if overlay_cidrs is defined and overlay_cidrs -%}

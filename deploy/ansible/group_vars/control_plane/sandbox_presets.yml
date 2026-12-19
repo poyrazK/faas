@@ -52,11 +52,27 @@ faas_sandbox_desktop: true
 # or later on schedd, agentd, meterd and vmmd.
 #
 # Typed credentials are brokered credentials too: apid refuses any
-# credentials (sandbox_unsupported) until FAAS_SANDBOX_CREDENTIALS=1, which
-# needs agentproxyd on the agent-run nodes and its own switch-on
-# (ADR-20261208174206). Neither is on in production, so type_secret stays off.
+# credentials (sandbox_unsupported) until FAAS_SANDBOX_CREDENTIALS=1
+# (faas_sandbox_credentials in sandbox_sessions.yml, ADR-20261208174206), so
+# type_secret renders on only with it.
 faas_agent_desktop_help: true
-faas_agent_desktop_type_secret: false
+faas_agent_desktop_type_secret: true
+
+# ADR-20261215080439 §10: hosted computer-use runs on desktop sessions, in two
+# steps because the control-plane play converges apid before agentd.
+# faas_sandbox_desktop_run_workers turns on the workers first: agentd runs
+# the runs' tool calls on the sessions it holds and waits for a person when a
+# run asks for help (FAAS_AGENTD_SANDBOX_DESKTOP_RUNS), and outboundd asks the
+# account's Anthropic integration for each next computer-use turn
+# (FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS). Once a converge has them on,
+# faas_sandbox_desktop_runs opens the routes on apid
+# (FAAS_SANDBOX_DESKTOP_RUNS; POST/GET /v1/sandboxes/{id}/runs). All three
+# render only while faas_sandbox_desktop and faas_agent_desktop_help are on
+# (a run asks a person through request_help, which agentd sends without
+# apid, so turning help off turns runs off too), and need the desktop image
+# with help status (agent_base.yml pin, #8920) staged on the agent-run nodes.
+faas_sandbox_desktop_run_workers: true
+faas_sandbox_desktop_runs: true
 
 # Hosted repair (GitHub repair proposals and promotion repair patches on paid
 # accounts), each in a 360 s Ubuntu repair sandbox (pkg/apid/sandboxes/repair.go).

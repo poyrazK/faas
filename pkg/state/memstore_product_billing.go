@@ -267,7 +267,7 @@ func (m *MemStore) FinalizeProductBilling(_ context.Context, scope ProductBillin
 		return *review.Finalized, nil
 	}
 	doc := productStatement(review, time.Now().UTC())
-	m.productLocked().documents[doc.ID] = productMemoryDocument{scope.AccountID, scope.AppID, cloneProductBilling(doc)}
+	m.putProductDocumentLocked(scope, cloneProductBilling(doc))
 	return doc, nil
 }
 
@@ -340,7 +340,7 @@ func (m *MemStore) CreditProductReceipt(_ context.Context, scope ProductBillingS
 		return api.ProductBillingDocument{}, ErrConflict
 	}
 	doc := newProductCredit(statement, req, time.Now().UTC())
-	d.documents[doc.ID] = productMemoryDocument{scope.AccountID, scope.AppID, doc}
+	m.putProductDocumentLocked(scope, doc)
 	return doc, nil
 }
 
@@ -362,7 +362,7 @@ func (m *MemStore) creditProductFeeLocked(scope ProductBillingScope, req api.Pro
 		return api.ProductBillingDocument{}, ErrConflict
 	}
 	doc := newProductCredit(statement, req, time.Now().UTC())
-	d.documents[doc.ID] = productMemoryDocument{scope.AccountID, scope.AppID, doc}
+	m.putProductDocumentLocked(scope, doc)
 	return doc, nil
 }
 

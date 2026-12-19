@@ -1,0 +1,4 @@
+# Code runs preview: apid serves POST /v1/executions (ADR-171). Set together
+# with group_vars/compute_nodes/code_runs.yml, after the release-mode evidence
+# passes and with the owner's approval.
+faas_code_runs_enabled: true
