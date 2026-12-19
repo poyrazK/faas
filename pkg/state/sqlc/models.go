@@ -15444,6 +15444,7 @@ type PlatformTenantPlan struct {
 	AiCustomerDailyTokenLimit          pgtype.Int8
 	AiCustomerDailyCostLimitMillicents pgtype.Int8
 	AiMarkupBasisPoints                pgtype.Int8
+	SelfServeRank                      pgtype.Int4
 }
 
 type PlatformTenantPlanAssignment struct {
@@ -15454,6 +15455,21 @@ type PlatformTenantPlanAssignment struct {
 	RateCardID    pgtype.UUID
 	EffectiveFrom pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
+	Source        string
+}
+
+type PlatformTenantPlanChange struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	TenantID    pgtype.UUID
+	PlanID      pgtype.UUID
+	Kind        string
+	Via         string
+	Status      string
+	EffectiveAt pgtype.Timestamptz
+	ClaimedAt   pgtype.Timestamptz
+	ResolvedAt  pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
 }
 
 type PlatformTenantRateCard struct {

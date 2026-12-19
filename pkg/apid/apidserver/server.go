@@ -2027,6 +2027,13 @@ func newServerWithDeps(
 	s.consumerCredits.Host = consumerCreditsHost{s}
 	s.consumerControls.Host = consumerControlsHost{s}
 	s.consumerSignup.Host = consumerSignupHost{s}
+	// Tenant upgrade links use their own key from the same secret
+	// (ADR-20261219084814 §4).
+	if s.sessions != nil {
+		if key, err := tenantplans.UpgradeKey(s.sessions.BindingKey()); err == nil {
+			s.tenantPlans.UpgradeKey = key
+		}
+	}
 	// Upgrade links are signed with a key derived from the session binding
 	// key (ADR-20261124094745); without it no link is minted.
 	if s.sessions != nil {
@@ -2975,6 +2982,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/account/platform-tenant-plans/{plan_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantPlans.GetPlan))))
 	mux.HandleFunc("PUT /v1/account/platform-tenant-plans/{plan_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantPlans.UpdatePlan))))
 	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/plan-assignments", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantPlans.ListAssignments))))
+	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/upgrade-link", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantPlans.MintUpgradeLink))))
 	mux.HandleFunc("GET /v1/account/customers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.customers.List))))
 	mux.HandleFunc("GET /v1/account/customers/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.customers.Get))))
 	mux.HandleFunc("GET /v1/apps/{slug}/auth-customers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.authCustomers.Get))))
@@ -3178,6 +3186,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/platform-tenant-self/invocations/{id}/cancel", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsManage)(s.cancelPlatformTenantSelfInvocation)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/invocations/{id}/replay", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsManage)(s.replayPlatformTenantSelfInvocation)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/usage", s.authLimited(s.requireScope(api.ScopesPlatformTenantUsageReadSurface...)(s.getPlatformTenantSelfUsage)))
+	// A tenant changes its own plan (ADR-20261219084814 §3).
+	mux.HandleFunc("GET /v1/platform-tenant-self/plan", s.authLimited(s.requireScope(api.ScopePlatformTenantPlanRead)(s.tenantPlans.SelfPlan)))
+	mux.HandleFunc("POST /v1/platform-tenant-self/plan-changes", s.authLimited(s.requireScope(api.ScopePlatformTenantPlanManage)(s.tenantPlans.SelfChangePlan)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/activation", s.authLimited(s.requireScope(api.ScopesPlatformTenantActivationReadSurface...)(s.getPlatformTenantSelfActivation)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/hostnames", s.authLimited(s.requireScope(api.ScopesPlatformTenantHostnamesManageSurface...)(s.createPlatformTenantSelfHostname)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/usage-statements", s.authLimited(s.requireScope(api.ScopesPlatformTenantStatementsReadSurface...)(s.listPlatformTenantSelfStatements)))
@@ -7216,6 +7227,13 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/consumer-signup/{slug}/upgrade/plans", s.consumerSignup.Upgrade)
 	mux.HandleFunc("POST /v1/consumer-signup/{slug}/upgrade", s.consumerSignup.StartUpgrade)
 	mux.HandleFunc("POST /v1/consumer-signup/{slug}/upgrade/complete", s.consumerSignup.CompleteUpgrade)
+	// Tenant plan page (ADR-20261219084814 §4): the link's signed token is
+	// the only credential, and opens only that tenant's plan change.
+	mux.HandleFunc("GET /v1/platform-tenant-upgrade", s.tenantPlans.UpgradePage)
+	mux.HandleFunc("GET /v1/platform-tenant-upgrade.js", s.tenantPlans.UpgradeScript)
+	mux.HandleFunc("GET /v1/platform-tenant-upgrade.css", s.tenantPlans.UpgradeStyle)
+	mux.HandleFunc("GET /v1/platform-tenant-upgrade/plans", s.tenantPlans.UpgradePlans)
+	mux.HandleFunc("POST /v1/platform-tenant-upgrade/plan-changes", s.tenantPlans.UpgradeChange)
 	mux.HandleFunc("GET /v1/status/incidents/{public_id}", s.publicStatusIncidentHandler)
 	mux.HandleFunc("POST /v1/admin/status/incidents", s.authLimited(s.requireAdminMutation(s.createAdminStatusEvent)))
 	mux.HandleFunc("PATCH /v1/admin/status/incidents/{public_id}", s.authLimited(s.requireAdminMutation(s.editAdminStatusEvent)))
