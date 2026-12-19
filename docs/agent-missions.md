@@ -191,6 +191,7 @@ the mission's work:
 | `sandbox` | Measured VM memory time of sandbox sessions a member opened, restored or forked |
 | `task`, `pipeline` | Run tasks' and pipeline steps' memory (plus 8 MB) for their wall time |
 | `model_tagged` | AI gateway calls sent with the mission's `ai_tag` |
+| `other_account` | Prices of paid skills of agents in other accounts, open or completed, under the receiving agent's name (see [Paid skills](agent-handoffs.md#paid-skills)) |
 
 Memory time is priced at the overage rate, $0.05 per GB-hour, whatever the
 plan includes. Each item belongs to the agent app whose thread started the

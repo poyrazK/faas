@@ -1312,7 +1312,11 @@ type APIConsumerUsageStatement struct {
 	Buckets          []APIConsumerUsageStatementBucket
 	// Fees are the month's base fee and minimum-spend top-up (ADR-1316);
 	// AmountMillicents includes them.
-	Fees        []APIConsumerStatementFee
+	Fees []APIConsumerStatementFee
+	// AgentTasks are completed paid handoffs from the consumer's agents
+	// (ADR-20261218143724 slice 3c): fixed-price USD lines that
+	// AmountMillicents includes.
+	AgentTasks  []APIConsumerStatementAgentTask
 	AsOf        time.Time
 	CreatedAt   time.Time
 	FinalizedAt *time.Time
@@ -1372,7 +1376,26 @@ type APIConsumerUsageStatementInput struct {
 	Priced           bool
 	Buckets          []APIConsumerUsageStatementBucket
 	Fees             []APIConsumerStatementFee
+	AgentTasks       []APIConsumerStatementAgentTask
 	AsOf             time.Time
+}
+
+// AgentTaskCurrency is the currency of agent card prices.
+const AgentTaskCurrency = "USD"
+
+// APIConsumerStatementAgentTask is one completed paid handoff: the card
+// skill's price, snapshotted when the caller offered the work.
+type APIConsumerStatementAgentTask struct {
+	HandoffID        string    `json:"handoff_id"`
+	Skill            string    `json:"skill"`
+	ChargedAt        time.Time `json:"charged_at"`
+	AmountMillicents int64     `json:"amount_millicents"`
+}
+
+// AgentTaskChargeStore lists the paid handoffs charged to a consumer in
+// [start, end), oldest first.
+type AgentTaskChargeStore interface {
+	ListAPIConsumerAgentTaskCharges(ctx context.Context, accountID, appID, consumerID string, start, end time.Time) ([]APIConsumerStatementAgentTask, error)
 }
 
 // Statement fee kinds (ADR-1316).

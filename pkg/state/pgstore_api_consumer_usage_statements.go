@@ -14,22 +14,31 @@ import (
 const apiConsumerUsageStatementSelectCols = `id, account_id, app_id, consumer_id,
        period_start, period_end, revision, status, currency, billable_units,
        unpriced_units, amount_millicents, priced, buckets, as_of,
-       created_at, finalized_at, credit_applied_millicents, fees, waiver`
+       created_at, finalized_at, credit_applied_millicents, fees, waiver, agent_tasks`
 
 type apiConsumerUsageStatementRowScanner interface{ Scan(dest ...any) error }
 
 func scanAPIConsumerUsageStatementRow(row apiConsumerUsageStatementRowScanner) (APIConsumerUsageStatement, error) {
 	var statement APIConsumerUsageStatement
 	var status string
-	var buckets, fees, waiver []byte
+	var buckets, fees, waiver, tasks []byte
 	if err := row.Scan(
 		&statement.ID, &statement.AccountID, &statement.AppID, &statement.ConsumerID,
 		&statement.PeriodStart, &statement.PeriodEnd, &statement.Revision, &status, &statement.Currency,
 		&statement.BillableUnits, &statement.UnpricedUnits, &statement.AmountMillicents,
 		&statement.Priced, &buckets, &statement.AsOf, &statement.CreatedAt, &statement.FinalizedAt, &statement.CreditAppliedMillicents,
-		&fees, &waiver,
+		&fees, &waiver, &tasks,
 	); err != nil {
 		return APIConsumerUsageStatement{}, err
+	}
+	if err := json.Unmarshal(tasks, &statement.AgentTasks); err != nil {
+		return APIConsumerUsageStatement{}, err
+	}
+	if len(statement.AgentTasks) == 0 {
+		statement.AgentTasks = nil
+	}
+	for i := range statement.AgentTasks {
+		statement.AgentTasks[i].ChargedAt = statement.AgentTasks[i].ChargedAt.UTC()
 	}
 	if err := json.Unmarshal(fees, &statement.Fees); err != nil {
 		return APIConsumerUsageStatement{}, err
@@ -83,6 +92,14 @@ func (s *PgStore) CreateAPIConsumerUsageStatement(ctx context.Context, input API
 		feeValues = []APIConsumerStatementFee{}
 	}
 	fees, err := json.Marshal(feeValues)
+	if err != nil {
+		return APIConsumerUsageStatement{}, false, err
+	}
+	taskValues := input.AgentTasks
+	if taskValues == nil {
+		taskValues = []APIConsumerStatementAgentTask{}
+	}
+	tasks, err := json.Marshal(taskValues)
 	if err != nil {
 		return APIConsumerUsageStatement{}, false, err
 	}
@@ -162,13 +179,13 @@ func (s *PgStore) CreateAPIConsumerUsageStatement(ctx context.Context, input API
 		`insert into api_consumer_usage_statements
 		       (account_id, app_id, consumer_id, period_start, period_end, revision, status,
 		        currency, billable_units, unpriced_units, amount_millicents,
-		        priced, buckets, as_of, fees, waiver)
+		        priced, buckets, as_of, fees, waiver, agent_tasks)
 		 values ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, 'draft', $7,
-		         $8, $9, $10, $11,  $12::jsonb, $13, $14::jsonb, $15::jsonb)
+		         $8, $9, $10, $11,  $12::jsonb, $13, $14::jsonb, $15::jsonb, $16::jsonb)
 		 returning `+apiConsumerUsageStatementSelectCols,
 		input.AccountID, input.AppID, input.ConsumerID, input.PeriodStart, input.PeriodEnd, input.Revision,
 		input.Currency, input.BillableUnits, input.UnpricedUnits, input.AmountMillicents,
-		input.Priced, buckets, input.AsOf, fees, waiver))
+		input.Priced, buckets, input.AsOf, fees, waiver, tasks))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -357,6 +374,31 @@ func (s *PgStore) ListAPIConsumerUsageWaivers(ctx context.Context, accountID, ap
 			return nil, err
 		}
 		out = append(out, waiver)
+	}
+	return out, rows.Err()
+}
+
+// ListAPIConsumerAgentTaskCharges lists completed paid handoffs charged to
+// the consumer in [start, end) (ADR-20261218143724 slice 3c).
+func (s *PgStore) ListAPIConsumerAgentTaskCharges(ctx context.Context, accountID, appID, consumerID string, start, end time.Time) ([]APIConsumerStatementAgentTask, error) {
+	rows, err := s.pool.Query(ctx, `select handoff_id::text, skill, charged_at, price_cents * 1000
+		  from agent_task_charges
+		 where account_id = $1::uuid and app_id = $2::uuid and consumer_id = $3::uuid
+		   and charged_at >= $4 and charged_at < $5
+		 order by charged_at, handoff_id
+		 limit 10000`, accountID, appID, consumerID, start, end)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []APIConsumerStatementAgentTask
+	for rows.Next() {
+		var t APIConsumerStatementAgentTask
+		if err := rows.Scan(&t.HandoffID, &t.Skill, &t.ChargedAt, &t.AmountMillicents); err != nil {
+			return nil, err
+		}
+		t.ChargedAt = t.ChargedAt.UTC()
+		out = append(out, t)
 	}
 	return out, rows.Err()
 }

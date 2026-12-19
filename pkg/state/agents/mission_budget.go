@@ -32,6 +32,10 @@ const (
 	MissionCostTask        = "task"
 	MissionCostPipeline    = "pipeline"
 	MissionCostModelTagged = "model_tagged"
+	// MissionCostOtherAccount is the price of handoffs to paid skills of
+	// agents in other accounts (slice 3c): reserved while open, charged
+	// once completed.
+	MissionCostOtherAccount = "other_account"
 )
 
 // ErrMissionBudget refuses a budget out of range, or a change that does not raise it.
@@ -88,14 +92,26 @@ func (s *Store) refreshMissionSpend(ctx context.Context, now time.Time) error {
 		if err != nil {
 			return err
 		}
-		if err := s.recordMissionSpend(ctx, d.ID, total, now); err != nil {
+		priced, err := s.missionPriceMillicents(ctx, s.pool, d.ID, now)
+		if err != nil {
+			return err
+		}
+		if err := s.recordMissionSpend(ctx, d.ID, total, saturatingAdd(total, priced), now); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) recordMissionSpend(ctx context.Context, id pgtype.UUID, total int64, now time.Time) error {
+// missionPriceMillicents is what paid handoffs to other accounts commit
+// the mission to now. It is added live, not recorded: spent_millicents
+// stays the attributed compute and model cost.
+func (s *Store) missionPriceMillicents(ctx context.Context, db sqlc.DBTX, id pgtype.UUID, now time.Time) (int64, error) {
+	cents, err := s.q.AgentMissionPriceCents(ctx, db, sqlc.AgentMissionPriceCentsParams{MissionID: id, AsOf: eventTime(now)})
+	return cents * api.MillicentsPerCent, err
+}
+
+func (s *Store) recordMissionSpend(ctx context.Context, id pgtype.UUID, total, committed int64, now time.Time) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		before, err := s.q.LockAgentMission(ctx, tx, id)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -104,7 +120,8 @@ func (s *Store) recordMissionSpend(ctx context.Context, id pgtype.UUID, total in
 		if err != nil {
 			return err
 		}
-		after, err := s.q.RecordAgentMissionSpend(ctx, tx, sqlc.RecordAgentMissionSpendParams{ID: id, SpentMillicents: total, AsOf: eventTime(now)})
+		after, err := s.q.RecordAgentMissionSpend(ctx, tx, sqlc.RecordAgentMissionSpendParams{ID: id, SpentMillicents: total,
+			CommittedMillicents: committed, AsOf: eventTime(now)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // closed meanwhile
 		}
@@ -113,7 +130,7 @@ func (s *Store) recordMissionSpend(ctx context.Context, id pgtype.UUID, total in
 		}
 		return s.q.InsertAgentMissionEvent(ctx, tx, sqlc.InsertAgentMissionEventParams{MissionID: id, At: eventTime(now),
 			Kind: "budget_reached", App: after.RootApp, ThreadID: after.RootThread,
-			Ref: fmt.Sprintf("%d/%d cents", total/api.MillicentsPerCent, after.BudgetCents)})
+			Ref: fmt.Sprintf("%d/%d cents", committed/api.MillicentsPerCent, after.BudgetCents)})
 	})
 }
 
@@ -129,6 +146,15 @@ func (s *Store) AccountMissionCosts(ctx context.Context, accountID, id string, n
 		return MissionView{}, nil, 0, err
 	}
 	costs, total, err := s.missionCosts(ctx, s.pool, m.ID, m.AccountID, m.CreatedAt.Time)
+	if err != nil {
+		return v, nil, 0, err
+	}
+	lines, err := s.q.AgentMissionPriceLines(ctx, s.pool, sqlc.AgentMissionPriceLinesParams{MissionID: m.ID, AsOf: eventTime(now)})
+	for _, l := range lines {
+		c := l.Cents * api.MillicentsPerCent
+		costs = append(costs, MissionCost{App: l.App, Source: MissionCostOtherAccount, Millicents: c})
+		total = saturatingAdd(total, c)
+	}
 	return v, costs, total, err
 }
 

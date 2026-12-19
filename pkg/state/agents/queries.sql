@@ -3599,12 +3599,12 @@ SELECT count(*)::integer FROM agent_handoffs WHERE account_id = $1 AND created_a
 INSERT INTO agent_handoffs (account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call,
  sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint,
  request_body, created_at, expires_at, next_attempt_at, result_schema, required_artifacts,
- recipient_account_id, listing_id, allowance_id, holds, share_topics)
+ recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
  CASE WHEN cardinality(sqlc.arg(holds)::text[]) = 0 THEN $16::timestamptz END,
  sqlc.narg(result_schema),sqlc.arg(required_artifacts)::text[],
  sqlc.narg(recipient_account_id),sqlc.narg(listing_id),sqlc.narg(allowance_id),sqlc.arg(holds)::text[],
- sqlc.arg(share_topics)::text[])
+ sqlc.arg(share_topics)::text[], sqlc.arg(skill), sqlc.arg(price_cents))
 RETURNING *;
 
 -- name: AgentHandoffByCall :one
@@ -4512,7 +4512,8 @@ UPDATE agent_missions
    SET spent_millicents = sqlc.arg(spent_millicents), spend_checked_at = sqlc.arg(as_of),
        budget_reached_at = CASE
            WHEN budget_reached_at IS NOT NULL THEN budget_reached_at
-           WHEN sqlc.arg(spent_millicents)::bigint >= budget_cents * 1000 THEN sqlc.arg(as_of)
+           -- committed adds reserved and charged prices of paid handoffs.
+           WHEN sqlc.arg(committed_millicents)::bigint >= budget_cents * 1000 THEN sqlc.arg(as_of)
        END
  WHERE id = sqlc.arg(id) AND state = 'open'
 RETURNING *;
@@ -4681,9 +4682,81 @@ SELECT l.*, a.slug AS app FROM agent_listings l JOIN apps a ON a.id = l.app_id
  AND (l.public OR sqlc.arg(account_id)::uuid = ANY(l.accounts)) AND a.status <> 'deleted';
 
 -- name: InsertAgentAllowance :one
-INSERT INTO agent_allowances (account_id, org_id, listing_id, approval, created_by)
-VALUES (sqlc.arg(account_id), sqlc.arg(org_id), sqlc.arg(listing_id), sqlc.arg(approval), sqlc.narg(created_by))
+INSERT INTO agent_allowances (account_id, org_id, listing_id, approval, created_by, monthly_limit_cents)
+VALUES (sqlc.arg(account_id), sqlc.arg(org_id), sqlc.arg(listing_id), sqlc.arg(approval), sqlc.narg(created_by), sqlc.arg(monthly_limit_cents))
 RETURNING *;
+
+-- name: UpdateAgentAllowance :one
+UPDATE agent_allowances SET monthly_limit_cents = coalesce(sqlc.narg(monthly_limit_cents), monthly_limit_cents),
+ approval = coalesce(sqlc.narg(approval), approval)
+ WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id) AND revoked_at IS NULL
+RETURNING *;
+
+-- name: LockAgentAllowance :one
+SELECT * FROM agent_allowances WHERE id = $1 FOR UPDATE;
+
+-- name: AgentLiveSkillPrices :many
+-- Skill prices from the card of the app's live production release (the
+-- same release the directory serves).
+SELECT (s->>'id')::text AS skill, coalesce((s->>'price_cents')::bigint, 0)::bigint AS price_cents
+ FROM agent_cards c, jsonb_array_elements(c.card->'skills') s
+ WHERE c.deployment_id = (SELECT d.id FROM deployments d
+   WHERE d.app_id = sqlc.arg(app_id) AND d.deleted_at IS NULL AND d.status = 'live' AND d.traffic_percent > 0
+     AND d.scope IN ('', 'default', 'production')
+   ORDER BY d.traffic_percent DESC, d.created_at DESC, d.id DESC LIMIT 1);
+
+-- name: AgentAllowanceSpendCents :one
+-- Reserved (open priced handoffs) plus charged this UTC month.
+SELECT (coalesce((SELECT sum(h.price_cents) FROM agent_handoffs h WHERE h.allowance_id = sqlc.arg(allowance_id)
+   AND h.price_cents > 0 AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)::timestamptz), 0)
+ + coalesce((SELECT sum(c.price_cents) FROM agent_task_charges c WHERE c.allowance_id = sqlc.arg(allowance_id)
+   AND c.charged_at >= sqlc.arg(month_start)::timestamptz), 0))::bigint AS cents;
+
+-- name: AgentMissionPriceCents :one
+-- Prices of handoffs to other accounts that the mission's own threads sent:
+-- reserved while open, charged once completed. An outside member's own
+-- paid handoffs are its account's, not the mission's.
+SELECT (coalesce((SELECT sum(h.price_cents) FROM agent_handoffs h
+   JOIN agent_mission_threads t ON t.handoff_id = h.id
+   JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside
+   WHERE t.mission_id = sqlc.arg(mission_id) AND h.price_cents > 0 AND h.finished_at IS NULL
+     AND h.expires_at > sqlc.arg(as_of)::timestamptz), 0)
+ + coalesce((SELECT sum(c.price_cents) FROM agent_task_charges c WHERE c.mission_id = sqlc.arg(mission_id)), 0))::bigint AS cents;
+
+-- name: AgentMissionPriceLines :many
+-- The owner's cost view: one line per receiving app.
+SELECT app, sum(cents)::bigint AS cents FROM (
+  SELECT h.recipient_app AS app, h.price_cents AS cents FROM agent_handoffs h
+   JOIN agent_mission_threads t ON t.handoff_id = h.id
+   JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside
+   WHERE t.mission_id = sqlc.arg(mission_id) AND h.price_cents > 0 AND h.finished_at IS NULL
+     AND h.expires_at > sqlc.arg(as_of)::timestamptz
+  UNION ALL
+  SELECT a.slug, c.price_cents FROM agent_task_charges c JOIN apps a ON a.id = c.app_id WHERE c.mission_id = sqlc.arg(mission_id)
+) x GROUP BY app ORDER BY app;
+
+-- name: EnsureAgentCallerConsumer :one
+-- The calling organization is an API consumer of the receiving app, so
+-- its charges appear on that consumer's statements.
+INSERT INTO api_consumers (account_id, app_id, external_ref, name)
+SELECT a.account_id, a.id, 'gregale-org:' || o.id::text, left('Gregale organization ' || o.slug, 128)
+ FROM apps a, orgs o WHERE a.id = sqlc.arg(app_id) AND o.id = sqlc.arg(org_id)
+-- Production consumers (no environment), matching the unique index.
+ON CONFLICT (app_id, (COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid)), external_ref)
+ DO UPDATE SET external_ref = EXCLUDED.external_ref
+RETURNING id;
+
+-- name: InsertAgentTaskCharge :exec
+INSERT INTO agent_task_charges (handoff_id, account_id, app_id, consumer_id, caller_account_id, caller_org_id, allowance_id,
+ mission_id, skill, price_cents, charged_at)
+SELECT h.id, h.recipient_account_id, h.recipient_app_id, sqlc.arg(consumer_id), h.account_id, h.org_id, h.allowance_id,
+ (SELECT t.mission_id FROM agent_mission_threads t
+   JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside
+    AND s.mission_id = t.mission_id
+   WHERE t.handoff_id = h.id),
+ h.skill, h.price_cents, h.finished_at
+ FROM agent_handoffs h WHERE h.id = sqlc.arg(handoff_id) AND h.state = 'completed' AND h.price_cents > 0
+ON CONFLICT (handoff_id) DO NOTHING;
 
 -- name: ListAgentAllowances :many
 SELECT w.*, a.slug AS app FROM agent_allowances w JOIN agent_listings l ON l.id = w.listing_id JOIN apps a ON a.id = l.app_id

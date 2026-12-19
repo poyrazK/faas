@@ -28,15 +28,16 @@ type Agent struct {
 }
 
 type AgentAllowance struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	OrgID           pgtype.UUID
-	ListingID       pgtype.UUID
-	Approval        string
-	FirstApprovedAt pgtype.Timestamptz
-	CreatedBy       pgtype.UUID
-	CreatedAt       pgtype.Timestamptz
-	RevokedAt       pgtype.Timestamptz
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	OrgID             pgtype.UUID
+	ListingID         pgtype.UUID
+	Approval          string
+	FirstApprovedAt   pgtype.Timestamptz
+	CreatedBy         pgtype.UUID
+	CreatedAt         pgtype.Timestamptz
+	RevokedAt         pgtype.Timestamptz
+	MonthlyLimitCents int64
 }
 
 type AgentArtifact struct {
@@ -241,6 +242,8 @@ type AgentHandoff struct {
 	AllowanceID        pgtype.UUID
 	Holds              []string
 	ShareTopics        []string
+	Skill              string
+	PriceCents         int64
 }
 
 type AgentHumanInput struct {
@@ -678,6 +681,20 @@ type AgentSandboxTaskCall struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AgentTaskCharge struct {
+	HandoffID       pgtype.UUID
+	AccountID       pgtype.UUID
+	AppID           pgtype.UUID
+	ConsumerID      pgtype.UUID
+	CallerAccountID pgtype.UUID
+	CallerOrgID     pgtype.UUID
+	AllowanceID     pgtype.UUID
+	MissionID       pgtype.UUID
+	Skill           string
+	PriceCents      int64
+	ChargedAt       pgtype.Timestamptz
+}
+
 type AgentVersion struct {
 	AgentID               pgtype.UUID
 	Version               int32
@@ -704,6 +721,19 @@ type AgentWebhookReceipt struct {
 	ReceivedAt     pgtype.Timestamptz
 	EventBody      []byte
 	DeliveredAt    pgtype.Timestamptz
+}
+
+type ApiConsumer struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	ExternalRef   string
+	Name          string
+	Status        string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+	RevokedAt     pgtype.Timestamptz
+	EnvironmentID pgtype.UUID
 }
 
 type ApiKey struct {
@@ -828,6 +858,7 @@ type Org struct {
 	PersonalOwnerAccountID pgtype.UUID
 	DeletedPending         bool
 	Plan                   string
+	Slug                   string
 }
 
 type OutboundAiTagUsageDaily struct {

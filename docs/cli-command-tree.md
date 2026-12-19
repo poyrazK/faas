@@ -185,6 +185,7 @@ touch them. The tables below map each earlier name.
 | `gregale agents allowances create` | `gregale agent allowance create` |
 | `gregale agents allowances list` | `gregale agent allowance list` |
 | `gregale agents allowances revoke` | `gregale agent allowance revoke` |
+| `gregale agents allowances update` | `gregale agent allowance update` |
 | `gregale agents approvals approve` | `gregale agent approval approve` |
 | `gregale agents approvals deny` | `gregale agent approval deny` |
 | `gregale agents approvals list` | `gregale agent approval list` |

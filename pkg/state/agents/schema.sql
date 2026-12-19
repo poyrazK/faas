@@ -14,8 +14,23 @@ CREATE TABLE orgs (
  personal_org boolean NOT NULL,
  personal_owner_account_id uuid,
  deleted_pending boolean NOT NULL,
- plan text NOT NULL
+ plan text NOT NULL,
+ slug text NOT NULL
 );
+CREATE TABLE api_consumers (
+ id uuid NOT NULL DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ app_id uuid NOT NULL,
+ external_ref text NOT NULL,
+ name text NOT NULL,
+ status text NOT NULL DEFAULT 'active',
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ revoked_at timestamptz,
+ environment_id uuid
+);
+CREATE UNIQUE INDEX api_consumers_app_environment_external_ref_uniq
+ ON api_consumers (app_id, (COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid)), external_ref);
 CREATE TABLE api_keys (
  id uuid NOT NULL,
  account_id uuid NOT NULL,
@@ -1036,6 +1051,8 @@ CREATE TABLE agent_handoffs (
     allowance_id uuid,
     holds text[] NOT NULL DEFAULT '{}',
     share_topics text[] NOT NULL DEFAULT '{}',
+    skill text NOT NULL DEFAULT '',
+    price_cents bigint NOT NULL DEFAULT 0,
     CHECK ((state IN ('completed','expired','cancelled','declined')) = (finished_at IS NOT NULL)),
     CHECK ((state IN ('completed','declined')) = (result_body IS NOT NULL)),
     CHECK ((accepted_at IS NOT NULL) = (recipient_issued_at IS NOT NULL AND recipient_call <> '')),
@@ -1461,5 +1478,20 @@ CREATE TABLE agent_allowances (
     first_approved_at timestamptz,
     created_by uuid,
     created_at timestamptz NOT NULL DEFAULT now(),
-    revoked_at timestamptz
+    revoked_at timestamptz,
+    monthly_limit_cents bigint NOT NULL DEFAULT 0
+);
+
+CREATE TABLE agent_task_charges (
+    handoff_id uuid PRIMARY KEY,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    caller_account_id uuid NOT NULL,
+    caller_org_id uuid NOT NULL,
+    allowance_id uuid NOT NULL,
+    mission_id uuid,
+    skill text NOT NULL,
+    price_cents bigint NOT NULL,
+    charged_at timestamptz NOT NULL
 );

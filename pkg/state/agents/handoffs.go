@@ -57,6 +57,12 @@ type Handoff struct {
 	// ShareTopics are the mission's "members" topics the receiving
 	// outside member may use (slice 3b).
 	ShareTopics []string
+	// Skill and PriceCents are the card skill and its price, snapshotted
+	// at offer (slice 3c). A paid handoff reserves its price against the
+	// allowance and the mission budget until it ends, and is charged to the
+	// calling organization only once completed.
+	Skill      string
+	PriceCents int64
 }
 
 type HandoffOffer struct {
@@ -83,6 +89,7 @@ func handoffRow(r sqlc.AgentHandoff) Handoff {
 		AcceptedAt: r.AcceptedAt.Time.UTC(), FinishedAt: r.FinishedAt.Time.UTC(),
 		ResultSchema: r.ResultSchema, RequiredArtifacts: r.RequiredArtifacts,
 		OtherAccount: r.RecipientAccountID.Valid, Holds: nonNil(r.Holds), ShareTopics: nonNil(r.ShareTopics),
+		Skill: r.Skill, PriceCents: r.PriceCents,
 	}
 	h.Sender = HandoffParty{App: r.SenderApp, CallID: r.SenderCall, IssuedAt: r.SenderIssuedAt.Time.UTC(),
 		EventOwner: EventOwner{AccountID: r.AccountID.String(), EndpointID: r.SenderEndpoint.String(), ThreadID: r.SenderThread,
@@ -179,7 +186,7 @@ func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, n
 		return Handoff{}, ErrShareTopics
 	}
 	if inMission {
-		if err := s.admitMissionHandoff(ctx, tx, member, route, in.Agent, now); err != nil {
+		if err := s.admitMissionHandoff(ctx, tx, member, route, in.Agent, cross.priceCents, now); err != nil {
 			return Handoff{}, err
 		}
 	}
@@ -195,7 +202,7 @@ func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, n
 		CreatedAt: eventTime(now), ExpiresAt: eventTime(now.Add(in.Lifetime)),
 		ResultSchema: in.Contract.ResultSchema, RequiredArtifacts: nonNil(in.Contract.Publications),
 		RecipientAccountID: cross.account, ListingID: cross.listing, AllowanceID: cross.allowance, Holds: nonNil(cross.holds),
-		ShareTopics: nonNil(in.ShareTopics)})
+		ShareTopics: nonNil(in.ShareTopics), Skill: cross.skill, PriceCents: cross.priceCents})
 	if err != nil {
 		return Handoff{}, err
 	}
@@ -339,6 +346,11 @@ func (s *Store) ApplyHandoff(ctx context.Context, a HandoffAction, now time.Time
 		if e != nil {
 			return e
 		}
+		if a.State == HandoffCompleted && h.PriceCents > 0 {
+			if e = s.chargeHandoff(ctx, tx, r); e != nil {
+				return e
+			}
+		}
 		return s.q.InsertAgentMissionHandoffEvent(ctx, tx, sqlc.InsertAgentMissionHandoffEventParams{
 			At: eventTime(now), Kind: "handoff_" + a.State, HandoffID: r.ID})
 	})
@@ -460,6 +472,8 @@ func (s *Store) shareHandoffFiles(ctx context.Context, tx pgx.Tx, h Handoff, a H
 type crossRoute struct {
 	account, listing, allowance pgtype.UUID
 	holds                       []string
+	skill                       string
+	priceCents                  int64
 }
 
 // handoffRoute resolves the receiving agent: an app of the sender's account
@@ -497,7 +511,10 @@ func (s *Store) handoffRoute(ctx context.Context, tx pgx.Tx, in HandoffOffer, no
 	if open >= c.MaxConcurrent {
 		return route, crossRoute{}, &LimitError{Limit: "listing max_concurrent", Max: int(c.MaxConcurrent), Observed: int(open) + 1}
 	}
-	cr := crossRoute{account: c.RecipientAccount, listing: c.ListingID, allowance: c.AllowanceID}
+	cr := crossRoute{account: c.RecipientAccount, listing: c.ListingID, allowance: c.AllowanceID, skill: in.Skill}
+	if cr.priceCents, err = s.priceHandoff(ctx, tx, c.RecipientID, c.AllowanceID, in.Skill, now); err != nil {
+		return route, crossRoute{}, err
+	}
 	if c.Approval == ApprovalAlways || c.Approval == ApprovalFirst && !c.FirstApprovedAt.Valid {
 		cr.holds = append(cr.holds, HoldCaller)
 	}
@@ -544,4 +561,52 @@ func (s *Store) recheckCrossAccount(ctx context.Context, r sqlc.AgentHandoff, h 
 		return r, h, nil
 	}
 	return r, h, nil
+}
+
+// priceHandoff is the price of the named skill on the receiving agent's
+// live card, reserved against the allowance's monthly limit under the
+// allowance row lock (slice 3c). A card with any paid skill needs the
+// skill named, so the caller always knows what it pays.
+func (s *Store) priceHandoff(ctx context.Context, tx pgx.Tx, app, allowance pgtype.UUID, skill string, now time.Time) (int64, error) {
+	prices, err := s.q.AgentLiveSkillPrices(ctx, tx, app)
+	if err != nil {
+		return 0, err
+	}
+	var price int64
+	paid := false
+	for _, p := range prices {
+		paid = paid || p.PriceCents > 0
+		if p.Skill == skill {
+			price = p.PriceCents
+		}
+	}
+	if paid && skill == "" {
+		return 0, ErrSkillRequired
+	}
+	if price == 0 {
+		return 0, nil
+	}
+	a, err := s.q.LockAgentAllowance(ctx, tx, allowance)
+	if err != nil {
+		return 0, err
+	}
+	spent, err := s.q.AgentAllowanceSpendCents(ctx, tx, sqlc.AgentAllowanceSpendCentsParams{AllowanceID: allowance,
+		AsOf: eventTime(now), MonthStart: eventTime(monthStart(now))})
+	if err != nil {
+		return 0, err
+	}
+	if spent+price > a.MonthlyLimitCents {
+		return 0, &AllowanceLimitError{LimitCents: a.MonthlyLimitCents, SpentCents: spent, PriceCents: price, Skill: skill}
+	}
+	return price, nil
+}
+
+// chargeHandoff records a completed paid handoff as a fixed-price line
+// for the calling organization, an API consumer of the receiving app.
+func (s *Store) chargeHandoff(ctx context.Context, tx pgx.Tx, r sqlc.AgentHandoff) error {
+	consumer, err := s.q.EnsureAgentCallerConsumer(ctx, tx, sqlc.EnsureAgentCallerConsumerParams{AppID: r.RecipientAppID, OrgID: r.OrgID})
+	if err != nil {
+		return err
+	}
+	return s.q.InsertAgentTaskCharge(ctx, tx, sqlc.InsertAgentTaskChargeParams{ConsumerID: consumer, HandoffID: r.ID})
 }

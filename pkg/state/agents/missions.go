@@ -228,6 +228,11 @@ func (s *Store) missionView(ctx context.Context, db sqlc.DBTX, m sqlc.AgentMissi
 		return MissionView{}, err
 	}
 	v.LiveThreads, v.Handoffs, v.Jobs = int(c.LiveThreads), int(c.Handoffs), int(w.Units)
+	priced, err := s.missionPriceMillicents(ctx, db, m.ID, now)
+	if err != nil {
+		return MissionView{}, err
+	}
+	v.SpentMillicents = saturatingAdd(v.SpentMillicents, priced)
 	if v.State != MissionOpen {
 		v.LiveThreads = 0
 	}
@@ -402,7 +407,7 @@ func (s *Store) SweepMissions(ctx context.Context, now time.Time) error {
 
 // admitMissionHandoff checks a member thread's handoff against its
 // mission, under the account handoff lock and the mission row lock.
-func (s *Store) admitMissionHandoff(ctx context.Context, tx pgx.Tx, member sqlc.AgentMissionThread, route sqlc.AgentHandoffRouteRow, recipient string, now time.Time) error {
+func (s *Store) admitMissionHandoff(ctx context.Context, tx pgx.Tx, member sqlc.AgentMissionThread, route sqlc.AgentHandoffRouteRow, recipient string, priceCents int64, now time.Time) error {
 	m, err := s.q.LockAgentMission(ctx, tx, member.MissionID)
 	if err != nil {
 		return err
@@ -418,6 +423,17 @@ func (s *Store) admitMissionHandoff(ctx context.Context, tx pgx.Tx, member sqlc.
 	// owner's budget does not stop them; depth, loops and counts still do.
 	if m.BudgetReachedAt.Valid && !member.Outside {
 		return refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(m.SpentMillicents/api.MillicentsPerCent))
+	}
+	// A paid handoff reserves its price now (slice 3c): recorded spend
+	// plus every open or charged price plus this one must fit the budget.
+	if priceCents > 0 && !member.Outside && m.BudgetCents > 0 {
+		priced, err := s.missionPriceMillicents(ctx, tx, m.ID, now)
+		if err != nil {
+			return err
+		}
+		if after := saturatingAdd(saturatingAdd(m.SpentMillicents, priced), priceCents*api.MillicentsPerCent); after > m.BudgetCents*api.MillicentsPerCent {
+			return refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(after/api.MillicentsPerCent))
+		}
 	}
 	if depth := int(member.Depth) + 1; depth > int(m.MaxDepth) {
 		return refuse("mission_depth_exceeded", "max_depth", int(m.MaxDepth), depth)

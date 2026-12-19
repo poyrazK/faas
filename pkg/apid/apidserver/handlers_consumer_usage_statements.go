@@ -48,6 +48,10 @@ func apiConsumerUsageStatementResponse(statement state.APIConsumerUsageStatement
 	for _, fee := range statement.Fees {
 		out.Fees = append(out.Fees, api.APIConsumerStatementFeeResponse{Kind: fee.Kind, RateCardID: fee.RateCardID, AmountMillicents: fee.AmountMillicents})
 	}
+	for _, t := range statement.AgentTasks {
+		out.AgentTasks = append(out.AgentTasks, api.APIConsumerStatementAgentTaskResponse{HandoffID: t.HandoffID, Skill: t.Skill,
+			ChargedAt: t.ChargedAt.UTC(), AmountMillicents: t.AmountMillicents})
+	}
 	return out
 }
 
@@ -177,6 +181,8 @@ func apiConsumerStatementDraftProblem(err error) *api.Problem {
 	case errors.Is(err, billing.ErrAPIConsumerChargeDecreased):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict,
 			"Charge would decrease", "re-rating this period's tiers would lower charges below finalized statements; Gregale does not issue credits")
+	case errors.Is(err, errAgentTaskCurrency):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation, "Agent tasks need a USD statement", err.Error())
 	case errors.Is(err, errTieredStatementPeriod):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeValidation,
 			"Invalid statement period", "a tiered rate card prices this period, so it must be exactly one UTC calendar month")
@@ -267,18 +273,32 @@ func (s *server) planAPIConsumerUsageStatement(ctx context.Context, accountID, a
 		}
 		fees = billing.APIConsumerStatementFees(cards, start, end, consumer.CreatedAt, opts, revisions, quote.Buckets)
 	}
-	if len(quote.Buckets) == 0 && len(fees) == 0 && len(revisions) > 0 {
+	tasks, err := s.uncoveredAgentTasks(ctx, accountID, appID, consumerID, start, end, revisions)
+	if err != nil {
+		return state.APIConsumerUsageStatementInput{}, false, err
+	}
+	if len(quote.Buckets) == 0 && len(fees) == 0 && len(tasks) == 0 && len(revisions) > 0 {
 		return state.APIConsumerUsageStatementInput{}, true, nil
+	}
+	currency := quote.Currency
+	if len(tasks) > 0 && currency == "" {
+		currency = state.AgentTaskCurrency
+	}
+	if len(tasks) > 0 && currency != state.AgentTaskCurrency {
+		return state.APIConsumerUsageStatementInput{}, false, fmt.Errorf("%w: this app's rate cards are in %s", errAgentTaskCurrency, currency)
 	}
 	input := state.APIConsumerUsageStatementInput{
 		AccountID: accountID, AppID: appID, ConsumerID: consumerID,
-		PeriodStart: start, PeriodEnd: end, Revision: len(revisions) + 1, Currency: quote.Currency,
+		PeriodStart: start, PeriodEnd: end, Revision: len(revisions) + 1, Currency: currency,
 		BillableUnits: quote.BillableUnits, UnpricedUnits: quote.UnpricedUnits,
-		AmountMillicents: quote.AmountMillicents, Priced: quote.Priced || (len(fees) > 0 && quote.UnpricedUnits == 0),
-		Buckets: make([]state.APIConsumerUsageStatementBucket, 0, len(quote.Buckets)), Fees: fees, AsOf: time.Now().UTC(),
+		AmountMillicents: quote.AmountMillicents, Priced: quote.Priced || (len(fees)+len(tasks) > 0 && quote.UnpricedUnits == 0),
+		Buckets: make([]state.APIConsumerUsageStatementBucket, 0, len(quote.Buckets)), Fees: fees, AgentTasks: tasks, AsOf: time.Now().UTC(),
 	}
 	for _, fee := range fees {
 		input.AmountMillicents += fee.AmountMillicents
+	}
+	for _, task := range tasks {
+		input.AmountMillicents += task.AmountMillicents
 	}
 	if len(revisions) > 0 {
 		input.PriorStatus = revisions[len(revisions)-1].Status
@@ -353,6 +373,40 @@ func statementBucketFromCharge(bucket billing.APIConsumerUsageChargeBucket) stat
 // (ADR-951), or by a card with monthly fees, billed once per month
 // (ADR-1316).
 var errTieredStatementPeriod = errors.New("tiered rate cards and monthly fees require calendar-month statement periods")
+
+// errAgentTaskCurrency refuses a statement mixing paid agent tasks, priced
+// in USD on agent cards, with rate cards in another currency.
+var errAgentTaskCurrency = errors.New("paid agent tasks are priced in USD, so their statements must be in USD")
+
+// uncoveredAgentTasks are the paid handoffs charged to the consumer in the
+// period that no finalized revision of it already bills
+// (ADR-20261218143724 slice 3c).
+func (s *server) uncoveredAgentTasks(ctx context.Context, accountID, appID, consumerID string, start, end time.Time,
+	revisions []state.APIConsumerUsageStatement) ([]state.APIConsumerStatementAgentTask, error) {
+	charges, ok := s.store.(state.AgentTaskChargeStore)
+	if !ok {
+		return nil, nil
+	}
+	all, err := charges.ListAPIConsumerAgentTaskCharges(ctx, accountID, appID, consumerID, start, end)
+	if err != nil || len(all) == 0 {
+		return nil, err
+	}
+	billed := map[string]bool{}
+	for _, r := range revisions {
+		if r.Status == state.APIConsumerUsageStatementFinalized {
+			for _, t := range r.AgentTasks {
+				billed[t.HandoffID] = true
+			}
+		}
+	}
+	var out []state.APIConsumerStatementAgentTask
+	for _, t := range all {
+		if !billed[t.HandoffID] {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
 
 func (s *server) getAPIConsumerUsageStatement(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	app, consumer, store, ok := s.apiConsumerUsageStatementStore(w, r, acct)

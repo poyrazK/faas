@@ -635,6 +635,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/orgs/{slug}/agent-allowances":                  true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
 	"GET /v1/orgs/{slug}/agent-allowances":                   true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
 	"POST /v1/orgs/{slug}/agent-allowances/{id}/revoke":      true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-allowances/{id}/update":      true, // ADR-20261218143724 slice 3c, dark behind agent_cross_account
 	"GET /v1/orgs/{slug}/agent-approvals":                    true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
 	"POST /v1/orgs/{slug}/agent-approvals/{id}/approve":      true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
 	"POST /v1/orgs/{slug}/agent-approvals/{id}/deny":         true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account

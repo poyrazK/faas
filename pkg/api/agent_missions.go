@@ -55,8 +55,9 @@ type AgentMissionCost struct {
 }
 
 // AgentMissionCostItem is one app's cost from one source: run_model,
-// run_compute, sandbox, task, pipeline, or model_tagged (AI gateway calls
-// tagged with the mission, with no app).
+// run_compute, sandbox, task, pipeline, model_tagged (AI gateway calls
+// tagged with the mission, with no app), or other_account (paid skills of
+// agents in other accounts, under the receiving agent's name).
 type AgentMissionCostItem struct {
 	App        string `json:"app,omitempty"`
 	Source     string `json:"source"`

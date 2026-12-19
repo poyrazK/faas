@@ -50,11 +50,24 @@ type AgentAllowance struct {
 	FirstApprovedAt time.Time `json:"first_approved_at,omitzero"`
 	CreatedAt       time.Time `json:"created_at"`
 	RevokedAt       time.Time `json:"revoked_at,omitzero"`
+	// MonthlyLimitCents caps what the organization's agents spend on the
+	// agent's paid skills per UTC month (0: free skills only). SpentCents
+	// is charged plus reserved by open paid handoffs this month.
+	MonthlyLimitCents int64 `json:"monthly_limit_cents"`
+	SpentCents        int64 `json:"spent_cents"`
 }
 
 type CreateAgentAllowanceRequest struct {
-	Agent    string `json:"agent"`
-	Approval string `json:"approval,omitempty"`
+	Agent             string `json:"agent"`
+	Approval          string `json:"approval,omitempty"`
+	MonthlyLimitCents int64  `json:"monthly_limit_cents,omitempty"`
+}
+
+// UpdateAgentAllowanceRequest changes a live allowance; omitted fields
+// stay as they are.
+type UpdateAgentAllowanceRequest struct {
+	MonthlyLimitCents *int64  `json:"monthly_limit_cents,omitempty"`
+	Approval          *string `json:"approval,omitempty"`
 }
 
 type AgentAllowanceList struct {
@@ -64,14 +77,16 @@ type AgentAllowanceList struct {
 // AgentHeldHandoff is an offer to or from another account waiting for a
 // person. Task, skill and context are untrusted agent output.
 type AgentHeldHandoff struct {
-	ID        string    `json:"id"`
-	From      string    `json:"from"`
-	Agent     string    `json:"agent"`
-	Skill     string    `json:"skill,omitempty"`
-	Task      string    `json:"task,omitempty"`
-	Holds     []string  `json:"holds"`
-	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
+	ID    string   `json:"id"`
+	From  string   `json:"from"`
+	Agent string   `json:"agent"`
+	Skill string   `json:"skill,omitempty"`
+	Task  string   `json:"task,omitempty"`
+	Holds []string `json:"holds"`
+	// PriceCents is the skill's card price, charged once completed.
+	PriceCents int64     `json:"price_cents,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
 }
 
 type AgentHeldHandoffList struct {
@@ -117,6 +132,11 @@ func (c *Client) CreateAgentAllowance(ctx context.Context, org string, req Creat
 func (c *Client) ListAgentAllowances(ctx context.Context, org string) (AgentAllowanceList, error) {
 	var out AgentAllowanceList
 	return out, c.do(ctx, "GET", orgAgentPath(org, "/agent-allowances"), nil, &out)
+}
+
+func (c *Client) UpdateAgentAllowance(ctx context.Context, org, id string, req UpdateAgentAllowanceRequest) (AgentAllowance, error) {
+	var out AgentAllowance
+	return out, c.do(ctx, "POST", orgAgentPath(org, "/agent-allowances/"+url.PathEscape(id)+"/update"), req, &out)
 }
 
 func (c *Client) RevokeAgentAllowance(ctx context.Context, org, id string) (AgentAllowance, error) {

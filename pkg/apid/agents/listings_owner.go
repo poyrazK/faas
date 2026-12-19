@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -24,8 +25,9 @@ type listingStore interface {
 	CreateListing(context.Context, agentstore.ListingIn) (agentstore.Listing, error)
 	Listings(context.Context, string) ([]agentstore.Listing, error)
 	RevokeListing(context.Context, string, string, time.Time) (agentstore.Listing, error)
-	CreateAllowance(ctx context.Context, accountID, orgID, agent, approval, createdBy string) (agentstore.Allowance, error)
-	Allowances(context.Context, string) ([]agentstore.Allowance, error)
+	CreateAllowance(ctx context.Context, accountID, orgID, agent, approval, createdBy string, monthlyLimitCents int64) (agentstore.Allowance, error)
+	Allowances(context.Context, string, time.Time) ([]agentstore.Allowance, error)
+	UpdateAllowance(context.Context, string, string, agentstore.AllowanceUpdate, time.Time) (agentstore.Allowance, error)
 	RevokeAllowance(context.Context, string, string, time.Time) (agentstore.Allowance, error)
 	HeldHandoffs(context.Context, agentstore.HoldScope, time.Time) ([]agentstore.Handoff, error)
 	ReleaseHold(context.Context, agentstore.HoldScope, string, time.Time) (agentstore.Handoff, error)
@@ -169,7 +171,10 @@ func (h *Handler) CreateAllowance(w http.ResponseWriter, r *http.Request, acct s
 		api.WriteProblem(w, api.ErrValidation("approval must be first, always or never"))
 		return
 	}
-	a, err := store.CreateAllowance(r.Context(), acct.ID, orgID, req.Agent, req.Approval, acct.ID)
+	if !validMonthlyLimit(w, req.MonthlyLimitCents) {
+		return
+	}
+	a, err := store.CreateAllowance(r.Context(), acct.ID, orgID, req.Agent, req.Approval, acct.ID, req.MonthlyLimitCents)
 	switch {
 	case errors.Is(err, agentstore.ErrNotFound):
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "No listed agent", "no live listing of that agent is visible to this account"))
@@ -181,7 +186,8 @@ func (h *Handler) CreateAllowance(w http.ResponseWriter, r *http.Request, acct s
 		api.WriteProblem(w, h.problem(acct, "agent_allowance.create", err))
 		return
 	}
-	h.audit(r, "agent_allowance.created", acct.ID, map[string]any{"allowance_id": a.ID, "org_id": orgID, "agent": a.App, "approval": a.Approval})
+	h.audit(r, "agent_allowance.created", acct.ID, map[string]any{"allowance_id": a.ID, "org_id": orgID, "agent": a.App, "approval": a.Approval,
+		"monthly_limit_cents": a.MonthlyLimitCents})
 	httpkit.WriteJSON(w, http.StatusCreated, api.AgentAllowance(a))
 }
 
@@ -191,7 +197,7 @@ func (h *Handler) ListAllowances(w http.ResponseWriter, r *http.Request, acct st
 	if !ok {
 		return
 	}
-	rows, err := store.Allowances(r.Context(), orgID)
+	rows, err := store.Allowances(r.Context(), orgID, h.now())
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_allowance.list", err))
 		return
@@ -218,8 +224,46 @@ func (h *Handler) RevokeAllowance(w http.ResponseWriter, r *http.Request, acct s
 	httpkit.WriteJSON(w, http.StatusOK, api.AgentAllowance(a))
 }
 
+func validMonthlyLimit(w http.ResponseWriter, cents int64) bool {
+	if cents < 0 || cents > api.AgentAllowanceMaxMonthlyCents {
+		api.WriteProblem(w, api.ErrValidation(fmt.Sprintf("monthly_limit_cents must be 0 to %d (got %d)", api.AgentAllowanceMaxMonthlyCents, cents)))
+		return false
+	}
+	return true
+}
+
+// UpdateAllowance handles POST /v1/orgs/{slug}/agent-allowances/{id}/update.
+func (h *Handler) UpdateAllowance(w http.ResponseWriter, r *http.Request, acct state.Account, orgID string) {
+	store, ok := h.listings(w)
+	if !ok {
+		return
+	}
+	var req api.UpdateAgentAllowanceRequest
+	if err := httpkit.DecodeJSON(r, &req); err != nil || req.MonthlyLimitCents == nil && req.Approval == nil {
+		api.WriteProblem(w, api.ErrValidation("expected {\"monthly_limit_cents\": <cents>} and/or {\"approval\": \"first\"|\"always\"|\"never\"}"))
+		return
+	}
+	if req.Approval != nil && !slices.Contains(api.AgentListingApprovals, *req.Approval) {
+		api.WriteProblem(w, api.ErrValidation("approval must be first, always or never"))
+		return
+	}
+	if req.MonthlyLimitCents != nil && !validMonthlyLimit(w, *req.MonthlyLimitCents) {
+		return
+	}
+	a, err := store.UpdateAllowance(r.Context(), orgID, r.PathValue("id"),
+		agentstore.AllowanceUpdate{MonthlyLimitCents: req.MonthlyLimitCents, Approval: req.Approval}, h.now())
+	if err != nil {
+		api.WriteProblem(w, h.problem(acct, "agent_allowance.update", err))
+		return
+	}
+	h.audit(r, "agent_allowance.updated", acct.ID, map[string]any{"allowance_id": a.ID, "org_id": orgID, "approval": a.Approval,
+		"monthly_limit_cents": a.MonthlyLimitCents})
+	httpkit.WriteJSON(w, http.StatusOK, api.AgentAllowance(a))
+}
+
 func heldAPI(h agentstore.Handoff) api.AgentHeldHandoff {
-	out := api.AgentHeldHandoff{ID: h.ID, From: h.Sender.App, Agent: h.Recipient.App, Holds: h.Holds, CreatedAt: h.CreatedAt, ExpiresAt: h.ExpiresAt}
+	out := api.AgentHeldHandoff{ID: h.ID, From: h.Sender.App, Agent: h.Recipient.App, Holds: h.Holds, CreatedAt: h.CreatedAt, ExpiresAt: h.ExpiresAt,
+		PriceCents: h.PriceCents}
 	var task handoffTask
 	if json.Unmarshal(h.Request, &task) == nil {
 		out.Skill, out.Task = task.Skill, task.Task

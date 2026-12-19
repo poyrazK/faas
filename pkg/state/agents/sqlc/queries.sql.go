@@ -16,7 +16,7 @@ UPDATE agent_handoffs SET state = 'accepted', accepted_at = $1::timestamptz,
  recipient_call = $2, recipient_issued_at = $3, recipient_org = $4,
  recipient_account = $5, recipient_revision = $6, next_attempt_at = $1
  WHERE id = $7 AND state = 'pending' AND expires_at > $1
- RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics
+ RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents
 `
 
 type AcceptAgentHandoffParams struct {
@@ -76,6 +76,8 @@ func (q *Queries) AcceptAgentHandoff(ctx context.Context, db DBTX, arg AcceptAge
 		&i.AllowanceID,
 		&i.Holds,
 		&i.ShareTopics,
+		&i.Skill,
+		&i.PriceCents,
 	)
 	return i, err
 }
@@ -382,6 +384,27 @@ func (q *Queries) AddSandboxBrowserChallengeChannel(ctx context.Context, db DBTX
 	return err
 }
 
+const agentAllowanceSpendCents = `-- name: AgentAllowanceSpendCents :one
+SELECT (coalesce((SELECT sum(h.price_cents) FROM agent_handoffs h WHERE h.allowance_id = $1
+   AND h.price_cents > 0 AND h.finished_at IS NULL AND h.expires_at > $2::timestamptz), 0)
+ + coalesce((SELECT sum(c.price_cents) FROM agent_task_charges c WHERE c.allowance_id = $1
+   AND c.charged_at >= $3::timestamptz), 0))::bigint AS cents
+`
+
+type AgentAllowanceSpendCentsParams struct {
+	AllowanceID pgtype.UUID
+	AsOf        pgtype.Timestamptz
+	MonthStart  pgtype.Timestamptz
+}
+
+// Reserved (open priced handoffs) plus charged this UTC month.
+func (q *Queries) AgentAllowanceSpendCents(ctx context.Context, db DBTX, arg AgentAllowanceSpendCentsParams) (int64, error) {
+	row := db.QueryRow(ctx, agentAllowanceSpendCents, arg.AllowanceID, arg.AsOf, arg.MonthStart)
+	var cents int64
+	err := row.Scan(&cents)
+	return cents, err
+}
+
 const agentArtifactDownload = `-- name: AgentArtifactDownload :one
 SELECT f.name,f.receipt FROM agent_ready_artifacts f
  WHERE f.account_id=$1 AND f.app_id=$2 AND f.id=$3
@@ -406,7 +429,7 @@ func (q *Queries) AgentArtifactDownload(ctx context.Context, db DBTX, arg AgentA
 }
 
 const agentArtifactHandoff = `-- name: AgentArtifactHandoff :one
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics FROM agent_handoffs WHERE id=$1 AND account_id=$2 AND state='accepted' AND expires_at>now()
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents FROM agent_handoffs WHERE id=$1 AND account_id=$2 AND state='accepted' AND expires_at>now()
  FOR UPDATE
 `
 
@@ -454,6 +477,8 @@ func (q *Queries) AgentArtifactHandoff(ctx context.Context, db DBTX, arg AgentAr
 		&i.AllowanceID,
 		&i.Holds,
 		&i.ShareTopics,
+		&i.Skill,
+		&i.PriceCents,
 	)
 	return i, err
 }
@@ -775,7 +800,7 @@ func (q *Queries) AgentGitHubSubscriptionByCall(ctx context.Context, db DBTX, ar
 }
 
 const agentHandoffByCall = `-- name: AgentHandoffByCall :one
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics FROM agent_handoffs WHERE sender_endpoint = $1 AND sender_thread = $2 AND sender_call = $3
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents FROM agent_handoffs WHERE sender_endpoint = $1 AND sender_thread = $2 AND sender_call = $3
 `
 
 type AgentHandoffByCallParams struct {
@@ -823,12 +848,14 @@ func (q *Queries) AgentHandoffByCall(ctx context.Context, db DBTX, arg AgentHand
 		&i.AllowanceID,
 		&i.Holds,
 		&i.ShareTopics,
+		&i.Skill,
+		&i.PriceCents,
 	)
 	return i, err
 }
 
 const agentHandoffHolds = `-- name: AgentHandoffHolds :many
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics FROM agent_handoffs h
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents FROM agent_handoffs h
  WHERE $1::text = ANY(h.holds) AND h.finished_at IS NULL AND h.expires_at > $2::timestamptz
  AND (($1 = 'caller' AND h.org_id = $3::uuid)
    OR ($1 = 'receiver' AND h.recipient_account_id = $4::uuid AND NOT 'caller' = ANY(h.holds)))
@@ -894,6 +921,8 @@ func (q *Queries) AgentHandoffHolds(ctx context.Context, db DBTX, arg AgentHando
 			&i.AllowanceID,
 			&i.Holds,
 			&i.ShareTopics,
+			&i.Skill,
+			&i.PriceCents,
 		); err != nil {
 			return nil, err
 		}
@@ -951,6 +980,42 @@ func (q *Queries) AgentHandoffRoute(ctx context.Context, db DBTX, arg AgentHando
 		&i.RecipientEndpoint,
 	)
 	return i, err
+}
+
+const agentLiveSkillPrices = `-- name: AgentLiveSkillPrices :many
+SELECT (s->>'id')::text AS skill, coalesce((s->>'price_cents')::bigint, 0)::bigint AS price_cents
+ FROM agent_cards c, jsonb_array_elements(c.card->'skills') s
+ WHERE c.deployment_id = (SELECT d.id FROM deployments d
+   WHERE d.app_id = $1 AND d.deleted_at IS NULL AND d.status = 'live' AND d.traffic_percent > 0
+     AND d.scope IN ('', 'default', 'production')
+   ORDER BY d.traffic_percent DESC, d.created_at DESC, d.id DESC LIMIT 1)
+`
+
+type AgentLiveSkillPricesRow struct {
+	Skill      string
+	PriceCents int64
+}
+
+// Skill prices from the card of the app's live production release (the
+// same release the directory serves).
+func (q *Queries) AgentLiveSkillPrices(ctx context.Context, db DBTX, appID pgtype.UUID) ([]AgentLiveSkillPricesRow, error) {
+	rows, err := db.Query(ctx, agentLiveSkillPrices, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentLiveSkillPricesRow{}
+	for rows.Next() {
+		var i AgentLiveSkillPricesRow
+		if err := rows.Scan(&i.Skill, &i.PriceCents); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const agentLockCall = `-- name: AgentLockCall :one
@@ -1338,6 +1403,73 @@ func (q *Queries) AgentMissionPosts(ctx context.Context, db DBTX, arg AgentMissi
 			&i.Artifacts,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const agentMissionPriceCents = `-- name: AgentMissionPriceCents :one
+SELECT (coalesce((SELECT sum(h.price_cents) FROM agent_handoffs h
+   JOIN agent_mission_threads t ON t.handoff_id = h.id
+   JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside
+   WHERE t.mission_id = $1 AND h.price_cents > 0 AND h.finished_at IS NULL
+     AND h.expires_at > $2::timestamptz), 0)
+ + coalesce((SELECT sum(c.price_cents) FROM agent_task_charges c WHERE c.mission_id = $1), 0))::bigint AS cents
+`
+
+type AgentMissionPriceCentsParams struct {
+	MissionID pgtype.UUID
+	AsOf      pgtype.Timestamptz
+}
+
+// Prices of handoffs to other accounts that the mission's own threads sent:
+// reserved while open, charged once completed. An outside member's own
+// paid handoffs are its account's, not the mission's.
+func (q *Queries) AgentMissionPriceCents(ctx context.Context, db DBTX, arg AgentMissionPriceCentsParams) (int64, error) {
+	row := db.QueryRow(ctx, agentMissionPriceCents, arg.MissionID, arg.AsOf)
+	var cents int64
+	err := row.Scan(&cents)
+	return cents, err
+}
+
+const agentMissionPriceLines = `-- name: AgentMissionPriceLines :many
+SELECT app, sum(cents)::bigint AS cents FROM (
+  SELECT h.recipient_app AS app, h.price_cents AS cents FROM agent_handoffs h
+   JOIN agent_mission_threads t ON t.handoff_id = h.id
+   JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside
+   WHERE t.mission_id = $1 AND h.price_cents > 0 AND h.finished_at IS NULL
+     AND h.expires_at > $2::timestamptz
+  UNION ALL
+  SELECT a.slug, c.price_cents FROM agent_task_charges c JOIN apps a ON a.id = c.app_id WHERE c.mission_id = $1
+) x GROUP BY app ORDER BY app
+`
+
+type AgentMissionPriceLinesParams struct {
+	MissionID pgtype.UUID
+	AsOf      pgtype.Timestamptz
+}
+
+type AgentMissionPriceLinesRow struct {
+	App   string
+	Cents int64
+}
+
+// The owner's cost view: one line per receiving app.
+func (q *Queries) AgentMissionPriceLines(ctx context.Context, db DBTX, arg AgentMissionPriceLinesParams) ([]AgentMissionPriceLinesRow, error) {
+	rows, err := db.Query(ctx, agentMissionPriceLines, arg.MissionID, arg.AsOf)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentMissionPriceLinesRow{}
+	for rows.Next() {
+		var i AgentMissionPriceLinesRow
+		if err := rows.Scan(&i.App, &i.Cents); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2105,7 +2237,7 @@ func (q *Queries) CancelQueuedAgentRun(ctx context.Context, db DBTX, arg CancelQ
 const cancelRevokedAgentHandoff = `-- name: CancelRevokedAgentHandoff :one
 UPDATE agent_handoffs SET state = 'cancelled', finished_at = $1::timestamptz, next_attempt_at = $1, holds = '{}'
  WHERE id = $2 AND finished_at IS NULL AND expires_at > $1
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents
 `
 
 type CancelRevokedAgentHandoffParams struct {
@@ -2153,6 +2285,8 @@ func (q *Queries) CancelRevokedAgentHandoff(ctx context.Context, db DBTX, arg Ca
 		&i.AllowanceID,
 		&i.Holds,
 		&i.ShareTopics,
+		&i.Skill,
+		&i.PriceCents,
 	)
 	return i, err
 }
@@ -2420,7 +2554,7 @@ WITH due AS (
 )
 UPDATE agent_handoffs SET next_attempt_at = $1::timestamptz + interval '30 seconds'
  WHERE id IN (SELECT due.id FROM due)
- RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics
+ RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents
 `
 
 type ClaimAgentHandoffsParams struct {
@@ -2473,6 +2607,8 @@ func (q *Queries) ClaimAgentHandoffs(ctx context.Context, db DBTX, arg ClaimAgen
 			&i.AllowanceID,
 			&i.Holds,
 			&i.ShareTopics,
+			&i.Skill,
+			&i.PriceCents,
 		); err != nil {
 			return nil, err
 		}
@@ -4642,6 +4778,30 @@ func (q *Queries) EndedSandboxDesktopRunsWithImages(ctx context.Context, db DBTX
 	return items, nil
 }
 
+const ensureAgentCallerConsumer = `-- name: EnsureAgentCallerConsumer :one
+INSERT INTO api_consumers (account_id, app_id, external_ref, name)
+SELECT a.account_id, a.id, 'gregale-org:' || o.id::text, left('Gregale organization ' || o.slug, 128)
+ FROM apps a, orgs o WHERE a.id = $1 AND o.id = $2
+ON CONFLICT (app_id, (COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid)), external_ref)
+ DO UPDATE SET external_ref = EXCLUDED.external_ref
+RETURNING id
+`
+
+type EnsureAgentCallerConsumerParams struct {
+	AppID pgtype.UUID
+	OrgID pgtype.UUID
+}
+
+// The calling organization is an API consumer of the receiving app, so
+// its charges appear on that consumer's statements.
+// Production consumers (no environment), matching the unique index.
+func (q *Queries) EnsureAgentCallerConsumer(ctx context.Context, db DBTX, arg EnsureAgentCallerConsumerParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, ensureAgentCallerConsumer, arg.AppID, arg.OrgID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const ensureAgentMissionTopic = `-- name: EnsureAgentMissionTopic :one
 WITH added AS (
  INSERT INTO agent_mission_topics (mission_id, name, audience, created_at)
@@ -5303,7 +5463,7 @@ func (q *Queries) FindAgentEventWebhookCall(ctx context.Context, db DBTX, arg Fi
 }
 
 const findAgentHandoff = `-- name: FindAgentHandoff :one
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics FROM agent_handoffs h WHERE h.id = $1
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents FROM agent_handoffs h WHERE h.id = $1
  AND ((h.account_id = $2 AND h.sender_endpoint = $3::uuid)
    OR (coalesce(h.recipient_account_id, h.account_id) = $2 AND h.recipient_endpoint = $3 AND cardinality(h.holds) = 0))
  AND (h.finished_at IS NULL OR h.finished_at > $4::timestamptz)
@@ -5360,6 +5520,8 @@ func (q *Queries) FindAgentHandoff(ctx context.Context, db DBTX, arg FindAgentHa
 		&i.AllowanceID,
 		&i.Holds,
 		&i.ShareTopics,
+		&i.Skill,
+		&i.PriceCents,
 	)
 	return i, err
 }
@@ -5536,7 +5698,7 @@ UPDATE agent_handoffs SET state = $1, result_body = $2,
  finished_at = $3::timestamptz, next_attempt_at = $3
  WHERE id = $4 AND expires_at > $3
  AND (state = 'accepted' OR (state = 'pending' AND $1::text IN ('cancelled','declined')))
- RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics
+ RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents
 `
 
 type FinishAgentHandoffParams struct {
@@ -5590,6 +5752,8 @@ func (q *Queries) FinishAgentHandoff(ctx context.Context, db DBTX, arg FinishAge
 		&i.AllowanceID,
 		&i.Holds,
 		&i.ShareTopics,
+		&i.Skill,
+		&i.PriceCents,
 	)
 	return i, err
 }
@@ -7420,17 +7584,18 @@ func (q *Queries) InsertAgent(ctx context.Context, db DBTX, arg InsertAgentParam
 }
 
 const insertAgentAllowance = `-- name: InsertAgentAllowance :one
-INSERT INTO agent_allowances (account_id, org_id, listing_id, approval, created_by)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, account_id, org_id, listing_id, approval, first_approved_at, created_by, created_at, revoked_at
+INSERT INTO agent_allowances (account_id, org_id, listing_id, approval, created_by, monthly_limit_cents)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, account_id, org_id, listing_id, approval, first_approved_at, created_by, created_at, revoked_at, monthly_limit_cents
 `
 
 type InsertAgentAllowanceParams struct {
-	AccountID pgtype.UUID
-	OrgID     pgtype.UUID
-	ListingID pgtype.UUID
-	Approval  string
-	CreatedBy pgtype.UUID
+	AccountID         pgtype.UUID
+	OrgID             pgtype.UUID
+	ListingID         pgtype.UUID
+	Approval          string
+	CreatedBy         pgtype.UUID
+	MonthlyLimitCents int64
 }
 
 func (q *Queries) InsertAgentAllowance(ctx context.Context, db DBTX, arg InsertAgentAllowanceParams) (AgentAllowance, error) {
@@ -7440,6 +7605,7 @@ func (q *Queries) InsertAgentAllowance(ctx context.Context, db DBTX, arg InsertA
 		arg.ListingID,
 		arg.Approval,
 		arg.CreatedBy,
+		arg.MonthlyLimitCents,
 	)
 	var i AgentAllowance
 	err := row.Scan(
@@ -7452,6 +7618,7 @@ func (q *Queries) InsertAgentAllowance(ctx context.Context, db DBTX, arg InsertA
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.RevokedAt,
+		&i.MonthlyLimitCents,
 	)
 	return i, err
 }
@@ -7672,13 +7839,13 @@ const insertAgentHandoff = `-- name: InsertAgentHandoff :one
 INSERT INTO agent_handoffs (account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call,
  sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint,
  request_body, created_at, expires_at, next_attempt_at, result_schema, required_artifacts,
- recipient_account_id, listing_id, allowance_id, holds, share_topics)
+ recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
  CASE WHEN cardinality($18::text[]) = 0 THEN $16::timestamptz END,
  $19,$20::text[],
  $21,$22,$23,$18::text[],
- $24::text[])
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics
+ $24::text[], $25, $26)
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents
 `
 
 type InsertAgentHandoffParams struct {
@@ -7706,6 +7873,8 @@ type InsertAgentHandoffParams struct {
 	ListingID          pgtype.UUID
 	AllowanceID        pgtype.UUID
 	ShareTopics        []string
+	Skill              string
+	PriceCents         int64
 }
 
 func (q *Queries) InsertAgentHandoff(ctx context.Context, db DBTX, arg InsertAgentHandoffParams) (AgentHandoff, error) {
@@ -7734,6 +7903,8 @@ func (q *Queries) InsertAgentHandoff(ctx context.Context, db DBTX, arg InsertAge
 		arg.ListingID,
 		arg.AllowanceID,
 		arg.ShareTopics,
+		arg.Skill,
+		arg.PriceCents,
 	)
 	var i AgentHandoff
 	err := row.Scan(
@@ -7772,6 +7943,8 @@ func (q *Queries) InsertAgentHandoff(ctx context.Context, db DBTX, arg InsertAge
 		&i.AllowanceID,
 		&i.Holds,
 		&i.ShareTopics,
+		&i.Skill,
+		&i.PriceCents,
 	)
 	return i, err
 }
@@ -8414,6 +8587,29 @@ func (q *Queries) InsertAgentRunOutputs(ctx context.Context, db DBTX, arg Insert
 		arg.LogTail,
 		arg.LogTruncated,
 	)
+	return err
+}
+
+const insertAgentTaskCharge = `-- name: InsertAgentTaskCharge :exec
+INSERT INTO agent_task_charges (handoff_id, account_id, app_id, consumer_id, caller_account_id, caller_org_id, allowance_id,
+ mission_id, skill, price_cents, charged_at)
+SELECT h.id, h.recipient_account_id, h.recipient_app_id, $1, h.account_id, h.org_id, h.allowance_id,
+ (SELECT t.mission_id FROM agent_mission_threads t
+   JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside
+    AND s.mission_id = t.mission_id
+   WHERE t.handoff_id = h.id),
+ h.skill, h.price_cents, h.finished_at
+ FROM agent_handoffs h WHERE h.id = $2 AND h.state = 'completed' AND h.price_cents > 0
+ON CONFLICT (handoff_id) DO NOTHING
+`
+
+type InsertAgentTaskChargeParams struct {
+	ConsumerID pgtype.UUID
+	HandoffID  pgtype.UUID
+}
+
+func (q *Queries) InsertAgentTaskCharge(ctx context.Context, db DBTX, arg InsertAgentTaskChargeParams) error {
+	_, err := db.Exec(ctx, insertAgentTaskCharge, arg.ConsumerID, arg.HandoffID)
 	return err
 }
 
@@ -9530,21 +9726,22 @@ func (q *Queries) ListActiveAgents(ctx context.Context, db DBTX, arg ListActiveA
 }
 
 const listAgentAllowances = `-- name: ListAgentAllowances :many
-SELECT w.id, w.account_id, w.org_id, w.listing_id, w.approval, w.first_approved_at, w.created_by, w.created_at, w.revoked_at, a.slug AS app FROM agent_allowances w JOIN agent_listings l ON l.id = w.listing_id JOIN apps a ON a.id = l.app_id
+SELECT w.id, w.account_id, w.org_id, w.listing_id, w.approval, w.first_approved_at, w.created_by, w.created_at, w.revoked_at, w.monthly_limit_cents, a.slug AS app FROM agent_allowances w JOIN agent_listings l ON l.id = w.listing_id JOIN apps a ON a.id = l.app_id
  WHERE w.org_id = $1 ORDER BY w.created_at DESC, w.id DESC LIMIT 200
 `
 
 type ListAgentAllowancesRow struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	OrgID           pgtype.UUID
-	ListingID       pgtype.UUID
-	Approval        string
-	FirstApprovedAt pgtype.Timestamptz
-	CreatedBy       pgtype.UUID
-	CreatedAt       pgtype.Timestamptz
-	RevokedAt       pgtype.Timestamptz
-	App             string
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	OrgID             pgtype.UUID
+	ListingID         pgtype.UUID
+	Approval          string
+	FirstApprovedAt   pgtype.Timestamptz
+	CreatedBy         pgtype.UUID
+	CreatedAt         pgtype.Timestamptz
+	RevokedAt         pgtype.Timestamptz
+	MonthlyLimitCents int64
+	App               string
 }
 
 func (q *Queries) ListAgentAllowances(ctx context.Context, db DBTX, orgID pgtype.UUID) ([]ListAgentAllowancesRow, error) {
@@ -9566,6 +9763,7 @@ func (q *Queries) ListAgentAllowances(ctx context.Context, db DBTX, orgID pgtype
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.RevokedAt,
+			&i.MonthlyLimitCents,
 			&i.App,
 		); err != nil {
 			return nil, err
@@ -12509,6 +12707,28 @@ func (q *Queries) LockAccountAgents(ctx context.Context, db DBTX, accountID stri
 	return err
 }
 
+const lockAgentAllowance = `-- name: LockAgentAllowance :one
+SELECT id, account_id, org_id, listing_id, approval, first_approved_at, created_by, created_at, revoked_at, monthly_limit_cents FROM agent_allowances WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockAgentAllowance(ctx context.Context, db DBTX, id pgtype.UUID) (AgentAllowance, error) {
+	row := db.QueryRow(ctx, lockAgentAllowance, id)
+	var i AgentAllowance
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.ListingID,
+		&i.Approval,
+		&i.FirstApprovedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.RevokedAt,
+		&i.MonthlyLimitCents,
+	)
+	return i, err
+}
+
 const lockAgentEventEndpoint = `-- name: LockAgentEventEndpoint :exec
 SELECT pg_advisory_xact_lock(hashtextextended('agent-events:' || $1::text, 0))
 `
@@ -12530,7 +12750,7 @@ func (q *Queries) LockAgentGitHubSubscriptionEndpoint(ctx context.Context, db DB
 }
 
 const lockAgentHandoff = `-- name: LockAgentHandoff :one
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics FROM agent_handoffs WHERE id = $1 FOR UPDATE
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents FROM agent_handoffs WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockAgentHandoff(ctx context.Context, db DBTX, id pgtype.UUID) (AgentHandoff, error) {
@@ -12572,6 +12792,8 @@ func (q *Queries) LockAgentHandoff(ctx context.Context, db DBTX, id pgtype.UUID)
 		&i.AllowanceID,
 		&i.Holds,
 		&i.ShareTopics,
+		&i.Skill,
+		&i.PriceCents,
 	)
 	return i, err
 }
@@ -14325,20 +14547,27 @@ UPDATE agent_missions
    SET spent_millicents = $1, spend_checked_at = $2,
        budget_reached_at = CASE
            WHEN budget_reached_at IS NOT NULL THEN budget_reached_at
-           WHEN $1::bigint >= budget_cents * 1000 THEN $2
+           -- committed adds reserved and charged prices of paid handoffs.
+           WHEN $3::bigint >= budget_cents * 1000 THEN $2
        END
- WHERE id = $3 AND state = 'open'
+ WHERE id = $4 AND state = 'open'
 RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics
 `
 
 type RecordAgentMissionSpendParams struct {
-	SpentMillicents int64
-	AsOf            pgtype.Timestamptz
-	ID              pgtype.UUID
+	SpentMillicents     int64
+	AsOf                pgtype.Timestamptz
+	CommittedMillicents int64
+	ID                  pgtype.UUID
 }
 
 func (q *Queries) RecordAgentMissionSpend(ctx context.Context, db DBTX, arg RecordAgentMissionSpendParams) (AgentMission, error) {
-	row := db.QueryRow(ctx, recordAgentMissionSpend, arg.SpentMillicents, arg.AsOf, arg.ID)
+	row := db.QueryRow(ctx, recordAgentMissionSpend,
+		arg.SpentMillicents,
+		arg.AsOf,
+		arg.CommittedMillicents,
+		arg.ID,
+	)
 	var i AgentMission
 	err := row.Scan(
 		&i.ID,
@@ -15045,7 +15274,7 @@ UPDATE agent_handoffs h SET state = $1, result_body = $2, holds = '{}',
  WHERE h.id = $4 AND $5::text = ANY(h.holds) AND h.finished_at IS NULL AND h.expires_at > $3
  AND (($5 = 'caller' AND h.org_id = $6::uuid)
    OR ($5 = 'receiver' AND h.recipient_account_id = $7::uuid AND NOT 'caller' = ANY(h.holds)))
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents
 `
 
 type RefuseAgentHandoffHoldParams struct {
@@ -15107,6 +15336,8 @@ func (q *Queries) RefuseAgentHandoffHold(ctx context.Context, db DBTX, arg Refus
 		&i.AllowanceID,
 		&i.Holds,
 		&i.ShareTopics,
+		&i.Skill,
+		&i.PriceCents,
 	)
 	return i, err
 }
@@ -15138,7 +15369,7 @@ UPDATE agent_handoffs h SET holds = array_remove(h.holds, $1::text),
  WHERE h.id = $3 AND $1 = ANY(h.holds) AND h.finished_at IS NULL AND h.expires_at > $2
  AND (($1 = 'caller' AND h.org_id = $4::uuid)
    OR ($1 = 'receiver' AND h.recipient_account_id = $5::uuid AND NOT 'caller' = ANY(h.holds)))
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents
 `
 
 type ReleaseAgentHandoffHoldParams struct {
@@ -15195,6 +15426,8 @@ func (q *Queries) ReleaseAgentHandoffHold(ctx context.Context, db DBTX, arg Rele
 		&i.AllowanceID,
 		&i.Holds,
 		&i.ShareTopics,
+		&i.Skill,
+		&i.PriceCents,
 	)
 	return i, err
 }
@@ -16094,7 +16327,7 @@ func (q *Queries) ReturnSandboxSessionResume(ctx context.Context, db DBTX, arg R
 const revokeAgentAllowance = `-- name: RevokeAgentAllowance :one
 UPDATE agent_allowances SET revoked_at = coalesce(revoked_at, $1::timestamptz)
  WHERE id = $2 AND org_id = $3
-RETURNING id, account_id, org_id, listing_id, approval, first_approved_at, created_by, created_at, revoked_at
+RETURNING id, account_id, org_id, listing_id, approval, first_approved_at, created_by, created_at, revoked_at, monthly_limit_cents
 `
 
 type RevokeAgentAllowanceParams struct {
@@ -16116,6 +16349,7 @@ func (q *Queries) RevokeAgentAllowance(ctx context.Context, db DBTX, arg RevokeA
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.RevokedAt,
+		&i.MonthlyLimitCents,
 	)
 	return i, err
 }
@@ -18237,6 +18471,43 @@ func (q *Queries) TryLockSandboxRunningBilling(ctx context.Context, db DBTX) (bo
 	var locked bool
 	err := row.Scan(&locked)
 	return locked, err
+}
+
+const updateAgentAllowance = `-- name: UpdateAgentAllowance :one
+UPDATE agent_allowances SET monthly_limit_cents = coalesce($1, monthly_limit_cents),
+ approval = coalesce($2, approval)
+ WHERE id = $3 AND org_id = $4 AND revoked_at IS NULL
+RETURNING id, account_id, org_id, listing_id, approval, first_approved_at, created_by, created_at, revoked_at, monthly_limit_cents
+`
+
+type UpdateAgentAllowanceParams struct {
+	MonthlyLimitCents pgtype.Int8
+	Approval          pgtype.Text
+	ID                pgtype.UUID
+	OrgID             pgtype.UUID
+}
+
+func (q *Queries) UpdateAgentAllowance(ctx context.Context, db DBTX, arg UpdateAgentAllowanceParams) (AgentAllowance, error) {
+	row := db.QueryRow(ctx, updateAgentAllowance,
+		arg.MonthlyLimitCents,
+		arg.Approval,
+		arg.ID,
+		arg.OrgID,
+	)
+	var i AgentAllowance
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.ListingID,
+		&i.Approval,
+		&i.FirstApprovedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.RevokedAt,
+		&i.MonthlyLimitCents,
+	)
+	return i, err
 }
 
 const updateSandboxSessionNetwork = `-- name: UpdateSandboxSessionNetwork :one

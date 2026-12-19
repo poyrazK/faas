@@ -47,7 +47,7 @@ agent:
 | `skills[].name`, `tags` | Optional; up to 8 tags of 32 bytes |
 | `skills[].input_schema` | Optional local JSON Schema Draft 2020-12 for the handoff's `context` |
 | `skills[].output` | Optional `result_schema` (up to 1,024 bytes) and up to 4 `publications`, the files a result must include |
-| `skills[].price_cents` | Only for listings to other accounts, which are not available yet |
+| `skills[].price_cents` | US cents per completed handoff from another account (see [Paid skills](agent-handoffs.md#paid-skills)); handoffs within your account are free |
 
 The whole card is at most 64 KiB. `gregale deploy` checks it and compiles
 every schema, and refuses a card that does not pass.

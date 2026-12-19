@@ -4274,6 +4274,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/agent-listing-offers/{id}/decline", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentListingRoute((*agents.Handler).DeclineListingOffer)))))
 	mux.HandleFunc("POST /v1/orgs/{slug}/agent-allowances", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOrgRoute((*agents.Handler).CreateAllowance)))))
 	mux.HandleFunc("GET /v1/orgs/{slug}/agent-allowances", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOrgRoute((*agents.Handler).ListAllowances)))))
+	mux.HandleFunc("POST /v1/orgs/{slug}/agent-allowances/{id}/update", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOrgRoute((*agents.Handler).UpdateAllowance)))))
 	mux.HandleFunc("POST /v1/orgs/{slug}/agent-allowances/{id}/revoke", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOrgRoute((*agents.Handler).RevokeAllowance)))))
 	mux.HandleFunc("GET /v1/orgs/{slug}/agent-approvals", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentOrgRoute((*agents.Handler).ListHandoffApprovals)))))
 	mux.HandleFunc("POST /v1/orgs/{slug}/agent-approvals/{id}/approve", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentOrgRoute((*agents.Handler).ApproveHandoff)))))

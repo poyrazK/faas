@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentcard"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -98,10 +99,10 @@ func TestCrossAccountHandoffs(t *testing.T) {
 	if text := f.call(t, "worker", "handoff", "no-allowance", review); strings.Contains(text, `"handoff_id"`) {
 		t.Fatalf("handed off without an allowance: %s", text)
 	}
-	if _, err := f.store.CreateAllowance(ctx, partnerAccount, org, "partner", agentstore.ApprovalFirst, ""); err == nil {
+	if _, err := f.store.CreateAllowance(ctx, partnerAccount, org, "partner", agentstore.ApprovalFirst, "", 0); err == nil {
 		t.Fatal("an account the listing does not name allowed it")
 	}
-	allowance, err := f.store.CreateAllowance(ctx, callbackAccount, org, "partner", agentstore.ApprovalFirst, "")
+	allowance, err := f.store.CreateAllowance(ctx, callbackAccount, org, "partner", agentstore.ApprovalFirst, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +214,7 @@ func TestCrossAccountHandoffs(t *testing.T) {
 	if _, err := f.store.CreateListing(ctx, agentstore.ListingIn{AccountID: partnerAccount, App: "partner", Public: true, MaxConcurrent: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.CreateAllowance(ctx, callbackAccount, org, "partner", agentstore.ApprovalNever, ""); err != nil {
+	if _, err := f.store.CreateAllowance(ctx, callbackAccount, org, "partner", agentstore.ApprovalNever, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	if text := f.call(t, "worker", "handoff", "flag-off", review); strings.Contains(text, `"handoff_id"`) {
@@ -243,7 +244,7 @@ func TestCrossAccountMissionMember(t *testing.T) {
 	if _, err := f.store.CreateListing(ctx, agentstore.ListingIn{AccountID: partnerAccount, App: "partner", Accounts: []string{callbackAccount}, MaxConcurrent: 4}); err != nil {
 		t.Fatal(err)
 	}
-	allowance, err := f.store.CreateAllowance(ctx, callbackAccount, org, "partner", agentstore.ApprovalNever, "")
+	allowance, err := f.store.CreateAllowance(ctx, callbackAccount, org, "partner", agentstore.ApprovalNever, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,5 +356,124 @@ func TestCrossAccountMissionMember(t *testing.T) {
 	}
 	if got := f.wakeups(t, member, "sub"); len(got) != 1 {
 		t.Fatalf("woken after revoke: %v", got)
+	}
+}
+
+// ADR-20261218143724 slice 3c: a paid card skill is priced at offer,
+// reserved against the allowance's monthly limit and the mission budget
+// while open, and charged to the calling organization once completed.
+func TestCrossAccountPaidSkills(t *testing.T) {
+	f, org := newCrossAccountFixture(t)
+	ctx := t.Context()
+	f.h.MissionsReleased = func(context.Context, state.Account, string) bool { return true }
+	deliver := func() {
+		t.Helper()
+		if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	card, err := agentcard.Validate(api.AgentCard{Name: "Partner reviewer", Description: "Reviews contracts for another company.", Skills: []api.AgentCardSkill{
+		{ID: "review", Description: "Review a contract.", PriceCents: 500}, {ID: "summary", Description: "Summarize a contract."}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SaveAgentCard(ctx, partnerAccount, partnerApp, partnerDeploy, card); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.CreateListing(ctx, agentstore.ListingIn{AccountID: partnerAccount, App: "partner", Accounts: []string{callbackAccount}, MaxConcurrent: 8}); err != nil {
+		t.Fatal(err)
+	}
+	allowance, err := f.store.CreateAllowance(ctx, callbackAccount, org, "partner", agentstore.ApprovalNever, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var consumers int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM api_consumers WHERE app_id = $1 AND external_ref = 'gregale-org:' || $2`, partnerApp, org).Scan(&consumers); err != nil || consumers != 1 {
+		t.Fatalf("the allowance did not make the organization a consumer: %d %v", consumers, err)
+	}
+	review := map[string]any{"agent": "partner", "task": "Review the NDA", "skill": "review"}
+	if text := f.call(t, "worker", "handoff", "no-skill", map[string]any{"agent": "partner", "task": "x"}); !strings.Contains(text, "name the skill") {
+		t.Fatalf("a paid agent without a skill: %s", text)
+	}
+	if text := f.call(t, "worker", "handoff", "free-only", review); !strings.Contains(text, "only covers free skills") {
+		t.Fatalf("a paid skill under a free-only allowance: %s", text)
+	}
+	if text := f.call(t, "worker", "handoff", "free", map[string]any{"agent": "partner", "task": "x", "skill": "summary"}); strings.Contains(text, "price_cents") {
+		t.Fatalf("a free skill: %s", text)
+	} else {
+		handoffID(t, text, "pending")
+	}
+	limit := int64(700)
+	if _, err := f.store.UpdateAllowance(ctx, org, allowance.ID, agentstore.AllowanceUpdate{MonthlyLimitCents: &limit}, f.now); err != nil {
+		t.Fatal(err)
+	}
+	paid := f.call(t, "worker", "handoff", "paid", review)
+	hid := handoffID(t, paid, "pending")
+	if !strings.Contains(paid, `"price_cents":500`) {
+		t.Fatalf("paid offer: %s", paid)
+	}
+	if text := f.call(t, "worker", "handoff", "over-limit", review); !strings.Contains(text, "500 of the allowance's 700") {
+		t.Fatalf("over the monthly limit: %s", text)
+	}
+
+	// A declined offer releases its reservation; nothing is charged.
+	deliver()
+	thread := "handoff-" + hid
+	f.partnerCall(t, thread, "decline_handoff", "decline", map[string]any{"handoff_id": hid, "reason": "busy"})
+	deliver()
+	hid = handoffID(t, f.call(t, "worker", "handoff", "again", review), "pending")
+	deliver()
+	thread = "handoff-" + hid
+	handoffID(t, f.partnerCall(t, thread, "accept_handoff", "accept", map[string]string{"handoff_id": hid}), "accepted")
+	deliver()
+	handoffID(t, f.partnerCall(t, thread, "complete_handoff", "done", map[string]any{"handoff_id": hid, "result": "Fine."}), "completed")
+	deliver()
+
+	var charged int64
+	var consumer string
+	if err := f.pool.QueryRow(ctx, `SELECT price_cents, consumer_id::text FROM agent_task_charges WHERE handoff_id = $1`, hid).Scan(&charged, &consumer); err != nil || charged != 500 {
+		t.Fatalf("charge: %d %v", charged, err)
+	}
+	var count int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM agent_task_charges`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("charges: %d %v", count, err)
+	}
+	rows, err := f.store.Allowances(ctx, org, f.now)
+	if err != nil || len(rows) != 1 || rows[0].SpentCents != 500 || rows[0].MonthlyLimitCents != 700 {
+		t.Fatalf("allowance spend: %+v %v", rows, err)
+	}
+
+	// The charge is a fixed-price line on the consumer's statement.
+	pg := state.NewPgStore(f.pool)
+	start := time.Date(f.now.Year(), f.now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 1, 0)
+	tasks, err := pg.ListAPIConsumerAgentTaskCharges(ctx, partnerAccount, partnerApp, consumer, start, end)
+	if err != nil || len(tasks) != 1 || tasks[0].HandoffID != hid || tasks[0].Skill != "review" || tasks[0].AmountMillicents != 500*api.MillicentsPerCent {
+		t.Fatalf("statement tasks: %+v %v", tasks, err)
+	}
+	statement, created, err := pg.CreateAPIConsumerUsageStatement(ctx, state.APIConsumerUsageStatementInput{AccountID: partnerAccount, AppID: partnerApp,
+		ConsumerID: consumer, PeriodStart: start, PeriodEnd: end, Revision: 1, Currency: "USD", AmountMillicents: 500 * api.MillicentsPerCent,
+		Priced: true, AgentTasks: tasks, AsOf: f.now.UTC()})
+	if err != nil || !created || len(statement.AgentTasks) != 1 || statement.AgentTasks[0].HandoffID != hid {
+		t.Fatalf("statement: %+v %v", statement, err)
+	}
+	if _, _, err := pg.CreateAPIConsumerUsageStatement(ctx, state.APIConsumerUsageStatementInput{AccountID: partnerAccount, AppID: partnerApp,
+		ConsumerID: consumer, PeriodStart: start, PeriodEnd: end, Revision: 2, PriorStatus: state.APIConsumerUsageStatementDraft, Currency: "EUR",
+		AmountMillicents: 500 * api.MillicentsPerCent, Priced: true, AgentTasks: tasks, AsOf: f.now.UTC()}); err == nil || !strings.Contains(err.Error(), "USD") {
+		t.Fatalf("agent tasks in a EUR statement: %v", err)
+	}
+
+	// In a mission, open and charged prices count against the budget.
+	limit = 5000
+	if _, err := f.store.UpdateAllowance(ctx, org, allowance.ID, agentstore.AllowanceUpdate{MonthlyLimitCents: &limit}, f.now); err != nil {
+		t.Fatal(err)
+	}
+	mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"title": "Audit", "budget_cents": 800}), "open")
+	handoffID(t, f.call(t, "root", "handoff", "m1", review), "pending")
+	if text := f.call(t, "root", "handoff", "m2", review); !strings.Contains(text, agentstore.MissionBudgetReached) {
+		t.Fatalf("a paid handoff over the mission budget: %s", text)
+	}
+	if text := f.call(t, "root", "get_mission", "view", map[string]any{}); !strings.Contains(text, `"spent_cents":500`) {
+		t.Fatalf("mission spend omits the reserved price: %s", text)
 	}
 }

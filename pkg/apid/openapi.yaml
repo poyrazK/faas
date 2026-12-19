@@ -125492,6 +125492,16 @@ components:
         rate_card_id: { type: string, format: uuid }
         amount_millicents: { type: integer, format: int64, description: "Negative only for a minimum top-up an adjustment reduces because late usage covers it." }
 
+    APIConsumerStatementAgentTaskResponse:
+      description: "One completed paid handoff from another account's agent, charged at the skill's card price."
+      type: object
+      required: [handoff_id, skill, charged_at, amount_millicents]
+      properties:
+        handoff_id: { type: string, format: uuid }
+        skill: { type: string }
+        charged_at: { type: string, format: date-time }
+        amount_millicents: { type: integer, format: int64, minimum: 1 }
+
     APIConsumerUsageStatementResponse:
       description: "Immutable, auditable API consumer usage snapshot. One period can hold several revisions: a changed draft is superseded by the next revision, and every revision after a finalized one carries only usage that arrived later."
       type: object
@@ -125516,6 +125526,10 @@ components:
           type: array
           description: "The month's base fees and minimum top-ups; amount_millicents includes them."
           items: { $ref: '#/components/schemas/APIConsumerStatementFeeResponse' }
+        agent_tasks:
+          type: array
+          description: "Completed paid handoffs from the consumer's agents to the app's agent card skills, at the card price in USD; amount_millicents includes them."
+          items: { $ref: '#/components/schemas/APIConsumerStatementAgentTaskResponse' }
         as_of: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         finalized_at: { type: [string, "null"], format: date-time }

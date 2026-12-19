@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const maxAPIConsumerUsageStatementInt64 = int64(1<<63 - 1)
@@ -180,6 +182,14 @@ func validateAPIConsumerUsageStatementInput(input APIConsumerUsageStatementInput
 		return fmt.Errorf("consumer usage statement: fee totals overflow")
 	}
 	amount += fees
+	tasks, err := sumStatementAgentTasks(input.AgentTasks, input.Currency)
+	if err != nil {
+		return fmt.Errorf("consumer usage statement: %w", err)
+	}
+	if !addsWithin(amount, tasks) {
+		return fmt.Errorf("consumer usage statement: agent task totals overflow")
+	}
+	amount += tasks
 	if units != input.BillableUnits || unpriced != input.UnpricedUnits || amount != input.AmountMillicents {
 		return fmt.Errorf("consumer usage statement: bucket and fee totals do not match statement totals")
 	}
@@ -210,8 +220,31 @@ func sumStatementFees(fees []APIConsumerStatementFee, currency string) (int64, e
 	return total, nil
 }
 
+// sumStatementAgentTasks validates paid agent task lines: each a positive
+// amount within a card's price cap, once per handoff, in a USD statement.
+func sumStatementAgentTasks(tasks []APIConsumerStatementAgentTask, currency string) (int64, error) {
+	if len(tasks) > 0 && currency != AgentTaskCurrency {
+		return 0, fmt.Errorf("agent task lines are priced in %s; this statement is in %q", AgentTaskCurrency, currency)
+	}
+	seen := make(map[string]bool, len(tasks))
+	var total int64
+	for i, task := range tasks {
+		if _, err := uuid.Parse(task.HandoffID); err != nil || seen[task.HandoffID] {
+			return 0, fmt.Errorf("agent task %d needs a distinct handoff_id", i)
+		}
+		seen[task.HandoffID] = true
+		if task.Skill == "" || task.ChargedAt.IsZero() || task.AmountMillicents <= 0 ||
+			task.AmountMillicents > api.AgentSkillMaxPriceCents*api.MillicentsPerCent {
+			return 0, fmt.Errorf("agent task %d needs a skill, a charge time and a positive price", i)
+		}
+		total += task.AmountMillicents
+	}
+	return total, nil
+}
+
 func cloneAPIConsumerUsageStatement(statement APIConsumerUsageStatement) APIConsumerUsageStatement {
 	statement.Fees = slices.Clone(statement.Fees)
+	statement.AgentTasks = slices.Clone(statement.AgentTasks)
 	statement.Waiver = cloneAPIConsumerUsageWaiver(statement.Waiver)
 	statement.Buckets = append([]APIConsumerUsageStatementBucket(nil), statement.Buckets...)
 	for i := range statement.Buckets {
@@ -258,7 +291,8 @@ func validateTierUnits(bucket APIConsumerUsageStatementBucket) error {
 func sameAPIConsumerUsageStatementSnapshot(draft APIConsumerUsageStatement, input APIConsumerUsageStatementInput) bool {
 	if draft.Currency != input.Currency || draft.BillableUnits != input.BillableUnits ||
 		draft.UnpricedUnits != input.UnpricedUnits || draft.AmountMillicents != input.AmountMillicents ||
-		draft.Priced != input.Priced || len(draft.Buckets) != len(input.Buckets) || !slices.Equal(draft.Fees, input.Fees) {
+		draft.Priced != input.Priced || len(draft.Buckets) != len(input.Buckets) || !slices.Equal(draft.Fees, input.Fees) ||
+		!slices.EqualFunc(draft.AgentTasks, input.AgentTasks, sameAgentTask) {
 		return false
 	}
 	for i := range draft.Buckets {
@@ -270,6 +304,10 @@ func sameAPIConsumerUsageStatementSnapshot(draft APIConsumerUsageStatement, inpu
 		}
 	}
 	return true
+}
+
+func sameAgentTask(a, b APIConsumerStatementAgentTask) bool {
+	return a.HandoffID == b.HandoffID && a.Skill == b.Skill && a.ChargedAt.Equal(b.ChargedAt) && a.AmountMillicents == b.AmountMillicents
 }
 
 func normalizeStatementCurrency(currency string) string {

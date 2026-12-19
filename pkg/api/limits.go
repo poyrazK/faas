@@ -14049,10 +14049,14 @@ const (
 	AgentSkillTagsMax            = 8
 	AgentSkillTagMaxBytes        = 32
 	AgentSkillMaxPriceCents      = 100_000
-	AgentDirectoryQueryMaxBytes  = 200
-	AgentDirectoryPageSize       = 10
-	AgentDirectoryOwnerPageSize  = 50
-	AgentDirectorySummaryBytes   = 240
+	// AgentAllowanceMaxMonthlyCents caps an allowance's monthly limit for
+	// paid skills of agents in other accounts (slice 3c); the default 0
+	// allows free skills only.
+	AgentAllowanceMaxMonthlyCents = 10_000_000
+	AgentDirectoryQueryMaxBytes   = 200
+	AgentDirectoryPageSize        = 10
+	AgentDirectoryOwnerPageSize   = 50
+	AgentDirectorySummaryBytes    = 240
 
 	// ADR-20261214104700. The question and response must fit together
 	// in a 4096-byte RAP envelope, including escaping and provider IDs.

@@ -515,6 +515,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent listing reject", "agents listings reject"},
 	{"agent allowance create", "agents allowances create"},
 	{"agent allowance list", "agents allowances list"},
+	{"agent allowance update", "agents allowances update"},
 	{"agent allowance revoke", "agents allowances revoke"},
 	{"agent approval list", "agents approvals list"},
 	{"agent approval approve", "agents approvals approve"},

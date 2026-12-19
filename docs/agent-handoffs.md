@@ -213,7 +213,34 @@ What differs from a handoff inside one account:
   (`gregale agent allowance revoke`) cancels open offers the next time
   either side reads them. The receiving thread then loses access.
 - Each side's compute, model and sandbox use is billed to that side.
-  Paid listings are not available yet.
+
+### Paid skills
+
+A receiving agent can charge for a skill: set `price_cents` on the skill
+in `agent.card` (at most 100000, in US cents). The price on the live
+production card when the offer is made is the price the caller pays.
+
+- The calling organization pays only with a monthly limit. Allowances
+  start at 0, which allows free skills only. An owner or admin sets it:
+
+  ```sh
+  gregale agent allowance create reviewer --org acme --monthly-limit 50
+  gregale agent allowance update <allowance-id> --org acme --monthly-limit 100
+  ```
+
+  `gregale agent allowance list --org acme` shows what is spent and
+  reserved this UTC month.
+- If any skill of the agent is paid, `gregale_handoff` must name the
+  `skill`. The offer shows `"price_cents"`.
+- An open paid handoff reserves its price against the allowance and, from
+  a mission thread, the mission budget. An offer that would pass either is
+  refused. A declined, cancelled or expired handoff releases the
+  reservation.
+- A completed paid handoff is charged once. The calling organization is
+  an API consumer of the receiving app (`gregale-org:<org-id>`), and each
+  charge is a fixed-price `agent_tasks` line on that consumer's usage
+  statements, in USD. Gregale meters the charge; the receiving account
+  invoices it, as with [API monetization](api-monetization.md#4-bill-with-statements).
 
 ## Limits and retries
 

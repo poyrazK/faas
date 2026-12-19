@@ -108,6 +108,9 @@ type handoffStatus struct {
 	AwaitingApproval []string `json:"awaiting_approval,omitempty"`
 	// ShareTopics are the mission topics the receiving thread may use.
 	ShareTopics []string `json:"share_topics,omitempty"`
+	// PriceCents is the paid skill's price, reserved while open and
+	// charged to this organization once completed.
+	PriceCents int64 `json:"price_cents,omitempty"`
 	handoffTask
 	handoffContract
 	handoffOutcome
@@ -118,7 +121,7 @@ type handoffStatus struct {
 func handoffBody(r agentstore.Handoff, op string) ([]byte, error) {
 	out := handoffStatus{ID: r.ID, State: r.State, From: r.Sender.App, Agent: r.Recipient.App, CreatedAt: r.CreatedAt,
 		ExpiresAt: r.ExpiresAt, AcceptedAt: r.AcceptedAt, FinishedAt: r.FinishedAt, Untrusted: true, OtherAccount: r.OtherAccount,
-		ShareTopics: r.ShareTopics}
+		ShareTopics: r.ShareTopics, PriceCents: r.PriceCents}
 	if r.State == agentstore.HandoffPending && op != toolHandoff {
 		out.AwaitingApproval = r.Holds
 	}
@@ -356,6 +359,7 @@ func (h *Handler) handoffError(ctx context.Context, g CallbackToken, inv rapInvo
 	var limit *agentstore.LimitError
 	var refusal *agentstore.MissionRefusal
 	var contract *agentstore.HandoffContractError
+	var allowance *agentstore.AllowanceLimitError
 	switch {
 	case errors.As(err, &contract):
 		body, _ := json.Marshal(map[string]any{"handoff_id": handoffArgID(inv), "state": agentstore.HandoffAccepted, "completed": false,
@@ -368,7 +372,8 @@ func (h *Handler) handoffError(ctx context.Context, g CallbackToken, inv rapInvo
 	case errors.Is(err, agentstore.ErrHandoffConflict):
 		return h.answerTool(ctx, g, inv, "Handoff state or call ID conflict. Check gregale_get_handoff with a new call ID.")
 	case errors.Is(err, errHandoffArgs), errors.As(err, &limit), errors.Is(err, agentstore.ErrListingSkill),
-		errors.Is(err, agentstore.ErrCrossAccountFiles), errors.Is(err, agentstore.ErrShareTopics), errors.Is(err, agentstore.ErrTopicAudience):
+		errors.Is(err, agentstore.ErrCrossAccountFiles), errors.Is(err, agentstore.ErrShareTopics), errors.Is(err, agentstore.ErrTopicAudience),
+		errors.Is(err, agentstore.ErrSkillRequired), errors.As(err, &allowance):
 		return h.answerTool(ctx, g, inv, err.Error())
 	default:
 		return h.problem(caller.Account, inv.Operation, err)

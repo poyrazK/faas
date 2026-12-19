@@ -17,7 +17,7 @@ import (
 
 const (
 	agentListingsUsage   = "usage: gregale agent listing create <app> [--skill ID]... [--public | --account ID...] [--max-concurrent N] [--manual-accept] | list | revoke <id> | pending | accept <id> | reject <id>"
-	agentAllowancesUsage = "usage: gregale agent allowance create <listed-app> --org SLUG [--approval first|always|never] | list --org SLUG | revoke <id> --org SLUG"
+	agentAllowancesUsage = "usage: gregale agent allowance create <listed-app> --org SLUG [--approval first|always|never] [--monthly-limit USD] | list --org SLUG | update <id> --org SLUG [--approval first|always|never] [--monthly-limit USD] | revoke <id> --org SLUG"
 	agentApprovalsUsage  = "usage: gregale agent approval list --org SLUG | approve <id> --org SLUG | deny <id> --org SLUG"
 )
 
@@ -97,14 +97,26 @@ func cmdAgentAllowances(args []string) int {
 	fs := newFlagSet("agent allowance "+verb, flag.ContinueOnError)
 	org := fs.String("org", "", "organization slug")
 	approval := fs.String("approval", "", "when a person approves offers: first (default), always or never")
+	limit := fs.String("monthly-limit", "", "USD per UTC month the organization's agents may spend on the agent's paid skills (default 0: free skills only)")
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
 	}
-	wantArgs := map[string]int{"create": 1, "list": 0, "revoke": 1}
+	wantArgs := map[string]int{"create": 1, "list": 0, "update": 1, "revoke": 1}
 	n, ok := wantArgs[verb]
-	if !ok || fs.NArg() != n || *org == "" || (verb != "create" && flagWasSet(fs, "approval")) {
+	changes := verb == "create" || verb == "update"
+	if !ok || fs.NArg() != n || *org == "" || (!changes && (flagWasSet(fs, "approval") || flagWasSet(fs, "monthly-limit"))) ||
+		(verb == "update" && !flagWasSet(fs, "approval") && !flagWasSet(fs, "monthly-limit")) {
 		PrintUsage(os.Stderr, agentAllowancesUsage, "agents")
 		return 1
+	}
+	var limitCents *int64
+	if flagWasSet(fs, "monthly-limit") {
+		cents, err := parseUSDCents(*limit)
+		if err != nil || cents > api.AgentAllowanceMaxMonthlyCents {
+			_, _ = fmt.Fprintf(os.Stderr, "--monthly-limit takes a dollar amount from 0 to %s, such as 25 or 12.50\n", dollars(api.AgentAllowanceMaxMonthlyCents))
+			return 1
+		}
+		limitCents = &cents
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -114,9 +126,23 @@ func cmdAgentAllowances(args []string) int {
 	var items []api.AgentAllowance
 	switch verb {
 	case "create":
-		a, err := client.CreateAgentAllowance(ctx, *org, api.CreateAgentAllowanceRequest{Agent: fs.Arg(0), Approval: *approval})
+		req := api.CreateAgentAllowanceRequest{Agent: fs.Arg(0), Approval: *approval}
+		if limitCents != nil {
+			req.MonthlyLimitCents = *limitCents
+		}
+		a, err := client.CreateAgentAllowance(ctx, *org, req)
 		if err != nil {
 			return printErr("Could not allow the agent", err)
+		}
+		items = []api.AgentAllowance{a}
+	case "update":
+		req := api.UpdateAgentAllowanceRequest{MonthlyLimitCents: limitCents}
+		if flagWasSet(fs, "approval") {
+			req.Approval = approval
+		}
+		a, err := client.UpdateAgentAllowance(ctx, *org, fs.Arg(0), req)
+		if err != nil {
+			return printErr("Could not update the allowance", err)
 		}
 		items = []api.AgentAllowance{a}
 	case "list":
@@ -143,9 +169,13 @@ func cmdAgentAllowances(args []string) int {
 		return 0
 	}
 	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ID\tAGENT\tAPPROVAL\tSTATE")
+	_, _ = fmt.Fprintln(tw, "ID\tAGENT\tAPPROVAL\tPAID SKILLS THIS MONTH\tSTATE")
 	for _, a := range items {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", a.ID, a.App, a.Approval, revokedState(a.RevokedAt.IsZero()))
+		paid := "free skills only"
+		if a.MonthlyLimitCents > 0 {
+			paid = dollars(a.SpentCents) + " of " + dollars(a.MonthlyLimitCents)
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", a.ID, a.App, a.Approval, paid, revokedState(a.RevokedAt.IsZero()))
 	}
 	return jsonOut(tw.Flush())
 }

@@ -1,10 +1,11 @@
 package agents
 
 // ADR-20261218143724 slice 3a: listings, allowances and held offers for
-// handoffs to agents in other accounts. Pricing is slice 3c.
+// handoffs to agents in other accounts. Slice 3c adds paid skills.
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,6 +33,9 @@ var (
 	ErrAllowanceExists = errors.New("this organization already allows the agent; revoke it first")
 	// ErrListingSkill is a handoff to a skill the listing does not offer.
 	ErrListingSkill = errors.New("the listing does not offer this skill to other accounts")
+	// ErrSkillRequired is a handoff to an agent with paid skills that
+	// names no skill (slice 3c).
+	ErrSkillRequired = errors.New("this agent charges for some skills; name the skill so the price is known")
 	// ErrCrossAccountFiles refuses required files across accounts until
 	// files can be shared across accounts.
 	ErrCrossAccountFiles = errors.New("handoffs to another account cannot require files yet; ask for a result only")
@@ -71,6 +75,10 @@ type Allowance struct {
 	FirstApprovedAt time.Time `json:"first_approved_at,omitzero"`
 	CreatedAt       time.Time `json:"created_at"`
 	RevokedAt       time.Time `json:"revoked_at,omitzero"`
+	// MonthlyLimitCents caps paid skills per UTC month (0: free skills
+	// only); SpentCents is charged plus reserved this month (slice 3c).
+	MonthlyLimitCents int64 `json:"monthly_limit_cents"`
+	SpentCents        int64 `json:"spent_cents"`
 }
 
 func uuids(ids []string) ([]pgtype.UUID, bool) {
@@ -148,12 +156,12 @@ func (s *Store) RevokeListing(ctx context.Context, accountID, id string, now tim
 
 func allowanceRow(r sqlc.AgentAllowance, app string) Allowance {
 	return Allowance{ID: r.ID.String(), App: app, ListingID: r.ListingID.String(), Approval: r.Approval,
-		FirstApprovedAt: r.FirstApprovedAt.Time.UTC(), CreatedAt: r.CreatedAt.Time.UTC(), RevokedAt: r.RevokedAt.Time.UTC()}
+		MonthlyLimitCents: r.MonthlyLimitCents, FirstApprovedAt: r.FirstApprovedAt.Time.UTC(), CreatedAt: r.CreatedAt.Time.UTC(), RevokedAt: r.RevokedAt.Time.UTC()}
 }
 
 // CreateAllowance lets an organization's agents hand work to a listed
 // agent of another account. The listing must be visible to the account.
-func (s *Store) CreateAllowance(ctx context.Context, accountID, orgID, agent, approval, createdBy string) (Allowance, error) {
+func (s *Store) CreateAllowance(ctx context.Context, accountID, orgID, agent, approval, createdBy string, monthlyLimitCents int64) (Allowance, error) {
 	l, err := s.q.VisibleAgentListing(ctx, s.pool, sqlc.VisibleAgentListingParams{Agent: agent, AccountID: eventID(accountID)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Allowance{}, ErrNotFound
@@ -161,8 +169,19 @@ func (s *Store) CreateAllowance(ctx context.Context, accountID, orgID, agent, ap
 	if err != nil {
 		return Allowance{}, err
 	}
-	r, err := s.q.InsertAgentAllowance(ctx, s.pool, sqlc.InsertAgentAllowanceParams{AccountID: eventID(accountID), OrgID: eventID(orgID),
-		ListingID: l.ID, Approval: approval, CreatedBy: eventID(createdBy)})
+	var r sqlc.AgentAllowance
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var e error
+		r, e = s.q.InsertAgentAllowance(ctx, tx, sqlc.InsertAgentAllowanceParams{AccountID: eventID(accountID), OrgID: eventID(orgID),
+			ListingID: l.ID, Approval: approval, CreatedBy: eventID(createdBy), MonthlyLimitCents: monthlyLimitCents})
+		if e != nil {
+			return e
+		}
+		// The organization shows up as an API consumer of the listed app
+		// from the start, so the seller sees who may run paid skills.
+		_, e = s.q.EnsureAgentCallerConsumer(ctx, tx, sqlc.EnsureAgentCallerConsumerParams{AppID: l.AppID, OrgID: eventID(orgID)})
+		return e
+	})
 	if uniqueViolation(err) {
 		return Allowance{}, ErrAllowanceExists
 	}
@@ -173,7 +192,7 @@ func (s *Store) CreateAllowance(ctx context.Context, accountID, orgID, agent, ap
 }
 
 // Allowances returns an organization's allowances, newest first.
-func (s *Store) Allowances(ctx context.Context, orgID string) ([]Allowance, error) {
+func (s *Store) Allowances(ctx context.Context, orgID string, now time.Time) ([]Allowance, error) {
 	rows, err := s.q.ListAgentAllowances(ctx, s.pool, eventID(orgID))
 	if err != nil {
 		return nil, err
@@ -181,9 +200,55 @@ func (s *Store) Allowances(ctx context.Context, orgID string) ([]Allowance, erro
 	out := make([]Allowance, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, allowanceRow(sqlc.AgentAllowance{ID: r.ID, AccountID: r.AccountID, OrgID: r.OrgID, ListingID: r.ListingID,
-			Approval: r.Approval, FirstApprovedAt: r.FirstApprovedAt, CreatedAt: r.CreatedAt, RevokedAt: r.RevokedAt}, r.App))
+			Approval: r.Approval, FirstApprovedAt: r.FirstApprovedAt, CreatedAt: r.CreatedAt, RevokedAt: r.RevokedAt,
+			MonthlyLimitCents: r.MonthlyLimitCents}, r.App))
+		if r.MonthlyLimitCents > 0 && !r.RevokedAt.Valid {
+			if out[len(out)-1].SpentCents, err = s.allowanceSpent(ctx, r.ID, now); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return out, nil
+}
+
+func (s *Store) allowanceSpent(ctx context.Context, id pgtype.UUID, now time.Time) (int64, error) {
+	return s.q.AgentAllowanceSpendCents(ctx, s.pool, sqlc.AgentAllowanceSpendCentsParams{AllowanceID: id,
+		AsOf: eventTime(now), MonthStart: eventTime(monthStart(now))})
+}
+
+// monthStart is the start of now's UTC month, when allowance limits reset.
+func monthStart(now time.Time) time.Time {
+	u := now.UTC()
+	return time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)
+}
+
+// AllowanceUpdate changes a live allowance; nil fields stay as they are.
+type AllowanceUpdate struct {
+	MonthlyLimitCents *int64
+	Approval          *string
+}
+
+// UpdateAllowance changes a live allowance's monthly limit or approval.
+// Lowering the limit below what is spent or reserved stops new paid
+// handoffs; open ones run on.
+func (s *Store) UpdateAllowance(ctx context.Context, orgID, id string, u AllowanceUpdate, now time.Time) (Allowance, error) {
+	p := sqlc.UpdateAgentAllowanceParams{ID: eventID(id), OrgID: eventID(orgID)}
+	if u.MonthlyLimitCents != nil {
+		p.MonthlyLimitCents = pgtype.Int8{Int64: *u.MonthlyLimitCents, Valid: true}
+	}
+	if u.Approval != nil {
+		p.Approval = pgtype.Text{String: *u.Approval, Valid: true}
+	}
+	r, err := s.q.UpdateAgentAllowance(ctx, s.pool, p)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Allowance{}, ErrNotFound
+	}
+	if err != nil {
+		return Allowance{}, err
+	}
+	a := allowanceRow(r, "")
+	a.SpentCents, err = s.allowanceSpent(ctx, r.ID, now)
+	return a, err
 }
 
 // RevokeAllowance ends an allowance; open handoffs it admitted are
@@ -274,4 +339,19 @@ func (s *Store) RefuseHold(ctx context.Context, sc HoldScope, id string, now tim
 		return Handoff{}, err
 	}
 	return s.openHandoff(ctx, r, handoffRow(r))
+}
+
+// AllowanceLimitError refuses a paid handoff that would take the
+// allowance past its monthly limit. Open paid handoffs count as spent
+// until they end.
+type AllowanceLimitError struct {
+	LimitCents, SpentCents, PriceCents int64
+	Skill                              string
+}
+
+func (e *AllowanceLimitError) Error() string {
+	if e.LimitCents == 0 {
+		return fmt.Sprintf("skill %q costs %d cents and this organization's allowance only covers free skills; an owner or admin can set a monthly limit with `gregale agent allowance update --monthly-limit`", e.Skill, e.PriceCents)
+	}
+	return fmt.Sprintf("skill %q costs %d cents; %d of the allowance's %d cents monthly limit is spent or reserved; an owner or admin can raise it with `gregale agent allowance update --monthly-limit`", e.Skill, e.PriceCents, e.SpentCents, e.LimitCents)
 }
