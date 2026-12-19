@@ -41,6 +41,11 @@ type PlatformTenantPlanRequest struct {
 	AICustomerDailyTokenLimit          *int64 `json:"ai_customer_daily_token_limit"`
 	AICustomerDailyCostLimitMillicents *int64 `json:"ai_customer_daily_cost_limit_millicents"`
 	AIMarkupBasisPoints                *int64 `json:"ai_markup_basis_points"`
+	// SelfServeRank offers the plan to tenants that change their own plan
+	// (ADR-20261219084814): null is not offered, 1-20 orders the offered
+	// plans (higher is bigger, unique in the account). Like the AI terms,
+	// null clears it on update and a missing key keeps it.
+	SelfServeRank *int `json:"self_serve_rank"`
 }
 
 // PlatformTenantPlanResponse is one tenant plan.
@@ -63,11 +68,13 @@ type PlatformTenantPlanResponse struct {
 	// the plan in every AI integration of the account and follow plan edits
 	// at once; a customer's own override on an integration wins over them.
 	// The markup is copied into the rate card an assignment creates.
-	AICustomerDailyTokenLimit          *int64    `json:"ai_customer_daily_token_limit,omitempty"`
-	AICustomerDailyCostLimitMillicents *int64    `json:"ai_customer_daily_cost_limit_millicents,omitempty"`
-	AIMarkupBasisPoints                *int64    `json:"ai_markup_basis_points,omitempty"`
-	CreatedAt                          time.Time `json:"created_at"`
-	UpdatedAt                          time.Time `json:"updated_at"`
+	AICustomerDailyTokenLimit          *int64 `json:"ai_customer_daily_token_limit,omitempty"`
+	AICustomerDailyCostLimitMillicents *int64 `json:"ai_customer_daily_cost_limit_millicents,omitempty"`
+	AIMarkupBasisPoints                *int64 `json:"ai_markup_basis_points,omitempty"`
+	// SelfServeRank offers the plan to tenants (ADR-20261219084814).
+	SelfServeRank *int      `json:"self_serve_rank,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // PlatformTenantPlanListResponse lists an account's tenant plans by name.
@@ -90,7 +97,10 @@ type PlatformTenantPlanAssignmentResponse struct {
 	PlanName      string    `json:"plan_name,omitempty"`
 	RateCardID    string    `json:"rate_card_id"`
 	EffectiveFrom time.Time `json:"effective_from"`
-	CreatedAt     time.Time `json:"created_at"`
+	// Source is who made it: owner, self_serve (the tenant) or scheduled (a
+	// tenant's downgrade falling due) (ADR-20261219084814 §2).
+	Source    string    `json:"source,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // PlatformTenantPlanAssignmentListResponse lists a tenant's assignments,

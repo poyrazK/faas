@@ -4720,6 +4720,7 @@ var cliCommands = []cliCommand{
 				{Name: "ai-daily-tokens", Short: "AI tokens each customer on the plan may use per UTC day in every AI integration, or none; follows plan edits at once, a customer's own AI limit wins", Value: "N|none"},
 				{Name: "ai-daily-cost-millicents", Short: "AI cost each customer on the plan may use per UTC day in every AI integration, or none; 100000 = 1.00 USD", Value: "N|none"},
 				{Name: "ai-markup-basis-points", Short: "AI gateway markup the assigned card bills (USD request plans); 2000 = 20%, or none", Value: "N|none"},
+				{Name: "self-serve-rank", Short: "offer the plan to tenants that change their own plan; 1-20, higher is bigger, or none", Value: "N|none"},
 			}, Examples: []string{"gregale api tenant plan create --name growth --currency EUR --price-millicents 20 --weight \"POST /generate=5\" --max-requests-per-minute 600 --max-requests-per-day 100000"}},
 			{Name: "plan-update", Short: "Change a tenant plan; omitted flags keep their value", Notes: []string{"Tenants get price and budget changes when the plan is assigned again; AI daily limits apply to them at once."}, Flags: []cliFlag{
 				{Name: "plan", Short: "plan to change", Value: "NAME", Req: true},
@@ -4739,6 +4740,7 @@ var cliCommands = []cliCommand{
 				{Name: "ai-daily-tokens", Short: "AI tokens each customer on the plan may use per UTC day in every AI integration, or none; follows plan edits at once, a customer's own AI limit wins", Value: "N|none"},
 				{Name: "ai-daily-cost-millicents", Short: "AI cost each customer on the plan may use per UTC day in every AI integration, or none; 100000 = 1.00 USD", Value: "N|none"},
 				{Name: "ai-markup-basis-points", Short: "AI gateway markup the assigned card bills (USD request plans); 2000 = 20%, or none", Value: "N|none"},
+				{Name: "self-serve-rank", Short: "offer the plan to tenants that change their own plan; 1-20, higher is bigger, or none", Value: "N|none"},
 			}},
 			{Name: "set-plan", Short: "Move a tenant onto a plan", Notes: []string{"Its rate card applies from the next minute, with free cards for its other priced units and its request budget at once."}, Flags: []cliFlag{
 				platformTenantIDFlag,
