@@ -52,7 +52,7 @@ type startRunner struct {
 
 func cmdStart(args []string) (code int) {
 	fs := newFlagSet("start", flag.ContinueOnError)
-	root := fs.String("source-root", "", "GitHub repository-relative FastAPI root")
+	root := fs.String("source-root", "", "GitHub repository-relative app directory")
 	name := fs.String("name", "", "new app slug for a non-interactive first deploy")
 	runID := fs.String("resume", "", "continue a reviewed first-deploy run")
 	yes := fs.Bool("yes", false, "apply the reviewed first-deploy run")

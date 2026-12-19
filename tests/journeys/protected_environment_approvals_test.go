@@ -17,7 +17,10 @@ import (
 // the owner's approval starts it. The owner deploys there directly from the
 // CLI login (amendment 3). The developer is the second account
 // (GREGALE_E2E_OTHER_TOKEN): a change requested with a key the owner minted
-// would be the owner's own, which the owner may not approve. Skips while
+// would be the owner's own, which the owner may not approve. Minting it is an
+// organization route, so that token must be the second account's sign-in key
+// (`gregale login`), not a key it minted (ADR-20261129100000 amendment 1).
+// Skips while
 // protected_environment_approvals is off for the account (the change routes
 // answer 404).
 func TestProtectedEnvironmentApprovals(t *testing.T) {
@@ -111,6 +114,12 @@ func TestProtectedEnvironmentApprovals(t *testing.T) {
 
 	s.step("developer_key", func(t *testing.T) {
 		res := tg.runAs(t, tg.otherToken, time.Minute, "org", "keys", "add", "--org", org, "--label", tg.slug("apr-dev"), "--role", "developer")
+		if res.exit != 0 && strings.Contains(res.problem(), "bound to another application or organization") {
+			// Only a sign-in key acts as the person in a company
+			// organization (ADR-20261129100000 amendment 1).
+			s.blocked = "developer_key"
+			t.Skip("GREGALE_E2E_OTHER_TOKEN must be the second account's sign-in key: run `gregale login --insecure-storage` as that account with a private HOME and use the token file it writes")
+		}
 		if res.exit != 0 {
 			t.Fatalf("developer could not mint an org key (exit %d): %s", res.exit, tg.redact(res.problem()))
 		}
