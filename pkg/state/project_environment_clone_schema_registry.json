@@ -5979,6 +5979,35 @@
     "kind": "operational"
   },
   {
+    "table": "data_api_mcp_environment_keys",
+    "columns": [
+      "app_id",
+      "environment_id",
+      "sealed_key",
+      "subject",
+      "read_only",
+      "agents_only_listed",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "data_api_mcp_environment_agent_scopes",
+    "columns": [
+      "app_id",
+      "environment_id",
+      "connection_id",
+      "name",
+      "relations",
+      "functions",
+      "subject",
+      "read_only",
+      "created_at",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "data_api_change_hook_reports",
     "columns": [
       "app_id",
@@ -18825,6 +18854,16 @@
       "environment_id",
       "manifest",
       "manifest_sha256",
+      "operation_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "project_environment_clone_value_transforms",
+    "columns": [
+      "app_id",
+      "created_at",
+      "diff_sha256",
       "operation_id"
     ],
     "kind": "operational"

@@ -4,12 +4,9 @@
 package apidserver_test
 
 import (
-	"encoding/json"
 	"errors"
-	"net/http"
 	"testing"
 
-	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -157,22 +154,42 @@ func TestPGDatabaseFullCloneCopiesSessionLogins(t *testing.T) {
 	}
 }
 
-// A login whose access a stage cannot copy is named at admission, as the
-// missing restore window is, instead of the generic conflict (ADR-590
-// amendment 2026-12-15).
-func TestPGDatabaseFullCloneNamesUnsupportedLogin(t *testing.T) {
+// Data API and Auth logins copy as session logins do: the stage gets its own
+// login of the same access on its restored copy (ADR-590 amendment
+// 2026-12-18). The value transform keeps the stage's keys and URLs its own.
+func TestPGDatabaseFullCloneCopiesDataAPIAndAuthLogins(t *testing.T) {
 	d := newDatabaseCloneFixture(t)
+	ctx := t.Context()
+	pool := *d.f.Pool()
 	web := (*d.f.Apps())[0]
-	if _, err := (*d.f.Pool()).Exec(t.Context(), `UPDATE managed_postgres_bindings SET access = 'data_api' WHERE app_id = $1 AND environment_key = 'DATABASE_URL'`, web.ID); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_bindings SET access = 'data_api' WHERE app_id = $1 AND environment_key = 'DATABASE_URL'`, web.ID); err != nil {
 		t.Fatal(err)
 	}
-	rec := d.admit("stage", "data-api")
-	var problem api.Problem
-	if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil || rec.Code != http.StatusConflict || len(problem.Errors) != 1 ||
-		problem.Errors[0].Field != "resource_coverage.managed_postgres_bindings.DATABASE_URL" || problem.Errors[0].Got != state.CloneBlockerPostgresAccessUnsupported {
-		t.Fatalf("refusal = %d %s, %v", rec.Code, rec.Body.String(), err)
+	if _, err := (*(*d.f.Srv()).ManagedPostgresBindings()).Create(ctx, managedpostgres.CreateBindingRequest{AccountID: d.acct.ID, DatabaseID: d.stageDatabase(web.ID, "production"),
+		AppID: web.ID, Scope: "production", EnvironmentKey: "AUTH_DATABASE_URL", Access: managedpostgres.CredentialAuth}); err != nil {
+		t.Fatal("auth binding: ", err)
 	}
-	if _, err := (*d.f.Store()).ProjectEnvironmentBySlug(t.Context(), d.acct.ID, d.project.ID, "stage"); !errors.Is(err, state.ErrNotFound) {
-		t.Fatalf("a refused clone created its target: %v", err)
+	op := d.admitted("stage", "data-api-auth")
+	current := d.step(op.OperationID)
+	for range 8 {
+		if current.Status == state.CloneOperationReady || current.Status == state.CloneOperationCompensated || current.ErrorCode != "" {
+			break
+		}
+		current = d.step(op.OperationID)
+	}
+	if current.Status != state.CloneOperationReady {
+		t.Fatalf("a clone with Data API and Auth logins must publish: %+v", current)
+	}
+	target := databaseResources(current)[0].TargetID
+	for key, want := range map[string]managedpostgres.CredentialAccess{"DATABASE_URL": managedpostgres.CredentialDataAPI, "AUTH_DATABASE_URL": managedpostgres.CredentialAuth} {
+		var database, access string
+		if err := pool.QueryRow(ctx, `SELECT b.database_id::text, b.access FROM app_secrets s
+			JOIN managed_postgres_bindings b ON b.id = s.managed_postgres_binding_id
+			WHERE s.app_id = $1 AND s.scope = 'stage' AND s.key = $2 AND b.state <> 'deleted'`, web.ID, key).Scan(&database, &access); err != nil {
+			t.Fatal("stage ", key, ": ", err)
+		}
+		if database != target || access != string(want) {
+			t.Fatalf("stage %s binds %s with %s access, want the restored copy %s with %s access", key, database, access, target, want)
+		}
 	}
 }

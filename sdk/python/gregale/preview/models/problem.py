@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.environment_change import EnvironmentChange
     from ..models.event_loss_promotion_report import EventLossPromotionReport
     from ..models.field_error import FieldError
+    from ..models.first_git_workload_candidate import FirstGitWorkloadCandidate
     from ..models.log_excerpt import LogExcerpt
     from ..models.mcp_tool_scan_finding import MCPToolScanFinding
     from ..models.project_promotion_backup_gate import ProjectPromotionBackupGate
@@ -73,6 +74,8 @@ class Problem:
     """Retained-event evidence and the gate decision for a production promotion."""
     active_operation_id: UUID | Unset = UNSET
     """The running project rollback identified by a project rollback start conflict."""
+    workload_candidates: list[FirstGitWorkloadCandidate] | Unset = UNSET
+    """Deployable roots found by a first Git deploy plan that needs a source_root. Re-plan with one."""
     run_budget: RunBudgetRefusal | Unset = UNSET
     """Budget limit that prevented admission and the current usage against it."""
     current_sequence: int | Unset = UNSET
@@ -255,6 +258,13 @@ class Problem:
         if not isinstance(self.active_operation_id, Unset):
             active_operation_id = str(self.active_operation_id)
 
+        workload_candidates: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.workload_candidates, Unset):
+            workload_candidates = []
+            for workload_candidates_item_data in self.workload_candidates:
+                workload_candidates_item = workload_candidates_item_data.to_dict()
+                workload_candidates.append(workload_candidates_item)
+
         run_budget: dict[str, Any] | Unset = UNSET
         if not isinstance(self.run_budget, Unset):
             run_budget = self.run_budget.to_dict()
@@ -431,6 +441,8 @@ class Problem:
             field_dict["event_loss_promotion"] = event_loss_promotion
         if active_operation_id is not UNSET:
             field_dict["active_operation_id"] = active_operation_id
+        if workload_candidates is not UNSET:
+            field_dict["workload_candidates"] = workload_candidates
         if run_budget is not UNSET:
             field_dict["run_budget"] = run_budget
         if current_sequence is not UNSET:
@@ -535,6 +547,7 @@ class Problem:
         from ..models.environment_change import EnvironmentChange
         from ..models.event_loss_promotion_report import EventLossPromotionReport
         from ..models.field_error import FieldError
+        from ..models.first_git_workload_candidate import FirstGitWorkloadCandidate
         from ..models.log_excerpt import LogExcerpt
         from ..models.mcp_tool_scan_finding import MCPToolScanFinding
         from ..models.project_promotion_backup_gate import ProjectPromotionBackupGate
@@ -588,6 +601,15 @@ class Problem:
             active_operation_id = UNSET
         else:
             active_operation_id = UUID(_active_operation_id)
+
+        _workload_candidates = d.pop("workload_candidates", UNSET)
+        workload_candidates: list[FirstGitWorkloadCandidate] | Unset = UNSET
+        if _workload_candidates is not UNSET:
+            workload_candidates = []
+            for workload_candidates_item_data in _workload_candidates:
+                workload_candidates_item = FirstGitWorkloadCandidate.from_dict(workload_candidates_item_data)
+
+                workload_candidates.append(workload_candidates_item)
 
         _run_budget = d.pop("run_budget", UNSET)
         run_budget: RunBudgetRefusal | Unset
@@ -794,6 +816,7 @@ class Problem:
             promotion_schema_check=promotion_schema_check,
             event_loss_promotion=event_loss_promotion,
             active_operation_id=active_operation_id,
+            workload_candidates=workload_candidates,
             run_budget=run_budget,
             current_sequence=current_sequence,
             agent_approval=agent_approval,

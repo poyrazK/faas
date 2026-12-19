@@ -87,6 +87,13 @@ func (l *Loop) recoverPrimeCandidate(ctx context.Context, deploymentID string, c
 	if err := json.Unmarshal(dep.StageState, &stage); err != nil {
 		return err
 	}
+	if stage.HostingVerificationPending() {
+		// A candidate under hosting verification is not a lost handoff
+		// (ADR-20261219120000): a no-snapshot activation retries its smoke
+		// for minutes with the deployment still snapshotting.
+		outcome = "hosting_verification"
+		return nil
+	}
 	if stage.Current != state.StageSnapshotPrepare || stage.CurrentStartedAt == nil || !stage.CurrentStartedAt.Before(cutoff) {
 		if stage.Current == state.StageSnapshotPrepare && stage.CurrentStartedAt != nil {
 			outcome = "grace"

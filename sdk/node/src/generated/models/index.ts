@@ -817,6 +817,7 @@ export type { DataAPIMCPAgentScope } from './DataAPIMCPAgentScope.js';
 export type { DataAPIMCPAgentScopeRequest } from './DataAPIMCPAgentScopeRequest.js';
 export type { DataAPIMCPAgentsModeRequest } from './DataAPIMCPAgentsModeRequest.js';
 export type { DataAPIMCPAgentsResponse } from './DataAPIMCPAgentsResponse.js';
+export type { DataAPIMCPEnvironment } from './DataAPIMCPEnvironment.js';
 export type { DataAPIMCPRequest } from './DataAPIMCPRequest.js';
 export type { DataAPIMCPResponse } from './DataAPIMCPResponse.js';
 export type { DataAPIMCPSettingsRequest } from './DataAPIMCPSettingsRequest.js';
@@ -1541,6 +1542,7 @@ export type { FirstGitProductionActivation } from './FirstGitProductionActivatio
 export type { FirstGitProductionStage } from './FirstGitProductionStage.js';
 export type { FirstGitProductionTracking } from './FirstGitProductionTracking.js';
 export type { FirstGitTrackingRequest } from './FirstGitTrackingRequest.js';
+export type { FirstGitWorkloadCandidate } from './FirstGitWorkloadCandidate.js';
 export type { FlagCondition } from './FlagCondition.js';
 export type { FlagDecision } from './FlagDecision.js';
 export type { FlagEdge } from './FlagEdge.js';
@@ -3512,6 +3514,7 @@ export type { ProjectEnvironmentBranchListResponse } from './ProjectEnvironmentB
 export type { ProjectEnvironmentBranchResponse } from './ProjectEnvironmentBranchResponse.js';
 export type { ProjectEnvironmentBranchSummary } from './ProjectEnvironmentBranchSummary.js';
 export type { ProjectEnvironmentBranchWorkload } from './ProjectEnvironmentBranchWorkload.js';
+export type { ProjectEnvironmentCloneErrorDetail } from './ProjectEnvironmentCloneErrorDetail.js';
 export type { ProjectEnvironmentCloneOperationResponse } from './ProjectEnvironmentCloneOperationResponse.js';
 export type { ProjectEnvironmentCloneResourceResponse } from './ProjectEnvironmentCloneResourceResponse.js';
 export type { ProjectEnvironmentCloneResponse } from './ProjectEnvironmentCloneResponse.js';

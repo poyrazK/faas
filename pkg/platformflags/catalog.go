@@ -166,6 +166,9 @@ const (
 	// GitHub repository no installation of the account sees
 	// (ADR-20261126164847).
 	PublicSourceDeploys = "public_source_deploys"
+	// FirstGitFrameworks lets first Git deploy plan every inferred HTTP
+	// server framework, not only FastAPI (ADR-20261218222848).
+	FirstGitFrameworks = "first_git_frameworks"
 	// OneClickStarters lets the console deploy a starter that needs no setup
 	// from the archive the CLI uploads (ADR-20261206162856).
 	OneClickStarters = "one_click_starters"
@@ -848,6 +851,17 @@ var catalog = []Spec{
 			"through githubd's public-read path, pinned to one commit and with no push-to-deploy binding. Decided by account and plan. " +
 			"Off, apid answers such a repository with the installation refusal it always gave.",
 		ADR:        "ADR-20261126164847",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   FirstGitFrameworks,
+		Label: "First Git deploy frameworks",
+		Description: "Let first Git deploy (start, resume and promote from a GitHub repository or pull request) plan every HTTP server " +
+			"framework whose start command is inferred: FastAPI, Django, Flask, Express, Hono, Fastify, NestJS, Node and Go. " +
+			"Off, it plans FastAPI workloads only, as before.",
+		ADR:        "ADR-20261218222848",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",

@@ -122,4 +122,10 @@ Environment="FAAS_AGENT_EGRESS_SLICE={{ faas_agent_egress_node_slice }}"
 # before it boots.
 Environment="FAAS_AGENT_EGRESS_PROXY_URL={{ faas_agent_egress_proxy_url }}"
 {% endif %}
+{% if (faas_agent_egress_gateway | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
+# ADR-20261117185346 §3: sandbox sessions with egress leave through the agent
+# gateway (egress.agent_gateway.sessions); this takes precedence over
+# FAAS_SANDBOX_WEB_NODE_EGRESS.
+Environment="FAAS_AGENT_EGRESS_GATEWAY=1"
+{% endif %}
 {% endif %}

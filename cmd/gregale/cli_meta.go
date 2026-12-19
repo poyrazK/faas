@@ -640,7 +640,7 @@ var cliCommands = []cliCommand{
 		Positionals: []string{"[path]"},
 		Examples:    []string{"gregale start", "gregale start ./my-api", "gregale start https://github.com/acme/api", "gregale start https://github.com/acme/api/pull/42 --source-root api", "gregale --non-interactive --json start ./my-api --name my-api", "gregale --non-interactive --json start --resume RUN_ID --yes"},
 		Flags: []cliFlag{
-			{Name: "source-root", Value: "DIR", Short: "FastAPI directory within the GitHub repository"},
+			{Name: "source-root", Value: "DIR", Short: "App directory within the GitHub repository"},
 			{Name: "name", Value: "SLUG", Short: "review a new app from one unlinked HTTP source directory"},
 			{Name: "resume", Value: "RUN_ID", Short: "continue the reviewed first deploy"},
 			{Name: "yes", Bool: true, Short: "apply the reviewed run or retry its unchanged submission"},
@@ -5708,7 +5708,7 @@ var cliCommands = []cliCommand{
 		// Prod hunt r107: code runs come first; image runs are off on some
 		// installations.
 		Examples: []string{
-			"gregale run --runtime python313 --source 'print(42)'",
+			"gregale run --runtime python313 --source 'def main(input, context): return 42'",
 			"gregale run --runtime node22 --file ./script.js",
 			"gregale run --image alpine echo hello",
 			"gregale run --image python:3.12-slim -e MODE=batch python -c 'print(42)'",
