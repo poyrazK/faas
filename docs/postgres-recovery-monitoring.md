@@ -26,6 +26,8 @@ gregale postgres drill schedule disable orders
 
 `status --json` includes `next_due_at`, `last_run_id` and `last_success`,
 the latest passing check from a manual or scheduled drill.
+To add row checks or change an active schedule, see
+[Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md).
 
 ## Get an email when recovery needs attention
 
@@ -88,7 +90,9 @@ gregale postgres drill check orders --max-age 7d
 
 It exits 1 unless the latest drill for the current data passed within the
 limit. Run it as a CI step before a release that changes the schema. See
-[Run restore drills](postgres-restore-drills.md#gate-ci-on-a-fresh-drill).
+[Run restore drills](postgres-restore-drills.md#gate-ci-on-a-fresh-drill). To
+gate a release on every database it requires, use a
+[reviewed policy](postgres-restore-drill-schedules.md#check-every-database-required-by-a-release).
 
 ## Permissions
 
