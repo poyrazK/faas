@@ -304,3 +304,36 @@ A schedd charging sessions on a peer node uses the published charges, if `vm_cha
 - **Rollback.** An older vmmd does not look in the slice. Before rolling vmmd back past this release, turn the switch off and let the sessions in the slice end.
 - **Flat tenant cgroups.** With them on, the switch has no effect: the slice would compete with per-VM weights (`ram_mb / 16`, thousands on a full host), and both its weights would need resizing first.
 - `TestSandboxSliceWeightsMatchAPI` keeps the unit's `CPUWeight=2` and the role's plan sub-slice default equal to the `pkg/api` constants.
+
+## Amendment 3 (2026-12-20): reclaim only above a watermark
+
+**Finding.** §5.2 left "compress only above `SandboxCompressWatermarkPercent`" as a later step, and #8481 squeezes and compresses on every sandbox freeze. Production (bhs-3, 13 h, 21 sessions, 2026-12-20) paid that on a node whose tenant memory was 97% free: 2 GB sessions hit the 3 s squeeze cap and then spent 1.5–2.0 s in `memory.reclaim`.
+
+Measured on the test host (`TestMetalSandboxFreezeReclaimBench`, Firecracker 1.17, guest kernel 6.18.54, zswap zstd, memory-only swap; a nested KVM guest shared with other work, so modes were interleaved and only the comparison holds; n=5, median (min–max)):
+
+| | pause only | squeeze + reclaim |
+|---|---|---|
+| 1 GB session: freeze | 2 ms (2–3) | 2698 ms (2453–3104) |
+| host CPU per freeze | 1 ms | 2311 ms (2166–2822) |
+| charge after | 430 MB | 18 MB |
+| first request after thaw | 3 ms (2–4) | 119 ms (105–133) |
+| re-read of the workspace after thaw | 3 ms (3–4) | 645 ms (599–667) |
+| guest CPU for the thaw | 55 ms | 702 ms |
+| 2 GB session: freeze | 2 ms (2–5) | 3383 ms (2759–3491) |
+| charge after | 495 MB | 18 MB |
+| first request after thaw | 5 ms (3–8) | 123 ms (111–201) |
+
+Reclaiming anon pages only (`swappiness=200`), to keep the drive's host page cache, was no better: 1 GB 986 ms (714–3115), 2 GB 2653 ms (2000–3055). The time is compression, not page cache.
+
+**Decision.** `FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT` (vmmd; group_vars `vmmd_sandbox_reclaim_watermark_percent`, 0..`api.SandboxReclaimWatermarkPercentMax` = 80). With it above 0, vmmd squeezes and compresses sessions only while `faas-tenant.slice`'s charged memory (anon + shmem + file_mapped + zswap from its `memory.stat`, §4's charge for the whole slice) is at least that percent of the node's admission ceiling.
+- Below the watermark a freeze only pauses the guest, and running sessions are not squeezed every `SandboxRunningSqueezeSec`.
+- A session frozen below the watermark is remembered. Each session's squeeze tick checks the watermark, and once the node is above it the session is compressed where it sits, still frozen (`Manager.CompressFrozen`; a session that thawed meanwhile is left alone).
+- The slice's `memory.stat` unreadable, or no admission ceiling, reclaims as before.
+- 0 keeps #8481's behaviour: reclaim on every freeze. It is the default in code and in group_vars; 60 (`SandboxCompressWatermarkPercent` in §5.2's table) is the proposed value and setting it is the owner's call.
+
+**What it costs.** Below the watermark a frozen session is charged its working size (430–495 MB above, against 18 MB), so the node reaches the watermark with fewer sessions. From there each idle session is compressed within one squeeze tick (`SandboxRunningSqueezeSec`, 120 s). The 90% stop for new sessions (§4) and the pressure pause above `SandboxPressurePauseWatermarkPercent` are unchanged; the cap at 80 keeps the reclaim ahead of both.
+
+**Rejected (amendment 3).**
+- A lower squeeze target (host-backed pages instead of `MemAvailable`): the squeeze is 0.3–0.6 s of the 2.7–3.4 s; the compression is the rest.
+- Anon-only reclaim: measured above, no gain.
+- Compressing in the background right after every freeze: the same CPU, spent on a node with nothing to gain from it.

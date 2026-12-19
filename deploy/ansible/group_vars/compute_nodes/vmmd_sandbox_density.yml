@@ -16,6 +16,17 @@
 # false renders 0, so turning it off takes effect at the next vmmd start.
 vmmd_sandbox_freeze_reclaim: true
 
+# vmmd_sandbox_reclaim_watermark_percent (ADR-20261205174347 amendment 3):
+# with the reclaim on, vmmd squeezes and compresses sessions only while the
+# tenant slice's charged memory is at least this percent of the node's
+# admission ceiling. Below it a freeze only pauses (2 ms against 2.7-3.4 s
+# and ~2.5 s of host CPU on the test host, and the first request after the
+# thaw answers in 3-5 ms against ~120 ms); sessions frozen meanwhile are
+# compressed once the node rises above it. 0 reclaims on every freeze, as
+# before. At most 80 (api.SandboxReclaimWatermarkPercentMax). 60 is the
+# value amendment 3 proposes; setting it is the owner's call.
+vmmd_sandbox_reclaim_watermark_percent: 0
+
 # vmmd_sandbox_cpu_slice (ADR-20261205174347 amendment 2): vmmd launches
 # sandbox session VMs in faas-tenant-sandbox.slice (cpu.weight 2 against 16
 # for each plan sub-slice, raised to 16 while a session starts), so a busy
