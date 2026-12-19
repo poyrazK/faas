@@ -299,6 +299,7 @@ const (
 	AgentContextEventChange  = "context_change"
 	AgentContextEventInject  = "inject"
 	AgentContextEventOutcome = "outcome"
+	AgentContextEventNeed    = "need"
 )
 
 // AgentContextRunDetail is a run's timeline: turns, events, outcome and the
@@ -377,4 +378,140 @@ type AgentContextBindingList struct {
 // AgentContextRefString spells name@N, or name@live for version 0.
 func AgentContextRefString(name string, version int) string {
 	return name + "@" + AgentContextVersionRef(version)
+}
+
+// Need statuses (ADR-20261218233807 §6).
+const (
+	AgentContextNeedOpen             = "open"
+	AgentContextNeedAnsweredBySearch = "answered_by_search"
+	AgentContextNeedAnswered         = "answered"
+	AgentContextNeedDismissed        = "dismissed"
+)
+
+// AgentContextNeedRequest is an agent saying what its context lacks.
+type AgentContextNeedRequest struct {
+	Topic    string `json:"topic"`
+	Question string `json:"question"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// AgentContextNeed is one recorded need. Hits are the run's resolution's
+// search hits for the topic; the need is answered_by_search when one of
+// its files holds every topic word.
+type AgentContextNeed struct {
+	ID           string                  `json:"id"`
+	RunKey       string                  `json:"run_key"`
+	Topic        string                  `json:"topic"`
+	TopicKey     string                  `json:"topic_key"`
+	Question     string                  `json:"question"`
+	Reason       string                  `json:"reason,omitempty"`
+	Status       string                  `json:"status"`
+	ResolutionID string                  `json:"resolution_id,omitempty"`
+	Hits         []AgentContextSearchHit `json:"hits,omitempty"`
+	Answer       *AgentContextNeedAnswer `json:"answer,omitempty"`
+	CreatedAt    time.Time               `json:"created_at"`
+}
+
+// AgentContextNeedAnswer is where an owner's answer went: a draft version
+// of a package, never live without a promote.
+type AgentContextNeedAnswer struct {
+	Context    string    `json:"context"`
+	Path       string    `json:"path"`
+	AnsweredAt time.Time `json:"answered_at"`
+}
+
+// AgentContextNeedGroup is the needs of one normalized topic.
+type AgentContextNeedGroup struct {
+	TopicKey  string    `json:"topic_key"`
+	Topic     string    `json:"topic"`
+	Status    string    `json:"status"`
+	Count     int       `json:"count"`
+	Runs      int       `json:"runs"`
+	Questions []string  `json:"questions"`
+	FirstAt   time.Time `json:"first_at"`
+	LastAt    time.Time `json:"last_at"`
+	// Context and Path name the draft an answered group went into.
+	Context string `json:"context,omitempty"`
+	Path    string `json:"path,omitempty"`
+}
+
+// AgentContextNeedGroupList answers GET /v1/agent-context-needs.
+type AgentContextNeedGroupList struct {
+	Groups []AgentContextNeedGroup `json:"groups"`
+}
+
+// AgentContextNeedAnswerRequest answers every open need of a topic by
+// adding the answer to path in a draft version of package context.
+type AgentContextNeedAnswerRequest struct {
+	Topic   string `json:"topic"`
+	Context string `json:"context"`
+	Path    string `json:"path"`
+	Answer  string `json:"answer"`
+}
+
+// AgentContextNeedAnswerResult answers an answer: the draft version and
+// how many needs it closed.
+type AgentContextNeedAnswerResult struct {
+	Version  AgentContextVersion `json:"version"`
+	Answered int                 `json:"answered"`
+}
+
+// AgentContextNeedDismissRequest dismisses every open need of a topic.
+type AgentContextNeedDismissRequest struct {
+	Topic string `json:"topic"`
+}
+
+// AgentContextNeedDismissResult says how many needs were dismissed.
+type AgentContextNeedDismissResult struct {
+	Dismissed int `json:"dismissed"`
+}
+
+// Proposal statuses (ADR-20261218233807 §8): drafting while a model writes
+// the edit, ready once the draft version exists.
+const (
+	AgentContextProposalDrafting  = "drafting"
+	AgentContextProposalReady     = "ready"
+	AgentContextProposalFailed    = "failed"
+	AgentContextProposalPromoted  = "promoted"
+	AgentContextProposalDiscarded = "discarded"
+)
+
+// AgentContextCorrectionsPath is where a correction goes without a path.
+const AgentContextCorrectionsPath = "instructions/corrections.md"
+
+// AgentContextProposalRequest proposes a correction to a package's live
+// version. DraftWith names one of the account's AI integrations and its
+// model, to draft the edit as a unified diff.
+type AgentContextProposalRequest struct {
+	Run        string `json:"run,omitempty"`
+	Correction string `json:"correction"`
+	Path       string `json:"path,omitempty"`
+	DraftWith  string `json:"draft_with,omitempty"`
+	Model      string `json:"model,omitempty"`
+}
+
+// AgentContextProposal is a proposed draft version.
+type AgentContextProposal struct {
+	ID          string    `json:"id"`
+	Package     string    `json:"package"`
+	BaseVersion int       `json:"base_version"`
+	Version     *int      `json:"version,omitempty"`
+	Status      string    `json:"status"`
+	RunKey      string    `json:"run_key,omitempty"`
+	Correction  string    `json:"correction"`
+	Path        string    `json:"path,omitempty"`
+	DraftWith   string    `json:"draft_with,omitempty"`
+	Model       string    `json:"model,omitempty"`
+	ErrorCode   string    `json:"error_code,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	// BaseRuns counts the runs that used the base version; BaseRunKeys
+	// are the most recent, for evaluate (§7).
+	BaseRuns    int      `json:"base_runs"`
+	BaseRunKeys []string `json:"base_run_keys,omitempty"`
+}
+
+// AgentContextProposalList answers GET …/proposals.
+type AgentContextProposalList struct {
+	Proposals []AgentContextProposal `json:"proposals"`
 }

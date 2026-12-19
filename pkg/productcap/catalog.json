@@ -81,6 +81,7 @@
       "parent": "agents",
       "routes": [
         "/v1/agent-context-bindings",
+        "/v1/agent-context-needs",
         "/v1/agent-context-resolutions",
         "/v1/agent-context-runs",
         "/v1/agent-contexts"

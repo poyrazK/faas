@@ -14073,6 +14073,31 @@ const (
 	AgentContextInjectMaxBytes     = 128 << 10
 	AgentContextInjectCacheSeconds = 15
 	AgentContextInjectCacheEntries = 1024
+	// Needs and proposals (ADR-20261218233807 §6, §8). A run records at most
+	// AgentContextNeedsPerRunMax needs and an account holds at most
+	// AgentContextOpenNeedsMax open ones; needs are kept
+	// AgentContextNeedRetentionDays. An answer or correction is at most
+	// AgentContextAnswerMaxBytes; an account has at most
+	// AgentContextProposalsPendingMax proposals still drafting.
+	AgentContextNeedTopicMaxLen     = 120
+	AgentContextNeedQuestionMaxLen  = 2000
+	AgentContextNeedReasonMaxLen    = 1000
+	AgentContextNeedHitsMax         = 5
+	AgentContextNeedsPerRunMax      = 50
+	AgentContextOpenNeedsMax        = 1000
+	AgentContextNeedRetentionDays   = 90
+	AgentContextNeedGroupsMax       = 200
+	AgentContextAnswerMaxBytes      = 16 << 10
+	AgentContextProposalsListMax    = 100
+	AgentContextProposalsPendingMax = 20
+	AgentContextProposalRunsShown   = 20
+	// draft_with (§8): the most live-file text sent to the drafting model,
+	// its output cap, the call's timeout, and how long a claimed draft may
+	// run before another worker may take it.
+	AgentContextDraftInputMaxBytes      = 96 << 10
+	AgentContextDraftOutputMaxTokens    = 8192
+	AgentContextDraftCallTimeoutSeconds = 120
+	AgentContextDraftLeaseSeconds       = 300
 
 	// Hosted pull queue tools (ADR-20261214193800). Bound parked claims,
 	// replay storage and the escaped JSON carried by one RAP result.

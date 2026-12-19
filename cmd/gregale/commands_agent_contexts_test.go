@@ -93,6 +93,30 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(api.AgentContextBinding{App: "web", IntegrationID: "int-1", Context: req.Context, Inject: req.Inject, PinnedTokens: 9})
 		case "DELETE /v1/agent-context-bindings/web/int-1":
 			w.WriteHeader(http.StatusNoContent)
+		case "GET /v1/agent-context-needs":
+			f.query = r.URL.RawQuery
+			_ = json.NewEncoder(w).Encode(api.AgentContextNeedGroupList{Groups: []api.AgentContextNeedGroup{{TopicKey: "shipping", Topic: "Shipping",
+				Status: "open", Count: 3, Runs: 2, Questions: []string{"Where do you ship?"}}}})
+		case "POST /v1/agent-context-needs/answer":
+			var req api.AgentContextNeedAnswerRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.query = req.Topic + "|" + req.Context + "|" + req.Path + "|" + req.Answer
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(api.AgentContextNeedAnswerResult{Answered: 3, Version: api.AgentContextVersion{Package: req.Context, Version: 4}})
+		case "POST /v1/agent-context-needs/dismiss":
+			_ = json.NewEncoder(w).Encode(api.AgentContextNeedDismissResult{Dismissed: 1})
+		case "POST /v1/agent-contexts/frontend/proposals":
+			var req api.AgentContextProposalRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.query = req.Run + "|" + req.Correction + "|" + req.DraftWith + "|" + req.Model
+			v := 5
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(api.AgentContextProposal{ID: "p-1", Package: "frontend", BaseVersion: 4, Version: &v, Status: "ready"})
+		case "GET /v1/agent-contexts/frontend/proposals":
+			_ = json.NewEncoder(w).Encode(api.AgentContextProposalList{Proposals: []api.AgentContextProposal{{ID: "p-1", Status: "ready", BaseVersion: 4, Correction: "Never use alert()."}}})
+		case "POST /v1/agent-contexts/frontend/proposals/p-1/promote":
+			v := 5
+			_ = json.NewEncoder(w).Encode(api.AgentContextProposal{ID: "p-1", Package: "frontend", BaseVersion: 4, Version: &v, Status: "promoted"})
 		case "GET /v1/agent-context-bindings":
 			_ = json.NewEncoder(w).Encode(api.AgentContextBindingList{Bindings: []api.AgentContextBinding{{App: "web", IntegrationName: "openai", Context: "frontend@live", Inject: "pinned"}}})
 		default:
@@ -214,5 +238,40 @@ func TestAgentContextBindings(t *testing.T) {
 	}
 	if code, out := runAgentContextCLI(t, srv, "agent", "context", "unbind", "--app", "web", "--integration", "int-1"); code != 0 || !strings.Contains(out, "no longer injects") {
 		t.Fatalf("unbind: %d %q", code, out)
+	}
+}
+
+func TestAgentContextNeedsAndProposals(t *testing.T) {
+	f := &fakeAgentContextAPI{}
+	srv := f.serve(t)
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "needs", "--status", "all"); code != 0 || f.query != "status=all" ||
+		!strings.Contains(out, "Shipping") || !strings.Contains(out, "Where do you ship?") {
+		t.Fatalf("needs list: %d %q (%q)", code, out, f.query)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "needs", "answer", "shipping", "--context", "support", "--path", "k/s.md", "--answer", "US only"); code != 0 ||
+		f.query != "shipping|support|k/s.md|US only" || !strings.Contains(out, "version 4 (not live)") {
+		t.Fatalf("needs answer: %d %q (%q)", code, out, f.query)
+	}
+	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "needs", "answer", "shipping", "--context", "support", "--path", "k/s.md"); code != 1 {
+		t.Fatalf("answer without text = %d", code)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "needs", "dismiss", "warranty"); code != 0 || !strings.Contains(out, "Dismissed 1") {
+		t.Fatalf("needs dismiss: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "propose", "frontend", "--run", "task-1", "--correction", "Never use alert()."); code != 0 ||
+		f.query != "task-1|Never use alert().||" || !strings.Contains(out, "draft frontend@5") {
+		t.Fatalf("propose: %d %q (%q)", code, out, f.query)
+	}
+	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "propose", "frontend", "--correction", "x", "--draft-with", "int-1"); code != 1 {
+		t.Fatalf("draft-with without model = %d", code)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "proposals", "list", "frontend"); code != 0 || !strings.Contains(out, "p-1") {
+		t.Fatalf("proposals list: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "proposals", "promote", "frontend", "p-1"); code != 0 || !strings.Contains(out, "promoted") {
+		t.Fatalf("proposals promote: %d %q", code, out)
+	}
+	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "proposals", "bogus", "frontend", "p-1"); code != 1 {
+		t.Fatalf("unknown proposals action = %d", code)
 	}
 }

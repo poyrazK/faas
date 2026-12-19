@@ -114,7 +114,7 @@ CREATE TABLE agent_context_run_events (
     run_id        uuid NOT NULL REFERENCES agent_context_runs(id) ON DELETE CASCADE,
     seq           integer NOT NULL CHECK (seq >= 1),
     created_at    timestamptz NOT NULL DEFAULT now(),
-    kind          text NOT NULL CHECK (kind IN ('read', 'index', 'search', 'pin', 'context_change', 'inject', 'outcome')),
+    kind          text NOT NULL CHECK (kind IN ('read', 'index', 'search', 'pin', 'context_change', 'inject', 'outcome', 'need')),
     resolution_id uuid,
     package       text NOT NULL DEFAULT '' CHECK (octet_length(package) <= 64),
     version       integer NOT NULL DEFAULT 0 CHECK (version >= 0),
@@ -160,4 +160,42 @@ CREATE TABLE agent_context_bindings (
     created_at     timestamptz NOT NULL DEFAULT now(),
     updated_at     timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (app_id, integration_id)
+);
+
+CREATE TABLE agent_context_needs (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id      uuid NOT NULL,
+    run_id          uuid,
+    run_key         text NOT NULL,
+    resolution_id   uuid,
+    topic           text NOT NULL,
+    topic_key       text NOT NULL,
+    question        text NOT NULL,
+    reason          text NOT NULL DEFAULT '',
+    status          text NOT NULL,
+    hits            jsonb NOT NULL DEFAULT '[]',
+    answer_package  text NOT NULL DEFAULT '',
+    answer_version  integer NOT NULL DEFAULT 0,
+    answer_path     text NOT NULL DEFAULT '',
+    answered_at     timestamptz,
+    created_at      timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE agent_context_proposals (
+    id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id         uuid NOT NULL,
+    package_id         uuid NOT NULL,
+    base_version       integer NOT NULL,
+    version            integer,
+    status             text NOT NULL,
+    run_key            text NOT NULL DEFAULT '',
+    correction         text NOT NULL,
+    path               text NOT NULL DEFAULT '',
+    draft_with         uuid,
+    model              text NOT NULL DEFAULT '',
+    draft_diff         text NOT NULL DEFAULT '',
+    error_code         text NOT NULL DEFAULT '',
+    claimed_until      timestamptz,
+    created_at         timestamptz NOT NULL DEFAULT now(),
+    updated_at         timestamptz NOT NULL DEFAULT now()
 );

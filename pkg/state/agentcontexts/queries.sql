@@ -254,3 +254,103 @@ SELECT app.slug, binding.integration_id, integration.name AS integration_name, b
 
 -- name: DeleteBindingsForPackage :exec
 DELETE FROM agent_context_bindings WHERE account_id = sqlc.arg(account_id) AND package = sqlc.arg(package);
+
+-- name: CountRunNeeds :one
+SELECT count(*)::int FROM agent_context_needs WHERE account_id = @account_id AND run_key = @run_key;
+
+-- name: CountOpenNeeds :one
+SELECT count(*)::int FROM agent_context_needs WHERE account_id = @account_id AND status = 'open';
+
+-- name: InsertNeed :one
+INSERT INTO agent_context_needs (account_id, run_id, run_key, resolution_id, topic, topic_key, question, reason, status, hits)
+VALUES (@account_id, @run_id, @run_key, sqlc.narg(resolution_id), @topic, @topic_key, @question, @reason, @status, @hits)
+RETURNING id, created_at;
+
+-- name: NeedGroups :many
+SELECT topic_key, status,
+  (array_agg(topic ORDER BY created_at DESC))[1]::text AS topic,
+  count(*)::int AS needs,
+  count(DISTINCT run_key)::int AS runs,
+  (array_agg(question ORDER BY created_at DESC))[1:3]::text[] AS questions,
+  min(created_at)::timestamptz AS first_at,
+  max(created_at)::timestamptz AS last_at,
+  max(answer_package)::text AS answer_package,
+  max(answer_version)::int AS answer_version,
+  max(answer_path)::text AS answer_path
+FROM agent_context_needs
+WHERE account_id = @account_id AND (@all_statuses::boolean OR status = @status)
+GROUP BY topic_key, status
+ORDER BY count(*) DESC, max(created_at) DESC
+LIMIT @lim;
+
+-- name: AnswerNeeds :execrows
+UPDATE agent_context_needs
+SET status = 'answered', answer_package = @answer_package, answer_version = @answer_version,
+    answer_path = @answer_path, answered_at = now()
+WHERE account_id = @account_id AND topic_key = @topic_key AND status = 'open';
+
+-- name: DismissNeeds :execrows
+UPDATE agent_context_needs SET status = 'dismissed'
+WHERE account_id = @account_id AND topic_key = @topic_key AND status = 'open';
+
+-- name: SweepNeeds :execrows
+DELETE FROM agent_context_needs WHERE id IN (
+  SELECT n.id FROM agent_context_needs n WHERE n.created_at < @cutoff::timestamptz ORDER BY n.created_at LIMIT @batch FOR UPDATE SKIP LOCKED);
+
+-- name: VersionBodies :many
+-- Every file of one version with its bytes, in path order.
+SELECT f.path, b.body
+FROM agent_context_version_files f
+JOIN agent_context_blobs b ON b.account_id = f.account_id AND b.sha256 = f.sha256
+WHERE f.package_id = @package_id AND f.version = @version
+ORDER BY f.path;
+
+-- name: CountPendingProposals :one
+SELECT count(*)::int FROM agent_context_proposals WHERE account_id = @account_id AND status IN ('drafting', 'drafted');
+
+-- name: InsertProposal :one
+INSERT INTO agent_context_proposals (account_id, package_id, base_version, version, status, run_key, correction, path, draft_with, model)
+VALUES (@account_id, @package_id, @base_version, sqlc.narg(version), @status, @run_key, @correction, @path, sqlc.narg(draft_with), @model)
+RETURNING *;
+
+-- name: GetProposal :one
+SELECT * FROM agent_context_proposals WHERE id = @id AND package_id = @package_id;
+
+-- name: ListProposals :many
+SELECT * FROM agent_context_proposals WHERE package_id = @package_id ORDER BY created_at DESC LIMIT @lim;
+
+-- name: SetProposalStatus :one
+UPDATE agent_context_proposals
+SET status = @status, version = coalesce(sqlc.narg(version), version), error_code = @error_code, updated_at = now()
+WHERE id = @id RETURNING *;
+
+-- name: BaseRuns :many
+-- The runs that used one package version, most recent first.
+SELECT r.run_key, count(*) OVER ()::int AS total
+FROM agent_context_runs r
+JOIN agent_context_resolutions res ON res.id = r.resolution_id
+WHERE r.account_id = @account_id AND res.root_package_id = @package_id AND res.root_version = @version
+ORDER BY r.last_at DESC
+LIMIT @lim;
+
+-- name: DraftedProposals :many
+-- Proposals whose draft_with diff is in, oldest first, for apid to turn
+-- into versions.
+SELECT p.*, pkg.name AS package_name
+FROM agent_context_proposals p JOIN agent_context_packages pkg ON pkg.id = p.package_id
+WHERE p.status = 'drafted'
+ORDER BY p.created_at LIMIT @lim
+FOR UPDATE OF p SKIP LOCKED;
+
+-- name: IntegrationIsAI :one
+SELECT EXISTS (SELECT 1 FROM outbound_integrations
+  WHERE id = @id AND account_id = @account_id AND ai_provider IS NOT NULL AND ai_provider <> '')::boolean;
+
+-- name: AccountPlan :one
+SELECT plan FROM accounts WHERE id = @id;
+
+-- name: FinishDraft :exec
+-- Only a proposal still drafted takes the result; a discard wins.
+UPDATE agent_context_proposals
+SET status = @status, version = sqlc.narg(version), error_code = @error_code, draft_diff = '', updated_at = now()
+WHERE id = @id AND status = 'drafted';

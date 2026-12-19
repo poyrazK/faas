@@ -436,12 +436,31 @@ type AgentConnectionPause struct {
 	NotifiedAt  pgtype.Timestamptz
 }
 
+// ADR-20261218233807 §3 the context an AI binding injects (version 0 is live); apid writes, outboundd reads.
+type AgentContextBinding struct {
+	AppID         pgtype.UUID
+	IntegrationID pgtype.UUID
+	AccountID     pgtype.UUID
+	Package       string
+	Version       int32
+	Inject        string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 // ADR-20261218233807 §1 content-addressed package file bytes per account; plain text, never sealed; apid only.
 type AgentContextBlob struct {
 	AccountID pgtype.UUID
 	Sha256    string
 	Body      []byte
 	Size      int32
+	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.
+type AgentContextDigestKey struct {
+	AccountID pgtype.UUID
+	Key       []byte
 	CreatedAt pgtype.Timestamptz
 }
 
@@ -480,6 +499,59 @@ type AgentContextResolution struct {
 	RootVersion   int32
 	Body          []byte
 	CreatedAt     pgtype.Timestamptz
+}
+
+type AgentContextRun struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	RunKey            string
+	Source            string
+	ResolutionID      pgtype.UUID
+	TurnCount         int32
+	EventCount        int32
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	CostMillicents    int64
+	ContextChanges    int32
+	CreatedAt         pgtype.Timestamptz
+	LastAt            pgtype.Timestamptz
+}
+
+type AgentContextRunEvent struct {
+	RunID        pgtype.UUID
+	Seq          int32
+	CreatedAt    pgtype.Timestamptz
+	Kind         string
+	ResolutionID pgtype.UUID
+	Package      string
+	Version      int32
+	Path         string
+}
+
+type AgentContextRunOutcome struct {
+	RunID      pgtype.UUID
+	Result     string
+	Score      pgtype.Float8
+	Note       string
+	RecordedAt pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §5 one model call of a context run: sizes, token shares and keyed digests, never text; outboundd only.
+type AgentContextTurn struct {
+	RunID             pgtype.UUID
+	N                 int32
+	CreatedAt         pgtype.Timestamptz
+	IntegrationID     pgtype.UUID
+	CallID            string
+	Model             string
+	UsageKnown        bool
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	CostMillicents    int64
+	ContentKept       bool
+	Segments          []byte
 }
 
 type AgentContextVersionFile struct {

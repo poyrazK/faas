@@ -60,6 +60,8 @@ type Hit struct {
 	Line    int    `json:"line"`
 	Text    string `json:"text"`
 	Matched int    `json:"matched_terms"`
+	// AllTerms reports that the hit's file holds every query term.
+	AllTerms bool `json:"-"`
 }
 
 // Doc is a file's path and text, as search reads it.
@@ -128,6 +130,7 @@ func Search(query string, docs []Doc, limit int) ([]Hit, error) {
 	out := make([]Hit, len(hits))
 	for i, h := range hits {
 		out[i] = h.Hit
+		out[i].AllTerms = h.all
 	}
 	return out, nil
 }

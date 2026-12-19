@@ -334,6 +334,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	go batchWorker.Run(ctx)
 	evaluationWorker := &outbound.AIEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go evaluationWorker.Run(ctx)
+	// ADR-20261218233807 §8: proposals that ask a model to draft the edit.
+	draftWorker := &outbound.AgentContextDraftWorker{Store: backend, Handler: handler, Log: log}
+	go draftWorker.Run(ctx)
 	promptEvaluationWorker := &outbound.AIPromptEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go promptEvaluationWorker.Run(ctx)
 	// ADR 20261021171712: sampled calls are scored by the integration's

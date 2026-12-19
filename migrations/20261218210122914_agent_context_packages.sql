@@ -4,8 +4,9 @@
 -- a package, its immutable numbered versions, each version's files, the
 -- account's content-addressed file bytes (deduplicated across versions and
 -- packages), and resolutions pinned to exact versions; then context runs
--- (§4–5, below), and the context an AI binding injects (§3). New tables
--- only, so older binaries keep working while this lands.
+-- (§4–5, below), the context an AI binding injects (§3), and needs and
+-- proposals (§6, §8). New tables only, so older binaries keep working
+-- while this lands.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
@@ -131,7 +132,7 @@ CREATE TABLE IF NOT EXISTS agent_context_run_events (
     run_id        uuid NOT NULL REFERENCES agent_context_runs(id) ON DELETE CASCADE,
     seq           integer NOT NULL CHECK (seq >= 1),
     created_at    timestamptz NOT NULL DEFAULT now(),
-    kind          text NOT NULL CHECK (kind IN ('read', 'index', 'search', 'pin', 'context_change', 'inject', 'outcome')),
+    kind          text NOT NULL CHECK (kind IN ('read', 'index', 'search', 'pin', 'context_change', 'inject', 'outcome', 'need')),
     resolution_id uuid,
     package       text NOT NULL DEFAULT '' CHECK (octet_length(package) <= 64),
     version       integer NOT NULL DEFAULT 0 CHECK (version >= 0),
@@ -165,12 +166,66 @@ CREATE TABLE IF NOT EXISTS agent_context_bindings (
 CREATE INDEX IF NOT EXISTS agent_context_bindings_account_idx ON agent_context_bindings (account_id);
 COMMENT ON TABLE agent_context_bindings IS 'ADR-20261218233807 §3 the context an AI binding injects (version 0 is live); apid writes, outboundd reads.';
 
+-- ADR-20261218233807 §6: what an agent said its context lacks. apid only.
+-- A need outlives its run (runs are swept sooner), so it keeps the key.
+CREATE TABLE IF NOT EXISTS agent_context_needs (
+    id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id      uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    run_id          uuid REFERENCES agent_context_runs(id) ON DELETE SET NULL,
+    run_key         text NOT NULL CHECK (run_key ~ '^[A-Za-z0-9._:@+=|-]{1,128}$'),
+    resolution_id   uuid REFERENCES agent_context_resolutions(id) ON DELETE SET NULL,
+    topic           text NOT NULL CHECK (octet_length(topic) BETWEEN 1 AND 120),
+    topic_key       text NOT NULL CHECK (octet_length(topic_key) BETWEEN 1 AND 120),
+    question        text NOT NULL CHECK (octet_length(question) BETWEEN 1 AND 2000),
+    reason          text NOT NULL DEFAULT '' CHECK (octet_length(reason) <= 1000),
+    status          text NOT NULL CHECK (status IN ('open', 'answered_by_search', 'answered', 'dismissed')),
+    hits            jsonb NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(hits) = 'array' AND octet_length(hits::text) <= 8192),
+    answer_package  text NOT NULL DEFAULT '' CHECK (octet_length(answer_package) <= 64),
+    answer_version  integer NOT NULL DEFAULT 0 CHECK (answer_version >= 0),
+    answer_path     text NOT NULL DEFAULT '' CHECK (octet_length(answer_path) <= 512),
+    answered_at     timestamptz,
+    created_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agent_context_needs_topic_idx ON agent_context_needs (account_id, status, topic_key);
+CREATE INDEX IF NOT EXISTS agent_context_needs_run_idx ON agent_context_needs (account_id, run_key);
+CREATE INDEX IF NOT EXISTS agent_context_needs_sweep_idx ON agent_context_needs (created_at);
+COMMENT ON TABLE agent_context_needs IS 'ADR-20261218233807 §6 needs agents record and owners answer into draft versions; apid only.';
+
+-- ADR-20261218233807 §8: a correction proposed as a draft version. apid
+-- writes it; with draft_with, outboundd claims a drafting row, asks the
+-- model and stores its diff, and apid turns the diff into the version.
+CREATE TABLE IF NOT EXISTS agent_context_proposals (
+    id                 uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id         uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    package_id         uuid NOT NULL REFERENCES agent_context_packages(id) ON DELETE CASCADE,
+    base_version       integer NOT NULL CHECK (base_version >= 1),
+    version            integer CHECK (version IS NULL OR version >= 1),
+    status             text NOT NULL CHECK (status IN ('drafting', 'drafted', 'ready', 'failed', 'promoted', 'discarded')),
+    run_key            text NOT NULL DEFAULT '' CHECK (run_key = '' OR run_key ~ '^[A-Za-z0-9._:@+=|-]{1,128}$'),
+    correction         text NOT NULL CHECK (octet_length(correction) BETWEEN 1 AND 16384),
+    path               text NOT NULL DEFAULT '' CHECK (octet_length(path) <= 512),
+    draft_with         uuid,
+    model              text NOT NULL DEFAULT '' CHECK (octet_length(model) <= 256),
+    draft_diff         text NOT NULL DEFAULT '' CHECK (octet_length(draft_diff) <= 131072),
+    error_code         text NOT NULL DEFAULT '' CHECK (octet_length(error_code) <= 64),
+    claimed_until      timestamptz,
+    created_at         timestamptz NOT NULL DEFAULT now(),
+    updated_at         timestamptz NOT NULL DEFAULT now(),
+    CHECK ((status = 'ready' OR status = 'promoted') = (version IS NOT NULL) OR status = 'discarded'),
+    CHECK (status NOT IN ('drafting', 'drafted') OR draft_with IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS agent_context_proposals_package_idx ON agent_context_proposals (package_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS agent_context_proposals_drafting_idx ON agent_context_proposals (created_at) WHERE status IN ('drafting', 'drafted');
+COMMENT ON TABLE agent_context_proposals IS 'ADR-20261218233807 §8 proposed corrections as draft versions; apid writes, outboundd stores a draft_with diff.';
+
 COMMENT ON TABLE agent_context_turns IS 'ADR-20261218233807 §5 one model call of a context run: sizes, token shares and keyed digests, never text; outboundd only.';
 COMMENT ON TABLE agent_context_digest_keys IS 'ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.';
 -- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
+DROP TABLE IF EXISTS agent_context_proposals;
+DROP TABLE IF EXISTS agent_context_needs;
 DROP TABLE IF EXISTS agent_context_bindings;
 DROP TABLE IF EXISTS agent_context_run_outcomes;
 DROP TABLE IF EXISTS agent_context_run_events;

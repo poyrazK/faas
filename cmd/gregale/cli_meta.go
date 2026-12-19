@@ -6071,6 +6071,34 @@ var cliCommands = []cliCommand{
 				{Name: "integration", Short: "the AI integration's ID or name", Value: "ID|NAME", Req: true},
 			}},
 			{Name: "bindings", Short: "List the contexts AI bindings inject"},
+			// ADR-20261218233807 §6, §8.
+			{Name: "needs", Short: "See what agents said their context lacks, and answer it into a draft version", Subcommands: []cliSub{
+				{Name: subList, Short: "List needs grouped by topic", Flags: []cliFlag{
+					{Name: "status", Short: "open (default), answered, answered_by_search, dismissed or all", Value: "STATUS"},
+				}},
+				{Name: "answer", Short: "Answer a topic's open needs in a draft version of a package", Positionals: []string{"<topic>"}, Flags: []cliFlag{
+					{Name: "context", Short: "the package whose draft version gets the answer", Value: "NAME", Req: true},
+					{Name: "path", Short: "the file the answer is added to", Value: "PATH", Req: true},
+					{Name: "answer", Short: "the answer", Value: "TEXT"},
+					{Name: "answer-file", Short: "a file holding the answer", Value: "FILE"},
+				}, Examples: []string{"gregale agent context needs answer 'shipping times' --context support --path knowledge/shipping.md --answer 'US and Canada, 3-5 days'"}},
+				{Name: "dismiss", Short: "Close a topic's open needs without an answer", Positionals: []string{"<topic>"}},
+			}},
+			{Name: "propose", Short: "Propose a correction to a package's live version as a draft version", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "correction", Short: "the correction", Value: "TEXT"},
+				{Name: "correction-file", Short: "a file holding the correction", Value: "FILE"},
+				{Name: "run", Short: "the context run the correction comes from", Value: "KEY"},
+				{Name: "path", Short: "the file to append it to (default instructions/corrections.md)", Value: "PATH"},
+				{Name: "draft-with", Short: "an AI integration ID whose model drafts the edit as a diff", Value: "INTEGRATION_ID"},
+				{Name: "model", Short: "the drafting model (with --draft-with)", Value: "MODEL"},
+				{Name: "no-wait", Short: "with --draft-with, do not wait for the draft", Bool: true},
+			}, Examples: []string{"gregale agent context propose frontend --run task-142 --correction 'Never use alert(); use Dialog.'"}},
+			{Name: "proposals", Short: "List, show, promote or discard a package's proposals", Subcommands: []cliSub{
+				{Name: subList, Short: "List a package's proposals, newest first", Positionals: []string{"<name>"}},
+				{Name: "show", Short: "Show a proposal and the runs of its base version", Positionals: []string{"<name>", "<id>"}},
+				{Name: "promote", Short: "Make a ready proposal's draft version live", Positionals: []string{"<name>", "<id>"}},
+				{Name: "discard", Short: "Discard a proposal", Positionals: []string{"<name>", "<id>"}},
+			}},
 			// ADR-20261218233807 §4–5.
 			{Name: "runs", Short: "Inspect context runs: what reached the model on each turn", Subcommands: []cliSub{
 				{Name: subList, Short: "List context runs, newest activity first", Flags: []cliFlag{

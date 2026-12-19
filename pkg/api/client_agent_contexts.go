@@ -222,3 +222,65 @@ func (c *Client) ListAgentContextBindings(ctx context.Context) (AgentContextBind
 	var out AgentContextBindingList
 	return out, c.do(ctx, http.MethodGet, agentContextBindingsPath, nil, &out)
 }
+
+// Needs and proposals (ADR-20261218233807 §6, §8).
+
+const agentContextNeedsPath = "/v1/agent-context-needs"
+
+// RecordAgentContextNeed records what a run's agent says its context lacks.
+func (c *Client) RecordAgentContextNeed(ctx context.Context, key string, req AgentContextNeedRequest) (AgentContextNeed, error) {
+	var out AgentContextNeed
+	return out, c.do(ctx, http.MethodPost, agentContextRunPath(key, "needs"), req, &out)
+}
+
+// ListAgentContextNeeds groups needs by topic; status "" lists open ones.
+func (c *Client) ListAgentContextNeeds(ctx context.Context, status string) (AgentContextNeedGroupList, error) {
+	var out AgentContextNeedGroupList
+	p := agentContextNeedsPath
+	if status != "" {
+		p += "?status=" + url.QueryEscape(status)
+	}
+	return out, c.do(ctx, http.MethodGet, p, nil, &out)
+}
+
+// AnswerAgentContextNeeds answers a topic's open needs into a draft version.
+func (c *Client) AnswerAgentContextNeeds(ctx context.Context, req AgentContextNeedAnswerRequest) (AgentContextNeedAnswerResult, error) {
+	var out AgentContextNeedAnswerResult
+	return out, c.do(ctx, http.MethodPost, agentContextNeedsPath+"/answer", req, &out)
+}
+
+// DismissAgentContextNeeds dismisses a topic's open needs.
+func (c *Client) DismissAgentContextNeeds(ctx context.Context, topic string) (AgentContextNeedDismissResult, error) {
+	var out AgentContextNeedDismissResult
+	return out, c.do(ctx, http.MethodPost, agentContextNeedsPath+"/dismiss", AgentContextNeedDismissRequest{Topic: topic}, &out)
+}
+
+// ProposeAgentContext proposes a correction to a package's live version.
+func (c *Client) ProposeAgentContext(ctx context.Context, name string, req AgentContextProposalRequest) (AgentContextProposal, error) {
+	var out AgentContextProposal
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "proposals"), req, &out)
+}
+
+// ListAgentContextProposals lists a package's proposals, newest first.
+func (c *Client) ListAgentContextProposals(ctx context.Context, name string) (AgentContextProposalList, error) {
+	var out AgentContextProposalList
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "proposals"), nil, &out)
+}
+
+// GetAgentContextProposal returns a proposal and the runs of its base.
+func (c *Client) GetAgentContextProposal(ctx context.Context, name, id string) (AgentContextProposal, error) {
+	var out AgentContextProposal
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "proposals", url.PathEscape(id)), nil, &out)
+}
+
+// PromoteAgentContextProposal makes a ready proposal's version live.
+func (c *Client) PromoteAgentContextProposal(ctx context.Context, name, id string) (AgentContextProposal, error) {
+	var out AgentContextProposal
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "proposals", url.PathEscape(id), "promote"), nil, &out)
+}
+
+// DiscardAgentContextProposal discards a proposal.
+func (c *Client) DiscardAgentContextProposal(ctx context.Context, name, id string) (AgentContextProposal, error) {
+	var out AgentContextProposal
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "proposals", url.PathEscape(id), "discard"), nil, &out)
+}

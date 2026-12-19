@@ -48,6 +48,11 @@ type Problem struct {
 
 func (p *Problem) Error() string { return p.Message }
 
+// NewProblem is a request problem a caller outside this package found.
+func NewProblem(code, path, format string, args ...any) *Problem {
+	return problem(code, path, format, args...)
+}
+
 func problem(code, path, format string, args ...any) *Problem {
 	return &Problem{Code: code, Path: path, Message: fmt.Sprintf(format, args...)}
 }
@@ -193,6 +198,12 @@ func ReadArchive(name string, r io.Reader) (Bundle, error) {
 	if err != nil {
 		return Bundle{}, err
 	}
+	return checkBundle(m, files)
+}
+
+// checkBundle sorts files and refuses an empty bundle or a high-severity
+// secret; lower findings become warnings.
+func checkBundle(m Manifest, files []File) (Bundle, error) {
 	if len(files) == 0 {
 		return Bundle{}, problem("agent_context_empty", "", "the package has no files besides %s", ManifestPath)
 	}

@@ -38,6 +38,25 @@ type AgentContextDigestKey struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type AgentContextNeed struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	RunID         pgtype.UUID
+	RunKey        string
+	ResolutionID  pgtype.UUID
+	Topic         string
+	TopicKey      string
+	Question      string
+	Reason        string
+	Status        string
+	Hits          []byte
+	AnswerPackage string
+	AnswerVersion int32
+	AnswerPath    string
+	AnsweredAt    pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
 type AgentContextPackage struct {
 	ID                  pgtype.UUID
 	AccountID           pgtype.UUID
@@ -62,6 +81,25 @@ type AgentContextPackageVersion struct {
 	TotalTokens int32
 	Note        string
 	CreatedAt   pgtype.Timestamptz
+}
+
+type AgentContextProposal struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	PackageID    pgtype.UUID
+	BaseVersion  int32
+	Version      pgtype.Int4
+	Status       string
+	RunKey       string
+	Correction   string
+	Path         string
+	DraftWith    pgtype.UUID
+	Model        string
+	DraftDiff    string
+	ErrorCode    string
+	ClaimedUntil pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
 }
 
 type AgentContextResolution struct {

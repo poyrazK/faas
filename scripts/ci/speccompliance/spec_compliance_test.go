@@ -657,6 +657,15 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-context-bindings":                                   true,
 	"PUT /v1/agent-context-bindings/{slug}/{integration}":              true,
 	"DELETE /v1/agent-context-bindings/{slug}/{integration}":           true,
+	"POST /v1/agent-context-runs/{key}/needs":                          true,
+	"GET /v1/agent-context-needs":                                      true,
+	"POST /v1/agent-context-needs/answer":                              true,
+	"POST /v1/agent-context-needs/dismiss":                             true,
+	"POST /v1/agent-contexts/{name}/proposals":                         true,
+	"GET /v1/agent-contexts/{name}/proposals":                          true,
+	"GET /v1/agent-contexts/{name}/proposals/{id}":                     true,
+	"POST /v1/agent-contexts/{name}/proposals/{id}/promote":            true,
+	"POST /v1/agent-contexts/{name}/proposals/{id}/discard":            true,
 
 	"POST /v1/apps/{slug}/operation-schedules/{id}/cancel":                   true, // ADR-20261018161833 Operation schedules; gated by FAAS_OPERATION_SCHEDULES_ACCOUNTS until prod-tested
 	"POST /v1/platform-tenant-self/customer-operation-schedules":             true, // ADR-20261018161833 Operation schedules; gated by FAAS_OPERATION_SCHEDULES_ACCOUNTS until prod-tested
