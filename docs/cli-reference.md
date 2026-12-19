@@ -80,11 +80,12 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 
 Deploy a directory or review a private GitHub preview
 
-`gregale start [path] [--source-root <DIR>] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
+`gregale start [path] [--source-root <DIR>] [--start-command <CMD>] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--source-root <DIR>` | App directory within the GitHub repository |  |
+| `--start-command <CMD>` | Start command to pin when the repository has none Gregale can trust |  |
 | `--name <SLUG>` | review a new app from one unlinked HTTP source directory |  |
 | `--resume <RUN_ID>` | continue the reviewed first deploy |  |
 | `--yes` | apply the reviewed run or retry its unchanged submission |  |
@@ -2619,11 +2620,12 @@ Manage pull-request preview environments
 
 Review and verify the first private preview of a GitHub repo or PR
 
-`gregale preview first [run] [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
+`gregale preview first [run] [--source-root <DIR>] [--start-command <CMD>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--source-root <DIR>` | repository-relative app directory |  |
+| `--start-command <CMD>` | start command to pin when the repository has none Gregale can trust |  |
 | `--check-path <PATH>` | application GET path to verify |  |
 | `--resume <OPERATION_ID>` | operation ID from the review |  |
 | `--yes` | submit the reviewed preview, production stage, or activation |  |
@@ -2654,11 +2656,12 @@ gregale preview first run --resume OPERATION_ID --activate-production --activati
 
 Review and verify the first private preview of a GitHub repo or PR
 
-`gregale preview first run [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
+`gregale preview first run [--source-root <DIR>] [--start-command <CMD>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--source-root <DIR>` | repository-relative app directory |  |
+| `--start-command <CMD>` | start command to pin when the repository has none Gregale can trust |  |
 | `--check-path <PATH>` | application GET path to verify |  |
 | `--resume <OPERATION_ID>` | operation ID from the review |  |
 | `--yes` | submit the reviewed preview, production stage, or activation |  |

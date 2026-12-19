@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -151,6 +152,10 @@ func TestFirstGitPinnedStartCommandReachesTheApps(t *testing.T) {
 	g.head.Store(&head)
 	s, store, acct, token := firstPreviewTestAPI(t, g, api.PlanPro)
 	s.EnablePlatformFlagForAll(platformflags.FirstGitFrameworks)
+	var target atomic.Pointer[firstPreviewGatewayTarget]
+	var probes atomic.Int32
+	var wrong atomic.Bool
+	s.WithGatewaydControlURL(firstPreviewTestGateway(t, &target, &probes, &wrong).URL)
 	backend := httptest.NewServer(s.handler())
 	t.Cleanup(backend.Close)
 	client := api.NewClient(backend.URL, token)
