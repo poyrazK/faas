@@ -361,16 +361,23 @@ func (s *Service) AssignPlan(w http.ResponseWriter, r *http.Request, acct state.
 
 // planStart is when an assigned plan's card starts: the next minute, or the
 // minute after the tenant's latest card of another unit when that is later,
-// so the free cards stopOtherUnits adds never share a minute with one.
+// so the free cards stopOtherUnits adds never share a minute with one. A
+// card of the same unit already starting at that minute (a tenant upgrading
+// twice within a minute, ADR-20261219084814) moves it a minute on, so the
+// second assignment supersedes the first instead of colliding with it.
 func (s *Service) planStart(ctx context.Context, acct state.Account, tenantID, unit string) (time.Time, *api.Problem) {
 	start := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
 	cards, problem := s.tenantCards(ctx, acct, tenantID)
 	if problem != nil {
 		return start, problem
 	}
-	for _, card := range cards {
-		if billing.StreamUnit(card.Unit) != billing.StreamUnit(unit) && !card.EffectiveFrom.Before(start) {
-			start = card.EffectiveFrom.Add(time.Minute)
+	for moved := true; moved; {
+		moved = false
+		for _, card := range cards {
+			same := billing.StreamUnit(card.Unit) == billing.StreamUnit(unit)
+			if (!same && !card.EffectiveFrom.Before(start)) || (same && card.EffectiveFrom.Equal(start)) {
+				start, moved = card.EffectiveFrom.Add(time.Minute), true
+			}
 		}
 	}
 	return start, nil
