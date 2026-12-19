@@ -95,11 +95,15 @@ func (d *desktopTool) call(ctx context.Context, args map[string]any, wait time.D
 		}
 		for _, msg := range history.Messages {
 			d.after = max(d.after, msg.Sequence)
+			data, err := d.inboxData(ctx, msg.Data, msg.Metadata)
+			if err != nil {
+				return "", nil, err
+			}
 			var result struct {
 				ID   string `json:"id"`
 				Text string `json:"text"`
 			}
-			if json.Unmarshal(msg.Data, &result) != nil || result.ID != id {
+			if json.Unmarshal(data, &result) != nil || result.ID != id {
 				continue
 			}
 			var shot struct {
@@ -118,6 +122,23 @@ func (d *desktopTool) call(ctx context.Context, args map[string]any, wait time.D
 		time.Sleep(150 * time.Millisecond)
 	}
 	return "", nil, fmt.Errorf("no tool result for %s within %s", id, wait)
+}
+
+// inboxData answers a history message's body. Tool replies are kept out of
+// history: it holds a reference the owning account resolves through apid.
+func (d *desktopTool) inboxData(ctx context.Context, data []byte, metadata map[string]string) ([]byte, error) {
+	var ref struct {
+		ID string `json:"gregale_inbox_payload"`
+	}
+	if json.Unmarshal(data, &ref) != nil || ref.ID == "" {
+		return data, nil
+	}
+	body, err := d.http(ctx, http.MethodPost, "/v1/agent-tools/inbox/resolve", map[string]string{"gregale_inbox_payload": ref.ID,
+		"endpoint_id": d.endpoint, "thread_id": metadata["thread_id"], "message_id": metadata["message_id"], "kind": metadata["kind"]}, http.StatusOK)
+	if err != nil {
+		return nil, fmt.Errorf("resolve inbox message: %w", err)
+	}
+	return body, nil
 }
 
 func (d *desktopTool) http(ctx context.Context, method, path string, body any, status int) ([]byte, error) {
