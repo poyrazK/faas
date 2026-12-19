@@ -1355,6 +1355,8 @@ var EnvContract = []EnvVar{
 	{Name: "FAAS_SYFT_BIN", Owners: []string{"imaged"}, Source: EnvSourceDefault},
 	{Name: "FAAS_TAIL_PIPE_PATH", Owners: []string{"guest"}, Source: EnvSourceGuest},
 	{Name: "FAAS_TAIL_WAIT_SEC", Owners: []string{"guest"}, Source: EnvSourceGuest},
+	{Name: "FAAS_TANG_INGRESS_CIDRS", Owners: []string{"vmmd"}, Source: EnvSourceDropin, Note: "vmmd egress drop-in; fleet sources admitted to this node's Tang key server across runtime nftables rebuilds (ADR-20261109120000)"},
+	{Name: "FAAS_TANG_INGRESS_TCP_PORTS", Owners: []string{"vmmd"}, Source: EnvSourceDropin, Note: "vmmd egress drop-in; Tang key server port (faas_tang_port)"},
 	{Name: "FAAS_TCPD_BIND_HOST", Owners: []string{"gatewayd-public"}, Source: EnvSourceDefault, Note: "raw TCP ingress bind host; used only when FAAS_TCPD_ENABLED is true"},
 	{Name: "FAAS_TCPD_ENABLED", Owners: []string{"gatewayd-public"}, Source: EnvSourceDefault, Note: "opt-in raw TCP ingress runtime; enable only with the reserved-range firewall rules"},
 	{Name: "FAAS_TCPD_IDLE_TIMEOUT", Owners: []string{"gatewayd-public"}, Source: EnvSourceDefault, Note: "maximum quiet period for a raw TCP session; defaults to the platform streaming idle timeout"},
