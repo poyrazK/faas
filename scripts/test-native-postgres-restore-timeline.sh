@@ -2,6 +2,7 @@
 # Exercise archive verification and physical replay after a standby promotion.
 # Run with PostgreSQL 16's bin directory on PATH.
 set -eu
+umask 077
 
 repo=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
 fixture=$(mktemp -d /tmp/gregale-timeline.XXXXXX)
@@ -16,12 +17,22 @@ cleanup() {
             if [ -f "$instance/postgres.log" ]; then tail -25 "$instance/postgres.log"; fi
         done
     fi
+    trap - EXIT
+    running=0
     for instance in "$primary" "$standby" "$replay"; do
-        pg_ctl -D "$instance/data" -m immediate stop >/dev/null 2>&1 || true
+        if pg_ctl -D "$instance/data" status >/dev/null 2>&1 &&
+            ! pg_ctl -D "$instance/data" -m immediate -w stop >/dev/null 2>&1; then
+            printf 'Could not stop the disposable cluster at %s\n' "$instance" >&2
+            running=1
+        fi
     done
-    rm -rf "$fixture"
+    if [ "$running" -ne 0 ]; then exit 1; fi
+    rm -rf "$fixture" || exit 1
+    printf 'Removed the disposable recovery fixture\n'
+    exit "$result"
 }
 trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 query() {
     instance=$1
@@ -41,7 +52,10 @@ archive_mode = on
 archive_command = 'test -f "$fixture/archive/%f" || (cp "%p" "$fixture/archive/%f.tmp" && mv "$fixture/archive/%f.tmp" "$fixture/archive/%f")'
 CONF
 start "$primary"
-query "$primary" -c 'CREATE TABLE restore_evidence (id int PRIMARY KEY); INSERT INTO restore_evidence VALUES (1)'
+query "$primary" -c 'CREATE TABLE restore_evidence (id int PRIMARY KEY);
+    CREATE ROLE rehearsal_reader LOGIN;
+    GRANT SELECT ON restore_evidence TO rehearsal_reader;
+    INSERT INTO restore_evidence VALUES (1)'
 pg_basebackup -h "$primary" -D "$fixture/base" -Ft -X stream -c fast -w >/dev/null
 pg_basebackup -h "$primary" -D "$standby/data" -Fp -X stream -R -c fast -w >/dev/null
 start "$standby"
@@ -74,6 +88,9 @@ pg_ctl -D "$standby/data" -m immediate -w stop >/dev/null
 
 (cd "$repo" && FAAS_RESTORE_TIMELINE_FIXTURE="$fixture" go test ./pkg/dbarchive -count=1 -run '^TestRestoreCheckWithPromotedPostgres$')
 
+# Reuse the same compiled HTTP fixture for both restore points.
+(cd "$repo" && go test -c -o "$fixture/recovery-http.test" ./pkg/e2etest/postgresprobe)
+
 for choice in before after; do
     mkdir -p "$replay/data"
     tar -xf "$fixture/base/base.tar" -C "$replay/data"
@@ -99,9 +116,16 @@ CONF
         sleep 1
     done
     expected='1,2'
-    if [ "$choice" = after ]; then expected='1,2,3,4'; fi
+    alternate='1,2,3,4'
+    if [ "$choice" = after ]; then
+        expected='1,2,3,4'
+        alternate='1,2'
+    fi
     test "$ids" = "$expected" || { printf '%s promotion recovered rows %s, expected %s\n' "$choice" "$ids" "$expected"; exit 1; }
-    printf '%s promotion, pinned timeline 2 recovered rows %s\n' "$choice" "$ids"
+    printf '%s promotion, pinned timeline 2 at %s recovered rows %s\n' "$choice" "$(cat "$fixture/$choice.txt")" "$ids"
+    FAAS_RESTORE_REHEARSAL_PGSOCKET="$replay" FAAS_RESTORE_REHEARSAL_ROWS="$expected" \
+        FAAS_RESTORE_REHEARSAL_OTHER_ROWS="$alternate" \
+        "$fixture/recovery-http.test" -test.run '^TestRecoveryHTTPRestoredRows$' -test.v
     pg_ctl -D "$replay/data" -m immediate -w stop >/dev/null
     rm -rf "$replay/data"
 done

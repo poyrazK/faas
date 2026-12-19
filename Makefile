@@ -642,6 +642,10 @@ postgres-schema-baseline-action-check: ## Verify PostgreSQL baseline PR checks f
 postgres-migration-action-check: ## Verify the packaged PostgreSQL migration Action from a consumer checkout
 	@node --test scripts/ci/test_postgres_migration_action.mjs
 
+.PHONY: postgres-restore-drill-action-check
+postgres-restore-drill-action-check: ## Verify the packaged PostgreSQL restore drill Action from a consumer checkout
+	@node --test scripts/ci/test_postgres_restore_drill_action.mjs scripts/ci/test_postgres_restore_drill_verify_action.mjs
+
 .PHONY: route-release-review-action-check
 route-release-review-action-check: ## Verify the settled window and saved artifact contract in the Routes review Action
 	@python3 -B scripts/ci/route_release_review_action_test.py

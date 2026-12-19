@@ -30,7 +30,7 @@ class ProjectPromotionBackupBlocker:
     status: ProjectPromotionBackupBlockerStatus
     bindings: list[ProjectPromotionRecoveryBinding]
     action: ManagedPostgresRecoveryAction | Unset = UNSET
-    """Read-only CLI follow-up scoped to the database and organization."""
+    """CLI follow-up scoped to the database and organization."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
