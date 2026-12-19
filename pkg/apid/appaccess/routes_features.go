@@ -233,8 +233,19 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"POST /v1/apps/{slug}/data-api/mcp/read":            authz.OrgActionConfigureApp,
 	"POST /v1/apps/{slug}/data-api/mcp/write":           authz.OrgActionDeployApp,
 	"POST /v1/apps/{slug}/data-api/mcp/delete":          authz.OrgActionDeployApp,
-	"POST /v1/apps/{slug}/data-api-inspections":         authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/data-api-inspections/{id}":     authz.OrgActionReadApp,
+	// The environment-scoped copies (#8963) run the same handlers.
+	"GET /v1/apps/{slug}/environments/{environment}/data-api/mcp":                  authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp":                  authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/environments/{environment}/data-api/mcp":               authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents":           authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}":    authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}": authz.OrgActionManageAppSecurity,
+	"PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents-mode":      authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/read":            authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/write":           authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/delete":          authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/data-api-inspections":                                    authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/data-api-inspections/{id}":                                authz.OrgActionReadApp,
 	// Binding metadata contains no credentials or live database access.
 	"GET /v1/apps/{slug}/postgres-bindings": authz.OrgActionReadApp,
 	// Rehearsal metadata is read-only; starting an attempt provisions a database.
@@ -258,11 +269,14 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"POST /v1/apps/{slug}/data-repair/sources/{id}/plans/{plan}/verify": authz.OrgActionDeployApp,
 	"GET /v1/apps/{slug}/data-repair/{asset}":                           authz.OrgActionReadAppLogs,
 	// database-switches
-	"GET /v1/apps/{slug}/database-switches":                  authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/database-switches/rollback-preview": authz.OrgActionReadApp,
-	"GET /v1/apps/{slug}/database-switches/{id}":             authz.OrgActionReadApp,
-	"POST /v1/apps/{slug}/database-switches/{id}/cancel":     authz.OrgActionDeployApp,
-	"POST /v1/apps/{slug}/database-switches/{id}/verify":     authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/database-switches":                            authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/database-switches/rollback-preview":           authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/database-switches/restore-preview":            authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/database-switches/{id}":                       authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/database-switches/{id}/cancel":               authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/database-switches/{id}/restore/verification": authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/database-switches/{id}/restore/verification":  authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/database-switches/{id}/verify":               authz.OrgActionDeployApp,
 	// A managed Postgres migration activation switches the app's database
 	// like a database switch.
 	"GET /v1/apps/{slug}/database-switches/migration":              authz.OrgActionReadApp,

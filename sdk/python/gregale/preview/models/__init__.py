@@ -71,6 +71,7 @@ from .activity_actor_response import ActivityActorResponse
 from .activity_actor_response_type import ActivityActorResponseType
 from .activity_resource_response import ActivityResourceResponse
 from .add_org_owner_request import AddOrgOwnerRequest
+from .add_project_app_request import AddProjectAppRequest
 from .add_tenant_hostname_request import AddTenantHostnameRequest
 from .add_trusted_signer_request import AddTrustedSignerRequest
 from .admin_refund_response import AdminRefundResponse
@@ -785,6 +786,7 @@ from .backup_schedule_recovery_next_step_code import BackupScheduleRecoveryNextS
 from .backup_schedule_recovery_receipt import BackupScheduleRecoveryReceipt
 from .backup_schedule_recovery_receipt_refresh_state import BackupScheduleRecoveryReceiptRefreshState
 from .backup_schedule_recovery_receipt_status import BackupScheduleRecoveryReceiptStatus
+from .batch_bucket_object_sync_head_tag_scope import BatchBucketObjectSyncHeadTagScope
 from .before_checkpoint_hook import BeforeCheckpointHook
 from .begin_tool_publication_response import BeginToolPublicationResponse
 from .billing_cancel_response import BillingCancelResponse
@@ -1325,6 +1327,8 @@ from .create_object_multipart_upload_request_checksum_algorithm import (
     CreateObjectMultipartUploadRequestChecksumAlgorithm,
 )
 from .create_object_multipart_upload_request_if_none_match import CreateObjectMultipartUploadRequestIfNoneMatch
+from .create_object_multipart_upload_request_metadata import CreateObjectMultipartUploadRequestMetadata
+from .create_object_multipart_upload_request_tags import CreateObjectMultipartUploadRequestTags
 from .create_object_s3_credential_request import CreateObjectS3CredentialRequest
 from .create_object_s3_credential_request_permission import CreateObjectS3CredentialRequestPermission
 from .create_object_storage_compute_binding_request import CreateObjectStorageComputeBindingRequest
@@ -1627,6 +1631,14 @@ from .data_upstream_list_response import DataUpstreamListResponse
 from .data_upstream_response import DataUpstreamResponse
 from .data_upstream_response_kind import DataUpstreamResponseKind
 from .data_upstream_response_source import DataUpstreamResponseSource
+from .database_restore_switch_binding import DatabaseRestoreSwitchBinding
+from .database_restore_switch_capacity import DatabaseRestoreSwitchCapacity
+from .database_restore_switch_preview import DatabaseRestoreSwitchPreview
+from .database_restore_switch_preview_status import DatabaseRestoreSwitchPreviewStatus
+from .database_restore_switch_rehearsal import DatabaseRestoreSwitchRehearsal
+from .database_restore_switch_rehearsal_cleanup import DatabaseRestoreSwitchRehearsalCleanup
+from .database_restore_switch_rehearsal_status import DatabaseRestoreSwitchRehearsalStatus
+from .database_restore_switch_target import DatabaseRestoreSwitchTarget
 from .database_switch import DatabaseSwitch
 from .database_switch_drain import DatabaseSwitchDrain
 from .database_switch_health_policy import DatabaseSwitchHealthPolicy
@@ -2866,6 +2878,7 @@ from .first_git_production_stage_scope import FirstGitProductionStageScope
 from .first_git_production_tracking import FirstGitProductionTracking
 from .first_git_production_tracking_status import FirstGitProductionTrackingStatus
 from .first_git_tracking_request import FirstGitTrackingRequest
+from .first_git_workload_candidate import FirstGitWorkloadCandidate
 from .flag_condition import FlagCondition
 from .flag_condition_op import FlagConditionOp
 from .flag_decision import FlagDecision
@@ -3776,18 +3789,28 @@ from .managed_postgres_restore_check_outcome import ManagedPostgresRestoreCheckO
 from .managed_postgres_restore_drill import ManagedPostgresRestoreDrill
 from .managed_postgres_restore_drill_branch_capacity import ManagedPostgresRestoreDrillBranchCapacity
 from .managed_postgres_restore_drill_check import ManagedPostgresRestoreDrillCheck
+from .managed_postgres_restore_drill_check_changes import ManagedPostgresRestoreDrillCheckChanges
 from .managed_postgres_restore_drill_check_code import ManagedPostgresRestoreDrillCheckCode
 from .managed_postgres_restore_drill_check_status import ManagedPostgresRestoreDrillCheckStatus
 from .managed_postgres_restore_drill_list import ManagedPostgresRestoreDrillList
 from .managed_postgres_restore_drill_plan import ManagedPostgresRestoreDrillPlan
 from .managed_postgres_restore_drill_plan_billing import ManagedPostgresRestoreDrillPlanBilling
 from .managed_postgres_restore_drill_plan_status import ManagedPostgresRestoreDrillPlanStatus
+from .managed_postgres_restore_drill_row_check import ManagedPostgresRestoreDrillRowCheck
+from .managed_postgres_restore_drill_row_check_kind import ManagedPostgresRestoreDrillRowCheckKind
+from .managed_postgres_restore_drill_row_check_result import ManagedPostgresRestoreDrillRowCheckResult
+from .managed_postgres_restore_drill_row_check_result_status import ManagedPostgresRestoreDrillRowCheckResultStatus
 from .managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
 from .managed_postgres_restore_drill_run_status import ManagedPostgresRestoreDrillRunStatus
 from .managed_postgres_restore_drill_run_step import ManagedPostgresRestoreDrillRunStep
 from .managed_postgres_restore_drill_schedule import ManagedPostgresRestoreDrillSchedule
 from .managed_postgres_restore_drill_schedule_billing import ManagedPostgresRestoreDrillScheduleBilling
 from .managed_postgres_restore_drill_schedule_status import ManagedPostgresRestoreDrillScheduleStatus
+from .managed_postgres_restore_drill_schedule_update_preview import ManagedPostgresRestoreDrillScheduleUpdatePreview
+from .managed_postgres_restore_drill_schedule_update_preview_strict_evidence import (
+    ManagedPostgresRestoreDrillScheduleUpdatePreviewStrictEvidence,
+)
+from .managed_postgres_restore_drill_schedule_verification import ManagedPostgresRestoreDrillScheduleVerification
 from .managed_postgres_restore_drill_status import ManagedPostgresRestoreDrillStatus
 from .managed_postgres_restore_drill_status_outcome import ManagedPostgresRestoreDrillStatusOutcome
 from .managed_postgres_restore_range import ManagedPostgresRestoreRange
@@ -4306,6 +4329,7 @@ from .object_encryption import ObjectEncryption
 from .object_encryption_algorithm import ObjectEncryptionAlgorithm
 from .object_encryption_capabilities import ObjectEncryptionCapabilities
 from .object_encryption_capabilities_algorithms_item import ObjectEncryptionCapabilitiesAlgorithmsItem
+from .object_http_metadata import ObjectHTTPMetadata
 from .object_lifecycle_delete_marker_preview import ObjectLifecycleDeleteMarkerPreview
 from .object_lifecycle_delete_marker_preview_reason import ObjectLifecycleDeleteMarkerPreviewReason
 from .object_lifecycle_delete_marker_preview_status import ObjectLifecycleDeleteMarkerPreviewStatus
@@ -4349,7 +4373,9 @@ from .object_multipart_part_sign_request import ObjectMultipartPartSignRequest
 from .object_multipart_upload import ObjectMultipartUpload
 from .object_multipart_upload_if_none_match import ObjectMultipartUploadIfNoneMatch
 from .object_multipart_upload_list import ObjectMultipartUploadList
+from .object_multipart_upload_metadata import ObjectMultipartUploadMetadata
 from .object_multipart_upload_state import ObjectMultipartUploadState
+from .object_multipart_upload_tags import ObjectMultipartUploadTags
 from .object_notification_rule import ObjectNotificationRule
 from .object_notification_rule_events_item import ObjectNotificationRuleEventsItem
 from .object_retention_period import ObjectRetentionPeriod
@@ -4392,6 +4418,8 @@ from .object_sync_head_batch import ObjectSyncHeadBatch
 from .object_sync_head_batch_request import ObjectSyncHeadBatchRequest
 from .object_sync_head_result import ObjectSyncHeadResult
 from .object_sync_head_result_status import ObjectSyncHeadResultStatus
+from .object_sync_head_result_tags import ObjectSyncHeadResultTags
+from .object_sync_head_result_user_metadata import ObjectSyncHeadResultUserMetadata
 from .object_sync_head_target import ObjectSyncHeadTarget
 from .object_tagging_request import ObjectTaggingRequest
 from .object_tagging_request_tags import ObjectTaggingRequestTags
@@ -5918,6 +5946,14 @@ from .post_force_restart_instance_confirm import PostForceRestartInstanceConfirm
 from .post_otlp_metrics_json_body import PostOTLPMetricsJsonBody
 from .post_otlp_metrics_response_200 import PostOTLPMetricsResponse200
 from .post_sweep_stuck_builds_confirm import PostSweepStuckBuildsConfirm
+from .postgres_app_rehearsal import PostgresAppRehearsal
+from .postgres_app_rehearsal_admission import PostgresAppRehearsalAdmission
+from .postgres_app_rehearsal_admission_status import PostgresAppRehearsalAdmissionStatus
+from .postgres_app_rehearsal_app_capacity import PostgresAppRehearsalAppCapacity
+from .postgres_app_rehearsal_check import PostgresAppRehearsalCheck
+from .postgres_app_rehearsal_check_status import PostgresAppRehearsalCheckStatus
+from .postgres_app_rehearsal_cleanup import PostgresAppRehearsalCleanup
+from .postgres_app_rehearsal_probe import PostgresAppRehearsalProbe
 from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
 from .postgres_changes_pending_install import PostgresChangesPendingInstall
@@ -6033,6 +6069,13 @@ from .postgres_query_comparison import PostgresQueryComparison
 from .postgres_query_comparison_metrics import PostgresQueryComparisonMetrics
 from .postgres_query_comparison_row import PostgresQueryComparisonRow
 from .postgres_query_comparison_window import PostgresQueryComparisonWindow
+from .postgres_restore_switch_check import PostgresRestoreSwitchCheck
+from .postgres_restore_switch_check_current_target import PostgresRestoreSwitchCheckCurrentTarget
+from .postgres_restore_switch_check_status import PostgresRestoreSwitchCheckStatus
+from .postgres_restore_switch_probe import PostgresRestoreSwitchProbe
+from .postgres_restore_switch_probe_status import PostgresRestoreSwitchProbeStatus
+from .postgres_restore_switch_status import PostgresRestoreSwitchStatus
+from .postgres_restore_switch_verification import PostgresRestoreSwitchVerification
 from .pre_auth_enforcement_suggestion import PreAuthEnforcementSuggestion
 from .pre_auth_enforcement_suggestion_status import PreAuthEnforcementSuggestionStatus
 from .pre_auth_failed_response_limit import PreAuthFailedResponseLimit
@@ -6135,6 +6178,9 @@ from .preview_issue_compound_alert_request import PreviewIssueCompoundAlertReque
 from .preview_issue_lifecycle_alert_request import PreviewIssueLifecycleAlertRequest
 from .preview_issue_lifecycle_alert_request_event import PreviewIssueLifecycleAlertRequestEvent
 from .preview_list import PreviewList
+from .preview_managed_postgres_restore_drill_schedule_update_request import (
+    PreviewManagedPostgresRestoreDrillScheduleUpdateRequest,
+)
 from .preview_platform_tenant_self_workflow_actions_body import PreviewPlatformTenantSelfWorkflowActionsBody
 from .preview_production_candidate import PreviewProductionCandidate
 from .preview_production_changes_response import PreviewProductionChangesResponse
@@ -6449,6 +6495,7 @@ from .project_environment_branch_summary import ProjectEnvironmentBranchSummary
 from .project_environment_branch_summary_data import ProjectEnvironmentBranchSummaryData
 from .project_environment_branch_summary_private_networks import ProjectEnvironmentBranchSummaryPrivateNetworks
 from .project_environment_branch_workload import ProjectEnvironmentBranchWorkload
+from .project_environment_clone_error_detail import ProjectEnvironmentCloneErrorDetail
 from .project_environment_clone_operation_response import ProjectEnvironmentCloneOperationResponse
 from .project_environment_clone_operation_response_status import ProjectEnvironmentCloneOperationResponseStatus
 from .project_environment_clone_resource_response import ProjectEnvironmentCloneResourceResponse
@@ -7845,6 +7892,7 @@ from .run_history_entry_result_validation_status import RunHistoryEntryResultVal
 from .run_history_entry_runtime import RunHistoryEntryRuntime
 from .run_history_entry_status import RunHistoryEntryStatus
 from .run_history_response import RunHistoryResponse
+from .run_managed_postgres_restore_drill_schedule_request import RunManagedPostgresRestoreDrillScheduleRequest
 from .run_project_saved_insight_format import RunProjectSavedInsightFormat
 from .run_stored_workflow_tests_request import RunStoredWorkflowTestsRequest
 from .runtime_config_restart_status_response import RuntimeConfigRestartStatusResponse
@@ -8310,6 +8358,7 @@ from .start_durable_entity_retirement_body import StartDurableEntityRetirementBo
 from .start_durable_entity_retirement_response_200 import StartDurableEntityRetirementResponse200
 from .start_managed_postgres_backup_refresh_request import StartManagedPostgresBackupRefreshRequest
 from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
+from .start_postgres_app_rehearsal_request import StartPostgresAppRehearsalRequest
 from .start_project_backup_schedule_recovery_request import StartProjectBackupScheduleRecoveryRequest
 from .start_project_environment_backup_batch_request import StartProjectEnvironmentBackupBatchRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
@@ -8739,6 +8788,7 @@ from .update_issue_tracker_linear_connection_request import UpdateIssueTrackerLi
 from .update_job_request import UpdateJobRequest
 from .update_job_request_env_overrides import UpdateJobRequestEnvOverrides
 from .update_job_request_status import UpdateJobRequestStatus
+from .update_managed_postgres_restore_drill_schedule_request import UpdateManagedPostgresRestoreDrillScheduleRequest
 from .update_managed_realtime_endpoint_request import UpdateManagedRealtimeEndpointRequest
 from .update_managed_realtime_endpoint_request_auth_algorithms_item import (
     UpdateManagedRealtimeEndpointRequestAuthAlgorithmsItem,
@@ -9167,6 +9217,7 @@ __all__ = (
     "ActivityActorResponseType",
     "ActivityResourceResponse",
     "AddOrgOwnerRequest",
+    "AddProjectAppRequest",
     "AddTenantHostnameRequest",
     "AddTrustedSignerRequest",
     "AdminRefundResponse",
@@ -9875,6 +9926,7 @@ __all__ = (
     "BackupScheduleRecoveryReceipt",
     "BackupScheduleRecoveryReceiptRefreshState",
     "BackupScheduleRecoveryReceiptStatus",
+    "BatchBucketObjectSyncHeadTagScope",
     "BeforeCheckpointHook",
     "BeginToolPublicationResponse",
     "BillingCancelResponse",
@@ -10396,6 +10448,8 @@ __all__ = (
     "CreateObjectMultipartUploadRequest",
     "CreateObjectMultipartUploadRequestChecksumAlgorithm",
     "CreateObjectMultipartUploadRequestIfNoneMatch",
+    "CreateObjectMultipartUploadRequestMetadata",
+    "CreateObjectMultipartUploadRequestTags",
     "CreateObjectS3CredentialRequest",
     "CreateObjectS3CredentialRequestPermission",
     "CreateObjectStorageComputeBindingRequest",
@@ -10595,6 +10649,14 @@ __all__ = (
     "DataAPIUsageReportResponse",
     "DataAPIUsageReportVersion",
     "DataAPIUserAuth",
+    "DatabaseRestoreSwitchBinding",
+    "DatabaseRestoreSwitchCapacity",
+    "DatabaseRestoreSwitchPreview",
+    "DatabaseRestoreSwitchPreviewStatus",
+    "DatabaseRestoreSwitchRehearsal",
+    "DatabaseRestoreSwitchRehearsalCleanup",
+    "DatabaseRestoreSwitchRehearsalStatus",
+    "DatabaseRestoreSwitchTarget",
     "DatabaseSwitch",
     "DatabaseSwitchDrain",
     "DatabaseSwitchHealthPolicy",
@@ -11876,6 +11938,7 @@ __all__ = (
     "FirstGitProductionTracking",
     "FirstGitProductionTrackingStatus",
     "FirstGitTrackingRequest",
+    "FirstGitWorkloadCandidate",
     "FlagCondition",
     "FlagConditionOp",
     "FlagDecision",
@@ -12738,18 +12801,26 @@ __all__ = (
     "ManagedPostgresRestoreDrill",
     "ManagedPostgresRestoreDrillBranchCapacity",
     "ManagedPostgresRestoreDrillCheck",
+    "ManagedPostgresRestoreDrillCheckChanges",
     "ManagedPostgresRestoreDrillCheckCode",
     "ManagedPostgresRestoreDrillCheckStatus",
     "ManagedPostgresRestoreDrillList",
     "ManagedPostgresRestoreDrillPlan",
     "ManagedPostgresRestoreDrillPlanBilling",
     "ManagedPostgresRestoreDrillPlanStatus",
+    "ManagedPostgresRestoreDrillRowCheck",
+    "ManagedPostgresRestoreDrillRowCheckKind",
+    "ManagedPostgresRestoreDrillRowCheckResult",
+    "ManagedPostgresRestoreDrillRowCheckResultStatus",
     "ManagedPostgresRestoreDrillRun",
     "ManagedPostgresRestoreDrillRunStatus",
     "ManagedPostgresRestoreDrillRunStep",
     "ManagedPostgresRestoreDrillSchedule",
     "ManagedPostgresRestoreDrillScheduleBilling",
     "ManagedPostgresRestoreDrillScheduleStatus",
+    "ManagedPostgresRestoreDrillScheduleUpdatePreview",
+    "ManagedPostgresRestoreDrillScheduleUpdatePreviewStrictEvidence",
+    "ManagedPostgresRestoreDrillScheduleVerification",
     "ManagedPostgresRestoreDrillStatus",
     "ManagedPostgresRestoreDrillStatusOutcome",
     "ManagedPostgresRestoreRange",
@@ -13244,6 +13315,7 @@ __all__ = (
     "ObjectEncryptionAlgorithm",
     "ObjectEncryptionCapabilities",
     "ObjectEncryptionCapabilitiesAlgorithmsItem",
+    "ObjectHTTPMetadata",
     "ObjectLifecycleDeleteMarkerPreview",
     "ObjectLifecycleDeleteMarkerPreviewReason",
     "ObjectLifecycleDeleteMarkerPreviewStatus",
@@ -13287,7 +13359,9 @@ __all__ = (
     "ObjectMultipartUpload",
     "ObjectMultipartUploadIfNoneMatch",
     "ObjectMultipartUploadList",
+    "ObjectMultipartUploadMetadata",
     "ObjectMultipartUploadState",
+    "ObjectMultipartUploadTags",
     "ObjectNotificationRule",
     "ObjectNotificationRuleEventsItem",
     "ObjectRetentionPeriod",
@@ -13330,6 +13404,8 @@ __all__ = (
     "ObjectSyncHeadBatchRequest",
     "ObjectSyncHeadResult",
     "ObjectSyncHeadResultStatus",
+    "ObjectSyncHeadResultTags",
+    "ObjectSyncHeadResultUserMetadata",
     "ObjectSyncHeadTarget",
     "ObjectTaggingRequest",
     "ObjectTaggingRequestTags",
@@ -14723,6 +14799,14 @@ __all__ = (
     "PostForceColdBootAppConfirm",
     "PostForceParkInstanceConfirm",
     "PostForceRestartInstanceConfirm",
+    "PostgresAppRehearsal",
+    "PostgresAppRehearsalAdmission",
+    "PostgresAppRehearsalAdmissionStatus",
+    "PostgresAppRehearsalAppCapacity",
+    "PostgresAppRehearsalCheck",
+    "PostgresAppRehearsalCheckStatus",
+    "PostgresAppRehearsalCleanup",
+    "PostgresAppRehearsalProbe",
     "PostgresChangeFeed",
     "PostgresChangeFeedOperationsItem",
     "PostgresChangesPendingInstall",
@@ -14832,6 +14916,13 @@ __all__ = (
     "PostgresQueryComparisonMetrics",
     "PostgresQueryComparisonRow",
     "PostgresQueryComparisonWindow",
+    "PostgresRestoreSwitchCheck",
+    "PostgresRestoreSwitchCheckCurrentTarget",
+    "PostgresRestoreSwitchCheckStatus",
+    "PostgresRestoreSwitchProbe",
+    "PostgresRestoreSwitchProbeStatus",
+    "PostgresRestoreSwitchStatus",
+    "PostgresRestoreSwitchVerification",
     "PostOTLPMetricsJsonBody",
     "PostOTLPMetricsResponse200",
     "PostSweepStuckBuildsConfirm",
@@ -14935,6 +15026,7 @@ __all__ = (
     "PreviewIssueLifecycleAlertRequest",
     "PreviewIssueLifecycleAlertRequestEvent",
     "PreviewList",
+    "PreviewManagedPostgresRestoreDrillScheduleUpdateRequest",
     "PreviewPlatformTenantSelfWorkflowActionsBody",
     "PreviewProductionCandidate",
     "PreviewProductionChangesResponse",
@@ -15241,6 +15333,7 @@ __all__ = (
     "ProjectEnvironmentBranchSummaryData",
     "ProjectEnvironmentBranchSummaryPrivateNetworks",
     "ProjectEnvironmentBranchWorkload",
+    "ProjectEnvironmentCloneErrorDetail",
     "ProjectEnvironmentCloneOperationResponse",
     "ProjectEnvironmentCloneOperationResponseStatus",
     "ProjectEnvironmentCloneResourceResponse",
@@ -16553,6 +16646,7 @@ __all__ = (
     "RunHistoryEntryRuntime",
     "RunHistoryEntryStatus",
     "RunHistoryResponse",
+    "RunManagedPostgresRestoreDrillScheduleRequest",
     "RunProjectSavedInsightFormat",
     "RunStoredWorkflowTestsRequest",
     "RuntimeConfigRestartStatusResponse",
@@ -17006,6 +17100,7 @@ __all__ = (
     "StartDurableEntityRetirementResponse200",
     "StartManagedPostgresBackupRefreshRequest",
     "StartManagedPostgresRestoreDrillRequest",
+    "StartPostgresAppRehearsalRequest",
     "StartProjectBackupScheduleRecoveryRequest",
     "StartProjectEnvironmentBackupBatchRequest",
     "StartStoredWorkflowLiveSuiteRequest",
@@ -17417,6 +17512,7 @@ __all__ = (
     "UpdateJobRequest",
     "UpdateJobRequestEnvOverrides",
     "UpdateJobRequestStatus",
+    "UpdateManagedPostgresRestoreDrillScheduleRequest",
     "UpdateManagedRealtimeEndpointRequest",
     "UpdateManagedRealtimeEndpointRequestAuthAlgorithmsItem",
     "UpdateManagedRealtimeEndpointRequestAuthMode",

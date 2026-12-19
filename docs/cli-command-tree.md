@@ -218,6 +218,13 @@ touch them. The tables below map each earlier name.
 | `gregale bindings probe-policy` | `gregale app binding probe-policy set` |
 | `gregale bindings smoke` | `gregale app binding call` |
 | `gregale bindings verification-runs` | `gregale app binding verification` |
+| `gregale bucket backup restore-drill` | `gregale bucket backup drill run` |
+| `gregale bucket backup restore-to-bucket-apply` | `gregale bucket backup recovery apply` |
+| `gregale bucket backup restore-to-bucket-plan` | `gregale bucket backup recovery plan` |
+| `gregale bucket backup retention-apply` | `gregale bucket backup retention apply` |
+| `gregale bucket backup retention-plan` | `gregale bucket backup retention plan` |
+| `gregale bucket backup retention-preview` | `gregale bucket backup retention review` |
+| `gregale bucket backup retention-unlock` | `gregale bucket backup guard clear` |
 | `gregale bucket copy-sources` | `gregale bucket copy-source` |
 | `gregale bucket deletions start` | `gregale bucket deletion create` |
 | `gregale bucket deletions status` | `gregale bucket deletion get` |
@@ -579,6 +586,7 @@ touch them. The tables below map each earlier name.
 | `gregale mcp team role` | `gregale mcp server team update --role <ROLE>` |
 | `gregale mcp team transfer` | `gregale mcp server team handoff` |
 | `gregale mcp tools` | `gregale mcp client tools` |
+| `gregale mcp uptime` | `gregale mcp server uptime get` |
 | `gregale openapi dry-run` | `gregale api spec import --dry-run` |
 | `gregale openapi preview` | `gregale api spec apply --dry-run` |
 | `gregale operations policy list` | `gregale job lock-policy list` |
@@ -658,13 +666,18 @@ touch them. The tables below map each earlier name.
 | `gregale postgres recovery-ci preflight` | `gregale postgres recovery ci plan` |
 | `gregale postgres recovery-ci` | `gregale postgres recovery ci` |
 | `gregale postgres recovery-record` | `gregale postgres recovery export` |
+| `gregale postgres rehearsal preview-switch` | `gregale postgres rehearsal switch plan` |
+| `gregale postgres rehearsal verify-probe` | `gregale postgres rehearsal probe verify` |
 | `gregale postgres resize-status` | `gregale postgres resize status` |
 | `gregale postgres restore-drill-check` | `gregale postgres drill check` |
 | `gregale postgres restore-drill-list` | `gregale postgres drill list` |
 | `gregale postgres restore-drill-plan` | `gregale postgres drill plan` |
+| `gregale postgres restore-drill-policy` | `gregale postgres drill policy` |
 | `gregale postgres restore-drill-run` | `gregale postgres drill run` |
+| `gregale postgres restore-drill-schedule run-now` | `gregale postgres drill schedule run` |
 | `gregale postgres restore-drill-schedule` | `gregale postgres drill schedule` |
 | `gregale postgres restore-drill-status` | `gregale postgres drill status` |
+| `gregale postgres restore-switch` | `gregale postgres switch` |
 | `gregale postgres schema manifest` | `gregale postgres schema generate` |
 | `gregale postgres schema snapshot` | `gregale postgres schema capture` |
 | `gregale postgres suspend-timeout` | `gregale postgres suspend-timeout set` |

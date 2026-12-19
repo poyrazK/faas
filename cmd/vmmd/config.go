@@ -591,6 +591,13 @@ type ComputeNodeConfig struct {
 	// wakes), as the boot policy's compute-peer rule does.
 	PrivatePeerIngressCIDRs    []string `toml:"private_peer_ingress_cidrs"`
 	PrivatePeerIngressTCPPorts []int    `toml:"private_peer_ingress_tcp_ports"`
+	// TangIngressCIDRs and TangIngressTCPPorts admit the fleet to this
+	// node's Tang key server (ADR-20261109120000), as the boot policy's
+	// faas_tang_allowed_cidrs rule does. Without them the first runtime
+	// rebuild drops that rule, and a host whose encrypted data volume is
+	// bound to this node's Tang cannot unlock at its next boot.
+	TangIngressCIDRs    []string `toml:"tang_ingress_cidrs"`
+	TangIngressTCPPorts []int    `toml:"tang_ingress_tcp_ports"`
 	// PublicIngressCIDRs, when set, restricts the public 80/443 accept to
 	// these sources, as the nftables role does for
 	// faas_cloudflare_origin_only. The vmmd egress drop-in supplies
@@ -1070,6 +1077,16 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: FAAS_PRIVATE_PEER_INGRESS_TCP_PORTS %q invalid: %w", v, perr)
 		}
 		c.ComputeNode.PrivatePeerIngressTCPPorts = ports
+	}
+	if v := os.Getenv("FAAS_TANG_INGRESS_CIDRS"); v != "" {
+		c.ComputeNode.TangIngressCIDRs = splitNonEmpty(v)
+	}
+	if v := os.Getenv("FAAS_TANG_INGRESS_TCP_PORTS"); v != "" {
+		ports, perr := parseTCPPorts(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_TANG_INGRESS_TCP_PORTS %q invalid: %w", v, perr)
+		}
+		c.ComputeNode.TangIngressTCPPorts = ports
 	}
 	if v := os.Getenv("FAAS_PUBLIC_ENTRY_ADDRS"); v != "" {
 		c.ComputeNode.PublicEntryAddrs = splitNonEmpty(v)
@@ -1767,6 +1784,7 @@ func runtimeHostPolicy(cfg ComputeNodeConfig, bridge netip.Prefix, serviceHTTPS 
 	}
 	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, controlSources, cfg.PrivateIngressTCPPorts)
 	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, cfg.PrivatePeerIngressCIDRs, cfg.PrivatePeerIngressTCPPorts)
+	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, cfg.TangIngressCIDRs, cfg.TangIngressTCPPorts)
 	for _, raw := range cfg.PublicIngressCIDRs {
 		if prefix, err := netip.ParsePrefix(raw); err == nil {
 			policy.PublicInputSourceCIDRs = append(policy.PublicInputSourceCIDRs, prefix.Masked())

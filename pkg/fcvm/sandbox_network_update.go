@@ -298,6 +298,18 @@ func (m *Manager) SandboxCredentialUpdates(instance string) bool {
 	return false
 }
 
+// SandboxIPv6 reports whether the sandbox session on instance was given
+// IPv6 egress: its namespace has an IPv6 route out and nothing revoked it
+// (ADR-20261213134629 §7). A cold-booted guest confirms its link from the
+// console after it is published (§8), so the booted frame cannot wait for
+// that confirmation.
+func (m *Manager) SandboxIPv6(instance string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst := m.live[instance]
+	return inst != nil && inst.Net.IPv6 && !inst.ipv6Revoked
+}
+
 // UpdateSandboxNetwork applies u to the running sandbox session on
 // instance. Any error leaves the VM in an unknown state between the old
 // policy and the new one, so the caller ends the session (fails closed),

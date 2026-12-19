@@ -339,8 +339,11 @@ type server struct {
 	dataAPIBudget *budgetstore.Store
 	// dataAPIMCPKeys holds ADR-20261129150000 sealed MCP data tool keys;
 	// dataAPIMCPClient, when set, replaces the outbound client (tests).
-	dataAPIMCPKeys   dataapimcp.KeyStore
-	dataAPIMCPClient *http.Client
+	// dataAPIMCPEnvironmentKeys is the view of one stage environment's keys
+	// (ADR-590 amendment 2026-12-18).
+	dataAPIMCPKeys            dataapimcp.KeyStore
+	dataAPIMCPEnvironmentKeys func(environmentID string) dataapimcp.KeyStore
+	dataAPIMCPClient          *http.Client
 	// candidatePostgresVerifier checks one enforced candidate's sealed
 	// PostgreSQL credential (ADR-20261019072523); nil uses the host identities.
 	candidatePostgresVerifier func(context.Context, state.EnvironmentQualificationPostgresCheck) error
@@ -2399,6 +2402,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/postgres/databases/{id}/restore-drill-runs/alerts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.managedPostgresRecoveryAlerts)))))
 	mux.HandleFunc("GET /v1/postgres/databases/{id}/restore-drill-runs/schedule", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.managedPostgresRestoreDrillSchedule))))
 	mux.HandleFunc("PUT /v1/postgres/databases/{id}/restore-drill-runs/schedule", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.managedPostgresRestoreDrillSchedule)))))
+	mux.HandleFunc("PATCH /v1/postgres/databases/{id}/restore-drill-runs/schedule", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.managedPostgresRestoreDrillSchedule)))))
+	mux.HandleFunc("POST /v1/postgres/databases/{id}/restore-drill-runs/schedule/preview-update", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.managedPostgresRestoreDrillSchedule))))
+	mux.HandleFunc("POST /v1/postgres/databases/{id}/restore-drill-runs/schedule/run-now", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.runManagedPostgresRestoreDrillSchedule)))))
 	mux.HandleFunc("DELETE /v1/postgres/databases/{id}/restore-drill-runs/schedule", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.managedPostgresRestoreDrillSchedule)))))
 	mux.HandleFunc("GET /v1/postgres/databases/{id}/restore-drill-runs/{run_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.getManagedPostgresRestoreDrill))))
 	// ADR-20261102123523: PR preview databases; the preview-databases
@@ -2432,6 +2438,19 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/apps/{slug}/data-api/mcp/agents/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.PutAgent)))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/data-api/mcp/agents/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.DeleteAgent)))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/data-api/mcp/agents-mode", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.SetAgentsMode)))))
+	// A stage's own MCP key and agent scopes (ADR-590 am. 2026-12-18): the
+	// environment is in the path, so an older apid answers 404 rather than
+	// serving production.
+	mux.HandleFunc("GET /v1/apps/{slug}/environments/{environment}/data-api/mcp", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Settings))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Enable)))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/environments/{environment}/data-api/mcp", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Disable)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/read", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("read"))))))
+	mux.HandleFunc("POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/write", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("write")))))))
+	mux.HandleFunc("POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/delete", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("delete")))))))
+	mux.HandleFunc("GET /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Agents))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.PutAgent)))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.DeleteAgent)))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents-mode", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.SetAgentsMode)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/data-api/connection-budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.appDataAPIConnectionBudget))))
 	mux.HandleFunc("GET /v1/apps/{slug}/data-api/pool-evidence/{binding}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.appDataAPIPoolEvidence))))
 	// ADR-20261031095954: the CLI deploys the runtime apid serves.
@@ -3533,6 +3552,11 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.promotionRepairDraft))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.promotionRepairDraft))))
 	mux.HandleFunc("POST /v1/apps/{slug}/deployment-promotions/{attempt_id}/verify", s.authLimited(s.requireMFA(s.requireScope(api.ScopeAdmin, api.ScopeDeployWrite)(s.verifyDeploymentPromotion))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.startPostgresAppRehearsal))))))
+	mux.HandleFunc("GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.checkPostgresAppRehearsalEvidence)))))
+	mux.HandleFunc("GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/preflight", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.previewPostgresAppRehearsalAdmission)))))
+	mux.HandleFunc("GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.getPostgresAppRehearsal)))))
+	mux.HandleFunc("GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}/probe", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.getPostgresAppRehearsalProbe)))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/deployment-promotions/{attempt_id}/replays/{run}", s.authLimited(s.requireMFA(s.requireScope(api.ScopeAdmin, api.ScopeDeployWrite)(s.requireVerifiedEmail(s.startProductionReplay)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/replays/{run}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.getProductionReplay))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/deployment-promotions/{attempt_id}/replay-comparisons/{comparison}", s.authLimited(s.requireMFA(s.requireScope(api.ScopeAdmin, api.ScopeDeployWrite)(s.requireVerifiedEmail(s.startProductionReplayComparison)))))
@@ -3987,6 +4011,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/apps/{slug}/regression-incidents/{id}/repair", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.registerRegressionIncidentRepair))))
 	mux.HandleFunc("POST /v1/apps/{slug}/rollback", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.rollbackApp)))))
 	// ADR-20261023181931: rollbacks that restore the database.
+	mux.HandleFunc("GET /v1/apps/{slug}/database-switches/restore-preview", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.previewRestoreDatabaseSwitch)))
 	mux.HandleFunc("GET /v1/apps/{slug}/database-switches/rollback-preview", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.previewRollbackDatabaseRestore)))
 	mux.HandleFunc("GET /v1/apps/{slug}/database-switches", s.authLimited(s.requireScope(api.ScopesReadSurface...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		s.listDatabaseSwitches(w, r, acct, false)
@@ -4002,6 +4027,8 @@ func (s *server) handler() http.Handler {
 	})))
 	// Amendment 3: a restore that switches the app and keeps its code.
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createDatabaseSwitch)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/{id}/restore/verification", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.verifyPostgresRestoreSwitch))))
+	mux.HandleFunc("GET /v1/apps/{slug}/database-switches/{id}/restore/verification", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getPostgresRestoreSwitchStatus)))
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/migration", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.activateManagedPostgresMigration))))
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/{id}/verify", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.verifyDatabaseSwitch)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/{id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -4694,6 +4721,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{slug}/rollbacks/{operation}/undo/preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.previewProjectRollbackUndo))))
 	mux.HandleFunc("POST /v1/projects/{slug}/deployment-readiness", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.checkProjectDeployment))))
 	mux.HandleFunc("PATCH /v1/projects/{slug}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateProject))))
+	mux.HandleFunc("POST /v1/projects/{slug}/apps", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.addAppToProject)))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listProjectEnvironments))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.createProjectEnvironment))))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environment-clones", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.createFullProjectEnvironmentClone))))))

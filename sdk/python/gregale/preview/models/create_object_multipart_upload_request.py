@@ -16,6 +16,8 @@ from ..models.create_object_multipart_upload_request_if_none_match import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.create_object_multipart_upload_request_metadata import CreateObjectMultipartUploadRequestMetadata
+    from ..models.create_object_multipart_upload_request_tags import CreateObjectMultipartUploadRequestTags
     from ..models.object_encryption import ObjectEncryption
     from ..models.object_write_protection import ObjectWriteProtection
 
@@ -30,6 +32,14 @@ class CreateObjectMultipartUploadRequest:
     key: str
     size_bytes: int
     content_type: str | Unset = UNSET
+    cache_control: str | Unset = UNSET
+    content_disposition: str | Unset = UNSET
+    content_encoding: str | Unset = UNSET
+    content_language: str | Unset = UNSET
+    metadata: CreateObjectMultipartUploadRequestMetadata | Unset = UNSET
+    """User metadata to store with the completed object. Supply keys without the x-amz-meta- prefix."""
+    tags: CreateObjectMultipartUploadRequestTags | Unset = UNSET
+    """Object tags to store when the upload completes."""
     resume_fingerprint: str | Unset = UNSET
     """Optional client file fingerprint. Retries must supply the same fingerprint to reuse an active upload."""
     checksum_algorithm: CreateObjectMultipartUploadRequestChecksumAlgorithm | Unset = UNSET
@@ -55,6 +65,22 @@ class CreateObjectMultipartUploadRequest:
         size_bytes = self.size_bytes
 
         content_type = self.content_type
+
+        cache_control = self.cache_control
+
+        content_disposition = self.content_disposition
+
+        content_encoding = self.content_encoding
+
+        content_language = self.content_language
+
+        metadata: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.metadata, Unset):
+            metadata = self.metadata.to_dict()
+
+        tags: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.tags, Unset):
+            tags = self.tags.to_dict()
 
         resume_fingerprint = self.resume_fingerprint
 
@@ -86,6 +112,18 @@ class CreateObjectMultipartUploadRequest:
         )
         if content_type is not UNSET:
             field_dict["content_type"] = content_type
+        if cache_control is not UNSET:
+            field_dict["cache_control"] = cache_control
+        if content_disposition is not UNSET:
+            field_dict["content_disposition"] = content_disposition
+        if content_encoding is not UNSET:
+            field_dict["content_encoding"] = content_encoding
+        if content_language is not UNSET:
+            field_dict["content_language"] = content_language
+        if metadata is not UNSET:
+            field_dict["metadata"] = metadata
+        if tags is not UNSET:
+            field_dict["tags"] = tags
         if resume_fingerprint is not UNSET:
             field_dict["resume_fingerprint"] = resume_fingerprint
         if checksum_algorithm is not UNSET:
@@ -103,6 +141,8 @@ class CreateObjectMultipartUploadRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.create_object_multipart_upload_request_metadata import CreateObjectMultipartUploadRequestMetadata
+        from ..models.create_object_multipart_upload_request_tags import CreateObjectMultipartUploadRequestTags
         from ..models.object_encryption import ObjectEncryption
         from ..models.object_write_protection import ObjectWriteProtection
 
@@ -112,6 +152,28 @@ class CreateObjectMultipartUploadRequest:
         size_bytes = d.pop("size_bytes")
 
         content_type = d.pop("content_type", UNSET)
+
+        cache_control = d.pop("cache_control", UNSET)
+
+        content_disposition = d.pop("content_disposition", UNSET)
+
+        content_encoding = d.pop("content_encoding", UNSET)
+
+        content_language = d.pop("content_language", UNSET)
+
+        _metadata = d.pop("metadata", UNSET)
+        metadata: CreateObjectMultipartUploadRequestMetadata | Unset
+        if isinstance(_metadata, Unset):
+            metadata = UNSET
+        else:
+            metadata = CreateObjectMultipartUploadRequestMetadata.from_dict(_metadata)
+
+        _tags = d.pop("tags", UNSET)
+        tags: CreateObjectMultipartUploadRequestTags | Unset
+        if isinstance(_tags, Unset):
+            tags = UNSET
+        else:
+            tags = CreateObjectMultipartUploadRequestTags.from_dict(_tags)
 
         resume_fingerprint = d.pop("resume_fingerprint", UNSET)
 
@@ -149,6 +211,12 @@ class CreateObjectMultipartUploadRequest:
             key=key,
             size_bytes=size_bytes,
             content_type=content_type,
+            cache_control=cache_control,
+            content_disposition=content_disposition,
+            content_encoding=content_encoding,
+            content_language=content_language,
+            metadata=metadata,
+            tags=tags,
             resume_fingerprint=resume_fingerprint,
             checksum_algorithm=checksum_algorithm,
             if_match=if_match,

@@ -1191,7 +1191,7 @@ func (s *server) postV1AuthSignupMagicLink(w http.ResponseWriter, r *http.Reques
 
 // signInKeyLabel marks the keys a JSON password sign-in mints, so a
 // password change can find and revoke them.
-const signInKeyLabel = "signup"
+const signInKeyLabel = api.SignInKeyLabel
 
 // mintAndWriteV1AuthJSON mints a fresh programmatic api_key for acct
 // and writes the ProgrammaticAuthResponse body. Mirrors the

@@ -41,6 +41,11 @@ func DatabaseSwitchTerminal(phase string) bool {
 // api.DatabaseSwitchesActivePerAccount unfinished switches.
 var ErrDatabaseSwitchesActive = errors.New("state: too many unfinished database switches for the account")
 
+// ErrDatabaseSwitchRehearsalGone means the rehearsal run a restore switch
+// names no longer has its sandbox copy (it was purged), so the switch's
+// admission fence could not re-read the reviewed request.
+var ErrDatabaseSwitchRehearsalGone = errors.New("state: restore switch rehearsal copy is gone")
+
 func DatabaseSwitchCancellable(phase string) bool {
 	switch phase {
 	case DatabaseSwitchRestoring, DatabaseSwitchStaging, DatabaseSwitchVerifying,
@@ -74,31 +79,33 @@ type DatabaseSwitch struct {
 	TargetDatabaseID      string
 	TargetName            string
 	RestorePoint          time.Time
+	RehearsalRunID        string
 	MigrationOperationID  string
 	CutoverID             string
 	Phase                 string
 	// HealthStatus tracks serving separately from the irreversible binding
 	// move. The catalog phase remains resuming while checks are pending.
-	HealthStatus      string
-	Verification      *api.DatabaseSwitchVerification
-	FailureCode       string
-	FailureDetail     string
-	RequestedBy       string
-	CancelRequestedAt *time.Time
-	FencedAt          *time.Time
-	DrainRequestedAt  *time.Time
-	ReleaseSwitchedAt *time.Time
-	ActivatedAt       *time.Time
-	FinishedAt        *time.Time
-	PhaseStartedAt    time.Time
-	Drain             DatabaseSwitchDrain
-	AttemptCount      int
-	LastErrorCode     string
-	LeaseToken        string
-	LeaseUntil        *time.Time
-	RetryAt           time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	HealthStatus       string
+	Verification       *api.DatabaseSwitchVerification
+	FailureCode        string
+	FailureDetail      string
+	RequestedBy        string
+	ReviewedSourceHash string
+	CancelRequestedAt  *time.Time
+	FencedAt           *time.Time
+	DrainRequestedAt   *time.Time
+	ReleaseSwitchedAt  *time.Time
+	ActivatedAt        *time.Time
+	FinishedAt         *time.Time
+	PhaseStartedAt     time.Time
+	Drain              DatabaseSwitchDrain
+	AttemptCount       int
+	LastErrorCode      string
+	LeaseToken         string
+	LeaseUntil         *time.Time
+	RetryAt            time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 // DatabaseSwitchStore persists database switches. apid writes them; schedd
@@ -112,6 +119,8 @@ type DatabaseSwitchStore interface {
 	DatabaseSwitch(ctx context.Context, accountID, id string) (DatabaseSwitch, error)
 	// ListDatabaseSwitches lists an app's switches, newest first.
 	ListDatabaseSwitches(ctx context.Context, accountID, appID string, migration bool, limit int) ([]DatabaseSwitch, error)
+	// DatabaseSwitchAdmission reports active switch occupancy without reserving it.
+	DatabaseSwitchAdmission(ctx context.Context, accountID, appID string) (appBusy bool, accountActive int, err error)
 	// ClaimDueDatabaseSwitches leases up to limit active switches whose
 	// retry time has come and whose lease is free or expired.
 	ClaimDueDatabaseSwitches(ctx context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error)
@@ -164,6 +173,9 @@ func validNewDatabaseSwitch(sw DatabaseSwitch) bool {
 		return false
 	}
 	if sw.TargetName == "" || len(sw.TargetName) > 63 || normalizedDeploymentScope(sw.Scope) == "" {
+		return false
+	}
+	if sw.RehearsalRunID != "" && (!api.ValidPostgresAppRehearsalID(sw.RehearsalRunID) || !sw.KeepsRelease() || sw.MigrationOperationID != "") {
 		return false
 	}
 	if sw.MigrationOperationID != "" {
@@ -271,6 +283,20 @@ func (m *MemStore) DatabaseSwitch(_ context.Context, accountID, id string) (Data
 		return DatabaseSwitch{}, ErrNotFound
 	}
 	return copyDatabaseSwitch(sw), nil
+}
+
+func (m *MemStore) DatabaseSwitchAdmission(_ context.Context, accountID, appID string) (bool, int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var appBusy bool
+	var accountActive int
+	for _, sw := range m.databaseSwitches {
+		if sw.AccountID == accountID && !DatabaseSwitchTerminal(sw.Phase) {
+			accountActive++
+			appBusy = appBusy || sw.AppID == appID
+		}
+	}
+	return appBusy, accountActive, nil
 }
 
 func (m *MemStore) ListDatabaseSwitches(_ context.Context, accountID, appID string, migration bool, limit int) ([]DatabaseSwitch, error) {

@@ -14,7 +14,7 @@ func (s *Service) executeObjectMultipartResult(ctx context.Context, uploads stat
 	if !ok {
 		return objectstorage.ErrConfiguration
 	}
-	if err := store.DispatchObjectMultipartCompletion(ctx, u); err != nil {
+	if err := s.dispatchMultipartResult(ctx, uploads, store, bucket, u, provider); err != nil {
 		return err
 	}
 	parts := make([]objectstorage.CompletedPart, 0, len(u.Parts))

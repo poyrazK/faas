@@ -1,0 +1,115 @@
+rule_files:
+- ../../../deploy/ansible/roles/prometheus/files/faas.rules.yml
+evaluation_interval: 1m
+tests:
+- name: worker interruption, stalled queue and drain with a paused policy
+  interval: 1m
+  input_series:
+  - series: 'faas_s3_replication_policy_enabled{job="s3-replication",instance="127.0.0.1:9416",policy_id="replicating",source_backend="east",target_backend="west"}'
+    values: '1+0x12'
+  - series: 'faas_s3_replication_lease_active{job="s3-replication",instance="127.0.0.1:9416",policy_id="replicating",source_backend="east",target_backend="west"}'
+    values: '1+0x7 0+0x4'
+  - series: 'faas_s3_replication_last_progress_timestamp_seconds{job="s3-replication",instance="127.0.0.1:9416",policy_id="replicating",source_backend="east",target_backend="west"}'
+    values: '0+0x10 660 660'
+  - series: 'faas_s3_replication_oldest_ready_seconds{job="s3-replication",instance="127.0.0.1:9416",policy_id="replicating",source_backend="east",target_backend="west"}'
+    values: '0 360 420 480 540 600 660 720 780 840 900 0 0'
+  - series: 'faas_s3_replication_oldest_outstanding_seconds{job="s3-replication",instance="127.0.0.1:9416",policy_id="replicating",source_backend="east",target_backend="west",origin="live"}'
+    values: '0 360 420 480 540 600 660 720 780 840 900 0 0'
+  - series: 'faas_s3_replication_queue_items{job="s3-replication",instance="127.0.0.1:9416",policy_id="replicating",source_backend="east",target_backend="west",origin="backfill",state="blocked"}'
+    values: '0 1+0x9 0 0'
+  - series: 'faas_s3_replication_policy_enabled{job="s3-replication",instance="127.0.0.1:9416",policy_id="paused",source_backend="east",target_backend="west"}'
+    values: '0+0x12'
+  - series: 'faas_s3_replication_lease_active{job="s3-replication",instance="127.0.0.1:9416",policy_id="paused",source_backend="east",target_backend="west"}'
+    values: '0+0x12'
+  - series: 'faas_s3_replication_last_progress_timestamp_seconds{job="s3-replication",instance="127.0.0.1:9416",policy_id="paused",source_backend="east",target_backend="west"}'
+    values: '0+0x10 660 660'
+  - series: 'faas_s3_replication_oldest_ready_seconds{job="s3-replication",instance="127.0.0.1:9416",policy_id="paused",source_backend="east",target_backend="west"}'
+    values: '0 360 420 480 540 600 660 720 780 840 900 0 0'
+  - series: 'faas_s3_replication_oldest_outstanding_seconds{job="s3-replication",instance="127.0.0.1:9416",policy_id="paused",source_backend="east",target_backend="west",origin="live"}'
+    values: '0 360 420 480 540 600 660 720 780 840 900 0 0'
+  - series: 'faas_s3_replication_queue_items{job="s3-replication",instance="127.0.0.1:9416",policy_id="paused",source_backend="east",target_backend="west",origin="backfill",state="blocked"}'
+    values: '0 1+0x9 0 0'
+  alert_rule_test:
+  - eval_time: 7m
+    alertname: FaasS3ReplicationWorkStalled
+    exp_alerts: []
+  - eval_time: 10m
+    alertname: FaasS3ReplicationLiveLagHigh
+    exp_alerts:
+    - exp_labels:
+        job: "s3-replication"
+        instance: "127.0.0.1:9416"
+        component: "s3-bucket-replicator"
+        family: "s3_replication"
+        severity: "warn"
+        policy_id: "replicating"
+        source_backend: "east"
+        target_backend: "west"
+        origin: "live"
+      exp_annotations:
+        summary: "S3 replication policy replicating has live work over five minutes old"
+        description: "Inspect the ready, delayed and blocked queues for the policy and check its worker lease."
+        runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md"
+  - eval_time: 10m
+    alertname: FaasS3ReplicationWorkBlocked
+    exp_alerts:
+    - exp_labels:
+        job: "s3-replication"
+        instance: "127.0.0.1:9416"
+        component: "s3-bucket-replicator"
+        family: "s3_replication"
+        severity: "warn"
+        policy_id: "replicating"
+        source_backend: "east"
+        target_backend: "west"
+      exp_annotations:
+        summary: "S3 replication policy replicating has blocked work"
+        description: "Open the policy status to find the blocked work IDs and resolve the cause before retrying."
+        runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md"
+  - eval_time: 10m
+    alertname: FaasS3ReplicationWorkStalled
+    exp_alerts:
+    - exp_labels:
+        job: "s3-replication"
+        instance: "127.0.0.1:9416"
+        component: "s3-bucket-replicator"
+        family: "s3_replication"
+        severity: "warn"
+        policy_id: "replicating"
+        source_backend: "east"
+        target_backend: "west"
+      exp_annotations:
+        summary: "S3 replication policy replicating has stalled runnable work"
+        description: "Ready work has waited over five minutes with no recent progress or active worker lease. Check the worker and the enrolled placements."
+        runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md"
+  - eval_time: 12m
+    alertname: FaasS3ReplicationLiveLagHigh
+    exp_alerts: []
+  - eval_time: 12m
+    alertname: FaasS3ReplicationWorkBlocked
+    exp_alerts: []
+  - eval_time: 12m
+    alertname: FaasS3ReplicationWorkStalled
+    exp_alerts: []
+- name: exporter stops responding and returns
+  interval: 1m
+  input_series:
+  - series: 'up{job="s3-replication",instance="127.0.0.1:9416"}'
+    values: '1 0+0x3 1 1'
+  alert_rule_test:
+  - eval_time: 4m
+    alertname: FaasS3ReplicationMetricsUnavailable
+    exp_alerts:
+    - exp_labels:
+        job: "s3-replication"
+        instance: "127.0.0.1:9416"
+        component: "s3-bucket-replicator"
+        family: "s3_replication"
+        severity: "warn"
+      exp_annotations:
+        summary: "S3 replication metrics are unavailable on 127.0.0.1:9416"
+        description: "Check the loopback exporter process, its PostgreSQL read grants, and the Prometheus scrape target."
+        runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md"
+  - eval_time: 6m
+    alertname: FaasS3ReplicationMetricsUnavailable
+    exp_alerts: []

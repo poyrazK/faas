@@ -28,6 +28,9 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
 - **Account**: by default the CLI's own `gregale login` (kept in the OS
   keychain; the suite never reads it). `GREGALE_E2E_TOKEN` or `--token-file`
   use an API key instead, with the CLI isolated in a private `HOME`.
+  Journeys that manage a company organization (`TestProtectedEnvironmentApprovals`,
+  the hosted MCP journey) need that key to be a sign-in key: a key minted
+  with `gregale keys create` cannot act on a company organization's routes.
   Journeys that depend on a plan's limits (on Free,
   `TestJSFrameworkSourceDeploys` must serve Next.js from its standalone
   tree) need an account on that plan. An operator mints a short-lived key
@@ -53,7 +56,11 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   account holds a name for the journey; the journey deletes and purges it
   afterwards, and the sweeper also clears that account's stale journey apps.
   It needs a CLI from a release that includes suffixed names (#7945).
-  Without the key the journey skips.
+  Without the key the journey skips. `TestProtectedEnvironmentApprovals`
+  also uses it as a company organization's developer, and only a sign-in
+  key acts as its person on organization routes (ADR-20261129100000
+  amendment 1): run `gregale login --insecure-storage` as the second account
+  with a private `HOME` and use the token file it writes.
 - **Blocked name** (optional): `TestAppNameBlocked` needs
   `GREGALE_E2E_BLOCKED_NAME`, an exact entry of the target's
   `app_name_blocklist` that no other entry's `*` pattern extends (so
@@ -63,6 +70,23 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
 - **Output**: live PASS/FAIL/SKIP lines, then a summary, every failure with
   its log, and `metric` lines (e.g. cold-wake time). The raw `go test -json`
   stream and `report.md` land in `.e2e-journeys/<timestamp>/` (gitignored).
+
+### Hosted PostgreSQL app rehearsal qualification
+
+Use a dedicated staging account on a native Firecracker installation with
+`FAAS_POSTGRES_APP_REHEARSAL=1` on APID. Point the journey and the matching CLI
+at that staging installation.
+
+```sh
+GREGALE_E2E_POSTGRES_REHEARSAL_TARGET="$STAGING_API" \
+  scripts/e2e-journeys.sh --api "$STAGING_API" --tier full --cli "$GREGALE_BIN" \
+  --run '^TestManagedPostgresAppRehearsal$'
+```
+
+The journey proves that the guest sees the selected restore point through a
+read-only binding, excludes the source app's configuration, and reports
+completed cleanup for both a passing check and a checksum failure. It reads
+the source afterward to confirm that the writes there still exist.
 
 ### Hosted FastAPI release journey
 

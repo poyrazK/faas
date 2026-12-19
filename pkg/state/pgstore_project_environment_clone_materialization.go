@@ -11,7 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
-func (s *PgStore) MaterializeProjectEnvironmentCloneForLease(ctx context.Context, lease ProjectEnvironmentCloneLease, bindingIDs []string, secretCount int, limits api.Limits) (ProjectEnvironment, error) {
+func (s *PgStore) MaterializeProjectEnvironmentCloneForLease(ctx context.Context, lease ProjectEnvironmentCloneLease, bindingIDs []string, secretCount int, limits api.Limits, transform ProjectEnvironmentCloneValueTransform) (ProjectEnvironment, error) {
 	if !validCloneLeaseIdentity(lease) || lease.Operation.Status != CloneOperationCopying || secretCount < 0 || (len(bindingIDs) == 0) != (secretCount == 0) {
 		return ProjectEnvironment{}, ErrInvalidArgument
 	}
@@ -21,6 +21,7 @@ func (s *PgStore) MaterializeProjectEnvironmentCloneForLease(ctx context.Context
 	clone := ProjectEnvironmentClone{AccountID: op.AccountID, ProjectID: op.ProjectID, SourceSlug: op.SourceEnvironment, TargetSlug: op.TargetEnvironment,
 		CloneOperationID: op.ID, CloneOperationRevision: op.Revision, ManagedBindingsPrepared: len(bindingIDs) > 0,
 		PreparedManagedBindingIDs: append([]string(nil), bindingIDs...), PreparedManagedSecretCount: secretCount}
+	clone.valueTransform = transform
 	created, _, err := s.cloneProjectEnvironment(ctx, clone, limits, &lease)
 	return created, err
 }

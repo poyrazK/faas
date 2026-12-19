@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
+	"github.com/onebox-faas/faas/pkg/objectmultipart"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/objectstorageactivity"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -27,19 +28,8 @@ func MultipartLayout(size int64) (int64, int32, error) {
 }
 
 func MultipartLayoutWithLimit(size, maxPart int64) (int64, int32, error) {
-	if size < 1 || size > api.MaxObjectUploadBytes || maxPart < 1 || maxPart > api.MaxObjectSinglePutBytes {
-		return 0, 0, objectstorage.ErrInvalid
-	}
-	partSize := min(api.DefaultMultipartPartBytes, maxPart)
-	if needed := (size + api.MaxMultipartParts - 1) / api.MaxMultipartParts; needed > partSize {
-		const mib = int64(1 << 20)
-		partSize = ((needed + mib - 1) / mib) * mib
-	}
-	if partSize < api.MinMultipartPartBytes && size > partSize || partSize > maxPart {
-		return 0, 0, objectstorage.ErrInvalid
-	}
-	count := int32((size + partSize - 1) / partSize)
-	if count < 1 || count > api.MaxMultipartParts {
+	partSize, count, ok := objectmultipart.PlanLayout(size, maxPart)
+	if !ok {
 		return 0, 0, objectstorage.ErrInvalid
 	}
 	return partSize, count, nil
@@ -57,6 +47,9 @@ func ViewMultipartUpload(upload state.ObjectMultipartUpload) api.ObjectMultipart
 	out := api.ObjectMultipartUpload{
 		ID: upload.ID, Key: upload.Key, SizeBytes: upload.SizeBytes, PartSizeBytes: upload.PartSizeBytes,
 		PartCount: upload.PartCount, ContentType: upload.ContentType, State: upload.State,
+		CacheControl: upload.Metadata.CacheControl, ContentDisposition: upload.Metadata.ContentDisposition,
+		ContentEncoding: upload.Metadata.ContentEncoding, ContentLanguage: upload.Metadata.ContentLanguage,
+		Metadata: upload.Metadata.UserMetadata, Tags: upload.Metadata.Tags,
 		ResumeFingerprint: upload.Metadata.ResumeFingerprint, ChecksumAlgorithm: upload.Checksum.Algorithm, IfMatch: upload.Metadata.IfMatch, IfNoneMatch: upload.Metadata.IfNoneMatch,
 		ExpiresAt: upload.ExpiresAt, CreatedAt: upload.CreatedAt, CompletionErrorCode: upload.CompletionErrorCode,
 		ETag: upload.CompletionETag, VersionID: upload.CompletionVersionID,
@@ -144,7 +137,8 @@ func (s *Service) CreateObjectMultipartUpload(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req api.CreateObjectMultipartUploadRequest
-	if !decodeBucketRequest(w, r, &req) {
+	// The maximum portable metadata map can exceed the ordinary control-body limit.
+	if !decodeBucketRequestLimit(w, r, &req, api.MaxObjectMultipartMetadataRequestBytes) {
 		return
 	}
 	upload, status, err := s.createControlMultipart(r.Context(), bucket, store, req)
@@ -458,6 +452,21 @@ func (s *Service) ExecuteObjectMultipartOperation(ctx context.Context, store sta
 		case state.ObjectMultipartCompleting, state.ObjectMultipartCompletingConditional:
 			if _, capable := backend.Provider.(objectstorage.MultipartResultCompleter); capable || !upload.Encryption.Empty() {
 				return s.executeObjectMultipartResult(callCtx, store, bucket, upload, backend.Provider)
+			}
+			if guards, ok := store.(state.ObjectMultipartRepairGuardStore); ok && !upload.CompletionConditions.Empty() {
+				var guard *state.ObjectMultipartRepairGuard
+				guard, err = guards.ObjectMultipartRepairGuard(callCtx, upload)
+				if err != nil {
+					// Match dispatchMultipartResult: a lost or unreadable guard
+					// backs off instead of waiting for the lease to lapse.
+					return s.retryObjectMultipartOperation(ctx, store, upload, err)
+				}
+				if guard != nil {
+					// Repair guards need result-verified completion. Reject the
+					// completion terminally instead of retrying until TTL.
+					err = errRepairNeedsResultCompletion
+					break
+				}
 			}
 			parts := make([]objectstorage.CompletedPart, 0, len(upload.Parts))
 			for _, part := range upload.Parts {

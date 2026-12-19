@@ -1200,7 +1200,8 @@ func (q *Queries) AdvanceImagePreparation(ctx context.Context, db DBTX, arg Adva
 
 const advanceManagedPostgresRestoreDrillSchedule = `-- name: AdvanceManagedPostgresRestoreDrillSchedule :execrows
 UPDATE managed_postgres_restore_drill_schedules
-SET next_due_at=$1, retry_at=$1, last_run_id=$2, code='', next_action=''
+SET next_due_at=$1, retry_at=$1, last_run_id=$2,
+    checked_run_id=CASE WHEN check_definitions IS NOT NULL THEN $2::uuid END, code='', next_action=''
 WHERE source_database_id=$3 AND schedule_id=$4
   AND next_due_at=$5 AND retry_at=$6
 `
@@ -6886,7 +6887,7 @@ WITH candidate AS (
 )
 UPDATE managed_postgres_recovery_alerts a
 SET lease_token=$1, available_at=$2::timestamptz + interval '1 minute', attempts=a.attempts+1
-FROM candidate WHERE a.id=candidate.id RETURNING a.id, a.source_database_id, a.account_id, a.org_id, a.source_backend_id, a.source_backend_fingerprint, a.source_resource_id, a.condition, a.code, a.next_action, a.run_id, a.last_success_at, a.opened_at, a.resolved_at, a.resolution, a.email_status, a.available_at, a.attempts, a.lease_token, a.archive_id
+FROM candidate WHERE a.id=candidate.id RETURNING a.id, a.source_database_id, a.account_id, a.org_id, a.source_backend_id, a.source_backend_fingerprint, a.source_resource_id, a.condition, a.code, a.next_action, a.run_id, a.last_success_at, a.opened_at, a.resolved_at, a.resolution, a.email_status, a.available_at, a.attempts, a.lease_token, a.archive_id, a.scheduled_checks, a.schedule_revision, a.failed_check_names
 `
 
 type ClaimManagedPostgresRecoveryAlertDeliveryParams struct {
@@ -6918,13 +6919,16 @@ func (q *Queries) ClaimManagedPostgresRecoveryAlertDelivery(ctx context.Context,
 		&i.Attempts,
 		&i.LeaseToken,
 		&i.ArchiveID,
+		&i.ScheduledChecks,
+		&i.ScheduleRevision,
+		&i.FailedCheckNames,
 	)
 	return i, err
 }
 
 const claimManagedPostgresRecoveryAlertPolicy = `-- name: ClaimManagedPostgresRecoveryAlertPolicy :one
-SELECT source_database_id, account_id, org_id, max_age_seconds, blocked_after_seconds, enabled_at, evaluate_at, blocked_since, blocked_schedule_id, blocked_due_at, backup_grace_seconds FROM managed_postgres_recovery_alert_policies
-WHERE evaluate_at<=$1 ORDER BY evaluate_at, source_database_id LIMIT 1 FOR UPDATE SKIP LOCKED
+SELECT source_database_id, account_id, org_id, max_age_seconds, blocked_after_seconds, enabled_at, evaluate_at, blocked_since, blocked_schedule_id, blocked_due_at, backup_grace_seconds, scheduled_evaluate_at FROM managed_postgres_recovery_alert_policies
+WHERE LEAST(evaluate_at,scheduled_evaluate_at)<=$1 ORDER BY LEAST(evaluate_at,scheduled_evaluate_at), source_database_id LIMIT 1 FOR UPDATE SKIP LOCKED
 `
 
 func (q *Queries) ClaimManagedPostgresRecoveryAlertPolicy(ctx context.Context, db DBTX, asOf pgtype.Timestamptz) (ManagedPostgresRecoveryAlertPolicy, error) {
@@ -6942,6 +6946,7 @@ func (q *Queries) ClaimManagedPostgresRecoveryAlertPolicy(ctx context.Context, d
 		&i.BlockedScheduleID,
 		&i.BlockedDueAt,
 		&i.BackupGraceSeconds,
+		&i.ScheduledEvaluateAt,
 	)
 	return i, err
 }
@@ -7031,7 +7036,7 @@ WITH next_run AS (
 UPDATE managed_postgres_restore_drills r
 SET lease_token=$1, lease_until=statement_timestamp()+interval '2 minutes'
 FROM next_run WHERE r.source_database_id=next_run.source_database_id AND r.run_id=next_run.run_id
-RETURNING r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until
+RETURNING r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until, r.row_check_state, r.schedule_revision
 `
 
 func (q *Queries) ClaimManagedPostgresRestoreDrill(ctx context.Context, db DBTX, leaseToken pgtype.UUID) (ManagedPostgresRestoreDrill, error) {
@@ -7059,6 +7064,8 @@ func (q *Queries) ClaimManagedPostgresRestoreDrill(ctx context.Context, db DBTX,
 		&i.CleanedAt,
 		&i.LeaseToken,
 		&i.LeaseUntil,
+		&i.RowCheckState,
+		&i.ScheduleRevision,
 	)
 	return i, err
 }
@@ -11621,6 +11628,40 @@ func (q *Queries) CopyDeploymentRuntimeUpgradeTarget(ctx context.Context, db DBT
 	return err
 }
 
+const copyProjectEnvironmentCloneMCPAgentScopesFromEnvironment = `-- name: CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironment :exec
+INSERT INTO data_api_mcp_environment_agent_scopes (app_id,environment_id,connection_id,name,relations,functions,subject,read_only,created_at,updated_at)
+SELECT s.app_id,$1::uuid,s.connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,now(),now()
+FROM data_api_mcp_environment_agent_scopes s
+WHERE s.app_id=$2::uuid AND s.environment_id=$3::uuid
+`
+
+type CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironmentParams struct {
+	EnvironmentID       pgtype.UUID
+	AppID               pgtype.UUID
+	SourceEnvironmentID pgtype.UUID
+}
+
+func (q *Queries) CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironment(ctx context.Context, db DBTX, arg CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironmentParams) error {
+	_, err := db.Exec(ctx, copyProjectEnvironmentCloneMCPAgentScopesFromEnvironment, arg.EnvironmentID, arg.AppID, arg.SourceEnvironmentID)
+	return err
+}
+
+const copyProjectEnvironmentCloneMCPAgentScopesFromProduction = `-- name: CopyProjectEnvironmentCloneMCPAgentScopesFromProduction :exec
+INSERT INTO data_api_mcp_environment_agent_scopes (app_id,environment_id,connection_id,name,relations,functions,subject,read_only,created_at,updated_at)
+SELECT s.app_id,$1::uuid,s.connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,now(),now()
+FROM data_api_mcp_agent_scopes s WHERE s.app_id=$2::uuid
+`
+
+type CopyProjectEnvironmentCloneMCPAgentScopesFromProductionParams struct {
+	EnvironmentID pgtype.UUID
+	AppID         pgtype.UUID
+}
+
+func (q *Queries) CopyProjectEnvironmentCloneMCPAgentScopesFromProduction(ctx context.Context, db DBTX, arg CopyProjectEnvironmentCloneMCPAgentScopesFromProductionParams) error {
+	_, err := db.Exec(ctx, copyProjectEnvironmentCloneMCPAgentScopesFromProduction, arg.EnvironmentID, arg.AppID)
+	return err
+}
+
 const copyProjectEnvironmentSecretReferences = `-- name: CopyProjectEnvironmentSecretReferences :one
 WITH copied AS (
  INSERT INTO app_environment_secret_refs(account_id,project_id,environment_id,app_id,scope,key,secret_name)
@@ -15844,16 +15885,18 @@ UPDATE managed_postgres_restore_drill_schedules
 SET retry_at=$1, code=$2, next_action=$3
 WHERE source_database_id=$4 AND schedule_id=$5
   AND next_due_at=$6 AND retry_at=$7
+  AND last_run_id IS NOT DISTINCT FROM $8::uuid
 `
 
 type DeferManagedPostgresRestoreDrillScheduleParams struct {
-	NewRetryAt       pgtype.Timestamptz
-	Code             string
-	NextAction       string
-	SourceDatabaseID pgtype.UUID
-	ScheduleID       pgtype.UUID
-	ExpectedDueAt    pgtype.Timestamptz
-	ExpectedRetryAt  pgtype.Timestamptz
+	NewRetryAt        pgtype.Timestamptz
+	Code              string
+	NextAction        string
+	SourceDatabaseID  pgtype.UUID
+	ScheduleID        pgtype.UUID
+	ExpectedDueAt     pgtype.Timestamptz
+	ExpectedRetryAt   pgtype.Timestamptz
+	ExpectedLastRunID pgtype.UUID
 }
 
 func (q *Queries) DeferManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg DeferManagedPostgresRestoreDrillScheduleParams) error {
@@ -15865,6 +15908,7 @@ func (q *Queries) DeferManagedPostgresRestoreDrillSchedule(ctx context.Context, 
 		arg.ScheduleID,
 		arg.ExpectedDueAt,
 		arg.ExpectedRetryAt,
+		arg.ExpectedLastRunID,
 	)
 	return err
 }
@@ -38614,13 +38658,13 @@ func (q *Queries) InsertManagedPostgresResize(ctx context.Context, db DBTX, arg 
 
 const insertManagedPostgresRestoreDrill = `-- name: InsertManagedPostgresRestoreDrill :execrows
 INSERT INTO managed_postgres_restore_drills(source_database_id,run_id,account_id,org_id,policy_subject_id,target_database_id,
-    source_backend_id,source_backend_fingerprint,source_resource_id,point_in_time,expect_table,created_at,expires_at,retry_at)
+    source_backend_id,source_backend_fingerprint,source_resource_id,point_in_time,expect_table,row_check_state,schedule_revision,created_at,expires_at,retry_at)
 SELECT d.id,$1,d.account_id,d.org_id,$2,$3,
-    d.backend_id,d.backend_fingerprint,$4,$5,$6,
+    d.backend_id,d.backend_fingerprint,$4,$5,$6,$7::jsonb,$8::uuid,
     statement_timestamp(),statement_timestamp()+interval '1 hour',statement_timestamp()
 FROM managed_postgres_databases d
-WHERE d.id=$7 AND d.account_id=$8 AND d.org_id=$9
-  AND d.state='ready' AND d.backend_id=$10 AND d.backend_fingerprint=$11
+WHERE d.id=$9 AND d.account_id=$10 AND d.org_id=$11
+  AND d.state='ready' AND d.backend_id=$12 AND d.backend_fingerprint=$13
   AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=$4
 ON CONFLICT (source_database_id,run_id) DO NOTHING
 `
@@ -38632,6 +38676,8 @@ type InsertManagedPostgresRestoreDrillParams struct {
 	SourceResourceID         string
 	PointInTime              pgtype.Timestamptz
 	ExpectTable              string
+	RowCheckState            []byte
+	ScheduleRevision         pgtype.UUID
 	SourceDatabaseID         pgtype.UUID
 	AccountID                pgtype.UUID
 	OrgID                    pgtype.UUID
@@ -38647,6 +38693,8 @@ func (q *Queries) InsertManagedPostgresRestoreDrill(ctx context.Context, db DBTX
 		arg.SourceResourceID,
 		arg.PointInTime,
 		arg.ExpectTable,
+		arg.RowCheckState,
+		arg.ScheduleRevision,
 		arg.SourceDatabaseID,
 		arg.AccountID,
 		arg.OrgID,
@@ -39452,6 +39500,65 @@ func (q *Queries) InsertProjectEnvironmentCloneLayerPin(ctx context.Context, db 
 		arg.Bytes,
 	)
 	return err
+}
+
+const insertProjectEnvironmentCloneMCPKeyFromEnvironment = `-- name: InsertProjectEnvironmentCloneMCPKeyFromEnvironment :execrows
+INSERT INTO data_api_mcp_environment_keys (app_id,environment_id,sealed_key,subject,read_only,agents_only_listed,updated_at)
+SELECT k.app_id,$1::uuid,$2::bytea,k.subject,k.read_only,k.agents_only_listed,now()
+FROM data_api_mcp_environment_keys k JOIN apps a ON a.id=k.app_id
+WHERE k.app_id=$3::uuid AND k.environment_id=$4::uuid
+  AND a.account_id=$5::uuid AND a.deleted_at IS NULL
+`
+
+type InsertProjectEnvironmentCloneMCPKeyFromEnvironmentParams struct {
+	EnvironmentID       pgtype.UUID
+	SealedKey           []byte
+	AppID               pgtype.UUID
+	SourceEnvironmentID pgtype.UUID
+	AccountID           pgtype.UUID
+}
+
+func (q *Queries) InsertProjectEnvironmentCloneMCPKeyFromEnvironment(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneMCPKeyFromEnvironmentParams) (int64, error) {
+	result, err := db.Exec(ctx, insertProjectEnvironmentCloneMCPKeyFromEnvironment,
+		arg.EnvironmentID,
+		arg.SealedKey,
+		arg.AppID,
+		arg.SourceEnvironmentID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertProjectEnvironmentCloneMCPKeyFromProduction = `-- name: InsertProjectEnvironmentCloneMCPKeyFromProduction :execrows
+INSERT INTO data_api_mcp_environment_keys (app_id,environment_id,sealed_key,subject,read_only,agents_only_listed,updated_at)
+SELECT k.app_id,$1::uuid,$2::bytea,k.subject,k.read_only,k.agents_only_listed,now()
+FROM data_api_mcp_keys k JOIN apps a ON a.id=k.app_id
+WHERE k.app_id=$3::uuid AND a.account_id=$4::uuid AND a.deleted_at IS NULL
+`
+
+type InsertProjectEnvironmentCloneMCPKeyFromProductionParams struct {
+	EnvironmentID pgtype.UUID
+	SealedKey     []byte
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+}
+
+// ADR-590 amendment 2026-12-18: the stage's own MCP key, acting as the
+// production key's subject and modes. Zero rows: the source key is gone.
+func (q *Queries) InsertProjectEnvironmentCloneMCPKeyFromProduction(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneMCPKeyFromProductionParams) (int64, error) {
+	result, err := db.Exec(ctx, insertProjectEnvironmentCloneMCPKeyFromProduction,
+		arg.EnvironmentID,
+		arg.SealedKey,
+		arg.AppID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertProjectEnvironmentCloneMaterialization = `-- name: InsertProjectEnvironmentCloneMaterialization :exec
@@ -40859,6 +40966,24 @@ type InsertProjectEnvironmentCloneSidecarSignalParams struct {
 
 func (q *Queries) InsertProjectEnvironmentCloneSidecarSignal(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSidecarSignalParams) error {
 	_, err := db.Exec(ctx, insertProjectEnvironmentCloneSidecarSignal, arg.DeploymentID, arg.SidecarName, arg.Signal)
+	return err
+}
+
+const insertProjectEnvironmentCloneValueTransform = `-- name: InsertProjectEnvironmentCloneValueTransform :exec
+INSERT INTO project_environment_clone_value_transforms(operation_id,app_id,diff_sha256)
+VALUES($1::uuid,$2::uuid,$3::text)
+`
+
+type InsertProjectEnvironmentCloneValueTransformParams struct {
+	OperationID pgtype.UUID
+	AppID       pgtype.UUID
+	DiffSha256  string
+}
+
+// ADR-590 amendment 2026-12-18: written once, by the materialization
+// transaction that changed the app's stage values.
+func (q *Queries) InsertProjectEnvironmentCloneValueTransform(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneValueTransformParams) error {
+	_, err := db.Exec(ctx, insertProjectEnvironmentCloneValueTransform, arg.OperationID, arg.AppID, arg.DiffSha256)
 	return err
 }
 
@@ -53524,7 +53649,7 @@ func (q *Queries) ListDueManagedPostgresCutovers(ctx context.Context, db DBTX, a
 }
 
 const listDueManagedPostgresRestoreDrillSchedules = `-- name: ListDueManagedPostgresRestoreDrillSchedules :many
-SELECT s.source_database_id, s.account_id, s.org_id, s.policy_subject_id, s.schedule_id, s.every_seconds, s.expect_table, s.next_due_at, s.retry_at, s.last_run_id, s.code, s.next_action FROM managed_postgres_restore_drill_schedules s
+SELECT s.source_database_id, s.account_id, s.org_id, s.policy_subject_id, s.schedule_id, s.every_seconds, s.expect_table, s.next_due_at, s.retry_at, s.last_run_id, s.code, s.next_action, s.check_definitions, s.checked_run_id, s.revision_started_at FROM managed_postgres_restore_drill_schedules s
 JOIN managed_postgres_databases d ON d.id=s.source_database_id AND d.state<>'deleted'
 WHERE s.retry_at <= $1 ORDER BY s.retry_at, s.source_database_id LIMIT $2
 `
@@ -53556,6 +53681,9 @@ func (q *Queries) ListDueManagedPostgresRestoreDrillSchedules(ctx context.Contex
 			&i.LastRunID,
 			&i.Code,
 			&i.NextAction,
+			&i.CheckDefinitions,
+			&i.CheckedRunID,
+			&i.RevisionStartedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -57247,7 +57375,7 @@ func (q *Queries) ListManagedPostgresReconciliationCoverage(ctx context.Context,
 }
 
 const listManagedPostgresRecoveryAlertPolicies = `-- name: ListManagedPostgresRecoveryAlertPolicies :many
-SELECT p.source_database_id, p.account_id, p.org_id, p.max_age_seconds, p.blocked_after_seconds, p.enabled_at, p.evaluate_at, p.blocked_since, p.blocked_schedule_id, p.blocked_due_at, p.backup_grace_seconds
+SELECT p.source_database_id, p.account_id, p.org_id, p.max_age_seconds, p.blocked_after_seconds, p.enabled_at, p.evaluate_at, p.blocked_since, p.blocked_schedule_id, p.blocked_due_at, p.backup_grace_seconds, p.scheduled_evaluate_at
 FROM managed_postgres_recovery_alert_policies p
 JOIN managed_postgres_databases d ON d.id=p.source_database_id AND d.account_id=p.account_id AND d.org_id IS NOT DISTINCT FROM p.org_id
 WHERE d.id=ANY($1::uuid[])
@@ -57278,6 +57406,7 @@ func (q *Queries) ListManagedPostgresRecoveryAlertPolicies(ctx context.Context, 
 			&i.ManagedPostgresRecoveryAlertPolicy.BlockedScheduleID,
 			&i.ManagedPostgresRecoveryAlertPolicy.BlockedDueAt,
 			&i.ManagedPostgresRecoveryAlertPolicy.BackupGraceSeconds,
+			&i.ManagedPostgresRecoveryAlertPolicy.ScheduledEvaluateAt,
 		); err != nil {
 			return nil, err
 		}
@@ -57290,7 +57419,7 @@ func (q *Queries) ListManagedPostgresRecoveryAlertPolicies(ctx context.Context, 
 }
 
 const listManagedPostgresRecoveryAlerts = `-- name: ListManagedPostgresRecoveryAlerts :many
-SELECT a.id, a.source_database_id, a.account_id, a.org_id, a.source_backend_id, a.source_backend_fingerprint, a.source_resource_id, a.condition, a.code, a.next_action, a.run_id, a.last_success_at, a.opened_at, a.resolved_at, a.resolution, a.email_status, a.available_at, a.attempts, a.lease_token, a.archive_id
+SELECT a.id, a.source_database_id, a.account_id, a.org_id, a.source_backend_id, a.source_backend_fingerprint, a.source_resource_id, a.condition, a.code, a.next_action, a.run_id, a.last_success_at, a.opened_at, a.resolved_at, a.resolution, a.email_status, a.available_at, a.attempts, a.lease_token, a.archive_id, a.scheduled_checks, a.schedule_revision, a.failed_check_names
 FROM managed_postgres_databases d
 CROSS JOIN LATERAL (
     SELECT h.id FROM managed_postgres_recovery_alerts h
@@ -57342,6 +57471,9 @@ func (q *Queries) ListManagedPostgresRecoveryAlerts(ctx context.Context, db DBTX
 			&i.ManagedPostgresRecoveryAlert.Attempts,
 			&i.ManagedPostgresRecoveryAlert.LeaseToken,
 			&i.ManagedPostgresRecoveryAlert.ArchiveID,
+			&i.ManagedPostgresRecoveryAlert.ScheduledChecks,
+			&i.ManagedPostgresRecoveryAlert.ScheduleRevision,
+			&i.ManagedPostgresRecoveryAlert.FailedCheckNames,
 		); err != nil {
 			return nil, err
 		}
@@ -57354,7 +57486,7 @@ func (q *Queries) ListManagedPostgresRecoveryAlerts(ctx context.Context, db DBTX
 }
 
 const listManagedPostgresRecoveryDrillSchedules = `-- name: ListManagedPostgresRecoveryDrillSchedules :many
-SELECT s.source_database_id, s.account_id, s.org_id, s.policy_subject_id, s.schedule_id, s.every_seconds, s.expect_table, s.next_due_at, s.retry_at, s.last_run_id, s.code, s.next_action
+SELECT s.source_database_id, s.account_id, s.org_id, s.policy_subject_id, s.schedule_id, s.every_seconds, s.expect_table, s.next_due_at, s.retry_at, s.last_run_id, s.code, s.next_action, s.check_definitions, s.checked_run_id, s.revision_started_at
 FROM managed_postgres_restore_drill_schedules s
 JOIN managed_postgres_databases d ON d.id=s.source_database_id AND d.account_id=s.account_id
     AND d.org_id IS NOT DISTINCT FROM s.org_id
@@ -57387,6 +57519,9 @@ func (q *Queries) ListManagedPostgresRecoveryDrillSchedules(ctx context.Context,
 			&i.ManagedPostgresRestoreDrillSchedule.LastRunID,
 			&i.ManagedPostgresRestoreDrillSchedule.Code,
 			&i.ManagedPostgresRestoreDrillSchedule.NextAction,
+			&i.ManagedPostgresRestoreDrillSchedule.CheckDefinitions,
+			&i.ManagedPostgresRestoreDrillSchedule.CheckedRunID,
+			&i.ManagedPostgresRestoreDrillSchedule.RevisionStartedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -57399,7 +57534,7 @@ func (q *Queries) ListManagedPostgresRecoveryDrillSchedules(ctx context.Context,
 }
 
 const listManagedPostgresRestoreDrills = `-- name: ListManagedPostgresRestoreDrills :many
-SELECT r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until, COALESCE(
+SELECT r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until, r.row_check_state, r.schedule_revision, COALESCE(
     d.backend_id=r.source_backend_id AND d.backend_fingerprint=r.source_backend_fingerprint
     AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=r.source_resource_id, false
 )::boolean AS matches_current_source
@@ -57463,6 +57598,8 @@ func (q *Queries) ListManagedPostgresRestoreDrills(ctx context.Context, db DBTX,
 			&i.ManagedPostgresRestoreDrill.CleanedAt,
 			&i.ManagedPostgresRestoreDrill.LeaseToken,
 			&i.ManagedPostgresRestoreDrill.LeaseUntil,
+			&i.ManagedPostgresRestoreDrill.RowCheckState,
+			&i.ManagedPostgresRestoreDrill.ScheduleRevision,
 			&i.MatchesCurrentSource,
 		); err != nil {
 			return nil, err
@@ -75580,41 +75717,42 @@ func (q *Queries) ObjectDeletionDue(ctx context.Context, db DBTX, limit int32) (
 }
 
 const objectDeletionGet = `-- name: ObjectDeletionGet :one
-SELECT d.id, d.bucket_id, d.object_key, d.selector, d.state, d.provider_status, d.baseline, d.provider_version_id, d.version_id, d.delete_marker, d.reserved_bytes, d.lease_token, d.lease_until, d.retry_at, d.last_error_code, d.created_at, d.updated_at, d.lifecycle_scan_id, d.lifecycle_binding, d.target_provider_version_id, d.recovery_claimed, d.protection_required, d.protection_verified, d.deletion_verified,b.account_id,b.app_id,coalesce(p.reason,'')::text AS protection_reason,p.observed_at,p.retain_until
+SELECT d.id, d.bucket_id, d.object_key, d.selector, d.state, d.provider_status, d.baseline, d.provider_version_id, d.version_id, d.delete_marker, d.reserved_bytes, d.lease_token, d.lease_until, d.retry_at, d.last_error_code, d.created_at, d.updated_at, d.lifecycle_scan_id, d.lifecycle_binding, d.target_provider_version_id, d.recovery_claimed, d.protection_required, d.protection_verified, d.deletion_verified, d.expected_current_version_id,b.account_id,b.app_id,coalesce(p.reason,'')::text AS protection_reason,p.observed_at,p.retain_until
 FROM object_deletions d JOIN object_buckets b ON b.id=d.bucket_id
 LEFT JOIN object_lifecycle_protection_deferrals p ON p.deletion_id=d.id WHERE d.id=$1
 `
 
 type ObjectDeletionGetRow struct {
-	ID                      pgtype.UUID
-	BucketID                pgtype.UUID
-	ObjectKey               string
-	Selector                string
-	State                   string
-	ProviderStatus          string
-	Baseline                []byte
-	ProviderVersionID       string
-	VersionID               string
-	DeleteMarker            bool
-	ReservedBytes           int64
-	LeaseToken              string
-	LeaseUntil              pgtype.Timestamptz
-	RetryAt                 pgtype.Timestamptz
-	LastErrorCode           string
-	CreatedAt               pgtype.Timestamptz
-	UpdatedAt               pgtype.Timestamptz
-	LifecycleScanID         pgtype.UUID
-	LifecycleBinding        []byte
-	TargetProviderVersionID string
-	RecoveryClaimed         bool
-	ProtectionRequired      bool
-	ProtectionVerified      bool
-	DeletionVerified        bool
-	AccountID               pgtype.UUID
-	AppID                   pgtype.UUID
-	ProtectionReason        string
-	ObservedAt              pgtype.Timestamptz
-	RetainUntil             pgtype.Timestamptz
+	ID                       pgtype.UUID
+	BucketID                 pgtype.UUID
+	ObjectKey                string
+	Selector                 string
+	State                    string
+	ProviderStatus           string
+	Baseline                 []byte
+	ProviderVersionID        string
+	VersionID                string
+	DeleteMarker             bool
+	ReservedBytes            int64
+	LeaseToken               string
+	LeaseUntil               pgtype.Timestamptz
+	RetryAt                  pgtype.Timestamptz
+	LastErrorCode            string
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+	LifecycleScanID          pgtype.UUID
+	LifecycleBinding         []byte
+	TargetProviderVersionID  string
+	RecoveryClaimed          bool
+	ProtectionRequired       bool
+	ProtectionVerified       bool
+	DeletionVerified         bool
+	ExpectedCurrentVersionID string
+	AccountID                pgtype.UUID
+	AppID                    pgtype.UUID
+	ProtectionReason         string
+	ObservedAt               pgtype.Timestamptz
+	RetainUntil              pgtype.Timestamptz
 }
 
 func (q *Queries) ObjectDeletionGet(ctx context.Context, db DBTX, id pgtype.UUID) (ObjectDeletionGetRow, error) {
@@ -75645,6 +75783,7 @@ func (q *Queries) ObjectDeletionGet(ctx context.Context, db DBTX, id pgtype.UUID
 		&i.ProtectionRequired,
 		&i.ProtectionVerified,
 		&i.DeletionVerified,
+		&i.ExpectedCurrentVersionID,
 		&i.AccountID,
 		&i.AppID,
 		&i.ProtectionReason,
@@ -75655,24 +75794,25 @@ func (q *Queries) ObjectDeletionGet(ctx context.Context, db DBTX, id pgtype.UUID
 }
 
 const objectDeletionInsert = `-- name: ObjectDeletionInsert :exec
-INSERT INTO object_deletions(id,bucket_id,object_key,selector,state,provider_status,reserved_bytes,lease_token,lease_until,retry_at,created_at,updated_at,target_provider_version_id,lifecycle_scan_id,lifecycle_binding,protection_required)
-VALUES($1,$2,$3,$4,'prepared',$5,$6,$7,$8,$9,$9,$9,$10,$11,$12,$13)
+INSERT INTO object_deletions(id,bucket_id,object_key,selector,state,provider_status,reserved_bytes,lease_token,lease_until,retry_at,created_at,updated_at,target_provider_version_id,lifecycle_scan_id,lifecycle_binding,protection_required,expected_current_version_id)
+VALUES($1,$2,$3,$4,'prepared',$5,$6,$7,$8,$9,$9,$9,$10,$11,$12,$13,$14)
 `
 
 type ObjectDeletionInsertParams struct {
-	ID                      pgtype.UUID
-	BucketID                pgtype.UUID
-	ObjectKey               string
-	Selector                string
-	ProviderStatus          string
-	ReservedBytes           int64
-	LeaseToken              string
-	LeaseUntil              pgtype.Timestamptz
-	RetryAt                 pgtype.Timestamptz
-	TargetProviderVersionID string
-	LifecycleScanID         pgtype.UUID
-	LifecycleBinding        []byte
-	ProtectionRequired      bool
+	ID                       pgtype.UUID
+	BucketID                 pgtype.UUID
+	ObjectKey                string
+	Selector                 string
+	ProviderStatus           string
+	ReservedBytes            int64
+	LeaseToken               string
+	LeaseUntil               pgtype.Timestamptz
+	RetryAt                  pgtype.Timestamptz
+	TargetProviderVersionID  string
+	LifecycleScanID          pgtype.UUID
+	LifecycleBinding         []byte
+	ProtectionRequired       bool
+	ExpectedCurrentVersionID string
 }
 
 func (q *Queries) ObjectDeletionInsert(ctx context.Context, db DBTX, arg ObjectDeletionInsertParams) error {
@@ -75690,6 +75830,7 @@ func (q *Queries) ObjectDeletionInsert(ctx context.Context, db DBTX, arg ObjectD
 		arg.LifecycleScanID,
 		arg.LifecycleBinding,
 		arg.ProtectionRequired,
+		arg.ExpectedCurrentVersionID,
 	)
 	return err
 }
@@ -79891,6 +80032,94 @@ func (q *Queries) ObjectReadUsageSubjects(ctx context.Context, db DBTX, arg Obje
 		return nil, err
 	}
 	return items, nil
+}
+
+const objectReplicaRecoveryReadHead = `-- name: ObjectReplicaRecoveryReadHead :one
+SELECT true
+FROM object_replication_policies p
+JOIN object_replication_heads h ON h.policy_id=p.id
+JOIN object_buckets b ON b.id=p.target_bucket_id AND b.account_id=p.account_id AND b.app_id=p.app_id
+JOIN object_bucket_versioning v ON v.bucket_id=b.id
+WHERE p.id=$1::uuid AND p.account_id=$2::uuid
+  AND p.app_id=$3::uuid AND p.target_bucket_id=$4::uuid
+  AND b.state='ready' AND NOT b.public_read AND b.backend_fingerprint=p.target_fingerprint
+  AND v.state='ready' AND v.observed_status='Enabled' AND v.desired_status='Enabled'
+  AND starts_with(h.object_key,p.prefix) AND h.object_key=$5::text
+  AND h.source_version_id=$6::uuid AND h.target_version_id=$7::uuid
+  AND h.target_etag=$8::text
+  AND (
+      EXISTS (
+          SELECT 1 FROM object_replication_work w
+          WHERE w.policy_id=h.policy_id AND w.object_key=h.object_key AND w.source_version_id=h.source_version_id
+            AND w.target_version_id=h.target_version_id AND w.state='completed'
+            AND w.size_bytes=$9::bigint AND w.payload_proof->>'sha256'=$10::text
+      ) OR EXISTS (
+          SELECT 1 FROM object_replication_repairs r
+          WHERE r.policy_id=h.policy_id AND r.object_key=h.object_key AND r.source_version_id=h.source_version_id
+            AND r.target_version_id=h.target_version_id AND r.state='completed'
+            AND coalesce(r.multipart_corruption_size_bytes,r.multipart_size_bytes,r.size_bytes)=$9::bigint
+            AND r.payload_proof->>'sha256'=$10::text
+      )
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM object_replication_scrub_findings f JOIN object_replication_scrubs s ON s.id=f.scrub_id
+      WHERE s.policy_id=h.policy_id AND f.object_key=h.object_key AND f.target_version_id=h.target_version_id
+        AND f.code='checksum_mismatch'
+  )
+FOR SHARE OF p,h
+`
+
+type ObjectReplicaRecoveryReadHeadParams struct {
+	PolicyID        pgtype.UUID
+	AccountID       pgtype.UUID
+	AppID           pgtype.UUID
+	BucketID        pgtype.UUID
+	ObjectKey       string
+	SourceVersionID pgtype.UUID
+	TargetVersionID pgtype.UUID
+	Etag            string
+	SizeBytes       int64
+	Sha256          string
+}
+
+func (q *Queries) ObjectReplicaRecoveryReadHead(ctx context.Context, db DBTX, arg ObjectReplicaRecoveryReadHeadParams) (bool, error) {
+	row := db.QueryRow(ctx, objectReplicaRecoveryReadHead,
+		arg.PolicyID,
+		arg.AccountID,
+		arg.AppID,
+		arg.BucketID,
+		arg.ObjectKey,
+		arg.SourceVersionID,
+		arg.TargetVersionID,
+		arg.Etag,
+		arg.SizeBytes,
+		arg.Sha256,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const objectReplicationDeleteWorkState = `-- name: ObjectReplicationDeleteWorkState :one
+SELECT w.state
+FROM object_replication_policies p
+JOIN object_replication_work w ON w.policy_id=p.id
+WHERE p.target_bucket_id=$1::uuid AND w.object_key=$2::text
+  AND w.delete_receipt_id=$3::uuid
+FOR SHARE OF w
+`
+
+type ObjectReplicationDeleteWorkStateParams struct {
+	BucketID  pgtype.UUID
+	ObjectKey string
+	ReceiptID pgtype.UUID
+}
+
+func (q *Queries) ObjectReplicationDeleteWorkState(ctx context.Context, db DBTX, arg ObjectReplicationDeleteWorkStateParams) (string, error) {
+	row := db.QueryRow(ctx, objectReplicationDeleteWorkState, arg.BucketID, arg.ObjectKey, arg.ReceiptID)
+	var state string
+	err := row.Scan(&state)
+	return state, err
 }
 
 const objectRouteWriteSettle = `-- name: ObjectRouteWriteSettle :execrows
@@ -84268,10 +84497,11 @@ func (q *Queries) OpenDatabaseUsageRate(ctx context.Context, db DBTX, arg OpenDa
 const openManagedPostgresRecoveryAlert = `-- name: OpenManagedPostgresRecoveryAlert :exec
 INSERT INTO managed_postgres_recovery_alerts
     (id,source_database_id,account_id,org_id,source_backend_id,source_backend_fingerprint,source_resource_id,
-     condition,code,next_action,run_id,last_success_at,opened_at,available_at,archive_id)
+     condition,code,next_action,run_id,last_success_at,opened_at,available_at,archive_id,scheduled_checks,schedule_revision,failed_check_names)
 VALUES ($1,$2,$3,$4,$5,
     $6,$7,$8,$9,$10,
-    $11,$12,$13,$13,$14)
+    $11,$12,$13,$13,$14,
+    $15,$16::uuid,$17::text[])
 ON CONFLICT (source_database_id,account_id,org_id,condition) WHERE resolved_at IS NULL DO NOTHING
 `
 
@@ -84290,6 +84520,9 @@ type OpenManagedPostgresRecoveryAlertParams struct {
 	LastSuccessAt            pgtype.Timestamptz
 	OpenedAt                 pgtype.Timestamptz
 	ArchiveID                pgtype.UUID
+	ScheduledChecks          bool
+	ScheduleRevision         pgtype.UUID
+	FailedCheckNames         []string
 }
 
 func (q *Queries) OpenManagedPostgresRecoveryAlert(ctx context.Context, db DBTX, arg OpenManagedPostgresRecoveryAlertParams) error {
@@ -84308,6 +84541,9 @@ func (q *Queries) OpenManagedPostgresRecoveryAlert(ctx context.Context, db DBTX,
 		arg.LastSuccessAt,
 		arg.OpenedAt,
 		arg.ArchiveID,
+		arg.ScheduledChecks,
+		arg.ScheduleRevision,
+		arg.FailedCheckNames,
 	)
 	return err
 }
@@ -95819,6 +96055,9 @@ JOIN managed_postgres_databases d ON d.id=event.source_database_id AND d.account
     AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=event.source_resource_id
 JOIN managed_postgres_recovery_alert_policies p ON p.source_database_id=d.id AND p.account_id=d.account_id
     AND p.org_id IS NOT DISTINCT FROM d.org_id
+LEFT JOIN managed_postgres_restore_drill_schedules schedule
+    ON schedule.source_database_id=d.id AND schedule.account_id=d.account_id
+    AND schedule.org_id IS NOT DISTINCT FROM d.org_id AND schedule.check_definitions IS NOT NULL
 JOIN orgs o ON o.id=d.org_id
 JOIN accounts a ON a.id=CASE WHEN o.personal_org THEN o.personal_owner_account_id ELSE (
     SELECT m.account_id FROM org_memberships m JOIN accounts eligible ON eligible.id = m.account_id
@@ -95828,7 +96067,9 @@ JOIN accounts a ON a.id=CASE WHEN o.personal_org THEN o.personal_owner_account_i
     ORDER BY m.joined_at, m.account_id LIMIT 1
 ) END
 WHERE event.id=$1 AND event.lease_token=$2 AND event.resolved_at IS NULL
-    AND (event.archive_id IS NULL OR p.backup_grace_seconds > 0)
+    AND (event.archive_id IS NOT NULL AND p.backup_grace_seconds > 0
+        OR event.archive_id IS NULL AND event.scheduled_checks = (p.scheduled_evaluate_at IS NOT NULL)
+            AND (NOT event.scheduled_checks OR event.schedule_revision IS NOT DISTINCT FROM schedule.schedule_id))
     AND d.state NOT IN ('deleting','deleted') AND d.clone_resource_role='target'
     AND NOT o.deleted_pending AND o.deletion_requested_at IS NULL
     AND a.status IN ('active','past_due') AND a.deletion_requested_at IS NULL AND a.email_verified_at IS NOT NULL
@@ -95879,7 +96120,7 @@ func (q *Queries) ReadManagedPostgresResizeConflicts(ctx context.Context, db DBT
 }
 
 const readManagedPostgresRestoreDrill = `-- name: ReadManagedPostgresRestoreDrill :one
-SELECT source_database_id, run_id, account_id, org_id, policy_subject_id, target_database_id, source_backend_id, source_backend_fingerprint, source_resource_id, point_in_time, expect_table, status, step, code, created_at, expires_at, retry_at, checked_at, cleaned_at, lease_token, lease_until FROM managed_postgres_restore_drills
+SELECT source_database_id, run_id, account_id, org_id, policy_subject_id, target_database_id, source_backend_id, source_backend_fingerprint, source_resource_id, point_in_time, expect_table, status, step, code, created_at, expires_at, retry_at, checked_at, cleaned_at, lease_token, lease_until, row_check_state, schedule_revision FROM managed_postgres_restore_drills
 WHERE source_database_id=$1 AND run_id=$2 AND account_id=$3 AND org_id=$4
 `
 
@@ -95920,12 +96161,14 @@ func (q *Queries) ReadManagedPostgresRestoreDrill(ctx context.Context, db DBTX, 
 		&i.CleanedAt,
 		&i.LeaseToken,
 		&i.LeaseUntil,
+		&i.RowCheckState,
+		&i.ScheduleRevision,
 	)
 	return i, err
 }
 
 const readManagedPostgresRestoreDrillSchedule = `-- name: ReadManagedPostgresRestoreDrillSchedule :one
-SELECT s.source_database_id, s.account_id, s.org_id, s.policy_subject_id, s.schedule_id, s.every_seconds, s.expect_table, s.next_due_at, s.retry_at, s.last_run_id, s.code, s.next_action FROM managed_postgres_restore_drill_schedules s
+SELECT s.source_database_id, s.account_id, s.org_id, s.policy_subject_id, s.schedule_id, s.every_seconds, s.expect_table, s.next_due_at, s.retry_at, s.last_run_id, s.code, s.next_action, s.check_definitions, s.checked_run_id, s.revision_started_at FROM managed_postgres_restore_drill_schedules s
 JOIN managed_postgres_databases d ON d.id=s.source_database_id AND d.state<>'deleted'
 WHERE s.source_database_id=$1 AND s.account_id=$2
   AND s.org_id IS NOT DISTINCT FROM $3::uuid
@@ -95953,12 +96196,15 @@ func (q *Queries) ReadManagedPostgresRestoreDrillSchedule(ctx context.Context, d
 		&i.LastRunID,
 		&i.Code,
 		&i.NextAction,
+		&i.CheckDefinitions,
+		&i.CheckedRunID,
+		&i.RevisionStartedAt,
 	)
 	return i, err
 }
 
 const readManagedPostgresRestoreDrillSummaries = `-- name: ReadManagedPostgresRestoreDrillSummaries :many
-SELECT selected.kind::text AS kind, r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until
+SELECT selected.kind::text AS kind, r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until, r.row_check_state, r.schedule_revision
 FROM managed_postgres_databases d
 LEFT JOIN LATERAL (
     SELECT drill.run_id FROM managed_postgres_restore_drills drill
@@ -96027,6 +96273,8 @@ func (q *Queries) ReadManagedPostgresRestoreDrillSummaries(ctx context.Context, 
 			&i.ManagedPostgresRestoreDrill.CleanedAt,
 			&i.ManagedPostgresRestoreDrill.LeaseToken,
 			&i.ManagedPostgresRestoreDrill.LeaseUntil,
+			&i.ManagedPostgresRestoreDrill.RowCheckState,
+			&i.ManagedPostgresRestoreDrill.ScheduleRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -96063,6 +96311,98 @@ func (q *Queries) ReadManagedPostgresRestoreVerification(ctx context.Context, db
 		&i.VerifiedAt,
 	)
 	return i, err
+}
+
+const readManagedPostgresScheduledRestoreDrillSummary = `-- name: ReadManagedPostgresScheduledRestoreDrillSummary :many
+WITH current_schedule AS (
+    SELECT d.id, d.account_id, d.org_id, d.backend_id, d.backend_fingerprint,
+        COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id) AS resource_id,
+        s.schedule_id, CASE WHEN s.last_run_id=s.checked_run_id THEN s.checked_run_id END AS checked_run_id
+    FROM managed_postgres_databases d
+    JOIN managed_postgres_restore_drill_schedules s
+      ON s.source_database_id=d.id AND s.account_id=d.account_id AND s.org_id IS NOT DISTINCT FROM d.org_id
+    WHERE d.id=$1 AND d.account_id=$2 AND d.org_id=$3
+      AND d.state NOT IN ('deleting','deleted')
+      AND s.schedule_id=$4 AND s.check_definitions IS NOT NULL
+), candidates AS (
+    SELECT r.run_id,r.status,r.checked_at,s.checked_run_id
+    FROM current_schedule s
+    JOIN managed_postgres_restore_drills r ON r.source_database_id=s.id AND r.account_id=s.account_id AND r.org_id=s.org_id
+      AND r.source_backend_id=s.backend_id AND r.source_backend_fingerprint=s.backend_fingerprint AND r.source_resource_id=s.resource_id
+      AND r.schedule_revision=s.schedule_id
+    WHERE r.run_id=s.checked_run_id OR r.status='passed'
+)
+SELECT selected.kind::text AS kind, r.source_database_id, r.run_id, r.account_id, r.org_id, r.policy_subject_id, r.target_database_id, r.source_backend_id, r.source_backend_fingerprint, r.source_resource_id, r.point_in_time, r.expect_table, r.status, r.step, r.code, r.created_at, r.expires_at, r.retry_at, r.checked_at, r.cleaned_at, r.lease_token, r.lease_until, r.row_check_state, r.schedule_revision
+FROM (
+    SELECT 'attempt'::text AS kind,c.run_id FROM candidates c WHERE c.run_id=c.checked_run_id
+    UNION ALL
+    SELECT 'success'::text,pass.run_id FROM (
+        SELECT c.run_id FROM candidates c WHERE c.status='passed' ORDER BY c.checked_at DESC,c.run_id DESC LIMIT 1
+    ) pass
+) selected
+JOIN managed_postgres_restore_drills r ON r.source_database_id=$1 AND r.run_id=selected.run_id
+`
+
+type ReadManagedPostgresScheduledRestoreDrillSummaryParams struct {
+	SourceDatabaseID pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+	ScheduleRevision pgtype.UUID
+}
+
+type ReadManagedPostgresScheduledRestoreDrillSummaryRow struct {
+	Kind                        string
+	ManagedPostgresRestoreDrill ManagedPostgresRestoreDrill
+}
+
+func (q *Queries) ReadManagedPostgresScheduledRestoreDrillSummary(ctx context.Context, db DBTX, arg ReadManagedPostgresScheduledRestoreDrillSummaryParams) ([]ReadManagedPostgresScheduledRestoreDrillSummaryRow, error) {
+	rows, err := db.Query(ctx, readManagedPostgresScheduledRestoreDrillSummary,
+		arg.SourceDatabaseID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.ScheduleRevision,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadManagedPostgresScheduledRestoreDrillSummaryRow{}
+	for rows.Next() {
+		var i ReadManagedPostgresScheduledRestoreDrillSummaryRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.ManagedPostgresRestoreDrill.SourceDatabaseID,
+			&i.ManagedPostgresRestoreDrill.RunID,
+			&i.ManagedPostgresRestoreDrill.AccountID,
+			&i.ManagedPostgresRestoreDrill.OrgID,
+			&i.ManagedPostgresRestoreDrill.PolicySubjectID,
+			&i.ManagedPostgresRestoreDrill.TargetDatabaseID,
+			&i.ManagedPostgresRestoreDrill.SourceBackendID,
+			&i.ManagedPostgresRestoreDrill.SourceBackendFingerprint,
+			&i.ManagedPostgresRestoreDrill.SourceResourceID,
+			&i.ManagedPostgresRestoreDrill.PointInTime,
+			&i.ManagedPostgresRestoreDrill.ExpectTable,
+			&i.ManagedPostgresRestoreDrill.Status,
+			&i.ManagedPostgresRestoreDrill.Step,
+			&i.ManagedPostgresRestoreDrill.Code,
+			&i.ManagedPostgresRestoreDrill.CreatedAt,
+			&i.ManagedPostgresRestoreDrill.ExpiresAt,
+			&i.ManagedPostgresRestoreDrill.RetryAt,
+			&i.ManagedPostgresRestoreDrill.CheckedAt,
+			&i.ManagedPostgresRestoreDrill.CleanedAt,
+			&i.ManagedPostgresRestoreDrill.LeaseToken,
+			&i.ManagedPostgresRestoreDrill.LeaseUntil,
+			&i.ManagedPostgresRestoreDrill.RowCheckState,
+			&i.ManagedPostgresRestoreDrill.ScheduleRevision,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const readManagedWorkflowRunForUpdate = `-- name: ReadManagedWorkflowRunForUpdate :one
@@ -96346,6 +96686,34 @@ func (q *Queries) ReadMigrationTaskForUpdate(ctx context.Context, db DBTX, id st
 		&i.CapacityWaitStartedAt,
 		&i.RunLimit,
 	)
+	return i, err
+}
+
+const readObjectMultipartRepairGuard = `-- name: ReadObjectMultipartRepairGuard :one
+SELECT EXISTS (
+    SELECT 1 FROM object_storage_multipart_uploads u JOIN object_storage_write_admissions w ON w.multipart_upload_id=u.id
+    WHERE u.id=g.upload_id AND u.state='completing_conditional' AND u.lease_token=$1::text
+      AND u.lease_until>now() AND NOT u.completion_dispatched
+      AND w.bucket_id=u.bucket_id AND w.key_hash=$2::text AND w.state='pending'
+)::boolean AS owns_key, coalesce(g.expected_native_version_id,'')::text AS expected_native_version_id
+FROM object_replication_multipart_guards g WHERE g.upload_id=$3::uuid
+`
+
+type ReadObjectMultipartRepairGuardParams struct {
+	Token    string
+	KeyHash  string
+	UploadID pgtype.UUID
+}
+
+type ReadObjectMultipartRepairGuardRow struct {
+	OwnsKey                 bool
+	ExpectedNativeVersionID string
+}
+
+func (q *Queries) ReadObjectMultipartRepairGuard(ctx context.Context, db DBTX, arg ReadObjectMultipartRepairGuardParams) (ReadObjectMultipartRepairGuardRow, error) {
+	row := db.QueryRow(ctx, readObjectMultipartRepairGuard, arg.Token, arg.KeyHash, arg.UploadID)
+	var i ReadObjectMultipartRepairGuardRow
+	err := row.Scan(&i.OwnsKey, &i.ExpectedNativeVersionID)
 	return i, err
 }
 
@@ -99582,6 +99950,38 @@ func (q *Queries) ReadProjectEnvironmentCloneValueQuota(ctx context.Context, db 
 			&i.SecretCount,
 			&i.VariableCount,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readProjectEnvironmentCloneValueTransforms = `-- name: ReadProjectEnvironmentCloneValueTransforms :many
+SELECT app_id::text AS app_id, diff_sha256
+FROM project_environment_clone_value_transforms
+WHERE operation_id=$1::uuid
+ORDER BY app_id
+`
+
+type ReadProjectEnvironmentCloneValueTransformsRow struct {
+	AppID      string
+	DiffSha256 string
+}
+
+func (q *Queries) ReadProjectEnvironmentCloneValueTransforms(ctx context.Context, db DBTX, operationID pgtype.UUID) ([]ReadProjectEnvironmentCloneValueTransformsRow, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneValueTransforms, operationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadProjectEnvironmentCloneValueTransformsRow{}
+	for rows.Next() {
+		var i ReadProjectEnvironmentCloneValueTransformsRow
+		if err := rows.Scan(&i.AppID, &i.DiffSha256); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -106616,6 +107016,36 @@ func (q *Queries) RecordManagedPostgresProviderResource(ctx context.Context, db 
 	return result.RowsAffected(), nil
 }
 
+const recordManagedPostgresRestoreDrillScheduleRunNow = `-- name: RecordManagedPostgresRestoreDrillScheduleRunNow :execrows
+UPDATE managed_postgres_restore_drill_schedules
+SET last_run_id=$1, checked_run_id=CASE WHEN check_definitions IS NOT NULL THEN $1::uuid END,
+    code='', next_action=''
+WHERE source_database_id=$2 AND schedule_id=$3
+  AND account_id=$4 AND org_id=$5
+`
+
+type RecordManagedPostgresRestoreDrillScheduleRunNowParams struct {
+	RunID            pgtype.UUID
+	SourceDatabaseID pgtype.UUID
+	ScheduleID       pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+}
+
+func (q *Queries) RecordManagedPostgresRestoreDrillScheduleRunNow(ctx context.Context, db DBTX, arg RecordManagedPostgresRestoreDrillScheduleRunNowParams) (int64, error) {
+	result, err := db.Exec(ctx, recordManagedPostgresRestoreDrillScheduleRunNow,
+		arg.RunID,
+		arg.SourceDatabaseID,
+		arg.ScheduleID,
+		arg.AccountID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordManagedPostgresRestoreSlotNotice = `-- name: RecordManagedPostgresRestoreSlotNotice :execrows
 INSERT INTO managed_postgres_restore_slot_notices(database_id,kind,slot_until,restorable_until,recorded_at)
 VALUES($1::uuid,$2::text,$3::timestamptz,
@@ -113234,6 +113664,41 @@ func (q *Queries) ResolveManagedPostgresRecoveryAlerts(ctx context.Context, db D
 	return err
 }
 
+const resolveObsoleteManagedPostgresScheduledAlerts = `-- name: ResolveObsoleteManagedPostgresScheduledAlerts :exec
+UPDATE managed_postgres_recovery_alerts
+SET resolved_at=$1, resolution='condition_cleared'
+WHERE source_database_id=$2 AND account_id=$3
+    AND org_id IS NOT DISTINCT FROM $4::uuid AND resolved_at IS NULL
+    AND archive_id IS NULL AND (
+        scheduled_checks <> $5::boolean
+        OR ($6::boolean AND scheduled_checks
+            AND schedule_revision IS DISTINCT FROM $7::uuid)
+    )
+`
+
+type ResolveObsoleteManagedPostgresScheduledAlertsParams struct {
+	ResolvedAt       pgtype.Timestamptz
+	SourceDatabaseID pgtype.UUID
+	AccountID        pgtype.UUID
+	OrgID            pgtype.UUID
+	ScheduledChecks  bool
+	PinRevision      bool
+	ScheduleRevision pgtype.UUID
+}
+
+func (q *Queries) ResolveObsoleteManagedPostgresScheduledAlerts(ctx context.Context, db DBTX, arg ResolveObsoleteManagedPostgresScheduledAlertsParams) error {
+	_, err := db.Exec(ctx, resolveObsoleteManagedPostgresScheduledAlerts,
+		arg.ResolvedAt,
+		arg.SourceDatabaseID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.ScheduledChecks,
+		arg.PinRevision,
+		arg.ScheduleRevision,
+	)
+	return err
+}
+
 const resolvePublicProjectRelease = `-- name: ResolvePublicProjectRelease :one
 SELECT rs.id::text AS release_id,coalesce(rm.deployment_id::text,'')::text AS deployment_id
 FROM apps a JOIN project_release_sets rs ON rs.project_id=a.project_id AND rs.account_id=a.account_id
@@ -117434,7 +117899,9 @@ func (q *Queries) SaveManagedPostgresCutoverVerification(ctx context.Context, db
 
 const saveManagedPostgresRecoveryAlertEvaluation = `-- name: SaveManagedPostgresRecoveryAlertEvaluation :exec
 UPDATE managed_postgres_recovery_alert_policies
-SET evaluate_at=$1, blocked_since=$2,
+SET evaluate_at=CASE WHEN scheduled_evaluate_at IS NULL THEN $1::timestamptz ELSE evaluate_at END,
+    scheduled_evaluate_at=CASE WHEN scheduled_evaluate_at IS NOT NULL THEN $1::timestamptz END,
+    blocked_since=$2,
     blocked_schedule_id=$3, blocked_due_at=$4
 WHERE source_database_id=$5
 `
@@ -117461,11 +117928,11 @@ func (q *Queries) SaveManagedPostgresRecoveryAlertEvaluation(ctx context.Context
 const saveManagedPostgresRestoreDrill = `-- name: SaveManagedPostgresRestoreDrill :execrows
 UPDATE managed_postgres_restore_drills
 SET status=$1,step=$2,code=$3,
-    checked_at=$4,cleaned_at=$5,
-    retry_at=CASE WHEN $6::boolean THEN statement_timestamp()+interval '15 seconds' ELSE statement_timestamp() END,
+    checked_at=$4,cleaned_at=$5,row_check_state=$6::jsonb,
+    retry_at=CASE WHEN $7::boolean THEN statement_timestamp()+interval '15 seconds' ELSE statement_timestamp() END,
     lease_token=NULL,lease_until=NULL
-WHERE source_database_id=$7 AND run_id=$8
-  AND lease_token=$9 AND lease_until>statement_timestamp()
+WHERE source_database_id=$8 AND run_id=$9
+  AND lease_token=$10 AND lease_until>statement_timestamp()
 `
 
 type SaveManagedPostgresRestoreDrillParams struct {
@@ -117474,6 +117941,7 @@ type SaveManagedPostgresRestoreDrillParams struct {
 	Code             string
 	CheckedAt        pgtype.Timestamptz
 	CleanedAt        pgtype.Timestamptz
+	RowCheckState    []byte
 	Deferred         bool
 	SourceDatabaseID pgtype.UUID
 	RunID            pgtype.UUID
@@ -117487,6 +117955,7 @@ func (q *Queries) SaveManagedPostgresRestoreDrill(ctx context.Context, db DBTX, 
 		arg.Code,
 		arg.CheckedAt,
 		arg.CleanedAt,
+		arg.RowCheckState,
 		arg.Deferred,
 		arg.SourceDatabaseID,
 		arg.RunID,
@@ -119212,19 +119681,31 @@ func (q *Queries) SetManagedPostgresPreviewOwner(ctx context.Context, db DBTX, a
 
 const setManagedPostgresRecoveryAlertPolicy = `-- name: SetManagedPostgresRecoveryAlertPolicy :exec
 INSERT INTO managed_postgres_recovery_alert_policies AS current
-    (source_database_id, account_id, org_id, max_age_seconds, blocked_after_seconds, enabled_at, evaluate_at, backup_grace_seconds)
+    (source_database_id, account_id, org_id, max_age_seconds, blocked_after_seconds, enabled_at, evaluate_at, backup_grace_seconds, scheduled_evaluate_at)
 SELECT d.id, d.account_id, d.org_id, $1::integer, $2::integer,
-    $3::timestamptz, $3::timestamptz, COALESCE($4::integer, 0)
+    $3::timestamptz,
+    CASE WHEN $4::boolean THEN 'infinity'::timestamptz ELSE $3::timestamptz END,
+    COALESCE($5::integer, 0),
+    CASE WHEN $4::boolean THEN $3::timestamptz END
 FROM managed_postgres_databases d
-WHERE d.id=$5 AND d.account_id=$6
-    AND d.org_id IS NOT DISTINCT FROM $7::uuid AND d.state NOT IN ('deleting', 'deleted')
+WHERE d.id=$6 AND d.account_id=$7
+    AND d.org_id IS NOT DISTINCT FROM $8::uuid AND d.state NOT IN ('deleting', 'deleted')
 FOR SHARE OF d
 ON CONFLICT (source_database_id) DO UPDATE SET
     account_id=excluded.account_id, org_id=excluded.org_id, max_age_seconds=excluded.max_age_seconds,
-    blocked_after_seconds=excluded.blocked_after_seconds, evaluate_at=excluded.evaluate_at,
+    blocked_after_seconds=excluded.blocked_after_seconds,
+    evaluate_at=CASE WHEN COALESCE($4::boolean,
+            current.scheduled_evaluate_at IS NOT NULL
+            AND (current.account_id,current.org_id) IS NOT DISTINCT FROM (excluded.account_id,excluded.org_id))
+        THEN 'infinity'::timestamptz ELSE $3::timestamptz END,
+    scheduled_evaluate_at=CASE WHEN COALESCE($4::boolean,
+            current.scheduled_evaluate_at IS NOT NULL
+            AND (current.account_id,current.org_id) IS NOT DISTINCT FROM (excluded.account_id,excluded.org_id))
+        THEN $3::timestamptz END,
     backup_grace_seconds=CASE WHEN (current.account_id,current.org_id) IS DISTINCT FROM (excluded.account_id,excluded.org_id)
-        THEN excluded.backup_grace_seconds ELSE COALESCE($4::integer, current.backup_grace_seconds) END,
+        THEN excluded.backup_grace_seconds ELSE COALESCE($5::integer, current.backup_grace_seconds) END,
     enabled_at=CASE WHEN (current.account_id,current.org_id) IS DISTINCT FROM (excluded.account_id,excluded.org_id)
+        OR (current.scheduled_evaluate_at IS NOT NULL) <> COALESCE($4::boolean, current.scheduled_evaluate_at IS NOT NULL)
         THEN excluded.enabled_at ELSE current.enabled_at END,
     blocked_since=CASE WHEN (current.account_id,current.org_id) IS NOT DISTINCT FROM (excluded.account_id,excluded.org_id)
         THEN current.blocked_since END,
@@ -119234,17 +119715,19 @@ ON CONFLICT (source_database_id) DO UPDATE SET
         THEN current.blocked_due_at END
 WHERE (current.account_id,current.org_id,current.max_age_seconds,current.blocked_after_seconds)
     IS DISTINCT FROM (excluded.account_id,excluded.org_id,excluded.max_age_seconds,excluded.blocked_after_seconds)
-    OR current.backup_grace_seconds <> COALESCE($4::integer, current.backup_grace_seconds)
+    OR current.backup_grace_seconds <> COALESCE($5::integer, current.backup_grace_seconds)
+    OR (current.scheduled_evaluate_at IS NOT NULL) <> COALESCE($4::boolean, current.scheduled_evaluate_at IS NOT NULL)
 `
 
 type SetManagedPostgresRecoveryAlertPolicyParams struct {
-	MaxAgeSeconds       int32
-	BlockedAfterSeconds int32
-	ConfiguredAt        pgtype.Timestamptz
-	BackupGraceSeconds  pgtype.Int4
-	SourceDatabaseID    pgtype.UUID
-	AccountID           pgtype.UUID
-	OrgID               pgtype.UUID
+	MaxAgeSeconds          int32
+	BlockedAfterSeconds    int32
+	ConfiguredAt           pgtype.Timestamptz
+	RequireScheduledChecks pgtype.Bool
+	BackupGraceSeconds     pgtype.Int4
+	SourceDatabaseID       pgtype.UUID
+	AccountID              pgtype.UUID
+	OrgID                  pgtype.UUID
 }
 
 func (q *Queries) SetManagedPostgresRecoveryAlertPolicy(ctx context.Context, db DBTX, arg SetManagedPostgresRecoveryAlertPolicyParams) error {
@@ -119252,6 +119735,7 @@ func (q *Queries) SetManagedPostgresRecoveryAlertPolicy(ctx context.Context, db 
 		arg.MaxAgeSeconds,
 		arg.BlockedAfterSeconds,
 		arg.ConfiguredAt,
+		arg.RequireScheduledChecks,
 		arg.BackupGraceSeconds,
 		arg.SourceDatabaseID,
 		arg.AccountID,
@@ -119295,28 +119779,42 @@ func (q *Queries) SetManagedPostgresRecoveryRegion(ctx context.Context, db DBTX,
 const setManagedPostgresRestoreDrillSchedule = `-- name: SetManagedPostgresRestoreDrillSchedule :one
 WITH source AS MATERIALIZED (
     SELECT d.id,d.account_id,d.org_id FROM managed_postgres_databases d
-    WHERE d.id=$1 AND d.account_id=$2 AND d.org_id IS NOT DISTINCT FROM $3::uuid
+    WHERE d.id=$2 AND d.account_id=$3 AND d.org_id IS NOT DISTINCT FROM $4::uuid
       AND d.state NOT IN ('deleting','deleted')
     FOR SHARE OF d
 ), saved AS (
     INSERT INTO managed_postgres_restore_drill_schedules AS existing
-        (source_database_id,account_id,org_id,policy_subject_id,schedule_id,every_seconds,expect_table,next_due_at,retry_at)
-    SELECT source.id,source.account_id,source.org_id,$4::uuid,$5::uuid,
-        $6::integer,$7::text,$8::timestamptz,$8::timestamptz
+        (source_database_id,account_id,org_id,policy_subject_id,schedule_id,every_seconds,expect_table,check_definitions,next_due_at,retry_at,revision_started_at)
+    SELECT source.id,source.account_id,source.org_id,$5::uuid,$6::uuid,
+        $7::integer,$8::text,$9::jsonb,$10::timestamptz,$10::timestamptz,
+        $10::timestamptz - make_interval(secs => $7::integer)
     FROM source
     ON CONFLICT (source_database_id) DO UPDATE SET
         account_id=excluded.account_id, org_id=excluded.org_id, policy_subject_id=excluded.policy_subject_id,
         schedule_id=excluded.schedule_id, every_seconds=excluded.every_seconds, expect_table=excluded.expect_table,
-        next_due_at=excluded.next_due_at, retry_at=excluded.retry_at, code='', next_action='',
+        check_definitions=COALESCE(excluded.check_definitions, CASE
+            WHEN existing.account_id=excluded.account_id AND existing.org_id IS NOT DISTINCT FROM excluded.org_id
+            THEN existing.check_definitions END),
+        next_due_at=excluded.next_due_at, retry_at=excluded.retry_at, revision_started_at=excluded.revision_started_at, code='', next_action='',
         last_run_id=CASE WHEN existing.account_id=excluded.account_id AND existing.org_id IS NOT DISTINCT FROM excluded.org_id
-            THEN existing.last_run_id END
-    WHERE (existing.account_id, existing.org_id, existing.policy_subject_id, existing.every_seconds, existing.expect_table)
-        IS DISTINCT FROM (excluded.account_id, excluded.org_id, excluded.policy_subject_id, excluded.every_seconds, excluded.expect_table)
+            AND existing.check_definitions IS NULL AND excluded.check_definitions IS NULL
+            THEN existing.last_run_id END,
+        checked_run_id=NULL
+    WHERE NOT $1::boolean
+        AND (existing.account_id, existing.org_id, existing.policy_subject_id, existing.every_seconds, existing.expect_table, existing.check_definitions)
+        IS DISTINCT FROM (excluded.account_id, excluded.org_id, excluded.policy_subject_id, excluded.every_seconds, excluded.expect_table,
+            COALESCE(excluded.check_definitions, existing.check_definitions))
+    RETURNING 1
 )
-SELECT EXISTS (SELECT 1 FROM source)::boolean AS admitted
+SELECT (CASE
+    WHEN NOT EXISTS (SELECT 1 FROM source) THEN 'source_unavailable'
+    WHEN $1::boolean AND NOT EXISTS (SELECT 1 FROM saved) THEN 'already_configured'
+    ELSE 'accepted'
+END)::text AS outcome
 `
 
 type SetManagedPostgresRestoreDrillScheduleParams struct {
+	CreateOnly       bool
 	SourceDatabaseID pgtype.UUID
 	AccountID        pgtype.UUID
 	OrgID            pgtype.UUID
@@ -119324,11 +119822,13 @@ type SetManagedPostgresRestoreDrillScheduleParams struct {
 	ScheduleID       pgtype.UUID
 	EverySeconds     int32
 	ExpectTable      string
+	CheckDefinitions []byte
 	NextDueAt        pgtype.Timestamptz
 }
 
-func (q *Queries) SetManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg SetManagedPostgresRestoreDrillScheduleParams) (bool, error) {
+func (q *Queries) SetManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg SetManagedPostgresRestoreDrillScheduleParams) (string, error) {
 	row := db.QueryRow(ctx, setManagedPostgresRestoreDrillSchedule,
+		arg.CreateOnly,
 		arg.SourceDatabaseID,
 		arg.AccountID,
 		arg.OrgID,
@@ -119336,11 +119836,12 @@ func (q *Queries) SetManagedPostgresRestoreDrillSchedule(ctx context.Context, db
 		arg.ScheduleID,
 		arg.EverySeconds,
 		arg.ExpectTable,
+		arg.CheckDefinitions,
 		arg.NextDueAt,
 	)
-	var admitted bool
-	err := row.Scan(&admitted)
-	return admitted, err
+	var outcome string
+	err := row.Scan(&outcome)
+	return outcome, err
 }
 
 const setObjectStorageCeilingGrant = `-- name: SetObjectStorageCeilingGrant :exec
@@ -123884,6 +124385,78 @@ func (q *Queries) UpdateInstanceStateIf(ctx context.Context, db DBTX, arg Update
 	return result.RowsAffected(), nil
 }
 
+const updateManagedPostgresRestoreDrillSchedule = `-- name: UpdateManagedPostgresRestoreDrillSchedule :one
+WITH source AS MATERIALIZED (
+    SELECT d.id, d.account_id, d.org_id FROM managed_postgres_databases d
+    WHERE d.id=$9 AND d.account_id=$10
+      AND d.org_id IS NOT DISTINCT FROM $11::uuid
+      AND d.state NOT IN ('deleting','deleted')
+    FOR SHARE OF d
+)
+UPDATE managed_postgres_restore_drill_schedules s
+SET policy_subject_id=$1::uuid,
+    schedule_id=$2::uuid, every_seconds=$3::integer,
+    check_definitions=CASE WHEN $4::boolean THEN NULL ELSE COALESCE($5::jsonb, s.check_definitions) END,
+    next_due_at=$6::timestamptz, retry_at=$6::timestamptz,
+    revision_started_at=$7::timestamptz, code='', next_action='',
+    last_run_id=CASE WHEN s.check_definitions IS NULL AND $5::jsonb IS NULL THEN s.last_run_id END,
+    checked_run_id=NULL
+FROM source
+WHERE s.source_database_id=source.id AND s.account_id=source.account_id
+  AND s.org_id IS NOT DISTINCT FROM source.org_id
+  AND s.schedule_id=$8::uuid
+RETURNING s.source_database_id, s.account_id, s.org_id, s.policy_subject_id, s.schedule_id, s.every_seconds, s.expect_table, s.next_due_at, s.retry_at, s.last_run_id, s.code, s.next_action, s.check_definitions, s.checked_run_id, s.revision_started_at
+`
+
+type UpdateManagedPostgresRestoreDrillScheduleParams struct {
+	PolicySubjectID   pgtype.UUID
+	NewRevision       pgtype.UUID
+	EverySeconds      int32
+	ClearChecks       bool
+	CheckDefinitions  []byte
+	NextDueAt         pgtype.Timestamptz
+	RevisionStartedAt pgtype.Timestamptz
+	ExpectedRevision  pgtype.UUID
+	SourceDatabaseID  pgtype.UUID
+	AccountID         pgtype.UUID
+	OrgID             pgtype.UUID
+}
+
+func (q *Queries) UpdateManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg UpdateManagedPostgresRestoreDrillScheduleParams) (ManagedPostgresRestoreDrillSchedule, error) {
+	row := db.QueryRow(ctx, updateManagedPostgresRestoreDrillSchedule,
+		arg.PolicySubjectID,
+		arg.NewRevision,
+		arg.EverySeconds,
+		arg.ClearChecks,
+		arg.CheckDefinitions,
+		arg.NextDueAt,
+		arg.RevisionStartedAt,
+		arg.ExpectedRevision,
+		arg.SourceDatabaseID,
+		arg.AccountID,
+		arg.OrgID,
+	)
+	var i ManagedPostgresRestoreDrillSchedule
+	err := row.Scan(
+		&i.SourceDatabaseID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.PolicySubjectID,
+		&i.ScheduleID,
+		&i.EverySeconds,
+		&i.ExpectTable,
+		&i.NextDueAt,
+		&i.RetryAt,
+		&i.LastRunID,
+		&i.Code,
+		&i.NextAction,
+		&i.CheckDefinitions,
+		&i.CheckedRunID,
+		&i.RevisionStartedAt,
+	)
+	return i, err
+}
+
 const updateNotificationChannel = `-- name: UpdateNotificationChannel :one
 UPDATE notification_channels
    SET name = coalesce($1::text, name),
@@ -125802,6 +126375,42 @@ func (q *Queries) VerifyAutomaticApplicationStandardObservation(ctx context.Cont
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const verifyObjectMultipartRepairGuard = `-- name: VerifyObjectMultipartRepairGuard :execrows
+UPDATE object_replication_multipart_guards g SET verified_lease_token=$1::text
+FROM object_storage_multipart_uploads u
+WHERE g.upload_id=u.id AND u.id=$2::uuid
+  AND coalesce(g.expected_native_version_id,'')=$3::text
+  AND ((g.expected_native_version_id IS NULL AND u.completion_if_none_match='*')
+       OR (g.expected_native_version_id IS NOT NULL AND u.completion_if_match<>''))
+  AND u.state='completing_conditional' AND NOT u.completion_dispatched
+  AND u.lease_token=$1::text AND u.lease_until>now()
+  AND EXISTS (
+      SELECT 1 FROM object_storage_write_admissions w
+      WHERE w.multipart_upload_id=u.id AND w.bucket_id=u.bucket_id
+        AND w.key_hash=$4::text AND w.state='pending'
+  )
+`
+
+type VerifyObjectMultipartRepairGuardParams struct {
+	Token                   string
+	UploadID                pgtype.UUID
+	ExpectedNativeVersionID string
+	KeyHash                 string
+}
+
+func (q *Queries) VerifyObjectMultipartRepairGuard(ctx context.Context, db DBTX, arg VerifyObjectMultipartRepairGuardParams) (int64, error) {
+	result, err := db.Exec(ctx, verifyObjectMultipartRepairGuard,
+		arg.Token,
+		arg.UploadID,
+		arg.ExpectedNativeVersionID,
+		arg.KeyHash,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const wakeNativeWorkflowForReceivedEvent = `-- name: WakeNativeWorkflowForReceivedEvent :exec
