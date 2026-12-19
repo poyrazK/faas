@@ -870,6 +870,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_POLAR_USAGE_EVENT_NAME` | shared | `secrets-env` |  |  | `` | delivered by /etc/faas/secrets/meterd/billing.env (meterd) and /etc/faas/sealed.env (apid) |
 | `FAAS_POLAR_WEBHOOK_SECRET` | shared | `secrets-env` |  |  | `` | delivered by /etc/faas/secrets/meterd/billing.env (meterd) and /etc/faas/sealed.env (apid) |
 | `FAAS_POLAR_WEBHOOK_TOLERANCE_SECONDS` | shared | `default` |  |  | `` |  |
+| `FAAS_POSTGRES_APP_REHEARSAL` | apid | `default` |  |  | `` | 1 admits hosted PostgreSQL app rehearsals through the private sandbox runner; unset keeps new hosted rehearsals disabled |
 | `FAAS_POSTGRES_BACKUP_GATEWAY_ADDR` | apid | `dropin` |  |  | `` | Optional loopback IP and port for PostgreSQL backup object requests. The s3_gateway_service role supplies 127.0.0.1:8084. Unset uses the signed endpoint. |
 | `FAAS_POSTGRES_DATABASE_TASK_LAYER` | imaged, shared | `default` |  | 0 | `` | ADR-20261204214006 §5: exact opt-in; 1 makes imaged publish the platform database task layer at base/postgres-database-task-layer-v1-<arch>.ext4 once (the app task marker and a placeholder app.json, no customer code); unset publishes nothing |
 | `FAAS_PREFLIGHT_GITHUB_TOKEN` | apid | `secrets-env` |  |  | `` | optional read-only GitHub token for the public migration preflight; without it upstream commit lookups use the anonymous budget of 60 calls per hour per source IP. Delivered by /etc/faas/sealed.env (apid) |

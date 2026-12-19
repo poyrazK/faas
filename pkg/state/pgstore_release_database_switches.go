@@ -23,8 +23,9 @@ func databaseSwitchFromRow(r sqlc.ReleaseDatabaseSwitch) (DatabaseSwitch, error)
 		FromDeploymentID: dbSwitchUUID(r.FromDeploymentID), TargetDeploymentID: pgUUIDString(r.TargetDeploymentID),
 		UndoneDeploymentIDs: pgUUIDStrings(r.UndoneDeploymentIds), SourceDatabaseID: pgUUIDString(r.SourceDatabaseID),
 		TargetDatabaseID: dbSwitchUUID(r.TargetDatabaseID), TargetName: r.TargetName, RestorePoint: r.RestorePoint.Time.UTC(), MigrationOperationID: dbSwitchUUID(r.MigrationOperationID),
-		CutoverID: dbSwitchUUID(r.CutoverID), Phase: r.Phase, FailureCode: r.FailureCode, FailureDetail: r.FailureDetail,
-		RequestedBy: r.RequestedBy, CancelRequestedAt: dbSwitchTime(r.CancelRequestedAt), FencedAt: dbSwitchTime(r.FencedAt),
+		CutoverID: dbSwitchUUID(r.CutoverID), RehearsalRunID: dbSwitchUUID(r.RehearsalRunID),
+		Phase: r.Phase, FailureCode: r.FailureCode, FailureDetail: r.FailureDetail,
+		RequestedBy: r.RequestedBy, ReviewedSourceHash: r.ReviewedSourceHash, CancelRequestedAt: dbSwitchTime(r.CancelRequestedAt), FencedAt: dbSwitchTime(r.FencedAt),
 		DrainRequestedAt: dbSwitchTime(r.DrainRequestedAt), ReleaseSwitchedAt: dbSwitchTime(r.ReleaseSwitchedAt),
 		ActivatedAt: dbSwitchTime(r.ActivatedAt), FinishedAt: dbSwitchTime(r.FinishedAt), PhaseStartedAt: r.PhaseStartedAt.Time.UTC(),
 		Drain:        DatabaseSwitchDrain{Retired: int(r.DrainRetired), Parked: int(r.DrainParked), Pending: int(r.DrainPending), Blocked: int(r.DrainBlocked)},
@@ -78,7 +79,34 @@ func dbSwitchNullTime(t *time.Time) pgtype.Timestamptz {
 }
 
 func (s *PgStore) CreateDatabaseSwitch(ctx context.Context, sw DatabaseSwitch) (DatabaseSwitch, error) {
-	return insertDatabaseSwitch(ctx, s.pool, sw, false)
+	if sw.RehearsalRunID == "" {
+		return insertDatabaseSwitch(ctx, s.pool, sw, false)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return DatabaseSwitch{}, fmt.Errorf("state: begin database switch insert: %w", mapErr(err))
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	// The key-share lock conflicts with app purge's lock on the copy's runs:
+	// either the purge sees this switch and waits, or the switch sees the
+	// purged copy (sandbox_app_id nulled) and is refused.
+	var held int
+	err = tx.QueryRow(ctx, `SELECT 1 FROM api_sandbox_runs WHERE id = $1 AND sandbox_app_id IS NOT NULL FOR KEY SHARE`,
+		dbSwitchNullUUID(sw.RehearsalRunID)).Scan(&held)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DatabaseSwitch{}, ErrDatabaseSwitchRehearsalGone
+	}
+	if err != nil {
+		return DatabaseSwitch{}, fmt.Errorf("state: lock restore switch rehearsal run: %w", mapErr(err))
+	}
+	created, err := insertDatabaseSwitch(ctx, tx, sw, false)
+	if err != nil {
+		return DatabaseSwitch{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return DatabaseSwitch{}, fmt.Errorf("state: commit database switch: %w", mapErr(err))
+	}
+	return created, nil
 }
 
 // ReservedDatabaseSwitchStore admits the switch and its exact target together.
@@ -166,7 +194,7 @@ func insertDatabaseSwitch(ctx context.Context, conn sqlc.DBTX, sw DatabaseSwitch
 		TargetDeploymentID: mustPgUUID(sw.TargetDeploymentID), UndoneDeploymentIds: pgUUIDList(sw.UndoneDeploymentIDs),
 		SourceDatabaseID: mustPgUUID(sw.SourceDatabaseID), TargetName: sw.TargetName,
 		RestorePoint: restorePoint, TargetDatabaseID: target, MigrationOperationID: dbSwitchNullUUID(sw.MigrationOperationID),
-		RequestedBy: sw.RequestedBy, Now: pgTimestamptzUTC(now),
+		RequestedBy: sw.RequestedBy, ReviewedSourceHash: sw.ReviewedSourceHash, RehearsalRunID: dbSwitchNullUUID(sw.RehearsalRunID), Now: pgTimestamptzUTC(now),
 		MaxActive: api.DatabaseSwitchesActivePerAccount,
 	})
 	if err != nil {
@@ -193,6 +221,14 @@ func (s *PgStore) DatabaseSwitch(ctx context.Context, accountID, id string) (Dat
 		return DatabaseSwitch{}, mapErr(err)
 	}
 	return databaseSwitchFromRow(row)
+}
+
+func (s *PgStore) DatabaseSwitchAdmission(ctx context.Context, accountID, appID string) (appBusy bool, accountActive int, err error) {
+	err = s.pool.QueryRow(ctx, `
+		SELECT coalesce(bool_or(app_id = $2::uuid), false), count(*)::integer
+		FROM release_database_switches
+		WHERE account_id = $1::uuid AND phase NOT IN ('completed', 'failed', 'cancelled')`, accountID, appID).Scan(&appBusy, &accountActive)
+	return appBusy, accountActive, mapErr(err)
 }
 
 func (s *PgStore) ListDatabaseSwitches(ctx context.Context, accountID, appID string, migration bool, limit int) ([]DatabaseSwitch, error) {

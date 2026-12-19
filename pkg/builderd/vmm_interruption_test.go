@@ -73,21 +73,31 @@ func newVMMGoneBuilderd(t *testing.T, store state.Store, vm VM) *Builderd {
 }
 
 // A vmmd that goes away under a build (a release restart or a crash) returns
-// the build to the queue with the no-redeploy notice; any other vmmd error
-// still fails it as build infrastructure.
+// the build to the queue with the no-redeploy notice, however long the build
+// queued first, until BuildVMMInterruptionMaxWait after the first time vmmd
+// went away under it; any other vmmd error still fails it as build
+// infrastructure.
 func TestProcessOneVMMDWentAway(t *testing.T) {
 	withVMMInterruptionDelay(t, time.Millisecond)
 	tests := []struct {
-		name       string
-		spawnErr   error
-		waitErr    error
-		cancelErr  error
-		wantQueued bool
+		name      string
+		spawnErr  error
+		waitErr   error
+		cancelErr error
+		// queuedFor backdates enqueued_at; interruptedAgo records an earlier
+		// time vmmd went away under the build.
+		queuedFor      time.Duration
+		interruptedAgo time.Duration
+		wantQueued     bool
 	}{
 		{name: "vmmd stops during the build", waitErr: fmt.Errorf("builderd: destroy: %w", vmmdGoaway), wantQueued: true},
 		{name: "vmmd stops as the builder VM starts", spawnErr: fmt.Errorf("builderd: create cold boot: %w", vmmdGoaway), wantQueued: true},
 		{name: "leftover builder VM already gone", waitErr: fmt.Errorf("builderd: destroy: %w", vmmdGoaway), cancelErr: fmt.Errorf("builderd: cancel stop: %w", status.Error(codes.NotFound, "no such instance")), wantQueued: true},
 		{name: "vmmd still down at the leftover stop", waitErr: fmt.Errorf("builderd: destroy: %w", vmmdGoaway), cancelErr: fmt.Errorf("builderd: cancel stop: %w", vmmdGoaway), wantQueued: true},
+		{name: "build queued longer than the bound first", waitErr: fmt.Errorf("builderd: destroy: %w", vmmdGoaway), queuedFor: api.BuildVMMInterruptionMaxWait + time.Hour, wantQueued: true},
+		{name: "vmmd went away again within the bound", waitErr: fmt.Errorf("builderd: destroy: %w", vmmdGoaway), queuedFor: time.Hour, interruptedAgo: api.BuildVMMInterruptionMaxWait - time.Minute, wantQueued: true},
+		{name: "vmmd went away again past the bound", waitErr: fmt.Errorf("builderd: destroy: %w", vmmdGoaway), interruptedAgo: api.BuildVMMInterruptionMaxWait + time.Minute, wantQueued: false},
+		{name: "vmmd still down at spawn past the bound", spawnErr: fmt.Errorf("builderd: create cold boot: %w", vmmdGoaway), interruptedAgo: api.BuildVMMInterruptionMaxWait + time.Minute, wantQueued: false},
 		{name: "other vmmd error during the build", waitErr: fmt.Errorf("builderd: destroy: %w", status.Error(codes.Internal, "export drive1")), wantQueued: false},
 		{name: "other vmmd error as the builder VM starts", spawnErr: fmt.Errorf("builderd: create cold boot: %w", status.Error(codes.Internal, "jailer")), wantQueued: false},
 	}
@@ -98,9 +108,15 @@ func TestProcessOneVMMDWentAway(t *testing.T) {
 			src := filepath.Join(t.TempDir(), "src.tar.gz")
 			makeTarballWithName(t, src, []string{"package.json"})
 			buildID, depID, _ := seedDeployment(t, store, src)
+			if tt.queuedFor > 0 {
+				store.SetBuildEnqueuedAtForTest(buildID, time.Now().Add(-tt.queuedFor))
+			}
 			vm := &vmmGoneVM{cancelErr: tt.cancelErr}
 			vm.spawnErr, vm.waitErr = tt.spawnErr, tt.waitErr
 			b := newVMMGoneBuilderd(t, store, vm)
+			if tt.interruptedAgo > 0 {
+				b.vmmInterruptions.firstAt(buildID, time.Now().Add(-tt.interruptedAgo))
+			}
 
 			_, err := b.ProcessOne(ctx, buildID)
 			build, _ := store.BuildByID(ctx, buildID)
@@ -162,18 +178,47 @@ func TestProcessOneVMMDWentAwayThenBuilderdStops(t *testing.T) {
 	}
 }
 
-// A build enqueued BuildVMMInterruptionMaxWait ago is not requeued again, so
-// a vmmd that stays down, or a build that keeps taking vmmd down, fails it.
+// The bound trips BuildVMMInterruptionMaxWait after the first interruption,
+// and a build that tripped it starts over if it ever runs again.
 func TestRequeueAfterVMMInterruptionStopsAtRetryBound(t *testing.T) {
 	withVMMInterruptionDelay(t, time.Millisecond)
 	vm := &vmmGoneVM{}
 	b := newVMMGoneBuilderd(t, state.NewMemStore(), vm)
-	stale := state.Build{ID: "build-stale", DeploymentID: "dep", EnqueuedAt: time.Now().Add(-api.BuildVMMInterruptionMaxWait - time.Minute)}
-	if b.requeueAfterVMMInterruption(context.Background(), stale, "wait", vmmdGoaway) {
+	claim := state.Build{ID: "build-flapping", DeploymentID: "dep", EnqueuedAt: time.Now()}
+	b.vmmInterruptions.firstAt(claim.ID, time.Now().Add(-api.BuildVMMInterruptionMaxWait-time.Minute))
+	if b.requeueAfterVMMInterruption(context.Background(), claim, "wait", vmmdGoaway) {
 		t.Fatal("a build past the retry bound was requeued")
 	}
 	if got := vm.cancels(); len(got) != 0 {
 		t.Fatalf("leftover builder VM stops = %v, want none", got)
+	}
+	now := time.Now()
+	if got := b.vmmInterruptions.firstAt(claim.ID, now); !got.Equal(now) {
+		t.Fatalf("first interruption after the bound tripped = %v, want a new window at %v", got, now)
+	}
+}
+
+func TestVMMInterruptionTracker(t *testing.T) {
+	var tr vmmInterruptionTracker
+	now := time.Now()
+	first := now.Add(-time.Minute)
+	if got := tr.firstAt("a", first); !got.Equal(first) {
+		t.Fatalf("first interruption = %v, want %v", got, first)
+	}
+	if got := tr.firstAt("a", now); !got.Equal(first) {
+		t.Fatalf("second interruption moved the window to %v, want %v", got, first)
+	}
+	tr.firstAt("old", now.Add(-2*api.BuildVMMInterruptionMaxWait-time.Second))
+	tr.firstAt("b", now)
+	if _, ok := tr.first["old"]; ok {
+		t.Fatal("an entry older than twice the bound was kept")
+	}
+	if _, ok := tr.first["a"]; !ok {
+		t.Fatal("a recent entry was dropped")
+	}
+	tr.forget("a")
+	if got := tr.firstAt("a", now); !got.Equal(now) {
+		t.Fatalf("interruption after forget = %v, want %v", got, now)
 	}
 }
 

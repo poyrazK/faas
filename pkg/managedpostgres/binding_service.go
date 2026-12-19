@@ -137,6 +137,10 @@ func (s *BindingService) Create(ctx context.Context, request CreateBindingReques
 // later manifest dependency fails; pre-existing customer bindings are never
 // deleted during rollback.
 func (s *BindingService) CreateWithResult(ctx context.Context, request CreateBindingRequest) (Binding, bool, error) {
+	return s.createWithResult(ctx, request, nil)
+}
+
+func (s *BindingService) createWithResult(ctx context.Context, request CreateBindingRequest, copy *AppRehearsalCopy) (Binding, bool, error) {
 	if !s.provisioningEnabled() {
 		return Binding{}, false, ErrProvisioningClosed
 	}
@@ -151,7 +155,13 @@ func (s *BindingService) CreateWithResult(ctx context.Context, request CreateBin
 	if !s.provisioningAllowed(ctx, request.AccountID) {
 		return Binding{}, false, ErrProvisioningClosed
 	}
-	database, err := customerDatabase(ctx, s.databases, bindingRequestNamespace(request), request.DatabaseID)
+	var database Database
+	var err error
+	if copy != nil {
+		database, err = copy.read(ctx, s.databases)
+	} else {
+		database, err = customerDatabase(ctx, s.databases, bindingRequestNamespace(request), request.DatabaseID)
+	}
 	if err != nil {
 		return Binding{}, false, err
 	}
@@ -183,6 +193,7 @@ func (s *BindingService) CreateWithResult(ctx context.Context, request CreateBin
 	now := s.now()
 	binding, created, err := s.bindings.ReserveBinding(ctx, Binding{
 		appBindingLimit:      appBindingLimit,
+		rehearsalCopy:        copy,
 		ID:                   s.newID(),
 		AccountID:            request.AccountID,
 		DatabaseAccountID:    database.AccountID,
@@ -215,7 +226,7 @@ func (s *BindingService) CreateWithResult(ctx context.Context, request CreateBin
 	if database.State == StateProvisioning {
 		return binding, created, nil
 	}
-	ready, err := s.Reconcile(ctx, request.AccountID, binding.ID)
+	ready, err := s.reconcile(ctx, request.AccountID, binding.ID, copy)
 	if err != nil {
 		// Preserve the reserved row identity so callers can compensate a
 		// failed multi-binding operation without guessing which row was
@@ -265,6 +276,10 @@ func (s *BindingService) Rotate(ctx context.Context, accountID, bindingID string
 }
 
 func (s *BindingService) Reconcile(ctx context.Context, accountID, bindingID string) (Binding, error) {
+	return s.reconcile(ctx, accountID, bindingID, nil)
+}
+
+func (s *BindingService) reconcile(ctx context.Context, accountID, bindingID string, copy *AppRehearsalCopy) (Binding, error) {
 	binding, err := s.bindings.GetBinding(ctx, accountID, bindingID)
 	if err != nil {
 		return Binding{}, err
@@ -284,7 +299,14 @@ func (s *BindingService) Reconcile(ctx context.Context, accountID, bindingID str
 	// A private clone binding is prepared by its owning worker and atomic
 	// receipt sink. Ordinary reconciliation must not issue credentials or
 	// invalidate the source app's runtime configuration while it is pending.
-	if _, err := customerDatabase(ctx, s.databases, binding.DatabaseNamespace(), binding.DatabaseID); err != nil {
+	if copy != nil {
+		if !copy.ownsBinding(binding) {
+			return Binding{}, ErrConflict
+		}
+		if _, err := copy.read(ctx, s.databases); err != nil {
+			return Binding{}, err
+		}
+	} else if _, err := customerDatabase(ctx, s.databases, binding.DatabaseNamespace(), binding.DatabaseID); err != nil {
 		return Binding{}, err
 	}
 

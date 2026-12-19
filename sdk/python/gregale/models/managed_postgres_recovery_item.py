@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import UUID
@@ -37,13 +38,17 @@ class ManagedPostgresRecoveryItem:
     next_action: str
     evidence: ManagedPostgresRestoreDrillCheck | Unset = UNSET
     """Freshness verdict for the latest attempt on the current source data identity."""
+    scheduled_evidence: ManagedPostgresRestoreDrillCheck | Unset = UNSET
+    """Freshness verdict for the latest attempt on the current source data identity."""
+    scheduled_grace_until: datetime.datetime | Unset = UNSET
+    """End of the grace period for an active schedule revision awaiting its first result."""
     portable_backup: ManagedPostgresRecoveryBackup | Unset = UNSET
     """Recorded portable backup delivery and verification evidence for databases with a schedule or retained
     verification history. Included when native PostgreSQL operations are enabled."""
     schedule: ManagedPostgresRecoverySchedule | Unset = UNSET
     """The next scheduled recovery drill and any blocker that delays it."""
     alert_policy: ManagedPostgresRecoveryAlertPolicy | Unset = UNSET
-    """Freshness, schedule-blocker and portable backup thresholds for recovery alerts."""
+    """Evidence requirements, freshness, schedule-blocker and portable backup thresholds for recovery alerts."""
     alerts: list[ManagedPostgresRecoveryAlert] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -65,6 +70,14 @@ class ManagedPostgresRecoveryItem:
         evidence: dict[str, Any] | Unset = UNSET
         if not isinstance(self.evidence, Unset):
             evidence = self.evidence.to_dict()
+
+        scheduled_evidence: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.scheduled_evidence, Unset):
+            scheduled_evidence = self.scheduled_evidence.to_dict()
+
+        scheduled_grace_until: str | Unset = UNSET
+        if not isinstance(self.scheduled_grace_until, Unset):
+            scheduled_grace_until = self.scheduled_grace_until.isoformat()
 
         portable_backup: dict[str, Any] | Unset = UNSET
         if not isinstance(self.portable_backup, Unset):
@@ -100,6 +113,10 @@ class ManagedPostgresRecoveryItem:
         )
         if evidence is not UNSET:
             field_dict["evidence"] = evidence
+        if scheduled_evidence is not UNSET:
+            field_dict["scheduled_evidence"] = scheduled_evidence
+        if scheduled_grace_until is not UNSET:
+            field_dict["scheduled_grace_until"] = scheduled_grace_until
         if portable_backup is not UNSET:
             field_dict["portable_backup"] = portable_backup
         if schedule is not UNSET:
@@ -141,6 +158,20 @@ class ManagedPostgresRecoveryItem:
         else:
             evidence = ManagedPostgresRestoreDrillCheck.from_dict(_evidence)
 
+        _scheduled_evidence = d.pop("scheduled_evidence", UNSET)
+        scheduled_evidence: ManagedPostgresRestoreDrillCheck | Unset
+        if isinstance(_scheduled_evidence, Unset):
+            scheduled_evidence = UNSET
+        else:
+            scheduled_evidence = ManagedPostgresRestoreDrillCheck.from_dict(_scheduled_evidence)
+
+        _scheduled_grace_until = d.pop("scheduled_grace_until", UNSET)
+        scheduled_grace_until: datetime.datetime | Unset
+        if isinstance(_scheduled_grace_until, Unset):
+            scheduled_grace_until = UNSET
+        else:
+            scheduled_grace_until = datetime.datetime.fromisoformat(_scheduled_grace_until)
+
         _portable_backup = d.pop("portable_backup", UNSET)
         portable_backup: ManagedPostgresRecoveryBackup | Unset
         if isinstance(_portable_backup, Unset):
@@ -180,6 +211,8 @@ class ManagedPostgresRecoveryItem:
             code=code,
             next_action=next_action,
             evidence=evidence,
+            scheduled_evidence=scheduled_evidence,
+            scheduled_grace_until=scheduled_grace_until,
             portable_backup=portable_backup,
             schedule=schedule,
             alert_policy=alert_policy,

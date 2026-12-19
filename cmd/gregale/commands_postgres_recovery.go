@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/postgresdiagnosis"
 )
 
 func cmdPostgresRecovery(args []string) int {
@@ -24,11 +25,15 @@ func cmdPostgresRecovery(args []string) int {
 	}
 	fs := newFlagSet(command+" status", flag.ContinueOnError)
 	maxAge := fs.String("max-age", api.ManagedPostgresRecoveryDefaultMaxAge.String(), "maximum age of a passing restore drill, such as 7d")
+	app := fs.String("app", "", "app slug for the rehearsal view")
+	scope := fs.String("scope", "", "app environment (defaults to the linked environment or default)")
+	rehearsalMaxAge := fs.String("rehearsal-max-age", "24h", "maximum age of a passing app rehearsal")
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
 	}
-	if fs.NArg() > 1 {
-		PrintUsage(os.Stderr, "usage: gregale "+command+" status [DATABASE] [--max-age DURATION]", "postgres")
+	if fs.NArg() > 1 || (*app != "" && (fs.NArg() != 1 || strings.TrimSpace(fs.Arg(0)) == "")) ||
+		(*app == "" && (flagSet(fs, "app") || flagSet(fs, "scope") || flagSet(fs, "rehearsal-max-age"))) {
+		PrintUsage(os.Stderr, "usage: gregale "+command+" status [DATABASE] [--max-age DURATION] [--app SLUG [--env SCOPE] [--rehearsal-max-age DURATION]]", "postgres")
 		return 1
 	}
 	age, err := api.ParseManagedPostgresRestoreDrillMaxAge(*maxAge)
@@ -40,6 +45,9 @@ func cmdPostgresRecovery(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	ctx, org := context.Background(), client.ProjectOrganization()
+	if *app != "" {
+		return readAppPostgresRecoveryStatus(ctx, client, strings.TrimSpace(fs.Arg(0)), *app, *scope, age, *rehearsalMaxAge)
+	}
 	if fs.NArg() == 1 {
 		id, err := postgresDatabaseIDInOrganization(ctx, client, org, fs.Arg(0))
 		if err != nil {
@@ -66,15 +74,88 @@ func cmdPostgresRecovery(args []string) int {
 	return 0
 }
 
+func readAppPostgresRecoveryStatus(ctx context.Context, client *Client, database, app, environment string, maxAge time.Duration, rehearsalMaxAge string) int {
+	rehearsalAge, err := api.ParseManagedPostgresRestoreDrillMaxAge(rehearsalMaxAge)
+	if err != nil {
+		return printErr("Invalid rehearsal evidence age", err)
+	}
+	if !api.ValidAppSlug(app) || api.IsPreviewAppSlug(app) {
+		return printErr("Invalid app", api.ErrValidation("--app must name a parent app by slug"))
+	}
+	environment, err = resolveEnvironmentFlagOrContext(environment)
+	if err != nil {
+		return printErr("Could not select an app environment", err)
+	}
+	scope := postgresdiagnosis.Scope(environment)
+	if scope != api.DefaultEnvScope && !api.ValidProjectEnvironmentSlug(scope) {
+		return printErr("Invalid scope", api.ErrValidation("select the default scope or a named project environment"))
+	}
+	target, err := resolveBoundPostgresTarget(ctx, client, app, scope, database)
+	if err != nil {
+		return printErr("Could not select the app recovery target", err)
+	}
+	if scope != api.DefaultEnvScope {
+		review, err := client.GetAppReleaseReviewInEnvironment(ctx, app, scope)
+		if err != nil {
+			return printErr("Could not identify the app environment", err)
+		}
+		if review.AppID != target.AppID || review.ProjectID != target.ProjectID || review.Scope != scope ||
+			!api.ValidPostgresAppRehearsalEnvironment(scope, review.ProjectID, review.EnvironmentID) {
+			return printErr("Could not identify the app environment", api.ErrValidation("the selected app or environment changed"))
+		}
+		target.EnvironmentID = review.EnvironmentID
+	}
+	brief, err := postgresdiagnosis.ReadAppRecoveryBrief(ctx, client, target, maxAge, rehearsalAge)
+	if err != nil {
+		return printErr("Could not read app recovery status", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(brief))
+	}
+	printPostgresRecoveryStatus(brief.ManagedPostgresRecoveryBrief)
+	_, _ = fmt.Fprintln(osStdout)
+	renderPostgresRehearsalCheck(osStdout, brief.Database.Name, brief.AppRehearsal)
+	if action := brief.RehearsalAction; action != nil {
+		_, _ = fmt.Fprintf(osStdout, "  Rehearsal follow-up  %s\n", strings.Join(action.CommandArgs, " "))
+	}
+	if action := brief.RehearsalPlanAction; action != nil {
+		_, _ = fmt.Fprintf(osStdout, "  Fresh rehearsal plan  %s\n", strings.Join(action.CommandArgs, " "))
+	}
+	return 0
+}
+
 func printPostgresRecoveryStatus(status api.ManagedPostgresRecoveryBrief) {
 	db := status.Database
 	_, _ = fmt.Fprintf(osStdout, "%s  %s  %s\n", db.Name, db.Status, db.Code)
-	if db.Evidence != nil {
-		if attempt := db.Evidence.LatestAttempt; attempt != nil {
-			_, _ = fmt.Fprintf(osStdout, "Latest drill %s  %s  %s\n", attempt.RunID, attempt.Status, attempt.Step)
+	if proof := db.ScheduledEvidence; proof != nil {
+		_, _ = fmt.Fprintf(osStdout, "Scheduled evidence %s  maximum age %s\n", proof.Status,
+			time.Duration(proof.MaxAgeSeconds*float64(time.Second)))
+		if proof.ScheduleRevision != "" {
+			_, _ = fmt.Fprintf(osStdout, "Schedule revision %s\n", proof.ScheduleRevision)
 		}
-		if success := db.Evidence.LastSuccess; success != nil && success.CheckedAt != nil {
+		if db.ScheduledGraceUntil != nil {
+			_, _ = fmt.Fprintf(osStdout, "Awaiting scheduled verification. Alert grace until %s\n",
+				db.ScheduledGraceUntil.UTC().Format(time.RFC3339))
+		} else if proof.Status != "passed" {
+			_, _ = fmt.Fprintln(osStdout, proof.Detail)
+		}
+	}
+	if evidence := db.EffectiveEvidence(); evidence != nil {
+		if attempt := evidence.LatestAttempt; attempt != nil {
+			_, _ = fmt.Fprintf(osStdout, "Latest drill %s  %s  %s\n", attempt.RunID, attempt.Status, attempt.Step)
+			if evidence.RequireScheduledChecks {
+				for _, check := range attempt.CheckResults {
+					if check.Status == "failed" || check.Status == "error" {
+						_, _ = fmt.Fprintf(osStdout, "  %s  %s  %s\n", check.Name, check.Status, check.Code)
+					}
+				}
+			}
+		}
+		if success := evidence.LastSuccess; success != nil && success.CheckedAt != nil {
 			_, _ = fmt.Fprintf(osStdout, "Last passing check %s  %s\n", success.CheckedAt.UTC().Format(time.RFC3339), success.RunID)
+		}
+		if len(evidence.RunNowCommandArgs) > 0 {
+			_, _ = fmt.Fprintln(osStdout, "Run scheduled drill  "+strings.Join(evidence.RunNowCommandArgs, " "))
 		}
 	}
 	if schedule := db.Schedule; schedule != nil {
@@ -86,7 +167,7 @@ func printPostgresRecoveryStatus(status api.ManagedPostgresRecoveryBrief) {
 	for _, alert := range db.Alerts {
 		if alert.ResolvedAt == nil {
 			_, _ = fmt.Fprintf(osStdout, "Open alert %s  email %s\n", alert.Code, alert.EmailStatus)
-			printRecoveryBackupAlertAction(alert)
+			printPostgresRecoveryAlertAction(alert)
 		}
 	}
 	if backup := db.PortableBackup; backup != nil {
@@ -138,12 +219,12 @@ func printPostgresRecoveryReport(report api.ManagedPostgresRecoveryReport) {
 	_, _ = fmt.Fprintln(w, header)
 	for _, item := range report.Items {
 		age, due, runID := "-", "-", "-"
-		if item.Evidence != nil {
-			if item.Evidence.LastSuccessAgeSeconds != nil {
-				age = (time.Duration(*item.Evidence.LastSuccessAgeSeconds) * time.Second).String()
+		if evidence := item.EffectiveEvidence(); evidence != nil {
+			if evidence.LastSuccessAgeSeconds != nil {
+				age = (time.Duration(*evidence.LastSuccessAgeSeconds * float64(time.Second))).String()
 			}
-			if item.Evidence.LatestAttempt != nil {
-				runID = item.Evidence.LatestAttempt.RunID
+			if evidence.LatestAttempt != nil {
+				runID = evidence.LatestAttempt.RunID
 			}
 		}
 		if item.Schedule != nil {

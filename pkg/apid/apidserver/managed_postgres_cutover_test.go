@@ -20,11 +20,17 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func cutoverAPIFixture(t *testing.T) (apidserver.SourceRefTestEnv, *managedpostgres.CutoverService, api.PrepareManagedPostgresCutoverRequest) {
+func cutoverAPIFixture(t *testing.T, provider ...apidserver.SourceRefManagedPostgresProvider) (apidserver.SourceRefTestEnv, *managedpostgres.CutoverService, api.PrepareManagedPostgresCutoverRequest) {
 	t.Helper()
 	ctx := context.Background()
 	env := apidserver.NewSourceRefTestServer(t, api.PlanPro, "cutover-api", 7777)
-	store, _, sourceID := apidserver.ConfigureSwitchPostgres(t, env)
+	var store *managedpostgres.MemoryStore
+	var sourceID string
+	if len(provider) > 0 {
+		store, _, sourceID = apidserver.ConfigureSourceRefManagedPostgres(t, env, provider...)
+	} else {
+		store, _, sourceID = apidserver.ConfigureSwitchPostgres(t, env)
+	}
 	source, err := store.Get(ctx, (*env.AcctID()), sourceID)
 	if err != nil {
 		t.Fatal(err)

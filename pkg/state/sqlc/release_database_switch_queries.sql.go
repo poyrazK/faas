@@ -31,7 +31,7 @@ UPDATE release_database_switches sw
      FOR UPDATE SKIP LOCKED
   ) due
  WHERE sw.id = due.id
-RETURNING sw.id, sw.account_id, sw.app_id, sw.scope, sw.from_deployment_id, sw.target_deployment_id, sw.undone_deployment_ids, sw.source_database_id, sw.target_database_id, sw.target_name, sw.restore_point, sw.cutover_id, sw.phase, sw.failure_code, sw.failure_detail, sw.requested_by, sw.cancel_requested_at, sw.fenced_at, sw.drain_requested_at, sw.release_switched_at, sw.activated_at, sw.finished_at, sw.phase_started_at, sw.drain_retired, sw.drain_parked, sw.drain_pending, sw.drain_blocked, sw.attempt_count, sw.last_error_code, sw.lease_token, sw.lease_until, sw.retry_at, sw.created_at, sw.updated_at, sw.migration_operation_id, sw.migration_lease_token, sw.migration_lease_until, sw.health_status, sw.verification, sw.release_promotion_epoch
+RETURNING sw.id, sw.account_id, sw.app_id, sw.scope, sw.from_deployment_id, sw.target_deployment_id, sw.undone_deployment_ids, sw.source_database_id, sw.target_database_id, sw.target_name, sw.restore_point, sw.cutover_id, sw.phase, sw.failure_code, sw.failure_detail, sw.requested_by, sw.cancel_requested_at, sw.fenced_at, sw.drain_requested_at, sw.release_switched_at, sw.activated_at, sw.finished_at, sw.phase_started_at, sw.drain_retired, sw.drain_parked, sw.drain_pending, sw.drain_blocked, sw.attempt_count, sw.last_error_code, sw.lease_token, sw.lease_until, sw.retry_at, sw.created_at, sw.updated_at, sw.migration_operation_id, sw.migration_lease_token, sw.migration_lease_until, sw.health_status, sw.verification, sw.release_promotion_epoch, sw.reviewed_source_hash, sw.rehearsal_run_id
 `
 
 type ClaimDueReleaseDatabaseSwitchesParams struct {
@@ -100,6 +100,8 @@ func (q *Queries) ClaimDueReleaseDatabaseSwitches(ctx context.Context, db DBTX, 
 			&i.HealthStatus,
 			&i.Verification,
 			&i.ReleasePromotionEpoch,
+			&i.ReviewedSourceHash,
+			&i.RehearsalRunID,
 		); err != nil {
 			return nil, err
 		}
@@ -112,7 +114,7 @@ func (q *Queries) ClaimDueReleaseDatabaseSwitches(ctx context.Context, db DBTX, 
 }
 
 const getReleaseDatabaseSwitch = `-- name: GetReleaseDatabaseSwitch :one
-SELECT id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch FROM release_database_switches
+SELECT id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch, reviewed_source_hash, rehearsal_run_id FROM release_database_switches
  WHERE id = $1::uuid AND account_id = $2::uuid
 `
 
@@ -165,12 +167,14 @@ func (q *Queries) GetReleaseDatabaseSwitch(ctx context.Context, db DBTX, arg Get
 		&i.HealthStatus,
 		&i.Verification,
 		&i.ReleasePromotionEpoch,
+		&i.ReviewedSourceHash,
+		&i.RehearsalRunID,
 	)
 	return i, err
 }
 
 const getReleaseDatabaseSwitchForApp = `-- name: GetReleaseDatabaseSwitchForApp :one
-SELECT id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch FROM release_database_switches
+SELECT id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch, reviewed_source_hash, rehearsal_run_id FROM release_database_switches
  WHERE id = $1::uuid AND account_id = $2::uuid AND app_id = $3::uuid
 `
 
@@ -224,6 +228,8 @@ func (q *Queries) GetReleaseDatabaseSwitchForApp(ctx context.Context, db DBTX, a
 		&i.HealthStatus,
 		&i.Verification,
 		&i.ReleasePromotionEpoch,
+		&i.ReviewedSourceHash,
+		&i.RehearsalRunID,
 	)
 	return i, err
 }
@@ -233,7 +239,7 @@ const insertReleaseDatabaseSwitch = `-- name: InsertReleaseDatabaseSwitch :one
 INSERT INTO release_database_switches (
   id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids,
   source_database_id, target_database_id, target_name, restore_point, migration_operation_id, phase, requested_by,
-  phase_started_at, retry_at, created_at, updated_at, lease_token, lease_until, verification
+  phase_started_at, retry_at, created_at, updated_at, lease_token, lease_until, verification, reviewed_source_hash, rehearsal_run_id
 )
 SELECT
   $1::uuid, $2::uuid, $3::uuid, $4::text,
@@ -244,11 +250,11 @@ SELECT
   $14::timestamptz, $14::timestamptz, $14::timestamptz, $14::timestamptz,
   CASE WHEN $12::uuid IS NOT NULL THEN 'migration-worker' END,
   CASE WHEN $12::uuid IS NOT NULL THEN 'infinity'::timestamptz END,
-  $15::jsonb
+  $15::jsonb, $16::text, $17::uuid
  WHERE (SELECT count(*) FROM release_database_switches active
          WHERE active.account_id = $2::uuid
-           AND active.phase NOT IN ('completed', 'failed', 'cancelled')) < $16::integer
-RETURNING id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch
+           AND active.phase NOT IN ('completed', 'failed', 'cancelled')) < $18::integer
+RETURNING id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch, reviewed_source_hash, rehearsal_run_id
 `
 
 type InsertReleaseDatabaseSwitchParams struct {
@@ -267,6 +273,8 @@ type InsertReleaseDatabaseSwitchParams struct {
 	RequestedBy          string
 	Now                  pgtype.Timestamptz
 	Verification         []byte
+	ReviewedSourceHash   string
+	RehearsalRunID       pgtype.UUID
 	MaxActive            int32
 }
 
@@ -290,6 +298,8 @@ func (q *Queries) InsertReleaseDatabaseSwitch(ctx context.Context, db DBTX, arg 
 		arg.RequestedBy,
 		arg.Now,
 		arg.Verification,
+		arg.ReviewedSourceHash,
+		arg.RehearsalRunID,
 		arg.MaxActive,
 	)
 	var i ReleaseDatabaseSwitch
@@ -334,12 +344,14 @@ func (q *Queries) InsertReleaseDatabaseSwitch(ctx context.Context, db DBTX, arg 
 		&i.HealthStatus,
 		&i.Verification,
 		&i.ReleasePromotionEpoch,
+		&i.ReviewedSourceHash,
+		&i.RehearsalRunID,
 	)
 	return i, err
 }
 
 const listDrainingReleaseDatabaseSwitches = `-- name: ListDrainingReleaseDatabaseSwitches :many
-SELECT id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch FROM release_database_switches
+SELECT id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch, reviewed_source_hash, rehearsal_run_id FROM release_database_switches
  WHERE phase = 'draining' AND drain_requested_at IS NOT NULL AND cutover_id IS NOT NULL
  ORDER BY drain_requested_at, id
  LIMIT $1::integer
@@ -395,6 +407,8 @@ func (q *Queries) ListDrainingReleaseDatabaseSwitches(ctx context.Context, db DB
 			&i.HealthStatus,
 			&i.Verification,
 			&i.ReleasePromotionEpoch,
+			&i.ReviewedSourceHash,
+			&i.RehearsalRunID,
 		); err != nil {
 			return nil, err
 		}
@@ -406,8 +420,45 @@ func (q *Queries) ListDrainingReleaseDatabaseSwitches(ctx context.Context, db DB
 	return items, nil
 }
 
+const listReleaseDatabaseSwitchVerifications = `-- name: ListReleaseDatabaseSwitchVerifications :many
+SELECT COALESCE(v.slot, '')::text AS slot, v.receipt
+  FROM release_database_switches sw
+  LEFT JOIN release_database_switch_verifications v ON sw.id = v.switch_id
+ WHERE sw.id = $1::uuid AND sw.account_id = $2::uuid
+`
+
+type ListReleaseDatabaseSwitchVerificationsParams struct {
+	SwitchID  pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+type ListReleaseDatabaseSwitchVerificationsRow struct {
+	Slot    string
+	Receipt []byte
+}
+
+func (q *Queries) ListReleaseDatabaseSwitchVerifications(ctx context.Context, db DBTX, arg ListReleaseDatabaseSwitchVerificationsParams) ([]ListReleaseDatabaseSwitchVerificationsRow, error) {
+	rows, err := db.Query(ctx, listReleaseDatabaseSwitchVerifications, arg.SwitchID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReleaseDatabaseSwitchVerificationsRow{}
+	for rows.Next() {
+		var i ListReleaseDatabaseSwitchVerificationsRow
+		if err := rows.Scan(&i.Slot, &i.Receipt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReleaseDatabaseSwitches = `-- name: ListReleaseDatabaseSwitches :many
-SELECT id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch FROM release_database_switches
+SELECT id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch, reviewed_source_hash, rehearsal_run_id FROM release_database_switches
  WHERE account_id = $1::uuid AND app_id = $2::uuid
    AND (migration_operation_id IS NOT NULL) = $3::boolean
  ORDER BY created_at DESC, id DESC
@@ -476,6 +527,8 @@ func (q *Queries) ListReleaseDatabaseSwitches(ctx context.Context, db DBTX, arg 
 			&i.HealthStatus,
 			&i.Verification,
 			&i.ReleasePromotionEpoch,
+			&i.ReviewedSourceHash,
+			&i.RehearsalRunID,
 		); err != nil {
 			return nil, err
 		}
@@ -526,7 +579,7 @@ UPDATE release_database_switches
    AND phase = 'completed' AND health_status = 'failed' AND activated_at IS NOT NULL
    AND migration_operation_id IS NULL AND lease_token IS NULL
    AND verification IS NOT DISTINCT FROM $6::jsonb
-RETURNING id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch
+RETURNING id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch, reviewed_source_hash, rehearsal_run_id
 `
 
 type QueueReleaseDatabaseSwitchVerificationParams struct {
@@ -589,6 +642,8 @@ func (q *Queries) QueueReleaseDatabaseSwitchVerification(ctx context.Context, db
 		&i.HealthStatus,
 		&i.Verification,
 		&i.ReleasePromotionEpoch,
+		&i.ReviewedSourceHash,
+		&i.RehearsalRunID,
 	)
 	return i, err
 }
@@ -630,7 +685,7 @@ UPDATE release_database_switches
        updated_at = $1::timestamptz
  WHERE id = $2::uuid AND account_id = $3::uuid AND app_id = $4::uuid
    AND phase IN ('restoring', 'staging', 'verifying', 'fencing', 'settling', 'draining')
-RETURNING id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch
+RETURNING id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch, reviewed_source_hash, rehearsal_run_id
 `
 
 type RequestReleaseDatabaseSwitchCancelParams struct {
@@ -689,6 +744,8 @@ func (q *Queries) RequestReleaseDatabaseSwitchCancel(ctx context.Context, db DBT
 		&i.HealthStatus,
 		&i.Verification,
 		&i.ReleasePromotionEpoch,
+		&i.ReviewedSourceHash,
+		&i.RehearsalRunID,
 	)
 	return i, err
 }
@@ -728,7 +785,7 @@ UPDATE release_database_switches
    AND (target_database_id IS NULL OR target_database_id = $1::uuid)
    AND CASE WHEN migration_operation_id IS NULL THEN lease_token ELSE migration_lease_token END = $23::text
    AND CASE WHEN migration_operation_id IS NULL THEN lease_until ELSE migration_lease_until END > $18::timestamptz
-RETURNING id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch
+RETURNING id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch, reviewed_source_hash, rehearsal_run_id
 `
 
 type SaveReleaseDatabaseSwitchParams struct {
@@ -828,6 +885,8 @@ func (q *Queries) SaveReleaseDatabaseSwitch(ctx context.Context, db DBTX, arg Sa
 		&i.HealthStatus,
 		&i.Verification,
 		&i.ReleasePromotionEpoch,
+		&i.ReviewedSourceHash,
+		&i.RehearsalRunID,
 	)
 	return i, err
 }
@@ -839,7 +898,7 @@ UPDATE release_database_switches
  WHERE id = $4::uuid AND phase = 'completed' AND health_status = 'failed'
    AND verification #>> '{current,status}' = 'checking' AND verification #>> '{current,id}' = $5::text
    AND lease_token = $6::text AND lease_until > $3::timestamptz
-RETURNING id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch
+RETURNING id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids, source_database_id, target_database_id, target_name, restore_point, cutover_id, phase, failure_code, failure_detail, requested_by, cancel_requested_at, fenced_at, drain_requested_at, release_switched_at, activated_at, finished_at, phase_started_at, drain_retired, drain_parked, drain_pending, drain_blocked, attempt_count, last_error_code, lease_token, lease_until, retry_at, created_at, updated_at, migration_operation_id, migration_lease_token, migration_lease_until, health_status, verification, release_promotion_epoch, reviewed_source_hash, rehearsal_run_id
 `
 
 type SaveReleaseDatabaseSwitchVerificationParams struct {
@@ -902,6 +961,57 @@ func (q *Queries) SaveReleaseDatabaseSwitchVerification(ctx context.Context, db 
 		&i.HealthStatus,
 		&i.Verification,
 		&i.ReleasePromotionEpoch,
+		&i.ReviewedSourceHash,
+		&i.RehearsalRunID,
 	)
 	return i, err
+}
+
+const saveRestoreSwitchVerificationReceipt = `-- name: SaveRestoreSwitchVerificationReceipt :one
+WITH owned_switch AS (
+    SELECT id FROM release_database_switches
+     WHERE id = $1::uuid AND account_id = $2::uuid
+       AND app_id = $3::uuid AND scope = $4::text
+     FOR KEY SHARE
+), saved_receipt AS (
+    INSERT INTO release_database_switch_verifications AS existing (switch_id, slot, attempted_at, attempt_id, receipt)
+    SELECT owned_switch.id, slots.slot, $5::timestamptz, $6::uuid, $7::jsonb
+      FROM owned_switch CROSS JOIN (VALUES ('latest_attempt'::text), ('last_pass'::text)) AS slots(slot)
+     WHERE slots.slot = 'latest_attempt' OR $8::boolean
+     ORDER BY slots.slot
+    ON CONFLICT (switch_id, slot) DO UPDATE
+      SET attempted_at = excluded.attempted_at, attempt_id = excluded.attempt_id, receipt = excluded.receipt
+    WHERE (existing.attempted_at, existing.attempt_id) < (excluded.attempted_at, excluded.attempt_id)
+)
+SELECT EXISTS (SELECT 1 FROM owned_switch)
+`
+
+type SaveRestoreSwitchVerificationReceiptParams struct {
+	SwitchID    pgtype.UUID
+	AccountID   pgtype.UUID
+	AppID       pgtype.UUID
+	Scope       string
+	AttemptedAt pgtype.Timestamptz
+	AttemptID   pgtype.UUID
+	Receipt     []byte
+	Passed      bool
+}
+
+// Each attempt updates the latest slot and, when passing, the last-pass slot
+// in one statement. A delayed older attempt can fill the pass slot without
+// replacing a newer outcome.
+func (q *Queries) SaveRestoreSwitchVerificationReceipt(ctx context.Context, db DBTX, arg SaveRestoreSwitchVerificationReceiptParams) (bool, error) {
+	row := db.QueryRow(ctx, saveRestoreSwitchVerificationReceipt,
+		arg.SwitchID,
+		arg.AccountID,
+		arg.AppID,
+		arg.Scope,
+		arg.AttemptedAt,
+		arg.AttemptID,
+		arg.Receipt,
+		arg.Passed,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
