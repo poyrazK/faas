@@ -337,7 +337,7 @@ func (s *BindingService) reconcile(ctx context.Context, accountID, bindingID str
 	if err := s.attachBindingTimeouts(ctx, backend.Provider, &credentialRequest); err != nil {
 		return Binding{}, s.releaseKnownError(ctx, binding, BindingStateFailed, "timeout_policy_unavailable", ErrUnavailable, s.retryInterval)
 	}
-	if credentialRequest.CustomRoles, credentialRequest.CustomRoleDefault, err = customRoleGrants(ctx, s.databases, database, binding.Access); err != nil {
+	if credentialRequest.CustomRoles, credentialRequest.CustomRoleDefault, err = customRoleGrants(ctx, s.databases, backend, database, binding.Access, s.providerTimeout); err != nil {
 		return Binding{}, s.releaseKnownError(ctx, binding, BindingStateFailed, "custom_roles_unavailable", ErrUnavailable, s.retryInterval)
 	}
 	timedContext, times := WithStageTimes(ctx)
