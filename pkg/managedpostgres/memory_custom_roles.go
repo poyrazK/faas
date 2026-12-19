@@ -179,7 +179,9 @@ func (s *MemoryStore) FailCustomRoleApply(_ context.Context, accountID, database
 			continue
 		}
 		role.LastError, role.RetryAt, role.UpdatedAt = code, retryAt, now
-		role.AttemptCount++
+		if code != customRoleNotReady {
+			role.AttemptCount++
+		}
 		roles[name] = role
 	}
 	return nil

@@ -276,3 +276,67 @@ func customRolesDueAt(t *testing.T, roles CustomRoleStore, at time.Time, databas
 	}
 	return slices.ContainsFunc(due, func(item CustomRoleDatabase) bool { return item.DatabaseID == databaseID })
 }
+
+// A sweep that reaches a copy still provisioning defers it without an
+// attempt, so the copy's first credential still adopts its declarations.
+func TestCustomRoleNotReadyDeferralKeepsCopyAdoptable(t *testing.T) {
+	f := newCustomRoleServiceFixture(t)
+	ctx := context.Background()
+	if _, err := f.save("windmill_user", false, []CredentialAccess{CredentialReadWrite}); err != nil {
+		t.Fatal(err)
+	}
+	input := postgresTestDatabaseOn(f.database, "provisioning-copy", f.now, f.database)
+	input.AccountID = f.database.AccountID
+	copied, _, err := f.store.Reserve(ctx, input, 100)
+	if err != nil || copied.State != StateProvisioning {
+		t.Fatalf("reserve copy: %+v %v", copied, err)
+	}
+	for range 3 {
+		f.now = f.now.Add(time.Hour)
+		if err := f.roles.Sweep(ctx, 10); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roles, err := f.store.ListCustomRoles(ctx, copied.AccountID, copied.ID)
+	if err != nil || len(roles) != 1 || roles[0].LastError != customRoleNotReady || roles[0].AttemptCount != 0 {
+		t.Fatalf("not-ready deferral counted as an attempt: %+v %v", roles, err)
+	}
+	f.store.mu.Lock()
+	ready := f.store.databases[copied.ID]
+	ready.State, ready.ProviderResourceID = StateReady, "provider-"+copied.ID
+	f.store.databases[copied.ID] = ready
+	f.store.mu.Unlock()
+	backend, err := f.roles.registry.Resolve(ready.BackendID, ready.BackendFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := len(f.provider.applied)
+	if _, _, err := customRoleGrants(ctx, f.store, backend, ready, CredentialReadWrite, time.Second); err != nil || len(f.provider.applied) != calls+1 {
+		t.Fatalf("first credential did not adopt the deferred copy: %v", err)
+	}
+}
+
+// Cutover credentials on a restored target carry the custom roles the target
+// inherited (restore --switch).
+func TestCutoverCredentialsCarryTargetCustomRoles(t *testing.T) {
+	ctx := context.Background()
+	s, store, p, _, _, _, _, r := cutoverFixture(t)
+	store.mu.Lock()
+	target := store.databases[r.TargetDatabaseID]
+	store.customRolesOf(target.ID)["windmill_user"] = CustomRole{AccountID: target.AccountID, DatabaseID: target.ID, Name: "windmill_user",
+		GrantedTo: []CredentialAccess{CredentialReadWrite, CredentialMigration}, MemberOf: []string{}, State: CustomRoleReady, Revision: 1}
+	store.mu.Unlock()
+	c, err := s.Prepare(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if c, err = s.Reconcile(ctx, r.AccountID, c.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c.State != CutoverPrepared || p.lastIssueRequest.ProviderResourceID != "restored-provider" ||
+		!slices.Equal(p.lastIssueRequest.CustomRoles.Names(), []string{"windmill_user"}) {
+		t.Fatalf("cutover credential lacks the target's custom roles: %+v %+v", c.State, p.lastIssueRequest)
+	}
+}

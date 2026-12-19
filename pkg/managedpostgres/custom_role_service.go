@@ -171,7 +171,7 @@ func (s *CustomRoleService) Reconcile(ctx context.Context, accountID, databaseID
 		return errors.Join(err, s.store.FailCustomRoleApply(context.WithoutCancel(ctx), accountID, databaseID, code, now.Add(retry), now))
 	}
 	if database.State != StateReady || database.ProviderResourceID == "" {
-		return s.store.FailCustomRoleApply(ctx, accountID, databaseID, "database_not_ready", s.now().Add(time.Minute), s.now())
+		return s.store.FailCustomRoleApply(ctx, accountID, databaseID, customRoleNotReady, s.now().Add(time.Minute), s.now())
 	}
 	return s.apply(ctx, database, backend)
 }
@@ -279,6 +279,11 @@ func applyCustomRoleDeclaration(ctx context.Context, store CustomRoleStore, appl
 	return store.FinishCustomRoleApply(context.WithoutCancel(ctx), database.AccountID, database.ID, applied, now)
 }
 
+// customRoleNotReady records that the database was not ready to apply. It is
+// a deferral, not an attempt: it never raises attempt_count, so a copy still
+// provisioning keeps its declarations untried for adoption at first issue.
+const customRoleNotReady = "database_not_ready"
+
 // customRoleBackendRetry is how long rows wait when their database's backend
 // cannot apply custom roles.
 const customRoleBackendRetry = 6 * time.Hour
@@ -319,8 +324,9 @@ func customRoleAdoptTimeout(providerTimeout time.Duration) time.Duration {
 // a credential is issued on it (ADR-20261116213000 amendment 3): the login
 // paths grant only roles marked for the copy, and the roles a copy carried
 // over are still marked for its source. It acts only while every unsettled
-// row is an untried inheritance (no attempt yet, and due), so a declaration
-// the sweep is already backing off never slows credential issue. It is best
+// row is untried (no attempt; waiting for the copy to become ready is not
+// one), so a declaration the sweep is backing off never slows credential
+// issue. It is best
 // effort through the sweep's own apply: a failure is recorded with its code
 // and backoff, and the credential is issued as before. It reports whether
 // the declarations were settled.
@@ -329,13 +335,12 @@ func adoptCopiedCustomRoles(ctx context.Context, store CustomRoleStore, backend 
 	if !ok || database.RestoreSourceDatabaseID == "" || database.State != StateReady || database.ProviderResourceID == "" {
 		return false
 	}
-	now := time.Now().UTC()
 	unsettled := false
 	for _, role := range roles {
 		if role.State == CustomRoleReady {
 			continue
 		}
-		if role.State != CustomRolePending || role.AttemptCount > 0 || role.RetryAt.After(now) {
+		if role.State != CustomRolePending || role.AttemptCount > 0 {
 			return false
 		}
 		unsettled = true

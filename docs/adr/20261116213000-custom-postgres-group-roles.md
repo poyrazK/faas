@@ -300,7 +300,12 @@ preview copies had the same gap.
   untried inheritance (no attempt yet, and due). It uses the sweep's apply,
   so a failure records the same code and backoff, and the credential is then
   issued as before; once a row has been tried, it is the sweep's alone and
-  credential issue no longer waits on it. The adopt call is bounded to a
+  credential issue no longer waits on it. A sweep that finds the copy not yet
+  ready defers it without counting an attempt, so a copy that provisions for
+  several sweeps is still adopted at its first credential. Binding issue,
+  reserved-credential preparation, local logins and `restore --switch`
+  cutover credentials all take this path. (A migration rehearsal's database
+  is empty, not a copy, so it inherits nothing.) The adopt call is bounded to a
   quarter of the provider timeout (at least a second), so it and the
   credential call that follows fit the binding lease. The custom-role sweep
   applies any copy no credential reached.

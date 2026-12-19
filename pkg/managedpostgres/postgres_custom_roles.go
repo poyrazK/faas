@@ -271,8 +271,10 @@ func (s *PostgresStore) FailCustomRoleApply(ctx context.Context, accountID, data
 	if len(code) > 128 {
 		code = code[:128]
 	}
+	// Waiting for the database to become ready is not an attempt.
 	_, err = s.catalog.Exec(ctx, `UPDATE managed_postgres_custom_roles SET last_error = $3, retry_at = $4, updated_at = $5,
- attempt_count = attempt_count + 1 WHERE database_id = $1 AND account_id = $2 AND state <> 'ready'`, database, account, code, retryAt, now)
+ attempt_count = attempt_count + CASE WHEN $3 = $6 THEN 0 ELSE 1 END
+ WHERE database_id = $1 AND account_id = $2 AND state <> 'ready'`, database, account, code, retryAt, now, customRoleNotReady)
 	return mapPostgresError(err)
 }
 
