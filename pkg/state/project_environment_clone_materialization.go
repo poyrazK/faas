@@ -10,7 +10,7 @@ import (
 // deployment creation. The private receipt retains the environment lifetime
 // and original desired heads; retries never overwrite an edited target.
 type ProjectEnvironmentCloneMaterializationStore interface {
-	MaterializeProjectEnvironmentCloneForLease(context.Context, ProjectEnvironmentCloneLease, []string, int, api.Limits) (ProjectEnvironment, error)
+	MaterializeProjectEnvironmentCloneForLease(context.Context, ProjectEnvironmentCloneLease, []string, int, api.Limits, ProjectEnvironmentCloneValueTransform) (ProjectEnvironment, error)
 }
 
 type projectCloneMaterializedWorkload struct {
