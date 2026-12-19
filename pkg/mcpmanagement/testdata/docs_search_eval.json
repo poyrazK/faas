@@ -281,6 +281,15 @@
     {"query": "continue an agent across workflow runs with defineSessionAgent", "want": ["code-workflows-agent-sessions#continue-an-agent-across-workflow-runs", "code-workflows-agent-sessions"]},
     {"query": "try a session agent in the Agent Playground", "want": ["code-workflows-agent-sessions#use-the-agent-playground", "code-workflows-agent-sessions"]},
     {"query": "stream assistant text while the model is still answering", "want": ["code-workflows-agent-sessions#stream-assistant-text", "code-workflows-agent-sessions"]},
-    {"query": "approve a session agent's tool call and review its Git patch", "want": ["code-workflows-agent-sessions#stream-and-control-a-session-run", "code-workflows-agent-sessions"]}
+    {"query": "approve a session agent's tool call and review its Git patch", "want": ["code-workflows-agent-sessions#stream-and-control-a-session-run", "code-workflows-agent-sessions"]},
+    {"query": "postgres incident report with the connection budget and database wakes", "want": ["postgres-incident-triage#read-the-incident-report", "postgres-incident-triage"]},
+    {"query": "look up the session blocking other PostgreSQL queries", "want": ["postgres-incident-triage#look-up-a-blocker-session", "postgres-incident-triage"]},
+    {"query": "compare postgres queries before and after a promotion", "want": ["postgres-query-regressions#compare-queries-around-a-promotion", "postgres-query-regressions"]},
+    {"query": "notify on promotion query regressions with a webhook", "want": ["postgres-query-regressions#notify-on-promotion-query-regressions", "postgres-query-regressions"]},
+    {"query": "verify a promotion against a PostgreSQL query budget in the release workflow", "want": ["postgres-query-regressions#verify-a-promotions-postgresql-query-budget", "postgres-query-regressions"]},
+    {"query": "preview whether extra rollout instances fit the database connection budget", "want": ["postgres-query-regressions#preview-rollout-connection-capacity", "postgres-query-regressions"]},
+    {"query": "rehearse app recovery on a restored PostgreSQL copy with an expected response body", "want": ["postgres-recovery-rehearsals#plan-an-app-recovery-rehearsal", "postgres-recovery-rehearsals"]},
+    {"query": "schedule restore drills with strict row checks", "want": ["postgres-restore-drill-schedules#plan-a-first-schedule-with-strict-row-checks", "postgres-restore-drill-schedules"]},
+    {"query": "check restore drill freshness for every database a release requires", "want": ["postgres-restore-drill-schedules#check-every-database-required-by-a-release", "postgres-restore-drill-schedules"]}
   ]
 }
