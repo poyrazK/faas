@@ -100,7 +100,7 @@ class Problem:
     restore_points: list[ReleaseRestorePoint] | Unset = UNSET
     """rollback_crosses_release: how to restore each managed PostgreSQL database to before those releases."""
     sync_conflicts: list[SandboxSyncConflict] | Unset = UNSET
-    """sandbox_sync_conflict: each path a workspace sync refused; nothing was changed (ADR-20261218140941)."""
+    """sandbox_sync_conflict: each path a workspace sync refused; nothing was changed."""
     restore_plan_hash: str | Unset = UNSET
     """Review hash for a database restore awaiting confirmation."""
     freezes: list[ReleaseFreeze] | Unset = UNSET

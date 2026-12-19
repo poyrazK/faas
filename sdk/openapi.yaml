@@ -76250,7 +76250,7 @@ components:
         sync_conflicts:
           type: array
           items: {$ref: '#/components/schemas/SandboxSyncConflict'}
-          description: "sandbox_sync_conflict: each path a workspace sync refused; nothing was changed (ADR-20261218140941)."
+          description: "sandbox_sync_conflict: each path a workspace sync refused; nothing was changed."
         restore_plan_hash:
           type: string
           pattern: '^[0-9a-f]{64}$'

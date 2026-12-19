@@ -85,7 +85,7 @@ export type Problem = {
    */
   restore_points?: Array<ReleaseRestorePoint>;
   /**
-   * sandbox_sync_conflict: each path a workspace sync refused; nothing was changed (ADR-20261218140941).
+   * sandbox_sync_conflict: each path a workspace sync refused; nothing was changed.
    */
   sync_conflicts?: Array<SandboxSyncConflict>;
   /**
