@@ -194,7 +194,8 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 			return
 		}
 	}
-	for i, u := range uses {
+	for i := 0; i < len(uses); i++ {
+		u := uses[i]
 		if answered[u.ID] {
 			continue
 		}
@@ -202,6 +203,24 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 			results = append(results, desktopRunNotExecuted(u))
 			s.countDesktopRunAction(desktopRunNotRun)
 			continue
+		}
+		if s.scfg.DesktopRunSteps {
+			if g, ok := planDesktopRunGroup(uses, i, answered, w, h); ok {
+				group := s.runDesktopRunGroup(ctx, work, uses, g)
+				if group == nil {
+					return
+				}
+				for _, res := range group {
+					results = append(results, res)
+					failed = failed || res.IsError
+					s.countDesktopRunAction(desktopRunOutcome(res))
+				}
+				if ok, err := store.SaveSandboxDesktopRunResults(ctx, r, results, false); err != nil || !ok {
+					return
+				}
+				i += len(group) - 1
+				continue
+			}
 		}
 		res, park := s.runDesktopRunTool(ctx, work, i, u)
 		if park != "" {
@@ -235,6 +254,17 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 	if _, err := store.SaveSandboxDesktopRunResults(ctx, r, results, true); err != nil {
 		s.log.Warn("agentd: save sandbox desktop run results", "run_id", r.ID, "err", err)
 	}
+}
+
+// desktopRunOutcome is a result's sandbox_desktop_run_actions_total label.
+func desktopRunOutcome(res agentstore.SandboxDesktopRunResult) string {
+	switch {
+	case res.Text == desktoprun.NotExecuted:
+		return desktopRunNotRun
+	case res.IsError:
+		return desktopRunErr
+	}
+	return desktopRunOK
 }
 
 func (s *Sandboxes) failDesktopRun(ctx context.Context, store desktopRunStore, runID, code, detail string) {

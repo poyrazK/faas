@@ -312,3 +312,41 @@ run's size, and the customer's own integration budget bounds its spend.
 - **A Gregale-paid model.** No pricing decision exists for one (ADR-991).
 - **A free-text help message from the model.** As in amendment 27: it would
   reach a person's inbox from Gregale's address.
+
+## Amendment 1 (2026-12-19): a turn's actions in one call
+
+Owner decision, 2026-12-19: fewer round trips and fewer model turns per run,
+in three parts, each measured against the run without them (eval below).
+
+1. **Grouping (agentd).** §4's later change. A turn's consecutive toolset
+   members that change the screen (the clicks, `left_click_drag`,
+   `mouse_move`, `left_mouse_down`/`up`, `scroll`, `type`, `key`) run as one
+   `desktop_steps` action (ADR-20261124075005 amendment 23), at most
+   `SandboxDesktopActionStepsMax` steps typing at most
+   `SandboxDesktopActionTypeMaxChars` together; a longer chain is cut into
+   several. A `screenshot` or `zoom` right after the chain is folded in: the
+   action keeps its screenshot (taken after the last step settles, amendment
+   14), and that block answers with it. The steps settle between them (`act
+   --wait`), so a menu a click opens is drawn before the next step. A member
+   that agentd refuses (a point off the screenshot, a modifier key) ends the
+   chain before it and answers as today. The action's `Idempotency-Key` is
+   its first block's (`run:<run_id>:<step>:<n>`), so a retried hand-off acts
+   once. Each block still gets its own `tool_result`: the steps done answer
+   `OK`, the failed step its error (amendment 24), the rest `Not executed`,
+   as §4 requires. A single member followed by a screenshot is one action
+   with its screenshot, no steps.
+2. **The screen after the turn (agentd).** A turn whose last block changes
+   the screen gets the screen after it: that action (or the steps) keeps its
+   screenshot and the block's `tool_result` carries it, scaled as a
+   screenshot's is. The model needs no turn, and no block, to look.
+3. **The prompt (outboundd).** The system prompt asks the model to send, in
+   one turn, every action it can plan from one screenshot (a field, its text,
+   tab, the next field, enter), and says the screen comes back after the
+   turn's last action, so it calls `screenshot` only to look without acting.
+
+Switches, both off by default: agentd `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS`
+(parts 1 and 2), outboundd `FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS` (part
+3). Turn agentd's on first: a prompt promising the screen with agentd not
+sending it costs the model a `screenshot` turn, nothing worse. No API, row or
+billing changes: `desktop_steps` rows count against the session's action cap
+as one action each.
