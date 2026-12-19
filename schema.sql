@@ -65559,6 +65559,8 @@ CREATE TABLE public.outbound_ai_rollouts (
     reason text DEFAULT ''::text NOT NULL,
     revision bigint DEFAULT 1 NOT NULL,
     decided_at timestamp with time zone,
+    enrolled integer DEFAULT 0 NOT NULL,
+    CONSTRAINT outbound_ai_rollouts_enrolled_check CHECK ((enrolled >= 0)),
     CONSTRAINT outbound_ai_rollouts_state_check CHECK ((state = ANY (ARRAY['running'::text, 'stopped'::text, 'promoted'::text])))
 );
 
@@ -92293,19 +92295,19 @@ ALTER TABLE ONLY public.outbound_ai_task_studies
 
 
 --
--- Name: outbound_ai_tasks outbound_ai_tasks_app_id_event_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.outbound_ai_tasks
-    ADD CONSTRAINT outbound_ai_tasks_app_id_event_id_key UNIQUE (app_id, event_id);
-
-
---
 -- Name: outbound_ai_tasks outbound_ai_tasks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.outbound_ai_tasks
-    ADD CONSTRAINT outbound_ai_tasks_pkey PRIMARY KEY (app_id, task_id);
+    ADD CONSTRAINT outbound_ai_tasks_pkey PRIMARY KEY (study_id, task_id);
+
+
+--
+-- Name: outbound_ai_tasks outbound_ai_tasks_study_id_event_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_tasks
+    ADD CONSTRAINT outbound_ai_tasks_study_id_event_id_key UNIQUE (study_id, event_id);
 
 
 --

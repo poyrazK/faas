@@ -318,9 +318,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// reads call in process for the account's own customer AI
 	// integrations, like a replay.
 	internal, isInternal := internalPrincipalFromContext(r.Context())
-	if internal.trial != nil {
-		// A trial must reach the model on every turn. Keep its data out of
-		// request logs, exports, online samples and the production response cache.
+	if internal.trial != nil || internal.comparison != nil {
+		// Trials and comparisons must reach the model on every call: a cached
+		// answer would be scored as the model's. Keep their data (captured
+		// production prompts, for comparisons) out of request logs, exports,
+		// online samples and the production response cache.
 		integration.AIRequestLogEnabled, integration.AIRequestLogContent, integration.AILogExport = false, false, false
 		integration.AISemanticCache, integration.AIAutoPromptCache, integration.AIOnlineEvalPercent = nil, false, 0
 	}
@@ -764,7 +766,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		setReplayableBody(upstreamReq, aiReq.body)
 		cacheBody = aiReq.body
 	}
-	cacheEligible := internal.trial == nil && workflowIdentity == nil && batch == nil && !isQualification && (outboundCacheRequestEligible(upstreamReq, integration.ResponseCacheTTLSeconds) ||
+	cacheEligible := internal.trial == nil && internal.comparison == nil && workflowIdentity == nil && batch == nil && !isQualification && (outboundCacheRequestEligible(upstreamReq, integration.ResponseCacheTTLSeconds) ||
 		aiCacheEligible(upstreamReq, aiReq, integration.ResponseCacheTTLSeconds))
 	cacheKey := ""
 	if cacheEligible {

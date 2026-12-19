@@ -64,14 +64,15 @@ type Rollout struct {
 	Reason            string        `json:"reason"`
 	Revision          int64         `json:"revision"`
 	Decided           *time.Time    `json:"decided_at"`
+	enrolled          int
 }
 
-const rolloutFields = `id::text,config,prompt_name,control_revision,candidate_revision,starts_at,closes_at,state,reason,revision,decided_at`
+const rolloutFields = `id::text,config,prompt_name,control_revision,candidate_revision,starts_at,closes_at,state,reason,revision,decided_at,enrolled`
 
 func scanRollout(row pgx.Row) (Rollout, error) {
 	var r Rollout
 	var stored savedRolloutConfig
-	err := row.Scan(&r.ID, &stored, &r.Prompt, &r.ControlRevision, &r.CandidateRevision, &r.Start, &r.Close, &r.State, &r.Reason, &r.Revision, &r.Decided)
+	err := row.Scan(&r.ID, &stored, &r.Prompt, &r.ControlRevision, &r.CandidateRevision, &r.Start, &r.Close, &r.State, &r.Reason, &r.Revision, &r.Decided, &r.enrolled)
 	r.Config, r.receipt, r.AgentRun = stored.RolloutConfig, stored.Receipt, stored.Run
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
@@ -248,7 +249,17 @@ func (s *Store) RuntimePlan(ctx context.Context, k Scope) (string, error) {
 	}
 	return plan, err
 }
+
+// locked runs do in a transaction with the rollout row. Only work that
+// changes the rollout (a measured arm bumps its revision; a stop writes its
+// state) serializes on the row; everything else reads it unlocked, so an
+// app's ordinary traffic through a rollout is not one queue. FOR NO KEY
+// UPDATE leaves the row's key free, so inserts of task and call rows, whose
+// foreign keys take KEY SHARE, never wait on a measured call.
 func (s *Store) locked(ctx context.Context, k Scope, do func(pgx.Tx, Rollout) error) error {
+	return s.withRollout(ctx, k, true, do)
+}
+func (s *Store) withRollout(ctx context.Context, k Scope, exclusive bool, do func(pgx.Tx, Rollout) error) error {
 	if !ValidID(k.ID) {
 		return ErrNotFound
 	}
@@ -257,8 +268,12 @@ func (s *Store) locked(ctx context.Context, k Scope, do func(pgx.Tx, Rollout) er
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	lock := ""
+	if exclusive {
+		lock = " FOR NO KEY UPDATE"
+	}
 	r, err := scanRollout(tx.QueryRow(ctx, `SELECT `+rolloutFields+` FROM outbound_ai_rollouts
- WHERE account_id=$1 AND app_id=$2 AND id=$3 AND starts_at>now()-interval '30 days' FOR UPDATE`, k.Account, k.App, k.ID))
+ WHERE account_id=$1 AND app_id=$2 AND id=$3 AND starts_at>now()-interval '30 days'`+lock, k.Account, k.App, k.ID))
 	if err != nil {
 		return err
 	}
@@ -268,53 +283,115 @@ func (s *Store) locked(ctx context.Context, k Scope, do func(pgx.Tx, Rollout) er
 	return tx.Commit(ctx)
 }
 
+// taskArm reads an enrolled task's arm without locking anything; "" means
+// the task has no row (never enrolled, or past the enrollment cap).
+func (s *Store) taskArm(ctx context.Context, k Scope, task string) (string, error) {
+	var arm string
+	err := s.pool.QueryRow(ctx, `SELECT t.arm FROM outbound_ai_rollout_tasks t JOIN outbound_ai_rollouts r ON r.id=t.rollout_id
+ WHERE r.account_id=$1 AND r.app_id=$2 AND r.id=$3 AND t.task_id=$4 AND r.starts_at>now()-interval '30 days'`, k.Account, k.App, k.ID, task).Scan(&arm)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return arm, err
+}
+
+// untrackedArm is how a task without a row is served: the promoted route
+// after promotion, the control route otherwise. It is never measured.
+func untrackedArm(r Rollout) string {
+	if r.State == "promoted" {
+		return "promoted"
+	}
+	return "normal"
+}
+
+// routeFor is the route an arm calls.
+func routeFor(r Rollout, arm string) string {
+	if arm == "candidate" || arm == "promoted" {
+		return r.Config.Candidate
+	}
+	return r.Config.Control
+}
+
+// Enroll assigns a task to an arm once. Ordinary (normal-arm) tasks skip
+// the pin check and never hold the rollout lock beyond the enrollment
+// counter's own update. Past the enrollment cap a task is served untracked
+// on the control (or promoted) route instead of failing: the app's traffic
+// keeps flowing, only the receipt is missing.
 func (s *Store) Enroll(ctx context.Context, k Scope, task string) (Assignment, error) {
 	var a Assignment
 	if !ValidID(task) {
 		return a, ErrInvalid
 	}
-	err := s.locked(ctx, k, func(tx pgx.Tx, r Rollout) error {
-		if err := r.current(ctx, tx, k.Account, k.App); err != nil {
+	err := s.withRollout(ctx, k, false, func(tx pgx.Tx, r Rollout) error {
+		a.TaskID = task
+		err := tx.QueryRow(ctx, `SELECT arm,trace_id,started_at FROM outbound_ai_rollout_tasks WHERE rollout_id=$1 AND task_id=$2`, k.ID, task).Scan(&a.Arm, &a.Trace, &a.Started)
+		if err == nil {
+			if a.Arm != "normal" {
+				if err := r.current(ctx, tx, k.Account, k.App); err != nil {
+					return err
+				}
+			}
+			a.Route = routeFor(r, a.Arm)
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		// The counter update locks the rollout row for this transaction, so
+		// the state and window read with it are serialized with a stop.
+		var state string
 		var open bool
-		var total int
-		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()<$2,count(*) FROM outbound_ai_rollout_tasks WHERE rollout_id=$1`, k.ID, r.Close).Scan(&open, &total); err != nil {
+		err = tx.QueryRow(ctx, `UPDATE outbound_ai_rollouts SET enrolled=enrolled+1 WHERE id=$1 AND enrolled<$2
+ RETURNING state,clock_timestamp()<closes_at`, k.ID, maxEnrollment).Scan(&state, &open)
+		if errors.Is(err, pgx.ErrNoRows) {
+			a.Arm, a.Trace, a.Started = untrackedArm(r), "g4_"+uuid.NewString(), time.Now().UTC()
+			a.Route = routeFor(r, a.Arm)
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-		arm := "normal"
-		if r.State == "promoted" {
-			arm = "promoted"
-		} else if r.State == "running" && open {
-			arm = armFor(k.ID, task)
+		a.Arm = "normal"
+		if state == "promoted" {
+			a.Arm = "promoted"
+		} else if state == "running" && open {
+			a.Arm = armFor(k.ID, task)
 		}
-		if total < maxEnrollment {
-			_, err := tx.Exec(ctx, `INSERT INTO outbound_ai_rollout_tasks(rollout_id,task_id,arm,trace_id) VALUES($1,$2,$3,$4) ON CONFLICT(rollout_id,task_id) DO NOTHING`, k.ID, task, arm, "g4_"+uuid.NewString())
-			if err != nil {
+		if a.Arm != "normal" {
+			if err := r.current(ctx, tx, k.Account, k.App); err != nil {
 				return err
 			}
 		}
-		if err := tx.QueryRow(ctx, `SELECT arm,trace_id,started_at FROM outbound_ai_rollout_tasks WHERE rollout_id=$1 AND task_id=$2`, k.ID, task).Scan(&a.Arm, &a.Trace, &a.Started); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrConflict
-			}
+		err = tx.QueryRow(ctx, `INSERT INTO outbound_ai_rollout_tasks(rollout_id,task_id,arm,trace_id) VALUES($1,$2,$3,$4)
+ ON CONFLICT(rollout_id,task_id) DO NOTHING RETURNING trace_id,started_at`, k.ID, task, a.Arm, "g4_"+uuid.NewString()).Scan(&a.Trace, &a.Started)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// A concurrent enroll of the same task won. Roll back this
+			// transaction (and its counter bump) and read the winner's row.
+			return errEnrollRace
+		}
+		if err != nil {
 			return err
 		}
-		a.TaskID = task
-		a.Route = r.Config.Control
-		if a.Arm == "candidate" || a.Arm == "promoted" {
-			a.Route = r.Config.Candidate
-		}
+		a.Route = routeFor(r, a.Arm)
 		return nil
 	})
+	if errors.Is(err, errEnrollRace) {
+		return s.Enroll(ctx, k, task)
+	}
 	return a, err
 }
+
+var errEnrollRace = errors.New("concurrent enrollment of the same task")
 
 func (s *Store) Outcome(ctx context.Context, k Scope, task string, o Outcome) error {
 	if !ValidID(task) || !o.Valid() {
 		return ErrInvalid
 	}
-	return s.locked(ctx, k, func(tx pgx.Tx, r Rollout) error {
+	arm, err := s.taskArm(ctx, k, task)
+	if err != nil {
+		return err
+	}
+	return s.withRollout(ctx, k, measured(arm), func(tx pgx.Tx, r Rollout) error {
 		var arm string
 		err := tx.QueryRow(ctx, `UPDATE outbound_ai_rollout_tasks SET event_id=$3,reported_at=clock_timestamp(),completed=$4,quality_passed=$5
  WHERE rollout_id=$1 AND task_id=$2 AND event_id IS NULL RETURNING arm`, k.ID, task, o.EventID, o.Status == "completed", o.Quality).Scan(&arm)
@@ -322,7 +399,9 @@ func (s *Store) Outcome(ctx context.Context, k Scope, task string, o Outcome) er
 			var exact bool
 			err = tx.QueryRow(ctx, `SELECT event_id=$3 AND completed=$4 AND quality_passed IS NOT DISTINCT FROM $5 FROM outbound_ai_rollout_tasks WHERE rollout_id=$1 AND task_id=$2`, k.ID, task, o.EventID, o.Status == "completed", o.Quality).Scan(&exact)
 			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrNotFound
+				// Untracked (past the enrollment cap or never enrolled): the
+				// outcome is accepted and counts nowhere.
+				return nil
 			}
 			if err != nil {
 				return err

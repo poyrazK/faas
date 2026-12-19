@@ -15,7 +15,10 @@ CREATE TABLE IF NOT EXISTS outbound_ai_rollouts (
     state text NOT NULL DEFAULT 'running' CHECK (state IN ('running','stopped','promoted')),
     reason text NOT NULL DEFAULT '',
     revision bigint NOT NULL DEFAULT 1,
-    decided_at timestamptz
+    decided_at timestamptz,
+    -- Tasks with a row, bounded by the enrollment cap; tasks past it are
+    -- served untracked, so a busy app never sees the cap as a failure.
+    enrolled integer NOT NULL DEFAULT 0 CHECK (enrolled >= 0)
 );
 CREATE INDEX IF NOT EXISTS outbound_ai_rollouts_app ON outbound_ai_rollouts(account_id,app_id,starts_at);
 

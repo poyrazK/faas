@@ -80,9 +80,9 @@ func (h *Handler) allowsDevelopment(d *developmentCall, i Integration, path stri
 // Keep paid external calls within one priced text generation. Reject tools,
 // extra generations, files and side calls instead of silently weakening policy.
 func developmentReservation(d *developmentCall, i Integration, plan *aiCallPlan, req *aiRequest) (int64, bool) {
-	if req == nil || len(req.body) > 32768 || plan == nil || plan.unmetered || !plan.endpoint.generation || plan.endpoint.batch ||
-		!slices.Contains(d.token.Models, plan.facts.model) || plan.facts.outputCeiling <= 0 || plan.facts.outputCeiling > 1024 ||
-		(d.token.Pilot && (plan.facts.outputCeiling > 256 || len(req.body) > 4096 || plan.facts.model != aidev.PilotModel)) {
+	if req == nil || len(req.body) > api.AIDevelopmentMaxRequestBytes || plan == nil || plan.unmetered || !plan.endpoint.generation || plan.endpoint.batch ||
+		!slices.Contains(d.token.Models, plan.facts.model) || plan.facts.outputCeiling <= 0 || plan.facts.outputCeiling > api.AIDevelopmentMaxOutputTokens ||
+		(d.token.Pilot && (plan.facts.outputCeiling > api.AIDevelopmentPilotMaxOutputTokens || len(req.body) > api.AIDevelopmentPilotMaxRequestBytes || plan.facts.model != aidev.PilotModel)) {
 		return 0, false
 	}
 	policy := i.AIContentPolicy.Normalized()

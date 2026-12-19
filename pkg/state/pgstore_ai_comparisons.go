@@ -102,7 +102,8 @@ func (s *PgStore) GetComparison(ctx context.Context, account, route, id string) 
 
 var ErrComparisonChanged = errors.New("comparison expired, did not pass or no longer matches the route")
 
-// The caller holds the route lock. Never replace another operator's canary or
+// The caller holds the route lock. Never replace another operator's active
+// canary (a rolled-back one is ended by the caller and may be replaced) or
 // divert traffic to a different model than the one in the approved comparison.
 func checkComparisonForCanary(ctx context.Context, tx pgx.Tx, route, account string, canary OutboundAIRouteCanary) error {
 	var valid bool
@@ -117,7 +118,7 @@ func checkComparisonForCanary(ctx context.Context, tx pgx.Tx, route, account str
 		  AND c.result->'candidate'->>'integration_id'=n.integration_id::text
 		  AND (b.model IS NULL OR c.result->'baseline'->>'model'=b.model)
 		  AND (n.model IS NULL OR c.result->'candidate'->>'model'=n.model)
-		  AND NOT EXISTS (SELECT 1 FROM outbound_ai_route_canaries WHERE route_id=c.route_id)
+		  AND NOT EXISTS (SELECT 1 FROM outbound_ai_route_canaries WHERE route_id=c.route_id AND state='active')
 	)`, account, route, canary.ComparisonID, canary.Position, api.AIComparisonLifetimeMinutes).Scan(&valid)
 	if err != nil {
 		return err

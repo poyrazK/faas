@@ -34,89 +34,110 @@ type rolloutCharge struct {
 // the management API, study ID alone, or caller-supplied app header works.
 func (h *Handler) serveTaskRollout(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	hidden := func() { writeProblem(w, 404, "outbound_integration_not_found", "Outbound integration not found", "") }
-	identity, ok := relayIdentityFromContext(r.Context())
-	b, pg := h.Backend.(*PostgresBackend)
-	if !ok || !productionWorkloadEnvironment(identity.Environment) || !pg || h.AIGatewayFlags == nil || !h.aiGatewayOn() {
-		hidden()
+	store, k, path, fail := h.taskRolloutScope(r)
+	if fail != nil {
+		fail(w)
 		return
 	}
-	flags := h.AIGatewayFlags.Snapshot()
-	if !flags.GloballyEnabled(platformflags.AIGatewayTaskCanaries) {
-		hidden()
-		return
-	}
-	path := strings.Split(strings.TrimPrefix(r.URL.EscapedPath(), taskRolloutPrefix), "/")
-	if (len(path) != 3 && len(path) != 4) || path[1] != "tasks" || !aitasks.ValidID(path[0]) || !aitasks.ValidID(path[2]) {
-		hidden()
-		return
-	}
-	k := aitasks.Scope{Account: identity.AccountID, App: identity.AppID, ID: path[0], Instance: identity.InstanceID}
-	store := aitasks.New(b.pool)
-	ctx := r.Context()
-	plan, err := store.RuntimePlan(ctx, k)
-	if err != nil && !errors.Is(err, aitasks.ErrNotFound) {
-		writeRolloutError(w, err)
-		return
-	}
-	sub := platformflags.Subject{AccountID: k.Account, Plan: plan}
-	if err != nil || !AIGatewayEntitled(api.Plan(plan)) || !flags.Enabled(platformflags.AIGateway, sub) || !flags.Enabled(platformflags.AIGatewayTaskCanaries, sub) {
-		hidden()
-		return
-	}
-	task := path[2]
+	ctx, task := r.Context(), path[2]
 	switch {
 	case len(path) == 3 && r.Method == http.MethodGet:
 		receipt, err := store.Receipt(ctx, k, task)
-		if err != nil {
-			writeRolloutError(w, err)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(receipt)
+		writeRolloutJSON(w, receipt, err)
 	case len(path) == 3 && r.Method == http.MethodPut:
 		a, err := store.Enroll(ctx, k, task)
-		if err != nil {
-			writeRolloutError(w, err)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(a)
+		writeRolloutJSON(w, a, err)
 	case len(path) == 4 && path[3] == "outcome" && r.Method == http.MethodPut:
-		var o aitasks.Outcome
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&o) != nil || decoder.Decode(new(any)) != io.EOF || !o.Valid() {
-			writeRolloutError(w, aitasks.ErrInvalid)
-			return
-		}
-		if err = store.Outcome(ctx, k, task, o); err != nil {
-			writeRolloutError(w, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
+		serveRolloutOutcome(w, r, store, k, task)
 	case len(path) == 4 && path[3] == "call" && r.Method == http.MethodPost:
-		d, err := store.BeginCall(ctx, k, task)
-		if err != nil {
-			writeRolloutError(w, err)
-			return
-		}
-		call := &rolloutCall{dispatch: d}
-		result := &rolloutWriter{ResponseWriter: w}
-		defer func() {
-			finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if err := store.FinishCall(finish, k, d, result.status, call.admitted); err != nil && h.Log != nil {
-				h.Log.Warn("outbound: rollout call left unsettled", "call", d.ID, "err", err)
-			}
-		}()
-		req := r.Clone(context.WithValue(ctx, rolloutKey{}, call))
-		req.URL.Path, req.URL.RawPath, req.URL.RawQuery = api.OutboundAIPromptPrefix+d.Rollout.Prompt, "", ""
-		req.Header.Set(api.OutboundAITraceHeader, d.Trace)
-		h.servePrompt(result, req)
+		h.serveRolloutCall(w, r, store, k, task)
 	default:
-		hidden()
+		hiddenTaskRollout(w)
 	}
+}
+
+func hiddenTaskRollout(w http.ResponseWriter) {
+	writeProblem(w, 404, "outbound_integration_not_found", "Outbound integration not found", "")
+}
+
+// taskRolloutScope admits a production app's call to one of its rollouts:
+// the release gates are on, the path names a rollout and a task, and the
+// account's plan and flags allow task canaries. Anything else is hidden;
+// a failed plan lookup is reported as such. fail is nil when admitted.
+func (h *Handler) taskRolloutScope(r *http.Request) (*aitasks.Store, aitasks.Scope, []string, func(http.ResponseWriter)) {
+	var k aitasks.Scope
+	identity, ok := relayIdentityFromContext(r.Context())
+	b, pg := h.Backend.(*PostgresBackend)
+	if !ok || !productionWorkloadEnvironment(identity.Environment) || !pg || h.AIGatewayFlags == nil || !h.aiGatewayOn() {
+		return nil, k, nil, hiddenTaskRollout
+	}
+	flags := h.AIGatewayFlags.Snapshot()
+	if !flags.GloballyEnabled(platformflags.AIGatewayTaskCanaries) {
+		return nil, k, nil, hiddenTaskRollout
+	}
+	path := strings.Split(strings.TrimPrefix(r.URL.EscapedPath(), taskRolloutPrefix), "/")
+	if (len(path) != 3 && len(path) != 4) || path[1] != "tasks" || !aitasks.ValidID(path[0]) || !aitasks.ValidID(path[2]) {
+		return nil, k, nil, hiddenTaskRollout
+	}
+	k = aitasks.Scope{Account: identity.AccountID, App: identity.AppID, ID: path[0], Instance: identity.InstanceID}
+	store := aitasks.New(b.pool)
+	plan, err := store.RuntimePlan(r.Context(), k)
+	if err != nil && !errors.Is(err, aitasks.ErrNotFound) {
+		return nil, k, nil, func(w http.ResponseWriter) { writeRolloutError(w, err) }
+	}
+	sub := platformflags.Subject{AccountID: k.Account, Plan: plan}
+	if err != nil || !AIGatewayEntitled(api.Plan(plan)) || !flags.Enabled(platformflags.AIGateway, sub) || !flags.Enabled(platformflags.AIGatewayTaskCanaries, sub) {
+		return nil, k, nil, hiddenTaskRollout
+	}
+	return store, k, path, nil
+}
+
+func writeRolloutJSON(w http.ResponseWriter, v any, err error) {
+	if err != nil {
+		writeRolloutError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func serveRolloutOutcome(w http.ResponseWriter, r *http.Request, store *aitasks.Store, k aitasks.Scope, task string) {
+	var o aitasks.Outcome
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, api.AITaskOutcomeMaxBytes))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&o) != nil || decoder.Decode(new(any)) != io.EOF || !o.Valid() {
+		writeRolloutError(w, aitasks.ErrInvalid)
+		return
+	}
+	if err := store.Outcome(r.Context(), k, task, o); err != nil {
+		writeRolloutError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// serveRolloutCall serves one logical call of a task through the rollout's
+// prompt on the task's route and records how it finished.
+func (h *Handler) serveRolloutCall(w http.ResponseWriter, r *http.Request, store *aitasks.Store, k aitasks.Scope, task string) {
+	ctx := r.Context()
+	d, err := store.BeginCall(ctx, k, task)
+	if err != nil {
+		writeRolloutError(w, err)
+		return
+	}
+	call := &rolloutCall{dispatch: d}
+	result := &rolloutWriter{ResponseWriter: w}
+	defer func() {
+		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := store.FinishCall(finish, k, d, result.status, call.admitted); err != nil && h.Log != nil {
+			h.Log.Warn("outbound: rollout call left unsettled", "call", d.ID, "err", err)
+		}
+	}()
+	req := r.Clone(context.WithValue(ctx, rolloutKey{}, call))
+	req.URL.Path, req.URL.RawPath, req.URL.RawQuery = api.OutboundAIPromptPrefix+d.Rollout.Prompt, "", ""
+	req.Header.Set(api.OutboundAITraceHeader, d.Trace)
+	h.servePrompt(result, req)
 }
 func writeRolloutError(w http.ResponseWriter, err error) {
 	status := 503
@@ -209,7 +230,13 @@ func rolloutSettlement(ctx context.Context, i Integration, s aiSettlement, r AIU
 // The in-process call identity never comes from an HTTP trace header.
 func queueRolloutCharge(batch *pgx.Batch, r AIUsageRecord) {
 	c := r.rollout
+	// The charge runs in the customer's settlement transaction, so it must
+	// never fail it: a call row deleted under the settlement (rollout purge,
+	// app deletion) writes nothing. FOR KEY SHARE holds the row against a
+	// concurrent delete, and a row already deleted is not selected, so the
+	// foreign key cannot be violated.
 	batch.Queue(`INSERT INTO outbound_ai_rollout_charges(lease_id,call_id,target_position,integration_id,model,cost_millicents,attempts,failed,uncertain)
- VALUES($1,$2,$3,$4,$5,coalesce(nullif(current_setting('faas.ai_call_cost_millicents',true),'')::bigint,$6::bigint),$7,$8,$9)
+ SELECT $1,c.id,$3,$4,$5,coalesce(nullif(current_setting('faas.ai_call_cost_millicents',true),'')::bigint,$6::bigint),$7,$8,$9
+ FROM outbound_ai_rollout_calls c WHERE c.id=$2 FOR KEY SHARE
  ON CONFLICT(lease_id) DO NOTHING`, r.LeaseID, c.call, c.position, r.IntegrationID, c.model, r.CostMillicents, c.attempts, r.Outcome == AIUsageOutcomeError, c.uncertain)
 }

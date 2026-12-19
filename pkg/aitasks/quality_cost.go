@@ -11,7 +11,10 @@ type QualityArm struct {
 	Tasks  int      `json:"tasks"`
 	Passed int      `json:"passed"`
 	Rate   *float64 `json:"pass_percent"`
-	Cost   *float64 `json:"millicents_per_pass"`
+	Cost   *int64   `json:"millicents_per_pass"`
+	// spend is the arm's measured spend behind Cost, kept for the exact
+	// savings and the variance estimator.
+	spend int64
 }
 
 type QualityProjection struct {
@@ -27,9 +30,9 @@ type QualityReview struct {
 	QualityProjection
 	GapLow    *float64 `json:"pass_gap_lower_95_pp"`
 	GapHigh   *float64 `json:"pass_gap_upper_95_pp"`
-	Savings   *float64 `json:"savings_millicents_per_pass"`
-	Low       *float64 `json:"lower_95_millicents"`
-	High      *float64 `json:"upper_95_millicents"`
+	Savings   *int64   `json:"savings_millicents_per_pass"`
+	Low       *int64   `json:"lower_95_millicents"`
+	High      *int64   `json:"upper_95_millicents"`
 	Action    string   `json:"action"`
 	Reasons   []string `json:"reasons"`
 	Disagrees bool     `json:"disagrees"`
@@ -42,8 +45,8 @@ func qualityArm(m Metrics, spend *int64) QualityArm {
 		a.Rate = &rate
 	}
 	if spend != nil && *spend >= 0 && m.Passed > 0 {
-		cost := float64(*spend) / float64(m.Passed)
-		a.Cost = &cost
+		cost := perUnit(*spend, m.Passed)
+		a.Cost, a.spend = &cost, *spend
 	}
 	return a
 }
@@ -103,8 +106,11 @@ func (m *qualityMoments) add(t Task) {
 		m.passSpend += cost
 	}
 }
+
+// variance is statistics, not money: it only sizes the interval radius,
+// which is rounded up to whole millicents (radiusMillicents).
 func (m qualityMoments) variance(a QualityArm) float64 {
-	r, n, p := *a.Cost, float64(a.Tasks), float64(a.Passed)
+	r, n, p := float64(a.spend)/float64(a.Passed), float64(a.Tasks), float64(a.Passed)
 	residual := m.squares - 2*r*m.passSpend + p*r*r
 	return max(0, residual) * n / (n - 1) / (p * p)
 }
@@ -136,7 +142,7 @@ func compareQuality(a, b Metrics, moments [2]qualityMoments, live Recommendation
 		block("no_quality_passes")
 	}
 	if v.Control.Cost != nil && v.Candidate.Cost != nil {
-		savings := *v.Control.Cost - *v.Candidate.Cost
+		savings := meanDifference(v.Control.spend, a.Passed, v.Candidate.spend, b.Passed)
 		v.Savings = &savings
 	}
 	if a.Passed < minCompletions || b.Passed < minCompletions {
@@ -149,7 +155,7 @@ func compareQuality(a, b Metrics, moments [2]qualityMoments, live Recommendation
 	}
 	lowGap, highGap := passGapInterval(v.QualityProjection)
 	v.GapLow, v.GapHigh = &lowGap, &highGap
-	radius := 1.96 * math.Sqrt(moments[0].variance(v.Control)+moments[1].variance(v.Candidate))
+	radius := radiusMillicents(moments[0].variance(v.Control) + moments[1].variance(v.Candidate))
 	low, high := *v.Savings-radius, *v.Savings+radius
 	v.Low, v.High = &low, &high
 	if margin == nil {

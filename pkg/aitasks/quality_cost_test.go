@@ -44,7 +44,7 @@ func TestQualityCostDecisionBoundaries(t *testing.T) {
 		if !reflect.DeepEqual(before, v.Report.Recommendation) || before.Action != tc.live || q.Action != tc.shadow || q.Disagrees != (tc.live != tc.shadow) {
 			t.Fatalf("passes %d live %+v shadow %+v", tc.passes, before, q)
 		}
-		if *q.BreakEven != 856 || *q.Additional != tc.more || *q.Candidate.Cost != 8640000/float64(tc.passes) || *q.Control.Cost != 9000000.0/891 || *q.Candidate.Rate != float64(tc.passes)/10 {
+		if *q.BreakEven != 856 || *q.Additional != tc.more || *q.Candidate.Cost != int64(math.Round(8640000/float64(tc.passes))) || *q.Control.Cost != 10101 || *q.Candidate.Rate != float64(tc.passes)/10 {
 			t.Fatal(q)
 		}
 		if *q.GapLow >= *q.Gap || *q.Gap >= *q.GapHigh || *q.Low >= *q.Savings || *q.High <= *q.Savings {
@@ -54,9 +54,12 @@ func TestQualityCostDecisionBoundaries(t *testing.T) {
 			t.Fatal(q)
 		}
 		// At constant cost per task the variance simplifies to
-		// costPerPass² * (1-passRate) / (passRate * (tasks-1)).
+		// costPerPass² * (1-passRate) / (passRate * (tasks-1)). Money is whole
+		// millicents: savings -333.77 rounds to -334 and the radius 367.39 is
+		// rounded up to 368, so the exact interval [-701.16, 33.62] widens to
+		// [-702, 34].
 		if tc.passes == 828 && (math.Abs(*q.GapLow+9.341595) > 0.00001 || math.Abs(*q.GapHigh+3.261118) > 0.00001 ||
-			math.Abs(*q.Low+701.16418) > 0.001 || math.Abs(*q.High-33.61917) > 0.001) {
+			*q.Low != -702 || *q.High != 34) {
 			t.Fatalf("wrong intervals gap [%v, %v] savings [%v, %v]", *q.GapLow, *q.GapHigh, *q.Low, *q.High)
 		}
 		if tc.passes == 856 && (*q.Savings <= 0 || *q.Low >= 0 || !slices.Contains(q.Reasons, "pass_savings_not_established")) {

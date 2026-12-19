@@ -115239,7 +115239,7 @@ components:
         tasks: { type: integer }
         passed: { type: integer }
         pass_percent: { type: number, nullable: true, description: Quality passes per 100 assigned tasks. }
-        millicents_per_pass: { type: number, nullable: true, description: All measured AI spend divided by quality passes. }
+        millicents_per_pass: { type: integer, format: int64, nullable: true, description: All measured AI spend divided by quality passes, in whole millicents. }
     AITaskQualityProjection:
       type: object
       required: [control, candidate, pass_gap_pp, passes_to_beat_control, additional_passes, break_even_status]
@@ -115259,9 +115259,9 @@ components:
           properties:
             pass_gap_lower_95_pp: { type: number, nullable: true }
             pass_gap_upper_95_pp: { type: number, nullable: true }
-            savings_millicents_per_pass: { type: number, nullable: true }
-            lower_95_millicents: { type: number, nullable: true }
-            upper_95_millicents: { type: number, nullable: true }
+            savings_millicents_per_pass: { type: integer, format: int64, nullable: true }
+            lower_95_millicents: { type: integer, format: int64, nullable: true }
+            upper_95_millicents: { type: integer, format: int64, nullable: true }
             action: { type: string, enum: [suggest_candidate, keep_control, inconclusive] }
             reasons: { type: array, items: { type: string } }
             disagrees: { type: boolean }
@@ -115475,7 +115475,7 @@ components:
         uncertain_spend_tasks: { type: integer, format: int64 }
         off_route_tasks: { type: integer, format: int64 }
         ai_spend_millicents: { type: integer, format: int64 }
-        ai_millicents_per_completion: { type: [number, 'null'] }
+        ai_millicents_per_completion: { type: [integer, 'null'], format: int64 }
         completion_percent: { type: number }
         outcome_coverage_percent: { type: number }
         quality_percent: { type: [number, 'null'] }
@@ -115496,9 +115496,9 @@ components:
       properties:
         action: { type: string, enum: [keep_control, suggest_candidate] }
         reasons: { type: array, items: { type: string } }
-        estimated_savings_millicents_per_completion: { type: [number, 'null'] }
-        lower_95_millicents: { type: [number, 'null'] }
-        upper_95_millicents: { type: [number, 'null'] }
+        estimated_savings_millicents_per_completion: { type: [integer, 'null'], format: int64 }
+        lower_95_millicents: { type: [integer, 'null'], format: int64 }
+        upper_95_millicents: { type: [integer, 'null'], format: int64 }
     AITaskReport:
       type: object
       required: [study, as_of, control, candidate, groups, recommendation]

@@ -21,7 +21,7 @@ class ReviewTest(unittest.TestCase):
             self.assertNotIn("cost per quality pass", summary(data, deploy))
         data["quality_cost"] = dict(
             control=dict(tasks=1000, passed=891, pass_percent=89.1, millicents_per_pass=10101),
-            candidate=dict(tasks=1000, passed=828, pass_percent=82.8, millicents_per_pass=10434.8),
+            candidate=dict(tasks=1000, passed=828, pass_percent=82.8, millicents_per_pass=10435),
             action="keep_control", pass_gap_pp=-6.3, pass_gap_lower_95_pp=-9.4,
             pass_gap_upper_95_pp=-3.3, savings_millicents_per_pass=-333.8,
             lower_95_millicents=-710, upper_95_millicents=42,

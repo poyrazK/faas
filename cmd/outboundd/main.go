@@ -274,8 +274,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// ADR-1700: the gate and rollout are the live ai_gateway platform flag.
 	handler.AIGatewayFlags = aiGatewayFlags
 	handler.Development = aidev.New(pool)
+	// The subject carries the plan, as apid's check does, so a flag rule
+	// targeted by plan decides the same way in both daemons.
+	accountPlans := outbound.NewAccountPlans(pool)
 	backend.ComparisonEnabled = func(account string) bool {
-		return aiGatewayFlags.Enabled(platformflags.AIGatewayModelComparisons, platformflags.Subject{AccountID: account})
+		plan := accountPlans.Plan(context.WithoutCancel(ctx), account)
+		return aiGatewayFlags.Enabled(platformflags.AIGatewayModelComparisons, platformflags.Subject{AccountID: account, Plan: string(plan)})
 	}
 	_, flagVersion, _ := aiGatewayFlags.Snapshot().Definition(platformflags.AIGateway)
 	log.Info("outbound AI gateway release gate", "enabled", aiGatewayFlags.Snapshot().GloballyEnabled(platformflags.AIGateway),

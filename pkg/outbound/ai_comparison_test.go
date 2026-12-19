@@ -100,6 +100,37 @@ func TestComparisonCanary(t *testing.T) {
 		t.Fatal("absolute floor")
 	}
 }
+
+// The cost and flagged-rate margins wait for the baseline's minimum; the
+// error-rate and latency checks must not.
+func TestComparisonCanaryBaselineMinimumKeepsErrorRollback(t *testing.T) {
+	cost := 20
+	j := AIRouteCanaryJudgement{MinCalls: 50, MaxErrorRateIncrease: 10, MaxCostIncreasePercent: &cost,
+		Baseline: AIRouteTargetCounts{Calls: 40}, Canary: AIRouteTargetCounts{Calls: 50, Errors: 50}}
+	if got := j.rollbackReason(); got != api.OutboundAIRouteCanaryReasonErrorRate {
+		t.Fatalf("a failing canary with a thin baseline got %q, want error_rate", got)
+	}
+}
+
+// Cost per call is compared exactly in integers, including totals whose
+// products overflow int64.
+func TestCostPerCallIncreasedExact(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		baseline, next AIRouteTargetCounts
+		pct            int64
+		want           bool
+	}{
+		{"half a millicent is under the floor", AIRouteTargetCounts{Calls: 2, CostMillicents: 40}, AIRouteTargetCounts{Calls: 2, CostMillicents: 41}, 1, false},
+		{"exactly the margin is not over it", AIRouteTargetCounts{Calls: 3, CostMillicents: 300}, AIRouteTargetCounts{Calls: 3, CostMillicents: 360}, 20, false},
+		{"one millicent over the margin", AIRouteTargetCounts{Calls: 3, CostMillicents: 300}, AIRouteTargetCounts{Calls: 3, CostMillicents: 363}, 20, true},
+		{"huge totals", AIRouteTargetCounts{Calls: 1 << 40, CostMillicents: 1 << 61}, AIRouteTargetCounts{Calls: 1 << 40, CostMillicents: 1<<62 - 1}, 50, true},
+	} {
+		if got := costPerCallIncreased(tc.baseline, tc.next, tc.pct); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
 func comparisonProvider(calls *atomic.Int32) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)

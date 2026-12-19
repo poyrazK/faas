@@ -133,7 +133,7 @@ func (s *Store) Start(ctx context.Context, account, app, study, task string) (As
 	// Hold the study lock through the size check. A replay still works at the cap.
 	_, err = tx.Exec(ctx, `INSERT INTO outbound_ai_tasks(app_id,study_id,task_id,trace_id,candidate)
  SELECT $1,$2,$3,$4,$5 WHERE (SELECT count(*) FROM outbound_ai_tasks WHERE study_id=$2)<$6
- ON CONFLICT (app_id,task_id) DO NOTHING`, app, study, task, TracePrefix+uuid.NewString(), candidate(study, task), MaxTasks)
+ ON CONFLICT (study_id,task_id) DO NOTHING`, app, study, task, TracePrefix+uuid.NewString(), candidate(study, task), MaxTasks)
 	if err != nil {
 		return Assignment{}, err
 	}

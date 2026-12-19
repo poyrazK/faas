@@ -12,14 +12,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/credhash"
 )
 
 const (
-	PilotBudget int64        = 10_000
-	PilotCalls               = 10
+	// The limits live in pkg/api/limits.go.
+	PilotBudget              = api.AIDevelopmentPilotBudget
+	PilotCalls               = api.AIDevelopmentPilotCalls
 	PilotModel               = "gpt-4o-mini"
-	MaxTokens                = 20
+	MaxTokens                = api.AIDevelopmentMaxTokens
 	tokenColumn credhash.Tag = "outbound_ai_dev_tokens.token_hash"
 )
 
@@ -75,7 +77,7 @@ func (r Issue) Valid(pilot bool) bool {
 			return false
 		}
 	}
-	return !pilot || (r.Budget <= PilotBudget && r.Hours <= 24 && r.Environment != "production" && len(r.Models) == 1 && r.Models[0] == PilotModel)
+	return !pilot || (r.Budget <= PilotBudget && r.Hours <= api.AIDevelopmentPilotHours && r.Environment != "production" && len(r.Models) == 1 && r.Models[0] == PilotModel)
 }
 
 type Token struct {
@@ -288,7 +290,7 @@ func (s *Store) Reserve(ctx context.Context, token Token, id, model string, amou
 	if err != nil {
 		return err
 	}
-	if count >= 1000 || used > t.Budget-amount || (t.Pilot && (pilotCount >= PilotCalls || pilotSpend > PilotBudget-amount)) {
+	if count >= api.AIDevelopmentMaxCallsPerToken || used > t.Budget-amount || (t.Pilot && (pilotCount >= PilotCalls || pilotSpend > PilotBudget-amount)) {
 		return ErrBudget
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO outbound_ai_dev_calls(id,token_id,model,reserved_millicents) VALUES($1,$2,$3,$4)`, id, t.ID, model, amount)

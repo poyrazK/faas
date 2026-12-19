@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/agentcheck"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 type Dispatch struct {
@@ -15,29 +16,46 @@ type Dispatch struct {
 	Rollout               Rollout
 }
 
+// BeginCall records one logical call of an enrolled task. Only measured
+// arms lock the rollout row (they bump its revision) and ordinary tasks skip
+// the pin check, so an app's normal traffic through a rollout is not
+// serialized. A task without a row (past the enrollment cap) is served on
+// its untracked route without a call row; its charges write nothing.
 func (s *Store) BeginCall(ctx context.Context, k Scope, task string) (Dispatch, error) {
 	var d Dispatch
 	if !ValidID(task) {
 		return d, ErrInvalid
 	}
-	err := s.locked(ctx, k, func(tx pgx.Tx, r Rollout) error {
-		if err := r.current(ctx, tx, k.Account, k.App); err != nil {
-			return err
+	arm, err := s.taskArm(ctx, k, task)
+	if err != nil {
+		return d, err
+	}
+	err = s.withRollout(ctx, k, measured(arm), func(tx pgx.Tx, r Rollout) error {
+		if arm == "" {
+			if r.enrolled < maxEnrollment {
+				// Still under the cap: the task must enroll first.
+				return ErrConflict
+			}
+			d.Arm, d.Trace, d.ID, d.Rollout = untrackedArm(r), "g4_"+uuid.NewString(), uuid.NewString(), r
+			d.Route = routeFor(r, d.Arm)
+			return nil
+		}
+		if arm != "normal" {
+			if err := r.current(ctx, tx, k.Account, k.App); err != nil {
+				return err
+			}
 		}
 		// Cap retries and require an open logical task. A stop changes new
 		// assignments only. Calls already enrolled keep their original arm.
 		err := tx.QueryRow(ctx, `SELECT arm,trace_id FROM outbound_ai_rollout_tasks t WHERE t.rollout_id=$1 AND t.task_id=$2 AND t.reported_at IS NULL
- AND (SELECT count(*) FROM outbound_ai_rollout_calls c WHERE c.rollout_id=t.rollout_id AND c.task_id=t.task_id)<64`, k.ID, task).Scan(&d.Arm, &d.Trace)
+ AND (SELECT count(*) FROM outbound_ai_rollout_calls c WHERE c.rollout_id=t.rollout_id AND c.task_id=t.task_id)<$3`, k.ID, task, api.AITaskMaxCallsPerTask).Scan(&d.Arm, &d.Trace)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrConflict
 		}
 		if err != nil {
 			return err
 		}
-		d.ID, d.Route, d.Rollout = uuid.NewString(), r.Config.Control, r
-		if d.Arm == "candidate" || d.Arm == "promoted" {
-			d.Route = r.Config.Candidate
-		}
+		d.ID, d.Route, d.Rollout = uuid.NewString(), routeFor(r, d.Arm), r
 		if _, err = tx.Exec(ctx, `INSERT INTO outbound_ai_rollout_calls(id,rollout_id,task_id) VALUES($1,$2,$3)`, d.ID, k.ID, task); err != nil {
 			return err
 		}
@@ -52,7 +70,7 @@ func (s *Store) BeginCall(ctx context.Context, k Scope, task string) (Dispatch, 
 // Record completion separately from provider charges. A crash between
 // admission and settlement leaves an explicit blocker, never free traffic.
 func (s *Store) FinishCall(ctx context.Context, k Scope, d Dispatch, status, admitted int) error {
-	return s.locked(ctx, k, func(tx pgx.Tx, r Rollout) error {
+	return s.withRollout(ctx, k, measured(d.Arm), func(tx pgx.Tx, r Rollout) error {
 		cmd, err := tx.Exec(ctx, `UPDATE outbound_ai_rollout_calls SET status=CASE WHEN $4::int<>(SELECT count(*) FROM outbound_ai_rollout_charges WHERE call_id=$2) THEN 599 ELSE $3::int END,finished_at=clock_timestamp()
  WHERE rollout_id=$1 AND id=$2 AND finished_at IS NULL`, k.ID, d.ID, status, admitted)
 		if err != nil || cmd.RowsAffected() == 0 {
@@ -79,7 +97,9 @@ func (s *Store) FinishCall(ctx context.Context, k Scope, d Dispatch, status, adm
 		if err != nil || bad < 3 {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE outbound_ai_rollouts SET state='stopped',reason='operational_regression',decided_at=now(),revision=revision+1 WHERE id=$1`, k.ID)
+		// Promoted calls finish without the rollout lock; the state guard
+		// keeps concurrent stops from writing twice.
+		_, err = tx.Exec(ctx, `UPDATE outbound_ai_rollouts SET state='stopped',reason='operational_regression',decided_at=now(),revision=revision+1 WHERE id=$1 AND state<>'stopped'`, k.ID)
 		return err
 	})
 }

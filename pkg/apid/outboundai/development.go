@@ -61,25 +61,8 @@ func (s *Service) IssueDevelopmentToken(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
-	var req struct {
-		aidev.Issue
-		// Only accepted for first-time setup of a new, fixed-origin BYOK binding.
-		Authorization string `json:"authorization,omitempty"`
-	}
-	if httpkit.DecodeJSONSized(r, &req, 12<<10) != nil {
-		problem(w, 400, api.CodeValidation, "Supply a scoped AI development credential request.")
-		return
-	}
-	provision := req.Authorization != ""
-	if provision {
-		if acct.Plan != api.PlanFree || req.IntegrationID != "" || !strings.HasPrefix(req.Authorization, "Bearer ") || !outbound.ValidManagedAuthorization(req.Authorization) {
-			problem(w, 400, api.CodeValidation, "Select a bound integration. Only the Free pilot accepts a new OpenAI credential.")
-			return
-		}
-		req.IntegrationID = uuid.NewString()
-	}
-	if !req.Valid(acct.Plan == api.PlanFree) || (req.Environment == "preview") != (app.PreviewOfSlug != "") {
-		problem(w, 400, api.CodeValidation, "Choose the app's environment, exact models, a positive budget and a valid lifetime. Live preview access requires explicit approval.")
+	req, ok := decodeDevelopmentIssue(w, r, acct, app)
+	if !ok {
 		return
 	}
 	secret, hash, err := newAccessToken()
@@ -87,48 +70,15 @@ func (s *Service) IssueDevelopmentToken(w http.ResponseWriter, r *http.Request, 
 		developmentError(w, err)
 		return
 	}
-	if provision {
-		store, ok := s.Host.Store().(state.OutboundBindingStore)
-		if !ok {
-			developmentError(w, state.ErrInvalidArgument)
-			return
-		}
-		sealed, ok := s.Host.SealCredential(w, req.Authorization)
-		if !ok {
-			return
-		}
-		policy := api.DefaultOutboundRequestPolicy()
-		policy.RatePerSecond, policy.Burst, policy.MaxInFlight = 1, 2, 2
-
-		_, err = store.CreateOutboundIntegration(r.Context(), state.OutboundIntegrationOffer{
-			ID: req.IntegrationID, AccountID: acct.ID, Name: "ai-dev-" + req.IntegrationID[:12], Origin: "https://api.openai.com",
-			AllowedMethods: []string{http.MethodPost}, AllowedPathPrefixes: []string{"/v1/chat/completions"},
-			RequestPolicy: policy, Enabled: true, CredentialSource: outbound.CredentialSourceCustomerSealed, OwnerKind: "customer", AIProvider: api.OutboundAIProviderOpenAI,
-		})
-		if err != nil {
-			developmentError(w, err)
-			return
-		}
-		// Compensate only resources created here, including on client disconnect.
-		defer func() {
-			if err != nil {
-				ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
-				defer cancel()
-				_ = store.UnbindOutboundIntegration(ctx, acct.ID, app.ID, req.IntegrationID)
-				_ = store.DeleteOutboundIntegration(ctx, acct.ID, req.IntegrationID)
-			}
-		}()
-		if err = store.SetOutboundCredential(r.Context(), acct.ID, req.IntegrationID, sealed); err != nil {
-			developmentError(w, err)
-			return
-		}
-		if _, err = store.BindOutboundIntegration(r.Context(), acct.ID, app.ID, req.IntegrationID); err != nil {
-			developmentError(w, err)
+	undo := func() {}
+	if req.Authorization != "" {
+		if undo, ok = s.provisionDevelopmentIntegration(w, r, acct, app, req.IntegrationID, req.Authorization); !ok {
 			return
 		}
 	}
 	t, err := s.Development.Issue(r.Context(), acct.ID, app.ID, req.Issue, hash)
 	if err != nil {
+		undo()
 		developmentError(w, err)
 		return
 	}
@@ -136,6 +86,76 @@ func (s *Service) IssueDevelopmentToken(w http.ResponseWriter, r *http.Request, 
 		AccessToken aidev.Token `json:"access_token"`
 		Secret      string      `json:"token"`
 	}{t, secret})
+}
+
+// developmentIssueRequest is a credential request. Authorization is only
+// accepted for first-time setup of a new, fixed-origin BYOK binding.
+type developmentIssueRequest struct {
+	aidev.Issue
+	Authorization string `json:"authorization,omitempty"`
+}
+
+func decodeDevelopmentIssue(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App) (developmentIssueRequest, bool) {
+	var req developmentIssueRequest
+	if httpkit.DecodeJSONSized(r, &req, api.AIDevelopmentIssueMaxBytes) != nil {
+		problem(w, 400, api.CodeValidation, "Supply a scoped AI development credential request.")
+		return req, false
+	}
+	if req.Authorization != "" {
+		if acct.Plan != api.PlanFree || req.IntegrationID != "" || !strings.HasPrefix(req.Authorization, "Bearer ") || !outbound.ValidManagedAuthorization(req.Authorization) {
+			problem(w, 400, api.CodeValidation, "Select a bound integration. Only the Free pilot accepts a new OpenAI credential.")
+			return req, false
+		}
+		req.IntegrationID = uuid.NewString()
+	}
+	if !req.Valid(acct.Plan == api.PlanFree) || (req.Environment == "preview") != (app.PreviewOfSlug != "") {
+		problem(w, 400, api.CodeValidation, "Choose the app's environment, exact models, a positive budget and a valid lifetime. Live preview access requires explicit approval.")
+		return req, false
+	}
+	return req, true
+}
+
+// provisionDevelopmentIntegration creates the Free pilot's own OpenAI
+// integration with the sealed key and binds it to the app. undo removes
+// only what was created here, also after a client disconnect; a failure
+// here undoes itself and writes the response.
+func (s *Service) provisionDevelopmentIntegration(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, id, authorization string) (func(), bool) {
+	store, ok := s.Host.Store().(state.OutboundBindingStore)
+	if !ok {
+		developmentError(w, state.ErrInvalidArgument)
+		return nil, false
+	}
+	sealed, ok := s.Host.SealCredential(w, authorization)
+	if !ok {
+		return nil, false
+	}
+	policy := api.DefaultOutboundRequestPolicy()
+	policy.RatePerSecond, policy.Burst, policy.MaxInFlight = api.AIDevelopmentPilotRatePerSecond, api.AIDevelopmentPilotBurst, api.AIDevelopmentPilotMaxInFlight
+	if _, err := store.CreateOutboundIntegration(r.Context(), state.OutboundIntegrationOffer{
+		ID: id, AccountID: acct.ID, Name: "ai-dev-" + id[:12], Origin: "https://api.openai.com",
+		AllowedMethods: []string{http.MethodPost}, AllowedPathPrefixes: []string{"/v1/chat/completions"},
+		RequestPolicy: policy, Enabled: true, CredentialSource: outbound.CredentialSourceCustomerSealed, OwnerKind: "customer", AIProvider: api.OutboundAIProviderOpenAI,
+	}); err != nil {
+		developmentError(w, err)
+		return nil, false
+	}
+	undo := func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+		defer cancel()
+		_ = store.UnbindOutboundIntegration(ctx, acct.ID, app.ID, id)
+		_ = store.DeleteOutboundIntegration(ctx, acct.ID, id)
+	}
+	if err := store.SetOutboundCredential(r.Context(), acct.ID, id, sealed); err != nil {
+		undo()
+		developmentError(w, err)
+		return nil, false
+	}
+	if _, err := store.BindOutboundIntegration(r.Context(), acct.ID, app.ID, id); err != nil {
+		undo()
+		developmentError(w, err)
+		return nil, false
+	}
+	return undo, true
 }
 func (s *Service) RevokeDevelopmentToken(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	app, ok := s.developmentApp(w, r, acct)

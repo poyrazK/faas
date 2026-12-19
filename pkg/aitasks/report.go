@@ -22,7 +22,7 @@ type Metrics struct {
 	Uncertain     int      `json:"uncertain_spend_tasks"`
 	OffRoute      int      `json:"off_route_tasks"`
 	Spend         int64    `json:"ai_spend_millicents"`
-	PerCompletion *float64 `json:"ai_millicents_per_completion"`
+	PerCompletion *int64   `json:"ai_millicents_per_completion"`
 	Completion    float64  `json:"completion_percent"`
 	Coverage      float64  `json:"outcome_coverage_percent"`
 	Quality       *float64 `json:"quality_percent"`
@@ -39,9 +39,9 @@ type Group struct {
 type Recommendation struct {
 	Action  string   `json:"action"`
 	Reasons []string `json:"reasons"`
-	Savings *float64 `json:"estimated_savings_millicents_per_completion"`
-	Low     *float64 `json:"lower_95_millicents"`
-	High    *float64 `json:"upper_95_millicents"`
+	Savings *int64   `json:"estimated_savings_millicents_per_completion"`
+	Low     *int64   `json:"lower_95_millicents"`
+	High    *int64   `json:"upper_95_millicents"`
 }
 type Report struct {
 	Study          Study          `json:"study"`
@@ -105,9 +105,9 @@ func (s *sample) finish() Metrics {
 		s.Coverage = 100 * float64(s.Completed+s.Failed) / float64(s.Tasks)
 	}
 	if s.Completed > 0 {
-		ratio := float64(s.Spend) / float64(s.Completed)
+		perCompletion := perUnit(s.Spend, s.Completed)
 		quality := 100 * float64(s.Passed) / float64(s.Completed)
-		s.PerCompletion = &ratio
+		s.PerCompletion = &perCompletion
 		s.Quality = &quality
 		slices.Sort(s.times)
 		s.P50 = &s.times[(len(s.times)-1)/2]
@@ -151,8 +151,10 @@ func Analyze(study Study, tasks []Task, now time.Time) Report {
 
 // Delta-method variance of sum(cost)/sum(completed). The residual is
 // cost - ratio*completed, so a failed task still contributes its full cost.
+// It is statistics, not money: it only sizes the interval radius, which is
+// rounded up to whole millicents (radiusMillicents).
 func (s sample) variance() float64 {
-	r := *s.PerCompletion
+	r := float64(s.Spend) / float64(s.Completed)
 	ss := s.sumSquares - 2*r*s.successfulSpend + float64(s.Completed)*r*r
 	return max(0, ss) * float64(s.Tasks) / float64(s.Tasks-1) / float64(s.Completed*s.Completed)
 }
@@ -199,8 +201,8 @@ func decide(study Study, a, b sample) Recommendation {
 	if *b.P95 > study.MaxP95MS {
 		block("latency_threshold")
 	}
-	delta := *a.PerCompletion - *b.PerCompletion
-	radius := 1.96 * math.Sqrt(a.variance()+b.variance())
+	delta := meanDifference(a.Spend, a.Completed, b.Spend, b.Completed)
+	radius := radiusMillicents(a.variance() + b.variance())
 	low, high := delta-radius, delta+radius
 	d.Savings, d.Low, d.High = &delta, &low, &high
 	if low <= 0 {

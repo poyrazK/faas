@@ -38,7 +38,7 @@ func (b *comparisonBudget) reserve(integration Integration, plan *aiCallPlan) bo
 }
 func (h *Handler) comparisonAllowed(i Integration) bool {
 	return h.AIGatewayFlags != nil && h.aiGatewayAdmitsAccount(i) &&
-		h.AIGatewayFlags.Enabled(platformflags.AIGatewayModelComparisons, platformflags.Subject{AccountID: i.AccountID})
+		h.AIGatewayFlags.Enabled(platformflags.AIGatewayModelComparisons, platformflags.Subject{AccountID: i.AccountID, Plan: string(i.AccountPlan)})
 }
 
 // Candidate errors are losses. Missing judge results are not ties. Missing
@@ -87,7 +87,7 @@ func (b *PostgresBackend) processComparison(ctx context.Context, h *Handler) err
 	err := b.pool.QueryRow(ctx, `UPDATE outbound_ai_comparisons SET state='running',updated_at=now()
  WHERE id=(SELECT id FROM outbound_ai_comparisons WHERE state='pending'
  AND created_at>now()-make_interval(mins=>$1::int) ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
- RETURNING id::text,account_id::text,route_id::text,request`, api.AIComparisonLifetimeMinutes).Scan(&id, &account, &route, &data)
+ RETURNING id::text,account_id::text,route_id::text,request`, api.AIComparisonLifetimeMinutes-api.AIComparisonRunMinutes).Scan(&id, &account, &route, &data)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -117,7 +117,7 @@ func (b *PostgresBackend) processComparison(ctx context.Context, h *Handler) err
 		case !matches:
 			result.Reason = "route_changed"
 		default:
-			run, cancel := context.WithTimeout(ctx, 10*time.Minute)
+			run, cancel := context.WithTimeout(ctx, api.AIComparisonRunMinutes*time.Minute)
 			h.compareCases(run, account, job, &result)
 			cancel()
 		}
@@ -126,10 +126,14 @@ func (b *PostgresBackend) processComparison(ctx context.Context, h *Handler) err
 	if err != nil {
 		return err
 	}
-	// Retain only the access-control reference after finishing.
-	_, err = b.pool.Exec(ctx, `UPDATE outbound_ai_comparisons SET state=$2,result=$3,
+	// Retain only the access-control reference after finishing. The run may
+	// have spent money, so record it even when the worker is shutting down;
+	// the claim above leaves a whole run inside the comparison's lifetime.
+	write, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	_, err = b.pool.Exec(write, `UPDATE outbound_ai_comparisons SET state=$2,result=$3,
  request=jsonb_build_object('Request',jsonb_build_object('app_id',$4::text)),updated_at=now()
- WHERE id=$1 AND state='running' AND created_at>now()-make_interval(mins=>$5::int)`, id, result.State, body, job.Request.AppID, api.AIComparisonLifetimeMinutes)
+ WHERE id=$1 AND state='running'`, id, result.State, body, job.Request.AppID)
 	return err
 }
 

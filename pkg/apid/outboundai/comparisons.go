@@ -1,6 +1,7 @@
 package outboundai
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -79,34 +80,79 @@ func (s *Service) Compare(w http.ResponseWriter, r *http.Request, acct state.Acc
 	if !ok {
 		return
 	}
-	var req api.AIComparisonRequest
-	bad := func(detail string) { problem(w, http.StatusBadRequest, api.CodeValidation, detail) }
-	if httpkit.DecodeJSONSized(r, &req, api.AIComparisonMaxBytes) != nil || !req.Valid() {
-		bad("Choose a second target, a judge, a test budget and either text fixtures or captures from one app.")
+	req, ok := s.decodeComparison(w, r, acct)
+	if !ok {
 		return
+	}
+	job, base, fail := s.comparisonPlan(r.Context(), acct, id, req)
+	if fail == nil && req.AppID != "" {
+		fail = comparisonCaptures(r.Context(), store, acct.ID, id, base, &job)
+	}
+	if fail != nil {
+		fail(w)
+		return
+	}
+	plan := &job.Plan
+	if len(job.Cases) == 0 {
+		httpkit.WriteJSON(w, http.StatusOK, plan)
+		return
+	}
+	if fail = s.priceComparison(r.Context(), acct.ID, &job); fail != nil {
+		fail(w)
+		return
+	}
+	eligible, excluded := plan.Eligible, plan.Excluded
+	if fail = quoteComparison(acct.ID, id, &job); fail != nil {
+		fail(w)
+		return
+	}
+	if req.Quote == "" {
+		plan.Eligible, plan.Excluded = eligible, excluded
+		httpkit.WriteJSON(w, http.StatusOK, plan)
+		return
+	}
+	s.queueQuotedComparison(w, r.Context(), store, acct.ID, id, req, job)
+}
+
+// comparisonFailure writes the response of a step that refused the request.
+type comparisonFailure func(http.ResponseWriter)
+
+func comparisonBad(detail string) comparisonFailure {
+	return func(w http.ResponseWriter) { problem(w, http.StatusBadRequest, api.CodeValidation, detail) }
+}
+
+func (s *Service) decodeComparison(w http.ResponseWriter, r *http.Request, acct state.Account) (api.AIComparisonRequest, bool) {
+	var req api.AIComparisonRequest
+	if httpkit.DecodeJSONSized(r, &req, api.AIComparisonMaxBytes) != nil || !req.Valid() {
+		comparisonBad("Choose a second target, a judge, a test budget and either text fixtures or captures from one app.")(w)
+		return req, false
 	}
 	if app, err := uuid.Parse(req.AppID); err == nil {
 		req.AppID = app.String()
 	}
-	if !s.comparisonApp(w, r, acct, req.AppID) {
-		return
-	}
-	routes, ok := s.routeStore(w)
+	return req, s.comparisonApp(w, r, acct, req.AppID)
+}
+
+// comparisonPlan resolves the route's baseline and candidate targets and the
+// judge to the account's enabled integrations and adds the fixture cases.
+func (s *Service) comparisonPlan(ctx context.Context, acct state.Account, id string, req api.AIComparisonRequest) (api.AIComparisonJob, state.OutboundAIRouteTarget, comparisonFailure) {
+	var job api.AIComparisonJob
+	var base state.OutboundAIRouteTarget
+	routes, ok := s.Host.Store().(state.OutboundAIRouteStore)
 	if !ok {
-		return
+		return job, base, func(w http.ResponseWriter) {
+			problem(w, http.StatusServiceUnavailable, "outbound_ai_routes_unavailable", "Outbound AI routes are unavailable")
+		}
 	}
-	route, err := routes.GetOutboundAIRoute(r.Context(), acct.ID, id)
+	route, err := routes.GetOutboundAIRoute(ctx, acct.ID, id)
 	if errors.Is(err, state.ErrNotFound) {
-		httpkit.NotFound(w, "AI route not found")
-		return
+		return job, base, func(w http.ResponseWriter) { httpkit.NotFound(w, "AI route not found") }
 	}
 	if err != nil {
-		comparisonUnavailable(w)
-		return
+		return job, base, comparisonUnavailable
 	}
 	if len(route.Targets) < req.Target {
-		bad("The target is no longer on this route.")
-		return
+		return job, base, comparisonBad("The target is no longer on this route.")
 	}
 	base, next := route.Targets[0], route.Targets[req.Target-1]
 	if base.Model == "" {
@@ -116,124 +162,134 @@ func (s *Service) Compare(w http.ResponseWriter, r *http.Request, acct state.Acc
 		next.Model = req.Model
 	}
 	if base.Model == "" || next.Model == "" {
-		bad("Supply a model for unpinned route targets.")
-		return
+		return job, base, comparisonBad("Supply a model for unpinned route targets.")
 	}
-	bindings, ok := s.Host.Store().(state.OutboundBindingStore)
-	if !ok {
-		comparisonUnavailable(w)
-		return
-	}
-	offers, err := bindings.ListOutboundIntegrationOffers(r.Context(), acct.ID)
-	if err != nil {
-		comparisonUnavailable(w)
-		return
-	}
-	providers := map[string]string{}
-	for _, o := range offers {
-		if o.Enabled && o.OwnerKind == "customer" && o.AccountID == acct.ID {
-			providers[o.ID] = o.AIProvider
-		}
+	providers, fail := s.comparisonProviders(ctx, acct.ID)
+	if fail != nil {
+		return job, base, fail
 	}
 	target := func(id, model string) api.AIComparisonTarget {
 		return api.AIComparisonTarget{IntegrationID: id, Provider: providers[id], Model: model}
 	}
-	job := api.AIComparisonJob{Request: req, Plan: api.AIComparison{State: "ready", Target: req.Target,
+	job = api.AIComparisonJob{Request: req, Plan: api.AIComparison{State: "ready", Target: req.Target,
 		Baseline: target(base.IntegrationID, base.Model), Candidate: target(next.IntegrationID, next.Model), Judge: target(req.JudgeIntegrationID, req.JudgeModel), Excluded: map[string]int{}}}
-	plan := &job.Plan
-	for _, t := range []api.AIComparisonTarget{plan.Baseline, plan.Candidate, plan.Judge} {
+	for _, t := range []api.AIComparisonTarget{job.Plan.Baseline, job.Plan.Candidate, job.Plan.Judge} {
 		if t.Provider == "" {
-			bad("Choose enabled, account-owned AI integrations.")
-			return
+			return job, base, comparisonBad("Choose enabled, account-owned AI integrations.")
 		}
 	}
 	for i, text := range req.Fixtures {
 		job.Cases = append(job.Cases, api.AIComparisonCase{ID: fmt.Sprintf("fixture-%d", i+1), Messages: []api.AIComparisonMessage{{Role: "user", Content: text}}})
 	}
-	if req.AppID != "" {
-		actual := req.CaptureModel
-		if actual == "" {
-			actual = base.Model
-		}
-		rows, err := store.ComparisonCaptures(r.Context(), acct.ID, id, base.IntegrationID, actual, req.AppID, req.Feature)
-		if err != nil {
-			comparisonUnavailable(w)
-			return
-		}
-		selectComparisonCaptures(&job, rows)
-		if len(job.Cases) != len(req.CaptureIDs) {
-			bad("Select distinct, eligible captures from the current sample.")
-			return
+	return job, base, nil
+}
+
+// comparisonProviders maps the account's enabled, customer-owned
+// integrations to their AI provider.
+func (s *Service) comparisonProviders(ctx context.Context, account string) (map[string]string, comparisonFailure) {
+	bindings, ok := s.Host.Store().(state.OutboundBindingStore)
+	if !ok {
+		return nil, comparisonUnavailable
+	}
+	offers, err := bindings.ListOutboundIntegrationOffers(ctx, account)
+	if err != nil {
+		return nil, comparisonUnavailable
+	}
+	providers := map[string]string{}
+	for _, o := range offers {
+		if o.Enabled && o.OwnerKind == "customer" && o.AccountID == account {
+			providers[o.ID] = o.AIProvider
 		}
 	}
-	if len(job.Cases) == 0 {
-		httpkit.WriteJSON(w, http.StatusOK, plan)
-		return
+	return providers, nil
+}
+
+// comparisonCaptures adds the selected captured calls of one app.
+func comparisonCaptures(ctx context.Context, store state.AIComparisonStore, account, id string, base state.OutboundAIRouteTarget, job *api.AIComparisonJob) comparisonFailure {
+	req := job.Request
+	actual := req.CaptureModel
+	if actual == "" {
+		actual = base.Model
 	}
+	rows, err := store.ComparisonCaptures(ctx, account, id, base.IntegrationID, actual, req.AppID, req.Feature)
+	if err != nil {
+		return comparisonUnavailable
+	}
+	selectComparisonCaptures(job, rows)
+	if len(job.Cases) != len(req.CaptureIDs) {
+		return comparisonBad("Select distinct, eligible captures from the current sample.")
+	}
+	return nil
+}
+
+// priceComparison estimates each destination's cost from its live prices.
+// Recorded baseline answers of captures are not called again.
+func (s *Service) priceComparison(ctx context.Context, account string, job *api.AIComparisonJob) comparisonFailure {
 	priceStore, ok := s.Host.Store().(state.OutboundAIStore)
 	if !ok {
-		comparisonUnavailable(w)
-		return
+		return comparisonUnavailable
 	}
+	plan := &job.Plan
 	for _, t := range []*api.AIComparisonTarget{&plan.Baseline, &plan.Candidate, &plan.Judge} {
-		if t == &plan.Baseline && req.AppID != "" {
+		if t == &plan.Baseline && job.Request.AppID != "" {
 			continue
 		}
-		prices, err := priceStore.GetOutboundAIPrices(r.Context(), acct.ID, t.IntegrationID)
+		prices, err := priceStore.GetOutboundAIPrices(ctx, account, t.IntegrationID)
 		if err != nil {
-			comparisonUnavailable(w)
-			return
+			return comparisonUnavailable
 		}
-		t.Estimate, ok = outbound.ComparisonEstimate(*t, prices.Entries, job.Cases, t == &plan.Judge)
-		if !ok {
-			bad("Every destination must have a model price within the evaluation limit.")
-			return
+		if t.Estimate, ok = outbound.ComparisonEstimate(*t, prices.Entries, job.Cases, t == &plan.Judge); !ok {
+			return comparisonBad("Every destination must have a model price within the evaluation limit.")
 		}
 	}
-	// Bind consent to exact examples, destinations, prices, budget and assertions.
-	// Newer unselected traffic does not invalidate a quote.
+	return nil
+}
+
+// quoteComparison binds consent to exact examples, destinations, prices,
+// budget and assertions. Newer unselected traffic does not invalidate a
+// quote, so the eligible and excluded counts are left out of the hash (and
+// of the plan, which the caller restores for a preview).
+func quoteComparison(account, id string, job *api.AIComparisonJob) comparisonFailure {
+	quote := job.Request.Quote
 	job.Request.Quote = ""
-	eligible, excluded := plan.Eligible, plan.Excluded
-	plan.Eligible, plan.Excluded = nil, nil
+	job.Plan.Eligible, job.Plan.Excluded = nil, nil
 	encoded, err := json.Marshal(struct {
 		Account, Route string
 		Job            api.AIComparisonJob
-	}{acct.ID, id, job})
+	}{account, id, *job})
+	job.Request.Quote = quote
 	if err != nil {
-		comparisonUnavailable(w)
-		return
+		return comparisonUnavailable
 	}
-	plan.Quote = fmt.Sprintf("%x", sha256.Sum256(encoded))
-	if req.Quote == "" {
-		plan.Eligible, plan.Excluded = eligible, excluded
-		httpkit.WriteJSON(w, http.StatusOK, plan)
-		return
-	}
+	job.Plan.Quote = fmt.Sprintf("%x", sha256.Sum256(encoded))
+	return nil
+}
+
+// queueQuotedComparison queues an approved quote within its test budget.
+func (s *Service) queueQuotedComparison(w http.ResponseWriter, ctx context.Context, store state.AIComparisonStore, account, id string, req api.AIComparisonRequest, job api.AIComparisonJob) {
+	plan := &job.Plan
 	if req.Quote != plan.Quote {
 		problem(w, http.StatusConflict, api.CodeConflict, "The comparison changed. Review a new estimate.")
 		return
 	}
 	if plan.Baseline.Estimate+plan.Candidate.Estimate+plan.Judge.Estimate > req.Budget {
-		bad("The estimate exceeds the test budget.")
+		comparisonBad("The estimate exceeds the test budget.")(w)
 		return
 	}
 	// Do not duplicate the fixture text when persisting the job.
-	job.Request.Fixtures = nil
-	run, err := store.QueueComparison(r.Context(), acct.ID, id, job)
-	if errors.Is(err, state.ErrNotFound) {
+	job.Request.Quote, job.Request.Fixtures = "", nil
+	run, err := store.QueueComparison(ctx, account, id, job)
+	switch {
+	case errors.Is(err, state.ErrNotFound):
 		httpkit.NotFound(w, "AI route not found")
-		return
-	}
-	if errors.Is(err, state.ErrOutboundAIEvaluationLimit) {
+	case errors.Is(err, state.ErrOutboundAIEvaluationLimit):
 		api.WriteProblem(w, api.ErrOutboundAIEvaluationLimit(api.OutboundAIEvaluationsPerDay))
-		return
-	}
-	if err != nil {
+	case err != nil:
 		comparisonUnavailable(w)
-		return
+	default:
+		plan.ID, plan.State = run, "pending"
+		httpkit.WriteJSON(w, http.StatusAccepted, plan)
 	}
-	plan.ID, plan.State = run, "pending"
-	httpkit.WriteJSON(w, http.StatusAccepted, plan)
 }
 
 func selectComparisonCaptures(job *api.AIComparisonJob, rows []state.AIComparisonCapture) {

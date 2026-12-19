@@ -45,8 +45,10 @@ CREATE TABLE IF NOT EXISTS outbound_ai_tasks (
     prompt_id uuid,
     prompt_version integer,
     deployment_id uuid,
-    PRIMARY KEY (app_id,task_id),
-    UNIQUE (app_id,event_id),
+    -- A task ID (often a stable ticket ID) may be in several of an app's
+    -- studies; each study keeps its own row and outcome.
+    PRIMARY KEY (study_id,task_id),
+    UNIQUE (study_id,event_id),
     FOREIGN KEY (study_id,app_id) REFERENCES outbound_ai_task_studies(id,app_id) ON DELETE CASCADE,
     CHECK ((event_id IS NULL) = (reported_at IS NULL) AND
            (event_id IS NULL) = (completed IS NULL) AND

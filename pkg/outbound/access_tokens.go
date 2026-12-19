@@ -217,10 +217,11 @@ func (p *PublicHandler) lookup(ctx context.Context, hash [32]byte) (AIAccessToke
 	}
 	token, err := p.Tokens.AIAccessToken(ctx, hash)
 	if errors.Is(err, ErrAIAccessTokenNotFound) {
+		// Development credentials are cached like access tokens: a busy CI
+		// job must not hold lookup slots on every call. Revocation is still
+		// re-checked per call by the development reserve (aidev.Store.Reserve)
+		// and the release gate by allowsDevelopment.
 		token, err = p.lookupDevelopment(ctx, hash)
-		if err == nil {
-			return token, nil
-		}
 	}
 	if err != nil && !errors.Is(err, ErrAIAccessTokenNotFound) {
 		return AIAccessToken{}, err

@@ -14912,6 +14912,7 @@ type OutboundAiRollout struct {
 	Reason            string
 	Revision          int64
 	DecidedAt         pgtype.Timestamptz
+	Enrolled          int32
 }
 
 type OutboundAiRolloutCall struct {
