@@ -1,7 +1,7 @@
 # ADR-20261219113705: Adopt standalone apps into projects
 
 Date: 2026-12-19
-Status: Proposed (decisions taken 2026-12-19; not built)
+Status: Accepted (decisions taken 2026-12-19); slice 1 in progress
 
 ## Context
 
