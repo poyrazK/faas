@@ -1451,6 +1451,11 @@ message SandboxRunResume {
   // disk_only: boot the capture's disk without its memory
   // (ADR-20261218142233 §5). Only with fork.
   bool disk_only = 9;
+  // warm_node_ids are nodes that recently started sessions from the same
+  // checkpoint, newest first: their node caches likely hold the capture,
+  // so placement prefers them after node_id (ADR-20261218142233 §8).
+  // Ignored with require_node.
+  repeated string warm_node_ids = 10;
 }
 
 // SandboxLocale is a browser session's locale, timezone and location

@@ -8,6 +8,8 @@ package agents_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -91,5 +93,46 @@ func TestSandboxToolGrantsBoundGrantedCalls(t *testing.T) {
 	}
 	if granted, err := store.GrantedSandboxTools(ctx, other, []string{testOrg}); err != nil || len(granted) != 0 {
 		t.Fatalf("revoked or expired grants listed: %+v, %v", granted, err)
+	}
+}
+
+// adr: 20261218142233 §8 — a checkpoint's warm nodes are the nodes of its
+// other recent sessions, newest first, one entry per node; a tool
+// version's checkpoint says so.
+func TestSandboxCheckpointWarmNodes(t *testing.T) {
+	pool := open(t)
+	ctx := t.Context()
+	store := agents.New(pool)
+	src := admitSandbox(t, store, agents.SandboxAdmission{})
+	var checkpointID string
+	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_checkpoints (account_id, name, source_session_id, kind, preset, ram_mb, network_mode)
+		SELECT account_id, 'warm', id, kind, preset, ram_mb, network_mode FROM sandbox_sessions WHERE id=$1 RETURNING id::text`,
+		src.ID).Scan(&checkpointID); err != nil {
+		t.Fatal(err)
+	}
+	start := func(node string, age time.Duration) string {
+		t.Helper()
+		sb := admitSandbox(t, store, agents.SandboxAdmission{})
+		if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET checkpoint_id=$2, node_id=NULLIF($3,''), created_at=now()-$4::interval
+			WHERE id=$1`, sb.ID, checkpointID, node, fmt.Sprintf("%d seconds", int(age.Seconds()))); err != nil {
+			t.Fatal(err)
+		}
+		return sb.ID
+	}
+	start("node-a", 30*time.Minute)
+	start("node-b", 10*time.Minute)
+	start("node-a", 5*time.Minute)
+	start("", time.Minute)       // not placed yet
+	start("node-c", 2*time.Hour) // outside the window
+	self := start("node-d", 0)
+	w, err := store.SandboxCheckpointWarmth(ctx, checkpointID, self, time.Hour, 3)
+	if err != nil || !slices.Equal(w.Nodes, []string{"node-a", "node-b"}) || w.Tool {
+		t.Fatalf("warmth = %+v, %v", w, err)
+	}
+	if w, err := store.SandboxCheckpointWarmth(ctx, checkpointID, self, time.Hour, 1); err != nil || !slices.Equal(w.Nodes, []string{"node-a"}) {
+		t.Fatalf("capped warmth = %+v, %v", w, err)
+	}
+	if _, err := store.SandboxCheckpointWarmth(ctx, "77777777-7777-7777-7777-777777777777", self, time.Hour, 3); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("unknown checkpoint = %v", err)
 	}
 }

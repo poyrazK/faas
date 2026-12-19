@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -368,6 +369,9 @@ func (s *Sandboxes) sweep(ctx context.Context) {
 // event receiver share it under mu.
 type session struct {
 	claim agentstore.SandboxClaim
+	// warmth is the checkpoint's warm nodes this start preferred and
+	// whether a tool version owns it (ADR-20261218142233 §8).
+	warmth agentstore.SandboxCheckpointWarmth
 
 	mu sync.Mutex
 	// ready: the VM is up and its placement recorded.
@@ -616,6 +620,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		// state (ADR-20261209094558 §2.4).
 		start.NamedVolumes = nil
 	}
+	var warmth agentstore.SandboxCheckpointWarmth
 	if c := claim.Resume; c != nil && claim.ForkOf != "" {
 		// A fork restores its source's capture. Until the shared store holds
 		// it, the fork runs on the capture's node, from that node's copy
@@ -624,6 +629,14 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		start.Resume = &scheddpb.SandboxRunResume{StorageKey: c.StorageKey, VmstateStorageKey: c.VMStateStorageKey,
 			FcVersion: c.FCVersion, MemBytes: c.MemBytes, NodeId: c.NodeID, Fork: true, RequireNode: localFork(claim),
 			ForkedFrom: claim.ForkOf, DiskOnly: claim.DiskOnly}
+		if claim.CheckpointID != "" {
+			// Nodes that started this checkpoint lately likely still cache
+			// its capture (ADR-20261218142233 §8).
+			warmth = s.checkpointWarmth(ctx, claim)
+			if !start.Resume.RequireNode {
+				start.Resume.WarmNodeIds = warmth.Nodes
+			}
+		}
 	}
 	if claim.Resuming {
 		// A resumed session's workspace is in its capture; one without a
@@ -665,7 +678,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 		namedWriteGB: writeGB, clearVolumePins: claim.Resuming && !pinnedSince.IsZero(),
 		acceptedOlderVolumes: olderAccepted && claim.Resume != nil && start.Resume == nil,
 		frozen:               claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{},
-		recordingSegs: map[string]recordingSegment{}}
+		recordingSegs: map[string]recordingSegment{}, warmth: warmth}
 	// A running action of an earlier claim ran in a VM that is gone.
 	s.endOpenActions(ctx, claim, agentstore.SandboxActionRunning)
 	defer s.actions.remove(claim.ID)
@@ -885,7 +898,14 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 				if ss.claim.ForkOf != "" && ss.claim.CheckpointID == "" {
 					s.metrics.forkOutcome(forkStartOutcome(ss.claim, placed.GetNodeId(), ev.GetBooted().GetMethod()), 1)
 				}
-				s.metrics.sandboxStarted(sandboxStartSource(ss.claim), sandboxStartMethod(ev.GetBooted().GetMethod()), s.startTimes(ss, ev.GetBooted().GetBootMs()))
+				if ss.claim.CheckpointID != "" {
+					s.metrics.checkpointStarted(checkpointStartOutcome(ss.claim, ss.warmth, placed.GetNodeId(), ev.GetBooted().GetMethod()))
+				}
+				source := sandboxStartSource(ss.claim)
+				if ss.warmth.Tool {
+					source = "tool"
+				}
+				s.metrics.sandboxStarted(source, sandboxStartMethod(ev.GetBooted().GetMethod()), s.startTimes(ss, ev.GetBooted().GetBootMs()))
 			}
 			if ss.claim.Reattach == nil {
 				if err := s.markVolumeNode(ctx, ss, placed.GetNodeId()); err != nil {
@@ -1632,6 +1652,47 @@ func localFork(claim agentstore.SandboxClaim) bool {
 // capture's memory: a node that ignored disk_only.
 func diskOnlyRestored(claim agentstore.SandboxClaim, method string) bool {
 	return claim.DiskOnly && claim.Reattach == nil && method == vmmdWakeRestore
+}
+
+// checkpointWarmthStore reads the nodes that lately started a checkpoint;
+// *agentstore.Store implements it.
+type checkpointWarmthStore interface {
+	SandboxCheckpointWarmth(ctx context.Context, checkpointID, sessionID string, window time.Duration, maxNodes int) (agentstore.SandboxCheckpointWarmth, error)
+}
+
+// checkpointWarmth is claim's checkpoint's warm nodes other than its
+// capture's node. A failed read prefers the capture's node alone.
+func (s *Sandboxes) checkpointWarmth(ctx context.Context, claim agentstore.SandboxClaim) agentstore.SandboxCheckpointWarmth {
+	store, ok := s.store.(checkpointWarmthStore)
+	if !ok {
+		return agentstore.SandboxCheckpointWarmth{}
+	}
+	w, err := store.SandboxCheckpointWarmth(ctx, claim.CheckpointID, claim.ID,
+		time.Duration(api.SandboxCheckpointWarmWindowSec)*time.Second, api.SandboxCheckpointWarmNodesMax+1)
+	if err != nil {
+		s.log.Warn("agentd: read checkpoint warm nodes", "sandbox_id", claim.ID, "checkpoint_id", claim.CheckpointID, "err", err)
+		return agentstore.SandboxCheckpointWarmth{}
+	}
+	nodes := make([]string, 0, len(w.Nodes))
+	for _, n := range w.Nodes {
+		if (claim.Resume == nil || n != claim.Resume.NodeID) && len(nodes) < api.SandboxCheckpointWarmNodesMax {
+			nodes = append(nodes, n)
+		}
+	}
+	w.Nodes = nodes
+	return w
+}
+
+// checkpointStartOutcome is how a session from a checkpoint started:
+// restored on the capture's node, on a warm node, on another node from the
+// shared store, or cold-booted.
+func checkpointStartOutcome(claim agentstore.SandboxClaim, w agentstore.SandboxCheckpointWarmth, node, method string) string {
+	switch outcome := forkStartOutcome(claim, node, method); {
+	case outcome == forkRemote && slices.Contains(w.Nodes, node):
+		return checkpointStartWarm
+	default:
+		return outcome
+	}
 }
 
 // forkStartOutcome is how a fork started: restored on its capture's node,

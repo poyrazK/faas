@@ -13664,6 +13664,12 @@ var (
 	// before granted ones. Others are still called through
 	// gregale_call_sandbox_tool.
 	SandboxToolMCPListedMax = 50
+	// A session started from a checkpoint prefers, after the capture's
+	// node, the SandboxCheckpointWarmNodesMax nodes that most recently
+	// started sessions from it within SandboxCheckpointWarmWindowSec: their
+	// node caches likely still hold the capture (ADR-20261218142233 §8).
+	SandboxCheckpointWarmNodesMax  = 3
+	SandboxCheckpointWarmWindowSec = 3600
 	// SandboxNamedVolumesMax bounds an account's named volumes and
 	// SandboxVolumeAttachMax the named volumes one session attaches
 	// (ADR-20261209094558 §2.6). A named volume's size is bounded by

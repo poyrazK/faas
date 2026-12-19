@@ -4570,3 +4570,17 @@ SELECT g.id::text AS id, g.tool_id::text AS tool_id, g.account_id::text AS accou
    AND g.account_id <> sqlc.arg(caller_account_id)::text::uuid
  ORDER BY t.name, g.created_at DESC
  LIMIT 500;
+
+-- name: SandboxCheckpointWarmNodes :many
+-- The nodes that most recently started sessions other than session_id from
+-- the checkpoint within the window, newest first (ADR-20261218142233 §8).
+SELECT w.node_id::text AS node_id FROM (
+  SELECT s.node_id, max(s.created_at) AS last FROM sandbox_sessions s
+   WHERE s.checkpoint_id = sqlc.arg(checkpoint_id)::text::uuid AND s.id <> sqlc.arg(session_id)::text::uuid
+     AND s.node_id IS NOT NULL AND s.created_at > now() - make_interval(secs => sqlc.arg(window_sec)::integer)
+   GROUP BY s.node_id) w
+ ORDER BY w.last DESC
+ LIMIT sqlc.arg(max_nodes)::integer;
+
+-- name: SandboxCheckpointIsTool :one
+SELECT (tool_version_id IS NOT NULL)::boolean FROM sandbox_checkpoints WHERE id = sqlc.arg(checkpoint_id)::text::uuid;

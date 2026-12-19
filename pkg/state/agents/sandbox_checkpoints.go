@@ -409,3 +409,34 @@ func truncateCheckpointMessage(m string) string {
 	}
 	return m[:cut]
 }
+
+// SandboxCheckpointWarmth is what a session started from a checkpoint
+// prefers besides the capture's node (ADR-20261218142233 §8): the nodes
+// that most recently started other sessions from it, newest first, and
+// whether a tool version owns the checkpoint.
+type SandboxCheckpointWarmth struct {
+	Nodes []string
+	Tool  bool
+}
+
+// SandboxCheckpointWarmth reads checkpointID's warm nodes, at most max
+// within window, leaving out sessionID's own start.
+func (s *Store) SandboxCheckpointWarmth(ctx context.Context, checkpointID, sessionID string, window time.Duration,
+	maxNodes int) (SandboxCheckpointWarmth, error) {
+	if !isUUID(checkpointID) || !isUUID(sessionID) {
+		return SandboxCheckpointWarmth{}, ErrNotFound
+	}
+	tool, err := s.q.SandboxCheckpointIsTool(ctx, s.pool, checkpointID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SandboxCheckpointWarmth{}, ErrNotFound
+	}
+	if err != nil {
+		return SandboxCheckpointWarmth{}, fmt.Errorf("read checkpoint owner: %w", err)
+	}
+	nodes, err := s.q.SandboxCheckpointWarmNodes(ctx, s.pool, sqlc.SandboxCheckpointWarmNodesParams{CheckpointID: checkpointID,
+		SessionID: sessionID, WindowSec: int32(window / time.Second), MaxNodes: int32(maxNodes)}) //nolint:gosec // G115: bounded limits.
+	if err != nil {
+		return SandboxCheckpointWarmth{}, fmt.Errorf("read checkpoint warm nodes: %w", err)
+	}
+	return SandboxCheckpointWarmth{Nodes: nodes, Tool: tool}, nil
+}

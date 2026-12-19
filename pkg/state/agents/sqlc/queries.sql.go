@@ -14953,6 +14953,61 @@ func (q *Queries) SandboxCLIAppGrantsEnabled(ctx context.Context, db DBTX) (bool
 	return enabled, err
 }
 
+const sandboxCheckpointIsTool = `-- name: SandboxCheckpointIsTool :one
+SELECT (tool_version_id IS NOT NULL)::boolean FROM sandbox_checkpoints WHERE id = $1::text::uuid
+`
+
+func (q *Queries) SandboxCheckpointIsTool(ctx context.Context, db DBTX, checkpointID string) (bool, error) {
+	row := db.QueryRow(ctx, sandboxCheckpointIsTool, checkpointID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const sandboxCheckpointWarmNodes = `-- name: SandboxCheckpointWarmNodes :many
+SELECT w.node_id::text AS node_id FROM (
+  SELECT s.node_id, max(s.created_at) AS last FROM sandbox_sessions s
+   WHERE s.checkpoint_id = $1::text::uuid AND s.id <> $2::text::uuid
+     AND s.node_id IS NOT NULL AND s.created_at > now() - make_interval(secs => $3::integer)
+   GROUP BY s.node_id) w
+ ORDER BY w.last DESC
+ LIMIT $4::integer
+`
+
+type SandboxCheckpointWarmNodesParams struct {
+	CheckpointID string
+	SessionID    string
+	WindowSec    int32
+	MaxNodes     int32
+}
+
+// The nodes that most recently started sessions other than session_id from
+// the checkpoint within the window, newest first (ADR-20261218142233 §8).
+func (q *Queries) SandboxCheckpointWarmNodes(ctx context.Context, db DBTX, arg SandboxCheckpointWarmNodesParams) ([]string, error) {
+	rows, err := db.Query(ctx, sandboxCheckpointWarmNodes,
+		arg.CheckpointID,
+		arg.SessionID,
+		arg.WindowSec,
+		arg.MaxNodes,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var node_id string
+		if err := rows.Scan(&node_id); err != nil {
+			return nil, err
+		}
+		items = append(items, node_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sandboxDesktopRun = `-- name: SandboxDesktopRun :one
 SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
   integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,

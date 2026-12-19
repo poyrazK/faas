@@ -3863,7 +3863,12 @@ type SandboxRunResume struct {
 	ForkedFrom string `protobuf:"bytes,8,opt,name=forked_from,json=forkedFrom,proto3" json:"forked_from,omitempty"`
 	// disk_only: boot the capture's disk without its memory
 	// (ADR-20261218142233 §5). Only with fork.
-	DiskOnly      bool `protobuf:"varint,9,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
+	DiskOnly bool `protobuf:"varint,9,opt,name=disk_only,json=diskOnly,proto3" json:"disk_only,omitempty"`
+	// warm_node_ids are nodes that recently started sessions from the same
+	// checkpoint, newest first: their node caches likely hold the capture,
+	// so placement prefers them after node_id (ADR-20261218142233 §8).
+	// Ignored with require_node.
+	WarmNodeIds   []string `protobuf:"bytes,10,rep,name=warm_node_ids,json=warmNodeIds,proto3" json:"warm_node_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3959,6 +3964,13 @@ func (x *SandboxRunResume) GetDiskOnly() bool {
 		return x.DiskOnly
 	}
 	return false
+}
+
+func (x *SandboxRunResume) GetWarmNodeIds() []string {
+	if x != nil {
+		return x.WarmNodeIds
+	}
+	return nil
 }
 
 // SandboxLocale is a browser session's locale, timezone and location
@@ -13285,7 +13297,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x0fSandboxRunPause\x12\x1d\n" +
 	"\n" +
 	"capture_id\x18\x01 \x01(\tR\tcaptureId\x12$\n" +
-	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\"\xad\x02\n" +
+	"\x0edelta_base_key\x18\x02 \x01(\tR\fdeltaBaseKey\"\xd1\x02\n" +
 	"\x10SandboxRunResume\x12\x1f\n" +
 	"\vstorage_key\x18\x01 \x01(\tR\n" +
 	"storageKey\x12.\n" +
@@ -13298,7 +13310,9 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x04fork\x18\a \x01(\bR\x04fork\x12\x1f\n" +
 	"\vforked_from\x18\b \x01(\tR\n" +
 	"forkedFrom\x12\x1b\n" +
-	"\tdisk_only\x18\t \x01(\bR\bdiskOnly\"\xb5\x01\n" +
+	"\tdisk_only\x18\t \x01(\bR\bdiskOnly\x12\"\n" +
+	"\rwarm_node_ids\x18\n" +
+	" \x03(\tR\vwarmNodeIds\"\xb5\x01\n" +
 	"\rSandboxLocale\x12\x16\n" +
 	"\x06locale\x18\x01 \x01(\tR\x06locale\x12\x1a\n" +
 	"\btimezone\x18\x02 \x01(\tR\btimezone\x12\x17\n" +

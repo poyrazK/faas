@@ -121,7 +121,7 @@ The previous release never writes the new columns, so it runs beside this one.
 1. Publish: checks, pipeline, disk-only starts, `GET`/`DELETE`, CLI `gregale sandbox tool publish|list|get|delete`. Dark behind `FAAS_SANDBOX_TOOLS`.
 2. Calls: API, CLI, receipts, output files (built, see below).
 3. Grants (3a) and the MCP toolset with tools listed by their own names (3b), built, see below.
-4. Checkpoint cache warming and the start metric.
+4. Warm placement and the start measures (built, see below).
 5. Price and listing through MCP seller billing.
 
 ## Consequences
@@ -198,3 +198,14 @@ Known gaps in slice 3a:
 - **Results.** A call waits up to 55 s. A succeeded call answers its output object, a failed one an error result whose code is `sandbox_<error code>` (`sandbox_tool_error` for the command's own failure) with the exit code and stderr tail, and a longer call `done: false` with the call ID to read with `gregale_get_sandbox_tool_call`.
 
 Known gaps in slice 3b: the own-name listing is per connection and refreshed on `tools/list`, so a client that never lists again does not see a tool published elsewhere until it reconnects or lists; grants and revocations are CLI and API only.
+
+## As built (slice 4, warm starts)
+
+Owner's choice, 2026-12-19: **prefer warm nodes**, no prefetch. This amends §8's "keeps that checkpoint cached on the nodes most likely to serve it": nothing pushes a capture to a node ahead of a call; placement follows the copies nodes already hold.
+
+- **Where the copies are.** A node restores a checkpoint from its own cache or reads it through the shared store; the node's read-through disk cache (`pkg/storage` `LocalCacheBackend`, LRU) keeps what it read. So the nodes that lately started a checkpoint likely still hold it.
+- **Placement.** When agentd claims a session from a checkpoint, it reads the nodes that started other sessions from that checkpoint within `SandboxCheckpointWarmWindowSec` (3600), newest first, at most `SandboxCheckpointWarmNodesMax` (3) besides the capture's node, and sends them as `SandboxRunResume.warm_node_ids` (new field 10). schedd adds them to the request's preferred nodes after the capture's node; a resume pinned to its capture's node ignores them. This holds for every checkpoint start, a tool call's included. A failed read prefers the capture's node alone, as before. An older schedd ignores the field. The lookup uses a new partial index, `sandbox_sessions_checkpoint_recent (checkpoint_id, created_at DESC)`, built concurrently in its own migration.
+- **Measures (amends §8's metric name).** Rather than a new `sandbox_tool_call_start_seconds`, a session from a tool version's checkpoint counts in `sandbox_session_start_seconds` with source `tool`, beside the `checkpoint` source of the account's own checkpoint starts, so the two p95s compare on one metric. `sandbox_checkpoint_starts_total{outcome}` counts how each checkpoint start found its capture: `node` (the capture's node), `warm` (a warm node), `remote` (another node, from the shared store) or `cold`.
+- **Not touched.** vmmd and the VM lifecycle are unchanged, so this slice needs no metal run of its own.
+
+Known gap in slice 4: placement treats the capture's node and the warm nodes alike (any preferred node with room), and a node's cache may have evicted the capture since; `warm` versus `remote` in the counter shows how often that pays.
