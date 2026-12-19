@@ -151,8 +151,9 @@ type ManagedPostgresCapEventRow struct {
 	Mailed               bool
 }
 
-// ADR-20261110160000: one threshold's event of the month; the egress hold is
-// mailed through it, apart from the compute thresholds ranked above.
+// ADR-20261110160000: one threshold's event of the month; the egress hold and
+// the history limit (ADR-20261123062111 D2) are mailed through it, apart from
+// the compute thresholds ranked above.
 func (q *Queries) ManagedPostgresCapEvent(ctx context.Context, db DBTX, arg ManagedPostgresCapEventParams) (ManagedPostgresCapEventRow, error) {
 	row := db.QueryRow(ctx, managedPostgresCapEvent, arg.SubjectID, arg.PeriodStart, arg.Threshold)
 	var i ManagedPostgresCapEventRow
@@ -227,7 +228,7 @@ SELECT e.threshold, e.reached_at, e.used_unit_seconds, e.allowance_unit_seconds,
     e.overage_enabled, (e.mail_intent_id IS NOT NULL)::boolean AS mailed
 FROM managed_postgres_cap_events e
 WHERE e.subject_id = $1::uuid AND e.period_start = $2::timestamptz
-  AND e.threshold <> 'egress_held'
+  AND e.threshold IN ('warning', 'allowance', 'ceiling_warning', 'suspended')
 ORDER BY array_position(ARRAY['warning', 'allowance', 'ceiling_warning', 'suspended']::text[], e.threshold) DESC
 LIMIT 1
 `

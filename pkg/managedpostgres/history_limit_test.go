@@ -280,3 +280,136 @@ func TestRestoreRefusesAPointPastTheLimitedWindow(t *testing.T) {
 		t.Fatalf("restore with the full window: created=%v err=%v", created, err)
 	}
 }
+
+// historyEventStore adds cap events to historyTestStore.
+type historyEventStore struct {
+	*historyTestStore
+	events *MemoryStore
+}
+
+func (s *historyEventStore) RecordCapEvent(ctx context.Context, event CapEvent) (bool, error) {
+	return s.events.RecordCapEvent(ctx, event)
+}
+
+func (s *historyEventStore) CapSuspendedAt(ctx context.Context, subject string, period time.Time) (*time.Time, error) {
+	return s.events.CapSuspendedAt(ctx, subject, period)
+}
+
+func (s *historyEventStore) MostSevereCapEvent(ctx context.Context, subject string, period time.Time) (*CapEvent, error) {
+	return s.events.MostSevereCapEvent(ctx, subject, period)
+}
+
+func (s *historyEventStore) CapEvent(ctx context.Context, subject string, period time.Time, threshold string) (*CapEvent, error) {
+	return s.events.CapEvent(ctx, subject, period, threshold)
+}
+
+// A subject is told once a month that its restore window was shortened
+// (ADR-20261123062111 D2): only in mode on, only once a window really got
+// shorter, again on the next sweep after a failed email, never after one was
+// sent, and never as its most severe compute threshold.
+func TestCapEnforcerHistoryLimitEmail(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	pool := int64(1 << 30)
+	over := HistoryLimitByteSeconds(pool)
+	type sweep struct {
+		enforcer *CapEnforcer
+		store    *historyEventStore
+		sent     *[]CapEvent
+	}
+	setup := func(t *testing.T, mode CapEnforcementMode, notifyErr *error) sweep {
+		t.Helper()
+		provider := &historyTestProvider{
+			capTestProvider: &capTestProvider{fakeProvider: &fakeProvider{capabilities: testCapabilities()}, observed: map[string]ComputeCapObservation{}, set: map[string]int64{}},
+			retention: map[string]HistoryRetentionObservation{
+				"proj-o": {Scope: "o", Seconds: weekSeconds},
+				"proj-s": {Scope: "s", Seconds: historyLimitedSeconds},
+				"proj-n": {Scope: "n", Seconds: weekSeconds},
+			},
+			set: map[string]int64{},
+		}
+		registry := testRegistry(t, provider, nil)
+		backend, err := registry.Default("us-east-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		database := func(id, subject, resource string, window int64) Database {
+			d := Database{ID: id, AccountID: subject, BackendID: backend.ID, BackendFingerprint: backend.Fingerprint,
+				ProviderResourceID: resource, State: StateReady, Spec: testSpec()}
+			d.Spec.RestoreWindowSeconds = window
+			return d
+		}
+		store := &historyEventStore{historyTestStore: &historyTestStore{capTestStore: &capTestStore{databases: []Database{
+			database("db-o", "acct-o", "proj-o", weekSeconds),
+			database("db-s", "acct-s", "proj-s", historyLimitedSeconds), // already inside the limited window: loses nothing
+			database("db-n", "acct-n", "proj-n", weekSeconds),
+		}}, history: map[string]int64{"acct-o": over + 5, "acct-s": over, "acct-n": 2 * over}}, events: NewMemoryStore()}
+		var sent []CapEvent
+		enforcer, err := NewCapEnforcer(registry, store, CapEnforcerOptions{
+			Mode: CapEnforcementOff, StorageMode: CapEnforcementOff, HistoryMode: mode, Now: func() time.Time { return now },
+			Ceiling: func(_ context.Context, subject string) (CapLimits, error) {
+				return CapLimits{StorageAllowance: pool, Overage: subject == "acct-n"}, nil
+			},
+			Notify: func(_ context.Context, event CapEvent) error {
+				if notifyErr != nil && *notifyErr != nil {
+					return *notifyErr
+				}
+				sent = append(sent, event)
+				store.events.markCapEventMailed(event)
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sweep{enforcer: enforcer, store: store, sent: &sent}
+	}
+	enforce := func(t *testing.T, s sweep) CapSweepSummary {
+		t.Helper()
+		summary, err := s.enforcer.Enforce(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return summary
+	}
+
+	t.Run("shadow records and mails nothing", func(t *testing.T) {
+		s := setup(t, CapEnforcementShadow, nil)
+		if summary := enforce(t, s); summary.EventsRecorded != 0 || len(*s.sent) != 0 {
+			t.Fatalf("shadow recorded %d events, sent %v", summary.EventsRecorded, *s.sent)
+		}
+	})
+
+	t.Run("on mails the shortened subject once", func(t *testing.T) {
+		s := setup(t, CapEnforcementOn, nil)
+		if summary := enforce(t, s); summary.EventsRecorded != 1 || summary.NotifyFailed != 0 {
+			t.Fatalf("summary %+v", summary)
+		}
+		if len(*s.sent) != 1 {
+			t.Fatalf("sent %+v; want one email to acct-o", *s.sent)
+		}
+		got := (*s.sent)[0]
+		included := HistoryLimitByteSeconds(pool) / api.ManagedPostgresHistoryLimitFactor
+		if got.SubjectID != "acct-o" || got.Threshold != CapThresholdHistoryLimited || !got.PeriodStart.Equal(monthStart(now)) ||
+			!got.ReachedAt.Equal(now) || got.Used != over+5 || got.Allowance != included || got.Ceiling != over || got.Overage || got.DatabaseID != "" {
+			t.Fatalf("event %+v", got)
+		}
+		if summary := enforce(t, s); summary.EventsRecorded != 0 || len(*s.sent) != 1 {
+			t.Fatalf("a later sweep re-sent: recorded %d, sent %d", summary.EventsRecorded, len(*s.sent))
+		}
+		if severe, err := s.store.MostSevereCapEvent(context.Background(), "acct-o", now); err != nil || severe != nil {
+			t.Fatalf("the history limit ranked as a compute threshold: %+v, %v", severe, err)
+		}
+	})
+
+	t.Run("a failed email is retried on the next sweep", func(t *testing.T) {
+		failure := error(ErrUnavailable)
+		s := setup(t, CapEnforcementOn, &failure)
+		if summary := enforce(t, s); summary.NotifyFailed != 1 || len(*s.sent) != 0 {
+			t.Fatalf("summary %+v, sent %v", summary, *s.sent)
+		}
+		failure = nil
+		if summary := enforce(t, s); summary.EventsRecorded != 0 || len(*s.sent) != 1 {
+			t.Fatalf("retry: summary %+v, sent %v", summary, *s.sent)
+		}
+	})
+}

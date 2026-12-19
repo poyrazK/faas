@@ -1352,7 +1352,7 @@ BEGIN
   ) THEN
     ALTER TABLE managed_postgres_cap_events
       ADD CONSTRAINT managed_postgres_cap_events_threshold_v2_check
-      CHECK (threshold IN ('warning', 'allowance', 'ceiling_warning', 'suspended', 'egress_held')) NOT VALID;
+      CHECK (threshold IN ('warning', 'allowance', 'ceiling_warning', 'suspended', 'egress_held', 'history_limited')) NOT VALID;
   END IF;
 END
 $widen$;

@@ -131,10 +131,12 @@ func (e *CapEnforcer) enforceHistoryLimit(ctx context.Context, subjectID string,
 		return err
 	}
 	var failures []error
+	shortened := false
 	for _, scope := range scopes {
 		target := historyRetentionTarget(scope.spec, limited)
 		if scope.current == target {
 			summary.HistoryScopesUnchanged++
+			shortened = shortened || target < scope.spec
 			continue
 		}
 		attrs := []any{"subject_id", subjectID, "database_ids", scope.databaseIDs, "overage", limits.Overage,
@@ -155,13 +157,60 @@ func (e *CapEnforcer) enforceHistoryLimit(ctx context.Context, subjectID string,
 			continue
 		}
 		summary.HistoryScopesApplied++
+		shortened = shortened || target < scope.spec
 		if limited {
 			e.logger.Info("managed postgres restore window limited", attrs...)
 		} else {
 			e.logger.Info("managed postgres restore window restored", attrs...)
 		}
 	}
+	if limited && shortened && e.historyMode == CapEnforcementOn {
+		e.noticeHistoryLimit(ctx, subjectID, snapshot, limits, limit, summary)
+	}
 	return errors.Join(failures...)
+}
+
+// noticeHistoryLimit records the month's history limit the first time a
+// sweep has shortened one of the subject's restore windows, and mails it
+// once (ADR-20261123062111 D2): the customer learns which restore points are
+// gone and how to get the full window back. Shadow mode records nothing,
+// and neither does a limit that shortened no window (a spec window already
+// inside the limited one loses nothing). A failed email does not fail the
+// sweep; the next sweep retries it inside the mail window.
+func (e *CapEnforcer) noticeHistoryLimit(ctx context.Context, subjectID string, snapshot UsageSnapshot, limits CapLimits, limit int64, summary *CapSweepSummary) {
+	store, ok := e.store.(CapEventStore)
+	reader, readable := e.store.(CapEventReader)
+	if !ok || !readable {
+		return
+	}
+	now := e.now()
+	included := poolByteSeconds(api.ManagedPostgresIncludedHistoryBytes(limits.StorageAllowance), api.ManagedPostgresHistoryMonthSeconds)
+	event := CapEvent{SubjectID: subjectID, PeriodStart: monthStart(now), Threshold: CapThresholdHistoryLimited, ReachedAt: now,
+		Used: snapshot.historyAndSnapshots(), Allowance: max(included, 1), Ceiling: max(limit, included, 1)}
+	attrs := []any{"subject_id", subjectID}
+	recorded, err := store.RecordCapEvent(ctx, event)
+	if err != nil {
+		summary.NotifyFailed++
+		e.logger.Warn("managed postgres history limit not recorded", append(attrs, "error", err)...)
+		return
+	}
+	if recorded {
+		summary.EventsRecorded++
+	}
+	if e.notify == nil {
+		return
+	}
+	stored, err := reader.CapEvent(ctx, subjectID, now, CapThresholdHistoryLimited)
+	if err == nil && (stored == nil || stored.Mailed || now.Sub(stored.ReachedAt) >= capMailWindow) {
+		return
+	}
+	if err == nil {
+		err = e.notify(ctx, *stored)
+	}
+	if err != nil {
+		summary.NotifyFailed++
+		e.logger.Warn("managed postgres history limit email not queued", append(attrs, "error", err)...)
+	}
 }
 
 // observeHistoryScopes reads the restore window of each provider object the

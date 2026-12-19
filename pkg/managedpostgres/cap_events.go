@@ -163,7 +163,7 @@ func (s *MemoryStore) markCapEventMailed(event CapEvent) {
 
 func validCapEvent(event CapEvent) bool {
 	switch event.Threshold {
-	case CapThresholdWarning, CapThresholdAllowance, CapThresholdCeilingWarning, CapThresholdSuspended, CapThresholdEgressHeld:
+	case CapThresholdWarning, CapThresholdAllowance, CapThresholdCeilingWarning, CapThresholdSuspended, CapThresholdEgressHeld, CapThresholdHistoryLimited:
 	default:
 		return false
 	}
