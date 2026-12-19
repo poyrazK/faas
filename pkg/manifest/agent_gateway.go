@@ -62,6 +62,13 @@ type AgentEgressGateway struct {
 	// needs egress.tenant_ipv6 and Node or PerNode: a gateway host has no
 	// IPv6 addresses to leave from.
 	IPv6 bool `yaml:"ipv6,omitempty"`
+	// Sessions sends sandbox sessions with egress through the gateway:
+	// vmmd FAAS_AGENT_EGRESS_GATEWAY on every client node
+	// (ADR-20261117185346 §3). It takes precedence over
+	// egress.sandbox_node_egress. Off, the gateway and its tunnel come up but
+	// no session uses them, which is how a node is rolled out by hand first
+	// (docs/runbooks/agent-egress-production-rollout.md step 5).
+	Sessions bool `yaml:"sessions,omitempty"`
 }
 
 var (

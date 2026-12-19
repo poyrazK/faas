@@ -214,6 +214,15 @@ func (s *Service) reservationLimit(ctx context.Context, accountID string) (int, 
 	return limit, nil
 }
 
+// DatabaseLimit is the number of databases the account may hold, counting
+// ones still provisioning, restoring or deleting.
+func (s *Service) DatabaseLimit(ctx context.Context, accountID string) (int, error) {
+	if accountID == "" {
+		return 0, ErrInvalid
+	}
+	return s.reservationLimit(ctx, accountID)
+}
+
 func (s *Service) Create(ctx context.Context, request CreateRequest) (Database, error) {
 	return s.create(ctx, request, "", Backend{})
 }
