@@ -35,6 +35,7 @@ type toolStore struct {
 	published   *agentstore.SandboxToolPublish
 	seq         int
 	calls       []*agentstore.SandboxToolCall
+	grants      []agentstore.SandboxToolGrant
 }
 
 func newToolStore(f *fakeStore) *toolStore {

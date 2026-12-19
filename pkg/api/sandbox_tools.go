@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -50,6 +51,9 @@ const (
 	// CodeSandboxToolNotReady: the tool has no ready version, or the one
 	// named is not ready (409).
 	CodeSandboxToolNotReady = "sandbox_tool_not_ready"
+	// CodeSandboxToolGranteeNotFound: no account has the email, and no org
+	// the slug, a grant names (404).
+	CodeSandboxToolGranteeNotFound = "sandbox_tool_grantee_not_found"
 )
 
 // SandboxToolIODir is the guest directory a call's input and result use:
@@ -215,4 +219,79 @@ type SandboxToolCallFiles struct {
 	Entries    int64     `json:"entries,omitempty"`
 	ExpiresAt  time.Time `json:"expires_at"`
 	URL        string    `json:"url,omitempty"`
+}
+
+// Grantee kinds of a sandbox tool grant.
+const (
+	SandboxToolGranteeAccount = "account"
+	SandboxToolGranteeOrg     = "org"
+)
+
+// GrantSandboxToolRequest is POST /v1/sandbox-tools/{name}/grants: let
+// Grantee (an account's email or an org's slug) call the tool's versions
+// MinVersion through MaxVersion (0: every later one) at most CallsPerDay a
+// day, for ExpiresInDays days. The calls run in, and are billed to, the
+// owner's account. A grantee that already has a grant gets this one
+// instead.
+type GrantSandboxToolRequest struct {
+	Grantee       string `json:"grantee"`
+	MinVersion    int    `json:"min_version,omitempty"`
+	MaxVersion    int    `json:"max_version,omitempty"`
+	CallsPerDay   int    `json:"calls_per_day"`
+	ExpiresInDays int    `json:"expires_in_days,omitempty"`
+}
+
+// SandboxToolGrantee is who a grant names.
+type SandboxToolGrantee struct {
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+}
+
+// SandboxToolGrant is one live grant of a tool.
+type SandboxToolGrant struct {
+	ID          string             `json:"id"`
+	Tool        string             `json:"tool"`
+	Grantee     SandboxToolGrantee `json:"grantee"`
+	MinVersion  int                `json:"min_version"`
+	MaxVersion  int                `json:"max_version,omitempty"`
+	CallsPerDay int                `json:"calls_per_day"`
+	ExpiresAt   time.Time          `json:"expires_at"`
+	CreatedAt   time.Time          `json:"created_at"`
+}
+
+// ListSandboxToolGrantsResponse is GET /v1/sandbox-tools/{name}/grants.
+type ListSandboxToolGrantsResponse struct {
+	Grants []SandboxToolGrant `json:"grants"`
+}
+
+// GrantedSandboxTool is another account's tool the caller may call, as
+// Name (OWNER.TOOL, OWNER the owner's handle) with the newest version the
+// grant covers.
+type GrantedSandboxTool struct {
+	Name         string          `json:"name"`
+	Owner        string          `json:"owner"`
+	Tool         string          `json:"tool"`
+	GrantID      string          `json:"grant_id"`
+	Version      int             `json:"version,omitempty"`
+	Description  string          `json:"description,omitempty"`
+	InputSchema  json.RawMessage `json:"input_schema,omitempty"`
+	OutputSchema json.RawMessage `json:"output_schema,omitempty"`
+	MinVersion   int             `json:"min_version"`
+	MaxVersion   int             `json:"max_version,omitempty"`
+	CallsPerDay  int             `json:"calls_per_day"`
+	ExpiresAt    time.Time       `json:"expires_at"`
+}
+
+// ListGrantedSandboxToolsResponse is GET /v1/sandbox-tools-granted.
+type ListGrantedSandboxToolsResponse struct {
+	Tools []GrantedSandboxTool `json:"tools"`
+}
+
+// SplitSandboxToolName splits a granted tool's OWNER.TOOL; owner is empty
+// for one of the caller's own tools. Tool names never contain a dot.
+func SplitSandboxToolName(name string) (owner, tool string) {
+	if i := strings.IndexByte(name, '.'); i >= 0 {
+		return name[:i], name[i+1:]
+	}
+	return "", name
 }

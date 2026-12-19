@@ -4409,21 +4409,24 @@ SELECT count(*) FROM sandbox_tool_calls
 -- name: SandboxToolCallIDByKey :one
 -- A create that repeats an Idempotency-Key answers with the call it made.
 SELECT id::text AS id FROM sandbox_tool_calls
- WHERE account_id=sqlc.arg(account_id)::text::uuid AND idempotency_key=sqlc.arg(idempotency_key)::text;
+ WHERE caller_account_id=sqlc.arg(caller_account_id)::text::uuid AND idempotency_key=sqlc.arg(idempotency_key)::text;
 
 -- name: InsertSandboxToolCall :one
 -- A call of a ready, live version; no row when the version is no longer
 -- either.
-INSERT INTO sandbox_tool_calls (account_id, tool_id, version_id, idempotency_key, input)
-SELECT v.account_id, v.tool_id, v.id, NULLIF(sqlc.arg(idempotency_key)::text, ''), sqlc.arg(input)::jsonb
+INSERT INTO sandbox_tool_calls (account_id, tool_id, version_id, caller_account_id, grant_id, idempotency_key, input)
+SELECT v.account_id, v.tool_id, v.id, sqlc.arg(caller_account_id)::text::uuid, NULLIF(sqlc.arg(grant_id)::text, '')::uuid,
+  NULLIF(sqlc.arg(idempotency_key)::text, ''), sqlc.arg(input)::jsonb
   FROM sandbox_tool_versions v
  WHERE v.id=sqlc.arg(version_id)::text::uuid AND v.account_id=sqlc.arg(account_id)::text::uuid
    AND v.state='ready' AND v.deleted_at IS NULL
 RETURNING id::text AS id;
 
 -- name: GetSandboxToolCall :one
--- One of the account's calls with its tool's name and version number.
+-- A call the account made, or one made of its tool (it runs and pays for
+-- those), with its tool's name and version number.
 SELECT c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS tool_id, c.version_id::text AS version_id,
+  c.caller_account_id::text AS caller_account_id, coalesce(c.grant_id::text, '')::text AS grant_id,
   t.name::text AS tool_name, v.n, c.state, c.input, c.progress, c.output, c.files, c.exit_code,
   coalesce(c.stderr_tail, '')::text AS stderr_tail, coalesce(c.error_code, '')::text AS error_code,
   coalesce(c.error_message, '')::text AS error_message, coalesce(c.idempotency_key, '')::text AS idempotency_key,
@@ -4431,7 +4434,8 @@ SELECT c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS to
   FROM sandbox_tool_calls c
   JOIN sandbox_tools t ON t.id=c.tool_id
   JOIN sandbox_tool_versions v ON v.id=c.version_id
- WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND c.id=sqlc.arg(id)::text::uuid;
+ WHERE (c.account_id=sqlc.arg(account_id)::text::uuid OR c.caller_account_id=sqlc.arg(account_id)::text::uuid)
+   AND c.id=sqlc.arg(id)::text::uuid;
 
 -- name: ClaimSandboxToolCall :one
 -- The call worker leases one queued or running call with a step due, with
@@ -4471,3 +4475,54 @@ DELETE FROM sandbox_tool_calls
  WHERE id IN (SELECT id FROM sandbox_tool_calls
                WHERE finished_at < now() - make_interval(days => sqlc.arg(retention_days)::int)
                ORDER BY finished_at LIMIT 500);
+
+-- name: CountSandboxToolGrantCalls :one
+-- A grantee's call counts the grant's calls of the last day against its
+-- calls_per_day, under the owner's agent lock.
+SELECT count(*) FROM sandbox_tool_calls
+ WHERE grant_id=sqlc.arg(grant_id)::text::uuid AND created_at > now() - interval '1 day';
+
+-- name: CountSandboxToolGrants :one
+-- A grant counts the tool's live grants (SandboxToolGrantsMax).
+SELECT count(*) FROM sandbox_tool_grants WHERE tool_id=sqlc.arg(tool_id)::text::uuid AND revoked_at IS NULL;
+
+-- name: ReplaceSandboxToolGrant :execrows
+-- A grant to a grantee that already has one replaces it.
+UPDATE sandbox_tool_grants SET revoked_at=now()
+ WHERE tool_id=sqlc.arg(tool_id)::text::uuid AND grantee_kind=sqlc.arg(grantee_kind)::text
+   AND grantee_id=sqlc.arg(grantee_id)::text::uuid AND revoked_at IS NULL;
+
+-- name: InsertSandboxToolGrant :one
+INSERT INTO sandbox_tool_grants (tool_id, account_id, grantee_kind, grantee_id, grantee_label, min_version, max_version,
+  calls_per_day, expires_at)
+VALUES (sqlc.arg(tool_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(grantee_kind)::text,
+  sqlc.arg(grantee_id)::text::uuid, sqlc.arg(grantee_label)::text, sqlc.arg(min_version)::int,
+  NULLIF(sqlc.arg(max_version)::int, 0), sqlc.arg(calls_per_day)::int, sqlc.arg(expires_at)::timestamptz)
+RETURNING id::text AS id;
+
+-- name: ListSandboxToolGrants :many
+-- A tool's live grants, newest first.
+SELECT g.id::text AS id, g.tool_id::text AS tool_id, g.account_id::text AS account_id, g.grantee_kind,
+  g.grantee_id::text AS grantee_id, g.grantee_label, g.min_version, coalesce(g.max_version, 0)::int AS max_version,
+  g.calls_per_day, g.expires_at, g.created_at, t.name::text AS tool_name
+  FROM sandbox_tool_grants g JOIN sandbox_tools t ON t.id=g.tool_id
+ WHERE g.tool_id=sqlc.arg(tool_id)::text::uuid AND g.revoked_at IS NULL
+ ORDER BY g.created_at DESC, g.id;
+
+-- name: RevokeSandboxToolGrant :one
+UPDATE sandbox_tool_grants SET revoked_at=now()
+ WHERE id=sqlc.arg(id)::text::uuid AND tool_id=sqlc.arg(tool_id)::text::uuid
+   AND account_id=sqlc.arg(account_id)::text::uuid AND revoked_at IS NULL
+RETURNING id::text AS id;
+
+-- name: GrantedSandboxTools :many
+-- The live, unexpired grants of other accounts' live tools to any of
+-- grantee_ids (an account and the orgs it belongs to).
+SELECT g.id::text AS id, g.tool_id::text AS tool_id, g.account_id::text AS account_id, g.grantee_kind,
+  g.grantee_id::text AS grantee_id, g.grantee_label, g.min_version, coalesce(g.max_version, 0)::int AS max_version,
+  g.calls_per_day, g.expires_at, g.created_at, t.name::text AS tool_name
+  FROM sandbox_tool_grants g JOIN sandbox_tools t ON t.id=g.tool_id AND t.deleted_at IS NULL
+ WHERE g.grantee_id = ANY(sqlc.arg(grantee_ids)::uuid[]) AND g.revoked_at IS NULL AND g.expires_at > now()
+   AND g.account_id <> sqlc.arg(caller_account_id)::text::uuid
+ ORDER BY t.name, g.created_at DESC
+ LIMIT 500;

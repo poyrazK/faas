@@ -58,3 +58,27 @@ func (c *Client) GetSandboxToolCall(ctx context.Context, name, id string, waitSe
 	}
 	return out, c.do(ctx, "GET", target, nil, &out)
 }
+
+// GrantSandboxTool grants tool name to another account or org.
+func (c *Client) GrantSandboxTool(ctx context.Context, name string, req GrantSandboxToolRequest) (SandboxToolGrant, error) {
+	var out SandboxToolGrant
+	return out, c.do(ctx, "POST", "/v1/sandbox-tools/"+url.PathEscape(name)+"/grants", req, &out)
+}
+
+// ListSandboxToolGrants lists tool name's live grants.
+func (c *Client) ListSandboxToolGrants(ctx context.Context, name string) (ListSandboxToolGrantsResponse, error) {
+	var out ListSandboxToolGrantsResponse
+	return out, c.do(ctx, "GET", "/v1/sandbox-tools/"+url.PathEscape(name)+"/grants", nil, &out)
+}
+
+// RevokeSandboxToolGrant revokes one grant of tool name.
+func (c *Client) RevokeSandboxToolGrant(ctx context.Context, name, id string) error {
+	return c.do(ctx, "DELETE", "/v1/sandbox-tools/"+url.PathEscape(name)+"/grants/"+url.PathEscape(id), nil, nil)
+}
+
+// ListGrantedSandboxTools lists other accounts' tools granted to the
+// caller.
+func (c *Client) ListGrantedSandboxTools(ctx context.Context) (ListGrantedSandboxToolsResponse, error) {
+	var out ListGrantedSandboxToolsResponse
+	return out, c.do(ctx, "GET", "/v1/sandbox-tools-granted", nil, &out)
+}

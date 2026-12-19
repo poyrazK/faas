@@ -62,6 +62,10 @@ CREATE TABLE IF NOT EXISTS sandbox_tool_calls (
  account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  tool_id uuid NOT NULL REFERENCES sandbox_tools(id) ON DELETE CASCADE,
  version_id uuid NOT NULL REFERENCES sandbox_tool_versions(id) ON DELETE CASCADE,
+ -- The account that made the call: the owner (account_id), or a grantee
+ -- through grant_id. The call runs in, and is billed to, the owner.
+ caller_account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ grant_id uuid,
  idempotency_key text CHECK (idempotency_key IS NULL OR char_length(idempotency_key) BETWEEN 1 AND 255),
  -- queued: no session yet; running: its session started; succeeded: the
  -- command exited 0 with a valid result; failed: error_code says why
@@ -88,13 +92,36 @@ CREATE TABLE IF NOT EXISTS sandbox_tool_calls (
  CHECK (state <> 'succeeded' OR output IS NOT NULL),
  CHECK ((state IN ('succeeded','failed')) = (finished_at IS NOT NULL))
 );
-CREATE UNIQUE INDEX IF NOT EXISTS sandbox_tool_calls_idempotency ON sandbox_tool_calls (account_id, idempotency_key)
+CREATE UNIQUE INDEX IF NOT EXISTS sandbox_tool_calls_idempotency ON sandbox_tool_calls (caller_account_id, idempotency_key)
  WHERE idempotency_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS sandbox_tool_calls_work ON sandbox_tool_calls (next_at)
  WHERE state IN ('queued','running');
 CREATE INDEX IF NOT EXISTS sandbox_tool_calls_tool ON sandbox_tool_calls (tool_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS sandbox_tool_calls_finished ON sandbox_tool_calls (finished_at)
  WHERE finished_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sandbox_tool_calls_grant ON sandbox_tool_calls (grant_id, created_at)
+ WHERE grant_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS sandbox_tool_grants (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ tool_id uuid NOT NULL REFERENCES sandbox_tools(id) ON DELETE CASCADE,
+ -- account_id owns the tool and pays for the grantee's calls.
+ account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ grantee_kind text NOT NULL CHECK (grantee_kind IN ('account','org')),
+ grantee_id uuid NOT NULL,
+ -- What the owner named the grantee by (an email or an org slug), shown
+ -- back to the owner.
+ grantee_label text NOT NULL CHECK (char_length(grantee_label) BETWEEN 1 AND 320),
+ min_version integer NOT NULL DEFAULT 1 CHECK (min_version > 0),
+ max_version integer CHECK (max_version IS NULL OR max_version >= min_version),
+ calls_per_day integer NOT NULL CHECK (calls_per_day > 0),
+ expires_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ revoked_at timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sandbox_tool_grants_grantee ON sandbox_tool_grants (tool_id, grantee_kind, grantee_id)
+ WHERE revoked_at IS NULL;
+CREATE INDEX IF NOT EXISTS sandbox_tool_grants_lookup ON sandbox_tool_grants (grantee_id)
+ WHERE revoked_at IS NULL;
 ALTER TABLE sandbox_checkpoints ADD COLUMN IF NOT EXISTS tool_version_id uuid;
 -- migration-lint: allow index-build sandbox_checkpoints: checkpoints are dark (FAAS_SANDBOX_CHECKPOINTS off), so the table holds no rows on production
 CREATE INDEX IF NOT EXISTS sandbox_checkpoints_tool_version ON sandbox_checkpoints (tool_version_id)
@@ -106,6 +133,8 @@ COMMENT ON TABLE sandbox_tool_versions IS
     'ADR-20261218142233 §1, §4: one immutable tool version and its publish pipeline.';
 COMMENT ON TABLE sandbox_tool_calls IS
     'ADR-20261218142233 §6: one call of a ready tool version, run in a session from its ready checkpoint.';
+COMMENT ON TABLE sandbox_tool_grants IS
+    'ADR-20261218142233 §7: an owner''s grant of one tool to another account or an org, with a version range, a daily call cap and an expiry.';
 COMMENT ON COLUMN sandbox_checkpoints.tool_version_id IS
     'ADR-20261218142233 §4: the tool version that owns this checkpoint; NULL for the account''s own.';
 COMMENT ON COLUMN sandbox_sessions.checkpoint_disk_only IS
@@ -115,6 +144,7 @@ COMMENT ON COLUMN sandbox_sessions.checkpoint_disk_only IS
 ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS checkpoint_disk_only;
 DROP INDEX IF EXISTS sandbox_checkpoints_tool_version;
 ALTER TABLE sandbox_checkpoints DROP COLUMN IF EXISTS tool_version_id;
+DROP TABLE IF EXISTS sandbox_tool_grants;
 DROP TABLE IF EXISTS sandbox_tool_calls;
 DROP TABLE IF EXISTS sandbox_tool_versions;
 DROP TABLE IF EXISTS sandbox_tools;

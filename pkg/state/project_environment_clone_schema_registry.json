@@ -20677,12 +20677,14 @@
     "table": "sandbox_tool_calls",
     "columns": [
       "account_id",
+      "caller_account_id",
       "created_at",
       "error_code",
       "error_message",
       "exit_code",
       "files",
       "finished_at",
+      "grant_id",
       "id",
       "idempotency_key",
       "input",
@@ -20697,6 +20699,24 @@
       "tool_id",
       "updated_at",
       "version_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_grants",
+    "columns": [
+      "account_id",
+      "calls_per_day",
+      "created_at",
+      "expires_at",
+      "grantee_id",
+      "grantee_kind",
+      "grantee_label",
+      "id",
+      "max_version",
+      "min_version",
+      "revoked_at",
+      "tool_id"
     ],
     "kind": "operational"
   },

@@ -462,6 +462,8 @@ CREATE TABLE sandbox_tool_calls (
  account_id uuid NOT NULL,
  tool_id uuid NOT NULL,
  version_id uuid NOT NULL,
+ caller_account_id uuid NOT NULL,
+ grant_id uuid,
  idempotency_key text,
  state text NOT NULL DEFAULT 'queued',
  input jsonb NOT NULL,
@@ -480,8 +482,22 @@ CREATE TABLE sandbox_tool_calls (
  started_at timestamptz,
  finished_at timestamptz
 );
-CREATE UNIQUE INDEX sandbox_tool_calls_idempotency ON sandbox_tool_calls (account_id, idempotency_key)
+CREATE UNIQUE INDEX sandbox_tool_calls_idempotency ON sandbox_tool_calls (caller_account_id, idempotency_key)
  WHERE idempotency_key IS NOT NULL;
+CREATE TABLE sandbox_tool_grants (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ tool_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ grantee_kind text NOT NULL,
+ grantee_id uuid NOT NULL,
+ grantee_label text NOT NULL,
+ min_version integer NOT NULL DEFAULT 1,
+ max_version integer,
+ calls_per_day integer NOT NULL,
+ expires_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ revoked_at timestamptz
+);
 CREATE TABLE sandbox_volumes (
  session_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,

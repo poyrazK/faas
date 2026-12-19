@@ -30,16 +30,20 @@ var ErrSandboxToolCallLeaseLost = errors.New("agents: sandbox tool call lease lo
 // SandboxToolCall is one call: its outcome, and when claimed what its
 // version runs and the worker's lease.
 type SandboxToolCall struct {
-	ID        string
-	AccountID string
-	ToolID    string
-	VersionID string
-	ToolName  string
-	N         int
-	State     string
-	Input     json.RawMessage
-	Run       SandboxToolRun
-	Output    json.RawMessage
+	ID string
+	// AccountID owns the tool: the call runs in and is billed to it.
+	// CallerAccountID made the call: the owner, or a grantee through GrantID.
+	AccountID       string
+	CallerAccountID string
+	GrantID         string
+	ToolID          string
+	VersionID       string
+	ToolName        string
+	N               int
+	State           string
+	Input           json.RawMessage
+	Run             SandboxToolRun
+	Output          json.RawMessage
 	// Files is the api.PersistSandboxWorkspaceResponse of the archive of
 	// the files the command left, when it left any.
 	Files          json.RawMessage
@@ -62,15 +66,20 @@ type SandboxToolCall struct {
 	Lease   string
 }
 
-// SandboxToolCallCreate asks for a call of the account's ready version
-// VersionID with Input. A repeated IdempotencyKey answers with the call it
-// made. ActiveMax is the plan's SandboxToolCallsActiveMax.
+// SandboxToolCallCreate asks for a call of AccountID's ready version
+// VersionID with Input, by CallerAccountID: the owner itself, or a grantee
+// through GrantID, whose calls of the last day GrantCallsPerDay bounds. A
+// repeated IdempotencyKey of the caller answers with the call it made.
+// ActiveMax is the owner's plan's SandboxToolCallsActiveMax.
 type SandboxToolCallCreate struct {
-	AccountID      string
-	VersionID      string
-	Input          json.RawMessage
-	IdempotencyKey string
-	ActiveMax      int
+	AccountID        string
+	CallerAccountID  string
+	GrantID          string
+	GrantCallsPerDay int
+	VersionID        string
+	Input            json.RawMessage
+	IdempotencyKey   string
+	ActiveMax        int
 }
 
 // CreateSandboxToolCall records a queued call, or returns the call a
@@ -84,7 +93,7 @@ func (s *Store) CreateSandboxToolCall(ctx context.Context, a SandboxToolCallCrea
 	created := false
 	err := s.locked(ctx, a.AccountID, func(tx pgx.Tx) error {
 		if a.IdempotencyKey != "" {
-			existing, err := s.q.SandboxToolCallIDByKey(ctx, tx, sqlc.SandboxToolCallIDByKeyParams{AccountID: a.AccountID,
+			existing, err := s.q.SandboxToolCallIDByKey(ctx, tx, sqlc.SandboxToolCallIDByKeyParams{CallerAccountID: a.CallerAccountID,
 				IdempotencyKey: a.IdempotencyKey})
 			if err == nil {
 				id = existing
@@ -101,8 +110,17 @@ func (s *Store) CreateSandboxToolCall(ctx context.Context, a SandboxToolCallCrea
 		if int(n) >= a.ActiveMax {
 			return &LimitError{Limit: "SandboxToolCallsActiveMax", Max: a.ActiveMax, Observed: int(n) + 1}
 		}
-		id, err = s.q.InsertSandboxToolCall(ctx, tx, sqlc.InsertSandboxToolCallParams{IdempotencyKey: a.IdempotencyKey,
-			Input: a.Input, VersionID: a.VersionID, AccountID: a.AccountID})
+		if a.GrantID != "" {
+			day, err := s.q.CountSandboxToolGrantCalls(ctx, tx, a.GrantID)
+			if err != nil {
+				return fmt.Errorf("count grant calls: %w", err)
+			}
+			if int(day) >= a.GrantCallsPerDay {
+				return &LimitError{Limit: "SandboxToolGrantCallsPerDay", Max: a.GrantCallsPerDay, Observed: int(day) + 1}
+			}
+		}
+		id, err = s.q.InsertSandboxToolCall(ctx, tx, sqlc.InsertSandboxToolCallParams{CallerAccountID: a.CallerAccountID,
+			GrantID: a.GrantID, IdempotencyKey: a.IdempotencyKey, Input: a.Input, VersionID: a.VersionID, AccountID: a.AccountID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -115,11 +133,11 @@ func (s *Store) CreateSandboxToolCall(ctx context.Context, a SandboxToolCallCrea
 	if err != nil {
 		return SandboxToolCall{}, false, err
 	}
-	c, err := s.SandboxToolCall(ctx, a.AccountID, id)
+	c, err := s.SandboxToolCall(ctx, a.CallerAccountID, id)
 	return c, created, err
 }
 
-// SandboxToolCall reads one of the account's calls.
+// SandboxToolCall reads a call the account made, or one of its tools.
 func (s *Store) SandboxToolCall(ctx context.Context, accountID, id string) (SandboxToolCall, error) {
 	if !isUUID(id) {
 		return SandboxToolCall{}, ErrNotFound
@@ -131,8 +149,8 @@ func (s *Store) SandboxToolCall(ctx context.Context, accountID, id string) (Sand
 	if err != nil {
 		return SandboxToolCall{}, fmt.Errorf("read tool call: %w", err)
 	}
-	c := SandboxToolCall{ID: r.ID, AccountID: r.AccountID, ToolID: r.ToolID, VersionID: r.VersionID, ToolName: r.ToolName,
-		N: int(r.N), State: r.State, Input: r.Input, Output: r.Output, Files: r.Files, ExitCode: int4Ptr(r.ExitCode), StderrTail: r.StderrTail,
+	c := SandboxToolCall{ID: r.ID, AccountID: r.AccountID, CallerAccountID: r.CallerAccountID, GrantID: r.GrantID, ToolID: r.ToolID,
+		VersionID: r.VersionID, ToolName: r.ToolName, N: int(r.N), State: r.State, Input: r.Input, Output: r.Output, Files: r.Files, ExitCode: int4Ptr(r.ExitCode), StderrTail: r.StderrTail,
 		ErrorCode: r.ErrorCode, ErrorMessage: r.ErrorMessage, IdempotencyKey: r.IdempotencyKey, CreatedAt: r.CreatedAt.Time.UTC(),
 		StartedAt: optTime(r.StartedAt), FinishedAt: optTime(r.FinishedAt)}
 	if err := json.Unmarshal(r.Progress, &c.Run); err != nil {

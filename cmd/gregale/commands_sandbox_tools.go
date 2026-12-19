@@ -21,10 +21,10 @@ import (
 )
 
 const (
-	sandboxToolsUsage       = "usage: gregale sandbox tool <publish|call|list|get|rm> [args]"
+	sandboxToolsUsage       = "usage: gregale sandbox tool <publish|call|list|get|rm|grant|grants|revoke|granted> [args]"
 	sandboxToolPublishUsage = "usage: gregale sandbox tool publish <session-id> --name NAME (--entrypoint FILE | --command CMD) --description TEXT --schema FILE --example NAME=FILE... [--output-schema FILE] [--timeout D] [--no-wait] [--wait-timeout D]"
 	sandboxToolWaitDefault  = 30 * time.Minute
-	sandboxToolCallUsage    = "usage: gregale sandbox tool call <name>[@N] (--input FILE | --input-json JSON | --input - ) [--key KEY] [--no-wait] [--wait-timeout D]"
+	sandboxToolCallUsage    = "usage: gregale sandbox tool call <name|owner.name>[@N] (--input FILE | --input-json JSON | --input - ) [--key KEY] [--no-wait] [--wait-timeout D]"
 	// sandboxToolCallWait is the server-side wait of each poll, below the
 	// client's request timeout.
 	sandboxToolCallWait = 20
@@ -47,6 +47,14 @@ func cmdSandboxTools(args []string) int {
 		return cmdSandboxToolGet(args[1:])
 	case subRm:
 		return cmdSandboxToolRm(args[1:])
+	case "grant":
+		return cmdSandboxToolGrant(args[1:])
+	case "grants":
+		return cmdSandboxToolGrants(args[1:])
+	case "revoke":
+		return cmdSandboxToolRevoke(args[1:])
+	case "granted":
+		return cmdSandboxToolGranted(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown sandbox tool subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "sandbox-tools", parent, args[0])

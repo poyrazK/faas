@@ -70,6 +70,9 @@ type Handler struct {
 	JobTemplates bool
 	JobClient    *api.Client
 	JobAccount   func(context.Context, string) (state.Account, error)
+	// ToolAccounts resolves sandbox tool grantees and owner handles
+	// (ADR-20261218142233 §7); nil turns grants off.
+	ToolAccounts ToolAccountStore
 	// PersistJobWorkspace uses the private compute gateway for job archives.
 	PersistJobWorkspace func(context.Context, string, string, string, string) (api.PersistSandboxWorkspaceResponse, error)
 	// OpenCheckout and PublishCheckout import source from a connected GitHub

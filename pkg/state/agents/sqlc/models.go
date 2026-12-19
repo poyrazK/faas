@@ -1269,27 +1269,44 @@ type SandboxTool struct {
 }
 
 type SandboxToolCall struct {
-	ID             pgtype.UUID
-	AccountID      pgtype.UUID
-	ToolID         pgtype.UUID
-	VersionID      pgtype.UUID
-	IdempotencyKey pgtype.Text
-	State          string
-	Input          []byte
-	Progress       []byte
-	Output         []byte
-	Files          []byte
-	ExitCode       pgtype.Int4
-	StderrTail     pgtype.Text
-	ErrorCode      pgtype.Text
-	ErrorMessage   pgtype.Text
-	LeaseToken     pgtype.Text
-	LeaseUntil     pgtype.Timestamptz
-	NextAt         pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
-	StartedAt      pgtype.Timestamptz
-	FinishedAt     pgtype.Timestamptz
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	ToolID          pgtype.UUID
+	VersionID       pgtype.UUID
+	CallerAccountID pgtype.UUID
+	GrantID         pgtype.UUID
+	IdempotencyKey  pgtype.Text
+	State           string
+	Input           []byte
+	Progress        []byte
+	Output          []byte
+	Files           []byte
+	ExitCode        pgtype.Int4
+	StderrTail      pgtype.Text
+	ErrorCode       pgtype.Text
+	ErrorMessage    pgtype.Text
+	LeaseToken      pgtype.Text
+	LeaseUntil      pgtype.Timestamptz
+	NextAt          pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	StartedAt       pgtype.Timestamptz
+	FinishedAt      pgtype.Timestamptz
+}
+
+type SandboxToolGrant struct {
+	ID           pgtype.UUID
+	ToolID       pgtype.UUID
+	AccountID    pgtype.UUID
+	GranteeKind  string
+	GranteeID    pgtype.UUID
+	GranteeLabel string
+	MinVersion   int32
+	MaxVersion   pgtype.Int4
+	CallsPerDay  int32
+	ExpiresAt    pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	RevokedAt    pgtype.Timestamptz
 }
 
 type SandboxToolVersion struct {

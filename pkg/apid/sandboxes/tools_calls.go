@@ -43,40 +43,80 @@ func (h *Handler) CallTool(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if !httpkit.DecodeJSONLimit(w, r, &body, toolCallRequestMaxBytes) {
 		return
 	}
-	idx := acct.Plan.PlanIndex()
-	if api.SandboxToolCallsActiveMax[idx] == 0 {
-		api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "SandboxToolCallsActiveMax", 0, 1))
-		return
-	}
 	wait, prob := toolCallWait(r)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
 	name := r.PathValue("name")
-	v, prob := h.callableVersion(r.Context(), store, acct, name, body.Version)
+	create, prob := h.toolCallCreate(r.Context(), store, acct, name, body.Version)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
-	if prob := toolInputProblem(v, body); prob != nil {
+	if prob := toolInputProblem(create.version, body); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
-	c, created, err := store.CreateSandboxToolCall(r.Context(), agentstore.SandboxToolCallCreate{AccountID: acct.ID,
-		VersionID: v.ID, Input: body.Input, IdempotencyKey: r.Header.Get("Idempotency-Key"), ActiveMax: api.SandboxToolCallsActiveMax[idx]})
+	create.Input, create.IdempotencyKey = body.Input, r.Header.Get("Idempotency-Key")
+	c, created, err := store.CreateSandboxToolCall(r.Context(), create.SandboxToolCallCreate)
 	if errors.Is(err, agentstore.ErrNotFound) {
 		api.WriteProblem(w, toolNotReady(name, "the version stopped being ready; call again"))
 		return
 	}
 	if err != nil {
-		api.WriteProblem(w, h.toolProblem(acct, "sandbox.tool.call", name, err))
+		api.WriteProblem(w, h.toolProblem(create.payer, "sandbox.tool.call", name, err))
 		return
 	}
 	if created {
-		h.auditTool(r.Context(), "sandbox.tool.called", acct.ID, name, v.N, "")
+		h.auditToolCall(r.Context(), acct, create, name)
 	}
 	h.writeToolCall(w, r, store, c, wait, created)
+}
+
+// toolCall is a call about to be recorded: the version it runs and the
+// account that pays for it, the tool's owner.
+type toolCall struct {
+	agentstore.SandboxToolCallCreate
+	version agentstore.SandboxToolVersion
+	payer   state.Account
+}
+
+// toolCallCreate resolves name (TOOL, or OWNER.TOOL for a granted tool)
+// to the call acct may record, under the payer's plan caps.
+func (h *Handler) toolCallCreate(ctx context.Context, store ToolStore, acct state.Account, name string, n int) (toolCall, *api.Problem) {
+	out := toolCall{payer: acct}
+	if handle, _ := api.SplitSandboxToolName(name); handle == "" {
+		v, prob := h.callableVersion(ctx, store, acct, name, n)
+		if prob != nil {
+			return toolCall{}, prob
+		}
+		out.version = v
+	} else {
+		owner, grant, v, prob := h.grantedCall(ctx, store, acct, name, n)
+		if prob != nil {
+			return toolCall{}, prob
+		}
+		out.version, out.payer, out.GrantID, out.GrantCallsPerDay = v, owner, grant.ID, grant.CallsPerDay
+	}
+	idx := out.payer.Plan.PlanIndex()
+	if api.SandboxToolCallsActiveMax[idx] == 0 {
+		return toolCall{}, api.ErrAgentLimit(out.payer.Plan, "SandboxToolCallsActiveMax", 0, 1)
+	}
+	out.AccountID, out.CallerAccountID, out.VersionID = out.payer.ID, acct.ID, out.version.ID
+	out.ActiveMax = api.SandboxToolCallsActiveMax[idx]
+	return out, nil
+}
+
+// auditToolCall records a call in the owner's audit log and, for a
+// granted tool, the caller's.
+func (h *Handler) auditToolCall(ctx context.Context, acct state.Account, c toolCall, name string) {
+	_, tool := api.SplitSandboxToolName(name)
+	h.auditTool(ctx, "sandbox.tool.called", c.payer.ID, tool, c.version.N, "")
+	if c.GrantID != "" && h.Audit != nil {
+		h.Audit(ctx, "sandbox.tool.called.granted", acct.ID, map[string]any{"tool": name, "version": c.version.N,
+			"grant_id": c.GrantID, "owner_account_id": c.payer.ID})
+	}
 }
 
 // GetToolCall handles GET /v1/sandbox-tools/{name}/calls/{id}, waiting up
@@ -92,7 +132,7 @@ func (h *Handler) GetToolCall(w http.ResponseWriter, r *http.Request, acct state
 		return
 	}
 	c, err := store.SandboxToolCall(r.Context(), acct.ID, r.PathValue("id"))
-	if err == nil && c.ToolName != r.PathValue("name") {
+	if err == nil && !h.toolCallNamed(r.Context(), acct, c, r.PathValue("name")) {
 		err = agentstore.ErrNotFound
 	}
 	if err != nil {
@@ -100,6 +140,23 @@ func (h *Handler) GetToolCall(w http.ResponseWriter, r *http.Request, acct state
 		return
 	}
 	h.writeToolCall(w, r, store, c, wait, false)
+}
+
+// toolCallNamed reports whether name is how acct calls c's tool: TOOL for
+// its own, OWNER.TOOL for one granted to it.
+func (h *Handler) toolCallNamed(ctx context.Context, acct state.Account, c agentstore.SandboxToolCall, name string) bool {
+	handle, tool := api.SplitSandboxToolName(name)
+	if tool != c.ToolName {
+		return false
+	}
+	if handle == "" {
+		return c.AccountID == acct.ID
+	}
+	if h.ToolAccounts == nil || c.AccountID == acct.ID {
+		return false
+	}
+	owner, err := h.toolOwner(ctx, handle)
+	return err == nil && owner.ID == c.AccountID
 }
 
 // writeToolCall answers with c once it is done or wait has passed: 202

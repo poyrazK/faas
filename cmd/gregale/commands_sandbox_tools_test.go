@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ type fakeSandboxToolsAPI struct {
 	callWaits []string
 	callReads int
 	callFails bool
+	grants    []api.GrantSandboxToolRequest
 }
 
 func (f *fakeSandboxToolsAPI) serve(t *testing.T) {
@@ -68,6 +70,14 @@ func (f *fakeSandboxToolsAPI) serve(t *testing.T) {
 				c.Error = &api.SandboxToolError{Code: api.SandboxToolCallErrTool, Message: "the command exited 3"}
 			}
 			_ = json.NewEncoder(w).Encode(c)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/sandbox-tools/analyze-report/grants":
+			var req api.GrantSandboxToolRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.grants = append(f.grants, req)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(api.SandboxToolGrant{ID: "grant-1", Tool: "analyze-report",
+				Grantee: api.SandboxToolGrantee{Kind: api.SandboxToolGranteeAccount, Label: req.Grantee}, MinVersion: 1,
+				CallsPerDay: req.CallsPerDay})
 		default:
 			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
 		}
@@ -198,5 +208,26 @@ func TestSandboxToolCallRefusesBadArgumentsBeforeRequest(t *testing.T) {
 	}
 	if len(f.calls) != 0 {
 		t.Fatalf("sent %d calls for refused arguments", len(f.calls))
+	}
+}
+
+func TestSandboxToolGrantSendsTheGrant(t *testing.T) {
+	f := &fakeSandboxToolsAPI{}
+	f.serve(t)
+	stdout, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"sandbox-tools", "grant", "analyze-report", "--to", "b@example.com", "--calls-per-day", "100",
+		"--max-version", "3"})
+	restore()
+	if code != 0 || len(f.grants) != 1 || f.grants[0] != (api.GrantSandboxToolRequest{Grantee: "b@example.com", MaxVersion: 3, CallsPerDay: 100}) ||
+		!strings.Contains(stdout.String(), "grant-1") {
+		t.Fatalf("grant = %d %+v %q", code, f.grants, stdout)
+	}
+	for _, args := range [][]string{{"analyze-report", "--calls-per-day", "1"}, {"analyze-report", "--to", "b@example.com"}} {
+		if code := main.Run(append([]string{"sandbox-tools", "grant"}, args...)); code != 1 {
+			t.Errorf("%q = %d, want 1", args, code)
+		}
+	}
+	if len(f.grants) != 1 {
+		t.Fatalf("refused grants were sent: %+v", f.grants)
 	}
 }

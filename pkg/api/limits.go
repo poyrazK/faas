@@ -13643,6 +13643,15 @@ var (
 	SandboxToolCallRetentionDays = 7
 	SandboxToolCallStartSec      = 300
 	SandboxToolCallWaitMaxSec    = 60
+	// SandboxToolGrantsMax bounds a tool's live grants to other accounts
+	// and orgs (ADR-20261218142233 §7). A grant's daily call cap is 1 to
+	// SandboxToolGrantCallsPerDayMax, since the owner pays for every call;
+	// it lasts SandboxToolGrantDaysDefault days unless the owner says, at
+	// most SandboxToolGrantDaysMax.
+	SandboxToolGrantsMax           = [4]int{0, 10, 50, 200}
+	SandboxToolGrantCallsPerDayMax = 10_000
+	SandboxToolGrantDaysDefault    = 30
+	SandboxToolGrantDaysMax        = 365
 	// SandboxNamedVolumesMax bounds an account's named volumes and
 	// SandboxVolumeAttachMax the named volumes one session attaches
 	// (ADR-20261209094558 §2.6). A named volume's size is bounded by
