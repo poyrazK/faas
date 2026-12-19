@@ -4,6 +4,7 @@ package agents_test
 // allowances, approval holds and handoffs to an agent in another account.
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -217,5 +218,142 @@ func TestCrossAccountHandoffs(t *testing.T) {
 	}
 	if text := f.call(t, "worker", "handoff", "flag-off", review); strings.Contains(text, `"handoff_id"`) {
 		t.Fatalf("handed off with the flag off: %s", text)
+	}
+}
+
+const (
+	partnerTwoApp      = "88888888-8888-4888-8888-888888888889"
+	partnerTwoEndpoint = "77777777-0000-4777-8777-777777777778"
+)
+
+// ADR-20261218143724 slice 3b: the receiving thread joins the mission as an
+// outside member with an opaque reference and access to shared topics only.
+func TestCrossAccountMissionMember(t *testing.T) {
+	f, org := newCrossAccountFixture(t)
+	ctx := t.Context()
+	f.h.MissionsReleased = func(context.Context, state.Account, string) bool { return true }
+	f.h.MissionChannelReleased = func(context.Context, state.Account, string) bool { return true }
+	f.sql(t, `UPDATE apps SET org_id = $1 WHERE id = $2`, org, otherEventApp)
+	f.inbox.endpoints[partnerTwoEndpoint] = state.ManagedRealtimeEndpoint{ID: partnerTwoEndpoint, AccountID: partnerAccount, AppID: partnerTwoApp}
+	f.sql(t, `INSERT INTO apps(id, account_id, slug, ram_mb, max_concurrency, idle_timeout_s) VALUES ($1,$2,'partner-two',512,1,60)`, partnerTwoApp, partnerAccount)
+	f.sql(t, `INSERT INTO managed_realtime_endpoints(id,account_id,app_id,slug,callback_url,callback_auth_token_sealed)
+	 VALUES ($1,$2,$3,'handoffs','https://example.test/partner-two','test')`, partnerTwoEndpoint, partnerAccount, partnerTwoApp)
+	f.sql(t, `INSERT INTO managed_realtime_consumer_groups(endpoint_id,channel,name,assigned_sequence,lease_seconds,max_attempts,ordering_metadata_key)
+	 VALUES ($1,'agent-inbox','slices',0,120,5,'thread_id')`, partnerTwoEndpoint)
+	if _, err := f.store.CreateListing(ctx, agentstore.ListingIn{AccountID: partnerAccount, App: "partner", Accounts: []string{callbackAccount}, MaxConcurrent: 4}); err != nil {
+		t.Fatal(err)
+	}
+	allowance, err := f.store.CreateAllowance(ctx, callbackAccount, org, "partner", agentstore.ApprovalNever, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := map[string]any{"agent": "partner", "task": "Review the NDA", "share_topics": []string{"shared"}}
+	if text := f.call(t, "worker", "handoff", "no-mission", shared); !strings.Contains(text, "share_topics only works") {
+		t.Fatalf("share_topics outside a mission: %s", text)
+	}
+	mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"title": "Contract audit", "budget_cents": 500}), "open")
+	if text := f.call(t, "root", "handoff", "same-account", map[string]any{"agent": "other-app", "task": "x", "share_topics": []string{"shared"}}); !strings.Contains(text, "share_topics only works") {
+		t.Fatalf("share_topics inside the account: %s", text)
+	}
+	f.call(t, "root", "mission_post", "org", map[string]any{"topic": "private", "body": "internal note"})
+	if text := f.call(t, "root", "handoff", "org-topic", map[string]any{"agent": "partner", "task": "x", "share_topics": []string{"private"}}); !strings.Contains(text, "different audience") {
+		t.Fatalf("shared an organization topic: %s", text)
+	}
+	hid := handoffID(t, f.call(t, "root", "handoff", "send", shared), "pending")
+	member := "handoff-" + hid
+	f.call(t, "root", "mission_post", "p1", map[string]any{"topic": "shared", "body": "clause 4 is the question"})
+	f.deliverHandoff(t, 1)
+	if accepted := f.partnerCall(t, member, "accept_handoff", "accept", map[string]string{"handoff_id": hid}); !strings.Contains(accepted, `"share_topics":["shared"]`) {
+		t.Fatalf("receiver does not see its topics: %s", accepted)
+	}
+	f.deliverHandoff(t, 1)
+
+	view := f.partnerCall(t, member, "get_mission", "view", map[string]any{})
+	if !strings.Contains(view, `"mission_ref":"`) || !strings.Contains(view, `"outside":true`) || !strings.Contains(view, `"depth":1`) ||
+		strings.Contains(view, "mission_id") || strings.Contains(view, "Contract audit") || strings.Contains(view, "budget") {
+		t.Fatalf("outside view: %s", view)
+	}
+	if text := f.partnerCall(t, member, "get_mission_timeline", "timeline", map[string]any{}); !strings.Contains(text, "only the thread that started") {
+		t.Fatalf("outside timeline: %s", text)
+	}
+	all := f.partnerCall(t, member, "mission_read", "all", map[string]any{})
+	if !strings.Contains(all, "clause 4") || strings.Contains(all, "internal note") || strings.Contains(all, "my-api") || strings.Contains(all, `"thread_id"`) {
+		t.Fatalf("outside read: %s", all)
+	}
+	for op, args := range map[string]map[string]any{
+		"mission_read":      {"topic": "private"},
+		"mission_post":      {"topic": "private", "body": "x"},
+		"mission_subscribe": {"topic": "private"},
+	} {
+		if text := f.partnerCall(t, member, op, "private-"+op, args); !strings.Contains(text, "only the mission topics") {
+			t.Fatalf("%s on an unshared topic: %s", op, text)
+		}
+	}
+	if text := f.partnerCall(t, member, "mission_post", "reply", map[string]any{"topic": "shared", "body": "clause 4 is fine"}); !strings.Contains(text, `"seq":`) || strings.Contains(text, "partner") {
+		t.Fatalf("outside post: %s", text)
+	}
+	if text := f.call(t, "root", "mission_read", "owner-read", map[string]any{"topic": "shared"}); !strings.Contains(text, `"app":"partner"`) {
+		t.Fatalf("the owner's members see who posted: %s", text)
+	}
+	if text := f.partnerCall(t, member, "mission_subscribe", "sub", map[string]any{"topic": "shared"}); !strings.Contains(text, `"subscribed":true`) {
+		t.Fatalf("subscribe: %s", text)
+	}
+	f.call(t, "root", "mission_post", "p2", map[string]any{"topic": "shared", "body": "thanks"})
+	if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.wakeups(t, member, "sub"); len(got) != 1 {
+		t.Fatalf("outside wake-ups: %v", got)
+	}
+
+	// The receiver's own handoff joins as an outside member: it counts
+	// toward the mission's limits but stays off the owner's timeline.
+	if text := f.partnerCall(t, member, "handoff", "sub-topics", map[string]any{"agent": "partner-two", "task": "x", "share_topics": []string{"shared"}}); !strings.Contains(text, "share_topics only works") {
+		t.Fatalf("an outside member shared topics: %s", text)
+	}
+	sub := handoffID(t, f.partnerCall(t, member, "handoff", "sub-handoff", map[string]any{"agent": "partner-two", "task": "Check clause 4"}), "pending")
+	f.deliverHandoff(t, 1)
+	partnerTwo := keyCaller(partnerAccount)
+	partnerTwo.AppID = partnerTwoApp
+	token, code := f.issueAs(t, partnerTwo, api.CreateAgentCallbackRequest{EndpointID: partnerTwoEndpoint, ThreadID: "handoff-" + sub})
+	if code != 201 {
+		t.Fatalf("partner-two grant: %d", code)
+	}
+	inv := invocation(token, "handoff-"+sub, "deep-view", map[string]any{})
+	inv["operation"] = "gregale_get_mission"
+	if code := f.invokeAs(t, inv, &partnerTwo); code != 200 {
+		t.Fatalf("partner-two get_mission: %d", code)
+	}
+	if deep := resultText(t, f.inbox.messages[len(f.inbox.messages)-1]); !strings.Contains(deep, `"outside":true`) || !strings.Contains(deep, `"depth":2`) {
+		t.Fatalf("partner-two view: %s", deep)
+	}
+	kinds := f.timeline(t, "root")
+	if strings.Join(kinds, ",") != "started,handoff_offered:other_account,handoff_accepted" {
+		t.Fatalf("owner timeline: %v", kinds)
+	}
+	var count struct {
+		Handoffs    int `json:"handoffs"`
+		LiveThreads int `json:"live_threads"`
+	}
+	if text := f.call(t, "root", "get_mission", "counts", map[string]any{}); json.Unmarshal([]byte(text), &count) != nil || count.Handoffs != 2 || count.LiveThreads != 3 {
+		t.Fatalf("hidden work not counted: %s", text)
+	}
+
+	// Revoking the allowance cancels the handoff and ends topic access.
+	if _, err := f.store.RevokeAllowance(ctx, org, allowance.ID, f.now); err != nil {
+		t.Fatal(err)
+	}
+	if text := f.call(t, "root", "get_handoff", "revoked", map[string]string{"handoff_id": hid}); !strings.Contains(text, `"state":"cancelled"`) {
+		t.Fatalf("after revoke: %s", text)
+	}
+	if text := f.partnerCall(t, member, "mission_read", "after-revoke", map[string]any{"topic": "shared"}); !strings.Contains(text, "only the mission topics") {
+		t.Fatalf("read after revoke: %s", text)
+	}
+	f.call(t, "root", "mission_post", "p3", map[string]any{"topic": "shared", "body": "anyone?"})
+	if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.wakeups(t, member, "sub"); len(got) != 1 {
+		t.Fatalf("woken after revoke: %v", got)
 	}
 }

@@ -240,6 +240,7 @@ type AgentHandoff struct {
 	ListingID          pgtype.UUID
 	AllowanceID        pgtype.UUID
 	Holds              []string
+	ShareTopics        []string
 }
 
 type AgentHumanInput struct {
@@ -373,6 +374,7 @@ type AgentMissionEvent struct {
 	PeerApp   string
 	Reason    string
 	Ref       string
+	Outside   bool
 }
 
 type AgentMissionPost struct {
@@ -415,6 +417,8 @@ type AgentMissionThread struct {
 	HandoffID  pgtype.UUID
 	WorkID     pgtype.UUID
 	JoinedAt   pgtype.Timestamptz
+	Outside    bool
+	MemberRef  pgtype.UUID
 }
 
 type AgentMissionTopic struct {

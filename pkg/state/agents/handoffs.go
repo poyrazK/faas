@@ -54,6 +54,9 @@ type Handoff struct {
 	// (§3); Holds are the approvals it still waits for.
 	OtherAccount bool
 	Holds        []string
+	// ShareTopics are the mission's "members" topics the receiving
+	// outside member may use (slice 3b).
+	ShareTopics []string
 }
 
 type HandoffOffer struct {
@@ -68,6 +71,9 @@ type HandoffOffer struct {
 	// account's listed agent (the agent_cross_account flag).
 	Skill        string
 	CrossAccount bool
+	// ShareTopics names mission topics to share with a receiving thread in
+	// another account.
+	ShareTopics []string
 }
 
 func handoffRow(r sqlc.AgentHandoff) Handoff {
@@ -76,7 +82,7 @@ func handoffRow(r sqlc.AgentHandoff) Handoff {
 		CreatedAt: r.CreatedAt.Time.UTC(), ExpiresAt: r.ExpiresAt.Time.UTC(),
 		AcceptedAt: r.AcceptedAt.Time.UTC(), FinishedAt: r.FinishedAt.Time.UTC(),
 		ResultSchema: r.ResultSchema, RequiredArtifacts: r.RequiredArtifacts,
-		OtherAccount: r.RecipientAccountID.Valid, Holds: nonNil(r.Holds),
+		OtherAccount: r.RecipientAccountID.Valid, Holds: nonNil(r.Holds), ShareTopics: nonNil(r.ShareTopics),
 	}
 	h.Sender = HandoffParty{App: r.SenderApp, CallID: r.SenderCall, IssuedAt: r.SenderIssuedAt.Time.UTC(),
 		EventOwner: EventOwner{AccountID: r.AccountID.String(), EndpointID: r.SenderEndpoint.String(), ThreadID: r.SenderThread,
@@ -169,6 +175,9 @@ func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, n
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Handoff{}, err
 	}
+	if len(in.ShareTopics) > 0 && (!inMission || member.Outside || !cross.listing.Valid) {
+		return Handoff{}, ErrShareTopics
+	}
 	if inMission {
 		if err := s.admitMissionHandoff(ctx, tx, member, route, in.Agent, now); err != nil {
 			return Handoff{}, err
@@ -185,22 +194,22 @@ func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, n
 		RecipientAppID: route.RecipientID, RecipientApp: in.Agent, RecipientEndpoint: route.RecipientEndpoint, RequestBody: request,
 		CreatedAt: eventTime(now), ExpiresAt: eventTime(now.Add(in.Lifetime)),
 		ResultSchema: in.Contract.ResultSchema, RequiredArtifacts: nonNil(in.Contract.Publications),
-		RecipientAccountID: cross.account, ListingID: cross.listing, AllowanceID: cross.allowance, Holds: nonNil(cross.holds)})
+		RecipientAccountID: cross.account, ListingID: cross.listing, AllowanceID: cross.allowance, Holds: nonNil(cross.holds),
+		ShareTopics: nonNil(in.ShareTopics)})
 	if err != nil {
 		return Handoff{}, err
 	}
-	switch {
-	case inMission && cross.listing.Valid:
-		// A thread in another account does not join the mission
-		// (slice 3b); the handoff counts as one offered node.
-		err = s.q.InsertAgentMissionEvent(ctx, tx, sqlc.InsertAgentMissionEventParams{MissionID: member.MissionID, At: eventTime(now),
-			Kind: "handoff_offered", App: route.SenderApp, ThreadID: member.ThreadID, Depth: member.Depth, HandoffID: r.ID,
-			PeerApp: in.Agent, Reason: "other_account"})
-	case inMission:
-		err = s.joinMission(ctx, tx, member, r, now)
-	}
-	if err != nil {
-		return Handoff{}, err
+	if inMission {
+		if err = s.joinMission(ctx, tx, member, r, now); err != nil {
+			return Handoff{}, err
+		}
+		// Shared topics are "members" topics, created now so the outside
+		// member's access does not depend on who posts first.
+		for _, topic := range in.ShareTopics {
+			if _, err := s.ensureTopic(ctx, tx, member.MissionID, topic, TopicMembers, now); err != nil {
+				return Handoff{}, err
+			}
+		}
 	}
 	return s.openHandoff(ctx, r, handoffRow(r))
 }

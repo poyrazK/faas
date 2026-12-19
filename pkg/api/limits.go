@@ -14033,6 +14033,9 @@ const (
 	AgentListingMaxAccounts       = 100
 	AgentListingDefaultConcurrent = 4
 	AgentListingMaxConcurrent     = 64
+	// A mission handoff to another account shares at most this many
+	// "members" topics with the receiving thread (slice 3b, §4).
+	AgentHandoffShareTopicsMax = 8
 
 	// Agent cards and the directory (ADR-20261218143724 §2, slice 2). A card
 	// is declared under agent.card in gregale.yaml and served from the app's

@@ -64,7 +64,10 @@ func (s *Store) ReserveMissionWork(ctx context.Context, w MissionWork, now time.
 			return err
 		}
 		member, err := s.q.AgentMissionThread(ctx, tx, sqlc.AgentMissionThreadParams{EndpointID: eventID(o.EndpointID), ThreadID: o.ThreadID})
-		if errors.Is(err, pgx.ErrNoRows) {
+		// Slice 3b: an outside member's jobs, runs and sandboxes are its
+		// own account's work, billed and cancelled there; only its handoffs
+		// count toward the mission.
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && member.Outside {
 			return nil
 		}
 		if err != nil {

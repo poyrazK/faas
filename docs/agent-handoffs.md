@@ -206,6 +206,9 @@ What differs from a handoff inside one account:
   `cancelled`.
 - `required_artifacts` and `files` cannot be used: no files cross
   accounts yet. Results are text or JSON only.
+- From a mission thread, the receiving thread joins the mission as an
+  outside member and `share_topics` lets it use named channel topics. See
+  [Agents in other accounts](agent-missions.md#agents-in-other-accounts).
 - Revoking the listing (`gregale agent listing revoke`) or the allowance
   (`gregale agent allowance revoke`) cancels open offers the next time
   either side reads them. The receiving thread then loses access.

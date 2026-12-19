@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -105,6 +106,8 @@ type handoffStatus struct {
 	// (this organization) or "receiver" (the receiving account).
 	OtherAccount     bool     `json:"other_account,omitempty"`
 	AwaitingApproval []string `json:"awaiting_approval,omitempty"`
+	// ShareTopics are the mission topics the receiving thread may use.
+	ShareTopics []string `json:"share_topics,omitempty"`
 	handoffTask
 	handoffContract
 	handoffOutcome
@@ -114,7 +117,8 @@ type handoffStatus struct {
 // byte, even after a later transition. A fresh get always reads live state.
 func handoffBody(r agentstore.Handoff, op string) ([]byte, error) {
 	out := handoffStatus{ID: r.ID, State: r.State, From: r.Sender.App, Agent: r.Recipient.App, CreatedAt: r.CreatedAt,
-		ExpiresAt: r.ExpiresAt, AcceptedAt: r.AcceptedAt, FinishedAt: r.FinishedAt, Untrusted: true, OtherAccount: r.OtherAccount}
+		ExpiresAt: r.ExpiresAt, AcceptedAt: r.AcceptedAt, FinishedAt: r.FinishedAt, Untrusted: true, OtherAccount: r.OtherAccount,
+		ShareTopics: r.ShareTopics}
 	if r.State == agentstore.HandoffPending && op != toolHandoff {
 		out.AwaitingApproval = r.Holds
 	}
@@ -160,6 +164,7 @@ func parseHandoffOffer(inv rapInvocation, actor agentstore.HandoffParty, skill *
 		ExpiresIn string          `json:"expires_in"`
 		Schema    json.RawMessage `json:"result_schema"`
 		Files     []string        `json:"required_artifacts"`
+		Topics    []string        `json:"share_topics"`
 		handoffTask
 	}
 	if !eventArgs(inv.Arguments, &args) || !api.ValidAppSlug(args.Agent) || strings.TrimSpace(args.Task) == "" {
@@ -173,6 +178,14 @@ func parseHandoffOffer(inv rapInvocation, actor agentstore.HandoffParty, skill *
 			return agentstore.HandoffOffer{}, fmt.Errorf("%w: expires_in must be whole seconds from 1s to 24h", errHandoffArgs)
 		}
 	}
+	if len(args.Topics) > api.AgentHandoffShareTopicsMax {
+		return agentstore.HandoffOffer{}, fmt.Errorf("%w: share_topics names at most %d topics", errHandoffArgs, api.AgentHandoffShareTopicsMax)
+	}
+	for i, t := range args.Topics {
+		if !agentstore.ValidTopic(t) || slices.Contains(args.Topics[:i], t) {
+			return agentstore.HandoffOffer{}, fmt.Errorf("%w: share_topics must be distinct topic names matching [a-z0-9-]{1,48}", errHandoffArgs)
+		}
+	}
 	if string(args.Schema) == "null" {
 		args.Schema = nil
 	}
@@ -182,7 +195,7 @@ func parseHandoffOffer(inv rapInvocation, actor agentstore.HandoffParty, skill *
 	}
 	body, err := handoffContent(args.handoffTask)
 	return agentstore.HandoffOffer{Sender: actor, Agent: args.Agent, Request: body, Lifetime: ttl, Contract: contract,
-		Skill: args.Skill, CrossAccount: crossAccount}, err
+		Skill: args.Skill, CrossAccount: crossAccount, ShareTopics: args.Topics}, err
 }
 
 func parseHandoffAction(inv rapInvocation, actor agentstore.HandoffParty) (agentstore.HandoffAction, error) {
@@ -355,7 +368,7 @@ func (h *Handler) handoffError(ctx context.Context, g CallbackToken, inv rapInvo
 	case errors.Is(err, agentstore.ErrHandoffConflict):
 		return h.answerTool(ctx, g, inv, "Handoff state or call ID conflict. Check gregale_get_handoff with a new call ID.")
 	case errors.Is(err, errHandoffArgs), errors.As(err, &limit), errors.Is(err, agentstore.ErrListingSkill),
-		errors.Is(err, agentstore.ErrCrossAccountFiles):
+		errors.Is(err, agentstore.ErrCrossAccountFiles), errors.Is(err, agentstore.ErrShareTopics), errors.Is(err, agentstore.ErrTopicAudience):
 		return h.answerTool(ctx, g, inv, err.Error())
 	default:
 		return h.problem(caller.Account, inv.Operation, err)

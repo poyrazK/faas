@@ -1,9 +1,9 @@
 package agents
 
-// ADR-20261218143724 slice 4: the mission channel. Any thread of an open
-// mission can post to, read and subscribe to its topics. Outside members
-// (slice 3) are limited to shared "members" topics; until slice 3 every
-// member thread is in the mission's own account and organization.
+// ADR-20261218143724 slice 4: the mission channel. Any thread of the
+// mission's own organization can post to, read and subscribe to its
+// topics. An outside member (slice 3b) is limited to the "members" topics
+// its own handoff shares with it, while that handoff is open.
 import (
 	"bytes"
 	"context"
@@ -42,8 +42,8 @@ func ValidTopic(name string) bool { return topicName.MatchString(name) }
 type MissionPost struct {
 	Seq       int64           `json:"seq"`
 	Topic     string          `json:"topic"`
-	App       string          `json:"app"`
-	Thread    string          `json:"thread_id"`
+	App       string          `json:"app,omitempty"`
+	Thread    string          `json:"thread_id,omitempty"`
 	Body      json.RawMessage `json:"body"`
 	Artifacts []string        `json:"artifacts,omitempty"`
 	At        time.Time       `json:"at"`
@@ -71,6 +71,50 @@ type MissionWakeup struct {
 func postRow(r sqlc.AgentMissionPost) MissionPost {
 	return MissionPost{Seq: r.Seq, Topic: r.Topic, App: r.App, Thread: r.ThreadID, Body: r.Body,
 		Artifacts: r.Artifacts, At: r.CreatedAt.Time.UTC()}
+}
+
+// outsideScope reports whether the calling thread is an outside member
+// and, if so, the topics it may use now. Access is rechecked on every
+// call: it ends when the sharing handoff finishes or its listing or
+// allowance is revoked.
+func (s *Store) outsideScope(ctx context.Context, o EventOwner, now time.Time) (bool, []string, error) {
+	t, err := s.q.AgentMissionThread(ctx, s.pool, sqlc.AgentMissionThreadParams{EndpointID: eventID(o.EndpointID), ThreadID: o.ThreadID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil, ErrNotFound
+	}
+	if err != nil || !t.Outside {
+		return false, nil, err
+	}
+	if !t.HandoffID.Valid {
+		return true, []string{}, nil
+	}
+	h, err := s.Handoff(ctx, o, t.HandoffID.String(), now)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return true, []string{}, nil
+	case err != nil:
+		return true, nil, err
+	case !h.OtherAccount || !h.FinishedAt.IsZero():
+		return true, []string{}, nil
+	}
+	return true, nonNil(h.ShareTopics), nil
+}
+
+func checkTopicAccess(outside bool, topics []string, topic, audience string) error {
+	if outside && (!slices.Contains(topics, topic) || audience != "" && audience != TopicMembers) {
+		return ErrTopicAccess
+	}
+	return nil
+}
+
+// MissionWakeupAllowed reports whether a subscribed thread may still be
+// woken on its topic.
+func (s *Store) MissionWakeupAllowed(ctx context.Context, w MissionWakeup, now time.Time) (bool, error) {
+	outside, topics, err := s.outsideScope(ctx, w.Owner, now)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && checkTopicAccess(outside, topics, w.Topic, "") == nil, err
 }
 
 // openMemberMission locks the calling thread's open mission.
@@ -113,7 +157,14 @@ func (s *Store) ensureTopic(ctx context.Context, tx pgx.Tx, mission pgtype.UUID,
 func (s *Store) PostToMission(ctx context.Context, in MissionPostIn, now time.Time) (MissionPost, error) {
 	o := in.Owner
 	var out MissionPost
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	outside, topics, err := s.outsideScope(ctx, o, now)
+	if err != nil {
+		return out, err
+	}
+	if err := checkTopicAccess(outside, topics, in.Topic, in.Audience); err != nil {
+		return out, err
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		t, m, err := s.openMemberMission(ctx, tx, o, now)
 		if err != nil {
 			return err
@@ -142,6 +193,9 @@ func (s *Store) PostToMission(ctx context.Context, in MissionPostIn, now time.Ti
 		out = postRow(r)
 		return err
 	})
+	if outside {
+		out.App, out.Thread = "", ""
+	}
 	return out, err
 }
 
@@ -157,7 +211,9 @@ func jsonEqual(a, b []byte) bool {
 
 // MissionPosts pages a mission's posts after a sequence number, on one
 // topic or all. Reads are allowed after the mission closes.
-func (s *Store) MissionPosts(ctx context.Context, o EventOwner, topic string, after int64, limit int) ([]MissionPost, error) {
+// An outside member reads only its shared topics, without the posting
+// app and thread: it never learns who else is in the mission.
+func (s *Store) MissionPosts(ctx context.Context, o EventOwner, topic string, after int64, limit int, now time.Time) ([]MissionPost, error) {
 	t, err := s.q.AgentMissionThread(ctx, s.pool, sqlc.AgentMissionThreadParams{EndpointID: eventID(o.EndpointID), ThreadID: o.ThreadID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -165,11 +221,30 @@ func (s *Store) MissionPosts(ctx context.Context, o EventOwner, topic string, af
 	if err != nil {
 		return nil, err
 	}
-	return s.missionPosts(ctx, t.MissionID, topic, after, limit)
+	outside, topics, err := s.outsideScope(ctx, o, now)
+	if err != nil {
+		return nil, err
+	}
+	if topic != "" {
+		if err := checkTopicAccess(outside, topics, topic, ""); err != nil {
+			return nil, err
+		}
+	}
+	if !outside {
+		topics = nil
+	}
+	out, err := s.missionPosts(ctx, t.MissionID, topic, topics, after, limit)
+	if outside {
+		for i := range out {
+			out[i].App, out[i].Thread = "", ""
+		}
+	}
+	return out, err
 }
 
-func (s *Store) missionPosts(ctx context.Context, mission pgtype.UUID, topic string, after int64, limit int) ([]MissionPost, error) {
-	rows, err := s.q.AgentMissionPosts(ctx, s.pool, sqlc.AgentMissionPostsParams{MissionID: mission, Topic: topic, AfterSeq: after, MaxRows: int32(limit)})
+func (s *Store) missionPosts(ctx context.Context, mission pgtype.UUID, topic string, topics []string, after int64, limit int) ([]MissionPost, error) {
+	rows, err := s.q.AgentMissionPosts(ctx, s.pool, sqlc.AgentMissionPostsParams{MissionID: mission, Topic: topic, AfterSeq: after,
+		Topics: topics, MaxRows: int32(limit)})
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +259,14 @@ func (s *Store) missionPosts(ctx context.Context, mission pgtype.UUID, topic str
 // other threads, starting after the topic's latest post.
 func (s *Store) SubscribeMission(ctx context.Context, o EventOwner, issuedAt time.Time, callID, topic, audience string, now time.Time) (int64, error) {
 	var last int64
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	outside, topics, err := s.outsideScope(ctx, o, now)
+	if err != nil {
+		return 0, err
+	}
+	if err := checkTopicAccess(outside, topics, topic, audience); err != nil {
+		return 0, err
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		_, m, err := s.openMemberMission(ctx, tx, o, now)
 		if err != nil {
 			return err
@@ -236,5 +318,5 @@ func (s *Store) AccountMissionPosts(ctx context.Context, accountID, id, topic st
 	if err != nil {
 		return nil, err
 	}
-	return s.missionPosts(ctx, m.ID, topic, after, limit)
+	return s.missionPosts(ctx, m.ID, topic, nil, after, limit)
 }

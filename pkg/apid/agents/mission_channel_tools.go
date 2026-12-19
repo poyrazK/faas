@@ -24,7 +24,8 @@ const (
 
 type missionChannelStore interface {
 	PostToMission(context.Context, agentstore.MissionPostIn, time.Time) (agentstore.MissionPost, error)
-	MissionPosts(context.Context, agentstore.EventOwner, string, int64, int) ([]agentstore.MissionPost, error)
+	MissionPosts(context.Context, agentstore.EventOwner, string, int64, int, time.Time) ([]agentstore.MissionPost, error)
+	MissionWakeupAllowed(context.Context, agentstore.MissionWakeup, time.Time) (bool, error)
 	SubscribeMission(context.Context, agentstore.EventOwner, time.Time, string, string, string, time.Time) (int64, error)
 	ClaimMissionWakeups(context.Context, time.Time, int32) ([]agentstore.MissionWakeup, error)
 	MarkMissionWakeup(context.Context, agentstore.MissionWakeup, bool, time.Time) error
@@ -168,7 +169,7 @@ func (h *Handler) missionRead(ctx context.Context, g CallbackToken, inv rapInvoc
 	if args.Limit == 0 {
 		args.Limit = api.AgentMissionPostsPageSize
 	}
-	posts, err := store.MissionPosts(ctx, owner, args.Topic, args.After, args.Limit+1)
+	posts, err := store.MissionPosts(ctx, owner, args.Topic, args.After, args.Limit+1, h.now())
 	if err != nil {
 		return h.channelError(ctx, g, inv, caller, err)
 	}
@@ -202,7 +203,7 @@ func (h *Handler) channelError(ctx context.Context, g CallbackToken, inv rapInvo
 	case errors.Is(err, agentstore.ErrNotFound):
 		return h.answerTool(ctx, g, inv, "This thread is not in a mission")
 	case errors.Is(err, agentstore.ErrMissionClosed), errors.Is(err, agentstore.ErrTopicAudience),
-		errors.Is(err, agentstore.ErrMissionPostConflict), errors.As(err, &limit):
+		errors.Is(err, agentstore.ErrMissionPostConflict), errors.Is(err, agentstore.ErrTopicAccess), errors.As(err, &limit):
 		return h.answerTool(ctx, g, inv, err.Error())
 	default:
 		return h.problem(caller.Account, inv.Operation, err)
@@ -232,8 +233,15 @@ func (h *Handler) deliverMissionWakeups(ctx context.Context) error {
 	}
 	var failures []error
 	for _, w := range due {
+		// An outside member loses a topic when its handoff ends or its
+		// listing or allowance is revoked.
+		allowed, err := store.MissionWakeupAllowed(ctx, w, h.now())
+		if err != nil {
+			failures = append(failures, fmt.Errorf("mission wake-up %s/%s: %w", w.MissionID, w.Topic, err))
+			continue
+		}
 		g, err := h.liveToolOwner(ctx, w.Owner, w.IssuedAt)
-		if errors.Is(err, agentstore.ErrNotFound) {
+		if !allowed || errors.Is(err, agentstore.ErrNotFound) {
 			err = store.MarkMissionWakeup(ctx, w, true, h.now())
 		} else if err == nil {
 			body, _ := json.Marshal(map[string]any{"type": "mission_post", "topic": w.Topic, "seq": w.Seq})

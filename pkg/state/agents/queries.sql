@@ -3599,11 +3599,12 @@ SELECT count(*)::integer FROM agent_handoffs WHERE account_id = $1 AND created_a
 INSERT INTO agent_handoffs (account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call,
  sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint,
  request_body, created_at, expires_at, next_attempt_at, result_schema, required_artifacts,
- recipient_account_id, listing_id, allowance_id, holds)
+ recipient_account_id, listing_id, allowance_id, holds, share_topics)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
  CASE WHEN cardinality(sqlc.arg(holds)::text[]) = 0 THEN $16::timestamptz END,
  sqlc.narg(result_schema),sqlc.arg(required_artifacts)::text[],
- sqlc.narg(recipient_account_id),sqlc.narg(listing_id),sqlc.narg(allowance_id),sqlc.arg(holds)::text[])
+ sqlc.narg(recipient_account_id),sqlc.narg(listing_id),sqlc.narg(allowance_id),sqlc.arg(holds)::text[],
+ sqlc.arg(share_topics)::text[])
 RETURNING *;
 
 -- name: AgentHandoffByCall :one
@@ -4302,21 +4303,21 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 RETURNING *;
 
 -- name: InsertAgentMissionThread :exec
-INSERT INTO agent_mission_threads (endpoint_id, thread_id, mission_id, app_id, depth, lineage, handoff_id, work_id, joined_at)
+INSERT INTO agent_mission_threads (endpoint_id, thread_id, mission_id, app_id, depth, lineage, handoff_id, work_id, joined_at, outside)
 VALUES (sqlc.arg(endpoint_id), sqlc.arg(thread_id), sqlc.arg(mission_id), sqlc.arg(app_id), sqlc.arg(depth),
- sqlc.arg(lineage)::uuid[], sqlc.narg(handoff_id), sqlc.narg(work_id), sqlc.arg(joined_at));
+ sqlc.arg(lineage)::uuid[], sqlc.narg(handoff_id), sqlc.narg(work_id), sqlc.arg(joined_at), sqlc.arg(outside));
 
 -- name: InsertAgentMissionEvent :exec
-INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason, ref)
+INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason, ref, outside)
 VALUES (sqlc.arg(mission_id), sqlc.arg(at), sqlc.arg(kind), sqlc.arg(app), sqlc.arg(thread_id), sqlc.arg(depth),
- sqlc.narg(handoff_id), sqlc.arg(peer_app), sqlc.arg(reason), sqlc.arg(ref));
+ sqlc.narg(handoff_id), sqlc.arg(peer_app), sqlc.arg(reason), sqlc.arg(ref), sqlc.arg(outside));
 
 -- name: InsertAgentMissionRefusal :exec
 -- A looping agent can retry a refused handoff forever. Stop recording
 -- refusals once the mission's timeline is full.
-INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, peer_app, reason)
+INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, peer_app, reason, outside)
 SELECT sqlc.arg(mission_id), sqlc.arg(at), 'refused', sqlc.arg(app), sqlc.arg(thread_id), sqlc.arg(depth),
- sqlc.arg(peer_app), sqlc.arg(reason)
+ sqlc.arg(peer_app), sqlc.arg(reason), sqlc.arg(outside)
  WHERE (SELECT count(*) FROM agent_mission_events e WHERE e.mission_id = sqlc.arg(mission_id)) < sqlc.arg(max_events)::integer;
 
 -- name: AgentMissionThread :one
@@ -4359,13 +4360,17 @@ DELETE FROM agent_missions WHERE id IN (
  SELECT m.id FROM agent_missions m WHERE m.finished_at <= sqlc.arg(cutoff)::timestamptz ORDER BY m.finished_at LIMIT 200);
 
 -- name: AgentMissionEvents :many
-SELECT * FROM agent_mission_events WHERE mission_id = sqlc.arg(mission_id) AND id > sqlc.arg(after_id)
+-- Events of an outside member's own sub-work stay off the owner's timeline.
+SELECT * FROM agent_mission_events WHERE mission_id = sqlc.arg(mission_id) AND id > sqlc.arg(after_id) AND NOT outside
  ORDER BY id LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: InsertAgentMissionHandoffEvent :exec
 -- Record a handoff transition when the handoff created a mission thread.
-INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason)
-SELECT t.mission_id, sqlc.arg(at), sqlc.arg(kind), h.sender_app, t.thread_id, t.depth, h.id, h.recipient_app, sqlc.arg(reason)
+-- The handoff to another account is one visible node; handoffs between
+-- that account's own threads are hidden from the owner.
+INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason, outside)
+SELECT t.mission_id, sqlc.arg(at), sqlc.arg(kind), h.sender_app, t.thread_id, t.depth, h.id, h.recipient_app, sqlc.arg(reason),
+ t.outside AND h.listing_id IS NULL
  FROM agent_handoffs h JOIN agent_mission_threads t ON t.handoff_id = h.id
  WHERE h.id = sqlc.arg(handoff_id);
 
@@ -4605,8 +4610,10 @@ SELECT sqlc.arg(mission_id), seq.posts, sqlc.arg(topic), coalesce((SELECT a.slug
 RETURNING *;
 
 -- name: AgentMissionPosts :many
+-- topics, when set, limits an outside member to the topics shared with it.
 SELECT * FROM agent_mission_posts WHERE mission_id = sqlc.arg(mission_id)
  AND (sqlc.arg(topic)::text = '' OR topic = sqlc.arg(topic)) AND seq > sqlc.arg(after_seq)
+ AND (sqlc.narg(topics)::text[] IS NULL OR topic = ANY(sqlc.narg(topics)::text[]))
  ORDER BY seq LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: AgentMissionTopics :many

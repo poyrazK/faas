@@ -99,7 +99,19 @@ type missionBody struct {
 	AITag       string            `json:"ai_tag"`
 }
 
+// outsideMissionBody is what an outside member (slice 3b) sees: an opaque
+// per-member reference, never the mission ID, title, limits or costs.
+type outsideMissionBody struct {
+	Ref     string `json:"mission_ref"`
+	State   string `json:"state"`
+	Depth   int    `json:"depth"`
+	Outside bool   `json:"outside"`
+}
+
 func missionJSON(v agentstore.MissionView) ([]byte, error) {
+	if v.Outside {
+		return json.Marshal(outsideMissionBody{Ref: v.Ref, State: v.State, Depth: v.Depth, Outside: true})
+	}
 	l := v.Limits
 	return json.Marshal(missionBody{ID: v.ID, Title: v.Title, State: v.State, RootApp: v.RootApp, Root: v.Root, Depth: v.Depth,
 		Limits:      missionLimitsBody{MaxDepth: l.MaxDepth, MaxThreads: l.MaxThreads, MaxHandoffs: l.MaxHandoffs, MaxJobs: l.MaxJobs, AllowRevisits: l.AllowRevisits},

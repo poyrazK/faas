@@ -50,6 +50,7 @@ type MissionRefusal struct {
 	thread  string
 	depth   int32
 	peer    string
+	outside bool
 }
 
 func (e *MissionRefusal) Error() string {
@@ -93,12 +94,15 @@ type Mission struct {
 	BudgetReached                bool
 }
 
-// MissionView is a mission as one member thread sees it.
+// MissionView is a mission as one member thread sees it. An outside
+// member (slice 3b) sees only Ref, State and Depth.
 type MissionView struct {
 	Mission
 	Depth                       int
 	Root                        bool
 	LiveThreads, Handoffs, Jobs int
+	Outside                     bool
+	Ref                         string
 }
 
 // MissionEvent is one timeline entry.
@@ -214,7 +218,7 @@ func rootMatches(m sqlc.AgentMission, o EventOwner) bool {
 }
 
 func (s *Store) missionView(ctx context.Context, db sqlc.DBTX, m sqlc.AgentMission, t sqlc.AgentMissionThread, now time.Time) (MissionView, error) {
-	v := MissionView{Mission: missionRow(m, now), Depth: int(t.Depth), Root: t.Depth == 0}
+	v := MissionView{Mission: missionRow(m, now), Depth: int(t.Depth), Root: t.Depth == 0, Outside: t.Outside, Ref: t.MemberRef.String()}
 	c, err := s.q.AgentMissionCounts(ctx, db, sqlc.AgentMissionCountsParams{MissionID: m.ID, AsOf: eventTime(now), RecentSince: eventTime(now)})
 	if err != nil {
 		return MissionView{}, err
@@ -408,9 +412,11 @@ func (s *Store) admitMissionHandoff(ctx context.Context, tx pgx.Tx, member sqlc.
 	}
 	refuse := func(code, limit string, max, observed int) error {
 		return &MissionRefusal{Code: code, Limit: limit, Max: max, Observed: observed,
-			mission: m.ID, app: route.SenderApp, thread: member.ThreadID, depth: member.Depth, peer: recipient}
+			mission: m.ID, app: route.SenderApp, thread: member.ThreadID, depth: member.Depth, peer: recipient, outside: member.Outside}
 	}
-	if m.BudgetReachedAt.Valid {
+	// An outside member's own handoffs are paid by its account, so the
+	// owner's budget does not stop them; depth, loops and counts still do.
+	if m.BudgetReachedAt.Valid && !member.Outside {
 		return refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(m.SpentMillicents/api.MillicentsPerCent))
 	}
 	if depth := int(member.Depth) + 1; depth > int(m.MaxDepth) {
@@ -436,15 +442,22 @@ func (s *Store) admitMissionHandoff(ctx context.Context, tx pgx.Tx, member sqlc.
 }
 
 // joinMission adds the handoff's receiving thread to the sender's mission.
+// A thread in another account, or started by one, joins as an outside
+// member (slice 3b).
 func (s *Store) joinMission(ctx context.Context, tx pgx.Tx, member sqlc.AgentMissionThread, r sqlc.AgentHandoff, now time.Time) error {
 	lineage := append(slices.Clone(member.Lineage), member.AppID)
+	cross := r.ListingID.Valid
 	if err := s.q.InsertAgentMissionThread(ctx, tx, sqlc.InsertAgentMissionThreadParams{EndpointID: r.RecipientEndpoint,
 		ThreadID: "handoff-" + r.ID.String(), MissionID: member.MissionID, AppID: r.RecipientAppID, Depth: member.Depth + 1,
-		Lineage: lineage, HandoffID: r.ID, JoinedAt: eventTime(now)}); err != nil {
+		Lineage: lineage, HandoffID: r.ID, JoinedAt: eventTime(now), Outside: member.Outside || cross}); err != nil {
 		return err
 	}
+	reason := ""
+	if cross {
+		reason = "other_account"
+	}
 	return s.q.InsertAgentMissionHandoffEvent(ctx, tx, sqlc.InsertAgentMissionHandoffEventParams{At: eventTime(now),
-		Kind: "handoff_offered", HandoffID: r.ID})
+		Kind: "handoff_offered", HandoffID: r.ID, Reason: reason})
 }
 
 // recordRefusal keeps a refused handoff on the timeline. It runs after the
@@ -452,5 +465,6 @@ func (s *Store) joinMission(ctx context.Context, tx pgx.Tx, member sqlc.AgentMis
 // what the agent must see.
 func (s *Store) recordRefusal(ctx context.Context, e *MissionRefusal, now time.Time) {
 	_ = s.q.InsertAgentMissionRefusal(ctx, s.pool, sqlc.InsertAgentMissionRefusalParams{MissionID: e.mission, At: eventTime(now),
-		App: e.app, ThreadID: e.thread, Depth: e.depth, PeerApp: e.peer, Reason: e.Code, MaxEvents: api.AgentMissionEventsMax})
+		App: e.app, ThreadID: e.thread, Depth: e.depth, PeerApp: e.peer, Reason: e.Code, MaxEvents: api.AgentMissionEventsMax,
+		Outside: e.outside})
 }

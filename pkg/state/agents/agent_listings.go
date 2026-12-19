@@ -33,8 +33,13 @@ var (
 	// ErrListingSkill is a handoff to a skill the listing does not offer.
 	ErrListingSkill = errors.New("the listing does not offer this skill to other accounts")
 	// ErrCrossAccountFiles refuses required files across accounts until
-	// files can be shared across accounts (slice 3b).
+	// files can be shared across accounts.
 	ErrCrossAccountFiles = errors.New("handoffs to another account cannot require files yet; ask for a result only")
+	// ErrShareTopics refuses share_topics outside a mission handoff to
+	// another account, or from an outside member.
+	ErrShareTopics = errors.New("share_topics only works on a mission thread's handoff to another account; members of the mission's own organization already see every topic")
+	// ErrTopicAccess refuses an outside member a topic not shared with it.
+	ErrTopicAccess = errors.New("this thread can use only the mission topics its handoff shared with it")
 )
 
 type Listing struct {

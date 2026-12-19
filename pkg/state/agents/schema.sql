@@ -1035,6 +1035,7 @@ CREATE TABLE agent_handoffs (
     listing_id uuid,
     allowance_id uuid,
     holds text[] NOT NULL DEFAULT '{}',
+    share_topics text[] NOT NULL DEFAULT '{}',
     CHECK ((state IN ('completed','expired','cancelled','declined')) = (finished_at IS NOT NULL)),
     CHECK ((state IN ('completed','declined')) = (result_body IS NOT NULL)),
     CHECK ((accepted_at IS NOT NULL) = (recipient_issued_at IS NOT NULL AND recipient_call <> '')),
@@ -1352,6 +1353,8 @@ CREATE TABLE agent_mission_threads (
     handoff_id uuid,
     work_id uuid,
     joined_at timestamptz NOT NULL,
+    outside boolean NOT NULL DEFAULT false,
+    member_ref uuid NOT NULL DEFAULT gen_random_uuid(),
     PRIMARY KEY (endpoint_id, thread_id)
 );
 
@@ -1366,7 +1369,8 @@ CREATE TABLE agent_mission_events (
     handoff_id uuid,
     peer_app text NOT NULL DEFAULT '',
     reason text NOT NULL DEFAULT '',
-    ref text NOT NULL DEFAULT ''
+    ref text NOT NULL DEFAULT '',
+    outside boolean NOT NULL DEFAULT false
 );
 
 CREATE TABLE agent_mission_work (
