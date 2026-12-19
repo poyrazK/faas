@@ -67,7 +67,7 @@ func ErrPlanLimitSecretSyncs(l Limits, observed int) *Problem {
 	}
 	return NewProblem(http.StatusForbidden, CodePlanLimitSecretSyncs, "Secret sync limit reached", detail).
 		WithLimit(int64(l.SecretSyncCountMax), int64(observed)).
-		WithDocs(docsBase + "/secrets#sync-from-a-provider")
+		WithDocs(docsBase + "/secrets")
 }
 
 // SecretSyncTarget names where a sync writes. Slice 2 supports kind "app".

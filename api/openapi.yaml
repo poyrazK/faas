@@ -71883,7 +71883,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: ID of the sync.
+        description: ID of the sync to read or delete.
         schema: { type: string, format: uuid }
     get:
       tags: [secrets]
@@ -71892,7 +71892,7 @@ paths:
       description: The sync's status, last run and the keys it manages.
       responses:
         '200':
-          description: The sync.
+          description: The sync, its status and the keys it manages.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SecretSyncResponse' }
@@ -71915,7 +71915,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: ID of the sync.
+        description: ID of the sync to run.
         schema: { type: string, format: uuid }
     post:
       tags: [secrets]
@@ -71946,7 +71946,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: ID of the sync.
+        description: ID of the sync whose token to replace.
         schema: { type: string, format: uuid }
     put:
       tags: [secrets]
@@ -71960,7 +71960,7 @@ paths:
             schema: { $ref: '#/components/schemas/SetSecretSyncTokenRequest' }
       responses:
         '200':
-          description: The sync.
+          description: The sync with its new token saved.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SecretSyncResponse' }
@@ -71974,7 +71974,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: ID of the sync.
+        description: ID of the sync to detach a key from.
         schema: { type: string, format: uuid }
     post:
       tags: [secrets]
@@ -71988,7 +71988,7 @@ paths:
             schema: { $ref: '#/components/schemas/DetachSecretSyncKeyRequest' }
       responses:
         '200':
-          description: The sync.
+          description: The sync without the detached key.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SecretSyncResponse' }
@@ -147667,11 +147667,12 @@ components:
       required: [kind]
       properties:
         kind: { type: string, enum: [app] }
-        app: { type: string, description: The app's slug. }
+        app: { type: string, description: Slug of the app the sync writes to. }
         scope: { type: string, description: The secret scope; default when omitted. }
 
     CreateSecretSyncRequest:
       type: object
+      description: Creates a sync from a provider source into an app.
       required: [source, target, token]
       properties:
         source: { type: string, description: 'doppler:<project>/<config>', example: 'doppler:shop/prd' }
@@ -147685,17 +147686,20 @@ components:
 
     SetSecretSyncTokenRequest:
       type: object
+      description: Replaces a sync's provider token.
       required: [token]
       properties:
         token: { type: string }
 
     RunSecretSyncRequest:
       type: object
+      description: Options for running a sync now.
       properties:
         confirm_removals: { type: boolean, description: Apply a run held as paused_large_removal once. }
 
     DetachSecretSyncKeyRequest:
       type: object
+      description: Names the key a sync stops managing.
       required: [key]
       properties:
         key: { type: string }
@@ -147743,6 +147747,7 @@ components:
 
     SecretSyncResponse:
       type: object
+      description: One sync, and the plan of the run a create, dry run or run made.
       properties:
         sync: { $ref: '#/components/schemas/SecretSync' }
         plan: { $ref: '#/components/schemas/SecretSyncPlan' }
@@ -147750,6 +147755,7 @@ components:
 
     SecretSyncsResponse:
       type: object
+      description: The account's secret syncs.
       required: [syncs]
       properties:
         syncs: { type: array, items: { $ref: '#/components/schemas/SecretSync' } }
