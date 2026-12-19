@@ -11,10 +11,14 @@ import (
 
 type recoveryReportEvidence struct {
 	restoreDrillSummaryEvidence
-	source   Database
-	schedule *restoreDrillSchedule
-	alerts   api.ManagedPostgresRecoveryAlerts
-	backup   *api.ManagedPostgresRecoveryBackup
+	source           Database
+	schedule         *restoreDrillSchedule
+	alerts           api.ManagedPostgresRecoveryAlerts
+	backup           *api.ManagedPostgresRecoveryBackup
+	scheduled        restoreDrillSummaryEvidence
+	scheduleRevision string
+	scheduledErr     error
+	policyEnabledAt  time.Time
 }
 
 type portableBackupEvidenceKey struct{}
@@ -90,11 +94,30 @@ func (s *Service) readRecoveryEvidence(ctx context.Context, accountID, databaseI
 func assessRecoveryItem(recorded recoveryReportEvidence, at time.Time, maxAge time.Duration) api.ManagedPostgresRecoveryItem {
 	source := recorded.source
 	item := api.ManagedPostgresRecoveryItem{DatabaseID: source.ID, Name: source.Name, DatabaseState: string(source.State)}
-	evidence := assessRestoreDrillCheck(source.ID, at, maxAge, recorded.attempt, recorded.success, nil)
-	item.Evidence = &evidence
+	general := assessRestoreDrillCheck(source.ID, at, maxAge, recorded.attempt, recorded.success, nil)
+	item.Evidence = &general
+	evidence := general
 	item.PortableBackup = recorded.backup
 	item.AlertPolicy, item.Alerts = recorded.alerts.Policy, recorded.alerts.Alerts
+	if policy := item.AlertPolicy; policy != nil && policy.RequiresScheduledChecks() {
+		policyAge := time.Duration(policy.MaxAgeSeconds) * time.Second
+		evidence = assessScheduledRestoreDrillCheck(source.ID, at, min(maxAge, policyAge), recorded.scheduleRevision,
+			recorded.scheduled.attempt, recorded.scheduled.success, recorded.scheduledErr)
+		item.ScheduledEvidence = &evidence
+		if evidence.Status == "missing" && evidence.ScheduleRevision != "" && recorded.schedule != nil {
+			graceStart := recorded.policyEnabledAt
+			if recorded.schedule.revisionStartedAt.After(graceStart) {
+				graceStart = recorded.schedule.revisionStartedAt
+			}
+			if until := graceStart.Add(policyAge); at.Before(until) {
+				item.ScheduledGraceUntil = &until
+			}
+		}
+	}
 	item.Status, item.Code, item.NextAction = evidence.Status, evidence.Code, recoveryEvidenceNextAction(evidence.Status)
+	if evidence.RequireScheduledChecks && (evidence.Status == "missing" || evidence.Status == "stale" || evidence.Status == "unavailable") {
+		item.NextAction = "inspect_restore_drill_schedule"
+	}
 	item.NeedsAttention = !evidence.Passed
 	if schedule := recorded.schedule; schedule != nil {
 		item.Schedule = &api.ManagedPostgresRecoverySchedule{

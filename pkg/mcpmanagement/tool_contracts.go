@@ -201,7 +201,7 @@ func omitSchemaDefaults(value any) {
 }
 
 func toolSuccessSchema(name string, detailed bool) map[string]any {
-	if name == "gregale_verify_application_response" {
+	if name == applicationResponseTool {
 		return applicationResponseSchema()
 	}
 	if name == "gregale_get_tool_connection" {
@@ -584,14 +584,20 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 	case name == postgresRestoreDrillsTool:
 		required = []string{"source_database_id", "items"}
 		add("string", "source_database_id", "next_cursor")
-		props["items"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
+		props["items"] = map[string]any{"type": "array", "items": postgresRestoreDrillEvidenceSchema()}
 	case name == postgresRestoreDrillCheckTool:
 		required = []string{"source_database_id", "passed", "status", "code", "detail", "evaluated_at", "max_age_seconds"}
 		add("string", "source_database_id", "code", "detail")
-		add("boolean", "passed")
+		add("boolean", "passed", "require_scheduled_checks")
+		props["schedule_revision"] = map[string]any{"type": "string", "format": "uuid"}
+		props["expected_schedule_revision"] = map[string]any{"type": "string", "format": "uuid"}
+		props["observed_schedule_revision"] = map[string]any{"type": "string", "description": "Revision from the evidence read. Empty when the read identifies no schedule revision."}
+		props["run_now_command_args"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+		props["verify_command_args"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 		add("number", "max_age_seconds", "check_age_seconds", "last_success_age_seconds")
-		add("object", "latest_attempt", "last_success")
-		props["status"] = map[string]any{"type": "string", "enum": []string{"passed", "missing", "stale", "pending", "failed", "unavailable"}}
+		props["latest_attempt"] = postgresRestoreDrillEvidenceSchema()
+		props["last_success"] = postgresRestoreDrillEvidenceSchema()
+		props["status"] = map[string]any{"type": "string", "enum": []string{"passed", "missing", "stale", "pending", "failed", "unavailable", "blocked"}}
 		props["evaluated_at"] = map[string]any{"type": "string", "format": "date-time"}
 	case name == environmentPromotionStatusTool:
 		props["postgres_writer"] = environmentPromotionGateStatusSchema(false)
@@ -1101,15 +1107,58 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		add("boolean", "delivery_verifiable", "verified_latest", "verify_after_delivery", "verification_pending")
 		add("object", "latest_run", "last_passed")
 		props["last_delivered_at"] = map[string]any{"type": "string", "format": "date-time"}
+	case name == postgresRestoreDrillSchedulePlanTool:
+		required = []string{"source_database_id", "status", "code", "detail", "next_action", "every_seconds",
+			"max_age_seconds", "check_names", "evaluated_at", "can_run_immediately"}
+		add("string", "source_database_id", "code", "detail", "next_action", "expect_table")
+		add("integer", "every_seconds")
+		add("number", "max_age_seconds")
+		add("boolean", "can_run_immediately")
+		props["status"] = map[string]any{"type": "string", "enum": []string{"ready", "attention", "blocked", "unknown"}}
+		props["existing_schedule_revision"] = map[string]any{"type": "string", "format": "uuid"}
+		props["evaluated_at"] = map[string]any{"type": "string", "format": "date-time"}
+		props["projected_first_due_at"] = map[string]any{"type": "string", "format": "date-time"}
+		names := map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+		props["check_names"] = names
+		props["branch_capacity"] = map[string]any{"type": "object", "properties": map[string]any{
+			"limit": map[string]any{"type": "integer"}, "used": map[string]any{"type": "integer"}, "available": map[string]any{"type": "integer"},
+		}}
+		props["restore_readiness"] = map[string]any{"type": "object"}
+		props["warnings"] = map[string]any{"type": "array", "items": map[string]any{
+			"type": "object", "required": []string{"code", "detail"},
+			"properties": map[string]any{"code": map[string]any{"type": "string"}, "detail": map[string]any{"type": "string"}},
+		}}
+		props["steps"] = map[string]any{"type": "array", "items": map[string]any{
+			"type": "object", "required": []string{"code", "detail"},
+			"properties": map[string]any{
+				"code": map[string]any{"type": "string"}, "detail": map[string]any{"type": "string"},
+				"command_args": names, "command_args_template": names,
+			},
+		}}
 	case name == postgresRestoreDrillScheduleTool:
 		required = []string{"source_database_id", "enabled", "status", "code", "next_action", "billing"}
 		add("string", "source_database_id", "code", "next_action", "billing", "expect_table", "last_run_id")
 		add("boolean", "enabled")
 		add("integer", "every_seconds")
-		add("object", "last_success")
+		props["last_success"] = postgresRestoreDrillEvidenceSchema()
+		props["last_scheduled_attempt"] = postgresRestoreDrillEvidenceSchema()
+		props["schedule_revision"] = map[string]any{"type": "string", "format": "uuid"}
+		props["check_names"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 		props["status"] = map[string]any{"type": "string", "enum": []string{"disabled", "scheduled", "blocked"}}
 		props["next_due_at"] = map[string]any{"type": "string", "format": "date-time"}
 		props["retry_at"] = map[string]any{"type": "string", "format": "date-time"}
+		props["update_preview"] = map[string]any{
+			"type":     "object",
+			"required": []string{"every_seconds", "next_due_at", "check_names", "changes_revision", "strict_evidence", "apply_command_args"},
+			"properties": map[string]any{
+				"every_seconds":      map[string]any{"type": "integer"},
+				"next_due_at":        map[string]any{"type": "string", "format": "date-time"},
+				"check_names":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"changes_revision":   map[string]any{"type": "boolean"},
+				"strict_evidence":    map[string]any{"type": "string", "enum": []string{"unchanged", "fresh_run_required", "checks_required"}},
+				"apply_command_args": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			},
+		}
 	case name == listPostgresRecoveryTool:
 		required = []string{"project", "project_id", "environment", "environment_id", "evaluated_at", "max_age_seconds", "status", "code", "inventory_complete", "needs_attention_count", "unknown_count", "items"}
 		add("string", "project", "project_id", "environment", "environment_id", "app", "code")
@@ -1118,15 +1167,130 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		add("boolean", "inventory_complete")
 		props["status"] = map[string]any{"type": "string", "enum": []string{"ready", "attention", "unknown", "not_applicable"}}
 		props["evaluated_at"] = map[string]any{"type": "string", "format": "date-time"}
-		props["items"] = postgresRecoveryRowSchema()
+		props["items"] = postgresRecoveryRowSchema(detailed)
 	case name == postgresRecoveryStatusTool:
 		required = []string{"evaluated_at", "max_age_seconds", "database"}
 		props["evaluated_at"] = map[string]any{"type": "string", "format": "date-time"}
 		add("number", "max_age_seconds")
 		props["database"] = map[string]any{"type": "object", "properties": map[string]any{
 			"portable_backup": postgresRecoveryBackupSchema(), "alerts": postgresRecoveryAlertsSchema(),
+			"scheduled_evidence":    toolSuccessSchema(postgresRestoreDrillCheckTool, detailed),
+			"scheduled_grace_until": map[string]any{"type": "string", "format": "date-time"},
+			"alert_policy": map[string]any{"type": "object", "properties": map[string]any{
+				"require_scheduled_checks": map[string]any{"type": "boolean"},
+			}},
 		}}
 		props["action"] = postgresRecoveryActionSchema()
+		props["app_rehearsal"] = toolSuccessSchema(postgresAppRehearsalCheckTool, detailed)
+		props["rehearsal_action"] = postgresRecoveryActionSchema()
+		props["rehearsal_plan_action"] = postgresRecoveryActionSchema()
+		props["rehearsal_plan_follow_up"] = map[string]any{"type": "object", "required": []string{"tool", "arguments"}, "properties": map[string]any{
+			"tool": map[string]any{"type": "string", "enum": []string{postgresAppRehearsalPlanTool}},
+			"arguments": map[string]any{"type": "object", "required": []string{"app", "database", "point_in_time", "probe_from_run_id"}, "properties": map[string]any{
+				"app": map[string]any{"type": "string"}, "database": map[string]any{"type": "string"},
+				"project": map[string]any{"type": "string"}, "environment": map[string]any{"type": "string"},
+				"point_in_time":     map[string]any{"type": "string", "enum": []string{"latest"}},
+				"probe_from_run_id": map[string]any{"type": "string"},
+			}},
+		}}
+		props["rehearsal_follow_up"] = map[string]any{"type": "object", "required": []string{"tool", "arguments"}, "properties": map[string]any{
+			"tool": map[string]any{"type": "string", "enum": []string{postgresAppRehearsalCheckTool, postgresAppRehearsalStatusTool}},
+			"arguments": map[string]any{"type": "object", "required": []string{"app", "database"}, "properties": map[string]any{
+				"app": map[string]any{"type": "string"}, "database": map[string]any{"type": "string"},
+				"project": map[string]any{"type": "string"}, "environment": map[string]any{"type": "string"},
+				"max_age": map[string]any{"type": "string"}, "run_id": map[string]any{"type": "string"},
+			}},
+		}}
+	case name == postgresRestoreSwitchStatusTool:
+		required = []string{"app", "switch", "next_action"}
+		add("string", "app", "next_action")
+		props["switch"] = map[string]any{"type": "object", "required": []string{"id", "app_id", "scope", "phase"}, "properties": map[string]any{
+			"id": map[string]any{"type": "string"}, "app_id": map[string]any{"type": "string"},
+			"scope": map[string]any{"type": "string"}, "phase": map[string]any{"type": "string"},
+		}}
+		receipt := map[string]any{"type": "object", "required": []string{"attempt_id", "attempted_at", "verification"}, "properties": map[string]any{
+			"attempt_id": map[string]any{"type": "string"}, "attempted_at": map[string]any{"type": "string", "format": "date-time"},
+			"verification": map[string]any{"type": "object", "required": []string{"status", "code", "detail"}, "properties": map[string]any{
+				"status": map[string]any{"type": "string"}, "code": map[string]any{"type": "string"},
+				"detail": map[string]any{"type": "string"}, "next_action": map[string]any{"type": "string"},
+			}},
+		}}
+		props["latest_attempt"], props["last_pass"] = receipt, receipt
+		props["check"] = map[string]any{"type": "object", "required": []string{"passed", "status", "code", "detail", "next_action", "evaluated_at", "max_age_seconds"}, "properties": map[string]any{
+			"passed": map[string]any{"type": "boolean"}, "status": map[string]any{"type": "string"},
+			"code": map[string]any{"type": "string"}, "detail": map[string]any{"type": "string"}, "next_action": map[string]any{"type": "string"},
+			"evaluated_at": map[string]any{"type": "string", "format": "date-time"}, "max_age_seconds": map[string]any{"type": "number"},
+			"evidence_attempt_id": map[string]any{"type": "string"}, "evidence_age_seconds": map[string]any{"type": "number"},
+			"require_current": map[string]any{"type": "boolean"},
+			"current_target":  map[string]any{"type": "string", "enum": []string{"matched", "changed", "unavailable", "not_checked"}},
+		}}
+	case name == postgresRestoreSwitchPreviewTool:
+		required = []string{"app", "app_id", "scope", "source_database", "target_name", "point_in_time", "status", "code", "detail", "bindings", "other_app_count", "other_scope_binding_count", "downtime", "post_restore_writes"}
+		add("string", "app", "app_id", "scope", "serving_deployment_id", "target_name", "code", "detail", "downtime", "post_restore_writes", "plan_hash", "next_action")
+		add("object", "source_database", "restore_readiness", "database_capacity", "rehearsal")
+		add("integer", "other_app_count", "other_scope_binding_count")
+		props["status"] = map[string]any{"type": "string", "enum": []string{"ready", "blocked", "unknown"}}
+		props["point_in_time"] = map[string]any{"type": "string", "format": "date-time"}
+		props["plan_expires_at"] = map[string]any{"type": "string", "format": "date-time"}
+		props["bindings"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
+	case name == postgresAppRehearsalCheckTool:
+		required = []string{"app", "app_id", "scope", "source_database_id", "passed", "status", "code", "detail", "next_action", "evaluated_at", "max_age_seconds"}
+		add("string", "app", "app_id", "scope", "project_id", "environment_id", "source_database_id", "code", "detail", "next_action", "evidence_run_id")
+		add("number", "max_age_seconds", "evidence_age_seconds")
+		add("boolean", "passed")
+		add("object", "latest_attempt", "last_success")
+		props["status"] = map[string]any{"type": "string", "enum": []string{"passed", "missing", "pending", "failed", "stale", "unknown"}}
+		props["evaluated_at"] = map[string]any{"type": "string", "format": "date-time"}
+	case name == postgresAppRehearsalStatusTool:
+		required = []string{"id", "app", "source_database_id", "deployment_id", "point_in_time", "status", "phase", "cleanup", "created_at"}
+		add("string", "scope", "project_id", "environment_id", "source_status", "source_code", "id", "app", "source_database_id", "deployment_id", "status", "phase", "failure_code", "failure_phase", "next_action", "cleanup")
+		add("integer", "http_status", "elapsed_ms")
+		add("boolean", "body_matched")
+		for _, field := range []string{"point_in_time", "created_at", "finished_at"} {
+			props[field] = map[string]any{"type": "string", "format": "date-time"}
+		}
+		props["restore_switch_follow_up"] = map[string]any{"type": "object", "required": []string{"tool", "arguments", "required_inputs"}, "properties": map[string]any{
+			"tool":            map[string]any{"type": "string", "const": postgresRestoreSwitchPreviewTool},
+			"required_inputs": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"arguments": map[string]any{"type": "object", "required": []string{"app", "database", "rehearsal_run_id"}, "properties": map[string]any{
+				"app": map[string]any{"type": "string"}, "database": map[string]any{"type": "string"},
+				"project": map[string]any{"type": "string"}, "environment": map[string]any{"type": "string"},
+				"rehearsal_run_id": map[string]any{"type": "string"},
+			}},
+		}}
+	case name == postgresAppRehearsalPlanTool:
+		required = []string{"app", "app_id", "scope", "source_database_id", "planned_access", "execution_status", "checked_at", "status", "code", "detail", "next_action"}
+		add("string", "app", "app_id", "scope", "project_id", "environment_id", "organization", "source_database_id", "serving_deployment_id", "configuration_hash", "probe_path", "expected_body_sha256", "probe_source_run_id", "planned_access", "execution_status", "code", "detail", "next_action")
+		add("object", "source_binding", "restore_readiness", "branch_capacity")
+		props["verify_probe_action"] = map[string]any{"type": "object", "description": "Optional live GET. Invoking the tool requires deploy access and can wake the app.", "required": []string{"tool", "arguments"}, "properties": map[string]any{
+			"tool": map[string]any{"type": "string", "const": applicationResponseTool},
+			"arguments": map[string]any{"type": "object", "required": []string{"app", "deployment_id", "path", "expect_sha256"}, "properties": map[string]any{
+				"app": map[string]any{"type": "string"}, "deployment_id": map[string]any{"type": "string"},
+				"path": map[string]any{"type": "string"}, "expect_sha256": map[string]any{"type": "string"},
+				"project": map[string]any{"type": "string"}, "environment": map[string]any{"type": "string"},
+				"project_id": map[string]any{"type": "string"}, "environment_id": map[string]any{"type": "string"},
+			}},
+		}}
+		props["probe_setup"] = map[string]any{"type": "object", "required": []string{"cli_flags", "mcp_fields"}, "properties": map[string]any{
+			"cli_flags":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"mcp_fields": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		}}
+		props["admission"] = map[string]any{"type": "object", "required": []string{"status", "code", "detail", "next_action", "checked_at"}, "properties": map[string]any{
+			"status":      map[string]any{"type": "string", "enum": []string{"requires_approval", "blocked", "unknown"}},
+			"code":        map[string]any{"type": "string"},
+			"detail":      map[string]any{"type": "string"},
+			"next_action": map[string]any{"type": "string"},
+			"checked_at":  map[string]any{"type": "string", "format": "date-time"},
+			"app_capacity": map[string]any{"type": "object", "required": []string{"limit", "used", "available"}, "properties": map[string]any{
+				"limit":     map[string]any{"type": "integer"},
+				"used":      map[string]any{"type": "integer"},
+				"available": map[string]any{"type": "integer"},
+			}},
+		}}
+		add("integer", "copy_ttl_seconds")
+		props["point_in_time"] = map[string]any{"type": "string", "format": "date-time"}
+		props["checked_at"] = map[string]any{"type": "string", "format": "date-time"}
+		props["status"] = map[string]any{"type": "string", "enum": []string{"ready", "blocked", "unknown"}}
 	case name == postgresRestoreDrillPlanTool:
 		required = []string{"source_database_id", "status", "code", "detail", "evaluated_at", "copy_ttl_seconds", "billing", "next_action"}
 		add("string", "source_database_id", "code", "detail", "expect_table", "billing", "next_action")
@@ -1135,13 +1299,23 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		props["status"] = map[string]any{"type": "string", "enum": []string{"ready", "blocked", "unknown"}}
 		props["evaluated_at"] = map[string]any{"type": "string", "format": "date-time"}
 		props["point_in_time"] = map[string]any{"type": "string", "format": "date-time"}
-		props["command_args"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+		for _, field := range []string{"command_args", "verification_command_args"} {
+			props[field] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+		}
 	case name == diagnosePostgresTool:
 		required = []string{"healthy", "app", "app_id", "scope", "runtime_key", "database", "bindings", "serving_deployment_ids", "checks"}
 		add("boolean", "healthy")
 		add("string", "app", "app_id", "scope", "runtime_key", "deployment_id", "deployment_status", "release_status")
 		add("object", "database")
 		add("object", "latest_restore_drill", "latest_restore_drill_attempt")
+		props["recovery"] = map[string]any{
+			"type": "object", "required": []string{"status", "code"},
+			"properties": map[string]any{
+				"status": map[string]any{"type": "string"},
+				"code":   map[string]any{"type": "string"},
+				"action": postgresRecoveryActionSchema(),
+			},
+		}
 		props["restore_readiness"] = map[string]any{
 			"type": "object", "required": []string{"status", "code", "detail", "configured_window_seconds"},
 			"properties": map[string]any{
@@ -2031,7 +2205,15 @@ func postgresRecoveryBackupSchema() map[string]any {
 }
 
 func postgresRecoveryAlertsSchema() map[string]any {
-	fields := map[string]any{"action": postgresRecoveryActionSchema()}
+	scheduledAction := postgresRecoveryActionSchema()
+	scheduledAction["description"] = "Suggested CLI command. Starting a drill requires manage access and user authorization."
+	fields := map[string]any{
+		"action":             postgresRecoveryActionSchema(),
+		"scheduled_checks":   map[string]any{"type": "boolean"},
+		"schedule_revision":  map[string]any{"type": "string", "format": "uuid"},
+		"failed_check_names": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"scheduled_action":   scheduledAction,
+	}
 	for _, name := range []string{"alert_id", "condition", "code", "next_action", "archive_id", "run_id", "resolution", "email_status"} {
 		fields[name] = map[string]any{"type": "string"}
 	}
@@ -2044,7 +2226,7 @@ func postgresRecoveryAlertsSchema() map[string]any {
 	}}
 }
 
-func postgresRecoveryRowSchema() map[string]any {
+func postgresRecoveryRowSchema(detailed bool) map[string]any {
 	fields := map[string]any{}
 	for _, name := range []string{"database_id", "name", "status", "code", "latest_run_id"} {
 		fields[name] = map[string]any{"type": "string"}
@@ -2053,6 +2235,8 @@ func postgresRecoveryRowSchema() map[string]any {
 	fields["last_passing_at"] = map[string]any{"type": "string", "format": "date-time"}
 	fields["portable_backup"] = postgresRecoveryBackupSchema()
 	fields["backup_alerts"] = postgresRecoveryAlertsSchema()
+	fields["scheduled_evidence"] = toolSuccessSchema(postgresRestoreDrillCheckTool, detailed)
+	fields["scheduled_grace_until"] = map[string]any{"type": "string", "format": "date-time"}
 	fields["action"] = postgresRecoveryActionSchema()
 	bindingKeys := []string{"app", "app_id", "scope", "binding_id", "environment_key", "state"}
 	bindingFields := make(map[string]any, len(bindingKeys))
@@ -2185,6 +2369,27 @@ func backupScheduleRecoveryNextStepSchema() map[string]any {
 				"type": "object", "required": []string{"project", "plan_id", "database"},
 				"properties": map[string]any{"project": text, "plan_id": identifier, "database": identifier,
 					"check_promotion": map[string]any{"type": "boolean"}},
+			},
+		},
+	}
+}
+
+func postgresRestoreDrillEvidenceSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"schedule_revision": map[string]any{"type": "string", "format": "uuid"},
+			"check_results": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type":     "object",
+					"required": []string{"name", "status", "code"},
+					"properties": map[string]any{
+						"name":   map[string]any{"type": "string"},
+						"status": map[string]any{"enum": []string{"pending", "passed", "failed", "error", "not_run"}},
+						"code":   map[string]any{"type": "string"},
+					},
+				},
 			},
 		},
 	}

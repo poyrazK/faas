@@ -10432,11 +10432,12 @@ const (
 	// gives a restarting vmmd time to accept builds again, so the retry does
 	// not fail at spawn.
 	BuildVMMInterruptionRetryDelay = 30 * time.Second
-	// BuildVMMInterruptionMaxWait is how long after it was enqueued a build
-	// whose vmmd went away is still returned to the queue. Past it the build
-	// fails as a build infrastructure failure, so a vmmd that stays down, or
-	// a build that keeps taking vmmd down, cannot hold its deployment in
-	// "building".
+	// BuildVMMInterruptionMaxWait is how long after vmmd first went away
+	// under a build that build is still returned to the queue when vmmd goes
+	// away again. Time queued before the first interruption does not count.
+	// Past it the build fails as a build infrastructure failure, so a vmmd
+	// that stays down, or a build that keeps taking vmmd down, cannot hold
+	// its deployment in "building".
 	BuildVMMInterruptionMaxWait = 15 * time.Minute
 	// SnapshotPrimeCapacityMaxWait is how long after its snapshot_prepare
 	// stage started a built deployment keeps waiting for a compute node with
