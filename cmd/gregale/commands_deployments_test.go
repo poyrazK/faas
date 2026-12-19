@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/cmd/gregale"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -195,8 +196,71 @@ func TestCmdDeployments_JSON_EnvelopeShape(t *testing.T) {
 	if len(env.Items) != 1 || env.Items[0].ID != "d1" {
 		t.Errorf("envelope items = %+v, want one d1", env.Items)
 	}
-	if env.NextBefore == "" {
+	if env.NextBefore == "" || env.NextCursor != env.NextBefore {
 		t.Errorf("envelope next_before lost; envelope = %+v", env)
+	}
+}
+
+func TestCmdDeploymentsTiedCursors(t *testing.T) {
+	const first = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	const second = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	at := time.Date(2026, 7, 23, 11, 25, 0, 123456000, time.UTC)
+	stamp := at.Format(time.RFC3339Nano)
+	boundary := api.DeploymentCursor(at, first)
+	for _, scope := range []string{"account", "app"} {
+		t.Run(scope, func(t *testing.T) {
+			main.ResetJSONOut(t)
+			(*main.JsonOutput) = true
+			var stdout bytes.Buffer
+			old := *main.OsStdout
+			*main.OsStdout = &stdout
+			t.Cleanup(func() { *main.OsStdout = old })
+			args := []string{"--limit", "1"}
+			path := "/v1/deployments"
+			if scope == "app" {
+				args = append(args, "--app", "demo")
+				path = "/v1/apps/demo/deployments"
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != path {
+					t.Errorf("unexpected request: %s", r.URL)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				row := api.DeploymentResponse{AppID: "app", CreatedAt: stamp, ID: first, Status: "live"}
+				var page api.DeploymentListResponse
+				switch before := r.URL.Query().Get("before"); before {
+				case "":
+					page.NextBefore, page.NextCursor = stamp, boundary
+				case boundary:
+					row.ID, row.Status = second, "failed"
+				default:
+					t.Errorf("unexpected cursor: %q", before)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				page.Items = []api.DeploymentResponse{row}
+				_ = json.NewEncoder(w).Encode(page)
+			}))
+			defer server.Close()
+			t.Setenv("FAAS_API", server.URL)
+			t.Setenv("FAAS_TOKEN", "fp_live_x")
+			if main.CmdDeployments(args) != 0 {
+				t.Fatal("first page failed")
+			}
+			var page api.DeploymentListResponse
+			if err := json.Unmarshal(stdout.Bytes(), &page); err != nil || page.NextCursor != boundary || page.NextBefore != stamp {
+				t.Fatalf("cursor envelope: %s", stdout.String())
+			}
+			stdout.Reset()
+			if main.CmdDeployments(append(args, "--all", "--failed-only")) != 0 {
+				t.Fatal("walk failed")
+			}
+			var failed api.DeploymentResponse
+			if err := json.Unmarshal(stdout.Bytes(), &failed); err != nil || failed.ID != second {
+				t.Fatalf("lost tied failure: %s", stdout.String())
+			}
+		})
 	}
 }
 

@@ -240,7 +240,18 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err != nil {
 			return fmt.Errorf("outboundd: register capability metrics: %w", err)
 		}
-		capabilities, err := outbound.NewCapabilityGateway(agentRuns, capabilityTools(log), capabilityMetrics)
+		tools := capabilityTools(log)
+		// The zero value is disabled. Keep its name for rollback decisions
+		// without registering metrics or touching any search integration.
+		search := &outbound.WebSearch{}
+		if webSearchEnabled() {
+			search, err = outbound.NewWebSearch(handler, agentRuns, ops.Registry())
+			if err != nil {
+				return fmt.Errorf("outboundd: web search: %w", err)
+			}
+		}
+		tools = append(tools, search)
+		capabilities, err := outbound.NewCapabilityGateway(agentRuns, tools, capabilityMetrics)
 		if err != nil {
 			return err
 		}

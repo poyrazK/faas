@@ -19,12 +19,14 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/frameworkprofile"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 const firstGitPreviewMaxInput = 8192
 
 type firstGitPreviewPlan struct {
+	freshProbe         bool
 	production         bool
 	activateProduction bool
 	activationReview   string
@@ -72,7 +74,82 @@ func (s *server) planFirstGitPreview(w http.ResponseWriter, r *http.Request, acc
 		return
 	}
 	p.Receipt.OperationID = p.sign(key)
-	writeJSON(w, http.StatusOK, p.Receipt)
+	store, ok := s.store.(state.FirstGitReviewStore)
+	if !ok || store.SaveFirstGitReview(r.Context(), acct.ID, state.FirstGitReviewRecord{
+		AttemptID: p.AttemptID, OperationID: p.Receipt.OperationID,
+		ExpiresAt: p.Receipt.ReviewExpires.Add(api.FirstGitPreviewReceiptTTL),
+	}) != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not save the first preview review"))
+		return
+	}
+	writeFirstGitReceipt(w, p.Receipt)
+}
+
+// Mark the review submitted before any deployment can be accepted from it,
+// so the account's review cap can never drop a review with a build behind it.
+func (s *server) submitFirstGitReview(ctx context.Context, acct state.Account, p firstGitPreviewPlan) *api.Problem {
+	store, ok := s.store.(state.FirstGitReviewStore)
+	if !ok || store.SubmitFirstGitReview(ctx, acct.ID, state.FirstGitReviewRecord{
+		AttemptID: p.AttemptID, OperationID: p.Receipt.OperationID,
+		ExpiresAt: p.Receipt.ReviewExpires.Add(api.FirstGitPreviewReceiptTTL),
+	}) != nil {
+		return api.ErrCapacity("could not record the first preview submission")
+	}
+	return nil
+}
+
+// firstGitPreviewWorkload selects the one workload to deploy: the named
+// source root, or the only confident workload in the repository. Off the
+// first_git_frameworks flag only FastAPI qualifies (ADR-20261218222848).
+func (s *server) firstGitPreviewWorkload(r *http.Request, acct state.Account, out *api.FirstGitPreview, spool string) (frameworkprofile.Profile, *api.Problem) {
+	accept, kind := frameworkprofile.IsFastAPI, "FastAPI"
+	if s.platformFlagFor(platformflags.FirstGitFrameworks, flagSubject(r, acct)) {
+		accept, kind = frameworkprofile.IsServerFramework, "HTTP server"
+	}
+	if out.SourceRoot != "" {
+		profile, err := frameworkprofile.AnalyzeTarballAtRoot(spool, out.SourceRoot)
+		if err != nil || !api.ValidPreviewReproductionRoot(out.SourceRoot) || !accept(profile.Framework) {
+			return profile, api.ErrValidation(fmt.Sprintf("the source root is not a supported %s workload", kind))
+		}
+		if !frameworkprofile.ConfidentWorkload(profile, accept) {
+			return profile, firstGitEntrypointProblem(profile, kind)
+		}
+		return profile, nil
+	}
+	workloads, err := frameworkprofile.DiscoverWorkloadsInTarball(spool, accept)
+	if err != nil {
+		return frameworkprofile.Profile{}, api.ErrValidation(fmt.Sprintf("select a single %s workload with --source-root or source_root", kind))
+	}
+	switch len(workloads) {
+	case 0:
+		// A root that is a supported framework with a guessed or missing
+		// start command gets the exact fix rather than a generic refusal.
+		if profile, err := frameworkprofile.AnalyzeTarballAtRoot(spool, ""); err == nil && accept(profile.Framework) {
+			return profile, firstGitEntrypointProblem(profile, kind)
+		}
+		return frameworkprofile.Profile{}, api.ErrValidation(fmt.Sprintf("the repository does not identify a complete %s workload; pass --source-root or source_root", kind))
+	case 1:
+		if !api.ValidPreviewReproductionRoot(workloads[0].Root) {
+			return frameworkprofile.Profile{}, api.ErrValidation(fmt.Sprintf("select a single %s workload with --source-root or source_root", kind))
+		}
+		out.SourceRoot = workloads[0].Root
+		return workloads[0].Profile, nil
+	}
+	problem := api.ErrValidation(fmt.Sprintf("the repository has %d %s workloads; re-plan with source_root set to one of workload_candidates", len(workloads), kind))
+	for _, w := range workloads {
+		problem.WorkloadCandidates = append(problem.WorkloadCandidates, api.FirstGitWorkloadCandidate{
+			SourceRoot: w.Root, Framework: w.Profile.Framework, StartCommand: frameworkprofile.DeployedStartCommand(w.Profile),
+		})
+	}
+	return frameworkprofile.Profile{}, problem
+}
+
+func firstGitEntrypointProblem(profile frameworkprofile.Profile, kind string) *api.Problem {
+	detail := fmt.Sprintf("the source root did not identify a complete %s entrypoint", kind)
+	if hint := frameworkprofile.StartCommandHint(profile); hint != "" {
+		detail += "; " + hint
+	}
+	return api.ErrValidation(detail)
 }
 
 func (s *server) reviewFirstGitPreview(r *http.Request, acct state.Account, input api.FirstGitPreviewPlanRequest) (firstGitPreviewPlan, *api.Problem) {
@@ -220,25 +297,14 @@ func (s *server) inspectFirstGitPreviewSource(r *http.Request, acct state.Accoun
 	if stream.Stats.ResolvedCommitSHA != p.Receipt.CommitSHA || stream.Stats.BytesStreamed != size {
 		return api.ErrSourceRefStale("GitHub did not return the selected commit")
 	}
-	return s.describeFirstGitPreviewSource(r, p, spool)
+	return s.describeFirstGitPreviewSource(r, acct, p, spool)
 }
 
-func (s *server) describeFirstGitPreviewSource(r *http.Request, p *firstGitPreviewPlan, spool string) *api.Problem {
+func (s *server) describeFirstGitPreviewSource(r *http.Request, acct state.Account, p *firstGitPreviewPlan, spool string) *api.Problem {
 	out := &p.Receipt
-	var profile frameworkprofile.Profile
-	var err error
-	if out.SourceRoot == "" {
-		out.SourceRoot, profile, err = frameworkprofile.DiscoverFastAPIInTarball(spool)
-	} else {
-		profile, err = frameworkprofile.AnalyzeTarballAtRoot(spool, out.SourceRoot)
-	}
-	if err != nil || !api.ValidPreviewReproductionRoot(out.SourceRoot) || profile.Framework != "fastapi" || profile.StartCommand == "" {
-		return api.ErrValidation("select a single FastAPI workload with --source-root or source_root")
-	}
-	for _, warning := range profile.Warnings {
-		if warning.Code == "entrypoint_guess" {
-			return api.ErrValidation("the source root did not identify a complete FastAPI entrypoint")
-		}
+	profile, problem := s.firstGitPreviewWorkload(r, acct, out, spool)
+	if problem != nil {
+		return problem
 	}
 	attempt, err := uuid.NewV7()
 	if err != nil {

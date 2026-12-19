@@ -276,6 +276,7 @@ var registry = []Spec{
 		// apid keeps the Data API's MCP server key to relay agent requests
 		// (ADR-20261129150000); the runtime only ever sees its hash.
 		cols("data_api_mcp_keys", "sealed_key"),
+		cols("data_api_mcp_environment_keys", "sealed_key"),
 		cols("inbound_webhook_endpoints", "signing_secret_sealed", "previous_signing_secret_sealed"),
 		cols("gitlab_oauth_connections", "credentials_sealed"),
 		cols("issue_slack_installations", "token_sealed"),
@@ -376,6 +377,9 @@ var NonSecretColumns = []Column{
 	{Table: "response_cache_preparations", Name: "payload"},
 	{Table: "response_cache_publication_undo", Name: "payload"},
 	{Table: "response_cache_publications", Name: "payload"},
+	// Only a SHA-256 digest of a consumer team invite token is persisted;
+	// the token itself goes to the invitee once and is never stored.
+	{Table: "api_consumer_members", Name: "invite_token_hash"},
 }
 
 // All returns every domain in registry order.

@@ -40,6 +40,11 @@ for (const [template, entries] of [
     await rm(file);
   }
 }
+// Keep the coding starter installable with the published SDK until its next release.
+const sandbox = await readFile(new URL('../dist/workflow-sandbox.js', import.meta.url), 'utf8');
+await sync(new URL('coding-agent/sandbox-job.js', templates), generated + sandbox
+  .replace("from './workflows.js'", "from '@gregale/sdk-node/workflows'")
+  .replace(/^\/\/# sourceMappingURL=.*\n?/gm, ''));
 const adapter = await readFile(new URL('rest-api-postgres/database.js', templates), 'utf8');
 await sync(new URL('secret-reload-node/database.js', templates),
   '// Generated from rest-api-postgres/database.js; run npm --prefix sdk/node run starter:sync.\n' + adapter);

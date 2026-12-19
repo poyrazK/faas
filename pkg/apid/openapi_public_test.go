@@ -31,6 +31,33 @@ func decodeSpec(t *testing.T, raw []byte) specShape {
 	return spec
 }
 
+func TestHostedAgentConsoleContractStaysPrivate(t *testing.T) {
+	full := decodeSpec(t, OpenAPIYAML())
+	public := decodeSpec(t, PublicOpenAPIYAML())
+	for _, path := range []string{"/v1/agent-runs", "/v1/agent-runs/{id}", "/v1/agent-runs/{id}/outputs",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions",
+		"/v1/apps/{slug}/session-agents",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/messages",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/events",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/model-stream",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/cancel",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/retry",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/patch",
+		"/v1/agent-runs/{id}/approvals", "/v1/agent-runs/{id}/approvals/{approval_id}"} {
+		if _, ok := full.Paths[path]; !ok {
+			t.Errorf("missing console contract for %s", path)
+		}
+		if _, ok := public.Paths[path]; ok {
+			t.Errorf("private path advertised: %s", path)
+		}
+	}
+	if _, ok := public.Components["schemas"]["HostedAgentRun"]; ok {
+		t.Error("private run schema still advertised")
+	}
+}
+
 // The anonymous spec must not advertise the durable entity preview, while the
 // embedded source keeps it for SDK generation and contract tooling. API
 // monetization, realtime and catalog previews are included in this fixture

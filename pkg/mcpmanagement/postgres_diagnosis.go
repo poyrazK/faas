@@ -19,7 +19,7 @@ type postgresDiagnosisArgs struct {
 
 func registerPostgresDiagnosis(s *mcp.Server, m *management) {
 	if m.hasCapability(api.ScopeManagedPostgresRead) {
-		register(s, m, diagnosePostgresTool, "Diagnose a Postgres binding, database health, restore readiness, latest restore lineage verification and latest release in one consented app environment. Reports the latest restore drill attempt and successful check, missing bindings, serving releases and optional verification commands. The binding key defaults to DATABASE_URL. Metadata only.", m.diagnosePostgres)
+		register(s, m, diagnosePostgresTool, "Diagnose a Postgres binding, database health, restore readiness, latest restore lineage verification and latest release in one consented app environment. Reports the recovery verdict and read-only follow-up, latest drill attempt and successful check, missing bindings, serving releases and optional verification commands. The binding key defaults to DATABASE_URL. Metadata only.", m.diagnosePostgres)
 	}
 }
 
@@ -91,5 +91,23 @@ func (m *management) diagnosePostgres(ctx context.Context, args postgresDiagnosi
 	}
 	releaseCheck := report.CheckRelease(ctx, m.client, args.Environment != "")
 	report.SetChecks(databaseCheck, bindingCheck, releaseCheck)
-	return report, nil
+	if report.RestoreReadiness == nil {
+		return report, nil
+	}
+	report.ReadRecovery(ctx, m.client)
+	targetIdentity := postgresdiagnosis.IncidentTarget{
+		App: report.App, AppID: report.AppID, Scope: report.Scope,
+		ProjectID: report.ProjectID, EnvironmentID: report.EnvironmentID,
+		Organization: report.Organization, DatabaseID: report.Database.ID,
+	}
+	return &guardedRead{value: report, check: func(ctx context.Context) error {
+		current, err := m.resolveBoundPostgresTarget(ctx, args.App, args.Project, args.Environment, targetIdentity.DatabaseID, true)
+		if err != nil {
+			return err
+		}
+		if current != targetIdentity {
+			return invalid("app_access_denied", "the app, environment or database binding changed while diagnosing Postgres")
+		}
+		return nil
+	}}, nil
 }

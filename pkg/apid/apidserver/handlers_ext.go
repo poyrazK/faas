@@ -7663,85 +7663,85 @@ func cronResponse(c state.Cron) api.CronResponse {
 
 // --- dashboard support endpoints (M7.5 slice 4) -----------------------------
 
-// listDeployments serves GET /v1/deployments — every deployment the
-// account owns, in created_at DESC order. Cursor pagination via
-// ?before=<RFC3339Nano>; limit defaults to 50, capped at 200.
+// listDeployments serves GET /v1/deployments, newest first with ID ties.
 func (s *server) listDeployments(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	requestCtx := r.Context()
 	limit := 50
-	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			if n > 200 {
-				n = 200
-			}
-			limit = n
-		}
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
+		limit = min(n, 200)
 	}
-	var before time.Time
-	if v := r.URL.Query().Get("before"); v != "" {
-		// RFC3339Nano — matches state.Deployment.CreatedAt. Lenient on
-		// RFC3339 too via a fallback parse so callers sending either
-		// format succeed.
-		if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
-			before = t
-		} else if t, err := time.Parse(time.RFC3339, v); err == nil {
-			before = t
-		} else {
-			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
-				"Bad cursor", "expected RFC3339 timestamp"))
+	history, snapshot, ok := s.deploymentHistory(w, r, acct.ID, "", "")
+	if !ok {
+		return
+	}
+	// Even adapters without snapshot history support the account export
+	// keyset used by VisibleDeploymentPage. Keep ties across public pages.
+	before, err := api.ParseDeploymentCursor(r.URL.Query().Get("before"))
+	if err != nil {
+		badDeploymentCursor(w)
+		return
+	}
+	actor := actorAccount(r, acct)
+	var rows, visible []state.Deployment
+	var apps []state.App
+	var appByID map[string]state.App
+	var more bool
+	// A final recheck can hide every row of a page with more after it, when
+	// access changed mid-read. Never publish a cursor for a hidden row; read
+	// the same page again instead, which now skips the revoked app.
+	for attempt := 0; ; attempt++ {
+		rows, more, err = appaccess.VisibleDeploymentPage(requestCtx, s.store, actor, acct.ID, history, before, limit)
+		if errors.Is(err, appaccess.ErrDeploymentScanLimit) {
+			api.WriteProblem(w, api.ErrValidation("Deployment visibility scan limit reached. List deployments for a specific app."))
 			return
 		}
-	}
-	cursor := ""
-	if !before.IsZero() {
-		cursor = before.UTC().Format(time.RFC3339Nano)
-	}
-	rows, nextBefore, err := appaccess.VisiblePage(requestCtx, cursor, limit,
-		func(cursor string) ([]state.Deployment, error) {
-			var anchor time.Time
-			if cursor != "" {
-				parsed, err := time.Parse(time.RFC3339Nano, cursor)
-				if err != nil {
-					return nil, err
-				}
-				anchor = parsed
-			}
-			return s.store.ListDeploymentsForAccount(requestCtx, acct.ID, anchor, limit)
-		},
-		func(rows []state.Deployment) ([]state.Deployment, error) {
-			return appaccess.VisibleResources(r, s.store, actorAccount(r, acct), rows, func(row state.Deployment) string { return row.AppID })
-		},
-		func(row state.Deployment) string { return row.CreatedAt.UTC().Format(time.RFC3339Nano) })
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not list deployments"))
-		return
-	}
-	// Issue #961 / Mega-A PR-2: Batch-load the account's apps once so
-	// deploymentResponse can populate BuildPlan (issue #961 leaf 2).
-	// Avoids N+1 AppByID calls per page. ListApps is bounded by the
-	// per-plan deployed cap (pkg/api/limits.go) so the in-memory map
-	// is small. AppByID failures fall through to a zero-value App
-	// (BuildPlan.Class is empty), which the wire renders as missing.
-	apps, err := s.store.ListApps(requestCtx, acct.ID)
-	if err == nil {
-		apps, err = appaccess.VisibleApps(r, s.store, actorAccount(r, acct), apps)
-	}
-	if err != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not authorize deployment inventory"))
-		return
-	}
-	appByID := make(map[string]state.App, len(apps))
-	for _, a := range apps {
-		appByID[a.ID] = a
-	}
-	visible := make([]state.Deployment, 0, len(rows))
-	for _, d := range rows {
-		if _, ok := appByID[d.AppID]; ok {
-			visible = append(visible, d)
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not list deployments"))
+			return
 		}
+		// Recheck current ownership and visibility after reading history. Batch-load
+		// app data for BuildPlan without an AppByID lookup per deployment.
+		pageApps := make(map[string]bool, len(rows))
+		for _, row := range rows {
+			pageApps[row.AppID] = true
+		}
+		if len(rows) > 0 {
+			apps, err = s.store.ListApps(requestCtx, acct.ID)
+			if err == nil {
+				apps = slices.DeleteFunc(apps, func(a state.App) bool { return !pageApps[a.ID] })
+				apps, err = appaccess.VisibleApps(r, s.store, actor, apps)
+			}
+		}
+		if err != nil {
+			api.WriteProblem(w, api.ErrCapacity("could not authorize deployment inventory"))
+			return
+		}
+		appByID = make(map[string]state.App, len(apps))
+		for _, a := range apps {
+			appByID[a.ID] = a
+		}
+		visible = make([]state.Deployment, 0, len(rows))
+		for _, d := range rows {
+			if _, ok := appByID[d.AppID]; ok {
+				visible = append(visible, d)
+			}
+		}
+		if !more || len(visible) > 0 || attempt == 2 {
+			break
+		}
+		apps = nil
 	}
-	resp := api.DeploymentListResponse{NextBefore: nextBefore,
-		Items: s.deploymentResponses(requestCtx, visible, func(d state.Deployment) state.App { return appByID[d.AppID] })}
+	resp := api.DeploymentListResponse{
+		Snapshot: snapshot,
+		Items:    s.deploymentResponses(requestCtx, visible, func(d state.Deployment) state.App { return appByID[d.AppID] })}
+	// Never publish a cursor for a row removed by the final visibility check.
+	if more {
+		if len(visible) == 0 {
+			api.WriteProblem(w, api.ErrCapacity("deployment visibility changed during pagination"))
+			return
+		}
+		setDeploymentBoundary(&resp, visible[len(visible)-1], true)
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

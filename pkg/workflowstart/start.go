@@ -42,6 +42,9 @@ type Request struct {
 	// RuntimeDisabled refuses new runs (after the plan gate) while workflow
 	// execution is off on this control plane.
 	RuntimeDisabled bool
+	// AdmitCode binds a code workflow to a separate transactional admission
+	// record. Its caller supplies its own idempotency and the final input.
+	AdmitCode func(*state.WorkflowRun, int, int) (int, bool, error)
 }
 
 // Result is a started (or idempotently replayed) run, or the problem that
@@ -126,7 +129,7 @@ func Start(ctx context.Context, store Store, req Request) (Result, error) {
 			break
 		}
 	}
-	if definition == nil {
+	if definition == nil || (req.AdmitCode != nil && definition.Code == nil) {
 		return Result{Problem: api.ErrWorkflowDefinitionNotFound()}, nil
 	}
 	snapshot, err := json.Marshal(definition)
@@ -140,7 +143,9 @@ func Start(ctx context.Context, store Store, req Request) (Result, error) {
 	}
 	var active int
 	var replayed bool
-	if req.IdempotencyKey != "" {
+	if req.AdmitCode != nil {
+		active, replayed, err = req.AdmitCode(run, maxConcurrent, maxParked)
+	} else if req.IdempotencyKey != "" {
 		active, replayed, err = store.CreateWorkflowRunAdmittedWithIdempotencyKey(ctx, run, maxConcurrent, maxParked, req.IdempotencyKey, fingerprint)
 	} else {
 		active, err = store.CreateWorkflowRunAdmitted(ctx, run, maxConcurrent, maxParked)

@@ -1969,6 +1969,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		srv.outboundAI.Trials = agenttrial.Store{Pool: deps.pool}
 		srv.outboundAI.Rollouts = aitasks.NewRollouts(deps.pool, os.Getenv("FAAS_AI_AGENT_CHECK_POLICIES"))
 	}
+	srv.agentAPI.WebSearchEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_WEB_SEARCH")) == "1"
 	if err := srv.configureSandboxes(deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid sandbox sessions: %w", err)
 	}

@@ -25,6 +25,10 @@ var publicHiddenPathPrefixes = []string{
 	"/v1/apps/{slug}/ai-development",
 	"/v1/apps/{slug}/ai-task-studies",
 	"/v1/apps/{slug}/ai-rollouts",
+	// The account console uses the full contract. Hosted runs remain internal.
+	"/v1/agent-runs",
+	"/v1/apps/{slug}/workflows/{name}/agent-sessions",
+	"/v1/apps/{slug}/session-agents",
 	// The website collects organic conversions. SDK clients cannot report them.
 	"/v1/analytics/organic",
 	"/v1/apps/{slug}/entities",

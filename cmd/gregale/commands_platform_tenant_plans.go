@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -17,9 +18,9 @@ import (
 var platformTenantPlanVerbs = map[string][]string{
 	"plans": {},
 	"plan-create": {"name", "currency", "price-millicents", "included-units", "tier", "weight", "max-requests-per-minute", "max-requests-per-day", "unit", "tier-mode",
-		"base-fee-millicents", "minimum-millicents", "prorate-monthly-fees"},
+		"base-fee-millicents", "minimum-millicents", "prorate-monthly-fees", "ai-daily-tokens", "ai-daily-cost-millicents", "ai-markup-basis-points"},
 	"plan-update": {"plan", "name", "currency", "price-millicents", "included-units", "tier", "weight", "max-requests-per-minute", "max-requests-per-day", "unit", "tier-mode",
-		"base-fee-millicents", "minimum-millicents", "prorate-monthly-fees"},
+		"base-fee-millicents", "minimum-millicents", "prorate-monthly-fees", "ai-daily-tokens", "ai-daily-cost-millicents", "ai-markup-basis-points"},
 	"set-plan":     {"id", "plan"},
 	"plan-history": {"id"},
 }
@@ -33,7 +34,9 @@ type platformTenantPlanFlags struct {
 	maxPerMinute, maxPerDay  int64
 	baseFee, minimum         int64
 	prorate                  bool
-	set                      map[string]bool
+	// AI terms (ADR-20261218203421): a number, or "none" to clear.
+	aiTokens, aiCost, aiMarkup string
+	set                        map[string]bool
 }
 
 // cmdPlatformTenantPlans handles the plan verbs; handled is false for every
@@ -58,6 +61,9 @@ func cmdPlatformTenantPlans(verb string, args []string) (handled bool, code int)
 	fs.Int64Var(&f.minimum, "minimum-millicents", 0, "minimum usage charge per tenant per UTC month, topped up when usage costs less")
 	fs.BoolVar(&f.prorate, "prorate-monthly-fees", false, "scale the fee and minimum in a tenant's first month to the share left after it was created")
 	fs.StringVar(&f.tierMode, "tier-mode", "", "how --tier steps price a month: graduated (default) or volume")
+	fs.StringVar(&f.aiTokens, "ai-daily-tokens", "", "AI tokens per customer per UTC day in every AI integration, or none")
+	fs.StringVar(&f.aiCost, "ai-daily-cost-millicents", "", "AI cost per customer per UTC day in every AI integration, or none; 100000 = 1.00 USD")
+	fs.StringVar(&f.aiMarkup, "ai-markup-basis-points", "", "AI gateway markup the assigned card bills, in basis points (USD request plans), or none")
 	fs.Int64Var(&f.maxPerMinute, "max-requests-per-minute", -1, "request budget per minute the plan sets; 0 disables the ceiling")
 	fs.Int64Var(&f.maxPerDay, "max-requests-per-day", -1, "request budget per day the plan sets; 0 disables the ceiling")
 	if err := fs.Parse(args); err != nil {
@@ -108,7 +114,8 @@ func callPlatformTenantPlans(ctx context.Context, client *Client, verb string, f
 			PriceMillicentsPerUnit: plan.PriceMillicentsPerUnit, IncludedUnitsPerMonth: plan.IncludedUnitsPerMonth,
 			Tiers: plan.Tiers, RouteWeights: plan.RouteWeights, RequestBudget: plan.RequestBudget, Unit: plan.Unit, TierMode: plan.TierMode,
 			BaseFeeMillicentsPerMonth: plan.BaseFeeMillicentsPerMonth, MinimumMillicentsPerMonth: plan.MinimumMillicentsPerMonth,
-			ProrateMonthlyFees: plan.ProrateMonthlyFees}, f)
+			ProrateMonthlyFees: plan.ProrateMonthlyFees, AICustomerDailyTokenLimit: plan.AICustomerDailyTokenLimit,
+			AICustomerDailyCostLimitMillicents: plan.AICustomerDailyCostLimitMillicents, AIMarkupBasisPoints: plan.AIMarkupBasisPoints}, f)
 		if err != nil {
 			return nil, err
 		}
@@ -169,6 +176,23 @@ func applyPlanFlags(req api.PlatformTenantPlanRequest, f platformTenantPlanFlags
 	if f.set["prorate-monthly-fees"] {
 		req.ProrateMonthlyFees = f.prorate
 	}
+	for _, term := range []struct {
+		flag, value string
+		dst         **int64
+	}{
+		{"ai-daily-tokens", f.aiTokens, &req.AICustomerDailyTokenLimit},
+		{"ai-daily-cost-millicents", f.aiCost, &req.AICustomerDailyCostLimitMillicents},
+		{"ai-markup-basis-points", f.aiMarkup, &req.AIMarkupBasisPoints},
+	} {
+		if !f.set[term.flag] {
+			continue
+		}
+		v, err := parseOptionalInt64(term.value)
+		if err != nil {
+			return req, fmt.Errorf("--%s: %w", term.flag, err)
+		}
+		*term.dst = v
+	}
 	if f.set["max-requests-per-minute"] != f.set["max-requests-per-day"] {
 		return req, errors.New("set --max-requests-per-minute and --max-requests-per-day together")
 	}
@@ -179,6 +203,19 @@ func applyPlanFlags(req api.PlatformTenantPlanRequest, f platformTenantPlanFlags
 		return req, errors.New("--name is required")
 	}
 	return req, nil
+}
+
+// parseOptionalInt64 reads a number, or "none" for unset.
+func parseOptionalInt64(s string) (*int64, error) {
+	s = strings.TrimSpace(s)
+	if strings.EqualFold(s, "none") {
+		return nil, nil
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return nil, errors.New("want a whole number or none")
+	}
+	return &n, nil
 }
 
 func findTenantPlan(ctx context.Context, client *Client, name string) (api.PlatformTenantPlanResponse, error) {
@@ -205,6 +242,8 @@ func printPlatformTenantPlans(out any) {
 	case api.PlatformTenantPlanResponse:
 		_, _ = fmt.Fprintf(tw, "Plan\t%s (%s)\nPrice\t%s\nIncluded per month\t%d\nWeighted routes\t%d\nRequest budget\t%s\n", v.Name, v.ID,
 			formatTenantPlanPrice(v), v.IncludedUnitsPerMonth, len(v.RouteWeights), formatPlanBudget(v.RequestBudget))
+		_, _ = fmt.Fprintf(tw, "AI per customer per day\t%s tokens, %s millicents (every AI integration)\nAI markup\t%s\n",
+			formatOptionalInt64(v.AICustomerDailyTokenLimit), formatOptionalInt64(v.AICustomerDailyCostLimitMillicents), formatPlanMarkup(v.AIMarkupBasisPoints))
 	case api.PlatformTenantPlanAssignmentResponse:
 		_, _ = fmt.Fprintf(tw, "Plan\t%s\nRate card\t%s\nEffective from\t%s\n", dashIfEmpty(v.PlanName), v.RateCardID, v.EffectiveFrom.Format(time.RFC3339))
 	case api.PlatformTenantPlanAssignmentListResponse:
@@ -225,4 +264,18 @@ func formatPlanBudget(b *api.PlatformTenantPlanBudget) string {
 		return "-"
 	}
 	return fmt.Sprintf("%d/%d", b.MaxRequestsPerMinute, b.MaxRequestsPerDay)
+}
+
+func formatOptionalInt64(v *int64) string {
+	if v == nil {
+		return "-"
+	}
+	return strconv.FormatInt(*v, 10)
+}
+
+func formatPlanMarkup(v *int64) string {
+	if v == nil {
+		return "-"
+	}
+	return strconv.FormatInt(*v, 10) + " bps"
 }

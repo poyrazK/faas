@@ -13,6 +13,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+func TestPgScalingServingDeployment(t *testing.T) {
+	store, _ := pgStore(t)
+	testScalingServingDeployment(t, store)
+}
+
 func TestPgRecoverableAppScaling(t *testing.T) {
 	store, _ := pgStore(t)
 	testRecoverableAppScaling(t, store)
