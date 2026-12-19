@@ -330,8 +330,11 @@ in three parts, each measured against the run without them (eval below).
    --wait`), so a menu a click opens is drawn before the next step. A member
    that agentd refuses (a point off the screenshot, a modifier key) ends the
    chain before it and answers as today. The action's `Idempotency-Key` is
-   its first block's (`run:<run_id>:<step>:<n>`), so a retried hand-off acts
-   once. Each block still gets its own `tool_result`: the steps done answer
+   `run:<run_id>:<step>:g<n>`, `n` its first block, so a retried hand-off acts
+   once; the `g` keeps it apart from a replica without grouping, which keys
+   block `n` alone. Screenshots (screenshot, zoom, the screen after help) key
+   `…:shot`, as they now ask vmmd for the screen and older replicas recorded
+   them without. Each block still gets its own `tool_result`: the steps done answer
    `OK`, the failed step its error (amendment 24), the rest `Not executed`,
    as §4 requires. A single member followed by a screenshot is one action
    with its screenshot, no steps.

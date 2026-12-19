@@ -336,6 +336,12 @@ func (s *Sandboxes) runDesktopRunMember(ctx context.Context, work *desktopRunWor
 // with its screen when it kept one (cut to crop for a zoom).
 func (s *Sandboxes) runDesktopRunAction(ctx context.Context, work *desktopRunWork, key string, u desktoprun.ToolUse, kind string,
 	args agentstore.SandboxActionArgs, crop *desktopscale.Region) (agentstore.SandboxDesktopRunResult, string) {
+	if kind == "desktop_screenshot" {
+		// Screenshots now ask vmmd for the screen; a replica from before
+		// recorded them without, so they keep apart from its keys. Taking
+		// one again is harmless.
+		key += ":shot"
+	}
 	res, seq, problem := s.desktopRunActionResult(ctx, work, key, kind, args)
 	if problem != "" {
 		return agentstore.SandboxDesktopRunResult{}, ""

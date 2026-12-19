@@ -123,6 +123,9 @@ func TestDesktopRunGroupProgress(t *testing.T) {
 			Output: []byte(`{"steps_done":1,"failed_step":2,"error":"no window there"}`)}, 1, 1, "no window there"},
 		{"not the steps' answer", 3, agentstore.SandboxActionResult{ExitCode: code(-1), Output: []byte("the action did not end in time")},
 			0, 0, "the action did not end in time"},
+		{"failed without a failed step", 3, agentstore.SandboxActionResult{ExitCode: code(1), Output: []byte(`{"steps_done":1}`)},
+			1, 1, "the action failed"},
+		{"exit 0 with a cut answer", 3, agentstore.SandboxActionResult{ExitCode: code(0), Output: []byte(`{"steps_do`)}, 3, -1, ""},
 		{"one step done", 1, agentstore.SandboxActionResult{ExitCode: code(0)}, 1, -1, ""},
 		{"one step failed", 1, agentstore.SandboxActionResult{ExitCode: code(2), Output: []byte("off the screen")}, 0, 0, "off the screen"},
 	} {

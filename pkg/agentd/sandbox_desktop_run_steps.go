@@ -115,26 +115,33 @@ func (g desktopRunGroup) progress(res agentstore.SandboxActionResult) (done, fai
 		}
 		return 0, 0, desktopRunActionError(res)
 	}
+	// The exit code decides; the answer says where a failure stopped.
+	if ok {
+		return len(g.steps), -1, ""
+	}
 	var a desktopRunStepsAnswer
 	if res.ExitCode == nil || json.Unmarshal(res.Output, &a) != nil || a.StepsDone == nil {
 		// Not the steps' answer (the action timed out, or a vmmd that
 		// refuses the kind): the first step carries the error.
 		return 0, 0, desktopRunActionError(res)
 	}
-	if a.FailedStep > 0 && a.FailedStep <= len(g.steps) {
-		why := a.Error
-		if why == "" {
-			why = "the action failed"
-		}
-		return a.FailedStep - 1, a.FailedStep - 1, why
+	at := a.FailedStep - 1
+	if a.FailedStep < 1 || a.FailedStep > len(g.steps) {
+		at = min(max(*a.StepsDone, 0), len(g.steps)-1)
 	}
-	return min(*a.StepsDone, len(g.steps)), -1, ""
+	why = a.Error
+	if why == "" {
+		why = "the action failed"
+	}
+	return at, at, why
 }
 
 // runDesktopRunGroup runs the group as one action and answers every block
 // it stands for, in order. A nil answer means the run ended underneath.
 func (s *Sandboxes) runDesktopRunGroup(ctx context.Context, work *desktopRunWork, uses []desktoprun.ToolUse, g desktopRunGroup) []agentstore.SandboxDesktopRunResult {
-	key := "run:" + work.run.ID + ":" + strconv.Itoa(work.run.Steps) + ":" + strconv.Itoa(g.start)
+	// Its own key space: a replica without grouping records block start
+	// alone under run:<id>:<step>:<start>, another kind under the same key.
+	key := "run:" + work.run.ID + ":" + strconv.Itoa(work.run.Steps) + ":g" + strconv.Itoa(g.start)
 	kind, args := g.action()
 	res, seq, problem := s.desktopRunActionResult(ctx, work, key, kind, args)
 	if problem != "" {
