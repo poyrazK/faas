@@ -133,7 +133,7 @@ func TestPlatformTenantSelfServePlans(t *testing.T) {
 
 	// The worker applies a due downgrade.
 	change(small.ID, http.StatusOK)
-	srv := *e.Srv()
+	srv := *e.S()
 	if n := srv.TenantPlans().ApplyDuePlanChanges(context.Background(), time.Now(), 10, nil); n != 0 {
 		t.Fatalf("applied %d changes before they fell due", n)
 	}
