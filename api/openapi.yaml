@@ -26900,11 +26900,11 @@ paths:
         - name: token
           in: query
           required: true
-          description: The upgrade link's token.
+          description: The token from the tenant's plan page link.
           schema: { type: string }
       responses:
         '200':
-          description: The tenant's plan situation.
+          description: The link's tenant, its plan and the plans it may pick.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PlatformTenantSelfPlanResponse' }
@@ -26933,18 +26933,18 @@ paths:
             schema: { $ref: '#/components/schemas/PlatformTenantUpgradePageChangeRequest' }
       responses:
         '200':
-          description: The change made.
+          description: The change made for the link's tenant.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PlatformTenantSelfPlanChange' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404':
-          description: The link is invalid or expired.
+          description: The link is invalid or expired; ask the provider for a new one.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '409':
-          description: The plan is not offered, or the tenant is on a plan only the owner changes (`platform_tenant_plan_change_unavailable`).
+          description: The plan is not offered to the link's tenant, or only its provider changes its plan (`platform_tenant_plan_change_unavailable`).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -126305,7 +126305,7 @@ components:
       type: object
       required: [token, plan_id]
       properties:
-        token: { type: string, description: "The upgrade link's token." }
+        token: { type: string, description: "Token the plan page link carries." }
         plan_id: { type: string, format: uuid }
 
     PlatformTenantUpgradeLinkResponse:
