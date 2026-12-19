@@ -1466,7 +1466,8 @@
       "acceptance_test": "pkg/apid/databaseswitch/worker_test.go::TestDatabaseSwitchRestoresFencesDrainsSwitchesAndResumes",
       "parent": "postgres-restore",
       "routes": [
-        "/v1/apps/{}/database-switches"
+        "/v1/apps/{}/database-switches",
+        "/v1/apps/{}/database-switches/restore-preview"
       ],
       "cli": [
         "rollback switch",
@@ -3521,6 +3522,7 @@
         "/dashboard/apps/{}/postgres/rehearsals",
         "/dashboard/postgres",
         "/v1/account/managed-postgres-usage",
+        "/v1/apps/{}/postgres/app-recovery-rehearsals/{}",
         "/v1/apps/{}/postgres/rehearsals",
         "/v1/orgs/{}/postgres/databases/{}/schema",
         "/v1/postgres/capabilities",
@@ -4883,6 +4885,7 @@
         "postgres restore-drill-run",
         "postgres restore-drill-schedule set",
         "postgres restore-drill-schedule status",
+        "postgres restore-drill-schedule run-now",
         "postgres restore-drill-schedule disable",
         "postgres restore-drill-status"
       ]

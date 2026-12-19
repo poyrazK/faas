@@ -3,6 +3,7 @@ package builderd
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -31,16 +32,19 @@ func vmmdWentAway(err error) bool {
 //
 // It waits BuildVMMInterruptionRetryDelay first, so the retry finds vmmd
 // back, then stops a builder VM that vmmd kept across its restart before the
-// build runs again under the same instance name. A build enqueued
-// BuildVMMInterruptionMaxWait ago is not requeued again: a vmmd that stays
-// down, or a build that keeps taking vmmd down, fails the build as before.
-// It reports whether the claim is back in the queue, or no longer this
-// worker's to fail.
+// build runs again under the same instance name. Once vmmd first went away
+// under the build BuildVMMInterruptionMaxWait ago, the build is not requeued
+// again: a vmmd that stays down, or a build that keeps taking vmmd down,
+// fails the build as before. Time the build spent queued before that does
+// not count. It reports whether the claim is back in the queue, or no longer
+// this worker's to fail.
 func (b *Builderd) requeueAfterVMMInterruption(ctx context.Context, claim state.Build, stage string, cause error) bool {
-	if !claim.EnqueuedAt.IsZero() && time.Since(claim.EnqueuedAt) >= api.BuildVMMInterruptionMaxWait {
+	first := b.vmmInterruptions.firstAt(claim.ID, time.Now())
+	if since := time.Since(first); since >= api.BuildVMMInterruptionMaxWait {
+		b.vmmInterruptions.forget(claim.ID)
 		b.log.Warn("builderd: vmmd went away and the build is past its retry bound; failing the build",
 			"build", claim.ID, "deployment", claim.DeploymentID, "stage", stage,
-			"waited", time.Since(claim.EnqueuedAt).Round(time.Second), "err", cause)
+			"since_first_interruption", since.Round(time.Second), "err", cause)
 		return false
 	}
 	b.log.Warn("builderd: vmmd went away during the build; returning it to the queue",
@@ -69,4 +73,43 @@ func (b *Builderd) requeueAfterVMMInterruption(ctx context.Context, claim state.
 	}
 	b.log.Info("builderd: requeued build after vmmd went away", "build", claim.ID, "stage", stage)
 	return true
+}
+
+// vmmInterruptionTracker remembers when vmmd first went away under each
+// build this builderd ran, so the retry bound starts there and not at
+// enqueue. It is in memory only: another node's builderd, or this one after a
+// restart, starts a new window, and the deployment watchdog's queued-build
+// bound (DeploymentQueuedBuildTimeoutSeconds) still ends a build that never
+// gets past a vmmd that went away. The zero value is ready to use.
+type vmmInterruptionTracker struct {
+	mu    sync.Mutex
+	first map[string]time.Time
+}
+
+// firstAt records that vmmd went away under buildID at now and returns when
+// it first did. A build's entry stays until its bound trips; entries older
+// than twice the bound belong to builds long finished and are dropped.
+func (t *vmmInterruptionTracker) firstAt(buildID string, now time.Time) time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if at, ok := t.first[buildID]; ok {
+		return at
+	}
+	if t.first == nil {
+		t.first = make(map[string]time.Time)
+	}
+	for id, at := range t.first {
+		if now.Sub(at) >= 2*api.BuildVMMInterruptionMaxWait {
+			delete(t.first, id)
+		}
+	}
+	t.first[buildID] = now
+	return now
+}
+
+// forget drops buildID's entry once its bound tripped and the build fails.
+func (t *vmmInterruptionTracker) forget(buildID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.first, buildID)
 }

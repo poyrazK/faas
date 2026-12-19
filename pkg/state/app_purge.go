@@ -31,6 +31,10 @@ const (
 	// targets one of the app's buckets. The clone workflow releases those
 	// rows; deleting them here would orphan its provider copies.
 	AppPurgeBlockedEnvironmentClone = "environment_clone"
+	// AppPurgeBlockedRestoreSwitchRehearsal: an unfinished restore switch
+	// names one of the app's rehearsal runs. The switch reads the run's
+	// pinned request when it fences admission, so the copy waits for it.
+	AppPurgeBlockedRestoreSwitchRehearsal = "restore_switch_rehearsal"
 	// AppPurgeBlockedForeignKey: a row the purge does not remove still
 	// references the app (or a row the purge deletes), so a DELETE failed.
 	AppPurgeBlockedForeignKey = "foreign_key"
