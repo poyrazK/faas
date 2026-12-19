@@ -192,3 +192,14 @@ func TestServerFrameworksExcludeUninferredCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestEveryServerFrameworkHasADisplayName(t *testing.T) {
+	for _, framework := range serverFrameworks {
+		if name := DisplayName(framework); name == "App" || name == "" {
+			t.Errorf("%s has no display name", framework)
+		}
+	}
+	if DisplayName("\x1b[31mevil") != "App" {
+		t.Error("unknown framework echoed")
+	}
+}
