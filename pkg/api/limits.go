@@ -801,6 +801,11 @@ const MCPBrowserAuthorizationTTL = time.Hour
 // sandbox session never records as its creator (ADR-20261209153953 §1).
 const CLILoginKeyLabel = "cli-login"
 
+// SignInKeyLabel marks the key a password sign-in (`gregale signup`, the
+// JSON login) mints, which the CLI saves as its credential like the key
+// `gregale login` mints.
+const SignInKeyLabel = "signup"
+
 const (
 	MCPLoginKeyLabel  = "mcp-login"
 	MCPLoginKeyIdle   = 7 * 24 * time.Hour
