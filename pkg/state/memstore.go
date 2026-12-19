@@ -526,7 +526,8 @@ type MemStore struct {
 	scheduledReleases map[string]ScheduledRelease
 	// databaseSwitches mirrors release_database_switches
 	// (ADR-20261023181931).
-	databaseSwitches map[string]DatabaseSwitch
+	databaseSwitches            map[string]DatabaseSwitch
+	databaseSwitchVerifications map[string]DatabaseSwitchVerificationReceipts
 	// Snapshot restore leases are separate from mu: wake placement reads and
 	// writes them on every snapshot restore (ADR 20261103195512).
 	snapshotRestoreLeaseMu sync.Mutex

@@ -13,16 +13,35 @@ import (
 
 // sourceRefManagedPostgresProvider is deliberately small: these tests exercise
 // the deployment transport and compensation boundary, not a vendor adapter.
-type sourceRefManagedPostgresProvider struct{}
+type sourceRefManagedPostgresProvider struct {
+	RetentionSeconds int64
+	PolicyOnly       bool
+}
 
-func (sourceRefManagedPostgresProvider) Capabilities() managedpostgres.Capabilities {
+func (p sourceRefManagedPostgresProvider) ObserveHistoryRetention(context.Context, string) (managedpostgres.HistoryRetentionObservation, error) {
+	if p.RetentionSeconds <= 0 {
+		return managedpostgres.HistoryRetentionObservation{}, managedpostgres.ErrUnsupported
+	}
+	history := managedpostgres.HistoryRetentionObservation{Seconds: p.RetentionSeconds, Scope: "database"}
+	if !p.PolicyOnly {
+		history.OldestRecoverableAt = time.Now().UTC().Add(-time.Duration(p.RetentionSeconds) * time.Second)
+	}
+	return history, nil
+}
+
+func (sourceRefManagedPostgresProvider) SetHistoryRetention(context.Context, string, int64) error {
+	return managedpostgres.ErrUnsupported
+}
+
+func (p sourceRefManagedPostgresProvider) Capabilities() managedpostgres.Capabilities {
 	return managedpostgres.Capabilities{
-		PostgresMajors:    []int{17},
-		ServiceClasses:    []managedpostgres.ServiceClass{managedpostgres.ClassDevelopment},
-		Availability:      []managedpostgres.Availability{managedpostgres.AvailabilitySingleZone},
-		CredentialAccess:  []managedpostgres.CredentialAccess{managedpostgres.CredentialReadWrite, managedpostgres.CredentialMigration},
-		ScaleToZero:       true,
-		PooledConnections: true,
+		PostgresMajors:     []int{17},
+		ServiceClasses:     []managedpostgres.ServiceClass{managedpostgres.ClassDevelopment},
+		Availability:       []managedpostgres.Availability{managedpostgres.AvailabilitySingleZone},
+		CredentialAccess:   []managedpostgres.CredentialAccess{managedpostgres.CredentialReadWrite, managedpostgres.CredentialMigration},
+		ScaleToZero:        true,
+		PooledConnections:  true,
+		PointInTimeRestore: p.RetentionSeconds > 0,
 	}
 }
 
@@ -118,9 +137,13 @@ func (s *sourceRefManagedPostgresSink) Delete(_ context.Context, binding managed
 	return nil
 }
 
-func configureSourceRefManagedPostgres(t *testing.T, env sourceRefTestEnv) (*managedpostgres.MemoryStore, *sourceRefManagedPostgresSink, string) {
+func configureSourceRefManagedPostgres(t *testing.T, env sourceRefTestEnv, options ...sourceRefManagedPostgresProvider) (*managedpostgres.MemoryStore, *sourceRefManagedPostgresSink, string) {
 	t.Helper()
-	store, sink, _, databaseID := configureManagedPostgresWithProvider(t, env, sourceRefManagedPostgresProvider{})
+	provider := sourceRefManagedPostgresProvider{}
+	if len(options) > 0 {
+		provider = options[0]
+	}
+	store, sink, _, databaseID := configureManagedPostgresWithProvider(t, env, provider)
 	return store, sink, databaseID
 }
 
@@ -128,7 +151,12 @@ func configureSourceRefManagedPostgres(t *testing.T, env sourceRefTestEnv) (*man
 // test backend served by provider and creates a ready database "orders".
 func configureManagedPostgresWithProvider(t *testing.T, env sourceRefTestEnv, provider managedpostgres.Provider) (*managedpostgres.MemoryStore, *sourceRefManagedPostgresSink, *managedpostgres.Service, string) {
 	t.Helper()
-	return configureSourceRefPostgresFixture(t, env, provider, 0)
+	// A provider with a configured retention keeps it as the restore window.
+	var window int64
+	if source, ok := provider.(sourceRefManagedPostgresProvider); ok {
+		window = source.RetentionSeconds
+	}
+	return configureSourceRefPostgresFixture(t, env, provider, window)
 }
 
 type switchTestProvider struct {

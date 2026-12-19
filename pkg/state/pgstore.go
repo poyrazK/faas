@@ -5465,6 +5465,24 @@ func (s *PgStore) deleteAppPermanentlyOnce(ctx context.Context, id string) error
 	if cutoverRefs != 0 {
 		return &AppPurgeBlockedError{Reason: AppPurgeBlockedManagedPostgresBinding, Count: cutoverRefs}
 	}
+	// An unfinished restore switch re-reads its rehearsal copy's pinned
+	// request when it fences admission. Purging the copy first would fail an
+	// accepted switch with restore_switch_plan_changed, so the copy waits.
+	// Locking the copy's runs first orders this count with CreateDatabaseSwitch,
+	// which key-share locks the run it names before inserting the switch.
+	if _, err := tx.Exec(ctx, `select 1 from api_sandbox_runs where sandbox_app_id = $1 for update`, id); err != nil {
+		return fmt.Errorf("state: lock app rehearsal runs: %w", err)
+	}
+	var rehearsalRefs int64
+	if err := tx.QueryRow(ctx,
+		`select count(*) from release_database_switches s
+		   join api_sandbox_runs r on r.id = s.rehearsal_run_id
+		  where r.sandbox_app_id = $1 and s.finished_at is null`, id).Scan(&rehearsalRefs); err != nil {
+		return fmt.Errorf("state: count restore switch rehearsal references: %w", err)
+	}
+	if rehearsalRefs != 0 {
+		return &AppPurgeBlockedError{Reason: AppPurgeBlockedRestoreSwitchRehearsal, Count: rehearsalRefs}
+	}
 	var exists int
 	if err := tx.QueryRow(ctx,
 		`select 1 from apps where id = $1 and status = 'deleted' and delete_grace_until <= now() and purge_claimed_at is not null for update`, id).Scan(&exists); err != nil {
