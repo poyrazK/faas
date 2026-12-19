@@ -80,3 +80,13 @@ func controlPlaneAddress(t *testing.T, m *manifest.Manifest) string {
 	t.Fatal("manifest has no control-plane host")
 	return ""
 }
+
+// ADR-20261213134629 amendment 2026-12-18: sessions through the per-node
+// agent gateways get IPv6, which needs the fleet's tenant IPv6.
+func TestOVHProductionManifestAgentGatewayIPv6(t *testing.T) {
+	m := loadProductionTemplate(t, "ovh-live.template.yaml")
+	gw := m.Egress.AgentGateway
+	if gw == nil || !gw.PerNode || !gw.IPv6 || !m.Egress.TenantIPv6 {
+		t.Fatalf("agent gateway = %+v, tenant_ipv6 = %v; want per_node with ipv6 on a tenant-IPv6 fleet", gw, m.Egress.TenantIPv6)
+	}
+}

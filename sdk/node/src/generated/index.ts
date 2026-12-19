@@ -53,6 +53,7 @@ export type { ActiveProductionRollout } from './models/ActiveProductionRollout.j
 export type { ActivityActorResponse } from './models/ActivityActorResponse.js';
 export type { ActivityResourceResponse } from './models/ActivityResourceResponse.js';
 export type { AddOrgOwnerRequest } from './models/AddOrgOwnerRequest.js';
+export type { AddProjectAppRequest } from './models/AddProjectAppRequest.js';
 export type { AddTenantHostnameRequest } from './models/AddTenantHostnameRequest.js';
 export type { AddTrustedSignerRequest } from './models/AddTrustedSignerRequest.js';
 export type { AdminRefundResponse } from './models/AdminRefundResponse.js';
