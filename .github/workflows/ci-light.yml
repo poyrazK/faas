@@ -486,6 +486,8 @@ jobs:
         run: make generate-check
       - name: sdk-check
         run: make sdk-check
+      - name: wsync SDK copy check
+        run: make check-wsync-sdk-sync
       - name: install sqlc
         run: |
           set -euo pipefail

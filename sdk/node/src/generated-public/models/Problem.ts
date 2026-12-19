@@ -16,6 +16,7 @@ import type { ReleaseFreeze } from './ReleaseFreeze.js';
 import type { ReleaseRestorePoint } from './ReleaseRestorePoint.js';
 import type { RollbackCrossedRelease } from './RollbackCrossedRelease.js';
 import type { RunBudgetRefusal } from './RunBudgetRefusal.js';
+import type { SandboxSyncConflict } from './SandboxSyncConflict.js';
 import type { SecretFinding } from './SecretFinding.js';
 import type { SourceConfigurationPreflight } from './SourceConfigurationPreflight.js';
 /**
@@ -81,6 +82,10 @@ export type Problem = {
    * rollback_crosses_release: how to restore each managed PostgreSQL database to before those releases.
    */
   restore_points?: Array<ReleaseRestorePoint>;
+  /**
+   * sandbox_sync_conflict: each path a workspace sync refused; nothing was changed.
+   */
+  sync_conflicts?: Array<SandboxSyncConflict>;
   /**
    * Review hash for a database restore awaiting confirmation.
    */

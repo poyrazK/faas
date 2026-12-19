@@ -19,6 +19,7 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storagekey"
 	"github.com/onebox-faas/faas/pkg/vmmdgrpc"
@@ -245,4 +246,42 @@ func TestRunSandboxRestoresOnlyItsAccountsSessionCapture(t *testing.T) {
 			}
 		})
 	}
+}
+
+// adr: 20261218140941 slice 4 — a passive watch is not activity: it does
+// not thaw a frozen VM, and a pause proceeds while one is open.
+func TestPassiveWatchNeitherThawsNorFencesAPause(t *testing.T) {
+	vmm := &pausingVMM{sandboxRunVMM: newSandboxRunVMM()}
+	cli := newSandboxRunClient(t, vmm, true)
+	stream := bootSandbox(t, cli)
+	watch := sandboxproto.Request{Op: sandboxproto.OpFileWatch, Path: "app", Recursive: true, TimeoutMillis: 5000, Passive: true}
+	if err := stream.Send(&vmmdpb.RunSandboxRequest{Frame: &vmmdpb.RunSandboxRequest_Freeze{Freeze: &vmmdpb.RunSandboxFreeze{}}}); err != nil {
+		t.Fatal(err)
+	}
+	recvUntil(t, stream, func(ev *vmmdpb.RunSandboxEvent) bool { return ev.GetFrozen() != nil })
+	if _, err := sandboxCall(t, cli, sandboxStart(t, "sbx-1", watch)); status.Code(err) != codes.Unavailable {
+		t.Fatalf("passive watch on a frozen VM = %v, want unavailable", err)
+	}
+	if _, _, frozen, thaws := vmm.state(); !frozen || thaws != 0 {
+		t.Fatalf("the passive watch thawed the VM: frozen %v after %d thaws", frozen, thaws)
+	}
+	runSandboxCall(t, cli) // an ordinary call thaws it
+	done := make(chan error, 1)
+	go func() {
+		_, err := sandboxCall(t, cli, sandboxStart(t, "sbx-1", watch))
+		done <- err
+	}()
+	select {
+	case <-watchStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the passive watch never reached the guest")
+	}
+	if err := stream.Send(pauseFrame(testCaptureID)); err != nil {
+		t.Fatal(err)
+	}
+	ev := recvUntil(t, stream, func(ev *vmmdpb.RunSandboxEvent) bool { return ev.GetPaused() != nil || ev.GetPauseRefused() != nil })
+	if ev.GetPaused() == nil {
+		t.Fatalf("pause with a passive watch open = %v, want paused", ev)
+	}
+	<-done
 }

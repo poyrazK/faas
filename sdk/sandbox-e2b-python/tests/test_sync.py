@@ -1,0 +1,365 @@
+# adr: 20261218140941 — sandbox workspace sync in the SDK: the Python port of
+# pkg/wsync replays the Go vectors (ignore grammar, versions, plans, scans,
+# apply streams), its push stream is read by Go, and Sandbox.sync runs a
+# two-way sync against a fake data plane, stopping on conflicts.
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import io
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import parse_qs, urlsplit
+
+from gregale_sandbox_e2b import AsyncSandbox, Sandbox, SyncConflictException
+from gregale_sandbox_e2b import wsync as w
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(HERE, "wsync_vectors.json"), encoding="utf-8") as _f:
+    V = json.load(_f)
+
+
+def op_json(op: w.Op) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"kind": op.kind, "path": op.path, "base": op.base}
+    if op.kind == "put":
+        out["version"] = w.version(op.entry)
+    return out
+
+
+def stream_op_json(op: w.StreamOp) -> Dict[str, Any]:
+    o: Dict[str, Any] = {"kind": op.kind, "path": op.path}
+    if op.type:
+        o["type"] = op.type
+    if op.mode:
+        o["mode"] = op.mode
+    if op.hash:
+        o["hash"] = op.hash
+    if op.target:
+        o["target"] = op.target
+    if op.data:
+        o["content"] = op.data.decode()
+    if op.base:
+        o["base"] = op.base
+    if op.force:
+        o["force"] = True
+    return o
+
+
+def entries(raw: List[Dict[str, Any]]) -> List[w.Entry]:
+    return [w.Entry.from_json(e) for e in raw]
+
+
+def sha(s: str) -> str:
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+class VectorsTest(unittest.TestCase):
+    def test_defaults(self) -> None:
+        self.assertEqual(w.DEFAULT_IGNORE, V["default_ignore"])
+        self.assertEqual(w.STAGING_PREFIX, V["staging_prefix"])
+
+    def test_ignore(self) -> None:
+        for s in V["ignore"]:
+            m = w.Matcher(s["patterns"])
+            for c in s["cases"]:
+                self.assertEqual(m.ignored(c["path"], c["dir"]), c["ignored"], f"{s['patterns']} {c}")
+
+    def test_ignore_files(self) -> None:
+        for f in V["ignore_files"]:
+            self.assertEqual(w.parse_ignore_file(f["dir"], f["data"]), f["lines"], f)
+
+    def test_versions(self) -> None:
+        for v in V["versions"]:
+            self.assertEqual(w.version(w.Entry.from_json(v["entry"])), v["version"])
+        self.assertEqual(w.version(None), w.ABSENT)
+
+    def test_plans(self) -> None:
+        for i, p in enumerate(V["plans"]):
+            base, local, remote = (w.new_index(entries(p[k])) for k in ("base", "local", "remote"))
+            plan = w.plan_sync(base, local, remote, p["direction"], p["policy"])
+            got = {
+                "push": [op_json(o) for o in plan.push],
+                "pull": [op_json(o) for o in plan.pull],
+                "keep_both": plan.keep_both,
+                "conflicts": [c.to_json() for c in plan.conflicts],
+                "left_local": plan.left_local,
+                "left_remote": plan.left_remote,
+                "in_sync": plan.in_sync,
+            }
+            self.assertEqual(got, p["plan"], f"plan {i} ({p['direction']}/{p['policy']})")
+            nxt = sorted(w.next_base(plan, base, local, remote).values(), key=lambda e: e.path)
+            self.assertEqual([e.to_json() for e in nxt], [e.to_json() for e in entries(p["next_base"])], f"next base {i}")
+
+    def test_scan(self) -> None:
+        d = tempfile.mkdtemp()
+        try:
+            for f in V["scan"]["files"]:
+                full = os.path.join(d, f["path"])
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "w") as fh:
+                    fh.write(f["content"])
+                os.chmod(full, 0o755 if f.get("exec") else 0o644)
+            for link in V["scan"]["links"]:
+                os.symlink(link["target"], os.path.join(d, link["path"]))
+            m = w.Matcher(w.root_ignore(d))
+            got, _ = w.scan(d, m)
+            self.assertEqual([e.to_json() for e in got], [e.to_json() for e in entries(V["scan"]["entries"])])
+            self.assertEqual(m.patterns, V["scan"]["patterns"])
+        finally:
+            shutil.rmtree(d)
+
+    def test_fetch_stream(self) -> None:
+        ops = w.read_stream(base64.b64decode(V["fetch"]["stream"]))
+        self.assertEqual([stream_op_json(o) for o in ops], V["fetch"]["ops"])
+
+    def test_push_stream(self) -> None:
+        d = tempfile.mkdtemp()
+        try:
+            long = f"{'d' * 60}/{'e' * 60}/long.txt"
+            files = {"a.txt": ("alpha", 0o644), "run.sh": ("#!/bin/sh\n", 0o755), long: ("long", 0o644), "empty": ("", 0o644)}
+            for p, (c, mode) in files.items():
+                full = os.path.join(d, p)
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "w") as fh:
+                    fh.write(c)
+                os.chmod(full, mode)
+            os.symlink("a.txt", os.path.join(d, "link"))
+            idx = w.new_index(w.scan(d, w.Matcher())[0])
+            old = "f:" + "1" * 64
+            ops = [
+                w.Op("put", "a.txt", old, idx["a.txt"]),
+                w.Op("put", "empty", w.ABSENT, idx["empty"]),
+                w.Op("put", "link", w.ABSENT, idx["link"]),
+                w.Op("put", long, w.ABSENT, idx[long]),
+                w.Op("put", "run.sh", w.ABSENT, idx["run.sh"]),
+                w.Op("delete", "gone.txt", old),
+            ]
+            stream = w.write_stream(d, ops)
+            want = [
+                {"kind": "put", "path": "a.txt", "type": "file", "mode": 0o644, "hash": sha("alpha"), "content": "alpha", "base": old},
+                {"kind": "put", "path": "empty", "type": "file", "mode": 0o644, "hash": sha(""), "base": w.ABSENT},
+                {"kind": "put", "path": "link", "type": "symlink", "target": "a.txt", "base": w.ABSENT},
+                {"kind": "put", "path": long, "type": "file", "mode": 0o644, "hash": sha("long"), "content": "long", "base": w.ABSENT},
+                {"kind": "put", "path": "run.sh", "type": "file", "mode": 0o755, "hash": sha("#!/bin/sh\n"), "content": "#!/bin/sh\n", "base": w.ABSENT},
+                {"kind": "delete", "path": "gone.txt", "base": old},
+            ]
+            self.assertEqual([stream_op_json(o) for o in w.read_stream(stream)], want)
+            fixture = os.path.join(HERE, "wsync_push_stream.json")
+            if os.environ.get("UPDATE_WSYNC_FIXTURES") == "1":
+                with open(fixture, "w") as fh:
+                    fh.write(json.dumps({"stream": base64.b64encode(stream).decode(), "ops": want}, separators=(",", ":")) + "\n")
+            with open(fixture) as fh:
+                saved = json.load(fh)
+            self.assertEqual(saved["ops"], want, "wsync_push_stream.json is stale: rerun with UPDATE_WSYNC_FIXTURES=1")
+            self.assertEqual([stream_op_json(o) for o in w.read_stream(base64.b64decode(saved["stream"]))], want)
+            # The TypeScript SDK's stream reads the same here.
+            ts = os.path.join(HERE, "..", "..", "sandbox-e2b", "test", "fixtures", "wsync-push-stream.json")
+            if os.path.exists(ts):
+                with open(ts) as fh:
+                    other = json.load(fh)
+                self.assertEqual([stream_op_json(o) for o in w.read_stream(base64.b64decode(other["stream"]))], other["ops"])
+        finally:
+            shutil.rmtree(d)
+
+    def test_paths_and_workspace(self) -> None:
+        self.assertFalse(w.valid_path("../x"))
+        self.assertFalse(w.valid_path("a//b"))
+        self.assertTrue(w.valid_path("a/b"))
+        self.assertEqual(w.workspace_rel("/workspace/app/"), "app")
+        self.assertEqual(w.workspace_rel(None), ".")
+        with self.assertRaises(ValueError):
+            w.workspace_rel("/etc")
+        with self.assertRaises(ValueError):
+            w.workspace_rel("../up")
+
+
+# ---- Sandbox.sync against a fake data plane -----------------------------------
+
+API = "https://api.gregale.test"
+ID = "0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"
+
+
+class _Response:
+    def __init__(self, status: int, body: bytes, headers: Optional[Dict[str, str]] = None) -> None:
+        self.status = status
+        self.headers = headers or {"Content-Type": "application/json"}
+        self._body = io.BytesIO(body)
+
+    def read(self, amt: Optional[int] = None) -> bytes:
+        return self._body.read() if amt is None else self._body.read(amt)
+
+    def __iter__(self):
+        return iter(self._body.readlines())
+
+    def close(self) -> None:
+        pass
+
+
+def _json(status: int, body: Any) -> _Response:
+    return _Response(status, json.dumps(body).encode())
+
+
+class FakeSandbox:
+    """A session whose /workspace is a real directory, applying pushes the way guest-init does."""
+
+    def __init__(self, workspace: str) -> None:
+        self.workspace = workspace
+        self.calls: List[str] = []
+        self.before_sync: Optional[Callable[[], None]] = None
+
+    def opts(self) -> Dict[str, Any]:
+        return {"api_key": "key-1", "api_base": API, "transport": self.transport}
+
+    def transport(self, method: str, url: str, headers: Dict[str, str], body: Optional[bytes], timeout: Optional[float]) -> _Response:
+        u = urlsplit(url)
+        if method == "GET" and u.path == f"/v1/sandboxes/{ID}":
+            return _json(200, {"id": ID, "state": "ready", "kind": "ephemeral", "token": "tok", "token_expires_at": "2099-01-01T00:00:00Z"})
+        if u.path == f"/v1/sandboxes/{ID}/ports":
+            return _json(200, {"items": []})
+        sub = u.path[len(f"/v1/sandboxes/{ID}") :]
+        self.calls.append(f"{method} {sub}")
+        if sub == "/files:manifest":
+            req = json.loads(body or b"{}")
+            got, total = w.scan(os.path.join(self.workspace, req["path"]), w.Matcher(req["ignore"]))
+            lines = [json.dumps(e.to_json()) for e in got] + [json.dumps({"end": {"entries": len(got), "bytes": total}})]
+            return _Response(200, ("\n".join(lines) + "\n").encode())
+        d = os.path.join(self.workspace, parse_qs(u.query).get("path", ["."])[0])
+        if sub == "/files:fetch":
+            want = [p for p in (body or b"").decode().split("\n") if p]
+            idx = w.new_index(w.scan(d, w.Matcher())[0])
+            return _Response(200, w.write_stream(d, [w.Op("put", p, w.ABSENT, idx[p]) for p in want]))
+        if sub == "/files:sync":
+            if self.before_sync:
+                self.before_sync()
+            ops = w.read_stream(body or b"")
+            puts = [o for o in ops if o.kind == "put"]
+            applied = w.apply_pull(d, puts, {o.path: w.stream_op_version(o) for o in puts}, {o.path: o.base or w.ABSENT for o in puts}, {})
+            if not applied.applied:
+                return _json(409, {"status": 409, "code": "sandbox_sync_conflict", "detail": "changed", "sync_conflicts": [c.to_json() for c in applied.conflicts]})
+            deleted = w.apply_deletes(d, [w.Op("delete", o.path, o.base or w.ABSENT) for o in ops if o.kind == "delete"])
+            return _json(200, {"written": applied.written, "deleted": deleted.deleted, "bytes": applied.bytes})
+        return _json(404, {"code": "not_found"})
+
+
+def put(root: str, rel: str, content: str) -> None:
+    full = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "w") as f:
+        f.write(content)
+
+
+def read(root: str, rel: str) -> str:
+    with open(os.path.join(root, rel)) as f:
+        return f.read()
+
+
+class SandboxSyncTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.local, self.remote, self.state = tempfile.mkdtemp(), tempfile.mkdtemp(), tempfile.mkdtemp()
+
+    def tearDown(self) -> None:
+        for d in (self.local, self.remote, self.state):
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_two_way_sync_conflicts_and_keep_both(self) -> None:
+        put(self.local, "src/a.py", "a1")
+        put(self.local, "node_modules/x/i.js", "skip")
+        put(self.local, ".gitignore", "out/\n")
+        put(self.local, "out/b.js", "skip")
+        put(self.local, "del.txt", "d")
+        fake = FakeSandbox(self.remote)
+        sb = Sandbox.connect(ID, **fake.opts())
+
+        r = sb.sync(self.local, state_dir=self.state)
+        self.assertTrue(r.applied)
+        self.assertEqual((r.pushed.written, r.pushed.deleted, r.pushed.bytes), (3, 0, 8))
+        self.assertEqual(read(self.remote, "src/a.py"), "a1")
+        self.assertFalse(os.path.exists(os.path.join(self.remote, "node_modules")))
+        self.assertFalse(os.path.exists(os.path.join(self.remote, "out")))
+
+        fake.calls.clear()
+        r = sb.sync(self.local, state_dir=self.state)
+        self.assertEqual(r.in_sync, 3)
+        self.assertEqual(fake.calls, ["POST /files:manifest"])
+
+        put(self.local, "src/a.py", "a2")
+        put(self.remote, "src/new.py", "n")
+        os.remove(os.path.join(self.remote, "del.txt"))
+        r = sb.sync(self.local, state_dir=self.state)
+        self.assertTrue(r.applied)
+        self.assertEqual(read(self.remote, "src/a.py"), "a2")
+        self.assertEqual(read(self.local, "src/new.py"), "n")
+        self.assertFalse(os.path.exists(os.path.join(self.local, "del.txt")))
+        self.assertEqual((r.pulled.written, r.pulled.deleted, r.pulled.bytes), (1, 1, 1))
+
+        put(self.local, "src/a.py", "local")
+        put(self.remote, "src/a.py", "remote")
+        r = sb.sync(self.local, state_dir=self.state)
+        self.assertFalse(r.applied)
+        self.assertEqual(r.conflicts[0].path, "src/a.py")
+        self.assertEqual(read(self.remote, "src/a.py"), "remote")
+
+        r = sb.sync(self.local, state_dir=self.state, on_conflict="keep-both", dry_run=True)
+        self.assertEqual(
+            [(p.side, p.op, p.path) for p in r.planned],
+            [("pull", "put", "src/a.py.remote-conflict"), ("push", "put", "src/a.py"), ("push", "put", "src/a.py.remote-conflict")],
+        )
+        self.assertFalse(os.path.exists(os.path.join(self.local, "src/a.py.remote-conflict")))
+
+        r = sb.sync(self.local, state_dir=self.state, on_conflict="keep-both")
+        self.assertTrue(r.applied)
+        self.assertEqual(read(self.local, "src/a.py.remote-conflict"), "remote")
+        self.assertEqual(read(self.remote, "src/a.py"), "local")
+        self.assertEqual(read(self.remote, "src/a.py.remote-conflict"), "remote")
+        self.assertEqual(sb.sync(self.local, state_dir=self.state).planned, [])
+
+        # The base file is the CLI's: same place, same shape.
+        files = os.listdir(self.state)
+        self.assertEqual(files, [os.path.basename(w.base_path(self.state, ID, os.path.abspath(self.local), "."))])
+        with open(os.path.join(self.state, files[0])) as f:
+            saved = json.load(f)
+        self.assertEqual((saved["version"], saved["sandbox_id"], saved["remote"]), (1, ID, "."))
+
+    def test_conflict_found_while_applying(self) -> None:
+        put(self.local, "a.txt", "one")
+        fake = FakeSandbox(self.remote)
+        fake.before_sync = lambda: put(self.remote, "a.txt", "racing")
+        sb = Sandbox.connect(ID, **fake.opts())
+        r = sb.sync(self.local, state_dir=self.state, direction="push")
+        self.assertFalse(r.applied)
+        self.assertEqual(r.conflicts[0].path, "a.txt")
+        self.assertEqual(read(self.remote, "a.txt"), "racing")
+        self.assertEqual(os.listdir(self.state), [], "no base is saved after a conflict")
+        self.assertTrue(issubclass(SyncConflictException, Exception))
+
+    def test_subdirectory_bad_options_and_async(self) -> None:
+        put(self.local, "x.txt", "x")
+        os.mkdir(os.path.join(self.remote, "app"))
+        fake = FakeSandbox(self.remote)
+        sb = Sandbox.connect(ID, **fake.opts())
+        r = sb.sync(self.local, state_dir=self.state, to="/workspace/app", direction="push")
+        self.assertEqual(r.remote, "/workspace/app")
+        self.assertEqual(read(self.remote, "app/x.txt"), "x")
+        with self.assertRaisesRegex(ValueError, "workspace"):
+            sb.sync(self.local, state_dir=self.state, to="/etc")
+        with self.assertRaisesRegex(ValueError, "keep-both"):
+            sb.sync(self.local, state_dir=self.state, direction="push", on_conflict="keep-both")
+
+        async def run() -> Any:
+            asb = await AsyncSandbox.connect(ID, **fake.opts())
+            put(self.local, "y.txt", "y")
+            return await asb.sync(self.local, state_dir=self.state, to="app", direction="push")
+
+        r = asyncio.run(run())
+        self.assertTrue(r.applied)
+        self.assertEqual(read(self.remote, "app/y.txt"), "y")
+
+
+if __name__ == "__main__":
+    unittest.main()

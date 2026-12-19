@@ -2298,6 +2298,10 @@ issues-grouping-check: ## Check newly incorrect grouping pairs against the revie
 .PHONY: check-binding-runner-sync
 check-binding-runner-sync:
 	python3 scripts/sync_binding_runner.py --check
+
+.PHONY: check-wsync-sdk-sync
+check-wsync-sdk-sync: ## sdk/go/internal/wsync is pkg/wsync's copy (rewrite: python3 scripts/sync_wsync_sdk.py)
+	python3 scripts/sync_wsync_sdk.py --check
 .PHONY: test-data-pipeline
 test-data-pipeline: ## Real TLS Postgres replication and signed HTTP acceptance (Docker, Node, Go)
 	@$(GO_DEV_ENV) GOMEMLIMIT=$(GO_TEST_MEMLIMIT) bash scripts/test-data-pipeline.sh

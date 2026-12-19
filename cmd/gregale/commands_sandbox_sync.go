@@ -1,0 +1,583 @@
+package main
+
+// `gregale sandbox session sync` (ADR-20261218140941 slices 1–3): keep a
+// local directory and a sandbox workspace directory in step, sending only
+// what changed. It compares the local tree, the sandbox's manifest and the
+// base both sides agreed on after the last sync: a path changed on one side
+// goes to the other (both ways by default; --direction push or pull is one
+// way), and one changed on both sides follows --on-conflict (fail by
+// default: nothing changes). Pulls run first and write locally the way the
+// sandbox writes a push: staged, checked against the versions planned on,
+// one rename per file. Large files travel as chunks, and only the chunks
+// the other side lacks (commands_sandbox_sync_chunks.go).
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"syscall"
+
+	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/wsync"
+)
+
+const sandboxSyncUsage = "usage: gregale sandbox session sync <id> [local-directory] [--to WORKSPACE_DIRECTORY] [--direction both|push|pull] [--on-conflict fail|local|remote|keep-both] [--dry-run] [--watch] [--git=false]"
+
+// sandboxSyncStateDir is where sync bases are kept; tests move it.
+var sandboxSyncStateDir = func() (string, error) {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "gregale", "sync"), nil
+}
+
+// sandboxSyncContext is the sync's base context; tests end a --watch with it.
+var sandboxSyncContext = context.Background
+
+// sandboxSyncBase is the manifest both sides agreed on after the last sync
+// of one local directory to one sandbox directory.
+type sandboxSyncBase struct {
+	Version   int           `json:"version"`
+	SandboxID string        `json:"sandbox_id"`
+	Local     string        `json:"local"`
+	Remote    string        `json:"remote"`
+	Entries   []wsync.Entry `json:"entries"`
+	// GitHead is the commit the sandbox repository's HEAD was left at by
+	// the git fast path, empty when the sandbox holds no repository of ours.
+	GitHead string `json:"git_head,omitempty"`
+}
+
+// sandboxSyncSide counts one side's changes.
+type sandboxSyncSide struct {
+	Written int                    `json:"written"`
+	Deleted int                    `json:"deleted"`
+	Bytes   int64                  `json:"bytes"`
+	Chunks  *sandboxSyncChunkStats `json:"chunks,omitempty"`
+}
+
+// sandboxSyncReport is the command's --json answer.
+type sandboxSyncReport struct {
+	SandboxID  string                    `json:"sandbox_id"`
+	Local      string                    `json:"local"`
+	Remote     string                    `json:"remote"`
+	Direction  string                    `json:"direction"`
+	DryRun     bool                      `json:"dry_run,omitempty"`
+	Applied    bool                      `json:"applied"`
+	Pushed     sandboxSyncSide           `json:"pushed"`
+	Pulled     sandboxSyncSide           `json:"pulled"`
+	InSync     int                       `json:"in_sync"`
+	Planned    []sandboxSyncPlannedOp    `json:"planned,omitempty"`
+	KeptBoth   []string                  `json:"kept_both,omitempty"`
+	Conflicts  []api.SandboxSyncConflict `json:"conflicts,omitempty"`
+	LeftLocal  []string                  `json:"left_local,omitempty"`
+	LeftRemote []string                  `json:"left_remote,omitempty"`
+	Git        *sandboxSyncGit           `json:"git,omitempty"`
+}
+
+type sandboxSyncPlannedOp struct {
+	Side string `json:"side"` // push or pull
+	Op   string `json:"op"`
+	Path string `json:"path"`
+}
+
+// errSandboxChangedWhileSyncing stops a pull that met a newer file than it
+// planned on.
+var errSandboxChangedWhileSyncing = errors.New("the sandbox changed while syncing; run the sync again")
+
+func cmdSandboxSessionSync(args []string) int {
+	fs := newFlagSet("sandbox session sync", flag.ContinueOnError)
+	to := fs.String("to", "/workspace", "directory inside the sandbox workspace to sync with")
+	direction := fs.String("direction", wsync.DirectionBoth, "both (default), push or pull")
+	onConflict := fs.String("on-conflict", wsync.OnConflictFail, "fail (default), local, remote or keep-both")
+	dryRun := fs.Bool("dry-run", false, "print what would change without changing anything")
+	watch := fs.Bool("watch", false, "keep syncing as either side changes, until interrupted")
+	gitFast := fs.Bool("git", true, "let the sandbox fetch a repository's history from origin instead of sending the whole tree")
+	flags, positional := splitArgsForFlags(args, "dry-run", "watch", "git")
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) || len(positional) < 1 || len(positional) > 2 {
+		PrintUsage(os.Stderr, sandboxSyncUsage, "sandbox-sessions")
+		return 1
+	}
+	if err := wsync.ValidPolicy(*direction, *onConflict); err != nil {
+		return printErr("Invalid sync options", err)
+	}
+	rel, inside := sandboxproto.WorkspacePath("/workspace", *to)
+	if !inside {
+		return printErr("Invalid sync destination", errors.New("choose a directory inside /workspace"))
+	}
+	localDir := "."
+	if len(positional) == 2 {
+		localDir = positional[1]
+	}
+	localDir, err := filepath.Abs(localDir)
+	if err != nil {
+		return printErr("Invalid local directory", err)
+	}
+	client, err := authedClientWithDeployTimeout(api.SandboxDataTimeout)
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, stop := signal.NotifyContext(sandboxSyncContext(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	opts := sandboxSyncOptions{ID: positional[0], Local: localDir, Rel: rel, Direction: *direction, OnConflict: *onConflict, DryRun: *dryRun, Git: *gitFast}
+	if *watch {
+		if *dryRun {
+			return printErr("Invalid sync options", errors.New("--watch and --dry-run cannot be combined"))
+		}
+		return watchSandboxSync(ctx, client, opts)
+	}
+	return runSandboxSync(ctx, client, opts)
+}
+
+// sandboxSyncOptions are one sync's inputs.
+type sandboxSyncOptions struct {
+	ID, Local, Rel        string
+	Direction, OnConflict string
+	DryRun                bool
+	// Resume resumes a paused session instead of refusing it (--watch).
+	Resume bool
+	// Cache keeps local hashes between syncs (--watch).
+	Cache wsync.Cache
+	// Git allows the git fast path (--git, on by default).
+	Git bool
+	// Report, when set, receives the sync's report.
+	Report *sandboxSyncReport
+}
+
+func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) int {
+	id, localDir, rel, direction, onConflict, dryRun := o.ID, o.Local, o.Rel, o.Direction, o.OnConflict, o.DryRun
+	root, err := os.OpenRoot(localDir)
+	if err != nil {
+		return printErr("Could not open the local directory", err)
+	}
+	defer func() { _ = root.Close() }()
+	lines, err := wsync.RootIgnore(root, ".")
+	if err != nil {
+		return printErr("Could not read the ignore files", err)
+	}
+	matcher, err := wsync.NewMatcher(lines)
+	if err != nil {
+		return printErr("Invalid ignore pattern", err)
+	}
+	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: o.Cache,
+		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
+	if err != nil {
+		return printErr("Could not read the local directory", err)
+	}
+	session, err := client.GetSandbox(ctx, id)
+	if err == nil && o.Resume {
+		session, err = resumeSandboxForSync(ctx, client, session)
+	}
+	if err == nil {
+		session, err = sandboxReadyForCommands(ctx, client, session)
+	}
+	if err != nil {
+		return printErr("Could not reach the sandbox session", err)
+	}
+	remoteEntries, err := readSandboxManifest(ctx, client, session, rel, matcher)
+	if err != nil {
+		return printErr("Could not read the sandbox directory", err)
+	}
+	statePath, base, gitHead := loadSandboxSyncBase(session.ID, localDir, rel)
+	var repo localGitRepo
+	isRepo := false
+	if o.Git && !dryRun {
+		repo, isRepo = openLocalGitRepo(localDir)
+	}
+	var gitReport *sandboxSyncGit
+	if isRepo && len(base) == 0 && len(remoteEntries) == 0 && direction != wsync.DirectionPull {
+		commit, note := sandboxGitFastPath(ctx, client, session, rel, repo)
+		switch {
+		case commit != "":
+			// The sandbox now holds origin's commit: that is the base both
+			// sides agree on, so only what differs from it is sent.
+			remoteEntries, err = readSandboxManifest(ctx, client, session, rel, matcher)
+			if err != nil {
+				return printErr("Could not read the sandbox directory", err)
+			}
+			base, gitHead = wsync.NewIndex(remoteEntries), commit
+			gitReport = &sandboxSyncGit{Fetched: commit, Head: commit}
+		case note != "":
+			_, _ = fmt.Fprintf(osStderr, "Git fast path skipped: %s.\n", note)
+			gitReport = &sandboxSyncGit{Note: note}
+		}
+	}
+	local, remote := wsync.NewIndex(scanned.Entries), wsync.NewIndex(remoteEntries)
+	plan := wsync.PlanSync(base, local, remote, direction, onConflict)
+	report := sandboxSyncReport{SandboxID: session.ID, Local: localDir, Remote: "/workspace/" + rel, Direction: direction,
+		DryRun: dryRun, InSync: plan.InSync, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote}
+	if rel == "." {
+		report.Remote = "/workspace"
+	}
+	if o.Report != nil {
+		defer func() { *o.Report = report }()
+	}
+	for _, c := range plan.Conflicts {
+		report.Conflicts = append(report.Conflicts, api.SandboxSyncConflict(c))
+	}
+	for _, op := range plan.Pull {
+		report.Planned = append(report.Planned, sandboxSyncPlannedOp{Side: wsync.DirectionPull, Op: op.Kind, Path: op.Path})
+	}
+	for _, p := range plan.KeepBoth {
+		report.Planned = append(report.Planned, sandboxSyncPlannedOp{Side: wsync.DirectionPull, Op: wsync.OpPut, Path: wsync.ConflictCopy(p)})
+	}
+	for _, op := range plan.Push {
+		report.Planned = append(report.Planned, sandboxSyncPlannedOp{Side: wsync.DirectionPush, Op: op.Kind, Path: op.Path})
+	}
+	if len(plan.Conflicts) > 0 {
+		return printSandboxSyncConflicts(report)
+	}
+	if dryRun {
+		return printSandboxSyncReport(report)
+	}
+	if len(plan.Pull) > 0 || len(plan.KeepBoth) > 0 {
+		pulled, chunks, err := pullSandboxSync(ctx, client, session, rel, root, plan, remote)
+		if err != nil {
+			return printErr("Could not sync the directory", err)
+		}
+		if !pulled.Applied {
+			for _, c := range pulled.Conflicts {
+				report.Conflicts = append(report.Conflicts, api.SandboxSyncConflict(c))
+			}
+			return printSandboxSyncConflicts(report)
+		}
+		report.Pulled = sandboxSyncSide{Written: pulled.Written, Deleted: pulled.Deleted, Bytes: pulled.Bytes, Chunks: chunks}
+	}
+	if len(plan.Push) > 0 {
+		res, chunks, err := sendSandboxSync(ctx, client, session, rel, root, plan.Push, remote)
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxSyncConflict {
+			report.Conflicts = apiErr.Problem.SyncConflicts
+			return printSandboxSyncConflicts(report)
+		}
+		if err != nil {
+			return printErr("Could not sync the directory", err)
+		}
+		report.Pushed = sandboxSyncSide{Written: res.Written, Deleted: res.Deleted, Bytes: res.Bytes, Chunks: chunks}
+	}
+	report.Applied = true
+	if isRepo && gitHead != "" {
+		moved := moveSandboxGitHead(ctx, client, session, rel, repo, gitHead)
+		if gitReport != nil {
+			moved.Fetched = gitReport.Fetched
+		}
+		gitHead, gitReport = moved.Head, &moved
+	}
+	report.Git = gitReport
+	if err := saveSandboxSyncBase(statePath, sandboxSyncBase{Version: 1, SandboxID: session.ID, Local: localDir, Remote: rel,
+		Entries: sortedEntries(plan.NextBase(base, local, remote)), GitHead: gitHead}); err != nil {
+		_, _ = fmt.Fprintf(osStderr, "The sync finished, but its record could not be saved (%v); the next sync compares the trees afresh.\n", err)
+	}
+	return printSandboxSyncReport(report)
+}
+
+// pullSandboxSync applies the plan's pulls to the local tree: the files and
+// links it fetches from the sandbox (keep-both copies renamed), then its
+// deletes. Every change expects the local version the plan saw, so a local
+// edit made meanwhile is a conflict, and every fetched file must be the
+// version the plan saw in the sandbox.
+func pullSandboxSync(ctx context.Context, client *Client, session api.Sandbox, rel string, root *os.Root,
+	plan wsync.SyncPlan, remote wsync.Index) (wsync.ApplyResult, *sandboxSyncChunkStats, error) {
+	var fetch []string
+	var deletes []wsync.Op
+	want := map[string]string{}
+	expect := map[string]string{}
+	rename := map[string]string{}
+	for _, op := range plan.Pull {
+		expect[op.Path] = op.Base
+		if op.Kind == wsync.OpDelete {
+			deletes = append(deletes, op)
+			continue
+		}
+		fetch = append(fetch, op.Path)
+		want[op.Path] = op.Entry.Version()
+	}
+	for _, p := range plan.KeepBoth {
+		r := remote[p]
+		fetch = append(fetch, p)
+		want[p] = r.Version()
+		rename[p] = wsync.ConflictCopy(p)
+		expect[wsync.ConflictCopy(p)] = wsync.Absent
+	}
+	var total wsync.ApplyResult
+	var stats *sandboxSyncChunkStats
+	if len(fetch) > 0 {
+		fetched, err := fetchSandboxChunked(ctx, client, session, rel, root, fetch)
+		if err != nil {
+			return total, nil, err
+		}
+		defer fetched.Close()
+		if fetched.stats.Files > 0 {
+			stats = &fetched.stats
+		}
+		var used []string
+		res, err := wsync.Apply(ctx, root, ".", fetched.file, wsync.ApplyOptions{
+			StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: len(fetch), MaxBytes: sandboxTransferMaxBytes(),
+			Rename: rename, Expect: expect, ConfineLinks: true, Chunks: fetched.source,
+			OnOp: func(op wsync.StreamOp) error {
+				v, asked := want[op.Path]
+				if !asked {
+					return fmt.Errorf("the sandbox sent %s, which was not asked for", op.Path)
+				}
+				if op.Version() != v {
+					return fmt.Errorf("%s: %w", op.Path, errSandboxChangedWhileSyncing)
+				}
+				delete(want, op.Path)
+				for _, c := range op.Chunks {
+					used = append(used, c.Hash)
+				}
+				return nil
+			},
+		})
+		if err != nil || !res.Applied {
+			return res, stats, err
+		}
+		if len(want) > 0 {
+			return res, stats, fmt.Errorf("the sandbox did not send every file asked for: %w", errSandboxChangedWhileSyncing)
+		}
+		if fetched.store != nil {
+			fetched.store.Remove(used)
+		}
+		total = res
+	}
+	if len(deletes) > 0 {
+		var buf bytes.Buffer
+		if err := wsync.WriteStream(&buf, root, deletes, false); err != nil {
+			return total, stats, err
+		}
+		res, err := wsync.Apply(ctx, root, ".", &buf, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(),
+			MaxEntries: len(deletes)})
+		if err != nil || !res.Applied {
+			return res, stats, err
+		}
+		total.Deleted += res.Deleted
+	}
+	total.Applied = true
+	return total, stats, nil
+}
+
+// printSandboxSyncChunks reports how much of the large files travelled.
+func printSandboxSyncChunks(c *sandboxSyncChunkStats, verb string) {
+	if c == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "    %d large file(s): %d chunk(s), %d already there, %d %s (%s).\n",
+		c.Files, c.Chunks, c.Reused, c.Moved, verb, sandboxSessionBytes(c.MovedBytes))
+}
+
+// readSandboxManifest reads the sandbox directory's manifest; a directory
+// that does not exist yet is empty.
+func readSandboxManifest(ctx context.Context, client *Client, session api.Sandbox, rel string, matcher *wsync.Matcher) ([]wsync.Entry, error) {
+	var entries []wsync.Entry
+	_, err := client.ManifestSandboxFiles(ctx, session.ID, session.Token,
+		api.SandboxManifestRequest{Path: rel, Ignore: matcher.Patterns()}, func(l api.SandboxManifestLine) error {
+			entries = append(entries, wsync.Entry{Path: l.Path, Type: l.Type, Mode: l.Mode, Size: l.Size, Hash: l.Hash})
+			return nil
+		})
+	if apiErrorCode(err) == api.CodeSandboxEntryNotFound {
+		return nil, nil // a new directory: the sandbox holds nothing there yet
+	}
+	return entries, err
+}
+
+// sendSandboxSync sends the large files' missing chunks first, then
+// streams the ops to the sandbox while they are read. A chunk the sandbox
+// dropped meanwhile (its store ages chunks out) costs one more round.
+func sendSandboxSync(ctx context.Context, client *Client, session api.Sandbox, rel string, root *os.Root,
+	ops []wsync.Op, remote wsync.Index) (api.SandboxSyncResult, *sandboxSyncChunkStats, error) {
+	for attempt := 0; ; attempt++ {
+		stats, err := prepareSandboxChunkedPush(ctx, client, session, rel, root, ops, remote)
+		var out *sandboxSyncChunkStats
+		if stats.Files > 0 {
+			out = &stats
+		}
+		if apiErrorCode(err) == api.CodeSandboxUnsupported {
+			for i := range ops {
+				ops[i].Chunks = nil // a node from before chunks: send whole files
+			}
+			out, err = nil, nil
+		}
+		if err != nil {
+			return api.SandboxSyncResult{}, out, err
+		}
+		pr, pw := io.Pipe()
+		go func() {
+			_ = pw.CloseWithError(wsync.WriteStream(&sandboxArchiveWriter{ctx: ctx, w: pw, left: sandboxproto.MaxArchiveBytes}, root, ops, false))
+		}()
+		res, err := client.SyncSandboxFiles(ctx, session.ID, session.Token, rel, pr)
+		_ = pr.CloseWithError(errors.New("sync ended"))
+		if apiErrorCode(err) == api.CodeSandboxSyncMissingChunks && attempt == 0 {
+			continue
+		}
+		return res, out, err
+	}
+}
+
+func apiErrorCode(err error) string {
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.Problem.Code
+	}
+	return ""
+}
+
+func sortedEntries(idx wsync.Index) []wsync.Entry {
+	out := make([]wsync.Entry, 0, len(idx))
+	for _, e := range idx {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+// sandboxSyncStatePath names the base file of one local and sandbox
+// directory pair.
+func sandboxSyncStatePath(sandboxID, localDir, rel string) (string, error) {
+	dir, err := sandboxSyncStateDir()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(sandboxID + "\x00" + localDir + "\x00" + rel))
+	return filepath.Join(dir, hex.EncodeToString(sum[:16])+".json"), nil
+}
+
+// loadSandboxSyncBase reads the pair's base; none, or one that does not
+// match, is an empty base: every path both sides hold alike is in sync, and
+// a path they hold differently is a conflict.
+func loadSandboxSyncBase(sandboxID, localDir, rel string) (string, wsync.Index, string) {
+	path, err := sandboxSyncStatePath(sandboxID, localDir, rel)
+	if err != nil {
+		return "", wsync.Index{}, ""
+	}
+	//nolint:forbidigo // the CLI's own state file under the user cache directory
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return path, wsync.Index{}, ""
+	}
+	var base sandboxSyncBase
+	if json.Unmarshal(data, &base) != nil || base.Version != 1 || base.SandboxID != sandboxID || base.Local != localDir || base.Remote != rel {
+		return path, wsync.Index{}, ""
+	}
+	return path, wsync.NewIndex(base.Entries), base.GitHead
+}
+
+func saveSandboxSyncBase(path string, base sandboxSyncBase) error {
+	if path == "" {
+		return errors.New("no user cache directory")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(base)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".sync-*")
+	if err != nil {
+		return err
+	}
+	_, werr := tmp.Write(data)
+	if err := errors.Join(werr, tmp.Close()); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+func printSandboxSyncConflicts(report sandboxSyncReport) int {
+	report.Applied = false
+	if jsonOutput {
+		p := api.NewProblem(409, api.CodeSandboxSyncConflict, "Sync conflict",
+			"both sides changed these paths since they last agreed; nothing was changed")
+		p.SyncConflicts = report.Conflicts
+		_ = writeJSONProblemTo(osStderr, *p)
+		return 1
+	}
+	_, _ = fmt.Fprintf(osStderr, "Sync conflict: %d path(s) changed both here and in the sandbox since the last sync. Nothing was changed.\n", len(report.Conflicts))
+	for _, c := range report.Conflicts {
+		_, _ = fmt.Fprintf(osStderr, "  %s (%s)\n", c.Path, sandboxSyncConflictKind(c))
+	}
+	_, _ = fmt.Fprintln(osStderr, "Resolve them, or run again with --on-conflict=local, remote or keep-both.")
+	return 1
+}
+
+func sandboxSyncConflictKind(c api.SandboxSyncConflict) string {
+	switch {
+	case c.Local == wsync.Absent:
+		return "deleted here, changed in the sandbox"
+	case c.Remote == wsync.Absent:
+		return "changed here, deleted in the sandbox"
+	case c.Base == wsync.Absent:
+		return "added on both sides"
+	}
+	return "changed on both sides"
+}
+
+func printSandboxSyncReport(report sandboxSyncReport) int {
+	if jsonOutput {
+		return jsonOut(writeJSON(report))
+	}
+	pair := report.Local + " and " + report.Remote
+	switch report.Direction {
+	case wsync.DirectionPush:
+		pair = report.Local + " to " + report.Remote
+	case wsync.DirectionPull:
+		pair = report.Remote + " to " + report.Local
+	}
+	switch {
+	case report.DryRun:
+		_, _ = fmt.Fprintf(osStdout, "Would sync %s: %d change(s).\n", pair, len(report.Planned))
+		for _, op := range report.Planned {
+			_, _ = fmt.Fprintf(osStdout, "  %-4s %-6s %s\n", op.Side, op.Op, op.Path)
+		}
+	case len(report.Planned) == 0:
+		_, _ = fmt.Fprintf(osStdout, "Already in sync: %s (%d files).\n", pair, report.InSync)
+	default:
+		_, _ = fmt.Fprintf(osStdout, "Synced %s.\n", pair)
+		if p := report.Pushed; p.Written+p.Deleted > 0 {
+			_, _ = fmt.Fprintf(osStdout, "  To the sandbox: %d written, %d deleted, %s sent.\n", p.Written, p.Deleted, sandboxSessionBytes(p.Bytes))
+			printSandboxSyncChunks(p.Chunks, "sent")
+		}
+		if p := report.Pulled; p.Written+p.Deleted > 0 {
+			_, _ = fmt.Fprintf(osStdout, "  From the sandbox: %d written, %d deleted, %s received.\n", p.Written, p.Deleted, sandboxSessionBytes(p.Bytes))
+			printSandboxSyncChunks(p.Chunks, "received")
+		}
+	}
+	if g := report.Git; g != nil && !report.DryRun {
+		switch {
+		case g.Fetched != "":
+			_, _ = fmt.Fprintf(osStdout, "  The sandbox fetched %s from origin; only local changes were sent.\n", g.Fetched[:12])
+		}
+		if g.Note != "" {
+			_, _ = fmt.Fprintf(osStdout, "  Git: %s.\n", g.Note)
+		} else if g.Head != "" && g.Branch != "" {
+			_, _ = fmt.Fprintf(osStdout, "  Sandbox Git HEAD: %s at %s.\n", g.Branch, g.Head[:12])
+		}
+	}
+	for _, p := range report.KeptBoth {
+		_, _ = fmt.Fprintf(osStdout, "Kept both versions of %s: the sandbox's is %s on both sides.\n", p, wsync.ConflictCopy(p))
+	}
+	if n := len(report.LeftRemote); n > 0 {
+		_, _ = fmt.Fprintf(osStdout, "%d path(s) changed only in the sandbox were left as they are (pull them with --direction both or pull).\n", n)
+	}
+	if n := len(report.LeftLocal); n > 0 {
+		_, _ = fmt.Fprintf(osStdout, "%d path(s) changed only here were left as they are (push them with --direction both or push).\n", n)
+	}
+	return 0
+}

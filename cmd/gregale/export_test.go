@@ -3816,5 +3816,26 @@ var PrintSecretUpdateNextSteps = printSecretUpdateNextSteps
 // RenderIssueDetail is `debug issue get` without --json.
 var RenderIssueDetail = renderIssueDetail
 
+// SetSandboxSyncRetryDelayForTest makes sandbox sync chunk retries wait d.
+func SetSandboxSyncRetryDelayForTest(t interface{ Cleanup(func()) }, d time.Duration) {
+	prev := sandboxSyncRetryDelay
+	sandboxSyncRetryDelay = func(int) time.Duration { return d }
+	t.Cleanup(func() { sandboxSyncRetryDelay = prev })
+}
+
+// SetSandboxSyncWatchForTest runs `sandbox session sync --watch` under ctx
+// with short timings, calling ready each time its remote watch is in place.
+func SetSandboxSyncWatchForTest(t interface{ Cleanup(func()) }, ctx context.Context, ready func()) {
+	prevCtx, prevReady := sandboxSyncContext, sandboxSyncWatchReady
+	prevDebounce, prevEcho, prevRetry := sandboxSyncDebounce, sandboxSyncEchoWindow, sandboxSyncRemoteRetry
+	sandboxSyncContext = func() context.Context { return ctx }
+	sandboxSyncWatchReady = ready
+	sandboxSyncDebounce, sandboxSyncEchoWindow, sandboxSyncRemoteRetry = 20*time.Millisecond, 5*time.Second, 50*time.Millisecond
+	t.Cleanup(func() {
+		sandboxSyncContext, sandboxSyncWatchReady = prevCtx, prevReady
+		sandboxSyncDebounce, sandboxSyncEchoWindow, sandboxSyncRemoteRetry = prevDebounce, prevEcho, prevRetry
+	})
+}
+
 // RenderProjectEnvironmentCloneOperation prints a clone's receipt.
 var RenderProjectEnvironmentCloneOperation = renderProjectEnvironmentCloneOperation

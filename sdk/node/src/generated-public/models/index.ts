@@ -2036,6 +2036,7 @@ export type { SandboxComparisonID } from './SandboxComparisonID.js';
 export type { SandboxScenarioExpectedRevision } from './SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './SandboxSourceDeploymentID.js';
+export type { SandboxSyncConflict } from './SandboxSyncConflict.js';
 export type { SandboxUsageSummaryResponse } from './SandboxUsageSummaryResponse.js';
 export type { SaveReleasePerformanceSnapshotRequest } from './SaveReleasePerformanceSnapshotRequest.js';
 export type { SaveStoredWorkflowDraftRequest } from './SaveStoredWorkflowDraftRequest.js';

@@ -37,9 +37,20 @@ func (v *sandboxVMM) DialSandboxSession(ctx context.Context, instance, sandboxID
 	return host, nil
 }
 
-// echoSandbox echoes a command's argv on stdout and counts an upload.
-func echoSandbox(_ context.Context, req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
+// watchStarted hears from echoSandbox when a watch reaches the guest.
+var watchStarted = make(chan struct{}, 8)
+
+// echoSandbox echoes a command's argv on stdout and counts an upload; a
+// watch stays open for a second.
+func echoSandbox(ctx context.Context, req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 	switch req.Op {
+	case sandboxproto.OpFileWatch:
+		watchStarted <- struct{}{}
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+		return sandboxproto.WatchResult{Reason: sandboxproto.WatchEndTimeout}, nil
 	case sandboxproto.OpExec:
 		_, _ = call.Stdout().Write([]byte(strings.Join(req.Argv, " ")))
 		_, _ = call.Stderr().Write([]byte("warn"))

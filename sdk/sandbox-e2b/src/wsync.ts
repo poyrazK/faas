@@ -1,0 +1,909 @@
+// Workspace sync's core, ported from Gregale's pkg/wsync (ADR-20261218140941
+// slice 6): the ignore rules that pick a tree's files, the manifest that
+// hashes them, the three-way plan, the apply stream (a PAX-annotated gzip
+// tar) and the local side of a pull. It must select, hash and plan exactly
+// as the Go package does; test/fixtures/wsync-vectors.json, which that
+// package writes, checks it.
+
+import { createHash, randomUUID } from 'node:crypto';
+import * as fsp from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { gunzipSync, gzipSync, constants as zlibConstants } from 'node:zlib';
+
+export const STAGING_PREFIX = '.gregale-sync-';
+export const DEFAULT_IGNORE = ['node_modules/', '.venv/', '__pycache__/', '.pytest_cache/', '.mypy_cache/', '.DS_Store'];
+export const MAX_PATTERNS = 4096;
+export const MAX_PATTERN_BYTES = 1024;
+export const ABSENT = '-';
+export const CONFLICT_COPY_SUFFIX = '.remote-conflict';
+const ROOT_IGNORE_FILES = ['.gitignore', '.gregaleignore'];
+
+export type EntryType = 'file' | 'symlink';
+/** One file or link of a tree, as pkg/wsync's Entry. */
+export type Entry = { path: string; type: EntryType; mode?: number; size?: number; hash: string };
+export type Direction = 'both' | 'push' | 'pull';
+export type ConflictPolicy = 'fail' | 'local' | 'remote' | 'keep-both';
+export type Index = Map<string, Entry>;
+export type Conflict = { path: string; local: string; remote: string; base: string };
+export type Op = { kind: 'put' | 'delete'; path: string; entry?: Entry; base: string };
+export type SyncPlan = {
+  push: Op[];
+  pull: Op[];
+  keepBoth: string[];
+  conflicts: Conflict[];
+  leftLocal: string[];
+  leftRemote: string[];
+  inSync: number;
+};
+
+export const conflictCopy = (p: string) => p + CONFLICT_COPY_SUFFIX;
+export const newIndex = (entries: Entry[]): Index => new Map(entries.map((e) => [e.path, e]));
+
+/** Byte-order comparison, as Go sorts strings. */
+export function compareBytes(a: string, b: string): number {
+  return Buffer.compare(Buffer.from(a), Buffer.from(b));
+}
+
+/** What a sync compares: type, contents and the executable bit. */
+export function version(e: Entry | undefined): string {
+  if (!e) return ABSENT;
+  let v = `${e.type[0]}:${e.hash}`;
+  if (e.type === 'file' && ((e.mode ?? 0) & 0o111) !== 0) v += ':x';
+  return v;
+}
+
+export function validHash(h: string): boolean {
+  return /^[0-9a-f]{64}$/.test(h);
+}
+
+export function validVersion(v: string): boolean {
+  if (v === ABSENT) return true;
+  const m = /^([fs]):([0-9a-f]{64})(?::(x))?$/.exec(v);
+  return !!m && (m[3] === undefined || m[1] === 'f');
+}
+
+/** A clean, slash-separated, relative path inside the sync root (Go's fs.ValidPath and more). */
+export function validPath(p: string): boolean {
+  if (p === '' || p === '.' || p.includes('\\') || p.includes('\0')) return false;
+  return p.split('/').every((s) => s !== '' && s !== '.' && s !== '..');
+}
+
+export const hashLink = (target: string) => createHash('sha256').update(target).digest('hex');
+
+// ---- Go's path.Match, exactly -------------------------------------------
+
+class BadPattern extends Error {}
+
+function scanChunk(p: string[]): { star: boolean; chunk: string[]; rest: string[] } {
+  let star = false;
+  while (p.length > 0 && p[0] === '*') {
+    p = p.slice(1);
+    star = true;
+  }
+  let inrange = false;
+  for (let i = 0; i < p.length; i++) {
+    switch (p[i]) {
+      case '\\':
+        if (i + 1 < p.length) i++;
+        break;
+      case '[':
+        inrange = true;
+        break;
+      case ']':
+        inrange = false;
+        break;
+      case '*':
+        if (!inrange) return { star, chunk: p.slice(0, i), rest: p.slice(i) };
+    }
+  }
+  return { star, chunk: p, rest: [] };
+}
+
+function getEsc(chunk: string[]): { r: number; rest: string[] } {
+  if (chunk.length === 0 || chunk[0] === '-' || chunk[0] === ']') throw new BadPattern();
+  if (chunk[0] === '\\') {
+    chunk = chunk.slice(1);
+    if (chunk.length === 0) throw new BadPattern();
+  }
+  const r = chunk[0]!.codePointAt(0)!;
+  const rest = chunk.slice(1);
+  if (rest.length === 0) throw new BadPattern();
+  return { r, rest };
+}
+
+function matchChunk(chunk: string[], s: string[]): string[] | null {
+  let failed = false;
+  while (chunk.length > 0) {
+    failed = failed || s.length === 0;
+    switch (chunk[0]) {
+      case '[': {
+        let r = 0;
+        if (!failed) {
+          r = s[0]!.codePointAt(0)!;
+          s = s.slice(1);
+        }
+        chunk = chunk.slice(1);
+        let negated = false;
+        if (chunk.length > 0 && chunk[0] === '^') {
+          negated = true;
+          chunk = chunk.slice(1);
+        }
+        let match = false;
+        let nrange = 0;
+        for (;;) {
+          if (chunk.length > 0 && chunk[0] === ']' && nrange > 0) {
+            chunk = chunk.slice(1);
+            break;
+          }
+          const lo = getEsc(chunk);
+          chunk = lo.rest;
+          let hi = lo.r;
+          if (chunk[0] === '-') {
+            const h = getEsc(chunk.slice(1));
+            hi = h.r;
+            chunk = h.rest;
+          }
+          match = match || (lo.r <= r && r <= hi);
+          nrange++;
+        }
+        failed = failed || match === negated;
+        break;
+      }
+      case '?':
+        if (!failed) {
+          failed = s[0] === '/';
+          s = s.slice(1);
+        }
+        chunk = chunk.slice(1);
+        break;
+      case '\\':
+        chunk = chunk.slice(1);
+        if (chunk.length === 0) throw new BadPattern();
+      // falls through
+      default:
+        if (!failed) {
+          failed = chunk[0] !== s[0];
+          s = s.slice(1);
+        }
+        chunk = chunk.slice(1);
+    }
+  }
+  return failed ? null : s;
+}
+
+/** Go's path.Match: '*' and '?' never cross '/'; throws BadPattern on a malformed pattern. */
+export function pathMatch(pattern: string, name: string): boolean {
+  let p = Array.from(pattern);
+  let n = Array.from(name);
+  outer: while (p.length > 0) {
+    const { star, chunk, rest } = scanChunk(p);
+    p = rest;
+    if (star && chunk.length === 0) return !n.includes('/');
+    let err: unknown;
+    let t: string[] | null = null;
+    try {
+      t = matchChunk(chunk, n);
+    } catch (e) {
+      err = e;
+    }
+    if (t !== null && (t.length === 0 || p.length > 0)) {
+      n = t;
+      continue;
+    }
+    if (err) throw err;
+    if (star) {
+      for (let i = 0; i < n.length && n[i] !== '/'; i++) {
+        const u = matchChunk(chunk, n.slice(i + 1));
+        if (u !== null) {
+          if (p.length === 0 && u.length > 0) continue;
+          n = u;
+          continue outer;
+        }
+      }
+    }
+    while (p.length > 0) {
+      const next = scanChunk(p);
+      p = next.rest;
+      matchChunk(next.chunk, []);
+    }
+    return false;
+  }
+  return n.length === 0;
+}
+
+function validGlob(segment: string): boolean {
+  try {
+    pathMatch(segment, '');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---- Ignore rules --------------------------------------------------------
+
+type Pattern = { segments: string[]; anchored: boolean; dirOnly: boolean; negate: boolean };
+
+function parsePattern(line: string): Pattern | null {
+  line = line.replace(/[ \t]+$/, '');
+  if (line === '' || line.startsWith('#')) return null;
+  const p: Pattern = { segments: [], anchored: false, dirOnly: false, negate: false };
+  if (line.startsWith('!')) {
+    p.negate = true;
+    line = line.slice(1);
+  } else if (line.startsWith('\\') && line.length > 1 && (line[1] === '!' || line[1] === '#')) {
+    line = line.slice(1);
+  }
+  if (line.endsWith('/')) {
+    p.dirOnly = true;
+    line = line.replace(/\/+$/, '');
+  }
+  if (line.startsWith('/')) {
+    p.anchored = true;
+    line = line.replace(/^\/+/, '');
+  }
+  if (line === '') return null;
+  if (line.includes('/')) p.anchored = true;
+  p.segments = line.split('/');
+  for (const s of p.segments) {
+    if (s === '') throw new Error(`ignore pattern ${JSON.stringify(line)} has an empty path segment`);
+    if (!validGlob(s)) throw new Error(`ignore pattern ${JSON.stringify(line)}: syntax error in pattern`);
+  }
+  return p;
+}
+
+function globSegments(parts: string[], pat: string[]): boolean {
+  if (pat.length === 0) return parts.length === 0;
+  if (pat[0] === '**') {
+    const rest = pat.slice(1);
+    if (rest.length === 0) return parts.length > 0;
+    for (let skip = 0; skip <= parts.length; skip++) {
+      if (globSegments(parts.slice(skip), rest)) return true;
+    }
+    return false;
+  }
+  if (parts.length === 0 || !pathMatch(pat[0]!, parts[0]!)) return false;
+  return globSegments(parts.slice(1), pat.slice(1));
+}
+
+/** Decides which paths a sync skips, with .gitignore grammar; the last matching pattern decides. */
+export class Matcher {
+  #patterns: Pattern[] = [];
+  #raw: string[] = [];
+
+  constructor(lines: string[] = []) {
+    this.add(lines);
+  }
+
+  add(lines: string[]): void {
+    if (this.#raw.length + lines.length > MAX_PATTERNS) throw new Error(`at most ${MAX_PATTERNS} ignore patterns`);
+    for (const line of lines) {
+      if (Buffer.byteLength(line) > MAX_PATTERN_BYTES || /[\0\n\r]/.test(line)) {
+        throw new Error(`an ignore pattern is at most ${MAX_PATTERN_BYTES} bytes on one line`);
+      }
+      const p = parsePattern(line);
+      if (p) {
+        this.#patterns.push(p);
+        this.#raw.push(line);
+      }
+    }
+  }
+
+  /** The lines the sandbox is sent, so both sides skip the same paths. */
+  get patterns(): string[] {
+    return [...this.#raw];
+  }
+
+  ignored(rel: string, isDir: boolean): boolean {
+    const parts = rel.split('/');
+    for (let i = 0; i < parts.length; i++) {
+      if (this.#ignoredOne(parts.slice(0, i + 1), i < parts.length - 1 || isDir)) return true;
+    }
+    return false;
+  }
+
+  ignoredEntry(rel: string, isDir: boolean): boolean {
+    return this.#ignoredOne(rel.split('/'), isDir);
+  }
+
+  #ignoredOne(parts: string[], isDir: boolean): boolean {
+    const name = parts[parts.length - 1]!;
+    if (name === '.git' || (parts.length === 1 && name.startsWith(STAGING_PREFIX))) return true;
+    let ignored = false;
+    for (const p of this.#patterns) {
+      if (p.dirOnly && !isDir) continue;
+      const hit = p.anchored ? globSegments(parts, p.segments) : pathMatch(p.segments[0]!, name);
+      if (hit) ignored = !p.negate;
+    }
+    return ignored;
+  }
+}
+
+function rebase(dir: string, p: Pattern): string {
+  let body = p.segments.join('/');
+  if (dir === '.' && p.anchored) body = '/' + body;
+  else if (dir !== '.' && p.anchored) body = `/${dir}/${body}`;
+  else if (dir !== '.') body = `/${dir}/**/${body}`;
+  if (p.dirOnly) body += '/';
+  if (p.negate) body = '!' + body;
+  else if (body.startsWith('!') || body.startsWith('#')) body = '\\' + body;
+  return body;
+}
+
+/** An ignore file found in dir (root-relative, "." for the root), as root-relative lines. */
+export function parseIgnoreFile(dir: string, data: string): string[] {
+  const out: string[] = [];
+  const lines = data.split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  for (let line of lines) {
+    line = line.replace(/\r$/, '');
+    if (Buffer.byteLength(line) > MAX_PATTERN_BYTES) {
+      throw new Error(`${path.posix.join(dir, '.gitignore')}: an ignore line is over ${MAX_PATTERN_BYTES} bytes`);
+    }
+    let p: Pattern | null;
+    try {
+      p = parsePattern(line);
+    } catch {
+      continue; // git skips a line it cannot read; so does sync
+    }
+    if (p) out.push(rebase(dir, p));
+  }
+  return out;
+}
+
+/** The defaults, then the root's .gitignore and .gregaleignore. */
+export async function rootIgnore(root: string): Promise<string[]> {
+  const lines = [...DEFAULT_IGNORE];
+  for (const name of ROOT_IGNORE_FILES) {
+    let data: string;
+    try {
+      data = await fsp.readFile(path.join(root, name), 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw err;
+    }
+    lines.push(...parseIgnoreFile('.', data));
+  }
+  return lines;
+}
+
+// ---- Manifests -----------------------------------------------------------
+
+export type ScanLimits = { maxEntries?: number; maxBytes?: number };
+
+async function hashFile(file: string): Promise<string> {
+  const h = createHash('sha256');
+  const fh = await fsp.open(file, 'r');
+  try {
+    for await (const chunk of fh.createReadStream()) h.update(chunk as Buffer);
+  } finally {
+    await fh.close().catch(() => {});
+  }
+  return h.digest('hex');
+}
+
+/**
+ * The manifest of root: every file and link the matcher keeps, links not
+ * followed, sorted by path. Each directory's .gitignore joins the matcher
+ * as the walk reaches it (the root's own come from rootIgnore).
+ */
+export async function scan(root: string, matcher: Matcher, limits: ScanLimits = {}): Promise<{ entries: Entry[]; bytes: number }> {
+  const entries: Entry[] = [];
+  let bytes = 0;
+  const walk = async (rel: string): Promise<void> => {
+    const dir = rel === '' ? root : path.join(root, ...rel.split('/'));
+    let names: import('node:fs').Dirent[];
+    try {
+      names = await fsp.readdir(dir, { withFileTypes: true });
+    } catch (err) {
+      if (rel !== '' && (err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw err;
+    }
+    names.sort((a, b) => compareBytes(a.name, b.name));
+    for (const d of names) {
+      const r = rel === '' ? d.name : `${rel}/${d.name}`;
+      const isDir = d.isDirectory();
+      if (matcher.ignoredEntry(r, isDir)) continue;
+      const full = path.join(dir, d.name);
+      if (isDir) {
+        let data: string | undefined;
+        try {
+          data = await fsp.readFile(path.join(full, '.gitignore'), 'utf8');
+        } catch {
+          data = undefined; // missing or unreadable: skipped, as git does
+        }
+        if (data !== undefined) matcher.add(parseIgnoreFile(r, data));
+        await walk(r);
+        continue;
+      }
+      if (limits.maxEntries && entries.length >= limits.maxEntries) throw new Error(`the tree is over the sync limits: more than ${limits.maxEntries} files`);
+      if (d.isSymbolicLink()) {
+        entries.push({ path: r, type: 'symlink', hash: hashLink(await fsp.readlink(full)) });
+      } else if (d.isFile()) {
+        let st;
+        try {
+          st = await fsp.lstat(full);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue; // removed while walking
+          throw err;
+        }
+        bytes += st.size;
+        if (limits.maxBytes && bytes > limits.maxBytes) throw new Error(`the tree is over the sync limits: more than ${limits.maxBytes} bytes`);
+        const e: Entry = { path: r, type: 'file', mode: st.mode & 0o777, hash: await hashFile(full) };
+        if (st.size > 0) e.size = st.size;
+        entries.push(e);
+      }
+    }
+  };
+  await walk('');
+  entries.sort((a, b) => compareBytes(a.path, b.path));
+  return { entries, bytes };
+}
+
+// ---- The plan ------------------------------------------------------------
+
+export function validPolicy(direction: string, policy: string): void {
+  if (!['push', 'pull', 'both'].includes(direction)) throw new Error('direction must be push, pull or both');
+  if (policy === 'keep-both') {
+    if (direction !== 'both') throw new Error('onConflict keep-both needs direction both');
+  } else if (!['fail', 'local', 'remote'].includes(policy)) {
+    throw new Error('onConflict must be fail, local, remote or keep-both');
+  }
+}
+
+function unionPaths(...indexes: Index[]): string[] {
+  const seen = new Set<string>();
+  for (const idx of indexes) for (const p of idx.keys()) seen.add(p);
+  return [...seen].sort(compareBytes);
+}
+
+/** pkg/wsync's PlanSync: three-way against base, the last agreed manifest. */
+export function planSync(base: Index, local: Index, remote: Index, direction: Direction, policy: ConflictPolicy): SyncPlan {
+  const plan: SyncPlan = { push: [], pull: [], keepBoth: [], conflicts: [], leftLocal: [], leftRemote: [], inSync: 0 };
+  const canPush = direction !== 'pull';
+  const canPull = direction !== 'push';
+  const push = (p: string, l: Entry | undefined, rv: string) =>
+    plan.push.push(l ? { kind: 'put', path: p, entry: l, base: rv } : { kind: 'delete', path: p, base: rv });
+  const pull = (p: string, r: Entry | undefined, lv: string) =>
+    plan.pull.push(r ? { kind: 'put', path: p, entry: r, base: lv } : { kind: 'delete', path: p, base: lv });
+  for (const p of unionPaths(base, local, remote)) {
+    const l = local.get(p);
+    const r = remote.get(p);
+    const b = base.get(p);
+    const lv = version(l);
+    const rv = version(r);
+    const bv = version(b);
+    if (lv === rv) {
+      if (l) plan.inSync++;
+      continue;
+    }
+    const localChanged = lv !== bv;
+    const remoteChanged = rv !== bv;
+    if (!localChanged && canPull) pull(p, r, lv);
+    else if (!localChanged) plan.leftRemote.push(p);
+    else if (!remoteChanged && canPush) push(p, l, rv);
+    else if (!remoteChanged) plan.leftLocal.push(p);
+    else if (policy === 'local' && canPush) push(p, l, rv);
+    else if (policy === 'local') plan.leftLocal.push(p);
+    else if (policy === 'remote' && canPull) pull(p, r, lv);
+    else if (policy === 'remote') plan.leftRemote.push(p);
+    else if (policy === 'keep-both' && !l) pull(p, r, lv);
+    else if (policy === 'keep-both' && !r) push(p, l, rv);
+    else if (policy === 'keep-both' && !local.has(conflictCopy(p)) && !remote.has(conflictCopy(p))) {
+      push(p, l, rv);
+      plan.keepBoth.push(p);
+      const copy = { ...r!, path: conflictCopy(p) };
+      plan.push.push({ kind: 'put', path: copy.path, entry: copy, base: ABSENT });
+    } else plan.conflicts.push({ path: p, local: lv, remote: rv, base: bv });
+  }
+  return plan;
+}
+
+/** pkg/wsync's NextBase: what both sides agree on once the plan applied. */
+export function nextBase(plan: SyncPlan, base: Index, local: Index, remote: Index): Index {
+  const pushed = new Set(plan.push.map((op) => op.path));
+  const pulled = new Set(plan.pull.map((op) => op.path));
+  const next: Index = new Map();
+  for (const p of unionPaths(base, local, remote)) {
+    const l = local.get(p);
+    const r = remote.get(p);
+    let now: Entry | undefined;
+    if (pushed.has(p) || version(l) === version(r)) now = l;
+    else if (pulled.has(p)) now = r;
+    else now = base.get(p);
+    if (now) next.set(p, now);
+  }
+  for (const op of plan.push) if (op.kind === 'put' && op.entry) next.set(op.path, op.entry);
+  return next;
+}
+
+// ---- The apply stream ----------------------------------------------------
+
+const PAX_OP = 'GREGALE.sync.op';
+const PAX_BASE = 'GREGALE.sync.base';
+const PAX_HASH = 'GREGALE.sync.hash';
+const BLOCK = 512;
+
+function octal(buf: Buffer, off: number, len: number, value: number): void {
+  buf.write(value.toString(8).padStart(len - 1, '0') + '\0', off, len, 'ascii');
+}
+
+function paxRecords(records: [string, string][]): Buffer {
+  const parts: Buffer[] = [];
+  for (const [k, v] of records) {
+    const body = ` ${k}=${v}\n`;
+    let n = Buffer.byteLength(body) + 1;
+    while (String(n).length + Buffer.byteLength(body) !== n) n = String(n).length + Buffer.byteLength(body);
+    parts.push(Buffer.from(String(n) + body));
+  }
+  return Buffer.concat(parts);
+}
+
+function header(name: string, type: string, mode: number, size: number, linkname = ''): Buffer {
+  const h = Buffer.alloc(BLOCK);
+  h.write(name, 0, 100, 'utf8');
+  octal(h, 100, 8, mode);
+  octal(h, 108, 8, 0);
+  octal(h, 116, 8, 0);
+  octal(h, 124, 12, size);
+  octal(h, 136, 12, 0);
+  h.write('        ', 148, 8, 'ascii');
+  h.write(type, 156, 1, 'ascii');
+  h.write(linkname, 157, 100, 'utf8');
+  h.write('ustar\x0000', 257, 8, 'binary');
+  let sum = 0;
+  for (const b of h) sum += b;
+  h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii');
+  return h;
+}
+
+const pad = (n: number) => Buffer.alloc((BLOCK - (n % BLOCK)) % BLOCK);
+
+/** Fits a name in a ustar field: its first bytes, cut on a character boundary. */
+function fit(s: string, max: number): string {
+  let out = '';
+  for (const c of s) {
+    if (Buffer.byteLength(out + c) > max) break;
+    out += c;
+  }
+  return out;
+}
+
+/** One tar entry with its PAX records. */
+function tarEntry(name: string, type: '0' | '2', mode: number, data: Buffer, records: [string, string][], linkname = ''): Buffer[] {
+  const recs: [string, string][] = [...records];
+  if (Buffer.byteLength(name) > 100) recs.push(['path', name]);
+  if (Buffer.byteLength(linkname) > 100) recs.push(['linkpath', linkname]);
+  recs.sort((a, b) => compareBytes(a[0], b[0]));
+  const pax = paxRecords(recs);
+  return [
+    header('PaxHeaders/' + fit(path.posix.basename(name), 80), 'x', 0o644, pax.length),
+    pax,
+    pad(pax.length),
+    header(fit(name, 100), type, mode, data.length, fit(linkname, 100)),
+    data,
+    pad(data.length),
+  ];
+}
+
+/**
+ * The push's ops as an apply stream, reading put files and links under root.
+ * Each op carries its base, so the sandbox refuses a change over a newer one.
+ */
+export async function writeStream(root: string, ops: Op[]): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  for (const op of ops) {
+    const records: [string, string][] = [
+      [PAX_OP, op.kind],
+      [PAX_BASE, op.base],
+    ];
+    if (op.kind === 'delete') {
+      parts.push(...tarEntry(op.path, '0', 0o644, Buffer.alloc(0), records));
+      continue;
+    }
+    const e = op.entry!;
+    const full = path.join(root, ...op.path.split('/'));
+    if (e.type === 'symlink') {
+      const target = await fsp.readlink(full);
+      if (hashLink(target) !== e.hash) throw new Error(`${op.path} changed while syncing; run the sync again`);
+      parts.push(...tarEntry(op.path, '2', 0o777, Buffer.alloc(0), records, target));
+      continue;
+    }
+    const data = await fsp.readFile(full);
+    if (data.length !== (e.size ?? 0) || createHash('sha256').update(data).digest('hex') !== e.hash) {
+      throw new Error(`${op.path} changed while syncing; run the sync again`);
+    }
+    records.push([PAX_HASH, e.hash]);
+    parts.push(...tarEntry(op.path, '0', (e.mode ?? 0o644) & 0o777, data, records));
+  }
+  parts.push(Buffer.alloc(BLOCK * 2));
+  return gzipSync(Buffer.concat(parts), { level: zlibConstants.Z_BEST_SPEED });
+}
+
+/** One op of an apply stream. */
+export type StreamOp = {
+  kind: 'put' | 'delete';
+  path: string;
+  type?: EntryType;
+  mode: number;
+  size: number;
+  hash?: string;
+  target?: string;
+  base?: string;
+  force: boolean;
+  data?: Buffer;
+};
+
+/** The version an op leaves at its path. */
+export function streamOpVersion(op: StreamOp): string {
+  if (op.kind === 'delete') return ABSENT;
+  return version({ path: op.path, type: op.type!, mode: op.mode, hash: op.type === 'symlink' ? hashLink(op.target!) : op.hash! });
+}
+
+function parseOctal(b: Buffer): number {
+  const s = b.toString('ascii').replace(/\0.*$/s, '').trim();
+  return s === '' ? 0 : parseInt(s, 8);
+}
+
+function cstr(b: Buffer): string {
+  const i = b.indexOf(0);
+  return b.subarray(0, i < 0 ? b.length : i).toString('utf8');
+}
+
+function parsePax(data: Buffer): Map<string, string> {
+  const out = new Map<string, string>();
+  let off = 0;
+  while (off < data.length) {
+    const sp = data.indexOf(0x20, off);
+    if (sp < 0) throw new Error('not a valid sync stream: bad PAX record');
+    const n = parseInt(data.subarray(off, sp).toString('ascii'), 10);
+    if (!(n > 0) || off + n > data.length) throw new Error('not a valid sync stream: bad PAX record');
+    const rec = data.subarray(sp + 1, off + n - 1).toString('utf8');
+    const eq = rec.indexOf('=');
+    if (eq < 0) throw new Error('not a valid sync stream: bad PAX record');
+    out.set(rec.slice(0, eq), rec.slice(eq + 1));
+    off += n;
+  }
+  return out;
+}
+
+/** Reads an apply stream (gzip tar) as pkg/wsync's StreamReader does. */
+export function readStream(gz: Uint8Array, maxBytes = Number.MAX_SAFE_INTEGER): StreamOp[] {
+  let tar: Buffer;
+  try {
+    tar = gunzipSync(gz, { maxOutputLength: Math.min(maxBytes + (64 << 20), 0x7fffffff) });
+  } catch {
+    throw new Error('not a valid sync stream: not gzip');
+  }
+  const ops: StreamOp[] = [];
+  let pax = new Map<string, string>();
+  let off = 0;
+  const bad = (msg: string) => new Error(`not a valid sync stream: ${msg}`);
+  while (off + BLOCK <= tar.length) {
+    const h = tar.subarray(off, off + BLOCK);
+    if (h.every((b) => b === 0)) break;
+    const type = String.fromCharCode(h[156] || 0x30);
+    const prefix = cstr(h.subarray(345, 500));
+    const size = pax.has('size') ? Number(pax.get('size')) : parseOctal(h.subarray(124, 136));
+    const data = tar.subarray(off + BLOCK, off + BLOCK + size);
+    if (data.length !== size) throw bad('cut short');
+    off += BLOCK + size + ((BLOCK - (size % BLOCK)) % BLOCK);
+    if (type === 'x') {
+      pax = parsePax(Buffer.from(data));
+      continue;
+    }
+    if (type === 'g') continue;
+    const records = pax;
+    pax = new Map();
+    let name = records.get('path') ?? (prefix ? `${prefix}/${cstr(h.subarray(0, 100))}` : cstr(h.subarray(0, 100)));
+    if (name.startsWith('./')) name = name.slice(2);
+    if (!validPath(name)) throw bad(`entry ${JSON.stringify(name)} leaves the sync root`);
+    const kind = records.get(PAX_OP);
+    const base = records.get(PAX_BASE);
+    if (base !== undefined && !validVersion(base)) throw bad(`${name}: base ${JSON.stringify(base)} is not a version`);
+    const op: StreamOp = { kind: kind as StreamOp['kind'], path: name, mode: 0, size: 0, base, force: base === undefined };
+    if (kind === 'delete') {
+      if (type !== '0' || size !== 0) throw bad(`${name}: a delete carries no contents`);
+    } else if (kind === 'put') {
+      if (type === '0') {
+        op.type = 'file';
+        op.size = size;
+        op.mode = parseOctal(h.subarray(100, 108)) & 0o777;
+        op.hash = records.get(PAX_HASH) ?? '';
+        if (!validHash(op.hash)) throw bad(`${name}: a file needs its content hash`);
+        if (records.get('GREGALE.sync.chunked') === '1') throw bad(`${name}: chunked files are not read here`);
+        op.data = Buffer.from(data);
+      } else if (type === '2') {
+        op.type = 'symlink';
+        op.target = records.get('linkpath') ?? cstr(h.subarray(157, 257));
+        if (op.target === '' || op.target.includes('\0') || Buffer.byteLength(op.target) > 4096) throw bad(`${name}: a link needs a target`);
+      } else {
+        throw bad(`${name}: only files and links are synced`);
+      }
+    } else {
+      throw bad(`${name}: unknown op ${JSON.stringify(kind)}`);
+    }
+    ops.push(op);
+  }
+  return ops;
+}
+
+// ---- The local side of a pull --------------------------------------------
+
+async function currentVersion(full: string): Promise<string | 'dir'> {
+  let st;
+  try {
+    st = await fsp.lstat(full);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT' || (err as NodeJS.ErrnoException).code === 'ENOTDIR') return ABSENT;
+    throw err;
+  }
+  if (st.isSymbolicLink()) return version({ path: '', type: 'symlink', hash: hashLink(await fsp.readlink(full)) });
+  if (st.isFile()) return version({ path: '', type: 'file', mode: st.mode & 0o777, hash: await hashFile(full) });
+  return 'dir';
+}
+
+/** Refuses a path whose parent directories include a link: a write must not leave root. */
+async function refuseLinkedParents(root: string, rel: string): Promise<void> {
+  const parts = rel.split('/').slice(0, -1);
+  let at = root;
+  for (const part of parts) {
+    at = path.join(at, part);
+    try {
+      if ((await fsp.lstat(at)).isSymbolicLink()) throw new Error(`${rel} is outside the synced directory: ${part} is a link`);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw err;
+    }
+  }
+}
+
+function linkStaysInside(rel: string, target: string): boolean {
+  if (target.startsWith('/') || path.win32.isAbsolute(target)) return false;
+  const joined = path.posix.normalize(path.posix.join(path.posix.dirname(rel), target));
+  return joined !== '..' && !joined.startsWith('../');
+}
+
+export type ApplyResult = { applied: boolean; written: number; deleted: number; bytes: number; conflicts: Conflict[] };
+
+/**
+ * Applies a fetched stream to root the way the sandbox applies a push:
+ * everything staged first, every destination checked against the version
+ * the plan saw (expect), then one rename per file. want are the versions
+ * the plan expects from the sandbox; anything else means it changed.
+ */
+export async function applyPull(
+  root: string,
+  ops: StreamOp[],
+  args: { want: Map<string, string>; expect: Map<string, string>; rename: Map<string, string> },
+): Promise<ApplyResult> {
+  const want = new Map(args.want);
+  const staging = path.join(root, STAGING_PREFIX + randomUUID());
+  const staged: { dest: string; tmp: string; op: StreamOp }[] = [];
+  const res: ApplyResult = { applied: false, written: 0, deleted: 0, bytes: 0, conflicts: [] };
+  await fsp.mkdir(staging, { mode: 0o700 });
+  try {
+    for (const [i, op] of ops.entries()) {
+      const v = want.get(op.path);
+      if (v === undefined) throw new Error(`the sandbox sent ${op.path}, which was not asked for`);
+      if (streamOpVersion(op) !== v) throw new Error(`${op.path}: the sandbox changed while syncing; run the sync again`);
+      want.delete(op.path);
+      const dest = args.rename.get(op.path) ?? op.path;
+      const tmp = path.join(staging, String(i));
+      if (op.type === 'symlink') {
+        if (!linkStaysInside(dest, op.target!)) throw new Error(`${dest}: the link points outside the synced directory`);
+        await fsp.symlink(op.target!, tmp);
+      } else {
+        if (createHash('sha256').update(op.data!).digest('hex') !== op.hash) throw new Error(`${op.path} did not arrive as sent; run the sync again`);
+        await fsp.writeFile(tmp, op.data!, { mode: op.mode });
+        await fsp.chmod(tmp, op.mode);
+        res.bytes += op.data!.length;
+      }
+      staged.push({ dest, tmp, op });
+    }
+    if (want.size > 0) throw new Error('the sandbox did not send every file asked for: the sandbox changed while syncing; run the sync again');
+    for (const s of staged) {
+      await refuseLinkedParents(root, s.dest);
+      const cur = await currentVersion(path.join(root, ...s.dest.split('/')));
+      const exp = args.expect.get(s.dest) ?? ABSENT;
+      if (cur !== exp) res.conflicts.push({ path: s.dest, local: cur === 'dir' ? 'directory' : cur, remote: streamOpVersion(s.op), base: exp });
+    }
+    if (res.conflicts.length > 0) return res;
+    for (const s of staged) {
+      const full = path.join(root, ...s.dest.split('/'));
+      await fsp.mkdir(path.dirname(full), { recursive: true });
+      await fsp.rename(s.tmp, full);
+      res.written++;
+    }
+    res.applied = true;
+    return res;
+  } finally {
+    await fsp.rm(staging, { recursive: true, force: true });
+  }
+}
+
+/** Deletes the plan's pulled deletes, each only if the path still holds the version the plan saw. */
+export async function applyDeletes(root: string, ops: Op[]): Promise<ApplyResult> {
+  const res: ApplyResult = { applied: false, written: 0, deleted: 0, bytes: 0, conflicts: [] };
+  for (const op of ops) {
+    await refuseLinkedParents(root, op.path);
+    const cur = await currentVersion(path.join(root, ...op.path.split('/')));
+    if (cur !== op.base) res.conflicts.push({ path: op.path, local: cur === 'dir' ? 'directory' : cur, remote: ABSENT, base: op.base });
+  }
+  if (res.conflicts.length > 0) return res;
+  for (const op of ops) {
+    const full = path.join(root, ...op.path.split('/'));
+    await fsp.rm(full, { force: true });
+    res.deleted++;
+    // Prune the directories the delete emptied, as git leaves none.
+    for (let dir = path.dirname(full); dir.length > root.length && dir.startsWith(root); dir = path.dirname(dir)) {
+      try {
+        await fsp.rmdir(dir);
+      } catch {
+        break;
+      }
+    }
+  }
+  res.applied = true;
+  return res;
+}
+
+// ---- The base both sides agreed on --------------------------------------
+
+/** Go's os.UserCacheDir. */
+export function userCacheDir(): string {
+  switch (process.platform) {
+    case 'darwin':
+      return path.join(os.homedir(), 'Library', 'Caches');
+    case 'win32':
+      if (!process.env.LocalAppData) throw new Error('%LocalAppData% is not set');
+      return process.env.LocalAppData;
+    default: {
+      const xdg = process.env.XDG_CACHE_HOME;
+      return xdg && path.isAbsolute(xdg) ? xdg : path.join(os.homedir(), '.cache');
+    }
+  }
+}
+
+type BaseFile = { version: 1; sandbox_id: string; local: string; remote: string; entries: Entry[]; git_head?: string };
+
+/** The base file of one local directory and one sandbox directory, shared with the gregale CLI. */
+export function basePath(stateDir: string, sandboxId: string, local: string, rel: string): string {
+  const sum = createHash('sha256').update(`${sandboxId}\0${local}\0${rel}`).digest('hex');
+  return path.join(stateDir, sum.slice(0, 32) + '.json');
+}
+
+export async function loadBase(file: string, sandboxId: string, local: string, rel: string): Promise<{ base: Index; gitHead?: string }> {
+  try {
+    const b = JSON.parse(await fsp.readFile(file, 'utf8')) as BaseFile;
+    if (b.version !== 1 || b.sandbox_id !== sandboxId || b.local !== local || b.remote !== rel) return { base: new Map() };
+    return { base: newIndex(b.entries ?? []), gitHead: b.git_head };
+  } catch {
+    return { base: new Map() };
+  }
+}
+
+export async function saveBase(file: string, b: Omit<BaseFile, 'version'>): Promise<void> {
+  await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const tmp = path.join(path.dirname(file), `.sync-${randomUUID()}`);
+  const body: BaseFile = { version: 1, ...b };
+  if (!body.git_head) delete body.git_head;
+  await fsp.writeFile(tmp, JSON.stringify(body), { mode: 0o600 });
+  await fsp.rename(tmp, file);
+}
+
+/** A sandbox path as a /workspace-relative directory, as the CLI's --to reads it. */
+export function workspaceRel(to: string | undefined): string {
+  if (!to) return '.';
+  let p = to;
+  if (p.startsWith('/')) {
+    const clean = path.posix.normalize(p).replace(/\/+$/, '') || '/';
+    if (clean !== '/workspace' && !clean.startsWith('/workspace/')) throw new Error('choose a directory inside /workspace');
+    p = clean.slice('/workspace'.length).replace(/^\//, '');
+    if (p === '') return '.';
+  }
+  const clean = path.posix.normalize(p).replace(/\/+$/, '');
+  if (clean === '..' || clean.startsWith('../')) throw new Error('choose a directory inside /workspace');
+  return clean === '' ? '.' : clean;
+}

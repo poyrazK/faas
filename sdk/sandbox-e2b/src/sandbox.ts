@@ -8,6 +8,7 @@ import { CodeInterpreter, type Context, type Execution, type RunCodeOpts } from 
 import { Commands, Pty } from './commands.js';
 import { Connection, PAUSED, sleep, type SandboxView } from './connection.js';
 import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
+import { syncWorkspace, type SyncOpts, type SyncResult } from './sync.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
 import { controlCall, deleted } from './volume.js';
 
@@ -303,6 +304,17 @@ export class Sandbox {
     this.pty = new Pty(this.commands);
     this.#code = new CodeInterpreter(conn);
     this.#portVisibility = portVisibility;
+  }
+
+  /**
+   * Gregale only: keeps localDir and a directory of the workspace in step,
+   * sending only what changed each way since the last sync
+   * (ADR-20261218140941). A path changed on both sides stops the sync and is
+   * returned in conflicts (applied: false) unless onConflict says which to
+   * keep.
+   */
+  async sync(localDir: string, opts?: SyncOpts): Promise<SyncResult> {
+    return syncWorkspace(this.#conn, localDir, opts);
   }
 
   /** Creates a session and waits until it runs. */

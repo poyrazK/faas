@@ -1138,6 +1138,13 @@ A typical loop:
    `checkout_idempotency_key` as `idempotency_key` to recover the original
    checkout. For a CLI checkout, pass `--idempotency-key KEY` and reuse that
    key when retrying the same checkout.
+   On a local connection with writes, `gregale_sync_sandbox_workspace` keeps a
+   local directory (an absolute `path`) and a workspace directory (`to`) in
+   step instead, sending only what changed each way since the last sync, as
+   `gregale sandbox session sync` does (ADR-20261218140941). A path changed
+   on both sides answers `applied: false` with the `conflicts`; call again
+   with `on_conflict` `local`, `remote` or `keep-both`. A first sync of a Git
+   repository lets the sandbox fetch its commit from origin.
 2. `gregale_run_sandbox_command` runs a shell line or an argv. A foreground
    command answers with its exit code, stdout and stderr and runs for at most
    60 seconds. Start dev servers and longer work with `background: true`,
