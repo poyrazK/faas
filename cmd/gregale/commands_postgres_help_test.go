@@ -33,7 +33,7 @@ func TestPostgresHelpShowsArgumentsAndParsedFlags(t *testing.T) {
 		{args: []string{"create"}, fn: "cmdPostgresCreate", positionals: []string{"<name>"}},
 		{args: []string{"get"}, positionals: []string{"<database>"}},
 		{args: []string{"delete"}, positionals: []string{"<database>"}},
-		{args: []string{"restore"}, fn: "cmdPostgresRestore", positionals: []string{"<database>"}},
+		{args: []string{"restore"}, fn: "cmdPostgresRestore", positionals: []string{"[database]"}},
 		{args: []string{"resize"}, fn: "cmdPostgresResize", positionals: []string{"<database>"}},
 		// The group lists set and status; set's flags are on set, not on the
 		// group, whose verbs take different arguments.

@@ -33,6 +33,11 @@ const (
 	environmentBranchDataLease       = 10 * time.Minute
 	environmentBranchDataBatch       = 10
 	environmentBranchDataMaxAttempts = 20
+	// A transient copy error is kept off the branch's status for its first
+	// attempts (5, 10 and 20 s apart): Neon often answers "unavailable" or
+	// "conflict" while it makes a point-in-time branch, and the copy then
+	// finishes on its own. Limits and permanent failures show at once.
+	environmentBranchDataQuietAttempts = 3
 	// A copy or binding the provider is still making is checked again
 	// without spending an attempt (environmentBranchDataInProgressDelay), for
 	// environmentBranchDataInProgressBudget from the branch's creation. A
@@ -184,7 +189,7 @@ func (s *server) reconcileEnvironmentBranchDataPass(ctx context.Context, store s
 		attempts := branch.DataAttempts + 1
 		failed := environmentBranchDataPermanent(copyErr) || attempts >= environmentBranchDataMaxAttempts
 		next := now.Add(environmentBranchDataRetryDelay(attempts))
-		if err := store.RetryProjectEnvironmentBranchData(ctx, branch.EnvironmentID, lease, next, environmentBranchDataMessage(copyErr), failed); err != nil {
+		if err := store.RetryProjectEnvironmentBranchData(ctx, branch.EnvironmentID, lease, next, environmentBranchDataStatus(copyErr, attempts, failed), failed); err != nil {
 			errs = errors.Join(errs, err)
 		}
 		if s.log != nil {
@@ -303,6 +308,17 @@ func environmentBranchDataRetryDelay(attempt int) time.Duration {
 func environmentBranchDataPermanent(err error) bool {
 	return errors.Is(err, errEnvironmentBranchBucketLimit) || errors.Is(err, managedpostgres.ErrQuotaExceeded) ||
 		errors.Is(err, managedpostgres.ErrInvalid) || errors.Is(err, managedpostgres.ErrUnsupported)
+}
+
+// environmentBranchDataStatus is the data error a failed attempt leaves on
+// the branch: none while a transient error is within its quiet attempts, so
+// the owner sees the copy as pending rather than the provider as down.
+func environmentBranchDataStatus(err error, attempts int, failed bool) string {
+	transient := !environmentBranchDataPermanent(err) && !errors.Is(err, errEnvironmentBranchPreviewDatabaseLimit)
+	if transient && !failed && attempts <= environmentBranchDataQuietAttempts {
+		return ""
+	}
+	return environmentBranchDataMessage(err)
 }
 
 // environmentBranchDataMessage is what the branch reports to its owner. It
@@ -743,6 +759,30 @@ func (s *server) freeDeletedEnvironmentBranch(ctx context.Context, branch state.
 		s.log.Warn("deleted environment branch kept its empty databases", "environment_id", branch.EnvironmentID, "environment", branch.Slug, "err", err)
 	}
 }
+
+// releaseEnvironmentBranchCredentialsForReset retries a release the
+// provider could not answer in time: a reset refuses itself when the release
+// fails, and one Neon credential revoke past its deadline made a reset on
+// prod fail although the next try worked. A release is safe to repeat; the
+// credentials it already removed are skipped.
+func (s *server) releaseEnvironmentBranchCredentialsForReset(ctx context.Context, branch state.ProjectEnvironmentBranch) error {
+	for attempt := 1; ; attempt++ {
+		err := s.releaseEnvironmentBranchCredentials(ctx, branch)
+		retryable := errors.Is(err, managedpostgres.ErrUnavailable) || errors.Is(err, objectstorage.ErrUnavailable)
+		if !retryable || attempt == environmentBranchResetReleaseAttempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Duration(attempt) * time.Second):
+		}
+	}
+}
+
+// environmentBranchResetReleaseAttempts bounds
+// releaseEnvironmentBranchCredentialsForReset inside the reset request.
+const environmentBranchResetReleaseAttempts = 3
 
 // releaseEnvironmentBranchCredentials removes the credentials a branch's
 // database copies and buckets hold in its scope, leaving the copies and

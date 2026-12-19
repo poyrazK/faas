@@ -17,6 +17,7 @@ func UnitBridged() daemonunit.Unit {
 		NoNewPrivileges: true, ProtectSystem: "strict", ProtectHome: true, CapabilityBoundingSet: []string{}, AmbientCapabilities: []string{""},
 		PrivateTmp: daemonunit.BoolPtr(true), PrivateDevices: true,
 		ProtectKernelTunables: true, ProtectKernelModules: true, ProtectKernelLogs: true, ProtectControlGroups: true,
+		SystemCallLog:           syscallLogOutsideServiceSet(),
 		SystemCallArchitectures: "native", LockPersonality: true,
 		RestrictNamespaces: true, RestrictRealtime: true, RestrictSUIDSGID: true,
 		RestrictAddressFamilies: []string{"AF_UNIX", "AF_INET", "AF_INET6"},

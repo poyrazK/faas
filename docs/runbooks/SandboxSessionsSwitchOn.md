@@ -144,7 +144,9 @@ way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
 `FAAS_SANDBOX_EGRESS_POLICY` (web-mode domain policies) from
 `faas_sandbox_egress_policy`, which needs web mode on;
 `FAAS_SANDBOX_EGRESS_ADDRESS_RULES` (port and IPv4 range rules, needs
-policies on) from `faas_sandbox_egress_address_rules`; and
+policies on) from `faas_sandbox_egress_address_rules`;
+`FAAS_SANDBOX_EGRESS_IPV6` (IPv6 ranges in those rules, once the compute
+nodes have manifest `egress.tenant_ipv6`) from `faas_sandbox_egress_ipv6`; and
 `FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
 mode) from `faas_sandbox_network_update`
 (`group_vars/control_plane/sandbox_sessions.yml`). With browser sessions on,

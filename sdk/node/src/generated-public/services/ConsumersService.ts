@@ -6,8 +6,16 @@ import type { ConsumerCredentialField } from '../models/ConsumerCredentialField.
 import type { ConsumerCredentialFieldsResponse } from '../models/ConsumerCredentialFieldsResponse.js';
 import type { ConsumerCredentialsResponse } from '../models/ConsumerCredentialsResponse.js';
 import type { ConsumerIdentityListResponse } from '../models/ConsumerIdentityListResponse.js';
+import type { ConsumerTeamMember } from '../models/ConsumerTeamMember.js';
+import type { ConsumerTeamResponse } from '../models/ConsumerTeamResponse.js';
+import type { ConsumerTeamUsageResponse } from '../models/ConsumerTeamUsageResponse.js';
+import type { InviteConsumerTeamMemberRequest } from '../models/InviteConsumerTeamMemberRequest.js';
+import type { InviteConsumerTeamMemberResponse } from '../models/InviteConsumerTeamMemberResponse.js';
 import type { PutConsumerCredentialFieldRequest } from '../models/PutConsumerCredentialFieldRequest.js';
 import type { PutConsumerCredentialRequest } from '../models/PutConsumerCredentialRequest.js';
+import type { RemoveConsumerTeamMemberResponse } from '../models/RemoveConsumerTeamMemberResponse.js';
+import type { TransferConsumerTeamRequest } from '../models/TransferConsumerTeamRequest.js';
+import type { UpdateConsumerTeamMemberRequest } from '../models/UpdateConsumerTeamMemberRequest.js';
 import type { CancelablePromise } from '../../generated/core/CancelablePromise.js';
 import { OpenAPI } from '../../generated/core/OpenAPI.js';
 import { request as __request } from '../../generated/core/request.js';
@@ -114,6 +122,222 @@ export class ConsumersService {
         401: `code: unauthorized`,
         404: `code: not_found`,
         429: `Too many credential removals with this consumer key (\`consumer_credentials_rate_limited\`).`,
+      },
+    });
+  }
+  /**
+   * List your team's members and seats, with your consumer key.
+   * For an app's customers. A key issued before
+   * teams belongs to the owner. Owner and admins also get page_url, a
+   * one-hour signed link to the hosted team page.
+   *
+   * @returns ConsumerTeamResponse The team.
+   * @throws ApiError
+   */
+  public static listConsumerTeamMembers({
+    slug,
+    all,
+  }: {
+    /**
+     * The app whose team members your consumer key lists or invites to.
+     */
+    slug: string,
+    /**
+     * true lists removed members too.
+     */
+    all?: boolean,
+  }): CancelablePromise<ConsumerTeamResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/consumer-team/{slug}/members',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'all': all,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        429: `Too many team calls with this consumer key (\`consumer_team_rate_limited\`).`,
+      },
+    });
+  }
+  /**
+   * Invite an address to your team, with your consumer key.
+   * Owner and admins only. Active members and unexpired invites count
+   * against the plan's seats. The join URL is returned only here; the
+   * invite expires after 7 days.
+   *
+   * @returns InviteConsumerTeamMemberResponse The invite and its join URL.
+   * @throws ApiError
+   */
+  public static inviteConsumerTeamMember({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * The app whose team members your consumer key lists or invites to.
+     */
+    slug: string,
+    requestBody: InviteConsumerTeamMemberRequest,
+  }): CancelablePromise<InviteConsumerTeamMemberResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/consumer-team/{slug}/members',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `Your role cannot invite (\`consumer_team_forbidden\`), or the API takes no new members (\`consumer_teams_not_released\`).`,
+        409: `Every seat is taken (\`consumer_team_member_cap\`, with limit and observed), or the address is already on the team.`,
+        429: `More than 20 invites this hour (\`consumer_team_invite_rate_limited\`) or too many calls (\`consumer_team_rate_limited\`).`,
+      },
+    });
+  }
+  /**
+   * Change a member's role or monthly unit cap, with your consumer key.
+   * Owner and admins only. The owner changes only by transfer.
+   * @returns ConsumerTeamMember The member.
+   * @throws ApiError
+   */
+  public static updateConsumerTeamMember({
+    slug,
+    memberId,
+    requestBody,
+  }: {
+    /**
+     * The app whose team member your consumer key changes or removes.
+     */
+    slug: string,
+    /**
+     * The member to change or remove.
+     */
+    memberId: string,
+    requestBody: UpdateConsumerTeamMemberRequest,
+  }): CancelablePromise<ConsumerTeamMember> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/consumer-team/{slug}/members/{member_id}',
+      path: {
+        'slug': slug,
+        'member_id': memberId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `Your role cannot change members, or the target is the owner (\`consumer_team_forbidden\`).`,
+        404: `code: not_found`,
+        409: `The member was removed.`,
+      },
+    });
+  }
+  /**
+   * Remove a member or cancel an invite, with your consumer key.
+   * Owner and admins remove anyone but the owner; a member may remove
+   * themselves. The member's keys are revoked in the same step.
+   *
+   * @returns RemoveConsumerTeamMemberResponse The removed member and how many keys were revoked.
+   * @throws ApiError
+   */
+  public static removeConsumerTeamMember({
+    slug,
+    memberId,
+  }: {
+    /**
+     * The app whose team member your consumer key changes or removes.
+     */
+    slug: string,
+    /**
+     * The member to change or remove.
+     */
+    memberId: string,
+  }): CancelablePromise<RemoveConsumerTeamMemberResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/consumer-team/{slug}/members/{member_id}',
+      path: {
+        'slug': slug,
+        'member_id': memberId,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `Your role cannot remove this member (\`consumer_team_forbidden\`).`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Make another active member the owner, with your consumer key.
+   * Owner only. The old owner becomes an admin.
+   * @returns void
+   * @throws ApiError
+   */
+  public static transferConsumerTeam({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * The app whose team ownership your consumer key transfers.
+     */
+    slug: string,
+    requestBody: TransferConsumerTeamRequest,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/consumer-team/{slug}/transfer',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `Only the owner transfers (\`consumer_team_forbidden\`).`,
+        404: `code: not_found`,
+        409: `The member is not active.`,
+      },
+    });
+  }
+  /**
+   * Read each member's share of the team's usage, with your consumer key.
+   * Sums whole UTC months, the current one included. Owner and admins
+   * see every member; a member sees only their own row.
+   *
+   * @returns ConsumerTeamUsageResponse Per-member usage.
+   * @throws ApiError
+   */
+  public static getConsumerTeamUsage({
+    slug,
+    months,
+  }: {
+    /**
+     * The app whose team usage your consumer key reads.
+     */
+    slug: string,
+    /**
+     * Months to sum, 1 (default) to 12.
+     */
+    months?: number,
+  }): CancelablePromise<ConsumerTeamUsageResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/consumer-team/{slug}/usage',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'months': months,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
       },
     });
   }

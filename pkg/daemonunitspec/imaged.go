@@ -171,6 +171,7 @@ func UnitImaged() daemonunit.Unit {
 		ProtectKernelTunables: true,
 		ProtectKernelModules:  true,
 		ProtectKernelLogs:     true,
+		SystemCallLog:         syscallLogOutsideServiceSet(),
 		ProtectControlGroups:  true,
 		// Two directives of the standard set are left out on purpose:
 		//

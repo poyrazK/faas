@@ -45,6 +45,7 @@ import type { CancelDeploymentRequest } from '../models/CancelDeploymentRequest.
 import type { ClearObsoleteReport } from '../models/ClearObsoleteReport.js';
 import type { CreateDatabaseSwitchRequest } from '../models/CreateDatabaseSwitchRequest.js';
 import type { CreateDeploymentRequest } from '../models/CreateDeploymentRequest.js';
+import type { DatabaseRestoreSwitchPreview } from '../models/DatabaseRestoreSwitchPreview.js';
 import type { DatabaseSwitch } from '../models/DatabaseSwitch.js';
 import type { DatabaseSwitchList } from '../models/DatabaseSwitchList.js';
 import type { DeploymentAliasListResponse } from '../models/DeploymentAliasListResponse.js';
@@ -72,6 +73,8 @@ import type { EventReplayBackfillRetryResponse } from '../models/EventReplayBack
 import type { ImageBase } from '../models/ImageBase.js';
 import type { LatestDeploymentsByAppResponse } from '../models/LatestDeploymentsByAppResponse.js';
 import type { ListDeploymentAuditResponse } from '../models/ListDeploymentAuditResponse.js';
+import type { PostgresRestoreSwitchStatus } from '../models/PostgresRestoreSwitchStatus.js';
+import type { PostgresRestoreSwitchVerification } from '../models/PostgresRestoreSwitchVerification.js';
 import type { PreparedCachePromotionRequest } from '../models/PreparedCachePromotionRequest.js';
 import type { PreviewReleaseLookup } from '../models/PreviewReleaseLookup.js';
 import type { Problem } from '../models/Problem.js';
@@ -1232,11 +1235,18 @@ export class DeploymentsService {
   }
   /**
    * List deployments for an app.
-   * Paged backwards (newest first) for the app identified by `slug`.
-   * `next_before` is an opaque RFC3339Nano cursor from the last row in
-   * the page; pass it as `before` to fetch older deployments. Unknown or
+   * Newest first for the app identified by `slug`, ordered by creation
+   * time and then deployment ID, both descending. Pass `next_cursor` as
+   * `before` to include ties. A legacy timestamp excludes the entire
+   * timestamp from the next page. Unknown or
    * cross-account app slugs return the same IDOR-safe 404 surface as the
    * other app-scoped endpoints.
+   * Cleared deployments are omitted; their audit records are kept.
+   * Filters combine with AND before pagination. Specify each at most
+   * once and repeat the same selection with every snapshot. Status is
+   * evaluated on each read. Time bounds are inclusive and since must
+   * be at or before until. Time-filtered results preserve fractional
+   * seconds in created_at.
    *
    * @returns DeploymentListResponse A paginated list of deployments for the app.
    * @throws ApiError
@@ -1244,7 +1254,13 @@ export class DeploymentsService {
   public static listAppDeployments({
     slug,
     limit = 50,
+    commitSha,
+    status,
+    environment,
+    since,
+    until,
     before,
+    snapshot,
     includeProductionGraph,
   }: {
     /**
@@ -1256,9 +1272,33 @@ export class DeploymentsService {
      */
     limit?: number,
     /**
-     * RFC3339Nano cursor from a previous response's next_before.
+     * Match one full lowercase Git SHA before applying the page limit. Repeat the same value with each snapshot continuation.
+     */
+    commitSha?: string,
+    /**
+     * Current deployment status.
+     */
+    status?: 'pending' | 'building' | 'imaging' | 'snapshotting' | 'live' | 'failed' | 'superseded' | 'cancelled' | 'built',
+    /**
+     * Exact deployment scope. The legacy default scope and named production environment are distinct.
+     */
+    environment?: string,
+    /**
+     * Created at or after this RFC3339 timestamp with up to nine fractional digits.
+     */
+    since?: string,
+    /**
+     * Created at or before this RFC3339 timestamp with up to nine fractional digits.
+     */
+    until?: string,
+    /**
+     * Opaque next_cursor or a legacy RFC3339Nano timestamp.
      */
     before?: string,
+    /**
+     * Send start to exclude later inserts, then echo the returned snapshot on this endpoint with each next_cursor.
+     */
+    snapshot?: string,
     /**
      * Include the app's deployment from the active Production release graph on the first page, when one exists.
      */
@@ -1272,10 +1312,17 @@ export class DeploymentsService {
       },
       query: {
         'limit': limit,
+        'commit_sha': commitSha,
+        'status': status,
+        'environment': environment,
+        'since': since,
+        'until': until,
         'before': before,
+        'snapshot': snapshot,
         'include_production_graph': includeProductionGraph,
       },
       errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
@@ -2543,6 +2590,78 @@ export class DeploymentsService {
     });
   }
   /**
+   * Preview a point-in-time restore and app switch.
+   * Read the serving release, affected bindings, restore evidence and admission blockers. Needs apps:read and postgres:read. The preview leaves traffic and the database unchanged.
+   * @returns DatabaseRestoreSwitchPreview The proposed restore switch or its current blocker.
+   * @throws ApiError
+   */
+  public static previewDatabaseRestoreSwitch({
+    slug,
+    databaseId,
+    name,
+    pointInTime,
+    scope,
+    rehearsalRunId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the PostgreSQL database bound to the app and selected as the restore source.
+     */
+    databaseId: string,
+    /**
+     * New name for the restored copy.
+     */
+    name: string,
+    /**
+     * UTC recovery time to review for the proposed restore switch.
+     */
+    pointInTime: string,
+    /**
+     * Environment whose bindings would move. Omit for the default scope.
+     */
+    scope?: string,
+    /**
+     * Optional completed app recovery rehearsal to review for the same release, binding and restore point.
+     */
+    rehearsalRunId?: string,
+  }): CancelablePromise<DatabaseRestoreSwitchPreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/database-switches/restore-preview',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'database_id': databaseId,
+        'name': name,
+        'point_in_time': pointInTime,
+        'scope': scope,
+        'rehearsal_run_id': rehearsalRunId,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
    * Preview a managed database restore for an exact rollback pair.
    * Read-only check of the database, restore point, and release tasks the copy would roll back past. Starting the rollback rechecks conditions.
    * @returns RollbackDatabaseRestorePreview The proposed restore for the current pair.
@@ -2715,6 +2834,110 @@ export class DeploymentsService {
         'id': id,
       },
       errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a restore switch and its recorded application verification.
+   * Reads the latest verification attempt and last pass for the switch. With max_age, also evaluates the recorded evidence using the control-plane clock. With require_current and max_age, also confirms the serving release and restored database binding. Requires app read access and postgres:read.
+   * @returns PostgresRestoreSwitchStatus Current switch state, recorded verification receipts and optional freshness gate.
+   * @throws ApiError
+   */
+  public static getPostgresRestoreSwitchStatus({
+    slug,
+    id,
+    maxAge,
+    requireCurrent,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Restore switch UUID.
+     */
+    id: string,
+    /**
+     * Positive probe age limit, such as 30m or 1d. Omit for receipt status alone.
+     */
+    maxAge?: string,
+    /**
+     * With max_age, require the verified environment, serving release and restored database binding to still match.
+     */
+    requireCurrent?: boolean,
+  }): CancelablePromise<PostgresRestoreSwitchStatus> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/database-switches/{id}/restore/verification',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      query: {
+        'max_age': maxAge,
+        'require_current': requireCurrent,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Verify a rehearsal-backed PostgreSQL restore switch.
+   * Checks the serving release and restored binding before and after one owner-authorized GET using the rehearsal probe. Requires deploy access and postgres:read.
+   * @returns PostgresRestoreSwitchVerification Switch phase and a separate application verification outcome.
+   * @throws ApiError
+   */
+  public static verifyPostgresRestoreSwitch({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the completed restore switch whose application response should be verified.
+     */
+    id: string,
+  }): CancelablePromise<PostgresRestoreSwitchVerification> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/database-switches/{id}/restore/verification',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
@@ -3165,9 +3388,10 @@ export class DeploymentsService {
   }
   /**
    * List deployments across all apps on the account.
-   * Paged backwards (newest first). `next_before` is an opaque cursor
-   * (RFC3339Nano of the `created_at`); pass it on the next request to
-   * page backwards. Empty `next_before` means end of list.
+   * Newest first, ordered by creation time and then deployment ID, both
+   * descending. Pass `next_cursor` as `before` to include ties. A legacy
+   * timestamp excludes the entire timestamp from the next page.
+   * Cleared deployments are omitted; their audit records are kept.
    *
    * @returns DeploymentListResponse A paginated list of deployments.
    * @throws ApiError
@@ -3175,15 +3399,20 @@ export class DeploymentsService {
   public static listDeployments({
     limit = 50,
     before,
+    snapshot,
   }: {
     /**
      * Page size (1–200, default 50).
      */
     limit?: number,
     /**
-     * RFC3339Nano cursor from a previous response's `next_before`.
+     * Pass next_cursor from the previous account page to include tied deployments, or a legacy RFC3339Nano timestamp to exclude ties.
      */
     before?: string,
+    /**
+     * Send start on the first account page, then reuse its snapshot to exclude later inserts. App visibility is checked on every page.
+     */
+    snapshot?: string,
   }): CancelablePromise<DeploymentListResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -3191,6 +3420,7 @@ export class DeploymentsService {
       query: {
         'limit': limit,
         'before': before,
+        'snapshot': snapshot,
       },
       errors: {
         401: `code: unauthorized`,

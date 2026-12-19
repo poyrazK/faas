@@ -11,6 +11,20 @@ This guide covers the everyday tasks. Every command, setting, limit and error
 code is in the [Data API reference](data-api-reference.md). To try it locally
 first, with no account, follow the [quickstart](data-api-onboarding.md).
 
+Task guides:
+
+- [Query a Data API](data-api/querying.md) and
+  [authorize it with row-level security](data-api/authorization.md)
+- [Deploy schema changes](data-api/migrations.md)
+- [Store files](data-api-file-storage.md) and
+  [keep results live](data-api-live-reads.md)
+- [React to row changes](data-api-change-hooks.md) and
+  [run scheduled jobs](data-api-scheduled-jobs.md)
+- [Vector, full-text and hybrid search](data-api-vector-search.md)
+- [Row history and restore](data-api-row-history.md)
+- [Operate a Data API](data-api/operations.md) and
+  [recover background work](data-api/workflows.md)
+
 The Data API is available on the Hobby, Pro and Scale plans. It runs on
 [managed PostgreSQL](managed-postgres.md), so create a database first.
 
@@ -60,7 +74,8 @@ A relation readable without signing in must also be listed:
 gregale data-api configure shop-data --public-read api.products
 ```
 
-See [Define your application schema and authorization](data-api-reference.md#define-your-application-schema-and-authorization),
+See [Authorizing a Data API](data-api/authorization.md),
+[Define your application schema and authorization](data-api-reference.md#define-your-application-schema-and-authorization),
 [Single-app projects](data-api-reference.md#single-app-projects) and
 [Public reads](data-api-reference.md#public-reads).
 
@@ -86,7 +101,8 @@ const { data, error } = await db.from('notes').select('id,body').limit(20)
 `supabase-js` and `postgrest-js` work too: pass the API URL and the publishable
 key. Python and Go clients come from `data-api types --language python|go`.
 
-See [Generate types and use the client](data-api-reference.md#generate-types-and-use-the-client),
+See [Querying a Data API](data-api/querying.md),
+[Generate types and use the client](data-api-reference.md#generate-types-and-use-the-client),
 [Python and Go clients](data-api-reference.md#python-and-go-clients) and
 [Supabase client compatibility](data-api-compatibility.md).
 
@@ -117,7 +133,7 @@ tokens and RLS as your rows:
 gregale data-api storage export > migrations/sql/0005_storage.sql
 ```
 
-See [File storage](data-api-reference.md#file-storage).
+See [Store files with a Data API](data-api-file-storage.md).
 
 ## Keep results live
 
@@ -127,7 +143,7 @@ Live reads push changes to subscribed clients under the same RLS:
 gregale data-api live enable shop-data
 ```
 
-See [Live reads](data-api-reference.md#live-reads).
+See [Keep Data API results live](data-api-live-reads.md).
 
 ## Move your data in
 
@@ -174,8 +190,8 @@ gregale data-api cron run shop-data cleanup
 gregale data-api cron runs shop-data cleanup
 ```
 
-See [Change hooks](data-api-reference.md#change-hooks) and
-[Scheduled jobs](data-api-reference.md#scheduled-jobs).
+See [React to row changes with change hooks](data-api-change-hooks.md) and
+[Schedule database functions on a Data API](data-api-scheduled-jobs.md).
 
 ## Search
 
@@ -186,7 +202,7 @@ text column through your AI integration:
 gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body
 ```
 
-See [Vector search](data-api-reference.md#vector-search).
+See [Vector, full-text and hybrid search with a Data API](data-api-vector-search.md).
 
 ## Let agents use your data
 

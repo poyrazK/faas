@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -205,4 +206,20 @@ func (r *server) ManagedPostgresReleased(ctx context.Context, accountID string) 
 // does while the compute or storage cap is not on (ADR-20261031091607).
 func (r *server) SetManagedPostgresUncapped(uncapped bool) {
 	r.managedPostgresUncapped = uncapped
+}
+
+// IssueSlackDeliveryReleased decides one queued team Slack delivery by the
+// issue-slack capability (ADR-20261218081654).
+func (r *server) IssueSlackDeliveryReleased(ctx context.Context, c state.IssueSlackClaim) (bool, error) {
+	return r.issueSlackDeliveryReleased(ctx, c)
+}
+
+// IssueSlackSettingRefused answers a tracker-notifications form action of
+// kind as the dashboard would, and reports the status it wrote (0 = passed).
+func (r *server) IssueSlackSettingRefused(kind string, acct state.Account, app state.App) (int, string) {
+	w := httptest.NewRecorder()
+	if !r.issueSlackSettingRefused(w, kind, acct, app) {
+		return 0, ""
+	}
+	return w.Code, w.Body.String()
 }

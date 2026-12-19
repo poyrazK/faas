@@ -1473,6 +1473,8 @@ type AnalyticsCohort struct {
 	CreatedBy           string
 	CreatedAt           pgtype.Timestamptz
 	RefreshClaimedUntil pgtype.Timestamptz
+	Events              bool
+	MembersComputed     bool
 }
 
 type AnalyticsCohortMember struct {
@@ -1665,6 +1667,47 @@ type ApiConsumerIdentity struct {
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
 	EmailVerified bool
+	MemberID      pgtype.UUID
+}
+
+// People sharing one API consumer (ADR-20261209184216): role, status, attribution and per-member monthly unit cap. The consumer stays the billing unit.
+type ApiConsumerMember struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	AppID           pgtype.UUID
+	ConsumerID      pgtype.UUID
+	Role            string
+	Status          string
+	Email           string
+	IdentityID      pgtype.UUID
+	MonthlyUnitCap  int64
+	InviteTokenHash []byte
+	InviteExpiresAt pgtype.Timestamptz
+	InvitedBy       pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+	JoinedAt        pgtype.Timestamptz
+	RemovedAt       pgtype.Timestamptz
+}
+
+// Cross-replica admission counters for team member monthly unit caps: units admitted this UTC month.
+type ApiConsumerMemberAdmission struct {
+	MemberID   pgtype.UUID
+	ConsumerID pgtype.UUID
+	AccountID  pgtype.UUID
+	MonthStart pgtype.Timestamptz
+	MonthUsed  int64
+}
+
+type ApiConsumerMemberUsageDay struct {
+	ConsumerID    pgtype.UUID
+	MemberID      pgtype.UUID
+	Day           pgtype.Date
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	Requests      int64
+	Errors        int64
+	BillableUnits int64
+	UpdatedAt     pgtype.Timestamptz
 }
 
 // Units an app reported per consumer, meter and UTC minute for billable requests (ADR-1318).
@@ -1702,6 +1745,7 @@ type ApiConsumerPlan struct {
 	AlertThresholdsPercent []int32
 	// Per-route caps keyed by billing route label: {"MCP /tools/search": {"max_requests_per_minute": n, "max_requests_per_month": n}}.
 	RouteLimits []byte
+	MaxMembers  int32
 }
 
 // Cross-replica admission counters for plan limits: requests this minute and weighted units this UTC month.
@@ -4707,6 +4751,7 @@ type ConsumerKey struct {
 	ConsumerID    pgtype.UUID
 	EnvironmentID pgtype.UUID
 	SourceKeyID   pgtype.UUID
+	MemberID      pgtype.UUID
 }
 
 type ContainerHostPortLease struct {
@@ -5383,6 +5428,31 @@ type DataApiMcpAgentScope struct {
 	UpdatedAt    pgtype.Timestamptz
 }
 
+// ADR-590 am. 2026-12-18: per-agent limits on a stage environment's Data API MCP data tools.
+type DataApiMcpEnvironmentAgentScope struct {
+	AppID         pgtype.UUID
+	EnvironmentID pgtype.UUID
+	ConnectionID  pgtype.UUID
+	Name          string
+	Relations     []string
+	Functions     []string
+	Subject       string
+	ReadOnly      bool
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+// ADR-590 am. 2026-12-18: sealed Data API server key (slot m) apid uses for MCP data tools on a stage environment's copy of the app.
+type DataApiMcpEnvironmentKey struct {
+	AppID            pgtype.UUID
+	EnvironmentID    pgtype.UUID
+	SealedKey        []byte
+	Subject          string
+	ReadOnly         bool
+	AgentsOnlyListed bool
+	UpdatedAt        pgtype.Timestamptz
+}
+
 // ADR-20261129150000 sealed Data API server key (slot m) apid uses for MCP data tools.
 type DataApiMcpKey struct {
 	AppID            pgtype.UUID
@@ -5918,6 +5988,7 @@ type Deployment struct {
 	CommitChangesAttemptAt     pgtype.Timestamptz
 	RouteProductionServingGaps pgtype.Multirange[pgtype.Range[pgtype.Timestamptz]]
 	ReleaseConfigCapture       bool
+	HistoryInsertXid           pgtype.Uint64
 }
 
 type DeploymentAlias struct {
@@ -6833,6 +6904,9 @@ type EnvironmentChange struct {
 	CreatedAt            pgtype.Timestamptz
 	DecidedAt            pgtype.Timestamptz
 	ExpiryNotifiedAt     pgtype.Timestamptz
+	RollbackDeploymentID pgtype.UUID
+	RequestFingerprint   string
+	AppliedAt            pgtype.Timestamptz
 }
 
 type EnvironmentDeploymentCronActivation struct {
@@ -8513,6 +8587,14 @@ type FirstGitPreviewRepository struct {
 	BaseBranch     string
 	SourceRoot     string
 	CheckPath      string
+}
+
+type FirstGitPreviewReview struct {
+	AccountID   pgtype.UUID
+	AttemptID   string
+	OperationID string
+	ExpiresAt   pgtype.Timestamptz
+	Submitted   bool
 }
 
 type FlagConversionDaily struct {
@@ -11418,6 +11500,9 @@ type ManagedPostgresRecoveryAlert struct {
 	Attempts                 int16
 	LeaseToken               pgtype.UUID
 	ArchiveID                pgtype.UUID
+	ScheduledChecks          bool
+	ScheduleRevision         pgtype.UUID
+	FailedCheckNames         []string
 }
 
 type ManagedPostgresRecoveryAlertPolicy struct {
@@ -11432,6 +11517,7 @@ type ManagedPostgresRecoveryAlertPolicy struct {
 	BlockedScheduleID   pgtype.UUID
 	BlockedDueAt        pgtype.Timestamptz
 	BackupGraceSeconds  int32
+	ScheduledEvaluateAt pgtype.Timestamptz
 }
 
 type ManagedPostgresRehearsalPrLockRisk struct {
@@ -11518,21 +11604,26 @@ type ManagedPostgresRestoreDrill struct {
 	CleanedAt                pgtype.Timestamptz
 	LeaseToken               pgtype.UUID
 	LeaseUntil               pgtype.Timestamptz
+	RowCheckState            []byte
+	ScheduleRevision         pgtype.UUID
 }
 
 type ManagedPostgresRestoreDrillSchedule struct {
-	SourceDatabaseID pgtype.UUID
-	AccountID        pgtype.UUID
-	OrgID            pgtype.UUID
-	PolicySubjectID  pgtype.UUID
-	ScheduleID       pgtype.UUID
-	EverySeconds     int32
-	ExpectTable      string
-	NextDueAt        pgtype.Timestamptz
-	RetryAt          pgtype.Timestamptz
-	LastRunID        pgtype.UUID
-	Code             string
-	NextAction       string
+	SourceDatabaseID  pgtype.UUID
+	AccountID         pgtype.UUID
+	OrgID             pgtype.UUID
+	PolicySubjectID   pgtype.UUID
+	ScheduleID        pgtype.UUID
+	EverySeconds      int32
+	ExpectTable       string
+	NextDueAt         pgtype.Timestamptz
+	RetryAt           pgtype.Timestamptz
+	LastRunID         pgtype.UUID
+	Code              string
+	NextAction        string
+	CheckDefinitions  []byte
+	CheckedRunID      pgtype.UUID
+	RevisionStartedAt pgtype.Timestamptz
 }
 
 type ManagedPostgresRestoreProof struct {
@@ -15333,23 +15424,26 @@ type PlatformTenantOverdueHold struct {
 
 // Reusable platform tenant price and request-budget bundle; assigning one creates the tenant's rate card and sets its budget (ADR-1307).
 type PlatformTenantPlan struct {
-	ID                        pgtype.UUID
-	AccountID                 pgtype.UUID
-	Name                      string
-	Currency                  string
-	PriceMillicentsPerUnit    int64
-	IncludedUnitsPerMonth     int64
-	Tiers                     []byte
-	RouteWeights              []byte
-	MaxRequestsPerMinute      pgtype.Int8
-	MaxRequestsPerDay         pgtype.Int8
-	CreatedAt                 pgtype.Timestamptz
-	UpdatedAt                 pgtype.Timestamptz
-	TierMode                  string
-	Unit                      string
-	BaseFeeMillicentsPerMonth int64
-	MinimumMillicentsPerMonth int64
-	ProrateMonthlyFees        bool
+	ID                                 pgtype.UUID
+	AccountID                          pgtype.UUID
+	Name                               string
+	Currency                           string
+	PriceMillicentsPerUnit             int64
+	IncludedUnitsPerMonth              int64
+	Tiers                              []byte
+	RouteWeights                       []byte
+	MaxRequestsPerMinute               pgtype.Int8
+	MaxRequestsPerDay                  pgtype.Int8
+	CreatedAt                          pgtype.Timestamptz
+	UpdatedAt                          pgtype.Timestamptz
+	TierMode                           string
+	Unit                               string
+	BaseFeeMillicentsPerMonth          int64
+	MinimumMillicentsPerMonth          int64
+	ProrateMonthlyFees                 bool
+	AiCustomerDailyTokenLimit          pgtype.Int8
+	AiCustomerDailyCostLimitMillicents pgtype.Int8
+	AiMarkupBasisPoints                pgtype.Int8
 }
 
 type PlatformTenantPlanAssignment struct {
@@ -17342,6 +17436,14 @@ type ProjectEnvironmentClonePostgresWriteFence struct {
 	UpdatedAt                pgtype.Timestamptz
 }
 
+// ADR-590 am. 2026-12-18: digest of the intended difference between a clone's captured values and its stage values, per app.
+type ProjectEnvironmentCloneValueTransform struct {
+	OperationID pgtype.UUID
+	AppID       pgtype.UUID
+	DiffSha256  string
+	CreatedAt   pgtype.Timestamptz
+}
+
 type ProjectEnvironmentCloneWakeDispatch struct {
 	InstanceID    pgtype.UUID
 	AppID         pgtype.UUID
@@ -18257,6 +18359,8 @@ type ReleaseDatabaseSwitch struct {
 	HealthStatus          string
 	Verification          []byte
 	ReleasePromotionEpoch pgtype.Timestamptz
+	ReviewedSourceHash    string
+	RehearsalRunID        pgtype.UUID
 }
 
 type ReleaseDatabaseSwitchRecovery struct {
@@ -18274,6 +18378,14 @@ type ReleaseDatabaseSwitchRecovery struct {
 	ActivatedAt       pgtype.Timestamptz
 	ReleasedAt        pgtype.Timestamptz
 	ReleaseReviewHash pgtype.Text
+}
+
+type ReleaseDatabaseSwitchVerification struct {
+	SwitchID    pgtype.UUID
+	Slot        string
+	AttemptedAt pgtype.Timestamptz
+	AttemptID   pgtype.UUID
+	Receipt     []byte
 }
 
 type ReleaseEventExecutionReplayGuard struct {
@@ -22204,6 +22316,28 @@ type WorkerRecovery struct {
 	NextAttemptAt pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
 	Pools         []byte
+}
+
+type WorkflowAgentDraft struct {
+	RunID      pgtype.UUID
+	SessionID  pgtype.UUID
+	Seq        int32
+	Invocation int32
+	Turn       int32
+	FirstSlot  int32
+	Chunks     []string
+}
+
+type WorkflowAgentSession struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	WorkflowName string
+	CreateKey    []byte
+	Fingerprint  []byte
+	CreatedAt    pgtype.Timestamptz
+	ExpiresAt    pgtype.Timestamptz
+	Data         []byte
 }
 
 type WorkflowCallbackWebhookBinding struct {

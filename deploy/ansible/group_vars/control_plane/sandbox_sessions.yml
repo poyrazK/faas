@@ -12,8 +12,11 @@ faas_sandbox_web_network: true
 # WebEgressPolicy PASS 2026-12-12).
 faas_sandbox_egress_policy: true
 # ADR-20261211105334: port and public IPv4 range rules (metal PASS
-# 2026-12-12); IPv6 ranges stay off (FAAS_SANDBOX_EGRESS_IPV6).
+# 2026-12-12).
 faas_sandbox_egress_address_rules: true
+# ADR-20261213134629 §7: IPv6 ranges in those rules. bhs-2/bhs-3 give VMs
+# IPv6 egress (manifest egress.tenant_ipv6, #8902; verified on prod first).
+faas_sandbox_egress_ipv6: true
 # ADR-20261210094342: change a live session's network (metal PASS 2026-12-10).
 faas_sandbox_network_update: true
 # ADR-20261209094558: reusable checkpoints and named volumes. Off until the

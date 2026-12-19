@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { AgentApprovalPendingInfo } from './AgentApprovalPendingInfo.js';
 import type { BindingCheckReport } from './BindingCheckReport.js';
+import type { EnvironmentChange } from './EnvironmentChange.js';
 import type { EventLossPromotionReport } from './EventLossPromotionReport.js';
 import type { FieldError } from './FieldError.js';
 import type { LogExcerpt } from './LogExcerpt.js';
@@ -86,6 +87,11 @@ export type Problem = {
    */
   freezes?: Array<ReleaseFreeze>;
   release_approval?: ReleaseApprovalStatus;
+  environment_change?: EnvironmentChange;
+  /**
+   * With environment_change_approval_required, the path to poll for the held change's state; repeat the request once it is approved.
+   */
+  environment_change_path?: string;
   type?: string;
   title: string;
   status: number;

@@ -768,6 +768,49 @@ func TestRenderManifestAnsibleFiles_AgentPerNodeGateway(t *testing.T) {
 	}
 }
 
+// ADR-20261213134629 amendment 2026-12-18: egress.agent_gateway.ipv6 renders
+// every node gateway's IPv6 side, each address the IPv4 one mapped.
+func TestRenderManifestAnsibleFiles_AgentPerNodeGatewayIPv6(t *testing.T) {
+	yaml := strings.Replace(validManifestYAML,
+		"    - name: fsn-1\n      role: control-plane\n",
+		"    - name: fsn-1\n      role: control-plane\n      address: fsn-1.gregale.dev:7100\n"+
+			"    - name: fsn-2\n      role: compute-only\n      address: fsn-2.gregale.dev:50051\n", 1)
+	yaml += "egress:\n  tenant_ipv6: true\n  agent_gateway:\n    tunnel_cidr: 10.78.0.0/16\n    proxy: true\n    per_node: true\n    ipv6: true\n"
+	m, err := manifest.Parse([]byte(yaml))
+	if err != nil {
+		t.Fatalf("manifest.Parse: %v", err)
+	}
+	if errs := m.Validate(); errs != nil {
+		t.Fatalf("manifest.Validate: %v", errs)
+	}
+	files, err := renderManifestAnsibleFiles(m, t.TempDir())
+	if err != nil {
+		t.Fatalf("renderManifestAnsibleFiles: %v", err)
+	}
+	var node string
+	for _, file := range files {
+		if strings.HasSuffix(file.Path, "fsn-2.yml") {
+			node = string(file.Body)
+		}
+	}
+	for _, want := range []string{
+		"faas_tenant_ipv6: true\n",
+		"faas_agent_egress_ipv6: true\n",
+		`faas_agent_egress_tunnel_cidr6: "fd64:fa01::a4e:0/112"`,
+		`faas_agent_egress_node_slice6: "fd64:fa01::a4e:800/118"`,
+		`faas_agent_egress_node_address6: "fd64:fa01::a4e:801/128"`,
+		`faas_agent_egress_gateway_address6: "fd64:fa01::a4e:1"`,
+		`faas_agent_egress_node_gateway_tunnel_address6: "fd64:fa01::a4e:1/128"`,
+		`faas_agent_egress_node_uplink_host6: "fd64:fa02::a4f:ff05/126"`,
+		`faas_agent_egress_node_uplink_gateway6: "fd64:fa02::a4f:ff06/126"`,
+		`faas_agent_egress_node_uplink_network6: "fd64:fa02::a4f:ff04/126"`,
+	} {
+		if !strings.Contains(node, want) {
+			t.Errorf("fsn-2 missing %s:\n%s", want, node)
+		}
+	}
+}
+
 // ADR-520: public_edge.custom_domains turns on the control plane's
 // on-demand customer certificates. Only the control plane runs the public
 // edge, so compute hosts must not receive the switches.
