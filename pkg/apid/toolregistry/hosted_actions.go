@@ -18,6 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/toolgrant"
+	"github.com/onebox-faas/faas/pkg/toolinvocation"
 	"github.com/onebox-faas/faas/pkg/toolpublication"
 )
 
@@ -75,8 +76,20 @@ func (h *HostedMCP) decode(ctx context.Context, row mcpdb.AgentMcpAction) (propo
 }
 
 func (h *HostedMCP) propose(ctx context.Context, t agentmcp.Thread, r agentmcp.Request, ref mcpdb.BindingParams, c api.ToolOAuthConnectionRecord) (any, error) {
-	raw, err := json.Marshal(r)
-	if err != nil || r.ID == "" || len(r.Arguments) == 0 || r.Arguments[0] != '{' {
+	if r.ID == "" || len(r.Arguments) == 0 || r.Arguments[0] != '{' {
+		return nil, state.ErrInvalidArgument
+	}
+	// Bind the call ID to what the action does. Delivery preferences such as
+	// Notify can differ on a safe retry after a callback renewal.
+	arguments, err := toolinvocation.CanonicalArguments(r.Arguments)
+	if err != nil {
+		return nil, state.ErrInvalidArgument
+	}
+	raw, err := json.Marshal(struct {
+		Connection, Name string
+		Arguments        json.RawMessage
+	}{r.Connection, r.Name, arguments})
+	if err != nil {
 		return nil, state.ErrInvalidArgument
 	}
 	fingerprint := toolpublication.Digest(raw)
@@ -96,9 +109,15 @@ func (h *HostedMCP) propose(ctx context.Context, t agentmcp.Thread, r agentmcp.R
 	if executioncontract.CheckRequest(api.CreateExecutionRequest{Input: r.Arguments, InputSchema: tool.InputSchema}) != nil {
 		return nil, state.ErrInvalidArgument
 	}
-	expires := time.Now().UTC().Add(10 * time.Minute)
+	now := time.Now().UTC()
+	expires := now.Add(api.AgentMCPActionApprovalWindow)
 	if t.ExpiresAt.Before(expires) {
 		expires = t.ExpiresAt
+	}
+	// Inspection can outlast a nearly expired callback token. Refuse rather
+	// than store a proposal no owner could decide in time.
+	if expires.Sub(now) < api.AgentMCPActionMinApprovalWindow {
+		return nil, state.ErrNotFound
 	}
 	p := proposal{Thread: t, ID: uuid.NewString(), Connection: c.ID, Binding: c.BindingSHA256, CallDigest: fingerprint, ToolDigest: tool.Digest,
 		App: c.Intent.App, Issuer: c.Intent.Issuer, Resource: c.Intent.Resource, Name: r.Name, Scopes: c.Intent.Scopes, Arguments: r.Arguments, ExpiresAt: expires.UTC().Truncate(time.Microsecond)}
@@ -134,7 +153,7 @@ func (h *HostedMCP) saveProposal(ctx context.Context, key mcpdb.ReplayParams, p 
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return row, err
 	}
-	if err = h.q.Cleanup(ctx, tx, key.AccountID); err != nil {
+	if err = h.q.Cleanup(ctx, tx, mcpdb.CleanupParams{AccountID: key.AccountID, RetentionSeconds: api.AgentMCPActionRetentionSeconds}); err != nil {
 		return row, err
 	}
 	usage, err := h.q.Usage(ctx, tx, key.AccountID)
@@ -197,10 +216,7 @@ func (h *HostedMCP) replay(ctx context.Context, row mcpdb.AgentMcpAction, t agen
 	return out, nil
 }
 
-// The deadline starts at the durable approval decision and includes audit,
-// provider work and result persistence.
-const hostedMCPDispatchTimeout = time.Minute
-const hostedMCPDispatchSeconds = int32(hostedMCPDispatchTimeout / time.Second)
+const hostedMCPDispatchSeconds = int32(api.AgentMCPActionDispatchTimeout / time.Second)
 
 func actionStatus(row mcpdb.AgentMcpAction) string {
 	if row.Status == "pending" && !time.Now().Before(row.ExpiresAt) {
@@ -282,7 +298,11 @@ func (h *HostedMCP) decide(ctx context.Context, account, id, digest, decision st
 	}
 	deadline, cancelDeadline, err := h.dispatchContext(ctx, row.AccountID, row.ID, false)
 	if err != nil {
-		return err
+		// Nothing reached the provider. Settle as failed so the agent may
+		// retry, rather than leaving the claim to expire as unknown.
+		persist, done := context.WithTimeout(context.WithoutCancel(ctx), api.ToolOAuthPersistTimeout)
+		defer done()
+		return errors.Join(err, h.settle(persist, row, api.ToolInvocationOutcome{Status: "failed"}, false))
 	}
 	defer cancelDeadline()
 	h.audit(deadline, row, decision)
@@ -320,6 +340,13 @@ func (h *HostedMCP) dispatch(ctx context.Context, row mcpdb.AgentMcpAction) api.
 }
 
 func (h *HostedMCP) finish(ctx context.Context, row mcpdb.AgentMcpAction, out api.ToolInvocationOutcome) error {
+	return h.settle(ctx, row, out, true)
+}
+
+// settle records the outcome of this replica's dispatch claim. A call that
+// was sent must finish inside the dispatch window; one that was never sent
+// may settle as failed later, unless the row already became unknown.
+func (h *HostedMCP) settle(ctx context.Context, row mcpdb.AgentMcpAction, out api.ToolInvocationOutcome, sent bool) error {
 	// Save the digest even when the escaped result will not fit a RAP message.
 	escaped, _ := json.Marshal(string(out.Result))
 	if len(escaped) > api.AgentInputDefinitionMaxBytes {
@@ -334,13 +361,21 @@ func (h *HostedMCP) finish(ctx context.Context, row mcpdb.AgentMcpAction, out ap
 	if err != nil {
 		return err
 	}
-	n, err := h.q.Finish(ctx, h.pool, mcpdb.FinishParams{
-		AccountID: row.AccountID, ID: row.ID, Status: out.Status, SealedResult: sealed, DispatchSeconds: hostedMCPDispatchSeconds,
-	})
+	var n int64
+	if sent {
+		n, err = h.q.Finish(ctx, h.pool, mcpdb.FinishParams{
+			AccountID: row.AccountID, ID: row.ID, Status: out.Status, SealedResult: sealed, DispatchSeconds: hostedMCPDispatchSeconds,
+		})
+	} else {
+		n, err = h.q.AbandonDispatch(ctx, h.pool, mcpdb.AbandonDispatchParams{AccountID: row.AccountID, ID: row.ID, SealedResult: sealed})
+	}
 	if err != nil {
 		return err
 	}
 	if n != 1 {
+		if !sent {
+			return nil // Already settled (unknown or finished elsewhere).
+		}
 		return state.ErrConflict
 	}
 	h.audit(ctx, row, out.Status)

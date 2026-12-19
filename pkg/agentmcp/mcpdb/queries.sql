@@ -33,7 +33,7 @@ ORDER BY created_at LIMIT $2;
 SELECT pg_advisory_xact_lock(hashtextextended('agent_mcp_actions:' || sqlc.arg(owner)::text,0));
 
 -- name: Cleanup :exec
-DELETE FROM agent_mcp_actions WHERE account_id=$1 AND created_at < now() - interval '7 days';
+DELETE FROM agent_mcp_actions WHERE account_id=$1 AND created_at < now() - make_interval(secs => sqlc.arg(retention_seconds)::integer);
 
 -- name: Usage :one
 SELECT count(*)::int AS daily, (count(*) FILTER (WHERE status='pending' AND expires_at>now()))::int AS pending
@@ -91,6 +91,12 @@ UPDATE agent_mcp_actions SET status=$3,sealed_result=$4 WHERE account_id=$1 AND 
 AND decided_at + make_interval(secs => sqlc.arg(dispatch_seconds)::integer) > clock_timestamp()
 AND $3 IN ('failed','completed','tool_error','unknown');
 
+-- name: AbandonDispatch :execrows
+-- The approving replica sends nothing after a failed pre-dispatch step. Its
+-- own claim settles as failed, outside the dispatch window; a row already
+-- reported unknown stays unknown.
+UPDATE agent_mcp_actions SET status='failed',sealed_result=$3 WHERE account_id=$1 AND id=$2 AND status='dispatching';
+
 -- name: RegisterNotification :exec
 UPDATE agent_mcp_actions SET notify_after=now()
 WHERE account_id=$1 AND id=$2 AND notify_after IS NULL;
@@ -103,13 +109,13 @@ WITH due AS (
     WHERE a.notify_after<=now()
       AND (a.status<>'pending' OR a.expires_at<=now())
       AND (a.status<>'dispatching' OR a.decided_at + make_interval(secs => sqlc.arg(dispatch_seconds)::integer) <= now())
-    ORDER BY a.notify_after, a.id LIMIT 16 FOR UPDATE SKIP LOCKED
+    ORDER BY a.notify_after, a.id LIMIT sqlc.arg(batch)::integer FOR UPDATE SKIP LOCKED
 )
 UPDATE agent_mcp_actions AS target
 -- A proposal predates the latest possible callback expiry by at most one
 -- callback lifetime. Settle overdue rows even if their receipt cannot open.
 SET notify_after=CASE WHEN due.retry_until<=now() THEN 'infinity'::timestamptz
-                      ELSE least(now()+interval '30 seconds',due.retry_until) END,
+                      ELSE least(now()+make_interval(secs => sqlc.arg(retry_seconds)::integer),due.retry_until) END,
     status=CASE WHEN target.status='dispatching' THEN 'unknown' ELSE target.status END
 FROM due WHERE target.account_id=due.account_id AND target.id=due.id
 RETURNING target.*;

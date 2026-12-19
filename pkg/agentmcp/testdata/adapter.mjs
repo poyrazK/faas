@@ -58,3 +58,17 @@ await check(call, [discover,catalog,{content:[{type:"text",text:"a".repeat(15000
 for (const reply of [null, {override:{id:999}}, {override:{error:{message:"private"}}}]) {
   await check(call, [discover,catalog,reply], {status:"unknown",code:"call_unconfirmed"}, invoke);
 }
+
+// Streamable HTTP: one-message event streams with a notification first, and
+// a last catalog page that ends with nextCursor: null.
+{
+  const replies = [discover, {tools:[], nextCursor:"p2"}, {...catalog, nextCursor:null}, result];
+  let id = 0;
+  const output = await run(call, {outbound: {async request() {
+    id++;
+    const reply = JSON.stringify({jsonrpc:"2.0", id, result:replies.shift()});
+    return {status:200, headers:{"content-type":"text/event-stream"},
+      body: `event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress","params":{}}\n\nevent: message\r\ndata: ${reply}\r\n\r\n`};
+  }}});
+  assert.deepEqual(output, {status:"completed",name:"search",text:["found"],structuredContent:{count:1}});
+}

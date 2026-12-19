@@ -23264,6 +23264,27 @@ const (
 	AgentMCPToolsMax        = 32
 	AgentMCPConnectionsPage = 8
 	AgentMCPCatalogPages    = 8
+	// AgentMCPCursorMaxBytes bounds a provider's tools/list nextCursor.
+	AgentMCPCursorMaxBytes = 1024
+)
+
+// Owner-reviewed hosted MCP actions (agent_mcp_actions).
+const (
+	// AgentMCPActionApprovalWindow is how long an owner has to decide a
+	// proposed action, capped by the agent's callback token expiry.
+	AgentMCPActionApprovalWindow = 10 * time.Minute
+	// AgentMCPActionMinApprovalWindow refuses a proposal whose callback token
+	// would leave the owner less time than this to decide.
+	AgentMCPActionMinApprovalWindow = 30 * time.Second
+	// AgentMCPActionDispatchTimeout starts at the durable approval decision
+	// and covers audit, provider work and result persistence.
+	AgentMCPActionDispatchTimeout = time.Minute
+	// AgentMCPActionRetentionSeconds keeps settled actions and receipts.
+	AgentMCPActionRetentionSeconds = 7 * 24 * 60 * 60
+	// AgentMCPNotificationBatch is how many action notices one claim takes.
+	AgentMCPNotificationBatch = 16
+	// AgentMCPNotificationRetrySeconds spaces redelivery of an unacknowledged notice.
+	AgentMCPNotificationRetrySeconds = 30
 )
 
 var ExecutionTaskNamesByPlan = [...]int{0, 5, 25, 100}

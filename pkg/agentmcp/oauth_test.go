@@ -232,3 +232,55 @@ func TestOAuthMCPInspectionChecksApprovalProtocol(t *testing.T) {
 		t.Fatalf("HTTP/2-only provider passed approval preflight: %v, requests %d", err, requests.Load())
 	}
 }
+
+// Streamable HTTP servers may answer with a one-message event stream and end
+// tools/list with "nextCursor": null.
+func TestOAuthMCPStreamedRepliesAndNullCursor(t *testing.T) {
+	var mode atomic.Value
+	mode.Store("ok")
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     int
+			Method string
+			Params struct{ Cursor string }
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			t.Error("bad request")
+			return
+		}
+		var result any
+		switch req.Method {
+		case "server/discover":
+			result = map[string]any{"supportedVersions": []string{api.MCPProtocolVersion}, "capabilities": map[string]any{"tools": map[string]any{}}}
+		case "tools/list":
+			if req.Params.Cursor == "" {
+				result = map[string]any{"tools": []any{map[string]any{"name": "other", "inputSchema": map[string]any{"type": "object"}}}, "nextCursor": "page-2"}
+			} else {
+				result = map[string]any{"tools": []any{map[string]any{"name": "publish", "inputSchema": map[string]any{"type": "object"}}}, "nextCursor": nil}
+			}
+		case "tools/call":
+			result = map[string]any{"content": []any{map[string]string{"type": "text", "text": "done"}}}
+		}
+		reply, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\n\n")
+		if mode.Load() == "no_response" && req.Method == "tools/call" {
+			return
+		}
+		_, _ = fmt.Fprintf(w, "event: message\r\ndata: %s\r\n\r\n", reply)
+	}))
+	defer server.Close()
+	client := agentmcp.NewOAuthClient(server.Client(), server.URL+"/mcp", "private-access", nil, func(context.Context) bool { return true })
+	tool, err := client.Inspect(t.Context(), "publish")
+	if err != nil || tool.Name != "publish" || tool.Digest == "" {
+		t.Fatal("inspect streamed catalog:", err)
+	}
+	args := json.RawMessage(`{}`)
+	if out := client.Call(t.Context(), "publish", args); out.Status != "completed" {
+		t.Fatalf("streamed call status %q", out.Status)
+	}
+	mode.Store("no_response")
+	if out := client.Call(t.Context(), "publish", args); out.Status != "unknown" {
+		t.Fatalf("stream without a response: status %q", out.Status)
+	}
+}

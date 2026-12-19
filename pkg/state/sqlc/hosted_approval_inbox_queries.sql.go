@@ -11,6 +11,58 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const agentInboxEventCallbackLive = `-- name: AgentInboxEventCallbackLive :one
+WITH live_endpoint AS MATERIALIZED (
+    SELECT id FROM managed_realtime_endpoints
+     WHERE id = $2::uuid AND account_id = $6::uuid
+       AND app_id = $7::uuid AND enabled
+       FOR SHARE NOWAIT
+), watch_key AS MATERIALIZED (
+    SELECT status, revoked_at, expires_at FROM api_keys
+     WHERE id = $5::uuid AND account_id = $6::uuid
+       AND (org_id IS NULL OR org_id = $8::uuid)
+       FOR SHARE NOWAIT
+)
+SELECT ($1::timestamptz > clock_timestamp()
+    AND EXISTS (SELECT 1 FROM live_endpoint)
+    AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations
+        WHERE endpoint_id = $2::uuid AND thread_id = $3::text
+          AND revoked_at >= $4::timestamptz)
+    AND ($5::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM watch_key
+         WHERE status IN ('active','grace') AND revoked_at IS NULL
+           AND (expires_at IS NULL OR expires_at > clock_timestamp()))))::boolean AS live
+`
+
+type AgentInboxEventCallbackLiveParams struct {
+	CallbackExpiresAt pgtype.Timestamptz
+	EndpointID        pgtype.UUID
+	ThreadID          string
+	CallbackIssuedAt  pgtype.Timestamptz
+	KeyID             pgtype.UUID
+	AccountID         pgtype.UUID
+	AppID             pgtype.UUID
+	OrgID             pgtype.UUID
+}
+
+// Pins the enabled endpoint and watch key through publication. NOWAIT while
+// holding the channel and callback locks lets writers retry.
+func (q *Queries) AgentInboxEventCallbackLive(ctx context.Context, db DBTX, arg AgentInboxEventCallbackLiveParams) (bool, error) {
+	row := db.QueryRow(ctx, agentInboxEventCallbackLive,
+		arg.CallbackExpiresAt,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.CallbackIssuedAt,
+		arg.KeyID,
+		arg.AccountID,
+		arg.AppID,
+		arg.OrgID,
+	)
+	var live bool
+	err := row.Scan(&live)
+	return live, err
+}
+
 const claimHostedApprovalWatches = `-- name: ClaimHostedApprovalWatches :many
 WITH due AS (
     SELECT t.approval_id
@@ -148,6 +200,48 @@ func (q *Queries) GetHostedApprovalInbox(ctx context.Context, db DBTX, arg GetHo
 	return i, err
 }
 
+const hostedApprovalCallbackLive = `-- name: HostedApprovalCallbackLive :one
+WITH endpoint AS MATERIALIZED (
+    SELECT id FROM managed_realtime_endpoints
+     WHERE id = $2::uuid AND account_id = $5::uuid
+       AND app_id = $6::uuid AND enabled
+       FOR SHARE
+)
+SELECT EXISTS (
+    SELECT 1 FROM endpoint
+     WHERE $1::timestamptz > clock_timestamp()
+       AND NOT EXISTS (
+           SELECT 1 FROM agent_callback_revocations
+            WHERE endpoint_id = $2::uuid AND thread_id = $3::text
+              AND revoked_at >= $4::timestamptz)
+) AS live
+`
+
+type HostedApprovalCallbackLiveParams struct {
+	CallbackExpiresAt pgtype.Timestamptz
+	EndpointID        pgtype.UUID
+	ThreadID          string
+	CallbackIssuedAt  pgtype.Timestamptz
+	AccountID         pgtype.UUID
+	AppID             pgtype.UUID
+}
+
+// Run after LockAgentCallbackThread so a revocation that committed while
+// waiting is visible. Pins the enabled endpoint through the transaction.
+func (q *Queries) HostedApprovalCallbackLive(ctx context.Context, db DBTX, arg HostedApprovalCallbackLiveParams) (bool, error) {
+	row := db.QueryRow(ctx, hostedApprovalCallbackLive,
+		arg.CallbackExpiresAt,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.CallbackIssuedAt,
+		arg.AccountID,
+		arg.AppID,
+	)
+	var live bool
+	err := row.Scan(&live)
+	return live, err
+}
+
 const listHostedApprovalInbox = `-- name: ListHostedApprovalInbox :many
 SELECT a.id, t.kind, a.status, a.created_at, a.decided_at, a.expires_at
   FROM hosted_agent_approval_threads t JOIN agent_approval_requests a ON a.id = t.approval_id
@@ -196,6 +290,22 @@ func (q *Queries) ListHostedApprovalInbox(ctx context.Context, db DBTX, arg List
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockAgentCallbackThread = `-- name: LockAgentCallbackThread :exec
+SELECT pg_advisory_xact_lock(hashtextextended('agent-callback-thread:' || $1::uuid::text || ':' || $2::text, 0))
+`
+
+type LockAgentCallbackThreadParams struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+}
+
+// Orders hosted write admission against callback revocation, including the
+// first revocation of a thread with no row yet.
+func (q *Queries) LockAgentCallbackThread(ctx context.Context, db DBTX, arg LockAgentCallbackThreadParams) error {
+	_, err := db.Exec(ctx, lockAgentCallbackThread, arg.EndpointID, arg.ThreadID)
+	return err
 }
 
 const registerHostedApprovalWatch = `-- name: RegisterHostedApprovalWatch :one
@@ -280,4 +390,20 @@ func (q *Queries) TrackHostedApproval(ctx context.Context, db DBTX, arg TrackHos
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const tryLockAgentCallbackThread = `-- name: TryLockAgentCallbackThread :one
+SELECT pg_try_advisory_xact_lock(hashtextextended('agent-callback-thread:' || $1::uuid::text || ':' || $2::text, 0)) AS locked
+`
+
+type TryLockAgentCallbackThreadParams struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+}
+
+func (q *Queries) TryLockAgentCallbackThread(ctx context.Context, db DBTX, arg TryLockAgentCallbackThreadParams) (bool, error) {
+	row := db.QueryRow(ctx, tryLockAgentCallbackThread, arg.EndpointID, arg.ThreadID)
+	var locked bool
+	err := row.Scan(&locked)
+	return locked, err
 }

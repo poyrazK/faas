@@ -48,7 +48,8 @@ func Definition(name string, version int, endpoint, integration, path string, to
 		}
 	}
 	config, err := json.Marshal(map[string]any{"integration": integration, "path": path, "tools": tools,
-		"protocol": api.MCPProtocolVersion, "pages": api.AgentMCPCatalogPages, "requestBytes": api.MCPProbeMaxRequestBytes})
+		"protocol": api.MCPProtocolVersion, "pages": api.AgentMCPCatalogPages, "requestBytes": api.MCPProbeMaxRequestBytes,
+		"cursorBytes": api.AgentMCPCursorMaxBytes})
 	if err != nil {
 		return task, err
 	}

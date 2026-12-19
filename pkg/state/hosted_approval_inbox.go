@@ -23,34 +23,35 @@ type HostedApprovalScope struct {
 	IssuedAt, ExpiresAt                                  time.Time
 }
 
-const agentCallbackThreadKeySQL = `hashtextextended('agent-callback-thread:' || $1::uuid::text || ':' || $2::text, 0)`
-
 // LockAgentCallbackThread orders hosted write admission against callback
 // revocation, including the first revocation of a thread with no row yet.
 func LockAgentCallbackThread(ctx context.Context, tx pgx.Tx, endpoint, thread string) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+agentCallbackThreadKeySQL+`)`, endpoint, thread)
-	return err
+	if !validUUID(endpoint) {
+		return ErrNotFound // A NULL lock key would silently skip the lock.
+	}
+	return sqlc.New().LockAgentCallbackThread(ctx, tx, sqlc.LockAgentCallbackThreadParams{EndpointID: mustPgUUID(endpoint), ThreadID: thread})
 }
 
 func (s HostedApprovalScope) lockLiveCallback(ctx context.Context, tx pgx.Tx) error {
 	if err := LockAgentCallbackThread(ctx, tx, s.EndpointID, s.ThreadID); err != nil {
 		return err
 	}
+	if !validUUID(s.AccountID) || !validUUID(s.AppID) {
+		return ErrNotFound
+	}
 	// Read the cutoff after taking the thread lock so a revocation that
 	// committed while waiting is visible to this transaction.
-	var endpoint string
-	err := tx.QueryRow(ctx, `WITH endpoint AS MATERIALIZED (
-		SELECT id FROM managed_realtime_endpoints
-		WHERE id=$1::uuid AND account_id=$2::uuid AND app_id=$3::uuid AND enabled
-		FOR SHARE
-	)
-	SELECT id::text FROM endpoint
-	WHERE $6::timestamptz > clock_timestamp()
-	  AND NOT EXISTS (
-		SELECT 1 FROM agent_callback_revocations
-		WHERE endpoint_id=$1::uuid AND thread_id=$4::text AND revoked_at >= $5::timestamptz
-	  )`, s.EndpointID, s.AccountID, s.AppID, s.ThreadID, s.IssuedAt, s.ExpiresAt).Scan(&endpoint)
-	return mapErr(err)
+	live, err := sqlc.New().HostedApprovalCallbackLive(ctx, tx, sqlc.HostedApprovalCallbackLiveParams{
+		EndpointID: mustPgUUID(s.EndpointID), AccountID: mustPgUUID(s.AccountID), AppID: mustPgUUID(s.AppID),
+		ThreadID: s.ThreadID, CallbackIssuedAt: pgTime(s.IssuedAt), CallbackExpiresAt: pgTime(s.ExpiresAt),
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	if !live {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // HostedApprovalDispatchAllowed checks a consumed write's current authority

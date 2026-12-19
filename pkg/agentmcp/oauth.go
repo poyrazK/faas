@@ -2,6 +2,7 @@
 package agentmcp
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -87,20 +88,89 @@ func (c *OAuthClient) request(ctx context.Context, client *http.Client, method, 
 		return nil, ErrUnavailable
 	}
 	defer func() { _ = resp.Body.Close() }()
-	media, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
-	if resp.StatusCode != http.StatusOK || !strings.EqualFold(strings.TrimSpace(media), "application/json") || len(resp.Header.Values("Mcp-Session-Id")) != 0 {
+	if resp.StatusCode != http.StatusOK || len(resp.Header.Values("Mcp-Session-Id")) != 0 {
 		return nil, ErrUnavailable
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, api.MCPProbeMaxResponseBytes+1))
+	media, _, _ := strings.Cut(resp.Header.Get("Content-Type"), ";")
+	body := io.LimitReader(resp.Body, api.MCPProbeMaxResponseBytes+1)
+	switch strings.ToLower(strings.TrimSpace(media)) {
+	case "application/json":
+		raw, err := io.ReadAll(body)
+		if err != nil || len(raw) > api.MCPProbeMaxResponseBytes {
+			return nil, ErrUnavailable
+		}
+		result, matched, err := c.match(raw)
+		if err != nil || !matched {
+			return nil, ErrUnavailable
+		}
+		return result, nil
+	case "text/event-stream":
+		return c.streamResult(body)
+	}
+	return nil, ErrUnavailable
+}
+
+// streamResult reads a Streamable HTTP reply up to the response that answers
+// this request. Notifications and server requests before it are skipped; the
+// whole stream stays within the response byte limit.
+func (c *OAuthClient) streamResult(body io.Reader) (json.RawMessage, error) {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 0, 4096), api.MCPProbeMaxResponseBytes+1)
+	var data []byte
+	read := 0
+	for {
+		more := scanner.Scan()
+		line := scanner.Bytes()
+		if more {
+			if read += len(line) + 1; read > api.MCPProbeMaxResponseBytes {
+				return nil, ErrUnavailable
+			}
+		}
+		if !more || len(line) == 0 {
+			if len(data) > 0 {
+				result, matched, err := c.match(data)
+				if err != nil {
+					return nil, err
+				}
+				if matched {
+					return result, nil
+				}
+				data = data[:0]
+			}
+			if !more {
+				return nil, ErrUnavailable
+			}
+			continue
+		}
+		if value, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+			if len(data) > 0 {
+				data = append(data, '\n')
+			}
+			data = append(data, bytes.TrimPrefix(value, []byte(" "))...)
+		}
+	}
+}
+
+// match reports whether message is the JSON-RPC response to this request and
+// returns its result. Other messages (notifications, server requests or
+// responses to other ids) are not a match.
+func (c *OAuthClient) match(message []byte) (json.RawMessage, bool, error) {
 	var reply struct {
 		JSONRPC       string
-		ID            int
+		ID            *int
+		Method        string
 		Error, Result json.RawMessage
 	}
-	if err != nil || len(body) > api.MCPProbeMaxResponseBytes || json.Unmarshal(body, &reply) != nil || reply.JSONRPC != "2.0" || reply.ID != c.id || reply.Error != nil || len(reply.Result) == 0 || reply.Result[0] != '{' {
-		return nil, ErrUnavailable
+	if json.Unmarshal(message, &reply) != nil {
+		return nil, false, ErrUnavailable
 	}
-	return reply.Result, nil
+	if reply.Method != "" || reply.ID == nil || *reply.ID != c.id {
+		return nil, false, nil
+	}
+	if reply.JSONRPC != "2.0" || reply.Error != nil || len(reply.Result) == 0 || reply.Result[0] != '{' {
+		return nil, true, ErrUnavailable
+	}
+	return reply.Result, true, nil
 }
 
 type Tool struct {
@@ -159,11 +229,13 @@ func (c *OAuthClient) Inspect(ctx context.Context, name string) (Tool, error) {
 			found = tool
 			found.Digest = toolpublication.Digest(normalized)
 		}
-		if page.NextCursor == nil && found.Name != "" {
+		// A last page may omit nextCursor or send it as null.
+		last := page.NextCursor == nil || string(page.NextCursor) == "null"
+		if last && found.Name != "" {
 			return found, nil
 		}
 		var cursor string
-		if json.Unmarshal(page.NextCursor, &cursor) != nil || cursor == "" || len(cursor) > 1024 || seen[cursor] {
+		if last || json.Unmarshal(page.NextCursor, &cursor) != nil || cursor == "" || len(cursor) > api.AgentMCPCursorMaxBytes || seen[cursor] {
 			return Tool{}, ErrUnavailable
 		}
 		seen[cursor] = true

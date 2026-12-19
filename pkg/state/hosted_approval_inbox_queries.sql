@@ -59,3 +59,53 @@ RETURNING a.id, a.key_id, a.account_id, a.org_id, a.created_at, a.decided_at, a.
 UPDATE hosted_agent_approval_threads AS t SET watch_finished_at = sqlc.arg(now_at)::timestamptz
  WHERE t.approval_id = sqlc.arg(approval_id)::uuid AND t.watch_call_id = sqlc.arg(call_id)::text
    AND t.watch_finished_at IS NULL;
+
+-- name: LockAgentCallbackThread :exec
+-- Orders hosted write admission against callback revocation, including the
+-- first revocation of a thread with no row yet.
+SELECT pg_advisory_xact_lock(hashtextextended('agent-callback-thread:' || sqlc.arg(endpoint_id)::uuid::text || ':' || sqlc.arg(thread_id)::text, 0));
+
+-- name: TryLockAgentCallbackThread :one
+SELECT pg_try_advisory_xact_lock(hashtextextended('agent-callback-thread:' || sqlc.arg(endpoint_id)::uuid::text || ':' || sqlc.arg(thread_id)::text, 0)) AS locked;
+
+-- name: HostedApprovalCallbackLive :one
+-- Run after LockAgentCallbackThread so a revocation that committed while
+-- waiting is visible. Pins the enabled endpoint through the transaction.
+WITH endpoint AS MATERIALIZED (
+    SELECT id FROM managed_realtime_endpoints
+     WHERE id = sqlc.arg(endpoint_id)::uuid AND account_id = sqlc.arg(account_id)::uuid
+       AND app_id = sqlc.arg(app_id)::uuid AND enabled
+       FOR SHARE
+)
+SELECT EXISTS (
+    SELECT 1 FROM endpoint
+     WHERE sqlc.arg(callback_expires_at)::timestamptz > clock_timestamp()
+       AND NOT EXISTS (
+           SELECT 1 FROM agent_callback_revocations
+            WHERE endpoint_id = sqlc.arg(endpoint_id)::uuid AND thread_id = sqlc.arg(thread_id)::text
+              AND revoked_at >= sqlc.arg(callback_issued_at)::timestamptz)
+) AS live;
+
+-- name: AgentInboxEventCallbackLive :one
+-- Pins the enabled endpoint and watch key through publication. NOWAIT while
+-- holding the channel and callback locks lets writers retry.
+WITH live_endpoint AS MATERIALIZED (
+    SELECT id FROM managed_realtime_endpoints
+     WHERE id = sqlc.arg(endpoint_id)::uuid AND account_id = sqlc.arg(account_id)::uuid
+       AND app_id = sqlc.arg(app_id)::uuid AND enabled
+       FOR SHARE NOWAIT
+), watch_key AS MATERIALIZED (
+    SELECT status, revoked_at, expires_at FROM api_keys
+     WHERE id = sqlc.narg(key_id)::uuid AND account_id = sqlc.arg(account_id)::uuid
+       AND (org_id IS NULL OR org_id = sqlc.narg(org_id)::uuid)
+       FOR SHARE NOWAIT
+)
+SELECT (sqlc.arg(callback_expires_at)::timestamptz > clock_timestamp()
+    AND EXISTS (SELECT 1 FROM live_endpoint)
+    AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations
+        WHERE endpoint_id = sqlc.arg(endpoint_id)::uuid AND thread_id = sqlc.arg(thread_id)::text
+          AND revoked_at >= sqlc.arg(callback_issued_at)::timestamptz)
+    AND (sqlc.narg(key_id)::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM watch_key
+         WHERE status IN ('active','grace') AND revoked_at IS NULL
+           AND (expires_at IS NULL OR expires_at > clock_timestamp()))))::boolean AS live;

@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -61,19 +62,22 @@ func WithHostedApprovalInboxEvent(ctx context.Context, scope HostedApprovalScope
 var errAgentInboxCallbackBusy = errors.New("agent inbox callback is busy")
 
 func checkAgentInboxEventCallback(ctx context.Context, tx pgx.Tx, a AgentInboxAddress, issuedAt time.Time, guard agentInboxEventGuard) error {
-	var keyID, orgID any
+	var keyID, orgID pgtype.UUID
 	if scope := guard.approval; scope != nil {
 		if scope.AccountID != a.AccountID || scope.AppID != a.AppID || scope.EndpointID != a.EndpointID ||
 			scope.ThreadID != a.ThreadID || !scope.IssuedAt.Equal(issuedAt) ||
 			!canonicalStateUUID(scope.KeyID) || !canonicalStateUUID(scope.OrgID) {
 			return ErrNotFound
 		}
-		keyID, orgID = scope.KeyID, scope.OrgID
+		keyID, orgID = mustPgUUID(scope.KeyID), mustPgUUID(scope.OrgID)
 	}
+	if !validUUID(a.EndpointID) || !validUUID(a.AccountID) || !validUUID(a.AppID) {
+		return ErrNotFound // A NULL lock key would silently skip the lock.
+	}
+	q := sqlc.New()
 	// Publication already holds the channel lock. Retry if a revocation or
 	// another writer holds the callback lock, avoiding a lock-order cycle.
-	var locked bool
-	err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(`+agentCallbackThreadKeySQL+`)`, a.EndpointID, a.ThreadID).Scan(&locked)
+	locked, err := q.TryLockAgentCallbackThread(ctx, tx, sqlc.TryLockAgentCallbackThreadParams{EndpointID: mustPgUUID(a.EndpointID), ThreadID: a.ThreadID})
 	if err != nil {
 		return mapErr(err)
 	}
@@ -82,28 +86,11 @@ func checkAgentInboxEventCallback(ctx context.Context, tx pgx.Tx, a AgentInboxAd
 	}
 	// Start a new statement so a revocation committed before acquiring the
 	// lock is visible. The lock stays held through publication.
-	var live bool
-	// Pin the enabled endpoint and watch key through publication. Use
-	// NOWAIT while holding the channel and callback locks so writers can retry.
-	err = tx.QueryRow(ctx, `WITH live_endpoint AS MATERIALIZED (
-		SELECT id FROM managed_realtime_endpoints
-		WHERE id=$1::uuid AND account_id=$2::uuid AND app_id=$3::uuid AND enabled
-		FOR SHARE NOWAIT
-	), watch_key AS MATERIALIZED (
-		SELECT status, revoked_at, expires_at FROM api_keys
-		WHERE id=$7::uuid AND account_id=$2::uuid AND (org_id IS NULL OR org_id=$8::uuid)
-		FOR SHARE NOWAIT
-	)
-	SELECT $6::timestamptz > clock_timestamp()
-		AND EXISTS (SELECT 1 FROM live_endpoint)
-		AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations
-			WHERE endpoint_id=$1::uuid AND thread_id=$4::text AND revoked_at >= $5::timestamptz)
-		AND ($7::uuid IS NULL OR EXISTS (
-			SELECT 1 FROM watch_key
-			WHERE status IN ('active','grace') AND revoked_at IS NULL
-				AND (expires_at IS NULL OR expires_at > clock_timestamp())
-		))`,
-		a.EndpointID, a.AccountID, a.AppID, a.ThreadID, issuedAt, guard.expiresAt, keyID, orgID).Scan(&live)
+	live, err := q.AgentInboxEventCallbackLive(ctx, tx, sqlc.AgentInboxEventCallbackLiveParams{
+		EndpointID: mustPgUUID(a.EndpointID), AccountID: mustPgUUID(a.AccountID), AppID: mustPgUUID(a.AppID),
+		ThreadID: a.ThreadID, CallbackIssuedAt: pgTime(issuedAt), CallbackExpiresAt: pgTime(guard.expiresAt),
+		KeyID: keyID, OrgID: orgID,
+	})
 	if err != nil {
 		return mapErr(err)
 	}

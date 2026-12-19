@@ -38,6 +38,7 @@ func (h *HostedMCP) proposalReceipt(ctx context.Context, row mcpdb.AgentMcpActio
 func (h *HostedMCP) DeliverNotifications(ctx context.Context, send agentmcp.Send) error {
 	rows, err := h.q.ClaimNotifications(ctx, h.pool, mcpdb.ClaimNotificationsParams{
 		DispatchSeconds: hostedMCPDispatchSeconds, MaxCallbackSeconds: api.AgentCallbackTokenTTLSec,
+		Batch: api.AgentMCPNotificationBatch, RetrySeconds: api.AgentMCPNotificationRetrySeconds,
 	})
 	if err != nil {
 		return err

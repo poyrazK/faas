@@ -13,6 +13,27 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const abandonDispatch = `-- name: AbandonDispatch :execrows
+UPDATE agent_mcp_actions SET status='failed',sealed_result=$3 WHERE account_id=$1 AND id=$2 AND status='dispatching'
+`
+
+type AbandonDispatchParams struct {
+	AccountID    uuid.UUID
+	ID           uuid.UUID
+	SealedResult []byte
+}
+
+// The approving replica sends nothing after a failed pre-dispatch step. Its
+// own claim settles as failed, outside the dispatch window; a row already
+// reported unknown stays unknown.
+func (q *Queries) AbandonDispatch(ctx context.Context, db DBTX, arg AbandonDispatchParams) (int64, error) {
+	result, err := db.Exec(ctx, abandonDispatch, arg.AccountID, arg.ID, arg.SealedResult)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const action = `-- name: Action :one
 SELECT account_id, id, connection_id, request_key, request_sha256, sealed_request, status, created_at, expires_at, decided_at, sealed_result, notify_after FROM agent_mcp_actions WHERE account_id=$1 AND id=$2
 `
@@ -104,30 +125,37 @@ func (q *Queries) Binding(ctx context.Context, db DBTX, arg BindingParams) (Agen
 const claimNotifications = `-- name: ClaimNotifications :many
 WITH due AS (
     SELECT a.account_id,a.id,
-           a.created_at + make_interval(secs => $1::integer) AS retry_until
+           a.created_at + make_interval(secs => $2::integer) AS retry_until
     FROM agent_mcp_actions a
     WHERE a.notify_after<=now()
       AND (a.status<>'pending' OR a.expires_at<=now())
-      AND (a.status<>'dispatching' OR a.decided_at + make_interval(secs => $2::integer) <= now())
-    ORDER BY a.notify_after, a.id LIMIT 16 FOR UPDATE SKIP LOCKED
+      AND (a.status<>'dispatching' OR a.decided_at + make_interval(secs => $3::integer) <= now())
+    ORDER BY a.notify_after, a.id LIMIT $4::integer FOR UPDATE SKIP LOCKED
 )
 UPDATE agent_mcp_actions AS target
 SET notify_after=CASE WHEN due.retry_until<=now() THEN 'infinity'::timestamptz
-                      ELSE least(now()+interval '30 seconds',due.retry_until) END,
+                      ELSE least(now()+make_interval(secs => $1::integer),due.retry_until) END,
     status=CASE WHEN target.status='dispatching' THEN 'unknown' ELSE target.status END
 FROM due WHERE target.account_id=due.account_id AND target.id=due.id
 RETURNING target.account_id, target.id, target.connection_id, target.request_key, target.request_sha256, target.sealed_request, target.status, target.created_at, target.expires_at, target.decided_at, target.sealed_result, target.notify_after
 `
 
 type ClaimNotificationsParams struct {
+	RetrySeconds       int32
 	MaxCallbackSeconds int32
 	DispatchSeconds    int32
+	Batch              int32
 }
 
 // A proposal predates the latest possible callback expiry by at most one
 // callback lifetime. Settle overdue rows even if their receipt cannot open.
 func (q *Queries) ClaimNotifications(ctx context.Context, db DBTX, arg ClaimNotificationsParams) ([]AgentMcpAction, error) {
-	rows, err := db.Query(ctx, claimNotifications, arg.MaxCallbackSeconds, arg.DispatchSeconds)
+	rows, err := db.Query(ctx, claimNotifications,
+		arg.RetrySeconds,
+		arg.MaxCallbackSeconds,
+		arg.DispatchSeconds,
+		arg.Batch,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -160,11 +188,16 @@ func (q *Queries) ClaimNotifications(ctx context.Context, db DBTX, arg ClaimNoti
 }
 
 const cleanup = `-- name: Cleanup :exec
-DELETE FROM agent_mcp_actions WHERE account_id=$1 AND created_at < now() - interval '7 days'
+DELETE FROM agent_mcp_actions WHERE account_id=$1 AND created_at < now() - make_interval(secs => $2::integer)
 `
 
-func (q *Queries) Cleanup(ctx context.Context, db DBTX, accountID uuid.UUID) error {
-	_, err := db.Exec(ctx, cleanup, accountID)
+type CleanupParams struct {
+	AccountID        uuid.UUID
+	RetentionSeconds int32
+}
+
+func (q *Queries) Cleanup(ctx context.Context, db DBTX, arg CleanupParams) error {
+	_, err := db.Exec(ctx, cleanup, arg.AccountID, arg.RetentionSeconds)
 	return err
 }
 
