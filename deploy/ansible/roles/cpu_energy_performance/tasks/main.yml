@@ -1,0 +1,29 @@
+---
+# cpu_energy_performance — keep CPU-capped tenant VMs at full clock.
+#
+# vmmd caps a VM with cpu.max (25 ms per 100 ms at 250 millicores). With
+# intel_pstate's default preference, balance_performance, the core looks
+# mostly idle between those slices and drops to 800-1300 MHz, so the capped
+# VM runs its slices slowly: a python312 code run at 250 m took 5.2 s and
+# timed out at the 5 s default, against 1.4 s (4x its 1000 m time, as the
+# quota predicts) with the preference set to performance. Measured on
+# bhs-2/bhs-3 (Xeon E-2388G, kernel 7.0.0-44) 2026-12-20. Hosts without the
+# EPP knob skip the unit.
+
+- name: cpu_energy_performance — install the unit
+  ansible.builtin.template:
+    src: faas-cpu-energy-performance.service.j2
+    dest: /etc/systemd/system/faas-cpu-energy-performance.service
+    owner: root
+    group: root
+    mode: "0644"
+  register: faas_cpu_epp_unit
+  when: faas_cpu_energy_performance_preference | length > 0
+
+- name: cpu_energy_performance — enable and apply the preference
+  ansible.builtin.systemd_service:
+    name: faas-cpu-energy-performance.service
+    enabled: true
+    state: "{{ 'restarted' if faas_cpu_epp_unit is changed else 'started' }}"
+    daemon_reload: "{{ faas_cpu_epp_unit is changed }}"
+  when: faas_cpu_energy_performance_preference | length > 0
