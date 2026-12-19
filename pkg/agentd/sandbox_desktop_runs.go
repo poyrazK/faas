@@ -513,7 +513,8 @@ func desktopRunAction(member string, raw json.RawMessage, w, h int) (kind string
 	}
 	switch member {
 	case "screenshot":
-		return "desktop_screenshot", args, nil, ""
+		// vmmd keeps a screen only when the action asks for one.
+		return "desktop_screenshot", agentstore.SandboxActionArgs{Screenshot: true}, nil, ""
 	case "zoom":
 		if len(in.Region) != 4 {
 			return "", args, nil, "zoom needs region as [x0, y0, x1, y1]"
@@ -524,7 +525,7 @@ func desktopRunAction(member string, raw json.RawMessage, w, h int) (kind string
 			iw, ih, _ := desktopscale.Fit(w, h)
 			return "", args, nil, fmt.Sprintf("zoom's region must be a non-empty box on the %dx%d screenshot", iw, ih)
 		}
-		return "desktop_screenshot", args, &r, ""
+		return "desktop_screenshot", agentstore.SandboxActionArgs{Screenshot: true}, &r, ""
 	case "left_click", "right_click", "middle_click", "double_click", "triple_click":
 		if in.Text != "" {
 			return "", args, nil, "holding modifier keys during a click is not supported on this desktop yet; use a keyboard shortcut instead"
@@ -659,7 +660,7 @@ func (s *Sandboxes) checkDesktopHelp(ctx context.Context, work *desktopRunWork, 
 	if ok, err := work.store.ResumeSandboxDesktopRun(ctx, r); err != nil || !ok {
 		return agentstore.SandboxDesktopRunResult{}, false
 	}
-	shot, _ := s.runDesktopRunAction(ctx, work, base+":back", help, "desktop_screenshot", agentstore.SandboxActionArgs{}, nil)
+	shot, _ := s.runDesktopRunAction(ctx, work, base+":back", help, "desktop_screenshot", agentstore.SandboxActionArgs{Screenshot: true}, nil)
 	if shot.ToolUseID == "" {
 		return agentstore.SandboxDesktopRunResult{}, false
 	}

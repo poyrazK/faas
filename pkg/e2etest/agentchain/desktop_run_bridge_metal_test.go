@@ -100,7 +100,7 @@ func openAPIDesktop(ctx context.Context, d *desktopTool, resolution string) (str
 	}
 	// A session is ready before its screen is: wait for a screenshot.
 	for n := 0; ; n++ {
-		res, err := desktopStoreAction(ctx, d, sb.ID, fmt.Sprintf("wait-%d", n), "desktop_screenshot", agentstore.SandboxActionArgs{})
+		res, err := desktopStoreAction(ctx, d, sb.ID, fmt.Sprintf("wait-%d", n), "desktop_screenshot", agentstore.SandboxActionArgs{Screenshot: true})
 		if err == nil && res.Screenshot.Key != "" {
 			return sb.ID, nil
 		}
