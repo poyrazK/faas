@@ -168,7 +168,7 @@ func (s *PgStore) CompleteFunnelReleaseMonitorCheck(ctx context.Context, claim F
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	env := uuidToPgtype(claim.Report.EnvironmentID)
 	var current bool
 	err = tx.QueryRow(ctx, `

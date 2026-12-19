@@ -161,11 +161,11 @@ func RecoveryValidationSchedule(ctx context.Context, store state.ReleaseRecovery
 	if reason != "" {
 		return &ReleaseRecoveryValidationSchedule{Status: "unavailable", Reason: reason}, nil
 	}
-	readyAt, err := recovery.ValidationReadyAt()
-	if err != nil {
-		return &ReleaseRecoveryValidationSchedule{Status: "unavailable", Reason: "The saved funnel has no usable conversion window."}, nil
+	// A funnel without a usable window is reported, not returned as an error.
+	if readyAt, windowErr := recovery.ValidationReadyAt(); windowErr == nil {
+		return &ReleaseRecoveryValidationSchedule{Status: "scheduled", ReadyAt: &readyAt}, nil
 	}
-	return &ReleaseRecoveryValidationSchedule{Status: "scheduled", ReadyAt: &readyAt}, nil
+	return &ReleaseRecoveryValidationSchedule{Status: "unavailable", Reason: "The saved funnel has no usable conversion window."}, nil
 }
 
 // SaveRecoveryFixValidation runs the same comparison for on-demand and scheduled requests.
