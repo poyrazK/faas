@@ -127,7 +127,7 @@ are missing, expired, or conflicting, the pool cap remains `unknown`.
 
 `--postgres-pool-max` supplies an explicit assumption from 1 to 1000. Use the
 total connection cap per replica for each database. If the cap differs by database,
-use the [standalone capacity preview](postgres.md#preview-rollout-connection-capacity)
+use the [standalone capacity preview](postgres-query-regressions.md#preview-rollout-connection-capacity)
 for each one. The preview multiplies the replica increase by the pool cap. It
 compares that demand with the current database-wide budget and reports
 `within_budget`, `over_budget`, or `unknown`. The estimate of additional
