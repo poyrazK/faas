@@ -284,3 +284,40 @@ func (c *Client) DiscardAgentContextProposal(ctx context.Context, name, id strin
 	var out AgentContextProposal
 	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "proposals", url.PathEscape(id), "discard"), nil, &out)
 }
+
+// EvaluateAgentContext starts a replay evaluation of a candidate version
+// against the package's live version (ADR-20261218233807 §7.1).
+func (c *Client) EvaluateAgentContext(ctx context.Context, name string, req AgentContextEvaluationRequest) (AgentContextEvaluation, error) {
+	var out AgentContextEvaluation
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "evaluations"), req, &out)
+}
+
+// ListAgentContextEvaluations lists a package's evaluations, newest first.
+func (c *Client) ListAgentContextEvaluations(ctx context.Context, name string) (AgentContextEvaluationList, error) {
+	var out AgentContextEvaluationList
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "evaluations"), nil, &out)
+}
+
+// GetAgentContextEvaluation returns an evaluation with its items.
+func (c *Client) GetAgentContextEvaluation(ctx context.Context, name, id string) (AgentContextEvaluation, error) {
+	var out AgentContextEvaluation
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "evaluations", url.PathEscape(id)), nil, &out)
+}
+
+// PutAgentContextCanary starts or replaces a package canary (§7.2).
+func (c *Client) PutAgentContextCanary(ctx context.Context, name string, req PutAgentContextCanaryRequest) (AgentContextCanary, error) {
+	var out AgentContextCanary
+	return out, c.do(ctx, http.MethodPut, agentContextPath(name, "canary"), req, &out)
+}
+
+// GetAgentContextCanary returns the package's latest canary and its arms.
+func (c *Client) GetAgentContextCanary(ctx context.Context, name string) (AgentContextCanary, error) {
+	var out AgentContextCanary
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "canary"), nil, &out)
+}
+
+// StopAgentContextCanary stops the package's active canary.
+func (c *Client) StopAgentContextCanary(ctx context.Context, name string) (AgentContextCanary, error) {
+	var out AgentContextCanary
+	return out, c.do(ctx, http.MethodDelete, agentContextPath(name, "canary"), nil, &out)
+}

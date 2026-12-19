@@ -61,14 +61,8 @@ func (h *Handler) contextRunFor(w http.ResponseWriter, r *http.Request, integrat
 		return nil, true
 	}
 	call := &contextRunCall{format: format, injected: injected}
-	switch {
-	case caller.agentRunID != "":
-		call.source, call.key = api.AgentContextRunSourceAgentRun, agentcontext.HostedRunKey(api.AgentContextRunSourceAgentRun, caller.agentRunID)
-	case caller.executionID != "":
-		call.source, call.key = api.AgentContextRunSourceExecution, agentcontext.HostedRunKey(api.AgentContextRunSourceExecution, caller.executionID)
-	case header != "":
-		call.source, call.key = api.AgentContextRunSourceHeader, header
-	default:
+	call.source, call.key = contextRunKey(r, caller)
+	if call.key == "" {
 		return nil, true
 	}
 	if !agentcontext.ValidRunKey(call.key) || !h.AgentContextsEnabled(integration.AccountID, integration.AccountPlan) {
@@ -78,6 +72,22 @@ func (h *Handler) contextRunFor(w http.ResponseWriter, r *http.Request, integrat
 		call.body = ai.body
 	}
 	return call, true
+}
+
+// contextRunKey names a call's context run and how it was named: a hosted
+// agent run or disposable Run by its ID, any other caller by
+// X-Gregale-Context-Run. It is empty for a call that names no run.
+func contextRunKey(r *http.Request, caller contextRunCaller) (source, key string) {
+	switch {
+	case caller.agentRunID != "":
+		return api.AgentContextRunSourceAgentRun, agentcontext.HostedRunKey(api.AgentContextRunSourceAgentRun, caller.agentRunID)
+	case caller.executionID != "":
+		return api.AgentContextRunSourceExecution, agentcontext.HostedRunKey(api.AgentContextRunSourceExecution, caller.executionID)
+	}
+	if header := strings.TrimSpace(r.Header.Get(api.AgentContextRunHeader)); header != "" {
+		return api.AgentContextRunSourceHeader, header
+	}
+	return "", ""
 }
 
 // contextRunFormat maps a planned AI call to the segmenter's wire format.

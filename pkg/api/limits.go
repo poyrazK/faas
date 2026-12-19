@@ -14098,6 +14098,31 @@ const (
 	AgentContextDraftOutputMaxTokens    = 8192
 	AgentContextDraftCallTimeoutSeconds = 120
 	AgentContextDraftLeaseSeconds       = 300
+	// Replay evaluations (ADR-20261218233807 §7.1): turns replayed per
+	// evaluation, evaluations an account may start per day, and how long
+	// finished ones are kept. Calls follow the route evaluation's timeout
+	// and parallelism (OutboundAIEvaluation*).
+	AgentContextEvaluationSampleDefault  = 20
+	AgentContextEvaluationSampleMax      = 50
+	AgentContextEvaluationsPerDay        = 20
+	AgentContextEvaluationRetentionDays  = 30
+	AgentContextEvaluationsListMax       = 50
+	AgentContextEvaluationTurnsScanned   = 200
+	AgentContextEvaluationInterruptedMin = 90
+	// Package canaries (§7.2): the share of new runs, rollback thresholds
+	// (success rate in percentage points, tokens and cost per run in
+	// percent over live), the runs each arm needs before it is judged, and
+	// how often apid judges active canaries.
+	AgentContextCanaryPercentMax           = 50
+	AgentContextCanarySuccessDropDefault   = 10
+	AgentContextCanaryIncreaseDefault      = 25
+	AgentContextCanaryIncreaseMax          = 1_000
+	AgentContextCanaryMinRunsMin           = 10
+	AgentContextCanaryMinRunsDefault       = 50
+	AgentContextCanaryMinRunsMax           = 100_000
+	AgentContextCanaryMinOutcomesMin       = 5
+	AgentContextCanaryMinOutcomesDefault   = 20
+	AgentContextCanaryJudgeIntervalSeconds = 30
 
 	// Hosted pull queue tools (ADR-20261214193800). Bound parked claims,
 	// replay storage and the escaped JSON carried by one RAP result.

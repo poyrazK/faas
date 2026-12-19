@@ -20,6 +20,13 @@ type AgentContextPinner interface {
 	Pinned(ctx context.Context, accountID, name string, version int) (api.AgentContextResolution, []agentcontext.PinnedFile, error)
 }
 
+// AgentContextCanaries finds a package's active canary (ADR-20261218233807
+// §7.2); *agentcontexts.Store implements it. A pinner without it never
+// sends a run to a candidate.
+type AgentContextCanaries interface {
+	LiveCanary(ctx context.Context, accountID, name string) (agentcontext.Canary, bool, error)
+}
+
 // AgentContextReadRecorder records the inject event that pins a context
 // run's resolution; *agentcontexts.Store implements it.
 type AgentContextReadRecorder interface {
@@ -49,6 +56,8 @@ type renderedContext struct {
 	res     api.AgentContextResolution
 	text    string
 	expires time.Time
+	// canary is name@live's active canary, read with the render.
+	canary *agentcontext.Canary
 }
 
 // contextRenders reuses renders for api.AgentContextInjectCacheSeconds, so a
@@ -91,6 +100,15 @@ func (h *Handler) renderContext(ctx context.Context, accountID, name string, ver
 		return renderedContext{}, err
 	}
 	e := renderedContext{res: res, text: agentcontext.RenderPinned(files), expires: now.Add(api.AgentContextInjectCacheSeconds * time.Second)}
+	if canaries, ok := h.AgentContextPins.(AgentContextCanaries); ok && version == 0 {
+		c, found, err := canaries.LiveCanary(ctx, accountID, name)
+		if err != nil {
+			return renderedContext{}, err
+		}
+		if found {
+			e.canary = &c
+		}
+	}
 	h.contextRenders.put(key, e)
 	return e, nil
 }
@@ -102,8 +120,11 @@ func (h *Handler) renderContext(ctx context.Context, accountID, name string, ver
 // wins over the app's binding. A call that names no context, by header or
 // binding, is never changed; a binding skips calls injection cannot serve
 // (embeddings, media, batch) instead of refusing them.
+//
+// A run (runKey) that name@live's canary assigns to its candidate gets the
+// candidate's text instead; every call of the run lands on the same arm.
 func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, integration Integration, appID, path string,
-	ai *aiRequest) (*contextInjection, bool) {
+	ai *aiRequest, runKey string) (*contextInjection, bool) {
 	if integration.AIProvider == "" {
 		return nil, true
 	}
@@ -139,6 +160,9 @@ func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, int
 		return nil, false
 	}
 	rendered, err := h.renderContext(r.Context(), integration.AccountID, name, version)
+	if err == nil && rendered.canary != nil && agentcontext.CanaryArm(*rendered.canary, runKey) {
+		rendered, err = h.renderContext(r.Context(), integration.AccountID, name, rendered.canary.Version)
+	}
 	if err != nil {
 		writeContextProblem(w, err)
 		return nil, false

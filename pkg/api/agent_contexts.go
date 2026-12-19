@@ -515,3 +515,161 @@ type AgentContextProposal struct {
 type AgentContextProposalList struct {
 	Proposals []AgentContextProposal `json:"proposals"`
 }
+
+// Replay evaluation states (ADR-20261218233807 §7.1).
+const (
+	AgentContextEvaluationPending = "pending"
+	AgentContextEvaluationRunning = "running"
+	AgentContextEvaluationDone    = "done"
+	AgentContextEvaluationFailed  = "failed"
+)
+
+// AgentContextEvaluationRequest compares a candidate version, named by
+// number or by a ready proposal, with the live version on real turns that
+// had the live version injected. The judge is one of the account's AI
+// integrations and a model.
+type AgentContextEvaluationRequest struct {
+	Version          int    `json:"version,omitempty"`
+	Proposal         string `json:"proposal,omitempty"`
+	JudgeIntegration string `json:"judge_integration"`
+	JudgeModel       string `json:"judge_model"`
+	SampleSize       *int   `json:"sample_size,omitempty"`
+	MaxLossRate      *int   `json:"max_loss_rate,omitempty"`
+}
+
+// Normalized fills omitted settings with their defaults.
+func (r AgentContextEvaluationRequest) Normalized() AgentContextEvaluationRequest {
+	r.SampleSize = intOrDefault(r.SampleSize, AgentContextEvaluationSampleDefault)
+	r.MaxLossRate = intOrDefault(r.MaxLossRate, OutboundAIEvaluationMaxLossRateDefault)
+	return r
+}
+
+// Valid checks a normalized request's ranges; the versions and the judge
+// integration are checked against the store.
+func (r AgentContextEvaluationRequest) Valid() bool {
+	r = r.Normalized()
+	return (r.Version >= 1) != (r.Proposal != "") && r.JudgeIntegration != "" &&
+		r.JudgeModel != "" && len(r.JudgeModel) <= 256 &&
+		*r.SampleSize >= 1 && *r.SampleSize <= AgentContextEvaluationSampleMax &&
+		*r.MaxLossRate >= 0 && *r.MaxLossRate <= 100
+}
+
+// AgentContextEvaluationItem is one replayed turn's result. Verdicts are
+// the route evaluation's (win, tie, loss, candidate_error, judge_error).
+type AgentContextEvaluationItem struct {
+	RunKey                  string `json:"run_key"`
+	Turn                    int    `json:"turn"`
+	Verdict                 string `json:"verdict"`
+	CandidateStatus         int    `json:"candidate_status"`
+	BaseCostMillicents      int64  `json:"base_cost_millicents"`
+	CandidateCostMillicents int64  `json:"candidate_cost_millicents"`
+}
+
+// AgentContextEvaluation is a replay evaluation and, once done, its totals.
+type AgentContextEvaluation struct {
+	ID               string                       `json:"id"`
+	Package          string                       `json:"package"`
+	BaseVersion      int                          `json:"base_version"`
+	CandidateVersion int                          `json:"candidate_version"`
+	JudgeIntegration string                       `json:"judge_integration"`
+	JudgeModel       string                       `json:"judge_model"`
+	SampleSize       int                          `json:"sample_size"`
+	MaxLossRate      int                          `json:"max_loss_rate"`
+	State            string                       `json:"state"`
+	Pass             *bool                        `json:"pass,omitempty"`
+	Wins             int                          `json:"wins"`
+	Ties             int                          `json:"ties"`
+	Losses           int                          `json:"losses"`
+	CandidateErrors  int                          `json:"candidate_errors"`
+	JudgeErrors      int                          `json:"judge_errors"`
+	Skipped          int                          `json:"skipped"`
+	ErrorCode        string                       `json:"error_code,omitempty"`
+	CreatedAt        time.Time                    `json:"created_at"`
+	FinishedAt       *time.Time                   `json:"finished_at,omitempty"`
+	Items            []AgentContextEvaluationItem `json:"items,omitempty"`
+}
+
+// AgentContextEvaluationList answers GET …/evaluations.
+type AgentContextEvaluationList struct {
+	Evaluations []AgentContextEvaluation `json:"evaluations"`
+}
+
+// Package canary states and rollback reasons (ADR-20261218233807 §7.2).
+const (
+	AgentContextCanaryActive     = "active"
+	AgentContextCanaryRolledBack = "rolled_back"
+	AgentContextCanaryStopped    = "stopped"
+	AgentContextCanaryEnded      = "ended"
+
+	AgentContextCanaryReasonSuccessRate = "success_rate"
+	AgentContextCanaryReasonTokens      = "tokens"
+	AgentContextCanaryReasonCost        = "cost"
+)
+
+// PutAgentContextCanaryRequest starts a package canary, or replaces the
+// package's active one and its counts. Omitted settings take defaults.
+type PutAgentContextCanaryRequest struct {
+	Version                  int  `json:"version"`
+	Percent                  int  `json:"percent"`
+	MaxSuccessRateDrop       *int `json:"max_success_rate_drop,omitempty"`
+	MaxTokensIncreasePercent *int `json:"max_tokens_increase_percent,omitempty"`
+	MaxCostIncreasePercent   *int `json:"max_cost_increase_percent,omitempty"`
+	MinRuns                  *int `json:"min_runs,omitempty"`
+	MinRunsWithOutcome       *int `json:"min_runs_with_outcome,omitempty"`
+}
+
+// Normalized fills omitted settings with their defaults.
+func (r PutAgentContextCanaryRequest) Normalized() PutAgentContextCanaryRequest {
+	r.MaxSuccessRateDrop = intOrDefault(r.MaxSuccessRateDrop, AgentContextCanarySuccessDropDefault)
+	r.MaxTokensIncreasePercent = intOrDefault(r.MaxTokensIncreasePercent, AgentContextCanaryIncreaseDefault)
+	r.MaxCostIncreasePercent = intOrDefault(r.MaxCostIncreasePercent, AgentContextCanaryIncreaseDefault)
+	r.MinRuns = intOrDefault(r.MinRuns, AgentContextCanaryMinRunsDefault)
+	r.MinRunsWithOutcome = intOrDefault(r.MinRunsWithOutcome, AgentContextCanaryMinOutcomesDefault)
+	return r
+}
+
+// Valid checks a normalized request's ranges. The version must also exist
+// and not be live, which only the store can tell.
+func (r PutAgentContextCanaryRequest) Valid() bool {
+	r = r.Normalized()
+	return r.Version >= 1 && r.Percent >= 1 && r.Percent <= AgentContextCanaryPercentMax &&
+		*r.MaxSuccessRateDrop >= 0 && *r.MaxSuccessRateDrop <= 100 &&
+		*r.MaxTokensIncreasePercent >= 0 && *r.MaxTokensIncreasePercent <= AgentContextCanaryIncreaseMax &&
+		*r.MaxCostIncreasePercent >= 0 && *r.MaxCostIncreasePercent <= AgentContextCanaryIncreaseMax &&
+		*r.MinRuns >= AgentContextCanaryMinRunsMin && *r.MinRuns <= AgentContextCanaryMinRunsMax &&
+		*r.MinRunsWithOutcome >= AgentContextCanaryMinOutcomesMin && *r.MinRunsWithOutcome <= AgentContextCanaryMinRunsMax
+}
+
+// AgentContextCanaryArm is one arm's runs since the canary started.
+// Rates and means are null until the arm has a run (or an outcome).
+type AgentContextCanaryArm struct {
+	Version              int      `json:"version"`
+	Runs                 int64    `json:"runs"`
+	RunsWithOutcome      int64    `json:"runs_with_outcome"`
+	Successes            int64    `json:"successes"`
+	SuccessRate          *float64 `json:"success_rate"`
+	TokensPerRun         *int64   `json:"tokens_per_run"`
+	CostPerRunMillicents *int64   `json:"cost_per_run_millicents"`
+}
+
+// AgentContextCanary is a package's canary with both arms.
+type AgentContextCanary struct {
+	Package                  string `json:"package"`
+	BaseVersion              int    `json:"base_version"`
+	Version                  int    `json:"version"`
+	Percent                  int    `json:"percent"`
+	MaxSuccessRateDrop       int    `json:"max_success_rate_drop"`
+	MaxTokensIncreasePercent int    `json:"max_tokens_increase_percent"`
+	MaxCostIncreasePercent   int    `json:"max_cost_increase_percent"`
+	MinRuns                  int    `json:"min_runs"`
+	MinRunsWithOutcome       int    `json:"min_runs_with_outcome"`
+	State                    string `json:"state"`
+	Reason                   string `json:"reason,omitempty"`
+	// OutcomesMissing says success rate is not judged yet: an arm has
+	// fewer than MinRunsWithOutcome runs that posted an outcome.
+	OutcomesMissing bool                   `json:"outcomes_missing"`
+	StartedAt       time.Time              `json:"started_at"`
+	DecidedAt       *time.Time             `json:"decided_at,omitempty"`
+	Live            *AgentContextCanaryArm `json:"live,omitempty"`
+	Candidate       *AgentContextCanaryArm `json:"candidate,omitempty"`
+}

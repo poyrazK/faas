@@ -117,6 +117,34 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 		case "POST /v1/agent-contexts/frontend/proposals/p-1/promote":
 			v := 5
 			_ = json.NewEncoder(w).Encode(api.AgentContextProposal{ID: "p-1", Package: "frontend", BaseVersion: 4, Version: &v, Status: "promoted"})
+		case "POST /v1/agent-contexts/frontend/evaluations":
+			var req api.AgentContextEvaluationRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.query = req.JudgeIntegration + "|" + req.JudgeModel
+			if req.SampleSize != nil {
+				f.query += "|" + string(rune('0'+*req.SampleSize))
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(api.AgentContextEvaluation{ID: "e-1", Package: "frontend", BaseVersion: 4, CandidateVersion: req.Version, State: "pending"})
+		case "GET /v1/agent-contexts/frontend/evaluations/e-1":
+			pass := true
+			_ = json.NewEncoder(w).Encode(api.AgentContextEvaluation{ID: "e-1", Package: "frontend", BaseVersion: 4, CandidateVersion: 5, State: "done",
+				Pass: &pass, Wins: 3, Ties: 1, MaxLossRate: 20, Items: []api.AgentContextEvaluationItem{{RunKey: "task-1", Turn: 2, Verdict: "win"}}})
+		case "PUT /v1/agent-contexts/frontend/canary":
+			var req api.PutAgentContextCanaryRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			drop := -1
+			if req.MaxSuccessRateDrop != nil {
+				drop = *req.MaxSuccessRateDrop
+			}
+			f.query = string(rune('0'+req.Version)) + "|" + string(rune('0'+req.Percent/10)) + "|" + string(rune('0'+drop))
+			_ = json.NewEncoder(w).Encode(api.AgentContextCanary{Package: "frontend", BaseVersion: 4, Version: req.Version, Percent: req.Percent, State: "active", OutcomesMissing: true, MinRunsWithOutcome: 20})
+		case "GET /v1/agent-contexts/frontend/canary":
+			rate := 0.5
+			tokens, cost := int64(1200), int64(40)
+			_ = json.NewEncoder(w).Encode(api.AgentContextCanary{Package: "frontend", BaseVersion: 4, Version: 5, Percent: 10, State: "rolled_back", Reason: "tokens",
+				Live:      &api.AgentContextCanaryArm{Version: 4, Runs: 60},
+				Candidate: &api.AgentContextCanaryArm{Version: 5, Runs: 55, RunsWithOutcome: 20, SuccessRate: &rate, TokensPerRun: &tokens, CostPerRunMillicents: &cost}})
 		case "GET /v1/agent-context-bindings":
 			_ = json.NewEncoder(w).Encode(api.AgentContextBindingList{Bindings: []api.AgentContextBinding{{App: "web", IntegrationName: "openai", Context: "frontend@live", Inject: "pinned"}}})
 		default:
@@ -273,5 +301,34 @@ func TestAgentContextNeedsAndProposals(t *testing.T) {
 	}
 	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "proposals", "bogus", "frontend", "p-1"); code != 1 {
 		t.Fatalf("unknown proposals action = %d", code)
+	}
+}
+
+func TestAgentContextEvaluateAndCanary(t *testing.T) {
+	f := &fakeAgentContextAPI{}
+	srv := f.serve(t)
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "evaluate", "frontend", "--version", "5", "--judge", "int-1", "--judge-model", "gpt-4o-mini", "--sample-size", "5"); code != 0 ||
+		f.query != "int-1|gpt-4o-mini|5" || !strings.Contains(out, "PASS  wins 3") || !strings.Contains(out, "canary set frontend --version 5") {
+		t.Fatalf("evaluate: %d %q (%q)", code, out, f.query)
+	}
+	for _, args := range [][]string{
+		{"evaluate", "frontend", "--judge", "int-1", "--judge-model", "m"},
+		{"evaluate", "frontend", "--version", "5", "--proposal", "p-1", "--judge", "int-1", "--judge-model", "m"},
+		{"evaluate", "frontend", "--version", "5"},
+		{"canary", "set", "frontend", "--percent", "10"},
+		{"canary", "show", "frontend", "extra"},
+		{"canary", "bogus", "frontend"},
+	} {
+		if code, _ := runAgentContextCLI(t, srv, append([]string{"agent", "context"}, args...)...); code != 1 {
+			t.Errorf("%v = %d; want 1", args, code)
+		}
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "canary", "set", "frontend", "--version", "5", "--percent", "10", "--max-success-rate-drop", "5"); code != 0 ||
+		f.query != "5|1|5" || !strings.Contains(out, "10% of new runs") || !strings.Contains(out, "needs 20 runs with an outcome") {
+		t.Fatalf("canary set: %d %q (%q)", code, out, f.query)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "canary", "show", "frontend"); code != 0 ||
+		!strings.Contains(out, "rolled back: tokens") || !strings.Contains(out, "success 50.0%") || !strings.Contains(out, "tokens/run 1200") {
+		t.Fatalf("canary show: %d %q", code, out)
 	}
 }

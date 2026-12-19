@@ -65,6 +65,12 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route("GET /v1/agent-contexts/{name}/proposals/{id}", h.Proposal)
 	route("POST /v1/agent-contexts/{name}/proposals/{id}/promote", h.PromoteProposal)
 	route("POST /v1/agent-contexts/{name}/proposals/{id}/discard", h.DiscardProposal)
+	route("POST /v1/agent-contexts/{name}/evaluations", h.CreateEvaluation)
+	route("GET /v1/agent-contexts/{name}/evaluations", h.ListEvaluations)
+	route("GET /v1/agent-contexts/{name}/evaluations/{id}", h.Evaluation)
+	route("PUT /v1/agent-contexts/{name}/canary", h.PutCanary)
+	route("GET /v1/agent-contexts/{name}/canary", h.Canary)
+	route("DELETE /v1/agent-contexts/{name}/canary", h.StopCanary)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv

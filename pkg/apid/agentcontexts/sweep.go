@@ -39,11 +39,17 @@ type NeedSweeper interface {
 	SweepNeeds(ctx context.Context, now time.Time, batch int) (int64, error)
 }
 
-// SweepRunsOnce runs one retention pass over runs, then needs.
+// SweepRunsOnce runs one retention pass over runs, then needs and
+// finished evaluations.
 func SweepRunsOnce(ctx context.Context, s RunSweeper, now time.Time, log *slog.Logger) {
 	sweepBatches(ctx, "context run", func() (int64, error) { return s.SweepRuns(ctx, now, api.AgentContextRunSweepBatch) }, log)
 	if needs, ok := s.(NeedSweeper); ok {
 		sweepBatches(ctx, "context need", func() (int64, error) { return needs.SweepNeeds(ctx, now, api.AgentContextRunSweepBatch) }, log)
+	}
+	if evals, ok := s.(EvaluationSweeper); ok {
+		sweepBatches(ctx, "context evaluation", func() (int64, error) {
+			return evals.SweepEvaluations(ctx, now, api.AgentContextRunSweepBatch)
+		}, log)
 	}
 }
 

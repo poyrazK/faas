@@ -32,10 +32,63 @@ type AgentContextBlob struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type AgentContextCanary struct {
+	ID                       pgtype.UUID
+	AccountID                pgtype.UUID
+	PackageID                pgtype.UUID
+	BaseVersion              int32
+	Version                  int32
+	Percent                  int32
+	MaxSuccessRateDrop       int32
+	MaxTokensIncreasePercent int32
+	MaxCostIncreasePercent   int32
+	MinRuns                  int32
+	MinRunsWithOutcome       int32
+	State                    string
+	Reason                   string
+	StartedAt                pgtype.Timestamptz
+	DecidedAt                pgtype.Timestamptz
+}
+
 type AgentContextDigestKey struct {
 	AccountID pgtype.UUID
 	Key       []byte
 	CreatedAt pgtype.Timestamptz
+}
+
+type AgentContextEvaluation struct {
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	PackageID          pgtype.UUID
+	BaseVersion        int32
+	CandidateVersion   int32
+	JudgeIntegrationID pgtype.UUID
+	JudgeModel         string
+	SampleSize         int32
+	MaxLossRate        int32
+	State              string
+	Pass               pgtype.Bool
+	Wins               int32
+	Ties               int32
+	Losses             int32
+	CandidateErrors    int32
+	JudgeErrors        int32
+	Skipped            int32
+	ErrorCode          string
+	CreatedAt          pgtype.Timestamptz
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+}
+
+type AgentContextEvaluationItem struct {
+	EvaluationID            pgtype.UUID
+	N                       int32
+	RunKey                  string
+	Turn                    int32
+	Verdict                 string
+	CandidateStatus         int32
+	BaseCostMillicents      int64
+	CandidateCostMillicents int64
 }
 
 type AgentContextNeed struct {

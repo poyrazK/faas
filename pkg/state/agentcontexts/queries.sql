@@ -69,12 +69,17 @@ WHERE package_id = @package_id AND version = @version
 ORDER BY path;
 
 -- name: PrunableVersions :many
--- Versions past the newest @keep that are neither live nor previous live.
+-- Versions past the newest @keep that are neither live nor previous live,
+-- nor a candidate of an active canary or an unfinished evaluation.
 SELECT v.version FROM agent_context_package_versions v
 JOIN agent_context_packages p ON p.id = v.package_id
 WHERE v.package_id = @package_id
   AND v.version IS DISTINCT FROM p.live_version
   AND v.version IS DISTINCT FROM p.previous_live_version
+  AND NOT EXISTS (SELECT 1 FROM agent_context_canaries c
+                  WHERE c.package_id = @package_id AND c.state = 'active' AND c.version = v.version)
+  AND NOT EXISTS (SELECT 1 FROM agent_context_evaluations e
+                  WHERE e.package_id = @package_id AND e.state IN ('pending', 'running') AND e.candidate_version = v.version)
   AND v.version NOT IN (SELECT k.version FROM agent_context_package_versions k
                         WHERE k.package_id = @package_id ORDER BY k.version DESC LIMIT @keep)
 ORDER BY v.version;
@@ -354,3 +359,72 @@ SELECT plan FROM accounts WHERE id = @id;
 UPDATE agent_context_proposals
 SET status = @status, version = sqlc.narg(version), error_code = @error_code, draft_diff = '', updated_at = now()
 WHERE id = @id AND status = 'drafted';
+
+-- name: CountEvaluationsSince :one
+SELECT count(*)::int FROM agent_context_evaluations WHERE account_id = @account_id AND created_at >= @since::timestamptz;
+
+-- name: InsertEvaluation :one
+INSERT INTO agent_context_evaluations (account_id, package_id, base_version, candidate_version, judge_integration_id, judge_model,
+  sample_size, max_loss_rate)
+VALUES (@account_id, @package_id, @base_version, @candidate_version, @judge_integration_id, @judge_model, @sample_size, @max_loss_rate)
+RETURNING *;
+
+-- name: ListEvaluations :many
+SELECT * FROM agent_context_evaluations WHERE package_id = @package_id ORDER BY created_at DESC LIMIT @lim;
+
+-- name: GetEvaluation :one
+SELECT * FROM agent_context_evaluations WHERE id = @id AND package_id = @package_id;
+
+-- name: EvaluationItems :many
+SELECT * FROM agent_context_evaluation_items WHERE evaluation_id = @evaluation_id ORDER BY n;
+
+-- name: SweepEvaluations :execrows
+DELETE FROM agent_context_evaluations WHERE id IN (
+  SELECT e.id FROM agent_context_evaluations e
+  WHERE e.state IN ('done', 'failed') AND e.created_at < @cutoff::timestamptz
+  ORDER BY e.created_at LIMIT @batch FOR UPDATE SKIP LOCKED);
+
+-- name: ProposalVersion :one
+SELECT version FROM agent_context_proposals WHERE id = @id AND package_id = @package_id AND status IN ('ready', 'promoted');
+
+-- name: EndCanaries :exec
+-- Ends a package's active canary: stopped by its owner, or ended because
+-- the live version moved.
+UPDATE agent_context_canaries SET state = @state, decided_at = now() WHERE package_id = @package_id AND state = 'active';
+
+-- name: InsertCanary :one
+INSERT INTO agent_context_canaries (account_id, package_id, base_version, version, percent, max_success_rate_drop,
+  max_tokens_increase_percent, max_cost_increase_percent, min_runs, min_runs_with_outcome)
+VALUES (@account_id, @package_id, @base_version, @version, @percent, @max_success_rate_drop,
+  @max_tokens_increase_percent, @max_cost_increase_percent, @min_runs, @min_runs_with_outcome)
+RETURNING *;
+
+-- name: LatestCanary :one
+SELECT * FROM agent_context_canaries WHERE package_id = @package_id ORDER BY started_at DESC, id LIMIT 1;
+
+-- name: LiveCanary :one
+-- The active canary of a package by name, while its base is still live.
+SELECT c.id, c.version, c.percent
+FROM agent_context_canaries c JOIN agent_context_packages p ON p.id = c.package_id
+WHERE p.account_id = @account_id AND p.name = @name AND c.state = 'active' AND c.base_version = p.live_version;
+
+-- name: ActiveCanaries :many
+SELECT * FROM agent_context_canaries WHERE state = 'active' ORDER BY started_at LIMIT @lim;
+
+-- name: CanaryArms :many
+-- Each arm's runs since the canary started: runs, runs with an outcome,
+-- successes, tokens and cost.
+SELECT res.root_version::int AS version, count(*)::bigint AS runs,
+  count(o.run_id)::bigint AS runs_with_outcome,
+  (count(o.run_id) FILTER (WHERE o.result = 'success'))::bigint AS successes,
+  coalesce(sum(r.input_tokens + r.output_tokens), 0)::bigint AS tokens,
+  coalesce(sum(r.cost_millicents), 0)::bigint AS cost_millicents
+FROM agent_context_runs r
+JOIN agent_context_resolutions res ON res.id = r.resolution_id
+LEFT JOIN agent_context_run_outcomes o ON o.run_id = r.id
+WHERE r.account_id = @account_id AND res.root_package_id = @package_id
+  AND res.root_version IN (@base_version::int, @version::int) AND r.created_at >= @since::timestamptz
+GROUP BY res.root_version;
+
+-- name: RollBackCanary :execrows
+UPDATE agent_context_canaries SET state = 'rolled_back', reason = @reason, decided_at = now() WHERE id = @id AND state = 'active';

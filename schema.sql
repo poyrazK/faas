@@ -39145,6 +39145,49 @@ COMMENT ON TABLE public.agent_context_blobs IS 'ADR-20261218233807 §1 content-a
 
 
 --
+-- Name: agent_context_canaries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_canaries (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    package_id uuid NOT NULL,
+    base_version integer NOT NULL,
+    version integer NOT NULL,
+    percent integer NOT NULL,
+    max_success_rate_drop integer NOT NULL,
+    max_tokens_increase_percent integer NOT NULL,
+    max_cost_increase_percent integer NOT NULL,
+    min_runs integer NOT NULL,
+    min_runs_with_outcome integer NOT NULL,
+    state text DEFAULT 'active'::text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    decided_at timestamp with time zone,
+    CONSTRAINT agent_context_canaries_base_version_check CHECK ((base_version >= 1)),
+    CONSTRAINT agent_context_canaries_check CHECK ((version <> base_version)),
+    CONSTRAINT agent_context_canaries_check1 CHECK (((state = 'active'::text) = (decided_at IS NULL))),
+    CONSTRAINT agent_context_canaries_check2 CHECK (((state = 'rolled_back'::text) = (reason <> ''::text))),
+    CONSTRAINT agent_context_canaries_max_cost_increase_percent_check CHECK (((max_cost_increase_percent >= 0) AND (max_cost_increase_percent <= 1000))),
+    CONSTRAINT agent_context_canaries_max_success_rate_drop_check CHECK (((max_success_rate_drop >= 0) AND (max_success_rate_drop <= 100))),
+    CONSTRAINT agent_context_canaries_max_tokens_increase_percent_check CHECK (((max_tokens_increase_percent >= 0) AND (max_tokens_increase_percent <= 1000))),
+    CONSTRAINT agent_context_canaries_min_runs_check CHECK (((min_runs >= 10) AND (min_runs <= 100000))),
+    CONSTRAINT agent_context_canaries_min_runs_with_outcome_check CHECK (((min_runs_with_outcome >= 5) AND (min_runs_with_outcome <= 100000))),
+    CONSTRAINT agent_context_canaries_percent_check CHECK (((percent >= 1) AND (percent <= 50))),
+    CONSTRAINT agent_context_canaries_reason_check CHECK ((reason = ANY (ARRAY[''::text, 'success_rate'::text, 'tokens'::text, 'cost'::text]))),
+    CONSTRAINT agent_context_canaries_state_check CHECK ((state = ANY (ARRAY['active'::text, 'rolled_back'::text, 'stopped'::text, 'ended'::text]))),
+    CONSTRAINT agent_context_canaries_version_check CHECK ((version >= 1))
+);
+
+
+--
+-- Name: TABLE agent_context_canaries; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_canaries IS 'ADR-20261218233807 §7.2 package canaries over new context runs; apid writes and judges, outboundd reads.';
+
+
+--
 -- Name: agent_context_digest_keys; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -39161,6 +39204,80 @@ CREATE TABLE public.agent_context_digest_keys (
 --
 
 COMMENT ON TABLE public.agent_context_digest_keys IS 'ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.';
+
+
+--
+-- Name: agent_context_evaluation_items; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_evaluation_items (
+    evaluation_id uuid NOT NULL,
+    n integer NOT NULL,
+    run_key text NOT NULL,
+    turn integer NOT NULL,
+    verdict text NOT NULL,
+    candidate_status integer DEFAULT 0 NOT NULL,
+    base_cost_millicents bigint DEFAULT 0 NOT NULL,
+    candidate_cost_millicents bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT agent_context_evaluation_items_base_cost_millicents_check CHECK ((base_cost_millicents >= 0)),
+    CONSTRAINT agent_context_evaluation_items_candidate_cost_millicents_check CHECK ((candidate_cost_millicents >= 0)),
+    CONSTRAINT agent_context_evaluation_items_candidate_status_check CHECK (((candidate_status >= 0) AND (candidate_status <= 599))),
+    CONSTRAINT agent_context_evaluation_items_n_check CHECK ((n >= 1)),
+    CONSTRAINT agent_context_evaluation_items_run_key_check CHECK (((octet_length(run_key) >= 1) AND (octet_length(run_key) <= 128))),
+    CONSTRAINT agent_context_evaluation_items_turn_check CHECK ((turn >= 1)),
+    CONSTRAINT agent_context_evaluation_items_verdict_check CHECK ((verdict = ANY (ARRAY['win'::text, 'tie'::text, 'loss'::text, 'candidate_error'::text, 'judge_error'::text])))
+);
+
+
+--
+-- Name: agent_context_evaluations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_evaluations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    package_id uuid NOT NULL,
+    base_version integer NOT NULL,
+    candidate_version integer NOT NULL,
+    judge_integration_id uuid NOT NULL,
+    judge_model text NOT NULL,
+    sample_size integer NOT NULL,
+    max_loss_rate integer NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    pass boolean,
+    wins integer DEFAULT 0 NOT NULL,
+    ties integer DEFAULT 0 NOT NULL,
+    losses integer DEFAULT 0 NOT NULL,
+    candidate_errors integer DEFAULT 0 NOT NULL,
+    judge_errors integer DEFAULT 0 NOT NULL,
+    skipped integer DEFAULT 0 NOT NULL,
+    error_code text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_context_evaluations_base_version_check CHECK ((base_version >= 1)),
+    CONSTRAINT agent_context_evaluations_candidate_errors_check CHECK ((candidate_errors >= 0)),
+    CONSTRAINT agent_context_evaluations_candidate_version_check CHECK ((candidate_version >= 1)),
+    CONSTRAINT agent_context_evaluations_check CHECK ((candidate_version <> base_version)),
+    CONSTRAINT agent_context_evaluations_check1 CHECK (((state = 'done'::text) = (pass IS NOT NULL))),
+    CONSTRAINT agent_context_evaluations_error_code_check CHECK ((octet_length(error_code) <= 64)),
+    CONSTRAINT agent_context_evaluations_judge_errors_check CHECK ((judge_errors >= 0)),
+    CONSTRAINT agent_context_evaluations_judge_model_check CHECK (((octet_length(judge_model) >= 1) AND (octet_length(judge_model) <= 256))),
+    CONSTRAINT agent_context_evaluations_losses_check CHECK ((losses >= 0)),
+    CONSTRAINT agent_context_evaluations_max_loss_rate_check CHECK (((max_loss_rate >= 0) AND (max_loss_rate <= 100))),
+    CONSTRAINT agent_context_evaluations_sample_size_check CHECK (((sample_size >= 1) AND (sample_size <= 50))),
+    CONSTRAINT agent_context_evaluations_skipped_check CHECK ((skipped >= 0)),
+    CONSTRAINT agent_context_evaluations_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'running'::text, 'done'::text, 'failed'::text]))),
+    CONSTRAINT agent_context_evaluations_ties_check CHECK ((ties >= 0)),
+    CONSTRAINT agent_context_evaluations_wins_check CHECK ((wins >= 0))
+);
+
+
+--
+-- Name: TABLE agent_context_evaluations; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_evaluations IS 'ADR-20261218233807 §7.1 replay evaluations of a candidate version against live; apid creates, outboundd runs.';
 
 
 --
@@ -80486,11 +80603,35 @@ ALTER TABLE ONLY public.agent_context_blobs
 
 
 --
+-- Name: agent_context_canaries agent_context_canaries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_canaries
+    ADD CONSTRAINT agent_context_canaries_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_context_digest_keys agent_context_digest_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.agent_context_digest_keys
     ADD CONSTRAINT agent_context_digest_keys_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: agent_context_evaluation_items agent_context_evaluation_items_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_evaluation_items
+    ADD CONSTRAINT agent_context_evaluation_items_pkey PRIMARY KEY (evaluation_id, n);
+
+
+--
+-- Name: agent_context_evaluations agent_context_evaluations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_evaluations
+    ADD CONSTRAINT agent_context_evaluations_pkey PRIMARY KEY (id);
 
 
 --
@@ -98683,6 +98824,41 @@ CREATE INDEX agent_context_bindings_account_idx ON public.agent_context_bindings
 
 
 --
+-- Name: agent_context_canaries_active_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_context_canaries_active_key ON public.agent_context_canaries USING btree (package_id) WHERE (state = 'active'::text);
+
+
+--
+-- Name: agent_context_canaries_package_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_canaries_package_idx ON public.agent_context_canaries USING btree (package_id, started_at DESC);
+
+
+--
+-- Name: agent_context_evaluations_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_evaluations_account_idx ON public.agent_context_evaluations USING btree (account_id, created_at);
+
+
+--
+-- Name: agent_context_evaluations_package_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_evaluations_package_idx ON public.agent_context_evaluations USING btree (package_id, created_at DESC);
+
+
+--
+-- Name: agent_context_evaluations_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_evaluations_pending_idx ON public.agent_context_evaluations USING btree (created_at) WHERE (state = ANY (ARRAY['pending'::text, 'running'::text]));
+
+
+--
 -- Name: agent_context_needs_run_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -98729,6 +98905,13 @@ CREATE INDEX agent_context_proposals_package_idx ON public.agent_context_proposa
 --
 
 CREATE INDEX agent_context_resolutions_root_idx ON public.agent_context_resolutions USING btree (root_package_id, root_version);
+
+
+--
+-- Name: agent_context_runs_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_runs_created_idx ON public.agent_context_runs USING btree (resolution_id, created_at) WHERE (resolution_id IS NOT NULL);
 
 
 --
@@ -123288,11 +123471,51 @@ ALTER TABLE ONLY public.agent_context_blobs
 
 
 --
+-- Name: agent_context_canaries agent_context_canaries_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_canaries
+    ADD CONSTRAINT agent_context_canaries_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_canaries agent_context_canaries_package_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_canaries
+    ADD CONSTRAINT agent_context_canaries_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_context_digest_keys agent_context_digest_keys_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.agent_context_digest_keys
     ADD CONSTRAINT agent_context_digest_keys_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_evaluation_items agent_context_evaluation_items_evaluation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_evaluation_items
+    ADD CONSTRAINT agent_context_evaluation_items_evaluation_id_fkey FOREIGN KEY (evaluation_id) REFERENCES public.agent_context_evaluations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_evaluations agent_context_evaluations_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_evaluations
+    ADD CONSTRAINT agent_context_evaluations_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_evaluations agent_context_evaluations_package_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_evaluations
+    ADD CONSTRAINT agent_context_evaluations_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
 
 
 --

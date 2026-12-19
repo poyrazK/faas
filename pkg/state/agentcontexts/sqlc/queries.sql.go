@@ -22,6 +22,46 @@ func (q *Queries) AccountPlan(ctx context.Context, db DBTX, id pgtype.UUID) (str
 	return plan, err
 }
 
+const activeCanaries = `-- name: ActiveCanaries :many
+SELECT id, account_id, package_id, base_version, version, percent, max_success_rate_drop, max_tokens_increase_percent, max_cost_increase_percent, min_runs, min_runs_with_outcome, state, reason, started_at, decided_at FROM agent_context_canaries WHERE state = 'active' ORDER BY started_at LIMIT $1
+`
+
+func (q *Queries) ActiveCanaries(ctx context.Context, db DBTX, lim int32) ([]AgentContextCanary, error) {
+	rows, err := db.Query(ctx, activeCanaries, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextCanary{}
+	for rows.Next() {
+		var i AgentContextCanary
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.PackageID,
+			&i.BaseVersion,
+			&i.Version,
+			&i.Percent,
+			&i.MaxSuccessRateDrop,
+			&i.MaxTokensIncreasePercent,
+			&i.MaxCostIncreasePercent,
+			&i.MinRuns,
+			&i.MinRunsWithOutcome,
+			&i.State,
+			&i.Reason,
+			&i.StartedAt,
+			&i.DecidedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const answerNeeds = `-- name: AnswerNeeds :execrows
 UPDATE agent_context_needs
 SET status = 'answered', answer_package = $1, answer_version = $2,
@@ -98,6 +138,72 @@ func (q *Queries) BaseRuns(ctx context.Context, db DBTX, arg BaseRunsParams) ([]
 	return items, nil
 }
 
+const canaryArms = `-- name: CanaryArms :many
+SELECT res.root_version::int AS version, count(*)::bigint AS runs,
+  count(o.run_id)::bigint AS runs_with_outcome,
+  (count(o.run_id) FILTER (WHERE o.result = 'success'))::bigint AS successes,
+  coalesce(sum(r.input_tokens + r.output_tokens), 0)::bigint AS tokens,
+  coalesce(sum(r.cost_millicents), 0)::bigint AS cost_millicents
+FROM agent_context_runs r
+JOIN agent_context_resolutions res ON res.id = r.resolution_id
+LEFT JOIN agent_context_run_outcomes o ON o.run_id = r.id
+WHERE r.account_id = $1 AND res.root_package_id = $2
+  AND res.root_version IN ($3::int, $4::int) AND r.created_at >= $5::timestamptz
+GROUP BY res.root_version
+`
+
+type CanaryArmsParams struct {
+	AccountID   pgtype.UUID
+	PackageID   pgtype.UUID
+	BaseVersion int32
+	Version     int32
+	Since       pgtype.Timestamptz
+}
+
+type CanaryArmsRow struct {
+	Version         int32
+	Runs            int64
+	RunsWithOutcome int64
+	Successes       int64
+	Tokens          int64
+	CostMillicents  int64
+}
+
+// Each arm's runs since the canary started: runs, runs with an outcome,
+// successes, tokens and cost.
+func (q *Queries) CanaryArms(ctx context.Context, db DBTX, arg CanaryArmsParams) ([]CanaryArmsRow, error) {
+	rows, err := db.Query(ctx, canaryArms,
+		arg.AccountID,
+		arg.PackageID,
+		arg.BaseVersion,
+		arg.Version,
+		arg.Since,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CanaryArmsRow{}
+	for rows.Next() {
+		var i CanaryArmsRow
+		if err := rows.Scan(
+			&i.Version,
+			&i.Runs,
+			&i.RunsWithOutcome,
+			&i.Successes,
+			&i.Tokens,
+			&i.CostMillicents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countContextChange = `-- name: CountContextChange :exec
 UPDATE agent_context_runs SET context_changes = context_changes + 1 WHERE id = $1
 `
@@ -105,6 +211,22 @@ UPDATE agent_context_runs SET context_changes = context_changes + 1 WHERE id = $
 func (q *Queries) CountContextChange(ctx context.Context, db DBTX, id pgtype.UUID) error {
 	_, err := db.Exec(ctx, countContextChange, id)
 	return err
+}
+
+const countEvaluationsSince = `-- name: CountEvaluationsSince :one
+SELECT count(*)::int FROM agent_context_evaluations WHERE account_id = $1 AND created_at >= $2::timestamptz
+`
+
+type CountEvaluationsSinceParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+}
+
+func (q *Queries) CountEvaluationsSince(ctx context.Context, db DBTX, arg CountEvaluationsSinceParams) (int32, error) {
+	row := db.QueryRow(ctx, countEvaluationsSince, arg.AccountID, arg.Since)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const countOpenNeeds = `-- name: CountOpenNeeds :one
@@ -334,6 +456,55 @@ func (q *Queries) DraftedProposals(ctx context.Context, db DBTX, lim int32) ([]D
 	return items, nil
 }
 
+const endCanaries = `-- name: EndCanaries :exec
+UPDATE agent_context_canaries SET state = $1, decided_at = now() WHERE package_id = $2 AND state = 'active'
+`
+
+type EndCanariesParams struct {
+	State     string
+	PackageID pgtype.UUID
+}
+
+// Ends a package's active canary: stopped by its owner, or ended because
+// the live version moved.
+func (q *Queries) EndCanaries(ctx context.Context, db DBTX, arg EndCanariesParams) error {
+	_, err := db.Exec(ctx, endCanaries, arg.State, arg.PackageID)
+	return err
+}
+
+const evaluationItems = `-- name: EvaluationItems :many
+SELECT evaluation_id, n, run_key, turn, verdict, candidate_status, base_cost_millicents, candidate_cost_millicents FROM agent_context_evaluation_items WHERE evaluation_id = $1 ORDER BY n
+`
+
+func (q *Queries) EvaluationItems(ctx context.Context, db DBTX, evaluationID pgtype.UUID) ([]AgentContextEvaluationItem, error) {
+	rows, err := db.Query(ctx, evaluationItems, evaluationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextEvaluationItem{}
+	for rows.Next() {
+		var i AgentContextEvaluationItem
+		if err := rows.Scan(
+			&i.EvaluationID,
+			&i.N,
+			&i.RunKey,
+			&i.Turn,
+			&i.Verdict,
+			&i.CandidateStatus,
+			&i.BaseCostMillicents,
+			&i.CandidateCostMillicents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const existingBlobs = `-- name: ExistingBlobs :many
 SELECT sha256 FROM agent_context_blobs WHERE account_id = $1 AND sha256 = ANY($2::text[])
 `
@@ -435,6 +606,44 @@ func (q *Queries) GetBlobs(ctx context.Context, db DBTX, arg GetBlobsParams) ([]
 		return nil, err
 	}
 	return items, nil
+}
+
+const getEvaluation = `-- name: GetEvaluation :one
+SELECT id, account_id, package_id, base_version, candidate_version, judge_integration_id, judge_model, sample_size, max_loss_rate, state, pass, wins, ties, losses, candidate_errors, judge_errors, skipped, error_code, created_at, started_at, finished_at FROM agent_context_evaluations WHERE id = $1 AND package_id = $2
+`
+
+type GetEvaluationParams struct {
+	ID        pgtype.UUID
+	PackageID pgtype.UUID
+}
+
+func (q *Queries) GetEvaluation(ctx context.Context, db DBTX, arg GetEvaluationParams) (AgentContextEvaluation, error) {
+	row := db.QueryRow(ctx, getEvaluation, arg.ID, arg.PackageID)
+	var i AgentContextEvaluation
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.CandidateVersion,
+		&i.JudgeIntegrationID,
+		&i.JudgeModel,
+		&i.SampleSize,
+		&i.MaxLossRate,
+		&i.State,
+		&i.Pass,
+		&i.Wins,
+		&i.Ties,
+		&i.Losses,
+		&i.CandidateErrors,
+		&i.JudgeErrors,
+		&i.Skipped,
+		&i.ErrorCode,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
 }
 
 const getProposal = `-- name: GetProposal :one
@@ -604,6 +813,117 @@ type InsertBlobParams struct {
 func (q *Queries) InsertBlob(ctx context.Context, db DBTX, arg InsertBlobParams) error {
 	_, err := db.Exec(ctx, insertBlob, arg.AccountID, arg.Sha256, arg.Body)
 	return err
+}
+
+const insertCanary = `-- name: InsertCanary :one
+INSERT INTO agent_context_canaries (account_id, package_id, base_version, version, percent, max_success_rate_drop,
+  max_tokens_increase_percent, max_cost_increase_percent, min_runs, min_runs_with_outcome)
+VALUES ($1, $2, $3, $4, $5, $6,
+  $7, $8, $9, $10)
+RETURNING id, account_id, package_id, base_version, version, percent, max_success_rate_drop, max_tokens_increase_percent, max_cost_increase_percent, min_runs, min_runs_with_outcome, state, reason, started_at, decided_at
+`
+
+type InsertCanaryParams struct {
+	AccountID                pgtype.UUID
+	PackageID                pgtype.UUID
+	BaseVersion              int32
+	Version                  int32
+	Percent                  int32
+	MaxSuccessRateDrop       int32
+	MaxTokensIncreasePercent int32
+	MaxCostIncreasePercent   int32
+	MinRuns                  int32
+	MinRunsWithOutcome       int32
+}
+
+func (q *Queries) InsertCanary(ctx context.Context, db DBTX, arg InsertCanaryParams) (AgentContextCanary, error) {
+	row := db.QueryRow(ctx, insertCanary,
+		arg.AccountID,
+		arg.PackageID,
+		arg.BaseVersion,
+		arg.Version,
+		arg.Percent,
+		arg.MaxSuccessRateDrop,
+		arg.MaxTokensIncreasePercent,
+		arg.MaxCostIncreasePercent,
+		arg.MinRuns,
+		arg.MinRunsWithOutcome,
+	)
+	var i AgentContextCanary
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.Version,
+		&i.Percent,
+		&i.MaxSuccessRateDrop,
+		&i.MaxTokensIncreasePercent,
+		&i.MaxCostIncreasePercent,
+		&i.MinRuns,
+		&i.MinRunsWithOutcome,
+		&i.State,
+		&i.Reason,
+		&i.StartedAt,
+		&i.DecidedAt,
+	)
+	return i, err
+}
+
+const insertEvaluation = `-- name: InsertEvaluation :one
+INSERT INTO agent_context_evaluations (account_id, package_id, base_version, candidate_version, judge_integration_id, judge_model,
+  sample_size, max_loss_rate)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id, account_id, package_id, base_version, candidate_version, judge_integration_id, judge_model, sample_size, max_loss_rate, state, pass, wins, ties, losses, candidate_errors, judge_errors, skipped, error_code, created_at, started_at, finished_at
+`
+
+type InsertEvaluationParams struct {
+	AccountID          pgtype.UUID
+	PackageID          pgtype.UUID
+	BaseVersion        int32
+	CandidateVersion   int32
+	JudgeIntegrationID pgtype.UUID
+	JudgeModel         string
+	SampleSize         int32
+	MaxLossRate        int32
+}
+
+func (q *Queries) InsertEvaluation(ctx context.Context, db DBTX, arg InsertEvaluationParams) (AgentContextEvaluation, error) {
+	row := db.QueryRow(ctx, insertEvaluation,
+		arg.AccountID,
+		arg.PackageID,
+		arg.BaseVersion,
+		arg.CandidateVersion,
+		arg.JudgeIntegrationID,
+		arg.JudgeModel,
+		arg.SampleSize,
+		arg.MaxLossRate,
+	)
+	var i AgentContextEvaluation
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.CandidateVersion,
+		&i.JudgeIntegrationID,
+		&i.JudgeModel,
+		&i.SampleSize,
+		&i.MaxLossRate,
+		&i.State,
+		&i.Pass,
+		&i.Wins,
+		&i.Ties,
+		&i.Losses,
+		&i.CandidateErrors,
+		&i.JudgeErrors,
+		&i.Skipped,
+		&i.ErrorCode,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
 }
 
 const insertEvent = `-- name: InsertEvent :exec
@@ -872,6 +1192,33 @@ func (q *Queries) LastTurn(ctx context.Context, db DBTX, runID pgtype.UUID) (Age
 	return i, err
 }
 
+const latestCanary = `-- name: LatestCanary :one
+SELECT id, account_id, package_id, base_version, version, percent, max_success_rate_drop, max_tokens_increase_percent, max_cost_increase_percent, min_runs, min_runs_with_outcome, state, reason, started_at, decided_at FROM agent_context_canaries WHERE package_id = $1 ORDER BY started_at DESC, id LIMIT 1
+`
+
+func (q *Queries) LatestCanary(ctx context.Context, db DBTX, packageID pgtype.UUID) (AgentContextCanary, error) {
+	row := db.QueryRow(ctx, latestCanary, packageID)
+	var i AgentContextCanary
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.Version,
+		&i.Percent,
+		&i.MaxSuccessRateDrop,
+		&i.MaxTokensIncreasePercent,
+		&i.MaxCostIncreasePercent,
+		&i.MinRuns,
+		&i.MinRunsWithOutcome,
+		&i.State,
+		&i.Reason,
+		&i.StartedAt,
+		&i.DecidedAt,
+	)
+	return i, err
+}
+
 const latestVersion = `-- name: LatestVersion :one
 SELECT package_id, version, account_id, digest, manifest, warnings, file_count, total_bytes, total_tokens, note, created_at FROM agent_context_package_versions WHERE package_id = $1 ORDER BY version DESC LIMIT 1
 `
@@ -932,6 +1279,57 @@ func (q *Queries) ListBindings(ctx context.Context, db DBTX, accountID pgtype.UU
 			&i.Version,
 			&i.Inject,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEvaluations = `-- name: ListEvaluations :many
+SELECT id, account_id, package_id, base_version, candidate_version, judge_integration_id, judge_model, sample_size, max_loss_rate, state, pass, wins, ties, losses, candidate_errors, judge_errors, skipped, error_code, created_at, started_at, finished_at FROM agent_context_evaluations WHERE package_id = $1 ORDER BY created_at DESC LIMIT $2
+`
+
+type ListEvaluationsParams struct {
+	PackageID pgtype.UUID
+	Lim       int32
+}
+
+func (q *Queries) ListEvaluations(ctx context.Context, db DBTX, arg ListEvaluationsParams) ([]AgentContextEvaluation, error) {
+	rows, err := db.Query(ctx, listEvaluations, arg.PackageID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextEvaluation{}
+	for rows.Next() {
+		var i AgentContextEvaluation
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.PackageID,
+			&i.BaseVersion,
+			&i.CandidateVersion,
+			&i.JudgeIntegrationID,
+			&i.JudgeModel,
+			&i.SampleSize,
+			&i.MaxLossRate,
+			&i.State,
+			&i.Pass,
+			&i.Wins,
+			&i.Ties,
+			&i.Losses,
+			&i.CandidateErrors,
+			&i.JudgeErrors,
+			&i.Skipped,
+			&i.ErrorCode,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1172,6 +1570,31 @@ func (q *Queries) ListVersions(ctx context.Context, db DBTX, packageID pgtype.UU
 	return items, nil
 }
 
+const liveCanary = `-- name: LiveCanary :one
+SELECT c.id, c.version, c.percent
+FROM agent_context_canaries c JOIN agent_context_packages p ON p.id = c.package_id
+WHERE p.account_id = $1 AND p.name = $2 AND c.state = 'active' AND c.base_version = p.live_version
+`
+
+type LiveCanaryParams struct {
+	AccountID pgtype.UUID
+	Name      string
+}
+
+type LiveCanaryRow struct {
+	ID      pgtype.UUID
+	Version int32
+	Percent int32
+}
+
+// The active canary of a package by name, while its base is still live.
+func (q *Queries) LiveCanary(ctx context.Context, db DBTX, arg LiveCanaryParams) (LiveCanaryRow, error) {
+	row := db.QueryRow(ctx, liveCanary, arg.AccountID, arg.Name)
+	var i LiveCanaryRow
+	err := row.Scan(&i.ID, &i.Version, &i.Percent)
+	return i, err
+}
+
 const lockAccount = `-- name: LockAccount :exec
 
 SELECT pg_advisory_xact_lock(hashtextextended('agent_contexts:' || $1::text, 0))
@@ -1369,12 +1792,32 @@ func (q *Queries) PinRun(ctx context.Context, db DBTX, arg PinRunParams) error {
 	return err
 }
 
+const proposalVersion = `-- name: ProposalVersion :one
+SELECT version FROM agent_context_proposals WHERE id = $1 AND package_id = $2 AND status IN ('ready', 'promoted')
+`
+
+type ProposalVersionParams struct {
+	ID        pgtype.UUID
+	PackageID pgtype.UUID
+}
+
+func (q *Queries) ProposalVersion(ctx context.Context, db DBTX, arg ProposalVersionParams) (pgtype.Int4, error) {
+	row := db.QueryRow(ctx, proposalVersion, arg.ID, arg.PackageID)
+	var version pgtype.Int4
+	err := row.Scan(&version)
+	return version, err
+}
+
 const prunableVersions = `-- name: PrunableVersions :many
 SELECT v.version FROM agent_context_package_versions v
 JOIN agent_context_packages p ON p.id = v.package_id
 WHERE v.package_id = $1
   AND v.version IS DISTINCT FROM p.live_version
   AND v.version IS DISTINCT FROM p.previous_live_version
+  AND NOT EXISTS (SELECT 1 FROM agent_context_canaries c
+                  WHERE c.package_id = $1 AND c.state = 'active' AND c.version = v.version)
+  AND NOT EXISTS (SELECT 1 FROM agent_context_evaluations e
+                  WHERE e.package_id = $1 AND e.state IN ('pending', 'running') AND e.candidate_version = v.version)
   AND v.version NOT IN (SELECT k.version FROM agent_context_package_versions k
                         WHERE k.package_id = $1 ORDER BY k.version DESC LIMIT $2)
 ORDER BY v.version
@@ -1385,7 +1828,8 @@ type PrunableVersionsParams struct {
 	Keep      int32
 }
 
-// Versions past the newest @keep that are neither live nor previous live.
+// Versions past the newest @keep that are neither live nor previous live,
+// nor a candidate of an active canary or an unfinished evaluation.
 func (q *Queries) PrunableVersions(ctx context.Context, db DBTX, arg PrunableVersionsParams) ([]int32, error) {
 	rows, err := db.Query(ctx, prunableVersions, arg.PackageID, arg.Keep)
 	if err != nil {
@@ -1500,6 +1944,23 @@ func (q *Queries) RecordTurn(ctx context.Context, db DBTX, arg RecordTurnParams)
 	var i RecordTurnRow
 	err := row.Scan(&i.TurnCount, &i.Stored)
 	return i, err
+}
+
+const rollBackCanary = `-- name: RollBackCanary :execrows
+UPDATE agent_context_canaries SET state = 'rolled_back', reason = $1, decided_at = now() WHERE id = $2 AND state = 'active'
+`
+
+type RollBackCanaryParams struct {
+	Reason string
+	ID     pgtype.UUID
+}
+
+func (q *Queries) RollBackCanary(ctx context.Context, db DBTX, arg RollBackCanaryParams) (int64, error) {
+	result, err := db.Exec(ctx, rollBackCanary, arg.Reason, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const runEvents = `-- name: RunEvents :many
@@ -1682,6 +2143,26 @@ func (q *Queries) StoredBytes(ctx context.Context, db DBTX, accountID pgtype.UUI
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const sweepEvaluations = `-- name: SweepEvaluations :execrows
+DELETE FROM agent_context_evaluations WHERE id IN (
+  SELECT e.id FROM agent_context_evaluations e
+  WHERE e.state IN ('done', 'failed') AND e.created_at < $1::timestamptz
+  ORDER BY e.created_at LIMIT $2 FOR UPDATE SKIP LOCKED)
+`
+
+type SweepEvaluationsParams struct {
+	Cutoff pgtype.Timestamptz
+	Batch  int32
+}
+
+func (q *Queries) SweepEvaluations(ctx context.Context, db DBTX, arg SweepEvaluationsParams) (int64, error) {
+	result, err := db.Exec(ctx, sweepEvaluations, arg.Cutoff, arg.Batch)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const sweepNeeds = `-- name: SweepNeeds :execrows

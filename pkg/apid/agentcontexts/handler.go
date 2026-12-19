@@ -350,7 +350,16 @@ func (h *Handler) resolution(w http.ResponseWriter, r *http.Request, acct state.
 	if !ok {
 		return nil, api.AgentContextResolution{}, false
 	}
-	res, err := s.Resolve(r.Context(), acct.ID, name, version)
+	var res api.AgentContextResolution
+	var err error
+	key := strings.TrimSpace(r.Header.Get(api.AgentContextRunHeader))
+	if canaries, ok := s.(CanaryResolver); ok && version == 0 && agentcontext.ValidRunKey(key) {
+		// §7.2: a run the package's canary assigns to its candidate reads
+		// the candidate in place of live.
+		res, err = canaries.ResolveForRun(r.Context(), acct.ID, name, version, key)
+	} else {
+		res, err = s.Resolve(r.Context(), acct.ID, name, version)
+	}
 	return s, res, !h.fail(w, r, "resolve agent context", err)
 }
 

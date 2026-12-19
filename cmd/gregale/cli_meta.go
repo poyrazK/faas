@@ -6099,6 +6099,34 @@ var cliCommands = []cliCommand{
 				{Name: "promote", Short: "Make a ready proposal's draft version live", Positionals: []string{"<name>", "<id>"}},
 				{Name: "discard", Short: "Discard a proposal", Positionals: []string{"<name>", "<id>"}},
 			}},
+			// ADR-20261218233807 §7.1–7.2.
+			{Name: "evaluate", Short: "Replay a candidate version on real injected turns and judge it against live", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "version", Short: "the candidate version", Value: "N"},
+				{Name: "proposal", Short: "a ready proposal whose draft version is the candidate", Value: "ID"},
+				{Name: "judge", Short: "the AI integration ID of the judge", Value: "INTEGRATION_ID", Req: true},
+				{Name: "judge-model", Short: "the judge model", Value: "MODEL", Req: true},
+				{Name: "sample-size", Short: "turns to replay (default 20, at most 50)", Value: "N"},
+				{Name: "max-loss-rate", Short: "losses and errors allowed, in percent (default 20)", Value: "PCT"},
+				{Name: "no-wait", Short: "do not wait for the result", Bool: true},
+			}, Notes: []string{"Only turns that had the live version injected and were captured whole can be replayed."},
+				Examples: []string{"gregale agent context evaluate support --version 4 --judge 6f1c... --judge-model gpt-4.1-mini"}},
+			{Name: "evaluations", Short: "List or show a package's replay evaluations", Subcommands: []cliSub{
+				{Name: subList, Short: "List a package's evaluations, newest first", Positionals: []string{"<name>"}},
+				{Name: "show", Short: "Show an evaluation and its replayed turns", Positionals: []string{"<name>", "<id>"}},
+			}},
+			{Name: "canary", Short: "Send a share of new context runs to a candidate version, with automatic rollback", Subcommands: []cliSub{
+				{Name: "set", Short: "Start or replace a package canary", Positionals: []string{"<name>"}, Flags: []cliFlag{
+					{Name: "version", Short: "the candidate version", Value: "N", Req: true},
+					{Name: "percent", Short: "share of new runs, 1 to 50", Value: "PCT", Req: true},
+					{Name: "max-success-rate-drop", Short: "success-rate drop that rolls back, in points (default 10)", Value: "PTS"},
+					{Name: "max-tokens-increase", Short: "tokens-per-run increase that rolls back, in percent (default 25)", Value: "PCT"},
+					{Name: "max-cost-increase", Short: "cost-per-run increase that rolls back, in percent (default 25)", Value: "PCT"},
+					{Name: "min-runs", Short: "runs per arm before tokens and cost are judged (default 50)", Value: "N"},
+					{Name: "min-runs-with-outcome", Short: "runs with an outcome per arm before success rate is judged (default 20)", Value: "N"},
+				}, Examples: []string{"gregale agent context canary set support --version 4 --percent 10"}},
+				{Name: "show", Short: "Show the package's latest canary and both arms", Positionals: []string{"<name>"}},
+				{Name: "stop", Short: "Stop the package's active canary", Positionals: []string{"<name>"}},
+			}},
 			// ADR-20261218233807 §4–5.
 			{Name: "runs", Short: "Inspect context runs: what reached the model on each turn", Subcommands: []cliSub{
 				{Name: subList, Short: "List context runs, newest activity first", Flags: []cliFlag{

@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	agentContextsUsage      = "usage: gregale agent context <push|list|get|diff|resolve|render|read|search|promote|rollback|delete|runs|bind|unbind|bindings|needs|propose|proposals> [args]"
+	agentContextsUsage      = "usage: gregale agent context <push|list|get|diff|resolve|render|read|search|promote|rollback|delete|runs|bind|unbind|bindings|needs|propose|proposals|evaluate|evaluations|canary> [args]"
 	agentContextPushUsage   = "usage: gregale agent context push <dir> [--name NAME] [--note TEXT] [--live]"
 	agentContextVersionHelp = "version number, or live (default)"
 )
@@ -70,6 +70,12 @@ func cmdAgentContexts(args []string) int {
 		return cmdAgentContextPropose(args[1:])
 	case "proposals":
 		return cmdAgentContextProposals(args[1:])
+	case "evaluate":
+		return cmdAgentContextEvaluate(args[1:])
+	case "evaluations":
+		return cmdAgentContextEvaluations(args[1:])
+	case "canary":
+		return cmdAgentContextCanary(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown agent context subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "agent-contexts", parent, args[0])

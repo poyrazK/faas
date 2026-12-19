@@ -478,9 +478,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// ADR-20261218233807 §3: an opted-in call gets its context's pinned
 	// files as the first system block, before guardrails and admission.
+	runCaller := contextRunCaller{}
+	if isAgentRun {
+		runCaller.agentRunID = agentRun.RunID
+	} else if isExecution {
+		runCaller.executionID = executionIdentity.ExecutionID
+	}
 	var injection *contextInjection
 	if !isReplay && !isInternal {
-		if injection, ok = h.injectAgentContext(w, r, integration, appID, path, aiReq); !ok {
+		_, runKey := contextRunKey(r, runCaller)
+		if injection, ok = h.injectAgentContext(w, r, integration, appID, path, aiReq, runKey); !ok {
 			h.Metrics.ObserveRejection(metricIntegrationID, "agent_context_injection")
 			return
 		}
@@ -525,12 +532,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// ADR-20261218233807 §4: the call's context run, segmented when it settles.
-	runCaller := contextRunCaller{}
-	if isAgentRun {
-		runCaller.agentRunID = agentRun.RunID
-	} else if isExecution {
-		runCaller.executionID = executionIdentity.ExecutionID
-	}
 	contextRun, ok := h.contextRunFor(w, r, integration, aiPlan, aiReq, runCaller, injection)
 	if !ok {
 		h.Metrics.ObserveRejection(metricIntegrationID, "agent_context_run_invalid")

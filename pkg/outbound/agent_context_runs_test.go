@@ -3,6 +3,7 @@ package outbound
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -277,6 +278,9 @@ func newContextGateway(t *testing.T, configure func(*Integration)) contextGatewa
 	integration.CustomerAppRoutes = map[string]RoutePolicy{
 		"app-1": {AllowedMethods: []string{http.MethodPost}, AllowedPathPrefixes: []string{"/v1"}},
 	}
+	if configure != nil {
+		configure(&integration)
+	}
 	resolver, err := NewStaticResolver([]Integration{integration})
 	if err != nil {
 		t.Fatal(err)
@@ -399,5 +403,47 @@ func TestAIGatewayInjectsBindingContext(t *testing.T) {
 	got = g.call("/v1/embeddings", `{"model":"text-embedding-3-small","input":"x"}`, nil)
 	if got.Code != http.StatusOK || got.Header().Get(api.AgentContextHeader) != "" || strings.Contains((*g.bodies)[2], "context:") {
 		t.Fatalf("a bound embeddings call = %d %q %s; want it served without injection", got.Code, got.Header().Get(api.AgentContextHeader), (*g.bodies)[2])
+	}
+}
+
+// canaryPinner adds a canary to fakePinner: live is v3, the candidate v4.
+type canaryPinner struct {
+	fakePinner
+	canary agentcontext.Canary
+}
+
+func (c *canaryPinner) LiveCanary(context.Context, string, string) (agentcontext.Canary, bool, error) {
+	return c.canary, c.canary.ID != "", nil
+}
+
+func TestAIGatewayCanaryAssignsRunsSticky(t *testing.T) {
+	g := newContextGateway(t, nil)
+	pinner := &canaryPinner{fakePinner: fakePinner{files: []agentcontext.PinnedFile{{Package: "frontend", Version: 3, Path: "a.md", Text: []byte("x\n")}}},
+		canary: agentcontext.Canary{ID: "canary-1", Version: 4, Percent: 50}}
+	g.handler.AgentContextPins = pinner
+	chat := `{"model":"gpt-4o","max_tokens":5,"messages":[{"role":"user","content":"Hello"}]}`
+	var inArm, outArm string
+	for i := 0; inArm == "" || outArm == ""; i++ {
+		key := fmt.Sprintf("run-%d", i)
+		if agentcontext.CanaryArm(pinner.canary, key) {
+			inArm = key
+		} else {
+			outArm = key
+		}
+	}
+	for _, tc := range []struct {
+		headers map[string]string
+		want    string
+	}{
+		{map[string]string{api.AgentContextHeader: "frontend@live", api.AgentContextRunHeader: inArm}, "frontend@4;res=res-1"},
+		{map[string]string{api.AgentContextHeader: "frontend@live", api.AgentContextRunHeader: inArm}, "frontend@4;res=res-1"},
+		{map[string]string{api.AgentContextHeader: "frontend@live", api.AgentContextRunHeader: outArm}, "frontend@3;res=res-1"},
+		{map[string]string{api.AgentContextHeader: "frontend@live"}, "frontend@3;res=res-1"},
+		{map[string]string{api.AgentContextHeader: "frontend@2", api.AgentContextRunHeader: inArm}, "frontend@2;res=res-1"},
+	} {
+		got := g.call("/v1/chat/completions", chat, tc.headers)
+		if got.Code != http.StatusOK || got.Header().Get(api.AgentContextHeader) != tc.want {
+			t.Errorf("%v: %d %q; want %q", tc.headers, got.Code, got.Header().Get(api.AgentContextHeader), tc.want)
+		}
 	}
 }

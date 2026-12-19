@@ -457,11 +457,66 @@ type AgentContextBlob struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// ADR-20261218233807 §7.2 package canaries over new context runs; apid writes and judges, outboundd reads.
+type AgentContextCanary struct {
+	ID                       pgtype.UUID
+	AccountID                pgtype.UUID
+	PackageID                pgtype.UUID
+	BaseVersion              int32
+	Version                  int32
+	Percent                  int32
+	MaxSuccessRateDrop       int32
+	MaxTokensIncreasePercent int32
+	MaxCostIncreasePercent   int32
+	MinRuns                  int32
+	MinRunsWithOutcome       int32
+	State                    string
+	Reason                   string
+	StartedAt                pgtype.Timestamptz
+	DecidedAt                pgtype.Timestamptz
+}
+
 // ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.
 type AgentContextDigestKey struct {
 	AccountID pgtype.UUID
 	Key       []byte
 	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §7.1 replay evaluations of a candidate version against live; apid creates, outboundd runs.
+type AgentContextEvaluation struct {
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	PackageID          pgtype.UUID
+	BaseVersion        int32
+	CandidateVersion   int32
+	JudgeIntegrationID pgtype.UUID
+	JudgeModel         string
+	SampleSize         int32
+	MaxLossRate        int32
+	State              string
+	Pass               pgtype.Bool
+	Wins               int32
+	Ties               int32
+	Losses             int32
+	CandidateErrors    int32
+	JudgeErrors        int32
+	Skipped            int32
+	ErrorCode          string
+	CreatedAt          pgtype.Timestamptz
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+}
+
+type AgentContextEvaluationItem struct {
+	EvaluationID            pgtype.UUID
+	N                       int32
+	RunKey                  string
+	Turn                    int32
+	Verdict                 string
+	CandidateStatus         int32
+	BaseCostMillicents      int64
+	CandidateCostMillicents int64
 }
 
 // ADR-20261218233807 §6 needs agents record and owners answer into draft versions; apid only.

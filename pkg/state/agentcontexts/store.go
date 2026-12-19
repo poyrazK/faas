@@ -194,6 +194,9 @@ func (s *Store) Push(ctx context.Context, accountID string, plan api.Plan, b age
 		if live || !pkg.LiveVersion.Valid {
 			upd.PreviousLiveVersion, upd.LiveVersion = pkg.LiveVersion, pgtype.Int4{Int32: version, Valid: true}
 		}
+		if err := s.endCanaryIfMoved(ctx, tx, pkg, upd.LiveVersion); err != nil {
+			return err
+		}
 		if pkg, err = s.q.UpdatePackage(ctx, tx, upd); err != nil {
 			return err
 		}
@@ -389,6 +392,9 @@ func (s *Store) move(ctx context.Context, accountID, name string, next func(sqlc
 		}
 		live, prev, err := next(p)
 		if err != nil {
+			return err
+		}
+		if err := s.endCanaryIfMoved(ctx, tx, p, int4(live)); err != nil {
 			return err
 		}
 		if p, err = s.q.UpdatePackage(ctx, tx, sqlc.UpdatePackageParams{ID: p.ID, Description: p.Description, NextVersion: p.NextVersion,

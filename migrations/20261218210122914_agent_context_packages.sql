@@ -4,9 +4,9 @@
 -- a package, its immutable numbered versions, each version's files, the
 -- account's content-addressed file bytes (deduplicated across versions and
 -- packages), and resolutions pinned to exact versions; then context runs
--- (§4–5, below), the context an AI binding injects (§3), and needs and
--- proposals (§6, §8). New tables only, so older binaries keep working
--- while this lands.
+-- (§4–5, below), the context an AI binding injects (§3), needs and
+-- proposals (§6, §8), and replay evaluations and canaries (§7). New tables
+-- only, so older binaries keep working while this lands.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
@@ -218,12 +218,87 @@ CREATE INDEX IF NOT EXISTS agent_context_proposals_package_idx ON agent_context_
 CREATE INDEX IF NOT EXISTS agent_context_proposals_drafting_idx ON agent_context_proposals (created_at) WHERE status IN ('drafting', 'drafted');
 COMMENT ON TABLE agent_context_proposals IS 'ADR-20261218233807 §8 proposed corrections as draft versions; apid writes, outboundd stores a draft_with diff.';
 
+-- ADR-20261218233807 §7.1: replay evaluations. apid creates a pending
+-- row; outboundd claims it, replays the base version's injected turns with
+-- the candidate's text, judges the answers and writes the items and totals.
+CREATE TABLE IF NOT EXISTS agent_context_evaluations (
+    id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id           uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    package_id           uuid NOT NULL REFERENCES agent_context_packages(id) ON DELETE CASCADE,
+    base_version         integer NOT NULL CHECK (base_version >= 1),
+    candidate_version    integer NOT NULL CHECK (candidate_version >= 1),
+    judge_integration_id uuid NOT NULL,
+    judge_model          text NOT NULL CHECK (octet_length(judge_model) BETWEEN 1 AND 256),
+    sample_size          integer NOT NULL CHECK (sample_size BETWEEN 1 AND 50),
+    max_loss_rate        integer NOT NULL CHECK (max_loss_rate BETWEEN 0 AND 100),
+    state                text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'running', 'done', 'failed')),
+    pass                 boolean,
+    wins                 integer NOT NULL DEFAULT 0 CHECK (wins >= 0),
+    ties                 integer NOT NULL DEFAULT 0 CHECK (ties >= 0),
+    losses               integer NOT NULL DEFAULT 0 CHECK (losses >= 0),
+    candidate_errors     integer NOT NULL DEFAULT 0 CHECK (candidate_errors >= 0),
+    judge_errors         integer NOT NULL DEFAULT 0 CHECK (judge_errors >= 0),
+    skipped              integer NOT NULL DEFAULT 0 CHECK (skipped >= 0),
+    error_code           text NOT NULL DEFAULT '' CHECK (octet_length(error_code) <= 64),
+    created_at           timestamptz NOT NULL DEFAULT now(),
+    started_at           timestamptz,
+    finished_at          timestamptz,
+    CHECK (candidate_version <> base_version),
+    CHECK ((state = 'done') = (pass IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS agent_context_evaluations_package_idx ON agent_context_evaluations (package_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS agent_context_evaluations_account_idx ON agent_context_evaluations (account_id, created_at);
+CREATE INDEX IF NOT EXISTS agent_context_evaluations_pending_idx ON agent_context_evaluations (created_at) WHERE state IN ('pending', 'running');
+
+CREATE TABLE IF NOT EXISTS agent_context_evaluation_items (
+    evaluation_id             uuid NOT NULL REFERENCES agent_context_evaluations(id) ON DELETE CASCADE,
+    n                         integer NOT NULL CHECK (n >= 1),
+    run_key                   text NOT NULL CHECK (octet_length(run_key) BETWEEN 1 AND 128),
+    turn                      integer NOT NULL CHECK (turn >= 1),
+    verdict                   text NOT NULL CHECK (verdict IN ('win', 'tie', 'loss', 'candidate_error', 'judge_error')),
+    candidate_status          integer NOT NULL DEFAULT 0 CHECK (candidate_status BETWEEN 0 AND 599),
+    base_cost_millicents      bigint NOT NULL DEFAULT 0 CHECK (base_cost_millicents >= 0),
+    candidate_cost_millicents bigint NOT NULL DEFAULT 0 CHECK (candidate_cost_millicents >= 0),
+    PRIMARY KEY (evaluation_id, n)
+);
+
+-- ADR-20261218233807 §7.2: a package canary. apid writes it and judges it;
+-- outboundd reads the active one when it injects name@live.
+CREATE TABLE IF NOT EXISTS agent_context_canaries (
+    id                          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id                  uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    package_id                  uuid NOT NULL REFERENCES agent_context_packages(id) ON DELETE CASCADE,
+    base_version                integer NOT NULL CHECK (base_version >= 1),
+    version                     integer NOT NULL CHECK (version >= 1),
+    percent                     integer NOT NULL CHECK (percent BETWEEN 1 AND 50),
+    max_success_rate_drop       integer NOT NULL CHECK (max_success_rate_drop BETWEEN 0 AND 100),
+    max_tokens_increase_percent integer NOT NULL CHECK (max_tokens_increase_percent BETWEEN 0 AND 1000),
+    max_cost_increase_percent   integer NOT NULL CHECK (max_cost_increase_percent BETWEEN 0 AND 1000),
+    min_runs                    integer NOT NULL CHECK (min_runs BETWEEN 10 AND 100000),
+    min_runs_with_outcome       integer NOT NULL CHECK (min_runs_with_outcome BETWEEN 5 AND 100000),
+    state                       text NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'rolled_back', 'stopped', 'ended')),
+    reason                      text NOT NULL DEFAULT '' CHECK (reason IN ('', 'success_rate', 'tokens', 'cost')),
+    started_at                  timestamptz NOT NULL DEFAULT now(),
+    decided_at                  timestamptz,
+    CHECK (version <> base_version),
+    CHECK ((state = 'active') = (decided_at IS NULL)),
+    CHECK ((state = 'rolled_back') = (reason <> ''))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS agent_context_canaries_active_key ON agent_context_canaries (package_id) WHERE state = 'active';
+CREATE INDEX IF NOT EXISTS agent_context_canaries_package_idx ON agent_context_canaries (package_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS agent_context_runs_created_idx ON agent_context_runs (resolution_id, created_at) WHERE resolution_id IS NOT NULL;
+COMMENT ON TABLE agent_context_evaluations IS 'ADR-20261218233807 §7.1 replay evaluations of a candidate version against live; apid creates, outboundd runs.';
+COMMENT ON TABLE agent_context_canaries IS 'ADR-20261218233807 §7.2 package canaries over new context runs; apid writes and judges, outboundd reads.';
+
 COMMENT ON TABLE agent_context_turns IS 'ADR-20261218233807 §5 one model call of a context run: sizes, token shares and keyed digests, never text; outboundd only.';
 COMMENT ON TABLE agent_context_digest_keys IS 'ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.';
 -- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
+DROP TABLE IF EXISTS agent_context_canaries;
+DROP TABLE IF EXISTS agent_context_evaluation_items;
+DROP TABLE IF EXISTS agent_context_evaluations;
 DROP TABLE IF EXISTS agent_context_proposals;
 DROP TABLE IF EXISTS agent_context_needs;
 DROP TABLE IF EXISTS agent_context_bindings;
