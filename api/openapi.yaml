@@ -127986,6 +127986,7 @@ components:
         release: { $ref: '#/components/schemas/GitHubPushRelease' }
         public_proof: { $ref: '#/components/schemas/PromotionServingVerification' }
     FirstGitWorkloadCandidate:
+      description: One deployable app directory found in a repository, with its inferred framework and start command.
       type: object
       required: [source_root, framework]
       properties:
