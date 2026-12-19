@@ -275,7 +275,8 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	env := append(ageKeyEnv(t), "FAAS_STORAGE_BACKEND=local", "FAAS_STORAGE_ROOT="+root, "FAAS_SESSION_KEY="+hex.EncodeToString(key),
 		"FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local", "FAAS_VMMD_AGENT_RUNS=1",
 		"FAAS_SCHEDD_SANDBOXES=1", "FAAS_SCHEDD_SANDBOX_BASES=desktop", "FAAS_SCHEDD_SANDBOX_BASE_NODES=default-local",
-		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1")
+		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_AGENTD_SANDBOX_DESKTOP_RUNS=1",
+		"FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS="+os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS"), "FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1")
 	// FAAS_E2E_DESKTOP_WARM=1 measures the warm path: the first desktop
 	// cold-boots, schedd captures its shape once it closes, and the second
 	// open restores that capture.
@@ -630,6 +631,7 @@ func serveDesktopBridge(t *testing.T, ctx context.Context, d *desktopTool, addr 
 		res, err := d.exec(r.Context(), req.SessionID, req.Argv, req.Root, req.Background, timeout)
 		writeJSON(w, res, err)
 	})
+	addDesktopRunRoutes(t, mux, d, writeJSON)
 	mux.HandleFunc("POST /done", func(w http.ResponseWriter, _ *http.Request) {
 		once.Do(func() { close(done) })
 		writeJSON(w, map[string]bool{"done": true}, nil)
