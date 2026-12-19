@@ -446,7 +446,7 @@ func (p *S3) presignEncrypted(ctx context.Context, bucket string, r SignRequest,
 	if err != nil {
 		return SignedRequest{}, err
 	}
-	if r.Encryption != nil || r.Protection != nil || r.ChecksumMode != "" {
+	if r.Encryption != nil || r.Protection != nil || r.ChecksumMode != "" || r.Method == http.MethodGet && r.IfMatch != "" {
 		return SignedRequest{}, ErrUnsupported // The branded broker consumes these managed request fields.
 	}
 	if err := r.Validate(api.MaxObjectSinglePutBytes); err != nil {
