@@ -61,8 +61,9 @@ The failure message names the task that failed. Fix the host (`journalctl -b`,
 gregalectl compute-nodes activate --node <node> --reason kernel_patch_reboot_done
 # gatewayd-internal cannot start while the node is drained and has usually
 # hit its start limit, so start it once the node is active:
-systemctl reset-failed faas-gatewayd-internal
-systemctl restart faas-gatewayd-internal   # repeat if apid has not refreshed yet
+# (if faas-gatewayd-internal.socket is enabled, reset-failed and start it first)
+systemctl reset-failed faas-gatewayd-internal faas-gatewayd-public-edge
+systemctl restart faas-gatewayd-internal faas-gatewayd-public-edge   # repeat if apid has not refreshed yet
 ```
 
 A re-run skips a node that already runs the target kernel, so it does not

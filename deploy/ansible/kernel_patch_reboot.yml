@@ -193,23 +193,28 @@
         # node verifier (pkg/wire/pgverifier.go) admits only active nodes, so
         # on a drained node its startup RPCs to apid fail with "bad
         # certificate" and the unit exits until the node is active again.
-        # A oneshot with RemainAfterExit stays active and is held to that. Any
-        # other oneshot is inactive once it has run: it passes only when it
-        # did run this boot, is not still running, and succeeded (systemd
-        # reports Result=success for a unit that never ran, too).
+        # faas-gatewayd-public-edge is PartOf the internal gateway, so it
+        # restarts with it on a drained node and is checked with it later.
+        # A unit systemd skipped for an unmet Condition*= passes. A oneshot
+        # with RemainAfterExit stays active and is held to that. Any other
+        # oneshot passes when it ran this boot and has not failed: still
+        # running is fine (a base backup can take many minutes), while
+        # Result=success alone is not enough (it is also the never-ran value).
         - name: Wait for every enabled faas unit to be active
           ansible.builtin.shell: |
             set -euo pipefail
             units=$(systemctl list-unit-files 'faas-*.service' --state=enabled --no-legend | awk '{print $1}')
             test -n "$units"
             for unit in $units; do
-              test "$unit" = faas-gatewayd-internal.service && continue
+              case "$unit" in
+                faas-gatewayd-internal.service|faas-gatewayd-public-edge.service) continue ;;
+              esac
+              test "$(systemctl show --property=ConditionResult --value "$unit")" = no && continue
               if test "$(systemctl show --property=Type --value "$unit")" = oneshot \
                 && test "$(systemctl show --property=RemainAfterExit --value "$unit")" = no; then
                 test "$(systemctl show --property=ExecMainStartTimestampMonotonic --value "$unit")" != 0 || {
                   echo "$unit has not run since boot" >&2; exit 1; }
-                test "$(systemctl show --property=ActiveState --value "$unit")" != activating || {
-                  echo "$unit still running" >&2; exit 1; }
+                test "$(systemctl show --property=ActiveState --value "$unit")" = activating && continue
                 test "$(systemctl show --property=Result --value "$unit")" = success || {
                   echo "$unit last run did not succeed" >&2; exit 1; }
                 continue
@@ -258,7 +263,8 @@
               (gregalectl compute-nodes activate --node {{ faas_kernel_node }}
               --reason kernel_patch_reboot_done), then start the gateway, which
               cannot start while the node is drained (systemctl reset-failed
-              faas-gatewayd-internal; systemctl restart faas-gatewayd-internal).
+              faas-gatewayd-internal faas-gatewayd-public-edge; systemctl restart
+              faas-gatewayd-internal faas-gatewayd-public-edge).
               A re-run skips a node that already runs the target kernel.
 
     - name: Return the node to service
@@ -301,9 +307,19 @@
         - name: Start gatewayd-internal until it runs
           ansible.builtin.shell: |
             set -euo pipefail
-            systemctl is-active --quiet faas-gatewayd-internal.service && exit 0
-            systemctl reset-failed faas-gatewayd-internal.service
-            systemctl restart faas-gatewayd-internal.service
+            sock=faas-gatewayd-internal.socket
+            units=(faas-gatewayd-internal.service)
+            systemctl is-enabled --quiet faas-gatewayd-public-edge.service 2>/dev/null && units+=(faas-gatewayd-public-edge.service)
+            ok=1
+            for u in "${units[@]}"; do systemctl is-active --quiet "$u" || ok=0; done
+            test $ok = 1 && exit 0
+            # A start-limited socket-activated service fails its socket too.
+            if systemctl is-enabled --quiet "$sock" 2>/dev/null; then
+              systemctl reset-failed "$sock"
+              systemctl start "$sock"
+            fi
+            systemctl reset-failed "${units[@]}"
+            systemctl restart "${units[@]}"
             echo restarted
           args:
             executable: /bin/bash
@@ -319,13 +335,15 @@
         - name: Require gatewayd-internal to stay up
           ansible.builtin.shell: |
             set -euo pipefail
-            u=faas-gatewayd-internal.service
-            before="$(systemctl show --property=MainPID --value "$u")/$(systemctl show --property=NRestarts --value "$u")"
-            test "${before%%/*}" != 0
+            units=(faas-gatewayd-internal.service)
+            systemctl is-enabled --quiet faas-gatewayd-public-edge.service 2>/dev/null && units+=(faas-gatewayd-public-edge.service)
+            state() { for u in "${units[@]}"; do printf '%s=%s/%s ' "$u" "$(systemctl show --property=MainPID --value "$u")" "$(systemctl show --property=NRestarts --value "$u")"; done; }
+            for u in "${units[@]}"; do systemctl is-active --quiet "$u" || { echo "$u not active" >&2; exit 1; }; done
+            before=$(state)
             sleep 75
-            systemctl is-active --quiet "$u"
-            after="$(systemctl show --property=MainPID --value "$u")/$(systemctl show --property=NRestarts --value "$u")"
-            test "$before" = "$after" || { echo "$u restarted ($before -> $after)" >&2; exit 1; }
+            for u in "${units[@]}"; do systemctl is-active --quiet "$u" || { echo "$u not active after 75 s" >&2; exit 1; }; done
+            after=$(state)
+            test "$before" = "$after" || { echo "gateway restarted: $before -> $after" >&2; exit 1; }
           args:
             executable: /bin/bash
           changed_when: false
@@ -361,5 +379,5 @@
               Check journalctl -u faas-gatewayd-internal, then activate it by
               hand (gregalectl compute-nodes activate --node {{ faas_kernel_node }}
               --reason kernel_patch_reboot_done) and start the gateway
-              (systemctl reset-failed faas-gatewayd-internal; systemctl restart
-              faas-gatewayd-internal).
+              (systemctl reset-failed faas-gatewayd-internal faas-gatewayd-public-edge;
+              systemctl restart faas-gatewayd-internal faas-gatewayd-public-edge).
