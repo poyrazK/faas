@@ -6617,6 +6617,7 @@ from .project_environment_branch_summary import ProjectEnvironmentBranchSummary
 from .project_environment_branch_summary_data import ProjectEnvironmentBranchSummaryData
 from .project_environment_branch_summary_private_networks import ProjectEnvironmentBranchSummaryPrivateNetworks
 from .project_environment_branch_workload import ProjectEnvironmentBranchWorkload
+from .project_environment_clone_error_detail import ProjectEnvironmentCloneErrorDetail
 from .project_environment_clone_operation_response import ProjectEnvironmentCloneOperationResponse
 from .project_environment_clone_operation_response_status import ProjectEnvironmentCloneOperationResponseStatus
 from .project_environment_clone_resource_response import ProjectEnvironmentCloneResourceResponse
@@ -15639,6 +15640,7 @@ __all__ = (
     "ProjectEnvironmentBranchSummaryData",
     "ProjectEnvironmentBranchSummaryPrivateNetworks",
     "ProjectEnvironmentBranchWorkload",
+    "ProjectEnvironmentCloneErrorDetail",
     "ProjectEnvironmentCloneOperationResponse",
     "ProjectEnvironmentCloneOperationResponseStatus",
     "ProjectEnvironmentCloneResourceResponse",

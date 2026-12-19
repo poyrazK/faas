@@ -3592,6 +3592,7 @@ export type { ProjectEnvironmentBranchListResponse } from './ProjectEnvironmentB
 export type { ProjectEnvironmentBranchResponse } from './ProjectEnvironmentBranchResponse.js';
 export type { ProjectEnvironmentBranchSummary } from './ProjectEnvironmentBranchSummary.js';
 export type { ProjectEnvironmentBranchWorkload } from './ProjectEnvironmentBranchWorkload.js';
+export type { ProjectEnvironmentCloneErrorDetail } from './ProjectEnvironmentCloneErrorDetail.js';
 export type { ProjectEnvironmentCloneOperationResponse } from './ProjectEnvironmentCloneOperationResponse.js';
 export type { ProjectEnvironmentCloneResourceResponse } from './ProjectEnvironmentCloneResourceResponse.js';
 export type { ProjectEnvironmentCloneResponse } from './ProjectEnvironmentCloneResponse.js';
