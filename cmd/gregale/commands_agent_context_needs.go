@@ -23,8 +23,8 @@ const (
 )
 
 func cmdAgentContextNeeds(args []string) int {
-	if len(args) == 0 {
-		return cmdAgentContextNeedsList(nil)
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return cmdAgentContextNeedsList(args)
 	}
 	switch args[0] {
 	case subList:

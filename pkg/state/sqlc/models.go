@@ -464,6 +464,26 @@ type AgentContextDigestKey struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// ADR-20261218233807 §6 needs agents record and owners answer into draft versions; apid only.
+type AgentContextNeed struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	RunID         pgtype.UUID
+	RunKey        string
+	ResolutionID  pgtype.UUID
+	Topic         string
+	TopicKey      string
+	Question      string
+	Reason        string
+	Status        string
+	Hits          []byte
+	AnswerPackage string
+	AnswerVersion int32
+	AnswerPath    string
+	AnsweredAt    pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+}
+
 // ADR-20261218233807 §1 agent context packages; apid only.
 type AgentContextPackage struct {
 	ID                  pgtype.UUID
@@ -489,6 +509,26 @@ type AgentContextPackageVersion struct {
 	TotalTokens int32
 	Note        string
 	CreatedAt   pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §8 proposed corrections as draft versions; apid writes, outboundd stores a draft_with diff.
+type AgentContextProposal struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	PackageID    pgtype.UUID
+	BaseVersion  int32
+	Version      pgtype.Int4
+	Status       string
+	RunKey       string
+	Correction   string
+	Path         string
+	DraftWith    pgtype.UUID
+	Model        string
+	DraftDiff    string
+	ErrorCode    string
+	ClaimedUntil pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
 }
 
 type AgentContextResolution struct {

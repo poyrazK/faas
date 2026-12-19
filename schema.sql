@@ -39164,6 +39164,47 @@ COMMENT ON TABLE public.agent_context_digest_keys IS 'ADR-20261218233807 §5 per
 
 
 --
+-- Name: agent_context_needs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_needs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    run_id uuid,
+    run_key text NOT NULL,
+    resolution_id uuid,
+    topic text NOT NULL,
+    topic_key text NOT NULL,
+    question text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    status text NOT NULL,
+    hits jsonb DEFAULT '[]'::jsonb NOT NULL,
+    answer_package text DEFAULT ''::text NOT NULL,
+    answer_version integer DEFAULT 0 NOT NULL,
+    answer_path text DEFAULT ''::text NOT NULL,
+    answered_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_needs_answer_package_check CHECK ((octet_length(answer_package) <= 64)),
+    CONSTRAINT agent_context_needs_answer_path_check CHECK ((octet_length(answer_path) <= 512)),
+    CONSTRAINT agent_context_needs_answer_version_check CHECK ((answer_version >= 0)),
+    CONSTRAINT agent_context_needs_hits_check CHECK (((jsonb_typeof(hits) = 'array'::text) AND (octet_length((hits)::text) <= 8192))),
+    CONSTRAINT agent_context_needs_question_check CHECK (((octet_length(question) >= 1) AND (octet_length(question) <= 2000))),
+    CONSTRAINT agent_context_needs_reason_check CHECK ((octet_length(reason) <= 1000)),
+    CONSTRAINT agent_context_needs_run_key_check CHECK ((run_key ~ '^[A-Za-z0-9._:@+=|-]{1,128}$'::text)),
+    CONSTRAINT agent_context_needs_status_check CHECK ((status = ANY (ARRAY['open'::text, 'answered_by_search'::text, 'answered'::text, 'dismissed'::text]))),
+    CONSTRAINT agent_context_needs_topic_check CHECK (((octet_length(topic) >= 1) AND (octet_length(topic) <= 120))),
+    CONSTRAINT agent_context_needs_topic_key_check CHECK (((octet_length(topic_key) >= 1) AND (octet_length(topic_key) <= 120)))
+);
+
+
+--
+-- Name: TABLE agent_context_needs; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_needs IS 'ADR-20261218233807 §6 needs agents record and owners answer into draft versions; apid only.';
+
+
+--
 -- Name: agent_context_package_versions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -39220,6 +39261,48 @@ COMMENT ON TABLE public.agent_context_packages IS 'ADR-20261218233807 §1 agent 
 
 
 --
+-- Name: agent_context_proposals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_proposals (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    package_id uuid NOT NULL,
+    base_version integer NOT NULL,
+    version integer,
+    status text NOT NULL,
+    run_key text DEFAULT ''::text NOT NULL,
+    correction text NOT NULL,
+    path text DEFAULT ''::text NOT NULL,
+    draft_with uuid,
+    model text DEFAULT ''::text NOT NULL,
+    draft_diff text DEFAULT ''::text NOT NULL,
+    error_code text DEFAULT ''::text NOT NULL,
+    claimed_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_proposals_base_version_check CHECK ((base_version >= 1)),
+    CONSTRAINT agent_context_proposals_check CHECK (((((status = 'ready'::text) OR (status = 'promoted'::text)) = (version IS NOT NULL)) OR (status = 'discarded'::text))),
+    CONSTRAINT agent_context_proposals_check1 CHECK (((status <> ALL (ARRAY['drafting'::text, 'drafted'::text])) OR (draft_with IS NOT NULL))),
+    CONSTRAINT agent_context_proposals_correction_check CHECK (((octet_length(correction) >= 1) AND (octet_length(correction) <= 16384))),
+    CONSTRAINT agent_context_proposals_draft_diff_check CHECK ((octet_length(draft_diff) <= 131072)),
+    CONSTRAINT agent_context_proposals_error_code_check CHECK ((octet_length(error_code) <= 64)),
+    CONSTRAINT agent_context_proposals_model_check CHECK ((octet_length(model) <= 256)),
+    CONSTRAINT agent_context_proposals_path_check CHECK ((octet_length(path) <= 512)),
+    CONSTRAINT agent_context_proposals_run_key_check CHECK (((run_key = ''::text) OR (run_key ~ '^[A-Za-z0-9._:@+=|-]{1,128}$'::text))),
+    CONSTRAINT agent_context_proposals_status_check CHECK ((status = ANY (ARRAY['drafting'::text, 'drafted'::text, 'ready'::text, 'failed'::text, 'promoted'::text, 'discarded'::text]))),
+    CONSTRAINT agent_context_proposals_version_check CHECK (((version IS NULL) OR (version >= 1)))
+);
+
+
+--
+-- Name: TABLE agent_context_proposals; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_proposals IS 'ADR-20261218233807 §8 proposed corrections as draft versions; apid writes, outboundd stores a draft_with diff.';
+
+
+--
 -- Name: agent_context_resolutions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -39250,7 +39333,7 @@ CREATE TABLE public.agent_context_run_events (
     package text DEFAULT ''::text NOT NULL,
     version integer DEFAULT 0 NOT NULL,
     path text DEFAULT ''::text NOT NULL,
-    CONSTRAINT agent_context_run_events_kind_check CHECK ((kind = ANY (ARRAY['read'::text, 'index'::text, 'search'::text, 'pin'::text, 'context_change'::text, 'inject'::text, 'outcome'::text]))),
+    CONSTRAINT agent_context_run_events_kind_check CHECK ((kind = ANY (ARRAY['read'::text, 'index'::text, 'search'::text, 'pin'::text, 'context_change'::text, 'inject'::text, 'outcome'::text, 'need'::text]))),
     CONSTRAINT agent_context_run_events_package_check CHECK ((octet_length(package) <= 64)),
     CONSTRAINT agent_context_run_events_path_check CHECK ((octet_length(path) <= 512)),
     CONSTRAINT agent_context_run_events_seq_check CHECK ((seq >= 1)),
@@ -80411,6 +80494,14 @@ ALTER TABLE ONLY public.agent_context_digest_keys
 
 
 --
+-- Name: agent_context_needs agent_context_needs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_needs
+    ADD CONSTRAINT agent_context_needs_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_context_package_versions agent_context_package_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -80432,6 +80523,14 @@ ALTER TABLE ONLY public.agent_context_packages
 
 ALTER TABLE ONLY public.agent_context_packages
     ADD CONSTRAINT agent_context_packages_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_context_proposals agent_context_proposals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_proposals
+    ADD CONSTRAINT agent_context_proposals_pkey PRIMARY KEY (id);
 
 
 --
@@ -98584,10 +98683,45 @@ CREATE INDEX agent_context_bindings_account_idx ON public.agent_context_bindings
 
 
 --
+-- Name: agent_context_needs_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_needs_run_idx ON public.agent_context_needs USING btree (account_id, run_key);
+
+
+--
+-- Name: agent_context_needs_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_needs_sweep_idx ON public.agent_context_needs USING btree (created_at);
+
+
+--
+-- Name: agent_context_needs_topic_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_needs_topic_idx ON public.agent_context_needs USING btree (account_id, status, topic_key);
+
+
+--
 -- Name: agent_context_package_versions_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX agent_context_package_versions_account_idx ON public.agent_context_package_versions USING btree (account_id);
+
+
+--
+-- Name: agent_context_proposals_drafting_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_proposals_drafting_idx ON public.agent_context_proposals USING btree (created_at) WHERE (status = ANY (ARRAY['drafting'::text, 'drafted'::text]));
+
+
+--
+-- Name: agent_context_proposals_package_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_proposals_package_idx ON public.agent_context_proposals USING btree (package_id, created_at DESC);
 
 
 --
@@ -123162,6 +123296,30 @@ ALTER TABLE ONLY public.agent_context_digest_keys
 
 
 --
+-- Name: agent_context_needs agent_context_needs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_needs
+    ADD CONSTRAINT agent_context_needs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_needs agent_context_needs_resolution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_needs
+    ADD CONSTRAINT agent_context_needs_resolution_id_fkey FOREIGN KEY (resolution_id) REFERENCES public.agent_context_resolutions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_context_needs agent_context_needs_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_needs
+    ADD CONSTRAINT agent_context_needs_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_context_runs(id) ON DELETE SET NULL;
+
+
+--
 -- Name: agent_context_package_versions agent_context_package_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -123183,6 +123341,22 @@ ALTER TABLE ONLY public.agent_context_package_versions
 
 ALTER TABLE ONLY public.agent_context_packages
     ADD CONSTRAINT agent_context_packages_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_proposals agent_context_proposals_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_proposals
+    ADD CONSTRAINT agent_context_proposals_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_proposals agent_context_proposals_package_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_proposals
+    ADD CONSTRAINT agent_context_proposals_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
 
 
 --
