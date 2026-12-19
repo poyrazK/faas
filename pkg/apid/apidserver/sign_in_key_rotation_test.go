@@ -6,6 +6,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 // Rotation keeps a key's label, and a signup or cli-login key acts as its
@@ -15,8 +16,13 @@ import (
 func TestSignInKeyRotatesOnlyThroughItself(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	store, acct := *e.Store(), *e.Acct()
-	personal, err := store.OrgByPersonalAccount(t.Context(), acct.ID)
+	ownerID := acct.ID
+	personal, err := store.CreateOrg(t.Context(), state.Org{Slug: state.PersonalOrgSlug(ownerID), Name: "Personal", Personal: true,
+		PersonalOwnerAccountID: &ownerID, Plan: acct.Plan, Status: state.OrgStatusActive})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddOrgMember(t.Context(), personal.ID, ownerID, state.OrgRoleOwner, nil); err != nil {
 		t.Fatal(err)
 	}
 	mint := func(label string) (string, string) {
