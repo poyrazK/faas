@@ -212,9 +212,8 @@ func TestSavedFunnelAlertSetup(t *testing.T) {
 	pending.AddCookie(&http.Cookie{Name: apidserver.SessionCookie, Value: cookie})
 	rec := httptest.NewRecorder()
 	(*e.H()).ServeHTTP(rec, pending)
-	var pendingSnapshot api.FunnelAlertSnapshot
-	if err := json.Unmarshal(rec.Body.Bytes(), &pendingSnapshot); rec.Code != http.StatusOK || err != nil ||
-		pendingSnapshot.ID != id || pendingSnapshot.ReleaseTimeline != nil {
+	// Every route refuses an mfa_pending session, so release history never leaks before MFA.
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), api.CodeMFARequired) {
 		t.Fatalf("pending MFA alert snapshot = %d %s", rec.Code, rec.Body.String())
 	}
 	releasePath := history + "/" + id + "/release-comparison/"

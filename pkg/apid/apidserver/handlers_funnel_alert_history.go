@@ -6,7 +6,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -66,10 +65,6 @@ func (s *server) getSavedFunnelAlert(w http.ResponseWriter, r *http.Request, acc
 	alert, ok := readSavedFunnelAlert(w, r, store, reportID)
 	if !ok {
 		return
-	}
-	// Release history requires completed MFA for pending sessions.
-	if pending, _ := middleware.MFAPendingFrom(r); pending {
-		alert.ReleaseTimeline = nil
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, alert)

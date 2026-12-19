@@ -123,7 +123,12 @@ func (recovery ReleaseRecovery) PreviewValidation(fix api.ProjectReleaseActivati
 		readyAt := fix.RecordedAt.UTC().Add(api.ReleaseRecoveryValidationSpan(days) + window)
 		asOf := now
 		if readyAt.After(asOf) {
-			asOf = readyAt
+			// The ranges compare a microsecond-truncated clock, so round the
+			// readiness instant up to keep a nanosecond activation available.
+			asOf = readyAt.Truncate(time.Microsecond)
+			if asOf.Before(readyAt) {
+				asOf = asOf.Add(time.Microsecond)
+			}
 		}
 		_, _, err := releaseRecoveryValidationRanges(fix.RecordedAt, window, days, retentionDays, asOf)
 		setup.Options = append(setup.Options, ReleaseRecoveryValidationOption{Days: days, ReadyAt: readyAt, Available: err == nil})
