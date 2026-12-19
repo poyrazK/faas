@@ -2623,7 +2623,7 @@ Review and verify the first private preview of a GitHub repo or PR
 
 | Flag | Meaning | |
 |---|---|---|
-| `--source-root <DIR>` | repository-relative FastAPI root |  |
+| `--source-root <DIR>` | repository-relative app directory |  |
 | `--check-path <PATH>` | application GET path to verify |  |
 | `--resume <OPERATION_ID>` | operation ID from the review |  |
 | `--yes` | submit the reviewed preview, production stage, or activation |  |
@@ -2658,7 +2658,7 @@ Review and verify the first private preview of a GitHub repo or PR
 
 | Flag | Meaning | |
 |---|---|---|
-| `--source-root <DIR>` | repository-relative FastAPI root |  |
+| `--source-root <DIR>` | repository-relative app directory |  |
 | `--check-path <PATH>` | application GET path to verify |  |
 | `--resume <OPERATION_ID>` | operation ID from the review |  |
 | `--yes` | submit the reviewed preview, production stage, or activation |  |
