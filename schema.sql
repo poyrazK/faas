@@ -48515,6 +48515,62 @@ COMMENT ON TABLE public.data_api_mcp_agent_scopes IS 'ADR-20261205134954 per-age
 
 
 --
+-- Name: data_api_mcp_environment_agent_scopes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.data_api_mcp_environment_agent_scopes (
+    app_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    connection_id uuid NOT NULL,
+    name text NOT NULL,
+    relations text[] DEFAULT '{}'::text[] NOT NULL,
+    functions text[] DEFAULT '{}'::text[] NOT NULL,
+    subject text DEFAULT ''::text NOT NULL,
+    read_only boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT data_api_mcp_environment_agent_scopes_created_at_check CHECK (isfinite(created_at)),
+    CONSTRAINT data_api_mcp_environment_agent_scopes_functions_check CHECK ((cardinality(functions) <= 50)),
+    CONSTRAINT data_api_mcp_environment_agent_scopes_name_check CHECK ((name ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT data_api_mcp_environment_agent_scopes_relations_check CHECK ((cardinality(relations) <= 50)),
+    CONSTRAINT data_api_mcp_environment_agent_scopes_subject_check CHECK (((octet_length(subject) <= 255) AND (strpos(subject, chr(10)) = 0) AND (strpos(subject, chr(13)) = 0))),
+    CONSTRAINT data_api_mcp_environment_agent_scopes_updated_at_check CHECK (isfinite(updated_at))
+);
+
+
+--
+-- Name: TABLE data_api_mcp_environment_agent_scopes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.data_api_mcp_environment_agent_scopes IS 'ADR-590 am. 2026-12-18: per-agent limits on a stage environment''s Data API MCP data tools.';
+
+
+--
+-- Name: data_api_mcp_environment_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.data_api_mcp_environment_keys (
+    app_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    sealed_key bytea NOT NULL,
+    subject text DEFAULT ''::text NOT NULL,
+    read_only boolean DEFAULT false NOT NULL,
+    agents_only_listed boolean DEFAULT false NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT data_api_mcp_environment_keys_sealed_key_check CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192))),
+    CONSTRAINT data_api_mcp_environment_keys_subject_check CHECK (((octet_length(subject) <= 255) AND (strpos(subject, chr(10)) = 0) AND (strpos(subject, chr(13)) = 0))),
+    CONSTRAINT data_api_mcp_environment_keys_updated_at_check CHECK (isfinite(updated_at))
+);
+
+
+--
+-- Name: TABLE data_api_mcp_environment_keys; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.data_api_mcp_environment_keys IS 'ADR-590 am. 2026-12-18: sealed Data API server key (slot m) apid uses for MCP data tools on a stage environment''s copy of the app.';
+
+
+--
 -- Name: data_api_mcp_keys; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -70040,6 +70096,27 @@ CREATE TABLE public.project_environment_clone_postgres_write_fences (
 
 
 --
+-- Name: project_environment_clone_value_transforms; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_environment_clone_value_transforms (
+    operation_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    diff_sha256 text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT project_environment_clone_value_transforms_app_id_check CHECK ((app_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
+    CONSTRAINT project_environment_clone_value_transforms_diff_sha256_check CHECK ((diff_sha256 ~ '^[a-f0-9]{64}$'::text))
+);
+
+
+--
+-- Name: TABLE project_environment_clone_value_transforms; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.project_environment_clone_value_transforms IS 'ADR-590 am. 2026-12-18: digest of the intended difference between a clone''s captured values and its stage values, per app.';
+
+
+--
 -- Name: project_environment_clone_wake_dispatches; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -84425,6 +84502,30 @@ ALTER TABLE ONLY public.data_api_mcp_agent_scopes
 
 
 --
+-- Name: data_api_mcp_environment_agent_scopes data_api_mcp_environment_agent_s_app_id_environment_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_environment_agent_scopes
+    ADD CONSTRAINT data_api_mcp_environment_agent_s_app_id_environment_id_name_key UNIQUE (app_id, environment_id, name);
+
+
+--
+-- Name: data_api_mcp_environment_agent_scopes data_api_mcp_environment_agent_scopes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_environment_agent_scopes
+    ADD CONSTRAINT data_api_mcp_environment_agent_scopes_pkey PRIMARY KEY (app_id, environment_id, connection_id);
+
+
+--
+-- Name: data_api_mcp_environment_keys data_api_mcp_environment_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_environment_keys
+    ADD CONSTRAINT data_api_mcp_environment_keys_pkey PRIMARY KEY (app_id, environment_id);
+
+
+--
 -- Name: data_api_mcp_keys data_api_mcp_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -93961,6 +94062,14 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_write_fences
 
 
 --
+-- Name: project_environment_clone_value_transforms project_environment_clone_value_transforms_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_clone_value_transforms
+    ADD CONSTRAINT project_environment_clone_value_transforms_pkey PRIMARY KEY (operation_id, app_id);
+
+
+--
 -- Name: project_environment_clone_wake_dispatches project_environment_clone_wake_dispatches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -102146,6 +102255,13 @@ CREATE INDEX customer_workflow_readiness_subscription_due ON public.customer_wor
 --
 
 CREATE INDEX customer_workflow_readiness_subscription_owner ON public.customer_workflow_readiness_subscriptions USING btree (account_id, app_id, operator, scope);
+
+
+--
+-- Name: data_api_mcp_environment_keys_environment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX data_api_mcp_environment_keys_environment_idx ON public.data_api_mcp_environment_keys USING btree (environment_id);
 
 
 --
@@ -128359,6 +128475,30 @@ ALTER TABLE ONLY public.data_api_mcp_agent_scopes
 
 
 --
+-- Name: data_api_mcp_environment_agent_scopes data_api_mcp_environment_agent_scope_app_id_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_environment_agent_scopes
+    ADD CONSTRAINT data_api_mcp_environment_agent_scope_app_id_environment_id_fkey FOREIGN KEY (app_id, environment_id) REFERENCES public.data_api_mcp_environment_keys(app_id, environment_id) ON DELETE CASCADE;
+
+
+--
+-- Name: data_api_mcp_environment_keys data_api_mcp_environment_keys_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_environment_keys
+    ADD CONSTRAINT data_api_mcp_environment_keys_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: data_api_mcp_environment_keys data_api_mcp_environment_keys_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_environment_keys
+    ADD CONSTRAINT data_api_mcp_environment_keys_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: data_api_mcp_keys data_api_mcp_keys_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -139116,6 +139256,14 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_write_fences
 
 ALTER TABLE ONLY public.project_environment_clone_postgres_write_fences
     ADD CONSTRAINT project_environment_clone_postgres_write_fenc_operation_id_fkey FOREIGN KEY (operation_id) REFERENCES public.project_environment_clone_operations(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: project_environment_clone_value_transforms project_environment_clone_value_transforms_operation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_clone_value_transforms
+    ADD CONSTRAINT project_environment_clone_value_transforms_operation_id_fkey FOREIGN KEY (operation_id) REFERENCES public.project_environment_clone_operations(id) ON DELETE CASCADE;
 
 
 --

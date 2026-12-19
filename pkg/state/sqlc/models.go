@@ -5428,6 +5428,31 @@ type DataApiMcpAgentScope struct {
 	UpdatedAt    pgtype.Timestamptz
 }
 
+// ADR-590 am. 2026-12-18: per-agent limits on a stage environment's Data API MCP data tools.
+type DataApiMcpEnvironmentAgentScope struct {
+	AppID         pgtype.UUID
+	EnvironmentID pgtype.UUID
+	ConnectionID  pgtype.UUID
+	Name          string
+	Relations     []string
+	Functions     []string
+	Subject       string
+	ReadOnly      bool
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+// ADR-590 am. 2026-12-18: sealed Data API server key (slot m) apid uses for MCP data tools on a stage environment's copy of the app.
+type DataApiMcpEnvironmentKey struct {
+	AppID            pgtype.UUID
+	EnvironmentID    pgtype.UUID
+	SealedKey        []byte
+	Subject          string
+	ReadOnly         bool
+	AgentsOnlyListed bool
+	UpdatedAt        pgtype.Timestamptz
+}
+
 // ADR-20261129150000 sealed Data API server key (slot m) apid uses for MCP data tools.
 type DataApiMcpKey struct {
 	AppID            pgtype.UUID
@@ -17409,6 +17434,14 @@ type ProjectEnvironmentClonePostgresWriteFence struct {
 	ReleasedAt               pgtype.Timestamptz
 	CreatedAt                pgtype.Timestamptz
 	UpdatedAt                pgtype.Timestamptz
+}
+
+// ADR-590 am. 2026-12-18: digest of the intended difference between a clone's captured values and its stage values, per app.
+type ProjectEnvironmentCloneValueTransform struct {
+	OperationID pgtype.UUID
+	AppID       pgtype.UUID
+	DiffSha256  string
+	CreatedAt   pgtype.Timestamptz
 }
 
 type ProjectEnvironmentCloneWakeDispatch struct {

@@ -297,8 +297,9 @@ func sandboxLines(unit string) []string {
 func isSandboxDirective(name string) bool {
 	switch name {
 	case "CapabilityBoundingSet", "AmbientCapabilities", "NoNewPrivileges",
-		"PrivateTmp", "PrivateDevices", "SystemCallArchitectures", "LockPersonality":
+		"PrivateTmp", "PrivateDevices", "LockPersonality":
 		return true
 	}
-	return strings.HasPrefix(name, "Protect") || strings.HasPrefix(name, "Restrict")
+	return strings.HasPrefix(name, "Protect") || strings.HasPrefix(name, "Restrict") ||
+		strings.HasPrefix(name, "SystemCall")
 }
