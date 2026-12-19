@@ -131,7 +131,13 @@ priority 95/96 rules appeared at the first session's wake, the handshake was
 `web` session's HTTPS request went through, each connection logged
 `accepted` with its sandbox, none `unregistered`; registries mode still
 refused other hosts. Traffic still leaves from bhs-3's own address
-(15.235.50.109): the gateway is node-placed. bhs-2 follows after a day.
+(15.235.50.109): the gateway is node-placed. A day later bhs-3 had logged
+only `accepted` connections apart from names on the public suffix list
+(httpbin.org), refused `no_sni` until #8968 (rc.412).
+
+bhs-2 since 2026-12-19 10:27 UTC (rc.412, same drop-in): vmmd adopted its
+five running VMs; a `web` session reached example.com, httpbin.org and
+api.github.com through agentproxyd from 15.235.50.108.
 
 ## 6. Web mode
 
