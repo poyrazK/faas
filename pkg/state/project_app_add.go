@@ -82,7 +82,7 @@ func (s *PgStore) AddAppToProject(ctx context.Context, add ProjectAppAddition) (
 	}
 	var app App
 	var appType string
-	err = tx.QueryRow(ctx, `select slug, coalesce(project_id::text, ''), preview_of_slug, type
+	err = tx.QueryRow(ctx, `select slug, coalesce(project_id::text, ''), coalesce(preview_of_slug, ''), type
 		from apps where id = $1 and account_id = $2 and org_id is not distinct from $3::uuid and status <> 'deleted'
 		for update`, add.AppID, add.AccountID, nullString(add.OrgID)).Scan(&app.Slug, &app.ProjectID, &app.PreviewOfSlug, &appType)
 	if err != nil {

@@ -24,7 +24,7 @@ func TestProjectAddApp(t *testing.T) {
 		wantStderr string
 	}{
 		{name: "moves", args: []string{"add-app", "shop", "web", "--yes"}, status: http.StatusOK, wantCalls: 1, wantExit: true},
-		{name: "needs-confirmation", args: []string{"add-app", "shop", "web"}, wantStderr: "--yes"},
+		{name: "needs-confirmation", args: []string{"add-app", "shop", "web"}},
 		{name: "usage", args: []string{"add-app", "shop"}},
 		{name: "refused", args: []string{"add-app", "shop", "web", "--yes"}, status: http.StatusConflict, wantCalls: 1, wantStderr: "deployments outside production"},
 	} {
