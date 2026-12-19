@@ -7912,6 +7912,7 @@ from .safe_apply_project_project_release_mode import SafeApplyProjectProjectRele
 from .safe_apply_project_project_stabilization import SafeApplyProjectProjectStabilization
 from .safe_apply_project_project_worker_health import SafeApplyProjectProjectWorkerHealth
 from .sales_inquiry_challenge_response_200 import SalesInquiryChallengeResponse200
+from .sandbox_sync_conflict import SandboxSyncConflict
 from .sandbox_usage_summary_response import SandboxUsageSummaryResponse
 from .sandbox_usage_summary_response_billing_mode import SandboxUsageSummaryResponseBillingMode
 from .save_app_route_release_review_scope import SaveAppRouteReleaseReviewScope
@@ -16655,6 +16656,7 @@ __all__ = (
     "SafeApplyProjectProjectStabilization",
     "SafeApplyProjectProjectWorkerHealth",
     "SalesInquiryChallengeResponse200",
+    "SandboxSyncConflict",
     "SandboxUsageSummaryResponse",
     "SandboxUsageSummaryResponseBillingMode",
     "SaveAppRouteReleaseReviewScope",
