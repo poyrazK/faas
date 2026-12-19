@@ -3957,6 +3957,10 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 		}
 	}
 
+	// noSnapshotHTTP marks a deployment_ready activation of a request or
+	// service deployment with no snapshot (ephemeral secrets, or a failed
+	// prime capture): it is verified like a snapshot candidate.
+	noSnapshotHTTP := false
 	if ready != nil {
 		if dep.Status != state.DeploySnapshotting && dep.Status != state.DeployLive {
 			return fmt.Errorf("imaged: deployment_ready cannot activate deployment in %q", dep.Status)
@@ -4048,6 +4052,11 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 				if err != nil {
 					return err
 				}
+				// ADR-20261219120000: a public request or service deployment
+				// that goes live without a snapshot gets the same public hosting
+				// smoke and receipt as a snapshot candidate. The gateway cold
+				// boots its one deployment-scoped instance for the probe.
+				noSnapshotHTTP = true
 			default:
 				return fmt.Errorf("imaged: execution mode %q requires snapshot activation unless authorized ephemeral-secret readiness is supplied", mode)
 			}
@@ -4292,8 +4301,9 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 	stagedResponseRequired := dep.StagedResponsePath() != ""
 	previewResponseRequired := dep.PreviewResponseContractSHA() != ""
 	smokeRequired := h.hostingSmokeRequired || stagedResponseRequired || previewResponseRequired || (ready == nil && dep.CanaryTotalSteps > 0)
-	hostingReceiptEnabled := stagedResponseRequired || previewResponseRequired || (ready == nil && (h.hostingSmoke != nil || smokeRequired))
-	if _, ok := h.store.(state.DeploymentHostingReceiptStore); ready == nil && ok {
+	verifiedLikeSnapshot := ready == nil || noSnapshotHTTP
+	hostingReceiptEnabled := stagedResponseRequired || previewResponseRequired || (verifiedLikeSnapshot && (h.hostingSmoke != nil || smokeRequired))
+	if _, ok := h.store.(state.DeploymentHostingReceiptStore); verifiedLikeSnapshot && ok {
 		hostingReceiptEnabled = true
 	}
 	if hostingReceiptEnabled {
