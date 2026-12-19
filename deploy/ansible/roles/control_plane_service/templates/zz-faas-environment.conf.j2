@@ -57,6 +57,11 @@ Environment=FAAS_SANDBOX_BROWSER_FORM_ACTIONS={{ '1' if (faas_sandbox_browser_fo
 Environment=FAAS_SANDBOX_BROWSER_REQUEST_RULES={{ '1' if (faas_sandbox_browser_request_rules | default(false) | bool) else '0' }}
 Environment=FAAS_SANDBOX_BROWSER_EXTRACT={{ '1' if (faas_sandbox_browser_extract | default(false) | bool) else '0' }}
 {% endif %}
+{% if faas_environment == 'production' %}
+# ADR-20261208174206: brokered sandbox credentials
+# (group_vars/control_plane/sandbox_sessions.yml).
+Environment=FAAS_SANDBOX_CREDENTIALS={{ '1' if (faas_sandbox_credentials | default(false) | bool) else '0' }}
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_code_interpreter | default(false) | bool) %}
 # ADR-20261027090013 step 14: preset code-interpreter boots this image
 # (faas_sandbox_code_interpreter_image_effective, the role defaults: an
@@ -83,7 +88,7 @@ Environment=FAAS_SANDBOX_DESKTOP_BASE=1
 # ADR-20261124075005 amendment 27: request_help and typed credentials on
 # desktop sessions (group_vars/control_plane/sandbox_presets.yml).
 Environment=FAAS_AGENT_DESKTOP_HELP={{ '1' if (faas_agent_desktop_help | default(false) | bool) else '0' }}
-Environment=FAAS_AGENT_DESKTOP_TYPE_SECRET={{ '1' if (faas_agent_desktop_type_secret | default(false) | bool) else '0' }}
+Environment=FAAS_AGENT_DESKTOP_TYPE_SECRET={{ '1' if ((faas_sandbox_credentials | default(false) | bool) and (faas_agent_desktop_type_secret | default(false) | bool)) else '0' }}
 # ADR-20261215080439 §10: hosted computer-use runs, only after agentd's and
 # outboundd's run workers are on (faas_sandbox_desktop_run_workers).
 Environment=FAAS_SANDBOX_DESKTOP_RUNS={{ '1' if ((faas_sandbox_desktop_run_workers | default(false) | bool) and (faas_agent_desktop_help | default(false) | bool) and (faas_sandbox_desktop_runs | default(false) | bool)) else '0' }}
