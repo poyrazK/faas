@@ -1,4 +1,4 @@
--- filename: 20261219104721100_agent_mcp_actions.sql
+-- filename: 20261219145201100_agent_mcp_actions.sql
 -- migration-compat: expand
 -- ADR-20261215203446. A guided connection delegates to exactly one inbox.
 -- +goose Up
