@@ -43,6 +43,8 @@ type rerunSandboxJobArgs struct {
 }
 
 type sandboxJobLogArgs struct {
+	Step         string `json:"step,omitempty" jsonschema:"Optional step name. Offsets are relative to the selected step or attempt."`
+	Attempt      *int   `json:"attempt,omitempty" jsonschema:"Optional one-based attempt number within the named step."`
 	JobID        string `json:"job_id" jsonschema:"Sandbox job ID"`
 	StdoutOffset int64  `json:"stdout_offset,omitempty" jsonschema:"Next stdout byte offset from the prior log page"`
 	StderrOffset int64  `json:"stderr_offset,omitempty" jsonschema:"Next stderr byte offset from the prior log page"`
@@ -84,6 +86,13 @@ func (m *management) rerunSandboxJob(ctx context.Context, a rerunSandboxJobArgs)
 		return nil, invalid("invalid_argument", "idempotency_key must contain 1 to 128 printable ASCII characters without spaces")
 	}
 	return m.client.RerunSandboxJob(ctx, a.JobID, a.IdempotencyKey)
+}
+
+func (m *management) sandboxJobInsights(ctx context.Context, a sandboxJobArgs) (any, error) {
+	if err := validateSegment(a.JobID, "job_id"); err != nil {
+		return nil, err
+	}
+	return m.client.GetSandboxJobInsights(ctx, a.JobID)
 }
 
 func (m *management) getSandboxJob(ctx context.Context, a sandboxJobArgs) (any, error) {
@@ -132,7 +141,16 @@ func (m *management) sandboxJobLogs(ctx context.Context, a sandboxJobLogArgs) (a
 	if a.StdoutOffset < 0 || a.StderrOffset < 0 {
 		return nil, invalid("invalid_argument", "log offsets must be nonnegative byte positions")
 	}
-	logs, err := m.client.ReadSandboxJobLogs(ctx, a.JobID, a.StdoutOffset, a.StderrOffset)
+	var logs api.SandboxJobLogs
+	var err error
+	if a.Attempt != nil {
+		if !api.ValidSandboxJobFieldName(a.Step) || *a.Attempt < 1 || *a.Attempt > api.SandboxJobStepRetriesMax+1 {
+			return nil, invalid("invalid_argument", "provide a step name and valid one-based attempt")
+		}
+		logs, err = m.client.ReadSandboxJobAttemptLogs(ctx, a.JobID, a.Step, *a.Attempt, a.StdoutOffset, a.StderrOffset)
+	} else {
+		logs, err = m.client.ReadSandboxJobStepLogs(ctx, a.JobID, a.Step, a.StdoutOffset, a.StderrOffset)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -149,15 +167,20 @@ func (m *management) sandboxJobLogs(ctx context.Context, a sandboxJobLogArgs) (a
 	}, nil
 }
 
-func (m *management) sandboxJobArtifact(ctx context.Context, a sandboxJobArgs) (any, error) {
-	receipt, err := m.sandboxJobArchiveReceipt(ctx, a.JobID)
+type sandboxJobArtifactArgs struct {
+	JobID    string `json:"job_id" jsonschema:"Sandbox job ID"`
+	Artifact string `json:"artifact,omitempty" jsonschema:"Saved directory from artifacts[].path. Defaults to the first archive."`
+}
+
+func (m *management) sandboxJobArtifact(ctx context.Context, a sandboxJobArtifactArgs) (any, error) {
+	receipt, err := m.sandboxJobArchiveReceipt(ctx, a.JobID, a.Artifact)
 	if err != nil {
 		return nil, err
 	}
 	return m.sandboxArchiveDownloadURL(ctx, receipt)
 }
 
-func (m *management) sandboxJobArchiveReceipt(ctx context.Context, jobID string) (api.PersistSandboxWorkspaceResponse, error) {
+func (m *management) sandboxJobArchiveReceipt(ctx context.Context, jobID, artifact string) (api.PersistSandboxWorkspaceResponse, error) {
 	var empty api.PersistSandboxWorkspaceResponse
 	if err := validateSegment(jobID, "job_id"); err != nil {
 		return empty, err
@@ -165,6 +188,14 @@ func (m *management) sandboxJobArchiveReceipt(ctx context.Context, jobID string)
 	job, err := m.client.GetSandboxJob(ctx, jobID)
 	if err != nil {
 		return empty, err
+	}
+	if artifact != "" {
+		for _, result := range job.Artifacts {
+			if result.Path == artifact {
+				return result.Archive, nil
+			}
+		}
+		return empty, invalid("sandbox_job_archive_unavailable", "the job has no saved artifact at this path")
 	}
 	if job.Archive == nil {
 		return empty, invalid("sandbox_job_archive_unavailable", "the job has no saved result directory yet")

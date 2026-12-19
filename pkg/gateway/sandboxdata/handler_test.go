@@ -104,12 +104,28 @@ func (f *fakeVmmd) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 func (f *fakeVmmd) guest(_ context.Context, req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 	switch req.Op {
 	case sandboxproto.OpExec:
+		if req.CommandKey != "" {
+			switch req.Argv[0] {
+			case "old":
+				return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeInvalidRequest, Message: "the request is not valid JSON"}
+			case "mismatch":
+				return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeCommandConflict, Message: "different command"}
+			case "bad-response":
+				return sandboxproto.ExecResult{Handle: "c0123456789abcdef"}, nil
+			case "finished":
+				return api.SandboxCommandStartResult{Handle: "c0123456789abcdef", Replayed: true, ExitCode: new(int)}, nil
+			}
+			return api.SandboxCommandStartResult{Handle: "c0123456789abcdef", Running: true}, nil
+		}
 		if req.Background {
 			return sandboxproto.ExecResult{Handle: "cmd-1"}, nil
 		}
 		_, _ = call.Stdout().Write([]byte(strings.Join(req.Argv, " ")))
 		_, _ = call.Stderr().Write([]byte("warn\xff"))
-		return sandboxproto.ExecResult{ExitCode: 3, WallTimeMillis: 1500}, nil
+		return sandboxproto.ExecResult{ExitCode: 3, WallTimeMillis: 1500,
+			SandboxCommandTermination: api.SandboxCommandTermination{TerminationReason: "exited", Diagnostics: &api.SandboxCommandDiagnostics{PIDsLimitHits: new(uint64(2))}},
+			Usage: &api.SandboxCommandUsage{
+				WallTimeMillis: 1500, CPUUserMillis: 17, CPUSystemMillis: 9, PeakMemoryBytes: 4096}}, nil
 	case sandboxproto.OpFileWrite:
 		var buf bytes.Buffer
 		n, err := call.ReadUpload(&buf, 1<<20)
@@ -132,6 +148,22 @@ func (f *fakeVmmd) guest(_ context.Context, req sandboxproto.Request, call *sand
 			_, _ = call.Data().Write(data)
 			return sandboxproto.TransferResult{Bytes: int64(len(data))}, nil
 		}
+	case sandboxproto.OpFileRange:
+		return rangeGuest(req)
+	case sandboxproto.OpFileSearch:
+		return searchGuest(*req.Search)
+	case sandboxproto.OpFileEdit:
+		return editGuest(*req.Edit)
+	case sandboxproto.OpWorkspaceBaseline, sandboxproto.OpWorkspaceDiff:
+		return trackingGuest(req)
+	case sandboxproto.OpWorkspaceRestore:
+		return restoreGuest(*req.Restore)
+	case sandboxproto.OpWorkspaceApply:
+		return workspaceApplyGuest(*req.Apply)
+	case sandboxproto.OpWorkspacePlan:
+		return workspacePlanGuest(*req.Plan)
+	case sandboxproto.OpWorkspaceUndo:
+		return workspaceUndoGuest(*req.Undo)
 	case sandboxproto.OpFileRename:
 		return struct{}{}, nil
 	case sandboxproto.OpFileWatch:
@@ -154,6 +186,30 @@ func (f *fakeVmmd) guest(_ context.Context, req sandboxproto.Request, call *sand
 			return nil, err
 		}
 		return sandboxproto.PortResult{BytesIn: n, BytesOut: n}, nil
+	case sandboxproto.OpExecStats:
+		return commandStatsGuest(req)
+	case sandboxproto.OpEvents:
+		return eventsGuest(*req.Events)
+	case sandboxproto.OpStackUp, sandboxproto.OpStackStatus, sandboxproto.OpStackDown, sandboxproto.OpStackWait, sandboxproto.OpStackRetry:
+		return stackGuest(req)
+	case sandboxproto.OpServiceStart, sandboxproto.OpServiceList, sandboxproto.OpServiceGet,
+		sandboxproto.OpServiceStop, sandboxproto.OpServiceRestart, sandboxproto.OpServiceDelete:
+		return serviceGuest(req)
+	case sandboxproto.OpExecOutput:
+		switch req.Handle {
+		case "caaaaaaaaaaaaaaaa":
+			if req.WaitFor != "" {
+				return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeInvalidRequest, Message: "the request is not valid JSON"}
+			}
+		case "cbbbbbbbbbbbbbbbb":
+			return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeNotFound, Message: "command not found"}
+		case "ccccccccccccccccc":
+			return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeLimit, Message: "too many waits"}
+		}
+		return sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: req.Handle, Running: true},
+			WaitedFor: req.WaitFor, StdoutOffset: req.StdoutOffset, StderrOffset: req.StderrOffset}, nil
+	case sandboxproto.OpExecReady:
+		return readyGuest(req)
 	case sandboxproto.OpExecInput:
 		return sandboxproto.Command{Handle: req.Handle, Running: true, TTY: true}, nil
 	case sandboxproto.OpSessionEnv:
@@ -298,8 +354,12 @@ func TestExecRunsACommandLine(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Stdout != "/bin/sh -c echo hi" || got.Stderr != "warn�" || got.ExitCode != 3 || got.WallTimeSeconds != 1.5 {
+	if got.TerminationReason != "exited" || got.Diagnostics == nil || got.Diagnostics.PIDsLimitHits == nil || *got.Diagnostics.PIDsLimitHits != 2 ||
+		got.Stdout != "/bin/sh -c echo hi" || got.Stderr != "warn�" || got.ExitCode != 3 || got.WallTimeSeconds != 1.5 {
 		t.Fatalf("response = %+v", got)
+	}
+	if got.Usage == nil || got.Usage.CPUUserMillis != 17 || got.Usage.CPUSystemMillis != 9 || got.Usage.WallTimeMillis != 1500 || got.Usage.PeakMemoryBytes != 4096 {
+		t.Fatalf("usage %+v", got.Usage)
 	}
 	req := f.vmmd.requests()[0]
 	if req.TimeoutMillis != 60_000 || req.MaxOutputBytes != 1<<20 {
@@ -312,6 +372,9 @@ func TestExecStreamsEvents(t *testing.T) {
 	rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/exec", f.token(t, placed()), strings.NewReader(`{"cmd":["ls","-l"]}`),
 		"Accept", "text/event-stream")
 	body := rec.Body.String()
+	if !strings.Contains(body, `"peak_memory_bytes":4096`) || !strings.Contains(body, `"termination_reason":"exited"`) || !strings.Contains(body, `"pids_limit_hits":2`) {
+		t.Fatalf("stream omitted usage: %s", body)
+	}
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/event-stream" ||
 		!strings.Contains(body, "event: stdout\ndata: \"ls -l\"\n\n") || !strings.Contains(body, "event: result\ndata: {") {
 		t.Fatalf("status = %d, body %q", rec.Code, body)
@@ -565,19 +628,26 @@ func TestFileReadFailingMidwayAborts(t *testing.T) {
 
 func TestIsSandboxDataPath(t *testing.T) {
 	for path, want := range map[string]bool{
-		"/v1/sandboxes/sbx-1/exec":              true,
-		"/v1/sandboxes/sbx-1/exec/cmd-1":        true,
-		"/v1/sandboxes/sbx-1/files":             true,
-		"/v1/sandboxes/sbx-1/files:list":        true,
-		"/v1/sandboxes/sbx-1/stdin":             true,
-		"/v1/sandboxes/sbx-1/workspace:persist": true,
-		"/v1/sandboxes/sbx-1/tcp/5432":          true,
-		"/v1/sandboxes":                         false,
-		"/v1/sandboxes/sbx-1":                   false,
-		"/v1/sandboxes/sbx-1/ports":             false,
-		"/v1/sandboxes/sbx-1/ports/3000":        false,
-		"/v1/sandboxes//exec":                   false,
-		"/v1/sandboxesx/sbx-1/exec":             false,
+		"/v1/sandboxes/sbx-1/exec":                         true,
+		"/v1/sandboxes/sbx-1/exec/cmd-1":                   true,
+		"/v1/sandboxes/sbx-1/exec/c0123456789abcdef/ready": true,
+		"/v1/sandboxes/sbx-1/files":                        true,
+		"/v1/sandboxes/sbx-1/files:list":                   true,
+		"/v1/sandboxes/sbx-1/files:range":                  true,
+		"/v1/sandboxes/sbx-1/files:search":                 true,
+		"/v1/sandboxes/sbx-1/files:edit":                   true,
+		"/v1/sandboxes/sbx-1/stdin":                        true,
+		"/v1/sandboxes/sbx-1/workspace:persist":            true,
+		"/v1/sandboxes/sbx-1/workspace:baseline":           true,
+		"/v1/sandboxes/sbx-1/workspace:diff":               true,
+		"/v1/sandboxes/sbx-1/workspace:restore":            true,
+		"/v1/sandboxes/sbx-1/tcp/5432":                     true,
+		"/v1/sandboxes":                                    false,
+		"/v1/sandboxes/sbx-1":                              false,
+		"/v1/sandboxes/sbx-1/ports":                        false,
+		"/v1/sandboxes/sbx-1/ports/3000":                   false,
+		"/v1/sandboxes//exec":                              false,
+		"/v1/sandboxesx/sbx-1/exec":                        false,
 	} {
 		if got := api.IsSandboxDataPath(path); got != want {
 			t.Errorf("IsSandboxDataPath(%q) = %v, want %v", path, got, want)

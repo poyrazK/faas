@@ -91,6 +91,8 @@ func AsProblem(err error) *Problem {
 // §Conventions, UX spec §7). Every limit error carries the limit, the observed
 // value, and a docs URL so the surface never has to invent copy.
 type Problem struct {
+	SandboxJobDefinitionGate *SandboxJobDefinitionGateResult `json:"sandbox_job_definition_gate,omitempty"`
+
 	ConfigurationPreflight *SourceConfigurationPreflight              `json:"configuration_preflight,omitempty"`
 	EventLossPromotion     *EventLossPromotionReport                  `json:"event_loss_promotion,omitempty"`
 	RunBudget              *RunBudgetRefusal                          `json:"run_budget,omitempty"`

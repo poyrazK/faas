@@ -22718,7 +22718,7 @@ SELECT id,app_id,workflow_name,status,current_step,input,output,definition_snaps
 FROM workflow_runs WHERE id=sqlc.arg(run_id) AND app_id=sqlc.arg(app_id) FOR UPDATE;
 
 -- name: WorkflowResumeSteps :many
-SELECT step_name,status,attempt,input,output,skip_reason,foreach_parent,foreach_index,foreach_count,retry_base
+SELECT step_name,status,attempt,input,output,skip_reason,foreach_parent,foreach_index,foreach_count,retry_base,started_at
 FROM workflow_steps WHERE run_id=sqlc.arg(run_id) ORDER BY step_name FOR UPDATE;
 
 -- name: WorkflowResumeHasRunningAttempts :one
@@ -22726,6 +22726,7 @@ SELECT EXISTS(SELECT 1 FROM workflow_step_attempts WHERE run_id=sqlc.arg(run_id)
 
 -- name: ResetWorkflowResumeStep :exec
 UPDATE workflow_steps SET status='pending',retry_base=attempt,output=NULL,error=NULL,finished_at=NULL,
+ started_at=CASE WHEN sqlc.arg(reset_wait)::boolean THEN NULL ELSE started_at END,
  next_retry_at=NULL,next_check_at=NULL,skip_reason=NULL,outbound_attempt_token=NULL
 WHERE run_id=sqlc.arg(run_id) AND step_name=sqlc.arg(step_name);
 

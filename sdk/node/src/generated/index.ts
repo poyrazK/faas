@@ -4334,6 +4334,7 @@ export type { RuntimeUpgradePreviewResponse } from './models/RuntimeUpgradePrevi
 export type { SandboxApprovalCheckID } from './models/SandboxApprovalCheckID.js';
 export type { SandboxComparisonID } from './models/SandboxComparisonID.js';
 export type { SandboxHeldDeploymentID } from './models/SandboxHeldDeploymentID.js';
+export type { SandboxJobRevisionSummary } from './models/SandboxJobRevisionSummary.js';
 export type { SandboxScenarioExpectedRevision } from './models/SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './models/SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './models/SandboxSourceDeploymentID.js';
