@@ -31,10 +31,10 @@ func TestCloneCoordinatorNamesBindingRefusals(t *testing.T) {
 }
 
 // A target database restore the account or provider refused outright is
-// named in the coordinator's log, and every named code is already a direct
-// failure so a later release can record it (ADR-20261024224230 amendment
-// 2026-12-16). Prod 2026-12-16: a clone at the
-// account's database cap reported only target_database_failed.
+// recorded by name, and every named code is a direct failure, so
+// compensation removes the target (ADR-20261024224230 amendment 2026-12-16).
+// Prod 2026-12-16: a clone at the account's database cap reported only
+// target_database_failed.
 func TestCloneNamesDatabaseRestoreRefusals(t *testing.T) {
 	op := state.ProjectEnvironmentCloneOperation{CreatedAt: time.Now(), Resources: []state.ProjectEnvironmentCloneResource{{Kind: "managed_postgres", Name: "db"}}}
 	for _, tc := range []struct {
@@ -50,10 +50,8 @@ func TestCloneNamesDatabaseRestoreRefusals(t *testing.T) {
 		if got := apidserver.CloneCoordinatorErrorCode(err); got != tc.want {
 			t.Errorf("coordinator code(%v) = %q, want %q", tc.err, got, tc.want)
 		}
-		// Recorded as target_database_failed until every apid recognises the
-		// named codes (release N runs beside N-1).
-		if got := apidserver.DirectCloneFailure(op, err, time.Now()); got != state.CloneFailureTargetDatabase {
-			t.Errorf("direct failure(%v) = %q, want %q", tc.err, got, state.CloneFailureTargetDatabase)
+		if got := apidserver.DirectCloneFailure(op, err, time.Now()); got != tc.want {
+			t.Errorf("direct failure(%v) = %q, want %q", tc.err, got, tc.want)
 		}
 		failed := op
 		failed.ErrorCode = tc.want
