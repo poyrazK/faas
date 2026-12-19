@@ -775,7 +775,11 @@ func TestBucketBackupRecoveryResumeUsesSavedAttemptAfterPartLimitChange(t *testi
 			if err != nil {
 				t.Fatal(err)
 			}
-			state := t.TempDir()
+			// Recovery state must be private, like the CLI creates it.
+			state := filepath.Join(t.TempDir(), "state")
+			if err := os.Mkdir(state, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			digest := strings.Repeat("a", 64)
 			run, err := startBackupRecoveryCheckpoint(filepath.Join(state, "backup-recovery.json"), digest, false)
 			if err != nil {
