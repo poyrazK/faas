@@ -165,6 +165,9 @@ func (s *server) authorizeDashboardApp(next http.Handler, w http.ResponseWriter,
 // work after the call, such as CSRF tokens and audit actors, takes
 // actorAccount(r, *acct).
 func dashboardAppOwner(r *http.Request, acct *state.Account, app state.App) bool {
+	if state.IsPostgresAppRehearsal(app) {
+		return false
+	}
 	if grant, ok := appaccess.FromContext(r.Context()); ok && grant.App.ID == app.ID && grant.Actor.ID == acct.ID {
 		*acct = grant.Owner
 		return true
@@ -628,6 +631,10 @@ func (s *server) loadApp(w http.ResponseWriter, r *http.Request, acct state.Acco
 		return state.App{}, false
 	}
 	app, ok := s.authMw.LoadApp(w, r, acct, slug)
+	if ok && state.IsPostgresAppRehearsal(app) {
+		s.notFound(w, "no such app")
+		return state.App{}, false
+	}
 	if !ok || granted {
 		return app, ok
 	}
@@ -646,6 +653,9 @@ func (s *server) loadApp(w http.ResponseWriter, r *http.Request, acct state.Acco
 // acting on the app through such a route. Browser dashboard pages carry no
 // API principal and keep their creator check.
 func (s *server) authorizeNamedApp(r *http.Request, acct state.Account, app state.App) *api.Problem {
+	if state.IsPostgresAppRehearsal(app) {
+		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such app")
+	}
 	if grant, ok := appaccess.From(r); ok && grant.App.ID == app.ID {
 		return nil
 	}
@@ -676,7 +686,7 @@ func (s *server) namedAppAs(r *http.Request, acct state.Account, ref string, byS
 	if err != nil && bySlug {
 		app, err = s.store.AppBySlug(r.Context(), ref)
 	}
-	if err != nil {
+	if err != nil || state.IsPostgresAppRehearsal(app) {
 		return state.App{}, acct, missing
 	}
 	if grant, ok := appaccess.From(r); ok && grant.App.ID == app.ID {

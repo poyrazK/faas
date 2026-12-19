@@ -151,6 +151,9 @@ func (s *PostgresStore) ReserveCutover(ctx context.Context, request PrepareCutov
 	if err != nil {
 		return Cutover{}, false, mapPostgresError(err)
 	}
+	if request.ExpectedSourceHash != "" && restoreSwitchSQLSourceHash(source, bindings) != request.ExpectedSourceHash {
+		return Cutover{}, false, ErrRestoreSwitchPlanChanged
+	}
 	if len(bindings) == 0 {
 		return Cutover{}, false, ErrConflict
 	}

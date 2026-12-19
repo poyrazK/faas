@@ -365,7 +365,7 @@ jobs:
         run: |
           python3 scripts/ci/rehearsal-native_test.py
           python3 scripts/ci/run-native-summary_test.py
-      - name: Gregale Action scripts (vendored CLI, preflight, PostgreSQL recovery, baseline and migration)
+      - name: Gregale Action scripts (vendored CLI, preflight and PostgreSQL checks)
         run: |
           make deploy-action-cli-check
           make verify-action-ref-contents-check
@@ -376,6 +376,7 @@ jobs:
           make postgres-recovery-action-check
           make postgres-schema-baseline-action-check
           make postgres-migration-action-check
+          make postgres-restore-drill-action-check
           python3 scripts/ci/postgres_promotion_verify_action_test.py
           make route-release-review-action-check
       - name: release-safety tool tests (migration lint, SLO gate, deploy preflight, post-deploy watch)

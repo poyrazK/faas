@@ -658,13 +658,18 @@ touch them. The tables below map each earlier name.
 | `gregale postgres recovery-ci preflight` | `gregale postgres recovery ci plan` |
 | `gregale postgres recovery-ci` | `gregale postgres recovery ci` |
 | `gregale postgres recovery-record` | `gregale postgres recovery export` |
+| `gregale postgres rehearsal preview-switch` | `gregale postgres rehearsal switch plan` |
+| `gregale postgres rehearsal verify-probe` | `gregale postgres rehearsal probe verify` |
 | `gregale postgres resize-status` | `gregale postgres resize status` |
 | `gregale postgres restore-drill-check` | `gregale postgres drill check` |
 | `gregale postgres restore-drill-list` | `gregale postgres drill list` |
 | `gregale postgres restore-drill-plan` | `gregale postgres drill plan` |
+| `gregale postgres restore-drill-policy` | `gregale postgres drill policy` |
 | `gregale postgres restore-drill-run` | `gregale postgres drill run` |
+| `gregale postgres restore-drill-schedule run-now` | `gregale postgres drill schedule run` |
 | `gregale postgres restore-drill-schedule` | `gregale postgres drill schedule` |
 | `gregale postgres restore-drill-status` | `gregale postgres drill status` |
+| `gregale postgres restore-switch` | `gregale postgres switch` |
 | `gregale postgres schema manifest` | `gregale postgres schema generate` |
 | `gregale postgres schema snapshot` | `gregale postgres schema capture` |
 | `gregale postgres suspend-timeout` | `gregale postgres suspend-timeout set` |
