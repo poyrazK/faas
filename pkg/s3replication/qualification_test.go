@@ -521,8 +521,10 @@ func (f *qualificationFixture) CreateObjectDeletion(ctx context.Context, _, buck
 	out := api.ObjectDeletion{ID: req.ID, BucketID: bucket, Key: req.Key, State: "failed"}
 	history := f.buckets[bucket][req.Key]
 	if len(history) == 0 || req.ExpectedCurrentVersionID != history[len(history)-1].version.ID {
+		// Like apid, a precondition mismatch answers with its failed receipt.
+		out.LastErrorCode = "precondition_failed"
 		f.deletions[req.ID] = out
-		return api.ObjectDeletion{}, &api.APIError{Problem: api.Problem{Status: http.StatusConflict}}
+		return out, nil
 	}
 	marker := Version{ID: uuid.NewString(), Deleted: true}
 	if _, err := f.pool.Exec(ctx, `

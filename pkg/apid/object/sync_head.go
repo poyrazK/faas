@@ -34,14 +34,9 @@ var (
 
 func (s *Service) BatchBucketObjectSyncHead(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	w.Header().Set("Cache-Control", "no-store")
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	scope := api.ObjectSyncHeadTagScope(query.Get("tag_scope"))
-	if err != nil || len(query["tag_scope"]) > 1 || scope != "" && scope != api.ObjectSyncHeadVersionedTags && scope != api.ObjectSyncHeadCurrentTags {
-		BucketProblem(w, objectstorage.ErrInvalid)
-		return
-	}
+	scope, ok := parseObjectSyncHeadTagScope(r)
 	var in api.ObjectSyncHeadBatchRequest
-	if err := httpkit.DecodeJSONSized(r, &in, objectSyncHeadBodyLimit); err != nil || !validObjectSyncHeadBatch(in.Entries) {
+	if !ok || httpkit.DecodeJSONSized(r, &in, objectSyncHeadBodyLimit) != nil || !validObjectSyncHeadBatch(in.Entries) {
 		BucketProblem(w, objectstorage.ErrInvalid)
 		return
 	}
@@ -53,31 +48,56 @@ func (s *Service) BatchBucketObjectSyncHead(w http.ResponseWriter, r *http.Reque
 	if !ok || !s.AuthorizeBucketData(w, r, bucket, state.ObjectBucketPermissionRead) {
 		return
 	}
-	if store, ok := s.Host.Store().(state.ObjectBucketOverlayStore); ok {
-		// Branches need the gateway's parent read-through and tombstone checks.
-		if _, err := store.ObjectBucketOverlay(r.Context(), bucket.ID); err == nil {
-			BucketProblem(w, objectstorage.ErrUnsupported)
-			return
-		} else if !errors.Is(err, state.ErrNotFound) {
-			BucketProblem(w, err)
-			return
-		}
+	if err := s.syncHeadOverlayCheck(r.Context(), bucket); err != nil {
+		BucketProblem(w, err)
+		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), objectSyncHeadBatchTimeout)
+	httpkit.WriteJSON(w, http.StatusOK, s.runSyncHeadBatch(r.Context(), bucket, provider, in.Entries, scope))
+}
+
+// parseObjectSyncHeadTagScope reads the optional single tag_scope query value.
+func parseObjectSyncHeadTagScope(r *http.Request) (api.ObjectSyncHeadTagScope, bool) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	scope := api.ObjectSyncHeadTagScope(query.Get("tag_scope"))
+	if err != nil || len(query["tag_scope"]) > 1 || scope != "" && scope != api.ObjectSyncHeadVersionedTags && scope != api.ObjectSyncHeadCurrentTags {
+		return "", false
+	}
+	return scope, true
+}
+
+// syncHeadOverlayCheck refuses branch buckets: they need the gateway's parent
+// read-through and tombstone checks.
+func (s *Service) syncHeadOverlayCheck(ctx context.Context, bucket state.ObjectBucket) error {
+	store, ok := s.Host.Store().(state.ObjectBucketOverlayStore)
+	if !ok {
+		return nil
+	}
+	if _, err := store.ObjectBucketOverlay(ctx, bucket.ID); err == nil {
+		return objectstorage.ErrUnsupported
+	} else if !errors.Is(err, state.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
+func (s *Service) runSyncHeadBatch(ctx context.Context, bucket state.ObjectBucket, provider objectstorage.Provider,
+	entries []api.ObjectSyncHeadTarget, scope api.ObjectSyncHeadTagScope,
+) api.ObjectSyncHeadBatch {
+	ctx, cancel := context.WithTimeout(ctx, objectSyncHeadBatchTimeout)
 	defer cancel()
 	tagger, tagsSupported := provider.(objectstorage.ObjectVersionTagger)
 	result := api.ObjectSyncHeadBatch{
 		TagsSupported: tagsSupported, EncodingAndLanguageSupported: true,
-		Entries: make([]api.ObjectSyncHeadResult, len(in.Entries)), HTTPMetadataSupported: true, UserMetadataSupported: true,
+		Entries: make([]api.ObjectSyncHeadResult, len(entries)), HTTPMetadataSupported: true, UserMetadataSupported: true,
 	}
 	record := s.CustomerObjectRequestRecorder(bucket)
 	var tagsUnsupported atomic.Bool
-	workers := min(objectSyncHeadWorkers, len(in.Entries))
+	workers := min(objectSyncHeadWorkers, len(entries))
 	var group sync.WaitGroup
 	for worker := range workers {
 		group.Go(func() {
-			for i := worker; i < len(in.Entries); i += workers {
-				result.Entries[i] = s.readSyncHead(ctx, bucket, provider, in.Entries[i], record, tagger, scope, &tagsUnsupported)
+			for i := worker; i < len(entries); i += workers {
+				result.Entries[i] = s.readSyncHead(ctx, bucket, provider, entries[i], record, tagger, scope, &tagsUnsupported)
 			}
 		})
 	}
@@ -87,7 +107,7 @@ func (s *Service) BatchBucketObjectSyncHead(w http.ResponseWriter, r *http.Reque
 		// whose lookups all ran can say a nil tag set means "no tags".
 		result.TagsSupported = false
 	}
-	httpkit.WriteJSON(w, http.StatusOK, result)
+	return result
 }
 
 func validObjectSyncHeadBatch(entries []api.ObjectSyncHeadTarget) bool {

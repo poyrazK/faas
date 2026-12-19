@@ -313,9 +313,13 @@ func (r qualificationRun) requireCurrent(ctx context.Context, key string, expect
 
 func (r qualificationRun) rejectStaleDelete(ctx context.Context, obj qualificationObject, previousVersion string) error {
 	req := api.ObjectDeletionRequest{ID: uuid.NewString(), Key: obj.Key, ExpectedCurrentVersionID: previousVersion}
-	_, err := r.Placement.Client.CreateObjectDeletion(ctx, r.policy.App, r.policy.TargetBucket, req)
+	started, err := r.Placement.Client.CreateObjectDeletion(ctx, r.policy.App, r.policy.TargetBucket, req)
+	// A current server answers a precondition mismatch with its failed
+	// receipt; a release before it answered 409.
 	var problem *api.APIError
-	if !errors.As(err, &problem) || problem.Problem.Status != http.StatusConflict {
+	rejected := err == nil && started.State == "failed" && started.LastErrorCode == "precondition_failed" ||
+		errors.As(err, &problem) && problem.Problem.Status == http.StatusConflict
+	if !rejected {
 		return errors.Join(errors.New("a delayed guarded delete did not reject the replaced version"), err)
 	}
 	receipt, err := r.Placement.Client.GetObjectDeletion(ctx, r.policy.App, r.policy.TargetBucket, req.ID)

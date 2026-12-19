@@ -119,6 +119,16 @@ func (s *PgStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, pol
 		return old, false, e
 	}
 	if j.ExpectedCurrentVersionID != "" {
+		// A guarded deletion proves its head through version history. Without
+		// versioning desired Enabled that proof can never exist, so refuse it
+		// terminally before any transient conflict invites a retry.
+		ver, err := readObjectVersioning(ctx, tx, j.BucketID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return j, false, err
+		}
+		if ver.DesiredStatus != "Enabled" {
+			return j, false, ErrObjectDeletionNeedsVersioning
+		}
 		// A worker may retire its saved ID after observing that the source
 		// marker was superseded. The work lock orders that decision with
 		// journal admission, even when an earlier POST is still in flight.
@@ -177,12 +187,6 @@ func (s *PgStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, pol
 	v, e := readObjectVersioning(ctx, tx, j.BucketID)
 	if e != nil && !errors.Is(e, ErrNotFound) {
 		return j, false, e
-	}
-	// A guarded deletion proves its head through version history. Without
-	// versioning desired Enabled that proof can never exist, so refuse it
-	// terminally before any transient conflict invites a retry.
-	if j.ExpectedCurrentVersionID != "" && v.DesiredStatus != "Enabled" {
-		return j, false, ErrObjectDeletionNeedsVersioning
 	}
 	if !immutableDeletion(j) {
 		j.ProviderStatus = v.ObservedStatus

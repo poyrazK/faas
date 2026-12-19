@@ -113,13 +113,15 @@ func validateEmptyMultipartDestination(key string, page objectstorage.ObjectVers
 	}
 	v := page.Items[0]
 	if v.Key == key {
-		// Versions list newest first. The key has no current object when its
-		// latest entry is a delete marker or only noncurrent history remains;
-		// the provider still enforces If-None-Match on completion.
-		if v.ProviderVersionID == "" {
+		// Versions list newest first, so the first entry must be the latest:
+		// anything else is an inconsistent listing, not proof of absence. The
+		// key has no current object only when that latest entry is a delete
+		// marker; older history behind it does not matter.
+		if v.ProviderVersionID == "" || !v.IsLatest ||
+			page.NextKeyMarker != "" && (page.NextKeyMarker != v.Key || page.NextProviderVersionMarker != v.ProviderVersionID) {
 			return objectstorage.ErrUnavailable
 		}
-		if v.IsLatest && !v.DeleteMarker {
+		if !v.DeleteMarker {
 			return objectstorage.ErrPreconditionFailed
 		}
 		return nil

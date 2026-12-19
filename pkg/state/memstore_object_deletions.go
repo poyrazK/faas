@@ -96,6 +96,12 @@ func (m *MemStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, po
 		}
 		return cloneDeletion(old), false, nil
 	}
+	// A guarded deletion proves its head through version history. Without
+	// versioning desired Enabled that proof can never exist, so refuse it
+	// terminally before any transient conflict invites a retry.
+	if j.ExpectedCurrentVersionID != "" && m.objectBucketVersioning[j.BucketID].DesiredStatus != "Enabled" {
+		return j, false, ErrObjectDeletionNeedsVersioning
+	}
 	if _, fenced := m.objectWriteFences[j.BucketID]; fenced {
 		return ObjectDeletion{}, false, ErrObjectBucketWriteFenced
 	}
@@ -120,12 +126,6 @@ func (m *MemStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, po
 	// Only work on this key blocks the deletion (ADR-20261025115958).
 	pending, unsafe, multipart, versions := m.deletionReadinessLocked(b.ID, j.Key)
 	v := m.objectBucketVersioning[b.ID]
-	// A guarded deletion proves its head through version history. Without
-	// versioning desired Enabled that proof can never exist, so refuse it
-	// terminally before any transient conflict invites a retry.
-	if j.ExpectedCurrentVersionID != "" && v.DesiredStatus != "Enabled" {
-		return j, false, ErrObjectDeletionNeedsVersioning
-	}
 	if b.State != "ready" || multipart || !immutableDeletion(j) && unsafe && (versions || v.ObservedStatus != "") {
 		return ObjectDeletion{}, false, ErrConflict
 	}

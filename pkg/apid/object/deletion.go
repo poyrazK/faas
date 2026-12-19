@@ -48,7 +48,7 @@ func (s *Service) CreateObjectDeletion(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	j, e := s.deletionService(b, p).StartRequest(r.Context(), b, input, s.Host.ObjectStorage().Accounting)
-	if e != nil && !deletionAnswersWithReceipt(j) {
+	if e != nil && !(deletionAnswersWithReceipt(j) && deletionMatchesRequest(j, input)) {
 		BucketProblem(w, e)
 		return
 	}
@@ -73,6 +73,15 @@ func deletionStillPending(j state.ObjectDeletion) bool {
 // receipt exactly as a replay of the same request would.
 func deletionAnswersWithReceipt(j state.ObjectDeletion) bool {
 	return deletionStillPending(j) || j.State == "failed" && j.LastErrorCode == "precondition_failed"
+}
+
+// deletionMatchesRequest reports whether a journal returned with an error
+// belongs to this request. A reused deletion ID with a different key,
+// selector or precondition gets the store's conflict, never the other
+// request's receipt.
+func deletionMatchesRequest(j state.ObjectDeletion, req api.ObjectDeletionRequest) bool {
+	return j.ID == req.ID && j.Key == req.Key && j.Selector == req.VersionID &&
+		j.ExpectedCurrentVersionID == req.ExpectedCurrentVersionID && j.Lifecycle == nil
 }
 
 func (s *Service) GetObjectDeletion(w http.ResponseWriter, r *http.Request, acct state.Account) {

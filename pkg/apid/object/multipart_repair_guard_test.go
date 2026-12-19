@@ -46,11 +46,13 @@ func TestMultipartRepairDestinationGuardBeforeDispatch(t *testing.T) {
 		key, expected, current string
 		marker, rejected       bool
 		noncurrent, unlisted   bool
+		unavailable            bool
 	}{
 		{key: "data", current: "competing-version", rejected: true},
 		{key: "marker", current: "delete-marker", marker: true},
 		{key: "empty"},
-		{key: "history", current: "old-version", noncurrent: true},
+		// A non-latest first entry is an inconsistent listing: retry.
+		{key: "history", current: "old-version", noncurrent: true, unavailable: true},
 		{key: "unlisted", unlisted: true, rejected: true},
 		{key: "damaged", expected: "damaged-version", current: "damaged-version"},
 		{key: "newer", expected: "damaged-version", current: "same-etag-different-version", rejected: true},
@@ -133,6 +135,12 @@ func TestMultipartRepairDestinationGuardBeforeDispatch(t *testing.T) {
 				if !errors.Is(dispatchErr, want) || got.CompletionDispatched ||
 					got.State != state.ObjectMultipartAborting || got.CompletionErrorCode != code {
 					t.Fatalf("a competing version did not reject completion before dispatch: %+v, %v", got, dispatchErr)
+				}
+				return
+			}
+			if test.unavailable {
+				if !errors.Is(dispatchErr, objectstorage.ErrUnavailable) || got.CompletionDispatched || got.State == state.ObjectMultipartAborting {
+					t.Fatalf("an inconsistent listing did not defer the repair: %+v, %v", got, dispatchErr)
 				}
 				return
 			}
