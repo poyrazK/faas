@@ -8,7 +8,18 @@
 # timed out at the 5 s default, against 1.4 s (4x its 1000 m time, as the
 # quota predicts) with the preference set to performance. Measured on
 # bhs-2/bhs-3 (Xeon E-2388G, kernel 7.0.0-44) 2026-12-20. Hosts without the
-# EPP knob skip the unit.
+# EPP knob skip the unit. An empty preference removes the unit and writes the
+# kernel default back.
+
+- name: cpu_energy_performance — install the script
+  ansible.builtin.template:
+    src: faas-cpu-energy-performance.sh.j2
+    dest: /usr/local/sbin/faas-cpu-energy-performance
+    owner: root
+    group: root
+    mode: "0755"
+  register: faas_cpu_epp_script
+  when: faas_cpu_energy_performance_preference | length > 0
 
 - name: cpu_energy_performance — install the unit
   ansible.builtin.template:
@@ -24,6 +35,48 @@
   ansible.builtin.systemd_service:
     name: faas-cpu-energy-performance.service
     enabled: true
-    state: "{{ 'restarted' if faas_cpu_epp_unit is changed else 'started' }}"
+    state: "{{ 'restarted' if (faas_cpu_epp_unit is changed or faas_cpu_epp_script is changed) else 'started' }}"
     daemon_reload: "{{ faas_cpu_epp_unit is changed }}"
   when: faas_cpu_energy_performance_preference | length > 0
+
+# --- opt-out: an empty preference undoes an earlier convergence --------------
+
+- name: cpu_energy_performance — look for an installed unit
+  ansible.builtin.stat:
+    path: /etc/systemd/system/faas-cpu-energy-performance.service
+  register: faas_cpu_epp_installed
+  when: faas_cpu_energy_performance_preference | length == 0
+
+- name: cpu_energy_performance — stop and disable the unit
+  ansible.builtin.systemd_service:
+    name: faas-cpu-energy-performance.service
+    enabled: false
+    state: stopped
+  when:
+    - faas_cpu_energy_performance_preference | length == 0
+    - faas_cpu_epp_installed.stat.exists
+
+- name: cpu_energy_performance — write the kernel default back
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/faas-cpu-energy-performance, balance_performance]
+  changed_when: true
+  when:
+    - faas_cpu_energy_performance_preference | length == 0
+    - faas_cpu_epp_installed.stat.exists
+
+- name: cpu_energy_performance — remove the unit and script
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/faas-cpu-energy-performance.service
+    - /usr/local/sbin/faas-cpu-energy-performance
+  register: faas_cpu_epp_removed
+  when: faas_cpu_energy_performance_preference | length == 0
+
+- name: cpu_energy_performance — reload systemd after removing the unit
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when:
+    - faas_cpu_energy_performance_preference | length == 0
+    - faas_cpu_epp_removed is changed

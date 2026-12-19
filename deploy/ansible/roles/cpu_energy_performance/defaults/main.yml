@@ -4,5 +4,6 @@
 # clock between its quota slices; with the kernel default,
 # balance_performance, an idle-looking core drops to 800 MHz and a 250
 # millicore code run needed ~3x the CPU it uses at full clock (prod
-# 2026-12-20: python312 5.2 s -> 1.4 s). Empty leaves the kernel default.
+# 2026-12-20: python312 5.2 s -> 1.4 s). Empty removes the unit and writes
+# balance_performance, the kernel default, back.
 faas_cpu_energy_performance_preference: performance
