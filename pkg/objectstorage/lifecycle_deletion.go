@@ -52,7 +52,7 @@ func (s DeletionService) StartLifecycle(ctx context.Context, b state.ObjectBucke
 		}
 		return s.lifecyclePreflight(ctx, bucket, j, *rule)
 	}
-	return s.start(ctx, b, target.Key, selector, id, binding, p)
+	return s.start(ctx, b, api.ObjectDeletionRequest{ID: id, Key: target.Key, VersionID: selector}, binding, p)
 }
 
 func lifecycleDeletionReceiptID(scan string, target ListedObjectVersion, selector string, decision LifecycleDecision) (string, error) {
