@@ -2874,6 +2874,7 @@ from .first_git_production_stage_scope import FirstGitProductionStageScope
 from .first_git_production_tracking import FirstGitProductionTracking
 from .first_git_production_tracking_status import FirstGitProductionTrackingStatus
 from .first_git_tracking_request import FirstGitTrackingRequest
+from .first_git_workload_candidate import FirstGitWorkloadCandidate
 from .flag_condition import FlagCondition
 from .flag_condition_op import FlagConditionOp
 from .flag_decision import FlagDecision
@@ -11934,6 +11935,7 @@ __all__ = (
     "FirstGitProductionTracking",
     "FirstGitProductionTrackingStatus",
     "FirstGitTrackingRequest",
+    "FirstGitWorkloadCandidate",
     "FlagCondition",
     "FlagConditionOp",
     "FlagDecision",

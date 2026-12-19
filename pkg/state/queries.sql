@@ -34127,3 +34127,41 @@ WITH completed AS (
 )
 SELECT EXISTS (SELECT 1 FROM completed) AS completed,
        EXISTS (SELECT 1 FROM queued) AS webhook_queued;
+
+-- name: InsertProjectEnvironmentCloneValueTransform :exec
+-- ADR-590 amendment 2026-12-18: written once, by the materialization
+-- transaction that changed the app's stage values.
+INSERT INTO project_environment_clone_value_transforms(operation_id,app_id,diff_sha256)
+VALUES(sqlc.arg(operation_id)::uuid,sqlc.arg(app_id)::uuid,sqlc.arg(diff_sha256)::text);
+
+-- name: ReadProjectEnvironmentCloneValueTransforms :many
+SELECT app_id::text AS app_id, diff_sha256
+FROM project_environment_clone_value_transforms
+WHERE operation_id=sqlc.arg(operation_id)::uuid
+ORDER BY app_id;
+
+-- name: InsertProjectEnvironmentCloneMCPKeyFromProduction :execrows
+-- ADR-590 amendment 2026-12-18: the stage's own MCP key, acting as the
+-- production key's subject and modes. Zero rows: the source key is gone.
+INSERT INTO data_api_mcp_environment_keys (app_id,environment_id,sealed_key,subject,read_only,agents_only_listed,updated_at)
+SELECT k.app_id,sqlc.arg(environment_id)::uuid,sqlc.arg(sealed_key)::bytea,k.subject,k.read_only,k.agents_only_listed,now()
+FROM data_api_mcp_keys k JOIN apps a ON a.id=k.app_id
+WHERE k.app_id=sqlc.arg(app_id)::uuid AND a.account_id=sqlc.arg(account_id)::uuid AND a.deleted_at IS NULL;
+
+-- name: InsertProjectEnvironmentCloneMCPKeyFromEnvironment :execrows
+INSERT INTO data_api_mcp_environment_keys (app_id,environment_id,sealed_key,subject,read_only,agents_only_listed,updated_at)
+SELECT k.app_id,sqlc.arg(environment_id)::uuid,sqlc.arg(sealed_key)::bytea,k.subject,k.read_only,k.agents_only_listed,now()
+FROM data_api_mcp_environment_keys k JOIN apps a ON a.id=k.app_id
+WHERE k.app_id=sqlc.arg(app_id)::uuid AND k.environment_id=sqlc.arg(source_environment_id)::uuid
+  AND a.account_id=sqlc.arg(account_id)::uuid AND a.deleted_at IS NULL;
+
+-- name: CopyProjectEnvironmentCloneMCPAgentScopesFromProduction :exec
+INSERT INTO data_api_mcp_environment_agent_scopes (app_id,environment_id,connection_id,name,relations,functions,subject,read_only,created_at,updated_at)
+SELECT s.app_id,sqlc.arg(environment_id)::uuid,s.connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,now(),now()
+FROM data_api_mcp_agent_scopes s WHERE s.app_id=sqlc.arg(app_id)::uuid;
+
+-- name: CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironment :exec
+INSERT INTO data_api_mcp_environment_agent_scopes (app_id,environment_id,connection_id,name,relations,functions,subject,read_only,created_at,updated_at)
+SELECT s.app_id,sqlc.arg(environment_id)::uuid,s.connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,now(),now()
+FROM data_api_mcp_environment_agent_scopes s
+WHERE s.app_id=sqlc.arg(app_id)::uuid AND s.environment_id=sqlc.arg(source_environment_id)::uuid;

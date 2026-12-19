@@ -11628,6 +11628,40 @@ func (q *Queries) CopyDeploymentRuntimeUpgradeTarget(ctx context.Context, db DBT
 	return err
 }
 
+const copyProjectEnvironmentCloneMCPAgentScopesFromEnvironment = `-- name: CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironment :exec
+INSERT INTO data_api_mcp_environment_agent_scopes (app_id,environment_id,connection_id,name,relations,functions,subject,read_only,created_at,updated_at)
+SELECT s.app_id,$1::uuid,s.connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,now(),now()
+FROM data_api_mcp_environment_agent_scopes s
+WHERE s.app_id=$2::uuid AND s.environment_id=$3::uuid
+`
+
+type CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironmentParams struct {
+	EnvironmentID       pgtype.UUID
+	AppID               pgtype.UUID
+	SourceEnvironmentID pgtype.UUID
+}
+
+func (q *Queries) CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironment(ctx context.Context, db DBTX, arg CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironmentParams) error {
+	_, err := db.Exec(ctx, copyProjectEnvironmentCloneMCPAgentScopesFromEnvironment, arg.EnvironmentID, arg.AppID, arg.SourceEnvironmentID)
+	return err
+}
+
+const copyProjectEnvironmentCloneMCPAgentScopesFromProduction = `-- name: CopyProjectEnvironmentCloneMCPAgentScopesFromProduction :exec
+INSERT INTO data_api_mcp_environment_agent_scopes (app_id,environment_id,connection_id,name,relations,functions,subject,read_only,created_at,updated_at)
+SELECT s.app_id,$1::uuid,s.connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,now(),now()
+FROM data_api_mcp_agent_scopes s WHERE s.app_id=$2::uuid
+`
+
+type CopyProjectEnvironmentCloneMCPAgentScopesFromProductionParams struct {
+	EnvironmentID pgtype.UUID
+	AppID         pgtype.UUID
+}
+
+func (q *Queries) CopyProjectEnvironmentCloneMCPAgentScopesFromProduction(ctx context.Context, db DBTX, arg CopyProjectEnvironmentCloneMCPAgentScopesFromProductionParams) error {
+	_, err := db.Exec(ctx, copyProjectEnvironmentCloneMCPAgentScopesFromProduction, arg.EnvironmentID, arg.AppID)
+	return err
+}
+
 const copyProjectEnvironmentSecretReferences = `-- name: CopyProjectEnvironmentSecretReferences :one
 WITH copied AS (
  INSERT INTO app_environment_secret_refs(account_id,project_id,environment_id,app_id,scope,key,secret_name)
@@ -39468,6 +39502,65 @@ func (q *Queries) InsertProjectEnvironmentCloneLayerPin(ctx context.Context, db 
 	return err
 }
 
+const insertProjectEnvironmentCloneMCPKeyFromEnvironment = `-- name: InsertProjectEnvironmentCloneMCPKeyFromEnvironment :execrows
+INSERT INTO data_api_mcp_environment_keys (app_id,environment_id,sealed_key,subject,read_only,agents_only_listed,updated_at)
+SELECT k.app_id,$1::uuid,$2::bytea,k.subject,k.read_only,k.agents_only_listed,now()
+FROM data_api_mcp_environment_keys k JOIN apps a ON a.id=k.app_id
+WHERE k.app_id=$3::uuid AND k.environment_id=$4::uuid
+  AND a.account_id=$5::uuid AND a.deleted_at IS NULL
+`
+
+type InsertProjectEnvironmentCloneMCPKeyFromEnvironmentParams struct {
+	EnvironmentID       pgtype.UUID
+	SealedKey           []byte
+	AppID               pgtype.UUID
+	SourceEnvironmentID pgtype.UUID
+	AccountID           pgtype.UUID
+}
+
+func (q *Queries) InsertProjectEnvironmentCloneMCPKeyFromEnvironment(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneMCPKeyFromEnvironmentParams) (int64, error) {
+	result, err := db.Exec(ctx, insertProjectEnvironmentCloneMCPKeyFromEnvironment,
+		arg.EnvironmentID,
+		arg.SealedKey,
+		arg.AppID,
+		arg.SourceEnvironmentID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertProjectEnvironmentCloneMCPKeyFromProduction = `-- name: InsertProjectEnvironmentCloneMCPKeyFromProduction :execrows
+INSERT INTO data_api_mcp_environment_keys (app_id,environment_id,sealed_key,subject,read_only,agents_only_listed,updated_at)
+SELECT k.app_id,$1::uuid,$2::bytea,k.subject,k.read_only,k.agents_only_listed,now()
+FROM data_api_mcp_keys k JOIN apps a ON a.id=k.app_id
+WHERE k.app_id=$3::uuid AND a.account_id=$4::uuid AND a.deleted_at IS NULL
+`
+
+type InsertProjectEnvironmentCloneMCPKeyFromProductionParams struct {
+	EnvironmentID pgtype.UUID
+	SealedKey     []byte
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+}
+
+// ADR-590 amendment 2026-12-18: the stage's own MCP key, acting as the
+// production key's subject and modes. Zero rows: the source key is gone.
+func (q *Queries) InsertProjectEnvironmentCloneMCPKeyFromProduction(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneMCPKeyFromProductionParams) (int64, error) {
+	result, err := db.Exec(ctx, insertProjectEnvironmentCloneMCPKeyFromProduction,
+		arg.EnvironmentID,
+		arg.SealedKey,
+		arg.AppID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertProjectEnvironmentCloneMaterialization = `-- name: InsertProjectEnvironmentCloneMaterialization :exec
 INSERT INTO project_environment_clone_materializations(operation_id,environment_id,workload_settings) VALUES($1,$2,$3)
 `
@@ -40873,6 +40966,24 @@ type InsertProjectEnvironmentCloneSidecarSignalParams struct {
 
 func (q *Queries) InsertProjectEnvironmentCloneSidecarSignal(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSidecarSignalParams) error {
 	_, err := db.Exec(ctx, insertProjectEnvironmentCloneSidecarSignal, arg.DeploymentID, arg.SidecarName, arg.Signal)
+	return err
+}
+
+const insertProjectEnvironmentCloneValueTransform = `-- name: InsertProjectEnvironmentCloneValueTransform :exec
+INSERT INTO project_environment_clone_value_transforms(operation_id,app_id,diff_sha256)
+VALUES($1::uuid,$2::uuid,$3::text)
+`
+
+type InsertProjectEnvironmentCloneValueTransformParams struct {
+	OperationID pgtype.UUID
+	AppID       pgtype.UUID
+	DiffSha256  string
+}
+
+// ADR-590 amendment 2026-12-18: written once, by the materialization
+// transaction that changed the app's stage values.
+func (q *Queries) InsertProjectEnvironmentCloneValueTransform(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneValueTransformParams) error {
+	_, err := db.Exec(ctx, insertProjectEnvironmentCloneValueTransform, arg.OperationID, arg.AppID, arg.DiffSha256)
 	return err
 }
 
@@ -99719,6 +99830,38 @@ func (q *Queries) ReadProjectEnvironmentCloneValueQuota(ctx context.Context, db 
 			&i.SecretCount,
 			&i.VariableCount,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readProjectEnvironmentCloneValueTransforms = `-- name: ReadProjectEnvironmentCloneValueTransforms :many
+SELECT app_id::text AS app_id, diff_sha256
+FROM project_environment_clone_value_transforms
+WHERE operation_id=$1::uuid
+ORDER BY app_id
+`
+
+type ReadProjectEnvironmentCloneValueTransformsRow struct {
+	AppID      string
+	DiffSha256 string
+}
+
+func (q *Queries) ReadProjectEnvironmentCloneValueTransforms(ctx context.Context, db DBTX, operationID pgtype.UUID) ([]ReadProjectEnvironmentCloneValueTransformsRow, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneValueTransforms, operationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadProjectEnvironmentCloneValueTransformsRow{}
+	for rows.Next() {
+		var i ReadProjectEnvironmentCloneValueTransformsRow
+		if err := rows.Scan(&i.AppID, &i.DiffSha256); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

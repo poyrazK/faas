@@ -13621,6 +13621,235 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+    get:
+      operationId: getAppEnvironmentDataAPIMCP
+      summary: Read whether MCP data tools are on in a stage
+      description: In the stage, whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: In the stage, MCP data tool settings without the key
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPSettingsResponse' }
+        default:
+          description: In the stage, app lookup or settings storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    put:
+      operationId: enableAppEnvironmentDataAPIMCP
+      summary: Turn MCP data tools on in a stage
+      description: |
+        In the stage, hands Gregale the Data API server key stored in the app's slot m, which
+        Gregale seals and sends MCP data tool requests with. `gregale data-api
+        configure NAME --mcp on` makes the key, stores its hash in the app's
+        settings and calls this route. An agent key needs a person's approval
+        (credentials).
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPSettingsRequest' }
+      responses:
+        '200':
+          description: In the stage, MCP data tools are on
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPSettingsResponse' }
+        default:
+          description: In the stage, validation, app lookup, sealing or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      operationId: disableAppEnvironmentDataAPIMCP
+      summary: Turn MCP data tools off in a stage
+      description: In the stage, forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the slot m hash from the app's settings.
+      tags: [managed_postgres]
+      responses:
+        '204':
+          description: In the stage, MCP data tools are off
+        default:
+          description: In the stage, app lookup or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp/read:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+    post:
+      operationId: readAppEnvironmentDataAPIMCP
+      summary: Read data through MCP data tools in a stage
+      description: In the stage, sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPRequest' }
+      responses:
+        '200':
+          description: In the stage, the Data API's answer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPResponse' }
+        default:
+          description: In the stage, validation, disabled tools, unreachable Data API or an answer above 1 MiB
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp/write:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+    post:
+      operationId: writeAppEnvironmentDataAPIMCP
+      summary: Write data through MCP data tools in a stage
+      description: In the stage, sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and data:read, because the answer carries the written rows.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPRequest' }
+      responses:
+        '200':
+          description: In the stage, the Data API's answer to the write
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPResponse' }
+        default:
+          description: In the stage, validation, approval, read-only, disabled tools or unreachable Data API
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp/delete:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+    post:
+      operationId: deleteAppEnvironmentDataAPIMCP
+      summary: Delete rows through MCP data tools in a stage
+      description: In the stage, deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required. An API key needs both deploy:write and data:read, because the answer carries the deleted rows.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPRequest' }
+      responses:
+        '200':
+          description: In the stage, the Data API's answer to the delete
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPResponse' }
+        default:
+          description: In the stage, validation, approval, read-only, disabled tools or unreachable Data API for a delete
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+    get:
+      operationId: listAppEnvironmentDataAPIMCPAgents
+      summary: List per-agent MCP data scopes in a stage
+      description: In the stage, the agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: In the stage, the agents mode and scopes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPAgentsResponse' }
+        default:
+          description: In the stage, app lookup, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z][a-z0-9-]{0,62}$' }
+        description: The agent's name on the stage's Data API.
+    put:
+      operationId: putAppEnvironmentDataAPIMCPAgent
+      summary: Give an agent connection its own MCP data scope in a stage
+      description: |
+        In the stage, adds or replaces the scope named name for one agent connection (the id
+        `gregale mcp connection list` shows; hosted OAuth connections keep it).
+        With neither tables nor functions the agent reaches everything; once
+        either is given both are allowlists. The agent acts as subject and every
+        request carries X-Gregale-Agent, the runtime's gregale_agent claim.
+        Needs deploy:write and MFA; agent credentials are refused with
+        data_api_mcp_agent_credential. At most 20 scopes per Data API.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPAgentScopeRequest' }
+      responses:
+        '200':
+          description: In the stage, the stored scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPAgentScope' }
+        default:
+          description: In the stage, validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    delete:
+      operationId: deleteAppEnvironmentDataAPIMCPAgent
+      summary: Remove an agent's MCP data scope in a stage
+      description: In the stage, the connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
+      tags: [managed_postgres]
+      responses:
+        '204':
+          description: In the stage, the scope is gone
+        default:
+          description: In the stage, unknown agent, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents-mode:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+    put:
+      operationId: setAppEnvironmentDataAPIMCPAgentsMode
+      summary: Let unlisted agents use MCP data tools, or refuse them in a stage
+      description: In the stage, all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DataAPIMCPAgentsModeRequest' }
+      responses:
+        '200':
+          description: In the stage, the new agents mode and the scopes it applies to
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataAPIMCPAgentsResponse' }
+        default:
+          description: In the stage, validation, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/apps/{slug}/data-api/connection-budget:
     parameters:
       - name: slug
@@ -94172,6 +94401,12 @@ components:
       required: true
       schema: { type: integer, minimum: 0 }
       description: Byte offset of this chunk in the staged image archive; it must equal the server's current offset.
+    DataAPIMCPEnvironment:
+      name: environment
+      in: path
+      required: true
+      description: A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+      schema: { type: string, maxLength: 40 }
     StoredWorkflowEnvironment:
       name: environment
       in: query
@@ -117551,6 +117786,7 @@ components:
       required: [app, enabled]
       properties:
         app: { type: string }
+        environment: { type: string, description: The stage environment the settings belong to; absent for production. }
         enabled: { type: boolean }
         subject: { type: string, maxLength: 255, description: JWT subject MCP data tools act as; absent for none. }
         read_only: { type: boolean }
@@ -127985,6 +128221,14 @@ components:
         enabled_at: {type: string, format: date-time}
         release: { $ref: '#/components/schemas/GitHubPushRelease' }
         public_proof: { $ref: '#/components/schemas/PromotionServingVerification' }
+    FirstGitWorkloadCandidate:
+      description: One deployable app directory found in a repository, with its inferred framework and start command.
+      type: object
+      required: [source_root, framework]
+      properties:
+        source_root: { type: string }
+        framework: { type: string }
+        start_command: { type: string }
     FirstGitPreviewOperation:
       description: An exact Git preview operation that a developer or assistant can resume.
       type: object
@@ -166675,6 +166919,10 @@ components:
           type: string
           format: uuid
           description: The running project rollback identified by a project rollback start conflict.
+        workload_candidates:
+          type: array
+          description: Deployable roots found by a first Git deploy plan that needs a source_root. Re-plan with one.
+          items: { $ref: '#/components/schemas/FirstGitWorkloadCandidate' }
         run_budget:
           $ref: '#/components/schemas/RunBudgetRefusal'
         current_sequence: { type: integer, format: int64, minimum: 0, description: 'Observed channel head on realtime_sequence_conflict.' }

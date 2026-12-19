@@ -640,7 +640,7 @@ var cliCommands = []cliCommand{
 		Positionals: []string{"[path]"},
 		Examples:    []string{"gregale start", "gregale start ./my-api", "gregale start https://github.com/acme/api", "gregale start https://github.com/acme/api/pull/42 --source-root api", "gregale --non-interactive --json start ./my-api --name my-api", "gregale --non-interactive --json start --resume RUN_ID --yes"},
 		Flags: []cliFlag{
-			{Name: "source-root", Value: "DIR", Short: "FastAPI directory within the GitHub repository"},
+			{Name: "source-root", Value: "DIR", Short: "App directory within the GitHub repository"},
 			{Name: "name", Value: "SLUG", Short: "review a new app from one unlinked HTTP source directory"},
 			{Name: "resume", Value: "RUN_ID", Short: "continue the reviewed first deploy"},
 			{Name: "yes", Bool: true, Short: "apply the reviewed run or retry its unchanged submission"},
