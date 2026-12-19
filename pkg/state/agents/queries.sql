@@ -4366,11 +4366,11 @@ SELECT count(*) FILTER (WHERE v.deleted_at IS NULL AND v.state <> 'failed')::big
 
 -- name: InsertSandboxToolVersion :one
 INSERT INTO sandbox_tool_versions (id, tool_id, account_id, n, source_session_id, command, description, input_schema,
-  output_schema, examples, timeout_sec, progress)
+  output_schema, examples, timeout_sec, progress, price_millicents)
 VALUES (sqlc.arg(id)::text::uuid, sqlc.arg(tool_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(n)::integer,
   sqlc.arg(source_session_id)::text::uuid, sqlc.arg(command)::text[], sqlc.arg(description)::text,
   sqlc.arg(input_schema)::jsonb, sqlc.narg(output_schema)::jsonb, sqlc.arg(examples)::jsonb, sqlc.arg(timeout_sec)::integer,
-  sqlc.arg(progress)::jsonb)
+  sqlc.arg(progress)::jsonb, sqlc.arg(price_millicents)::bigint)
 RETURNING id::text AS id;
 
 -- name: ListSandboxTools :many
@@ -4389,11 +4389,18 @@ SELECT t.id::text AS id, t.name, t.created_at,
 SELECT v.id::text AS id, v.tool_id::text AS tool_id, v.account_id::text AS account_id, v.n, v.state, v.step,
   v.source_session_id::text AS source_session_id, v.command, v.description, v.input_schema, v.output_schema,
   v.examples, v.timeout_sec, v.progress, coalesce(v.error_code, '')::text AS error_code,
-  coalesce(v.error_message, '')::text AS error_message, v.created_at, v.ready_at
+  coalesce(v.error_message, '')::text AS error_message, v.created_at, v.ready_at, v.price_millicents
  FROM sandbox_tool_versions v
  WHERE v.tool_id=sqlc.arg(tool_id)::text::uuid AND v.deleted_at IS NULL
    AND (sqlc.arg(n)::integer = 0 OR v.n=sqlc.arg(n)::integer)
  ORDER BY v.n DESC LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: SetSandboxToolVersionPrice :one
+-- A version's price for later calls; a call keeps the price it was made at.
+UPDATE sandbox_tool_versions SET price_millicents=sqlc.arg(price_millicents)::bigint, updated_at=now()
+ WHERE tool_id=sqlc.arg(tool_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+   AND n=sqlc.arg(n)::integer AND deleted_at IS NULL
+RETURNING id::text AS id;
 
 -- name: DeleteSandboxTool :one
 -- A deleted tool frees its name. Its versions are deleted with it; the
@@ -4458,9 +4465,10 @@ SELECT id::text AS id FROM sandbox_tool_calls
 -- name: InsertSandboxToolCall :one
 -- A call of a ready, live version; no row when the version is no longer
 -- either.
-INSERT INTO sandbox_tool_calls (account_id, tool_id, version_id, caller_account_id, grant_id, idempotency_key, input)
+INSERT INTO sandbox_tool_calls (account_id, tool_id, version_id, caller_account_id, grant_id, idempotency_key, input,
+  price_millicents)
 SELECT v.account_id, v.tool_id, v.id, sqlc.arg(caller_account_id)::text::uuid, NULLIF(sqlc.arg(grant_id)::text, '')::uuid,
-  NULLIF(sqlc.arg(idempotency_key)::text, ''), sqlc.arg(input)::jsonb
+  NULLIF(sqlc.arg(idempotency_key)::text, ''), sqlc.arg(input)::jsonb, sqlc.arg(price_millicents)::bigint
   FROM sandbox_tool_versions v
  WHERE v.id=sqlc.arg(version_id)::text::uuid AND v.account_id=sqlc.arg(account_id)::text::uuid
    AND v.state='ready' AND v.deleted_at IS NULL
@@ -4474,7 +4482,7 @@ SELECT c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS to
   t.name::text AS tool_name, v.n, c.state, c.input, c.progress, c.output, c.files, c.exit_code,
   coalesce(c.stderr_tail, '')::text AS stderr_tail, coalesce(c.error_code, '')::text AS error_code,
   coalesce(c.error_message, '')::text AS error_message, coalesce(c.idempotency_key, '')::text AS idempotency_key,
-  c.created_at, c.started_at, c.finished_at
+  c.created_at, c.started_at, c.finished_at, c.price_millicents
   FROM sandbox_tool_calls c
   JOIN sandbox_tools t ON t.id=c.tool_id
   JOIN sandbox_tool_versions v ON v.id=c.version_id
@@ -4538,17 +4546,19 @@ UPDATE sandbox_tool_grants SET revoked_at=now()
 
 -- name: InsertSandboxToolGrant :one
 INSERT INTO sandbox_tool_grants (tool_id, account_id, grantee_kind, grantee_id, grantee_label, min_version, max_version,
-  calls_per_day, expires_at)
+  calls_per_day, expires_at, price_millicents)
 VALUES (sqlc.arg(tool_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(grantee_kind)::text,
   sqlc.arg(grantee_id)::text::uuid, sqlc.arg(grantee_label)::text, sqlc.arg(min_version)::int,
-  NULLIF(sqlc.arg(max_version)::int, 0), sqlc.arg(calls_per_day)::int, sqlc.arg(expires_at)::timestamptz)
+  NULLIF(sqlc.arg(max_version)::int, 0), sqlc.arg(calls_per_day)::int, sqlc.arg(expires_at)::timestamptz,
+  NULLIF(sqlc.arg(price_millicents)::bigint, -1))
 RETURNING id::text AS id;
 
 -- name: ListSandboxToolGrants :many
 -- A tool's live grants, newest first.
 SELECT g.id::text AS id, g.tool_id::text AS tool_id, g.account_id::text AS account_id, g.grantee_kind,
   g.grantee_id::text AS grantee_id, g.grantee_label, g.min_version, coalesce(g.max_version, 0)::int AS max_version,
-  g.calls_per_day, g.expires_at, g.created_at, t.name::text AS tool_name
+  g.calls_per_day, g.expires_at, g.created_at, t.name::text AS tool_name,
+  coalesce(g.price_millicents, -1)::bigint AS price_millicents
   FROM sandbox_tool_grants g JOIN sandbox_tools t ON t.id=g.tool_id
  WHERE g.tool_id=sqlc.arg(tool_id)::text::uuid AND g.revoked_at IS NULL
  ORDER BY g.created_at DESC, g.id;
@@ -4564,7 +4574,8 @@ RETURNING id::text AS id;
 -- grantee_ids (an account and the orgs it belongs to).
 SELECT g.id::text AS id, g.tool_id::text AS tool_id, g.account_id::text AS account_id, g.grantee_kind,
   g.grantee_id::text AS grantee_id, g.grantee_label, g.min_version, coalesce(g.max_version, 0)::int AS max_version,
-  g.calls_per_day, g.expires_at, g.created_at, t.name::text AS tool_name
+  g.calls_per_day, g.expires_at, g.created_at, t.name::text AS tool_name,
+  coalesce(g.price_millicents, -1)::bigint AS price_millicents
   FROM sandbox_tool_grants g JOIN sandbox_tools t ON t.id=g.tool_id AND t.deleted_at IS NULL
  WHERE g.grantee_id = ANY(sqlc.arg(grantee_ids)::uuid[]) AND g.revoked_at IS NULL AND g.expires_at > now()
    AND g.account_id <> sqlc.arg(caller_account_id)::text::uuid

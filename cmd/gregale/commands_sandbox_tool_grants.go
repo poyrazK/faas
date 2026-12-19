@@ -14,7 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxToolGrantUsage = "usage: gregale sandbox tool grant <name> --to EMAIL|ORG --calls-per-day N [--min-version N] [--max-version N] [--expires-in-days N]"
+const sandboxToolGrantUsage = "usage: gregale sandbox tool grant <name> --to EMAIL|ORG --calls-per-day N [--min-version N] [--max-version N] [--expires-in-days N] [--price USD]"
 
 // cmdSandboxToolGrant grants a tool to an account (by email) or an org (by
 // slug); the owner pays for the grantee's calls.
@@ -26,6 +26,7 @@ func cmdSandboxToolGrant(args []string) int {
 	minVersion := fs.Int("min-version", 0, "the first version the grantee may call (default 1)")
 	maxVersion := fs.Int("max-version", 0, "the last version the grantee may call (default: every later one)")
 	days := fs.Int("expires-in-days", 0, fmt.Sprintf("how long the grant lasts (default %d)", api.SandboxToolGrantDaysDefault))
+	price := fs.String("price", "", "US dollars this grantee pays per succeeded call, instead of the version's price")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -33,12 +34,21 @@ func cmdSandboxToolGrant(args []string) int {
 		PrintUsage(os.Stderr, sandboxToolGrantUsage, "sandbox-tools")
 		return 1
 	}
+	req := api.GrantSandboxToolRequest{Grantee: *to, MinVersion: *minVersion, MaxVersion: *maxVersion, CallsPerDay: *perDay,
+		ExpiresInDays: *days}
+	if *price != "" {
+		p, err := parseUSDMillicents(*price)
+		if err != nil {
+			printCommandValidation(os.Stderr, "--price: %v\n", err)
+			return 1
+		}
+		req.PriceMillicents = &p
+	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	g, err := client.GrantSandboxTool(context.Background(), positional[0], api.GrantSandboxToolRequest{Grantee: *to,
-		MinVersion: *minVersion, MaxVersion: *maxVersion, CallsPerDay: *perDay, ExpiresInDays: *days})
+	g, err := client.GrantSandboxTool(context.Background(), positional[0], req)
 	if err != nil {
 		return printErr("Could not grant the sandbox tool", err)
 	}
@@ -50,8 +60,12 @@ func cmdSandboxToolGrant(args []string) int {
 }
 
 func printSandboxToolGrant(g api.SandboxToolGrant) {
-	_, _ = fmt.Fprintf(osStdout, "%-36s %-7s %-32s versions %-8s %6d/day  until %s\n", g.ID, g.Grantee.Kind, g.Grantee.Label,
-		sandboxToolGrantRange(g.MinVersion, g.MaxVersion), g.CallsPerDay, g.ExpiresAt.UTC().Format(time.RFC3339))
+	price := "version price"
+	if g.PriceMillicents != nil {
+		price = sandboxToolPrice(*g.PriceMillicents)
+	}
+	_, _ = fmt.Fprintf(osStdout, "%-36s %-7s %-32s versions %-8s %6d/day  until %s  %s\n", g.ID, g.Grantee.Kind, g.Grantee.Label,
+		sandboxToolGrantRange(g.MinVersion, g.MaxVersion), g.CallsPerDay, g.ExpiresAt.UTC().Format(time.RFC3339), price)
 }
 
 func sandboxToolGrantRange(lo, hi int) string {
@@ -130,8 +144,47 @@ func cmdSandboxToolGranted(args []string) int {
 		if t.Version > 0 {
 			latest = fmt.Sprintf("@%d", t.Version)
 		}
-		_, _ = fmt.Fprintf(osStdout, "%-48s %-6s versions %-8s %6d/day  until %s\n", t.Name, latest,
-			sandboxToolGrantRange(t.MinVersion, t.MaxVersion), t.CallsPerDay, t.ExpiresAt.UTC().Format(time.RFC3339))
+		_, _ = fmt.Fprintf(osStdout, "%-48s %-6s versions %-8s %6d/day  until %s  %s\n", t.Name, latest,
+			sandboxToolGrantRange(t.MinVersion, t.MaxVersion), t.CallsPerDay, t.ExpiresAt.UTC().Format(time.RFC3339),
+			sandboxToolPrice(t.PriceMillicents))
 	}
 	return 0
+}
+
+const sandboxToolPriceUsage = "usage: gregale sandbox tool price <name>[@N] <usd>"
+
+// cmdSandboxToolPrice sets a version's per-call price (the newest ready
+// one unless @N) for calls made from now on.
+func cmdSandboxToolPrice(args []string) int {
+	if len(args) != 2 {
+		PrintUsage(os.Stderr, sandboxToolPriceUsage, "sandbox-tools")
+		return 1
+	}
+	name, n, err := sandboxToolRef(args[0])
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
+	price, err := parseUSDMillicents(args[1])
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	v, err := client.SetSandboxToolPrice(context.Background(), name, api.SetSandboxToolPriceRequest{Version: n, PriceMillicents: price})
+	if err != nil {
+		return printErr("Could not set the sandbox tool's price", err)
+	}
+	return printSandboxToolVersion(name, v)
+}
+
+// sandboxToolPrice renders a per-call price.
+func sandboxToolPrice(millicents int64) string {
+	if millicents == 0 {
+		return "free"
+	}
+	return formatMillicents("USD", millicents) + "/call"
 }

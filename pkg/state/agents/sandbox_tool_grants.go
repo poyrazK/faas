@@ -37,8 +37,28 @@ type SandboxToolGrant struct {
 	MinVersion   int
 	MaxVersion   int
 	CallsPerDay  int
-	ExpiresAt    time.Time
-	CreatedAt    time.Time
+	// PriceMillicents, when set, replaces the version's per-call price for
+	// this grantee (USD millicents).
+	PriceMillicents *int64
+	ExpiresAt       time.Time
+	CreatedAt       time.Time
+}
+
+// Price is what the grantee pays per succeeded call of a version priced
+// versionPrice.
+func (g SandboxToolGrant) Price(versionPrice int64) int64 {
+	if g.PriceMillicents != nil {
+		return *g.PriceMillicents
+	}
+	return versionPrice
+}
+
+// grantPrice reads a grant row's price column, -1 for none.
+func grantPrice(v int64) *int64 {
+	if v < 0 {
+		return nil
+	}
+	return &v
 }
 
 // Covers reports whether the grant lets a call run version n at now.
@@ -77,7 +97,7 @@ func (s *Store) GrantSandboxTool(ctx context.Context, a SandboxToolGrantCreate) 
 		id, err = s.q.InsertSandboxToolGrant(ctx, tx, sqlc.InsertSandboxToolGrantParams{ToolID: a.ToolID, AccountID: a.AccountID,
 			GranteeKind: a.GranteeKind, GranteeID: a.GranteeID, GranteeLabel: a.GranteeLabel,
 			MinVersion: int32(a.MinVersion), MaxVersion: int32(a.MaxVersion), CallsPerDay: int32(a.CallsPerDay), //nolint:gosec // G115: bounded by the API.
-			ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}})
+			ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, PriceMillicents: priceArg(a.PriceMillicents)})
 		if err != nil {
 			return fmt.Errorf("insert tool grant: %w", err)
 		}
@@ -112,7 +132,8 @@ func (s *Store) SandboxToolGrants(ctx context.Context, toolID string) ([]Sandbox
 		out = append(out, SandboxToolGrant{ID: r.ID, ToolID: r.ToolID, ToolName: r.ToolName, AccountID: r.AccountID,
 			GranteeKind: r.GranteeKind, GranteeID: r.GranteeID, GranteeLabel: r.GranteeLabel, MinVersion: int(r.MinVersion),
 			MaxVersion: int(r.MaxVersion), CallsPerDay: int(r.CallsPerDay), ExpiresAt: r.ExpiresAt.Time.UTC(),
-			CreatedAt: r.CreatedAt.Time.UTC()})
+			PriceMillicents: grantPrice(r.PriceMillicents),
+			CreatedAt:       r.CreatedAt.Time.UTC()})
 	}
 	return out, nil
 }
@@ -152,7 +173,16 @@ func (s *Store) GrantedSandboxTools(ctx context.Context, callerID string, orgIDs
 		out = append(out, SandboxToolGrant{ID: r.ID, ToolID: r.ToolID, ToolName: r.ToolName, AccountID: r.AccountID,
 			GranteeKind: r.GranteeKind, GranteeID: r.GranteeID, GranteeLabel: r.GranteeLabel, MinVersion: int(r.MinVersion),
 			MaxVersion: int(r.MaxVersion), CallsPerDay: int(r.CallsPerDay), ExpiresAt: r.ExpiresAt.Time.UTC(),
-			CreatedAt: r.CreatedAt.Time.UTC()})
+			PriceMillicents: grantPrice(r.PriceMillicents),
+			CreatedAt:       r.CreatedAt.Time.UTC()})
 	}
 	return out, nil
+}
+
+// priceArg is a grant price for InsertSandboxToolGrant: -1 for none.
+func priceArg(p *int64) int64 {
+	if p == nil {
+		return -1
+	}
+	return *p
 }

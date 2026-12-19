@@ -98,6 +98,8 @@ func (h *Handler) toolCallCreate(ctx context.Context, store ToolStore, acct stat
 			return toolCall{}, prob
 		}
 		out.version, out.payer, out.GrantID, out.GrantCallsPerDay = v, owner, grant.ID, grant.CallsPerDay
+		// The price is agreed now: a later price change leaves this call's.
+		out.PriceMillicents = grant.Price(v.PriceMillicents)
 	}
 	idx := out.payer.Plan.PlanIndex()
 	if api.SandboxToolCallsActiveMax[idx] == 0 {
@@ -266,7 +268,8 @@ func toolCallProblem(h *Handler, acct state.Account, id string, err error) *api.
 
 func toolCallView(c agentstore.SandboxToolCall) api.SandboxToolCall {
 	out := api.SandboxToolCall{ID: c.ID, Tool: c.ToolName, Version: c.N, State: c.State, Output: c.Output, ExitCode: c.ExitCode,
-		StderrTail: c.StderrTail, CreatedAt: c.CreatedAt, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt}
+		StderrTail: c.StderrTail, CreatedAt: c.CreatedAt, StartedAt: c.StartedAt, FinishedAt: c.FinishedAt,
+		PriceMillicents: c.PriceMillicents, Charged: toolCallCharged(c)}
 	if c.ErrorCode != "" {
 		out.Error = &api.SandboxToolError{Code: c.ErrorCode, Message: c.ErrorMessage}
 	}

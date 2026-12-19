@@ -31,6 +31,13 @@ func (c *Client) GetSandboxToolVersion(ctx context.Context, name string, n int) 
 	return out, c.do(ctx, "GET", "/v1/sandbox-tools/"+url.PathEscape(name)+"/versions/"+strconv.Itoa(n), nil, &out)
 }
 
+// SetSandboxToolPrice sets a version's per-call price for calls made from
+// now on (req.Version 0: the newest ready one).
+func (c *Client) SetSandboxToolPrice(ctx context.Context, name string, req SetSandboxToolPriceRequest) (SandboxToolVersion, error) {
+	var out SandboxToolVersion
+	return out, c.do(ctx, "PUT", "/v1/sandbox-tools/"+url.PathEscape(name)+"/price", req, &out)
+}
+
 // DeleteSandboxTool deletes a tool and all its versions.
 func (c *Client) DeleteSandboxTool(ctx context.Context, name string) error {
 	return c.do(ctx, "DELETE", "/v1/sandbox-tools/"+url.PathEscape(name), nil, nil)

@@ -33,7 +33,7 @@ func (s *toolStore) CreateSandboxToolCall(_ context.Context, a agentstore.Sandbo
 	c := &agentstore.SandboxToolCall{ID: s.nextID("call"), AccountID: a.AccountID, CallerAccountID: a.CallerAccountID,
 		GrantID: a.GrantID, ToolID: s.version.ToolID, VersionID: a.VersionID,
 		ToolName: s.version.ToolName, N: s.version.N, State: api.SandboxToolCallQueued, Input: a.Input,
-		IdempotencyKey: a.IdempotencyKey, CreatedAt: s.version.CreatedAt}
+		IdempotencyKey: a.IdempotencyKey, CreatedAt: s.version.CreatedAt, PriceMillicents: a.PriceMillicents}
 	s.calls = append(s.calls, c)
 	return *c, true, nil
 }

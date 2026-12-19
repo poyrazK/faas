@@ -13664,6 +13664,11 @@ var (
 	// before granted ones. Others are still called through
 	// gregale_call_sandbox_tool.
 	SandboxToolMCPListedMax = 50
+	// SandboxToolPriceMaxMillicents bounds the per-call price a publisher
+	// sets on a version or a grant (ADR-20261218142233 §9): US$100 in USD
+	// millicents (100,000 per dollar). Another account owes it per
+	// succeeded call, on the owner's monthly statement for that grantee.
+	SandboxToolPriceMaxMillicents int64 = 10_000_000
 	// A session started from a checkpoint prefers, after the capture's
 	// node, the SandboxCheckpointWarmNodesMax nodes that most recently
 	// started sessions from it within SandboxCheckpointWarmWindowSec: their

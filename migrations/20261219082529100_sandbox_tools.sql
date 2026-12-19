@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS sandbox_tool_versions (
  output_schema jsonb,
  examples jsonb NOT NULL,
  timeout_sec integer NOT NULL CHECK (timeout_sec > 0),
+ -- What another account pays the owner per succeeded call, in USD
+ -- millicents; 0 is free. A grant can override it.
+ price_millicents bigint NOT NULL DEFAULT 0 CHECK (price_millicents >= 0),
  -- The pipeline's durable progress: the sessions and checkpoints it made,
  -- the example it is on, each example's outcome.
  progress jsonb NOT NULL DEFAULT '{}',
@@ -66,6 +69,11 @@ CREATE TABLE IF NOT EXISTS sandbox_tool_calls (
  -- through grant_id. The call runs in, and is billed to, the owner.
  caller_account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
  grant_id uuid,
+ -- The per-call price agreed when the call was made (USD millicents):
+ -- the grant's or the version's, 0 for the owner's own calls. Only a
+ -- succeeded call is charged it.
+ price_millicents bigint NOT NULL DEFAULT 0 CHECK (price_millicents >= 0),
+ CHECK (grant_id IS NOT NULL OR price_millicents = 0),
  idempotency_key text CHECK (idempotency_key IS NULL OR char_length(idempotency_key) BETWEEN 1 AND 255),
  -- queued: no session yet; running: its session started; succeeded: the
  -- command exited 0 with a valid result; failed: error_code says why
@@ -114,6 +122,9 @@ CREATE TABLE IF NOT EXISTS sandbox_tool_grants (
  min_version integer NOT NULL DEFAULT 1 CHECK (min_version > 0),
  max_version integer CHECK (max_version IS NULL OR max_version >= min_version),
  calls_per_day integer NOT NULL CHECK (calls_per_day > 0),
+ -- A price for this grantee only (USD millicents per succeeded call);
+ -- NULL means the version's price.
+ price_millicents bigint CHECK (price_millicents IS NULL OR price_millicents >= 0),
  expires_at timestamptz NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
  revoked_at timestamptz

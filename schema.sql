@@ -76488,6 +76488,7 @@ CREATE TABLE public.sandbox_tool_calls (
     version_id uuid NOT NULL,
     caller_account_id uuid NOT NULL,
     grant_id uuid,
+    price_millicents bigint DEFAULT 0 NOT NULL,
     idempotency_key text,
     state text DEFAULT 'queued'::text NOT NULL,
     input jsonb NOT NULL,
@@ -76505,12 +76506,14 @@ CREATE TABLE public.sandbox_tool_calls (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     started_at timestamp with time zone,
     finished_at timestamp with time zone,
-    CONSTRAINT sandbox_tool_calls_check CHECK (((state <> 'failed'::text) OR (error_code IS NOT NULL))),
-    CONSTRAINT sandbox_tool_calls_check1 CHECK (((state <> 'succeeded'::text) OR (output IS NOT NULL))),
-    CONSTRAINT sandbox_tool_calls_check2 CHECK (((state = ANY (ARRAY['succeeded'::text, 'failed'::text])) = (finished_at IS NOT NULL))),
+    CONSTRAINT sandbox_tool_calls_check CHECK (((grant_id IS NOT NULL) OR (price_millicents = 0))),
+    CONSTRAINT sandbox_tool_calls_check1 CHECK (((state <> 'failed'::text) OR (error_code IS NOT NULL))),
+    CONSTRAINT sandbox_tool_calls_check2 CHECK (((state <> 'succeeded'::text) OR (output IS NOT NULL))),
+    CONSTRAINT sandbox_tool_calls_check3 CHECK (((state = ANY (ARRAY['succeeded'::text, 'failed'::text])) = (finished_at IS NOT NULL))),
     CONSTRAINT sandbox_tool_calls_error_code_check CHECK (((error_code IS NULL) OR ((char_length(error_code) >= 1) AND (char_length(error_code) <= 64)))),
     CONSTRAINT sandbox_tool_calls_error_message_check CHECK (((error_message IS NULL) OR (char_length(error_message) <= 4096))),
     CONSTRAINT sandbox_tool_calls_idempotency_key_check CHECK (((idempotency_key IS NULL) OR ((char_length(idempotency_key) >= 1) AND (char_length(idempotency_key) <= 255)))),
+    CONSTRAINT sandbox_tool_calls_price_millicents_check CHECK ((price_millicents >= 0)),
     CONSTRAINT sandbox_tool_calls_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text]))),
     CONSTRAINT sandbox_tool_calls_stderr_tail_check CHECK (((stderr_tail IS NULL) OR (octet_length(stderr_tail) <= 4096)))
 );
@@ -76537,6 +76540,7 @@ CREATE TABLE public.sandbox_tool_grants (
     min_version integer DEFAULT 1 NOT NULL,
     max_version integer,
     calls_per_day integer NOT NULL,
+    price_millicents bigint,
     expires_at timestamp with time zone NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     revoked_at timestamp with time zone,
@@ -76544,7 +76548,8 @@ CREATE TABLE public.sandbox_tool_grants (
     CONSTRAINT sandbox_tool_grants_check CHECK (((max_version IS NULL) OR (max_version >= min_version))),
     CONSTRAINT sandbox_tool_grants_grantee_kind_check CHECK ((grantee_kind = ANY (ARRAY['account'::text, 'org'::text]))),
     CONSTRAINT sandbox_tool_grants_grantee_label_check CHECK (((char_length(grantee_label) >= 1) AND (char_length(grantee_label) <= 320))),
-    CONSTRAINT sandbox_tool_grants_min_version_check CHECK ((min_version > 0))
+    CONSTRAINT sandbox_tool_grants_min_version_check CHECK ((min_version > 0)),
+    CONSTRAINT sandbox_tool_grants_price_millicents_check CHECK (((price_millicents IS NULL) OR (price_millicents >= 0)))
 );
 
 
@@ -76573,6 +76578,7 @@ CREATE TABLE public.sandbox_tool_versions (
     output_schema jsonb,
     examples jsonb NOT NULL,
     timeout_sec integer NOT NULL,
+    price_millicents bigint DEFAULT 0 NOT NULL,
     progress jsonb DEFAULT '{}'::jsonb NOT NULL,
     error_code text,
     error_message text,
@@ -76590,6 +76596,7 @@ CREATE TABLE public.sandbox_tool_versions (
     CONSTRAINT sandbox_tool_versions_error_code_check CHECK (((error_code IS NULL) OR ((char_length(error_code) >= 1) AND (char_length(error_code) <= 64)))),
     CONSTRAINT sandbox_tool_versions_error_message_check CHECK (((error_message IS NULL) OR (char_length(error_message) <= 4096))),
     CONSTRAINT sandbox_tool_versions_n_check CHECK ((n > 0)),
+    CONSTRAINT sandbox_tool_versions_price_millicents_check CHECK ((price_millicents >= 0)),
     CONSTRAINT sandbox_tool_versions_state_check CHECK ((state = ANY (ARRAY['publishing'::text, 'ready'::text, 'failed'::text]))),
     CONSTRAINT sandbox_tool_versions_step_check CHECK ((step = ANY (ARRAY['source_checkpoint'::text, 'clean_boot'::text, 'ready_checkpoint'::text, 'examples'::text, 'cleanup'::text, 'done'::text]))),
     CONSTRAINT sandbox_tool_versions_timeout_sec_check CHECK ((timeout_sec > 0))
@@ -112001,6 +112008,13 @@ CREATE INDEX sandbox_sessions_account_created_idx ON public.sandbox_sessions USI
 --
 
 CREATE INDEX sandbox_sessions_browser_profile_idx ON public.sandbox_sessions USING btree (browser_profile_id) WHERE (browser_profile_id IS NOT NULL);
+
+
+--
+-- Name: sandbox_sessions_checkpoint_recent; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_checkpoint_recent ON public.sandbox_sessions USING btree (checkpoint_id, created_at DESC) WHERE ((checkpoint_id IS NOT NULL) AND (node_id IS NOT NULL));
 
 
 --

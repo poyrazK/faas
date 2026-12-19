@@ -20820,6 +20820,7 @@ type SandboxToolCall struct {
 	VersionID       pgtype.UUID
 	CallerAccountID pgtype.UUID
 	GrantID         pgtype.UUID
+	PriceMillicents int64
 	IdempotencyKey  pgtype.Text
 	State           string
 	Input           []byte
@@ -20841,18 +20842,19 @@ type SandboxToolCall struct {
 
 // ADR-20261218142233 §7: an owner's grant of one tool to another account or an org, with a version range, a daily call cap and an expiry.
 type SandboxToolGrant struct {
-	ID           pgtype.UUID
-	ToolID       pgtype.UUID
-	AccountID    pgtype.UUID
-	GranteeKind  string
-	GranteeID    pgtype.UUID
-	GranteeLabel string
-	MinVersion   int32
-	MaxVersion   pgtype.Int4
-	CallsPerDay  int32
-	ExpiresAt    pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	RevokedAt    pgtype.Timestamptz
+	ID              pgtype.UUID
+	ToolID          pgtype.UUID
+	AccountID       pgtype.UUID
+	GranteeKind     string
+	GranteeID       pgtype.UUID
+	GranteeLabel    string
+	MinVersion      int32
+	MaxVersion      pgtype.Int4
+	CallsPerDay     int32
+	PriceMillicents pgtype.Int8
+	ExpiresAt       pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	RevokedAt       pgtype.Timestamptz
 }
 
 // ADR-20261218142233 §1, §4: one immutable tool version and its publish pipeline.
@@ -20870,6 +20872,7 @@ type SandboxToolVersion struct {
 	OutputSchema    []byte
 	Examples        []byte
 	TimeoutSec      int32
+	PriceMillicents int64
 	Progress        []byte
 	ErrorCode       pgtype.Text
 	ErrorMessage    pgtype.Text

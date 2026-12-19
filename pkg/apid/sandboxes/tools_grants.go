@@ -89,7 +89,7 @@ func (h *Handler) GrantTool(w http.ResponseWriter, r *http.Request, acct state.A
 		days = api.SandboxToolGrantDaysDefault
 	}
 	g.ToolID, g.AccountID, g.MinVersion, g.MaxVersion, g.CallsPerDay = tool.ID, acct.ID, max(body.MinVersion, 1), body.MaxVersion, body.CallsPerDay
-	g.ExpiresAt = h.now().Add(time.Duration(days) * 24 * time.Hour)
+	g.ExpiresAt, g.PriceMillicents = h.now().Add(time.Duration(days)*24*time.Hour), body.PriceMillicents
 	out, err := gs.GrantSandboxTool(r.Context(), agentstore.SandboxToolGrantCreate{SandboxToolGrant: g, GrantsMax: api.SandboxToolGrantsMax[idx]})
 	if err != nil {
 		api.WriteProblem(w, h.toolProblem(acct, "sandbox.tool.grant", name, err))
@@ -109,6 +109,8 @@ func grantRequestProblem(body api.GrantSandboxToolRequest) *api.Problem {
 		return api.ErrValidation(fmt.Sprintf("calls_per_day must be 1 to %d: the owner pays for every call", api.SandboxToolGrantCallsPerDayMax))
 	case body.ExpiresInDays < 0 || body.ExpiresInDays > api.SandboxToolGrantDaysMax:
 		return api.ErrValidation(fmt.Sprintf("expires_in_days must be 1 to %d", api.SandboxToolGrantDaysMax))
+	case body.PriceMillicents != nil:
+		return toolPriceProblem(*body.PriceMillicents)
 	}
 	return nil
 }
@@ -217,6 +219,7 @@ func (h *Handler) ListGrantedTools(w http.ResponseWriter, r *http.Request, acct 
 			MinVersion: g.MinVersion, MaxVersion: g.MaxVersion, CallsPerDay: g.CallsPerDay, ExpiresAt: g.ExpiresAt}
 		if v, ok := h.grantedVersion(r.Context(), store, g, 0); ok {
 			t.Version, t.Description, t.InputSchema, t.OutputSchema = v.N, v.Description, v.InputSchema, v.OutputSchema
+			t.PriceMillicents = g.Price(v.PriceMillicents)
 		}
 		out.Tools = append(out.Tools, t)
 	}
@@ -346,7 +349,8 @@ func grantRange(g agentstore.SandboxToolGrant) string {
 
 func grantView(g agentstore.SandboxToolGrant) api.SandboxToolGrant {
 	return api.SandboxToolGrant{ID: g.ID, Tool: g.ToolName, Grantee: api.SandboxToolGrantee{Kind: g.GranteeKind, Label: g.GranteeLabel},
-		MinVersion: g.MinVersion, MaxVersion: g.MaxVersion, CallsPerDay: g.CallsPerDay, ExpiresAt: g.ExpiresAt, CreatedAt: g.CreatedAt}
+		MinVersion: g.MinVersion, MaxVersion: g.MaxVersion, CallsPerDay: g.CallsPerDay, PriceMillicents: g.PriceMillicents,
+		ExpiresAt: g.ExpiresAt, CreatedAt: g.CreatedAt}
 }
 
 func (h *Handler) auditGrant(ctx context.Context, action, accountID, name string, g agentstore.SandboxToolGrant) {
@@ -357,6 +361,9 @@ func (h *Handler) auditGrant(ctx context.Context, action, accountID, name string
 	if g.GranteeKind != "" {
 		fields["grantee_kind"], fields["grantee"], fields["calls_per_day"] = g.GranteeKind, g.GranteeLabel, g.CallsPerDay
 		fields["min_version"], fields["max_version"], fields["expires_at"] = g.MinVersion, g.MaxVersion, g.ExpiresAt
+		if g.PriceMillicents != nil {
+			fields["price_millicents"] = *g.PriceMillicents
+		}
 	}
 	h.Audit(ctx, action, accountID, fields)
 }

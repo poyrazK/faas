@@ -31,6 +31,7 @@ type ToolStore interface {
 	SandboxTools(ctx context.Context, accountID, name string) ([]agentstore.SandboxTool, error)
 	SandboxToolVersions(ctx context.Context, toolID string, n int) ([]agentstore.SandboxToolVersion, error)
 	DeleteSandboxTool(ctx context.Context, accountID, name string) error
+	SetSandboxToolVersionPrice(ctx context.Context, accountID, toolID string, n int, priceMillicents int64) error
 	ClaimSandboxToolVersion(ctx context.Context) (agentstore.SandboxToolVersion, error)
 	SaveSandboxToolVersion(ctx context.Context, v agentstore.SandboxToolVersion, delay time.Duration, release bool) error
 	ToolSandboxCheckpoint(ctx context.Context, accountID, toolVersionID, ref string) (agentstore.SandboxCheckpoint, error)
@@ -87,6 +88,10 @@ func (h *Handler) PublishTool(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, toolInvalid(err))
 		return
 	}
+	if prob := toolPriceProblem(body.PriceMillicents); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
 	if prob := toolSafetyProblem(body); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -105,7 +110,7 @@ func (h *Handler) PublishTool(w http.ResponseWriter, r *http.Request, acct state
 	tool, v, err := store.PublishSandboxTool(r.Context(), agentstore.SandboxToolPublish{AccountID: acct.ID, Name: body.Name,
 		SessionID: sb.ID, Command: pub.Command, Description: body.Description, InputSchema: body.InputSchema,
 		OutputSchema: nullableSchema(body.OutputSchema), Examples: body.Examples, TimeoutSec: pub.TimeoutSec,
-		ToolsMax: api.SandboxToolsMax[idx], VersionsMax: api.SandboxToolVersionsMax[idx]})
+		PriceMillicents: body.PriceMillicents, ToolsMax: api.SandboxToolsMax[idx], VersionsMax: api.SandboxToolVersionsMax[idx]})
 	if err != nil {
 		api.WriteProblem(w, h.toolProblem(acct, "sandbox.tool.publish", body.Name, err))
 		return
@@ -264,7 +269,7 @@ func toolView(t agentstore.SandboxTool, versions []agentstore.SandboxToolVersion
 func toolVersionView(v agentstore.SandboxToolVersion) api.SandboxToolVersion {
 	out := api.SandboxToolVersion{N: v.N, State: v.State, Command: v.Command, Description: v.Description,
 		InputSchema: v.InputSchema, OutputSchema: v.OutputSchema, Examples: v.Examples, TimeoutSec: v.TimeoutSec,
-		SourceID: v.SourceSessionID, Results: v.Progress.Results, CreatedAt: v.CreatedAt, ReadyAt: v.ReadyAt}
+		PriceMillicents: v.PriceMillicents, SourceID: v.SourceSessionID, Results: v.Progress.Results, CreatedAt: v.CreatedAt, ReadyAt: v.ReadyAt}
 	if v.State == api.SandboxToolPublishing {
 		out.Step = v.Step
 	}

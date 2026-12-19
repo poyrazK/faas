@@ -84,6 +84,16 @@ func (s *toolStore) SandboxToolVersions(_ context.Context, _ string, n int) ([]a
 
 func (s *toolStore) DeleteSandboxTool(context.Context, string, string) error { return nil }
 
+func (s *toolStore) SetSandboxToolVersionPrice(_ context.Context, _, _ string, n int, price int64) error {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	if s.version == nil || s.version.N != n {
+		return agentstore.ErrNotFound
+	}
+	s.version.PriceMillicents = price
+	return nil
+}
+
 func (s *toolStore) ClaimSandboxToolVersion(context.Context) (agentstore.SandboxToolVersion, error) {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()

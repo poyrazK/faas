@@ -40,6 +40,9 @@ type SandboxToolCall struct {
 	VersionID       string
 	ToolName        string
 	N               int
+	// PriceMillicents is the per-call price agreed when the call was made
+	// (USD millicents); the caller owes it only for a succeeded call.
+	PriceMillicents int64
 	State           string
 	Input           json.RawMessage
 	Run             SandboxToolRun
@@ -79,7 +82,10 @@ type SandboxToolCallCreate struct {
 	VersionID        string
 	Input            json.RawMessage
 	IdempotencyKey   string
-	ActiveMax        int
+	// PriceMillicents is the agreed price: the grant's or the version's,
+	// 0 for the owner's own calls.
+	PriceMillicents int64
+	ActiveMax       int
 }
 
 // CreateSandboxToolCall records a queued call, or returns the call a
@@ -120,7 +126,8 @@ func (s *Store) CreateSandboxToolCall(ctx context.Context, a SandboxToolCallCrea
 			}
 		}
 		id, err = s.q.InsertSandboxToolCall(ctx, tx, sqlc.InsertSandboxToolCallParams{CallerAccountID: a.CallerAccountID,
-			GrantID: a.GrantID, IdempotencyKey: a.IdempotencyKey, Input: a.Input, VersionID: a.VersionID, AccountID: a.AccountID})
+			GrantID: a.GrantID, IdempotencyKey: a.IdempotencyKey, Input: a.Input, VersionID: a.VersionID, AccountID: a.AccountID,
+			PriceMillicents: a.PriceMillicents})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -152,7 +159,7 @@ func (s *Store) SandboxToolCall(ctx context.Context, accountID, id string) (Sand
 	c := SandboxToolCall{ID: r.ID, AccountID: r.AccountID, CallerAccountID: r.CallerAccountID, GrantID: r.GrantID, ToolID: r.ToolID,
 		VersionID: r.VersionID, ToolName: r.ToolName, N: int(r.N), State: r.State, Input: r.Input, Output: r.Output, Files: r.Files, ExitCode: int4Ptr(r.ExitCode), StderrTail: r.StderrTail,
 		ErrorCode: r.ErrorCode, ErrorMessage: r.ErrorMessage, IdempotencyKey: r.IdempotencyKey, CreatedAt: r.CreatedAt.Time.UTC(),
-		StartedAt: optTime(r.StartedAt), FinishedAt: optTime(r.FinishedAt)}
+		StartedAt: optTime(r.StartedAt), FinishedAt: optTime(r.FinishedAt), PriceMillicents: r.PriceMillicents}
 	if err := json.Unmarshal(r.Progress, &c.Run); err != nil {
 		return SandboxToolCall{}, fmt.Errorf("decode tool call progress: %w", err)
 	}

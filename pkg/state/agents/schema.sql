@@ -453,6 +453,7 @@ CREATE TABLE sandbox_tool_versions (
  output_schema jsonb,
  examples jsonb NOT NULL,
  timeout_sec integer NOT NULL,
+ price_millicents bigint NOT NULL,
  progress jsonb NOT NULL DEFAULT '{}',
  error_code text,
  error_message text,
@@ -472,6 +473,7 @@ CREATE TABLE sandbox_tool_calls (
  version_id uuid NOT NULL,
  caller_account_id uuid NOT NULL,
  grant_id uuid,
+ price_millicents bigint NOT NULL,
  idempotency_key text,
  state text NOT NULL DEFAULT 'queued',
  input jsonb NOT NULL,
@@ -502,6 +504,7 @@ CREATE TABLE sandbox_tool_grants (
  min_version integer NOT NULL DEFAULT 1,
  max_version integer,
  calls_per_day integer NOT NULL,
+ price_millicents bigint,
  expires_at timestamptz NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now(),
  revoked_at timestamptz

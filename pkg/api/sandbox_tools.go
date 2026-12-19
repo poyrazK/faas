@@ -95,6 +95,9 @@ type PublishSandboxToolRequest struct {
 	OutputSchema json.RawMessage      `json:"output_schema,omitempty"`
 	Examples     []SandboxToolExample `json:"examples"`
 	TimeoutSec   int                  `json:"timeout_sec,omitempty"`
+	// PriceMillicents is what another account pays the owner per
+	// succeeded call, in USD millicents (100,000 per dollar); 0 is free.
+	PriceMillicents int64 `json:"price_millicents,omitempty"`
 }
 
 // SandboxToolExampleResult is one example's outcome at publish.
@@ -110,20 +113,22 @@ type SandboxToolExampleResult struct {
 
 // SandboxToolVersion is one version of a sandbox tool.
 type SandboxToolVersion struct {
-	N            int                        `json:"n"`
-	State        string                     `json:"state"`
-	Step         string                     `json:"step,omitempty"`
-	Command      []string                   `json:"command"`
-	Description  string                     `json:"description"`
-	InputSchema  json.RawMessage            `json:"input_schema"`
-	OutputSchema json.RawMessage            `json:"output_schema,omitempty"`
-	Examples     []SandboxToolExample       `json:"examples"`
-	TimeoutSec   int                        `json:"timeout_sec"`
-	SourceID     string                     `json:"source_sandbox_id"`
-	Results      []SandboxToolExampleResult `json:"example_results,omitempty"`
-	Error        *SandboxToolError          `json:"error,omitempty"`
-	CreatedAt    time.Time                  `json:"created_at"`
-	ReadyAt      *time.Time                 `json:"ready_at,omitempty"`
+	N            int                  `json:"n"`
+	State        string               `json:"state"`
+	Step         string               `json:"step,omitempty"`
+	Command      []string             `json:"command"`
+	Description  string               `json:"description"`
+	InputSchema  json.RawMessage      `json:"input_schema"`
+	OutputSchema json.RawMessage      `json:"output_schema,omitempty"`
+	Examples     []SandboxToolExample `json:"examples"`
+	TimeoutSec   int                  `json:"timeout_sec"`
+	// PriceMillicents is the version's per-call price (USD millicents).
+	PriceMillicents int64                      `json:"price_millicents"`
+	SourceID        string                     `json:"source_sandbox_id"`
+	Results         []SandboxToolExampleResult `json:"example_results,omitempty"`
+	Error           *SandboxToolError          `json:"error,omitempty"`
+	CreatedAt       time.Time                  `json:"created_at"`
+	ReadyAt         *time.Time                 `json:"ready_at,omitempty"`
 }
 
 // SandboxToolError says why a version failed.
@@ -202,6 +207,11 @@ type SandboxToolCall struct {
 	StartedAt  *time.Time            `json:"started_at,omitempty"`
 	FinishedAt *time.Time            `json:"finished_at,omitempty"`
 	DurationMS int64                 `json:"duration_ms,omitempty"`
+	// PriceMillicents is the per-call price agreed when a grantee made the
+	// call (USD millicents); Charged says the grantee owes it, which only
+	// a succeeded call does.
+	PriceMillicents int64 `json:"price_millicents,omitempty"`
+	Charged         bool  `json:"charged,omitempty"`
 }
 
 // Done reports a call that will not change again.
@@ -239,6 +249,17 @@ type GrantSandboxToolRequest struct {
 	MaxVersion    int    `json:"max_version,omitempty"`
 	CallsPerDay   int    `json:"calls_per_day"`
 	ExpiresInDays int    `json:"expires_in_days,omitempty"`
+	// PriceMillicents, when set, replaces the version's per-call price for
+	// this grantee (USD millicents; 0 makes the grantee's calls free).
+	PriceMillicents *int64 `json:"price_millicents,omitempty"`
+}
+
+// SetSandboxToolPriceRequest is PUT /v1/sandbox-tools/{name}/price: set
+// Version's (0: the newest ready one) per-call price for calls made from
+// now on. A call keeps the price it was made at.
+type SetSandboxToolPriceRequest struct {
+	Version         int   `json:"version,omitempty"`
+	PriceMillicents int64 `json:"price_millicents"`
 }
 
 // SandboxToolGrantee is who a grant names.
@@ -255,8 +276,11 @@ type SandboxToolGrant struct {
 	MinVersion  int                `json:"min_version"`
 	MaxVersion  int                `json:"max_version,omitempty"`
 	CallsPerDay int                `json:"calls_per_day"`
-	ExpiresAt   time.Time          `json:"expires_at"`
-	CreatedAt   time.Time          `json:"created_at"`
+	// PriceMillicents is the grantee's own per-call price; unset means
+	// the version's.
+	PriceMillicents *int64    `json:"price_millicents,omitempty"`
+	ExpiresAt       time.Time `json:"expires_at"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 // ListSandboxToolGrantsResponse is GET /v1/sandbox-tools/{name}/grants.
@@ -279,7 +303,10 @@ type GrantedSandboxTool struct {
 	MinVersion   int             `json:"min_version"`
 	MaxVersion   int             `json:"max_version,omitempty"`
 	CallsPerDay  int             `json:"calls_per_day"`
-	ExpiresAt    time.Time       `json:"expires_at"`
+	// PriceMillicents is what the caller pays per succeeded call of
+	// Version (USD millicents).
+	PriceMillicents int64     `json:"price_millicents"`
+	ExpiresAt       time.Time `json:"expires_at"`
 }
 
 // ListGrantedSandboxToolsResponse is GET /v1/sandbox-tools-granted.

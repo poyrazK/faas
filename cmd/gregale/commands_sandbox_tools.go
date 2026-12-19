@@ -21,8 +21,8 @@ import (
 )
 
 const (
-	sandboxToolsUsage       = "usage: gregale sandbox tool <publish|call|list|get|rm|grant|grants|revoke|granted> [args]"
-	sandboxToolPublishUsage = "usage: gregale sandbox tool publish <session-id> --name NAME (--entrypoint FILE | --command CMD) --description TEXT --schema FILE --example NAME=FILE... [--output-schema FILE] [--timeout D] [--no-wait] [--wait-timeout D]"
+	sandboxToolsUsage       = "usage: gregale sandbox tool <publish|call|list|get|rm|price|grant|grants|revoke|granted> [args]"
+	sandboxToolPublishUsage = "usage: gregale sandbox tool publish <session-id> --name NAME (--entrypoint FILE | --command CMD) --description TEXT --schema FILE --example NAME=FILE... [--output-schema FILE] [--timeout D] [--price USD] [--no-wait] [--wait-timeout D]"
 	sandboxToolWaitDefault  = 30 * time.Minute
 	sandboxToolCallUsage    = "usage: gregale sandbox tool call <name|owner.name>[@N] (--input FILE | --input-json JSON | --input - ) [--key KEY] [--no-wait] [--wait-timeout D]"
 	// sandboxToolCallWait is the server-side wait of each poll, below the
@@ -47,6 +47,8 @@ func cmdSandboxTools(args []string) int {
 		return cmdSandboxToolGet(args[1:])
 	case subRm:
 		return cmdSandboxToolRm(args[1:])
+	case "price":
+		return cmdSandboxToolPrice(args[1:])
 	case "grant":
 		return cmdSandboxToolGrant(args[1:])
 	case "grants":
@@ -72,6 +74,7 @@ func cmdSandboxToolPublish(args []string) int {
 	schema := fs.String("schema", "", "JSON Schema file of the tool's input (an object)")
 	outputSchema := fs.String("output-schema", "", "JSON Schema file of the tool's result (an object)")
 	timeout := fs.Duration("timeout", 0, "how long one call may run (default 60s, within the plan)")
+	price := fs.String("price", "", "US dollars another account pays you per succeeded call (default free)")
 	noWait := fs.Bool("no-wait", false, "return once publishing starts")
 	waitTimeout := fs.Duration("wait-timeout", sandboxToolWaitDefault, "maximum time to wait")
 	var exampleArgs multiFlag
@@ -88,6 +91,12 @@ func cmdSandboxToolPublish(args []string) int {
 	if err != nil {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
+	}
+	if *price != "" {
+		if req.PriceMillicents, err = parseUSDMillicents(*price); err != nil {
+			printCommandValidation(os.Stderr, "--price: %v\n", err)
+			return 1
+		}
 	}
 	client, err := authedClient()
 	if err != nil {
@@ -189,7 +198,8 @@ func printSandboxToolVersion(name string, v api.SandboxToolVersion) int {
 	if v.Step != "" {
 		_, _ = fmt.Fprintf(osStdout, "step:     %s\n", v.Step)
 	}
-	_, _ = fmt.Fprintf(osStdout, "command:  %s\ntimeout:  %ds\nsource:   %s\n", strings.Join(v.Command, " "), v.TimeoutSec, v.SourceID)
+	_, _ = fmt.Fprintf(osStdout, "command:  %s\ntimeout:  %ds\nprice:    %s\nsource:   %s\n", strings.Join(v.Command, " "), v.TimeoutSec,
+		sandboxToolPrice(v.PriceMillicents), v.SourceID)
 	for _, r := range v.Results {
 		status := "passed"
 		if !r.Passed {
@@ -383,6 +393,9 @@ func printSandboxToolCall(base string, c api.SandboxToolCall) int {
 		}
 		_, _ = fmt.Fprintln(osStdout, pretty.String())
 		printSandboxToolCallFiles(c.Files)
+		if c.Charged {
+			_, _ = fmt.Fprintf(osStderr, "charged: %s\n", formatMillicents("USD", c.PriceMillicents))
+		}
 		return 0
 	case api.SandboxToolCallFailed:
 		msg := "failed"

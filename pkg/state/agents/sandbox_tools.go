@@ -107,6 +107,9 @@ type SandboxToolVersion struct {
 	ErrorMessage    string
 	CreatedAt       time.Time
 	ReadyAt         *time.Time
+	// PriceMillicents is what another account pays the owner per
+	// succeeded call, in USD millicents; a grant can override it.
+	PriceMillicents int64
 	// Deleted: the tool was deleted while this version was claimed.
 	Deleted bool
 	Lease   string
@@ -124,6 +127,8 @@ type SandboxToolPublish struct {
 	OutputSchema json.RawMessage
 	Examples     []api.SandboxToolExample
 	TimeoutSec   int
+	// PriceMillicents is the version's per-call price (USD millicents).
+	PriceMillicents int64
 	// ToolsMax and VersionsMax are the plan's SandboxToolsMax and
 	// SandboxToolVersionsMax, checked under the account's agent lock.
 	ToolsMax    int
@@ -169,7 +174,7 @@ func (s *Store) PublishSandboxTool(ctx context.Context, a SandboxToolPublish) (S
 		if _, err := s.q.InsertSandboxToolVersion(ctx, tx, sqlc.InsertSandboxToolVersionParams{ID: versionID, ToolID: toolID,
 			AccountID: a.AccountID, N: counts.NextN, SourceSessionID: a.SessionID, Command: a.Command, Description: a.Description,
 			InputSchema: a.InputSchema, OutputSchema: nullJSON(a.OutputSchema), Examples: examples,
-			TimeoutSec: int32(a.TimeoutSec), Progress: progress}); err != nil { //nolint:gosec // G115: bounded by the plan.
+			TimeoutSec: int32(a.TimeoutSec), Progress: progress, PriceMillicents: a.PriceMillicents}); err != nil { //nolint:gosec // G115: bounded by the plan.
 			return fmt.Errorf("insert tool version: %w", err)
 		}
 		checkpointID, err := s.insertCheckpoint(ctx, tx, SandboxCheckpointCreate{AccountID: a.AccountID, SessionID: a.SessionID,
@@ -271,9 +276,24 @@ func (s *Store) SandboxToolVersions(ctx context.Context, toolID string, n int) (
 		if err != nil {
 			return nil, err
 		}
+		v.PriceMillicents = r.PriceMillicents
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// SetSandboxToolVersionPrice sets version n's price for calls made from
+// now on; ErrNotFound when the account has no such live version.
+func (s *Store) SetSandboxToolVersionPrice(ctx context.Context, accountID, toolID string, n int, priceMillicents int64) error {
+	_, err := s.q.SetSandboxToolVersionPrice(ctx, s.pool, sqlc.SetSandboxToolVersionPriceParams{ToolID: toolID,
+		AccountID: accountID, N: int32(n), PriceMillicents: priceMillicents}) //nolint:gosec // G115: a version number.
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set tool version price: %w", err)
+	}
+	return nil
 }
 
 // DeleteSandboxTool deletes the account's live tool name and its versions;

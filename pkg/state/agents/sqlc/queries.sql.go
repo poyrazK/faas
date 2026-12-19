@@ -6136,7 +6136,7 @@ SELECT c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS to
   t.name::text AS tool_name, v.n, c.state, c.input, c.progress, c.output, c.files, c.exit_code,
   coalesce(c.stderr_tail, '')::text AS stderr_tail, coalesce(c.error_code, '')::text AS error_code,
   coalesce(c.error_message, '')::text AS error_message, coalesce(c.idempotency_key, '')::text AS idempotency_key,
-  c.created_at, c.started_at, c.finished_at
+  c.created_at, c.started_at, c.finished_at, c.price_millicents
   FROM sandbox_tool_calls c
   JOIN sandbox_tools t ON t.id=c.tool_id
   JOIN sandbox_tool_versions v ON v.id=c.version_id
@@ -6171,6 +6171,7 @@ type GetSandboxToolCallRow struct {
 	CreatedAt       pgtype.Timestamptz
 	StartedAt       pgtype.Timestamptz
 	FinishedAt      pgtype.Timestamptz
+	PriceMillicents int64
 }
 
 // A call the account made, or one made of its tool (it runs and pays for
@@ -6200,6 +6201,7 @@ func (q *Queries) GetSandboxToolCall(ctx context.Context, db DBTX, arg GetSandbo
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+		&i.PriceMillicents,
 	)
 	return i, err
 }
@@ -6259,7 +6261,8 @@ func (q *Queries) GetUsableSandboxCheckpoint(ctx context.Context, db DBTX, arg G
 const grantedSandboxTools = `-- name: GrantedSandboxTools :many
 SELECT g.id::text AS id, g.tool_id::text AS tool_id, g.account_id::text AS account_id, g.grantee_kind,
   g.grantee_id::text AS grantee_id, g.grantee_label, g.min_version, coalesce(g.max_version, 0)::int AS max_version,
-  g.calls_per_day, g.expires_at, g.created_at, t.name::text AS tool_name
+  g.calls_per_day, g.expires_at, g.created_at, t.name::text AS tool_name,
+  coalesce(g.price_millicents, -1)::bigint AS price_millicents
   FROM sandbox_tool_grants g JOIN sandbox_tools t ON t.id=g.tool_id AND t.deleted_at IS NULL
  WHERE g.grantee_id = ANY($1::uuid[]) AND g.revoked_at IS NULL AND g.expires_at > now()
    AND g.account_id <> $2::text::uuid
@@ -6273,18 +6276,19 @@ type GrantedSandboxToolsParams struct {
 }
 
 type GrantedSandboxToolsRow struct {
-	ID           string
-	ToolID       string
-	AccountID    string
-	GranteeKind  string
-	GranteeID    string
-	GranteeLabel string
-	MinVersion   int32
-	MaxVersion   int32
-	CallsPerDay  int32
-	ExpiresAt    pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	ToolName     string
+	ID              string
+	ToolID          string
+	AccountID       string
+	GranteeKind     string
+	GranteeID       string
+	GranteeLabel    string
+	MinVersion      int32
+	MaxVersion      int32
+	CallsPerDay     int32
+	ExpiresAt       pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	ToolName        string
+	PriceMillicents int64
 }
 
 // The live, unexpired grants of other accounts' live tools to any of
@@ -6311,6 +6315,7 @@ func (q *Queries) GrantedSandboxTools(ctx context.Context, db DBTX, arg GrantedS
 			&i.ExpiresAt,
 			&i.CreatedAt,
 			&i.ToolName,
+			&i.PriceMillicents,
 		); err != nil {
 			return nil, err
 		}
@@ -8169,11 +8174,12 @@ func (q *Queries) InsertSandboxTool(ctx context.Context, db DBTX, arg InsertSand
 }
 
 const insertSandboxToolCall = `-- name: InsertSandboxToolCall :one
-INSERT INTO sandbox_tool_calls (account_id, tool_id, version_id, caller_account_id, grant_id, idempotency_key, input)
+INSERT INTO sandbox_tool_calls (account_id, tool_id, version_id, caller_account_id, grant_id, idempotency_key, input,
+  price_millicents)
 SELECT v.account_id, v.tool_id, v.id, $1::text::uuid, NULLIF($2::text, '')::uuid,
-  NULLIF($3::text, ''), $4::jsonb
+  NULLIF($3::text, ''), $4::jsonb, $5::bigint
   FROM sandbox_tool_versions v
- WHERE v.id=$5::text::uuid AND v.account_id=$6::text::uuid
+ WHERE v.id=$6::text::uuid AND v.account_id=$7::text::uuid
    AND v.state='ready' AND v.deleted_at IS NULL
 RETURNING id::text AS id
 `
@@ -8183,6 +8189,7 @@ type InsertSandboxToolCallParams struct {
 	GrantID         string
 	IdempotencyKey  string
 	Input           []byte
+	PriceMillicents int64
 	VersionID       string
 	AccountID       string
 }
@@ -8195,6 +8202,7 @@ func (q *Queries) InsertSandboxToolCall(ctx context.Context, db DBTX, arg Insert
 		arg.GrantID,
 		arg.IdempotencyKey,
 		arg.Input,
+		arg.PriceMillicents,
 		arg.VersionID,
 		arg.AccountID,
 	)
@@ -8205,23 +8213,25 @@ func (q *Queries) InsertSandboxToolCall(ctx context.Context, db DBTX, arg Insert
 
 const insertSandboxToolGrant = `-- name: InsertSandboxToolGrant :one
 INSERT INTO sandbox_tool_grants (tool_id, account_id, grantee_kind, grantee_id, grantee_label, min_version, max_version,
-  calls_per_day, expires_at)
+  calls_per_day, expires_at, price_millicents)
 VALUES ($1::text::uuid, $2::text::uuid, $3::text,
   $4::text::uuid, $5::text, $6::int,
-  NULLIF($7::int, 0), $8::int, $9::timestamptz)
+  NULLIF($7::int, 0), $8::int, $9::timestamptz,
+  NULLIF($10::bigint, -1))
 RETURNING id::text AS id
 `
 
 type InsertSandboxToolGrantParams struct {
-	ToolID       string
-	AccountID    string
-	GranteeKind  string
-	GranteeID    string
-	GranteeLabel string
-	MinVersion   int32
-	MaxVersion   int32
-	CallsPerDay  int32
-	ExpiresAt    pgtype.Timestamptz
+	ToolID          string
+	AccountID       string
+	GranteeKind     string
+	GranteeID       string
+	GranteeLabel    string
+	MinVersion      int32
+	MaxVersion      int32
+	CallsPerDay     int32
+	ExpiresAt       pgtype.Timestamptz
+	PriceMillicents int64
 }
 
 func (q *Queries) InsertSandboxToolGrant(ctx context.Context, db DBTX, arg InsertSandboxToolGrantParams) (string, error) {
@@ -8235,6 +8245,7 @@ func (q *Queries) InsertSandboxToolGrant(ctx context.Context, db DBTX, arg Inser
 		arg.MaxVersion,
 		arg.CallsPerDay,
 		arg.ExpiresAt,
+		arg.PriceMillicents,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -8243,11 +8254,11 @@ func (q *Queries) InsertSandboxToolGrant(ctx context.Context, db DBTX, arg Inser
 
 const insertSandboxToolVersion = `-- name: InsertSandboxToolVersion :one
 INSERT INTO sandbox_tool_versions (id, tool_id, account_id, n, source_session_id, command, description, input_schema,
-  output_schema, examples, timeout_sec, progress)
+  output_schema, examples, timeout_sec, progress, price_millicents)
 VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4::integer,
   $5::text::uuid, $6::text[], $7::text,
   $8::jsonb, $9::jsonb, $10::jsonb, $11::integer,
-  $12::jsonb)
+  $12::jsonb, $13::bigint)
 RETURNING id::text AS id
 `
 
@@ -8264,6 +8275,7 @@ type InsertSandboxToolVersionParams struct {
 	Examples        []byte
 	TimeoutSec      int32
 	Progress        []byte
+	PriceMillicents int64
 }
 
 func (q *Queries) InsertSandboxToolVersion(ctx context.Context, db DBTX, arg InsertSandboxToolVersionParams) (string, error) {
@@ -8280,6 +8292,7 @@ func (q *Queries) InsertSandboxToolVersion(ctx context.Context, db DBTX, arg Ins
 		arg.Examples,
 		arg.TimeoutSec,
 		arg.Progress,
+		arg.PriceMillicents,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -10474,25 +10487,27 @@ func (q *Queries) ListSandboxTemplates(ctx context.Context, db DBTX, arg ListSan
 const listSandboxToolGrants = `-- name: ListSandboxToolGrants :many
 SELECT g.id::text AS id, g.tool_id::text AS tool_id, g.account_id::text AS account_id, g.grantee_kind,
   g.grantee_id::text AS grantee_id, g.grantee_label, g.min_version, coalesce(g.max_version, 0)::int AS max_version,
-  g.calls_per_day, g.expires_at, g.created_at, t.name::text AS tool_name
+  g.calls_per_day, g.expires_at, g.created_at, t.name::text AS tool_name,
+  coalesce(g.price_millicents, -1)::bigint AS price_millicents
   FROM sandbox_tool_grants g JOIN sandbox_tools t ON t.id=g.tool_id
  WHERE g.tool_id=$1::text::uuid AND g.revoked_at IS NULL
  ORDER BY g.created_at DESC, g.id
 `
 
 type ListSandboxToolGrantsRow struct {
-	ID           string
-	ToolID       string
-	AccountID    string
-	GranteeKind  string
-	GranteeID    string
-	GranteeLabel string
-	MinVersion   int32
-	MaxVersion   int32
-	CallsPerDay  int32
-	ExpiresAt    pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	ToolName     string
+	ID              string
+	ToolID          string
+	AccountID       string
+	GranteeKind     string
+	GranteeID       string
+	GranteeLabel    string
+	MinVersion      int32
+	MaxVersion      int32
+	CallsPerDay     int32
+	ExpiresAt       pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	ToolName        string
+	PriceMillicents int64
 }
 
 // A tool's live grants, newest first.
@@ -10518,6 +10533,7 @@ func (q *Queries) ListSandboxToolGrants(ctx context.Context, db DBTX, toolID str
 			&i.ExpiresAt,
 			&i.CreatedAt,
 			&i.ToolName,
+			&i.PriceMillicents,
 		); err != nil {
 			return nil, err
 		}
@@ -10533,7 +10549,7 @@ const listSandboxToolVersions = `-- name: ListSandboxToolVersions :many
 SELECT v.id::text AS id, v.tool_id::text AS tool_id, v.account_id::text AS account_id, v.n, v.state, v.step,
   v.source_session_id::text AS source_session_id, v.command, v.description, v.input_schema, v.output_schema,
   v.examples, v.timeout_sec, v.progress, coalesce(v.error_code, '')::text AS error_code,
-  coalesce(v.error_message, '')::text AS error_message, v.created_at, v.ready_at
+  coalesce(v.error_message, '')::text AS error_message, v.created_at, v.ready_at, v.price_millicents
  FROM sandbox_tool_versions v
  WHERE v.tool_id=$1::text::uuid AND v.deleted_at IS NULL
    AND ($2::integer = 0 OR v.n=$2::integer)
@@ -10565,6 +10581,7 @@ type ListSandboxToolVersionsRow struct {
 	ErrorMessage    string
 	CreatedAt       pgtype.Timestamptz
 	ReadyAt         pgtype.Timestamptz
+	PriceMillicents int64
 }
 
 // A tool's versions, newest first; n narrows to one (0: all).
@@ -10596,6 +10613,7 @@ func (q *Queries) ListSandboxToolVersions(ctx context.Context, db DBTX, arg List
 			&i.ErrorMessage,
 			&i.CreatedAt,
 			&i.ReadyAt,
+			&i.PriceMillicents,
 		); err != nil {
 			return nil, err
 		}
@@ -16253,6 +16271,33 @@ func (q *Queries) SetSandboxTCPPublicPort(ctx context.Context, db DBTX, arg SetS
 		&i.TcpPublicPort,
 	)
 	return i, err
+}
+
+const setSandboxToolVersionPrice = `-- name: SetSandboxToolVersionPrice :one
+UPDATE sandbox_tool_versions SET price_millicents=$1::bigint, updated_at=now()
+ WHERE tool_id=$2::text::uuid AND account_id=$3::text::uuid
+   AND n=$4::integer AND deleted_at IS NULL
+RETURNING id::text AS id
+`
+
+type SetSandboxToolVersionPriceParams struct {
+	PriceMillicents int64
+	ToolID          string
+	AccountID       string
+	N               int32
+}
+
+// A version's price for later calls; a call keeps the price it was made at.
+func (q *Queries) SetSandboxToolVersionPrice(ctx context.Context, db DBTX, arg SetSandboxToolVersionPriceParams) (string, error) {
+	row := db.QueryRow(ctx, setSandboxToolVersionPrice,
+		arg.PriceMillicents,
+		arg.ToolID,
+		arg.AccountID,
+		arg.N,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
 }
 
 const setSandboxToolVersionProgress = `-- name: SetSandboxToolVersionProgress :execrows
