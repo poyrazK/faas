@@ -335,9 +335,11 @@ func parseGrypeOutput(raw []byte, dir string) (*ScanResult, error) {
 	}
 	res.Vulnerabilities = make([]Vulnerability, 0, len(out.Matches))
 	for _, m := range out.Matches {
-		if len(m.Artifact.Locations) > api.ApplicationStandardScanMaxPaths {
-			return nil, fmt.Errorf("imaged: grype paths exceed bound")
-		}
+		// A package found at more than ApplicationStandardScanMaxPaths
+		// places keeps its finding with the first paths only. Failing the
+		// scan here left the deployment without evidence for good: the
+		// image never changes, so every rescan sweep ran Grype again and
+		// failed the same way.
 		for _, location := range m.Artifact.Locations {
 			if len(location.Path) > api.ApplicationStandardScanMaxPathBytes || strings.ContainsAny(location.Path, "\x00\r\n") {
 				return nil, fmt.Errorf("imaged: grype path is invalid")
@@ -408,13 +410,17 @@ func vulnFixedIn(m grypeMatch) string {
 // vulnPaths flattens artifact.locations[].path into a single slice.
 // Many CVEs are reported against a package without a file path
 // (deb/apt-style CVE matches); the nil/empty case returns nil so the
-// jsonb omitempty drops the field on the wire.
+// jsonb omitempty drops the field on the wire. It keeps at most
+// ApplicationStandardScanMaxPaths paths, the bound the store accepts.
 func vulnPaths(locs []grypeLocation) []string {
 	if len(locs) == 0 {
 		return nil
 	}
-	out := make([]string, 0, len(locs))
+	out := make([]string, 0, min(len(locs), api.ApplicationStandardScanMaxPaths))
 	for _, l := range locs {
+		if len(out) == api.ApplicationStandardScanMaxPaths {
+			break
+		}
 		if l.Path != "" {
 			out = append(out, l.Path)
 		}
