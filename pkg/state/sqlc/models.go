@@ -20840,6 +20840,20 @@ type SandboxToolCall struct {
 	FinishedAt      pgtype.Timestamptz
 }
 
+// ADR-20261218142233 §9: priced succeeded grantee calls, counted per owner, grantee, month, tool version and price.
+type SandboxToolCharge struct {
+	AccountID       pgtype.UUID
+	GranteeKind     string
+	GranteeID       pgtype.UUID
+	PeriodStart     pgtype.Timestamptz
+	ToolName        string
+	VersionN        int32
+	PriceMillicents int64
+	Calls           int64
+	GranteeLabel    string
+	UpdatedAt       pgtype.Timestamptz
+}
+
 // ADR-20261218142233 §7: an owner's grant of one tool to another account or an org, with a version range, a daily call cap and an expiry.
 type SandboxToolGrant struct {
 	ID              pgtype.UUID
@@ -20855,6 +20869,21 @@ type SandboxToolGrant struct {
 	ExpiresAt       pgtype.Timestamptz
 	CreatedAt       pgtype.Timestamptz
 	RevokedAt       pgtype.Timestamptz
+}
+
+// ADR-20261218142233 §9: one grantee's charges of one closed month, frozen at finalize and exported to the owner's provider.
+type SandboxToolStatement struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	GranteeKind      string
+	GranteeID        pgtype.UUID
+	GranteeLabel     string
+	PeriodStart      pgtype.Timestamptz
+	Currency         string
+	Lines            []byte
+	TotalMillicents  int64
+	HandoffInvoiceID pgtype.Text
+	FinalizedAt      pgtype.Timestamptz
 }
 
 // ADR-20261218142233 §1, §4: one immutable tool version and its publish pipeline.

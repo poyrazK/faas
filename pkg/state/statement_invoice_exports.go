@@ -25,6 +25,9 @@ const (
 	// StatementSourceProductControl is a finalized Product Control
 	// statement document (ADR-20261018212918).
 	StatementSourceProductControl = "product_control"
+	// StatementSourceSandboxTool is a finalized sandbox tool statement:
+	// one grantee's priced calls of one month (ADR-20261218142233 §9).
+	StatementSourceSandboxTool = "sandbox_tool"
 
 	StatementInvoiceExportCreating  = "creating"
 	StatementInvoiceExportCompleted = "completed"
@@ -452,6 +455,9 @@ func (m *MemStore) ReserveStatementHandoff(_ context.Context, accountID, exportI
 		if err != nil {
 			return err
 		}
+	case StatementSourceSandboxTool:
+		// The memory store keeps no sandbox tool statements; the
+		// statement's own handoff column guards it (agents store).
 	}
 	if blocked {
 		return ErrConflict

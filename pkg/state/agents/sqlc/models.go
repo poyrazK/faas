@@ -1295,6 +1295,19 @@ type SandboxToolCall struct {
 	FinishedAt      pgtype.Timestamptz
 }
 
+type SandboxToolCharge struct {
+	AccountID       pgtype.UUID
+	GranteeKind     string
+	GranteeID       pgtype.UUID
+	PeriodStart     pgtype.Timestamptz
+	ToolName        string
+	VersionN        int32
+	PriceMillicents int64
+	Calls           int64
+	GranteeLabel    string
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type SandboxToolGrant struct {
 	ID              pgtype.UUID
 	ToolID          pgtype.UUID
@@ -1309,6 +1322,20 @@ type SandboxToolGrant struct {
 	ExpiresAt       pgtype.Timestamptz
 	CreatedAt       pgtype.Timestamptz
 	RevokedAt       pgtype.Timestamptz
+}
+
+type SandboxToolStatement struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	GranteeKind      string
+	GranteeID        pgtype.UUID
+	GranteeLabel     string
+	PeriodStart      pgtype.Timestamptz
+	Currency         string
+	Lines            []byte
+	TotalMillicents  int64
+	HandoffInvoiceID pgtype.Text
+	FinalizedAt      pgtype.Timestamptz
 }
 
 type SandboxToolVersion struct {

@@ -4595,3 +4595,65 @@ SELECT w.node_id::text AS node_id FROM (
 
 -- name: SandboxCheckpointIsTool :one
 SELECT (tool_version_id IS NOT NULL)::boolean FROM sandbox_checkpoints WHERE id = sqlc.arg(checkpoint_id)::text::uuid;
+
+-- name: SandboxToolCallStateForUpdate :one
+-- The call worker locks a call's row to learn the state it leaves.
+SELECT state FROM sandbox_tool_calls WHERE id=sqlc.arg(id)::text::uuid FOR UPDATE;
+
+-- name: AddSandboxToolCharge :execrows
+-- A priced grantee call that just succeeded adds one charge to its owner's
+-- month for the grantee (ADR-20261218142233 §9); the month is the call's.
+INSERT INTO sandbox_tool_charges (account_id, grantee_kind, grantee_id, period_start, tool_name, version_n,
+  price_millicents, calls, grantee_label)
+SELECT c.account_id, g.grantee_kind, g.grantee_id,
+  date_trunc('month', c.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', t.name, v.n, c.price_millicents, 1, g.grantee_label
+  FROM sandbox_tool_calls c
+  JOIN sandbox_tool_grants g ON g.id=c.grant_id
+  JOIN sandbox_tools t ON t.id=c.tool_id
+  JOIN sandbox_tool_versions v ON v.id=c.version_id
+ WHERE c.id=sqlc.arg(call_id)::text::uuid AND c.state='succeeded' AND c.price_millicents > 0
+ON CONFLICT (account_id, period_start, grantee_kind, grantee_id, tool_name, version_n, price_millicents)
+DO UPDATE SET calls=sandbox_tool_charges.calls + 1, grantee_label=EXCLUDED.grantee_label, updated_at=now();
+
+-- name: SandboxToolCharges :many
+-- An owner's charges of the month starting period_start, by grantee.
+SELECT grantee_kind, grantee_id::text AS grantee_id, grantee_label, tool_name, version_n, price_millicents, calls
+  FROM sandbox_tool_charges
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND period_start=sqlc.arg(period_start)::timestamptz
+ ORDER BY grantee_kind, grantee_id, tool_name, version_n, price_millicents;
+
+-- name: CountOpenSandboxToolGrantCalls :one
+-- Grantee calls of the owner's made in [period_start, period_end) that may
+-- still succeed: the month cannot be finalized until they finish.
+SELECT count(*) FROM sandbox_tool_calls
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND grant_id IS NOT NULL AND price_millicents > 0
+   AND state IN ('queued','running')
+   AND created_at >= sqlc.arg(period_start)::timestamptz AND created_at < sqlc.arg(period_end)::timestamptz;
+
+-- name: InsertSandboxToolStatement :exec
+INSERT INTO sandbox_tool_statements (account_id, grantee_kind, grantee_id, grantee_label, period_start, lines, total_millicents)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(grantee_kind)::text, sqlc.arg(grantee_id)::text::uuid,
+  sqlc.arg(grantee_label)::text, sqlc.arg(period_start)::timestamptz, sqlc.arg(lines)::jsonb, sqlc.arg(total_millicents)::bigint)
+ON CONFLICT (account_id, period_start, grantee_kind, grantee_id) DO NOTHING;
+
+-- name: ListSandboxToolStatements :many
+-- An owner's finalized statements, newest month first; period_start
+-- narrows to one month (NULL: all, at most 500).
+SELECT id::text AS id, account_id::text AS account_id, grantee_kind, grantee_id::text AS grantee_id, grantee_label,
+  period_start, currency, lines, total_millicents, coalesce(handoff_invoice_id, '')::text AS handoff_invoice_id, finalized_at
+  FROM sandbox_tool_statements
+ WHERE account_id=sqlc.arg(account_id)::text::uuid
+   AND (sqlc.narg(period_start)::timestamptz IS NULL OR period_start=sqlc.narg(period_start)::timestamptz)
+ ORDER BY period_start DESC, grantee_label, id LIMIT 500;
+
+-- name: GetSandboxToolStatement :one
+SELECT id::text AS id, account_id::text AS account_id, grantee_kind, grantee_id::text AS grantee_id, grantee_label,
+  period_start, currency, lines, total_millicents, coalesce(handoff_invoice_id, '')::text AS handoff_invoice_id, finalized_at
+  FROM sandbox_tool_statements
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(id)::text::uuid;
+
+-- name: HandoffSandboxToolStatement :execrows
+-- A statement is handed off to one provider invoice, once.
+UPDATE sandbox_tool_statements SET handoff_invoice_id=sqlc.arg(invoice_id)::text
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND id=sqlc.arg(id)::text::uuid
+   AND (handoff_invoice_id IS NULL OR handoff_invoice_id=sqlc.arg(invoice_id)::text);

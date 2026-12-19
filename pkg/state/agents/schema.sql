@@ -1349,3 +1349,31 @@ CREATE TABLE usage_minutes (
  sandbox_id uuid,
  PRIMARY KEY (instance_id, minute)
 );
+
+CREATE TABLE sandbox_tool_charges (
+ account_id uuid NOT NULL,
+ grantee_kind text NOT NULL,
+ grantee_id uuid NOT NULL,
+ period_start timestamptz NOT NULL,
+ tool_name text NOT NULL,
+ version_n integer NOT NULL,
+ price_millicents bigint NOT NULL,
+ calls bigint NOT NULL,
+ grantee_label text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, period_start, grantee_kind, grantee_id, tool_name, version_n, price_millicents)
+);
+CREATE TABLE sandbox_tool_statements (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL,
+ grantee_kind text NOT NULL,
+ grantee_id uuid NOT NULL,
+ grantee_label text NOT NULL,
+ period_start timestamptz NOT NULL,
+ currency text NOT NULL DEFAULT 'usd',
+ lines jsonb NOT NULL,
+ total_millicents bigint NOT NULL,
+ handoff_invoice_id text,
+ finalized_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX sandbox_tool_statements_period ON sandbox_tool_statements (account_id, period_start, grantee_kind, grantee_id);

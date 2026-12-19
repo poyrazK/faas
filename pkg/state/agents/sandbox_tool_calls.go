@@ -200,9 +200,37 @@ func (s *Store) SaveSandboxToolCall(ctx context.Context, c SandboxToolCall, dela
 	if c.ExitCode != nil {
 		exit = pgtype.Int4{Int32: int32(*c.ExitCode), Valid: true} //nolint:gosec // G115: an exit code.
 	}
-	n, err := s.q.SaveSandboxToolCall(ctx, s.pool, sqlc.SaveSandboxToolCallParams{NewState: c.State, NewProgress: progress,
+	params := sqlc.SaveSandboxToolCallParams{NewState: c.State, NewProgress: progress,
 		Output: nullJSON(c.Output), Files: nullJSON(c.Files), ExitCode: exit, StderrTail: c.StderrTail, ErrorCode: c.ErrorCode, ErrorMessage: c.ErrorMessage,
-		DelaySeconds: int32(delay / time.Second), Release: release, CallID: c.ID, Token: c.Lease}) //nolint:gosec // G115: seconds.
+		DelaySeconds: int32(delay / time.Second), Release: release, CallID: c.ID, Token: c.Lease} //nolint:gosec // G115: seconds.
+	if c.State != api.SandboxToolCallSucceeded {
+		return s.saveSandboxToolCall(ctx, s.pool, params)
+	}
+	// A call that succeeds now adds its charge in the same transaction, so a
+	// priced call is charged exactly once (ADR-20261218142233 §9).
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		old, err := s.q.SandboxToolCallStateForUpdate(ctx, tx, c.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrSandboxToolCallLeaseLost
+		}
+		if err != nil {
+			return fmt.Errorf("lock tool call: %w", err)
+		}
+		if err := s.saveSandboxToolCall(ctx, tx, params); err != nil {
+			return err
+		}
+		if old == api.SandboxToolCallSucceeded {
+			return nil
+		}
+		if _, err := s.q.AddSandboxToolCharge(ctx, tx, c.ID); err != nil {
+			return fmt.Errorf("add tool charge: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *Store) saveSandboxToolCall(ctx context.Context, db sqlc.DBTX, params sqlc.SaveSandboxToolCallParams) error {
+	n, err := s.q.SaveSandboxToolCall(ctx, db, params)
 	if err != nil {
 		return fmt.Errorf("save tool call: %w", err)
 	}

@@ -6117,6 +6117,22 @@ var cliCommands = []cliCommand{
 			{Name: "grants", Short: "List a tool's live grants", Positionals: []string{"<name>"}},
 			{Name: "revoke", Short: "Revoke one grant of a tool", Positionals: []string{"<name>", "<grant-id>"}},
 			{Name: "granted", Short: "List other accounts' tools you may call"},
+			{Name: "statements", Short: "Show what each grantee owes for a month's priced calls",
+				Notes: []string{"An open statement is the month so far; finalize the month once it has ended to freeze one statement per grantee."},
+				Flags: []cliFlag{
+					{Name: "period", Short: "the month, as YYYY-MM (default: this month)", Value: "YYYY-MM"},
+				}, Examples: []string{"gregale sandbox tool statements --period 2026-11"}},
+			{Name: "finalize", Short: "Freeze a month's statements, one per grantee",
+				Notes: []string{"The month must have ended and its priced grantee calls finished. Finalizing again keeps the statements already made."},
+				Flags: []cliFlag{
+					{Name: "period", Short: "the month to finalize, as YYYY-MM; it must have ended", Value: "YYYY-MM", Req: true},
+				}, Examples: []string{"gregale sandbox tool finalize --period 2026-11"}},
+			{Name: "invoice", Short: "Export a finalized statement to your own billing provider", Positionals: []string{"<statement-id>"},
+				Notes: []string{"Connect the provider first (`gregale account billing-connection connect`). The invoice goes to your provider's customer; Gregale never holds the money. Its payment status shows in `statements`."},
+				Flags: []cliFlag{
+					{Name: "customer", Short: "the grantee's customer in your billing provider", Value: "REF", Req: true},
+					{Name: "provider", Short: "your connected billing provider", Value: "NAME", ClosedSet: []string{"stripe", "paddle", "lago"}},
+				}, Examples: []string{"gregale sandbox tool invoice 7d1c2c9e-0a59-4d5e-9b37-3a6e2f1d8c40 --customer cus_Q1w2e3r4"}},
 		},
 	},
 	{

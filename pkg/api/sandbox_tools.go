@@ -54,6 +54,9 @@ const (
 	// CodeSandboxToolGranteeNotFound: no account has the email, and no org
 	// the slug, a grant names (404).
 	CodeSandboxToolGranteeNotFound = "sandbox_tool_grantee_not_found"
+	// CodeSandboxToolPeriodOpen: the month to finalize has not ended, or
+	// a priced grantee call of it still runs (409).
+	CodeSandboxToolPeriodOpen = "sandbox_tool_period_open"
 )
 
 // SandboxToolIODir is the guest directory a call's input and result use:
@@ -321,4 +324,60 @@ func SplitSandboxToolName(name string) (owner, tool string) {
 		return name[:i], name[i+1:]
 	}
 	return "", name
+}
+
+// Sandbox tool statement statuses (ADR-20261218142233 §9): an open
+// statement is the month's charges so far; a finalized one is frozen and
+// can be exported to the owner's billing provider.
+const (
+	SandboxToolStatementOpen      = "open"
+	SandboxToolStatementFinalized = "finalized"
+)
+
+// SandboxToolStatementLine is one tool version's succeeded calls at one
+// price.
+type SandboxToolStatementLine struct {
+	Tool             string `json:"tool"`
+	Version          int    `json:"version"`
+	PriceMillicents  int64  `json:"price_millicents"`
+	Calls            int64  `json:"calls"`
+	AmountMillicents int64  `json:"amount_millicents"`
+}
+
+// SandboxToolStatement is what one grantee owes the owner for one UTC month
+// (Period, YYYY-MM) of priced, succeeded calls. Invoice is its export to
+// the owner's billing provider, with the provider's payment status.
+type SandboxToolStatement struct {
+	ID              string                          `json:"id,omitempty"`
+	Period          string                          `json:"period"`
+	Status          string                          `json:"status"`
+	Grantee         SandboxToolGrantee              `json:"grantee"`
+	Currency        string                          `json:"currency"`
+	Lines           []SandboxToolStatementLine      `json:"lines"`
+	TotalMillicents int64                           `json:"total_millicents"`
+	FinalizedAt     *time.Time                      `json:"finalized_at,omitempty"`
+	Invoice         *StatementInvoiceExportResponse `json:"invoice,omitempty"`
+}
+
+// ListSandboxToolStatementsResponse is GET /v1/sandbox-tool-statements:
+// one month's finalized statements, and open ones for grantees not
+// finalized yet.
+type ListSandboxToolStatementsResponse struct {
+	Statements []SandboxToolStatement `json:"statements"`
+}
+
+// FinalizeSandboxToolStatementsRequest is POST
+// /v1/sandbox-tool-statements/finalize: freeze one statement per grantee
+// for Period (YYYY-MM), a month that has ended.
+type FinalizeSandboxToolStatementsRequest struct {
+	Period string `json:"period"`
+}
+
+// InvoiceSandboxToolStatementRequest is POST
+// /v1/sandbox-tool-statements/{id}/invoice: export the finalized statement
+// to the account's own billing provider (default stripe) for Customer, the
+// provider's customer reference.
+type InvoiceSandboxToolStatementRequest struct {
+	Provider string `json:"provider,omitempty"`
+	Customer string `json:"customer"`
 }

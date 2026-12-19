@@ -89,3 +89,27 @@ func (c *Client) ListGrantedSandboxTools(ctx context.Context) (ListGrantedSandbo
 	var out ListGrantedSandboxToolsResponse
 	return out, c.do(ctx, "GET", "/v1/sandbox-tools-granted", nil, &out)
 }
+
+// ListSandboxToolStatements lists one month's (YYYY-MM; "" the current one)
+// sandbox tool statements.
+func (c *Client) ListSandboxToolStatements(ctx context.Context, period string) (ListSandboxToolStatementsResponse, error) {
+	var out ListSandboxToolStatementsResponse
+	target := "/v1/sandbox-tool-statements"
+	if period != "" {
+		target += "?period=" + url.QueryEscape(period)
+	}
+	return out, c.do(ctx, "GET", target, nil, &out)
+}
+
+// FinalizeSandboxToolStatements freezes a month's statements.
+func (c *Client) FinalizeSandboxToolStatements(ctx context.Context, period string) (ListSandboxToolStatementsResponse, error) {
+	var out ListSandboxToolStatementsResponse
+	return out, c.do(ctx, "POST", "/v1/sandbox-tool-statements/finalize", FinalizeSandboxToolStatementsRequest{Period: period}, &out)
+}
+
+// InvoiceSandboxToolStatement exports a finalized statement to the
+// account's billing provider.
+func (c *Client) InvoiceSandboxToolStatement(ctx context.Context, id string, req InvoiceSandboxToolStatementRequest) (SandboxToolStatement, error) {
+	var out SandboxToolStatement
+	return out, c.do(ctx, "POST", "/v1/sandbox-tool-statements/"+url.PathEscape(id)+"/invoice", req, &out)
+}

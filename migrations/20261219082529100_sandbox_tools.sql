@@ -133,6 +133,44 @@ CREATE UNIQUE INDEX IF NOT EXISTS sandbox_tool_grants_grantee ON sandbox_tool_gr
  WHERE revoked_at IS NULL;
 CREATE INDEX IF NOT EXISTS sandbox_tool_grants_lookup ON sandbox_tool_grants (grantee_id)
  WHERE revoked_at IS NULL;
+-- The priced calls grantees owe, per owner, grantee, UTC month, tool,
+-- version and price: the call worker adds one in the transaction that
+-- records a priced grantee call succeeded, so a charge outlives the call's
+-- short retention.
+CREATE TABLE IF NOT EXISTS sandbox_tool_charges (
+ account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ grantee_kind text NOT NULL CHECK (grantee_kind IN ('account','org')),
+ grantee_id uuid NOT NULL,
+ period_start timestamptz NOT NULL CHECK (period_start = date_trunc('month', period_start AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
+ tool_name text NOT NULL CHECK (tool_name ~ '^[a-z][a-z0-9_-]{0,62}$'),
+ version_n integer NOT NULL CHECK (version_n > 0),
+ price_millicents bigint NOT NULL CHECK (price_millicents > 0),
+ calls bigint NOT NULL CHECK (calls > 0),
+ -- What the owner called the grantee when the latest charge was added.
+ grantee_label text NOT NULL CHECK (char_length(grantee_label) BETWEEN 1 AND 320),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, period_start, grantee_kind, grantee_id, tool_name, version_n, price_millicents)
+);
+-- One grantee's charges of one closed month, frozen when the owner
+-- finalizes the month; exported to the owner's billing provider like other
+-- statements (usage_statement_invoice_exports, source sandbox_tool).
+CREATE TABLE IF NOT EXISTS sandbox_tool_statements (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+ grantee_kind text NOT NULL CHECK (grantee_kind IN ('account','org')),
+ grantee_id uuid NOT NULL,
+ grantee_label text NOT NULL CHECK (char_length(grantee_label) BETWEEN 1 AND 320),
+ period_start timestamptz NOT NULL CHECK (period_start = date_trunc('month', period_start AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),
+ currency text NOT NULL DEFAULT 'usd' CHECK (currency = 'usd'),
+ -- [{tool, version, price_millicents, calls, amount_millicents}]
+ lines jsonb NOT NULL CHECK (jsonb_typeof(lines) = 'array'),
+ total_millicents bigint NOT NULL CHECK (total_millicents > 0),
+ -- The provider invoice it was handed off to, once exported.
+ handoff_invoice_id text CHECK (handoff_invoice_id IS NULL OR char_length(handoff_invoice_id) BETWEEN 1 AND 255),
+ finalized_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS sandbox_tool_statements_period ON sandbox_tool_statements
+ (account_id, period_start, grantee_kind, grantee_id);
 ALTER TABLE sandbox_checkpoints ADD COLUMN IF NOT EXISTS tool_version_id uuid;
 -- migration-lint: allow index-build sandbox_checkpoints: checkpoints are dark (FAAS_SANDBOX_CHECKPOINTS off), so the table holds no rows on production
 CREATE INDEX IF NOT EXISTS sandbox_checkpoints_tool_version ON sandbox_checkpoints (tool_version_id)
@@ -146,6 +184,10 @@ COMMENT ON TABLE sandbox_tool_calls IS
     'ADR-20261218142233 §6: one call of a ready tool version, run in a session from its ready checkpoint.';
 COMMENT ON TABLE sandbox_tool_grants IS
     'ADR-20261218142233 §7: an owner''s grant of one tool to another account or an org, with a version range, a daily call cap and an expiry.';
+COMMENT ON TABLE sandbox_tool_charges IS
+    'ADR-20261218142233 §9: priced succeeded grantee calls, counted per owner, grantee, month, tool version and price.';
+COMMENT ON TABLE sandbox_tool_statements IS
+    'ADR-20261218142233 §9: one grantee''s charges of one closed month, frozen at finalize and exported to the owner''s provider.';
 COMMENT ON COLUMN sandbox_checkpoints.tool_version_id IS
     'ADR-20261218142233 §4: the tool version that owns this checkpoint; NULL for the account''s own.';
 COMMENT ON COLUMN sandbox_sessions.checkpoint_disk_only IS
@@ -155,6 +197,8 @@ COMMENT ON COLUMN sandbox_sessions.checkpoint_disk_only IS
 ALTER TABLE sandbox_sessions DROP COLUMN IF EXISTS checkpoint_disk_only;
 DROP INDEX IF EXISTS sandbox_checkpoints_tool_version;
 ALTER TABLE sandbox_checkpoints DROP COLUMN IF EXISTS tool_version_id;
+DROP TABLE IF EXISTS sandbox_tool_statements;
+DROP TABLE IF EXISTS sandbox_tool_charges;
 DROP TABLE IF EXISTS sandbox_tool_grants;
 DROP TABLE IF EXISTS sandbox_tool_calls;
 DROP TABLE IF EXISTS sandbox_tool_versions;

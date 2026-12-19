@@ -332,6 +332,30 @@ func (q *Queries) AddSandboxBrowserChallengeChannel(ctx context.Context, db DBTX
 	return err
 }
 
+const addSandboxToolCharge = `-- name: AddSandboxToolCharge :execrows
+INSERT INTO sandbox_tool_charges (account_id, grantee_kind, grantee_id, period_start, tool_name, version_n,
+  price_millicents, calls, grantee_label)
+SELECT c.account_id, g.grantee_kind, g.grantee_id,
+  date_trunc('month', c.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', t.name, v.n, c.price_millicents, 1, g.grantee_label
+  FROM sandbox_tool_calls c
+  JOIN sandbox_tool_grants g ON g.id=c.grant_id
+  JOIN sandbox_tools t ON t.id=c.tool_id
+  JOIN sandbox_tool_versions v ON v.id=c.version_id
+ WHERE c.id=$1::text::uuid AND c.state='succeeded' AND c.price_millicents > 0
+ON CONFLICT (account_id, period_start, grantee_kind, grantee_id, tool_name, version_n, price_millicents)
+DO UPDATE SET calls=sandbox_tool_charges.calls + 1, grantee_label=EXCLUDED.grantee_label, updated_at=now()
+`
+
+// A priced grantee call that just succeeded adds one charge to its owner's
+// month for the grantee (ADR-20261218142233 §9); the month is the call's.
+func (q *Queries) AddSandboxToolCharge(ctx context.Context, db DBTX, callID string) (int64, error) {
+	result, err := db.Exec(ctx, addSandboxToolCharge, callID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const agentArtifactDownload = `-- name: AgentArtifactDownload :one
 SELECT f.name,f.receipt FROM agent_ready_artifacts f
  WHERE f.account_id=$1 AND f.app_id=$2 AND f.id=$3
@@ -2805,6 +2829,28 @@ func (q *Queries) CountOpenSandboxSessionsByRunTokens(ctx context.Context, db DB
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const countOpenSandboxToolGrantCalls = `-- name: CountOpenSandboxToolGrantCalls :one
+SELECT count(*) FROM sandbox_tool_calls
+ WHERE account_id=$1::text::uuid AND grant_id IS NOT NULL AND price_millicents > 0
+   AND state IN ('queued','running')
+   AND created_at >= $2::timestamptz AND created_at < $3::timestamptz
+`
+
+type CountOpenSandboxToolGrantCallsParams struct {
+	AccountID   string
+	PeriodStart pgtype.Timestamptz
+	PeriodEnd   pgtype.Timestamptz
+}
+
+// Grantee calls of the owner's made in [period_start, period_end) that may
+// still succeed: the month cannot be finalized until they finish.
+func (q *Queries) CountOpenSandboxToolGrantCalls(ctx context.Context, db DBTX, arg CountOpenSandboxToolGrantCallsParams) (int64, error) {
+	row := db.QueryRow(ctx, countOpenSandboxToolGrantCalls, arg.AccountID, arg.PeriodStart, arg.PeriodEnd)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const countPersistentSandboxSessions = `-- name: CountPersistentSandboxSessions :one
@@ -6206,6 +6252,51 @@ func (q *Queries) GetSandboxToolCall(ctx context.Context, db DBTX, arg GetSandbo
 	return i, err
 }
 
+const getSandboxToolStatement = `-- name: GetSandboxToolStatement :one
+SELECT id::text AS id, account_id::text AS account_id, grantee_kind, grantee_id::text AS grantee_id, grantee_label,
+  period_start, currency, lines, total_millicents, coalesce(handoff_invoice_id, '')::text AS handoff_invoice_id, finalized_at
+  FROM sandbox_tool_statements
+ WHERE account_id=$1::text::uuid AND id=$2::text::uuid
+`
+
+type GetSandboxToolStatementParams struct {
+	AccountID string
+	ID        string
+}
+
+type GetSandboxToolStatementRow struct {
+	ID               string
+	AccountID        string
+	GranteeKind      string
+	GranteeID        string
+	GranteeLabel     string
+	PeriodStart      pgtype.Timestamptz
+	Currency         string
+	Lines            []byte
+	TotalMillicents  int64
+	HandoffInvoiceID string
+	FinalizedAt      pgtype.Timestamptz
+}
+
+func (q *Queries) GetSandboxToolStatement(ctx context.Context, db DBTX, arg GetSandboxToolStatementParams) (GetSandboxToolStatementRow, error) {
+	row := db.QueryRow(ctx, getSandboxToolStatement, arg.AccountID, arg.ID)
+	var i GetSandboxToolStatementRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.GranteeKind,
+		&i.GranteeID,
+		&i.GranteeLabel,
+		&i.PeriodStart,
+		&i.Currency,
+		&i.Lines,
+		&i.TotalMillicents,
+		&i.HandoffInvoiceID,
+		&i.FinalizedAt,
+	)
+	return i, err
+}
+
 const getTenantStatus = `-- name: GetTenantStatus :one
 SELECT status FROM platform_tenants WHERE id=$1::text::uuid AND account_id=$2::text::uuid
 `
@@ -6378,6 +6469,27 @@ type GrowSandboxNamedVolumeParams struct {
 // A volume grows only while no session writes it, and never shrinks.
 func (q *Queries) GrowSandboxNamedVolume(ctx context.Context, db DBTX, arg GrowSandboxNamedVolumeParams) (int64, error) {
 	result, err := db.Exec(ctx, growSandboxNamedVolume, arg.SizeGb, arg.VolumeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const handoffSandboxToolStatement = `-- name: HandoffSandboxToolStatement :execrows
+UPDATE sandbox_tool_statements SET handoff_invoice_id=$1::text
+ WHERE account_id=$2::text::uuid AND id=$3::text::uuid
+   AND (handoff_invoice_id IS NULL OR handoff_invoice_id=$1::text)
+`
+
+type HandoffSandboxToolStatementParams struct {
+	InvoiceID string
+	AccountID string
+	ID        string
+}
+
+// A statement is handed off to one provider invoice, once.
+func (q *Queries) HandoffSandboxToolStatement(ctx context.Context, db DBTX, arg HandoffSandboxToolStatementParams) (int64, error) {
+	result, err := db.Exec(ctx, handoffSandboxToolStatement, arg.InvoiceID, arg.AccountID, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -8250,6 +8362,36 @@ func (q *Queries) InsertSandboxToolGrant(ctx context.Context, db DBTX, arg Inser
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertSandboxToolStatement = `-- name: InsertSandboxToolStatement :exec
+INSERT INTO sandbox_tool_statements (account_id, grantee_kind, grantee_id, grantee_label, period_start, lines, total_millicents)
+VALUES ($1::text::uuid, $2::text, $3::text::uuid,
+  $4::text, $5::timestamptz, $6::jsonb, $7::bigint)
+ON CONFLICT (account_id, period_start, grantee_kind, grantee_id) DO NOTHING
+`
+
+type InsertSandboxToolStatementParams struct {
+	AccountID       string
+	GranteeKind     string
+	GranteeID       string
+	GranteeLabel    string
+	PeriodStart     pgtype.Timestamptz
+	Lines           []byte
+	TotalMillicents int64
+}
+
+func (q *Queries) InsertSandboxToolStatement(ctx context.Context, db DBTX, arg InsertSandboxToolStatementParams) error {
+	_, err := db.Exec(ctx, insertSandboxToolStatement,
+		arg.AccountID,
+		arg.GranteeKind,
+		arg.GranteeID,
+		arg.GranteeLabel,
+		arg.PeriodStart,
+		arg.Lines,
+		arg.TotalMillicents,
+	)
+	return err
 }
 
 const insertSandboxToolVersion = `-- name: InsertSandboxToolVersion :one
@@ -10534,6 +10676,68 @@ func (q *Queries) ListSandboxToolGrants(ctx context.Context, db DBTX, toolID str
 			&i.CreatedAt,
 			&i.ToolName,
 			&i.PriceMillicents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxToolStatements = `-- name: ListSandboxToolStatements :many
+SELECT id::text AS id, account_id::text AS account_id, grantee_kind, grantee_id::text AS grantee_id, grantee_label,
+  period_start, currency, lines, total_millicents, coalesce(handoff_invoice_id, '')::text AS handoff_invoice_id, finalized_at
+  FROM sandbox_tool_statements
+ WHERE account_id=$1::text::uuid
+   AND ($2::timestamptz IS NULL OR period_start=$2::timestamptz)
+ ORDER BY period_start DESC, grantee_label, id LIMIT 500
+`
+
+type ListSandboxToolStatementsParams struct {
+	AccountID   string
+	PeriodStart pgtype.Timestamptz
+}
+
+type ListSandboxToolStatementsRow struct {
+	ID               string
+	AccountID        string
+	GranteeKind      string
+	GranteeID        string
+	GranteeLabel     string
+	PeriodStart      pgtype.Timestamptz
+	Currency         string
+	Lines            []byte
+	TotalMillicents  int64
+	HandoffInvoiceID string
+	FinalizedAt      pgtype.Timestamptz
+}
+
+// An owner's finalized statements, newest month first; period_start
+// narrows to one month (NULL: all, at most 500).
+func (q *Queries) ListSandboxToolStatements(ctx context.Context, db DBTX, arg ListSandboxToolStatementsParams) ([]ListSandboxToolStatementsRow, error) {
+	rows, err := db.Query(ctx, listSandboxToolStatements, arg.AccountID, arg.PeriodStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxToolStatementsRow{}
+	for rows.Next() {
+		var i ListSandboxToolStatementsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.GranteeKind,
+			&i.GranteeID,
+			&i.GranteeLabel,
+			&i.PeriodStart,
+			&i.Currency,
+			&i.Lines,
+			&i.TotalMillicents,
+			&i.HandoffInvoiceID,
+			&i.FinalizedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -15799,6 +16003,69 @@ func (q *Queries) SandboxToolCallIDByKey(ctx context.Context, db DBTX, arg Sandb
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const sandboxToolCallStateForUpdate = `-- name: SandboxToolCallStateForUpdate :one
+SELECT state FROM sandbox_tool_calls WHERE id=$1::text::uuid FOR UPDATE
+`
+
+// The call worker locks a call's row to learn the state it leaves.
+func (q *Queries) SandboxToolCallStateForUpdate(ctx context.Context, db DBTX, id string) (string, error) {
+	row := db.QueryRow(ctx, sandboxToolCallStateForUpdate, id)
+	var state string
+	err := row.Scan(&state)
+	return state, err
+}
+
+const sandboxToolCharges = `-- name: SandboxToolCharges :many
+SELECT grantee_kind, grantee_id::text AS grantee_id, grantee_label, tool_name, version_n, price_millicents, calls
+  FROM sandbox_tool_charges
+ WHERE account_id=$1::text::uuid AND period_start=$2::timestamptz
+ ORDER BY grantee_kind, grantee_id, tool_name, version_n, price_millicents
+`
+
+type SandboxToolChargesParams struct {
+	AccountID   string
+	PeriodStart pgtype.Timestamptz
+}
+
+type SandboxToolChargesRow struct {
+	GranteeKind     string
+	GranteeID       string
+	GranteeLabel    string
+	ToolName        string
+	VersionN        int32
+	PriceMillicents int64
+	Calls           int64
+}
+
+// An owner's charges of the month starting period_start, by grantee.
+func (q *Queries) SandboxToolCharges(ctx context.Context, db DBTX, arg SandboxToolChargesParams) ([]SandboxToolChargesRow, error) {
+	rows, err := db.Query(ctx, sandboxToolCharges, arg.AccountID, arg.PeriodStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SandboxToolChargesRow{}
+	for rows.Next() {
+		var i SandboxToolChargesRow
+		if err := rows.Scan(
+			&i.GranteeKind,
+			&i.GranteeID,
+			&i.GranteeLabel,
+			&i.ToolName,
+			&i.VersionN,
+			&i.PriceMillicents,
+			&i.Calls,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sandboxToolVersionCounts = `-- name: SandboxToolVersionCounts :one

@@ -122,7 +122,7 @@ The previous release never writes the new columns, so it runs beside this one.
 2. Calls: API, CLI, receipts, output files (built, see below).
 3. Grants (3a) and the MCP toolset with tools listed by their own names (3b), built, see below.
 4. Warm placement and the start measures (built, see below).
-5. Price and listing through MCP seller billing.
+5. Prices (5a) and monthly statements exported to the owner's billing provider (5b), built, see below.
 
 ## Consequences
 
@@ -209,3 +209,19 @@ Owner's choice, 2026-12-19: **prefer warm nodes**, no prefetch. This amends §8'
 - **Not touched.** vmmd and the VM lifecycle are unchanged, so this slice needs no metal run of its own.
 
 Known gap in slice 4: placement treats the capture's node and the warm nodes alike (any preferred node with room), and a node's cache may have evicted the capture since; `warm` versus `remote` in the counter shows how often that pays.
+
+## As built (slice 5, prices and statements)
+
+Owner's choices, 2026-12-19: **the owner's own provider** (Gregale never holds the money), **a version price with a per-grant override**, and **only succeeded calls are charged**. This amends §9: the per-call price and its statements reuse the statement invoice export (ADR-1502, ADR-1507), its handoff reservation and its payment status (ADR-1504), not the MCP plan and rate-card machinery. That machinery prices an app's API consumers; grantees are Gregale accounts holding grants, not consumers of an app.
+
+- **Prices (5a).** A version has `price_millicents` (USD millicents per succeeded call, 0 free, at most `SandboxToolPriceMaxMillicents`, US$100), set at publish (`--price USD`) or later (`PUT /v1/sandbox-tools/{name}/price`, CLI `gregale sandbox tool price NAME[@N] USD`). A grant may carry its own `price_millicents`, which wins over the version's, a free one included. A grantee's call records the price agreed when it is made (`sandbox_tool_calls.price_millicents`), so a later price change leaves it alone; the owner's own calls record 0. A call reports `price_millicents` and `charged`, true once a priced grantee call succeeded. The granted list and the MCP tool listed as `OWNER.NAME` show the price; an MCP call result carries `charged_usd_millicents`. The owner still pays the calls' sandbox time, as before.
+- **Charges.** Calls are kept 7 days, too short for a month's bill, so the call worker adds the charge to `sandbox_tool_charges` (owner, grantee, UTC month of the call's creation, tool, version, price → calls) in the transaction that records the call succeeded. The row lock on the call makes it exactly once: a repeated save of the final state adds nothing.
+- **Statements (5b).** `GET /v1/sandbox-tool-statements?period=YYYY-MM` shows each grantee's month: open (the charges so far) until finalized. `POST /v1/sandbox-tool-statements/finalize {period}` freezes one `sandbox_tool_statements` row per grantee for a month that has ended, refusing while a priced grantee call of that month still runs (`sandbox_tool_period_open`, 409); finalizing again keeps the rows. `POST /v1/sandbox-tool-statements/{id}/invoice {provider, customer}` exports a finalized statement through the statement invoice export as source `sandbox_tool` (new value of `usage_statement_invoice_exports_source_chk`, replaced online in its own migration): one invoice item per tool version and price, labeled "Succeeded calls of TOOL version N", in USD. The provider invoice becomes the statement's `handoff_invoice_id`, once. CLI: `gregale sandbox tool statements|finalize|invoice`.
+- **Where the code sits.** `statementinvoices.Service.ExportExternalStatement` takes a statement another apid package owns (kind, period, invoice items, handoff callback), so the sandboxes package keeps its tables while the export, review rules, reservation and payment-status polling stay in one place. `billing.LabeledStatementInvoice` builds the items.
+
+Known gaps in slice 5:
+
+- **No billing runs.** A month's statements are finalized and invoiced by hand (or from a script); ADR-1503's billing runs and ADR-1315's overdue blocking do not cover source `sandbox_tool` yet.
+- **USD only.** Prices are in USD; an owner whose provider bills in another currency converts there.
+- **The grantee's view.** A grantee sees what each call charged, not a monthly total; the owner's statement is the record.
+- **A revoked grant's calls stay billable.** Charges belong to the month they were made in, whatever happens to the grant later.

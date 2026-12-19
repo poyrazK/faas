@@ -20704,6 +20704,7 @@
       "lease_until",
       "next_at",
       "output",
+      "price_millicents",
       "progress",
       "started_at",
       "state",
@@ -20711,6 +20712,22 @@
       "tool_id",
       "updated_at",
       "version_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_charges",
+    "columns": [
+      "account_id",
+      "calls",
+      "grantee_id",
+      "grantee_kind",
+      "grantee_label",
+      "period_start",
+      "price_millicents",
+      "tool_name",
+      "updated_at",
+      "version_n"
     ],
     "kind": "operational"
   },
@@ -20727,8 +20744,26 @@
       "id",
       "max_version",
       "min_version",
+      "price_millicents",
       "revoked_at",
       "tool_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_tool_statements",
+    "columns": [
+      "account_id",
+      "currency",
+      "finalized_at",
+      "grantee_id",
+      "grantee_kind",
+      "grantee_label",
+      "handoff_invoice_id",
+      "id",
+      "lines",
+      "period_start",
+      "total_millicents"
     ],
     "kind": "operational"
   },
@@ -20750,6 +20785,7 @@
       "n",
       "next_at",
       "output_schema",
+      "price_millicents",
       "progress",
       "ready_at",
       "source_session_id",

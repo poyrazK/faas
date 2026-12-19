@@ -76527,6 +76527,38 @@ COMMENT ON TABLE public.sandbox_tool_calls IS 'ADR-20261218142233 §6: one call 
 
 
 --
+-- Name: sandbox_tool_charges; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_tool_charges (
+    account_id uuid NOT NULL,
+    grantee_kind text NOT NULL,
+    grantee_id uuid NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    tool_name text NOT NULL,
+    version_n integer NOT NULL,
+    price_millicents bigint NOT NULL,
+    calls bigint NOT NULL,
+    grantee_label text NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_tool_charges_calls_check CHECK ((calls > 0)),
+    CONSTRAINT sandbox_tool_charges_grantee_kind_check CHECK ((grantee_kind = ANY (ARRAY['account'::text, 'org'::text]))),
+    CONSTRAINT sandbox_tool_charges_grantee_label_check CHECK (((char_length(grantee_label) >= 1) AND (char_length(grantee_label) <= 320))),
+    CONSTRAINT sandbox_tool_charges_period_start_check CHECK ((period_start = (date_trunc('month'::text, (period_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
+    CONSTRAINT sandbox_tool_charges_price_millicents_check CHECK ((price_millicents > 0)),
+    CONSTRAINT sandbox_tool_charges_tool_name_check CHECK ((tool_name ~ '^[a-z][a-z0-9_-]{0,62}$'::text)),
+    CONSTRAINT sandbox_tool_charges_version_n_check CHECK ((version_n > 0))
+);
+
+
+--
+-- Name: TABLE sandbox_tool_charges; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_tool_charges IS 'ADR-20261218142233 §9: priced succeeded grantee calls, counted per owner, grantee, month, tool version and price.';
+
+
+--
 -- Name: sandbox_tool_grants; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -76558,6 +76590,39 @@ CREATE TABLE public.sandbox_tool_grants (
 --
 
 COMMENT ON TABLE public.sandbox_tool_grants IS 'ADR-20261218142233 §7: an owner''s grant of one tool to another account or an org, with a version range, a daily call cap and an expiry.';
+
+
+--
+-- Name: sandbox_tool_statements; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_tool_statements (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    grantee_kind text NOT NULL,
+    grantee_id uuid NOT NULL,
+    grantee_label text NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    currency text DEFAULT 'usd'::text NOT NULL,
+    lines jsonb NOT NULL,
+    total_millicents bigint NOT NULL,
+    handoff_invoice_id text,
+    finalized_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_tool_statements_currency_check CHECK ((currency = 'usd'::text)),
+    CONSTRAINT sandbox_tool_statements_grantee_kind_check CHECK ((grantee_kind = ANY (ARRAY['account'::text, 'org'::text]))),
+    CONSTRAINT sandbox_tool_statements_grantee_label_check CHECK (((char_length(grantee_label) >= 1) AND (char_length(grantee_label) <= 320))),
+    CONSTRAINT sandbox_tool_statements_handoff_invoice_id_check CHECK (((handoff_invoice_id IS NULL) OR ((char_length(handoff_invoice_id) >= 1) AND (char_length(handoff_invoice_id) <= 255)))),
+    CONSTRAINT sandbox_tool_statements_lines_check CHECK ((jsonb_typeof(lines) = 'array'::text)),
+    CONSTRAINT sandbox_tool_statements_period_start_check CHECK ((period_start = (date_trunc('month'::text, (period_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
+    CONSTRAINT sandbox_tool_statements_total_millicents_check CHECK ((total_millicents > 0))
+);
+
+
+--
+-- Name: TABLE sandbox_tool_statements; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_tool_statements IS 'ADR-20261218142233 §9: one grantee''s charges of one closed month, frozen at finalize and exported to the owner''s provider.';
 
 
 --
@@ -79328,7 +79393,7 @@ CREATE TABLE public.usage_statement_invoice_exports (
     CONSTRAINT usage_statement_invoice_exports_payment_status_chk CHECK (((payment_status IS NULL) OR (payment_status = ANY (ARRAY['draft'::text, 'open'::text, 'paid'::text, 'void'::text, 'uncollectible'::text, 'deleted'::text])))),
     CONSTRAINT usage_statement_invoice_exports_provider_chk CHECK ((provider = ANY (ARRAY['stripe'::text, 'paddle'::text, 'lago'::text]))),
     CONSTRAINT usage_statement_invoice_exports_rejected_chk CHECK (((rejected_at IS NULL) OR (provider_invoice_id IS NULL))),
-    CONSTRAINT usage_statement_invoice_exports_source_chk CHECK ((source_kind = ANY (ARRAY['app_consumer'::text, 'platform_tenant'::text, 'product_control'::text]))),
+    CONSTRAINT usage_statement_invoice_exports_source_chk CHECK ((source_kind = ANY (ARRAY['app_consumer'::text, 'platform_tenant'::text, 'product_control'::text, 'sandbox_tool'::text]))),
     CONSTRAINT usage_statement_invoice_exports_status_chk CHECK ((status = ANY (ARRAY['creating'::text, 'completed'::text])))
 );
 
@@ -96747,11 +96812,27 @@ ALTER TABLE ONLY public.sandbox_tool_calls
 
 
 --
+-- Name: sandbox_tool_charges sandbox_tool_charges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_charges
+    ADD CONSTRAINT sandbox_tool_charges_pkey PRIMARY KEY (account_id, period_start, grantee_kind, grantee_id, tool_name, version_n, price_millicents);
+
+
+--
 -- Name: sandbox_tool_grants sandbox_tool_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.sandbox_tool_grants
     ADD CONSTRAINT sandbox_tool_grants_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_tool_statements sandbox_tool_statements_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_statements
+    ADD CONSTRAINT sandbox_tool_statements_pkey PRIMARY KEY (id);
 
 
 --
@@ -112127,6 +112208,13 @@ CREATE UNIQUE INDEX sandbox_tool_grants_grantee ON public.sandbox_tool_grants US
 --
 
 CREATE INDEX sandbox_tool_grants_lookup ON public.sandbox_tool_grants USING btree (grantee_id) WHERE (revoked_at IS NULL);
+
+
+--
+-- Name: sandbox_tool_statements_period; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_tool_statements_period ON public.sandbox_tool_statements USING btree (account_id, period_start, grantee_kind, grantee_id);
 
 
 --
@@ -142534,6 +142622,14 @@ ALTER TABLE ONLY public.sandbox_tool_calls
 
 
 --
+-- Name: sandbox_tool_charges sandbox_tool_charges_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_charges
+    ADD CONSTRAINT sandbox_tool_charges_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_tool_grants sandbox_tool_grants_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -142547,6 +142643,14 @@ ALTER TABLE ONLY public.sandbox_tool_grants
 
 ALTER TABLE ONLY public.sandbox_tool_grants
     ADD CONSTRAINT sandbox_tool_grants_tool_id_fkey FOREIGN KEY (tool_id) REFERENCES public.sandbox_tools(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_statements sandbox_tool_statements_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_statements
+    ADD CONSTRAINT sandbox_tool_statements_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

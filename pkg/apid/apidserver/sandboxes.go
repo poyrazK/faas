@@ -27,6 +27,8 @@ import (
 var _ sandboxes.ToolStore = (*agentstore.Store)(nil)
 var _ sandboxes.ToolGrantStore = (*agentstore.Store)(nil)
 
+var _ sandboxes.ToolStatementStore = (*agentstore.Store)(nil)
+
 // configureSandboxes wires ADR-20261027090013's sandbox session intents.
 // Their routes belong to the agents capability, like the agent API. The
 // token key derives from the session key, which every apid replica shares;
@@ -184,6 +186,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	if s.store != nil {
 		h.JobAccount = s.store.AccountByID
 		h.ToolAccounts = s.store
+		h.ToolStatementExports = &s.statementInvoices
 		h.WorkspaceCaptures, _ = s.store.(sandboxes.WorkspaceCaptureStore)
 	}
 	domain = strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
