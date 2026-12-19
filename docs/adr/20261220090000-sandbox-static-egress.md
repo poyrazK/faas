@@ -47,7 +47,7 @@ Plans (`pkg/api/limits.go`):
 
 - `SandboxStaticEgressShared`: Hobby, Pro, Scale. Free answers 403
   `agent_limit`.
-- `SandboxStaticEgressDedicated`: Pro, Scale, and only while apid's
+- `SandboxStaticEgressDedicated`: Hobby, Pro, Scale, and only while apid's
   `FAAS_SANDBOX_DEDICATED_EGRESS=1`. Without it `"dedicated"` answers 403
   `feature_unavailable`.
 
@@ -118,7 +118,7 @@ the agent gateway. A fleet on node egress refuses `"dedicated"` (503
 ### 6. Charge (dedicated, behind the flag)
 
 A reserved dedicated address is billed per day assigned to the account
-(`SandboxDedicatedEgressCentsPerMonth` in `pkg/api/limits.go`, prorated by
+(`SandboxDedicatedEgressCentsPerMonth` = 500, $5 a month, in `pkg/api/limits.go`, prorated by
 day, integer cents). The charge is a usage line like other sandbox charges.
 It starts when an operator assigns the address and stops when it is
 removed. The shared pool is included in the plan. While the flag is off no
