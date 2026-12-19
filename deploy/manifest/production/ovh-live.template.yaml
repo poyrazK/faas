@@ -242,11 +242,18 @@ egress:
   # step 5); this replaces those drop-ins and egress.sandbox_node_egress,
   # which it took precedence over. Rollback: drop sessions and restore
   # sandbox_node_egress: true.
+  # ipv6 (ADR-20261213134629 amendment 2026-12-18): sessions through the
+  # node's gateway get IPv6 egress like the node's other tenants, through
+  # agentproxyd the same as IPv4, leaving from the node's own IPv6 address.
+  # The converge adds the IPv6 tunnel, uplink and gateway rules and vmmd's
+  # FAAS_AGENT_EGRESS_IPV6. Metal: TestMetalAgentEgressGatewayIPv6. Rollback:
+  # drop this line; sessions booted after the converge are IPv4-only.
   agent_gateway:
     per_node: true
     tunnel_cidr: 10.78.0.0/16
     proxy: true
     sessions: true
+    ipv6: true
 
 # Branded S3 gateway (ADR 20261025111015). `managed` installs and health-gates
 # s3-gatewayd on the control-plane node from these operator-local files on the
