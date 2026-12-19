@@ -137,12 +137,14 @@ func (r Runner) run(ctx context.Context, sync state.SecretSync, opts RunOptions)
 		return failed(core.CodeProviderUnavailable, err)
 	}
 	out := Outcome{Plan: &plan}
-	if err := plan.Blocked(); err != nil {
-		out.Status, out.ErrorCode, out.Err = state.SecretSyncFailing, core.ErrorCode(err), err
-		return out
-	}
+	// An unconfirmed large removal is a pause, not a failure; Blocked
+	// reports it too, so it is checked first.
 	if plan.LargeRemoval {
 		out.Status = state.SecretSyncPausedLargeRemoval
+		return out
+	}
+	if err := plan.Blocked(); err != nil {
+		out.Status, out.ErrorCode, out.Err = state.SecretSyncFailing, core.ErrorCode(err), err
 		return out
 	}
 	if over := r.overLimit(ctx, app, plan, limits); over != nil {
