@@ -46,6 +46,7 @@ func readDeletion(ctx context.Context, db sqlc.DBTX, id string) (ObjectDeletion,
 	}
 	j := ObjectDeletion{ObjectDeletion: api.ObjectDeletion{ID: id, BucketID: pgUUIDString(r.BucketID), Key: r.ObjectKey, Selector: r.Selector, State: r.State, VersionID: r.VersionID, DeleteMarker: r.DeleteMarker, LastErrorCode: r.LastErrorCode, CreatedAt: r.CreatedAt.Time, UpdatedAt: r.UpdatedAt.Time}, AccountID: pgUUIDString(r.AccountID), AppID: pgUUIDString(r.AppID), Token: r.LeaseToken, LeaseUntil: r.LeaseUntil.Time, RetryAt: r.RetryAt.Time, ProviderStatus: r.ProviderStatus, ProviderVersionID: r.ProviderVersionID, ReservedBytes: r.ReservedBytes}
 	j.TargetProviderVersionID = r.TargetProviderVersionID
+	j.ExpectedCurrentVersionID = r.ExpectedCurrentVersionID
 	j.RecoveryClaimed = r.RecoveryClaimed
 	j.ProtectionRequired, j.ProtectionVerified, j.DeletionVerified = r.ProtectionRequired, r.ProtectionVerified, r.DeletionVerified
 	j.ProtectionDeferral = lifecycleProtectionDeferralFromSQL(r.ProtectionReason, r.ObservedAt, r.RetainUntil)
@@ -109,13 +110,37 @@ func (s *PgStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, pol
 		if old.AccountID != j.AccountID || old.BucketID != j.BucketID {
 			return ObjectDeletion{}, false, ErrNotFound
 		}
-		if old.Key != j.Key || old.Selector != j.Selector || !sameLifecycleDeletionBinding(old.Lifecycle, j.Lifecycle) {
+		if old.Key != j.Key || old.Selector != j.Selector || old.ExpectedCurrentVersionID != j.ExpectedCurrentVersionID || !sameLifecycleDeletionBinding(old.Lifecycle, j.Lifecycle) {
 			return old, false, ErrConflict
 		}
 		return old, false, tx.Commit(ctx)
 	}
 	if !errors.Is(e, ErrNotFound) {
 		return old, false, e
+	}
+	if j.ExpectedCurrentVersionID != "" {
+		// A guarded deletion proves its head through version history. Without
+		// versioning desired Enabled that proof can never exist, so refuse it
+		// terminally before any transient conflict invites a retry.
+		ver, err := readObjectVersioning(ctx, tx, j.BucketID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return j, false, err
+		}
+		if ver.DesiredStatus != "Enabled" {
+			return j, false, ErrObjectDeletionNeedsVersioning
+		}
+		// A worker may retire its saved ID after observing that the source
+		// marker was superseded. The work lock orders that decision with
+		// journal admission, even when an earlier POST is still in flight.
+		workState, err := q.ObjectReplicationDeleteWorkState(ctx, tx, sqlc.ObjectReplicationDeleteWorkStateParams{
+			BucketID: mustPgUUID(j.BucketID), ObjectKey: j.Key, ReceiptID: mustPgUUID(j.ID),
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return j, false, mapErr(err)
+		}
+		if err == nil && workState != "pending" {
+			return j, false, ErrConflict
+		}
 	}
 	// The source-row lock serializes admission with fence acquisition. Replays
 	// only observe their original journal and never admit another provider IO.
@@ -200,6 +225,9 @@ func (s *PgStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, pol
 		}
 		return ObjectDeletion{}, false, ErrConflict
 	}
+	if j.ExpectedCurrentVersionID != "" && (j.ProviderStatus != "Enabled" || v.State != "ready") {
+		return j, false, ErrConflict
+	}
 	if j.Selector == "" && j.ProviderStatus != "" && !nativeGCSDeletionStatus(j.ProviderStatus) {
 		j.ReservedBytes = int64(len(j.Key))
 		if _, _, e = checkObjectAdmission(snapshot, j.BucketID, j.ReservedBytes, 0, false, true, policy, now.Time); e != nil {
@@ -228,7 +256,7 @@ func (s *PgStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, pol
 			return j, false, e
 		}
 	}
-	e = q.ObjectDeletionInsert(ctx, tx, sqlc.ObjectDeletionInsertParams{ID: mustPgUUID(j.ID), BucketID: mustPgUUID(j.BucketID), ObjectKey: j.Key, Selector: j.Selector, TargetProviderVersionID: j.TargetProviderVersionID, ProviderStatus: j.ProviderStatus, ReservedBytes: j.ReservedBytes, LeaseToken: j.Token, LeaseUntil: objectUsageTime(j.LeaseUntil), RetryAt: objectUsageTime(now.Time), LifecycleScanID: lifecycleID, LifecycleBinding: bound, ProtectionRequired: j.ProtectionRequired})
+	e = q.ObjectDeletionInsert(ctx, tx, sqlc.ObjectDeletionInsertParams{ID: mustPgUUID(j.ID), BucketID: mustPgUUID(j.BucketID), ObjectKey: j.Key, Selector: j.Selector, TargetProviderVersionID: j.TargetProviderVersionID, ExpectedCurrentVersionID: j.ExpectedCurrentVersionID, ProviderStatus: j.ProviderStatus, ReservedBytes: j.ReservedBytes, LeaseToken: j.Token, LeaseUntil: objectUsageTime(j.LeaseUntil), RetryAt: objectUsageTime(now.Time), LifecycleScanID: lifecycleID, LifecycleBinding: bound, ProtectionRequired: j.ProtectionRequired})
 	if e != nil {
 		return j, false, mapErr(e)
 	}

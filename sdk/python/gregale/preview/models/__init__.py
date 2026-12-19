@@ -785,6 +785,7 @@ from .backup_schedule_recovery_next_step_code import BackupScheduleRecoveryNextS
 from .backup_schedule_recovery_receipt import BackupScheduleRecoveryReceipt
 from .backup_schedule_recovery_receipt_refresh_state import BackupScheduleRecoveryReceiptRefreshState
 from .backup_schedule_recovery_receipt_status import BackupScheduleRecoveryReceiptStatus
+from .batch_bucket_object_sync_head_tag_scope import BatchBucketObjectSyncHeadTagScope
 from .before_checkpoint_hook import BeforeCheckpointHook
 from .begin_tool_publication_response import BeginToolPublicationResponse
 from .billing_cancel_response import BillingCancelResponse
@@ -1325,6 +1326,8 @@ from .create_object_multipart_upload_request_checksum_algorithm import (
     CreateObjectMultipartUploadRequestChecksumAlgorithm,
 )
 from .create_object_multipart_upload_request_if_none_match import CreateObjectMultipartUploadRequestIfNoneMatch
+from .create_object_multipart_upload_request_metadata import CreateObjectMultipartUploadRequestMetadata
+from .create_object_multipart_upload_request_tags import CreateObjectMultipartUploadRequestTags
 from .create_object_s3_credential_request import CreateObjectS3CredentialRequest
 from .create_object_s3_credential_request_permission import CreateObjectS3CredentialRequestPermission
 from .create_object_storage_compute_binding_request import CreateObjectStorageComputeBindingRequest
@@ -4325,6 +4328,7 @@ from .object_encryption import ObjectEncryption
 from .object_encryption_algorithm import ObjectEncryptionAlgorithm
 from .object_encryption_capabilities import ObjectEncryptionCapabilities
 from .object_encryption_capabilities_algorithms_item import ObjectEncryptionCapabilitiesAlgorithmsItem
+from .object_http_metadata import ObjectHTTPMetadata
 from .object_lifecycle_delete_marker_preview import ObjectLifecycleDeleteMarkerPreview
 from .object_lifecycle_delete_marker_preview_reason import ObjectLifecycleDeleteMarkerPreviewReason
 from .object_lifecycle_delete_marker_preview_status import ObjectLifecycleDeleteMarkerPreviewStatus
@@ -4368,7 +4372,9 @@ from .object_multipart_part_sign_request import ObjectMultipartPartSignRequest
 from .object_multipart_upload import ObjectMultipartUpload
 from .object_multipart_upload_if_none_match import ObjectMultipartUploadIfNoneMatch
 from .object_multipart_upload_list import ObjectMultipartUploadList
+from .object_multipart_upload_metadata import ObjectMultipartUploadMetadata
 from .object_multipart_upload_state import ObjectMultipartUploadState
+from .object_multipart_upload_tags import ObjectMultipartUploadTags
 from .object_notification_rule import ObjectNotificationRule
 from .object_notification_rule_events_item import ObjectNotificationRuleEventsItem
 from .object_retention_period import ObjectRetentionPeriod
@@ -4411,6 +4417,8 @@ from .object_sync_head_batch import ObjectSyncHeadBatch
 from .object_sync_head_batch_request import ObjectSyncHeadBatchRequest
 from .object_sync_head_result import ObjectSyncHeadResult
 from .object_sync_head_result_status import ObjectSyncHeadResultStatus
+from .object_sync_head_result_tags import ObjectSyncHeadResultTags
+from .object_sync_head_result_user_metadata import ObjectSyncHeadResultUserMetadata
 from .object_sync_head_target import ObjectSyncHeadTarget
 from .object_tagging_request import ObjectTaggingRequest
 from .object_tagging_request_tags import ObjectTaggingRequestTags
@@ -9916,6 +9924,7 @@ __all__ = (
     "BackupScheduleRecoveryReceipt",
     "BackupScheduleRecoveryReceiptRefreshState",
     "BackupScheduleRecoveryReceiptStatus",
+    "BatchBucketObjectSyncHeadTagScope",
     "BeforeCheckpointHook",
     "BeginToolPublicationResponse",
     "BillingCancelResponse",
@@ -10437,6 +10446,8 @@ __all__ = (
     "CreateObjectMultipartUploadRequest",
     "CreateObjectMultipartUploadRequestChecksumAlgorithm",
     "CreateObjectMultipartUploadRequestIfNoneMatch",
+    "CreateObjectMultipartUploadRequestMetadata",
+    "CreateObjectMultipartUploadRequestTags",
     "CreateObjectS3CredentialRequest",
     "CreateObjectS3CredentialRequestPermission",
     "CreateObjectStorageComputeBindingRequest",
@@ -13302,6 +13313,7 @@ __all__ = (
     "ObjectEncryptionAlgorithm",
     "ObjectEncryptionCapabilities",
     "ObjectEncryptionCapabilitiesAlgorithmsItem",
+    "ObjectHTTPMetadata",
     "ObjectLifecycleDeleteMarkerPreview",
     "ObjectLifecycleDeleteMarkerPreviewReason",
     "ObjectLifecycleDeleteMarkerPreviewStatus",
@@ -13345,7 +13357,9 @@ __all__ = (
     "ObjectMultipartUpload",
     "ObjectMultipartUploadIfNoneMatch",
     "ObjectMultipartUploadList",
+    "ObjectMultipartUploadMetadata",
     "ObjectMultipartUploadState",
+    "ObjectMultipartUploadTags",
     "ObjectNotificationRule",
     "ObjectNotificationRuleEventsItem",
     "ObjectRetentionPeriod",
@@ -13388,6 +13402,8 @@ __all__ = (
     "ObjectSyncHeadBatchRequest",
     "ObjectSyncHeadResult",
     "ObjectSyncHeadResultStatus",
+    "ObjectSyncHeadResultTags",
+    "ObjectSyncHeadResultUserMetadata",
     "ObjectSyncHeadTarget",
     "ObjectTaggingRequest",
     "ObjectTaggingRequestTags",
