@@ -52,11 +52,11 @@ faas_sandbox_desktop: true
 # or later on schedd, agentd, meterd and vmmd.
 #
 # Typed credentials are brokered credentials too: apid refuses any
-# credentials (sandbox_unsupported) until FAAS_SANDBOX_CREDENTIALS=1, which
-# needs agentproxyd on the agent-run nodes and its own switch-on
-# (ADR-20261208174206). Neither is on in production, so type_secret stays off.
+# credentials (sandbox_unsupported) until FAAS_SANDBOX_CREDENTIALS=1
+# (faas_sandbox_credentials in sandbox_sessions.yml, ADR-20261208174206), so
+# type_secret renders on only with it.
 faas_agent_desktop_help: true
-faas_agent_desktop_type_secret: false
+faas_agent_desktop_type_secret: true
 
 # ADR-20261215080439 §10: hosted computer-use runs on desktop sessions, in two
 # steps because the control-plane play converges apid before agentd.

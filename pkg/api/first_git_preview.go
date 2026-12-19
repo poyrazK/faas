@@ -13,8 +13,16 @@ import (
 type FirstGitPreviewPlanRequest struct {
 	PullRequest   string `json:"pull_request,omitempty"`
 	RepositoryURL string `json:"repository_url,omitempty"`
-	SourceRoot    string `json:"source_root,omitempty" jsonschema:"FastAPI directory, default repo root"`
+	SourceRoot    string `json:"source_root,omitempty" jsonschema:"App directory, default repo root"`
 	CheckPath     string `json:"check_path,omitempty" jsonschema:"GET, default health route or /"`
+}
+
+// FirstGitWorkloadCandidate is one deployable root a first Git deploy plan
+// found; re-plan with its source_root to choose it.
+type FirstGitWorkloadCandidate struct {
+	SourceRoot   string `json:"source_root"`
+	Framework    string `json:"framework"`
+	StartCommand string `json:"start_command,omitempty"`
 }
 
 type FirstGitPreviewOperation struct {

@@ -3836,3 +3836,6 @@ func SetSandboxSyncWatchForTest(t interface{ Cleanup(func()) }, ctx context.Cont
 		sandboxSyncDebounce, sandboxSyncEchoWindow, sandboxSyncRemoteRetry = prevDebounce, prevEcho, prevRetry
 	})
 }
+
+// RenderProjectEnvironmentCloneOperation prints a clone's receipt.
+var RenderProjectEnvironmentCloneOperation = renderProjectEnvironmentCloneOperation
