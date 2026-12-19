@@ -14,6 +14,7 @@ from ..models.project_environment_clone_operation_response_status import (
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.project_environment_clone_error_detail import ProjectEnvironmentCloneErrorDetail
     from ..models.project_environment_clone_resource_response import ProjectEnvironmentCloneResourceResponse
 
 
@@ -40,6 +41,9 @@ class ProjectEnvironmentCloneOperationResponse:
     source_release_set_id: str | Unset = UNSET
     target_release_set_id: str | Unset = UNSET
     error_code: str | Unset = UNSET
+    error_detail: ProjectEnvironmentCloneErrorDetail | Unset = UNSET
+    """Explains a named clone failure code; for a plan limit it carries the limit, the value reached and a docs
+    link."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -72,6 +76,10 @@ class ProjectEnvironmentCloneOperationResponse:
 
         error_code = self.error_code
 
+        error_detail: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.error_detail, Unset):
+            error_detail = self.error_detail.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -94,11 +102,14 @@ class ProjectEnvironmentCloneOperationResponse:
             field_dict["target_release_set_id"] = target_release_set_id
         if error_code is not UNSET:
             field_dict["error_code"] = error_code
+        if error_detail is not UNSET:
+            field_dict["error_detail"] = error_detail
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.project_environment_clone_error_detail import ProjectEnvironmentCloneErrorDetail
         from ..models.project_environment_clone_resource_response import ProjectEnvironmentCloneResourceResponse
 
         d = dict(src_dict)
@@ -133,6 +144,13 @@ class ProjectEnvironmentCloneOperationResponse:
 
         error_code = d.pop("error_code", UNSET)
 
+        _error_detail = d.pop("error_detail", UNSET)
+        error_detail: ProjectEnvironmentCloneErrorDetail | Unset
+        if isinstance(_error_detail, Unset):
+            error_detail = UNSET
+        else:
+            error_detail = ProjectEnvironmentCloneErrorDetail.from_dict(_error_detail)
+
         project_environment_clone_operation_response = cls(
             operation_id=operation_id,
             project_slug=project_slug,
@@ -147,6 +165,7 @@ class ProjectEnvironmentCloneOperationResponse:
             source_release_set_id=source_release_set_id,
             target_release_set_id=target_release_set_id,
             error_code=error_code,
+            error_detail=error_detail,
         )
 
         project_environment_clone_operation_response.additional_properties = d

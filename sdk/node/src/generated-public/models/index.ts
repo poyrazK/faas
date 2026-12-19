@@ -742,6 +742,7 @@ export type { FirstGitProductionActivation } from './FirstGitProductionActivatio
 export type { FirstGitProductionStage } from './FirstGitProductionStage.js';
 export type { FirstGitProductionTracking } from './FirstGitProductionTracking.js';
 export type { FirstGitTrackingRequest } from './FirstGitTrackingRequest.js';
+export type { FirstGitWorkloadCandidate } from './FirstGitWorkloadCandidate.js';
 export type { GdprAuditExportResponse } from './GdprAuditExportResponse.js';
 export type { GitHubAccountConnection } from './GitHubAccountConnection.js';
 export type { GitHubAccountConnections } from './GitHubAccountConnections.js';
