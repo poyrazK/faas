@@ -837,6 +837,7 @@ export type { DataAPIMCPAgentScope } from './models/DataAPIMCPAgentScope.js';
 export type { DataAPIMCPAgentScopeRequest } from './models/DataAPIMCPAgentScopeRequest.js';
 export type { DataAPIMCPAgentsModeRequest } from './models/DataAPIMCPAgentsModeRequest.js';
 export type { DataAPIMCPAgentsResponse } from './models/DataAPIMCPAgentsResponse.js';
+export type { DataAPIMCPEnvironment } from './models/DataAPIMCPEnvironment.js';
 export type { DataAPIMCPRequest } from './models/DataAPIMCPRequest.js';
 export type { DataAPIMCPResponse } from './models/DataAPIMCPResponse.js';
 export type { DataAPIMCPSettingsRequest } from './models/DataAPIMCPSettingsRequest.js';
@@ -1562,6 +1563,7 @@ export type { FirstGitProductionActivation } from './models/FirstGitProductionAc
 export type { FirstGitProductionStage } from './models/FirstGitProductionStage.js';
 export type { FirstGitProductionTracking } from './models/FirstGitProductionTracking.js';
 export type { FirstGitTrackingRequest } from './models/FirstGitTrackingRequest.js';
+export type { FirstGitWorkloadCandidate } from './models/FirstGitWorkloadCandidate.js';
 export type { FlagCondition } from './models/FlagCondition.js';
 export type { FlagDecision } from './models/FlagDecision.js';
 export type { FlagEdge } from './models/FlagEdge.js';
