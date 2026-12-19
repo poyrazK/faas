@@ -5705,7 +5705,7 @@ var cliCommands = []cliCommand{
 		// Prod hunt r107: code runs come first; image runs are off on some
 		// installations.
 		Examples: []string{
-			"gregale run --runtime python313 --source 'print(42)'",
+			"gregale run --runtime python313 --source 'def main(input, context): return 42'",
 			"gregale run --runtime node22 --file ./script.js",
 			"gregale run --image alpine echo hello",
 			"gregale run --image python:3.12-slim -e MODE=batch python -c 'print(42)'",
