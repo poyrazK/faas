@@ -17,6 +17,8 @@ T = TypeVar("T", bound="ReleaseRecoveryValidationAssessment")
 
 @_attrs_define
 class ReleaseRecoveryValidationAssessment:
+    """Release recovery validation assessment."""
+
     status: ReleaseRecoveryValidationAssessmentStatus
     observed_reduction_pp: float | Unset = UNSET
     """Before minus after drop-off rate in percentage points when both rates are defined."""

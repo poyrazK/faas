@@ -11,6 +11,8 @@ T = TypeVar("T", bound="ReleaseRecoveryCounts")
 
 @_attrs_define
 class ReleaseRecoveryCounts:
+    """Release recovery counts."""
+
     recovered: int
     """Fixed cohort members who completed the missed event in the observed window."""
     remaining: int

@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseRecoveryAccount } from './ReleaseRecoveryAccount.js';
+/**
+ * Release recovery accounts page.
+ */
 export type ReleaseRecoveryAccountsPage = {
   from: string;
   /**

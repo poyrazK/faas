@@ -145,10 +145,11 @@ def sync_detailed(
     segment_index: int,
     follow_up_days: OrgSaveReleaseRecoveryRetentionSnapshotFollowUpDays,
 ) -> Response[Problem | ReleaseRecoveryRetentionSnapshot]:
-    """Save the completed fix retention comparison.
+    """Save the completed fix retention comparison in a company project.
 
      Keeps the first aggregate capture for this activation, segment and duration. The comparison must
-    match the live result and have completed follow-up.
+    match the live result and have completed follow-up (PUT /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/retention/snapshot in a company project).
 
     Args:
         organization (str):
@@ -159,7 +160,8 @@ def sync_detailed(
         activation_id (UUID):
         segment_index (int):
         follow_up_days (OrgSaveReleaseRecoveryRetentionSnapshotFollowUpDays):
-        body (SaveReleaseRecoveryRetentionSnapshotRequest):
+        body (SaveReleaseRecoveryRetentionSnapshotRequest): Save release recovery retention
+            snapshot request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -201,10 +203,11 @@ def sync(
     segment_index: int,
     follow_up_days: OrgSaveReleaseRecoveryRetentionSnapshotFollowUpDays,
 ) -> Problem | ReleaseRecoveryRetentionSnapshot | None:
-    """Save the completed fix retention comparison.
+    """Save the completed fix retention comparison in a company project.
 
      Keeps the first aggregate capture for this activation, segment and duration. The comparison must
-    match the live result and have completed follow-up.
+    match the live result and have completed follow-up (PUT /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/retention/snapshot in a company project).
 
     Args:
         organization (str):
@@ -215,7 +218,8 @@ def sync(
         activation_id (UUID):
         segment_index (int):
         follow_up_days (OrgSaveReleaseRecoveryRetentionSnapshotFollowUpDays):
-        body (SaveReleaseRecoveryRetentionSnapshotRequest):
+        body (SaveReleaseRecoveryRetentionSnapshotRequest): Save release recovery retention
+            snapshot request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -252,10 +256,11 @@ async def asyncio_detailed(
     segment_index: int,
     follow_up_days: OrgSaveReleaseRecoveryRetentionSnapshotFollowUpDays,
 ) -> Response[Problem | ReleaseRecoveryRetentionSnapshot]:
-    """Save the completed fix retention comparison.
+    """Save the completed fix retention comparison in a company project.
 
      Keeps the first aggregate capture for this activation, segment and duration. The comparison must
-    match the live result and have completed follow-up.
+    match the live result and have completed follow-up (PUT /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/retention/snapshot in a company project).
 
     Args:
         organization (str):
@@ -266,7 +271,8 @@ async def asyncio_detailed(
         activation_id (UUID):
         segment_index (int):
         follow_up_days (OrgSaveReleaseRecoveryRetentionSnapshotFollowUpDays):
-        body (SaveReleaseRecoveryRetentionSnapshotRequest):
+        body (SaveReleaseRecoveryRetentionSnapshotRequest): Save release recovery retention
+            snapshot request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -306,10 +312,11 @@ async def asyncio(
     segment_index: int,
     follow_up_days: OrgSaveReleaseRecoveryRetentionSnapshotFollowUpDays,
 ) -> Problem | ReleaseRecoveryRetentionSnapshot | None:
-    """Save the completed fix retention comparison.
+    """Save the completed fix retention comparison in a company project.
 
      Keeps the first aggregate capture for this activation, segment and duration. The comparison must
-    match the live result and have completed follow-up.
+    match the live result and have completed follow-up (PUT /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/retention/snapshot in a company project).
 
     Args:
         organization (str):
@@ -320,7 +327,8 @@ async def asyncio(
         activation_id (UUID):
         segment_index (int):
         follow_up_days (OrgSaveReleaseRecoveryRetentionSnapshotFollowUpDays):
-        body (SaveReleaseRecoveryRetentionSnapshotRequest):
+        body (SaveReleaseRecoveryRetentionSnapshotRequest): Save release recovery retention
+            snapshot request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

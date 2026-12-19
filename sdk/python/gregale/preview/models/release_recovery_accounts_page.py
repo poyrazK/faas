@@ -19,6 +19,8 @@ T = TypeVar("T", bound="ReleaseRecoveryAccountsPage")
 
 @_attrs_define
 class ReleaseRecoveryAccountsPage:
+    """Release recovery accounts page."""
+
     from_: datetime.datetime
     until: datetime.datetime
     """Exclusive observation cutoff."""

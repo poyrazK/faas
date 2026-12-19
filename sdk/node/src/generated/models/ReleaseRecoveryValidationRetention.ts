@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ReleaseRecoveryOverlapAccount } from './ReleaseRecoveryOverlapAccount.js';
 import type { ReleaseRecoveryRetentionEvidence } from './ReleaseRecoveryRetentionEvidence.js';
+/**
+ * Release recovery validation retention.
+ */
 export type ReleaseRecoveryValidationRetention = (ReleaseRecoveryRetentionEvidence & {
   /**
    * A page of overlapping accounts in customer ID order.

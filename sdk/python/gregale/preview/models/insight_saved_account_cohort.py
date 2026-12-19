@@ -20,13 +20,17 @@ T = TypeVar("T", bound="InsightSavedAccountCohort")
 
 @_attrs_define
 class InsightSavedAccountCohort:
+    """Insight saved account cohort."""
+
     id: UUID
     name: str
     source: InsightSavedAccountCohortSource
+    """Insight saved account cohort source."""
     captured_at: datetime.datetime
     accounts: int
     """Number of accounts captured at save time."""
     retention_follow_up_result: RetentionFollowUpProgress | Unset = UNSET
+    """Retention follow up progress."""
     retention_alert_available: bool | Unset = UNSET
     """Whether the original retention alert can still be opened. Present for retention follow-ups with a scheduled
     closeout."""

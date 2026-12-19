@@ -120,9 +120,10 @@ def sync_detailed(
     body: SavedInsightRequest,
     expected_updated_at: datetime.datetime | Unset = UNSET,
 ) -> Response[Problem | SavedInsight]:
-    """Replace a saved insight.
+    """Replace a saved insight in a company project.
 
-     Replaces the query and schedule. Changing the query, range or alert resets the alert state to ok.
+     Replaces the query and schedule. Changing the query, range or alert resets the alert state to ok
+    (PUT /insights/saved/{key} in a company project).
 
     Args:
         organization (str):
@@ -168,9 +169,10 @@ def sync(
     body: SavedInsightRequest,
     expected_updated_at: datetime.datetime | Unset = UNSET,
 ) -> Problem | SavedInsight | None:
-    """Replace a saved insight.
+    """Replace a saved insight in a company project.
 
-     Replaces the query and schedule. Changing the query, range or alert resets the alert state to ok.
+     Replaces the query and schedule. Changing the query, range or alert resets the alert state to ok
+    (PUT /insights/saved/{key} in a company project).
 
     Args:
         organization (str):
@@ -211,9 +213,10 @@ async def asyncio_detailed(
     body: SavedInsightRequest,
     expected_updated_at: datetime.datetime | Unset = UNSET,
 ) -> Response[Problem | SavedInsight]:
-    """Replace a saved insight.
+    """Replace a saved insight in a company project.
 
-     Replaces the query and schedule. Changing the query, range or alert resets the alert state to ok.
+     Replaces the query and schedule. Changing the query, range or alert resets the alert state to ok
+    (PUT /insights/saved/{key} in a company project).
 
     Args:
         organization (str):
@@ -257,9 +260,10 @@ async def asyncio(
     body: SavedInsightRequest,
     expected_updated_at: datetime.datetime | Unset = UNSET,
 ) -> Problem | SavedInsight | None:
-    """Replace a saved insight.
+    """Replace a saved insight in a company project.
 
-     Replaces the query and schedule. Changing the query, range or alert resets the alert state to ok.
+     Replaces the query and schedule. Changing the query, range or alert resets the alert state to ok
+    (PUT /insights/saved/{key} in a company project).
 
     Args:
         organization (str):

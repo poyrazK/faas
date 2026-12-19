@@ -81,7 +81,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[InsightSavedAccountCohortList | Problem]:
-    """List saved account cohorts for the environment.
+    """List saved account cohorts for the environment in a company project.
 
     Args:
         organization (str):
@@ -116,7 +116,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> InsightSavedAccountCohortList | Problem | None:
-    """List saved account cohorts for the environment.
+    """List saved account cohorts for the environment in a company project.
 
     Args:
         organization (str):
@@ -146,7 +146,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[InsightSavedAccountCohortList | Problem]:
-    """List saved account cohorts for the environment.
+    """List saved account cohorts for the environment in a company project.
 
     Args:
         organization (str):
@@ -179,7 +179,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> InsightSavedAccountCohortList | Problem | None:
-    """List saved account cohorts for the environment.
+    """List saved account cohorts for the environment in a company project.
 
     Args:
         organization (str):

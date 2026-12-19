@@ -85,9 +85,9 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Problem]:
-    """Disable production funnel release monitoring.
+    """Disable production funnel release monitoring in a company project.
 
-     Saved release reviews are retained.
+     Saved release reviews are retained (DELETE /insights/funnel-release-monitor in a company project).
 
     Args:
         organization (str):
@@ -122,9 +122,9 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Problem | None:
-    """Disable production funnel release monitoring.
+    """Disable production funnel release monitoring in a company project.
 
-     Saved release reviews are retained.
+     Saved release reviews are retained (DELETE /insights/funnel-release-monitor in a company project).
 
     Args:
         organization (str):
@@ -154,9 +154,9 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Any | Problem]:
-    """Disable production funnel release monitoring.
+    """Disable production funnel release monitoring in a company project.
 
-     Saved release reviews are retained.
+     Saved release reviews are retained (DELETE /insights/funnel-release-monitor in a company project).
 
     Args:
         organization (str):
@@ -189,9 +189,9 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Any | Problem | None:
-    """Disable production funnel release monitoring.
+    """Disable production funnel release monitoring in a company project.
 
-     Saved release reviews are retained.
+     Saved release reviews are retained (DELETE /insights/funnel-release-monitor in a company project).
 
     Args:
         organization (str):

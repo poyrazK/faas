@@ -23,6 +23,8 @@ T = TypeVar("T", bound="InsightRetentionComparison")
 
 @_attrs_define
 class InsightRetentionComparison:
+    """Insight retention comparison."""
+
     from_: datetime.datetime
     until: datetime.datetime
     as_of: datetime.datetime

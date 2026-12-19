@@ -127,7 +127,7 @@ def sync_detailed(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (SetReleaseRecoveryFixRequest):
+        body (SetReleaseRecoveryFixRequest): Set release recovery fix request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -168,7 +168,7 @@ def sync(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (SetReleaseRecoveryFixRequest):
+        body (SetReleaseRecoveryFixRequest): Set release recovery fix request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -204,7 +204,7 @@ async def asyncio_detailed(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (SetReleaseRecoveryFixRequest):
+        body (SetReleaseRecoveryFixRequest): Set release recovery fix request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -243,7 +243,7 @@ async def asyncio(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (SetReleaseRecoveryFixRequest):
+        body (SetReleaseRecoveryFixRequest): Set release recovery fix request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

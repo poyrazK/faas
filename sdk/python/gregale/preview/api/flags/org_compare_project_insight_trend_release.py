@@ -111,16 +111,17 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightTrendReleaseRequest,
 ) -> Response[InsightTrendReleaseComparison | Problem]:
-    """Compare event metrics before and after a project release.
+    """Compare event metrics before and after a project release in a company project.
 
      Compares the full 24 hours on either side of a recorded project activation using identical filters
-    and cohorts. Both windows must be complete and retained.
+    and cohorts. Both windows must be complete and retained (POST /insights/events/release-comparison in
+    a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightTrendReleaseRequest):
+        body (InsightTrendReleaseRequest): Insight trend release request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -152,16 +153,17 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightTrendReleaseRequest,
 ) -> InsightTrendReleaseComparison | Problem | None:
-    """Compare event metrics before and after a project release.
+    """Compare event metrics before and after a project release in a company project.
 
      Compares the full 24 hours on either side of a recorded project activation using identical filters
-    and cohorts. Both windows must be complete and retained.
+    and cohorts. Both windows must be complete and retained (POST /insights/events/release-comparison in
+    a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightTrendReleaseRequest):
+        body (InsightTrendReleaseRequest): Insight trend release request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -188,16 +190,17 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightTrendReleaseRequest,
 ) -> Response[InsightTrendReleaseComparison | Problem]:
-    """Compare event metrics before and after a project release.
+    """Compare event metrics before and after a project release in a company project.
 
      Compares the full 24 hours on either side of a recorded project activation using identical filters
-    and cohorts. Both windows must be complete and retained.
+    and cohorts. Both windows must be complete and retained (POST /insights/events/release-comparison in
+    a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightTrendReleaseRequest):
+        body (InsightTrendReleaseRequest): Insight trend release request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -227,16 +230,17 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightTrendReleaseRequest,
 ) -> InsightTrendReleaseComparison | Problem | None:
-    """Compare event metrics before and after a project release.
+    """Compare event metrics before and after a project release in a company project.
 
      Compares the full 24 hours on either side of a recorded project activation using identical filters
-    and cohorts. Both windows must be complete and retained.
+    and cohorts. Both windows must be complete and retained (POST /insights/events/release-comparison in
+    a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightTrendReleaseRequest):
+        body (InsightTrendReleaseRequest): Insight trend release request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

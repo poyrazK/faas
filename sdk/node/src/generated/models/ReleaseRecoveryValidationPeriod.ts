@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Release recovery validation period.
+ */
 export type ReleaseRecoveryValidationPeriod = {
   from: string;
   until: string;
@@ -15,7 +18,7 @@ export type ReleaseRecoveryValidationPeriod = {
    */
   completed: number;
   /**
-   * Accounts whose next event matched the original drop-off path.
+   * Accounts whose next event matched the original drop-off path (in ReleaseRecoveryValidationPeriod).
    */
   hit_path: number;
 };

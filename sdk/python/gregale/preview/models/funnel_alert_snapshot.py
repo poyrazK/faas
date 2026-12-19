@@ -40,6 +40,7 @@ class FunnelAlertSnapshot:
     funnel: InsightFunnelRequest
     """A funnel query."""
     comparison: InsightFunnelPeriodComparison
+    """Insight funnel period comparison."""
     release_timeline: FunnelAlertReleaseTimeline | Unset = UNSET
     """The most recent release activations and rollbacks captured for the comparison window, in chronological
     order."""

@@ -22,8 +22,12 @@ T = TypeVar("T", bound="ReleaseRecoveryValidation")
 
 @_attrs_define
 class ReleaseRecoveryValidation:
+    """Release recovery validation."""
+
     before: ReleaseRecoveryValidationPeriod
+    """Release recovery validation period."""
     after: ReleaseRecoveryValidationPeriod
+    """Release recovery validation period."""
     observation_until: datetime.datetime
     saved_at: datetime.datetime
     release_id: UUID | Unset = UNSET
@@ -32,6 +36,7 @@ class ReleaseRecoveryValidation:
     overlapping_release: ProjectReleaseActivation | Unset = UNSET
     """A committed switch of the project release graph."""
     segments: ReleaseRecoveryValidationSegments | Unset = UNSET
+    """Release recovery validation segments."""
     retention_snapshots: ReleaseRecoveryValidationRetentionSnapshots | Unset = UNSET
     """Saved aggregate retention comparisons keyed by segment index and then follow-up days."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -11,6 +11,8 @@ T = TypeVar("T", bound="AnalyticsDashboardRetentionRecoveryTrend")
 
 @_attrs_define
 class AnalyticsDashboardRetentionRecoveryTrend:
+    """Analytics dashboard retention recovery trend."""
+
     report_key: str
     alert_id: UUID
     cohort_id: UUID

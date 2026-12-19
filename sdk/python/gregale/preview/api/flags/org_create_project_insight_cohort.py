@@ -106,11 +106,11 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightCohortRequest,
 ) -> Response[InsightCohort | Problem]:
-    """Save a cohort.
+    """Save a cohort in a company project.
 
      Members are computed within a minute, then hourly. At most 20 cohorts per environment (409
     analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale
-    100,000).
+    100,000) (POST /cohorts in a company project).
 
     Args:
         organization (str):
@@ -151,11 +151,11 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightCohortRequest,
 ) -> InsightCohort | Problem | None:
-    """Save a cohort.
+    """Save a cohort in a company project.
 
      Members are computed within a minute, then hourly. At most 20 cohorts per environment (409
     analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale
-    100,000).
+    100,000) (POST /cohorts in a company project).
 
     Args:
         organization (str):
@@ -191,11 +191,11 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightCohortRequest,
 ) -> Response[InsightCohort | Problem]:
-    """Save a cohort.
+    """Save a cohort in a company project.
 
      Members are computed within a minute, then hourly. At most 20 cohorts per environment (409
     analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale
-    100,000).
+    100,000) (POST /cohorts in a company project).
 
     Args:
         organization (str):
@@ -234,11 +234,11 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightCohortRequest,
 ) -> InsightCohort | Problem | None:
-    """Save a cohort.
+    """Save a cohort in a company project.
 
      Members are computed within a minute, then hourly. At most 20 cohorts per environment (409
     analytics_cohort_limit); members per cohort are bounded by plan (Hobby 1,000, Pro 10,000, Scale
-    100,000).
+    100,000) (POST /cohorts in a company project).
 
     Args:
         organization (str):

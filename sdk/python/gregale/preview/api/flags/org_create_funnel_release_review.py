@@ -111,18 +111,18 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AnalyticsReleaseReviewRequest,
 ) -> Response[AnalyticsReleaseReview | Problem]:
-    """Capture a saved funnel or week-one account retention for a flag rollout.
+    """Capture a saved funnel or week-one account retention for a flag rollout in a company project.
 
      Requires deploy-write access and MFA when configured. Funnel reviews use the current flag
     publication and request telemetry. Retention reviews can use older publications and attribute
     accounts to the flag recorded on their first event. Week-one return windows close as of the capture
-    time.
+    time (POST /insights/release-reviews in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (AnalyticsReleaseReviewRequest):
+        body (AnalyticsReleaseReviewRequest): Analytics release review request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -154,18 +154,18 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AnalyticsReleaseReviewRequest,
 ) -> AnalyticsReleaseReview | Problem | None:
-    """Capture a saved funnel or week-one account retention for a flag rollout.
+    """Capture a saved funnel or week-one account retention for a flag rollout in a company project.
 
      Requires deploy-write access and MFA when configured. Funnel reviews use the current flag
     publication and request telemetry. Retention reviews can use older publications and attribute
     accounts to the flag recorded on their first event. Week-one return windows close as of the capture
-    time.
+    time (POST /insights/release-reviews in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (AnalyticsReleaseReviewRequest):
+        body (AnalyticsReleaseReviewRequest): Analytics release review request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -192,18 +192,18 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AnalyticsReleaseReviewRequest,
 ) -> Response[AnalyticsReleaseReview | Problem]:
-    """Capture a saved funnel or week-one account retention for a flag rollout.
+    """Capture a saved funnel or week-one account retention for a flag rollout in a company project.
 
      Requires deploy-write access and MFA when configured. Funnel reviews use the current flag
     publication and request telemetry. Retention reviews can use older publications and attribute
     accounts to the flag recorded on their first event. Week-one return windows close as of the capture
-    time.
+    time (POST /insights/release-reviews in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (AnalyticsReleaseReviewRequest):
+        body (AnalyticsReleaseReviewRequest): Analytics release review request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -233,18 +233,18 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AnalyticsReleaseReviewRequest,
 ) -> AnalyticsReleaseReview | Problem | None:
-    """Capture a saved funnel or week-one account retention for a flag rollout.
+    """Capture a saved funnel or week-one account retention for a flag rollout in a company project.
 
      Requires deploy-write access and MFA when configured. Funnel reviews use the current flag
     publication and request telemetry. Retention reviews can use older publications and attribute
     accounts to the flag recorded on their first event. Week-one return windows close as of the capture
-    time.
+    time (POST /insights/release-reviews in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (AnalyticsReleaseReviewRequest):
+        body (AnalyticsReleaseReviewRequest): Analytics release review request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

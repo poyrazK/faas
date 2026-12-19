@@ -143,11 +143,12 @@ def sync_detailed(
     follow_up_days: OrgCompareReleaseRecoveryValidationRetentionFollowUpDays,
     after: UUID | Unset = UNSET,
 ) -> Response[Problem | ReleaseRecoveryValidationRetention]:
-    """Compare how often affected accounts return before and after a fix.
+    """Compare how often affected accounts return before and after a fix in a company project.
 
      Uses the saved post-fix entry window and an equally long earlier entry window for the selected
     segment. The earlier window gives each baseline account time to complete conversion and follow-up
-    before activation. Both sides use the saved missed step and the same follow-up length.
+    before activation. Both sides use the saved missed step and the same follow-up length (GET
+    /insights/release-reviews/{review}/recoveries/{recovery}/validation/retention in a company project).
 
     Args:
         organization (str):
@@ -200,11 +201,12 @@ def sync(
     follow_up_days: OrgCompareReleaseRecoveryValidationRetentionFollowUpDays,
     after: UUID | Unset = UNSET,
 ) -> Problem | ReleaseRecoveryValidationRetention | None:
-    """Compare how often affected accounts return before and after a fix.
+    """Compare how often affected accounts return before and after a fix in a company project.
 
      Uses the saved post-fix entry window and an equally long earlier entry window for the selected
     segment. The earlier window gives each baseline account time to complete conversion and follow-up
-    before activation. Both sides use the saved missed step and the same follow-up length.
+    before activation. Both sides use the saved missed step and the same follow-up length (GET
+    /insights/release-reviews/{review}/recoveries/{recovery}/validation/retention in a company project).
 
     Args:
         organization (str):
@@ -252,11 +254,12 @@ async def asyncio_detailed(
     follow_up_days: OrgCompareReleaseRecoveryValidationRetentionFollowUpDays,
     after: UUID | Unset = UNSET,
 ) -> Response[Problem | ReleaseRecoveryValidationRetention]:
-    """Compare how often affected accounts return before and after a fix.
+    """Compare how often affected accounts return before and after a fix in a company project.
 
      Uses the saved post-fix entry window and an equally long earlier entry window for the selected
     segment. The earlier window gives each baseline account time to complete conversion and follow-up
-    before activation. Both sides use the saved missed step and the same follow-up length.
+    before activation. Both sides use the saved missed step and the same follow-up length (GET
+    /insights/release-reviews/{review}/recoveries/{recovery}/validation/retention in a company project).
 
     Args:
         organization (str):
@@ -307,11 +310,12 @@ async def asyncio(
     follow_up_days: OrgCompareReleaseRecoveryValidationRetentionFollowUpDays,
     after: UUID | Unset = UNSET,
 ) -> Problem | ReleaseRecoveryValidationRetention | None:
-    """Compare how often affected accounts return before and after a fix.
+    """Compare how often affected accounts return before and after a fix in a company project.
 
      Uses the saved post-fix entry window and an equally long earlier entry window for the selected
     segment. The earlier window gives each baseline account time to complete conversion and follow-up
-    before activation. Both sides use the saved missed step and the same follow-up length.
+    before activation. Both sides use the saved missed step and the same follow-up length (GET
+    /insights/release-reviews/{review}/recoveries/{recovery}/validation/retention in a company project).
 
     Args:
         organization (str):

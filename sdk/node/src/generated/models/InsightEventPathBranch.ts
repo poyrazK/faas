@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Insight event path branch.
+ */
 export type InsightEventPathBranch = {
   event: string;
   accounts: number;
@@ -13,6 +16,6 @@ export type InsightEventPathBranch = {
    * Accounts following the less common next events grouped below the five displayed branches.
    */
   other_accounts: number;
-  children: Array<InsightEventPathBranch>;
+  children?: Array<InsightEventPathBranch>;
 };
 

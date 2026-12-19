@@ -19,6 +19,8 @@ T = TypeVar("T", bound="InsightSavedAccountCohortSource")
 
 @_attrs_define
 class InsightSavedAccountCohortSource:
+    """Insight saved account cohort source."""
+
     funnel: InsightSavedAccountCohortFunnel
     """Funnel used to capture a saved cohort. Steps are empty for follow-up cohorts."""
     step: int
@@ -29,6 +31,7 @@ class InsightSavedAccountCohortSource:
     fix_validation: InsightFixValidationCohortSource | Unset = UNSET
     """Saved fix comparison behind this cohort. The parent funnel range contains the post-fix entry window."""
     retention_follow_up: InsightRetentionFollowUpCohortSource | Unset = UNSET
+    """Insight retention follow up cohort source."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

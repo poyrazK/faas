@@ -28,7 +28,8 @@ class InsightTrendEventPairRequest:
     comparison_event: str
     """Second event and denominator in ratio reports."""
     where: InsightTrendEventPairRequestWhere | Unset = UNSET
-    """Exact string matches on event properties. Every key must match on each compared series."""
+    """Exact string matches on event properties. Every key must match on each compared series (in
+    InsightTrendEventPairRequest)."""
     interval: InsightTrendEventPairRequestInterval | Unset = "day"
     cohort: str | Unset = UNSET
     """A single live cohort applied to both event series."""

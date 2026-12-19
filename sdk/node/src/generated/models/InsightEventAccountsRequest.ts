@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Insight event accounts request.
+ */
 export type InsightEventAccountsRequest = {
   event: string;
   /**
@@ -17,7 +20,7 @@ export type InsightEventAccountsRequest = {
    */
   where?: Record<string, string>;
   /**
-   * Cursor from the previous page.
+   * Cursor from the previous page (in InsightEventAccountsRequest).
    */
   after?: string;
   /**

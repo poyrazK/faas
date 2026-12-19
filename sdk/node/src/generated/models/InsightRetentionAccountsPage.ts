@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightRetentionAccount } from './InsightRetentionAccount.js';
+/**
+ * Insight retention accounts page.
+ */
 export type InsightRetentionAccountsPage = {
   from: string;
   until: string;

@@ -27,6 +27,8 @@ T = TypeVar("T", bound="AnalyticsReleaseReview")
 
 @_attrs_define
 class AnalyticsReleaseReview:
+    """Analytics release review."""
+
     id: UUID
     flag: str
     config_version: int
@@ -45,6 +47,7 @@ class AnalyticsReleaseReview:
     requests: InsightRequests | Unset = UNSET
     """Request telemetry by flag value."""
     retention: RetentionReleaseEvidence | Unset = UNSET
+    """Retention release evidence."""
     release_comparison: FunnelReleaseComparisonEvidence | Unset = UNSET
     """An exact before-and-after funnel comparison observed at a fixed time."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

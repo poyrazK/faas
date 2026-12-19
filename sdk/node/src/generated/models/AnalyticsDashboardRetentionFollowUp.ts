@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Analytics dashboard retention follow up.
+ */
 export type AnalyticsDashboardRetentionFollowUp = {
   report_key: string;
   alert_id: string;

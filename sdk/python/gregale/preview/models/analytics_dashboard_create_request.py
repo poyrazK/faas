@@ -10,6 +10,8 @@ T = TypeVar("T", bound="AnalyticsDashboardCreateRequest")
 
 @_attrs_define
 class AnalyticsDashboardCreateRequest:
+    """Analytics dashboard create request."""
+
     name: str
 
     def to_dict(self) -> dict[str, Any]:

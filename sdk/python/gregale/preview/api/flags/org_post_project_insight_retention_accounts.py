@@ -111,17 +111,17 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightRetentionAccountsRequest,
 ) -> Response[InsightRetentionAccountsPage | Problem]:
-    """List the customer accounts behind a retention cell.
+    """List the customer accounts behind a retention cell in a company project.
 
      Applies the retention report's first-event, grouping and completed-period eligibility rules. Only
     customer units are supported. Select one cohort and its membership timestamp when inspecting a live
-    cohort result.
+    cohort result (POST /insights/retention/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightRetentionAccountsRequest):
+        body (InsightRetentionAccountsRequest): Insight retention accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -153,17 +153,17 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightRetentionAccountsRequest,
 ) -> InsightRetentionAccountsPage | Problem | None:
-    """List the customer accounts behind a retention cell.
+    """List the customer accounts behind a retention cell in a company project.
 
      Applies the retention report's first-event, grouping and completed-period eligibility rules. Only
     customer units are supported. Select one cohort and its membership timestamp when inspecting a live
-    cohort result.
+    cohort result (POST /insights/retention/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightRetentionAccountsRequest):
+        body (InsightRetentionAccountsRequest): Insight retention accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -190,17 +190,17 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightRetentionAccountsRequest,
 ) -> Response[InsightRetentionAccountsPage | Problem]:
-    """List the customer accounts behind a retention cell.
+    """List the customer accounts behind a retention cell in a company project.
 
      Applies the retention report's first-event, grouping and completed-period eligibility rules. Only
     customer units are supported. Select one cohort and its membership timestamp when inspecting a live
-    cohort result.
+    cohort result (POST /insights/retention/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightRetentionAccountsRequest):
+        body (InsightRetentionAccountsRequest): Insight retention accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -230,17 +230,17 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightRetentionAccountsRequest,
 ) -> InsightRetentionAccountsPage | Problem | None:
-    """List the customer accounts behind a retention cell.
+    """List the customer accounts behind a retention cell in a company project.
 
      Applies the retention report's first-event, grouping and completed-period eligibility rules. Only
     customer units are supported. Select one cohort and its membership timestamp when inspecting a live
-    cohort result.
+    cohort result (POST /insights/retention/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightRetentionAccountsRequest):
+        body (InsightRetentionAccountsRequest): Insight retention accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

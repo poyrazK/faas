@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseRecovery } from './ReleaseRecovery.js';
+/**
+ * Release recovery list.
+ */
 export type ReleaseRecoveryList = {
   recoveries: Array<ReleaseRecovery>;
 };

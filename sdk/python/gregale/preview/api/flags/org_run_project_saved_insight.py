@@ -116,11 +116,12 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     format_: OrgRunProjectSavedInsightFormat | Unset = UNSET,
 ) -> Response[Problem | SavedInsightResult]:
-    """Run a saved insight now.
+    """Run a saved insight now in a company project.
 
      Read-only. Runs the saved query over its last range_days days, clamped to the plan's analytics
     retention, and returns its value and result. format=csv returns a CSV attachment instead: one row
-    per series point, funnel step or retention period.
+    per series point, funnel step or retention period (GET /insights/saved/{key}/run in a company
+    project).
 
     Args:
         organization (str):
@@ -161,11 +162,12 @@ def sync(
     client: AuthenticatedClient | Client,
     format_: OrgRunProjectSavedInsightFormat | Unset = UNSET,
 ) -> Problem | SavedInsightResult | None:
-    """Run a saved insight now.
+    """Run a saved insight now in a company project.
 
      Read-only. Runs the saved query over its last range_days days, clamped to the plan's analytics
     retention, and returns its value and result. format=csv returns a CSV attachment instead: one row
-    per series point, funnel step or retention period.
+    per series point, funnel step or retention period (GET /insights/saved/{key}/run in a company
+    project).
 
     Args:
         organization (str):
@@ -201,11 +203,12 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     format_: OrgRunProjectSavedInsightFormat | Unset = UNSET,
 ) -> Response[Problem | SavedInsightResult]:
-    """Run a saved insight now.
+    """Run a saved insight now in a company project.
 
      Read-only. Runs the saved query over its last range_days days, clamped to the plan's analytics
     retention, and returns its value and result. format=csv returns a CSV attachment instead: one row
-    per series point, funnel step or retention period.
+    per series point, funnel step or retention period (GET /insights/saved/{key}/run in a company
+    project).
 
     Args:
         organization (str):
@@ -244,11 +247,12 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     format_: OrgRunProjectSavedInsightFormat | Unset = UNSET,
 ) -> Problem | SavedInsightResult | None:
-    """Run a saved insight now.
+    """Run a saved insight now in a company project.
 
      Read-only. Runs the saved query over its last range_days days, clamped to the plan's analytics
     retention, and returns its value and result. format=csv returns a CSV attachment instead: one row
-    per series point, funnel step or retention period.
+    per series point, funnel step or retention period (GET /insights/saved/{key}/run in a company
+    project).
 
     Args:
         organization (str):

@@ -15,6 +15,8 @@ T = TypeVar("T", bound="ReleaseRecoveryList")
 
 @_attrs_define
 class ReleaseRecoveryList:
+    """Release recovery list."""
+
     recoveries: list[ReleaseRecovery]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

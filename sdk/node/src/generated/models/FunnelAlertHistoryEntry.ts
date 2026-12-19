@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Funnel alert history entry.
+ */
 export type FunnelAlertHistoryEntry = {
   id: string;
   occurred_at: string;

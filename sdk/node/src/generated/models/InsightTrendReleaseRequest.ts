@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Insight trend release request.
+ */
 export type InsightTrendReleaseRequest = {
   /**
    * ID of the recorded project release activation.

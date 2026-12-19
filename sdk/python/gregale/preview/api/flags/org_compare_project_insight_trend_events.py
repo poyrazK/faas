@@ -106,10 +106,11 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightTrendEventPairRequest,
 ) -> Response[InsightTrendComparison | Problem]:
-    """Compare trends for two tracked events.
+    """Compare trends for two tracked events in a company project.
 
      Counts two events and their distinct accounts from one snapshot, with a shared calendar interval and
-    range. An optional live cohort filters both events.
+    range. An optional live cohort filters both events (POST /insights/events/pair in a company
+    project).
 
     Args:
         organization (str):
@@ -148,10 +149,11 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightTrendEventPairRequest,
 ) -> InsightTrendComparison | Problem | None:
-    """Compare trends for two tracked events.
+    """Compare trends for two tracked events in a company project.
 
      Counts two events and their distinct accounts from one snapshot, with a shared calendar interval and
-    range. An optional live cohort filters both events.
+    range. An optional live cohort filters both events (POST /insights/events/pair in a company
+    project).
 
     Args:
         organization (str):
@@ -185,10 +187,11 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightTrendEventPairRequest,
 ) -> Response[InsightTrendComparison | Problem]:
-    """Compare trends for two tracked events.
+    """Compare trends for two tracked events in a company project.
 
      Counts two events and their distinct accounts from one snapshot, with a shared calendar interval and
-    range. An optional live cohort filters both events.
+    range. An optional live cohort filters both events (POST /insights/events/pair in a company
+    project).
 
     Args:
         organization (str):
@@ -225,10 +228,11 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightTrendEventPairRequest,
 ) -> InsightTrendComparison | Problem | None:
-    """Compare trends for two tracked events.
+    """Compare trends for two tracked events in a company project.
 
      Counts two events and their distinct accounts from one snapshot, with a shared calendar interval and
-    range. An optional live cohort filters both events.
+    range. An optional live cohort filters both events (POST /insights/events/pair in a company
+    project).
 
     Args:
         organization (str):

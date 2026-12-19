@@ -11,6 +11,8 @@ T = TypeVar("T", bound="InsightFunnelPeriodSegmentCounts")
 
 @_attrs_define
 class InsightFunnelPeriodSegmentCounts:
+    """Insight funnel period segment counts."""
+
     entrants: int
     converted: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Release recovery validation assessment.
+ */
 export type ReleaseRecoveryValidationAssessment = {
   status: 'target_met' | 'target_missed' | 'insufficient_data';
   /**

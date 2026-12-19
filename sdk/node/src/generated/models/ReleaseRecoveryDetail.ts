@@ -8,6 +8,9 @@ import type { ReleaseRecoveryValidationHistoryEntry } from './ReleaseRecoveryVal
 import type { ReleaseRecoveryValidationSchedule } from './ReleaseRecoveryValidationSchedule.js';
 import type { ReleaseRecoveryValidationSetup } from './ReleaseRecoveryValidationSetup.js';
 import type { ReleaseRetentionCapture } from './ReleaseRetentionCapture.js';
+/**
+ * Release recovery detail.
+ */
 export type ReleaseRecoveryDetail = (ReleaseRecovery & {
   progress?: ReleaseRecoveryProgress;
   validation_schedule?: ReleaseRecoveryValidationSchedule;

@@ -116,10 +116,11 @@ def sync_detailed(
     from_: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
 ) -> Response[InsightRequests | Problem]:
-    """Read request telemetry by flag value.
+    """Read request telemetry by flag value in a company project.
 
      Requests, server errors and p95 latency per served value of one flag, from request telemetry and
-    within its retention. The range defaults to the last day.
+    within its retention. The range defaults to the last day (GET /insights/requests in a company
+    project).
 
     Args:
         organization (str):
@@ -163,10 +164,11 @@ def sync(
     from_: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
 ) -> InsightRequests | Problem | None:
-    """Read request telemetry by flag value.
+    """Read request telemetry by flag value in a company project.
 
      Requests, server errors and p95 latency per served value of one flag, from request telemetry and
-    within its retention. The range defaults to the last day.
+    within its retention. The range defaults to the last day (GET /insights/requests in a company
+    project).
 
     Args:
         organization (str):
@@ -205,10 +207,11 @@ async def asyncio_detailed(
     from_: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
 ) -> Response[InsightRequests | Problem]:
-    """Read request telemetry by flag value.
+    """Read request telemetry by flag value in a company project.
 
      Requests, server errors and p95 latency per served value of one flag, from request telemetry and
-    within its retention. The range defaults to the last day.
+    within its retention. The range defaults to the last day (GET /insights/requests in a company
+    project).
 
     Args:
         organization (str):
@@ -250,10 +253,11 @@ async def asyncio(
     from_: datetime.datetime | Unset = UNSET,
     until: datetime.datetime | Unset = UNSET,
 ) -> InsightRequests | Problem | None:
-    """Read request telemetry by flag value.
+    """Read request telemetry by flag value in a company project.
 
      Requests, server errors and p95 latency per served value of one flag, from request telemetry and
-    within its retention. The range defaults to the last day.
+    within its retention. The range defaults to the last day (GET /insights/requests in a company
+    project).
 
     Args:
         organization (str):

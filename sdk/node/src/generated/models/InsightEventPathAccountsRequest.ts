@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightEventPathsRequest } from './InsightEventPathsRequest.js';
+/**
+ * Insight event path accounts request.
+ */
 export type InsightEventPathAccountsRequest = {
   query: InsightEventPathsRequest;
   /**
@@ -14,7 +17,7 @@ export type InsightEventPathAccountsRequest = {
    */
   terminal?: boolean;
   /**
-   * Cursor returned by the previous page.
+   * Cursor returned by the previous page (in InsightEventPathAccountsRequest).
    */
   after?: string;
 };

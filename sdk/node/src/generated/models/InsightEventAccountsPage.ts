@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightEventAccount } from './InsightEventAccount.js';
+/**
+ * Insight event accounts page.
+ */
 export type InsightEventAccountsPage = {
   from: string;
   until: string;

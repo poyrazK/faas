@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseRecoveryValidationTarget } from './ReleaseRecoveryValidationTarget.js';
+/**
+ * Set release recovery fix request.
+ */
 export type SetReleaseRecoveryFixRequest = {
   /**
    * Activation after the reviewed release in the same environment.

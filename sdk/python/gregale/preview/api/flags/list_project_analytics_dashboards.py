@@ -83,7 +83,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AnalyticsDashboardList | Problem]:
-    """List dashboards in this environment.
+    """List dashboards in this environment (GET /insights/dashboards).
 
     Args:
         slug (str):
@@ -115,7 +115,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AnalyticsDashboardList | Problem | None:
-    """List dashboards in this environment.
+    """List dashboards in this environment (GET /insights/dashboards).
 
     Args:
         slug (str):
@@ -142,7 +142,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AnalyticsDashboardList | Problem]:
-    """List dashboards in this environment.
+    """List dashboards in this environment (GET /insights/dashboards).
 
     Args:
         slug (str):
@@ -172,7 +172,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AnalyticsDashboardList | Problem | None:
-    """List dashboards in this environment.
+    """List dashboards in this environment (GET /insights/dashboards).
 
     Args:
         slug (str):

@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { InsightSavedAccountCohortSource } from './InsightSavedAccountCohortSource.js';
 import type { RetentionFollowUpProgress } from './RetentionFollowUpProgress.js';
+/**
+ * Insight saved account cohort.
+ */
 export type InsightSavedAccountCohort = {
   id: string;
   name: string;

@@ -18,6 +18,8 @@ T = TypeVar("T", bound="FunnelAlertHistoryEntry")
 
 @_attrs_define
 class FunnelAlertHistoryEntry:
+    """Funnel alert history entry."""
+
     id: UUID
     occurred_at: datetime.datetime
     transition: FunnelAlertHistoryEntryTransition

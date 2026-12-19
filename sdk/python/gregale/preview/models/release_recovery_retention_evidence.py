@@ -25,6 +25,8 @@ T = TypeVar("T", bound="ReleaseRecoveryRetentionEvidence")
 
 @_attrs_define
 class ReleaseRecoveryRetentionEvidence:
+    """Release recovery retention evidence."""
+
     segment: InsightFunnelSegmentFilter
     """Selects the returned segment using the same property on the matched funnel entry event."""
     path: str
@@ -34,7 +36,9 @@ class ReleaseRecoveryRetentionEvidence:
     follow_up_days: ReleaseRecoveryRetentionEvidenceFollowUpDays
     as_of: datetime.datetime
     before: ReleaseRecoveryRetentionGroup
+    """Release recovery retention group."""
     after: ReleaseRecoveryRetentionGroup
+    """Release recovery retention group."""
     overlap: int
     """Affected accounts present in both groups."""
     before_crosses_fix: bool

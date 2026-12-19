@@ -5,6 +5,9 @@
 import type { InsightFixValidationCohortSource } from './InsightFixValidationCohortSource.js';
 import type { InsightRetentionFollowUpCohortSource } from './InsightRetentionFollowUpCohortSource.js';
 import type { InsightSavedAccountCohortFunnel } from './InsightSavedAccountCohortFunnel.js';
+/**
+ * Insight saved account cohort source.
+ */
 export type InsightSavedAccountCohortSource = {
   funnel: InsightSavedAccountCohortFunnel;
   funnel_name?: string;

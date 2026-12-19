@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Release retention assessment.
+ */
 export type ReleaseRetentionAssessment = {
   status: 'target_met' | 'target_missed' | 'insufficient_data';
   /**

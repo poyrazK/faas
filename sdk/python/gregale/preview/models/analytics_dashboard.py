@@ -20,6 +20,8 @@ T = TypeVar("T", bound="AnalyticsDashboard")
 
 @_attrs_define
 class AnalyticsDashboard:
+    """Analytics dashboard."""
+
     id: UUID
     name: str
     report_keys: list[str]

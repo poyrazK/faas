@@ -111,11 +111,12 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightFunnelRequest,
 ) -> Response[InsightFunnel | Problem]:
-    """Compute a product analytics funnel.
+    """Compute a product analytics funnel in a company project.
 
      Read-only. Units that did the steps in order, each step after the previous one, within the window
     from the first step. A flag breakdown uses the flag value carried by the unit's first-step event.
-    Live cohort funnels use the same range for both cohorts and count completions before the range end.
+    Live cohort funnels use the same range for both cohorts and count completions before the range end
+    (POST /insights/funnel in a company project).
 
     Args:
         organization (str):
@@ -153,11 +154,12 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightFunnelRequest,
 ) -> InsightFunnel | Problem | None:
-    """Compute a product analytics funnel.
+    """Compute a product analytics funnel in a company project.
 
      Read-only. Units that did the steps in order, each step after the previous one, within the window
     from the first step. A flag breakdown uses the flag value carried by the unit's first-step event.
-    Live cohort funnels use the same range for both cohorts and count completions before the range end.
+    Live cohort funnels use the same range for both cohorts and count completions before the range end
+    (POST /insights/funnel in a company project).
 
     Args:
         organization (str):
@@ -190,11 +192,12 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightFunnelRequest,
 ) -> Response[InsightFunnel | Problem]:
-    """Compute a product analytics funnel.
+    """Compute a product analytics funnel in a company project.
 
      Read-only. Units that did the steps in order, each step after the previous one, within the window
     from the first step. A flag breakdown uses the flag value carried by the unit's first-step event.
-    Live cohort funnels use the same range for both cohorts and count completions before the range end.
+    Live cohort funnels use the same range for both cohorts and count completions before the range end
+    (POST /insights/funnel in a company project).
 
     Args:
         organization (str):
@@ -230,11 +233,12 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightFunnelRequest,
 ) -> InsightFunnel | Problem | None:
-    """Compute a product analytics funnel.
+    """Compute a product analytics funnel in a company project.
 
      Read-only. Units that did the steps in order, each step after the previous one, within the window
     from the first step. A flag breakdown uses the flag value carried by the unit's first-step event.
-    Live cohort funnels use the same range for both cohorts and count completions before the range end.
+    Live cohort funnels use the same range for both cohorts and count completions before the range end
+    (POST /insights/funnel in a company project).
 
     Args:
         organization (str):

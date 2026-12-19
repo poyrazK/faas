@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Save release recovery retention snapshot request.
+ */
 export type SaveReleaseRecoveryRetentionSnapshotRequest = {
   /**
    * Evaluation cutoff from the latest live comparison.

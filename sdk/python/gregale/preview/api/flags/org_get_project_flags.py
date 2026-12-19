@@ -96,10 +96,10 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     version: int | Unset = UNSET,
 ) -> Response[FeatureFlagVersion | Problem]:
-    """Read current or historical feature flag configuration.
+    """Read current or historical feature flag configuration in a company project.
 
      Requires operator enablement via FAAS_FLAGS_ENABLED. Account-scoped read credentials only; app
-    deploy tokens cannot read project-wide targeting lists.
+    deploy tokens cannot read project-wide targeting lists (GET /flags in a company project).
 
     Args:
         organization (str):
@@ -137,10 +137,10 @@ def sync(
     client: AuthenticatedClient | Client,
     version: int | Unset = UNSET,
 ) -> FeatureFlagVersion | Problem | None:
-    """Read current or historical feature flag configuration.
+    """Read current or historical feature flag configuration in a company project.
 
      Requires operator enablement via FAAS_FLAGS_ENABLED. Account-scoped read credentials only; app
-    deploy tokens cannot read project-wide targeting lists.
+    deploy tokens cannot read project-wide targeting lists (GET /flags in a company project).
 
     Args:
         organization (str):
@@ -173,10 +173,10 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     version: int | Unset = UNSET,
 ) -> Response[FeatureFlagVersion | Problem]:
-    """Read current or historical feature flag configuration.
+    """Read current or historical feature flag configuration in a company project.
 
      Requires operator enablement via FAAS_FLAGS_ENABLED. Account-scoped read credentials only; app
-    deploy tokens cannot read project-wide targeting lists.
+    deploy tokens cannot read project-wide targeting lists (GET /flags in a company project).
 
     Args:
         organization (str):
@@ -212,10 +212,10 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     version: int | Unset = UNSET,
 ) -> FeatureFlagVersion | Problem | None:
-    """Read current or historical feature flag configuration.
+    """Read current or historical feature flag configuration in a company project.
 
      Requires operator enablement via FAAS_FLAGS_ENABLED. Account-scoped read credentials only; app
-    deploy tokens cannot read project-wide targeting lists.
+    deploy tokens cannot read project-wide targeting lists (GET /flags in a company project).
 
     Args:
         organization (str):

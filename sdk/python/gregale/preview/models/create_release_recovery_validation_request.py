@@ -12,6 +12,8 @@ T = TypeVar("T", bound="CreateReleaseRecoveryValidationRequest")
 
 @_attrs_define
 class CreateReleaseRecoveryValidationRequest:
+    """Create release recovery validation request."""
+
     activation_id: UUID
     """Currently selected fix activation."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

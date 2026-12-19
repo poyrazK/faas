@@ -14,6 +14,8 @@ T = TypeVar("T", bound="InsightEventPathAccount")
 
 @_attrs_define
 class InsightEventPathAccount:
+    """Insight event path account."""
+
     customer_id: UUID
     started_at: datetime.datetime
     events: list[str]

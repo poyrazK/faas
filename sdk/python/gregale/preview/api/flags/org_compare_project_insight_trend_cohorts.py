@@ -106,16 +106,17 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightTrendComparisonRequest,
 ) -> Response[InsightTrendComparison | Problem]:
-    """Compare event trends for two live cohorts.
+    """Compare event trends for two live cohorts in a company project.
 
      Counts events and distinct accounts from the same event snapshot, with one date range and calendar
-    interval for both cohorts. Each cohort counts its members independently.
+    interval for both cohorts. Each cohort counts its members independently (POST
+    /insights/events/compare in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightTrendComparisonRequest):
+        body (InsightTrendComparisonRequest): Insight trend comparison request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -147,16 +148,17 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightTrendComparisonRequest,
 ) -> InsightTrendComparison | Problem | None:
-    """Compare event trends for two live cohorts.
+    """Compare event trends for two live cohorts in a company project.
 
      Counts events and distinct accounts from the same event snapshot, with one date range and calendar
-    interval for both cohorts. Each cohort counts its members independently.
+    interval for both cohorts. Each cohort counts its members independently (POST
+    /insights/events/compare in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightTrendComparisonRequest):
+        body (InsightTrendComparisonRequest): Insight trend comparison request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -183,16 +185,17 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightTrendComparisonRequest,
 ) -> Response[InsightTrendComparison | Problem]:
-    """Compare event trends for two live cohorts.
+    """Compare event trends for two live cohorts in a company project.
 
      Counts events and distinct accounts from the same event snapshot, with one date range and calendar
-    interval for both cohorts. Each cohort counts its members independently.
+    interval for both cohorts. Each cohort counts its members independently (POST
+    /insights/events/compare in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightTrendComparisonRequest):
+        body (InsightTrendComparisonRequest): Insight trend comparison request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -222,16 +225,17 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightTrendComparisonRequest,
 ) -> InsightTrendComparison | Problem | None:
-    """Compare event trends for two live cohorts.
+    """Compare event trends for two live cohorts in a company project.
 
      Counts events and distinct accounts from the same event snapshot, with one date range and calendar
-    interval for both cohorts. Each cohort counts its members independently.
+    interval for both cohorts. Each cohort counts its members independently (POST
+    /insights/events/compare in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightTrendComparisonRequest):
+        body (InsightTrendComparisonRequest): Insight trend comparison request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

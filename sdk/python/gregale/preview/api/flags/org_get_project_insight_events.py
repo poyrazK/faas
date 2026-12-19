@@ -186,12 +186,13 @@ def sync_detailed(
     until: datetime.datetime | Unset = UNSET,
     cohort: str | Unset = UNSET,
 ) -> Response[InsightEventSeries | Problem]:
-    """Read a product analytics event series.
+    """Read a product analytics event series in a company project.
 
      Counts, distinct units and summed value of one track() event per time bucket, optionally filtered by
     properties and broken down by a flag's served value or a property. Requires the product_analytics
     platform flag and a plan with analytics retention. The range defaults to the last 7 days and is
-    bounded by the plan's analytics retention and AnalyticsQueryMaxDays.
+    bounded by the plan's analytics retention and AnalyticsQueryMaxDays (GET /insights/events in a
+    company project).
 
     Args:
         organization (str):
@@ -262,12 +263,13 @@ def sync(
     until: datetime.datetime | Unset = UNSET,
     cohort: str | Unset = UNSET,
 ) -> InsightEventSeries | Problem | None:
-    """Read a product analytics event series.
+    """Read a product analytics event series in a company project.
 
      Counts, distinct units and summed value of one track() event per time bucket, optionally filtered by
     properties and broken down by a flag's served value or a property. Requires the product_analytics
     platform flag and a plan with analytics retention. The range defaults to the last 7 days and is
-    bounded by the plan's analytics retention and AnalyticsQueryMaxDays.
+    bounded by the plan's analytics retention and AnalyticsQueryMaxDays (GET /insights/events in a
+    company project).
 
     Args:
         organization (str):
@@ -333,12 +335,13 @@ async def asyncio_detailed(
     until: datetime.datetime | Unset = UNSET,
     cohort: str | Unset = UNSET,
 ) -> Response[InsightEventSeries | Problem]:
-    """Read a product analytics event series.
+    """Read a product analytics event series in a company project.
 
      Counts, distinct units and summed value of one track() event per time bucket, optionally filtered by
     properties and broken down by a flag's served value or a property. Requires the product_analytics
     platform flag and a plan with analytics retention. The range defaults to the last 7 days and is
-    bounded by the plan's analytics retention and AnalyticsQueryMaxDays.
+    bounded by the plan's analytics retention and AnalyticsQueryMaxDays (GET /insights/events in a
+    company project).
 
     Args:
         organization (str):
@@ -407,12 +410,13 @@ async def asyncio(
     until: datetime.datetime | Unset = UNSET,
     cohort: str | Unset = UNSET,
 ) -> InsightEventSeries | Problem | None:
-    """Read a product analytics event series.
+    """Read a product analytics event series in a company project.
 
      Counts, distinct units and summed value of one track() event per time bucket, optionally filtered by
     properties and broken down by a flag's served value or a property. Requires the product_analytics
     platform flag and a plan with analytics retention. The range defaults to the last 7 days and is
-    bounded by the plan's analytics retention and AnalyticsQueryMaxDays.
+    bounded by the plan's analytics retention and AnalyticsQueryMaxDays (GET /insights/events in a
+    company project).
 
     Args:
         organization (str):

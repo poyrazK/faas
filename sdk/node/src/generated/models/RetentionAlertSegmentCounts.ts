@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Retention alert segment counts.
+ */
 export type RetentionAlertSegmentCounts = {
   eligible: number;
   returned: number;

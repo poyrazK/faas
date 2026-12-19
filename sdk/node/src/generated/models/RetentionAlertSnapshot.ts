@@ -7,6 +7,9 @@ import type { RetentionAlertCohort } from './RetentionAlertCohort.js';
 import type { RetentionAlertFollowUp } from './RetentionAlertFollowUp.js';
 import type { RetentionAlertSegments } from './RetentionAlertSegments.js';
 import type { SavedInsightAlert } from './SavedInsightAlert.js';
+/**
+ * Retention alert snapshot.
+ */
 export type RetentionAlertSnapshot = {
   id: string;
   occurred_at: string;

@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { RetentionAlertSegmentCounts } from './RetentionAlertSegmentCounts.js';
+/**
+ * Retention alert segment.
+ */
 export type RetentionAlertSegment = {
   kind: 'value' | 'missing' | 'other';
   /**

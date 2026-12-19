@@ -19,10 +19,14 @@ T = TypeVar("T", bound="InsightFunnelPeriodSegment")
 
 @_attrs_define
 class InsightFunnelPeriodSegment:
+    """Insight funnel period segment."""
+
     filter_: InsightFunnelSegmentFilter
     """Selects the returned segment using the same property on the matched funnel entry event."""
     current: InsightFunnelPeriodSegmentCounts
+    """Insight funnel period segment counts."""
     previous: InsightFunnelPeriodSegmentCounts
+    """Insight funnel period segment counts."""
     impact: InsightFunnelSegmentImpact | Unset = UNSET
     """Conversion contribution and its two effects as fractions, available with complete data and entrants in both
     periods."""

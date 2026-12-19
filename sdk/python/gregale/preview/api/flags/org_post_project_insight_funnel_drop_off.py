@@ -106,17 +106,17 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightFunnelDropOffRequest,
 ) -> Response[InsightFunnelDropOffResult | Problem]:
-    """Rank first subsequent tracked events after a missed funnel step.
+    """Rank first subsequent tracked events after a missed funnel step in a company project.
 
      Includes accounts whose conversion window closed by the funnel report end. Uses the report end as
     the cutoff for subsequent events. The optional accounts_for key returns the accounts behind a ranked
-    path.
+    path (POST /insights/funnel/drop-off in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightFunnelDropOffRequest):
+        body (InsightFunnelDropOffRequest): Insight funnel drop off request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -148,17 +148,17 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightFunnelDropOffRequest,
 ) -> InsightFunnelDropOffResult | Problem | None:
-    """Rank first subsequent tracked events after a missed funnel step.
+    """Rank first subsequent tracked events after a missed funnel step in a company project.
 
      Includes accounts whose conversion window closed by the funnel report end. Uses the report end as
     the cutoff for subsequent events. The optional accounts_for key returns the accounts behind a ranked
-    path.
+    path (POST /insights/funnel/drop-off in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightFunnelDropOffRequest):
+        body (InsightFunnelDropOffRequest): Insight funnel drop off request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -185,17 +185,17 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightFunnelDropOffRequest,
 ) -> Response[InsightFunnelDropOffResult | Problem]:
-    """Rank first subsequent tracked events after a missed funnel step.
+    """Rank first subsequent tracked events after a missed funnel step in a company project.
 
      Includes accounts whose conversion window closed by the funnel report end. Uses the report end as
     the cutoff for subsequent events. The optional accounts_for key returns the accounts behind a ranked
-    path.
+    path (POST /insights/funnel/drop-off in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightFunnelDropOffRequest):
+        body (InsightFunnelDropOffRequest): Insight funnel drop off request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -225,17 +225,17 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightFunnelDropOffRequest,
 ) -> InsightFunnelDropOffResult | Problem | None:
-    """Rank first subsequent tracked events after a missed funnel step.
+    """Rank first subsequent tracked events after a missed funnel step in a company project.
 
      Includes accounts whose conversion window closed by the funnel report end. Uses the report end as
     the cutoff for subsequent events. The optional accounts_for key returns the accounts behind a ranked
-    path.
+    path (POST /insights/funnel/drop-off in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightFunnelDropOffRequest):
+        body (InsightFunnelDropOffRequest): Insight funnel drop off request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

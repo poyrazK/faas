@@ -111,16 +111,17 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightFunnelPeriodRequest,
 ) -> Response[InsightFunnelPeriodComparison | Problem]:
-    """Compare two periods of funnel entries.
+    """Compare two periods of funnel entries in a company project.
 
      Two adjacent, equally long entry windows. The latest entry window ends one conversion window before
-    the request time, so every entrant has the full time to convert.
+    the request time, so every entrant has the full time to convert (POST /insights/funnel/periods in a
+    company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightFunnelPeriodRequest):
+        body (InsightFunnelPeriodRequest): Insight funnel period request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -152,16 +153,17 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightFunnelPeriodRequest,
 ) -> InsightFunnelPeriodComparison | Problem | None:
-    """Compare two periods of funnel entries.
+    """Compare two periods of funnel entries in a company project.
 
      Two adjacent, equally long entry windows. The latest entry window ends one conversion window before
-    the request time, so every entrant has the full time to convert.
+    the request time, so every entrant has the full time to convert (POST /insights/funnel/periods in a
+    company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightFunnelPeriodRequest):
+        body (InsightFunnelPeriodRequest): Insight funnel period request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -188,16 +190,17 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightFunnelPeriodRequest,
 ) -> Response[InsightFunnelPeriodComparison | Problem]:
-    """Compare two periods of funnel entries.
+    """Compare two periods of funnel entries in a company project.
 
      Two adjacent, equally long entry windows. The latest entry window ends one conversion window before
-    the request time, so every entrant has the full time to convert.
+    the request time, so every entrant has the full time to convert (POST /insights/funnel/periods in a
+    company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightFunnelPeriodRequest):
+        body (InsightFunnelPeriodRequest): Insight funnel period request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -227,16 +230,17 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightFunnelPeriodRequest,
 ) -> InsightFunnelPeriodComparison | Problem | None:
-    """Compare two periods of funnel entries.
+    """Compare two periods of funnel entries in a company project.
 
      Two adjacent, equally long entry windows. The latest entry window ends one conversion window before
-    the request time, so every entrant has the full time to convert.
+    the request time, so every entrant has the full time to convert (POST /insights/funnel/periods in a
+    company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightFunnelPeriodRequest):
+        body (InsightFunnelPeriodRequest): Insight funnel period request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

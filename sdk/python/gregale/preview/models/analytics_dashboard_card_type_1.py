@@ -15,6 +15,7 @@ T = TypeVar("T", bound="AnalyticsDashboardCardType1")
 @_attrs_define
 class AnalyticsDashboardCardType1:
     fix_retention: AnalyticsDashboardFixRetention
+    """Analytics dashboard fix retention."""
 
     def to_dict(self) -> dict[str, Any]:
         fix_retention = self.fix_retention.to_dict()

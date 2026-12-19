@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseFunnelDropOffRequest } from './ReleaseFunnelDropOffRequest.js';
+/**
+ * Create release recovery request.
+ */
 export type CreateReleaseRecoveryRequest = (ReleaseFunnelDropOffRequest & {
   name: string;
   /**

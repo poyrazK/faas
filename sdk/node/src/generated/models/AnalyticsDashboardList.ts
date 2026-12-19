@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AnalyticsDashboard } from './AnalyticsDashboard.js';
+/**
+ * Analytics dashboard list.
+ */
 export type AnalyticsDashboardList = {
   dashboards: Array<AnalyticsDashboard>;
 };

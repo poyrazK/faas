@@ -129,10 +129,11 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     segment_property: str | Unset = UNSET,
 ) -> Response[FunnelReleaseComparisonPending | Problem | SavedFunnelReleaseComparisonPreview]:
-    """Compare the saved funnel before and after a release in the environment.
+    """Compare the saved funnel before and after a release in the environment in a company project.
 
      Uses equal entry periods with full conversion windows, the saved steps and primary cohort, and an
-    optional entry property. Reports the latest other release within the observation interval.
+    optional entry property. Reports the latest other release within the observation interval (GET
+    /insights/saved/{key}/release-comparison/{activation} in a company project).
 
     Args:
         organization (str):
@@ -176,10 +177,11 @@ def sync(
     client: AuthenticatedClient | Client,
     segment_property: str | Unset = UNSET,
 ) -> FunnelReleaseComparisonPending | Problem | SavedFunnelReleaseComparisonPreview | None:
-    """Compare the saved funnel before and after a release in the environment.
+    """Compare the saved funnel before and after a release in the environment in a company project.
 
      Uses equal entry periods with full conversion windows, the saved steps and primary cohort, and an
-    optional entry property. Reports the latest other release within the observation interval.
+    optional entry property. Reports the latest other release within the observation interval (GET
+    /insights/saved/{key}/release-comparison/{activation} in a company project).
 
     Args:
         organization (str):
@@ -218,10 +220,11 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     segment_property: str | Unset = UNSET,
 ) -> Response[FunnelReleaseComparisonPending | Problem | SavedFunnelReleaseComparisonPreview]:
-    """Compare the saved funnel before and after a release in the environment.
+    """Compare the saved funnel before and after a release in the environment in a company project.
 
      Uses equal entry periods with full conversion windows, the saved steps and primary cohort, and an
-    optional entry property. Reports the latest other release within the observation interval.
+    optional entry property. Reports the latest other release within the observation interval (GET
+    /insights/saved/{key}/release-comparison/{activation} in a company project).
 
     Args:
         organization (str):
@@ -263,10 +266,11 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     segment_property: str | Unset = UNSET,
 ) -> FunnelReleaseComparisonPending | Problem | SavedFunnelReleaseComparisonPreview | None:
-    """Compare the saved funnel before and after a release in the environment.
+    """Compare the saved funnel before and after a release in the environment in a company project.
 
      Uses equal entry periods with full conversion windows, the saved steps and primary cohort, and an
-    optional entry property. Reports the latest other release within the observation interval.
+    optional entry property. Reports the latest other release within the observation interval (GET
+    /insights/saved/{key}/release-comparison/{activation} in a company project).
 
     Args:
         organization (str):

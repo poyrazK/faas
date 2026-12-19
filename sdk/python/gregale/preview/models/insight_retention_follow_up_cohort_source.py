@@ -23,6 +23,8 @@ T = TypeVar("T", bound="InsightRetentionFollowUpCohortSource")
 
 @_attrs_define
 class InsightRetentionFollowUpCohortSource:
+    """Insight retention follow up cohort source."""
+
     report_key: str
     report_name: str
     alert_id: UUID

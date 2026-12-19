@@ -11,6 +11,8 @@ T = TypeVar("T", bound="InsightEventPathsRequest")
 
 @_attrs_define
 class InsightEventPathsRequest:
+    """Insight event paths request."""
+
     event: str
     from_: datetime.datetime
     until: datetime.datetime

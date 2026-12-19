@@ -16,6 +16,8 @@ T = TypeVar("T", bound="AnalyticsDashboardFixRetention")
 
 @_attrs_define
 class AnalyticsDashboardFixRetention:
+    """Analytics dashboard fix retention."""
+
     review: UUID
     recovery: UUID
     activation: UUID

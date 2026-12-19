@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightEventSeries } from './InsightEventSeries.js';
+/**
+ * Insight trend period series.
+ */
 export type InsightTrendPeriodSeries = {
   events: InsightEventSeries;
   comparison_events?: InsightEventSeries;

@@ -111,11 +111,11 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightRetentionRequest,
 ) -> Response[InsightRetention | Problem]:
-    """Compute product analytics retention.
+    """Compute product analytics retention in a company project.
 
      Read-only. Cohorts units by the period of their first start event and reports which sent the return
     event in each following period; only ended periods count. The range defaults to the last 28 days.
-    Two live cohorts use a single range and cutoff.
+    Two live cohorts use a single range and cutoff (POST /insights/retention in a company project).
 
     Args:
         organization (str):
@@ -153,11 +153,11 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightRetentionRequest,
 ) -> InsightRetention | Problem | None:
-    """Compute product analytics retention.
+    """Compute product analytics retention in a company project.
 
      Read-only. Cohorts units by the period of their first start event and reports which sent the return
     event in each following period; only ended periods count. The range defaults to the last 28 days.
-    Two live cohorts use a single range and cutoff.
+    Two live cohorts use a single range and cutoff (POST /insights/retention in a company project).
 
     Args:
         organization (str):
@@ -190,11 +190,11 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightRetentionRequest,
 ) -> Response[InsightRetention | Problem]:
-    """Compute product analytics retention.
+    """Compute product analytics retention in a company project.
 
      Read-only. Cohorts units by the period of their first start event and reports which sent the return
     event in each following period; only ended periods count. The range defaults to the last 28 days.
-    Two live cohorts use a single range and cutoff.
+    Two live cohorts use a single range and cutoff (POST /insights/retention in a company project).
 
     Args:
         organization (str):
@@ -230,11 +230,11 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightRetentionRequest,
 ) -> InsightRetention | Problem | None:
-    """Compute product analytics retention.
+    """Compute product analytics retention in a company project.
 
      Read-only. Cohorts units by the period of their first start event and reports which sent the return
     event in each following period; only ended periods count. The range defaults to the last 28 days.
-    Two live cohorts use a single range and cutoff.
+    Two live cohorts use a single range and cutoff (POST /insights/retention in a company project).
 
     Args:
         organization (str):

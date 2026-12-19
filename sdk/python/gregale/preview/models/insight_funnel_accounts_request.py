@@ -27,6 +27,8 @@ T = TypeVar("T", bound="InsightFunnelAccountsRequest")
 
 @_attrs_define
 class InsightFunnelAccountsRequest:
+    """Insight funnel accounts request."""
+
     funnel: InsightFunnelRequest
     """A funnel query."""
     step: int

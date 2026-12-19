@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Insight account activity event.
+ */
 export type InsightAccountActivityEvent = {
   /**
    * Stable decimal event ID.

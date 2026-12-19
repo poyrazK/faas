@@ -16,6 +16,8 @@ T = TypeVar("T", bound="InsightFunnelPeriodRequest")
 
 @_attrs_define
 class InsightFunnelPeriodRequest:
+    """Insight funnel period request."""
+
     funnel: InsightFunnelRequest
     """A funnel query."""
     range_days: int

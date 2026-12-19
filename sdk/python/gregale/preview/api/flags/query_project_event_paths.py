@@ -98,7 +98,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightEventPathsRequest,
 ) -> Response[InsightEventPaths | Problem]:
-    """Explore event paths after a starting event.
+    """Explore event paths after a starting event (POST /insights/paths).
 
      Counts unique accounts and their first three follow-up events within 30 minutes of the first
     matching starting event. Accounts with incomplete windows are reported separately. Use a shorter
@@ -107,7 +107,7 @@ def sync_detailed(
     Args:
         slug (str):
         environment (str):
-        body (InsightEventPathsRequest):
+        body (InsightEventPathsRequest): Insight event paths request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -137,7 +137,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightEventPathsRequest,
 ) -> InsightEventPaths | Problem | None:
-    """Explore event paths after a starting event.
+    """Explore event paths after a starting event (POST /insights/paths).
 
      Counts unique accounts and their first three follow-up events within 30 minutes of the first
     matching starting event. Accounts with incomplete windows are reported separately. Use a shorter
@@ -146,7 +146,7 @@ def sync(
     Args:
         slug (str):
         environment (str):
-        body (InsightEventPathsRequest):
+        body (InsightEventPathsRequest): Insight event paths request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -171,7 +171,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightEventPathsRequest,
 ) -> Response[InsightEventPaths | Problem]:
-    """Explore event paths after a starting event.
+    """Explore event paths after a starting event (POST /insights/paths).
 
      Counts unique accounts and their first three follow-up events within 30 minutes of the first
     matching starting event. Accounts with incomplete windows are reported separately. Use a shorter
@@ -180,7 +180,7 @@ async def asyncio_detailed(
     Args:
         slug (str):
         environment (str):
-        body (InsightEventPathsRequest):
+        body (InsightEventPathsRequest): Insight event paths request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -208,7 +208,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightEventPathsRequest,
 ) -> InsightEventPaths | Problem | None:
-    """Explore event paths after a starting event.
+    """Explore event paths after a starting event (POST /insights/paths).
 
      Counts unique accounts and their first three follow-up events within 30 minutes of the first
     matching starting event. Accounts with incomplete windows are reported separately. Use a shorter
@@ -217,7 +217,7 @@ async def asyncio(
     Args:
         slug (str):
         environment (str):
-        body (InsightEventPathsRequest):
+        body (InsightEventPathsRequest): Insight event paths request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

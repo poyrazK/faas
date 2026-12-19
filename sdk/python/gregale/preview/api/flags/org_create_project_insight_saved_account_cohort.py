@@ -111,15 +111,16 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightSavedAccountCohortRequest,
 ) -> Response[InsightSavedAccountCohort | Problem]:
-    """Save the accounts in a funnel drop-off path.
+    """Save the accounts in a funnel drop-off path in a company project.
 
-     Captures the complete account membership in the selected path at save time.
+     Captures the complete account membership in the selected path at save time (POST /insights/saved-
+    cohorts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightSavedAccountCohortRequest):
+        body (InsightSavedAccountCohortRequest): Insight saved account cohort request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -151,15 +152,16 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightSavedAccountCohortRequest,
 ) -> InsightSavedAccountCohort | Problem | None:
-    """Save the accounts in a funnel drop-off path.
+    """Save the accounts in a funnel drop-off path in a company project.
 
-     Captures the complete account membership in the selected path at save time.
+     Captures the complete account membership in the selected path at save time (POST /insights/saved-
+    cohorts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightSavedAccountCohortRequest):
+        body (InsightSavedAccountCohortRequest): Insight saved account cohort request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -186,15 +188,16 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightSavedAccountCohortRequest,
 ) -> Response[InsightSavedAccountCohort | Problem]:
-    """Save the accounts in a funnel drop-off path.
+    """Save the accounts in a funnel drop-off path in a company project.
 
-     Captures the complete account membership in the selected path at save time.
+     Captures the complete account membership in the selected path at save time (POST /insights/saved-
+    cohorts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightSavedAccountCohortRequest):
+        body (InsightSavedAccountCohortRequest): Insight saved account cohort request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -224,15 +227,16 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightSavedAccountCohortRequest,
 ) -> InsightSavedAccountCohort | Problem | None:
-    """Save the accounts in a funnel drop-off path.
+    """Save the accounts in a funnel drop-off path in a company project.
 
-     Captures the complete account membership in the selected path at save time.
+     Captures the complete account membership in the selected path at save time (POST /insights/saved-
+    cohorts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightSavedAccountCohortRequest):
+        body (InsightSavedAccountCohortRequest): Insight saved account cohort request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

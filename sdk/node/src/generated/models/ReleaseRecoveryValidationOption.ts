@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Release recovery validation option.
+ */
 export type ReleaseRecoveryValidationOption = {
   days: 1 | 3 | 7;
   /**

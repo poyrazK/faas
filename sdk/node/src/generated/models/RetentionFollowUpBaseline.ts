@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { RetentionFollowUpProgress } from './RetentionFollowUpProgress.js';
+/**
+ * Retention follow up baseline.
+ */
 export type RetentionFollowUpBaseline = {
   cohort_id: string;
   name: string;

@@ -1492,6 +1492,42 @@ var schemaSpecOnly = map[string]bool{
 	"InsightEventPoint": true, "InsightEventSeries": true, "InsightStepRequest": true, "InsightFunnelRequest": true, "InsightFunnelStep": true, "InsightFunnelBreakdown": true, "InsightFunnel": true, "InsightRetentionRequest": true, "InsightRetentionRow": true, "InsightRetention": true, "InsightRequestVariant": true, "InsightRequests": true, "InsightCohortRequest": true, "InsightCohortUpdate": true, "InsightCohort": true, "InsightCohortList": true, "InsightEventsQuery": true, "SavedInsightAlert": true, "SavedInsightRequest": true, "SavedInsight": true, "SavedInsightList": true, "SavedInsightResult": true, "FlagNotificationSettings": true, "FlagNotificationSettingsRequest": true, "FlagEdge": true, "FlagEdgeAction": true, "FlagEdgeRoute": true, "FlagExperimentFunnel": true, "FlagExperimentRetention": true, "FlagExperimentCuped": true, "FlagExperimentComparison": true,
 	"FlagExperimentBandit": true, "FlagExperimentBanditArm": true, "FlagExperimentHoldout": true, "FlagExperimentHoldoutReport": true, "FlagExperimentLayer": true, "FlagExperimentLayerList": true, "FlagExperimentLayerRequest": true, "FlagExperimentLayerSlice": true, "FlagExperimentSegment": true, "FlagExperimentSpend": true, "FlagExperimentAISpend": true, "FlagExperimentIssuesSpend": true, "FlagExposure": true, "FlagHoldout": true, "FlagLayer": true, "FlagRolloutMetric": true, "FlagRuleExperiment": true,
 	"FlagDecision": true, "FlagEvidence": true,
+	// Product analytics release reviews, recoveries, retention follow-ups and
+	// dashboards encode pkg/apid/insights and pkg/api values; the insights and
+	// apidserver HTTP tests check their encoded shapes.
+	"AnalyticsDashboard": true, "AnalyticsDashboardCard": true, "AnalyticsDashboardCreateRequest": true, "AnalyticsDashboardFixRetention": true,
+	"AnalyticsDashboardList": true, "AnalyticsDashboardRetentionFollowUp": true, "AnalyticsDashboardRetentionRecoveryTrend": true,
+	"AnalyticsDashboardUpdateRequest": true, "AnalyticsReleaseReview": true, "AnalyticsReleaseReviewList": true, "AnalyticsReleaseReviewRequest": true,
+	"AnalyticsReleaseReviewSummary": true, "CreateReleaseRecoveryRequest": true, "CreateReleaseRecoveryValidationCohortRequest": true,
+	"CreateReleaseRecoveryValidationRequest": true, "FunnelAlertHistoryEntry": true, "FunnelAlertHistoryPage": true, "FunnelAlertReleaseTimeline": true,
+	"FunnelAlertSnapshot": true, "FunnelReleaseComparisonEvidence": true, "FunnelReleaseComparisonPending": true, "FunnelReleaseComparisonPreview": true,
+	"FunnelReleaseMonitor": true, "FunnelReleaseMonitorResponse": true, "FunnelReleaseMonitorSettings": true, "InsightAccountActivityEvent": true,
+	"InsightAccountActivityPage": true, "InsightDropOffCohortSource": true, "InsightEventAccount": true, "InsightEventAccountsPage": true,
+	"InsightEventAccountsRequest": true, "InsightEventPathAccount": true, "InsightEventPathAccountsPage": true, "InsightEventPathAccountsRequest": true,
+	"InsightEventPathBranch": true, "InsightEventPaths": true, "InsightEventPathsRequest": true, "InsightEventPropertySeries": true,
+	"InsightFixValidationCohortSource": true, "InsightFunnelAccount": true, "InsightFunnelAccountEvent": true, "InsightFunnelAccountsPage": true,
+	"InsightFunnelAccountsRequest": true, "InsightFunnelCohortComparison": true, "InsightFunnelDropOffPath": true, "InsightFunnelDropOffRequest": true,
+	"InsightFunnelDropOffResult": true, "InsightFunnelFollowingEvent": true, "InsightFunnelPeriodComparison": true, "InsightFunnelPeriodRequest": true,
+	"InsightFunnelPeriodSegment": true, "InsightFunnelPeriodSegmentCounts": true, "InsightFunnelPeriodSegments": true, "InsightFunnelReleaseComparison": true,
+	"InsightFunnelSegmentFilter": true, "InsightFunnelSegmentImpact": true, "InsightFunnelStepTiming": true, "InsightRetentionAccount": true,
+	"InsightRetentionAccountsPage": true, "InsightRetentionAccountsRequest": true, "InsightRetentionComparison": true, "InsightRetentionComparisonRequest": true,
+	"InsightRetentionFollowUpCohortSource": true, "InsightSavedAccountCohort": true, "InsightSavedAccountCohortFunnel": true,
+	"InsightSavedAccountCohortList": true, "InsightSavedAccountCohortRequest": true, "InsightSavedAccountCohortSource": true, "InsightTrendCohort": true,
+	"InsightTrendComparison": true, "InsightTrendComparisonRequest": true, "InsightTrendEventPairRequest": true, "InsightTrendPeriodComparison": true,
+	"InsightTrendPeriodRequest": true, "InsightTrendPeriodSeries": true, "InsightTrendReleaseComparison": true, "InsightTrendReleaseRequest": true,
+	"InsightTrendSettings": true, "ReleaseFunnelDropOffAccountsRequest": true, "ReleaseFunnelDropOffComparison": true, "ReleaseFunnelDropOffRequest": true,
+	"ReleaseRecovery": true, "ReleaseRecoveryAccount": true, "ReleaseRecoveryAccountsPage": true, "ReleaseRecoveryCounts": true, "ReleaseRecoveryDetail": true,
+	"ReleaseRecoveryList": true, "ReleaseRecoveryOverlapAccount": true, "ReleaseRecoveryProgress": true, "ReleaseRecoveryRetentionEvidence": true,
+	"ReleaseRecoveryRetentionGroup": true, "ReleaseRecoveryRetentionSnapshot": true, "ReleaseRecoveryValidation": true,
+	"ReleaseRecoveryValidationAssessment": true, "ReleaseRecoveryValidationHistoryEntry": true, "ReleaseRecoveryValidationOption": true,
+	"ReleaseRecoveryValidationPeriod": true, "ReleaseRecoveryValidationRetention": true, "ReleaseRecoveryValidationSchedule": true,
+	"ReleaseRecoveryValidationSegment": true, "ReleaseRecoveryValidationSegmentCounts": true, "ReleaseRecoveryValidationSegments": true,
+	"ReleaseRecoveryValidationSetup": true, "ReleaseRecoveryValidationTarget": true, "ReleaseRetentionAssessment": true, "ReleaseRetentionCapture": true,
+	"ReleaseRetentionTarget": true, "RetentionAlertAccount": true, "RetentionAlertAccountsPage": true, "RetentionAlertCohort": true,
+	"RetentionAlertFollowUp": true, "RetentionAlertSegment": true, "RetentionAlertSegmentCounts": true, "RetentionAlertSegments": true,
+	"RetentionAlertSnapshot": true, "RetentionFollowUpBaseline": true, "RetentionFollowUpProgress": true, "RetentionReleaseAccountsRequest": true,
+	"RetentionReleaseEvidence": true, "SaveFunnelReleaseComparisonRequest": true, "SaveReleaseRecoveryRetentionSnapshotRequest": true,
+	"SaveRetentionFollowUpRequest": true, "SavedFunnelReleaseComparisonPreview": true, "SavedInsightChannel": true, "SetReleaseRecoveryFixRequest": true,
 	"UpdateFeatureFlagsRequest": true, "RollbackFeatureFlagsRequest": true,
 	"InspectFeatureFlagRequest": true, "FlagRolloutPromotionRequest": true, "FlagRolloutPromotion": true,
 	"FlagRequestEvidence": true, "FlagEvidencePage": true,
@@ -1887,6 +1923,13 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 	sort.Strings(specKept)
 	specRoutes = specKept
 
+	// orgProjectMirror serves every /v1/orgs/{organization}/projects/{slug}/...
+	// path no organization route registers by dispatching it to the matching
+	// /v1/projects/{slug}/... route (projectaccess authorizes the member's role).
+	// A documented organization route is in code when its personal route is.
+	kept = append(kept, orgProjectMirrorRoutes(kept, specRoutes)...)
+	sort.Strings(kept)
+
 	// Both directions: missing in spec, extra in code.
 	var missingInSpec, extraInCode []string
 	i, j := 0, 0
@@ -1919,6 +1962,29 @@ func testRoutesParity(t *testing.T, root string, spec *specDoc) {
 			t.Errorf("  missing in code: %s", r)
 		}
 	}
+}
+
+// orgProjectMirrorRoutes returns the organization project routes in spec that
+// no source registers but orgProjectMirror serves through a registered
+// personal project route.
+func orgProjectMirrorRoutes(code, spec []string) []string {
+	const orgPrefix, personalPrefix = "/v1/orgs/{organization}/projects/{slug}/", "/v1/projects/{slug}/"
+	registered := make(map[string]bool, len(code))
+	for _, r := range code {
+		registered[r] = true
+	}
+	var served []string
+	for _, r := range spec {
+		method, path, ok := strings.Cut(r, " ")
+		rest, isOrg := strings.CutPrefix(path, orgPrefix)
+		if !ok || !isOrg || registered[r] {
+			continue
+		}
+		if registered[method+" "+personalPrefix+rest] {
+			served = append(served, r)
+		}
+	}
+	return served
 }
 
 // scanServerRoutes extracts literal mux registrations and explicit request patterns

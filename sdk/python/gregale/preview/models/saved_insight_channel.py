@@ -14,6 +14,8 @@ T = TypeVar("T", bound="SavedInsightChannel")
 
 @_attrs_define
 class SavedInsightChannel:
+    """Saved insight channel."""
+
     id: UUID
     name: str
     kind: SavedInsightChannelKind

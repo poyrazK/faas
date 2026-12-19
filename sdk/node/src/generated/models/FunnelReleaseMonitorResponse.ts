@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { FunnelReleaseMonitor } from './FunnelReleaseMonitor.js';
+/**
+ * Funnel release monitor response.
+ */
 export type FunnelReleaseMonitorResponse = {
   monitor: (FunnelReleaseMonitor | null);
 };

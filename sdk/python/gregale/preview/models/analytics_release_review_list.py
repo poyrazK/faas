@@ -15,6 +15,8 @@ T = TypeVar("T", bound="AnalyticsReleaseReviewList")
 
 @_attrs_define
 class AnalyticsReleaseReviewList:
+    """Analytics release review list."""
+
     reviews: list[AnalyticsReleaseReviewSummary]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

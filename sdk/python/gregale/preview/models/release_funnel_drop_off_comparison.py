@@ -16,8 +16,12 @@ T = TypeVar("T", bound="ReleaseFunnelDropOffComparison")
 
 @_attrs_define
 class ReleaseFunnelDropOffComparison:
+    """Release funnel drop off comparison."""
+
     before: InsightFunnelDropOffResult
+    """Insight funnel drop off result."""
     after: InsightFunnelDropOffResult
+    """Insight funnel drop off result."""
     analyzed_at: datetime.datetime
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

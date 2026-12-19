@@ -11,6 +11,8 @@ T = TypeVar("T", bound="ReleaseRetentionTarget")
 
 @_attrs_define
 class ReleaseRetentionTarget:
+    """Release retention target."""
+
     improvement_bps: int
     """Minimum increase in return rate in basis points."""
     min_accounts: int

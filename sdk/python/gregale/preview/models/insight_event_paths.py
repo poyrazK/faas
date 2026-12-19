@@ -15,8 +15,12 @@ T = TypeVar("T", bound="InsightEventPaths")
 
 @_attrs_define
 class InsightEventPaths:
+    """Insight event paths."""
+
     query: InsightEventPathsRequest
+    """Insight event paths request."""
     root: InsightEventPathBranch
+    """Insight event path branch."""
     open_windows: int
     """Accounts whose first starting event does not yet have a complete 30-minute window."""
 

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Release recovery validation target.
+ */
 export type ReleaseRecoveryValidationTarget = {
   /**
    * Target reduction in basis points. 500 means five percentage points.

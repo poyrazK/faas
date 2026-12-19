@@ -18,6 +18,8 @@ T = TypeVar("T", bound="InsightFunnelPeriodSegments")
 
 @_attrs_define
 class InsightFunnelPeriodSegments:
+    """Insight funnel period segments."""
+
     property_: str
     rows: list[InsightFunnelPeriodSegment]
     impact: InsightFunnelSegmentImpact | Unset = UNSET

@@ -11,7 +11,7 @@ export type InsightTrendEventPairRequest = {
    */
   event: string;
   /**
-   * Exact string matches on event properties. Every key must match on each compared series.
+   * Exact string matches on event properties. Every key must match on each compared series (in InsightTrendEventPairRequest).
    */
   where?: Record<string, string>;
   /**

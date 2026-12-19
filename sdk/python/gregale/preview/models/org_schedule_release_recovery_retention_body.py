@@ -18,6 +18,7 @@ T = TypeVar("T", bound="OrgScheduleReleaseRecoveryRetentionBody")
 @_attrs_define
 class OrgScheduleReleaseRecoveryRetentionBody:
     target: ReleaseRetentionTarget | Unset = UNSET
+    """Release retention target."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

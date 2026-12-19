@@ -15,6 +15,8 @@ T = TypeVar("T", bound="FunnelReleaseMonitorResponse")
 
 @_attrs_define
 class FunnelReleaseMonitorResponse:
+    """Funnel release monitor response."""
+
     monitor: FunnelReleaseMonitor | None
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

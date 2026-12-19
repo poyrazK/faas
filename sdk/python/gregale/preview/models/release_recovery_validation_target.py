@@ -11,6 +11,8 @@ T = TypeVar("T", bound="ReleaseRecoveryValidationTarget")
 
 @_attrs_define
 class ReleaseRecoveryValidationTarget:
+    """Release recovery validation target."""
+
     drop_off_reduction_bps: int
     """Target reduction in basis points. 500 means five percentage points."""
     min_accounts: int

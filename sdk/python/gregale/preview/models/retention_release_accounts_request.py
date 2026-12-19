@@ -18,11 +18,13 @@ T = TypeVar("T", bound="RetentionReleaseAccountsRequest")
 
 @_attrs_define
 class RetentionReleaseAccountsRequest:
+    """Retention release accounts request."""
+
     breakdown: str
     """Flag variant row from this review."""
     outcome: RetentionReleaseAccountsRequestOutcome
     after: UUID | Unset = UNSET
-    """Cursor from the previous page."""
+    """Cursor from the previous page (in RetentionReleaseAccountsRequest)."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

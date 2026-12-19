@@ -22,12 +22,15 @@ T = TypeVar("T", bound="ReleaseRecoveryProgress")
 
 @_attrs_define
 class ReleaseRecoveryProgress:
+    """Release recovery progress."""
+
     from_: datetime.datetime
     until: datetime.datetime
     """Exclusive end of the seven-day recovery window."""
     observed_until: datetime.datetime
     status: ReleaseRecoveryProgressStatus
     counts: ReleaseRecoveryCounts | Unset = UNSET
+    """Release recovery counts."""
     finalized_at: datetime.datetime | Unset = UNSET
     """When the final counts were saved."""
     recovery_rate: float | Unset = UNSET

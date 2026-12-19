@@ -16,9 +16,12 @@ T = TypeVar("T", bound="RetentionFollowUpBaseline")
 
 @_attrs_define
 class RetentionFollowUpBaseline:
+    """Retention follow up baseline."""
+
     cohort_id: UUID
     name: str
     result: RetentionFollowUpProgress
+    """Retention follow up progress."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -20,6 +20,8 @@ T = TypeVar("T", bound="InsightFunnelAccount")
 
 @_attrs_define
 class InsightFunnelAccount:
+    """Insight funnel account."""
+
     customer_id: UUID
     window_ends_at: datetime.datetime
     events: list[InsightFunnelAccountEvent]
@@ -29,6 +31,7 @@ class InsightFunnelAccount:
     elapsed_ms: float | Unset = UNSET
     """Time in milliseconds from the preceding matched step when sorted by slowest."""
     next_event: InsightFunnelFollowingEvent | Unset = UNSET
+    """Insight funnel following event."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

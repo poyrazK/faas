@@ -86,10 +86,11 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[InsightCohortList | Problem]:
-    """List the environment's cohorts.
+    """List the environment's cohorts in a company project.
 
      Saved cohorts with their definition, member count, the plan's member bound and the last refresh.
-    Flag rules target a cohort with the gregale.cohort attribute. Requires product analytics.
+    Flag rules target a cohort with the gregale.cohort attribute. Requires product analytics (GET
+    /cohorts in a company project).
 
     Args:
         organization (str):
@@ -124,10 +125,11 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> InsightCohortList | Problem | None:
-    """List the environment's cohorts.
+    """List the environment's cohorts in a company project.
 
      Saved cohorts with their definition, member count, the plan's member bound and the last refresh.
-    Flag rules target a cohort with the gregale.cohort attribute. Requires product analytics.
+    Flag rules target a cohort with the gregale.cohort attribute. Requires product analytics (GET
+    /cohorts in a company project).
 
     Args:
         organization (str):
@@ -157,10 +159,11 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[InsightCohortList | Problem]:
-    """List the environment's cohorts.
+    """List the environment's cohorts in a company project.
 
      Saved cohorts with their definition, member count, the plan's member bound and the last refresh.
-    Flag rules target a cohort with the gregale.cohort attribute. Requires product analytics.
+    Flag rules target a cohort with the gregale.cohort attribute. Requires product analytics (GET
+    /cohorts in a company project).
 
     Args:
         organization (str):
@@ -193,10 +196,11 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> InsightCohortList | Problem | None:
-    """List the environment's cohorts.
+    """List the environment's cohorts in a company project.
 
      Saved cohorts with their definition, member count, the plan's member bound and the last refresh.
-    Flag rules target a cohort with the gregale.cohort attribute. Requires product analytics.
+    Flag rules target a cohort with the gregale.cohort attribute. Requires product analytics (GET
+    /cohorts in a company project).
 
     Args:
         organization (str):

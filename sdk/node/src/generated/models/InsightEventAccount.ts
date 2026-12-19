@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Insight event account.
+ */
 export type InsightEventAccount = {
   customer_id: string;
   name?: string;

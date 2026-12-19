@@ -11,6 +11,8 @@ T = TypeVar("T", bound="SaveFunnelReleaseComparisonRequest")
 
 @_attrs_define
 class SaveFunnelReleaseComparisonRequest:
+    """Save funnel release comparison request."""
+
     save_token: str
     """Save token from the displayed funnel release comparison."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

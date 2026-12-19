@@ -40,6 +40,7 @@ class SavedInsightResult:
     retention: InsightRetention | Unset = UNSET
     """A retention result."""
     period_comparison: InsightTrendPeriodComparison | Unset = UNSET
+    """Insight trend period comparison."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Insight funnel account event.
+ */
 export type InsightFunnelAccountEvent = {
   step: number;
   event: string;

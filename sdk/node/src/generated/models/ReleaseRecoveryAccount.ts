@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Release recovery account.
+ */
 export type ReleaseRecoveryAccount = {
   customer_id: string;
   name?: string;

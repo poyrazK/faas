@@ -26,6 +26,8 @@ T = TypeVar("T", bound="ReleaseRecovery")
 
 @_attrs_define
 class ReleaseRecovery:
+    """Release recovery."""
+
     id: UUID
     """Fixed cohort ID."""
     review_id: UUID
@@ -43,8 +45,11 @@ class ReleaseRecovery:
     fix: ProjectReleaseActivation | Unset = UNSET
     """A committed switch of the project release graph."""
     validation: ReleaseRecoveryValidation | Unset = UNSET
+    """Release recovery validation."""
     validation_target: ReleaseRecoveryValidationTarget | Unset = UNSET
+    """Release recovery validation target."""
     validation_assessment: ReleaseRecoveryValidationAssessment | Unset = UNSET
+    """Release recovery validation assessment."""
     validation_window_days: ReleaseRecoveryValidationWindowDays | Unset = UNSET
     """Full entry days per period for the selected fix."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

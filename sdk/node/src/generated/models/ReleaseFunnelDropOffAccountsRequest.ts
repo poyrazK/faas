@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseFunnelDropOffRequest } from './ReleaseFunnelDropOffRequest.js';
+/**
+ * Release funnel drop off accounts request.
+ */
 export type ReleaseFunnelDropOffAccountsRequest = (ReleaseFunnelDropOffRequest & {
   period: 'before' | 'after';
   /**

@@ -81,7 +81,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AnalyticsReleaseReviewList | Problem]:
-    """List the 50 most recent product analytics release reviews.
+    """List the 50 most recent product analytics release reviews in a company project.
 
     Args:
         organization (str):
@@ -116,7 +116,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AnalyticsReleaseReviewList | Problem | None:
-    """List the 50 most recent product analytics release reviews.
+    """List the 50 most recent product analytics release reviews in a company project.
 
     Args:
         organization (str):
@@ -146,7 +146,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AnalyticsReleaseReviewList | Problem]:
-    """List the 50 most recent product analytics release reviews.
+    """List the 50 most recent product analytics release reviews in a company project.
 
     Args:
         organization (str):
@@ -179,7 +179,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AnalyticsReleaseReviewList | Problem | None:
-    """List the 50 most recent product analytics release reviews.
+    """List the 50 most recent product analytics release reviews in a company project.
 
     Args:
         organization (str):

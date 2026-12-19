@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { RetentionAlertAccount } from './RetentionAlertAccount.js';
+/**
+ * Retention alert accounts page.
+ */
 export type RetentionAlertAccountsPage = {
   /**
    * Inclusive start of the latest cohort's checkpoint window.

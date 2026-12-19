@@ -13,6 +13,8 @@ T = TypeVar("T", bound="ReleaseFunnelDropOffRequest")
 
 @_attrs_define
 class ReleaseFunnelDropOffRequest:
+    """Release funnel drop off request."""
+
     step: int
     """One-based step with a following step."""
     segment_index: int | Unset = UNSET

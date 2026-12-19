@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Release retention target.
+ */
 export type ReleaseRetentionTarget = {
   /**
    * Minimum increase in return rate in basis points.

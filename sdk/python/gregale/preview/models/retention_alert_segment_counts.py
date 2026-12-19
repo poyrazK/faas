@@ -13,6 +13,8 @@ T = TypeVar("T", bound="RetentionAlertSegmentCounts")
 
 @_attrs_define
 class RetentionAlertSegmentCounts:
+    """Retention alert segment counts."""
+
     eligible: int
     returned: int
     rate: float | Unset = UNSET

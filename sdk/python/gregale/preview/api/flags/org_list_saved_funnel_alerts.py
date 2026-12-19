@@ -108,7 +108,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     before: UUID | Unset = UNSET,
 ) -> Response[FunnelAlertHistoryPage | Problem]:
-    """List a saved funnel’s regression alert transitions, most recent first.
+    """List a saved funnel’s regression alert transitions, most recent first in a company project.
 
     Args:
         organization (str):
@@ -149,7 +149,7 @@ def sync(
     client: AuthenticatedClient | Client,
     before: UUID | Unset = UNSET,
 ) -> FunnelAlertHistoryPage | Problem | None:
-    """List a saved funnel’s regression alert transitions, most recent first.
+    """List a saved funnel’s regression alert transitions, most recent first in a company project.
 
     Args:
         organization (str):
@@ -185,7 +185,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     before: UUID | Unset = UNSET,
 ) -> Response[FunnelAlertHistoryPage | Problem]:
-    """List a saved funnel’s regression alert transitions, most recent first.
+    """List a saved funnel’s regression alert transitions, most recent first in a company project.
 
     Args:
         organization (str):
@@ -224,7 +224,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     before: UUID | Unset = UNSET,
 ) -> FunnelAlertHistoryPage | Problem | None:
-    """List a saved funnel’s regression alert transitions, most recent first.
+    """List a saved funnel’s regression alert transitions, most recent first in a company project.
 
     Args:
         organization (str):

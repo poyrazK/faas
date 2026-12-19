@@ -29,6 +29,8 @@ T = TypeVar("T", bound="RetentionAlertSnapshot")
 
 @_attrs_define
 class RetentionAlertSnapshot:
+    """Retention alert snapshot."""
+
     id: UUID
     occurred_at: datetime.datetime
     report_name: str
@@ -40,7 +42,9 @@ class RetentionAlertSnapshot:
     checkpoint: int
     """The numbered retention day or week evaluated."""
     current: RetentionAlertCohort
+    """Retention alert cohort."""
     previous: RetentionAlertCohort
+    """Retention alert cohort."""
     drop: float
     """Previous retention rate minus current rate."""
     transition: RetentionAlertSnapshotTransition | Unset = UNSET

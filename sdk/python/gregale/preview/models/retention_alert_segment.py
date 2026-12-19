@@ -18,9 +18,13 @@ T = TypeVar("T", bound="RetentionAlertSegment")
 
 @_attrs_define
 class RetentionAlertSegment:
+    """Retention alert segment."""
+
     kind: RetentionAlertSegmentKind
     current: RetentionAlertSegmentCounts
+    """Retention alert segment counts."""
     previous: RetentionAlertSegmentCounts
+    """Retention alert segment counts."""
     contribution: float
     """The segment's contribution to the overall drop as a fraction."""
     within_segment: float

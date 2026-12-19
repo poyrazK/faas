@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { InsightFunnelAccountsPage } from './InsightFunnelAccountsPage.js';
 import type { InsightFunnelDropOffPath } from './InsightFunnelDropOffPath.js';
+/**
+ * Insight funnel drop off result.
+ */
 export type InsightFunnelDropOffResult = {
   from: string;
   /**

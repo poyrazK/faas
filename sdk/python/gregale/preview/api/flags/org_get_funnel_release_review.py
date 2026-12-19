@@ -90,7 +90,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AnalyticsReleaseReview | Problem]:
-    """Read a saved product analytics release review.
+    """Read a saved product analytics release review in a company project.
 
     Args:
         organization (str):
@@ -128,7 +128,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> AnalyticsReleaseReview | Problem | None:
-    """Read a saved product analytics release review.
+    """Read a saved product analytics release review in a company project.
 
     Args:
         organization (str):
@@ -161,7 +161,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[AnalyticsReleaseReview | Problem]:
-    """Read a saved product analytics release review.
+    """Read a saved product analytics release review in a company project.
 
     Args:
         organization (str):
@@ -197,7 +197,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> AnalyticsReleaseReview | Problem | None:
-    """Read a saved product analytics release review.
+    """Read a saved product analytics release review in a company project.
 
     Args:
         organization (str):

@@ -106,10 +106,11 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightTrendPeriodRequest,
 ) -> Response[InsightTrendPeriodComparison | Problem]:
-    """Compare event metrics with the previous complete period.
+    """Compare event metrics with the previous complete period in a company project.
 
      Compares equal windows of complete UTC days or Monday-start weeks. Both use the same filters and are
-    shortened equally when retained raw history limits the lookback.
+    shortened equally when retained raw history limits the lookback (POST /insights/events/periods in a
+    company project).
 
     Args:
         organization (str):
@@ -148,10 +149,11 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightTrendPeriodRequest,
 ) -> InsightTrendPeriodComparison | Problem | None:
-    """Compare event metrics with the previous complete period.
+    """Compare event metrics with the previous complete period in a company project.
 
      Compares equal windows of complete UTC days or Monday-start weeks. Both use the same filters and are
-    shortened equally when retained raw history limits the lookback.
+    shortened equally when retained raw history limits the lookback (POST /insights/events/periods in a
+    company project).
 
     Args:
         organization (str):
@@ -185,10 +187,11 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightTrendPeriodRequest,
 ) -> Response[InsightTrendPeriodComparison | Problem]:
-    """Compare event metrics with the previous complete period.
+    """Compare event metrics with the previous complete period in a company project.
 
      Compares equal windows of complete UTC days or Monday-start weeks. Both use the same filters and are
-    shortened equally when retained raw history limits the lookback.
+    shortened equally when retained raw history limits the lookback (POST /insights/events/periods in a
+    company project).
 
     Args:
         organization (str):
@@ -225,10 +228,11 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightTrendPeriodRequest,
 ) -> InsightTrendPeriodComparison | Problem | None:
-    """Compare event metrics with the previous complete period.
+    """Compare event metrics with the previous complete period in a company project.
 
      Compares equal windows of complete UTC days or Monday-start weeks. Both use the same filters and are
-    shortened equally when retained raw history limits the lookback.
+    shortened equally when retained raw history limits the lookback (POST /insights/events/periods in a
+    company project).
 
     Args:
         organization (str):

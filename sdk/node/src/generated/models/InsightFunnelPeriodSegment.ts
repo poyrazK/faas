@@ -5,6 +5,9 @@
 import type { InsightFunnelPeriodSegmentCounts } from './InsightFunnelPeriodSegmentCounts.js';
 import type { InsightFunnelSegmentFilter } from './InsightFunnelSegmentFilter.js';
 import type { InsightFunnelSegmentImpact } from './InsightFunnelSegmentImpact.js';
+/**
+ * Insight funnel period segment.
+ */
 export type InsightFunnelPeriodSegment = {
   filter: InsightFunnelSegmentFilter;
   current: InsightFunnelPeriodSegmentCounts;

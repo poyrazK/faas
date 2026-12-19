@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Saved insight channel.
+ */
 export type SavedInsightChannel = {
   id: string;
   name: string;

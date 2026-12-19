@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightTrendPeriodSeries } from './InsightTrendPeriodSeries.js';
+/**
+ * Insight trend period comparison.
+ */
 export type InsightTrendPeriodComparison = {
   current: InsightTrendPeriodSeries;
   previous: InsightTrendPeriodSeries;

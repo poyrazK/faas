@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightFunnelAccount } from './InsightFunnelAccount.js';
+/**
+ * Insight funnel accounts page.
+ */
 export type InsightFunnelAccountsPage = {
   from: string;
   until: string;

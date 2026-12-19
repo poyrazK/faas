@@ -12,6 +12,8 @@ T = TypeVar("T", bound="ReleaseRecoveryValidationPeriod")
 
 @_attrs_define
 class ReleaseRecoveryValidationPeriod:
+    """Release recovery validation period."""
+
     from_: datetime.datetime
     until: datetime.datetime
     entrants: int
@@ -20,7 +22,7 @@ class ReleaseRecoveryValidationPeriod:
     completed: int
     """Accounts that completed the missed step in the conversion window."""
     hit_path: int
-    """Accounts whose next event matched the original drop-off path."""
+    """Accounts whose next event matched the original drop-off path (in ReleaseRecoveryValidationPeriod)."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

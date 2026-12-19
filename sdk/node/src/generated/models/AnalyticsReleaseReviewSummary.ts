@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Analytics release review summary.
+ */
 export type AnalyticsReleaseReviewSummary = {
   id: string;
   flag: string;

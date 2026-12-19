@@ -19,6 +19,8 @@ T = TypeVar("T", bound="InsightRetentionAccountsPage")
 
 @_attrs_define
 class InsightRetentionAccountsPage:
+    """Insight retention accounts page."""
+
     from_: datetime.datetime
     until: datetime.datetime
     eligible: int

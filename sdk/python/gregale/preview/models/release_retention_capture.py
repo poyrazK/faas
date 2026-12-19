@@ -27,6 +27,8 @@ T = TypeVar("T", bound="ReleaseRetentionCapture")
 
 @_attrs_define
 class ReleaseRetentionCapture:
+    """Release retention capture."""
+
     activation_id: UUID
     segment_index: int
     follow_up_days: ReleaseRetentionCaptureFollowUpDays
@@ -36,6 +38,7 @@ class ReleaseRetentionCapture:
     reason: str | Unset = UNSET
     """Explanation when the comparison could not be saved."""
     target: ReleaseRetentionTarget | Unset = UNSET
+    """Release retention target."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

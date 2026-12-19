@@ -18,6 +18,8 @@ T = TypeVar("T", bound="InsightEventPathAccountsPage")
 
 @_attrs_define
 class InsightEventPathAccountsPage:
+    """Insight event path accounts page."""
+
     from_: datetime.datetime
     until: datetime.datetime
     total: int

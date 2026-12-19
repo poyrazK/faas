@@ -5,6 +5,9 @@
 import type { InsightFunnelSegmentFilter } from './InsightFunnelSegmentFilter.js';
 import type { InsightStepRequest } from './InsightStepRequest.js';
 import type { ReleaseRecoveryRetentionGroup } from './ReleaseRecoveryRetentionGroup.js';
+/**
+ * Release recovery retention evidence.
+ */
 export type ReleaseRecoveryRetentionEvidence = {
   release_id?: string;
   segment: InsightFunnelSegmentFilter;

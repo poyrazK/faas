@@ -123,10 +123,11 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: CreateReleaseRecoveryValidationCohortRequest,
 ) -> Response[InsightSavedAccountCohort | Problem]:
-    """Save the post-fix affected accounts in a segment as a cohort.
+    """Save the post-fix affected accounts in a segment as a cohort in a company project.
 
      Captures the full matching group after checking that retained events reproduce the saved count. The
-    snapshot records its source comparison and can be used in Retention.
+    snapshot records its source comparison and can be used in Retention (POST /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/accounts/cohort in a company project).
 
     Args:
         organization (str):
@@ -134,7 +135,8 @@ def sync_detailed(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (CreateReleaseRecoveryValidationCohortRequest):
+        body (CreateReleaseRecoveryValidationCohortRequest): Create release recovery validation
+            cohort request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -170,10 +172,11 @@ def sync(
     client: AuthenticatedClient | Client,
     body: CreateReleaseRecoveryValidationCohortRequest,
 ) -> InsightSavedAccountCohort | Problem | None:
-    """Save the post-fix affected accounts in a segment as a cohort.
+    """Save the post-fix affected accounts in a segment as a cohort in a company project.
 
      Captures the full matching group after checking that retained events reproduce the saved count. The
-    snapshot records its source comparison and can be used in Retention.
+    snapshot records its source comparison and can be used in Retention (POST /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/accounts/cohort in a company project).
 
     Args:
         organization (str):
@@ -181,7 +184,8 @@ def sync(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (CreateReleaseRecoveryValidationCohortRequest):
+        body (CreateReleaseRecoveryValidationCohortRequest): Create release recovery validation
+            cohort request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -212,10 +216,11 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: CreateReleaseRecoveryValidationCohortRequest,
 ) -> Response[InsightSavedAccountCohort | Problem]:
-    """Save the post-fix affected accounts in a segment as a cohort.
+    """Save the post-fix affected accounts in a segment as a cohort in a company project.
 
      Captures the full matching group after checking that retained events reproduce the saved count. The
-    snapshot records its source comparison and can be used in Retention.
+    snapshot records its source comparison and can be used in Retention (POST /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/accounts/cohort in a company project).
 
     Args:
         organization (str):
@@ -223,7 +228,8 @@ async def asyncio_detailed(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (CreateReleaseRecoveryValidationCohortRequest):
+        body (CreateReleaseRecoveryValidationCohortRequest): Create release recovery validation
+            cohort request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -257,10 +263,11 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: CreateReleaseRecoveryValidationCohortRequest,
 ) -> InsightSavedAccountCohort | Problem | None:
-    """Save the post-fix affected accounts in a segment as a cohort.
+    """Save the post-fix affected accounts in a segment as a cohort in a company project.
 
      Captures the full matching group after checking that retained events reproduce the saved count. The
-    snapshot records its source comparison and can be used in Retention.
+    snapshot records its source comparison and can be used in Retention (POST /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/accounts/cohort in a company project).
 
     Args:
         organization (str):
@@ -268,7 +275,8 @@ async def asyncio(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (CreateReleaseRecoveryValidationCohortRequest):
+        body (CreateReleaseRecoveryValidationCohortRequest): Create release recovery validation
+            cohort request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -5,6 +5,9 @@
 import type { ReleaseRecoveryValidation } from './ReleaseRecoveryValidation.js';
 import type { ReleaseRecoveryValidationAssessment } from './ReleaseRecoveryValidationAssessment.js';
 import type { ReleaseRecoveryValidationTarget } from './ReleaseRecoveryValidationTarget.js';
+/**
+ * Release recovery validation history entry.
+ */
 export type ReleaseRecoveryValidationHistoryEntry = {
   /**
    * The fix release activation measured by this comparison.

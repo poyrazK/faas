@@ -120,16 +120,17 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: ReleaseFunnelDropOffAccountsRequest,
 ) -> Response[InsightFunnelAccountsPage | Problem]:
-    """List accounts in one drop-off path from a release review.
+    """List accounts in one drop-off path from a release review in a company project.
 
-     Uses the same captured entry period and conversion windows as the comparison.
+     Uses the same captured entry period and conversion windows as the comparison (POST
+    /insights/release-reviews/{review}/funnel/drop-off/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
         review (UUID):
-        body (ReleaseFunnelDropOffAccountsRequest):
+        body (ReleaseFunnelDropOffAccountsRequest): Release funnel drop off accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -163,16 +164,17 @@ def sync(
     client: AuthenticatedClient | Client,
     body: ReleaseFunnelDropOffAccountsRequest,
 ) -> InsightFunnelAccountsPage | Problem | None:
-    """List accounts in one drop-off path from a release review.
+    """List accounts in one drop-off path from a release review in a company project.
 
-     Uses the same captured entry period and conversion windows as the comparison.
+     Uses the same captured entry period and conversion windows as the comparison (POST
+    /insights/release-reviews/{review}/funnel/drop-off/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
         review (UUID):
-        body (ReleaseFunnelDropOffAccountsRequest):
+        body (ReleaseFunnelDropOffAccountsRequest): Release funnel drop off accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -201,16 +203,17 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: ReleaseFunnelDropOffAccountsRequest,
 ) -> Response[InsightFunnelAccountsPage | Problem]:
-    """List accounts in one drop-off path from a release review.
+    """List accounts in one drop-off path from a release review in a company project.
 
-     Uses the same captured entry period and conversion windows as the comparison.
+     Uses the same captured entry period and conversion windows as the comparison (POST
+    /insights/release-reviews/{review}/funnel/drop-off/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
         review (UUID):
-        body (ReleaseFunnelDropOffAccountsRequest):
+        body (ReleaseFunnelDropOffAccountsRequest): Release funnel drop off accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -242,16 +245,17 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: ReleaseFunnelDropOffAccountsRequest,
 ) -> InsightFunnelAccountsPage | Problem | None:
-    """List accounts in one drop-off path from a release review.
+    """List accounts in one drop-off path from a release review in a company project.
 
-     Uses the same captured entry period and conversion windows as the comparison.
+     Uses the same captured entry period and conversion windows as the comparison (POST
+    /insights/release-reviews/{review}/funnel/drop-off/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
         review (UUID):
-        body (ReleaseFunnelDropOffAccountsRequest):
+        body (ReleaseFunnelDropOffAccountsRequest): Release funnel drop off accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

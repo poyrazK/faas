@@ -111,17 +111,17 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightEventAccountsRequest,
 ) -> Response[InsightEventAccountsPage | Problem]:
-    """List the accounts behind an event trend period.
+    """List the accounts behind an event trend period in a company project.
 
      Counts matching events and gives their first and last timestamps per account in the exact effective
     period from the report. Requires raw event history. Each page contains up to 25 accounts in account
-    ID order.
+    ID order (POST /insights/events/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightEventAccountsRequest):
+        body (InsightEventAccountsRequest): Insight event accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -153,17 +153,17 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightEventAccountsRequest,
 ) -> InsightEventAccountsPage | Problem | None:
-    """List the accounts behind an event trend period.
+    """List the accounts behind an event trend period in a company project.
 
      Counts matching events and gives their first and last timestamps per account in the exact effective
     period from the report. Requires raw event history. Each page contains up to 25 accounts in account
-    ID order.
+    ID order (POST /insights/events/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightEventAccountsRequest):
+        body (InsightEventAccountsRequest): Insight event accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -190,17 +190,17 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightEventAccountsRequest,
 ) -> Response[InsightEventAccountsPage | Problem]:
-    """List the accounts behind an event trend period.
+    """List the accounts behind an event trend period in a company project.
 
      Counts matching events and gives their first and last timestamps per account in the exact effective
     period from the report. Requires raw event history. Each page contains up to 25 accounts in account
-    ID order.
+    ID order (POST /insights/events/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightEventAccountsRequest):
+        body (InsightEventAccountsRequest): Insight event accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -230,17 +230,17 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightEventAccountsRequest,
 ) -> InsightEventAccountsPage | Problem | None:
-    """List the accounts behind an event trend period.
+    """List the accounts behind an event trend period in a company project.
 
      Counts matching events and gives their first and last timestamps per account in the exact effective
     period from the report. Requires raw event history. Each page contains up to 25 accounts in account
-    ID order.
+    ID order (POST /insights/events/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightEventAccountsRequest):
+        body (InsightEventAccountsRequest): Insight event accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

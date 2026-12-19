@@ -101,9 +101,10 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     before_version: int | Unset = UNSET,
 ) -> Response[Problem | list[FeatureFlagVersion]]:
-    """List up to 100 immutable configuration versions.
+    """List up to 100 immutable configuration versions in a company project.
 
-     Returns publication audit metadata in descending order; use before_version to continue history.
+     Returns publication audit metadata in descending order; use before_version to continue history (GET
+    /flags/versions in a company project).
 
     Args:
         organization (str):
@@ -141,9 +142,10 @@ def sync(
     client: AuthenticatedClient | Client,
     before_version: int | Unset = UNSET,
 ) -> Problem | list[FeatureFlagVersion] | None:
-    """List up to 100 immutable configuration versions.
+    """List up to 100 immutable configuration versions in a company project.
 
-     Returns publication audit metadata in descending order; use before_version to continue history.
+     Returns publication audit metadata in descending order; use before_version to continue history (GET
+    /flags/versions in a company project).
 
     Args:
         organization (str):
@@ -176,9 +178,10 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     before_version: int | Unset = UNSET,
 ) -> Response[Problem | list[FeatureFlagVersion]]:
-    """List up to 100 immutable configuration versions.
+    """List up to 100 immutable configuration versions in a company project.
 
-     Returns publication audit metadata in descending order; use before_version to continue history.
+     Returns publication audit metadata in descending order; use before_version to continue history (GET
+    /flags/versions in a company project).
 
     Args:
         organization (str):
@@ -214,9 +217,10 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     before_version: int | Unset = UNSET,
 ) -> Problem | list[FeatureFlagVersion] | None:
-    """List up to 100 immutable configuration versions.
+    """List up to 100 immutable configuration versions in a company project.
 
-     Returns publication audit metadata in descending order; use before_version to continue history.
+     Returns publication audit metadata in descending order; use before_version to continue history (GET
+    /flags/versions in a company project).
 
     Args:
         organization (str):

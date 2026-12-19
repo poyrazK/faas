@@ -11,7 +11,10 @@ T = TypeVar("T", bound="InsightTrendEventPairRequestWhere")
 
 @_attrs_define
 class InsightTrendEventPairRequestWhere:
-    """Exact string matches on event properties. Every key must match on each compared series."""
+    """Exact string matches on event properties. Every key must match on each compared series (in
+    InsightTrendEventPairRequest).
+
+    """
 
     additional_properties: dict[str, str] = _attrs_field(init=False, factory=dict)
 

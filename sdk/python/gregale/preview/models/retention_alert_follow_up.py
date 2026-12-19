@@ -29,6 +29,7 @@ class RetentionAlertFollowUp:
     target_return_rate_bps: int | Unset = UNSET
     """Optional return rate target in basis points."""
     result: RetentionFollowUpProgress | Unset = UNSET
+    """Retention follow up progress."""
     earlier_follow_ups: list[RetentionFollowUpBaseline] | Unset = UNSET
     """Earlier finalized follow-ups for this report with the same segment, return event and filters, and window
     length. Most recent first."""

@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { ReleaseRecoveryValidationOption } from './ReleaseRecoveryValidationOption.js';
 import type { ReleaseRecoveryValidationTarget } from './ReleaseRecoveryValidationTarget.js';
+/**
+ * Release recovery validation setup.
+ */
 export type ReleaseRecoveryValidationSetup = {
   /**
    * Selected window for this activation or one day by default.

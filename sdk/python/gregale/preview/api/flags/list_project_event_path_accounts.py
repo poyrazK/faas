@@ -98,7 +98,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightEventPathAccountsRequest,
 ) -> Response[InsightEventPathAccountsPage | Problem]:
-    """List the accounts in an event path branch.
+    """List the accounts in an event path branch (POST /insights/paths/accounts).
 
      Use the effective query window returned with the event paths. Counts cover all matching accounts
     across pages.
@@ -106,7 +106,7 @@ def sync_detailed(
     Args:
         slug (str):
         environment (str):
-        body (InsightEventPathAccountsRequest):
+        body (InsightEventPathAccountsRequest): Insight event path accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -136,7 +136,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightEventPathAccountsRequest,
 ) -> InsightEventPathAccountsPage | Problem | None:
-    """List the accounts in an event path branch.
+    """List the accounts in an event path branch (POST /insights/paths/accounts).
 
      Use the effective query window returned with the event paths. Counts cover all matching accounts
     across pages.
@@ -144,7 +144,7 @@ def sync(
     Args:
         slug (str):
         environment (str):
-        body (InsightEventPathAccountsRequest):
+        body (InsightEventPathAccountsRequest): Insight event path accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -169,7 +169,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightEventPathAccountsRequest,
 ) -> Response[InsightEventPathAccountsPage | Problem]:
-    """List the accounts in an event path branch.
+    """List the accounts in an event path branch (POST /insights/paths/accounts).
 
      Use the effective query window returned with the event paths. Counts cover all matching accounts
     across pages.
@@ -177,7 +177,7 @@ async def asyncio_detailed(
     Args:
         slug (str):
         environment (str):
-        body (InsightEventPathAccountsRequest):
+        body (InsightEventPathAccountsRequest): Insight event path accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -205,7 +205,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightEventPathAccountsRequest,
 ) -> InsightEventPathAccountsPage | Problem | None:
-    """List the accounts in an event path branch.
+    """List the accounts in an event path branch (POST /insights/paths/accounts).
 
      Use the effective query window returned with the event paths. Counts cover all matching accounts
     across pages.
@@ -213,7 +213,7 @@ async def asyncio(
     Args:
         slug (str):
         environment (str):
-        body (InsightEventPathAccountsRequest):
+        body (InsightEventPathAccountsRequest): Insight event path accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { InsightFunnelAccountEvent } from './InsightFunnelAccountEvent.js';
 import type { InsightFunnelFollowingEvent } from './InsightFunnelFollowingEvent.js';
+/**
+ * Insight funnel account.
+ */
 export type InsightFunnelAccount = {
   customer_id: string;
   name?: string;

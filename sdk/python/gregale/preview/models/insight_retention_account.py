@@ -15,6 +15,8 @@ T = TypeVar("T", bound="InsightRetentionAccount")
 
 @_attrs_define
 class InsightRetentionAccount:
+    """Insight retention account."""
+
     customer_id: UUID
     first_at: datetime.datetime
     period_from: datetime.datetime

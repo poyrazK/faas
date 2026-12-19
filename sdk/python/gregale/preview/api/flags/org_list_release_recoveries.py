@@ -110,7 +110,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | ReleaseRecoveryList]:
-    """List recovery reports attached to a saved release review.
+    """List recovery reports attached to a saved release review in a company project.
 
     Args:
         organization (str):
@@ -148,7 +148,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | ReleaseRecoveryList | None:
-    """List recovery reports attached to a saved release review.
+    """List recovery reports attached to a saved release review in a company project.
 
     Args:
         organization (str):
@@ -181,7 +181,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | ReleaseRecoveryList]:
-    """List recovery reports attached to a saved release review.
+    """List recovery reports attached to a saved release review in a company project.
 
     Args:
         organization (str):
@@ -217,7 +217,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | ReleaseRecoveryList | None:
-    """List recovery reports attached to a saved release review.
+    """List recovery reports attached to a saved release review in a company project.
 
     Args:
         organization (str):

@@ -103,12 +103,12 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: AnalyticsDashboardCreateRequest,
 ) -> Response[AnalyticsDashboard | Problem]:
-    """Create a named dashboard.
+    """Create a named dashboard (POST /insights/dashboards).
 
     Args:
         slug (str):
         environment (str):
-        body (AnalyticsDashboardCreateRequest):
+        body (AnalyticsDashboardCreateRequest): Analytics dashboard create request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -138,12 +138,12 @@ def sync(
     client: AuthenticatedClient | Client,
     body: AnalyticsDashboardCreateRequest,
 ) -> AnalyticsDashboard | Problem | None:
-    """Create a named dashboard.
+    """Create a named dashboard (POST /insights/dashboards).
 
     Args:
         slug (str):
         environment (str):
-        body (AnalyticsDashboardCreateRequest):
+        body (AnalyticsDashboardCreateRequest): Analytics dashboard create request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -168,12 +168,12 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: AnalyticsDashboardCreateRequest,
 ) -> Response[AnalyticsDashboard | Problem]:
-    """Create a named dashboard.
+    """Create a named dashboard (POST /insights/dashboards).
 
     Args:
         slug (str):
         environment (str):
-        body (AnalyticsDashboardCreateRequest):
+        body (AnalyticsDashboardCreateRequest): Analytics dashboard create request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -201,12 +201,12 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: AnalyticsDashboardCreateRequest,
 ) -> AnalyticsDashboard | Problem | None:
-    """Create a named dashboard.
+    """Create a named dashboard (POST /insights/dashboards).
 
     Args:
         slug (str):
         environment (str):
-        body (AnalyticsDashboardCreateRequest):
+        body (AnalyticsDashboardCreateRequest): Analytics dashboard create request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

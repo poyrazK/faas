@@ -17,6 +17,8 @@ T = TypeVar("T", bound="ReleaseFunnelDropOffAccountsRequest")
 
 @_attrs_define
 class ReleaseFunnelDropOffAccountsRequest:
+    """Release funnel drop off accounts request."""
+
     step: int
     """One-based step with a following step."""
     period: ReleaseFunnelDropOffAccountsRequestPeriod

@@ -14,6 +14,8 @@ T = TypeVar("T", bound="InsightTrendComparison")
 
 @_attrs_define
 class InsightTrendComparison:
+    """Insight trend comparison."""
+
     primary: InsightEventSeries
     """A product analytics event series."""
     comparison: InsightEventSeries

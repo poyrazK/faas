@@ -21,11 +21,14 @@ T = TypeVar("T", bound="InsightTrendComparisonRequest")
 
 @_attrs_define
 class InsightTrendComparisonRequest:
+    """Insight trend comparison request."""
+
     event: str
     cohort: str
     comparison_cohort: str
     where: InsightTrendComparisonRequestWhere | Unset = UNSET
-    """Exact string matches on event properties. Every key must match on each compared series."""
+    """Exact string matches on event properties. Every key must match on each compared series (in
+    InsightTrendComparisonRequest)."""
     interval: InsightTrendComparisonRequestInterval | Unset = "day"
     from_: datetime.datetime | Unset = UNSET
     until: datetime.datetime | Unset = UNSET

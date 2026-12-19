@@ -15,8 +15,11 @@ T = TypeVar("T", bound="InsightSavedAccountCohortRequest")
 
 @_attrs_define
 class InsightSavedAccountCohortRequest:
+    """Insight saved account cohort request."""
+
     name: str
     source: InsightDropOffCohortSource
+    """Insight drop off cohort source."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

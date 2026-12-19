@@ -6,6 +6,9 @@ import type { ProjectReleaseActivation } from './ProjectReleaseActivation.js';
 import type { ReleaseRecoveryValidation } from './ReleaseRecoveryValidation.js';
 import type { ReleaseRecoveryValidationAssessment } from './ReleaseRecoveryValidationAssessment.js';
 import type { ReleaseRecoveryValidationTarget } from './ReleaseRecoveryValidationTarget.js';
+/**
+ * Release recovery.
+ */
 export type ReleaseRecovery = {
   /**
    * Fixed cohort ID.

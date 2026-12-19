@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightAccountActivityEvent } from './InsightAccountActivityEvent.js';
+/**
+ * Insight account activity page.
+ */
 export type InsightAccountActivityPage = {
   /**
    * Inclusive start of the available activity window.

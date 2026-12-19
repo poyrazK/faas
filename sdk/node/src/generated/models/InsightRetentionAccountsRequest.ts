@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightRetentionRequest } from './InsightRetentionRequest.js';
+/**
+ * Insight retention accounts request.
+ */
 export type InsightRetentionAccountsRequest = {
   retention: InsightRetentionRequest;
   /**

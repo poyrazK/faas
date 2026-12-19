@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { InsightTrendPeriodSeries } from './InsightTrendPeriodSeries.js';
 import type { ProjectReleaseActivation } from './ProjectReleaseActivation.js';
+/**
+ * Insight trend release comparison.
+ */
 export type InsightTrendReleaseComparison = {
   activation: ProjectReleaseActivation;
   before: InsightTrendPeriodSeries;

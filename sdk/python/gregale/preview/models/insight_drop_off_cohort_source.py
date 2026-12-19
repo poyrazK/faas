@@ -17,6 +17,8 @@ T = TypeVar("T", bound="InsightDropOffCohortSource")
 
 @_attrs_define
 class InsightDropOffCohortSource:
+    """Insight drop off cohort source."""
+
     funnel: InsightFunnelRequest
     """A funnel query."""
     step: int

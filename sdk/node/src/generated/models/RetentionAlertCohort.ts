@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Retention alert cohort.
+ */
 export type RetentionAlertCohort = {
   /**
    * Inclusive UTC entry start.

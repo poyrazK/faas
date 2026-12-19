@@ -17,13 +17,16 @@ T = TypeVar("T", bound="InsightEventPathAccountsRequest")
 
 @_attrs_define
 class InsightEventPathAccountsRequest:
+    """Insight event path accounts request."""
+
     query: InsightEventPathsRequest
+    """Insight event paths request."""
     prefix: list[str]
     """Ordered follow-up events in a branch. An empty prefix starts at the root."""
     terminal: bool | Unset = UNSET
     """Match accounts with no further event after the prefix. Applies before the third follow-up step."""
     after: UUID | Unset = UNSET
-    """Cursor returned by the previous page."""
+    """Cursor returned by the previous page (in InsightEventPathAccountsRequest)."""
 
     def to_dict(self) -> dict[str, Any]:
         query = self.query.to_dict()

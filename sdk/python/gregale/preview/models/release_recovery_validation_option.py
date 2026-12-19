@@ -17,6 +17,8 @@ T = TypeVar("T", bound="ReleaseRecoveryValidationOption")
 
 @_attrs_define
 class ReleaseRecoveryValidationOption:
+    """Release recovery validation option."""
+
     days: ReleaseRecoveryValidationOptionDays
     ready_at: datetime.datetime
     """Earliest time both comparison periods have a complete conversion window."""

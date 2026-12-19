@@ -27,14 +27,14 @@ class InsightSavedAccountCohortFunnel:
     from_: datetime.datetime | Unset = UNSET
     until: datetime.datetime | Unset = UNSET
     window: str | Unset = UNSET
-    """Go duration from the first step to the last, 1h to 720h; default 168h."""
+    """Go duration from the first step to the last, 1h to 720h; default 168h (in InsightSavedAccountCohortFunnel)."""
     unit: InsightSavedAccountCohortFunnelUnit | Unset = "customer"
     by: str | Unset = UNSET
-    """flag:KEY or property:KEY."""
+    """flag:KEY or property:KEY (in InsightSavedAccountCohortFunnel)."""
     cohort: str | Unset = UNSET
-    """Live cohort key for an account funnel without a breakdown."""
+    """Live cohort key for an account funnel without a breakdown (in InsightSavedAccountCohortFunnel)."""
     comparison_cohort: str | Unset = UNSET
-    """A second live cohort evaluated with the same settings as cohort."""
+    """A second live cohort evaluated with the same settings as cohort (in InsightSavedAccountCohortFunnel)."""
 
     def to_dict(self) -> dict[str, Any]:
         steps = []

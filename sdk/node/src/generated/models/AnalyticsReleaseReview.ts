@@ -8,6 +8,9 @@ import type { InsightFunnel } from './InsightFunnel.js';
 import type { InsightFunnelRequest } from './InsightFunnelRequest.js';
 import type { InsightRequests } from './InsightRequests.js';
 import type { RetentionReleaseEvidence } from './RetentionReleaseEvidence.js';
+/**
+ * Analytics release review.
+ */
 export type AnalyticsReleaseReview = (AnalyticsReleaseReviewSummary & {
   report_key: string;
   requested_from: string;

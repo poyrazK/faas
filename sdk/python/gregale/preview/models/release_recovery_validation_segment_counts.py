@@ -11,6 +11,8 @@ T = TypeVar("T", bound="ReleaseRecoveryValidationSegmentCounts")
 
 @_attrs_define
 class ReleaseRecoveryValidationSegmentCounts:
+    """Release recovery validation segment counts."""
+
     reached_step: int
     """Accounts that reached the measured step in this segment."""
     hit_path: int

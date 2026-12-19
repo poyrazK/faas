@@ -22,10 +22,12 @@ T = TypeVar("T", bound="RetentionFollowUpProgress")
 
 @_attrs_define
 class RetentionFollowUpProgress:
+    """Retention follow up progress."""
+
     from_: datetime.datetime
     """Inclusive start at the time the alert fired."""
     until: datetime.datetime
-    """Exclusive end of the follow-up window."""
+    """Exclusive end of the follow-up window (in RetentionFollowUpProgress)."""
     observed_until: datetime.datetime
     status: RetentionFollowUpProgressStatus
     accounts: int
@@ -37,7 +39,7 @@ class RetentionFollowUpProgress:
     finalized_at: datetime.datetime | Unset = UNSET
     """When the worker saved the immutable closeout result."""
     target_return_rate_bps: int | Unset = UNSET
-    """Optional return rate target in basis points."""
+    """Optional return rate target in basis points (in RetentionFollowUpProgress)."""
     target_verdict: RetentionFollowUpProgressTargetVerdict | Unset = UNSET
     """Assessment against the original cohort size. Present after a follow-up with a target closes."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

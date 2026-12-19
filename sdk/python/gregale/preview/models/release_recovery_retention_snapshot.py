@@ -27,6 +27,8 @@ T = TypeVar("T", bound="ReleaseRecoveryRetentionSnapshot")
 
 @_attrs_define
 class ReleaseRecoveryRetentionSnapshot:
+    """Release recovery retention snapshot."""
+
     segment: InsightFunnelSegmentFilter
     """Selects the returned segment using the same property on the matched funnel entry event."""
     path: str
@@ -36,7 +38,9 @@ class ReleaseRecoveryRetentionSnapshot:
     follow_up_days: ReleaseRecoveryRetentionEvidenceFollowUpDays
     as_of: datetime.datetime
     before: ReleaseRecoveryRetentionGroup
+    """Release recovery retention group."""
     after: ReleaseRecoveryRetentionGroup
+    """Release recovery retention group."""
     overlap: int
     """Affected accounts present in both groups."""
     before_crosses_fix: bool
@@ -49,7 +53,9 @@ class ReleaseRecoveryRetentionSnapshot:
     """Indicates that the baseline entry window allows every baseline account to complete follow-up before
     activation. Earlier snapshots may omit this field."""
     target: ReleaseRetentionTarget | Unset = UNSET
+    """Release retention target."""
     assessment: ReleaseRetentionAssessment | Unset = UNSET
+    """Release retention assessment."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

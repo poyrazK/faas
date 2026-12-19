@@ -19,6 +19,8 @@ T = TypeVar("T", bound="InsightEventAccountsRequest")
 
 @_attrs_define
 class InsightEventAccountsRequest:
+    """Insight event accounts request."""
+
     event: str
     from_: datetime.datetime
     """Inclusive effective bucket start."""
@@ -27,7 +29,7 @@ class InsightEventAccountsRequest:
     where: InsightEventAccountsRequestWhere | Unset = UNSET
     """Exact event properties to match. An empty string matches an explicitly empty property value."""
     after: UUID | Unset = UNSET
-    """Cursor from the previous page."""
+    """Cursor from the previous page (in InsightEventAccountsRequest)."""
     cohort: str | Unset = UNSET
     """Live cohort key from the series."""
     cohort_refreshed_at: datetime.datetime | Unset = UNSET

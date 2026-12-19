@@ -13,6 +13,8 @@ T = TypeVar("T", bound="CreateReleaseRecoveryRequest")
 
 @_attrs_define
 class CreateReleaseRecoveryRequest:
+    """Create release recovery request."""
+
     step: int
     """One-based step with a following step."""
     name: str

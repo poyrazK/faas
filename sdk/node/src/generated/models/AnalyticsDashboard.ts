@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AnalyticsDashboardCard } from './AnalyticsDashboardCard.js';
+/**
+ * Analytics dashboard.
+ */
 export type AnalyticsDashboard = {
   id: string;
   name: string;

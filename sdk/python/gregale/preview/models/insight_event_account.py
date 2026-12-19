@@ -15,6 +15,8 @@ T = TypeVar("T", bound="InsightEventAccount")
 
 @_attrs_define
 class InsightEventAccount:
+    """Insight event account."""
+
     customer_id: UUID
     events: int
     first_at: datetime.datetime

@@ -6,6 +6,9 @@ import type { ProjectReleaseActivation } from './ProjectReleaseActivation.js';
 import type { ReleaseRecoveryRetentionSnapshot } from './ReleaseRecoveryRetentionSnapshot.js';
 import type { ReleaseRecoveryValidationPeriod } from './ReleaseRecoveryValidationPeriod.js';
 import type { ReleaseRecoveryValidationSegments } from './ReleaseRecoveryValidationSegments.js';
+/**
+ * Release recovery validation.
+ */
 export type ReleaseRecoveryValidation = {
   /**
    * Release selected as the fix when this comparison was saved. Older evidence may retain only the activation ID.

@@ -11,6 +11,8 @@ T = TypeVar("T", bound="InsightFunnelDropOffPath")
 
 @_attrs_define
 class InsightFunnelDropOffPath:
+    """Insight funnel drop off path."""
+
     event: str
     """Event name. An empty string represents no subsequent event and '(other)' represents the remaining event
     names."""

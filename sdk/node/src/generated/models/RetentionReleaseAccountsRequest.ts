@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Retention release accounts request.
+ */
 export type RetentionReleaseAccountsRequest = {
   /**
    * Flag variant row from this review.
@@ -9,7 +12,7 @@ export type RetentionReleaseAccountsRequest = {
   breakdown: string;
   outcome: 'returned' | 'missed';
   /**
-   * Cursor from the previous page.
+   * Cursor from the previous page (in RetentionReleaseAccountsRequest).
    */
   after?: string;
 };

@@ -16,6 +16,8 @@ T = TypeVar("T", bound="InsightAccountActivityEvent")
 
 @_attrs_define
 class InsightAccountActivityEvent:
+    """Insight account activity event."""
+
     id: str
     """Stable decimal event ID."""
     event: str

@@ -24,13 +24,18 @@ T = TypeVar("T", bound="ReleaseRecoveryValidationHistoryEntry")
 
 @_attrs_define
 class ReleaseRecoveryValidationHistoryEntry:
+    """Release recovery validation history entry."""
+
     activation_id: UUID
     """The fix release activation measured by this comparison."""
     window_days: ReleaseRecoveryValidationHistoryEntryWindowDays
     """Full entry days in each period."""
     validation: ReleaseRecoveryValidation
+    """Release recovery validation."""
     target: ReleaseRecoveryValidationTarget | Unset = UNSET
+    """Release recovery validation target."""
     assessment: ReleaseRecoveryValidationAssessment | Unset = UNSET
+    """Release recovery validation assessment."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

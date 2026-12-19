@@ -22,6 +22,8 @@ T = TypeVar("T", bound="SetReleaseRecoveryFixRequest")
 
 @_attrs_define
 class SetReleaseRecoveryFixRequest:
+    """Set release recovery fix request."""
+
     activation_id: UUID
     """Activation after the reviewed release in the same environment."""
     validation_window_days: SetReleaseRecoveryFixRequestValidationWindowDays | Unset = UNSET

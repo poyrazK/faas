@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { FunnelAlertHistoryEntry } from './FunnelAlertHistoryEntry.js';
+/**
+ * Funnel alert history page.
+ */
 export type FunnelAlertHistoryPage = {
   entries: Array<FunnelAlertHistoryEntry>;
   /**

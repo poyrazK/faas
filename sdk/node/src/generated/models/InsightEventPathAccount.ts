@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Insight event path account.
+ */
 export type InsightEventPathAccount = {
   customer_id: string;
   name?: string;

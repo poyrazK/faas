@@ -119,7 +119,8 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     after: UUID | Unset = UNSET,
 ) -> Response[Problem | RetentionAlertAccountsPage]:
-    """List the accounts saved as missed for a segment of the latest retention alert cohort.
+    """List the accounts saved as missed for a segment of the latest retention alert cohort in a company
+    project.
 
     Args:
         organization (str):
@@ -166,7 +167,8 @@ def sync(
     client: AuthenticatedClient | Client,
     after: UUID | Unset = UNSET,
 ) -> Problem | RetentionAlertAccountsPage | None:
-    """List the accounts saved as missed for a segment of the latest retention alert cohort.
+    """List the accounts saved as missed for a segment of the latest retention alert cohort in a company
+    project.
 
     Args:
         organization (str):
@@ -208,7 +210,8 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     after: UUID | Unset = UNSET,
 ) -> Response[Problem | RetentionAlertAccountsPage]:
-    """List the accounts saved as missed for a segment of the latest retention alert cohort.
+    """List the accounts saved as missed for a segment of the latest retention alert cohort in a company
+    project.
 
     Args:
         organization (str):
@@ -253,7 +256,8 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     after: UUID | Unset = UNSET,
 ) -> Problem | RetentionAlertAccountsPage | None:
-    """List the accounts saved as missed for a segment of the latest retention alert cohort.
+    """List the accounts saved as missed for a segment of the latest retention alert cohort in a company
+    project.
 
     Args:
         organization (str):

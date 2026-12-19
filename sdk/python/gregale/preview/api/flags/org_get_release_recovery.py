@@ -126,7 +126,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     validation_activation_id: UUID | Unset = UNSET,
 ) -> Response[Problem | ReleaseRecoveryDetail]:
-    """Read the same cohort’s recovery within seven days after the selected fix.
+    """Read the same cohort’s recovery within seven days after the selected fix in a company project.
 
     Args:
         organization (str):
@@ -170,7 +170,7 @@ def sync(
     client: AuthenticatedClient | Client,
     validation_activation_id: UUID | Unset = UNSET,
 ) -> Problem | ReleaseRecoveryDetail | None:
-    """Read the same cohort’s recovery within seven days after the selected fix.
+    """Read the same cohort’s recovery within seven days after the selected fix in a company project.
 
     Args:
         organization (str):
@@ -209,7 +209,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     validation_activation_id: UUID | Unset = UNSET,
 ) -> Response[Problem | ReleaseRecoveryDetail]:
-    """Read the same cohort’s recovery within seven days after the selected fix.
+    """Read the same cohort’s recovery within seven days after the selected fix in a company project.
 
     Args:
         organization (str):
@@ -251,7 +251,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     validation_activation_id: UUID | Unset = UNSET,
 ) -> Problem | ReleaseRecoveryDetail | None:
-    """Read the same cohort’s recovery within seven days after the selected fix.
+    """Read the same cohort’s recovery within seven days after the selected fix in a company project.
 
     Args:
         organization (str):

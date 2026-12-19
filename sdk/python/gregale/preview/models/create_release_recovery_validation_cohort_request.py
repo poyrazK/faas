@@ -12,11 +12,13 @@ T = TypeVar("T", bound="CreateReleaseRecoveryValidationCohortRequest")
 
 @_attrs_define
 class CreateReleaseRecoveryValidationCohortRequest:
+    """Create release recovery validation cohort request."""
+
     name: str
     activation_id: UUID
-    """Fix activation on the saved comparison."""
+    """Fix activation on the saved comparison (in CreateReleaseRecoveryValidationCohortRequest)."""
     segment_index: int
-    """Zero-based index in the saved segment rows."""
+    """Zero-based index in the saved segment rows (in CreateReleaseRecoveryValidationCohortRequest)."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

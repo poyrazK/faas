@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseRecoveryValidationSegment } from './ReleaseRecoveryValidationSegment.js';
+/**
+ * Release recovery validation segments.
+ */
 export type ReleaseRecoveryValidationSegments = {
   /**
    * Entry event property used by the saved release review.

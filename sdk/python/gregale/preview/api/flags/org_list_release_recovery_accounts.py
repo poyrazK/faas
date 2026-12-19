@@ -145,7 +145,7 @@ def sync_detailed(
     outcome: OrgListReleaseRecoveryAccountsOutcome,
     after: UUID | Unset = UNSET,
 ) -> Response[Problem | ReleaseRecoveryAccountsPage]:
-    """List accounts for one outcome of a saved release recovery report.
+    """List accounts for one outcome of a saved release recovery report in a company project.
 
     Args:
         organization (str):
@@ -198,7 +198,7 @@ def sync(
     outcome: OrgListReleaseRecoveryAccountsOutcome,
     after: UUID | Unset = UNSET,
 ) -> Problem | ReleaseRecoveryAccountsPage | None:
-    """List accounts for one outcome of a saved release recovery report.
+    """List accounts for one outcome of a saved release recovery report in a company project.
 
     Args:
         organization (str):
@@ -246,7 +246,7 @@ async def asyncio_detailed(
     outcome: OrgListReleaseRecoveryAccountsOutcome,
     after: UUID | Unset = UNSET,
 ) -> Response[Problem | ReleaseRecoveryAccountsPage]:
-    """List accounts for one outcome of a saved release recovery report.
+    """List accounts for one outcome of a saved release recovery report in a company project.
 
     Args:
         organization (str):
@@ -297,7 +297,7 @@ async def asyncio(
     outcome: OrgListReleaseRecoveryAccountsOutcome,
     after: UUID | Unset = UNSET,
 ) -> Problem | ReleaseRecoveryAccountsPage | None:
-    """List accounts for one outcome of a saved release recovery report.
+    """List accounts for one outcome of a saved release recovery report in a company project.
 
     Args:
         organization (str):

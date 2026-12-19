@@ -2,13 +2,16 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Retention follow up progress.
+ */
 export type RetentionFollowUpProgress = {
   /**
    * Inclusive start at the time the alert fired.
    */
   from: string;
   /**
-   * Exclusive end of the follow-up window.
+   * Exclusive end of the follow-up window (in RetentionFollowUpProgress).
    */
   until: string;
   observed_until: string;
@@ -30,7 +33,7 @@ export type RetentionFollowUpProgress = {
    */
   finalized_at?: string;
   /**
-   * Optional return rate target in basis points.
+   * Optional return rate target in basis points (in RetentionFollowUpProgress).
    */
   target_return_rate_bps?: number;
   /**

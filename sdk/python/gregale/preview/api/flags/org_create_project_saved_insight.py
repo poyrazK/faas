@@ -104,11 +104,11 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SavedInsightRequest,
 ) -> Response[Problem | SavedInsight]:
-    """Save an insight.
+    """Save an insight in a company project.
 
      Saves an events, funnel or retention query over the last range_days days, with an optional daily or
     weekly digest and threshold alert sent to the account's notification channels. At most 50 per
-    environment (409 saved_insight_limit).
+    environment (409 saved_insight_limit) (POST /insights/saved in a company project).
 
     Args:
         organization (str):
@@ -148,11 +148,11 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SavedInsightRequest,
 ) -> Problem | SavedInsight | None:
-    """Save an insight.
+    """Save an insight in a company project.
 
      Saves an events, funnel or retention query over the last range_days days, with an optional daily or
     weekly digest and threshold alert sent to the account's notification channels. At most 50 per
-    environment (409 saved_insight_limit).
+    environment (409 saved_insight_limit) (POST /insights/saved in a company project).
 
     Args:
         organization (str):
@@ -187,11 +187,11 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SavedInsightRequest,
 ) -> Response[Problem | SavedInsight]:
-    """Save an insight.
+    """Save an insight in a company project.
 
      Saves an events, funnel or retention query over the last range_days days, with an optional daily or
     weekly digest and threshold alert sent to the account's notification channels. At most 50 per
-    environment (409 saved_insight_limit).
+    environment (409 saved_insight_limit) (POST /insights/saved in a company project).
 
     Args:
         organization (str):
@@ -229,11 +229,11 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SavedInsightRequest,
 ) -> Problem | SavedInsight | None:
-    """Save an insight.
+    """Save an insight in a company project.
 
      Saves an events, funnel or retention query over the last range_days days, with an optional daily or
     weekly digest and threshold alert sent to the account's notification channels. At most 50 per
-    environment (409 saved_insight_limit).
+    environment (409 saved_insight_limit) (POST /insights/saved in a company project).
 
     Args:
         organization (str):

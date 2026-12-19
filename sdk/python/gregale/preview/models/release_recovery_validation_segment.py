@@ -18,10 +18,14 @@ T = TypeVar("T", bound="ReleaseRecoveryValidationSegment")
 
 @_attrs_define
 class ReleaseRecoveryValidationSegment:
+    """Release recovery validation segment."""
+
     filter_: InsightFunnelSegmentFilter
     """Selects the returned segment using the same property on the matched funnel entry event."""
     before: ReleaseRecoveryValidationSegmentCounts
+    """Release recovery validation segment counts."""
     after: ReleaseRecoveryValidationSegmentCounts
+    """Release recovery validation segment counts."""
     drop_off_change_pp: float | Unset = UNSET
     """After minus before drop-off rate in percentage points when both rates are defined. Positive values indicate
     increased drop-off."""

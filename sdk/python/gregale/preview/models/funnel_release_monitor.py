@@ -13,6 +13,8 @@ T = TypeVar("T", bound="FunnelReleaseMonitor")
 
 @_attrs_define
 class FunnelReleaseMonitor:
+    """Funnel release monitor."""
+
     report_key: str
     """Key of the saved production funnel."""
     channel_id: UUID

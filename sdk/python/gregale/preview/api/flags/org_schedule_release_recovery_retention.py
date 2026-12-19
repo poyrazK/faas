@@ -146,11 +146,12 @@ def sync_detailed(
     segment_index: int,
     follow_up_days: OrgScheduleReleaseRecoveryRetentionFollowUpDays,
 ) -> Response[Problem | ReleaseRetentionCapture]:
-    """Schedule a fix retention snapshot.
+    """Schedule a fix retention snapshot in a company project.
 
      Saves one immutable comparison with a fully pre-fix baseline when follow-up is complete. An optional
     target is fixed when the capture is scheduled. Repeating the request returns the existing capture,
-    including any previously saved comparison.
+    including any previously saved comparison (PUT /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/retention/schedule in a company project).
 
     Args:
         organization (str):
@@ -203,11 +204,12 @@ def sync(
     segment_index: int,
     follow_up_days: OrgScheduleReleaseRecoveryRetentionFollowUpDays,
 ) -> Problem | ReleaseRetentionCapture | None:
-    """Schedule a fix retention snapshot.
+    """Schedule a fix retention snapshot in a company project.
 
      Saves one immutable comparison with a fully pre-fix baseline when follow-up is complete. An optional
     target is fixed when the capture is scheduled. Repeating the request returns the existing capture,
-    including any previously saved comparison.
+    including any previously saved comparison (PUT /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/retention/schedule in a company project).
 
     Args:
         organization (str):
@@ -255,11 +257,12 @@ async def asyncio_detailed(
     segment_index: int,
     follow_up_days: OrgScheduleReleaseRecoveryRetentionFollowUpDays,
 ) -> Response[Problem | ReleaseRetentionCapture]:
-    """Schedule a fix retention snapshot.
+    """Schedule a fix retention snapshot in a company project.
 
      Saves one immutable comparison with a fully pre-fix baseline when follow-up is complete. An optional
     target is fixed when the capture is scheduled. Repeating the request returns the existing capture,
-    including any previously saved comparison.
+    including any previously saved comparison (PUT /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/retention/schedule in a company project).
 
     Args:
         organization (str):
@@ -310,11 +313,12 @@ async def asyncio(
     segment_index: int,
     follow_up_days: OrgScheduleReleaseRecoveryRetentionFollowUpDays,
 ) -> Problem | ReleaseRetentionCapture | None:
-    """Schedule a fix retention snapshot.
+    """Schedule a fix retention snapshot in a company project.
 
      Saves one immutable comparison with a fully pre-fix baseline when follow-up is complete. An optional
     target is fixed when the capture is scheduled. Repeating the request returns the existing capture,
-    including any previously saved comparison.
+    including any previously saved comparison (PUT /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/retention/schedule in a company project).
 
     Args:
         organization (str):

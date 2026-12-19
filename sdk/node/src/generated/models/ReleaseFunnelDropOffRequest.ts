@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Release funnel drop off request.
+ */
 export type ReleaseFunnelDropOffRequest = {
   /**
    * One-based step with a following step.

@@ -15,6 +15,8 @@ T = TypeVar("T", bound="ReleaseRecoveryAccount")
 
 @_attrs_define
 class ReleaseRecoveryAccount:
+    """Release recovery account."""
+
     customer_id: UUID
     name: str | Unset = UNSET
     external_ref: str | Unset = UNSET

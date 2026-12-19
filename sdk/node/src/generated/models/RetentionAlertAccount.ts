@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Retention alert account.
+ */
 export type RetentionAlertAccount = {
   customer_id: string;
   name?: string;

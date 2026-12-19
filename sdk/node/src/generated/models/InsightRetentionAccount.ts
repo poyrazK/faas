@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Insight retention account.
+ */
 export type InsightRetentionAccount = {
   customer_id: string;
   name?: string;

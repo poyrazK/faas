@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightRetentionRequest } from './InsightRetentionRequest.js';
+/**
+ * Insight retention comparison request.
+ */
 export type InsightRetentionComparisonRequest = {
   /**
    * Account retention settings with cohort_id set to the primary saved cohort.

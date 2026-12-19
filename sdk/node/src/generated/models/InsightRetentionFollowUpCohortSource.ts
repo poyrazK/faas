@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightStepRequest } from './InsightStepRequest.js';
+/**
+ * Insight retention follow up cohort source.
+ */
 export type InsightRetentionFollowUpCohortSource = {
   report_key: string;
   report_name: string;

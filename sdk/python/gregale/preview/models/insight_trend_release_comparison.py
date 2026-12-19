@@ -16,10 +16,14 @@ T = TypeVar("T", bound="InsightTrendReleaseComparison")
 
 @_attrs_define
 class InsightTrendReleaseComparison:
+    """Insight trend release comparison."""
+
     activation: ProjectReleaseActivation
     """A committed switch of the project release graph."""
     before: InsightTrendPeriodSeries
+    """Insight trend period series."""
     after: InsightTrendPeriodSeries
+    """Insight trend period series."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

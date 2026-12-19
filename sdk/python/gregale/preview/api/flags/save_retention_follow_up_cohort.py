@@ -126,7 +126,7 @@ def sync_detailed(
         key (str):
         alert_id (UUID):
         segment (int):
-        body (SaveRetentionFollowUpRequest):
+        body (SaveRetentionFollowUpRequest): Save retention follow up request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -170,7 +170,7 @@ def sync(
         key (str):
         alert_id (UUID):
         segment (int):
-        body (SaveRetentionFollowUpRequest):
+        body (SaveRetentionFollowUpRequest): Save retention follow up request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -209,7 +209,7 @@ async def asyncio_detailed(
         key (str):
         alert_id (UUID):
         segment (int):
-        body (SaveRetentionFollowUpRequest):
+        body (SaveRetentionFollowUpRequest): Save retention follow up request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -251,7 +251,7 @@ async def asyncio(
         key (str):
         alert_id (UUID):
         segment (int):
-        body (SaveRetentionFollowUpRequest):
+        body (SaveRetentionFollowUpRequest): Save retention follow up request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

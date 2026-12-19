@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightFunnelDropOffResult } from './InsightFunnelDropOffResult.js';
+/**
+ * Release funnel drop off comparison.
+ */
 export type ReleaseFunnelDropOffComparison = {
   before: InsightFunnelDropOffResult;
   after: InsightFunnelDropOffResult;

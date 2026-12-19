@@ -19,6 +19,8 @@ T = TypeVar("T", bound="InsightEventAccountsPage")
 
 @_attrs_define
 class InsightEventAccountsPage:
+    """Insight event accounts page."""
+
     from_: datetime.datetime
     until: datetime.datetime
     total: int

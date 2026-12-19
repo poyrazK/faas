@@ -110,17 +110,18 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: RetentionReleaseAccountsRequest,
 ) -> Response[InsightRetentionAccountsPage | Problem]:
-    """List returned or missed accounts for a saved retention review variant.
+    """List returned or missed accounts for a saved retention review variant in a company project.
 
      Uses the review's saved cohort enrollment window, flag attribution and observation cutoff. Account
-    details use events still available in the project environment.
+    details use events still available in the project environment (POST /insights/release-
+    reviews/{review}/retention/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
         review (UUID):
-        body (RetentionReleaseAccountsRequest):
+        body (RetentionReleaseAccountsRequest): Retention release accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -154,17 +155,18 @@ def sync(
     client: AuthenticatedClient | Client,
     body: RetentionReleaseAccountsRequest,
 ) -> InsightRetentionAccountsPage | Problem | None:
-    """List returned or missed accounts for a saved retention review variant.
+    """List returned or missed accounts for a saved retention review variant in a company project.
 
      Uses the review's saved cohort enrollment window, flag attribution and observation cutoff. Account
-    details use events still available in the project environment.
+    details use events still available in the project environment (POST /insights/release-
+    reviews/{review}/retention/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
         review (UUID):
-        body (RetentionReleaseAccountsRequest):
+        body (RetentionReleaseAccountsRequest): Retention release accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -193,17 +195,18 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: RetentionReleaseAccountsRequest,
 ) -> Response[InsightRetentionAccountsPage | Problem]:
-    """List returned or missed accounts for a saved retention review variant.
+    """List returned or missed accounts for a saved retention review variant in a company project.
 
      Uses the review's saved cohort enrollment window, flag attribution and observation cutoff. Account
-    details use events still available in the project environment.
+    details use events still available in the project environment (POST /insights/release-
+    reviews/{review}/retention/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
         review (UUID):
-        body (RetentionReleaseAccountsRequest):
+        body (RetentionReleaseAccountsRequest): Retention release accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -235,17 +238,18 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: RetentionReleaseAccountsRequest,
 ) -> InsightRetentionAccountsPage | Problem | None:
-    """List returned or missed accounts for a saved retention review variant.
+    """List returned or missed accounts for a saved retention review variant in a company project.
 
      Uses the review's saved cohort enrollment window, flag attribution and observation cutoff. Account
-    details use events still available in the project environment.
+    details use events still available in the project environment (POST /insights/release-
+    reviews/{review}/retention/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
         review (UUID):
-        body (RetentionReleaseAccountsRequest):
+        body (RetentionReleaseAccountsRequest): Retention release accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

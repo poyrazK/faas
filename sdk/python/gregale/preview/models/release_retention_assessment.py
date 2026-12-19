@@ -17,6 +17,8 @@ T = TypeVar("T", bound="ReleaseRetentionAssessment")
 
 @_attrs_define
 class ReleaseRetentionAssessment:
+    """Release retention assessment."""
+
     status: ReleaseRetentionAssessmentStatus
     observed_improvement_pp: float | Unset = UNSET
     """After minus before return rate in percentage points when both groups have eligible accounts."""

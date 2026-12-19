@@ -91,10 +91,11 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | list[SavedInsightChannel]]:
-    """List the available notification channels for saved insights.
+    """List the available notification channels for saved insights in a company project.
 
      Requires permission to edit the project's saved insights. Returns display names and IDs for channels
-    in the account namespace that owns the report.
+    in the account namespace that owns the report (GET /insights/notification-channels in a company
+    project).
 
     Args:
         organization (str):
@@ -129,10 +130,11 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | list[SavedInsightChannel] | None:
-    """List the available notification channels for saved insights.
+    """List the available notification channels for saved insights in a company project.
 
      Requires permission to edit the project's saved insights. Returns display names and IDs for channels
-    in the account namespace that owns the report.
+    in the account namespace that owns the report (GET /insights/notification-channels in a company
+    project).
 
     Args:
         organization (str):
@@ -162,10 +164,11 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | list[SavedInsightChannel]]:
-    """List the available notification channels for saved insights.
+    """List the available notification channels for saved insights in a company project.
 
      Requires permission to edit the project's saved insights. Returns display names and IDs for channels
-    in the account namespace that owns the report.
+    in the account namespace that owns the report (GET /insights/notification-channels in a company
+    project).
 
     Args:
         organization (str):
@@ -198,10 +201,11 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | list[SavedInsightChannel] | None:
-    """List the available notification channels for saved insights.
+    """List the available notification channels for saved insights in a company project.
 
      Requires permission to edit the project's saved insights. Returns display names and IDs for channels
-    in the account namespace that owns the report.
+    in the account namespace that owns the report (GET /insights/notification-channels in a company
+    project).
 
     Args:
         organization (str):

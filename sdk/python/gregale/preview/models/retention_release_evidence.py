@@ -16,6 +16,8 @@ T = TypeVar("T", bound="RetentionReleaseEvidence")
 
 @_attrs_define
 class RetentionReleaseEvidence:
+    """Retention release evidence."""
+
     query: InsightRetentionRequest
     """A retention query."""
     result: InsightRetention

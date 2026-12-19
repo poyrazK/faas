@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightFunnelRequest } from './InsightFunnelRequest.js';
+/**
+ * Insight funnel drop off request.
+ */
 export type InsightFunnelDropOffRequest = {
   funnel: InsightFunnelRequest;
   /**

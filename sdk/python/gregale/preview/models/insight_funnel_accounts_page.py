@@ -18,6 +18,8 @@ T = TypeVar("T", bound="InsightFunnelAccountsPage")
 
 @_attrs_define
 class InsightFunnelAccountsPage:
+    """Insight funnel accounts page."""
+
     from_: datetime.datetime
     until: datetime.datetime
     as_of: datetime.datetime

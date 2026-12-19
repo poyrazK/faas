@@ -111,18 +111,18 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: InsightFunnelAccountsRequest,
 ) -> Response[InsightFunnelAccountsPage | Problem]:
-    """List the customer accounts behind a funnel step.
+    """List the customer accounts behind a funnel step in a company project.
 
      Uses the same step order, conversion window and event filters as the funnel aggregate. Supply one
     cohort and its membership timestamp to inspect a live cohort result. Each page contains up to 25
     accounts and their matched funnel events. A missing next step can include accounts whose conversion
-    window is still open.
+    window is still open (POST /insights/funnel/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightFunnelAccountsRequest):
+        body (InsightFunnelAccountsRequest): Insight funnel accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -154,18 +154,18 @@ def sync(
     client: AuthenticatedClient | Client,
     body: InsightFunnelAccountsRequest,
 ) -> InsightFunnelAccountsPage | Problem | None:
-    """List the customer accounts behind a funnel step.
+    """List the customer accounts behind a funnel step in a company project.
 
      Uses the same step order, conversion window and event filters as the funnel aggregate. Supply one
     cohort and its membership timestamp to inspect a live cohort result. Each page contains up to 25
     accounts and their matched funnel events. A missing next step can include accounts whose conversion
-    window is still open.
+    window is still open (POST /insights/funnel/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightFunnelAccountsRequest):
+        body (InsightFunnelAccountsRequest): Insight funnel accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -192,18 +192,18 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: InsightFunnelAccountsRequest,
 ) -> Response[InsightFunnelAccountsPage | Problem]:
-    """List the customer accounts behind a funnel step.
+    """List the customer accounts behind a funnel step in a company project.
 
      Uses the same step order, conversion window and event filters as the funnel aggregate. Supply one
     cohort and its membership timestamp to inspect a live cohort result. Each page contains up to 25
     accounts and their matched funnel events. A missing next step can include accounts whose conversion
-    window is still open.
+    window is still open (POST /insights/funnel/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightFunnelAccountsRequest):
+        body (InsightFunnelAccountsRequest): Insight funnel accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -233,18 +233,18 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: InsightFunnelAccountsRequest,
 ) -> InsightFunnelAccountsPage | Problem | None:
-    """List the customer accounts behind a funnel step.
+    """List the customer accounts behind a funnel step in a company project.
 
      Uses the same step order, conversion window and event filters as the funnel aggregate. Supply one
     cohort and its membership timestamp to inspect a live cohort result. Each page contains up to 25
     accounts and their matched funnel events. A missing next step can include accounts whose conversion
-    window is still open.
+    window is still open (POST /insights/funnel/accounts in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (InsightFunnelAccountsRequest):
+        body (InsightFunnelAccountsRequest): Insight funnel accounts request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

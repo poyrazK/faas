@@ -14,6 +14,8 @@ T = TypeVar("T", bound="AnalyticsDashboardList")
 
 @_attrs_define
 class AnalyticsDashboardList:
+    """Analytics dashboard list."""
+
     dashboards: list[AnalyticsDashboard]
 
     def to_dict(self) -> dict[str, Any]:

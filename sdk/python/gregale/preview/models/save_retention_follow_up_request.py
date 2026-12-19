@@ -13,6 +13,8 @@ T = TypeVar("T", bound="SaveRetentionFollowUpRequest")
 
 @_attrs_define
 class SaveRetentionFollowUpRequest:
+    """Save retention follow up request."""
+
     name: str
     follow_up_days: int | Unset = 14
     target_return_rate_bps: int | Unset = UNSET

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Release recovery validation schedule.
+ */
 export type ReleaseRecoveryValidationSchedule = {
   status: 'scheduled' | 'ready' | 'unavailable';
   /**

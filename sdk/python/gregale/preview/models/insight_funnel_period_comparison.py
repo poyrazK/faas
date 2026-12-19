@@ -18,6 +18,8 @@ T = TypeVar("T", bound="InsightFunnelPeriodComparison")
 
 @_attrs_define
 class InsightFunnelPeriodComparison:
+    """Insight funnel period comparison."""
+
     current: InsightFunnel
     """A funnel result with its optional live cohort comparison."""
     previous: InsightFunnel
@@ -26,6 +28,7 @@ class InsightFunnelPeriodComparison:
     """Effective entry days per period after applying retention."""
     requested_range_days: int
     segments: InsightFunnelPeriodSegments | Unset = UNSET
+    """Insight funnel period segments."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

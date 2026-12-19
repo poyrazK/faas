@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { InsightFunnel } from './InsightFunnel.js';
 import type { InsightFunnelPeriodSegments } from './InsightFunnelPeriodSegments.js';
+/**
+ * Insight funnel period comparison.
+ */
 export type InsightFunnelPeriodComparison = {
   current: InsightFunnel;
   previous: InsightFunnel;

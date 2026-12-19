@@ -12,6 +12,8 @@ T = TypeVar("T", bound="FunnelReleaseComparisonPending")
 
 @_attrs_define
 class FunnelReleaseComparisonPending:
+    """Funnel release comparison pending."""
+
     ready_at: datetime.datetime
     """When the first full entry day after the release will finish its conversion window."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

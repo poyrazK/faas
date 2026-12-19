@@ -19,6 +19,8 @@ T = TypeVar("T", bound="AnalyticsReleaseReviewSummary")
 
 @_attrs_define
 class AnalyticsReleaseReviewSummary:
+    """Analytics release review summary."""
+
     id: UUID
     flag: str
     config_version: int

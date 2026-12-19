@@ -91,9 +91,9 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[FunnelReleaseMonitorResponse | Problem]:
-    """Read the production funnel release monitor.
+    """Read the production funnel release monitor in a company project.
 
-     The monitor is null when disabled.
+     The monitor is null when disabled (GET /insights/funnel-release-monitor in a company project).
 
     Args:
         organization (str):
@@ -128,9 +128,9 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> FunnelReleaseMonitorResponse | Problem | None:
-    """Read the production funnel release monitor.
+    """Read the production funnel release monitor in a company project.
 
-     The monitor is null when disabled.
+     The monitor is null when disabled (GET /insights/funnel-release-monitor in a company project).
 
     Args:
         organization (str):
@@ -160,9 +160,9 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[FunnelReleaseMonitorResponse | Problem]:
-    """Read the production funnel release monitor.
+    """Read the production funnel release monitor in a company project.
 
-     The monitor is null when disabled.
+     The monitor is null when disabled (GET /insights/funnel-release-monitor in a company project).
 
     Args:
         organization (str):
@@ -195,9 +195,9 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> FunnelReleaseMonitorResponse | Problem | None:
-    """Read the production funnel release monitor.
+    """Read the production funnel release monitor in a company project.
 
-     The monitor is null when disabled.
+     The monitor is null when disabled (GET /insights/funnel-release-monitor in a company project).
 
     Args:
         organization (str):

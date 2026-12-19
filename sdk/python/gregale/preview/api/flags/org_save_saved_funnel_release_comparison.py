@@ -113,10 +113,11 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SaveFunnelReleaseComparisonRequest,
 ) -> Response[AnalyticsReleaseReview | Problem]:
-    """Save the displayed funnel release comparison to Release reviews.
+    """Save the displayed funnel release comparison to Release reviews in a company project in a company
+    project.
 
      Stores the signed comparison exactly as shown. Submitting the same capture returns the existing
-    review.
+    review (POST /insights/saved/{key}/release-comparison/{activation} in a company project).
 
     Args:
         organization (str):
@@ -124,7 +125,7 @@ def sync_detailed(
         environment (str):
         key (str):
         activation (UUID):
-        body (SaveFunnelReleaseComparisonRequest):
+        body (SaveFunnelReleaseComparisonRequest): Save funnel release comparison request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -160,10 +161,11 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SaveFunnelReleaseComparisonRequest,
 ) -> AnalyticsReleaseReview | Problem | None:
-    """Save the displayed funnel release comparison to Release reviews.
+    """Save the displayed funnel release comparison to Release reviews in a company project in a company
+    project.
 
      Stores the signed comparison exactly as shown. Submitting the same capture returns the existing
-    review.
+    review (POST /insights/saved/{key}/release-comparison/{activation} in a company project).
 
     Args:
         organization (str):
@@ -171,7 +173,7 @@ def sync(
         environment (str):
         key (str):
         activation (UUID):
-        body (SaveFunnelReleaseComparisonRequest):
+        body (SaveFunnelReleaseComparisonRequest): Save funnel release comparison request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -202,10 +204,11 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SaveFunnelReleaseComparisonRequest,
 ) -> Response[AnalyticsReleaseReview | Problem]:
-    """Save the displayed funnel release comparison to Release reviews.
+    """Save the displayed funnel release comparison to Release reviews in a company project in a company
+    project.
 
      Stores the signed comparison exactly as shown. Submitting the same capture returns the existing
-    review.
+    review (POST /insights/saved/{key}/release-comparison/{activation} in a company project).
 
     Args:
         organization (str):
@@ -213,7 +216,7 @@ async def asyncio_detailed(
         environment (str):
         key (str):
         activation (UUID):
-        body (SaveFunnelReleaseComparisonRequest):
+        body (SaveFunnelReleaseComparisonRequest): Save funnel release comparison request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -247,10 +250,11 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SaveFunnelReleaseComparisonRequest,
 ) -> AnalyticsReleaseReview | Problem | None:
-    """Save the displayed funnel release comparison to Release reviews.
+    """Save the displayed funnel release comparison to Release reviews in a company project in a company
+    project.
 
      Stores the signed comparison exactly as shown. Submitting the same capture returns the existing
-    review.
+    review (POST /insights/saved/{key}/release-comparison/{activation} in a company project).
 
     Args:
         organization (str):
@@ -258,7 +262,7 @@ async def asyncio(
         environment (str):
         key (str):
         activation (UUID):
-        body (SaveFunnelReleaseComparisonRequest):
+        body (SaveFunnelReleaseComparisonRequest): Save funnel release comparison request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -31,6 +31,8 @@ T = TypeVar("T", bound="ReleaseRecoveryDetail")
 
 @_attrs_define
 class ReleaseRecoveryDetail:
+    """Release recovery detail."""
+
     id: UUID
     """Fixed cohort ID."""
     review_id: UUID
@@ -48,13 +50,19 @@ class ReleaseRecoveryDetail:
     fix: ProjectReleaseActivation | Unset = UNSET
     """A committed switch of the project release graph."""
     validation: ReleaseRecoveryValidation | Unset = UNSET
+    """Release recovery validation."""
     validation_target: ReleaseRecoveryValidationTarget | Unset = UNSET
+    """Release recovery validation target."""
     validation_assessment: ReleaseRecoveryValidationAssessment | Unset = UNSET
+    """Release recovery validation assessment."""
     validation_window_days: ReleaseRecoveryValidationWindowDays | Unset = UNSET
     """Full entry days per period for the selected fix."""
     progress: ReleaseRecoveryProgress | Unset = UNSET
+    """Release recovery progress."""
     validation_schedule: ReleaseRecoveryValidationSchedule | Unset = UNSET
+    """Release recovery validation schedule."""
     validation_setup: ReleaseRecoveryValidationSetup | Unset = UNSET
+    """Release recovery validation setup."""
     validation_history: list[ReleaseRecoveryValidationHistoryEntry] | Unset = UNSET
     """Completed comparisons for earlier fixes, newest first by save time."""
     retention_captures: list[ReleaseRetentionCapture] | Unset = UNSET

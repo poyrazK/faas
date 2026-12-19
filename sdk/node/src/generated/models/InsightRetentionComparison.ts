@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { InsightRetentionRow } from './InsightRetentionRow.js';
 import type { InsightTrendCohort } from './InsightTrendCohort.js';
+/**
+ * Insight retention comparison.
+ */
 export type InsightRetentionComparison = {
   from: string;
   until: string;

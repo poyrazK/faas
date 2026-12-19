@@ -15,6 +15,8 @@ T = TypeVar("T", bound="InsightSavedAccountCohortList")
 
 @_attrs_define
 class InsightSavedAccountCohortList:
+    """Insight saved account cohort list."""
+
     cohorts: list[InsightSavedAccountCohort]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 

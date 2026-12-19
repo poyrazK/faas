@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseRetentionTarget } from './ReleaseRetentionTarget.js';
+/**
+ * Release retention capture.
+ */
 export type ReleaseRetentionCapture = {
   activation_id: string;
   segment_index: number;

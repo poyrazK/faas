@@ -135,10 +135,11 @@ def sync_detailed(
     segment_index: int,
     after: UUID | Unset = UNSET,
 ) -> Response[InsightFunnelAccountsPage | Problem]:
-    """List post-fix drop-off accounts for a segment in a saved comparison.
+    """List post-fix drop-off accounts for a segment in a saved comparison in a company project.
 
      Replays the saved post-fix window and segment. Returns accounts when retained activity reproduces
-    the saved path count.
+    the saved path count (GET /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/accounts in a company project).
 
     Args:
         organization (str):
@@ -188,10 +189,11 @@ def sync(
     segment_index: int,
     after: UUID | Unset = UNSET,
 ) -> InsightFunnelAccountsPage | Problem | None:
-    """List post-fix drop-off accounts for a segment in a saved comparison.
+    """List post-fix drop-off accounts for a segment in a saved comparison in a company project.
 
      Replays the saved post-fix window and segment. Returns accounts when retained activity reproduces
-    the saved path count.
+    the saved path count (GET /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/accounts in a company project).
 
     Args:
         organization (str):
@@ -236,10 +238,11 @@ async def asyncio_detailed(
     segment_index: int,
     after: UUID | Unset = UNSET,
 ) -> Response[InsightFunnelAccountsPage | Problem]:
-    """List post-fix drop-off accounts for a segment in a saved comparison.
+    """List post-fix drop-off accounts for a segment in a saved comparison in a company project.
 
      Replays the saved post-fix window and segment. Returns accounts when retained activity reproduces
-    the saved path count.
+    the saved path count (GET /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/accounts in a company project).
 
     Args:
         organization (str):
@@ -287,10 +290,11 @@ async def asyncio(
     segment_index: int,
     after: UUID | Unset = UNSET,
 ) -> InsightFunnelAccountsPage | Problem | None:
-    """List post-fix drop-off accounts for a segment in a saved comparison.
+    """List post-fix drop-off accounts for a segment in a saved comparison in a company project.
 
      Replays the saved post-fix window and segment. Returns accounts when retained activity reproduces
-    the saved path count.
+    the saved path count (GET /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/accounts in a company project).
 
     Args:
         organization (str):

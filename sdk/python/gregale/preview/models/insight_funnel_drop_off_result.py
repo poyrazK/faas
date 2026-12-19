@@ -19,6 +19,8 @@ T = TypeVar("T", bound="InsightFunnelDropOffResult")
 
 @_attrs_define
 class InsightFunnelDropOffResult:
+    """Insight funnel drop off result."""
+
     from_: datetime.datetime
     until: datetime.datetime
     """Funnel entry range end and the observation cutoff used for drop-off paths."""
@@ -29,6 +31,7 @@ class InsightFunnelDropOffResult:
     truncated: bool
     paths: list[InsightFunnelDropOffPath]
     account_page: InsightFunnelAccountsPage | Unset = UNSET
+    """Insight funnel accounts page."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

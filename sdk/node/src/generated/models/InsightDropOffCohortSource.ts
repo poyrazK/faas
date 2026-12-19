@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { InsightFunnelRequest } from './InsightFunnelRequest.js';
+/**
+ * Insight drop off cohort source.
+ */
 export type InsightDropOffCohortSource = {
   /**
    * Funnel definition with the explicit from and until from its drop-off report.

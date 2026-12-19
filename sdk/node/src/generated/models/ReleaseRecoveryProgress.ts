@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ReleaseRecoveryCounts } from './ReleaseRecoveryCounts.js';
+/**
+ * Release recovery progress.
+ */
 export type ReleaseRecoveryProgress = {
   from: string;
   /**

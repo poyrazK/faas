@@ -95,7 +95,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | RetentionFollowUpProgress]:
-    """Read the return count for a saved retention follow-up cohort.
+    """Read the return count for a saved retention follow-up cohort in a company project.
 
     Args:
         organization (str):
@@ -133,7 +133,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | RetentionFollowUpProgress | None:
-    """Read the return count for a saved retention follow-up cohort.
+    """Read the return count for a saved retention follow-up cohort in a company project.
 
     Args:
         organization (str):
@@ -166,7 +166,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | RetentionFollowUpProgress]:
-    """Read the return count for a saved retention follow-up cohort.
+    """Read the return count for a saved retention follow-up cohort in a company project.
 
     Args:
         organization (str):
@@ -202,7 +202,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | RetentionFollowUpProgress | None:
-    """Read the return count for a saved retention follow-up cohort.
+    """Read the return count for a saved retention follow-up cohort in a company project.
 
     Args:
         organization (str):

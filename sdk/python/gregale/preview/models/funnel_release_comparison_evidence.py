@@ -24,6 +24,7 @@ class FunnelReleaseComparisonEvidence:
     activation: ProjectReleaseActivation
     """A committed switch of the project release graph."""
     comparison: InsightFunnelPeriodComparison
+    """Insight funnel period comparison."""
     observation_until: datetime.datetime
     """Latest conversion deadline in the after period (exclusive)."""
     evaluated_at: datetime.datetime

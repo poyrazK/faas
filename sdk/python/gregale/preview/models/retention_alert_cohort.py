@@ -12,6 +12,8 @@ T = TypeVar("T", bound="RetentionAlertCohort")
 
 @_attrs_define
 class RetentionAlertCohort:
+    """Retention alert cohort."""
+
     from_: datetime.datetime
     """Inclusive UTC entry start."""
     until: datetime.datetime

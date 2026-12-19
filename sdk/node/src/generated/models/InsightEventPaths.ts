@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { InsightEventPathBranch } from './InsightEventPathBranch.js';
 import type { InsightEventPathsRequest } from './InsightEventPathsRequest.js';
+/**
+ * Insight event paths.
+ */
 export type InsightEventPaths = {
   query: InsightEventPathsRequest;
   root: InsightEventPathBranch;

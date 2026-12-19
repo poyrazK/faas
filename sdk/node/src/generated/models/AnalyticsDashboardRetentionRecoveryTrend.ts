@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Analytics dashboard retention recovery trend.
+ */
 export type AnalyticsDashboardRetentionRecoveryTrend = {
   report_key: string;
   alert_id: string;

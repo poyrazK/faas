@@ -120,17 +120,18 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: ReleaseFunnelDropOffRequest,
 ) -> Response[Problem | ReleaseFunnelDropOffComparison]:
-    """Compare the next events of accounts that dropped off around a release.
+    """Compare the next events of accounts that dropped off around a release in a company project.
 
      Uses the saved review’s entry periods, steps, and optional segment. Looks for the first event within
-    each account’s full conversion window and uses one set of top events across both periods.
+    each account’s full conversion window and uses one set of top events across both periods (POST
+    /insights/release-reviews/{review}/funnel/drop-off in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
         review (UUID):
-        body (ReleaseFunnelDropOffRequest):
+        body (ReleaseFunnelDropOffRequest): Release funnel drop off request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -164,17 +165,18 @@ def sync(
     client: AuthenticatedClient | Client,
     body: ReleaseFunnelDropOffRequest,
 ) -> Problem | ReleaseFunnelDropOffComparison | None:
-    """Compare the next events of accounts that dropped off around a release.
+    """Compare the next events of accounts that dropped off around a release in a company project.
 
      Uses the saved review’s entry periods, steps, and optional segment. Looks for the first event within
-    each account’s full conversion window and uses one set of top events across both periods.
+    each account’s full conversion window and uses one set of top events across both periods (POST
+    /insights/release-reviews/{review}/funnel/drop-off in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
         review (UUID):
-        body (ReleaseFunnelDropOffRequest):
+        body (ReleaseFunnelDropOffRequest): Release funnel drop off request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -203,17 +205,18 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: ReleaseFunnelDropOffRequest,
 ) -> Response[Problem | ReleaseFunnelDropOffComparison]:
-    """Compare the next events of accounts that dropped off around a release.
+    """Compare the next events of accounts that dropped off around a release in a company project.
 
      Uses the saved review’s entry periods, steps, and optional segment. Looks for the first event within
-    each account’s full conversion window and uses one set of top events across both periods.
+    each account’s full conversion window and uses one set of top events across both periods (POST
+    /insights/release-reviews/{review}/funnel/drop-off in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
         review (UUID):
-        body (ReleaseFunnelDropOffRequest):
+        body (ReleaseFunnelDropOffRequest): Release funnel drop off request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -245,17 +248,18 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: ReleaseFunnelDropOffRequest,
 ) -> Problem | ReleaseFunnelDropOffComparison | None:
-    """Compare the next events of accounts that dropped off around a release.
+    """Compare the next events of accounts that dropped off around a release in a company project.
 
      Uses the saved review’s entry periods, steps, and optional segment. Looks for the first event within
-    each account’s full conversion window and uses one set of top events across both periods.
+    each account’s full conversion window and uses one set of top events across both periods (POST
+    /insights/release-reviews/{review}/funnel/drop-off in a company project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
         review (UUID):
-        body (ReleaseFunnelDropOffRequest):
+        body (ReleaseFunnelDropOffRequest): Release funnel drop off request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

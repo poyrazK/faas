@@ -14,6 +14,8 @@ T = TypeVar("T", bound="ReleaseRecoveryOverlapAccount")
 
 @_attrs_define
 class ReleaseRecoveryOverlapAccount:
+    """Release recovery overlap account."""
+
     customer_id: UUID
     name: str | Unset = UNSET
     external_ref: str | Unset = UNSET

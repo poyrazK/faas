@@ -22,12 +22,15 @@ T = TypeVar("T", bound="ReleaseRecoveryValidationSetup")
 
 @_attrs_define
 class ReleaseRecoveryValidationSetup:
+    """Release recovery validation setup."""
+
     window_days: ReleaseRecoveryValidationSetupWindowDays
     """Selected window for this activation or one day by default."""
     locked: bool
     """A saved comparison locks the window and target for this activation."""
     options: list[ReleaseRecoveryValidationOption]
     target: ReleaseRecoveryValidationTarget | Unset = UNSET
+    """Release recovery validation target."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

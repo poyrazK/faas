@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { InsightFunnelRequest } from './InsightFunnelRequest.js';
 import type { InsightFunnelSegmentFilter } from './InsightFunnelSegmentFilter.js';
+/**
+ * Insight funnel accounts request.
+ */
 export type InsightFunnelAccountsRequest = {
   /**
    * The original funnel definition and effective time range. Set the single cohort being inspected for a cohort report. Customer units only.

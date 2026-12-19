@@ -18,6 +18,8 @@ T = TypeVar("T", bound="ReleaseRecoveryValidationSchedule")
 
 @_attrs_define
 class ReleaseRecoveryValidationSchedule:
+    """Release recovery validation schedule."""
+
     status: ReleaseRecoveryValidationScheduleStatus
     ready_at: datetime.datetime | Unset = UNSET
     """Earliest time the post-fix conversion window is complete."""

@@ -17,6 +17,8 @@ T = TypeVar("T", bound="InsightTrendReleaseRequest")
 
 @_attrs_define
 class InsightTrendReleaseRequest:
+    """Insight trend release request."""
+
     activation: UUID
     """ID of the recorded project release activation."""
     event: str

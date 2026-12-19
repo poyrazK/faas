@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Release recovery retention group.
+ */
 export type ReleaseRecoveryRetentionGroup = {
   from: string;
   until: string;

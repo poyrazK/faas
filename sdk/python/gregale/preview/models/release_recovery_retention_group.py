@@ -14,6 +14,8 @@ T = TypeVar("T", bound="ReleaseRecoveryRetentionGroup")
 
 @_attrs_define
 class ReleaseRecoveryRetentionGroup:
+    """Release recovery retention group."""
+
     from_: datetime.datetime
     until: datetime.datetime
     affected: int

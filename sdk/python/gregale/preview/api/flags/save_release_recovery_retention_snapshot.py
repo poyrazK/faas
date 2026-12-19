@@ -155,7 +155,8 @@ def sync_detailed(
         activation_id (UUID):
         segment_index (int):
         follow_up_days (SaveReleaseRecoveryRetentionSnapshotFollowUpDays):
-        body (SaveReleaseRecoveryRetentionSnapshotRequest):
+        body (SaveReleaseRecoveryRetentionSnapshotRequest): Save release recovery retention
+            snapshot request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -208,7 +209,8 @@ def sync(
         activation_id (UUID):
         segment_index (int):
         follow_up_days (SaveReleaseRecoveryRetentionSnapshotFollowUpDays):
-        body (SaveReleaseRecoveryRetentionSnapshotRequest):
+        body (SaveReleaseRecoveryRetentionSnapshotRequest): Save release recovery retention
+            snapshot request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -256,7 +258,8 @@ async def asyncio_detailed(
         activation_id (UUID):
         segment_index (int):
         follow_up_days (SaveReleaseRecoveryRetentionSnapshotFollowUpDays):
-        body (SaveReleaseRecoveryRetentionSnapshotRequest):
+        body (SaveReleaseRecoveryRetentionSnapshotRequest): Save release recovery retention
+            snapshot request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -307,7 +310,8 @@ async def asyncio(
         activation_id (UUID):
         segment_index (int):
         follow_up_days (SaveReleaseRecoveryRetentionSnapshotFollowUpDays):
-        body (SaveReleaseRecoveryRetentionSnapshotRequest):
+        body (SaveReleaseRecoveryRetentionSnapshotRequest): Save release recovery retention
+            snapshot request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

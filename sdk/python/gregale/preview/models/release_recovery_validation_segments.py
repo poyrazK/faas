@@ -15,6 +15,8 @@ T = TypeVar("T", bound="ReleaseRecoveryValidationSegments")
 
 @_attrs_define
 class ReleaseRecoveryValidationSegments:
+    """Release recovery validation segments."""
+
     property_: str
     """Entry event property used by the saved release review."""
     rows: list[ReleaseRecoveryValidationSegment]

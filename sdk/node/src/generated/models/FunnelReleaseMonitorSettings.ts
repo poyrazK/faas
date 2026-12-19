@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Funnel release monitor settings.
+ */
 export type FunnelReleaseMonitorSettings = {
   /**
    * Key of the saved production funnel.

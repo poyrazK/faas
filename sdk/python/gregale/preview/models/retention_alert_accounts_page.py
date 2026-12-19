@@ -19,6 +19,8 @@ T = TypeVar("T", bound="RetentionAlertAccountsPage")
 
 @_attrs_define
 class RetentionAlertAccountsPage:
+    """Retention alert accounts page."""
+
     from_: datetime.datetime
     """Inclusive start of the latest cohort's checkpoint window."""
     until: datetime.datetime

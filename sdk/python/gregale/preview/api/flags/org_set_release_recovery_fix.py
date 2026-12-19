@@ -123,7 +123,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SetReleaseRecoveryFixRequest,
 ) -> Response[Problem | ReleaseRecovery]:
-    """Select the fix release that starts the recovery window.
+    """Select the fix release that starts the recovery window in a company project.
 
     Args:
         organization (str):
@@ -131,7 +131,7 @@ def sync_detailed(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (SetReleaseRecoveryFixRequest):
+        body (SetReleaseRecoveryFixRequest): Set release recovery fix request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -167,7 +167,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SetReleaseRecoveryFixRequest,
 ) -> Problem | ReleaseRecovery | None:
-    """Select the fix release that starts the recovery window.
+    """Select the fix release that starts the recovery window in a company project.
 
     Args:
         organization (str):
@@ -175,7 +175,7 @@ def sync(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (SetReleaseRecoveryFixRequest):
+        body (SetReleaseRecoveryFixRequest): Set release recovery fix request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -206,7 +206,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SetReleaseRecoveryFixRequest,
 ) -> Response[Problem | ReleaseRecovery]:
-    """Select the fix release that starts the recovery window.
+    """Select the fix release that starts the recovery window in a company project.
 
     Args:
         organization (str):
@@ -214,7 +214,7 @@ async def asyncio_detailed(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (SetReleaseRecoveryFixRequest):
+        body (SetReleaseRecoveryFixRequest): Set release recovery fix request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -248,7 +248,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SetReleaseRecoveryFixRequest,
 ) -> Problem | ReleaseRecovery | None:
-    """Select the fix release that starts the recovery window.
+    """Select the fix release that starts the recovery window in a company project.
 
     Args:
         organization (str):
@@ -256,7 +256,7 @@ async def asyncio(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (SetReleaseRecoveryFixRequest):
+        body (SetReleaseRecoveryFixRequest): Set release recovery fix request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

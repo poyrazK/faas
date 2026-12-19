@@ -12,6 +12,8 @@ T = TypeVar("T", bound="SaveReleaseRecoveryRetentionSnapshotRequest")
 
 @_attrs_define
 class SaveReleaseRecoveryRetentionSnapshotRequest:
+    """Save release recovery retention snapshot request."""
+
     as_of: datetime.datetime
     """Evaluation cutoff from the latest live comparison."""
     save_hash: str

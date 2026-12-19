@@ -89,10 +89,10 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[InsightCohort | Problem]:
-    """Recompute a cohort now.
+    """Recompute a cohort now in a company project.
 
      Asks for the cohort's members to be recomputed on the next reconciler pass instead of at the hourly
-    refresh.
+    refresh (POST /cohorts/{key}/refresh in a company project).
 
     Args:
         organization (str):
@@ -130,10 +130,10 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> InsightCohort | Problem | None:
-    """Recompute a cohort now.
+    """Recompute a cohort now in a company project.
 
      Asks for the cohort's members to be recomputed on the next reconciler pass instead of at the hourly
-    refresh.
+    refresh (POST /cohorts/{key}/refresh in a company project).
 
     Args:
         organization (str):
@@ -166,10 +166,10 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[InsightCohort | Problem]:
-    """Recompute a cohort now.
+    """Recompute a cohort now in a company project.
 
      Asks for the cohort's members to be recomputed on the next reconciler pass instead of at the hourly
-    refresh.
+    refresh (POST /cohorts/{key}/refresh in a company project).
 
     Args:
         organization (str):
@@ -205,10 +205,10 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> InsightCohort | Problem | None:
-    """Recompute a cohort now.
+    """Recompute a cohort now in a company project.
 
      Asks for the cohort's members to be recomputed on the next reconciler pass instead of at the hourly
-    refresh.
+    refresh (POST /cohorts/{key}/refresh in a company project).
 
     Args:
         organization (str):

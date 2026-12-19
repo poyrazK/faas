@@ -15,8 +15,12 @@ T = TypeVar("T", bound="InsightTrendPeriodComparison")
 
 @_attrs_define
 class InsightTrendPeriodComparison:
+    """Insight trend period comparison."""
+
     current: InsightTrendPeriodSeries
+    """Insight trend period series."""
     previous: InsightTrendPeriodSeries
+    """Insight trend period series."""
     buckets: int
     """Number of complete buckets in each window."""
     requested_buckets: int

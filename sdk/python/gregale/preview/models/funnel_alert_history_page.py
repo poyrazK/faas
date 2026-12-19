@@ -18,6 +18,8 @@ T = TypeVar("T", bound="FunnelAlertHistoryPage")
 
 @_attrs_define
 class FunnelAlertHistoryPage:
+    """Funnel alert history page."""
+
     entries: list[FunnelAlertHistoryEntry]
     next_cursor: UUID | Unset = UNSET
     """Pass as before to fetch the next page."""

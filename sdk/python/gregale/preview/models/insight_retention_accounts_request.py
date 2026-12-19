@@ -23,6 +23,8 @@ T = TypeVar("T", bound="InsightRetentionAccountsRequest")
 
 @_attrs_define
 class InsightRetentionAccountsRequest:
+    """Insight retention accounts request."""
+
     retention: InsightRetentionRequest
     """A retention query."""
     period: int

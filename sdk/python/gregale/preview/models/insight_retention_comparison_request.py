@@ -16,6 +16,8 @@ T = TypeVar("T", bound="InsightRetentionComparisonRequest")
 
 @_attrs_define
 class InsightRetentionComparisonRequest:
+    """Insight retention comparison request."""
+
     retention: InsightRetentionRequest
     """A retention query."""
     baseline_cohort_id: UUID

@@ -5,6 +5,9 @@
 import type { AnalyticsDashboardFixRetention } from './AnalyticsDashboardFixRetention.js';
 import type { AnalyticsDashboardRetentionFollowUp } from './AnalyticsDashboardRetentionFollowUp.js';
 import type { AnalyticsDashboardRetentionRecoveryTrend } from './AnalyticsDashboardRetentionRecoveryTrend.js';
+/**
+ * Analytics dashboard card.
+ */
 export type AnalyticsDashboardCard = ({
   report_key: string;
 } | {

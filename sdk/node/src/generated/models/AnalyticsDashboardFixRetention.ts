@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Analytics dashboard fix retention.
+ */
 export type AnalyticsDashboardFixRetention = {
   review: string;
   recovery: string;

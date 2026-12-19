@@ -103,7 +103,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | RetentionAlertSnapshot]:
-    """Read the saved comparison that triggered a retention regression alert.
+    """Read the saved comparison that triggered a retention regression alert in a company project.
 
     Args:
         organization (str):
@@ -144,7 +144,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | RetentionAlertSnapshot | None:
-    """Read the saved comparison that triggered a retention regression alert.
+    """Read the saved comparison that triggered a retention regression alert in a company project.
 
     Args:
         organization (str):
@@ -180,7 +180,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Problem | RetentionAlertSnapshot]:
-    """Read the saved comparison that triggered a retention regression alert.
+    """Read the saved comparison that triggered a retention regression alert in a company project.
 
     Args:
         organization (str):
@@ -219,7 +219,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Problem | RetentionAlertSnapshot | None:
-    """Read the saved comparison that triggered a retention regression alert.
+    """Read the saved comparison that triggered a retention regression alert in a company project.
 
     Args:
         organization (str):

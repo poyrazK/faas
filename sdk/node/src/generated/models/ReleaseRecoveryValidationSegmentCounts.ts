@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Release recovery validation segment counts.
+ */
 export type ReleaseRecoveryValidationSegmentCounts = {
   /**
    * Accounts that reached the measured step in this segment.

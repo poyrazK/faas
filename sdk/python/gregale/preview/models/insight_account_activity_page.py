@@ -18,6 +18,8 @@ T = TypeVar("T", bound="InsightAccountActivityPage")
 
 @_attrs_define
 class InsightAccountActivityPage:
+    """Insight account activity page."""
+
     from_: datetime.datetime
     """Inclusive start of the available activity window."""
     until: datetime.datetime

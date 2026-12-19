@@ -121,7 +121,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: SaveRetentionFollowUpRequest,
 ) -> Response[InsightSavedAccountCohort | Problem]:
-    """Save a retention alert segment's missed accounts as a follow-up cohort.
+    """Save a retention alert segment's missed accounts as a follow-up cohort in a company project.
 
     Args:
         organization (str):
@@ -130,7 +130,7 @@ def sync_detailed(
         key (str):
         alert_id (UUID):
         segment (int):
-        body (SaveRetentionFollowUpRequest):
+        body (SaveRetentionFollowUpRequest): Save retention follow up request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -168,7 +168,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: SaveRetentionFollowUpRequest,
 ) -> InsightSavedAccountCohort | Problem | None:
-    """Save a retention alert segment's missed accounts as a follow-up cohort.
+    """Save a retention alert segment's missed accounts as a follow-up cohort in a company project.
 
     Args:
         organization (str):
@@ -177,7 +177,7 @@ def sync(
         key (str):
         alert_id (UUID):
         segment (int):
-        body (SaveRetentionFollowUpRequest):
+        body (SaveRetentionFollowUpRequest): Save retention follow up request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -210,7 +210,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: SaveRetentionFollowUpRequest,
 ) -> Response[InsightSavedAccountCohort | Problem]:
-    """Save a retention alert segment's missed accounts as a follow-up cohort.
+    """Save a retention alert segment's missed accounts as a follow-up cohort in a company project.
 
     Args:
         organization (str):
@@ -219,7 +219,7 @@ async def asyncio_detailed(
         key (str):
         alert_id (UUID):
         segment (int):
-        body (SaveRetentionFollowUpRequest):
+        body (SaveRetentionFollowUpRequest): Save retention follow up request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -255,7 +255,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: SaveRetentionFollowUpRequest,
 ) -> InsightSavedAccountCohort | Problem | None:
-    """Save a retention alert segment's missed accounts as a follow-up cohort.
+    """Save a retention alert segment's missed accounts as a follow-up cohort in a company project.
 
     Args:
         organization (str):
@@ -264,7 +264,7 @@ async def asyncio(
         key (str):
         alert_id (UUID):
         segment (int):
-        body (SaveRetentionFollowUpRequest):
+        body (SaveRetentionFollowUpRequest): Save retention follow up request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

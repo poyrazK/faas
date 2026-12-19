@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Analytics release review request.
+ */
 export type AnalyticsReleaseReviewRequest = {
   flag: string;
   config_version: number;

@@ -17,6 +17,8 @@ T = TypeVar("T", bound="AnalyticsReleaseReviewRequest")
 
 @_attrs_define
 class AnalyticsReleaseReviewRequest:
+    """Analytics release review request."""
+
     flag: str
     config_version: int
     report_key: str

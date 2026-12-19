@@ -11,20 +11,20 @@ export type InsightSavedAccountCohortFunnel = {
   from?: string;
   until?: string;
   /**
-   * Go duration from the first step to the last, 1h to 720h; default 168h.
+   * Go duration from the first step to the last, 1h to 720h; default 168h (in InsightSavedAccountCohortFunnel).
    */
   window?: string;
   unit?: 'customer' | 'subject';
   /**
-   * flag:KEY or property:KEY.
+   * flag:KEY or property:KEY (in InsightSavedAccountCohortFunnel).
    */
   by?: string;
   /**
-   * Live cohort key for an account funnel without a breakdown.
+   * Live cohort key for an account funnel without a breakdown (in InsightSavedAccountCohortFunnel).
    */
   cohort?: string;
   /**
-   * A second live cohort evaluated with the same settings as cohort.
+   * A second live cohort evaluated with the same settings as cohort (in InsightSavedAccountCohortFunnel).
    */
   comparison_cohort?: string;
 };

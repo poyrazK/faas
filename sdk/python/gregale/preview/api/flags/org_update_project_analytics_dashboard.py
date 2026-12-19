@@ -109,7 +109,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: Any,
 ) -> Response[AnalyticsDashboard | Problem]:
-    """Replace the dashboard’s ordered report list or rename it.
+    """Replace the dashboard’s ordered report list or rename it in a company project.
 
     Args:
         organization (str):
@@ -151,7 +151,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: Any,
 ) -> AnalyticsDashboard | Problem | None:
-    """Replace the dashboard’s ordered report list or rename it.
+    """Replace the dashboard’s ordered report list or rename it in a company project.
 
     Args:
         organization (str):
@@ -188,7 +188,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: Any,
 ) -> Response[AnalyticsDashboard | Problem]:
-    """Replace the dashboard’s ordered report list or rename it.
+    """Replace the dashboard’s ordered report list or rename it in a company project.
 
     Args:
         organization (str):
@@ -228,7 +228,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: Any,
 ) -> AnalyticsDashboard | Problem | None:
-    """Replace the dashboard’s ordered report list or rename it.
+    """Replace the dashboard’s ordered report list or rename it in a company project.
 
     Args:
         organization (str):

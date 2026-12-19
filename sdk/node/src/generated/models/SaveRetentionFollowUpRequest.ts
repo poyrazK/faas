@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Save retention follow up request.
+ */
 export type SaveRetentionFollowUpRequest = {
   name: string;
   follow_up_days?: number;

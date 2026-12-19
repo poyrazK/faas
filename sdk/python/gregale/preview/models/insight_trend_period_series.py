@@ -17,6 +17,8 @@ T = TypeVar("T", bound="InsightTrendPeriodSeries")
 
 @_attrs_define
 class InsightTrendPeriodSeries:
+    """Insight trend period series."""
+
     events: InsightEventSeries
     """A product analytics event series."""
     comparison_events: InsightEventSeries | Unset = UNSET

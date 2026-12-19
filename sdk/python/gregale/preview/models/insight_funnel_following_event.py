@@ -12,6 +12,8 @@ T = TypeVar("T", bound="InsightFunnelFollowingEvent")
 
 @_attrs_define
 class InsightFunnelFollowingEvent:
+    """Insight funnel following event."""
+
     event: str
     at: datetime.datetime
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

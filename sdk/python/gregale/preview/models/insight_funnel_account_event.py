@@ -12,6 +12,8 @@ T = TypeVar("T", bound="InsightFunnelAccountEvent")
 
 @_attrs_define
 class InsightFunnelAccountEvent:
+    """Insight funnel account event."""
+
     step: int
     event: str
     at: datetime.datetime

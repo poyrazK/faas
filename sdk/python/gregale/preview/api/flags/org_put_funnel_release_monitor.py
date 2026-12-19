@@ -111,16 +111,17 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: FunnelReleaseMonitorSettings,
 ) -> Response[FunnelReleaseMonitorResponse | Problem]:
-    """Configure the production funnel release monitor.
+    """Configure the production funnel release monitor in a company project.
 
      Configure one saved funnel and one notification channel. New release activations are checked after
-    one full entry day and conversion window.
+    one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company
+    project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (FunnelReleaseMonitorSettings):
+        body (FunnelReleaseMonitorSettings): Funnel release monitor settings.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -152,16 +153,17 @@ def sync(
     client: AuthenticatedClient | Client,
     body: FunnelReleaseMonitorSettings,
 ) -> FunnelReleaseMonitorResponse | Problem | None:
-    """Configure the production funnel release monitor.
+    """Configure the production funnel release monitor in a company project.
 
      Configure one saved funnel and one notification channel. New release activations are checked after
-    one full entry day and conversion window.
+    one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company
+    project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (FunnelReleaseMonitorSettings):
+        body (FunnelReleaseMonitorSettings): Funnel release monitor settings.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -188,16 +190,17 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: FunnelReleaseMonitorSettings,
 ) -> Response[FunnelReleaseMonitorResponse | Problem]:
-    """Configure the production funnel release monitor.
+    """Configure the production funnel release monitor in a company project.
 
      Configure one saved funnel and one notification channel. New release activations are checked after
-    one full entry day and conversion window.
+    one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company
+    project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (FunnelReleaseMonitorSettings):
+        body (FunnelReleaseMonitorSettings): Funnel release monitor settings.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -227,16 +230,17 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: FunnelReleaseMonitorSettings,
 ) -> FunnelReleaseMonitorResponse | Problem | None:
-    """Configure the production funnel release monitor.
+    """Configure the production funnel release monitor in a company project.
 
      Configure one saved funnel and one notification channel. New release activations are checked after
-    one full entry day and conversion window.
+    one full entry day and conversion window (PUT /insights/funnel-release-monitor in a company
+    project).
 
     Args:
         organization (str):
         slug (str):
         environment (str):
-        body (FunnelReleaseMonitorSettings):
+        body (FunnelReleaseMonitorSettings): Funnel release monitor settings.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

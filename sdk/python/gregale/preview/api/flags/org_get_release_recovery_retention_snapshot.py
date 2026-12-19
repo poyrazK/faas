@@ -126,9 +126,10 @@ def sync_detailed(
     segment_index: int,
     follow_up_days: OrgGetReleaseRecoveryRetentionSnapshotFollowUpDays,
 ) -> Response[Problem | ReleaseRecoveryRetentionSnapshot]:
-    """Read one saved fix retention comparison.
+    """Read one saved fix retention comparison in a company project.
 
-     Returns the original aggregate capture independently of retained events.
+     Returns the original aggregate capture independently of retained events (GET /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/retention/snapshot in a company project).
 
     Args:
         organization (str):
@@ -178,9 +179,10 @@ def sync(
     segment_index: int,
     follow_up_days: OrgGetReleaseRecoveryRetentionSnapshotFollowUpDays,
 ) -> Problem | ReleaseRecoveryRetentionSnapshot | None:
-    """Read one saved fix retention comparison.
+    """Read one saved fix retention comparison in a company project.
 
-     Returns the original aggregate capture independently of retained events.
+     Returns the original aggregate capture independently of retained events (GET /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/retention/snapshot in a company project).
 
     Args:
         organization (str):
@@ -225,9 +227,10 @@ async def asyncio_detailed(
     segment_index: int,
     follow_up_days: OrgGetReleaseRecoveryRetentionSnapshotFollowUpDays,
 ) -> Response[Problem | ReleaseRecoveryRetentionSnapshot]:
-    """Read one saved fix retention comparison.
+    """Read one saved fix retention comparison in a company project.
 
-     Returns the original aggregate capture independently of retained events.
+     Returns the original aggregate capture independently of retained events (GET /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/retention/snapshot in a company project).
 
     Args:
         organization (str):
@@ -275,9 +278,10 @@ async def asyncio(
     segment_index: int,
     follow_up_days: OrgGetReleaseRecoveryRetentionSnapshotFollowUpDays,
 ) -> Problem | ReleaseRecoveryRetentionSnapshot | None:
-    """Read one saved fix retention comparison.
+    """Read one saved fix retention comparison in a company project.
 
-     Returns the original aggregate capture independently of retained events.
+     Returns the original aggregate capture independently of retained events (GET /insights/release-
+    reviews/{review}/recoveries/{recovery}/validation/retention/snapshot in a company project).
 
     Args:
         organization (str):

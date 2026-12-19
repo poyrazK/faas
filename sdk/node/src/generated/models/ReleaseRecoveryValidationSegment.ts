@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { InsightFunnelSegmentFilter } from './InsightFunnelSegmentFilter.js';
 import type { ReleaseRecoveryValidationSegmentCounts } from './ReleaseRecoveryValidationSegmentCounts.js';
+/**
+ * Release recovery validation segment.
+ */
 export type ReleaseRecoveryValidationSegment = {
   filter: InsightFunnelSegmentFilter;
   before: ReleaseRecoveryValidationSegmentCounts;

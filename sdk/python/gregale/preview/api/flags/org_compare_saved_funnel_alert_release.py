@@ -111,10 +111,12 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[FunnelReleaseComparisonPreview | Problem]:
-    """Compare the saved funnel before and after a captured release.
+    """Compare the saved funnel before and after a captured release in a company project.
 
      Equal entry periods have fully observed conversion windows. The before cohort finishes converting
-    before the release. Reports the latest other release within the observation interval.
+    before the release. Reports the latest other release within the observation interval (GET
+    /insights/saved/{key}/alert-history/{alert_id}/release-comparison/{activation} in a company
+    project).
 
     Args:
         organization (str):
@@ -158,10 +160,12 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> FunnelReleaseComparisonPreview | Problem | None:
-    """Compare the saved funnel before and after a captured release.
+    """Compare the saved funnel before and after a captured release in a company project.
 
      Equal entry periods have fully observed conversion windows. The before cohort finishes converting
-    before the release. Reports the latest other release within the observation interval.
+    before the release. Reports the latest other release within the observation interval (GET
+    /insights/saved/{key}/alert-history/{alert_id}/release-comparison/{activation} in a company
+    project).
 
     Args:
         organization (str):
@@ -200,10 +204,12 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[FunnelReleaseComparisonPreview | Problem]:
-    """Compare the saved funnel before and after a captured release.
+    """Compare the saved funnel before and after a captured release in a company project.
 
      Equal entry periods have fully observed conversion windows. The before cohort finishes converting
-    before the release. Reports the latest other release within the observation interval.
+    before the release. Reports the latest other release within the observation interval (GET
+    /insights/saved/{key}/alert-history/{alert_id}/release-comparison/{activation} in a company
+    project).
 
     Args:
         organization (str):
@@ -245,10 +251,12 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> FunnelReleaseComparisonPreview | Problem | None:
-    """Compare the saved funnel before and after a captured release.
+    """Compare the saved funnel before and after a captured release in a company project.
 
      Equal entry periods have fully observed conversion windows. The before cohort finishes converting
-    before the release. Reports the latest other release within the observation interval.
+    before the release. Reports the latest other release within the observation interval (GET
+    /insights/saved/{key}/alert-history/{alert_id}/release-comparison/{activation} in a company
+    project).
 
     Args:
         organization (str):

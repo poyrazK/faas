@@ -120,10 +120,11 @@ def sync_detailed(
     event: str | Unset = UNSET,
     cursor: str | Unset = UNSET,
 ) -> Response[InsightAccountActivityPage | Problem]:
-    """List tracked product events for one customer account.
+    """List tracked product events for one customer account in a company project.
 
      Returns up to 50 events, newest first, within a range clipped to available raw history. Use the
-    cursor with the same account, range and event filter to load older events.
+    cursor with the same account, range and event filter to load older events (GET
+    /insights/accounts/{customer}/activity in a company project).
 
     Args:
         organization (str):
@@ -173,10 +174,11 @@ def sync(
     event: str | Unset = UNSET,
     cursor: str | Unset = UNSET,
 ) -> InsightAccountActivityPage | Problem | None:
-    """List tracked product events for one customer account.
+    """List tracked product events for one customer account in a company project.
 
      Returns up to 50 events, newest first, within a range clipped to available raw history. Use the
-    cursor with the same account, range and event filter to load older events.
+    cursor with the same account, range and event filter to load older events (GET
+    /insights/accounts/{customer}/activity in a company project).
 
     Args:
         organization (str):
@@ -221,10 +223,11 @@ async def asyncio_detailed(
     event: str | Unset = UNSET,
     cursor: str | Unset = UNSET,
 ) -> Response[InsightAccountActivityPage | Problem]:
-    """List tracked product events for one customer account.
+    """List tracked product events for one customer account in a company project.
 
      Returns up to 50 events, newest first, within a range clipped to available raw history. Use the
-    cursor with the same account, range and event filter to load older events.
+    cursor with the same account, range and event filter to load older events (GET
+    /insights/accounts/{customer}/activity in a company project).
 
     Args:
         organization (str):
@@ -272,10 +275,11 @@ async def asyncio(
     event: str | Unset = UNSET,
     cursor: str | Unset = UNSET,
 ) -> InsightAccountActivityPage | Problem | None:
-    """List tracked product events for one customer account.
+    """List tracked product events for one customer account in a company project.
 
      Returns up to 50 events, newest first, within a range clipped to available raw history. Use the
-    cursor with the same account, range and event filter to load older events.
+    cursor with the same account, range and event filter to load older events (GET
+    /insights/accounts/{customer}/activity in a company project).
 
     Args:
         organization (str):

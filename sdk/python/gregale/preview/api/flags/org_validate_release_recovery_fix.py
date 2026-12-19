@@ -129,11 +129,12 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: CreateReleaseRecoveryValidationRequest,
 ) -> Response[FunnelReleaseComparisonPending | Problem | ReleaseRecoveryValidation]:
-    """Save a comparison of the original drop-off path around the selected fix.
+    """Save a comparison of the original drop-off path around the selected fix in a company project.
 
      Compares the configured number of full entry days on each side of the fix, after both conversion
     windows close. Excludes the fixed recovery cohort. Returns the same saved result for repeated
-    requests for that fix.
+    requests for that fix (POST /insights/release-reviews/{review}/recoveries/{recovery}/validation in a
+    company project).
 
     Args:
         organization (str):
@@ -141,7 +142,7 @@ def sync_detailed(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (CreateReleaseRecoveryValidationRequest):
+        body (CreateReleaseRecoveryValidationRequest): Create release recovery validation request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -177,11 +178,12 @@ def sync(
     client: AuthenticatedClient | Client,
     body: CreateReleaseRecoveryValidationRequest,
 ) -> FunnelReleaseComparisonPending | Problem | ReleaseRecoveryValidation | None:
-    """Save a comparison of the original drop-off path around the selected fix.
+    """Save a comparison of the original drop-off path around the selected fix in a company project.
 
      Compares the configured number of full entry days on each side of the fix, after both conversion
     windows close. Excludes the fixed recovery cohort. Returns the same saved result for repeated
-    requests for that fix.
+    requests for that fix (POST /insights/release-reviews/{review}/recoveries/{recovery}/validation in a
+    company project).
 
     Args:
         organization (str):
@@ -189,7 +191,7 @@ def sync(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (CreateReleaseRecoveryValidationRequest):
+        body (CreateReleaseRecoveryValidationRequest): Create release recovery validation request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -220,11 +222,12 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: CreateReleaseRecoveryValidationRequest,
 ) -> Response[FunnelReleaseComparisonPending | Problem | ReleaseRecoveryValidation]:
-    """Save a comparison of the original drop-off path around the selected fix.
+    """Save a comparison of the original drop-off path around the selected fix in a company project.
 
      Compares the configured number of full entry days on each side of the fix, after both conversion
     windows close. Excludes the fixed recovery cohort. Returns the same saved result for repeated
-    requests for that fix.
+    requests for that fix (POST /insights/release-reviews/{review}/recoveries/{recovery}/validation in a
+    company project).
 
     Args:
         organization (str):
@@ -232,7 +235,7 @@ async def asyncio_detailed(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (CreateReleaseRecoveryValidationRequest):
+        body (CreateReleaseRecoveryValidationRequest): Create release recovery validation request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -266,11 +269,12 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: CreateReleaseRecoveryValidationRequest,
 ) -> FunnelReleaseComparisonPending | Problem | ReleaseRecoveryValidation | None:
-    """Save a comparison of the original drop-off path around the selected fix.
+    """Save a comparison of the original drop-off path around the selected fix in a company project.
 
      Compares the configured number of full entry days on each side of the fix, after both conversion
     windows close. Excludes the fixed recovery cohort. Returns the same saved result for repeated
-    requests for that fix.
+    requests for that fix (POST /insights/release-reviews/{review}/recoveries/{recovery}/validation in a
+    company project).
 
     Args:
         organization (str):
@@ -278,7 +282,7 @@ async def asyncio(
         environment (str):
         review (UUID):
         recovery (UUID):
-        body (CreateReleaseRecoveryValidationRequest):
+        body (CreateReleaseRecoveryValidationRequest): Create release recovery validation request.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
