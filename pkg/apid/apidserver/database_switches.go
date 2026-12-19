@@ -452,6 +452,10 @@ func (s *server) databaseSwitchRoom(ctx context.Context, acct state.Account) *ap
 	case used < int64(limit):
 		return nil
 	}
+	return databaseSwitchQuotaProblem(used, limit)
+}
+
+func databaseSwitchQuotaProblem(used int64, limit int) *api.Problem {
 	return api.NewProblem(http.StatusForbidden, "managed_postgres_quota_exceeded", "Managed PostgreSQL quota exceeded",
 		fmt.Sprintf("A database switch needs room for the restored copy, which becomes the app's database and so cannot use the restore slot; the account has %d of %d databases.", used, limit)).
 		WithLimit(int64(limit), used).

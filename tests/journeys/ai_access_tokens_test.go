@@ -23,6 +23,7 @@ type aiTokensJourney struct {
 	token       string
 	host        string // https://ai.<platform domain>
 	usageDate   string
+	appID       string // usage names the caller by app ID
 }
 
 // TestAIAccessTokens is a customer's AI access-token journey (ADR-1431,
@@ -76,7 +77,10 @@ func (j *aiTokensJourney) publicHost(t *testing.T) {
 
 func (j *aiTokensJourney) deployApp(t *testing.T) {
 	_, j.provider = j.tg.sharedProbe(t)
-	j.tg.deployVersion(t, j.app, "v1")
+	j.appID = str(j.tg.deployVersion(t, j.app, "v1"), "app_id")
+	if j.appID == "" {
+		t.Fatalf("the deploy receipt for %s carries no app_id", j.app)
+	}
 }
 
 func (j *aiTokensJourney) addAI(t *testing.T) {
@@ -149,7 +153,7 @@ func (j *aiTokensJourney) callWithoutToken(t *testing.T) {
 		t.Errorf("a call with no token should be refused 401: %s", r)
 	}
 	// Well formed (the prefix and 43 URL-safe characters) but never issued.
-	unknown := api.OutboundAIAccessTokenPrefix + randomHex(t, 22)[:43]
+	unknown := api.OutboundAIAccessTokenPrefix + randomHex(t, 43)
 	if r := j.call(unknown); r.status != http.StatusUnauthorized || !strings.Contains(string(r.body), "outbound_access_token_invalid") {
 		t.Errorf("a call with an unknown token should be refused 401 outbound_access_token_invalid: %s", r)
 	}
@@ -164,12 +168,12 @@ func (j *aiTokensJourney) usageCounted(t *testing.T) {
 	items, _ := field(doc, "items").([]any)
 	var answered int64
 	for _, item := range items {
-		if str(item, "model") == "gpt-e2e-probe" && str(item, "caller") == j.app {
+		if str(item, "model") == "gpt-e2e-probe" && str(item, "caller") == j.appID {
 			answered += intField(t, item, "requests") - intField(t, item, "error_requests")
 		}
 	}
 	if answered < 1 {
-		t.Fatalf("ai usage should count the token call as %s's: %s", j.app, compact(doc))
+		t.Fatalf("ai usage should count the token call as %s's (%s): %s", j.app, j.appID, compact(doc))
 	}
 }
 

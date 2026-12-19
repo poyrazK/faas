@@ -289,7 +289,7 @@ with the read or deploy-write scopes and the account's MFA policy.
 | `GET`, `POST /experiment-layers`; `DELETE /experiment-layers/{key}` | Layers |
 | `GET`, `PUT /experiment-holdout`; `GET /experiment-holdout/report` | Holdout |
 | `GET /insights/events`, `POST /insights/funnel`, `POST /insights/retention`, `GET /insights/requests` | Queries (read-only) |
-| `GET`, `POST /cohorts`; `GET`, `DELETE /cohorts/{key}`; `POST /cohorts/{key}/refresh` | Cohorts |
+| `GET`, `POST /cohorts`; `GET`, `PATCH`, `DELETE /cohorts/{key}`; `POST /cohorts/{key}/refresh` | Cohorts (`PATCH` sets `events`) |
 | `GET`, `POST /insights/saved`; `GET`, `PUT`, `DELETE /insights/saved/{key}`; `GET /insights/saved/{key}/run` | Saved insights (`?format=csv` exports) |
 | `GET`, `POST /insights/keys`; `DELETE /insights/keys/{id}` | Ingest keys |
 | `GET`, `PATCH /insights/settings` | Automatic request events |

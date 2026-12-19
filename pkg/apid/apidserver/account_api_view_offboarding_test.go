@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
@@ -15,8 +16,7 @@ import (
 )
 
 // The account-wide API views read per-app rows without naming an app in
-// their URL, so appaccess.Wrap never decides for them: the latest deployment
-// per app, a trace lookup, the service map and the event stream. Each shows
+// their URL, so appaccess.Wrap never decides for them. Each view shows
 // a company app to its creator while a member and drops it once the company
 // removes them; the creator's own app stays.
 func TestAccountAPIViewsHideCompanyAppsAfterOffboarding(t *testing.T) {
@@ -62,10 +62,13 @@ func TestAccountAPIViewsHideCompanyAppsAfterOffboarding(t *testing.T) {
 	company := newApp(state.App{OrgID: org.ID, Slug: "acme-api"})
 	own := newApp(state.App{Slug: "own-api"})
 
+	// Reuse the same insertion snapshot after removal. Visibility must
+	// follow current membership even when history is pinned.
+	snapshot := "start"
 	// shown reports which of the two apps each view returns.
 	shown := func() map[string]map[string]bool {
 		t.Helper()
-		views := map[string]map[string]bool{"latest-by-app": {}, "trace": {}, "service-map": {}, "events": {}}
+		views := map[string]map[string]bool{"latest-by-app": {}, "history": {}, "trace": {}, "service-map": {}, "events": {}}
 
 		var latest struct {
 			Items []struct {
@@ -79,6 +82,21 @@ func TestAccountAPIViewsHideCompanyAppsAfterOffboarding(t *testing.T) {
 		for _, item := range latest.Items {
 			for slug, id := range deployments {
 				views["latest-by-app"][slug] = views["latest-by-app"][slug] || item.ID == id
+			}
+		}
+
+		var history api.DeploymentListResponse
+		rec = e.Do(t, http.MethodGet, "/v1/deployments?limit=2&snapshot="+url.QueryEscape(snapshot), nil, nil)
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &history) != nil || history.Snapshot == "" {
+			t.Fatalf("deployment history returned %d without a valid snapshot", rec.Code)
+		}
+		if snapshot != "start" && (history.Snapshot != snapshot || history.NextCursor != "" || history.NextBefore != "") {
+			t.Fatal("resumed history changed snapshot or published a boundary for hidden deployments")
+		}
+		snapshot = history.Snapshot
+		for _, item := range history.Items {
+			for slug, id := range deployments {
+				views["history"][slug] = views["history"][slug] || item.ID == id
 			}
 		}
 

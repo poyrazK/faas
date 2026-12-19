@@ -365,7 +365,7 @@ jobs:
         run: |
           python3 scripts/ci/rehearsal-native_test.py
           python3 scripts/ci/run-native-summary_test.py
-      - name: Gregale Action scripts (vendored CLI, preflight, PostgreSQL recovery, baseline and migration)
+      - name: Gregale Action scripts (vendored CLI, preflight and PostgreSQL checks)
         run: |
           make deploy-action-cli-check
           make verify-action-ref-contents-check
@@ -376,6 +376,7 @@ jobs:
           make postgres-recovery-action-check
           make postgres-schema-baseline-action-check
           make postgres-migration-action-check
+          make postgres-restore-drill-action-check
           python3 scripts/ci/postgres_promotion_verify_action_test.py
           make route-release-review-action-check
       - name: release-safety tool tests (migration lint, SLO gate, deploy preflight, post-deploy watch)
@@ -416,6 +417,7 @@ jobs:
           bash scripts/ci/unit_deploy_test.sh
           bash scripts/ci/observe_rollout_availability_test.sh
           bash scripts/ci/observe_remote_rollout_test.sh
+          bash scripts/sandbox-beta-account_test.sh
           bash scripts/ci/check_edge_store_test.sh
           bash scripts/ci/seal_domain_vars_test.sh
           bash scripts/ci/key_escrow_test.sh
@@ -790,6 +792,9 @@ jobs:
         if: matrix.shard == 1
         with:
           python-version: '3.12'
+      - name: Test published preview qualification contracts
+        if: matrix.shard == 1
+        run: python3 scripts/first-hour/qualify_git_preview_test.py
       - name: isolated FastAPI first-preview acceptance
         if: matrix.shard == 1
         env:
@@ -799,7 +804,7 @@ jobs:
           GOMAXPROCS: "2"
           GOFLAGS: '"-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-dwarf=false -c=1" "-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver_test=-dwarf=false -c=1"'
         run: |
-          if ! grep -qE '^(pkg/(api|apid/apidserver|githubd|mcpmanagement|state)/.*(first_git_preview|first_git_production|repository_preview|first_preview|preview_verification|preview_set|account_dispatch)|cmd/gregale/cmd_preview_first|\.github/workflows/ci-light\.yml)' "$RUNNER_TEMP/changed-paths.txt"; then
+          if ! grep -qE '^(pkg/(api|apid/apidserver|githubd|mcpmanagement|state)/.*(first_git_preview|first_git_production|first_git_actions|first_git_activation|first_git_reviews|repository_preview|first_preview|preview_verification|preview_set|account_dispatch)|cmd/gregale/(cmd_preview_first|cmd_start|cmd_promote|main\.go)|\.github/workflows/ci-light\.yml)' "$RUNNER_TEMP/changed-paths.txt"; then
             exit 0
           fi
           python3 -m venv "$RUNNER_TEMP/first-preview-python"

@@ -1358,6 +1358,9 @@ type Binding struct {
 	// appBindingLimit is the reservation's per-app ceiling, read by
 	// ReserveBinding and never stored; zero leaves the count unbounded.
 	appBindingLimit int
+	// rehearsalCopy authorizes the worker's reservation on a hidden owned
+	// restore copy. The reservation store does not persist this intent.
+	rehearsalCopy *AppRehearsalCopy
 }
 
 // CredentialSink is implemented by the app-secret subsystem. Put must seal

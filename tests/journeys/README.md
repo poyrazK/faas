@@ -71,6 +71,23 @@ make e2e-journeys TIER=full RUN=TestTemplateDeploys
   its log, and `metric` lines (e.g. cold-wake time). The raw `go test -json`
   stream and `report.md` land in `.e2e-journeys/<timestamp>/` (gitignored).
 
+### Hosted PostgreSQL app rehearsal qualification
+
+Use a dedicated staging account on a native Firecracker installation with
+`FAAS_POSTGRES_APP_REHEARSAL=1` on APID. Point the journey and the matching CLI
+at that staging installation.
+
+```sh
+GREGALE_E2E_POSTGRES_REHEARSAL_TARGET="$STAGING_API" \
+  scripts/e2e-journeys.sh --api "$STAGING_API" --tier full --cli "$GREGALE_BIN" \
+  --run '^TestManagedPostgresAppRehearsal$'
+```
+
+The journey proves that the guest sees the selected restore point through a
+read-only binding, excludes the source app's configuration, and reports
+completed cleanup for both a passing check and a checksum failure. It reads
+the source afterward to confirm that the writes there still exist.
+
 ### Hosted FastAPI release journey
 
 `TestHostedFastAPIRelease` exercises the candidate API, gateway, dashboard and

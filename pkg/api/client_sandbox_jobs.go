@@ -94,6 +94,8 @@ const (
 // account-owned workspace snapshot. Artifact is relative to that source.
 type CreateSandboxJobRequest struct {
 	SandboxCheckoutRequest
+	// WorkflowRunID couples the job lifetime to an active code workflow.
+	WorkflowRunID  string                `json:"workflow_run_id,omitempty"`
 	Secrets        []SandboxJobSecretRef `json:"secrets,omitempty" jsonschema:"References to explicitly provisioned sandbox job credentials"`
 	Network        *SandboxNetwork       `json:"network,omitempty" jsonschema:"Requested egress mode and web domain rules. Defaults to registries and is subject to the account policy"`
 	Template       string                `json:"template,omitempty" jsonschema:"Name of a ready sandbox template whose build supplies the job runtime"`
@@ -108,6 +110,9 @@ type CreateSandboxJobRequest struct {
 }
 
 func (r CreateSandboxJobRequest) Validate() *Problem {
+	if r.WorkflowRunID != "" && uuid.Validate(r.WorkflowRunID) != nil {
+		return ErrValidation("workflow_run_id must be a workflow run ID")
+	}
 	if r.SnapshotID != "" {
 		if r.SandboxCheckoutRequest != (SandboxCheckoutRequest{}) {
 			return ErrValidation("supply either a workspace snapshot or a GitHub repository")
@@ -188,6 +193,7 @@ func ValidSandboxJobKey(key string) bool {
 // SandboxJob is durable after submission, including the result receipt once
 // the owned ephemeral sandbox closes.
 type SandboxJob struct {
+	WorkflowRunID  string `json:"workflow_run_id,omitempty"`
 	ID             string `json:"id"`
 	RerunOf        string `json:"rerun_of,omitempty"`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`

@@ -16,7 +16,9 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 
 | Command | What it does |
 |---|---|
-| [`start`](#start) | Get your first app live with a few guided prompts |
+| [`start`](#start) | Deploy a directory or review a private GitHub preview |
+| [`resume`](#resume) | Recover a GitHub preview, production stage or public activation |
+| [`promote`](#promote) | Stage and activate a verified GitHub repository preview |
 | [`menu`](#menu) | Choose a common task and open its guided command |
 | [`init`](#init) | Scaffold a project from a built-in template |
 | [`deploy`](#deploy) | Deploy an app, function, or project |
@@ -44,6 +46,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`registry`](#registry) | Manage registry credentials, signing keys and published images |
 | [`test`](#test) | Run scenario suites, lifecycle checks, load tests and chaos |
 | [`app`](#app) | Inspect, change, scale and operate apps |
+| [`sandbox`](#sandbox) | Run code in disposable sandboxes and inspect past runs |
 | [`invocation`](#invocation) | Run apps and functions, inspect calls and wait for results |
 | [`function`](#function) | Generate typed clients for calls between a project&#39;s functions |
 | [`env`](#env) | Set, list and sync an app&#39;s sealed variables |
@@ -75,12 +78,13 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 
 ## start
 
-Get your first app live with a few guided prompts
+Deploy a directory or review a private GitHub preview
 
-`gregale start [path] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
+`gregale start [path] [--source-root <DIR>] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--source-root <DIR>` | FastAPI directory within the GitHub repository |  |
 | `--name <SLUG>` | review a new app from one unlinked HTTP source directory |  |
 | `--resume <RUN_ID>` | continue the reviewed first deploy |  |
 | `--yes` | apply the reviewed run or retry its unchanged submission |  |
@@ -91,8 +95,40 @@ Examples:
 ```sh
 gregale start
 gregale start ./my-api
+gregale start https://github.com/acme/api
+gregale start https://github.com/acme/api/pull/42 --source-root api
 gregale --non-interactive --json start ./my-api --name my-api
 gregale --non-interactive --json start --resume RUN_ID --yes
+```
+
+
+## resume
+
+Recover a GitHub preview, production stage or public activation
+
+`gregale resume [GITHUB_URL]`
+
+Examples:
+
+```sh
+gregale resume
+gregale resume https://github.com/acme/api
+gregale --json resume https://github.com/acme/api/pull/42
+```
+
+
+## promote
+
+Stage and activate a verified GitHub repository preview
+
+`gregale promote [URL]`
+
+Examples:
+
+```sh
+gregale promote
+gregale promote https://github.com/acme/api
+gregale --json promote
 ```
 
 
@@ -880,7 +916,7 @@ gregale release rollback --app my-api --from-comparison COMPARISON_ID
 
 ### rollback protect
 
-Retain a production revision and its signed layers for up to seven days
+Keep a production revision and its signed layers for up to 7 days
 
 `gregale rollback protect [<slug>] [--app <SLUG>] --to <deployment_id|vN> [--ttl <duration>] [--json]`
 
@@ -969,7 +1005,7 @@ For a code rollback, use --operation with the rollback UUID. For a database roll
 
 ### rollback cancel
 
-Cancel a pending checked app rollback, including a partial traffic split
+Cancel a pending checked rollback, including a partial traffic split
 
 `gregale rollback cancel <slug> --operation <UUID> [--json]`
 
@@ -1127,7 +1163,7 @@ Provision or attach object storage and inject sealed S3 settings
 
 ### add redis
 
-Declare a Redis-compatible cache in gregale.yaml and bind it to the app
+Declare a Redis-compatible cache in gregale.yaml and bind it
 
 `gregale add redis [--app <APP>] [--environment-key <KEY>] [--memory <MB>] [--eviction-policy <POLICY>] [--idle-timeout <SECONDS>] [--no-save] [--dry-run] [name]`
 
@@ -1512,7 +1548,7 @@ gregale release logs v42 --app my-api
 
 ### release wait
 
-Wait for deployment readiness, rollout, or exact production verification
+Wait for readiness, rollout, or exact production verification
 
 `gregale release wait [--app <SLUG>] [--for <CONDITION>] [--attempt <ID>] [--rollout] [--progress] [--timeout <SECONDS|DURATION>] <id|vN|latest>`
 
@@ -1698,7 +1734,7 @@ gregale release diagnose --app my-api --from-promotion ATTEMPT_ID
 
 ### release repair
 
-Reproduce a production failure locally or validate a hosted repair patch
+Reproduce a production failure locally or validate a repair patch
 
 `gregale release repair [--app <SLUG>] [--from-promotion <ATTEMPT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--path <PATH>] [--source <PATH>] [--fetch] [--env-file <PATH>] [--check-fix] [--patch <FILE>] [--patch-run <ID>] [--revalidate] [--propose] [--fixture <FILE>]`
 
@@ -2024,13 +2060,13 @@ With --operation UUID in place of a switch ID, it reads a rollback operation, as
 
 #### release rollback target
 
-List production rollback targets, health evidence, protection and blockers
+List rollback targets with health evidence, protection and blockers
 
 `gregale release rollback target <list>`
 
 ##### release rollback target list
 
-List production rollback targets, health evidence, protection and blockers
+List rollback targets with health evidence, protection and blockers
 
 `gregale release rollback target list [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
 
@@ -2049,7 +2085,7 @@ gregale release rollback target list my-api
 
 #### release rollback protect
 
-Retain a production revision and its signed layers for up to seven days
+Keep a production revision and its signed layers for up to 7 days
 
 `gregale release rollback protect [<slug>] [--app <SLUG>] --to <deployment_id|vN> [--ttl <duration>] [--json]`
 
@@ -2138,7 +2174,7 @@ For a code rollback, use --operation with the rollback UUID. For a database roll
 
 #### release rollback cancel
 
-Cancel a pending checked app rollback, including a partial traffic split
+Cancel a pending checked rollback, including a partial traffic split
 
 `gregale release rollback cancel <slug> --operation <UUID> [--json]`
 
@@ -2519,7 +2555,7 @@ gregale release open RELEASE_URL --rebuild REBUILD_ID --watch
 
 ### release rebuild
 
-Review, apply or resume a zero-traffic rebuild of an exact GitHub deployment
+Review, apply or resume a GitHub rebuild without routing traffic
 
 `gregale release rebuild [--cache <reuse|bypass>] [--rebuild <ID>] [--apply] [--follow] [--timeout <DURATION>] <deployment-id>`
 
@@ -2581,7 +2617,7 @@ Manage pull-request preview environments
 
 ### preview first
 
-Review and verify the first private preview of a GitHub repository or pull request
+Review and verify the first private preview of a GitHub repo or PR
 
 `gregale preview first [run] [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
 
@@ -2616,7 +2652,7 @@ gregale preview first run --resume OPERATION_ID --activate-production --activati
 
 #### preview first run
 
-Review and verify the first private preview of a GitHub repository or pull request
+Review and verify the first private preview of a GitHub repo or PR
 
 `gregale preview first run [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
 
@@ -2755,7 +2791,7 @@ Register a pushed fix using its failed release link and --fix-commit. Open the t
 
 #### preview fix verify
 
-Compare recorded HTTP checks, browser checks, or builds for a failed preview and its fix
+Compare recorded checks or builds for a failed preview and its fix
 
 `gregale preview fix verify [--failed-deployment <UUID>] [--failed-browser-check <UUID>] [--fix-commit <SHA>] [--fix-deployment <UUID>] [--fix-browser-check <UUID>] [--wait] [--wait-for-fix] [--timeout <SECONDS|DURATION>] <preview-slug-or-review-url>`
 
@@ -3058,7 +3094,7 @@ Check an application response from the exact PR preview head
 
 ### preview checkout
 
-Prepare a repair checkout for a recorded PR preview release or browser run
+Prepare a repair checkout for a PR preview release or browser run
 
 `gregale preview checkout --path <PATH> [--source <PATH>] [--fetch] [--reproduce] [--env-file <PATH>] [--browser-check <UUID>] [--check-fix] [--workload <APP>] <release-url-or-preview-slug>`
 
@@ -3327,7 +3363,7 @@ Same as `app restart --project &lt;project&gt;`; takes the same flags.
 
 ### project move
 
-Move a project and its apps into another organization, in your signed-in browser
+Move a project and its apps to another organization, in a browser
 
 `gregale project move --to-org <ORG> [--from-org <ORG>] <project>`
 
@@ -4029,7 +4065,7 @@ Purging cannot be undone. Delete the app&#39;s object storage buckets first.
 
 ### app move
 
-Move an app that is not in a project into another organization, in your signed-in browser
+Move an app outside any project to another organization, in a browser
 
 `gregale app move --to-org <ORG> [--from-org <ORG>] <slug>`
 
@@ -4886,6 +4922,43 @@ Show policy convergence and fresh gateway traffic wiring
 `gregale app traffic-status [<app>]`
 
 
+## sandbox
+
+Run code in disposable sandboxes and inspect past runs
+
+`gregale sandbox [<subcommand>]`
+
+### sandbox sdk
+
+List or download the sandbox SDK packages (E2B clients, adapters)
+
+#### sandbox sdk list
+
+List the package files and the SDK version
+
+`gregale sandbox sdk list`
+
+#### sandbox sdk download
+
+Download package files, checking each checksum
+
+`gregale sandbox sdk download [--dir <DIR>] [--kind <npm|python>] [NAME]...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--dir <DIR>` | write the files into this directory |  |
+| `--kind <npm|python>` | only the npm or the python files |  |
+
+Examples:
+
+```sh
+gregale sandbox sdk download --kind npm --dir ./vendor
+gregale sandbox sdk download gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl
+```
+
+No NAME downloads every file. Install an adapter together with the E2B client of the same version, in one npm or pip command.
+
+
 ## invocation
 
 Run apps and functions, inspect calls and wait for results
@@ -5404,7 +5477,7 @@ With --plain the pairs stay readable; a value that looks like a credential stops
 
 ### env import
 
-Import secrets from Doppler, 1Password, AWS Secrets Manager or Vault, sealed
+Import sealed secrets from Doppler, 1Password, AWS or Vault
 
 `gregale env import [--app <slug>] [--env <SCOPE>] [--project-env <PROJECT/ENV>] [--secret-group <NAME>] [--org <ORG>] [--overwrite] [--only <KEYS>] [--prefix <PREFIX>] [--skip-invalid] [--key <NAME>] [--restart] [--dry-run] <source>`
 
@@ -6106,7 +6179,7 @@ gregale edge rule emergency disable GM-0001 --app my-api
 
 ##### edge rule emergency enable
 
-Let an excluded Gregale WAF emergency rule check the app&#39;s requests again
+Let an excluded WAF emergency rule check the app&#39;s requests again
 
 `gregale edge rule emergency enable [--app <slug>] <GM-NNNN>`
 
@@ -6903,18 +6976,19 @@ Read compute resize progress
 
 ### postgres drill
 
-run · status · list · check · plan · schedule
+run · status · list · check · policy · plan · schedule
 
 #### postgres drill run
 
 Restore and check a temporary PostgreSQL copy
 
-`gregale postgres drill run --point-in-time <TIMESTAMP> [--expect-table <SCHEMA.TABLE>] [--run-id <UUID>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
+`gregale postgres drill run --point-in-time <TIMESTAMP> [--expect-table <SCHEMA.TABLE>] [--checks <FILE>] [--run-id <UUID>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--point-in-time <TIMESTAMP>` | RFC3339 restore timestamp | required |
 | `--expect-table <SCHEMA.TABLE>` | check that this table can be read on the copy |  |
+| `--checks <FILE>` | JSON file with named row checks |  |
 | `--run-id <UUID>` | stable run UUID to reuse after an uncertain response |  |
 | `--wait` | wait for the check and cleanup to finish |  |
 | `--timeout <DURATION>` | with --wait, how long to wait (default 10m) |  |
@@ -6924,11 +6998,12 @@ Examples:
 
 ```sh
 gregale postgres drill run orders --point-in-time 2026-11-26T09:00:00Z --expect-table public.orders --wait --json
+gregale postgres drill run orders --point-in-time 2026-11-26T09:00:00Z --checks ./postgres-recovery-checks.json --wait --json
 ```
 
 Uses a short-lived branch allowance and runs a read-only SQL check on the copy. The run continues if you stop waiting.
 
-Reuse the run ID with the same restore point and table check to retry safely.
+Reuse the run ID with the same restore point and checks to retry safely.
 
 #### postgres drill status
 
@@ -6957,21 +7032,95 @@ gregale postgres drill list orders --json
 
 Check restore drill freshness for CI
 
-`gregale postgres drill check --max-age <DURATION> <database>`
+`gregale postgres drill check [--max-age <DURATION>] [--require-scheduled-checks] [--schedule-revision <UUID>] [--verification-receipt <FILE>] [--policy <FILE>] [<database>]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--max-age <DURATION>` | maximum age of the latest drill&#39;s successful SQL check, such as 7d | required |
+| `--max-age <DURATION>` | maximum age for one database&#39;s successful SQL check, such as 7d |  |
+| `--require-scheduled-checks` | require passing row checks from the current schedule |  |
+| `--schedule-revision <UUID>` | require scheduled evidence for this reviewed revision |  |
+| `--verification-receipt <FILE>` | pin the live check to a passing schedule verification receipt |  |
+| `--policy <FILE>` | check all databases in a versioned restore drill policy |  |
 
 Examples:
 
 ```sh
 gregale postgres drill check orders --max-age 7d --json
+gregale postgres drill check orders --max-age 48h --require-scheduled-checks --json
+gregale postgres drill check orders --max-age 48h --require-scheduled-checks --schedule-revision $REVIEWED_REVISION --json
+gregale postgres drill check orders --max-age 48h --verification-receipt ./orders-verification.json --json
+gregale postgres drill check --policy ./recovery-gate.json --json
 ```
 
-Reads recorded evidence and leaves the database idle.
+Use DATABASE --max-age for a single database or --policy FILE for a reviewed database list.
 
-Exits 0 when the latest attempt passed within the requested age limit and 1 when the gate is blocked.
+Reads recorded evidence and leaves the databases idle.
+
+Exits 0 when every requested check passes and 1 when the gate is blocked.
+
+#### postgres drill policy
+
+Plan and verify a restore drill release policy
+
+`gregale postgres drill policy <plan|verify>`
+
+##### postgres drill policy plan
+
+Draft a restore drill policy from the destination&#39;s PostgreSQL bindings
+
+`gregale postgres drill policy plan --project <SLUG> --env <NAME> --max-age <DURATION> [--pin-bindings]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--project <SLUG>` | project slug | required |
+| `--env <NAME>` | registered destination environment | required |
+| `--max-age <DURATION>` | freshness limit to put in the draft policy, such as 48h | required |
+| `--pin-bindings` | require the same environment and bindings when CI checks the policy |  |
+
+Examples:
+
+```sh
+gregale --org commerce postgres drill policy plan --project shop --env production --max-age 48h --json
+gregale --org commerce postgres drill policy plan --project shop --env production --max-age 48h --pin-bindings --json
+```
+
+Reads destination bindings and schedules. The JSON policy field is a draft for review.
+
+Exits 1 when inventory or schedules need attention.
+
+##### postgres drill policy verify
+
+Verify the reviewed schedules and save each policy receipt
+
+`gregale postgres drill policy verify --plan <FILE> --policy <FILE> [--max-new-drills <N>] [--concurrency <N>] [--request-key <SHA256>] [--recover] [--dry-run] [--timeout <DURATION>] [--poll-interval <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plan <FILE>` | reviewed restore drill policy plan JSON | required |
+| `--policy <FILE>` | reviewed restore drill policy JSON | required |
+| `--max-new-drills <N>` | maximum admissions to attempt, including unresolved requests (default 32) |  |
+| `--concurrency <N>` | maximum concurrent verifications from 1 to 8 (default 1) |  |
+| `--request-key <SHA256>` | lowercase SHA-256 key for stable admission identities |  |
+| `--recover` | recover reviewed runs without submitting admissions |  |
+| `--dry-run` | preview verification decisions and admission needs |  |
+| `--timeout <DURATION>` | wait deadline per drill and cleanup (default 10m) |  |
+| `--poll-interval <DURATION>` | time between run status reads (default 2s) |  |
+
+Examples:
+
+```sh
+gregale --org commerce postgres drill policy verify --plan restore-drill-plan.json --policy recovery-gate.json --max-new-drills 2 --json
+```
+
+Rerun the same command to resume interrupted verifications from the saved receipt files.
+
+Use --concurrency to overlap waits while sharing one admission cap and reporting in policy order.
+
+Use --recover with the original --request-key to recover runs when receipt files are missing.
+
+Preflight with --dry-run reads current evidence without admitting drills or writing receipts. Exit 0 means the projected work fits the admission cap and has no known blockers.
+
+Exits 0 when every receipt is ready and 1 when any verification needs attention.
 
 #### postgres drill plan
 
@@ -6998,24 +7147,144 @@ Read status and command_args to act on the plan.
 
 Schedule recurring PostgreSQL restore drills
 
-`gregale postgres drill schedule <set|status|disable>`
+`gregale postgres drill schedule <run|plan|setup|verify|set|update|status|disable>`
 
-##### postgres drill schedule set
+##### postgres drill schedule run
 
-Enable or update the restore drill schedule
+Run the active restore drill schedule immediately
 
-`gregale postgres drill schedule set --every <DURATION> [--expect-table <SCHEMA.TABLE>] <database>`
+`gregale postgres drill schedule run [--schedule-revision <UUID>] [--request-id <UUID>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--every <DURATION>` | cadence from 1h to 30d, such as 24h or 7d | required |
+| `--schedule-revision <UUID>` | require this active schedule revision |  |
+| `--request-id <UUID>` | reuse this UUID after an uncertain request |  |
+| `--wait` | wait for the check and cleanup to finish |  |
+| `--timeout <DURATION>` | with --wait, how long to wait (default 10m) |  |
+| `--poll-interval <DURATION>` | with --wait, time between status reads (default 2s) |  |
+
+Examples:
+
+```sh
+gregale postgres drill schedule run orders --wait --json
+```
+
+Runs the saved checks and preserves the next recurring slot. Reuse the request ID to read the same run.
+
+##### postgres drill schedule plan
+
+Plan a first restore drill schedule with strict row checks
+
+`gregale postgres drill schedule plan --every <DURATION> --max-age <DURATION> --checks <FILE> [--expect-table <SCHEMA.TABLE>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--every <DURATION>` | cadence from 1h to 30d | required |
+| `--max-age <DURATION>` | maximum age for strict recovery evidence | required |
+| `--checks <FILE>` | JSON file with named row checks | required |
 | `--expect-table <SCHEMA.TABLE>` | table each drill should check |  |
 
 Examples:
 
 ```sh
-gregale postgres drill schedule set orders --every 24h --expect-table public.orders
+gregale postgres drill schedule plan orders --every 24h --max-age 48h --checks ./postgres-recovery-checks.json --json
 ```
+
+Reads restore readiness and branch capacity and validates the manifest locally. A ready plan gives the steps to create the schedule, run it, and check strict recovery evidence.
+
+##### postgres drill schedule setup
+
+Create a first restore drill schedule and verify strict recovery evidence
+
+`gregale postgres drill schedule setup [--every <DURATION>] --max-age <DURATION> [--checks <FILE>] [--expect-table <SCHEMA.TABLE>] [--schedule-revision <UUID>] [--request-id <UUID>] [--receipt-out <FILE>] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--every <DURATION>` | cadence from 1h to 30d for a new schedule |  |
+| `--max-age <DURATION>` | maximum age for strict recovery evidence | required |
+| `--checks <FILE>` | JSON file with named row checks for a new schedule |  |
+| `--expect-table <SCHEMA.TABLE>` | table each drill should check |  |
+| `--schedule-revision <UUID>` | resume the setup for this schedule revision |  |
+| `--request-id <UUID>` | resume with the original run request UUID |  |
+| `--receipt-out <FILE>` | save checkpoints to a new local JSON file |  |
+| `--timeout <DURATION>` | wait deadline for the drill and cleanup (default 10m) |  |
+| `--poll-interval <DURATION>` | time between run status reads (default 2s) |  |
+
+Examples:
+
+```sh
+gregale postgres drill schedule setup orders --every 24h --max-age 48h --checks ./postgres-recovery-checks.json --receipt-out ./orders-drill-setup.json --json
+```
+
+Use --every and --checks to create a first schedule, or resume with both --schedule-revision and --request-id from the receipt. The command needs postgres:manage and waits for copy cleanup and fresh passing evidence on the selected revision.
+
+##### postgres drill schedule verify
+
+Verify fresh recovery evidence for a reviewed restore drill schedule
+
+`gregale postgres drill schedule verify --schedule-revision <UUID> --max-age <DURATION> [--request-id <UUID>] [--run-id <UUID>] [--receipt-out <FILE>] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--schedule-revision <UUID>` | verify this reviewed schedule revision | required |
+| `--max-age <DURATION>` | maximum age for strict recovery evidence | required |
+| `--request-id <UUID>` | resume a drill admission with its original request UUID |  |
+| `--run-id <UUID>` | resume waiting for this scheduled run UUID |  |
+| `--receipt-out <FILE>` | save verification checkpoints to a new local JSON file |  |
+| `--timeout <DURATION>` | wait deadline for the drill and cleanup (default 10m) |  |
+| `--poll-interval <DURATION>` | time between run status reads (default 2s) |  |
+
+Examples:
+
+```sh
+gregale postgres drill schedule verify orders --schedule-revision $REVIEWED_REVISION --max-age 48h --receipt-out ./orders-verification.json --json
+```
+
+Reuse fresh evidence after cleanup, wait for a matching run, or use a regular postgres:manage credential to start one. Resume with the original request ID or the run ID from the receipt.
+
+##### postgres drill schedule set
+
+Enable or update the restore drill schedule
+
+`gregale postgres drill schedule set --every <DURATION> [--expect-table <SCHEMA.TABLE>] [--checks <FILE>] [--create-only] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--every <DURATION>` | cadence from 1h to 30d, such as 24h or 7d | required |
+| `--expect-table <SCHEMA.TABLE>` | table each drill should check |  |
+| `--checks <FILE>` | JSON file with named row checks |  |
+| `--create-only` | return a conflict if a schedule already exists |  |
+
+Examples:
+
+```sh
+gregale postgres drill schedule set orders --every 24h --expect-table public.orders
+gregale postgres drill schedule set orders --every 24h --checks ./postgres-recovery-checks.json
+```
+
+##### postgres drill schedule update
+
+Preview or apply a partial restore drill schedule update
+
+`gregale postgres drill schedule update [--every <DURATION>] [--checks <FILE>] [--clear-checks] [--dry-run] [--schedule-revision <UUID>] [--review-digest <SHA256>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--every <DURATION>` | new cadence from 1h to 30d |  |
+| `--checks <FILE>` | JSON file with replacement named row checks |  |
+| `--clear-checks` | explicitly remove the saved row checks |  |
+| `--dry-run` | preview the changes |  |
+| `--schedule-revision <UUID>` | revision from the preview, required when applying |  |
+| `--review-digest <SHA256>` | digest from the preview, required when replacing checks |  |
+
+Examples:
+
+```sh
+gregale postgres drill schedule update orders --every 12h --dry-run --json
+gregale postgres drill schedule update orders --checks ./postgres-recovery-checks.json --dry-run --json
+```
+
+A cadence edit preserves saved row checks and the expected table. Use the preview&#39;s apply arguments to update exactly the revision and row checks you reviewed.
 
 ##### postgres drill schedule status
 
@@ -7279,17 +7548,17 @@ Verify configured staged writer cases after backfill. Use --writer-case to rerun
 
 ### postgres backup
 
-List issues with the first backup for current reviewed project schedules
+List first-backup issues for reviewed project backup schedules
 
 #### postgres backup schedule
 
-List issues with the first backup for current reviewed project schedules
+List first-backup issues for reviewed project backup schedules
 
 `gregale postgres backup schedule <issues>`
 
 ##### postgres backup schedule issues
 
-List issues with the first backup for current reviewed project schedules
+List first-backup issues for reviewed project backup schedules
 
 `gregale postgres backup schedule issues --project <SLUG> [--limit <COUNT>] [--cursor <CURSOR>] [--diagnose]`
 
@@ -7358,7 +7627,7 @@ gregale postgres recovery ci create --record release-record.json --out recovery-
 
 ##### postgres recovery ci run
 
-Dispatch the verified recovery workflow and return its exact GitHub run
+Dispatch the verified recovery workflow and return its GitHub run
 
 `gregale postgres recovery ci run --record <FILE> [--job <ID>] [--mcp-url <URL>] [--token-env <ENV>] [--wait-for-run <DURATION>] [--receipt-out <FILE>] --yes <binding-id>`
 
@@ -7496,7 +7765,7 @@ gregale postgres recovery ci report --repo example-org/shop --run RUN_ID --recor
 
 #### postgres recovery export
 
-Build a CI release record for an admitted recovery and its original promotion
+Build a CI release record for an admitted recovery and its promotion
 
 `gregale postgres recovery export --promotion-file <FILE> --recovery-file <FILE> --commit <SHA>`
 
@@ -7516,17 +7785,21 @@ gregale postgres recovery export --promotion-file original-promotion.json --reco
 
 Read recovery status for one database or the fleet
 
-`gregale postgres recovery status [--max-age <DURATION>] [database]`
+`gregale postgres recovery status [--max-age <DURATION>] [--app <SLUG>] [--env <SCOPE>] [--rehearsal-max-age <DURATION>] [database]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--max-age <DURATION>` | maximum age of a passing restore check (default 7d) |  |
+| `--app <SLUG>` | app slug for the rehearsal view |  |
+| `--env <SCOPE>` | app environment (defaults to the linked environment or default) (also --scope) |  |
+| `--rehearsal-max-age <DURATION>` | maximum age of a passing app rehearsal (default 24h) |  |
 
 Examples:
 
 ```sh
 gregale --org commerce postgres recovery status --json
 gregale postgres recovery status orders --json
+gregale postgres recovery status orders --app checkout --env staging --rehearsal-max-age 24h --json
 ```
 
 #### postgres recovery alerts
@@ -7539,18 +7812,20 @@ Configure PostgreSQL recovery email and inspect alert history
 
 Enable or update recovery alerts
 
-`gregale postgres recovery alerts set [--max-age <DURATION>] [--blocked-for <DURATION>] [--backup-grace <DURATION|off>] <database>`
+`gregale postgres recovery alerts set [--max-age <DURATION>] [--blocked-for <DURATION>] [--backup-grace <DURATION|off>] [--require-scheduled-checks] <database>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--max-age <DURATION>` | maximum evidence age (default 7d) |  |
 | `--blocked-for <DURATION>` | schedule blocker grace period (default 30m) |  |
 | `--backup-grace <DURATION|off>` | portable backup alert grace period, or off to disable |  |
+| `--require-scheduled-checks` | require passing row checks from the current schedule |  |
 
 Examples:
 
 ```sh
 gregale postgres recovery alerts set orders --max-age 7d --blocked-for 30m
+gregale postgres recovery alerts set orders --max-age 48h --require-scheduled-checks
 ```
 
 ##### postgres recovery alerts status
@@ -7564,6 +7839,177 @@ Read the policy and recent recovery alerts
 Disable recovery alert monitoring
 
 `gregale postgres recovery alerts disable <database>`
+
+### postgres rehearsal
+
+Rehearse HTTP app recovery on a temporary PostgreSQL copy
+
+#### postgres rehearsal switch
+
+Preview a restore switch at the rehearsed point
+
+`gregale postgres rehearsal switch <plan>`
+
+##### postgres rehearsal switch plan
+
+Preview a restore switch at the rehearsed point
+
+`gregale postgres rehearsal switch plan [--app <SLUG>] [--env <SCOPE>] --name <NAME> <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | binding scope (defaults to the linked environment or default) (also --scope) |  |
+| `--name <NAME>` | name for the restored database | required |
+
+Save the --json output, review it, then apply with gregale postgres restore --plan FILE --yes.
+
+#### postgres rehearsal probe
+
+Compare the reviewed probe with one live application response
+
+`gregale postgres rehearsal probe <verify>`
+
+##### postgres rehearsal probe verify
+
+Compare the reviewed probe with one live application response
+
+`gregale postgres rehearsal probe verify --plan <FILE>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plan <FILE>` | reviewed rehearsal plan JSON file | required |
+
+Sends one authorized GET that can wake the app. The result is advisory for the restore rehearsal.
+
+#### postgres rehearsal plan
+
+Review the serving release, restore point and binding
+
+`gregale postgres rehearsal plan [--app <SLUG>] [--env <SCOPE>] --point-in-time <RFC3339|latest> [--path <PATH>] [--expect-sha256 <SHA256>] [--expect-body-file <FILE>] [--probe-from <SOURCE>] <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | binding scope (defaults to the linked environment or default) (also --scope) |  |
+| `--point-in-time <RFC3339|latest>` | exact RFC3339 restore point or latest | required |
+| `--path <PATH>` | app-relative GET path for the database-backed check |  |
+| `--expect-sha256 <SHA256>` | SHA-256 of the expected response body |  |
+| `--expect-body-file <FILE>` | hash a local file containing the exact expected response body |  |
+| `--probe-from <SOURCE>` | reuse a completed passing rehearsal&#39;s HTTP check by run ID or last-passing |  |
+
+Read-only preflight. Save the JSON output to approve a hosted run.
+
+#### postgres rehearsal run
+
+Start a hosted rehearsal from a reviewed plan
+
+`gregale postgres rehearsal run --plan <FILE> [--run-id <UUID>] --yes [--wait] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--plan <FILE>` | reviewed rehearsal plan JSON file | required |
+| `--run-id <UUID>` | reuse a specific rehearsal UUID for retries |  |
+| `--yes` | approve the temporary restore and isolated app | required |
+| `--wait` | wait for the HTTP verdict and cleanup |  |
+| `--timeout <DURATION>` | maximum wait after submission with --wait (default 25m) |  |
+
+#### postgres rehearsal status
+
+Read the HTTP verdict and cleanup status
+
+`gregale postgres rehearsal status [--app <SLUG>] [--wait] [--timeout <DURATION>] <run-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--wait` | wait for the HTTP verdict and cleanup |  |
+| `--timeout <DURATION>` | maximum wait with --wait (default 25m) |  |
+
+#### postgres rehearsal check
+
+Check current app recovery rehearsal evidence
+
+`gregale postgres rehearsal check [--app <SLUG>] [--env <SCOPE>] --max-age <DURATION> <database>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--env <SCOPE>` | binding environment scope (defaults to the linked environment or default) (also --scope) |  |
+| `--max-age <DURATION>` | maximum age of the successful HTTP check | required |
+
+### postgres switch
+
+Verify a restore switch and read its recorded results
+
+#### postgres switch verify
+
+Check the restored binding and run the rehearsed app probe
+
+`gregale postgres switch verify [--app <SLUG>] [--wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <switch-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--wait` | wait for the switch to complete before verifying |  |
+| `--timeout <DURATION>` | maximum wait for the switch (default 1h, with --wait) |  |
+| `--poll-interval <DURATION>` | delay between status reads (default 2s, with --wait) |  |
+
+Examples:
+
+```sh
+gregale postgres switch verify SWITCH_ID --app checkout --json
+gregale postgres switch verify SWITCH_ID --app checkout --wait --timeout 20m --json
+```
+
+Sends one authorized GET after the switch completes. Requires deploy access and postgres:read.
+
+With --wait, reads the switch status until it completes. An interrupted wait returns the switch ID and last observed phase.
+
+The switch phase and application verification outcome are reported separately.
+
+#### postgres switch status
+
+Read the switch, latest verification attempt, and last pass
+
+`gregale postgres switch status [--app <SLUG>] <switch-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+
+Examples:
+
+```sh
+gregale postgres switch status SWITCH_ID --app checkout --json
+```
+
+Reads saved evidence from the control plane. Requires app read access and postgres:read.
+
+#### postgres switch check
+
+Require a fresh passing verification for a completed restore switch
+
+`gregale postgres switch check [--app <SLUG>] --max-age <DURATION> [--require-current] <switch-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--max-age <DURATION>` | maximum age of the latest passing probe | required |
+| `--require-current` | require the verified release and restored database binding to still match |  |
+
+Examples:
+
+```sh
+gregale postgres switch check SWITCH_ID --app checkout --max-age 30m --json
+gregale postgres switch check SWITCH_ID --app checkout --max-age 30m --require-current --json
+```
+
+Evaluates saved evidence with the control-plane clock and requires app read access and postgres:read.
+
+With --require-current, also reads the current environment, release and binding metadata.
+
+Exits 0 for a fresh pass or 1 for a blocked gate.
 
 ### postgres schema
 
@@ -7674,7 +8120,7 @@ With --handoff-out, the JSON result includes the private directory and the check
 
 #### postgres schema verify
 
-Verify a release commit&#39;s PostgreSQL manifest against a baseline PR report
+Verify a release commit&#39;s PostgreSQL manifest against a baseline
 
 `gregale postgres schema verify --review-report <FILE> --release-commit <SHA> --manifest <PATH> --out <FILE>`
 
@@ -7996,29 +8442,38 @@ Causes are best guesses from timing: wake-with-app, a cron, a request, an app co
 
 Restore a database to a new database
 
-`gregale postgres restore --name <NAME> --point-in-time <TIMESTAMP> [--switch <APP>] [--env <SCOPE>] [--yes] [--no-wait] [--timeout <DURATION>] [--poll-interval <DURATION>] <database>`
+`gregale postgres restore [--name <NAME>] [--point-in-time <TIMESTAMP>] [--switch <APP>] [--dry-run] [--plan-hash <HASH>] [--plan <FILE>] [--rehearsal-run <UUID>] [--env <SCOPE>] [--yes] [--no-wait] [--timeout <DURATION>] [--poll-interval <DURATION>] [database]`
 
 | Flag | Meaning | |
 |---|---|---|
-| `--name <NAME>` | name for the restored database when creating a copy | required |
-| `--point-in-time <TIMESTAMP>` | RFC3339 restore timestamp | required |
+| `--name <NAME>` | name for the restored database when creating a copy |  |
+| `--point-in-time <TIMESTAMP>` | RFC3339 restore timestamp |  |
 | `--switch <APP>` | move this app to the copy, keeping its code |  |
+| `--dry-run` | with --switch: preview the database switch without starting it |  |
+| `--plan-hash <HASH>` | with --switch: apply the reviewed preview |  |
+| `--plan <FILE>` | apply a saved rehearsal restore-switch preview with --yes |  |
+| `--rehearsal-run <UUID>` | with --switch: use this app rehearsal in the review |  |
 | `--env <SCOPE>` | with --switch: environment whose bindings move |  |
-| `--yes` | with --switch: switch without prompting |  |
-| `--no-wait` | with --switch: return once the switch starts |  |
-| `--timeout <DURATION>` | with --switch: wait deadline |  |
-| `--poll-interval <DURATION>` | with --switch: poll interval |  |
+| `--yes` | approve the saved plan or switch without prompting |  |
+| `--no-wait` | return once the switch starts |  |
+| `--timeout <DURATION>` | wait deadline for a switch |  |
+| `--poll-interval <DURATION>` | poll interval for a switch |  |
 
 Examples:
 
 ```sh
 gregale postgres restore orders --name orders-before-import --point-in-time 2026-10-30T09:00:00Z
 gregale postgres restore orders --name orders-0900 --point-in-time 2026-10-30T09:00:00Z --switch my-api
+gregale postgres restore --plan switch.json --yes --json
 ```
+
+To create a copy directly at a timestamp, supply DATABASE, --name, and --point-in-time.
 
 With --switch the app moves to the copy without changing its code: it stops serving while it is fenced and drained, then cold starts on the copy.
 
 Writes after the restore point stay only in the source database, which keeps every write.
+
+Save the JSON from rehearsal switch plan, then apply it with --plan FILE --yes.
 
 Follow or cancel the switch with `gregale release rollback status &lt;app&gt; &lt;switch-id&gt;`.
 
@@ -9354,7 +9809,7 @@ gregale data-api serve --port 0 --check --once
 
 ### data-api agents
 
-Per-agent scopes for MCP data tools: tables, functions, subject, read-only
+Per-agent MCP data scopes: tables, functions, subject, read-only
 
 #### data-api agents mode
 
@@ -11098,6 +11553,21 @@ Manage versioned prompts that apps call by name
 | `--timeout <duration>` | evaluate: how long to wait for the verdict (default 30m) |  |
 
 Push a prompt file, diff and render versions, make one live, roll back, canary or evaluate a version.
+
+### ai tokens
+
+Manage tokens that let dev, CI or notebooks call the AI gateway
+
+`gregale ai tokens [--app <SLUG>] [--name <NAME>] [--expires-in-hours <N>] [--integration <INTEGRATION>] <list|create|revoke> [<token-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | the app the token acts as |  |
+| `--name <NAME>` | token name for create |  |
+| `--expires-in-hours <N>` | token lifetime for create, 1 to 2160 (default 168) |  |
+| `--integration <INTEGRATION>` | limit the token to this AI integration (repeat) |  |
+
+List, create or revoke tokens; a token acts as the app.
 
 ### ai logs
 
@@ -13894,7 +14364,7 @@ create · revoke · list
 
 ##### debug issue token create
 
-Create a deployment-bound ingest credential (reporters outside Gregale; code on Gregale needs none)
+Create a deployment-bound ingest credential for outside reporters
 
 `gregale debug issue token create --app <SLUG> --release <UUID|vN> [--name <NAME>] [--expires-in <D>] [--env <ENV>]`
 
@@ -14657,7 +15127,7 @@ Runs offline. Verifies artifact fingerprints and report associations before rest
 
 #### debug incidents merge
 
-Merge a completed baseline and verification reports into a saved incident
+Merge a baseline and verification reports into a saved incident
 
 `gregale debug incidents merge <archive> --incident-dir <DIR> [--dry-run] [--expect-plan <SHA256>]`
 
@@ -16150,6 +16620,91 @@ Examples:
 ```sh
 gregale mcp server tasks status --app mcp-worker --json
 ```
+
+#### mcp server team
+
+Share one subscription with your team
+
+`gregale mcp server team <handoff|list|invite|delete|usage|update>`
+
+Members share the plan&#39;s usage; the plan sets how many seats a team has. Owner and admins invite, remove and cap members; a member may leave.
+
+Removing a member revokes their keys at once. list prints a one-hour link to the hosted team page for owner and admins.
+
+##### mcp server team handoff
+
+Make another active member the owner (owner only)
+
+`gregale mcp server team handoff --app <SLUG> [--timeout <DURATION>] <member-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+##### mcp server team list
+
+List members and seats
+
+`gregale mcp server team list --app <SLUG> [--all] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--all` | include removed members |  |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+##### mcp server team invite
+
+Invite an address; prints the join link
+
+`gregale mcp server team invite --app <SLUG> [--role <ROLE>] [--timeout <DURATION>] <email>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--role <ROLE>` | admin or member (default member) | one of `admin` · `member` |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+Examples:
+
+```sh
+GREGALE_CONSUMER_KEY=ck_... gregale mcp server team invite --app my-mcp ada@example.com --role admin
+```
+
+##### mcp server team delete
+
+Remove a member or cancel an invite; revokes their keys
+
+`gregale mcp server team delete --app <SLUG> [--timeout <DURATION>] <member-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+##### mcp server team usage
+
+Show each member&#39;s share of the pool
+
+`gregale mcp server team usage --app <SLUG> [--months <N>] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--months <N>` | whole UTC months, the current one included (default 1, max 12) |  |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+##### mcp server team update
+
+Make a member an admin or a member
+
+`gregale mcp server team update --role <ROLE> --cap <CAP> <member-id> <admin|member>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--role <ROLE>` | admin or member (with it: --app, --timeout) | required |
+| `--cap <CAP>` | units per month inside the shared pool (0 for none) (with it: --app, --timeout) | required |
 
 #### mcp server approvals
 
@@ -18466,7 +19021,7 @@ The last owner adds another owner or transfers ownership first. Personal orgs ca
 
 ### org convert
 
-Move everything into your personal account and delete the org, in your signed-in browser
+Move everything to your personal account and delete the org
 
 `gregale org convert --org <SLUG>`
 

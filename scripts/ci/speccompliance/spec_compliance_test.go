@@ -445,6 +445,16 @@ var routeExclude = map[string]bool{
 	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
 	"GET /v1/consumer-signup/{slug}/credentials":                                   true, // hosted HTML credentials page over the documented credential API (ADR-20261206150000)
 	"GET /v1/consumer-signup/{slug}/credentials.js":                                true,
+	"GET /v1/consumer-signup/{slug}/join":                                          true, // hosted HTML join page over the documented join API (ADR-20261209184216)
+	"GET /v1/consumer-signup/{slug}/join.js":                                       true,
+	"GET /v1/consumer-signup/{slug}/team":                                          true, // hosted HTML team page; its JSON mirrors the documented consumer team API with the page's signed link (ADR-20261209184216)
+	"GET /v1/consumer-signup/{slug}/team.js":                                       true,
+	"GET /v1/consumer-signup/{slug}/team/state":                                    true,
+	"GET /v1/consumer-signup/{slug}/team/usage":                                    true,
+	"POST /v1/consumer-signup/{slug}/team/members":                                 true,
+	"PATCH /v1/consumer-signup/{slug}/team/members/{member_id}":                    true,
+	"DELETE /v1/consumer-signup/{slug}/team/members/{member_id}":                   true,
+	"POST /v1/consumer-signup/{slug}/team/transfer":                                true,
 	"POST /v1/platform-tenant-self/product/submissions/lookup":                     true,
 	"POST /v1/product-control/customer/{slug}/session":                             true,
 	"GET /v1/product-control/customer/{slug}/account-recovery":                     true,
@@ -540,19 +550,22 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/fork":                              true,
 	"POST /v1/sandboxes:batch_create":                           true,
 	// ADR-20261209094558 §1, dark behind FAAS_SANDBOX_CHECKPOINTS.
-	"POST /v1/sandboxes/{id}/checkpoints":                    true,
-	"GET /v1/sandbox-checkpoints":                            true,
-	"GET /v1/sandbox-checkpoints/{id}":                       true,
-	"DELETE /v1/sandbox-checkpoints/{id}":                    true,
-	"POST /v1/sandbox-checkpoints/{id}/start":                true,
-	"POST /v1/sandbox-volumes":                               true,
-	"GET /v1/sandbox-volumes":                                true,
-	"GET /v1/sandbox-volumes/{id}":                           true,
-	"GET /v1/sandbox-volumes/{id}/versions":                  true,
-	"POST /v1/sandbox-volumes/{id}/versions":                 true,
-	"PATCH /v1/sandbox-volumes/{id}":                         true,
-	"DELETE /v1/sandbox-volumes/{id}":                        true,
-	"GET /v1/sandbox-storage":                                true,
+	"POST /v1/sandboxes/{id}/checkpoints":     true,
+	"GET /v1/sandbox-checkpoints":             true,
+	"GET /v1/sandbox-checkpoints/{id}":        true,
+	"DELETE /v1/sandbox-checkpoints/{id}":     true,
+	"POST /v1/sandbox-checkpoints/{id}/start": true,
+	"POST /v1/sandbox-volumes":                true,
+	"GET /v1/sandbox-volumes":                 true,
+	"GET /v1/sandbox-volumes/{id}":            true,
+	"GET /v1/sandbox-volumes/{id}/versions":   true,
+	"POST /v1/sandbox-volumes/{id}/versions":  true,
+	"PATCH /v1/sandbox-volumes/{id}":          true,
+	"DELETE /v1/sandbox-volumes/{id}":         true,
+	"GET /v1/sandbox-storage":                 true,
+	// ADR-20261027090013 §12 amendment 2026-12-17: beta SDK package files.
+	"GET /v1/sandbox-sdk":                                    true,
+	"GET /v1/sandbox-sdk/{file}":                             true,
 	"GET /v1/sandboxes/{id}/usage":                           true, // ADR-20261214155209 §1
 	"GET /v1/sandbox-snapshots":                              true,
 	"GET /v1/sandbox-snapshots/{id}":                         true,
@@ -973,6 +986,8 @@ func init() {
 // they cross the apid/CLI boundary — but they belong to non-public surfaces
 // (CLI device-code, public status page).
 var dtoExclude = map[string]bool{
+	"ManagedPostgresRestoreDrillPinnedCheck": true, // Client-side verdict for CLI and MCP. The REST response is ManagedPostgresRestoreDrillCheck.
+
 	"DeploymentRebuildSource":           true, // Inline in DeploymentStageState and embedded in DeploymentRebuild.
 	"GitHubPushRunSelection":            true, // Client-side query options.
 	"PreviewBrowserFixRequest":          true, // Path and query parameters of the browser comparison.
@@ -1160,9 +1175,11 @@ var dtoExclude = map[string]bool{
 	"AppWebhookDeliveryRow":                           true,
 	"ListAppWebhookDeliveriesOptions":                 true,
 	"ListAppWebhookDeliveryAttemptsOptions":           true,
+	"PostgresAppRehearsalTarget":                      true, // typed admission query parameters, not a JSON body
 	"ListPlatformTenantReconciliationReceiptsOptions": true, // client-only pagination query parameters, not a wire DTO
 	"ListPlatformTenantOffboardingReceiptsOptions":    true, // client-only pagination query parameters, not a wire DTO
 	"PlatformTenantActivityOptions":                   true, // client-only query parameters; the response DTOs are in the public spec
+	"ManagedPostgresRestoreDrillCheckOptions":         true, // typed query parameters; the check response has a schema
 	"ManagedPostgresRestoreDrillPlanRequest":          true, // typed query parameters; the plan response has a schema
 	"OperationMilestoneListOptions":                   true, // client-only milestone query selectors
 	"OperationListOptions":                            true, // client-only history query parameters; OperationListResponse is the wire DTO
@@ -1472,7 +1489,7 @@ var schemaSpecOnly = map[string]bool{
 	// including their flattened embedded fields, against the OpenAPI schemas.
 	"FlagRule": true, "FlagCondition": true, "FlagLifecycle": true, "FlagLifecycleReport": true, "FlagVariant": true, "ProgressiveRollout": true, "FeatureFlag": true, "FlagsConfig": true,
 	"FlagsBundle": true, "FeatureFlagVersion": true, "FlagEvent": true, "FlagEventsRequest": true, "FlagEventsResponse": true, "FlagExperimentCreateRequest": true, "FlagExperiment": true, "FlagExperimentList": true, "FlagExperimentArm": true, "FlagExperimentVariantResult": true, "FlagExperimentResults": true, "FlagExperimentGuardrail": true, "FlagExperimentGuardrailRequest": true, "FlagExperimentGuardrailSetting": true, "FlagExperimentGuardrailSettings": true, "FlagExperimentGuardrailVariant": true, "FlagExperimentGuardrailsRequest": true, "FlagExperimentLatency": true, "FlagExperimentRecommendation": true, "FlagExperimentShipRequest": true, "FlagExperimentShipResponse": true,
-	"InsightEventPoint": true, "InsightEventSeries": true, "InsightStepRequest": true, "InsightFunnelRequest": true, "InsightFunnelStep": true, "InsightFunnelBreakdown": true, "InsightFunnel": true, "InsightRetentionRequest": true, "InsightRetentionRow": true, "InsightRetention": true, "InsightRequestVariant": true, "InsightRequests": true, "InsightCohortRequest": true, "InsightCohort": true, "InsightCohortList": true, "InsightEventsQuery": true, "SavedInsightAlert": true, "SavedInsightRequest": true, "SavedInsight": true, "SavedInsightList": true, "SavedInsightResult": true, "FlagNotificationSettings": true, "FlagNotificationSettingsRequest": true, "FlagEdge": true, "FlagEdgeAction": true, "FlagEdgeRoute": true, "FlagExperimentFunnel": true, "FlagExperimentRetention": true, "FlagExperimentCuped": true, "FlagExperimentComparison": true,
+	"InsightEventPoint": true, "InsightEventSeries": true, "InsightStepRequest": true, "InsightFunnelRequest": true, "InsightFunnelStep": true, "InsightFunnelBreakdown": true, "InsightFunnel": true, "InsightRetentionRequest": true, "InsightRetentionRow": true, "InsightRetention": true, "InsightRequestVariant": true, "InsightRequests": true, "InsightCohortRequest": true, "InsightCohortUpdate": true, "InsightCohort": true, "InsightCohortList": true, "InsightEventsQuery": true, "SavedInsightAlert": true, "SavedInsightRequest": true, "SavedInsight": true, "SavedInsightList": true, "SavedInsightResult": true, "FlagNotificationSettings": true, "FlagNotificationSettingsRequest": true, "FlagEdge": true, "FlagEdgeAction": true, "FlagEdgeRoute": true, "FlagExperimentFunnel": true, "FlagExperimentRetention": true, "FlagExperimentCuped": true, "FlagExperimentComparison": true,
 	"FlagExperimentBandit": true, "FlagExperimentBanditArm": true, "FlagExperimentHoldout": true, "FlagExperimentHoldoutReport": true, "FlagExperimentLayer": true, "FlagExperimentLayerList": true, "FlagExperimentLayerRequest": true, "FlagExperimentLayerSlice": true, "FlagExperimentSegment": true, "FlagExperimentSpend": true, "FlagExperimentAISpend": true, "FlagExperimentIssuesSpend": true, "FlagExposure": true, "FlagHoldout": true, "FlagLayer": true, "FlagRolloutMetric": true, "FlagRuleExperiment": true,
 	"FlagDecision": true, "FlagEvidence": true,
 	"UpdateFeatureFlagsRequest": true, "RollbackFeatureFlagsRequest": true,
@@ -2038,6 +2055,12 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "data_api_runtime_connections.go"), // ADR-1730 private runtime reporting.
 		filepath.Join(root, "pkg", "api", "data_api_connection_budget.go"),   // ADR-650 read-only shared database planning DTOs.
 		filepath.Join(root, "pkg", "api", "data_api_pool_evidence.go"),       // Scoped serving-replica pool evidence for scale previews.
+		filepath.Join(root, "pkg", "api", "database_restore_switch_preview.go"),
+		filepath.Join(root, "pkg", "api", "postgres_restore_switch_verification.go"),
+		filepath.Join(root, "pkg", "api", "postgres_restore_switch_check.go"),
+		filepath.Join(root, "pkg", "api", "postgres_app_rehearsal.go"),
+		filepath.Join(root, "pkg", "api", "postgres_app_rehearsal_check.go"),
+		filepath.Join(root, "pkg", "api", "postgres_app_rehearsal_probe.go"),
 		filepath.Join(root, "pkg", "api", "postgres_migration_rehearsal.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill_runs.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill_schedule.go"),
@@ -2090,6 +2113,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "github_ci_gate.go"),
 		filepath.Join(root, "pkg", "api", "github_push_release.go"),
 		filepath.Join(root, "pkg", "api", "first_git_preview.go"),
+		filepath.Join(root, "pkg", "api", "first_git_actions.go"),
 		filepath.Join(root, "pkg", "api", "first_git_production_tracking.go"),
 		filepath.Join(root, "pkg", "api", "github_release_check.go"),
 		filepath.Join(root, "pkg", "api", "preview_browser_check.go"),
@@ -2619,6 +2643,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "apid", "apidserver", "handlers_api_monetization_funnel.go"),
 		filepath.Join(root, "pkg", "api", "consumer_signup.go"),      // ADR-20261021143000 consumer self-service sign-up
 		filepath.Join(root, "pkg", "api", "consumer_credentials.go"), // ADR-20261206150000 per-consumer upstream credentials
+		filepath.Join(root, "pkg", "api", "consumer_team.go"),        // ADR-20261209184216 consumer teams
+		filepath.Join(root, "pkg", "api", "mcp_server_status.go"),    // ADR-20261209184217 server status
+		filepath.Join(root, "pkg", "api", "mcp_consumer_email.go"),   // ADR-20261209184217 §5 consumer email
 		filepath.Join(root, "pkg", "api", "mcp_seller_stats.go"),     // ADR-20261126082046 seller stats
 		filepath.Join(root, "pkg", "api", "mcp_listing.go"),          // ADR-20261126175800 server listing
 		filepath.Join(root, "pkg", "api", "mcp_server_status.go"),    // ADR-20261209184217 seller server status
@@ -2986,6 +3013,36 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	// The abort guard uses the same wire shape as the captured comparison stage.
 	dtos["ComparisonCanaryAbortGuard"] = dtos["ComparisonCanaryStage"]
 	delete(dtos, "ComparisonCanaryStage")
+
+	// Workflow agent sessions and hosted agent runs keep Go names in their
+	// packages; the full spec (hidden from the public one) uses these names.
+	agentDTOs, err := scanDTOs([]string{
+		filepath.Join(root, "pkg", "agentsessions", "store.go"),
+		filepath.Join(root, "pkg", "agentsessions", "catalog.go"),
+		filepath.Join(root, "pkg", "api", "agents.go"),
+	})
+	if err != nil {
+		t.Fatalf("scan agent DTOs: %v", err)
+	}
+	for goName, schemaName := range map[string]string{
+		"Session":                       "WorkflowAgentSession",
+		"Turn":                          "WorkflowAgentTurn",
+		"Limits":                        "WorkflowAgentSessionBudget",
+		"Options":                       "WorkflowAgentSessionOptions",
+		"SessionSummary":                "WorkflowAgentSessionSummary",
+		"AgentRun":                      "HostedAgentRun",
+		"AgentRunList":                  "HostedAgentRunList",
+		"AgentRunOutcome":               "HostedAgentOutcome",
+		"AgentRunOutputs":               "HostedAgentOutputs",
+		"AgentRunApproval":              "HostedAgentApproval",
+		"AgentRunApprovalList":          "HostedAgentApprovalList",
+		"DecideAgentRunApprovalRequest": "HostedAgentDecision",
+	} {
+		if agentDTOs[goName] == nil {
+			t.Fatalf("missing agent DTO %s", goName)
+		}
+		dtos[schemaName] = agentDTOs[goName]
+	}
 
 	var missingInSpec []string
 	for name := range dtos {

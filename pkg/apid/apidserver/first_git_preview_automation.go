@@ -18,7 +18,7 @@ func (s *server) enableFirstGitPreviewAutomation(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
-	if input.StageProduction || input.ActivateProduction || input.ActivationReview != "" {
+	if input.FreshProbe || input.StageProduction || input.ActivateProduction || input.ActivationReview != "" {
 		api.WriteProblem(w, api.ErrValidation("stage_production is only available on preview apply, status, and verify"))
 		return
 	}
@@ -27,7 +27,7 @@ func (s *server) enableFirstGitPreviewAutomation(w http.ResponseWriter, r *http.
 		api.WriteProblem(w, problem)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeFirstGitReceipt(w, out)
 }
 
 func (s *server) enrollFirstGitPreview(r *http.Request, acct state.Account, p firstGitPreviewPlan, repository bool) (api.FirstGitPreview, *api.Problem) {

@@ -13,8 +13,6 @@ package e2etest
 // the way production would.
 
 import (
-	"bufio"
-	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"os"
@@ -26,6 +24,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/daemonunitspec"
+	"github.com/onebox-faas/faas/pkg/vmmdsandbox"
 )
 
 const (
@@ -36,19 +35,6 @@ const (
 // VMMDUnderSystemd reports whether the harness runs vmmd as a transient
 // service carrying the production unit's sandbox.
 func VMMDUnderSystemd() bool { return os.Getenv(vmmdSystemdEnv) == "1" }
-
-// vmmdSandboxKeys are the production unit's [Service] settings that shape
-// vmmd's mount namespace, privileges and filesystem view, and how it stops.
-var vmmdSandboxKeys = map[string]bool{
-	"ProtectSystem": true, "ProtectHome": true, "ReadWritePaths": true, "PrivateTmp": true,
-	"NoNewPrivileges": true, "CapabilityBoundingSet": true, "AmbientCapabilities": true, "Delegate": true,
-	"ProtectKernelModules": true, "ProtectKernelTunables": true, "ProtectControlGroups": true,
-	"SystemCallArchitectures": true, "LockPersonality": true, "RestrictRealtime": true, "RestrictSUIDSGID": true,
-	"RestrictAddressFamilies": true, "ProtectHostname": true, "ProtectClock": true, "KillMode": true,
-	// /run/faas-ibridge holds the bridge sockets; ProtectSystem=strict leaves
-	// it writable only as the unit's RuntimeDirectory.
-	"RuntimeDirectory": true, "RuntimeDirectoryMode": true, "RuntimeDirectoryPreserve": true,
-}
 
 // hostTreeRoots are never made writable for the harness's vmmd.
 var hostTreeRoots = []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/proc", "/sys", "/dev", "/etc"}
@@ -103,38 +89,9 @@ func vmmdSystemdArgv(t *testing.T, binary string, args, env []string) []string {
 }
 
 // vmmdSandboxProperties picks the sandbox settings out of the rendered
-// production unit's [Service] section, adding writable to ReadWritePaths and
-// marking every ReadWritePaths entry optional.
+// production unit (see pkg/vmmdsandbox), adding writable to ReadWritePaths.
 func vmmdSandboxProperties(rendered []byte, writable []string) []string {
-	var props []string
-	sc := bufio.NewScanner(bytes.NewReader(rendered))
-	inService := false
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if strings.HasPrefix(line, "[") {
-			inService = line == "[Service]"
-			continue
-		}
-		key, value, ok := strings.Cut(line, "=")
-		if !inService || !ok || !vmmdSandboxKeys[key] {
-			continue
-		}
-		if key == "ReadWritePaths" {
-			// A production path the test host lacks (/var/lib/faas/cache)
-			// would fail the start with 226/NAMESPACE; the sandbox is the
-			// same wherever the path exists.
-			var paths []string
-			for _, path := range strings.Fields(value) {
-				if !strings.HasPrefix(path, "-") {
-					path = "-" + path
-				}
-				paths = append(paths, path)
-			}
-			value = strings.Join(append(paths, writable...), " ")
-		}
-		props = append(props, key+"="+value)
-	}
-	return props
+	return vmmdsandbox.Properties(rendered, writable)
 }
 
 // harnessWritablePaths are the directories the harness hands vmmd in its

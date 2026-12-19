@@ -25081,9 +25081,9 @@ SELECT * FROM managed_postgres_restore_verifications WHERE account_id=$1 AND dat
 
 -- name: InsertManagedPostgresRestoreDrill :execrows
 INSERT INTO managed_postgres_restore_drills(source_database_id,run_id,account_id,org_id,policy_subject_id,target_database_id,
-    source_backend_id,source_backend_fingerprint,source_resource_id,point_in_time,expect_table,created_at,expires_at,retry_at)
+    source_backend_id,source_backend_fingerprint,source_resource_id,point_in_time,expect_table,row_check_state,schedule_revision,created_at,expires_at,retry_at)
 SELECT d.id,sqlc.arg(run_id),d.account_id,d.org_id,sqlc.arg(policy_subject_id),sqlc.arg(target_database_id),
-    d.backend_id,d.backend_fingerprint,sqlc.arg(source_resource_id),sqlc.arg(point_in_time),sqlc.arg(expect_table),
+    d.backend_id,d.backend_fingerprint,sqlc.arg(source_resource_id),sqlc.arg(point_in_time),sqlc.arg(expect_table),sqlc.narg(row_check_state)::jsonb,sqlc.narg(schedule_revision)::uuid,
     statement_timestamp(),statement_timestamp()+interval '1 hour',statement_timestamp()
 FROM managed_postgres_databases d
 WHERE d.id=sqlc.arg(source_database_id) AND d.account_id=sqlc.arg(account_id) AND d.org_id=sqlc.arg(org_id)
@@ -25105,20 +25105,55 @@ WITH source AS MATERIALIZED (
     FOR SHARE OF d
 ), saved AS (
     INSERT INTO managed_postgres_restore_drill_schedules AS existing
-        (source_database_id,account_id,org_id,policy_subject_id,schedule_id,every_seconds,expect_table,next_due_at,retry_at)
+        (source_database_id,account_id,org_id,policy_subject_id,schedule_id,every_seconds,expect_table,check_definitions,next_due_at,retry_at,revision_started_at)
     SELECT source.id,source.account_id,source.org_id,sqlc.arg(policy_subject_id)::uuid,sqlc.arg(schedule_id)::uuid,
-        sqlc.arg(every_seconds)::integer,sqlc.arg(expect_table)::text,sqlc.arg(next_due_at)::timestamptz,sqlc.arg(next_due_at)::timestamptz
+        sqlc.arg(every_seconds)::integer,sqlc.arg(expect_table)::text,sqlc.narg(check_definitions)::jsonb,sqlc.arg(next_due_at)::timestamptz,sqlc.arg(next_due_at)::timestamptz,
+        sqlc.arg(next_due_at)::timestamptz - make_interval(secs => sqlc.arg(every_seconds)::integer)
     FROM source
     ON CONFLICT (source_database_id) DO UPDATE SET
         account_id=excluded.account_id, org_id=excluded.org_id, policy_subject_id=excluded.policy_subject_id,
         schedule_id=excluded.schedule_id, every_seconds=excluded.every_seconds, expect_table=excluded.expect_table,
-        next_due_at=excluded.next_due_at, retry_at=excluded.retry_at, code='', next_action='',
+        check_definitions=COALESCE(excluded.check_definitions, CASE
+            WHEN existing.account_id=excluded.account_id AND existing.org_id IS NOT DISTINCT FROM excluded.org_id
+            THEN existing.check_definitions END),
+        next_due_at=excluded.next_due_at, retry_at=excluded.retry_at, revision_started_at=excluded.revision_started_at, code='', next_action='',
         last_run_id=CASE WHEN existing.account_id=excluded.account_id AND existing.org_id IS NOT DISTINCT FROM excluded.org_id
-            THEN existing.last_run_id END
-    WHERE (existing.account_id, existing.org_id, existing.policy_subject_id, existing.every_seconds, existing.expect_table)
-        IS DISTINCT FROM (excluded.account_id, excluded.org_id, excluded.policy_subject_id, excluded.every_seconds, excluded.expect_table)
+            AND existing.check_definitions IS NULL AND excluded.check_definitions IS NULL
+            THEN existing.last_run_id END,
+        checked_run_id=NULL
+    WHERE NOT sqlc.arg(create_only)::boolean
+        AND (existing.account_id, existing.org_id, existing.policy_subject_id, existing.every_seconds, existing.expect_table, existing.check_definitions)
+        IS DISTINCT FROM (excluded.account_id, excluded.org_id, excluded.policy_subject_id, excluded.every_seconds, excluded.expect_table,
+            COALESCE(excluded.check_definitions, existing.check_definitions))
+    RETURNING 1
 )
-SELECT EXISTS (SELECT 1 FROM source)::boolean AS admitted;
+SELECT (CASE
+    WHEN NOT EXISTS (SELECT 1 FROM source) THEN 'source_unavailable'
+    WHEN sqlc.arg(create_only)::boolean AND NOT EXISTS (SELECT 1 FROM saved) THEN 'already_configured'
+    ELSE 'accepted'
+END)::text AS outcome;
+
+-- name: UpdateManagedPostgresRestoreDrillSchedule :one
+WITH source AS MATERIALIZED (
+    SELECT d.id, d.account_id, d.org_id FROM managed_postgres_databases d
+    WHERE d.id=sqlc.arg(source_database_id) AND d.account_id=sqlc.arg(account_id)
+      AND d.org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid
+      AND d.state NOT IN ('deleting','deleted')
+    FOR SHARE OF d
+)
+UPDATE managed_postgres_restore_drill_schedules s
+SET policy_subject_id=sqlc.arg(policy_subject_id)::uuid,
+    schedule_id=sqlc.arg(new_revision)::uuid, every_seconds=sqlc.arg(every_seconds)::integer,
+    check_definitions=CASE WHEN sqlc.arg(clear_checks)::boolean THEN NULL ELSE COALESCE(sqlc.narg(check_definitions)::jsonb, s.check_definitions) END,
+    next_due_at=sqlc.arg(next_due_at)::timestamptz, retry_at=sqlc.arg(next_due_at)::timestamptz,
+    revision_started_at=sqlc.arg(revision_started_at)::timestamptz, code='', next_action='',
+    last_run_id=CASE WHEN s.check_definitions IS NULL AND sqlc.narg(check_definitions)::jsonb IS NULL THEN s.last_run_id END,
+    checked_run_id=NULL
+FROM source
+WHERE s.source_database_id=source.id AND s.account_id=source.account_id
+  AND s.org_id IS NOT DISTINCT FROM source.org_id
+  AND s.schedule_id=sqlc.arg(expected_revision)::uuid
+RETURNING s.*;
 
 -- name: DeleteManagedPostgresRestoreDrillSchedule :exec
 DELETE FROM managed_postgres_restore_drill_schedules
@@ -25134,13 +25169,22 @@ WHERE s.retry_at <= sqlc.arg(as_of) ORDER BY s.retry_at, s.source_database_id LI
 UPDATE managed_postgres_restore_drill_schedules
 SET retry_at=sqlc.arg(new_retry_at), code=sqlc.arg(code), next_action=sqlc.arg(next_action)
 WHERE source_database_id=sqlc.arg(source_database_id) AND schedule_id=sqlc.arg(schedule_id)
-  AND next_due_at=sqlc.arg(expected_due_at) AND retry_at=sqlc.arg(expected_retry_at);
+  AND next_due_at=sqlc.arg(expected_due_at) AND retry_at=sqlc.arg(expected_retry_at)
+  AND last_run_id IS NOT DISTINCT FROM sqlc.narg(expected_last_run_id)::uuid;
 
 -- name: AdvanceManagedPostgresRestoreDrillSchedule :execrows
 UPDATE managed_postgres_restore_drill_schedules
-SET next_due_at=sqlc.arg(new_due_at), retry_at=sqlc.arg(new_due_at), last_run_id=sqlc.arg(last_run_id), code='', next_action=''
+SET next_due_at=sqlc.arg(new_due_at), retry_at=sqlc.arg(new_due_at), last_run_id=sqlc.arg(last_run_id),
+    checked_run_id=CASE WHEN check_definitions IS NOT NULL THEN sqlc.arg(last_run_id)::uuid END, code='', next_action=''
 WHERE source_database_id=sqlc.arg(source_database_id) AND schedule_id=sqlc.arg(schedule_id)
   AND next_due_at=sqlc.arg(expected_due_at) AND retry_at=sqlc.arg(expected_retry_at);
+
+-- name: RecordManagedPostgresRestoreDrillScheduleRunNow :execrows
+UPDATE managed_postgres_restore_drill_schedules
+SET last_run_id=sqlc.arg(run_id), checked_run_id=CASE WHEN check_definitions IS NOT NULL THEN sqlc.arg(run_id)::uuid END,
+    code='', next_action=''
+WHERE source_database_id=sqlc.arg(source_database_id) AND schedule_id=sqlc.arg(schedule_id)
+  AND account_id=sqlc.arg(account_id) AND org_id=sqlc.arg(org_id);
 
 -- name: ManagedPostgresSourceHasOutstandingRestoreDrill :one
 SELECT EXISTS (SELECT 1 FROM managed_postgres_restore_drills WHERE source_database_id=$1 AND step<>'complete');
@@ -25179,7 +25223,7 @@ RETURNING r.*;
 -- name: SaveManagedPostgresRestoreDrill :execrows
 UPDATE managed_postgres_restore_drills
 SET status=sqlc.arg(status),step=sqlc.arg(step),code=sqlc.arg(code),
-    checked_at=sqlc.narg(checked_at),cleaned_at=sqlc.narg(cleaned_at),
+    checked_at=sqlc.narg(checked_at),cleaned_at=sqlc.narg(cleaned_at),row_check_state=sqlc.narg(row_check_state)::jsonb,
     retry_at=CASE WHEN sqlc.arg(deferred)::boolean THEN statement_timestamp()+interval '15 seconds' ELSE statement_timestamp() END,
     lease_token=NULL,lease_until=NULL
 WHERE source_database_id=sqlc.arg(source_database_id) AND run_id=sqlc.arg(run_id)
@@ -25210,6 +25254,35 @@ JOIN managed_postgres_restore_drills r ON r.source_database_id=d.id AND r.run_id
 WHERE d.id=ANY(sqlc.arg(source_database_ids)::uuid[])
   AND (sqlc.narg(account_id)::uuid IS NULL OR d.account_id=sqlc.narg(account_id))
   AND (sqlc.narg(org_id)::uuid IS NULL OR d.org_id=sqlc.narg(org_id));
+
+-- name: ReadManagedPostgresScheduledRestoreDrillSummary :many
+WITH current_schedule AS (
+    SELECT d.id, d.account_id, d.org_id, d.backend_id, d.backend_fingerprint,
+        COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id) AS resource_id,
+        s.schedule_id, CASE WHEN s.last_run_id=s.checked_run_id THEN s.checked_run_id END AS checked_run_id
+    FROM managed_postgres_databases d
+    JOIN managed_postgres_restore_drill_schedules s
+      ON s.source_database_id=d.id AND s.account_id=d.account_id AND s.org_id IS NOT DISTINCT FROM d.org_id
+    WHERE d.id=sqlc.arg(source_database_id) AND d.account_id=sqlc.arg(account_id) AND d.org_id=sqlc.arg(org_id)
+      AND d.state NOT IN ('deleting','deleted')
+      AND s.schedule_id=sqlc.arg(schedule_revision) AND s.check_definitions IS NOT NULL
+), candidates AS (
+    SELECT r.run_id,r.status,r.checked_at,s.checked_run_id
+    FROM current_schedule s
+    JOIN managed_postgres_restore_drills r ON r.source_database_id=s.id AND r.account_id=s.account_id AND r.org_id=s.org_id
+      AND r.source_backend_id=s.backend_id AND r.source_backend_fingerprint=s.backend_fingerprint AND r.source_resource_id=s.resource_id
+      AND r.schedule_revision=s.schedule_id
+    WHERE r.run_id=s.checked_run_id OR r.status='passed'
+)
+SELECT selected.kind::text AS kind, sqlc.embed(r)
+FROM (
+    SELECT 'attempt'::text AS kind,c.run_id FROM candidates c WHERE c.run_id=c.checked_run_id
+    UNION ALL
+    SELECT 'success'::text,pass.run_id FROM (
+        SELECT c.run_id FROM candidates c WHERE c.status='passed' ORDER BY c.checked_at DESC,c.run_id DESC LIMIT 1
+    ) pass
+) selected
+JOIN managed_postgres_restore_drills r ON r.source_database_id=sqlc.arg(source_database_id) AND r.run_id=selected.run_id;
 
 -- name: ListManagedPostgresRecoveryDrillSchedules :many
 SELECT sqlc.embed(s)
@@ -29400,6 +29473,42 @@ DELETE FROM route_probe_observations WHERE window_start < sqlc.arg(before);
 
 -- name: PruneRouteProbeRounds :exec
 DELETE FROM route_probe_rounds WHERE window_start < sqlc.arg(before);
+
+-- name: LockFirstGitReviewAccount :exec
+SELECT id FROM accounts WHERE id = $1 FOR NO KEY UPDATE;
+
+-- name: SaveFirstGitReview :exec
+INSERT INTO first_git_preview_reviews (account_id, attempt_id, operation_id, expires_at)
+VALUES ($1, $2, $3, $4);
+
+-- name: SubmitFirstGitReview :exec
+INSERT INTO first_git_preview_reviews (account_id, attempt_id, operation_id, expires_at, submitted)
+VALUES ($1, $2, $3, $4, true)
+ON CONFLICT (account_id, attempt_id) DO UPDATE SET submitted = true;
+
+-- name: TrimFirstGitReviews :exec
+-- Only unsubmitted reviews count toward the per-account cap: a review with a
+-- deployment behind it stays listed until it expires.
+DELETE FROM first_git_preview_reviews
+WHERE first_git_preview_reviews.account_id = sqlc.arg(account_id) AND (expires_at <= now() OR NOT submitted AND attempt_id IN (
+    SELECT older.attempt_id FROM first_git_preview_reviews older
+    WHERE older.account_id = sqlc.arg(account_id) AND NOT older.submitted
+    ORDER BY older.expires_at DESC, older.attempt_id DESC OFFSET sqlc.arg(keep_count)::int
+));
+
+-- name: ListFirstGitReviews :many
+-- The newest unsubmitted and newest submitted reviews are capped separately,
+-- so neither kind can push the other out of discovery.
+SELECT listed.operation_id FROM (
+    (SELECT r.operation_id, r.expires_at, r.attempt_id FROM first_git_preview_reviews r
+     WHERE r.account_id = sqlc.arg(account_id) AND r.expires_at > now() AND NOT r.submitted
+     ORDER BY r.expires_at DESC, r.attempt_id DESC LIMIT sqlc.arg(unsubmitted_count)::int)
+    UNION ALL
+    (SELECT r.operation_id, r.expires_at, r.attempt_id FROM first_git_preview_reviews r
+     WHERE r.account_id = sqlc.arg(account_id) AND r.expires_at > now() AND r.submitted
+     ORDER BY r.expires_at DESC, r.attempt_id DESC LIMIT sqlc.arg(submitted_count)::int)
+) listed
+ORDER BY listed.expires_at DESC, listed.attempt_id DESC;
 
 -- name: ReadDeploymentSubmission :one
 SELECT r.attempt_id, r.deployment_id::text AS deployment_id, r.accepted_at
@@ -33759,19 +33868,31 @@ WHERE app_id = sqlc.arg(app_id)::uuid AND attempt_id = sqlc.arg(attempt_id)
 
 -- name: SetManagedPostgresRecoveryAlertPolicy :exec
 INSERT INTO managed_postgres_recovery_alert_policies AS current
-    (source_database_id, account_id, org_id, max_age_seconds, blocked_after_seconds, enabled_at, evaluate_at, backup_grace_seconds)
+    (source_database_id, account_id, org_id, max_age_seconds, blocked_after_seconds, enabled_at, evaluate_at, backup_grace_seconds, scheduled_evaluate_at)
 SELECT d.id, d.account_id, d.org_id, sqlc.arg(max_age_seconds)::integer, sqlc.arg(blocked_after_seconds)::integer,
-    sqlc.arg(configured_at)::timestamptz, sqlc.arg(configured_at)::timestamptz, COALESCE(sqlc.narg(backup_grace_seconds)::integer, 0)
+    sqlc.arg(configured_at)::timestamptz,
+    CASE WHEN sqlc.narg(require_scheduled_checks)::boolean THEN 'infinity'::timestamptz ELSE sqlc.arg(configured_at)::timestamptz END,
+    COALESCE(sqlc.narg(backup_grace_seconds)::integer, 0),
+    CASE WHEN sqlc.narg(require_scheduled_checks)::boolean THEN sqlc.arg(configured_at)::timestamptz END
 FROM managed_postgres_databases d
 WHERE d.id=sqlc.arg(source_database_id) AND d.account_id=sqlc.arg(account_id)
     AND d.org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid AND d.state NOT IN ('deleting', 'deleted')
 FOR SHARE OF d
 ON CONFLICT (source_database_id) DO UPDATE SET
     account_id=excluded.account_id, org_id=excluded.org_id, max_age_seconds=excluded.max_age_seconds,
-    blocked_after_seconds=excluded.blocked_after_seconds, evaluate_at=excluded.evaluate_at,
+    blocked_after_seconds=excluded.blocked_after_seconds,
+    evaluate_at=CASE WHEN COALESCE(sqlc.narg(require_scheduled_checks)::boolean,
+            current.scheduled_evaluate_at IS NOT NULL
+            AND (current.account_id,current.org_id) IS NOT DISTINCT FROM (excluded.account_id,excluded.org_id))
+        THEN 'infinity'::timestamptz ELSE sqlc.arg(configured_at)::timestamptz END,
+    scheduled_evaluate_at=CASE WHEN COALESCE(sqlc.narg(require_scheduled_checks)::boolean,
+            current.scheduled_evaluate_at IS NOT NULL
+            AND (current.account_id,current.org_id) IS NOT DISTINCT FROM (excluded.account_id,excluded.org_id))
+        THEN sqlc.arg(configured_at)::timestamptz END,
     backup_grace_seconds=CASE WHEN (current.account_id,current.org_id) IS DISTINCT FROM (excluded.account_id,excluded.org_id)
         THEN excluded.backup_grace_seconds ELSE COALESCE(sqlc.narg(backup_grace_seconds)::integer, current.backup_grace_seconds) END,
     enabled_at=CASE WHEN (current.account_id,current.org_id) IS DISTINCT FROM (excluded.account_id,excluded.org_id)
+        OR (current.scheduled_evaluate_at IS NOT NULL) <> COALESCE(sqlc.narg(require_scheduled_checks)::boolean, current.scheduled_evaluate_at IS NOT NULL)
         THEN excluded.enabled_at ELSE current.enabled_at END,
     blocked_since=CASE WHEN (current.account_id,current.org_id) IS NOT DISTINCT FROM (excluded.account_id,excluded.org_id)
         THEN current.blocked_since END,
@@ -33781,7 +33902,8 @@ ON CONFLICT (source_database_id) DO UPDATE SET
         THEN current.blocked_due_at END
 WHERE (current.account_id,current.org_id,current.max_age_seconds,current.blocked_after_seconds)
     IS DISTINCT FROM (excluded.account_id,excluded.org_id,excluded.max_age_seconds,excluded.blocked_after_seconds)
-    OR current.backup_grace_seconds <> COALESCE(sqlc.narg(backup_grace_seconds)::integer, current.backup_grace_seconds);
+    OR current.backup_grace_seconds <> COALESCE(sqlc.narg(backup_grace_seconds)::integer, current.backup_grace_seconds)
+    OR (current.scheduled_evaluate_at IS NOT NULL) <> COALESCE(sqlc.narg(require_scheduled_checks)::boolean, current.scheduled_evaluate_at IS NOT NULL);
 
 -- name: DeleteManagedPostgresRecoveryAlertPolicy :exec
 DELETE FROM managed_postgres_recovery_alert_policies
@@ -33809,21 +33931,24 @@ ORDER BY a.source_database_id, (a.resolved_at IS NOT NULL), a.opened_at DESC, a.
 
 -- name: ClaimManagedPostgresRecoveryAlertPolicy :one
 SELECT * FROM managed_postgres_recovery_alert_policies
-WHERE evaluate_at<=sqlc.arg(as_of) ORDER BY evaluate_at, source_database_id LIMIT 1 FOR UPDATE SKIP LOCKED;
+WHERE LEAST(evaluate_at,scheduled_evaluate_at)<=sqlc.arg(as_of) ORDER BY LEAST(evaluate_at,scheduled_evaluate_at), source_database_id LIMIT 1 FOR UPDATE SKIP LOCKED;
 
 -- name: SaveManagedPostgresRecoveryAlertEvaluation :exec
 UPDATE managed_postgres_recovery_alert_policies
-SET evaluate_at=sqlc.arg(evaluate_at), blocked_since=sqlc.narg(blocked_since),
+SET evaluate_at=CASE WHEN scheduled_evaluate_at IS NULL THEN sqlc.arg(evaluate_at)::timestamptz ELSE evaluate_at END,
+    scheduled_evaluate_at=CASE WHEN scheduled_evaluate_at IS NOT NULL THEN sqlc.arg(evaluate_at)::timestamptz END,
+    blocked_since=sqlc.narg(blocked_since),
     blocked_schedule_id=sqlc.narg(blocked_schedule_id), blocked_due_at=sqlc.narg(blocked_due_at)
 WHERE source_database_id=sqlc.arg(source_database_id);
 
 -- name: OpenManagedPostgresRecoveryAlert :exec
 INSERT INTO managed_postgres_recovery_alerts
     (id,source_database_id,account_id,org_id,source_backend_id,source_backend_fingerprint,source_resource_id,
-     condition,code,next_action,run_id,last_success_at,opened_at,available_at,archive_id)
+     condition,code,next_action,run_id,last_success_at,opened_at,available_at,archive_id,scheduled_checks,schedule_revision,failed_check_names)
 VALUES (sqlc.arg(id),sqlc.arg(source_database_id),sqlc.arg(account_id),sqlc.narg(org_id),sqlc.arg(source_backend_id),
     sqlc.arg(source_backend_fingerprint),sqlc.arg(source_resource_id),sqlc.arg(condition),sqlc.arg(code),sqlc.arg(next_action),
-    sqlc.narg(run_id),sqlc.narg(last_success_at),sqlc.arg(opened_at),sqlc.arg(opened_at),sqlc.narg(archive_id))
+    sqlc.narg(run_id),sqlc.narg(last_success_at),sqlc.arg(opened_at),sqlc.arg(opened_at),sqlc.narg(archive_id),
+    sqlc.arg(scheduled_checks),sqlc.narg(schedule_revision)::uuid,sqlc.narg(failed_check_names)::text[])
 ON CONFLICT (source_database_id,account_id,org_id,condition) WHERE resolved_at IS NULL DO NOTHING;
 
 -- name: ResolveManagedPostgresRecoveryAlerts :exec
@@ -33832,6 +33957,17 @@ SET resolved_at=sqlc.arg(resolved_at), resolution=sqlc.arg(resolution)
 WHERE source_database_id=sqlc.arg(source_database_id) AND account_id=sqlc.arg(account_id)
     AND org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid AND resolved_at IS NULL
     AND (sqlc.narg(condition)::text IS NULL OR condition=sqlc.narg(condition));
+
+-- name: ResolveObsoleteManagedPostgresScheduledAlerts :exec
+UPDATE managed_postgres_recovery_alerts
+SET resolved_at=sqlc.arg(resolved_at), resolution='condition_cleared'
+WHERE source_database_id=sqlc.arg(source_database_id) AND account_id=sqlc.arg(account_id)
+    AND org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid AND resolved_at IS NULL
+    AND archive_id IS NULL AND (
+        scheduled_checks <> sqlc.arg(scheduled_checks)::boolean
+        OR (sqlc.arg(pin_revision)::boolean AND scheduled_checks
+            AND schedule_revision IS DISTINCT FROM sqlc.narg(schedule_revision)::uuid)
+    );
 
 -- name: ResolveReplacedManagedPostgresBackupAlerts :exec
 UPDATE managed_postgres_recovery_alerts
@@ -33868,6 +34004,9 @@ JOIN managed_postgres_databases d ON d.id=event.source_database_id AND d.account
     AND COALESCE(NULLIF(d.data_resource_id,''),d.provider_resource_id)=event.source_resource_id
 JOIN managed_postgres_recovery_alert_policies p ON p.source_database_id=d.id AND p.account_id=d.account_id
     AND p.org_id IS NOT DISTINCT FROM d.org_id
+LEFT JOIN managed_postgres_restore_drill_schedules schedule
+    ON schedule.source_database_id=d.id AND schedule.account_id=d.account_id
+    AND schedule.org_id IS NOT DISTINCT FROM d.org_id AND schedule.check_definitions IS NOT NULL
 JOIN orgs o ON o.id=d.org_id
 JOIN accounts a ON a.id=CASE WHEN o.personal_org THEN o.personal_owner_account_id ELSE (
     SELECT m.account_id FROM org_memberships m JOIN accounts eligible ON eligible.id = m.account_id
@@ -33877,7 +34016,9 @@ JOIN accounts a ON a.id=CASE WHEN o.personal_org THEN o.personal_owner_account_i
     ORDER BY m.joined_at, m.account_id LIMIT 1
 ) END
 WHERE event.id=sqlc.arg(id) AND event.lease_token=sqlc.arg(lease_token) AND event.resolved_at IS NULL
-    AND (event.archive_id IS NULL OR p.backup_grace_seconds > 0)
+    AND (event.archive_id IS NOT NULL AND p.backup_grace_seconds > 0
+        OR event.archive_id IS NULL AND event.scheduled_checks = (p.scheduled_evaluate_at IS NOT NULL)
+            AND (NOT event.scheduled_checks OR event.schedule_revision IS NOT DISTINCT FROM schedule.schedule_id))
     AND d.state NOT IN ('deleting','deleted') AND d.clone_resource_role='target'
     AND NOT o.deleted_pending AND o.deletion_requested_at IS NULL
     AND a.status IN ('active','past_due') AND a.deletion_requested_at IS NULL AND a.email_verified_at IS NOT NULL;

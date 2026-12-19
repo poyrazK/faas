@@ -57,6 +57,9 @@ var cliTreeVerbs = []string{
 
 // A path may end with a noun it lists or shows (`app instances`).
 var cliTreeReadNouns = []string{
+	// `mcp connection limits` and `mcp server uptime` (ADR-20261213183141,
+	// ADR-20261209184217) show an agent's limits and a sold server's uptime.
+	"limits", "uptime",
 	"instances", "requests", "tools", "prompts", "resources", "plan", "invoices", "spend-cap", "budget",
 	"streaming-cap", "wake-timeline", "trace", "runtime", "chaos", "items", "history", "health",
 	"policy", "actions", "activity", "alerts", "artifacts", "attempts", "backlog", "bundle",
@@ -229,6 +232,7 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"sandbox job rerun job --detach", "sandbox-jobs rerun job --detach"},
 		{"sandbox session checkout session owner/repo", "sandbox-sessions checkout session owner/repo"},
 		{"mcp server deploy", "mcp deploy"},
+		{"mcp connection limits --self --json", "mcp connections limits --self --json"},
 		{"mcp client call tool", "mcp call tool"},
 		{"mcp serve", "mcp serve"},
 		{"open dashboard", "dashboard"},

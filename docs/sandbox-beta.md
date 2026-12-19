@@ -52,9 +52,16 @@ Each package's README has a full example. Every client reads
 `GREGALE_API_KEY`.
 
 **Installing during the beta.** The packages are not on npm or PyPI yet.
-We send you each one as a package file, all at version `0.1.0-beta.1`
-(`0.1.0b1` for Python). The framework packages need the E2B client at the
-same version, so install them together in one command:
+Download them with the CLI, all at version `0.1.0-beta.1` (`0.1.0b1` for
+Python). The CLI checks each file's checksum:
+
+```sh
+gregale sandbox sdk list
+gregale sandbox sdk download --kind npm      # or --kind python, or file names
+```
+
+The framework packages need the E2B client at the same version, so
+install them together in one command:
 
 ```sh
 npm install ./gregale-sandbox-e2b-0.1.0-beta.1.tgz ./gregale-mastra-sandbox-0.1.0-beta.1.tgz
