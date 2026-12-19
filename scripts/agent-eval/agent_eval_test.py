@@ -589,6 +589,46 @@ class BrowserTaskTests(unittest.TestCase):
         self.assertEqual({t["id"] for t in shipped}, {"browser-extract-price", "browser-place-order"})
 
 
+class BrowserRunTests(unittest.TestCase):
+    class Cli:
+        """A gregale that answers sandbox and deploy commands from a script."""
+
+        def __init__(self, sessions):
+            self.sessions, self.calls, self.seen_site = sessions, [], None
+
+        def cli(self, *args, cwd=None, timeout=900):
+            self.calls.append(args)
+            out, code = "", 0
+            if args[:3] == ("sandbox", "session", "list"):
+                out = "\n".join(json.dumps(row) for row in self.sessions)
+            elif args[:3] == ("sandbox", "session", "delete"):
+                code = 1 if args[3] == "stuck" else 0
+            elif args[0] == "init":
+                site = Path(args[args.index("--path") + 1])
+                site.mkdir(parents=True)
+                self.seen_site = site
+            return subprocess.CompletedProcess(args, code, out, "")
+
+        def get(self, path):
+            return {"slug": "eval-x", "url": "https://eval-x.example.dev/"}
+
+    def test_close_sandboxes_closes_only_the_runs_open_sessions(self):
+        before = {"old": True}
+        g = self.Cli([{"id": "old", "state": "running"}, {"id": "mine", "state": "running"}, {"id": "stuck", "state": "running"},
+                      {"id": "closed-one", "state": "closed", "closed_at": "x"}, {"id": "someone-elses", "state": "running"}])
+        left = ev.close_sandboxes(g, before, "browser navigate --sandbox mine; sandbox exec stuck; closed-one")
+        deleted = [c[3] for c in g.calls if c[:3] == ("sandbox", "session", "delete")]
+        self.assertEqual(sorted(deleted), ["mine", "stuck"])
+        self.assertEqual(left, ["sandbox:stuck"])
+
+    def test_site_source_is_gone_before_the_agent_starts(self):
+        g = self.Cli([])
+        url = ev.deploy_browser_site(g, "eval-x", "seed")
+        self.assertEqual(url, "https://eval-x.example.dev")
+        self.assertIsNotNone(g.seen_site)
+        self.assertFalse(g.seen_site.exists(), "the site source, which holds the seed, outlived the deploy")
+
+
 class DatabaseTaskTests(unittest.TestCase):
     def test_fixture_tasks_validate(self):
         base = {"id": "db-x", "title": "x", "checks": [{"kind": "notes_db"}], "budget_usd": 1, "timeout_s": 60}

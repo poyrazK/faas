@@ -1106,8 +1106,21 @@ def browser_fixture(task: dict, values: dict, site_url: str) -> dict:
     return {**task, "prompt": prompt, "checks": checks}
 
 
-def deploy_browser_site(gregale: "Gregale", site: Path, slug: str, seed: str) -> str:
-    """Deploy the run's site as a public app; returns its URL."""
+def deploy_browser_site(gregale: "Gregale", slug: str, seed: str) -> str:
+    """Deploy the run's site as a public app; returns its URL.
+
+    The site's source holds the run's seed, from which every answer follows,
+    so it is built outside the run directory and gone before the agent
+    starts: an agent that found it could compute the answer without a
+    browser."""
+    build = Path(tempfile.mkdtemp(prefix="gregale-eval-site-"))
+    try:
+        return _deploy_browser_site(gregale, build / "site", slug, seed)
+    finally:
+        shutil.rmtree(build, ignore_errors=True)
+
+
+def _deploy_browser_site(gregale: "Gregale", site: Path, slug: str, seed: str) -> str:
     init = gregale.cli("init", "--template", "hello-node", "--path", str(site), "--name", slug)
     if init.returncode != 0:
         raise EvalError(f"browser site init failed: {init.stderr[-300:]}")
@@ -1320,6 +1333,44 @@ def _database_created_at(gregale: Gregale) -> dict[str, datetime]:
 
 def _utc(timestamp: str) -> datetime:
     return datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+
+
+# A session in one of these holds nothing: no VM, nothing billed.
+SANDBOX_ENDED_STATES = ("closed", "expired", "failed")
+
+
+def sandbox_sessions(gregale: Gregale) -> dict:
+    """The account's newest sandbox sessions: id -> whether still open."""
+    done = gregale.cli("sandbox", "session", "list", timeout=120)
+    if done.returncode != 0:
+        raise EvalError(f"sandbox session list exit {done.returncode}: {done.stderr[-300:]}")
+    sessions = {}
+    for line in done.stdout.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("id"):
+            sessions[row["id"]] = row.get("state") not in SANDBOX_ENDED_STATES and not row.get("closed_at")
+    return sessions
+
+
+def close_sandboxes(gregale: Gregale, before: dict, evidence: str) -> list[str]:
+    """Close the sandbox sessions the run opened and left open; returns those
+    it could not. A session is the run's when it is new since the run began
+    and the agent named it in its own commands or tool inputs: the browser
+    tasks have the agent open sessions, which bill until they idle out."""
+    try:
+        after = sandbox_sessions(gregale)
+    except (EvalError, OSError, subprocess.TimeoutExpired) as error:
+        return [f"sandboxes: {error}"]
+    left = []
+    for sandbox_id, still_open in after.items():
+        if sandbox_id in before or not still_open or sandbox_id not in evidence:
+            continue
+        if gregale.cli("sandbox", "session", "delete", sandbox_id, timeout=300).returncode != 0:
+            left.append(f"sandbox:{sandbox_id}")
+    return left
 
 
 def cleanup(gregale: Gregale, created: dict, slug: str | None, started_at: str) -> list[str]:
@@ -1575,12 +1626,17 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
         record["cli_sha256"] = None
     created: dict = {kind: [] for kind in RESOURCE_KINDS}
     before, evidence = None, ""
+    sandboxes_before = None
     cleanup_allowed = False
     try:
         before = gregale.inventory()
         if slug and slug in before.get("apps", set()):
             raise EvalError("evaluation app name already exists; refusing to update an existing app")
         cleanup_allowed = True
+        try:
+            sandboxes_before = sandbox_sessions(gregale)
+        except (EvalError, OSError, subprocess.TimeoutExpired):
+            sandboxes_before = None  # sessions left open are not closed for it
         if task.get("repo"):
             checkout(task["repo"]["url"], task["repo"]["commit"], project)
         elif browser:
@@ -1588,9 +1644,10 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
             # app (slug), so cleanup deletes it.
             project.mkdir(parents=True)
             values = browser_site.run_values()
-            site_url = deploy_browser_site(gregale, run_dir / "site", slug, values["seed"])
+            expects_code = "{code}" in json.dumps(task["checks"])
+            site_url = deploy_browser_site(gregale, slug, values["seed"])
             task = browser_fixture(task, values, site_url)
-            record.update(site_url=site_url, value=values["code"] if "{code}" in json.dumps(task["checks"]) else values["price"])
+            record.update(site_url=site_url, value=values["code"] if expects_code else values["price"])
         elif task.get("fixture"):
             task = with_fixture(task, write_fixture(task["fixture"], project))
             record["value"] = next(c["value"] for c in task["checks"] if c["kind"] == "notes_db")
@@ -1679,6 +1736,8 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
                 record["left_behind"] = cleanup(gregale, doomed, doomed_slug, record["started_at"])
             except (OSError, ValueError, urllib.error.URLError) as error:
                 record["left_behind"] = [f"cleanup: {error}"]
+            if sandboxes_before is not None:
+                record["left_behind"] = (record.get("left_behind") or []) + close_sandboxes(gregale, sandboxes_before, evidence)
         if not options.keep_dirs:
             shutil.rmtree(run_dir, ignore_errors=True)
         else:
