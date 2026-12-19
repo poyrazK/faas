@@ -46,6 +46,7 @@ from .activity_actor_response import ActivityActorResponse
 from .activity_actor_response_type import ActivityActorResponseType
 from .activity_resource_response import ActivityResourceResponse
 from .add_org_owner_request import AddOrgOwnerRequest
+from .add_project_app_request import AddProjectAppRequest
 from .admit_data_api_shared_budget_body import AdmitDataAPISharedBudgetBody
 from .admit_data_api_shared_budget_body_version import AdmitDataAPISharedBudgetBodyVersion
 from .admit_data_api_shared_budget_response_200 import AdmitDataAPISharedBudgetResponse200
@@ -4621,6 +4622,7 @@ __all__ = (
     "ActivityActorResponseType",
     "ActivityResourceResponse",
     "AddOrgOwnerRequest",
+    "AddProjectAppRequest",
     "AdmitDataAPISharedBudgetBody",
     "AdmitDataAPISharedBudgetBodyVersion",
     "AdmitDataAPISharedBudgetResponse200",
