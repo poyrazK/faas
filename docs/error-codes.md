@@ -350,7 +350,7 @@ HTTP 409 Conflict · Automatic promotion is unavailable for this app
 
 HTTP 409 Conflict · Backup policy disabled
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `backup_schedule_first_run_wait_timeout`
 
@@ -358,7 +358,7 @@ HTTP 408 Request Timeout · PostgreSQL backup wait timed out
 
 Run the same check again to read the latest status or resume waiting.
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `bad_gateway`
 
@@ -3462,7 +3462,7 @@ See [Event-driven workloads](event-driven.md).
 
 HTTP 409 Conflict · Backup schedule review required
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `plan_static_egress_ip_not_allowed`
 
@@ -4198,7 +4198,7 @@ See [Authentication](auth.md), [Account and organization management](account.md)
 
 HTTP 409 Conflict · Backup schedule recovery already started
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `recovery_ci_dispatch_receipt_write_failed`
 
@@ -4676,7 +4676,7 @@ HTTP 409 Conflict · Review required; Plan changed
 
 HTTP 409 Conflict · Reviewed environment changed
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `rollback_artifacts_changed`
 
@@ -4892,7 +4892,7 @@ HTTP 503 Service Unavailable · Many operations send this code; the response's `
 
 HTTP 409 Conflict · Backup schedule review required
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `schedule_headroom_insufficient`
 
@@ -4922,7 +4922,7 @@ HTTP 404 Not Found · No persisted exclusion matches
 
 HTTP 409 Conflict · Backup schedule review required
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `secret_entry_unavailable`
 
