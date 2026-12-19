@@ -152778,8 +152778,18 @@ components:
           type: array
           items: { $ref: '#/components/schemas/ProjectEnvironmentCloneResourceResponse' }
         error_code: { type: string }
+        error_detail: { $ref: '#/components/schemas/ProjectEnvironmentCloneErrorDetail' }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    ProjectEnvironmentCloneErrorDetail:
+      description: Explains a named clone failure code; for a plan limit it carries the limit, the value reached and a docs link.
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+        limit: { type: integer }
+        observed: { type: integer }
+        docs_url: { type: string, format: uri }
     ProjectEnvironmentCloneResourceResponse:
       description: Progress and named blockers for an individual resource in a complete environment clone.
       type: object
