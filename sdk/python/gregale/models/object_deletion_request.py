@@ -20,6 +20,10 @@ class ObjectDeletionRequest:
     key: str
     version_id: str | Unset = UNSET
     """Omit for ordinary deletion; use null or an owned public version UUID for permanent deletion."""
+    expected_current_version_id: str | Unset = UNSET
+    """For marker creation on an enabled S3 bucket. Require this exact current public version or use absent to
+    require that the key has no current version (no history or a latest delete marker). Omit version_id when using
+    this precondition."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -28,6 +32,8 @@ class ObjectDeletionRequest:
         key = self.key
 
         version_id = self.version_id
+
+        expected_current_version_id = self.expected_current_version_id
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -39,6 +45,8 @@ class ObjectDeletionRequest:
         )
         if version_id is not UNSET:
             field_dict["version_id"] = version_id
+        if expected_current_version_id is not UNSET:
+            field_dict["expected_current_version_id"] = expected_current_version_id
 
         return field_dict
 
@@ -51,10 +59,13 @@ class ObjectDeletionRequest:
 
         version_id = d.pop("version_id", UNSET)
 
+        expected_current_version_id = d.pop("expected_current_version_id", UNSET)
+
         object_deletion_request = cls(
             id=id,
             key=key,
             version_id=version_id,
+            expected_current_version_id=expected_current_version_id,
         )
 
         object_deletion_request.additional_properties = d
