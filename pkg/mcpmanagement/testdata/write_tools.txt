@@ -32,6 +32,7 @@ gregale_apply_upload_deploy
 gregale_apply_workload_rollout
 gregale_auth_setup
 gregale_call_data_write_function
+gregale_call_sandbox_tool
 gregale_cancel_command_run
 gregale_cancel_job_run
 gregale_cancel_provision
@@ -73,6 +74,7 @@ gregale_probe_sandbox_provider
 gregale_promote_deployment
 gregale_propose_repair_patch
 gregale_publish_repair_draft
+gregale_publish_sandbox_tool
 gregale_publish_sandbox_volume
 gregale_recheck_production_release
 gregale_remove_sandbox_file
