@@ -175,6 +175,7 @@ func (s *MemoryStore) insertReservationLocked(ctx context.Context, database Data
 	s.databases[database.ID] = cloneDatabase(database)
 	s.billingSubjects[database.ID] = PolicySubject(ctx, database.AccountID)
 	s.names[databaseNameKey(database)] = database.ID
+	s.inheritCustomRolesLocked(database)
 	return cloneDatabase(database)
 }
 
