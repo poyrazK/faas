@@ -3,6 +3,7 @@
 package leakcheck
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -46,5 +47,40 @@ func TestChargeBytesAt(t *testing.T) {
 		if _, ok := got[id]; ok {
 			t.Errorf("%s reported %d, want it left out", id, got[id])
 		}
+	}
+}
+
+// TenantMemory must answer exactly what the two separate readings do.
+func TestTenantMemoryAtMatchesSeparateReadings(t *testing.T) {
+	root := t.TempDir()
+	for instance, files := range map[string]map[string]string{
+		"sandbox-both":     {"memory.current": "1048576\n", "memory.stat": "anon 4096\nshmem 0\nzswap 0\n"},
+		"sandbox-no-stat":  {"memory.current": "2097152\n"},
+		"sandbox-stat":     {"memory.stat": "anon 8192\n"},
+		"sandbox-neither":  {},
+		"faas-plain-scope": {"memory.current": "512\n", "memory.stat": "anon 512\n"},
+	} {
+		dir := filepath.Join(root, "faas-tenant-pro.slice", instance)
+		if instance == "faas-plain-scope" {
+			dir = filepath.Join(root, instance)
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	resident, charge := tenantMemoryAt(root)
+	if want := residentBytesAt(root); !maps.Equal(resident, want) {
+		t.Errorf("resident = %v, want %v", resident, want)
+	}
+	if want := chargeBytesAt(root); !maps.Equal(charge, want) {
+		t.Errorf("charge = %v, want %v", charge, want)
+	}
+	if len(resident) != 3 || len(charge) != 3 {
+		t.Errorf("resident %d, charge %d rows, want 3 each", len(resident), len(charge))
 	}
 }

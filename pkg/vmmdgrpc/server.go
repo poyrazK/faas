@@ -1710,7 +1710,8 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 	}
 	s.setCPUPressureReadings(resp, time.Now())
 
-	resident, ok := leakcheck.ResidentBytes()
+	// ADR-20261205174347 §4: charge is guest memory without host page cache.
+	resident, charge, ok := leakcheck.TenantMemory()
 	if !ok {
 		// Non-Linux host (dev). Unset rather than zero — DistinctValue
 		// semantics let dashboards distinguish "no data" from "0".
@@ -1722,8 +1723,6 @@ func (s *Server) Stats(ctx context.Context, _ *vmmdpb.StatsRequest) (*vmmdpb.Sta
 	flowTelemetry := s.flowTelemetry(ctx)
 	openConns := flowTelemetry.openConns
 	emitFlowSummarySpan(ctx, flowTelemetry.summaries)
-	// ADR-20261205174347 §4: guest memory without host page cache.
-	charge, _ := leakcheck.ChargeBytes()
 	resp.Instances = make([]*vmmdpb.InstanceStats, 0, len(resident))
 	for inst, b := range resident {
 		total += b

@@ -69,3 +69,33 @@ func readChargeBytes(path string) (int64, bool) {
 	}
 	return sum, true
 }
+
+// TenantMemory is ResidentBytes and ChargeBytes from one listing of the
+// tenant slice. vmmd's Stats handler answers schedd five times a second, and
+// listing the slice was the larger half of each of the two readings (a
+// quarter of vmmd's idle CPU on a production compute node, 2026-12-20).
+func TenantMemory() (resident, charge map[string]int64, ok bool) {
+	if runtime.GOOS != "linux" {
+		return nil, nil, false
+	}
+	resident, charge = tenantMemoryAt("/sys/fs/cgroup/faas.slice/faas-tenant.slice")
+	return resident, charge, true
+}
+
+func tenantMemoryAt(root string) (resident, charge map[string]int64) {
+	scopes := listTenantScopesAt(root)
+	resident = make(map[string]int64, len(scopes))
+	charge = make(map[string]int64, len(scopes))
+	for _, scope := range scopes {
+		name := filepath.Base(scope)
+		// A scope listed but unreadable is being destroyed: left out, as
+		// in residentBytesAt and chargeBytesAt.
+		if b, err := readCgroupInt(filepath.Join(scope, "memory.current")); err == nil {
+			resident[name] = b
+		}
+		if b, ok := readChargeBytes(filepath.Join(scope, "memory.stat")); ok {
+			charge[name] = b
+		}
+	}
+	return resident, charge
+}
