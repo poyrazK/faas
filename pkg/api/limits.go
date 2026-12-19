@@ -23733,12 +23733,12 @@ const PlatformTenantUserRetention = 90 * 24 * time.Hour
 const (
 	// The Free BYOK pilot: total spend in millicents, calls, lifetime, and
 	// the request policy of the integration it provisions.
-	AIDevelopmentPilotBudget        int64 = 10_000
-	AIDevelopmentPilotCalls               = 10
-	AIDevelopmentPilotHours               = 24
-	AIDevelopmentPilotRatePerSecond       = 1
-	AIDevelopmentPilotBurst               = 2
-	AIDevelopmentPilotMaxInFlight         = 2
+	AIDevelopmentPilotBudget        = 10_000
+	AIDevelopmentPilotCalls         = 10
+	AIDevelopmentPilotHours         = 24
+	AIDevelopmentPilotRatePerSecond = 1
+	AIDevelopmentPilotBurst         = 2
+	AIDevelopmentPilotMaxInFlight   = 2
 	// Live development credentials per app, and calls per credential.
 	AIDevelopmentMaxTokens        = 20
 	AIDevelopmentMaxCallsPerToken = 1000

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/onebox-faas/faas/internal/localfile"
 	"io"
 	"os"
 	"strings"
@@ -16,11 +17,11 @@ import (
 )
 
 func read(path string, max int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := localfile.OpenRegular(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil || int64(len(b)) > max {
 		return nil, errors.New("invalid or oversized input")

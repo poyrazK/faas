@@ -143,7 +143,7 @@ func Verify(token string, policy Policy, p Pins, now time.Time, maxAge time.Dura
 	switch {
 	case e.Finished.After(now) || now.Sub(e.Finished) > maxAge:
 		return Evidence{}, ErrExpired
-	case !policy.Digests.valid() || e.Digests != policy.Digests:
+	case !policy.valid() || e.Digests != policy.Digests:
 		return Evidence{}, ErrSuite
 	case e.Account != p.Account || e.App != p.App || e.Task != p.Task || e.Success != p.Success:
 		return Evidence{}, ErrScope

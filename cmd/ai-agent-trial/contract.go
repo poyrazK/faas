@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/onebox-faas/faas/internal/localfile"
 	"io"
-	"os"
 	"slices"
 	"strings"
 
@@ -14,11 +14,11 @@ import (
 )
 
 func loadSuite(path string, s *agenttrial.Suite) error {
-	file, err := os.Open(path)
+	file, err := localfile.OpenRegular(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(file, 4097))
 	if err != nil || len(raw) > 4096 {
 		return errors.New("invalid suite")
@@ -36,11 +36,11 @@ func loadSuite(path string, s *agenttrial.Suite) error {
 // Deliberately narrow. Reordering required fields is fine. New constraints,
 // different types or extra parameters require a review of the simulator.
 func checkContract(path string) error {
-	file, err := os.Open(path)
+	file, err := localfile.OpenRegular(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	contract, err := mcphosting.ReadContract(file)
 	if err != nil {
 		return errors.New("invalid MCP snapshot")

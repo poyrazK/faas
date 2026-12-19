@@ -2,6 +2,7 @@ package aitasks
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -142,7 +143,7 @@ func TestPlanSimulation(t *testing.T) {
 	history[0].Uncertain = false
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := simulate(ctx, p, 5000, history); err != context.Canceled {
+	if _, err := simulate(ctx, p, 5000, history); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	history = history[:99]

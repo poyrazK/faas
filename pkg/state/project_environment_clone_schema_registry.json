@@ -16558,6 +16558,7 @@
       "config",
       "control_revision",
       "decided_at",
+      "enrolled",
       "id",
       "prompt_name",
       "reason",

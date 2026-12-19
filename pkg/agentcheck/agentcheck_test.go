@@ -3,6 +3,7 @@ package agentcheck
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -61,7 +62,7 @@ func TestReplay(t *testing.T) {
 		t.Fatal("missing case")
 	}
 	tr[1].ID = tr[0].ID
-	if _, err := Replay(suite, tr); err != ErrInvalid {
+	if _, err := Replay(suite, tr); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
 }
@@ -100,11 +101,11 @@ func TestSignedRehearsal(t *testing.T) {
 	} {
 		p := pins
 		tc.change(&p)
-		if _, err := Verify(token, policy, p, now, LaunchAge); err != tc.want {
+		if _, err := Verify(token, policy, p, now, LaunchAge); !errors.Is(err, tc.want) {
 			t.Fatal(tc.want, err)
 		}
 	}
-	if _, err := Verify(token, policy, pins, now.Add(25*time.Hour), LaunchAge); err != ErrExpired {
+	if _, err := Verify(token, policy, pins, now.Add(25*time.Hour), LaunchAge); !errors.Is(err, ErrExpired) {
 		t.Fatal(err)
 	}
 	if _, err := Verify(token+"A", policy, pins, now, LaunchAge); err == nil {
