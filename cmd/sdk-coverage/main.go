@@ -816,6 +816,13 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/apps/{slug}/replay-comparisons/{comparison}/draft/verification":                          "VerifyProductionReplayDraft",
 	// Secret groups (ADR-20261130214124): one client method serves the
 	// personal and organization routes; org selects the owner.
+	"GET /v1/secret-syncs":                                                      "ListSecretSyncs",
+	"POST /v1/secret-syncs":                                                     "CreateSecretSync",
+	"GET /v1/secret-syncs/{id}":                                                 "GetSecretSync",
+	"DELETE /v1/secret-syncs/{id}":                                              "DeleteSecretSync",
+	"POST /v1/secret-syncs/{id}/run":                                            "RunSecretSync",
+	"PUT /v1/secret-syncs/{id}/token":                                           "SetSecretSyncToken",
+	"POST /v1/secret-syncs/{id}/detach":                                         "DetachSecretSyncKey",
 	"GET /v1/secret-groups":                                                     "ListSecretGroups",
 	"POST /v1/secret-groups":                                                    "CreateSecretGroup",
 	"GET /v1/secret-groups/{name}":                                              "GetSecretGroup",

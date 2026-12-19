@@ -71837,8 +71837,8 @@ paths:
       operationId: listSecretSyncs
       summary: List your secret syncs.
       description: |
-        Ongoing syncs from a provider (Doppler) into an app's secrets
-        (ADR-20261218082208). Tokens and values are never returned.
+        Ongoing syncs from a provider (Doppler) into an app's secrets.
+        Tokens and values are never returned.
       responses:
         '200':
           description: The syncs.

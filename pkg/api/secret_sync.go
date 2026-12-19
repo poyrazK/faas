@@ -3,8 +3,10 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -197,4 +199,50 @@ type SecretSyncResponse struct {
 // SecretSyncsResponse lists an owner's syncs.
 type SecretSyncsResponse struct {
 	Syncs []SecretSync `json:"syncs"`
+}
+
+// SecretSyncsPath is the collection route of secret syncs.
+const SecretSyncsPath = "/v1/secret-syncs"
+
+func secretSyncPath(id string) string { return SecretSyncsPath + "/" + url.PathEscape(id) }
+
+// CreateSecretSync creates a sync, or with req.DryRun returns its plan.
+func (c *Client) CreateSecretSync(ctx context.Context, req CreateSecretSyncRequest) (SecretSyncResponse, error) {
+	var out SecretSyncResponse
+	return out, c.do(ctx, http.MethodPost, SecretSyncsPath, req, &out)
+}
+
+// ListSecretSyncs lists the account's syncs.
+func (c *Client) ListSecretSyncs(ctx context.Context) (SecretSyncsResponse, error) {
+	var out SecretSyncsResponse
+	return out, c.do(ctx, http.MethodGet, SecretSyncsPath, nil, &out)
+}
+
+// GetSecretSync reads one sync.
+func (c *Client) GetSecretSync(ctx context.Context, id string) (SecretSyncResponse, error) {
+	var out SecretSyncResponse
+	return out, c.do(ctx, http.MethodGet, secretSyncPath(id), nil, &out)
+}
+
+// DeleteSecretSync deletes a sync; its keys stay as ordinary secrets.
+func (c *Client) DeleteSecretSync(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, secretSyncPath(id), nil, nil)
+}
+
+// RunSecretSync runs a sync now.
+func (c *Client) RunSecretSync(ctx context.Context, id string, req RunSecretSyncRequest) (SecretSyncResponse, error) {
+	var out SecretSyncResponse
+	return out, c.do(ctx, http.MethodPost, secretSyncPath(id)+"/run", req, &out)
+}
+
+// SetSecretSyncToken replaces a sync's provider token.
+func (c *Client) SetSecretSyncToken(ctx context.Context, id, token string) (SecretSyncResponse, error) {
+	var out SecretSyncResponse
+	return out, c.do(ctx, http.MethodPut, secretSyncPath(id)+"/token", SetSecretSyncTokenRequest{Token: token}, &out)
+}
+
+// DetachSecretSyncKey stops a sync from managing one key.
+func (c *Client) DetachSecretSyncKey(ctx context.Context, id, key string) (SecretSyncResponse, error) {
+	var out SecretSyncResponse
+	return out, c.do(ctx, http.MethodPost, secretSyncPath(id)+"/detach", DetachSecretSyncKeyRequest{Key: key}, &out)
 }
