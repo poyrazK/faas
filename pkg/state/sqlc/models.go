@@ -15399,23 +15399,26 @@ type PlatformTenantOverdueHold struct {
 
 // Reusable platform tenant price and request-budget bundle; assigning one creates the tenant's rate card and sets its budget (ADR-1307).
 type PlatformTenantPlan struct {
-	ID                        pgtype.UUID
-	AccountID                 pgtype.UUID
-	Name                      string
-	Currency                  string
-	PriceMillicentsPerUnit    int64
-	IncludedUnitsPerMonth     int64
-	Tiers                     []byte
-	RouteWeights              []byte
-	MaxRequestsPerMinute      pgtype.Int8
-	MaxRequestsPerDay         pgtype.Int8
-	CreatedAt                 pgtype.Timestamptz
-	UpdatedAt                 pgtype.Timestamptz
-	TierMode                  string
-	Unit                      string
-	BaseFeeMillicentsPerMonth int64
-	MinimumMillicentsPerMonth int64
-	ProrateMonthlyFees        bool
+	ID                                 pgtype.UUID
+	AccountID                          pgtype.UUID
+	Name                               string
+	Currency                           string
+	PriceMillicentsPerUnit             int64
+	IncludedUnitsPerMonth              int64
+	Tiers                              []byte
+	RouteWeights                       []byte
+	MaxRequestsPerMinute               pgtype.Int8
+	MaxRequestsPerDay                  pgtype.Int8
+	CreatedAt                          pgtype.Timestamptz
+	UpdatedAt                          pgtype.Timestamptz
+	TierMode                           string
+	Unit                               string
+	BaseFeeMillicentsPerMonth          int64
+	MinimumMillicentsPerMonth          int64
+	ProrateMonthlyFees                 bool
+	AiCustomerDailyTokenLimit          pgtype.Int8
+	AiCustomerDailyCostLimitMillicents pgtype.Int8
+	AiMarkupBasisPoints                pgtype.Int8
 }
 
 type PlatformTenantPlanAssignment struct {
