@@ -13660,9 +13660,9 @@ var (
 	SandboxToolGrantDaysDefault    = 30
 	SandboxToolGrantDaysMax        = 365
 	// SandboxToolMCPListedMax bounds the sandbox tools the management MCP
-	// lists under their own names (ADR-20261218142233 §7): the newest
-	// first, own tools before granted ones. Others are still called
-	// through gregale_call_sandbox_tool.
+	// lists under their own names (ADR-20261218142233 §7), own tools
+	// before granted ones. Others are still called through
+	// gregale_call_sandbox_tool.
 	SandboxToolMCPListedMax = 50
 	// SandboxNamedVolumesMax bounds an account's named volumes and
 	// SandboxVolumeAttachMax the named volumes one session attaches

@@ -120,7 +120,7 @@ The previous release never writes the new columns, so it runs beside this one.
 
 1. Publish: checks, pipeline, disk-only starts, `GET`/`DELETE`, CLI `gregale sandbox tool publish|list|get|delete`. Dark behind `FAAS_SANDBOX_TOOLS`.
 2. Calls: API, CLI, receipts, output files (built, see below).
-3. Grants (3a, built, see below); MCP toolset and dynamic `tools/list` (3b).
+3. Grants (3a) and the MCP toolset with tools listed by their own names (3b), built, see below.
 4. Checkpoint cache warming and the start metric.
 5. Price and listing through MCP seller billing.
 
@@ -190,3 +190,11 @@ Known gaps in slice 3a:
 - **Existence of an email.** A grant to an unknown email answers 404, so an owner on a paid plan can tell whether an email has an account. A pending grant by email, matched when the account signs up, would close it.
 - **Grantee-side caps.** A grantee's calls count only against the owner's caps and the grant's daily cap, not against any cap of the grantee's own.
 
+
+## As built (slice 3b, MCP)
+
+- **Toolset.** The management MCP gains the opt-in toolset `sandbox-tools` (`--tools sandbox-tools`), gated on the `sandbox-tools` capability under `agents`: `gregale_list_sandbox_tools` (own tools and granted ones), `gregale_describe_sandbox_tool`, `gregale_get_sandbox_tool_call`, and, on a connection that may write to sandboxes, `gregale_publish_sandbox_tool` and `gregale_call_sandbox_tool`. This renames §7's `sandbox_tool_*` to the server's `gregale_<verb>_<noun>` convention; search is the list, since an account's tools are few.
+- **Own names.** On a connection that names the `sandbox-tools` toolset (not through `all`, so other connections make no extra API call on `tools/list`) and may call tools, every tool the account may call with a ready version is also listed under its own name (`NAME`, or `OWNER.NAME` for a granted tool), its description and input schema those of the newest ready version (for a granted tool, the newest its grant covers). Calling that name is a call of `gregale_call_sandbox_tool` with the arguments as the input, with the same authorization, audit and error results. `tools/list` re-reads the set at most once a minute (and at once after a publish through MCP); adding or removing a tool sends `notifications/tools/list_changed`. At most `SandboxToolMCPListedMax` (50) are listed, own tools first; a name a Gregale tool already has is not listed. These tools are never deferred by the 128-tool catalog cap.
+- **Results.** A call waits up to 55 s. A succeeded call answers its output object, a failed one an error result whose code is `sandbox_<error code>` (`sandbox_tool_error` for the command's own failure) with the exit code and stderr tail, and a longer call `done: false` with the call ID to read with `gregale_get_sandbox_tool_call`.
+
+Known gaps in slice 3b: the own-name listing is per connection and refreshed on `tools/list`, so a client that never lists again does not see a tool published elsewhere until it reconnects or lists; grants and revocations are CLI and API only.

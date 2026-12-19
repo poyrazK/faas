@@ -4,7 +4,8 @@ package mcpmanagement
 // versioned tool other agents call. The sandbox-tools toolset publishes,
 // lists, describes and calls them; every tool the account may call is also
 // listed under its own name (TOOL, or OWNER.TOOL for one granted to it)
-// with its input schema, and calling that name calls the tool. The listing
+// with its input schema, and calling that name calls the tool, on a
+// connection that names the toolset (not through all). The listing
 // is re-read on tools/list at most once a sandboxToolListRefresh, and a
 // change sends notifications/tools/list_changed.
 
@@ -14,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -298,12 +300,27 @@ func (l *sandboxToolList) has(name string) bool {
 func (m *management) sandboxToolListMiddleware(s *mcp.Server) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-			if method == "tools/list" {
+			if method == "tools/list" && m.sandboxToolsSelected(ctx) {
 				m.refreshSandboxToolList(ctx, s)
 			}
 			return next(ctx, method, req)
 		}
 	}
+}
+
+// sandboxToolsSelected reports a connection that names the sandbox-tools
+// toolset itself, not through all: only it lists tools by their own names,
+// so other connections make no API call on tools/list. An agent key
+// selects its toolsets per request.
+func (m *management) sandboxToolsSelected(ctx context.Context) bool {
+	if !m.toolListedForContext(ctx, callSandboxToolTool) {
+		return false
+	}
+	sets := m.opts.Toolsets
+	if m.opts.agentKeyToolsetSelection {
+		sets, _ = ctx.Value(agentKeyToolsetsContextKey{}).([]string)
+	}
+	return slices.Contains(sets, ToolsetSandboxTools)
 }
 
 // refreshSandboxToolList re-reads the callable sandbox tools once per
