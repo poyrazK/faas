@@ -72,3 +72,43 @@ Data first: the migration adds the column, triggers and backfill (expand).
 apid N-1 ignores the column and keeps checking the minter's membership, so
 during the window a departed minter's key is refused by old apids and
 accepted by new ones. The CLI's `--role` needs the new apid.
+
+## Amendment 1 (2026-12-18): only the CLI login key crosses into a company organization
+
+Organization routes (`/v1/orgs/{slug}/…`: members, invites, keys, plan,
+billing, settings) admitted any key bound to the caller's personal
+organization as the caller (`appaccess.keyMayActOnOrg`), and protected
+environments counted any such key as the person (`keyActsAsHolder`,
+ADR-20261205155648 decision 4). Project and app routes had already been
+narrowed to the key `gregale login` mints (ADR-20261205155648 amendment 3),
+so an MCP login key or a CI key minted in a personal workspace could not
+deploy a company app but could still invite members, mint company keys or
+approve a held change.
+
+The owner chose the same rule everywhere:
+
+1. On a company organization's routes, and when deciding whether a key acts
+   as its holder in a protected environment, a key bound to the caller's
+   personal organization acts as the caller only when an interactive CLI
+   sign-in minted it (`authmw.LoginKeyActsAsPerson`: label `cli-login` from
+   `gregale login` or `signup` from a password sign-in, bound to the caller's
+   personal organization, no app or project limit). This also admits the
+   `signup` key on project and app routes, where ADR-20261205155648
+   amendment 3 had admitted only `cli-login`. Every other such key,
+   MCP login keys included, answers 403 on organization routes and counts as
+   a key, not a person, for protected environments (its deploys are held,
+   its approvals refused unless it has the direct scope).
+2. Account keys (no organization, which predate organizations) keep acting
+   as their holder.
+3. Keys bound to the organization, and app-bound keys, are unchanged.
+4. Rotation keeps a key's label, so an interactive sign-in key (`signup`,
+   `cli-login`, `mcp-login`) is rotated only by itself or from a browser
+   session (`refuseSignInKeyRotation`, on `/v1/keys/{id}/rotate` and the
+   organization twin). Otherwise a confined key could rotate its holder's
+   sign-in key into a fresh copy that acts as the person.
+
+Automation that manages a company organization uses a key minted in it. An
+agent connected through the hosted MCP server with the personal workspace's
+`mcp-login` key cannot read a company organization's members; the tool says
+so and names the fix. Journeys that manage a company organization with an
+API key need a sign-in key (tests/journeys/README.md).
