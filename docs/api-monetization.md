@@ -1057,8 +1057,8 @@ See how reliable and fast a sold MCP server is, from your consumers' real
 calls (Gregale sends no probes, so an idle server shows no calls):
 
 ```bash
-gregale mcp server uptime --app my-mcp             # the last 7 UTC days
-gregale mcp server uptime --app my-mcp --days 30   # up to 90
+gregale mcp server uptime get --app my-mcp             # the last 7 UTC days
+gregale mcp server uptime get --app my-mcp --days 30   # up to 90
 ```
 
 `GET /v1/apps/my-mcp/mcp-status?days=30` returns the same as JSON, and

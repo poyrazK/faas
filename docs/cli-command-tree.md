@@ -218,6 +218,13 @@ touch them. The tables below map each earlier name.
 | `gregale bindings probe-policy` | `gregale app binding probe-policy set` |
 | `gregale bindings smoke` | `gregale app binding call` |
 | `gregale bindings verification-runs` | `gregale app binding verification` |
+| `gregale bucket backup restore-drill` | `gregale bucket backup drill run` |
+| `gregale bucket backup restore-to-bucket-apply` | `gregale bucket backup recovery apply` |
+| `gregale bucket backup restore-to-bucket-plan` | `gregale bucket backup recovery plan` |
+| `gregale bucket backup retention-apply` | `gregale bucket backup retention apply` |
+| `gregale bucket backup retention-plan` | `gregale bucket backup retention plan` |
+| `gregale bucket backup retention-preview` | `gregale bucket backup retention review` |
+| `gregale bucket backup retention-unlock` | `gregale bucket backup guard clear` |
 | `gregale bucket copy-sources` | `gregale bucket copy-source` |
 | `gregale bucket deletions start` | `gregale bucket deletion create` |
 | `gregale bucket deletions status` | `gregale bucket deletion get` |
@@ -579,6 +586,7 @@ touch them. The tables below map each earlier name.
 | `gregale mcp team role` | `gregale mcp server team update --role <ROLE>` |
 | `gregale mcp team transfer` | `gregale mcp server team handoff` |
 | `gregale mcp tools` | `gregale mcp client tools` |
+| `gregale mcp uptime` | `gregale mcp server uptime get` |
 | `gregale openapi dry-run` | `gregale api spec import --dry-run` |
 | `gregale openapi preview` | `gregale api spec apply --dry-run` |
 | `gregale operations policy list` | `gregale job lock-policy list` |

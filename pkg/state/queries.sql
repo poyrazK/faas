@@ -7309,6 +7309,30 @@ SELECT * FROM object_storage_multipart_uploads WHERE id=$1 AND account_id=$2 AND
 UPDATE object_storage_multipart_uploads SET completion_dispatched=true,updated_at=now()
 WHERE id=$1 AND lease_token=$2 AND state IN ('completing','completing_conditional');
 
+-- name: ReadObjectMultipartRepairGuard :one
+SELECT EXISTS (
+    SELECT 1 FROM object_storage_multipart_uploads u JOIN object_storage_write_admissions w ON w.multipart_upload_id=u.id
+    WHERE u.id=g.upload_id AND u.state='completing_conditional' AND u.lease_token=sqlc.arg(token)::text
+      AND u.lease_until>now() AND NOT u.completion_dispatched
+      AND w.bucket_id=u.bucket_id AND w.key_hash=sqlc.arg(key_hash)::text AND w.state='pending'
+)::boolean AS owns_key, coalesce(g.expected_native_version_id,'')::text AS expected_native_version_id
+FROM object_replication_multipart_guards g WHERE g.upload_id=sqlc.arg(upload_id)::uuid;
+
+-- name: VerifyObjectMultipartRepairGuard :execrows
+UPDATE object_replication_multipart_guards g SET verified_lease_token=sqlc.arg(token)::text
+FROM object_storage_multipart_uploads u
+WHERE g.upload_id=u.id AND u.id=sqlc.arg(upload_id)::uuid
+  AND coalesce(g.expected_native_version_id,'')=sqlc.arg(expected_native_version_id)::text
+  AND ((g.expected_native_version_id IS NULL AND u.completion_if_none_match='*')
+       OR (g.expected_native_version_id IS NOT NULL AND u.completion_if_match<>''))
+  AND u.state='completing_conditional' AND NOT u.completion_dispatched
+  AND u.lease_token=sqlc.arg(token)::text AND u.lease_until>now()
+  AND EXISTS (
+      SELECT 1 FROM object_storage_write_admissions w
+      WHERE w.multipart_upload_id=u.id AND w.bucket_id=u.bucket_id
+        AND w.key_hash=sqlc.arg(key_hash)::text AND w.state='pending'
+  );
+
 -- name: ObjectMultipartReleaseUnstarted :execrows
 UPDATE object_storage_multipart_uploads u
 SET state='active',size_bytes=0,completion_parts='[]',completion_if_match='',completion_if_none_match='',
@@ -16719,8 +16743,8 @@ LEFT JOIN object_lifecycle_protection_deferrals p ON p.deletion_id=d.id WHERE d.
 SELECT (EXISTS(SELECT 1 FROM object_deletions WHERE object_deletions.bucket_id=$1 AND object_deletions.state IN ('prepared','dispatched')) OR EXISTS(SELECT 1 FROM object_version_protection WHERE object_version_protection.bucket_id=$1 AND object_version_protection.state IN ('waiting','applying')))::boolean AS active;
 
 -- name: ObjectDeletionInsert :exec
-INSERT INTO object_deletions(id,bucket_id,object_key,selector,state,provider_status,reserved_bytes,lease_token,lease_until,retry_at,created_at,updated_at,target_provider_version_id,lifecycle_scan_id,lifecycle_binding,protection_required)
-VALUES($1,$2,$3,$4,'prepared',$5,$6,$7,$8,$9,$9,$9,sqlc.arg(target_provider_version_id),sqlc.narg(lifecycle_scan_id),sqlc.arg(lifecycle_binding),sqlc.arg(protection_required));
+INSERT INTO object_deletions(id,bucket_id,object_key,selector,state,provider_status,reserved_bytes,lease_token,lease_until,retry_at,created_at,updated_at,target_provider_version_id,lifecycle_scan_id,lifecycle_binding,protection_required,expected_current_version_id)
+VALUES($1,$2,$3,$4,'prepared',$5,$6,$7,$8,$9,$9,$9,sqlc.arg(target_provider_version_id),sqlc.narg(lifecycle_scan_id),sqlc.arg(lifecycle_binding),sqlc.arg(protection_required),sqlc.arg(expected_current_version_id));
 
 -- name: ObjectDeletionSave :exec
 UPDATE object_deletions SET state=$2,baseline=$3,provider_version_id=$4,version_id=$5,delete_marker=$6,lease_token=$7,lease_until=$8,retry_at=$9,last_error_code=$10,updated_at=$11,recovery_claimed=sqlc.arg(recovery_claimed),protection_verified=sqlc.arg(protection_verified),deletion_verified=sqlc.arg(deletion_verified) WHERE id=$1;
@@ -34126,6 +34150,48 @@ WITH completed AS (
 )
 SELECT EXISTS (SELECT 1 FROM completed) AS completed,
        EXISTS (SELECT 1 FROM queued) AS webhook_queued;
+
+-- name: ObjectReplicaRecoveryReadHead :one
+SELECT true
+FROM object_replication_policies p
+JOIN object_replication_heads h ON h.policy_id=p.id
+JOIN object_buckets b ON b.id=p.target_bucket_id AND b.account_id=p.account_id AND b.app_id=p.app_id
+JOIN object_bucket_versioning v ON v.bucket_id=b.id
+WHERE p.id=sqlc.arg(policy_id)::uuid AND p.account_id=sqlc.arg(account_id)::uuid
+  AND p.app_id=sqlc.arg(app_id)::uuid AND p.target_bucket_id=sqlc.arg(bucket_id)::uuid
+  AND b.state='ready' AND NOT b.public_read AND b.backend_fingerprint=p.target_fingerprint
+  AND v.state='ready' AND v.observed_status='Enabled' AND v.desired_status='Enabled'
+  AND starts_with(h.object_key,p.prefix) AND h.object_key=sqlc.arg(object_key)::text
+  AND h.source_version_id=sqlc.arg(source_version_id)::uuid AND h.target_version_id=sqlc.arg(target_version_id)::uuid
+  AND h.target_etag=sqlc.arg(etag)::text
+  AND (
+      EXISTS (
+          SELECT 1 FROM object_replication_work w
+          WHERE w.policy_id=h.policy_id AND w.object_key=h.object_key AND w.source_version_id=h.source_version_id
+            AND w.target_version_id=h.target_version_id AND w.state='completed'
+            AND w.size_bytes=sqlc.arg(size_bytes)::bigint AND w.payload_proof->>'sha256'=sqlc.arg(sha256)::text
+      ) OR EXISTS (
+          SELECT 1 FROM object_replication_repairs r
+          WHERE r.policy_id=h.policy_id AND r.object_key=h.object_key AND r.source_version_id=h.source_version_id
+            AND r.target_version_id=h.target_version_id AND r.state='completed'
+            AND coalesce(r.multipart_corruption_size_bytes,r.multipart_size_bytes,r.size_bytes)=sqlc.arg(size_bytes)::bigint
+            AND r.payload_proof->>'sha256'=sqlc.arg(sha256)::text
+      )
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM object_replication_scrub_findings f JOIN object_replication_scrubs s ON s.id=f.scrub_id
+      WHERE s.policy_id=h.policy_id AND f.object_key=h.object_key AND f.target_version_id=h.target_version_id
+        AND f.code='checksum_mismatch'
+  )
+FOR SHARE OF p,h;
+
+-- name: ObjectReplicationDeleteWorkState :one
+SELECT w.state
+FROM object_replication_policies p
+JOIN object_replication_work w ON w.policy_id=p.id
+WHERE p.target_bucket_id=sqlc.arg(bucket_id)::uuid AND w.object_key=sqlc.arg(object_key)::text
+  AND w.delete_receipt_id=sqlc.arg(receipt_id)::uuid
+FOR SHARE OF w;
 
 -- name: InsertProjectEnvironmentCloneValueTransform :exec
 -- ADR-590 amendment 2026-12-18: written once, by the materialization

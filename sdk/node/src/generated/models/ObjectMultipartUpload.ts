@@ -13,6 +13,18 @@ export type ObjectMultipartUpload = {
   part_size_bytes: number;
   part_count: number;
   content_type: string;
+  cache_control?: string;
+  content_disposition?: string;
+  content_encoding?: string;
+  content_language?: string;
+  /**
+   * User metadata bound at initiation with lowercase keys.
+   */
+  metadata?: Record<string, string>;
+  /**
+   * Object tags bound at initiation.
+   */
+  tags?: Record<string, string>;
   /**
    * File fingerprint bound at session creation.
    */
