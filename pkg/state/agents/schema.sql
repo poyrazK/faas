@@ -244,11 +244,12 @@ CREATE TABLE workflow_runs (
  id uuid PRIMARY KEY,
  operation_id uuid,
  cancelled_at timestamptz,
- updated_at timestamptz,
+ updated_at timestamptz NOT NULL,
  last_error text,
- app_id uuid,
+ app_id uuid NOT NULL,
  workflow_name text NOT NULL DEFAULT '',
  definition_snapshot jsonb NOT NULL DEFAULT '{}',
+ scheduled_for timestamptz NOT NULL,
  finished_at timestamptz,
  resume_count integer NOT NULL DEFAULT 0,
  platform_tenant_id uuid,
@@ -259,7 +260,9 @@ CREATE TABLE workflow_event_receipts (run_id uuid, outbox_id bigint NOT NULL);
 CREATE TABLE workflow_events (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  run_id uuid NOT NULL,
- event_name text NOT NULL
+ event_name text NOT NULL,
+ payload jsonb NOT NULL DEFAULT '{}',
+ received_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE agent_callback_revocations (
  endpoint_id uuid NOT NULL,

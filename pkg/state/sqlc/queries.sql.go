@@ -55558,6 +55558,47 @@ func (q *Queries) ListFirstGitPreviewRepositories(ctx context.Context, db DBTX, 
 	return items, nil
 }
 
+const listFirstGitReviews = `-- name: ListFirstGitReviews :many
+SELECT listed.operation_id FROM (
+    (SELECT r.operation_id, r.expires_at, r.attempt_id FROM first_git_preview_reviews r
+     WHERE r.account_id = $1 AND r.expires_at > now() AND NOT r.submitted
+     ORDER BY r.expires_at DESC, r.attempt_id DESC LIMIT $2::int)
+    UNION ALL
+    (SELECT r.operation_id, r.expires_at, r.attempt_id FROM first_git_preview_reviews r
+     WHERE r.account_id = $1 AND r.expires_at > now() AND r.submitted
+     ORDER BY r.expires_at DESC, r.attempt_id DESC LIMIT $3::int)
+) listed
+ORDER BY listed.expires_at DESC, listed.attempt_id DESC
+`
+
+type ListFirstGitReviewsParams struct {
+	AccountID        pgtype.UUID
+	UnsubmittedCount int32
+	SubmittedCount   int32
+}
+
+// The newest unsubmitted and newest submitted reviews are capped separately,
+// so neither kind can push the other out of discovery.
+func (q *Queries) ListFirstGitReviews(ctx context.Context, db DBTX, arg ListFirstGitReviewsParams) ([]string, error) {
+	rows, err := db.Query(ctx, listFirstGitReviews, arg.AccountID, arg.UnsubmittedCount, arg.SubmittedCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var operation_id string
+		if err := rows.Scan(&operation_id); err != nil {
+			return nil, err
+		}
+		items = append(items, operation_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listFirstSuccessfulRequestsForAccountsCreatedSince = `-- name: ListFirstSuccessfulRequestsForAccountsCreatedSince :many
 select a.account_id, min(i.last_request_at)::timestamptz as first_success_at
 from instances i
@@ -66440,6 +66481,15 @@ func (q *Queries) LockFeatureFlagProject(ctx context.Context, db DBTX, arg LockF
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lockFirstGitReviewAccount = `-- name: LockFirstGitReviewAccount :exec
+SELECT id FROM accounts WHERE id = $1 FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockFirstGitReviewAccount(ctx context.Context, db DBTX, id pgtype.UUID) error {
+	_, err := db.Exec(ctx, lockFirstGitReviewAccount, id)
+	return err
 }
 
 const lockImagePreparationDeployment = `-- name: LockImagePreparationDeployment :one
@@ -117094,6 +117144,28 @@ func (q *Queries) SaveExclusiveWorkPolicy(ctx context.Context, db DBTX, arg Save
 	return i, err
 }
 
+const saveFirstGitReview = `-- name: SaveFirstGitReview :exec
+INSERT INTO first_git_preview_reviews (account_id, attempt_id, operation_id, expires_at)
+VALUES ($1, $2, $3, $4)
+`
+
+type SaveFirstGitReviewParams struct {
+	AccountID   pgtype.UUID
+	AttemptID   string
+	OperationID string
+	ExpiresAt   pgtype.Timestamptz
+}
+
+func (q *Queries) SaveFirstGitReview(ctx context.Context, db DBTX, arg SaveFirstGitReviewParams) error {
+	_, err := db.Exec(ctx, saveFirstGitReview,
+		arg.AccountID,
+		arg.AttemptID,
+		arg.OperationID,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
 const saveMCPAttentionSnapshot = `-- name: SaveMCPAttentionSnapshot :exec
 INSERT INTO mcp_readiness_incident_attention(incident_id,snapshot) VALUES($1,$2)
 ON CONFLICT(incident_id) DO UPDATE SET snapshot=excluded.snapshot
@@ -120737,6 +120809,29 @@ func (q *Queries) StoredWorkflowManifest(ctx context.Context, db DBTX, appID pgt
 	return i, err
 }
 
+const submitFirstGitReview = `-- name: SubmitFirstGitReview :exec
+INSERT INTO first_git_preview_reviews (account_id, attempt_id, operation_id, expires_at, submitted)
+VALUES ($1, $2, $3, $4, true)
+ON CONFLICT (account_id, attempt_id) DO UPDATE SET submitted = true
+`
+
+type SubmitFirstGitReviewParams struct {
+	AccountID   pgtype.UUID
+	AttemptID   string
+	OperationID string
+	ExpiresAt   pgtype.Timestamptz
+}
+
+func (q *Queries) SubmitFirstGitReview(ctx context.Context, db DBTX, arg SubmitFirstGitReviewParams) error {
+	_, err := db.Exec(ctx, submitFirstGitReview,
+		arg.AccountID,
+		arg.AttemptID,
+		arg.OperationID,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
 const sumAccountBacklogBytes = `-- name: SumAccountBacklogBytes :one
 SELECT coalesce(sum(bytes), 0)::bigint FROM invocation_backlog_counters
 WHERE account_id=$1::uuid AND source IN ('queue','async_invoke','delayed_task')
@@ -122744,6 +122839,27 @@ func (q *Queries) TrimCompletedQueuePayloads(ctx context.Context, db DBTX, arg T
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const trimFirstGitReviews = `-- name: TrimFirstGitReviews :exec
+DELETE FROM first_git_preview_reviews
+WHERE first_git_preview_reviews.account_id = $1 AND (expires_at <= now() OR NOT submitted AND attempt_id IN (
+    SELECT older.attempt_id FROM first_git_preview_reviews older
+    WHERE older.account_id = $1 AND NOT older.submitted
+    ORDER BY older.expires_at DESC, older.attempt_id DESC OFFSET $2::int
+))
+`
+
+type TrimFirstGitReviewsParams struct {
+	AccountID pgtype.UUID
+	KeepCount int32
+}
+
+// Only unsubmitted reviews count toward the per-account cap: a review with a
+// deployment behind it stays listed until it expires.
+func (q *Queries) TrimFirstGitReviews(ctx context.Context, db DBTX, arg TrimFirstGitReviewsParams) error {
+	_, err := db.Exec(ctx, trimFirstGitReviews, arg.AccountID, arg.KeepCount)
+	return err
 }
 
 const tryEdgeRuleAccountMutationLock = `-- name: TryEdgeRuleAccountMutationLock :one

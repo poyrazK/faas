@@ -2136,6 +2136,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "github_ci_gate.go"),
 		filepath.Join(root, "pkg", "api", "github_push_release.go"),
 		filepath.Join(root, "pkg", "api", "first_git_preview.go"),
+		filepath.Join(root, "pkg", "api", "first_git_actions.go"),
 		filepath.Join(root, "pkg", "api", "first_git_production_tracking.go"),
 		filepath.Join(root, "pkg", "api", "github_release_check.go"),
 		filepath.Join(root, "pkg", "api", "preview_browser_check.go"),
@@ -3050,6 +3051,36 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	// The abort guard uses the same wire shape as the captured comparison stage.
 	dtos["ComparisonCanaryAbortGuard"] = dtos["ComparisonCanaryStage"]
 	delete(dtos, "ComparisonCanaryStage")
+
+	// Workflow agent sessions and hosted agent runs keep Go names in their
+	// packages; the full spec (hidden from the public one) uses these names.
+	agentDTOs, err := scanDTOs([]string{
+		filepath.Join(root, "pkg", "agentsessions", "store.go"),
+		filepath.Join(root, "pkg", "agentsessions", "catalog.go"),
+		filepath.Join(root, "pkg", "api", "agents.go"),
+	})
+	if err != nil {
+		t.Fatalf("scan agent DTOs: %v", err)
+	}
+	for goName, schemaName := range map[string]string{
+		"Session":                       "WorkflowAgentSession",
+		"Turn":                          "WorkflowAgentTurn",
+		"Limits":                        "WorkflowAgentSessionBudget",
+		"Options":                       "WorkflowAgentSessionOptions",
+		"SessionSummary":                "WorkflowAgentSessionSummary",
+		"AgentRun":                      "HostedAgentRun",
+		"AgentRunList":                  "HostedAgentRunList",
+		"AgentRunOutcome":               "HostedAgentOutcome",
+		"AgentRunOutputs":               "HostedAgentOutputs",
+		"AgentRunApproval":              "HostedAgentApproval",
+		"AgentRunApprovalList":          "HostedAgentApprovalList",
+		"DecideAgentRunApprovalRequest": "HostedAgentDecision",
+	} {
+		if agentDTOs[goName] == nil {
+			t.Fatalf("missing agent DTO %s", goName)
+		}
+		dtos[schemaName] = agentDTOs[goName]
+	}
 
 	var missingInSpec []string
 	for name := range dtos {

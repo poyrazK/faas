@@ -93,6 +93,8 @@ const (
 // CreateSandboxJobRequest runs one command or ordered steps in the same checkout.
 type CreateSandboxJobRequest struct {
 	SandboxCheckoutRequest
+	// WorkflowRunID couples the job lifetime to an active code workflow.
+	WorkflowRunID  string                     `json:"workflow_run_id,omitempty"`
 	JUnitFile      string                     `json:"junit_file,omitempty" jsonschema:"Source-relative JUnit XML report for saved definitions without secrets."`
 	TestGate       *SandboxJobTestGate        `json:"test_gate,omitempty" jsonschema:"Optional JUnit quality gate on a saved definition. Requires junit_file."`
 	Workflow       *SandboxJobWorkflowBinding `json:"workflow,omitempty" jsonschema:"Definition only. Allow one app to run this plan on an approved source."`
@@ -120,6 +122,9 @@ type CreateSandboxJobRequest struct {
 func (r CreateSandboxJobRequest) Validate() *Problem {
 	if r.Workflow != nil {
 		return ErrValidation("workflow bindings are only allowed on saved definitions")
+	}
+	if r.WorkflowRunID != "" && uuid.Validate(r.WorkflowRunID) != nil {
+		return ErrValidation("workflow_run_id must be a workflow run ID")
 	}
 	if r.SnapshotID != "" {
 		if r.SandboxCheckoutRequest != (SandboxCheckoutRequest{}) {

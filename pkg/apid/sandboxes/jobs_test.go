@@ -213,6 +213,7 @@ func TestSandboxJobReconnectsDownloadsAndRerunsPinnedCommit(t *testing.T) {
 	}
 	const junit = `<testsuite tests="1" failures="1"><testcase name="fixture"><failure>intentional</failure></testcase></testsuite>`
 	request := api.CreateSandboxJobRequest{
+		WorkflowRunID:          uuid.NewString(),
 		SandboxCheckoutRequest: api.SandboxCheckoutRequest{Repository: "octocat/private", Ref: "main"},
 		Command:                []string{"sh", "-c", "mkdir -p test-results/reports && printf '%s\\n' '" + junit + "' > test-results/reports/junit.xml && echo covered > test-results/reports/coverage.txt && echo ran && exit 7"},
 		Artifact:               "test-results",
@@ -321,7 +322,7 @@ func TestSandboxJobReconnectsDownloadsAndRerunsPinnedCommit(t *testing.T) {
 	submission, disconnect := context.WithCancel(t.Context())
 	job, err := client.CreateSandboxJob(submission, "recoverable-run", request)
 	disconnect()
-	if err != nil || job.State != api.SandboxJobQueued {
+	if err != nil || job.State != api.SandboxJobQueued || job.WorkflowRunID != request.WorkflowRunID {
 		t.Fatalf("queued job %+v, %v", job, err)
 	}
 	f.store.sessions[0].State = agentstore.SandboxReady
@@ -392,7 +393,7 @@ func TestSandboxJobReconnectsDownloadsAndRerunsPinnedCommit(t *testing.T) {
 		t.Fatal("rerun accepted the original submission key")
 	}
 	child, err := client.RerunSandboxJob(t.Context(), job.ID, "rerun-at-original")
-	if err != nil || child.ID == job.ID || child.SandboxID == job.SandboxID || child.RerunOf != job.ID {
+	if err != nil || child.ID == job.ID || child.SandboxID == job.SandboxID || child.RerunOf != job.ID || child.WorkflowRunID != "" {
 		t.Fatalf("rerun = %+v, %v", child, err)
 	}
 	retried, err := client.RerunSandboxJob(t.Context(), job.ID, "rerun-at-original")

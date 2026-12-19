@@ -58,11 +58,14 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
 		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, app_id uuid, resume_count integer NOT NULL DEFAULT 0, platform_tenant_id uuid, status text NOT NULL,
-			workflow_name text NOT NULL DEFAULT '', definition_snapshot jsonb NOT NULL DEFAULT '{}', finished_at timestamptz);
-		ALTER TABLE workflow_runs ADD COLUMN operation_id uuid, ADD COLUMN cancelled_at timestamptz, ADD COLUMN updated_at timestamptz, ADD COLUMN last_error text;
-		CREATE TABLE workflow_steps (run_id uuid NOT NULL, step_name text NOT NULL, status text NOT NULL, output jsonb, error text, finished_at timestamptz, next_retry_at timestamptz);
+			workflow_name text NOT NULL DEFAULT '', definition_snapshot jsonb NOT NULL DEFAULT '{}', finished_at timestamptz,
+			scheduled_for timestamptz NOT NULL DEFAULT now());
+		ALTER TABLE workflow_runs ADD COLUMN operation_id uuid, ADD COLUMN cancelled_at timestamptz, ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now(), ADD COLUMN last_error text;
+		CREATE TABLE workflow_steps (run_id uuid NOT NULL, step_name text NOT NULL, status text NOT NULL, input jsonb, output jsonb, error text,
+			started_at timestamptz, finished_at timestamptz, next_retry_at timestamptz);
 		CREATE TABLE workflow_event_receipts (run_id uuid, outbox_id bigint NOT NULL);
-		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL);
+		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL,
+			payload jsonb NOT NULL DEFAULT '{}', received_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY, account_id uuid, app_id uuid, enabled boolean DEFAULT true);
 		CREATE TABLE scenario_test_action_policies (app_id uuid);
 		CREATE TABLE events (actor text, kind text, subject uuid, data jsonb);
@@ -179,20 +182,20 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261216064421100_agent_runaway_guardrails.sql",
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
 		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
-		"20261218202235010_sandbox_job_cache_entries.sql",
-		"20261218202235020_sandbox_job_definitions.sql",
-		"20261218202235030_sandbox_job_waiters.sql",
-		"20261218202235040_sandbox_workflow_stages.sql",
-		"20261218202235050_sandbox_pipeline_plans.sql",
-		"20261218202235060_sandbox_pipeline_attempts.sql",
-		"20261218202235070_sandbox_pipeline_reuse.sql",
-		"20261218202235080_sandbox_pipeline_dispatch.sql",
-		"20261218202235110_sandbox_pipeline_capacity.sql",
-		"20261218202235120_sandbox_pipeline_daily_usage.sql",
-		"20261218202235130_sandbox_cache_policies.sql",
-		"20261218202235140_sandbox_job_definition_drafts.sql",
-		"20261218202235150_sandbox_job_definition_protection.sql",
-		"20261218202235160_sandbox_job_definition_publications.sql"} {
+		"20261218233810010_sandbox_job_cache_entries.sql",
+		"20261218233810020_sandbox_job_definitions.sql",
+		"20261218233810030_sandbox_job_waiters.sql",
+		"20261218233810040_sandbox_workflow_stages.sql",
+		"20261218233810050_sandbox_pipeline_plans.sql",
+		"20261218233810060_sandbox_pipeline_attempts.sql",
+		"20261218233810070_sandbox_pipeline_reuse.sql",
+		"20261218233810080_sandbox_pipeline_dispatch.sql",
+		"20261218233810110_sandbox_pipeline_capacity.sql",
+		"20261218233810120_sandbox_pipeline_daily_usage.sql",
+		"20261218233810130_sandbox_cache_policies.sql",
+		"20261218233810140_sandbox_job_definition_drafts.sql",
+		"20261218233810150_sandbox_job_definition_protection.sql",
+		"20261218233810160_sandbox_job_definition_publications.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

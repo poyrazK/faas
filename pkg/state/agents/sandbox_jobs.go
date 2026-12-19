@@ -21,6 +21,7 @@ var (
 	ErrSandboxTemplateBuildUnavailable = errors.New("sandbox job template build is unavailable")
 	ErrSandboxJobLeaseLost             = errors.New("sandbox job lease lost or cancelled")
 	ErrSandboxJobGroupBusy             = errors.New("sandbox job concurrency group busy")
+	ErrSandboxJobWorkflowUnavailable   = errors.New("sandbox job workflow unavailable")
 )
 
 const SandboxJobLease = 3 * time.Minute
@@ -101,8 +102,9 @@ func (j SandboxJob) View() api.SandboxJob {
 		network = &api.SandboxNetwork{Mode: api.SandboxNetworkRegistries}
 	}
 	view := api.SandboxJob{ID: j.ID, SandboxID: j.SandboxID, State: j.State, CancelRequested: j.CancelRequested,
-		RAMMB:      j.Request.AdmittedRAMMB,
-		Definition: j.Request.Definition, Outputs: p.Outputs, OutputError: p.OutputError,
+		WorkflowRunID: j.Request.WorkflowRunID,
+		RAMMB:         j.Request.AdmittedRAMMB,
+		Definition:    j.Request.Definition, Outputs: p.Outputs, OutputError: p.OutputError,
 		Concurrency: j.Request.Concurrency, Queue: p.Queue, Quality: p.Quality,
 		Phase: j.currentPhase(), Timeline: p.Timeline, Network: network, Steps: j.StepResults(), Artifacts: p.Artifacts,
 		Repository: j.Request.Repository, SourceSnapshot: j.Request.SourceSnapshot, Checkout: p.Checkout, ExitCode: p.ExitCode, Signal: p.Signal,
@@ -300,6 +302,17 @@ func (s *Store) admitSandboxJob(ctx context.Context, a SandboxAdmission, key str
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return err
+		}
+		if req.WorkflowRunID != "" {
+			_, err := s.q.LockSandboxJobWorkflow(ctx, tx, sqlc.LockSandboxJobWorkflowParams{
+				RunID: req.WorkflowRunID, AccountID: account,
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrSandboxJobWorkflowUnavailable
+			}
+			if err != nil {
+				return err
+			}
 		}
 		var wasWaiting bool
 		if stage := req.WorkflowStage; stage != nil {
@@ -569,9 +582,34 @@ func (s *Store) ClaimSandboxJobWithoutArchiving(ctx context.Context) (SandboxJob
 }
 
 func (s *Store) claimSandboxJob(ctx context.Context, skipArchiving bool) (SandboxJob, error) {
-	return decodeSandboxJob(s.q.ClaimSandboxJob(ctx, s.pool, sqlc.ClaimSandboxJobParams{
+	job, err := decodeSandboxJob(s.q.ClaimSandboxJob(ctx, s.pool, sqlc.ClaimSandboxJobParams{
 		Token: uuid.NewString(), LeaseSeconds: int32(SandboxJobLease / time.Second), SkipArchiving: skipArchiving,
 	}))
+	if err != nil || job.Request.WorkflowRunID == "" || job.CancelRequested || job.State == api.SandboxJobClosing {
+		return job, err
+	}
+	// A durable worker, independent of the workflow VM, checks before each
+	// phase. Use the ordinary cancellation fence, including archive cleanup.
+	// This is a read of the parent, not a lock: the terminal save and the
+	// cancellation fence each lock the parent in their own transaction.
+	_, err = s.q.LockSandboxJobWorkflow(ctx, s.pool, sqlc.LockSandboxJobWorkflowParams{
+		RunID: job.Request.WorkflowRunID, AccountID: job.AccountID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return s.CancelSandboxJob(ctx, job.AccountID, job.ID)
+	}
+	if err != nil {
+		// The caller drops a job it could not claim. Give the lease back so
+		// another worker picks the job up now, not after the lease expires.
+		// Use a fresh deadline: the check may have failed on ctx itself.
+		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if _, releaseErr := s.q.ReleaseSandboxJob(release, s.pool, sqlc.ReleaseSandboxJobParams{JobID: job.ID, Token: job.Lease}); releaseErr != nil && !errors.Is(releaseErr, pgx.ErrNoRows) {
+			err = errors.Join(err, fmt.Errorf("release sandbox job %s: %w", job.ID, releaseErr))
+		}
+		return SandboxJob{}, fmt.Errorf("check sandbox job %s workflow: %w", job.ID, err)
+	}
+	return job, nil
 }
 
 // RenewSandboxJobLease extends ownership of an in-flight archive write.
@@ -599,14 +637,39 @@ func (s *Store) saveJob(ctx context.Context, db sqlc.DBTX, j SandboxJob, delay t
 	if err != nil {
 		return err
 	}
-	rows, err := s.q.SaveSandboxJob(ctx, db, sqlc.SaveSandboxJobParams{
+	params := sqlc.SaveSandboxJobParams{
 		JobID: j.ID, Token: j.Lease, NewState: j.State, NewProgress: progress,
 		DelaySeconds: int32(delay / time.Second), Release: release, CancelRequested: j.CancelRequested,
-	})
-	if err == nil && rows != 1 {
-		return ErrSandboxJobLeaseLost
 	}
-	return err
+	save := func(db sqlc.DBTX) error {
+		rows, err := s.q.SaveSandboxJob(ctx, db, params)
+		if err == nil && rows != 1 {
+			return ErrSandboxJobLeaseLost
+		}
+		return err
+	}
+	run := j.Request.WorkflowRunID
+	if run == "" || !j.View().Done() {
+		return save(s.pool)
+	}
+	// Lock the parent first, as event waits do. A stale lease cannot signal,
+	// and a terminal job cannot commit without its active parent's event.
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		_, lockErr := s.q.LockSandboxJobWorkflow(ctx, tx, sqlc.LockSandboxJobWorkflowParams{
+			RunID: run, AccountID: j.AccountID,
+		})
+		stopped := errors.Is(lockErr, pgx.ErrNoRows)
+		if lockErr != nil && !stopped {
+			return lockErr
+		}
+		if err := save(tx); err != nil {
+			return err
+		}
+		if stopped {
+			return nil // The workflow already stopped. Never revive it.
+		}
+		return s.q.SignalSandboxJobWorkflow(ctx, tx, sqlc.SignalSandboxJobWorkflowParams{RunID: run, JobID: j.ID})
+	})
 }
 
 // ReleaseSandboxJob leaves the phase and progress intact. A completed archive

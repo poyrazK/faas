@@ -1467,9 +1467,11 @@ type UsageMinute struct {
 }
 
 type WorkflowEvent struct {
-	ID        pgtype.UUID
-	RunID     pgtype.UUID
-	EventName string
+	ID         pgtype.UUID
+	RunID      pgtype.UUID
+	EventName  string
+	Payload    []byte
+	ReceivedAt pgtype.Timestamptz
 }
 
 type WorkflowEventReceipt struct {
@@ -1486,6 +1488,7 @@ type WorkflowRun struct {
 	AppID              pgtype.UUID
 	WorkflowName       string
 	DefinitionSnapshot []byte
+	ScheduledFor       pgtype.Timestamptz
 	FinishedAt         pgtype.Timestamptz
 	ResumeCount        int32
 	PlatformTenantID   pgtype.UUID

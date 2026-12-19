@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DeploymentResponseCheckResult } from './DeploymentResponseCheckResult.js';
+import type { FirstGitNextAction } from './FirstGitNextAction.js';
 import type { FirstGitPreviewQuota } from './FirstGitPreviewQuota.js';
 import type { FirstGitPreviewSecretEntry } from './FirstGitPreviewSecretEntry.js';
 import type { FirstGitProductionActivation } from './FirstGitProductionActivation.js';
@@ -43,5 +44,6 @@ export type FirstGitPreview = {
   verified: boolean;
   automatic_previews?: boolean;
   repository_previews?: boolean;
+  next_actions?: Array<FirstGitNextAction>;
 };
 
