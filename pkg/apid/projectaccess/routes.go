@@ -237,6 +237,7 @@ var routeActions = map[string]authz.OrgAction{
 	"POST /v1/projects/{slug}/environments/{environment}/cohorts":                                         authz.OrgActionDeployProject,
 	"POST /v1/projects/{slug}/environments/{environment}/cohorts/{key}/refresh":                           authz.OrgActionDeployProject,
 	"DELETE /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                                 authz.OrgActionDeployProject,
+	"PATCH /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                                  authz.OrgActionDeployProject,
 	"GET /v1/projects/{slug}/environments/{environment}/release-sets/staging/{stage}":                     authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/release-sets/verification-runs":                   authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/release-sets/verification-runs/{run}":             authz.OrgActionReadProject,
