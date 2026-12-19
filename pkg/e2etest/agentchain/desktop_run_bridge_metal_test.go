@@ -108,6 +108,14 @@ type desktopRunEvalRequest struct {
 	MaxSteps  int    `json:"max_steps"`
 	Batch     bool   `json:"batch"`
 	TimeoutS  int    `json:"timeout_s"`
+	// Script, when set, stands in for the model: each entry is one turn's
+	// tool calls (computer toolset members), then the run answers.
+	Script [][]scriptedCall `json:"script,omitempty"`
+}
+
+type scriptedCall struct {
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input,omitempty"`
 }
 
 type desktopRunEvalResult struct {
@@ -125,6 +133,9 @@ type desktopRunEvalResult struct {
 	AgentS      float64                    `json:"agent_s"`
 	// AgentdSteps is whether this harness's agentd groups a turn's actions.
 	AgentdSteps bool `json:"agentd_steps"`
+	// ActS is each turn's acting time: from the turn stored to the run
+	// thinking again.
+	ActS []float64 `json:"act_s"`
 }
 
 // driveDesktopRun creates a run on the session and answers its model turns
@@ -132,8 +143,11 @@ type desktopRunEvalResult struct {
 func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequest) (desktopRunEvalResult, error) {
 	res := desktopRunEvalResult{AgentdSteps: os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS") == "1"}
 	key := os.Getenv("FAAS_E2E_ANTHROPIC_API_KEY")
-	if key == "" {
+	if key == "" && req.Script == nil {
 		return res, errors.New("set FAAS_E2E_ANTHROPIC_API_KEY for hosted runs")
+	}
+	if req.Model == "" {
+		req.Model = "scripted"
 	}
 	if req.MaxSteps <= 0 {
 		req.MaxSteps = 60
@@ -146,6 +160,7 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 		return res, fmt.Errorf("create run: %w", err)
 	}
 	res.RunID = id
+	var acting time.Time
 	for {
 		run, err := d.agents.GetSandboxDesktopRun(ctx, d.account, req.SessionID, id)
 		if err != nil {
@@ -168,15 +183,23 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 			return res, fmt.Errorf("claim run: %w", err)
 		}
 		if !ok {
-			time.Sleep(150 * time.Millisecond)
+			time.Sleep(50 * time.Millisecond)
 			continue
 		}
+		if !acting.IsZero() {
+			res.ActS = append(res.ActS, time.Since(acting).Seconds())
+		}
 		called := time.Now()
-		err = thinkDesktopRun(ctx, d.agents, key, c, req.Batch)
+		if req.Script != nil {
+			err = scriptedDesktopRunTurn(ctx, d.agents, c, req.Script)
+		} else {
+			err = thinkDesktopRun(ctx, d.agents, key, c, req.Batch)
+		}
 		res.ModelS += time.Since(called).Seconds()
 		if err != nil {
 			return res, err
 		}
+		acting = time.Now()
 	}
 	res.AgentS = time.Since(began).Seconds()
 	steps, err := d.agents.SandboxDesktopRunSteps(ctx, id)
@@ -250,6 +273,36 @@ func thinkDesktopRun(ctx context.Context, store *agentstore.Store, key string, c
 	return err
 }
 
+// scriptedDesktopRunTurn stores the script's next turn, or answers once
+// the script is done.
+func scriptedDesktopRunTurn(ctx context.Context, store *agentstore.Store, c agentstore.ClaimedSandboxDesktopRun, script [][]scriptedCall) error {
+	steps, err := store.SandboxDesktopRunSteps(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	if len(steps) >= len(script) {
+		answer := "scripted"
+		_, err := store.FinishClaimedSandboxDesktopRun(ctx, c, agentstore.SandboxDesktopRunOutcome{Answer: &answer})
+		return err
+	}
+	var blocks []map[string]any
+	for k, call := range script[len(steps)] {
+		input := call.Input
+		if len(input) == 0 {
+			input = json.RawMessage("{}")
+		}
+		blocks = append(blocks, map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%d_%d", len(steps), k), "name": call.Name,
+			"toolset_name": desktoprun.ToolsetName, "input": input})
+	}
+	content, err := json.Marshal(blocks)
+	if err != nil {
+		return err
+	}
+	c.Steps = len(steps)
+	_, err = store.RecordSandboxDesktopRunTurn(ctx, c, agentstore.SandboxDesktopRunTurn{Content: content})
+	return err
+}
+
 // anthropicMessages posts one Messages request.
 func anthropicMessages(ctx context.Context, key string, body []byte) ([]byte, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(api.SandboxDesktopRunCallTimeoutSec)*time.Second)
@@ -268,4 +321,73 @@ func anthropicMessages(ctx context.Context, key string, body []byte) ([]byte, in
 	defer func() { _ = res.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
 	return raw, res.StatusCode, err
+}
+
+// runScriptedDesktopRun is a hosted run with scripted turns on an API
+// desktop session (ADR-20261215080439 amendment 1): a terminal, a chain of
+// typing ending in a screenshot, and a turn that ends with an action. With
+// the harness's FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS on, the chain is one
+// action whose screenshot answers the screenshot block and the last turn's
+// action answers with the screen; off, each block is its own action. Both
+// leave the typed commands' file behind.
+func runScriptedDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
+	t.Helper()
+	session, err := openAPIDesktop(ctx, d, "1280x800")
+	if err != nil {
+		t.Fatalf("open an API desktop: %v", err)
+	}
+	defer func() { _, _ = d.http(ctx, http.MethodDelete, "/v1/sandboxes/"+session, nil, http.StatusOK) }()
+	if got, err := d.exec(ctx, session, []string{"xfce4-terminal"}, false, true, 30*time.Second); err != nil || got.ExitCode != 0 {
+		t.Fatalf("start a terminal: %v %+v", err, got)
+	}
+	time.Sleep(4 * time.Second)
+	in := func(v any) json.RawMessage {
+		raw, _ := json.Marshal(v)
+		return raw
+	}
+	script := [][]scriptedCall{
+		{{Name: "screenshot"}},
+		{{Name: "mouse_move", Input: in(map[string]any{"coordinate": []int{640, 400}})},
+			{Name: "type", Input: in(map[string]string{"text": "echo steps-ok > /tmp/run-steps-check"})},
+			{Name: "key", Input: in(map[string]string{"text": "Return"})},
+			{Name: "type", Input: in(map[string]string{"text": "echo two >> /tmp/run-steps-check"})},
+			{Name: "key", Input: in(map[string]string{"text": "Return"})},
+			{Name: "screenshot"}},
+		{{Name: "key", Input: in(map[string]string{"text": "ctrl+l"})}},
+	}
+	res, err := driveDesktopRun(ctx, d, desktopRunEvalRequest{SessionID: session, Script: script, TimeoutS: 300})
+	if err != nil || res.State != api.SandboxDesktopRunSucceeded {
+		t.Fatalf("scripted run: %v %+v", err, res)
+	}
+	steps, err := d.agents.SandboxDesktopRunSteps(ctx, res.RunID)
+	if err != nil || len(steps) != len(script) {
+		t.Fatalf("run steps: %v (%d)", err, len(steps))
+	}
+	chain, last := steps[1].Results, steps[2].Results
+	seqs := map[int]bool{}
+	for _, r := range chain {
+		if r.IsError {
+			t.Fatalf("chain block %s %s failed: %s", r.ToolUseID, r.Member, r.Text)
+		}
+		seqs[r.Seq] = true
+	}
+	shot := chain[len(chain)-1]
+	if shot.ShotSeq == 0 {
+		t.Errorf("the chain's screenshot block has no screen: %+v", shot)
+	}
+	if res.AgentdSteps {
+		if len(seqs) != 1 || shot.ShotSeq != shot.Seq {
+			t.Errorf("grouped chain ran as %d actions (screenshot of action %d, block action %d)", len(seqs), shot.ShotSeq, shot.Seq)
+		}
+		if len(last) != 1 || last[0].ShotSeq == 0 {
+			t.Errorf("a turn ending with an action got no screen after it: %+v", last)
+		}
+	} else if len(seqs) != len(chain) {
+		t.Errorf("ungrouped chain ran as %d actions, want %d", len(seqs), len(chain))
+	}
+	got, err := d.exec(ctx, session, []string{"cat", "/tmp/run-steps-check"}, false, false, 20*time.Second)
+	if err != nil || got.Stdout != "steps-ok\ntwo\n" {
+		t.Fatalf("the typed commands did not run: %v %q", err, got.Stdout)
+	}
+	t.Logf("scripted run, agentd steps %t: %d actions, act per turn %.2v s, %.1f s in all", res.AgentdSteps, res.Actions, res.ActS, res.AgentS)
 }

@@ -370,6 +370,7 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	if text, _, err := d.call(ctx, map[string]any{"action": "close", "session_id": session}, time.Minute); err != nil || !strings.Contains(text, `"closed":true`) {
 		t.Fatalf("close: %v %s", err, text)
 	}
+	runScriptedDesktopRun(t, ctx, d)
 	if addr := os.Getenv("FAAS_E2E_DESKTOP_BRIDGE"); addr != "" {
 		serveDesktopBridge(t, ctx, d, addr)
 		return
