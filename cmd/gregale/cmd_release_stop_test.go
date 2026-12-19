@@ -4,12 +4,14 @@ package main_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 func TestReleaseStop(t *testing.T) {
@@ -69,5 +71,30 @@ func TestReleaseStop(t *testing.T) {
 				t.Fatalf("stderr = %q, want %q", stderr.String(), tc.wantStderr)
 			}
 		})
+	}
+}
+
+func TestReleaseStopJSON(t *testing.T) {
+	main.ResetJSONOut(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("FAAS_TOKEN", "test-token")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"app":"web","scope":"staging","cancelled":0,"superseded":1}`))
+	}))
+	defer server.Close()
+	t.Setenv("FAAS_API", server.URL)
+	*main.JsonOutput = true
+	var stdout bytes.Buffer
+	prevOut := *main.OsStdout
+	*main.OsStdout = &stdout
+	t.Cleanup(func() { *main.OsStdout = prevOut; *main.JsonOutput = false })
+	if code := main.CmdReleaseStop([]string{"web", "--env", "staging", "--yes"}); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	var got api.StopAppScopeResponse
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil || got.Superseded != 1 || got.Scope != "staging" {
+		t.Fatalf("json output = %q (%v)", stdout.String(), err)
 	}
 }
