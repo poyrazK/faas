@@ -145,11 +145,12 @@ Every create, grant, revoke and delete writes an audit event.
 
 Neon branches and restores copy the role catalog, so a copy keeps the
 roles and their table grants, marked with the source's scope. The control
-plane does not copy the declaration yet: the customer declares the roles
-again on the new database, and the apply adopts the copies (a role marked as
-another scope's custom role is re-marked; any other existing role of that
-name is refused). Copying declarations with environment clones, PR previews
-and restores is a follow-up.
+plane copies the declaration to restores, branches, PR previews and
+rehearsal copies (amendment 3), and the apply adopts the copied roles (a role
+marked as another scope's custom role is re-marked; any other existing role
+of that name is refused). On an environment clone the customer still
+declares the roles again; copying declarations with environment clones is a
+follow-up.
 
 ## Consequences
 
@@ -270,3 +271,36 @@ gregale postgres roles grant  windmill-db windmill_admin --to read_write --defau
 - `PUT` without `default_for` keeps the role's current defaults that are
   still granted, so an older CLI's `grant`/`revoke` never clears them.
   Revoking an access mode removes it from `default_for`.
+
+## Amendment 3 (2026-12-19): copies keep the declaration
+
+A restore copied the roles but not their declaration, so a copy's new logins
+got no custom-role grants and no default role. Windmill on a database restored
+with `restore --switch`, or rolled back with its database, lost row-level
+security bypass on its own connection until the customer declared every role
+again. The copies a database switch rehearses an app against, branches and PR
+preview copies had the same gap.
+
+- A new `managed_postgres_databases` row with a restore source and no
+  environment clone operation receives its source's declarations that are not
+  `deleting`, as `pending` rows at revision 1, in the inserting transaction.
+  An `AFTER INSERT` trigger does it, so every insert path is covered,
+  including N-1 apid (release N runs beside N-1). Source rows are matched by
+  database, and only when the source belongs to the copy's account.
+- The copy takes the declaration as it stands when the copy is created. A
+  role declared after the restore point is created on the copy; one the copy
+  carried over that is no longer declared stays, marked for the source's
+  scope, as before.
+- The custom-role sweep applies the copy once it is ready, and the provider
+  adopts the roles the copy carried over (the existing re-marking rule).
+  Logins issued before that already receive the grants and default role:
+  credential issue reads the copy's declaration, and the roles exist on the
+  copy.
+- The sweep reads databases without the customer view, so restore drill and
+  rehearsal copies settle. Before, the sweep's lookup refused them and their
+  rows would have stayed due on every sweep.
+- A deleted database's rows are never due. They stay until the database row
+  goes (the foreign key cascades).
+- Environment clone targets get none: the clone registry classifies this table
+  as `configuration` shared at the account, and the role API does not serve
+  clone databases. Copying with environment clones stays a follow-up.

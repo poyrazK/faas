@@ -164,6 +164,18 @@ run on time.
 
 ## Branches and restores
 
-A branch or a restore copies the database's roles and their table grants,
-but not their declaration. Declare the roles again on the new database
-(`gregale postgres roles create`); Gregale adopts the copies it finds.
+A branch, a restore (including `restore --switch` and a rollback that
+restores the database), a PR preview copy and a rehearsal copy keep the
+source's roles, their table grants and their declaration. The copy starts
+with the source's declared roles as `pending`, and Gregale adopts the roles it
+carried over once the copy is ready, so its logins get the same grants and
+default role. `gregale postgres roles list <copy>` shows them.
+
+- The copy takes the declaration as it stands when the copy is created, not
+  as it stood at the restore point. A role declared after the restore point
+  is created on the copy; a role removed from the declaration before the copy
+  was made is not declared on it.
+- Changing a declaration later changes only that database.
+- A full environment clone does not copy declarations yet. Declare the roles
+  again on the clone (`gregale postgres roles create`); Gregale adopts the
+  copies it finds.
