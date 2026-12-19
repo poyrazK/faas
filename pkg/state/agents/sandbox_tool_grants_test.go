@@ -110,9 +110,15 @@ func TestSandboxCheckpointWarmNodes(t *testing.T) {
 		src.ID).Scan(&checkpointID); err != nil {
 		t.Fatal(err)
 	}
+	srcs := make([]agents.Sandbox, 6)
+	for i := range srcs {
+		srcs[i] = admitSandbox(t, store, agents.SandboxAdmission{})
+	}
+	next := 0
 	start := func(node string, age time.Duration) string {
 		t.Helper()
-		sb := admitSandbox(t, store, agents.SandboxAdmission{})
+		sb := srcs[next]
+		next++
 		if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET checkpoint_id=$2, node_id=NULLIF($3,''), created_at=now()-$4::interval
 			WHERE id=$1`, sb.ID, checkpointID, node, fmt.Sprintf("%d seconds", int(age.Seconds()))); err != nil {
 			t.Fatal(err)
