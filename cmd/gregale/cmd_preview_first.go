@@ -257,4 +257,3 @@ func renderFirstGitTracking(out api.FirstGitProductionTracking, err error, opera
 	}
 	return 0
 }
-

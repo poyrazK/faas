@@ -25,7 +25,7 @@ func TestFirstGitPlanWorkloadCandidates(t *testing.T) {
 		{name: "interactive pick", stdin: "2\n\n", args: []string{"start", repo}, want: 0, roots: `"" "web"`,
 			stdout: []string{"Select one to preview", "api · FastAPI · uvicorn main:app", "web · Express · npm run start", "Express · root \"web\""}},
 		{name: "non-interactive list", args: []string{"--non-interactive", "start", "--check-path", "/ready", repo}, want: 1, roots: `""`,
-			stderr: []string{"Choose an app directory", "gregale start --check-path '/ready' '" + repo + "' --source-root 'web'", "api · FastAPI"}},
+			stderr: []string{"Choose one with --source-root", "gregale start --check-path '/ready' '" + repo + "' --source-root 'web'", "api · FastAPI"}},
 		{name: "preview first list", args: []string{"preview", "first", "run", repo}, want: 1, roots: `""`,
 			stderr: []string{"gregale preview first run '" + repo + "' --source-root 'api'"}},
 		{name: "json keeps the problem", args: []string{"--json", "start", repo}, want: 1, roots: `""`,

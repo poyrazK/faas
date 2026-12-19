@@ -14,7 +14,7 @@ func TestFirstGitPlanCandidatesReachTheAgent(t *testing.T) {
 	problem := api.Problem{Status: 422, Code: "validation_failed", Detail: "the repository has 2 HTTP server workloads",
 		WorkloadCandidates: []api.FirstGitWorkloadCandidate{
 			{SourceRoot: "api", Framework: "fastapi", StartCommand: "uvicorn main:app"},
-			{SourceRoot: "web\x1b[31m", Framework: "express", StartCommand: "API_KEY=fp_live_secretvalue npm start"},
+			{SourceRoot: "web\x00", Framework: "express", StartCommand: "API_KEY=fp_live_secretvalue npm start"},
 		}}
 	got := m.toolErrorForCall(planFirstGitPreviewTool, api.FirstGitPreviewPlanRequest{RepositoryURL: "https://github.com/acme/mono"}, &api.APIError{Problem: problem}).StructuredContent.(ToolError)
 	if got.Outcome != "refused" || got.Recovery.Action != "replan" || got.Recovery.Tool != planFirstGitPreviewTool || !got.Recovery.ReuseInputs {
@@ -24,7 +24,7 @@ func TestFirstGitPlanCandidatesReachTheAgent(t *testing.T) {
 		t.Fatalf("candidates not passed through: %+v", got.WorkloadCandidates)
 	}
 	second := got.WorkloadCandidates[1]
-	if strings.Contains(second.SourceRoot, "\x1b") || strings.Contains(second.StartCommand, "secretvalue") || second.Framework != "express" {
+	if strings.Contains(second.SourceRoot, "\x00") || strings.Contains(second.StartCommand, "secretvalue") || second.Framework != "express" {
 		t.Fatalf("repository text not cleaned: %+v", second)
 	}
 
