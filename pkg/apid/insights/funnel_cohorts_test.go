@@ -11,11 +11,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/insights"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type funnelCohortRefreshStore struct {
-	*state.MemStore
-	refresh func() error
+	MemStore *state.MemStore
+	refresh  func() error
 }
 
 func (s funnelCohortRefreshStore) AnalyticsEntriesFromLiveCohorts(ctx context.Context, match state.AnalyticsMatch, ids []string, max int) (map[string][]state.AnalyticsEntry, error) {
@@ -105,7 +106,7 @@ func TestFunnelLiveCohortComparisonAndDrilldown(t *testing.T) {
 	store := funnelCohortRefreshStore{MemStore: f.store, refresh: func() error {
 		return f.store.ReplaceAnalyticsCohortMembers(f.ctx, comparison, nil, false, comparison.RefreshRequestedAt.Add(2*time.Minute))
 	}}
-	if _, err := insights.Funnel(f.ctx, store, query); !errors.Is(err, insights.ErrTrendCohortChanged) {
+	if _, err := insights.Funnel(f.ctx, statetest.NewMem(store), query); !errors.Is(err, insights.ErrTrendCohortChanged) {
 		t.Fatalf("changed membership during comparison = %v", err)
 	}
 	stale := insights.FunnelAccountsRequest{Funnel: query.Request, Step: 1, Outcome: "reached", CohortRefreshedAt: &result.Comparison.Cohort.RefreshedAt}

@@ -10,17 +10,18 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/insights"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type trendComparisonRefreshStore struct {
-	*state.MemStore
-	refresh func() error
+	MemStore *state.MemStore
+	refresh  func() error
 }
 
 // accountsRefreshStore refreshes a cohort right after counting its accounts.
 type accountsRefreshStore struct {
-	*state.MemStore
-	refresh func() error
+	MemStore *state.MemStore
+	refresh  func() error
 }
 
 func (s accountsRefreshStore) AnalyticsEventAccountCount(ctx context.Context, match state.AnalyticsMatch, key string, values []string) (int64, error) {
@@ -98,7 +99,7 @@ func TestTrendCohortComparisonCountsBothCohortsAndReopensSavedReport(t *testing.
 	store := trendComparisonRefreshStore{MemStore: f.store, refresh: func() error {
 		return f.store.ReplaceAnalyticsCohortMembers(f.ctx, other, nil, false, other.RefreshRequestedAt.Add(2*time.Minute))
 	}}
-	if _, err := insights.CompareEventTrendCohorts(f.ctx, store, f.scope.EnvironmentID, req, rng); !errors.Is(err, insights.ErrTrendCohortChanged) {
+	if _, err := insights.CompareEventTrendCohorts(f.ctx, statetest.NewMem(store), f.scope.EnvironmentID, req, rng); !errors.Is(err, insights.ErrTrendCohortChanged) {
 		t.Fatalf("comparison with changed membership = %v", err)
 	}
 
@@ -118,7 +119,7 @@ func TestTrendCohortComparisonCountsBothCohortsAndReopensSavedReport(t *testing.
 	refreshing := accountsRefreshStore{MemStore: f.store, refresh: func() error {
 		return f.store.ReplaceAnalyticsCohortMembers(f.ctx, first, []string{a}, false, first.RefreshRequestedAt.Add(3*time.Minute))
 	}}
-	if _, err := insights.RunSaved(f.ctx, refreshing, saved, 30, f.now); !errors.Is(err, insights.ErrTrendCohortChanged) {
+	if _, err := insights.RunSaved(f.ctx, statetest.NewMem(refreshing), saved, 30, f.now); !errors.Is(err, insights.ErrTrendCohortChanged) {
 		t.Fatalf("share of cohort across a refresh = %v", err)
 	}
 	result.ComparisonEvents = &got.Comparison

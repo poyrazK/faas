@@ -12,11 +12,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/flags"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type reviewTelemetryStore struct {
-	*state.MemStore
-	query state.AnalyticsRequestsQuery
+	MemStore *state.MemStore
+	query    state.AnalyticsRequestsQuery
 }
 
 func (s *reviewTelemetryStore) AnalyticsRequestsByFlag(_ context.Context, query state.AnalyticsRequestsQuery) ([]state.AnalyticsRequestRow, error) {
@@ -27,7 +28,7 @@ func (s *reviewTelemetryStore) AnalyticsRequestsByFlag(_ context.Context, query 
 func TestFunnelReleaseReviewCapturesPublishedWindow(t *testing.T) {
 	e, token, customer := flagEventsRuntime(t, api.PlanPro)
 	store := &reviewTelemetryStore{MemStore: *e.Store()}
-	*(*e.S()).Store() = store
+	*(*e.S()).Store() = statetest.NewMem(store)
 	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
 	(*e.S()).EnablePlatformFlagForAll(platformflags.SavedInsights)
 	base := "/v1/projects/flags-events/environments/production"

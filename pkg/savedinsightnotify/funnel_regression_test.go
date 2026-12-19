@@ -16,11 +16,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/cursor"
 	"github.com/onebox-faas/faas/pkg/savedinsightnotify"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type regressionReleaseStore struct {
-	*state.MemStore
-	list func(context.Context, string, string, string, cursor.Key, int) ([]api.ProjectReleaseActivation, error)
+	MemStore *state.MemStore
+	list     func(context.Context, string, string, string, cursor.Key, int) ([]api.ProjectReleaseActivation, error)
 }
 
 func (s regressionReleaseStore) ListProjectReleaseActivationEvents(ctx context.Context, account, project, environment string, before cursor.Key, limit int) ([]api.ProjectReleaseActivation, error) {
@@ -130,7 +131,7 @@ func TestFunnelRegressionAlert(t *testing.T) {
 		}, nil
 	}}
 	sender := &fakeSender{}
-	runner := &savedinsightnotify.Runner{Store: releases, Channels: sender, DashboardBaseURL: "https://gregale.test", Now: func() time.Time { return now }}
+	runner := &savedinsightnotify.Runner{Store: statetest.NewMem(releases), Channels: sender, DashboardBaseURL: "https://gregale.test", Now: func() time.Time { return now }}
 	run := func() []sent {
 		t.Helper()
 		if n, err := runner.RunOnce(ctx); err != nil || n != 1 {

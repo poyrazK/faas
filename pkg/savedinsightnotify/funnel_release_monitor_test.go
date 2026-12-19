@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/cursor"
 	"github.com/onebox-faas/faas/pkg/savedinsightnotify"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 func TestReleaseMonitorSavesMatureComparisonsAndNotifiesOnce(t *testing.T) {
@@ -105,7 +106,7 @@ func TestReleaseMonitorSavesMatureComparisonsAndNotifiesOnce(t *testing.T) {
 	clock := at.Add(48*time.Hour - time.Second)
 	sender := &fakeSender{}
 	projects := &flakyProjects{MemStore: store}
-	runner := &savedinsightnotify.Runner{Store: projects, Channels: sender, DashboardBaseURL: "https://gregale.test", Now: func() time.Time { return clock }}
+	runner := &savedinsightnotify.Runner{Store: statetest.NewMem(projects), Channels: sender, DashboardBaseURL: "https://gregale.test", Now: func() time.Time { return clock }}
 	run := func() {
 		t.Helper()
 		if err := runner.RunReleaseMonitorsOnce(ctx); err != nil {
@@ -170,7 +171,7 @@ func TestReleaseMonitorSavesMatureComparisonsAndNotifiesOnce(t *testing.T) {
 
 // flakyProjects fails the next failures project lookups.
 type flakyProjects struct {
-	*state.MemStore
+	MemStore *state.MemStore
 	failures atomic.Int32
 	onFail   func()
 }

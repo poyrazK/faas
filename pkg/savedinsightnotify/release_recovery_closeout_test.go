@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/insights"
 	"github.com/onebox-faas/faas/pkg/savedinsightnotify"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 func TestReleaseRecoveryClosesOnceAndWaitsForAutomaticValidation(t *testing.T) {
@@ -97,7 +98,7 @@ func TestReleaseRecoveryClosesOnceAndWaitsForAutomaticValidation(t *testing.T) {
 	clock := end.Add(30 * time.Minute)
 	sender := &fakeSender{}
 	projects := &flakyProjects{MemStore: store}
-	runner := savedinsightnotify.Runner{Store: projects, Channels: sender, DashboardBaseURL: "https://gregale.test", Now: func() time.Time { return clock }}
+	runner := savedinsightnotify.Runner{Store: statetest.NewMem(projects), Channels: sender, DashboardBaseURL: "https://gregale.test", Now: func() time.Time { return clock }}
 	run := func() {
 		if err := runner.RunReleaseRecoveryCloseoutsOnce(ctx); err != nil {
 			t.Error(err)

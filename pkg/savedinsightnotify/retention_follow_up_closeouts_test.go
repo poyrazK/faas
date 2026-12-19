@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/savedinsightnotify"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type retentionFollowUpNoticeSender struct {
@@ -39,8 +40,8 @@ func (s *retentionFollowUpNoticeSender) SendToChannels(_ context.Context, channe
 // settleCheckingStore fails settles on a cancelled context, as Postgres does,
 // and counts those failures.
 type settleCheckingStore struct {
-	*state.MemStore
-	failed int
+	MemStore *state.MemStore
+	failed   int
 }
 
 func (s *settleCheckingStore) SettleRetentionFollowUpNotification(ctx context.Context, notice state.RetentionFollowUpNotification, outcome state.RetentionFollowUpNotificationOutcome) error {
@@ -129,7 +130,7 @@ func TestRetentionFollowUpNotifiesOnlyMissedTargetsAndRetriesOnlyFailedChannels(
 	track(members[0])
 	sender := &retentionFollowUpNoticeSender{messages: make(map[string][]alertchannels.Message), retryID: channelIDs[1]}
 	settling := &settleCheckingStore{MemStore: store}
-	runner := &savedinsightnotify.Runner{Store: settling, Channels: sender, DashboardBaseURL: "https://gregale.example", Now: func() time.Time { return clock }}
+	runner := &savedinsightnotify.Runner{Store: statetest.NewMem(settling), Channels: sender, DashboardBaseURL: "https://gregale.example", Now: func() time.Time { return clock }}
 	runNotices := func() {
 		t.Helper()
 		if err := runner.RunRetentionFollowUpNotificationsOnce(ctx); err != nil {

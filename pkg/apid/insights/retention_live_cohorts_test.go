@@ -11,11 +11,12 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/insights"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type retentionCohortRefreshStore struct {
-	*state.MemStore
-	refresh func() error
+	MemStore *state.MemStore
+	refresh  func() error
 }
 
 func (s retentionCohortRefreshStore) AnalyticsEntriesFromLiveCohorts(ctx context.Context, match state.AnalyticsMatch, ids []string, max int) (map[string][]state.AnalyticsEntry, error) {
@@ -98,7 +99,7 @@ func TestLiveCohortRetentionComparisonDrilldownAndSave(t *testing.T) {
 	store := retentionCohortRefreshStore{MemStore: f.store, refresh: func() error {
 		return f.store.ReplaceAnalyticsCohortMembers(f.ctx, baseline, nil, false, baseline.RefreshRequestedAt.Add(2*time.Minute))
 	}}
-	if _, err := insights.Retention(f.ctx, store, query); !errors.Is(err, insights.ErrTrendCohortChanged) {
+	if _, err := insights.Retention(f.ctx, statetest.NewMem(store), query); !errors.Is(err, insights.ErrTrendCohortChanged) {
 		t.Fatalf("changed membership during comparison = %v", err)
 	}
 	stale := insights.RetentionAccountsRequest{Retention: query.Request, Period: 1, Outcome: "returned", CohortRefreshedAt: &c.BaselineCohort.RefreshedAt}
