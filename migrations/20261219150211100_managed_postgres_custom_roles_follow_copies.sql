@@ -1,4 +1,4 @@
--- filename: 20261219090038100_managed_postgres_custom_roles_follow_copies.sql
+-- filename: 20261219150120100_managed_postgres_custom_roles_follow_copies.sql
 -- migration-compat: expand
 -- Copies keep their source's custom-role declarations (ADR-20261116213000
 -- amendment 3). Neon branches and restores already copy the roles

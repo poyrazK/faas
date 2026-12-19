@@ -240,6 +240,28 @@ func TestServiceCallerIPv6ForSandboxSessions(t *testing.T) {
 	}
 }
 
+// adr: 20261213134629 §7 — a session's booted frame reports whether its VM
+// was given IPv6 egress; a revoke takes it back.
+func TestSandboxIPv6(t *testing.T) {
+	m := newTestManager(&fakeRunner{}, &fakeVMM{})
+	if m.SandboxIPv6("s-1") {
+		t.Fatal("an unknown instance has IPv6")
+	}
+	inst := &Instance{Lease: Lease{Instance: "s-1"}, ExecutionOnly: true, SandboxID: "sb"}
+	m.live["s-1"] = inst
+	if m.SandboxIPv6("s-1") {
+		t.Fatal("an IPv4-only session has IPv6")
+	}
+	inst.Net.IPv6 = true
+	if !m.SandboxIPv6("s-1") {
+		t.Fatal("a session given IPv6 reports none")
+	}
+	inst.ipv6Revoked = true
+	if m.SandboxIPv6("s-1") {
+		t.Fatal("a revoked session still has IPv6")
+	}
+}
+
 type consoleMarkerVMM struct {
 	*fakeVMM
 	shown atomic.Bool
