@@ -227,6 +227,7 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	migrations := fs.String("migrations", "", "migration directory run as this app's release task (default ./migrations when present)")
 	separateMigrations := fs.Bool("separate-migrations", false, "apply migrations from a separate app instead of this app's release task (needed for coordinated refresh)")
 	releaseCommand := fs.String("release-command", dataAPIDefaultReleaseCommand, "single-app release command run with "+dataAPIMigrationEnv)
+	project := fs.String("project", "", "create the app in this project, so the project's environment clones copy it")
 	if err := fs.Parse(normalizeDataAPITypeArgs(args)); err != nil {
 		return 1
 	}
@@ -280,6 +281,10 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	projectID, err := createProjectID(ctx, client, *project)
+	if err != nil {
+		return printErr("Could not resolve the project", err)
+	}
 	// A Gregale Auth app is also served at the API's /auth/v1 for supabase-js.
 	authSlug := ""
 	authURL := ""
@@ -330,9 +335,12 @@ func cmdDataAPICreateContextWithReceipt(ctx context.Context, args []string, hook
 	var app api.AppResponse
 	if *resume {
 		app, err = client.GetApp(ctx, fs.Arg(0))
+		if err == nil {
+			err = resumedAppInProject(app, *project, projectID)
+		}
 	} else {
 		requireAuthn := false
-		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: fs.Arg(0), Type: "app", RequireAuthn: &requireAuthn})
+		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: fs.Arg(0), Type: "app", RequireAuthn: &requireAuthn, ProjectID: projectID})
 	}
 	if err != nil {
 		return printErr("Could not create Data API app", err)
