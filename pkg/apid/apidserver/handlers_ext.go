@@ -5856,6 +5856,9 @@ func (s *server) rotateKey(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, api.ErrCapacity("could not load key"))
 		return
 	}
+	if refuseSignInKeyRotation(w, r, oldKey) {
+		return
+	}
 
 	// Inherit the old label so the customer's CI config doesn't
 	// need to chase a label change. The store layer reads the
