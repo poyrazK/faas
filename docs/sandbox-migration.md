@@ -402,7 +402,7 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 - **Older sessions.** A session running on a node from before this feature answers 409 `sandbox_network_update_unsupported` and nothing changes.
 - **Adding credentials.** A running session that started without the egress gateway that brokers credentials answers 409 `sandbox_network_update_unsupported` to a change that gives it credentials. Pause it, change its credentials, then resume it, or start a new session with them.
 - **Starting sessions and concurrent changes.** While a session's VM is starting or resuming, and when another change lands first, the call answers 409 `conflict` and nothing changes; retry once the session is ready, or after reading it again.
-- **History.** `GET /v1/sandboxes/{id}/egress` shows `revision` and `applied_revision`. Each change is audited as `sandbox.network.updated`, with credential names and hosts but never values.
+- **History.** `GET /v1/sandboxes/{id}/egress` shows `revision`, `applied_revision` and `ipv6`, whether the running VM has IPv6 egress. Each change is audited as `sandbox.network.updated`, with credential names and hosts but never values.
 
 ## Reach your own hosts and ports
 
@@ -427,7 +427,7 @@ gregale sandbox session network update $SANDBOX_ID \
 - **Bounds.** When the account's egress policy has an allow list, a rule with a port or a range must fall under an account rule with the same port.
 - **Not with a proxy.** A session that leaves through an egress proxy refuses rules with a port or a range: that traffic would leave beside the proxy.
 - **Free plan.** Domain rules on ports 80 and 443 only; other rules answer 403 `agent_limit` naming `SandboxEgressAddressRules`.
-- **IPv6.** Sessions reach IPv4 only for now, so IPv6 ranges are refused.
+- **IPv6.** Public IPv6 ranges are taken where Gregale has turned IPv6 on; elsewhere they are refused. A running session reaches IPv6 only when its node gives it IPv6 egress: `GET /v1/sandboxes/{id}/egress` says so in `ipv6`.
 
 The account's egress policy holds the same rule forms. Web sessions started afterwards take it, and their own rules must stay inside its allow list:
 

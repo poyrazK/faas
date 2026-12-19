@@ -105,7 +105,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		Booted: func(_ context.Context, b sched.SandboxBooted) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: b.Method,
 				BootMs: b.BootMs, Actions: b.Actions, EgressPolicy: b.EgressPolicy, EgressProxy: b.EgressProxy, Reattached: b.Reattached, Base: b.Base,
-				CredentialBroker: b.CredentialBroker, NetworkUpdate: b.NetworkUpdate, CredentialsUpdate: b.CredentialsUpdate}}})
+				CredentialBroker: b.CredentialBroker, NetworkUpdate: b.NetworkUpdate, CredentialsUpdate: b.CredentialsUpdate, Ipv6: b.IPv6}}})
 		},
 		Activity: func(_ context.Context, a sched.SandboxActivity) error {
 			ev := &scheddpb.SandboxRunActivity{CallsInFlight: int32(a.CallsInFlight)}
