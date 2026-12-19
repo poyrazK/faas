@@ -75,6 +75,28 @@ Starting with an empty directory and a Free account? Follow the
 [private Node quickstart](quickstart.md#deploy-a-private-node-app-on-free)
 for a small internal HTTP app and a CLI deploy, verify, and edit loop.
 
+## Recover a private preview in a fresh MCP client
+
+Use `gregale_plan_first_git_preview` for the initial review of a connected
+GitHub repository. After reconnecting, find the existing review with
+`gregale_list_first_git_previews`. Resume its `operation_id` with
+`gregale_continue_first_git_preview`. Check the commit, deployment ID and
+HTTP status in the [private preview workflow](pr-preview-create.md#start-or-resume-a-private-fastapi-preview).
+
+Read `next_actions` on each receipt. For a tool action, combine its
+`arguments` with the parent `operation_id`. A production recovery action
+names the accepted production deployment. Check it against the result.
+A separate owner approval is required for each write. For activation, show
+the exact commit, deployment, hostname and 100% traffic effect before adding
+`activation.review_token` as `activation_review`. Never log the token.
+When the action points to an owner form, share the entry link privately and
+leave the value to the owner.
+
+Normal recovery can return saved proof. To check the private deployment
+again, pass `fresh_probe: true` with just the operation ID to
+`gregale_continue_first_git_preview`. Require the new `verification` and
+the selected deployment ID. This GET may wake the app.
+
 ## Guides
 
 - [Add Gregale deploy instructions to AGENTS.md](agent-project-instructions.md)

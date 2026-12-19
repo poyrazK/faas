@@ -58,8 +58,10 @@ type oauthConsumerEntry struct {
 	// accountTools is the app's opt-in to MCP account tools
 	// (ADR-20261125194510).
 	accountTools bool
-	err          error
-	expires      time.Time
+	// memberID is the caller's team member (ADR-20261209184216 §3).
+	memberID string
+	err      error
+	expires  time.Time
 	// fetched is when apid gave this answer; zero for refusals and marks.
 	fetched time.Time
 }
@@ -183,7 +185,7 @@ func (h *Handler) refreshOAuthConsumer(ctx context.Context, app App, issuer, sub
 		}
 		return oauthConsumerEntry{}, nil
 	}
-	e := oauthConsumerEntry{id: enrolled.ID, active: enrolled.Active, accountTools: enrolled.AccountTools,
+	e := oauthConsumerEntry{id: enrolled.ID, active: enrolled.Active, accountTools: enrolled.AccountTools, memberID: enrolled.MemberID,
 		expires: now.Add(oauthConsumerTTL), fetched: now}
 	h.oauthConsumerCache.put(key, e)
 	h.oauthConsumerCache.put(onKey, oauthConsumerEntry{expires: now.Add(oauthConsumersOnTTL)})
@@ -247,6 +249,7 @@ func (h *Handler) attachOAuthConsumer(w http.ResponseWriter, r *http.Request, ap
 		return mcpRefuseWithoutChallenge(w, "This account was closed by the MCP server's owner")
 	}
 	authenticated.ConsumerID = e.id
+	authenticated.ConsumerMemberID = e.memberID
 	// A stage's callers are never billed or plan-capped, like a stage's
 	// consumer keys (ADR-20261104120000 amendment 2026-11-22). A consumer
 	// key wins over a tenant surface, and so does an OAuth consumer

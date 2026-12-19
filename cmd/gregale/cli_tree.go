@@ -228,6 +228,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox desktop", "sandbox-desktop"},
 	// ADR-20261211105334: the account's default web-mode egress policy.
 	{"sandbox egress policy", "sandbox-egress-policy"},
+	// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
+	{"sandbox sdk", "sandbox-sdk"},
 	{"sandbox", "runs"},
 	{"invocation run", "invoke"},
 	{"invocation watch", "tail"},
@@ -310,6 +312,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"insight cohort list", "insights cohorts list"},
 	{"insight cohort create", "insights cohorts create"},
 	{"insight cohort get", "insights cohorts get"},
+	{"insight cohort update", "insights cohorts update"},
 	{"insight cohort delete", "insights cohorts delete"},
 	{"insight cohort refresh", "insights cohorts refresh"},
 	{"insight saved list", "insights saved list"},
@@ -658,6 +661,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp server tasks deploy", "mcp tasks release"},
 	// #7335's Task release intent (prepare/get/approve/reject/revoke a
 	// pinned review) and guarded execution take their action as an argument.
+	// Consumer teams (ADR-20261209184216): handing the owner role over.
+	{"mcp server team handoff", "mcp team transfer"},
 	{"mcp server tasks review", "mcp tasks intent"},
 	{"mcp server tasks run", "mcp tasks execution"},
 	// Retained hosted Task source review takes its action as an argument too.

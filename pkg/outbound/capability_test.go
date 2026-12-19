@@ -25,6 +25,7 @@ type fakeCapabilityStore struct {
 	calls     int
 	budgets   []int
 	decisions []string
+	search    searchTestState
 }
 
 func (f *fakeCapabilityStore) AgentRunCapabilities(context.Context, AgentRunIdentity) (AgentRunCapabilities, bool, error) {

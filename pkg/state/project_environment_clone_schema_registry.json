@@ -53,6 +53,53 @@
     "kind": "account_identity"
   },
   {
+    "table": "api_consumer_member_admissions",
+    "columns": [
+      "account_id",
+      "consumer_id",
+      "member_id",
+      "month_start",
+      "month_used"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "api_consumer_member_usage_days",
+    "columns": [
+      "account_id",
+      "app_id",
+      "billable_units",
+      "consumer_id",
+      "day",
+      "errors",
+      "member_id",
+      "requests",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "api_consumer_members",
+    "columns": [
+      "account_id",
+      "app_id",
+      "consumer_id",
+      "created_at",
+      "email",
+      "id",
+      "identity_id",
+      "invite_expires_at",
+      "invite_token_hash",
+      "invited_by",
+      "joined_at",
+      "monthly_unit_cap",
+      "removed_at",
+      "role",
+      "status"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "first_git_preview_repositories",
     "columns": [
       "account_id",
@@ -65,6 +112,17 @@
       "source_root"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "first_git_preview_reviews",
+    "kind": "operational",
+    "columns": [
+      "account_id",
+      "attempt_id",
+      "expires_at",
+      "operation_id",
+      "submitted"
+    ]
   },
   {
     "table": "project_postgres_promotion_capture_decisions",
@@ -1337,6 +1395,7 @@
       "email_verified",
       "id",
       "issuer",
+      "member_id",
       "subject",
       "updated_at"
     ],
@@ -1420,6 +1479,7 @@
       "app_id",
       "created_at",
       "id",
+      "max_members",
       "max_requests_per_minute",
       "max_units_per_month",
       "name",
@@ -5061,6 +5121,7 @@
       "hashed_secret",
       "id",
       "last_used_at",
+      "member_id",
       "name",
       "prefix",
       "revoked_at",
@@ -7000,6 +7061,7 @@
       "github_installation_id",
       "github_source_ref",
       "handler",
+      "history_insert_xid",
       "id",
       "image_digest",
       "inferred_profile",
@@ -17162,6 +17224,9 @@
     "table": "platform_tenant_plans",
     "columns": [
       "account_id",
+      "ai_customer_daily_cost_limit_millicents",
+      "ai_customer_daily_token_limit",
+      "ai_markup_basis_points",
       "base_fee_millicents_per_month",
       "created_at",
       "currency",
@@ -24322,6 +24387,34 @@
     "kind": "operational"
   },
   {
+    "table": "workflow_agent_sessions",
+    "columns": [
+      "account_id",
+      "app_id",
+      "create_key",
+      "created_at",
+      "data",
+      "expires_at",
+      "fingerprint",
+      "id",
+      "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "workflow_agent_drafts",
+    "columns": [
+      "chunks",
+      "first_slot",
+      "invocation",
+      "run_id",
+      "seq",
+      "session_id",
+      "turn"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "workflow_webhook_bindings",
     "columns": [
       "endpoint_id",
@@ -26779,9 +26872,11 @@
       "created_by",
       "definition",
       "environment_id",
+      "events",
       "id",
       "key",
       "members",
+      "members_computed",
       "refresh_claimed_until",
       "refresh_error",
       "refresh_requested_at",
@@ -27400,6 +27495,7 @@
       "decided_at",
       "decided_by_account_id",
       "decided_by_principal",
+      "applied_at",
       "decision_comment",
       "deployment_id",
       "environment_id",
@@ -27409,7 +27505,9 @@
       "kind",
       "project_id",
       "requested_by_account_id",
+      "request_fingerprint",
       "requested_by_principal",
+      "rollback_deployment_id",
       "state",
       "summary"
     ],

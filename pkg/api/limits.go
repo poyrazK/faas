@@ -555,6 +555,12 @@ const CLILoginKeysMax = 5
 // sessions sign in again first.
 const RecentSignInWindow = 15 * time.Minute
 
+// AgentSessionsLivePerApp caps an app's unexpired workflow agent sessions
+// (all workflows together). A session row lives up to 7 days, then 7 more
+// until cleanup, so an uncapped create loop would grow the table without
+// bound. Closed sessions count until they expire.
+const AgentSessionsLivePerApp = 1000
+
 // DashboardSessionIdleTimeout ends a dashboard session after this long
 // without a request, within its 7-day maximum lifetime (ADR 20261110120000).
 // Activity is sessions.last_seen_at, touched at most every 5 minutes.
@@ -2371,6 +2377,18 @@ const (
 	ConsumerEmailNoticeToolsMaxBytes = 12 * 1024
 )
 
+// Consumer teams (ADR-20261209184216). A consumer plan allows 1 to
+// ConsumerTeamMembersMax seats (api_consumer_plans.max_members); active and
+// invited members count against them. An invite is valid for
+// ConsumerTeamInviteTTL; a team sends at most ConsumerTeamInvitesPerHour.
+// Member usage rows are kept ConsumerTeamUsageRetention.
+const (
+	ConsumerTeamMembersMax     = 100
+	ConsumerTeamInviteTTL      = 7 * 24 * time.Hour
+	ConsumerTeamInvitesPerHour = 20
+	ConsumerTeamUsageRetention = 400 * 24 * time.Hour
+)
+
 // Call outcomes a consumer usage event reports for the app's status
 // (ADR-20261209184217 §1).
 const (
@@ -3776,6 +3794,10 @@ const (
 	AnalyticsCohortMaxMinCount = 1000
 	// AnalyticsCohortRefreshInterval is how often a cohort is recomputed.
 	AnalyticsCohortRefreshInterval = time.Hour
+	// AnalyticsCohortEventsPerRefresh bounds the per-customer cohort.entered
+	// and cohort.left events one refresh publishes; a refresh that changes
+	// more members adds one cohort.changed summary (ADR-20261218100941 §5).
+	AnalyticsCohortEventsPerRefresh = 1000
 )
 
 // Saved insights (ADR-20261122190000).
@@ -3955,6 +3977,9 @@ const (
 	PlatformFlagsMinRampIntervalSeconds = 300
 	PlatformFlagsMaxRampIntervalSeconds = 7 * 24 * 3600
 )
+
+// MaxOutboundCredentialRequestBytes bounds the entire JSON credential request.
+const MaxOutboundCredentialRequestBytes = 10 << 10
 
 // MaxOutboundRequestsPerDay is the structural upper bound for a
 // customer-configured daily request budget on one integration. Plan ceilings
@@ -10391,6 +10416,18 @@ const (
 	// keep waiting for build disk before it fails with the disk-full error
 	// instead of being requeued (H83).
 	BuildDiskCapacityMaxWait = 15 * time.Minute
+	// BuildVMMInterruptionRetryDelay is how long builderd waits, after vmmd
+	// went away under a build (a release restart or a crash), before it
+	// stops any leftover builder VM and returns the build to the queue. It
+	// gives a restarting vmmd time to accept builds again, so the retry does
+	// not fail at spawn.
+	BuildVMMInterruptionRetryDelay = 30 * time.Second
+	// BuildVMMInterruptionMaxWait is how long after it was enqueued a build
+	// whose vmmd went away is still returned to the queue. Past it the build
+	// fails as a build infrastructure failure, so a vmmd that stays down, or
+	// a build that keeps taking vmmd down, cannot hold its deployment in
+	// "building".
+	BuildVMMInterruptionMaxWait = 15 * time.Minute
 	// SnapshotPrimeCapacityMaxWait is how long after its snapshot_prepare
 	// stage started a built deployment keeps waiting for a compute node with
 	// room for its first boot. Inside the window a node-budget refusal
@@ -13867,9 +13904,23 @@ const (
 	// AgentWebFetchMaxBytes of one response within AgentWebFetchTimeoutSec,
 	// following at most AgentWebFetchRedirectsMax redirects.
 	AgentCapabilityPolicyToolsMax = 64
-	AgentWebFetchMaxBytes         = 1 << 20
-	AgentWebFetchTimeoutSec       = 20
-	AgentWebFetchRedirectsMax     = 5
+	// Agent web search bounds both the provider request and the content sent to a model.
+	AgentSearchMaxResults          = 10
+	AgentSearchDefaultResults      = 5
+	AgentSearchMaxQueryChars       = 512
+	AgentSearchTavilyMaxQueryChars = 400
+	AgentSearchBraveMaxWords       = 75
+	AgentSearchCleanupMillis       = 500
+	AgentSearchMaxResponseBytes    = 1 << 20
+	AgentSearchMaxSnippetBytes     = 768
+	AgentSearchMaxTitleBytes       = 256
+	AgentSearchMaxURLBytes         = 2048
+	AgentSearchMaxDomains          = 32
+	AgentSearchTimeoutSec          = 10
+	AgentSearchDefaultDailyLimit   = 500
+	AgentWebFetchMaxBytes          = 1 << 20
+	AgentWebFetchTimeoutSec        = 20
+	AgentWebFetchRedirectsMax      = 5
 	// Run approvals (ADR-20261027090016 amendment 2). An approval expires
 	// after AgentRunApprovalTimeoutSec, and never later than the run's
 	// deadline less AgentRunApprovalDeadlineMarginSec. A run holds at most

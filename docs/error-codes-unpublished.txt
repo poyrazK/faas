@@ -95,12 +95,10 @@ issue_slack_*
 issue_application_*
 issue_ticket_pending
 
-# AI access tokens and agent runs (preview; docs unpublished). The AI
-# gateway's codes are published with its page (ADR-20261208115402), and
-# outbound integration codes with the integrations page.
-outbound_access_token_*
-outbound_ai_access_token_*
-# Managed prompts stay preview too.
+# Agent runs (preview; docs unpublished). The AI gateway's codes are
+# published with its page (ADR-20261208115402), access tokens since
+# ADR-20261209135431 am. 1, and outbound integration codes with the
+# integrations page.
 outbound_agent_run_*
 
 # Postgres change workers, preview databases and production forks (preview;

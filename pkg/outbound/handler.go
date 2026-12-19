@@ -807,7 +807,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if decision.ProviderGate != nil {
 				gate = *decision.ProviderGate
 			} else {
-				gate, gateErr = cooldown.AllowProviderRequest(r.Context(), integration.ID, integration.PolicyRevision)
+				gate, gateErr = allowProviderRequestCurrent(r.Context(), cooldown, integration.ID, integration.PolicyRevision)
 			}
 			if gateErr != nil {
 				h.Metrics.ObserveProviderCooldown(metricIntegrationID, "state_error")

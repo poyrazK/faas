@@ -1,9 +1,13 @@
 from typing import Literal
 
-EnvironmentChangeKind = Literal["deploy"]
+EnvironmentChangeKind = Literal["config", "deploy", "rollback", "routing", "scaling"]
 
 ENVIRONMENT_CHANGE_KIND_VALUES: set[EnvironmentChangeKind] = {
+    "config",
     "deploy",
+    "rollback",
+    "routing",
+    "scaling",
 }
 
 

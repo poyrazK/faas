@@ -145,6 +145,9 @@ type MemoryBackend struct {
 	// aiCustomerLimits are customers' own limits by integration/tenant
 	// (ADR-20261212122309).
 	aiCustomerLimits map[string]memoryCustomerLimit
+	// aiCustomerPlanLimits are customers' tenant plan AI limits by tenant ID
+	// (ADR-20261218203421).
+	aiCustomerPlanLimits map[string]memoryCustomerLimit
 	// aiCustomerEvents are the customer limit events published, once per
 	// integration, customer, day, kind and event (ADR-20261212122309).
 	aiCustomerEvents []AICustomerLimitEvent
@@ -157,12 +160,21 @@ func NewMemoryBackend() *MemoryBackend {
 // SetClock is intended for deterministic tests.
 func (b *MemoryBackend) SetClock(now func() time.Time) { b.mu.Lock(); defer b.mu.Unlock(); b.now = now }
 
+func (b *MemoryBackend) leaseNow() time.Time {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.now()
+}
+
 func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision, error) {
 	if err := ctx.Err(); err != nil {
 		return Decision{}, err
 	}
 	if spec.IntegrationID == "" || math.IsNaN(spec.RatePerSecond) || math.IsInf(spec.RatePerSecond, 0) || spec.RatePerSecond <= 0 || spec.Burst < 1 || spec.MaxInFlight < 1 {
 		return Decision{}, fmt.Errorf("%w: invalid admission spec", ErrInvalidIntegration)
+	}
+	if spec.RequireDailyLimit && spec.DailyRequestLimit == nil {
+		return Decision{Reason: ReasonMissingDailyLimit}, nil
 	}
 	if spec.DailyRequestLimit != nil && (*spec.DailyRequestLimit < 1 || *spec.DailyRequestLimit > api.MaxOutboundRequestsPerDay) {
 		return Decision{}, fmt.Errorf("%w: daily request limit is outside the supported range", ErrInvalidIntegration)
@@ -335,7 +347,7 @@ func (b *MemoryBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decision
 	state.leases[id] = memoryLease{expiresAt: now.Add(ttl), bindingApp: spec.BindingAppID, endUser: spec.AIEndUser,
 		customer: spec.AICustomer, tags: append([]string(nil), spec.AITags...), traceID: spec.AITraceID, reservedTokens: reserve.tokens, reservedCost: reserve.cost}
 	decision := Decision{
-		Granted: true, LeaseID: id, RequestTimeout: ttl,
+		Granted: true, LeaseID: id, RequestTimeout: ttl, LeaseDeadline: now.Add(ttl),
 		CircuitBreakerFailureThreshold: spec.CircuitBreakerFailureThreshold,
 		CircuitBreakerOpenSeconds:      spec.CircuitBreakerOpenSeconds,
 		RetryBudgetPerMinute:           spec.RetryBudgetPerMinute,
@@ -393,6 +405,9 @@ func (b *MemoryBackend) AllowProviderRequest(ctx context.Context, integrationID 
 	if state == nil {
 		return ProviderCooldownDecision{}, fmt.Errorf("outbound admission state is missing")
 	}
+	if state.providerCooldownRevision > policyRevision {
+		return ProviderCooldownDecision{}, staleCooldownPolicyError{current: state.providerCooldownRevision}
+	}
 	now := b.now()
 	if state.providerCooldownRevision != policyRevision {
 		state.providerCooldownUntil = time.Time{}
@@ -417,6 +432,9 @@ func (b *MemoryBackend) RecordProviderCooldown(ctx context.Context, integrationI
 	state := b.states[integrationID]
 	if state == nil {
 		return fmt.Errorf("outbound admission state is missing")
+	}
+	if state.providerCooldownRevision > policyRevision {
+		return staleCooldownPolicyError{current: state.providerCooldownRevision}
 	}
 	if state.providerCooldownRevision != policyRevision {
 		state.providerCooldownUntil = time.Time{}

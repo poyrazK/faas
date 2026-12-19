@@ -2421,6 +2421,7 @@ CREATE TABLE public.deployments (
     commit_changes_attempt_at timestamp with time zone,
     route_production_serving_gaps tstzmultirange DEFAULT '{}'::tstzmultirange NOT NULL,
     release_config_capture boolean DEFAULT true NOT NULL,
+    history_insert_xid xid8 DEFAULT pg_current_xact_id(),
     CONSTRAINT deployments_canary_preset_chk CHECK (((canary_preset = ANY (ARRAY['none'::text, 'slow'::text, 'balanced'::text, 'aggressive'::text, '1-10-50-100'::text, 'custom'::text])) OR (canary_preset = 'adaptive'::text))),
     CONSTRAINT deployments_canary_stages_shape CHECK (((canary_preset <> 'custom'::text) OR ((canary_stages IS NOT NULL) AND (jsonb_typeof(canary_stages) = 'array'::text) AND (jsonb_array_length(canary_stages) > 0)))),
     CONSTRAINT deployments_canary_step_nonneg_chk CHECK ((canary_step >= 0)),
@@ -28119,7 +28120,8 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
     AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments', 'gregale.product',
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
-                            'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai') $$;
+                            'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai',
+                            'gregale.analytics') $$;
 
 
 --
@@ -41378,6 +41380,8 @@ CREATE TABLE public.analytics_cohorts (
     created_by text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     refresh_claimed_until timestamp with time zone,
+    events boolean DEFAULT false NOT NULL,
+    members_computed boolean DEFAULT false NOT NULL,
     CONSTRAINT analytics_cohorts_chk CHECK (((key ~ '^[a-z][a-z0-9_-]{0,63}$'::text) AND (jsonb_typeof(definition) = 'object'::text) AND ((definition ->> 'kind'::text) = ANY (ARRAY['did'::text, 'did_not'::text, 'funnel'::text])) AND (members >= 0) AND (length(refresh_error) <= 512) AND ((length(created_by) >= 1) AND (length(created_by) <= 256))))
 );
 
@@ -41675,6 +41679,7 @@ CREATE TABLE public.api_consumer_identities (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     email_verified boolean DEFAULT false NOT NULL,
+    member_id uuid,
     CONSTRAINT api_consumer_identities_email_chk CHECK ((char_length(email) <= 254)),
     CONSTRAINT api_consumer_identities_issuer_chk CHECK (((char_length(issuer) >= 1) AND (char_length(issuer) <= 2048))),
     CONSTRAINT api_consumer_identities_subject_chk CHECK (((char_length(subject) >= 1) AND (char_length(subject) <= 255)))
@@ -41686,6 +41691,83 @@ CREATE TABLE public.api_consumer_identities (
 --
 
 COMMENT ON TABLE public.api_consumer_identities IS 'OAuth identities (issuer + subject) of an app''s API consumers: MCP oauth-proxy sign-ins enroll as consumers (ADR-20261124094745).';
+
+
+--
+-- Name: api_consumer_member_admissions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_member_admissions (
+    member_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    month_start timestamp with time zone NOT NULL,
+    month_used bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT api_consumer_member_admissions_used_chk CHECK ((month_used >= 0))
+);
+
+
+--
+-- Name: TABLE api_consumer_member_admissions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.api_consumer_member_admissions IS 'Cross-replica admission counters for team member monthly unit caps: units admitted this UTC month.';
+
+
+--
+-- Name: api_consumer_member_usage_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_member_usage_days (
+    consumer_id uuid NOT NULL,
+    member_id uuid NOT NULL,
+    day date NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    requests bigint DEFAULT 0 NOT NULL,
+    errors bigint DEFAULT 0 NOT NULL,
+    billable_units bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT api_consumer_member_usage_days_counts_chk CHECK (((requests >= 0) AND (errors >= 0) AND (errors <= requests) AND (billable_units >= 0)))
+);
+
+
+--
+-- Name: api_consumer_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_members (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    role text NOT NULL,
+    status text NOT NULL,
+    email text DEFAULT ''::text NOT NULL,
+    identity_id uuid,
+    monthly_unit_cap bigint DEFAULT 0 NOT NULL,
+    invite_token_hash bytea,
+    invite_expires_at timestamp with time zone,
+    invited_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    joined_at timestamp with time zone,
+    removed_at timestamp with time zone,
+    CONSTRAINT api_consumer_members_active_chk CHECK (((status <> 'active'::text) OR ((joined_at IS NOT NULL) AND (removed_at IS NULL) AND (invite_token_hash IS NULL)))),
+    CONSTRAINT api_consumer_members_cap_chk CHECK ((monthly_unit_cap >= 0)),
+    CONSTRAINT api_consumer_members_email_chk CHECK ((char_length(email) <= 320)),
+    CONSTRAINT api_consumer_members_invited_chk CHECK (((status <> 'invited'::text) OR ((invite_token_hash IS NOT NULL) AND (invite_expires_at IS NOT NULL) AND (email <> ''::text)))),
+    CONSTRAINT api_consumer_members_owner_chk CHECK (((role <> 'owner'::text) OR (status = 'active'::text))),
+    CONSTRAINT api_consumer_members_removed_chk CHECK (((status <> 'removed'::text) OR ((removed_at IS NOT NULL) AND (invite_token_hash IS NULL)))),
+    CONSTRAINT api_consumer_members_role_chk CHECK ((role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text]))),
+    CONSTRAINT api_consumer_members_status_chk CHECK ((status = ANY (ARRAY['invited'::text, 'active'::text, 'removed'::text])))
+);
+
+
+--
+-- Name: TABLE api_consumer_members; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.api_consumer_members IS 'People sharing one API consumer (ADR-20261209184216): role, status, attribution and per-member monthly unit cap. The consumer stays the billing unit.';
 
 
 --
@@ -41819,8 +41901,10 @@ CREATE TABLE public.api_consumer_plans (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     alert_thresholds_percent integer[] DEFAULT '{}'::integer[] NOT NULL,
     route_limits jsonb DEFAULT '{}'::jsonb NOT NULL,
+    max_members integer DEFAULT 1 NOT NULL,
     CONSTRAINT api_consumer_plans_alert_thresholds_chk CHECK (((cardinality(alert_thresholds_percent) <= 5) AND (1 <= ALL (alert_thresholds_percent)) AND (100 >= ALL (alert_thresholds_percent)) AND ((cardinality(alert_thresholds_percent) = 0) OR (max_units_per_month > 0)))),
     CONSTRAINT api_consumer_plans_limits_chk CHECK (((max_requests_per_minute >= 0) AND (max_units_per_month >= 0))),
+    CONSTRAINT api_consumer_plans_max_members_chk CHECK (((max_members >= 1) AND (max_members <= 100))),
     CONSTRAINT api_consumer_plans_name_chk CHECK ((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text))
 );
 
@@ -44471,7 +44555,7 @@ CREATE TABLE public.app_webhook_event_outbox (
     payload jsonb NOT NULL,
     recipient_webhook_ids uuid[] NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT app_webhook_event_outbox_handler_retry_protection_warn_chk CHECK (((event = ANY (ARRAY['issue.compound_threshold_reached'::text, 'usage_statement.finalized'::text, 'app.parked'::text, 'app.woken'::text, 'issue.created'::text, 'issue.assigned'::text, 'issue.resolved'::text, 'issue.reopened'::text, 'issue.ignored'::text, 'issue.regressed'::text, 'issue.impact_threshold_reached'::text, 'routes.requirements.violated'::text, 'routes.requirements.recovered'::text, 'routes.requirements.changed'::text, 'routes.health.blocked'::text, 'routes.health.resumed'::text, 'routes.health.aborted'::text, 'routes.monitor.violated'::text, 'routes.monitor.escalated'::text, 'routes.monitor.recovered'::text, 'workflow.finished'::text, 'app.health.changed'::text, 'event_recovery.completed'::text, 'event_recovery.cancelled'::text, 'event_recovery.expired'::text, 'event_recovery.execution_finished'::text, 'profile.route_regressed'::text, 'profile.route_recovered'::text])) OR (event = 'stored_workflow.paused'::text) OR (event = 'event_recovery.execution_attention'::text) OR (event = 'stored_workflow.recovery_review_ready'::text) OR (event = 'stored_workflow.recovery_review_finished'::text) OR (event = 'stored_workflow.recovery_policy_paused'::text) OR (event = 'stored_workflow.recovery_queue_blocked'::text) OR (event = ANY (ARRAY['stored_workflow.recovery_health_alert'::text, 'stored_workflow.recovery_health_recovered'::text])) OR (event = 'outbound.ai_budget.threshold'::text) OR (event = 'realtime.channel.published'::text) OR (event = 'realtime.channel.acknowledged'::text) OR (event = 'realtime.consumer_group.dead_lettered'::text) OR (event = ANY (ARRAY['realtime.consumer_group.lag_exceeded'::text, 'realtime.consumer_group.lag_recovered'::text])) OR (event = 'realtime.consumer_group.dead_letter_expiring'::text) OR (event = 'realtime.consumer_group.delivery_expired'::text) OR (event = ANY (ARRAY['realtime.consumer_group.worker_lost'::text, 'realtime.consumer_group.worker_recovered'::text])) OR (event = ANY (ARRAY['realtime.consumer_group.circuit_opened'::text, 'realtime.consumer_group.circuit_half_open'::text, 'realtime.consumer_group.circuit_closed'::text])) OR (event = ANY (ARRAY['realtime.replay_job.completed'::text, 'realtime.replay_job.cancelled'::text, 'realtime.replay_job.processing_failed'::text])) OR (event = 'stored_workflow.recovery_polling_status'::text) OR (event = ANY (ARRAY['issue.tracker_sync.attention'::text, 'issue.tracker_sync.recovered'::text])) OR (event = 'issue.frequency_threshold_reached'::text) OR (event = ANY (ARRAY['consumer.usage_threshold'::text, 'consumer.signed_up'::text, 'consumer.plan_changed'::text, 'consumer.closed'::text])) OR (event = 'profile.capture_ready'::text) OR (event = 'profile.capture_oom_linked'::text) OR (event = 'outbound.ai_quality.drift'::text) OR (event = 'deployment.event_loss_detected'::text) OR (event = 'deployment.event_execution_failed'::text) OR (event = 'deployment.event_routing_drift_detected'::text) OR (event = 'deployment.event_routing_restored'::text) OR (event = 'deployment.event_routing_receipt_updated'::text) OR (event = 'deployment.event_routing_recovery_finished'::text) OR (event = 'deployment.event_routing_retry_batch_finished'::text) OR (event = 'deployment.event_routing_retry_handler_finished'::text) OR (event = 'deployment.event_routing_handler_retry_selection_finished'::text) OR (event = 'deployment.event_routing_handler_retry_protection_expiring'::text))),
+    CONSTRAINT app_webhook_event_outbox_consumer_team_chk CHECK (((event = ANY (ARRAY['issue.compound_threshold_reached'::text, 'usage_statement.finalized'::text, 'app.parked'::text, 'app.woken'::text, 'issue.created'::text, 'issue.assigned'::text, 'issue.resolved'::text, 'issue.reopened'::text, 'issue.ignored'::text, 'issue.regressed'::text, 'issue.impact_threshold_reached'::text, 'routes.requirements.violated'::text, 'routes.requirements.recovered'::text, 'routes.requirements.changed'::text, 'routes.health.blocked'::text, 'routes.health.resumed'::text, 'routes.health.aborted'::text, 'routes.monitor.violated'::text, 'routes.monitor.escalated'::text, 'routes.monitor.recovered'::text, 'workflow.finished'::text, 'app.health.changed'::text, 'event_recovery.completed'::text, 'event_recovery.cancelled'::text, 'event_recovery.expired'::text, 'event_recovery.execution_finished'::text, 'profile.route_regressed'::text, 'profile.route_recovered'::text])) OR (event = 'stored_workflow.paused'::text) OR (event = 'event_recovery.execution_attention'::text) OR (event = 'stored_workflow.recovery_review_ready'::text) OR (event = 'stored_workflow.recovery_review_finished'::text) OR (event = 'stored_workflow.recovery_policy_paused'::text) OR (event = 'stored_workflow.recovery_queue_blocked'::text) OR (event = ANY (ARRAY['stored_workflow.recovery_health_alert'::text, 'stored_workflow.recovery_health_recovered'::text])) OR (event = 'outbound.ai_budget.threshold'::text) OR (event = 'realtime.channel.published'::text) OR (event = 'realtime.channel.acknowledged'::text) OR (event = 'realtime.consumer_group.dead_lettered'::text) OR (event = ANY (ARRAY['realtime.consumer_group.lag_exceeded'::text, 'realtime.consumer_group.lag_recovered'::text])) OR (event = 'realtime.consumer_group.dead_letter_expiring'::text) OR (event = 'realtime.consumer_group.delivery_expired'::text) OR (event = ANY (ARRAY['realtime.consumer_group.worker_lost'::text, 'realtime.consumer_group.worker_recovered'::text])) OR (event = ANY (ARRAY['realtime.consumer_group.circuit_opened'::text, 'realtime.consumer_group.circuit_half_open'::text, 'realtime.consumer_group.circuit_closed'::text])) OR (event = ANY (ARRAY['realtime.replay_job.completed'::text, 'realtime.replay_job.cancelled'::text, 'realtime.replay_job.processing_failed'::text])) OR (event = 'stored_workflow.recovery_polling_status'::text) OR (event = ANY (ARRAY['issue.tracker_sync.attention'::text, 'issue.tracker_sync.recovered'::text])) OR (event = 'issue.frequency_threshold_reached'::text) OR (event = ANY (ARRAY['consumer.usage_threshold'::text, 'consumer.signed_up'::text, 'consumer.plan_changed'::text, 'consumer.closed'::text])) OR (event = 'profile.capture_ready'::text) OR (event = 'profile.capture_oom_linked'::text) OR (event = 'outbound.ai_quality.drift'::text) OR (event = 'deployment.event_loss_detected'::text) OR (event = 'deployment.event_execution_failed'::text) OR (event = 'deployment.event_routing_drift_detected'::text) OR (event = 'deployment.event_routing_restored'::text) OR (event = 'deployment.event_routing_receipt_updated'::text) OR (event = 'deployment.event_routing_recovery_finished'::text) OR (event = 'deployment.event_routing_retry_batch_finished'::text) OR (event = 'deployment.event_routing_retry_handler_finished'::text) OR (event = 'deployment.event_routing_handler_retry_selection_finished'::text) OR (event = 'deployment.event_routing_handler_retry_protection_expiring'::text) OR (event = ANY (ARRAY['consumer.member_joined'::text, 'consumer.member_removed'::text])))),
     CONSTRAINT app_webhook_event_outbox_payload_chk CHECK ((jsonb_typeof(payload) = 'object'::text)),
     CONSTRAINT app_webhook_event_outbox_recipients_chk CHECK ((cardinality(recipient_webhook_ids) > 0))
 );
@@ -47063,6 +47147,7 @@ CREATE TABLE public.consumer_keys (
     consumer_id uuid,
     environment_id uuid,
     source_key_id uuid,
+    member_id uuid,
     CONSTRAINT consumer_keys_expires_after_created_chk CHECK (((expires_at IS NULL) OR (expires_at > created_at))),
     CONSTRAINT consumer_keys_hashed_secret_credhash_chk CHECK ((octet_length(hashed_secret) = ANY (ARRAY[32, 33]))),
     CONSTRAINT consumer_keys_name_len_chk CHECK (((length(name) >= 1) AND (length(name) <= 64))),
@@ -51051,12 +51136,17 @@ CREATE TABLE public.environment_changes (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     decided_at timestamp with time zone,
     expiry_notified_at timestamp with time zone,
+    rollback_deployment_id uuid,
+    request_fingerprint text DEFAULT ''::text NOT NULL,
+    applied_at timestamp with time zone,
     CONSTRAINT environment_changes_comment_check CHECK ((length(decision_comment) <= 1000)),
     CONSTRAINT environment_changes_decided_check CHECK (((state = 'pending'::text) = (decided_at IS NULL))),
     CONSTRAINT environment_changes_deploy_check CHECK (((kind <> 'deploy'::text) OR ((app_id IS NOT NULL) AND (deployment_id IS NOT NULL)))),
     CONSTRAINT environment_changes_expiry_check CHECK ((expires_at > created_at)),
-    CONSTRAINT environment_changes_kind_check CHECK ((kind = 'deploy'::text)),
+    CONSTRAINT environment_changes_kind_v2_check CHECK ((kind = ANY (ARRAY['deploy'::text, 'rollback'::text, 'config'::text, 'scaling'::text, 'routing'::text]))),
     CONSTRAINT environment_changes_principal_check CHECK (((length(requested_by_principal) >= 1) AND (length(requested_by_principal) <= 200))),
+    CONSTRAINT environment_changes_request_check CHECK ((((kind = ANY (ARRAY['config'::text, 'scaling'::text, 'routing'::text])) = (request_fingerprint <> ''::text)) AND ((kind <> ALL (ARRAY['config'::text, 'scaling'::text, 'routing'::text])) OR ((deployment_id IS NULL) AND (requested_by_account_id IS NOT NULL))) AND ((applied_at IS NULL) OR ((state = 'approved'::text) AND (kind <> 'deploy'::text))) AND (length(request_fingerprint) <= 128))),
+    CONSTRAINT environment_changes_rollback_check CHECK ((((kind = 'rollback'::text) = (rollback_deployment_id IS NOT NULL)) AND ((kind <> 'rollback'::text) OR ((app_id IS NOT NULL) AND (deployment_id IS NULL))))),
     CONSTRAINT environment_changes_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text, 'superseded'::text])))
 );
 
@@ -54289,6 +54379,21 @@ CREATE TABLE public.first_git_preview_repositories (
     source_root text NOT NULL,
     check_path text NOT NULL,
     CONSTRAINT first_git_preview_repositories_repository_id_check CHECK ((repository_id > 0))
+);
+
+
+--
+-- Name: first_git_preview_reviews; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.first_git_preview_reviews (
+    account_id uuid NOT NULL,
+    attempt_id text NOT NULL,
+    operation_id text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    submitted boolean DEFAULT false NOT NULL,
+    CONSTRAINT first_git_preview_reviews_attempt_id_check CHECK ((attempt_id ~ '^[0-9a-f]{32}$'::text)),
+    CONSTRAINT first_git_preview_reviews_operation_id_check CHECK ((operation_id <> ''::text))
 );
 
 
@@ -66324,6 +66429,10 @@ CREATE TABLE public.platform_tenant_plans (
     base_fee_millicents_per_month bigint DEFAULT 0 NOT NULL,
     minimum_millicents_per_month bigint DEFAULT 0 NOT NULL,
     prorate_monthly_fees boolean DEFAULT false NOT NULL,
+    ai_customer_daily_token_limit bigint,
+    ai_customer_daily_cost_limit_millicents bigint,
+    ai_markup_basis_points bigint,
+    CONSTRAINT platform_tenant_plans_ai_chk CHECK ((((ai_customer_daily_token_limit IS NULL) OR ((ai_customer_daily_token_limit >= 1) AND (ai_customer_daily_token_limit <= '100000000000'::bigint))) AND ((ai_customer_daily_cost_limit_millicents IS NULL) OR ((ai_customer_daily_cost_limit_millicents >= 1) AND (ai_customer_daily_cost_limit_millicents <= '1000000000000'::bigint))) AND ((ai_markup_basis_points IS NULL) OR ((ai_markup_basis_points >= 0) AND (ai_markup_basis_points <= 100000))))),
     CONSTRAINT platform_tenant_plans_budget_chk CHECK ((((max_requests_per_minute IS NULL) = (max_requests_per_day IS NULL)) AND ((max_requests_per_minute IS NULL) OR ((max_requests_per_minute >= 0) AND (max_requests_per_day >= 0))))),
     CONSTRAINT platform_tenant_plans_currency_chk CHECK ((currency ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT platform_tenant_plans_monthly_fees_chk CHECK (((base_fee_millicents_per_month >= 0) AND (minimum_millicents_per_month >= 0))),
@@ -79114,6 +79223,44 @@ CREATE TABLE public.worker_recovery (
 
 
 --
+-- Name: workflow_agent_drafts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workflow_agent_drafts (
+    run_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    seq integer NOT NULL,
+    invocation integer NOT NULL,
+    turn integer NOT NULL,
+    first_slot integer DEFAULT 0 NOT NULL,
+    chunks text[] DEFAULT '{}'::text[] NOT NULL,
+    CONSTRAINT workflow_agent_drafts_check CHECK (((first_slot + cardinality(chunks)) < 2048)),
+    CONSTRAINT workflow_agent_drafts_chunks_check CHECK ((octet_length(array_to_string(chunks, ''::text)) <= 16384)),
+    CONSTRAINT workflow_agent_drafts_first_slot_check CHECK (((first_slot >= 0) AND (first_slot <= 2047))),
+    CONSTRAINT workflow_agent_drafts_invocation_check CHECK ((invocation > 0)),
+    CONSTRAINT workflow_agent_drafts_seq_check CHECK (((seq >= 1) AND (seq <= 999))),
+    CONSTRAINT workflow_agent_drafts_turn_check CHECK (((turn >= 1) AND (turn <= 9999)))
+);
+
+
+--
+-- Name: workflow_agent_sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workflow_agent_sessions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    workflow_name text NOT NULL,
+    create_key bytea NOT NULL,
+    fingerprint bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    data jsonb NOT NULL
+);
+
+
+--
 -- Name: workflow_callback_webhook_bindings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -81008,6 +81155,30 @@ ALTER TABLE ONLY public.api_consumer_email_optouts
 
 ALTER TABLE ONLY public.api_consumer_identities
     ADD CONSTRAINT api_consumer_identities_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: api_consumer_member_admissions api_consumer_member_admissions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_admissions
+    ADD CONSTRAINT api_consumer_member_admissions_pkey PRIMARY KEY (member_id);
+
+
+--
+-- Name: api_consumer_member_usage_days api_consumer_member_usage_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_usage_days
+    ADD CONSTRAINT api_consumer_member_usage_days_pkey PRIMARY KEY (consumer_id, member_id, day);
+
+
+--
+-- Name: api_consumer_members api_consumer_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_members
+    ADD CONSTRAINT api_consumer_members_pkey PRIMARY KEY (id);
 
 
 --
@@ -86776,6 +86947,14 @@ ALTER TABLE ONLY public.financial_usage_evidence
 
 ALTER TABLE ONLY public.first_git_preview_repositories
     ADD CONSTRAINT first_git_preview_repositories_pkey PRIMARY KEY (account_id, installation_id, repository_id);
+
+
+--
+-- Name: first_git_preview_reviews first_git_preview_reviews_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_reviews
+    ADD CONSTRAINT first_git_preview_reviews_pkey PRIMARY KEY (account_id, attempt_id);
 
 
 --
@@ -97739,6 +97918,30 @@ ALTER TABLE ONLY public.worker_recovery
 
 
 --
+-- Name: workflow_agent_drafts workflow_agent_drafts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_drafts
+    ADD CONSTRAINT workflow_agent_drafts_pkey PRIMARY KEY (run_id, seq);
+
+
+--
+-- Name: workflow_agent_sessions workflow_agent_sessions_account_id_app_id_workflow_name_cre_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_sessions
+    ADD CONSTRAINT workflow_agent_sessions_account_id_app_id_workflow_name_cre_key UNIQUE (account_id, app_id, workflow_name, create_key);
+
+
+--
+-- Name: workflow_agent_sessions workflow_agent_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_sessions
+    ADD CONSTRAINT workflow_agent_sessions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: workflow_callback_webhook_bindings workflow_callback_webhook_bindings_match_uniq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99374,6 +99577,76 @@ CREATE UNIQUE INDEX api_consumer_identities_app_subject_uniq ON public.api_consu
 --
 
 CREATE INDEX api_consumer_identities_consumer_idx ON public.api_consumer_identities USING btree (consumer_id);
+
+
+--
+-- Name: api_consumer_member_admissions_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_member_admissions_account_idx ON public.api_consumer_member_admissions USING btree (account_id);
+
+
+--
+-- Name: api_consumer_member_admissions_consumer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_member_admissions_consumer_idx ON public.api_consumer_member_admissions USING btree (consumer_id);
+
+
+--
+-- Name: api_consumer_member_usage_days_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_member_usage_days_day_idx ON public.api_consumer_member_usage_days USING btree (day);
+
+
+--
+-- Name: api_consumer_member_usage_days_member_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_member_usage_days_member_idx ON public.api_consumer_member_usage_days USING btree (member_id, day);
+
+
+--
+-- Name: api_consumer_members_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_members_active_idx ON public.api_consumer_members USING btree (consumer_id) WHERE (status = 'active'::text);
+
+
+--
+-- Name: api_consumer_members_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_members_app_idx ON public.api_consumer_members USING btree (app_id);
+
+
+--
+-- Name: api_consumer_members_email_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_members_email_uq ON public.api_consumer_members USING btree (consumer_id, lower(email)) WHERE ((status <> 'removed'::text) AND (email <> ''::text));
+
+
+--
+-- Name: api_consumer_members_identity_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_members_identity_uq ON public.api_consumer_members USING btree (consumer_id, identity_id) WHERE ((status <> 'removed'::text) AND (identity_id IS NOT NULL));
+
+
+--
+-- Name: api_consumer_members_invite_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_members_invite_uq ON public.api_consumer_members USING btree (invite_token_hash) WHERE (invite_token_hash IS NOT NULL);
+
+
+--
+-- Name: api_consumer_members_owner_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_members_owner_uq ON public.api_consumer_members USING btree (consumer_id) WHERE (role = 'owner'::text);
 
 
 --
@@ -102622,6 +102895,13 @@ CREATE INDEX deployment_verification_queries_pending_idx ON public.deployment_ve
 
 
 --
+-- Name: deployments_app_commit_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployments_app_commit_history_idx ON public.deployments USING btree (app_id, commit_sha, created_at DESC, id DESC) WHERE (commit_sha IS NOT NULL);
+
+
+--
 -- Name: deployments_app_created_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -103032,6 +103312,20 @@ CREATE UNIQUE INDEX environment_changes_live_deployment_uniq ON public.environme
 --
 
 CREATE INDEX environment_changes_pending_app_idx ON public.environment_changes USING btree (app_id, environment_id) WHERE (state = 'pending'::text);
+
+
+--
+-- Name: environment_changes_pending_rollback_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX environment_changes_pending_rollback_uniq ON public.environment_changes USING btree (app_id, environment_id) WHERE ((kind = 'rollback'::text) AND (state = 'pending'::text));
+
+
+--
+-- Name: environment_changes_request_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX environment_changes_request_idx ON public.environment_changes USING btree (environment_id, requested_by_account_id, request_fingerprint, created_at DESC) WHERE (request_fingerprint <> ''::text);
 
 
 --
@@ -112780,6 +113074,27 @@ CREATE INDEX webhook_deliveries_expires_idx ON public.webhook_deliveries USING b
 --
 
 CREATE INDEX worker_recovery_due_idx ON public.worker_recovery USING btree (next_attempt_at, app_id);
+
+
+--
+-- Name: workflow_agent_drafts_session; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workflow_agent_drafts_session ON public.workflow_agent_drafts USING btree (session_id);
+
+
+--
+-- Name: workflow_agent_sessions_app_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workflow_agent_sessions_app_expiry ON public.workflow_agent_sessions USING btree (app_id, expires_at);
+
+
+--
+-- Name: workflow_agent_sessions_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workflow_agent_sessions_expiry ON public.workflow_agent_sessions USING btree (expires_at);
 
 
 --
@@ -123975,6 +124290,62 @@ ALTER TABLE ONLY public.api_consumer_identities
 
 
 --
+-- Name: api_consumer_member_admissions api_consumer_member_admissions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_admissions
+    ADD CONSTRAINT api_consumer_member_admissions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_admissions api_consumer_member_admissions_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_admissions
+    ADD CONSTRAINT api_consumer_member_admissions_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_admissions api_consumer_member_admissions_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_admissions
+    ADD CONSTRAINT api_consumer_member_admissions_member_id_fkey FOREIGN KEY (member_id) REFERENCES public.api_consumer_members(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_usage_days api_consumer_member_usage_days_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_usage_days
+    ADD CONSTRAINT api_consumer_member_usage_days_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_usage_days api_consumer_member_usage_days_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_usage_days
+    ADD CONSTRAINT api_consumer_member_usage_days_member_id_fkey FOREIGN KEY (member_id) REFERENCES public.api_consumer_members(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_members api_consumer_members_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_members
+    ADD CONSTRAINT api_consumer_members_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_members api_consumer_members_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_members
+    ADD CONSTRAINT api_consumer_members_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
 -- Name: api_consumer_meter_usage_minutes api_consumer_meter_usage_minutes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -129479,6 +129850,14 @@ ALTER TABLE ONLY public.environment_changes
 
 
 --
+-- Name: environment_changes environment_changes_rollback_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.environment_changes
+    ADD CONSTRAINT environment_changes_rollback_deployment_id_fkey FOREIGN KEY (rollback_deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: environment_deployment_cron_activations environment_deployment_cron_activations_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -131100,6 +131479,14 @@ ALTER TABLE ONLY public.first_git_preview_repositories
 
 ALTER TABLE ONLY public.first_git_preview_repositories
     ADD CONSTRAINT first_git_preview_repositories_parent_app_id_fkey FOREIGN KEY (parent_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: first_git_preview_reviews first_git_preview_reviews_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_reviews
+    ADD CONSTRAINT first_git_preview_reviews_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
@@ -143364,6 +143751,38 @@ ALTER TABLE ONLY public.usage_statement_invoice_exports
 
 ALTER TABLE ONLY public.worker_recovery
     ADD CONSTRAINT worker_recovery_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workflow_agent_drafts workflow_agent_drafts_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_drafts
+    ADD CONSTRAINT workflow_agent_drafts_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.workflow_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workflow_agent_drafts workflow_agent_drafts_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_drafts
+    ADD CONSTRAINT workflow_agent_drafts_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.workflow_agent_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workflow_agent_sessions workflow_agent_sessions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_sessions
+    ADD CONSTRAINT workflow_agent_sessions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workflow_agent_sessions workflow_agent_sessions_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_sessions
+    ADD CONSTRAINT workflow_agent_sessions_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --

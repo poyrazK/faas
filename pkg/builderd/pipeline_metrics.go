@@ -19,6 +19,9 @@ const (
 	// requeuePreempted returns a build its borrowed slot gave back to
 	// tenants (ADR-20261118154632).
 	requeuePreempted = "preempted"
+	// requeueVMMUnavailable returns a build whose vmmd went away under it
+	// (a release restart or a crash) to the queue.
+	requeueVMMUnavailable = "vmmd_unavailable"
 )
 
 // PipelineMetrics observes admission without owning it. Slot gauges read the
@@ -57,7 +60,7 @@ func (b *Builderd) WithPipelineMetrics(reg prometheus.Registerer) *Builderd {
 	for _, actor := range []string{"builderd", "vmmd"} {
 		m.preemptions.WithLabelValues(actor)
 	}
-	for _, reason := range []string{requeueNoSlot, requeueSource, requeueCancellation, requeueLookup, requeueIdenticalBuild, requeuePreempted} {
+	for _, reason := range []string{requeueNoSlot, requeueSource, requeueCancellation, requeueLookup, requeueIdenticalBuild, requeuePreempted, requeueVMMUnavailable} {
 		for _, outcome := range []string{"accepted", "not_requeued", "error", "canceled"} {
 			m.requeues.WithLabelValues(reason, outcome)
 		}

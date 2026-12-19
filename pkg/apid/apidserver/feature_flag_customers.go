@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -145,4 +146,39 @@ func flagNamesTenantPlan(f flags.Flag, plan string) bool {
 		}
 	}
 	return false
+}
+
+// resolveFlagCustomerRef turns a ref:EXTERNAL_REF customer into its tenant
+// UUID for inspect, request evidence and outcomes (ADR-20261217171317 §2);
+// any other value passes through. It writes the problem and answers false
+// when the reference is not a customer of the account.
+func (s *server) resolveFlagCustomerRef(w http.ResponseWriter, r *http.Request, accountID, id string) (string, bool) {
+	ref, isRef := strings.CutPrefix(id, "ref:")
+	if !isRef {
+		return id, true
+	}
+	resolver, ok := s.store.(state.PlatformTenantExternalRefResolver)
+	if !ok {
+		api.WriteProblem(w, api.ErrInternal("tenant store unavailable"))
+		return "", false
+	}
+	tenant, err := resolver.ResolvePlatformTenantExternalRef(r.Context(), accountID, ref)
+	if err != nil {
+		writeFeatureFlagLookupError(w, err, fmt.Sprintf("customer %s is not a platform customer of this account", id))
+		return "", false
+	}
+	return tenant.ID, true
+}
+
+// withFlagCustomerQuery resolves a ref: customer_id query parameter in place.
+func (s *server) withFlagCustomerQuery(w http.ResponseWriter, r *http.Request, accountID string) (*http.Request, bool) {
+	q := r.URL.Query()
+	id, ok := s.resolveFlagCustomerRef(w, r, accountID, q.Get("customer_id"))
+	if !ok || id == q.Get("customer_id") {
+		return r, ok
+	}
+	q.Set("customer_id", id)
+	r = r.Clone(r.Context())
+	r.URL.RawQuery = q.Encode()
+	return r, true
 }

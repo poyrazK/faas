@@ -2037,6 +2037,7 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 		WithEdgeFlagLoader(pgStore.FeatureFlagEdgeForApp).
 		// ADR 20261119102741 §4: stamp each verified customer's cohorts.
 		WithFlagCohortLoader(pgStore.AnalyticsCohortsForDeploymentCustomer).
+		WithFlagEdgeCohortLoader(pgStore.AnalyticsCohortsForAppEnvironmentCustomer).
 		// ADR-20261217171317 §1: stamp each verified customer's tenant plan.
 		WithFlagTenantPlanLoader(pgStore.FlagTenantPlanForCustomer).
 		// ADR-733: a 5xx asks for a crash capture; the store applies opt-in,

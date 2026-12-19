@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/agentpayload"
+	"github.com/onebox-faas/faas/pkg/agentsessions"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -47,6 +48,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		if pg, ok := s.store.(*state.PgStore); ok {
 			h.WorkQueues = pg.WithAgentPayloadKeys(keys)
 		}
+		s.agentSessions = &agentsessions.Store{Pool: pool}
 	}
 	s.configureAgentCallbacks(h)
 	s.configureObservations(h)
@@ -56,6 +58,24 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
 	s.agentAPI = h
+}
+
+func (s *server) workflowAgentSession(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if !s.agentStepsAllowed(acct) {
+		s.notFound(w, "no such route")
+		return
+	}
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return
+	}
+	if s.agentSessions == nil {
+		api.WriteProblem(w, api.ErrCapacity("agent sessions require PostgreSQL"))
+		return
+	}
+	h := agentsessions.Handler{Sessions: *s.agentSessions, Workflows: s.store,
+		RuntimeDisabled: !s.workflowRuntimeEnabled, StartStream: startSSEStream}
+	h.Serve(w, r, acct, app)
 }
 
 // configureAgentCallbacks wires ADR-20261030125501 §3's callback URLs and

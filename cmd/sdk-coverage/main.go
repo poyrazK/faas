@@ -440,6 +440,24 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/pipelines/{id}":                        true, // internal app/workload Agent continuation receipt
 	"GET /v1/agent-tools/runs/{id}":                             true,
 	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":     true,
+	// Workflow agent sessions and hosted-agent approvals: routes of the same
+	// internal agents capability (IsAgentPath), served by the Node SDK
+	// (agentSessions, defineSessionAgent). model-stream is SDK-internal.
+	"GET /v1/agent-runs/{id}/approvals":                                                              true,
+	"POST /v1/agent-runs/{id}/approvals/{approval_id}":                                               true,
+	"GET /v1/apps/{slug}/session-agents":                                                             true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions":                                            true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions":                                           true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}":                                  true,
+	"DELETE /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}":                               true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/messages":                        true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}":  true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}": true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/events":                true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/patch":                 true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/cancel":               true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/model-stream":         true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/retry":                true,
 
 	// Issue #777 / ADR-091: operator observability backend. Same
 	// operator-only posture as /v1/compute-nodes — admin scope
@@ -1505,6 +1523,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/projects/{slug}/environments/{environment}/cohorts":                               "CreateProjectInsightCohort",
 	"GET /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                          "GetProjectInsightCohort",
 	"DELETE /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                       "DeleteProjectInsightCohort",
+	"PATCH /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                        "UpdateProjectInsightCohort",
 	"POST /v1/projects/{slug}/environments/{environment}/cohorts/{key}/refresh":                 "RefreshProjectInsightCohort",
 	// Flag notifications (ADR-20261125085913).
 	"GET /v1/projects/{slug}/environments/{environment}/flags/notifications": "ProjectFlagNotifications",
@@ -2370,6 +2389,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/github":                                                   "GetGitHubConnection",
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
 	"POST /v1/preview/{slug}/configuration/retry":                                  "RetryPreviewConfiguration",
+	"GET /v1/first-git-previews":                                                   "ListFirstGitPreviews",
 	"POST /v1/first-git-previews/plan":                                             "PlanFirstGitPreview",
 	"POST /v1/first-git-previews/apply":                                            "ApplyFirstGitPreview",
 	"POST /v1/first-git-previews/status":                                           "GetFirstGitPreviewStatus",
@@ -2857,6 +2877,13 @@ var methodRouteMap = map[string]string{
 	"GET /v1/consumer-credentials/{slug}":                                                 "ConsumerCredentials",
 	"PUT /v1/consumer-credentials/{slug}/{name}":                                          "PutConsumerCredential",
 	"DELETE /v1/consumer-credentials/{slug}/{name}":                                       "DeleteConsumerCredential",
+	"GET /v1/consumer-team/{slug}/members":                                                "ConsumerTeam",
+	"POST /v1/consumer-team/{slug}/members":                                               "InviteConsumerTeamMember",
+	"PATCH /v1/consumer-team/{slug}/members/{member_id}":                                  "UpdateConsumerTeamMember",
+	"DELETE /v1/consumer-team/{slug}/members/{member_id}":                                 "RemoveConsumerTeamMember",
+	"POST /v1/consumer-team/{slug}/transfer":                                              "TransferConsumerTeam",
+	"GET /v1/consumer-team/{slug}/usage":                                                  "ConsumerTeamUsage",
+	"POST /v1/consumer-signup/{slug}/join":                                                "JoinConsumerTeam",
 	"GET /v1/consumer-signup/{slug}/credentials/state":                                    "ConsumerCredentialPageState",
 	"PUT /v1/consumer-signup/{slug}/credentials/{name}":                                   "PutConsumerCredentialFromPage",
 	"DELETE /v1/consumer-signup/{slug}/credentials/{name}":                                "DeleteConsumerCredentialFromPage",
@@ -3303,8 +3330,9 @@ var methodRouteMap = map[string]string{
 	// ADR-361 account abuse hold. The literal hyphen in "abuse-hold" makes
 	// the auto-derived name an illegal Go identifier; the SDK follows the
 	// spec operationIds placeAccountAbuseHold / releaseAccountAbuseHold.
-	"POST /v1/admin/accounts/{id}/abuse-hold":   "PlaceAccountAbuseHold",
-	"DELETE /v1/admin/accounts/{id}/abuse-hold": "ReleaseAccountAbuseHold",
+	"POST /v1/admin/accounts/{id}/abuse-hold":             "PlaceAccountAbuseHold",
+	"DELETE /v1/admin/accounts/{id}/abuse-hold":           "ReleaseAccountAbuseHold",
+	"POST /v1/admin/accounts/{id}/sandbox-sessions/close": "CloseAccountSandboxSessions",
 	// PR-D / ADR-012 §7 amendment — per-tenant webhook secret
 	// rotation. Auto-derivation produces
 	// "PostAdminGithub-webhook-secrets" (literal hyphen); the SDK

@@ -3206,3 +3206,13 @@ func (s *server) MailSandboxRunningBillingNoticesForTest(ctx context.Context) {
 
 // ResetSandboxNoticeClockForTest lets the next notice pass run at once.
 func (s *server) ResetSandboxNoticeClockForTest() { s.sandboxNoticeAt.Store(0) }
+
+// EnvironmentBranchDataStatusForTest is the data error a failed copy attempt
+// leaves on a branch.
+func EnvironmentBranchDataStatusForTest(err error, attempts int, failed bool) string {
+	return environmentBranchDataStatus(err, attempts, failed)
+}
+
+// ErrEnvironmentBranchPreviewDatabaseLimitForTest is the preview database
+// limit a branch copy reports at once.
+var ErrEnvironmentBranchPreviewDatabaseLimitForTest = errEnvironmentBranchPreviewDatabaseLimit

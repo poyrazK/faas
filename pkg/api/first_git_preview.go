@@ -2,20 +2,24 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
 // FirstGitPreviewPlanRequest describes a private preview of a connected GitHub source.
 type FirstGitPreviewPlanRequest struct {
-	PullRequest   string `json:"pull_request,omitempty" jsonschema:"GitHub pull request URL from an already connected repository; provide either pull_request or repository_url"`
-	RepositoryURL string `json:"repository_url,omitempty" jsonschema:"Connected GitHub repository URL for a preview of its default branch without a pull request"`
-	SourceRoot    string `json:"source_root,omitempty" jsonschema:"Repository-relative FastAPI root; defaults to the repository root"`
-	CheckPath     string `json:"check_path,omitempty" jsonschema:"Application GET route to verify; defaults to inferred health route or /"`
+	PullRequest   string `json:"pull_request,omitempty"`
+	RepositoryURL string `json:"repository_url,omitempty"`
+	SourceRoot    string `json:"source_root,omitempty" jsonschema:"FastAPI directory, default repo root"`
+	CheckPath     string `json:"check_path,omitempty" jsonschema:"GET, default health route or /"`
 }
 
 type FirstGitPreviewOperation struct {
 	OperationID string `json:"operation_id" jsonschema:"Operation ID returned by the first preview plan"`
+	FreshProbe  bool   `json:"fresh_probe,omitempty"`
 	// RepositoryScope is accepted by the enable-previews action only.
 	RepositoryScope    bool   `json:"repository_scope,omitempty"`
 	StageProduction    bool   `json:"stage_production,omitempty"`
@@ -26,6 +30,7 @@ type FirstGitPreviewOperation struct {
 // FirstGitPreview is the shared review and recovery receipt. OperationID binds
 // the reviewed inputs; it does not grant access to the account or preview.
 type FirstGitPreview struct {
+	NextActions        []FirstGitNextAction           `json:"next_actions,omitempty"`
 	OperationID        string                         `json:"operation_id,omitempty"`
 	Status             string                         `json:"status"`
 	PullRequest        string                         `json:"pull_request,omitempty"`
@@ -116,20 +121,104 @@ func (c *Client) PlanFirstGitPreview(ctx context.Context, req FirstGitPreviewPla
 	return out, c.doWithoutIdempotencyKey(ctx, http.MethodPost, firstGitPreviewEndpoint+"plan", req, &out)
 }
 
+// FirstGitPreviewSource normalizes links before sending them to the API.
+// A repository URL refers to its default branch, never to a pull request.
+func FirstGitPreviewSource(raw string) (FirstGitPreviewPlanRequest, error) {
+	if strings.HasPrefix(raw, "https://") {
+		if repo := NormalizePreviewReleaseRepository(raw); repo != "" {
+			return FirstGitPreviewPlanRequest{RepositoryURL: "https://github.com/" + repo}, nil
+		}
+		if repo, pr, err := ParseGitHubPullRequestURL(raw); err == nil {
+			return FirstGitPreviewPlanRequest{PullRequest: fmt.Sprintf("https://github.com/%s/pull/%d", strings.ToLower(repo), pr)}, nil
+		}
+	}
+	return FirstGitPreviewPlanRequest{}, errors.New("provide an HTTPS GitHub repository or pull request URL")
+}
+
+// ForSource preserves all matching attempts. Never guess among several reviews.
+func (list FirstGitPreviewList) ForSource(source FirstGitPreviewPlanRequest) FirstGitPreviewList {
+	if source.PullRequest == "" && source.RepositoryURL == "" {
+		return list
+	}
+	out := FirstGitPreviewList{Items: []FirstGitPreview{}}
+	for _, item := range list.Items {
+		if strings.EqualFold(item.PullRequest, source.PullRequest) && strings.EqualFold(item.RepositoryURL, source.RepositoryURL) {
+			out.Items = append(out.Items, item)
+		}
+	}
+	return out
+}
+
+// HasExactPreviewProof accepts either an in-flight probe result or the stored
+// proof of an earlier check against this private deployment.
+func (v FirstGitPreview) HasExactPreviewProof() bool {
+	if v.Status != "verified" || !v.Verified || v.Visibility != AppVisibilityInternal || v.DeploymentID == "" ||
+		v.PreviewApp == "" || v.CommitSHA == "" || v.CheckPath == "" {
+		return false
+	}
+	if check := v.Verification; check != nil && (check.DeploymentID != v.DeploymentID || check.HTTPStatus < 200 || check.HTTPStatus >= 300) {
+		return false
+	}
+	if proof := v.Proof; proof != nil {
+		// A fresh 2xx probe may answer with a different 2xx than the saved
+		// proof; both being successful is what matters.
+		return proof.Verified && proof.CheckedPath == v.CheckPath && proof.Matches(v.PreviewApp, v.CommitSHA, v.DeploymentID) &&
+			proof.HTTPStatus >= 200 && proof.HTTPStatus < 300
+	}
+	return v.Verification != nil
+}
+
+// FirstGitPreviewList contains the most recent signed reviews for this account.
+type FirstGitPreviewList struct {
+	Items []FirstGitPreview `json:"items"`
+}
+
+func (c *Client) ListFirstGitPreviews(ctx context.Context) (FirstGitPreviewList, error) {
+	var out FirstGitPreviewList
+	err := c.do(ctx, http.MethodGet, "/v1/first-git-previews", nil, &out)
+	return out, err
+}
+
 // ApplyFirstGitPreview submits the reviewed immutable source, then observes
 // the durable deployment receipt. Use ContinueFirstGitPreview to verify it.
 func (c *Client) ApplyFirstGitPreview(ctx context.Context, operation string) (FirstGitPreview, error) {
-	req := FirstGitPreviewOperation{OperationID: operation}
-	// Apply returns the configuration handoff while blocked, or the native
-	// deployment acceptance. Inspect an accepted deployment via its receipt.
-	var out FirstGitPreview
-	if err := c.doWithoutIdempotencyKey(ctx, http.MethodPost, firstGitPreviewEndpoint+"apply", req, &out); err != nil {
+	return c.submitFirstGitBuild(ctx, FirstGitPreviewOperation{OperationID: operation})
+}
+
+// Apply returns a native deployment acceptance or a review receipt (for
+// configuration and recovered stages). Bind the subsequent status read to
+// the exact accepted deployment before returning it to a CLI or MCP client.
+func (c *Client) submitFirstGitBuild(ctx context.Context, req FirstGitPreviewOperation) (FirstGitPreview, error) {
+	var accepted struct {
+		FirstGitPreview
+		ID string `json:"id"`
+	}
+	if err := c.doWithoutIdempotencyKey(ctx, http.MethodPost, firstGitPreviewEndpoint+"apply", req, &accepted); err != nil {
 		return FirstGitPreview{}, err
 	}
-	if out.Status == "configuration_required" && out.OperationID == operation {
-		return out, nil
+	mismatch := errors.New("first Git receipt does not match the accepted deployment")
+	if accepted.OperationID != "" && accepted.OperationID != req.OperationID {
+		return FirstGitPreview{}, mismatch
 	}
-	return c.GetFirstGitPreviewStatus(ctx, operation)
+	if accepted.ID == "" && accepted.OperationID == req.OperationID &&
+		(accepted.Status == "configuration_required" || req.StageProduction && accepted.Production != nil) {
+		return accepted.FirstGitPreview, nil
+	}
+	id := accepted.ID
+	if id == "" {
+		id = accepted.DeploymentID
+	}
+	if id == "" || accepted.DeploymentID != "" && accepted.DeploymentID != id {
+		return FirstGitPreview{}, mismatch
+	}
+	out, err := c.firstGitPreviewStatus(ctx, req, "status")
+	if err != nil {
+		return FirstGitPreview{}, err
+	}
+	if out.OperationID != req.OperationID || out.DeploymentID != id {
+		return FirstGitPreview{}, mismatch
+	}
+	return out, nil
 }
 
 // GetFirstGitPreviewStatus observes the operation without waking the preview.
@@ -139,6 +228,16 @@ func (c *Client) GetFirstGitPreviewStatus(ctx context.Context, operation string)
 
 func (c *Client) ContinueFirstGitPreview(ctx context.Context, operation string) (FirstGitPreview, error) {
 	return c.firstGitPreviewStatus(ctx, FirstGitPreviewOperation{OperationID: operation}, "verify")
+}
+
+// ProbeFirstGitPreview requests a new GET even when saved evidence is available.
+func (c *Client) ProbeFirstGitPreview(ctx context.Context, operation string) (FirstGitPreview, error) {
+	return c.firstGitPreviewStatus(ctx, FirstGitPreviewOperation{OperationID: operation, FreshProbe: true}, "verify")
+}
+
+// InspectFirstGitProduction reads staging or activation without probing a route.
+func (c *Client) InspectFirstGitProduction(ctx context.Context, operation string, activation bool) (FirstGitPreview, error) {
+	return c.firstGitPreviewStatus(ctx, FirstGitPreviewOperation{OperationID: operation, StageProduction: !activation, ActivateProduction: activation}, "status")
 }
 
 // EnableFirstGitPreviewAutomation enables preview-only GitHub updates for the reviewed PR.
@@ -153,12 +252,7 @@ func (c *Client) EnableFirstGitRepositoryPreviews(ctx context.Context, operation
 
 // StageFirstGitProduction applies a first production stage using the reviewed preview.
 func (c *Client) StageFirstGitProduction(ctx context.Context, operation string) (FirstGitPreview, error) {
-	req := FirstGitPreviewOperation{OperationID: operation, StageProduction: true}
-	out, err := c.firstGitPreviewStatus(ctx, req, "apply")
-	if err != nil || out.Production != nil {
-		return out, err
-	}
-	return c.firstGitPreviewStatus(ctx, req, "status")
+	return c.submitFirstGitBuild(ctx, FirstGitPreviewOperation{OperationID: operation, StageProduction: true})
 }
 
 // ContinueFirstGitProduction reviews or verifies the exact staged production release.

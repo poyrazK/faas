@@ -61,7 +61,20 @@ CREATE TABLE github_installations (
  installation_id bigint NOT NULL,
  sealed_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE outbound_integration_credentials (
+ integration_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ updated_at timestamptz NOT NULL
+);
 CREATE TABLE outbound_integrations (
+ updated_at timestamptz NOT NULL,
+ name text NOT NULL,
+ origin text NOT NULL,
+ provider_auth_mode text NOT NULL,
+ credential_source text NOT NULL,
+ allowed_methods text[] NOT NULL,
+ allowed_path_prefixes text[] NOT NULL,
+ daily_request_limit bigint,
  id uuid NOT NULL,
  account_id uuid NOT NULL,
  enabled boolean NOT NULL DEFAULT true,
@@ -229,12 +242,20 @@ CREATE TABLE platform_mail_agent_run_observations (
 );
 CREATE TABLE workflow_runs (
  id uuid PRIMARY KEY,
- status text NOT NULL
+ status text NOT NULL,
+ app_id uuid NOT NULL,
+ platform_tenant_id uuid,
+ definition_snapshot jsonb NOT NULL,
+ scheduled_for timestamptz NOT NULL,
+ updated_at timestamptz NOT NULL,
+ cancelled_at timestamptz
 );
 CREATE TABLE workflow_events (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  run_id uuid NOT NULL,
- event_name text NOT NULL
+ event_name text NOT NULL,
+ payload jsonb NOT NULL DEFAULT '{}',
+ received_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE agent_callback_revocations (
  endpoint_id uuid NOT NULL,
