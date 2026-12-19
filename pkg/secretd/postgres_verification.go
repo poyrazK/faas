@@ -8,6 +8,7 @@ import (
 	"time"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialdelivery"
 	"github.com/onebox-faas/faas/pkg/pki"
@@ -54,16 +55,30 @@ func (s *Server) WithPostgresVerification(key []byte, probe func(context.Context
 }
 
 func (s *Server) VerifyPostgresCutover(ctx context.Context, req *secretdpb.VerifyPostgresCutoverRequest) (response *secretdpb.VerifyPostgresCutoverResponse, resultErr error) {
+	// probeErr is the failed SQL check, when the refusal is one. The probe's
+	// errors are fixed text: no login, database, URL or driver error.
+	var probeErr error
 	defer func() {
 		if resultErr == nil {
 			s.metrics.open(rpcVerifyPostgresCutover, "verification")
 			return
 		}
-		reason := ReasonEnvelope
 		if status.Code(resultErr) == codes.PermissionDenied {
-			reason = ReasonNotAuthorized
+			// Any caller that is not the verifier: counted, never logged,
+			// so it cannot flood the log with ids it chose.
+			s.metrics.refuse(rpcVerifyPostgresCutover, ReasonNotAuthorized)
+			return
 		}
-		s.metrics.refuse(rpcVerifyPostgresCutover, reason)
+		s.metrics.refuse(rpcVerifyPostgresCutover, ReasonEnvelope)
+		// This line is where an operator finds which step refused the
+		// verifier (rpcErr messages and probe errors are fixed text).
+		if s.log != nil {
+			attrs := []any{"cutover_id", logsanitize.Field(req.GetCutoverId()), "credential_id", logsanitize.Field(req.GetCredentialId()), "err", resultErr}
+			if probeErr != nil {
+				attrs = append(attrs, "probe", probeErr)
+			}
+			s.log.Warn("secretd: refused PostgreSQL cutover verification", attrs...)
+		}
 	}()
 	name, err := s.peerNode(ctx)
 	if err != nil || name != pki.ApidPostgresVerifierClient {
@@ -126,6 +141,7 @@ func (s *Server) VerifyPostgresCutover(ctx context.Context, req *secretdpb.Verif
 	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if err := s.postgresProbe(probe, value, managedpostgres.CredentialAccess(credential.Access).Privileges(), credential.Major); err != nil {
+		probeErr = err
 		return nil, rpcErr(codes.FailedPrecondition, "staged credential SQL verification failed")
 	}
 	if err := probe.Err(); err != nil {

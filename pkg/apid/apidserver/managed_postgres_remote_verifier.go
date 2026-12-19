@@ -10,6 +10,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/pki"
 	"github.com/onebox-faas/faas/pkg/wire"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func configurePostgresCutoverVerifier(ctx context.Context, s *appSecretCredentialSink, getenv func(string) string) error {
@@ -52,8 +54,22 @@ func postgresRemoteVerifier(client secretdpb.SecretdClient) func(context.Context
 		_, err := client.VerifyPostgresCutover(ctx, &secretdpb.VerifyPostgresCutoverRequest{AccountId: c.AccountID, CutoverId: c.ID, CredentialId: m.ID,
 			LeaseToken: c.LeaseToken, CiphertextSha256: sum[:], Kid: m.Sealed.Kid, ValueHash: m.Sealed.ValueHash, CredentialRef: m.Sealed.Ref})
 		if err != nil {
-			return fmt.Errorf("staged credential verification service: %w", managedpostgres.ErrUnavailable)
+			return fmt.Errorf("staged credential verification service: %s: %w", verifierRefusal(err), managedpostgres.ErrUnavailable)
 		}
 		return nil
+	}
+}
+
+// verifierRefusal names a failed verification for the operator log, so a
+// refused credential is not mistaken for the network. secretd refuses with
+// these codes and fixed messages; any other error (a transport failure) keeps
+// only its code, never its detail.
+func verifierRefusal(err error) string {
+	refusal := status.Convert(err)
+	switch refusal.Code() {
+	case codes.FailedPrecondition, codes.InvalidArgument, codes.PermissionDenied:
+		return refusal.Code().String() + ": " + refusal.Message()
+	default:
+		return refusal.Code().String()
 	}
 }

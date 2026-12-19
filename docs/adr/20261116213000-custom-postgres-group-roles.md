@@ -220,7 +220,9 @@ database belongs to the platform owner, and the schema owner was granted only
 Only the `migration` login is a member of the schema owner (`NOINHERIT`,
 reached through `SET ROLE`), so only migration sessions gain temporary
 objects. Runtime, read-only, Data API and Auth logins are not members and
-stay without `TEMPORARY`; the credential probes keep asserting that. Native
+stay without `TEMPORARY`; the credential probes keep asserting that. Until
+ADR-465's amendment of 2026-12-17, the cutover probe also refused the
+migration login for this grant. Native
 Firecracker databases are owned by the schema owner, which already holds
 `TEMPORARY` implicitly, so the two backends now match.
 

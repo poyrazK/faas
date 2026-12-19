@@ -15,6 +15,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialdelivery"
 	"github.com/onebox-faas/faas/pkg/pki"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type postgresVerificationClient struct {
@@ -62,6 +64,9 @@ func TestCutoverVerifierDelegatesRuntimeKeysAndKeepsFleetCompatibility(t *testin
 			if mode == "remote_failure" || mode == "corrupt_fleet" {
 				if err == nil {
 					t.Fatal("failed verification accepted")
+				}
+				if mode == "remote_failure" && (strings.Contains(err.Error(), "transport detail") || !errors.Is(err, managedpostgres.ErrUnavailable)) {
+					t.Fatalf("remote failure exposed its detail or lost its identity: %v", err)
 				}
 			} else if err != nil {
 				t.Fatal(err)
@@ -129,4 +134,26 @@ func TestPostgresVerifierConfigurationHonorsCancellation(t *testing.T) {
 		return
 	}
 	t.Fatal("PostgreSQL verifier role is missing")
+}
+
+// A refusal from secretd keeps its fixed reason for the operator log, so a
+// refused credential reads differently from an unreachable verifier.
+func TestCutoverVerifierKeepsSecretdRefusalReason(t *testing.T) {
+	key := []byte(strings.Repeat("k", 32))
+	runtime, _ := age.GenerateX25519Identity()
+	fleet, _ := age.GenerateX25519Identity()
+	binding := managedpostgres.Binding{ID: "member", AccountID: "account", AppID: "app", DatabaseID: "target", Scope: "default", EnvironmentKey: "MIGRATION_DATABASE_URL", Access: managedpostgres.CredentialMigration, CredentialGeneration: 1}
+	material := managedpostgres.CredentialMaterial{ProviderIdentityID: "role", Username: "role", Password: "synthetic-password", Database: "app", TLSMode: "require", Endpoints: []managedpostgres.Endpoint{{Role: managedpostgres.EndpointDirect, Host: "db.example.test", Port: 5432}}}
+	sealed, err := credentialdelivery.Seal(binding, material, runtime.Recipient(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &postgresVerificationClient{err: status.Error(codes.FailedPrecondition, "staged credential SQL verification failed")}
+	sink := main.NewPostgresCutoverVerifierFixture(fleet, key, func(context.Context, string, managedpostgres.CredentialAccess, int) error { return nil }, client)
+	c := managedpostgres.Cutover{ID: "cutover", AccountID: "account", AppID: "app", Scope: "default", LeaseToken: "lease", Target: managedpostgres.Database{ID: "target", AccountID: "account", Spec: managedpostgres.Spec{PostgresMajor: 17}}}
+	m := managedpostgres.CutoverCredential{ID: "member", EnvironmentKey: "MIGRATION_DATABASE_URL", Access: managedpostgres.CredentialMigration, Sealed: sealed}
+	err = sink.VerifyCutoverCredential(t.Context(), c, m, c.Target)
+	if !errors.Is(err, managedpostgres.ErrUnavailable) || !strings.Contains(err.Error(), "FailedPrecondition: staged credential SQL verification failed") {
+		t.Fatalf("secretd's refusal reason was lost: %v", err)
+	}
 }
