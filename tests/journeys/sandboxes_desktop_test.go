@@ -103,8 +103,8 @@ func (j *sandboxJourney) desktop(t *testing.T) {
 	}
 	tokenOf := func(view string) string { _, tok, _ := strings.Cut(view, "\x00"); return tok }
 	for port, view := range views {
-		if status, page := get(view, tokenOf(view)); status != http.StatusOK || !strings.Contains(page, "vnc.html") {
-			t.Errorf("view %d with its token = %d %q, want the noVNC page", port, status, tail(page, 200))
+		if status, page := get(view, tokenOf(view)); status != http.StatusOK || !strings.Contains(page, "<title>Gregale desktop</title>") || !strings.Contains(page, "core/rfb.js") {
+			t.Errorf("view %d with its token = %d %q, want the Gregale desktop live view", port, status, tail(page, 200))
 		}
 	}
 	if status, _ := get(views[6080], tokenOf(views[6081])); status != http.StatusNotFound {
