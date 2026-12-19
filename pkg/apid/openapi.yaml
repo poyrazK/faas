@@ -127985,6 +127985,14 @@ components:
         enabled_at: {type: string, format: date-time}
         release: { $ref: '#/components/schemas/GitHubPushRelease' }
         public_proof: { $ref: '#/components/schemas/PromotionServingVerification' }
+    FirstGitWorkloadCandidate:
+      description: One deployable app directory found in a repository, with its inferred framework and start command.
+      type: object
+      required: [source_root, framework]
+      properties:
+        source_root: { type: string }
+        framework: { type: string }
+        start_command: { type: string }
     FirstGitPreviewOperation:
       description: An exact Git preview operation that a developer or assistant can resume.
       type: object
@@ -166607,6 +166615,10 @@ components:
           type: string
           format: uuid
           description: The running project rollback identified by a project rollback start conflict.
+        workload_candidates:
+          type: array
+          description: Deployable roots found by a first Git deploy plan that needs a source_root. Re-plan with one.
+          items: { $ref: '#/components/schemas/FirstGitWorkloadCandidate' }
         run_budget:
           $ref: '#/components/schemas/RunBudgetRefusal'
         current_sequence: { type: integer, format: int64, minimum: 0, description: 'Observed channel head on realtime_sequence_conflict.' }
