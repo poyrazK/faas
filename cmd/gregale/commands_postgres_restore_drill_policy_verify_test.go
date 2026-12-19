@@ -296,7 +296,9 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 				EvaluatedAt: at, MaxAgeSeconds: ages[index].Seconds(), Status: "missing", Code: "restore_drill_evidence_missing",
 			}
 			// The first admitted run remains invisible until its request is replayed.
-			if exists && (index != 1 || len(requests[id]) > 1 || current.Step == "complete") {
+			hidden := index == 1 && len(requests[id]) == 1 && current.Step != "complete" &&
+				current.RunID == (api.RunManagedPostgresRestoreDrillScheduleRequest{RequestID: requests[id][0], ScheduleRevision: revision}).RunID(id)
+			if exists && !hidden {
 				check.LatestAttempt = &current
 				if current.Status == "passed" {
 					check.Passed, check.Status, check.Code = true, "passed", "restore_drill_fresh"
