@@ -7,6 +7,7 @@ import type { BindingCheckReport } from './BindingCheckReport.js';
 import type { EnvironmentChange } from './EnvironmentChange.js';
 import type { EventLossPromotionReport } from './EventLossPromotionReport.js';
 import type { FieldError } from './FieldError.js';
+import type { FirstGitWorkloadCandidate } from './FirstGitWorkloadCandidate.js';
 import type { LogExcerpt } from './LogExcerpt.js';
 import type { MCPToolScanFinding } from './MCPToolScanFinding.js';
 import type { ProjectPromotionPostgresSchemaObservation } from './ProjectPromotionPostgresSchemaObservation.js';
@@ -50,6 +51,10 @@ export type Problem = {
    * The running project rollback identified by a project rollback start conflict.
    */
   active_operation_id?: string;
+  /**
+   * Deployable roots found by a first Git deploy plan that needs a source_root. Re-plan with one.
+   */
+  workload_candidates?: Array<FirstGitWorkloadCandidate>;
   run_budget?: RunBudgetRefusal;
   /**
    * Observed channel head on realtime_sequence_conflict.
