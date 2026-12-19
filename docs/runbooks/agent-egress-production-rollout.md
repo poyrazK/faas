@@ -124,6 +124,20 @@ Verify on that node:
 Leave it a day, then roll the drop-in to every agent-pool node. Move it into
 the manifest or env contract only once it has run clean.
 
+The manifest key is `egress.agent_gateway.sessions: true`: it renders
+`faas_agent_egress_gateway` for every client node and vmmd's egress drop-in
+(`99-faas-egress.conf`) carries `FAAS_AGENT_EGRESS_GATEWAY=1`. Drop
+`egress.sandbox_node_egress` in the same change. After the converge, check
+that the rendered drop-in itself carries the switch on each node (`grep
+FAAS_AGENT_EGRESS_GATEWAY=1
+/etc/systemd/system/faas-vmmd.service.d/99-faas-egress.conf`):
+`systemctl show` cannot tell, the hand drop-in sets the same value. Only then
+remove the hand drop-in (`sudo rm
+/etc/systemd/system/faas-vmmd.service.d/60-agent-egress.conf && sudo
+systemctl daemon-reload`); vmmd needs no restart, its environment is
+unchanged. Without the switch and with `sandbox_node_egress` gone, web-mode
+sessions on that node would be refused at the next vmmd restart.
+
 Production, 2026-12-18 (rc.409): on bhs-3 since 10:25 UTC
 (`60-agent-egress.conf`, vmmd restart adopted its three running VMs). The
 priority 95/96 rules appeared at the first session's wake, the handshake was
