@@ -1,4 +1,4 @@
--- filename: 20261219085215497_platform_tenant_plan_changes.sql
+-- filename: 20261219160215497_platform_tenant_plan_changes.sql
 -- migration-compat: expand
 -- ADR-20261219084814 §2: platform_tenant_plan_changes logs every self-serve
 -- plan change and holds a tenant's one pending downgrade until an apid

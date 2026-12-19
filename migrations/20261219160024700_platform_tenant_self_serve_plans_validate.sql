@@ -1,6 +1,6 @@
--- filename: 20261219085024700_platform_tenant_self_serve_plans_validate.sql
+-- filename: 20261219160024700_platform_tenant_self_serve_plans_validate.sql
 -- migration-compat: expand
--- ADR-20261219084814: validates the checks 20261219085017052 added NOT
+-- ADR-20261219084814: validates the checks 20261219160017052 added NOT
 -- VALID, drops the tenant token scope check the new one replaces, and
 -- builds the unique self-serve rank index. Each step is its own
 -- transaction, so nothing blocks writes for long.
