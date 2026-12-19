@@ -25,6 +25,7 @@ var platformTenantPlanVerbs = map[string][]string{
 		"self-serve-rank"},
 	"set-plan":     {"id", "plan"},
 	"plan-history": {"id"},
+	"upgrade-link": {"id"},
 }
 
 type platformTenantPlanFlags struct {
@@ -78,7 +79,7 @@ func cmdPlatformTenantPlans(verb string, args []string) (handled bool, code int)
 	}
 	f.set = map[string]bool{}
 	fs.Visit(func(fl *flag.Flag) { f.set[fl.Name] = true })
-	needsID := verb == "set-plan" || verb == "plan-history"
+	needsID := verb == "set-plan" || verb == "plan-history" || verb == "upgrade-link"
 	needsPlan := verb == "set-plan" || verb == "plan-update"
 	if fs.NArg() != 0 || !flagsWithin(fs, allowed) || (needsID && f.id == "") || (needsPlan && f.plan == "") {
 		PrintUsage(osStderr, platformTenantBillingUsage(verb, allowed), "platform-tenants")
@@ -133,6 +134,8 @@ func callPlatformTenantPlans(ctx context.Context, client *Client, verb string, f
 		return client.AssignPlatformTenantPlan(ctx, f.id, api.AssignPlatformTenantPlanRequest{PlanID: plan.ID})
 	case "plan-history":
 		return client.ListPlatformTenantPlanAssignments(ctx, f.id)
+	case "upgrade-link":
+		return client.MintPlatformTenantUpgradeLink(ctx, f.id)
 	}
 	return nil, fmt.Errorf("unknown platform-tenants verb %q", verb)
 }
@@ -268,6 +271,12 @@ func printPlatformTenantPlans(out any) {
 		for _, a := range v.Assignments {
 			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", a.EffectiveFrom.Format(time.RFC3339), dashIfEmpty(a.PlanName), a.RateCardID, dashIfEmpty(a.Source))
 		}
+	case api.PlatformTenantUpgradeLinkResponse:
+		if v.URL == "" {
+			_, _ = fmt.Fprintln(tw, "No link: the tenant is on a plan you set, or you offer no plans (plan update --self-serve-rank).")
+			break
+		}
+		_, _ = fmt.Fprintf(tw, "Link\t%s\nExpires\t%s\n", v.URL, v.ExpiresAt.Format(time.RFC3339))
 	}
 	_ = tw.Flush()
 }

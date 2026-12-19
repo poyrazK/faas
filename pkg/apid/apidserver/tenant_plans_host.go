@@ -9,6 +9,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/tenantplans"
+	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -65,6 +66,10 @@ func (h tenantPlansHost) FlagsNamingTenantPlan(ctx context.Context, accountID, p
 }
 
 func (h tenantPlansHost) Released(accountID string) bool { return h.s.apiMonetizationFor(accountID) }
+
+func (h tenantPlansHost) PublicOrigin() string { return "https://" + h.s.platformHost() }
+
+func (h tenantPlansHost) ClientIP(r *http.Request) string { return middleware.ClientIP(r) }
 
 func (h tenantPlansHost) AccountByID(ctx context.Context, accountID string) (state.Account, error) {
 	return h.s.store.AccountByID(ctx, accountID)

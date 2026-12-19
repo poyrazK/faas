@@ -22517,6 +22517,30 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
+  /v1/account/platform-tenants/{id}/upgrade-link:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Tenant the link is for.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [platform-tenants]
+      operationId: mintPlatformTenantUpgradeLink
+      summary: Mint a link to the tenant's hosted plan page.
+      description: |
+        The link is valid for 24 hours and lets whoever holds it change the
+        tenant's plan among the offered ones (ADR-20261219084814). The url is
+        empty when the tenant cannot change its plan.
+      responses:
+        '200':
+          description: The link, or an empty url.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantUpgradeLinkResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /v1/account/platform-tenants/{id}/usage:
     parameters:
       - name: id
@@ -26582,6 +26606,124 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '402': { $ref: '#/components/responses/PaymentRequired' }
+
+  /v1/platform-tenant-self/plan:
+    get:
+      tags: [platform-tenants]
+      operationId: getPlatformTenantSelfPlan
+      summary: Read this tenant's plan and the plans it may pick.
+      description: Requires a tenant-bound access token with platform_tenant:plan:read.
+      responses:
+        '200':
+          description: The tenant's plan situation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantSelfPlanResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/platform-tenant-self/plan-changes:
+    post:
+      tags: [platform-tenants]
+      operationId: changePlatformTenantSelfPlan
+      summary: Move this tenant to an offered plan.
+      description: |
+        Requires a tenant-bound access token with platform_tenant:plan:manage.
+        A bigger plan applies from the next minute with prorated monthly
+        fees; a smaller one from the next UTC month. At most 10 changes per
+        UTC day.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformTenantSelfPlanChangeRequest' }
+      responses:
+        '200':
+          description: The change made.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantSelfPlanChange' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: The plan is not offered, or the tenant is on a plan only the owner changes (`platform_tenant_plan_change_unavailable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: The tenant made its daily number of plan changes (`platform_tenant_plan_change_limit`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/platform-tenant-upgrade/plans:
+    get:
+      tags: [platform-tenants]
+      operationId: getPlatformTenantUpgrade
+      summary: Read the plans an upgrade link's tenant may pick.
+      description: |
+        Needs no credential: the upgrade link's token names the tenant. A
+        tenant request-budget or plan AI-limit `429` carries the link in
+        `upgrade_url`.
+      security: []
+      parameters:
+        - name: token
+          in: query
+          required: true
+          description: The upgrade link's token.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The tenant's plan situation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantSelfPlanResponse' }
+        '404':
+          description: The link is invalid or expired.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: Too many page requests from this address.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/platform-tenant-upgrade/plan-changes:
+    post:
+      tags: [platform-tenants]
+      operationId: changePlatformTenantUpgrade
+      summary: Move an upgrade link's tenant to an offered plan.
+      description: Same rules as POST /v1/platform-tenant-self/plan-changes.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformTenantUpgradePageChangeRequest' }
+      responses:
+        '200':
+          description: The change made.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantSelfPlanChange' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404':
+          description: The link is invalid or expired.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: The plan is not offered, or the tenant is on a plan only the owner changes (`platform_tenant_plan_change_unavailable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: Too many page requests, or the tenant's daily plan changes are used.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   /v1/platform-tenant-self/usage-statements:
     get:
@@ -125808,6 +125950,7 @@ components:
         ai_customer_daily_token_limit: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000000000, description: "AI tokens each customer on the plan may use per UTC day in every AI integration of the account. Applies at once to customers on the plan; a customer's own limit on an integration wins. On update, null clears it and a missing key keeps it." }
         ai_customer_daily_cost_limit_millicents: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000000, description: "AI cost in USD millicents each customer on the plan may use per UTC day in every AI integration of the account. Same rules as ai_customer_daily_token_limit." }
         ai_markup_basis_points: { type: [integer, 'null'], format: int64, minimum: 0, maximum: 100000, description: "AI gateway markup the rate card an assignment creates bills (USD request plans only). On update, null clears it and a missing key keeps it." }
+        self_serve_rank: { type: [integer, 'null'], minimum: 1, maximum: 20, description: "Offers the plan to tenants, who may pick it themselves (ADR-20261219084814); a higher rank is a bigger plan. Unique per account. A plan with a monthly fee or minimum needs prorate_monthly_fees. On update, null clears it and a missing key keeps it." }
 
     PlatformTenantPlanResponse:
       description: "One tenant plan."
@@ -125834,6 +125977,7 @@ components:
         ai_customer_daily_token_limit: { type: integer, format: int64, description: "AI tokens per customer per UTC day in every AI integration; absent when unset." }
         ai_customer_daily_cost_limit_millicents: { type: integer, format: int64, description: "AI cost in USD millicents per customer per UTC day in every AI integration; absent when unset." }
         ai_markup_basis_points: { type: integer, format: int64, description: "AI markup an assignment copies into the rate card; absent when unset." }
+        self_serve_rank: { type: integer, minimum: 1, maximum: 20, description: "Rank among the plans tenants may pick themselves; absent when the plan is not offered." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -125864,7 +126008,77 @@ components:
         plan_name: { type: string }
         rate_card_id: { type: string, format: uuid }
         effective_from: { type: string, format: date-time }
+        source: { type: string, enum: [owner, self_serve, scheduled], description: "Who made it: the owner, the tenant itself, or a tenant's downgrade falling due." }
         created_at: { type: string, format: date-time }
+
+    PlatformTenantSelfPlan:
+      description: "A plan as its tenant sees it."
+      type: object
+      required: [id, name, currency, unit, price_millicents_per_unit, included_units_per_month, tier_mode]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        self_serve_rank: { type: integer, minimum: 1, maximum: 20, description: "Higher is bigger; absent on a plan the owner did not offer." }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        unit: { type: string }
+        price_millicents_per_unit: { type: integer, format: int64, minimum: 0 }
+        included_units_per_month: { type: integer, format: int64, minimum: 0 }
+        tiers:
+          type: array
+          items: { $ref: '#/components/schemas/APIConsumerRateCardTier' }
+        tier_mode: { type: string, enum: [graduated, volume] }
+        base_fee_millicents_per_month: { type: integer, format: int64, minimum: 0 }
+        minimum_millicents_per_month: { type: integer, format: int64, minimum: 0 }
+        prorate_monthly_fees: { type: boolean }
+        request_budget: { $ref: '#/components/schemas/PlatformTenantPlanBudget' }
+        ai_customer_daily_token_limit: { type: integer, format: int64 }
+        ai_customer_daily_cost_limit_millicents: { type: integer, format: int64 }
+
+    PlatformTenantSelfPlanChange:
+      description: "A tenant's plan change: an upgrade applies from the next minute, a downgrade from the next UTC month, and a cancel drops a pending downgrade."
+      type: object
+      required: [plan_id, plan_name, kind, effective_from]
+      properties:
+        plan_id: { type: string, format: uuid }
+        plan_name: { type: string }
+        kind: { type: string, enum: [upgrade, downgrade, cancel] }
+        effective_from: { type: string, format: date-time }
+
+    PlatformTenantSelfPlanResponse:
+      description: "The tenant's plan, any pending change and the plans it may pick."
+      type: object
+      required: [can_change, offered]
+      properties:
+        current: { $ref: '#/components/schemas/PlatformTenantSelfPlan' }
+        can_change: { type: boolean, description: "False while the tenant is on a plan the owner did not offer; only the owner moves it then." }
+        pending_change: { $ref: '#/components/schemas/PlatformTenantSelfPlanChange' }
+        offered:
+          type: array
+          description: "Plans the tenant may pick, smallest first; empty when it cannot change."
+          items: { $ref: '#/components/schemas/PlatformTenantSelfPlan' }
+
+    PlatformTenantSelfPlanChangeRequest:
+      description: "Moves the tenant to an offered plan; its current plan cancels a pending downgrade."
+      type: object
+      required: [plan_id]
+      properties:
+        plan_id: { type: string, format: uuid }
+
+    PlatformTenantUpgradePageChangeRequest:
+      description: "The hosted page's plan change."
+      type: object
+      required: [token, plan_id]
+      properties:
+        token: { type: string, description: "The upgrade link's token." }
+        plan_id: { type: string, format: uuid }
+
+    PlatformTenantUpgradeLinkResponse:
+      description: "A tenant's hosted plan page link; url is empty when the tenant cannot change its plan."
+      type: object
+      required: [url]
+      properties:
+        url: { type: string }
+        expires_at: { type: string, format: date-time }
 
     PlatformTenantPlanAssignmentListResponse:
       description: "A tenant's plan assignments, newest first."
@@ -125947,7 +126161,7 @@ components:
           type: array
           minItems: 1
           uniqueItems: true
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
         expires_at: { type: string, format: date-time, description: Defaults to 90 days from creation; maximum 365 days. }
 
     PlatformTenantAccessTokenResponse:
@@ -125961,7 +126175,7 @@ components:
         prefix: { type: string, pattern: '^fp_tenant_[0-9a-f]{8}$' }
         scopes:
           type: array
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         last_used_at: { type: string, format: date-time }
@@ -125978,7 +126192,7 @@ components:
         prefix: { type: string, pattern: '^fp_tenant_[0-9a-f]{8}$' }
         scopes:
           type: array
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         last_used_at: { type: string, format: date-time }

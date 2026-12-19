@@ -1561,6 +1561,11 @@ gregale platform-tenants plan-history --id TENANT_ID
   at once.
 - **Limits.** An account keeps up to 100 tenant plans. A plan's currency must
   match the tenant's existing cards.
+- **Self-serve.** `--self-serve-rank N` (1-20, higher is bigger) offers the
+  plan to customers that change their own plan, through a tenant token or a
+  hosted page link; `none` withdraws it. Upgrades apply now, downgrades next
+  UTC month. See
+  [Let downstream customers change their own plan](platform-tenants.md#let-downstream-customers-change-their-own-plan).
 
 ## Company apps
 

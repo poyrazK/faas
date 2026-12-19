@@ -1101,6 +1101,10 @@ type Handler struct {
 	// (ADR-20261124094745); nil leaves it out.
 	upgradeLinks     ConsumerUpgradeLinker
 	upgradeLinkCache *upgradeLinkCache
+	// tenantUpgradeLinks adds upgrade_url to tenant budget refusals
+	// (ADR-20261219084814 §5).
+	tenantUpgradeLinks     TenantUpgradeLinker
+	tenantUpgradeLinkCache *upgradeLinkCache
 	// consumerCredentials stamps consumer credential references and
 	// refuses calls missing a required one (ADR-20261206150000); nil
 	// leaves requests as they are.

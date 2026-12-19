@@ -575,6 +575,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"api tenant rate-card create", "platform-tenants rate-card-create"},
 	{"api tenant rate-card list", "platform-tenants rate-cards"},
 	{"api tenant plan set", "platform-tenants set-plan"},
+	{"api tenant plan link", "platform-tenants upgrade-link"},
 	{"api tenant spend-cap delete", "platform-tenants spend-cap-delete"},
 	{"api tenant spend-cap set", "platform-tenants spend-cap-set"},
 	{"api tenant statement draft", "platform-tenants statement-draft"},

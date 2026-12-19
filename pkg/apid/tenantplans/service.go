@@ -44,11 +44,19 @@ type Host interface {
 	// AccountByID loads an account for work outside a request: the
 	// scheduled plan change worker and upgrade links.
 	AccountByID(ctx context.Context, accountID string) (state.Account, error)
+	// PublicOrigin is the https origin the hosted plan page is served from.
+	PublicOrigin() string
+	// ClientIP is the request's client address behind the trusted proxy.
+	ClientIP(r *http.Request) string
 }
 
 // Service serves tenant plans.
 type Service struct {
 	Host Host
+	// UpgradeKey signs tenant upgrade links (ADR-20261219084814 §4);
+	// without it none is minted.
+	UpgradeKey []byte
+	limiter    pageLimiter
 }
 
 func (s *Service) store(w http.ResponseWriter, acct state.Account) (state.PlatformTenantPlanStore, bool) {

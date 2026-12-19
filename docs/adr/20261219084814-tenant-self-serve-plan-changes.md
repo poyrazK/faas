@@ -108,7 +108,7 @@ rate limited per client address.
 
 The owner can mint a link for one tenant
 (`POST /v1/account/platform-tenants/{id}/upgrade-link`; `gregale api
-tenant upgrade-link`), for an email or their own dashboard.
+tenant plan link`), for an email or their own dashboard.
 
 ### 5. Refusals carry the link
 

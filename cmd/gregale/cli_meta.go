@@ -4747,6 +4747,7 @@ var cliCommands = []cliCommand{
 				{Name: "plan", Short: "tenant plan name", Value: "NAME", Req: true},
 			}},
 			{Name: "plan-history", Short: "List a tenant's plan assignments, newest first", Flags: []cliFlag{platformTenantIDFlag}},
+			{Name: "upgrade-link", Short: "Mint a 24-hour link to the tenant's hosted plan page", Notes: []string{"Whoever holds the link picks among the plans you ranked with --self-serve-rank; upgrades apply at once, downgrades next UTC month."}, Flags: []cliFlag{platformTenantIDFlag}},
 			{Name: "trial", Short: "Show a tenant's free trial", Flags: []cliFlag{platformTenantIDFlag}},
 			{Name: "trial-set", Short: "Start a tenant's free trial, or move the end of a running one", Notes: []string{"A trial starts at the next minute; each tenant gets one."}, Flags: []cliFlag{
 				platformTenantIDFlag,

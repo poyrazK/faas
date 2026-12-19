@@ -2917,7 +2917,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	tracing := receivers.TracingReleased(srv.tracingReleased)
 	spans := spansIngest{limiter: spansLimiter, tracing: tracing, sessions: sessions, agents: srv.agentRequestsForGateways(),
 		consumers: srv.oauthConsumersForGateways(), upgrades: &srv.consumerSignup, credentialLinks: &srv.consumerCreds, links: &srv.consumerSignup,
-		accountTools: &srv.consumerSignup, sandboxResumer: srv.sandboxResumerForGateways()}
+		accountTools: &srv.consumerSignup, sandboxResumer: srv.sandboxResumerForGateways(), tenantUpgrades: &srv.tenantPlans}
 	// ADR-958: one in-guest span ingester shared by both SpansWriter listeners.
 	// Its flush loop writes back through WriteSpansSummary so guest spans share
 	// that path's validation, rate cap and outcome metrics.
@@ -3829,6 +3829,9 @@ type spansIngest struct {
 	// upgrades mints consumers' upgrade links for gateways' plan-limit
 	// refusals (ADR-20261124094745).
 	upgrades receivers.UpgradeLinks
+	// tenantUpgrades mints platform tenants' plan page links
+	// (ADR-20261219084814 §5).
+	tenantUpgrades receivers.TenantUpgradeLinks
 	// credentialLinks mints consumer credential page links (ADR-20261206150000).
 	credentialLinks receivers.CredentialLinks
 	// links links gateways' OAuth callers to key consumers

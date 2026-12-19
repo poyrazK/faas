@@ -52,9 +52,15 @@ var routes = []string{
 	"/v1/account/platform-tenants/{}/trial",
 	"/v1/account/platform-tenants/{}/credits",
 	"/v1/account/platform-tenants/{}/spend-cap",
+	"/v1/account/platform-tenants/{}/upgrade-link",
 	"/v1/consumer-billing",
 	"/v1/consumer-signup",
 	"/v1/platform-tenant-self/usage-statements",
+	"/v1/platform-tenant-self/plan",
+	"/v1/platform-tenant-self/plan-changes",
+	"/v1/platform-tenant-upgrade",
+	"/v1/platform-tenant-upgrade.js",
+	"/v1/platform-tenant-upgrade.css",
 }
 
 // Path reports whether a request path, or an OpenAPI path template, belongs
