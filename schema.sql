@@ -66318,6 +66318,10 @@ CREATE TABLE public.platform_tenant_plans (
     base_fee_millicents_per_month bigint DEFAULT 0 NOT NULL,
     minimum_millicents_per_month bigint DEFAULT 0 NOT NULL,
     prorate_monthly_fees boolean DEFAULT false NOT NULL,
+    ai_customer_daily_token_limit bigint,
+    ai_customer_daily_cost_limit_millicents bigint,
+    ai_markup_basis_points bigint,
+    CONSTRAINT platform_tenant_plans_ai_chk CHECK ((((ai_customer_daily_token_limit IS NULL) OR ((ai_customer_daily_token_limit >= 1) AND (ai_customer_daily_token_limit <= '100000000000'::bigint))) AND ((ai_customer_daily_cost_limit_millicents IS NULL) OR ((ai_customer_daily_cost_limit_millicents >= 1) AND (ai_customer_daily_cost_limit_millicents <= '1000000000000'::bigint))) AND ((ai_markup_basis_points IS NULL) OR ((ai_markup_basis_points >= 0) AND (ai_markup_basis_points <= 100000))))),
     CONSTRAINT platform_tenant_plans_budget_chk CHECK ((((max_requests_per_minute IS NULL) = (max_requests_per_day IS NULL)) AND ((max_requests_per_minute IS NULL) OR ((max_requests_per_minute >= 0) AND (max_requests_per_day >= 0))))),
     CONSTRAINT platform_tenant_plans_currency_chk CHECK ((currency ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT platform_tenant_plans_monthly_fees_chk CHECK (((base_fee_millicents_per_month >= 0) AND (minimum_millicents_per_month >= 0))),
@@ -79105,6 +79109,44 @@ CREATE TABLE public.worker_recovery (
     CONSTRAINT worker_recovery_pools_check CHECK ((jsonb_typeof(pools) = 'array'::text)),
     CONSTRAINT worker_recovery_revision_check CHECK ((revision <> ''::text)),
     CONSTRAINT worker_recovery_status_check CHECK ((status = ANY (ARRAY['reconciling'::text, 'ready'::text, 'starting'::text, 'draining'::text, 'waiting_capacity'::text, 'retrying_startup'::text, 'waiting_dependency'::text])))
+);
+
+
+--
+-- Name: workflow_agent_drafts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workflow_agent_drafts (
+    run_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    seq integer NOT NULL,
+    invocation integer NOT NULL,
+    turn integer NOT NULL,
+    first_slot integer DEFAULT 0 NOT NULL,
+    chunks text[] DEFAULT '{}'::text[] NOT NULL,
+    CONSTRAINT workflow_agent_drafts_check CHECK (((first_slot + cardinality(chunks)) < 2048)),
+    CONSTRAINT workflow_agent_drafts_chunks_check CHECK ((octet_length(array_to_string(chunks, ''::text)) <= 16384)),
+    CONSTRAINT workflow_agent_drafts_first_slot_check CHECK (((first_slot >= 0) AND (first_slot <= 2047))),
+    CONSTRAINT workflow_agent_drafts_invocation_check CHECK ((invocation > 0)),
+    CONSTRAINT workflow_agent_drafts_seq_check CHECK (((seq >= 1) AND (seq <= 999))),
+    CONSTRAINT workflow_agent_drafts_turn_check CHECK (((turn >= 1) AND (turn <= 9999)))
+);
+
+
+--
+-- Name: workflow_agent_sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workflow_agent_sessions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    workflow_name text NOT NULL,
+    create_key bytea NOT NULL,
+    fingerprint bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    data jsonb NOT NULL
 );
 
 
@@ -97702,6 +97744,30 @@ ALTER TABLE ONLY public.worker_recovery
 
 
 --
+-- Name: workflow_agent_drafts workflow_agent_drafts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_drafts
+    ADD CONSTRAINT workflow_agent_drafts_pkey PRIMARY KEY (run_id, seq);
+
+
+--
+-- Name: workflow_agent_sessions workflow_agent_sessions_account_id_app_id_workflow_name_cre_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_sessions
+    ADD CONSTRAINT workflow_agent_sessions_account_id_app_id_workflow_name_cre_key UNIQUE (account_id, app_id, workflow_name, create_key);
+
+
+--
+-- Name: workflow_agent_sessions workflow_agent_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_sessions
+    ADD CONSTRAINT workflow_agent_sessions_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: workflow_callback_webhook_bindings workflow_callback_webhook_bindings_match_uniq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112792,6 +112858,27 @@ CREATE INDEX webhook_deliveries_expires_idx ON public.webhook_deliveries USING b
 --
 
 CREATE INDEX worker_recovery_due_idx ON public.worker_recovery USING btree (next_attempt_at, app_id);
+
+
+--
+-- Name: workflow_agent_drafts_session; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workflow_agent_drafts_session ON public.workflow_agent_drafts USING btree (session_id);
+
+
+--
+-- Name: workflow_agent_sessions_app_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workflow_agent_sessions_app_expiry ON public.workflow_agent_sessions USING btree (app_id, expires_at);
+
+
+--
+-- Name: workflow_agent_sessions_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workflow_agent_sessions_expiry ON public.workflow_agent_sessions USING btree (expires_at);
 
 
 --
@@ -143408,6 +143495,38 @@ ALTER TABLE ONLY public.usage_statement_invoice_exports
 
 ALTER TABLE ONLY public.worker_recovery
     ADD CONSTRAINT worker_recovery_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workflow_agent_drafts workflow_agent_drafts_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_drafts
+    ADD CONSTRAINT workflow_agent_drafts_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.workflow_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workflow_agent_drafts workflow_agent_drafts_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_drafts
+    ADD CONSTRAINT workflow_agent_drafts_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.workflow_agent_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workflow_agent_sessions workflow_agent_sessions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_sessions
+    ADD CONSTRAINT workflow_agent_sessions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workflow_agent_sessions workflow_agent_sessions_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_sessions
+    ADD CONSTRAINT workflow_agent_sessions_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --

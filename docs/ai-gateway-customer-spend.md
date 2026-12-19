@@ -26,8 +26,17 @@ gregale ai customer-limits <id> --set ref:acme:tokens=2000000 --set ref:acme:cos
 gregale ai customer-limits <id> --remove ref:acme
 ```
 
-A customer's own limit replaces the integration's for that kind; at most
-1,000 customers per integration have their own. A call for a customer that
+Or cap a whole tier at once: a [tenant plan](api-monetization.md#tenant-plans)
+can set each of its customers' daily AI tokens and cost in every integration.
+Editing the plan changes the limit for every customer on it at the next call:
+
+```sh
+gregale api tenant plan update --plan pro --ai-daily-tokens 2000000 --ai-daily-cost-millicents 2000000
+```
+
+For each kind, a customer's own limit on an integration wins. Otherwise its
+plan's limit applies, and otherwise the integration's. At most 1,000
+customers per integration have their own. A call for a customer that
 reached a limit is refused before the provider with `429
 outbound_ai_customer_limit`, whose body carries `limit`, `observed` (the
 customer's settled use today) and `docs_url`; `Retry-After` points at the next

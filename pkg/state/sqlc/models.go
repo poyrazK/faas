@@ -15390,23 +15390,26 @@ type PlatformTenantOverdueHold struct {
 
 // Reusable platform tenant price and request-budget bundle; assigning one creates the tenant's rate card and sets its budget (ADR-1307).
 type PlatformTenantPlan struct {
-	ID                        pgtype.UUID
-	AccountID                 pgtype.UUID
-	Name                      string
-	Currency                  string
-	PriceMillicentsPerUnit    int64
-	IncludedUnitsPerMonth     int64
-	Tiers                     []byte
-	RouteWeights              []byte
-	MaxRequestsPerMinute      pgtype.Int8
-	MaxRequestsPerDay         pgtype.Int8
-	CreatedAt                 pgtype.Timestamptz
-	UpdatedAt                 pgtype.Timestamptz
-	TierMode                  string
-	Unit                      string
-	BaseFeeMillicentsPerMonth int64
-	MinimumMillicentsPerMonth int64
-	ProrateMonthlyFees        bool
+	ID                                 pgtype.UUID
+	AccountID                          pgtype.UUID
+	Name                               string
+	Currency                           string
+	PriceMillicentsPerUnit             int64
+	IncludedUnitsPerMonth              int64
+	Tiers                              []byte
+	RouteWeights                       []byte
+	MaxRequestsPerMinute               pgtype.Int8
+	MaxRequestsPerDay                  pgtype.Int8
+	CreatedAt                          pgtype.Timestamptz
+	UpdatedAt                          pgtype.Timestamptz
+	TierMode                           string
+	Unit                               string
+	BaseFeeMillicentsPerMonth          int64
+	MinimumMillicentsPerMonth          int64
+	ProrateMonthlyFees                 bool
+	AiCustomerDailyTokenLimit          pgtype.Int8
+	AiCustomerDailyCostLimitMillicents pgtype.Int8
+	AiMarkupBasisPoints                pgtype.Int8
 }
 
 type PlatformTenantPlanAssignment struct {
@@ -22262,6 +22265,28 @@ type WorkerRecovery struct {
 	NextAttemptAt pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
 	Pools         []byte
+}
+
+type WorkflowAgentDraft struct {
+	RunID      pgtype.UUID
+	SessionID  pgtype.UUID
+	Seq        int32
+	Invocation int32
+	Turn       int32
+	FirstSlot  int32
+	Chunks     []string
+}
+
+type WorkflowAgentSession struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	WorkflowName string
+	CreateKey    []byte
+	Fingerprint  []byte
+	CreatedAt    pgtype.Timestamptz
+	ExpiresAt    pgtype.Timestamptz
+	Data         []byte
 }
 
 type WorkflowCallbackWebhookBinding struct {

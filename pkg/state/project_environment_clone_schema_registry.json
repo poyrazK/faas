@@ -17224,6 +17224,9 @@
     "table": "platform_tenant_plans",
     "columns": [
       "account_id",
+      "ai_customer_daily_cost_limit_millicents",
+      "ai_customer_daily_token_limit",
+      "ai_markup_basis_points",
       "base_fee_millicents_per_month",
       "created_at",
       "currency",
@@ -24381,6 +24384,34 @@
       "step_name",
       "when_evaluated_at",
       "when_matched"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "workflow_agent_sessions",
+    "columns": [
+      "account_id",
+      "app_id",
+      "create_key",
+      "created_at",
+      "data",
+      "expires_at",
+      "fingerprint",
+      "id",
+      "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "workflow_agent_drafts",
+    "columns": [
+      "chunks",
+      "first_slot",
+      "invocation",
+      "run_id",
+      "seq",
+      "session_id",
+      "turn"
     ],
     "kind": "operational"
   },
