@@ -138,3 +138,13 @@ records the named code, once no apid that would not compensate it remains.
 Prod, 2026-12-16: a full clone of a project at its 10-database cap reported
 only `target_database_failed`, which hid that deleting one database (or
 waiting for a deletion to finish) was the fix.
+
+Step two (2026-12-17): the coordinator now records the named code. It ships
+only in a release after one containing step one (#8914), so every apid
+beside it already compensates clones that carry these codes.
+The clone's status adds `error_detail` for the three codes: a message, the
+docs link and, for `managed_postgres_quota_exceeded`, the account's current
+database limit as `limit` and `observed` (the clone stopped because the
+databases counting toward it had reached it). `gregale env clone-status`
+prints it. Verification: `TestPGDatabaseCloneAtQuotaNamesTheLimit`,
+`TestCloneStatusPrintsErrorDetail`.

@@ -39,8 +39,8 @@ func (s *cloneCoordinatorFailureStore) AdvanceProjectEnvironmentCloneOperation(c
 	return op, err
 }
 
-func (s *cloneCoordinatorFailureStore) MaterializeProjectEnvironmentCloneForLease(ctx context.Context, lease state.ProjectEnvironmentCloneLease, ids []string, count int, limits api.Limits) (state.ProjectEnvironment, error) {
-	env, err := s.PgStore.MaterializeProjectEnvironmentCloneForLease(ctx, lease, ids, count, limits)
+func (s *cloneCoordinatorFailureStore) MaterializeProjectEnvironmentCloneForLease(ctx context.Context, lease state.ProjectEnvironmentCloneLease, ids []string, count int, limits api.Limits, transform state.ProjectEnvironmentCloneValueTransform) (state.ProjectEnvironment, error) {
+	env, err := s.PgStore.MaterializeProjectEnvironmentCloneForLease(ctx, lease, ids, count, limits, transform)
 	if err == nil && s.loseMaterializationAck {
 		s.loseMaterializationAck = false
 		return state.ProjectEnvironment{}, errors.New("materialization acknowledgement lost")
@@ -386,7 +386,7 @@ func TestPGCloneCoordinatorResumesPreparationAcrossCommitFailure(t *testing.T) {
 			t.Fatalf("materialization omitted frozen values: %v", err)
 		}
 	}
-	if _, err := f.store.MaterializeProjectEnvironmentCloneForLease(t.Context(), f.lease, nil, 0, api.MustLimitsFor(api.PlanPro)); !errors.Is(err, state.ErrConflict) {
+	if _, err := f.store.MaterializeProjectEnvironmentCloneForLease(t.Context(), f.lease, nil, 0, api.MustLimitsFor(api.PlanPro), nil); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("previous worker adopted current preparation: %v", err)
 	}
 }
@@ -471,7 +471,7 @@ func TestPGCloneCoordinatorPublishesEmptyWorkCataloguesOnceWorkloadsAreLive(t *t
 func TestPGCloneMaterializationRejectsEditedHeadsAndRecreatedEnvironment(t *testing.T) {
 	f := newCloneCoordinatorFixture(t, false)
 	ctx := t.Context()
-	env, err := f.store.MaterializeProjectEnvironmentCloneForLease(ctx, f.lease, nil, 0, api.MustLimitsFor(api.PlanPro))
+	env, err := f.store.MaterializeProjectEnvironmentCloneForLease(ctx, f.lease, nil, 0, api.MustLimitsFor(api.PlanPro), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +486,7 @@ func TestPGCloneMaterializationRejectsEditedHeadsAndRecreatedEnvironment(t *test
 	if _, err := f.store.PutProjectEnvironmentWorkloadSpec(ctx, op.AccountID, op.ProjectID, "stage", app.ID, spec.Revision, changed); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.MaterializeProjectEnvironmentCloneForLease(ctx, f.lease, nil, 0, api.MustLimitsFor(api.PlanPro)); !errors.Is(err, state.ErrConflict) {
+	if _, err := f.store.MaterializeProjectEnvironmentCloneForLease(ctx, f.lease, nil, 0, api.MustLimitsFor(api.PlanPro), nil); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("edited target overwritten or adopted: %v", err)
 	}
 	if current, err := f.store.ProjectEnvironmentWorkloadSpec(ctx, op.AccountID, op.ProjectID, "stage", app.ID); err != nil || current.Settings.MaxConcurrency != changed.MaxConcurrency {
@@ -500,7 +500,7 @@ func TestPGCloneMaterializationRejectsEditedHeadsAndRecreatedEnvironment(t *test
 	if _, err := f.pool.Exec(ctx, "insert into project_environments(account_id,project_id,slug) values($1,$2,'stage')", op.AccountID, op.ProjectID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.MaterializeProjectEnvironmentCloneForLease(ctx, f.lease, nil, 0, api.MustLimitsFor(api.PlanPro)); !errors.Is(err, state.ErrConflict) {
+	if _, err := f.store.MaterializeProjectEnvironmentCloneForLease(ctx, f.lease, nil, 0, api.MustLimitsFor(api.PlanPro), nil); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("recreated target adopted old capture: %v", err)
 	}
 }
@@ -509,7 +509,7 @@ func TestPGCloneMaterializationPreservesFlagEditsWhenReplayConflicts(t *testing.
 	f := newCloneCoordinatorFixture(t, false)
 	ctx := t.Context()
 	op := f.lease.Operation
-	env, err := f.store.MaterializeProjectEnvironmentCloneForLease(ctx, f.lease, nil, 0, api.MustLimitsFor(api.PlanPro))
+	env, err := f.store.MaterializeProjectEnvironmentCloneForLease(ctx, f.lease, nil, 0, api.MustLimitsFor(api.PlanPro), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -523,7 +523,7 @@ func TestPGCloneMaterializationPreservesFlagEditsWhenReplayConflicts(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	replayed, err := f.store.MaterializeProjectEnvironmentCloneForLease(ctx, f.lease, nil, 0, api.MustLimitsFor(api.PlanPro))
+	replayed, err := f.store.MaterializeProjectEnvironmentCloneForLease(ctx, f.lease, nil, 0, api.MustLimitsFor(api.PlanPro), nil)
 	// The original ownership receipt includes feature flags. Replay must
 	// reject changed configuration while preserving the developer's edit.
 	if !errors.Is(err, state.ErrConflict) || replayed.ID != "" {

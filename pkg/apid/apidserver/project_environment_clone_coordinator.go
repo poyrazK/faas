@@ -330,7 +330,20 @@ func (s *server) copyProjectEnvironmentClone(ctx context.Context, store projectE
 	if err != nil {
 		return lease, err
 	}
-	if _, err := store.MaterializeProjectEnvironmentCloneForLease(ctx, lease, append(postgresIDs, objectIDs...), postgresCount+objectCount, api.MustLimitsFor(account.Plan)); err != nil {
+	// The transform is built only while the stage does not exist yet: once
+	// materialization has committed, a retry replays its receipt and ignores
+	// the transform, so a source that has since changed or gone must not
+	// block the replay (and no throwaway keys are made).
+	var transform state.ProjectEnvironmentCloneValueTransform
+	switch _, err := s.store.ProjectEnvironmentBySlug(ctx, lease.Operation.AccountID, lease.Operation.ProjectID, lease.Operation.TargetEnvironment); {
+	case errors.Is(err, state.ErrNotFound):
+		if transform, err = s.cloneValueTransform(ctx, lease.Operation); err != nil {
+			return lease, fmt.Errorf("prepare stage values: %w", err)
+		}
+	case err != nil:
+		return lease, fmt.Errorf("read the stage: %w", err)
+	}
+	if _, err := store.MaterializeProjectEnvironmentCloneForLease(ctx, lease, append(postgresIDs, objectIDs...), postgresCount+objectCount, api.MustLimitsFor(account.Plan), transform); err != nil {
 		return lease, fmt.Errorf("materialize clone configuration: %w", err)
 	}
 	resources, ready, err := s.prepareProjectEnvironmentCloneDeployments(ctx, lease.Operation)

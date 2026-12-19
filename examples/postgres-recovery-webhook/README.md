@@ -30,7 +30,7 @@ Inject `GREG_WEBHOOK_SECRET` into the receiver and run
 `node receiver.mjs serve`. It listens on `PORT` (8080 by default). Point the
 webhook at the receiver's HTTPS `/gregale` URL. Select that app webhook when
 approving a linked recovery in the reviewed project.
-[Register the webhook and link it to the approval](../../docs/environment-promotion.md#notify-ci-when-a-linked-recovery-finishes).
+[Register the webhook and link it to the approval](../../docs/environment-promotion-backup-schedules.md#notify-ci-when-a-linked-recovery-finishes).
 
 Inject `GREG_API_BASE_URL` and `GREG_API_TOKEN` into the worker. Run
 `node receiver.mjs work` from a job runner on the same host to process one
