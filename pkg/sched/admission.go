@@ -915,7 +915,7 @@ func (l *NodeLedger) AdmissionHeadroomMB() int {
 		if ceiling <= 0 {
 			ceiling = l.ceilingForNode_locked(nodeID, api.Limits{})
 		}
-		used, _ := l.admissionUsed_locked(nodeID, r.residentRAM, r.frozenRAM, r.agentDiscountMB, ceiling)
+		used, _ := l.admissionMemory_locked(nodeID, r, ceiling).used()
 		best = max(best, ceiling-used)
 	}
 	return best
@@ -1030,11 +1030,12 @@ func (l *NodeLedger) NodeCount() int {
 // ramHeadroom_locked is invariant 2's RAM check, or ADR-909's measured
 // variant when measured admission is enabled.
 func (l *NodeLedger) ramHeadroom_locked(r Request, node *nodeReservation, ramCeiling int) error {
-	want := r.admissionMB()
-	used, basis := l.admissionUsed_locked(r.NodeID, node.residentRAM, node.frozenRAM, node.agentDiscountMB, ramCeiling)
-	if r.Kind == KindAgentRun && l.measuredChargeFor_locked(r.Sandbox) && basis != basisResident {
-		return l.agentRAMHeadroom_locked(r, node, ramCeiling)
+	memory := l.admissionMemory_locked(r.NodeID, node, ramCeiling)
+	if memory.fresh && r.Kind == KindAgentRun && l.measuredChargeFor_locked(r.Sandbox) {
+		return l.agentRAMHeadroom_locked(r, memory)
 	}
+	want := r.admissionMB()
+	used, basis := memory.used()
 	if used+want > ramCeiling {
 		return explainAdmission(api.ErrCapacity(fmt.Sprintf(
 			"RAM headroom: node %q %s %d MB + %d MB requested exceeds the %d MB per-node admission ceiling",
@@ -1043,28 +1044,40 @@ func (l *NodeLedger) ramHeadroom_locked(r Request, node *nodeReservation, ramCei
 	return nil
 }
 
-// admissionUsed_locked is the RAM a node counts against its ceiling: a
-// request fits iff used + request <= ceiling. By default that is the
-// node's reservations, Σ(ram_mb + 8), with agentDiscount (what agent runs
-// booked below ram_mb + 8 under measured charge) added back. Under measured
-// admission (ADR-909) it is measuredUsed_locked, unless the reservations'
-// overcommit cap binds first. basis names the figure for capacity errors.
-func (l *NodeLedger) admissionUsed_locked(nodeID string, reserved, frozen, agentDiscount, ceiling int) (used int, basis string) {
-	if l.measured == nil {
-		return reserved + agentDiscount, basisResident
+// Apps, agent runs and sandboxes share the same two node totals. A run's
+// charge and booking can differ, so keep these separate until admission.
+type admissionMemory struct {
+	ceiling, measured, reserved int
+	fresh                       bool
+}
+
+func (l *NodeLedger) admissionMemory_locked(nodeID string, node *nodeReservation, ceiling int) admissionMemory {
+	if l.measured != nil {
+		if measured, ok := l.measuredUsed_locked(nodeID); ok {
+			// Frozen and L2 app reservations leave only the overcommit cap.
+			// Their measured memory still counts against the ceiling.
+			reserved := node.residentRAM - node.frozenRAM - l.idleLadderDiscountMB_locked(nodeID, ceiling)
+			return admissionMemory{ceiling: ceiling, measured: measured, reserved: reserved, fresh: true}
+		}
 	}
-	used, ok := l.measuredUsed_locked(nodeID)
-	if !ok {
-		return reserved + agentDiscount, basisResident
+	// Without fresh measurements every VM counts at its full reservation.
+	return admissionMemory{ceiling: ceiling, reserved: node.residentRAM + node.agentDiscountMB}
+}
+
+// used gives the binding figure for a request whose charge equals its booking.
+func (m admissionMemory) used() (int, string) {
+	if !m.fresh {
+		return m.reserved, basisResident
 	}
 	// reserved + request <= cap  <=>  reserved - (cap - ceiling) + request <= ceiling
-	// Frozen reservations already book measured memory, so the cap on
-	// reservations leaves them out (ADR-1151).
-	overcommit := ceiling * (api.MeasuredAdmissionMaxOvercommitPercent - 100) / 100
-	if capped := reserved - frozen - l.idleLadderDiscountMB_locked(nodeID, ceiling) - overcommit; capped > used {
+	if capped := m.reserved - (m.reservationCap() - m.ceiling); capped > m.measured {
 		return capped, "reservations beyond the overcommit allowance"
 	}
-	return used, "measured"
+	return m.measured, "measured"
+}
+
+func (m admissionMemory) reservationCap() int {
+	return m.ceiling * api.MeasuredAdmissionMaxOvercommitPercent / 100
 }
 
 // basisResident names the reservation figure in capacity errors.
@@ -1102,14 +1115,13 @@ func (l *NodeLedger) AdmissionUsedMB(nodeID string) int {
 	defer l.mu.Unlock()
 	node := l.resident[nodeID]
 	if node == nil {
-		used, _ := l.admissionUsed_locked(nodeID, 0, 0, 0, l.ceilingForNode_locked(nodeID, api.Limits{}))
-		return used
+		node = &nodeReservation{}
 	}
 	ceiling := node.ceilingMB
 	if ceiling <= 0 {
 		ceiling = l.ceilingForNode_locked(nodeID, api.Limits{})
 	}
-	used, _ := l.admissionUsed_locked(nodeID, node.residentRAM, node.frozenRAM, node.agentDiscountMB, ceiling)
+	used, _ := l.admissionMemory_locked(nodeID, node, ceiling).used()
 	return used
 }
 
