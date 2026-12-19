@@ -3854,6 +3854,28 @@ func hasEphemeralSecretForDeployment(ctx context.Context, store state.Store, app
 	return false, nil
 }
 
+// noSnapshotProofLost handles a deployment_ready whose STOPPED-instance proof
+// no longer holds. Before its hosting smoke began, that is the proof's own
+// error, as always. Once the smoke began (ADR-20261219120000), retries come
+// only by redelivery, and each re-checks the proof: a proof lost meanwhile
+// would leave the deployment snapshotting for good, its verification
+// deadline never read. It fails the deployment instead, as an unavailable
+// verification; a redeploy proves a fresh instance.
+func (h *Handler) noSnapshotProofLost(ctx context.Context, dep state.Deployment, proofErr error) error {
+	if !state.DeploymentHostingVerificationPending(dep) {
+		return proofErr
+	}
+	detail := "hosting verification unavailable: the deployment's readiness proof no longer holds; redeploy to verify a fresh instance (" + proofErr.Error() + ")"
+	if _, err := h.store.SetDeploymentFailed(ctx, dep.ID, api.CodeDeploymentVerificationUnavailable, detail); err != nil {
+		if errors.Is(err, state.ErrDeploymentActivationStale) {
+			return nil
+		}
+		return fmt.Errorf("imaged: fail deployment whose readiness proof was lost: %w", err)
+	}
+	h.notifyDeploymentState(ctx, dep.AppID, dep.ID, state.DeployFailed)
+	return nil
+}
+
 func (h *Handler) rejectEphemeralSnapshot(ctx context.Context, candidate snapshotWrittenPayload, stored state.Snapshot, policyErr error) error {
 	// If this notification already inserted its candidate row, make that row
 	// unusable before removing its objects. For an older conflicting row, stale
@@ -3962,6 +3984,14 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 	// prime capture): it is verified like a snapshot candidate.
 	noSnapshotHTTP := false
 	if ready != nil {
+		if dep.Status.IsTerminal() && len(dep.APIHostingReceipt) > 0 {
+			// ADR-20261219120000: its hosting smoke already failed it and
+			// recorded why. A redelivery has nothing left to decide; erroring
+			// would only redeliver it again until the retry cap.
+			h.log.Info("imaged: deployment_ready skipped for a deployment its hosting smoke failed",
+				"deployment_id", dep.ID, "status", dep.Status)
+			return nil
+		}
 		if dep.Status != state.DeploySnapshotting && dep.Status != state.DeployLive {
 			return fmt.Errorf("imaged: deployment_ready cannot activate deployment in %q", dep.Status)
 		}
@@ -4038,7 +4068,7 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 				}
 				ins, instanceErr := h.store.InstanceByID(ctx, ready.InstanceID)
 				if instanceErr != nil {
-					return fmt.Errorf("imaged: load ready ephemeral-secret instance: %w", instanceErr)
+					return h.noSnapshotProofLost(ctx, dep, fmt.Errorf("imaged: load ready ephemeral-secret instance: %w", instanceErr))
 				}
 				wantMode := state.InstanceModeNormal
 				if mode == api.ExecutionModeService {
@@ -4046,7 +4076,7 @@ func (h *Handler) handleDeploymentActivation(ctx context.Context, snapshot snaps
 				}
 				if ins.AppID != dep.AppID || ins.DeploymentID != dep.ID ||
 					ins.Mode != string(wantMode) || ins.State != string(state.StateStopped) {
-					return fmt.Errorf("imaged: ephemeral-secret readiness proof does not match a stopped %s instance", mode)
+					return h.noSnapshotProofLost(ctx, dep, fmt.Errorf("imaged: ephemeral-secret readiness proof does not match a stopped %s instance", mode))
 				}
 				ctx, err = state.WithEphemeralDeploymentActivation(ctx, dep, ins)
 				if err != nil {

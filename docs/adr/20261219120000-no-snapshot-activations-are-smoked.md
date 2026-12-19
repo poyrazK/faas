@@ -33,6 +33,17 @@ the node requires it, the same retry and failure handling, and the same
 hosting receipt. The gateway already admits one deployment-scoped instance
 for a cold candidate, so the probe cold boots it.
 
+Retries on this path come by redelivery of `deployment_ready`, with the
+deployment still snapshotting, so:
+
+- schedd's prime recovery and prime replay leave a deployment alone while
+  its hosting verification is pending (a new prime would make the
+  activation being verified stale);
+- a redelivery that finds the STOPPED-instance proof gone after the smoke
+  began fails the deployment (`deployment_verification_unavailable`)
+  instead of leaving it snapshotting;
+- a redelivery for a deployment its smoke already failed is acknowledged.
+
 Worker and job deployments, which have no public HTTP route, and the
 special readiness reasons (developer prime, environment branches, rehearsal
 cold start) are unchanged.

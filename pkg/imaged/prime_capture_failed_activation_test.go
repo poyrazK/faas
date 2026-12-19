@@ -68,10 +68,47 @@ func TestDeploymentReadyFailedCaptureSmokeFailureFailsTheDeployment(t *testing.T
 		return apihostingreceipt.SmokeResult{Status: apihostingreceipt.SmokeFailed, Path: "/", StatusCode: 500,
 			Error: "health probe returned HTTP 500"}, nil
 	})
-	_ = handler.handleDeploymentReady(context.Background(), failedCaptureReady(t, store, app, dep))
+	ready := failedCaptureReady(t, store, app, dep)
+	_ = handler.handleDeploymentReady(context.Background(), ready)
 	updated, _ := store.DeploymentByID(context.Background(), dep.ID)
 	if updated.Status != state.DeployFailed {
 		t.Fatalf("deployment status = %q after a failed smoke; want failed", updated.Status)
+	}
+	// The outbox redelivers after an error: the redelivery is acked, not
+	// refused on the deployment's terminal status until the retry cap.
+	if err := handler.handleDeploymentReady(context.Background(), ready); err != nil {
+		t.Fatalf("redelivery after the failed smoke = %v; want acked", err)
+	}
+}
+
+// TestDeploymentReadyProofLostDuringSmokeRetryFailsTheDeployment: smoke
+// retries come by redelivery, which re-checks the STOPPED-instance proof.
+// A proof lost between retries fails the deployment instead of leaving it
+// snapshotting for good.
+func TestDeploymentReadyProofLostDuringSmokeRetryFailsTheDeployment(t *testing.T) {
+	store, handler, app, dep := seedModeActivation(t, api.ExecutionModeRequest)
+	handler.WithHostingSmokeRequired(true).WithHostingSmoke(func(context.Context, state.App, state.Deployment) (apihostingreceipt.SmokeResult, error) {
+		return apihostingreceipt.SmokeResult{Status: apihostingreceipt.SmokeFailed, Path: "/"},
+			&apihostingreceipt.VerificationUnavailableError{Code: apihostingreceipt.SmokeErrorGatewayUnavailable}
+	})
+	ready := failedCaptureReady(t, store, app, dep)
+	if err := handler.handleDeploymentReady(context.Background(), ready); err == nil {
+		t.Fatal("a recoverable smoke error was acked; want a retry")
+	}
+	pending, _ := store.DeploymentByID(context.Background(), dep.ID)
+	if pending.Status != state.DeploySnapshotting || !state.DeploymentHostingVerificationPending(pending) {
+		t.Fatalf("after a recoverable smoke error: status %q, verification pending %v; want snapshotting and pending",
+			pending.Status, state.DeploymentHostingVerificationPending(pending))
+	}
+	if err := store.UpdateInstanceState(t.Context(), ready.InstanceID, "parked"); err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.handleDeploymentReady(context.Background(), ready); err != nil {
+		t.Fatalf("redelivery with the proof lost = %v; want the deployment failed and acked", err)
+	}
+	updated, _ := store.DeploymentByID(context.Background(), dep.ID)
+	if updated.Status != state.DeployFailed || updated.ErrorCode != api.CodeDeploymentVerificationUnavailable {
+		t.Fatalf("deployment %q (%s); want failed with %s", updated.Status, updated.ErrorCode, api.CodeDeploymentVerificationUnavailable)
 	}
 }
 
