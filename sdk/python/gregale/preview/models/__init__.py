@@ -8381,6 +8381,7 @@ from .step_durable_entity_registry_cleanup_body import StepDurableEntityRegistry
 from .step_durable_entity_registry_cleanup_response_200 import StepDurableEntityRegistryCleanupResponse200
 from .step_durable_entity_retirement_body import StepDurableEntityRetirementBody
 from .step_durable_entity_retirement_response_200 import StepDurableEntityRetirementResponse200
+from .stop_app_scope_response import StopAppScopeResponse
 from .storage_usage_list_response import StorageUsageListResponse
 from .storage_usage_response import StorageUsageResponse
 from .stored_workflow_check_attempt import StoredWorkflowCheckAttempt
@@ -17123,6 +17124,7 @@ __all__ = (
     "StepDurableEntityRegistryCleanupResponse200",
     "StepDurableEntityRetirementBody",
     "StepDurableEntityRetirementResponse200",
+    "StopAppScopeResponse",
     "StorageUsageListResponse",
     "StorageUsageResponse",
     "StoredWorkflowCheckAttempt",

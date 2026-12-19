@@ -4583,6 +4583,7 @@ export type { StatementInvoiceListResponse } from './StatementInvoiceListRespons
 export type { StatusIncident } from './StatusIncident.js';
 export type { StatusPage } from './StatusPage.js';
 export type { StatusUptimeBucket } from './StatusUptimeBucket.js';
+export type { StopAppScopeResponse } from './StopAppScopeResponse.js';
 export type { StorageUsageListResponse } from './StorageUsageListResponse.js';
 export type { StorageUsageResponse } from './StorageUsageResponse.js';
 export type { StoredWorkflowCheckAttempt } from './StoredWorkflowCheckAttempt.js';

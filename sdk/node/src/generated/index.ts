@@ -4589,6 +4589,7 @@ export type { StatementInvoiceListResponse } from './models/StatementInvoiceList
 export type { StatusIncident } from './models/StatusIncident.js';
 export type { StatusPage } from './models/StatusPage.js';
 export type { StatusUptimeBucket } from './models/StatusUptimeBucket.js';
+export type { StopAppScopeResponse } from './models/StopAppScopeResponse.js';
 export type { StorageUsageListResponse } from './models/StorageUsageListResponse.js';
 export type { StorageUsageResponse } from './models/StorageUsageResponse.js';
 export type { StoredWorkflowCheckAttempt } from './models/StoredWorkflowCheckAttempt.js';

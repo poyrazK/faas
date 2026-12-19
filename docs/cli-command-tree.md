@@ -135,6 +135,7 @@ touch them. The tables below map each earlier name.
 | `gregale release-gates` | `gregale release gate` |
 | `gregale release-open` | `gregale release open` |
 | `gregale release-rebuild` | `gregale release rebuild` |
+| `gregale release-stop` | `gregale release stop` |
 | `gregale route-resources` | `gregale metric resources` |
 | `gregale routes` | `gregale api route` |
 | `gregale runs` | `gregale sandbox` |
