@@ -34,11 +34,11 @@ func firstGitCandidateLabel(c api.FirstGitWorkloadCandidate) string {
 }
 
 // renderFirstGitCandidates lists each candidate with the exact command that
-// re-plans with it. command is everything before --source-root.
-func renderFirstGitCandidates(w io.Writer, candidates []api.FirstGitWorkloadCandidate, command string) {
+// re-plans with it.
+func renderFirstGitCandidates(w io.Writer, candidates []api.FirstGitWorkloadCandidate, base, checkPath, source string) {
 	_, _ = fmt.Fprintln(w, "This repository has several apps. Choose one with --source-root:")
 	for _, c := range candidates {
-		_, _ = fmt.Fprintf(w, "  %s\n    %s --source-root %s\n", firstGitCandidateLabel(c), command, safetext.ShellSingleQuote(terminalSafe(c.SourceRoot)))
+		_, _ = fmt.Fprintf(w, "  %s\n    %s\n", firstGitCandidateLabel(c), firstGitReplanCommand(base, checkPath, c.SourceRoot, source))
 	}
 }
 
@@ -55,11 +55,13 @@ func (r *startRunner) chooseFirstGitCandidate(ctx context.Context, candidates []
 	return candidates[index].SourceRoot, nil
 }
 
-// firstGitReplanCommand is base with the caller's check path and source, so
-// appending --source-root re-plans the same review with one candidate.
-func firstGitReplanCommand(base, checkPath, source string) string {
+// firstGitReplanCommand re-plans the same review with one candidate. Flags
+// come before the source: gregale preview first run stops parsing flags at
+// its first positional.
+func firstGitReplanCommand(base, checkPath, root, source string) string {
 	if checkPath != "" {
 		base += " --check-path " + safetext.ShellSingleQuote(terminalSafe(checkPath))
 	}
+	base += " --source-root " + safetext.ShellSingleQuote(terminalSafe(root))
 	return base + " " + safetext.ShellSingleQuote(terminalSafe(source))
 }

@@ -85,7 +85,7 @@ func cmdPreviewFirst(args []string) int {
 		out, err = client.PlanFirstGitPreview(ctx, input)
 		if candidates := firstGitWorkloadCandidates(err); len(candidates) != 0 && *root == "" && !jsonOutput {
 			code := printErr("Choose an app directory", err)
-			renderFirstGitCandidates(osStderr, candidates, firstGitReplanCommand("gregale preview first run", *path, fs.Arg(0)))
+			renderFirstGitCandidates(osStderr, candidates, "gregale preview first run", *path, fs.Arg(0))
 			return code
 		}
 	}

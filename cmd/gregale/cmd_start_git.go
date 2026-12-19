@@ -116,7 +116,7 @@ func runGitStart(raw, root, path, command string) (code int) {
 		if candidates := firstGitWorkloadCandidates(err); len(candidates) != 0 && input.SourceRoot == "" && !jsonOutput {
 			if !interactive {
 				code := printErr("Choose an app directory", err)
-				renderFirstGitCandidates(osStderr, candidates, firstGitReplanCommand("gregale start", path, raw))
+				renderFirstGitCandidates(osStderr, candidates, "gregale start", path, raw)
 				return code
 			}
 			input.SourceRoot, err = r.chooseFirstGitCandidate(ctx, candidates)
