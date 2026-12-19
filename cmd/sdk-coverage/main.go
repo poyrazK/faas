@@ -2008,6 +2008,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/projects":                                                   "ListProjects",
 	"GET /v1/projects/{slug}":                                            "GetProject",
 	"PATCH /v1/projects/{slug}":                                          "UpdateProject",
+	"POST /v1/projects/{slug}/apps":                                      "AddAppToProject",
 	"GET /v1/projects/{slug}/rollbacks":                                  "ListProjectRollbacks",
 	"POST /v1/projects/{slug}/rollbacks":                                 "StartProjectRollback",
 	"GET /v1/projects/{slug}/rollbacks/preview":                          "PreviewProjectRollback",

@@ -3868,6 +3868,26 @@ HTTP 409 Conflict · Replay repair unavailable
 
 HTTP 409 Conflict · Production replay unavailable
 
+### `project_app_already_in_project`
+
+HTTP 409 Conflict · App is already in a project
+
+### `project_app_has_scoped_deployments`
+
+HTTP 409 Conflict · App has deployments outside production
+
+### `project_app_managed`
+
+HTTP 409 Conflict · Project manages its apps
+
+### `project_app_not_movable`
+
+HTTP 422 Unprocessable Entity · App cannot join a project
+
+### `project_app_owner_mismatch`
+
+HTTP 409 Conflict · App and project have different owners
+
 ### `project_apply_stale`
 
 HTTP 409 Conflict · Project changed during apply
@@ -4033,6 +4053,10 @@ HTTP 409 Conflict · Project submission already registered
 ### `project_submission_mismatch`
 
 HTTP 409 Conflict · Project submission intent changed
+
+### `project_workload_name_taken`
+
+HTTP 409 Conflict · Workload name taken
 
 ### `promotion_backup_evidence_unavailable`
 
