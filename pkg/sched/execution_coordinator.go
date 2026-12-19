@@ -503,6 +503,7 @@ func (c *ExecutionCoordinator) processClaim(parent context.Context, claim state.
 			"restore_failed", "execution environment could not be prepared",
 		), c.now().UTC())
 	}
+	c.observeExecutionRestore(claim.Runtime, request, restoreStarted)
 
 	markAt := c.now().UTC()
 	_, markErr := c.store.MarkExecutionRunning(parent, claim.ID, *claim.LeaseToken, markAt)
@@ -784,6 +785,19 @@ func (c *ExecutionCoordinator) observeExecutionPhase(runtime api.ExecutionRuntim
 		return
 	}
 	c.metrics.ObserveExecutionPhase(string(runtime), phase, c.now().Sub(started))
+}
+
+// observeExecutionRestore records which start path a successful restore
+// took: the resolver attaches a template snapshot, or none for a cold boot.
+func (c *ExecutionCoordinator) observeExecutionRestore(runtime api.ExecutionRuntime, request ExecutionRestoreRequest, started time.Time) {
+	if c == nil || c.metrics == nil {
+		return
+	}
+	path := wire.ExecutionStartColdBoot
+	if request.Snapshot.StorageKey != "" {
+		path = wire.ExecutionStartTemplate
+	}
+	c.metrics.ObserveExecutionRestore(string(runtime), path, c.now().Sub(started))
 }
 
 func (c *ExecutionCoordinator) recordExecutionFailure(runtime api.ExecutionRuntime, reason string) {

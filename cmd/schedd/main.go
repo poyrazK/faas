@@ -2819,7 +2819,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			return err
 		}
 		executionArtifacts := sched.ExecutionRuntimeArtifactsFunc(artifactCatalog.resolve)
-		if err := startExecutionTemplates(ctx, log, store, templateReader, vmmRouter, executionNodeID, executionArtifacts); err != nil {
+		if err := startExecutionTemplates(ctx, log, store, templateReader, vmmRouter, executionNodeID, executionArtifacts, ops); err != nil {
 			return err
 		}
 		catalogVerifier := sched.NewStorageRuntimeSnapshotVerifier(templateReader)

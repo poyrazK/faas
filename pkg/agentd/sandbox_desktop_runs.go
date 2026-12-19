@@ -194,7 +194,8 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 			return
 		}
 	}
-	for i, u := range uses {
+	for i := 0; i < len(uses); i++ {
+		u := uses[i]
 		if answered[u.ID] {
 			continue
 		}
@@ -202,6 +203,24 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 			results = append(results, desktopRunNotExecuted(u))
 			s.countDesktopRunAction(desktopRunNotRun)
 			continue
+		}
+		if s.scfg.DesktopRunSteps {
+			if g, ok := planDesktopRunGroup(uses, i, answered, w, h); ok {
+				group := s.runDesktopRunGroup(ctx, work, uses, g)
+				if group == nil {
+					return
+				}
+				for _, res := range group {
+					results = append(results, res)
+					failed = failed || res.IsError
+					s.countDesktopRunAction(desktopRunOutcome(res))
+				}
+				if ok, err := store.SaveSandboxDesktopRunResults(ctx, r, results, false); err != nil || !ok {
+					return
+				}
+				i += len(group) - 1
+				continue
+			}
 		}
 		res, park := s.runDesktopRunTool(ctx, work, i, u)
 		if park != "" {
@@ -235,6 +254,17 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 	if _, err := store.SaveSandboxDesktopRunResults(ctx, r, results, true); err != nil {
 		s.log.Warn("agentd: save sandbox desktop run results", "run_id", r.ID, "err", err)
 	}
+}
+
+// desktopRunOutcome is a result's sandbox_desktop_run_actions_total label.
+func desktopRunOutcome(res agentstore.SandboxDesktopRunResult) string {
+	switch {
+	case res.Text == desktoprun.NotExecuted:
+		return desktopRunNotRun
+	case res.IsError:
+		return desktopRunErr
+	}
+	return desktopRunOK
 }
 
 func (s *Sandboxes) failDesktopRun(ctx context.Context, store desktopRunStore, runID, code, detail string) {
@@ -306,6 +336,12 @@ func (s *Sandboxes) runDesktopRunMember(ctx context.Context, work *desktopRunWor
 // with its screen when it kept one (cut to crop for a zoom).
 func (s *Sandboxes) runDesktopRunAction(ctx context.Context, work *desktopRunWork, key string, u desktoprun.ToolUse, kind string,
 	args agentstore.SandboxActionArgs, crop *desktopscale.Region) (agentstore.SandboxDesktopRunResult, string) {
+	if kind == "desktop_screenshot" {
+		// Screenshots now ask vmmd for the screen; a replica from before
+		// recorded them without, so they keep apart from its keys. Taking
+		// one again is harmless.
+		key += ":shot"
+	}
 	res, seq, problem := s.desktopRunActionResult(ctx, work, key, kind, args)
 	if problem != "" {
 		return agentstore.SandboxDesktopRunResult{}, ""
@@ -483,7 +519,8 @@ func desktopRunAction(member string, raw json.RawMessage, w, h int) (kind string
 	}
 	switch member {
 	case "screenshot":
-		return "desktop_screenshot", args, nil, ""
+		// vmmd keeps a screen only when the action asks for one.
+		return "desktop_screenshot", agentstore.SandboxActionArgs{Screenshot: true}, nil, ""
 	case "zoom":
 		if len(in.Region) != 4 {
 			return "", args, nil, "zoom needs region as [x0, y0, x1, y1]"
@@ -494,7 +531,7 @@ func desktopRunAction(member string, raw json.RawMessage, w, h int) (kind string
 			iw, ih, _ := desktopscale.Fit(w, h)
 			return "", args, nil, fmt.Sprintf("zoom's region must be a non-empty box on the %dx%d screenshot", iw, ih)
 		}
-		return "desktop_screenshot", args, &r, ""
+		return "desktop_screenshot", agentstore.SandboxActionArgs{Screenshot: true}, &r, ""
 	case "left_click", "right_click", "middle_click", "double_click", "triple_click":
 		if in.Text != "" {
 			return "", args, nil, "holding modifier keys during a click is not supported on this desktop yet; use a keyboard shortcut instead"
@@ -629,7 +666,7 @@ func (s *Sandboxes) checkDesktopHelp(ctx context.Context, work *desktopRunWork, 
 	if ok, err := work.store.ResumeSandboxDesktopRun(ctx, r); err != nil || !ok {
 		return agentstore.SandboxDesktopRunResult{}, false
 	}
-	shot, _ := s.runDesktopRunAction(ctx, work, base+":back", help, "desktop_screenshot", agentstore.SandboxActionArgs{}, nil)
+	shot, _ := s.runDesktopRunAction(ctx, work, base+":back", help, "desktop_screenshot", agentstore.SandboxActionArgs{Screenshot: true}, nil)
 	if shot.ToolUseID == "" {
 		return agentstore.SandboxDesktopRunResult{}, false
 	}
