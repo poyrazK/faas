@@ -1,4 +1,4 @@
--- filename: 20261217212315995_saved_retention_alert_missed_accounts.sql
+-- filename: 20261219103140150_saved_retention_alert_missed_accounts.sql
 -- migration-compat: expand
 
 -- +goose Up

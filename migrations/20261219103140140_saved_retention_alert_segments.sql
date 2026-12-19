@@ -1,4 +1,4 @@
--- filename: 20261217211209637_saved_retention_alert_segments.sql
+-- filename: 20261219103140140_saved_retention_alert_segments.sql
 -- migration-compat: contract
 -- +goose NO TRANSACTION
 

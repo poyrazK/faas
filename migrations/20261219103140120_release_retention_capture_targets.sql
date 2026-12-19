@@ -1,4 +1,4 @@
--- filename: 20261217195604124_release_retention_capture_targets.sql
+-- filename: 20261219103140120_release_retention_capture_targets.sql
 -- migration-compat: expand
 
 -- +goose Up
