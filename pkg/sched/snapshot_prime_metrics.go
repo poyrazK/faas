@@ -33,7 +33,7 @@ func newSnapshotPrimeMetrics(reg prometheus.Registerer) *snapshotPrimeMetrics {
 	for _, v := range []string{"success", "error", "canceled"} {
 		m.queries.WithLabelValues(v)
 	}
-	for _, v := range []string{"not_found", "ineligible", "release_blocked", "grace", "not_owned", "snapshot_recorded", "active", "publication_pending", "dispatch_requested", "error", "canceled"} {
+	for _, v := range []string{"not_found", "ineligible", "release_blocked", "grace", "not_owned", "snapshot_recorded", "hosting_verification", "active", "publication_pending", "dispatch_requested", "error", "canceled"} {
 		m.decisions.WithLabelValues(v)
 	}
 	for i, item := range []struct{ name, help string }{
