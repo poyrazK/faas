@@ -1,7 +1,7 @@
 # ADR-20261219113705: Adopt standalone apps into projects
 
 Date: 2026-12-19
-Status: Accepted (decisions taken 2026-12-19); slice 1 in progress
+Status: Accepted (decisions taken 2026-12-19); slice 1 done, amendment 1 in progress
 
 ## Context
 
@@ -135,3 +135,38 @@ error naming `--adopt` and `project add-app`. Today it gets a suffixed name.
   says so before it asks for confirmation.
 - Apps with staging scopes must drop them first. A later change could map
   scopes onto project stages.
+
+## Amendment 1 (2026-12-20): stop a scope
+
+Decision 3 refuses an app with deployments outside production, but nothing
+could end a scope's live deployment: `release cancel` and `release hide`
+refuse a live deployment and point at rollback, which keeps the scope
+serving. So an app with a staging scope could never move. The owner decided
+(2026-12-20):
+
+- **Keep the scope's settings.** Stopping a scope only ends its deployments.
+  Its variables, secrets, crons and policies stay, so a later deploy to the
+  scope serves again.
+- **Both entry points.** `gregale release stop APP --env SCOPE [--yes]`
+  (`POST /v1/apps/{slug}/environments/{environment}/stop`), and
+  `gregale project add-app PROJECT APP --stop-scopes` (`stop_scopes` in the
+  request), which stops the scopes and moves the app in one transaction. The
+  scoped refusal lists both as `fix_commands`.
+
+A stop ends the scope's deployments the way a project environment delete
+does (`retireProjectEnvironmentDeploymentsTx`, ADR-20261031193635): in the
+same traffic-mutation transaction, in-flight rows are cancelled and live rows
+superseded, and each one notifies `deployment_changed` on commit, so schedd
+drains its instances and the gateways drop the route. Production (`""`,
+`default`, `production`) is refused (`app_scope_production`): it is replaced
+by a deploy or the app is deleted. An app already in a project is refused
+(`app_scope_in_project`): its scopes are the project's environments, which
+`environment delete` ends. The GitOps workload retirement
+(`environment_workload_retirements`) is not used: it is keyed to a project
+environment and a reviewed plan, which a standalone app does not have.
+
+A build-only Compose service ends `built` and never serves, so slice 1's
+check no longer counts it as a deployment outside production.
+
+No migration or runtime key: the route is new, and an older apid answers
+404 for it, which the CLI shows.

@@ -71,6 +71,34 @@ func addAppToProject(t *testing.T, store state.Store) {
 		t.Fatalf("move with staging deployments = %v, want ProjectAppScopedError [qa staging]", err)
 	}
 
+	// Amendment 1: --stop-scopes ends the scopes and moves in one step.
+	stopped, err := adder.AddAppToProject(ctx, state.ProjectAppAddition{AccountID: acct.ID, OrgID: org.ID, ProjectID: project.ID, AppID: scoped.ID, StopScopes: true, Principal: acct.ID})
+	if err != nil || stopped.ProjectID != project.ID {
+		t.Fatalf("move with stop scopes = project %q %v", stopped.ProjectID, err)
+	}
+	deployments, err := store.ListDeploymentsForApp(ctx, scoped.ID, 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range deployments {
+		if want := !state.IsProductionScope(d.Scope); want != (d.Status == state.DeployCancelled) {
+			t.Fatalf("after the move, %s deployment is %s", d.Scope, d.Status)
+		}
+	}
+
+	// A build-only Compose service ends "built" and never serves.
+	buildOnly := standalone("add-app-build-only", "staging")
+	built, err := store.ListDeploymentsForApp(ctx, buildOnly.ID, 50, 0)
+	if err != nil || len(built) != 1 {
+		t.Fatalf("build-only deployments = %v %v", built, err)
+	}
+	if err := store.UpdateDeploymentStatus(ctx, built[0].ID, state.DeployBuilt, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add(buildOnly); err != nil {
+		t.Fatalf("move an app whose staging deployment is build-only: %v", err)
+	}
+
 	if _, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, ProjectID: project.ID, Slug: "add-app-other", WorkloadName: "add-app-taken", RAMMB: 256}); err != nil {
 		t.Fatal(err)
 	}
