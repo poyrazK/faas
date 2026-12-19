@@ -222,8 +222,8 @@ func (r qualificationRun) waitMultipartState(ctx context.Context, work Work, upl
 		if upload.State == wanted {
 			return true, nil
 		}
-		if !(wanted == "active" && upload.State == "initiating" ||
-			wanted == "completed" && (upload.State == "completing" || upload.State == "completing_conditional")) {
+		if (wanted != "active" || upload.State != "initiating") &&
+			(wanted != "completed" || upload.State != "completing" && upload.State != "completing_conditional") {
 			return false, fmt.Errorf("qualification multipart session reached %s while waiting for %s", upload.State, wanted)
 		}
 		var err error

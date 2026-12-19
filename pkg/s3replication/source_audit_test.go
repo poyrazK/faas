@@ -316,7 +316,7 @@ func TestReplicationSourceAuditCompletesWindowAndCarriesCursor(t *testing.T) {
 				t.Fatal(err)
 			}
 			if i == 0 {
-				mustExec(t, pool, "DELETE FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2", policy.ID, object.ID)
+				mustExecContext(ctx, t, pool, "DELETE FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2", policy.ID, object.ID)
 			}
 		}
 	}
@@ -399,7 +399,7 @@ func TestPartialSourceAuditKeepsUnresolvedGapsVisible(t *testing.T) {
 				t.Fatal(err)
 			}
 			if i == 0 {
-				mustExec(t, pool, "DELETE FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2", policy.ID, object.ID)
+				mustExecContext(ctx, t, pool, "DELETE FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2", policy.ID, object.ID)
 			}
 		}
 	}

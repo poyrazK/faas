@@ -283,7 +283,7 @@ func TestReplicaReadinessRechecksEarlierHeadAfterAllReads(t *testing.T) {
 		if _, err := seed.put(ctx, first, old.ETag, strings.NewReader("a newer live source version")); err != nil {
 			t.Fatal(err)
 		}
-		runRepairTestWorker(t, Worker{Store: seed.Store, Placement: seed.Placement}, seed.policy.ID)
+		runRepairTestWorkerContext(ctx, t, Worker{Store: seed.Store, Placement: seed.Placement}, seed.policy.ID)
 	}
 	receipt, err := runner.Run(ctx, req)
 	if err != nil || len(receipt.Samples) != 2 || receipt.Samples[1].Outcome != "verified" {

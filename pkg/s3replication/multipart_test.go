@@ -589,7 +589,7 @@ func TestSmallMultipartRepairUsesPUTAfterLimitRestored(t *testing.T) {
 	}
 	retryWithPUT := func(jobID string) {
 		t.Helper()
-		runRepairTestWorker(t, worker, policy.ID)
+		runRepairTestWorkerContext(ctx, t, worker, policy.ID)
 		var code string
 		var clean bool
 		var multipartSize int64
@@ -605,7 +605,7 @@ FROM object_replication_repairs WHERE id=$1`, jobID).Scan(&code, &clean, &multip
 		if err := store.RetryRepair(ctx, policy.ID, jobID); err != nil {
 			t.Fatal(err)
 		}
-		runRepairTestWorker(t, worker, policy.ID)
+		runRepairTestWorkerContext(ctx, t, worker, policy.ID)
 		var restored bool
 		if err := pool.QueryRow(ctx, `
 SELECT state='completed' AND size_bytes=$2 AND multipart_size_bytes IS NULL AND multipart_corruption_size_bytes IS NULL

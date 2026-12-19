@@ -237,7 +237,7 @@ func TestReviewedMultipartUploadRecoversInitialCheckpoint(t *testing.T) {
 			}
 			interrupted := errors.New("recovery checkpoint was not saved")
 			options.beforeUpload = func(string, bool) error { return interrupted }
-			file, err := os.Open(options.path)
+			file, err := os.Open(options.path) //nolint:forbidigo // test reads the file it just wrote under t.TempDir()
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -48,7 +48,7 @@ func (s *Service) CreateObjectDeletion(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	j, e := s.deletionService(b, p).StartRequest(r.Context(), b, input, s.Host.ObjectStorage().Accounting)
-	if e != nil && !(deletionAnswersWithReceipt(j) && deletionMatchesRequest(j, input)) {
+	if e != nil && (!deletionAnswersWithReceipt(j) || !deletionMatchesRequest(j, input)) {
 		BucketProblem(w, e)
 		return
 	}
