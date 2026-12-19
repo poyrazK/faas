@@ -19,7 +19,9 @@ does that one compute node at a time without dropping guests:
    `faas-gatewayd-internal` and require it to stay active. It is left out of
    step 4 because apid's mTLS node verifier admits only active nodes: on a
    drained node its startup calls to apid fail with `tls: bad certificate`.
-   If it still does not start, the node is drained again and the play stops.
+   The start is retried for up to two minutes while apid's verifier catches
+   up, and the same process must still be running 75 s later. If it still
+   does not start, the node is drained again and the play stops.
 
 ## Run it
 
@@ -57,6 +59,10 @@ The failure message names the task that failed. Fix the host (`journalctl -b`,
 
 ```bash
 gregalectl compute-nodes activate --node <node> --reason kernel_patch_reboot_done
+# gatewayd-internal cannot start while the node is drained and has usually
+# hit its start limit, so start it once the node is active:
+systemctl reset-failed faas-gatewayd-internal
+systemctl restart faas-gatewayd-internal   # repeat if apid has not refreshed yet
 ```
 
 A re-run skips a node that already runs the target kernel, so it does not
