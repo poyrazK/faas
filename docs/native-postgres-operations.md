@@ -310,7 +310,7 @@ a parked database. The destination's configured single-upload limit applies.
 The status shows the next run, the last successful backup and its object key,
 and any error from the most recent run.
 
-Use [a schedule time preview](environment-promotion.md#preview-a-backup-schedule-time)
+Use [a schedule time preview](environment-promotion-backup-schedules.md#preview-a-backup-schedule-time)
 to compare a proposed UTC start with an environment's backup freshness deadline.
 
 The worker uploads the `.dump` first. The adjacent `.dump.manifest.json`
