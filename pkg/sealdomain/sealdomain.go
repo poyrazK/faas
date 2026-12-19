@@ -276,6 +276,7 @@ var registry = []Spec{
 		// apid keeps the Data API's MCP server key to relay agent requests
 		// (ADR-20261129150000); the runtime only ever sees its hash.
 		cols("data_api_mcp_keys", "sealed_key"),
+		cols("data_api_mcp_environment_keys", "sealed_key"),
 		cols("inbound_webhook_endpoints", "signing_secret_sealed", "previous_signing_secret_sealed"),
 		cols("gitlab_oauth_connections", "credentials_sealed"),
 		cols("issue_slack_installations", "token_sealed"),
