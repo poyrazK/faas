@@ -72,6 +72,13 @@ type UpdateProjectRequest struct {
 	ProductionBranch *string `json:"production_branch,omitempty"`
 }
 
+// AddProjectAppRequest moves a standalone app into the project in place
+// (ADR-20261219113705): it keeps its slug, URL, domains, secrets and
+// deployments, and the project's full environment clones copy it.
+type AddProjectAppRequest struct {
+	App string `json:"app"`
+}
+
 // ProjectDeletePreviewResponse explains the state affected by deleting the
 // project row. Member apps remain live and are detached from the project.
 type ProjectDeletePreviewResponse struct {
