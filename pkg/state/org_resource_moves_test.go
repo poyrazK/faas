@@ -279,6 +279,9 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store, adopt func(orgID 
 		if err != nil {
 			t.Fatal(err)
 		}
+		if err := store.AddOrgMember(ctx, free.ID, f.alice.ID, state.OrgRoleOwner, nil); err != nil {
+			t.Fatal(err)
+		}
 		big, err := store.CreateApp(ctx, state.App{AccountID: f.alice.ID, OrgID: f.alicePersonal, Slug: "big-worker", RAMMB: 1024})
 		if err != nil {
 			t.Fatal(err)
@@ -310,6 +313,9 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store, adopt func(orgID 
 		// own plan: Free runs a cron at most hourly (ADR-20261130160000).
 		empty, err := store.CreateOrg(ctx, state.Org{Slug: "moves-free-empty", Name: "Free", Plan: api.PlanFree, ResourceOwnershipEnabled: true})
 		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AddOrgMember(ctx, empty.ID, f.alice.ID, state.OrgRoleOwner, nil); err != nil {
 			t.Fatal(err)
 		}
 		adopt(empty.ID)
@@ -442,6 +448,9 @@ VALUES($1,$2,$3,'eu',17,'development','single_zone','test',$4)`, id, f.alice.ID,
 	// organizations that do not, no count changes and the fit is skipped.
 	free, err := store.CreateOrg(ctx, state.Org{Slug: "dbmoves-free", Name: "Free", Plan: api.PlanFree})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddOrgMember(ctx, free.ID, f.alice.ID, state.OrgRoleOwner, nil); err != nil {
 		t.Fatal(err)
 	}
 	refused := errors.New("plan does not fit")

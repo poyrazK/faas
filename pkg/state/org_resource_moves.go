@@ -137,7 +137,7 @@ func (e *OrgResourceMovePlanError) Unwrap() error { return e.Err }
 
 // ErrOrgResourceMoveNotAdmin refuses a move whose actor is no longer an
 // owner or admin of the source organization when the move takes its locks.
-var ErrOrgResourceMoveNotAdmin = errors.New("state: not an owner or admin of the source organization")
+var ErrOrgResourceMoveNotAdmin = errors.New("state: not an owner or admin of both organizations")
 
 // ErrOrgResourceMoveSourceUnavailable refuses a move out of an organization
 // that is suspended, past due or being deleted: it keeps what it holds.
