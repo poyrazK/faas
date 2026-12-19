@@ -1,0 +1,95 @@
+// adr: 20261218142233 §6–§7 — a grant replaces the grantee's last one and
+// counts against the tool's cap; a grantee's calls are recorded in the
+// owner's account, bounded by the grant's daily cap, and readable by the
+// owner and that grantee alone; idempotency keys belong to the caller; a
+// revoked or expired grant lists nothing.
+package agents_test
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+func TestSandboxToolGrantsBoundGrantedCalls(t *testing.T) {
+	pool := open(t)
+	ctx := t.Context()
+	var toolID, versionID string
+	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_tools (account_id, name) VALUES ($1, 'analyze-report') RETURNING id::text`,
+		account).Scan(&toolID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO sandbox_tool_versions (tool_id, account_id, n, state, step, source_session_id,
+		command, description, input_schema, examples, timeout_sec, ready_at)
+		VALUES ($1, $2, 1, 'ready', 'done', gen_random_uuid(), '{python3,analyze.py}', 'Summarize', '{"type":"object"}', '[]', 60, now())
+		RETURNING id::text`, toolID, account).Scan(&versionID); err != nil {
+		t.Fatal(err)
+	}
+	store := agents.New(pool)
+	grant := func(kind, id string, expires time.Time) (agents.SandboxToolGrant, error) {
+		return store.GrantSandboxTool(ctx, agents.SandboxToolGrantCreate{GrantsMax: 1, SandboxToolGrant: agents.SandboxToolGrant{
+			ToolID: toolID, AccountID: account, GranteeKind: kind, GranteeID: id, GranteeLabel: "b@example.com",
+			MinVersion: 1, CallsPerDay: 2, ExpiresAt: expires}})
+	}
+	later := time.Now().Add(24 * time.Hour)
+	if _, err := grant(agents.SandboxToolGranteeAccount, other, later); err != nil {
+		t.Fatal(err)
+	}
+	g, err := grant(agents.SandboxToolGranteeAccount, other, later)
+	if err != nil || g.ToolName != "analyze-report" || g.MaxVersion != 0 {
+		t.Fatalf("replacing grant = %+v, %v", g, err)
+	}
+	var limit *agents.LimitError
+	if _, err := grant(agents.SandboxToolGranteeOrg, testOrg, later); !errors.As(err, &limit) || limit.Limit != "SandboxToolGrantsMax" {
+		t.Fatalf("second grantee = %v, want SandboxToolGrantsMax", err)
+	}
+	if granted, err := store.GrantedSandboxTools(ctx, other, nil); err != nil || len(granted) != 1 || granted[0].ID != g.ID {
+		t.Fatalf("granted to grantee = %+v, %v", granted, err)
+	}
+	if granted, err := store.GrantedSandboxTools(ctx, account, []string{other}); err != nil || len(granted) != 0 {
+		t.Fatalf("the owner's own tool listed as granted: %+v, %v", granted, err)
+	}
+
+	call := func(caller, grantID, key string) (agents.SandboxToolCall, bool, error) {
+		return store.CreateSandboxToolCall(ctx, agents.SandboxToolCallCreate{AccountID: account, CallerAccountID: caller,
+			GrantID: grantID, GrantCallsPerDay: 2, VersionID: versionID, Input: json.RawMessage(`{"ticker":"ACME"}`),
+			IdempotencyKey: key, ActiveMax: 10})
+	}
+	first, created, err := call(other, g.ID, "k")
+	if err != nil || !created || first.AccountID != account || first.CallerAccountID != other || first.GrantID != g.ID {
+		t.Fatalf("granted call = %+v %v, %v", first, created, err)
+	}
+	if again, created, err := call(other, g.ID, "k"); err != nil || created || again.ID != first.ID {
+		t.Fatalf("repeated key = %+v %v, %v", again, created, err)
+	}
+	if own, created, err := call(account, "", "k"); err != nil || !created || own.ID == first.ID {
+		t.Fatalf("the owner's call with the grantee's key = %+v %v, %v", own, created, err)
+	}
+	if _, _, err := call(other, g.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := call(other, g.ID, ""); !errors.As(err, &limit) || limit.Limit != "SandboxToolGrantCallsPerDay" {
+		t.Fatalf("third call in a day = %v, want SandboxToolGrantCallsPerDay", err)
+	}
+	for who, want := range map[string]error{account: nil, other: nil, "77777777-7777-7777-7777-777777777777": agents.ErrNotFound} {
+		if _, err := store.SandboxToolCall(ctx, who, first.ID); !errors.Is(err, want) {
+			t.Errorf("read by %s = %v, want %v", who, err, want)
+		}
+	}
+
+	if err := store.RevokeSandboxToolGrant(ctx, account, toolID, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RevokeSandboxToolGrant(ctx, account, toolID, g.ID); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("second revoke = %v", err)
+	}
+	if _, err := grant(agents.SandboxToolGranteeOrg, testOrg, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if granted, err := store.GrantedSandboxTools(ctx, other, []string{testOrg}); err != nil || len(granted) != 0 {
+		t.Fatalf("revoked or expired grants listed: %+v, %v", granted, err)
+	}
+}

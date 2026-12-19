@@ -177,7 +177,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261213183141: the run token creating a session.
 		"20261216064421100_agent_runaway_guardrails.sql",
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
-		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql"} {
+		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
+		// ADR-20261218142233: sandbox tools, their calls and grants; disk-only checkpoint boots.
+		"20261219082529100_sandbox_tools.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

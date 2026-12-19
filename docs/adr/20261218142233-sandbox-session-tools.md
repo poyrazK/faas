@@ -17,7 +17,7 @@ Owner's choices, 2026-12-18:
 
 1. **Freeze the disk only.** A version keeps the session's root filesystem and workspace, never its memory. A clean session is cold-booted from that disk, and its idle state is checkpointed as the version's **ready checkpoint**. Calls restore the ready checkpoint.
 2. **The publisher sets the price** through the existing MCP seller billing (slice 5).
-3. **Private by default.** Only the publishing account can call a tool; others need an exact owner grant (`pkg/toolgrant`, slice 3).
+3. **Private by default.** Only the publishing account can call a tool; others need an owner grant (slice 3; amended in §7 as built: a grant to an account or org, owner pays, capped per day).
 4. **JSON in, JSON out.** The input is the script's stdin and `/workspace/.gregale/input.json`. The result is the JSON object on stdout, or `/workspace/.gregale/output.json` when the script writes it. Files under `/workspace/.gregale/out/` come back as signed links (slice 2).
 
 Nothing runs between calls: a call is one session started from the ready checkpoint and closed when the command ends.
@@ -120,7 +120,7 @@ The previous release never writes the new columns, so it runs beside this one.
 
 1. Publish: checks, pipeline, disk-only starts, `GET`/`DELETE`, CLI `gregale sandbox tool publish|list|get|delete`. Dark behind `FAAS_SANDBOX_TOOLS`.
 2. Calls: API, CLI, receipts, output files (built, see below).
-3. MCP toolset, dynamic `tools/list`, grants.
+3. Grants (3a, built, see below); MCP toolset and dynamic `tools/list` (3b).
 4. Checkpoint cache warming and the start metric.
 5. Price and listing through MCP seller billing.
 
@@ -174,3 +174,19 @@ Known gaps in slice 2:
 - **Stale run state on a reclaim before dispatch.** As in slice 1, a worker that dies between starting a call's session and saving its id leaves that session until it expires (the call's budget plus a minute); the call itself times out with `call_timeout`.
 
 Not in this slice: the MCP toolset and grants (slice 3).
+
+## As built (slice 3a, grants)
+
+Owner's choice, 2026-12-19: **accounts, owner pays, capped.** This amends §7's "exact owner grant (`pkg/toolgrant`)": that package grants an API key a delegated app tool, and a sandbox tool needs neither an app nor a key.
+
+- **Grant.** `POST /v1/sandbox-tools/{name}/grants {grantee, min_version?, max_version?, calls_per_day, expires_in_days?}`. `grantee` is an account's email or an org's slug (`sandbox_tool_grantee_not_found`, 404, otherwise). `calls_per_day` is 1 to `SandboxToolGrantCallsPerDayMax` (10,000) and required, because the owner pays for every call. A grant lasts `SandboxToolGrantDaysDefault` (30) days unless the owner says, at most `SandboxToolGrantDaysMax` (365). Granting the same account or org again replaces its grant. A tool has at most `SandboxToolGrantsMax` 0/10/50/200 live grants. `GET .../grants` lists them; `DELETE .../grants/{id}` revokes one (calls it already queued still run). Granting and revoking are audited in the owner's log.
+- **Names.** A grantee calls the tool as `OWNER.NAME`, `OWNER` the owner's handle: the slug of the owner's personal org. Tool names cannot contain a dot, so the two never collide. `GET /v1/sandbox-tools-granted` lists the tools granted to the caller or to an org it belongs to, with the newest ready version each grant covers and its schemas. When both the caller and its org hold a grant of one tool, the caller's own grant applies.
+- **Calls.** A granted call runs in, and is billed to, the owner's account: `sandbox_tool_calls.account_id` is the owner, `caller_account_id` the grantee, `grant_id` the grant. It counts against the owner's `SandboxToolCallsActiveMax` and, under the owner's agent lock, against the grant's daily cap (calls of the last 24 hours, `SandboxToolGrantCallsPerDay`). A version outside the grant's range is `sandbox_tool_not_ready`; a tool with no live grant for the caller is `sandbox_tool_not_found`, the same answer as no tool at all. An `Idempotency-Key` is unique per caller. The grantee reads only its own calls (`GET /v1/sandbox-tools/OWNER.NAME/calls/{id}`); the owner reads every call of its tool. The call is audited in the owner's log and, as `sandbox.tool.called.granted`, in the grantee's.
+- **Schema.** `sandbox_tool_grants (id, tool_id, account_id, grantee_kind, grantee_id, grantee_label, min_version, max_version, calls_per_day, expires_at, created_at, revoked_at)` with one live grant per tool and grantee; `sandbox_tool_calls.caller_account_id`, `grant_id`. The migration is still unreleased and carries these in place.
+- **CLI.** `gregale sandbox tool grant <name> --to EMAIL|ORG --calls-per-day N [--min-version N] [--max-version N] [--expires-in-days N]`, `grants <name>`, `revoke <name> <grant-id>`, `granted`; `call OWNER.NAME` calls a granted tool.
+
+Known gaps in slice 3a:
+
+- **Existence of an email.** A grant to an unknown email answers 404, so an owner on a paid plan can tell whether an email has an account. A pending grant by email, matched when the account signs up, would close it.
+- **Grantee-side caps.** A grantee's calls count only against the owner's caps and the grant's daily cap, not against any cap of the grantee's own.
+
