@@ -70,7 +70,7 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 		guestUpMS = append(guestUpMS, int64(up*1000)-(answered-woke).Milliseconds())
 		initStartMS = append(initStartMS, int64(ticks/hz*1000))
 		if i == 0 {
-			kernelLog, _ = rootExec(t, m, id, req.SandboxID, "dmesg | tail -n 60")
+			kernelLog, _ = rootExec(t, m, id, req.SandboxID, "dmesg | grep -E 'guest-init:|EXT4-fs|Run /sbin/init|Freeing unused kernel image \\(initmem|clk: Disabling|virtio_blk.*blocks|Linux version'")
 		}
 		if err := m.Destroy(ctx, id); err != nil {
 			t.Errorf("destroy: %v", err)
