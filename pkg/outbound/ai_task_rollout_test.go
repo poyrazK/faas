@@ -264,7 +264,7 @@ func TestRolloutJourney(t *testing.T) {
 	}
 	// Bind the simulated result to an actual successful build.
 	c.CI = nil
-	if _, err = store.AgentPins(ctx, acct, app, c); err != agentcheck.ErrBuild {
+	if _, err = store.AgentPins(ctx, acct, app, c); !errors.Is(err, agentcheck.ErrBuild) {
 		t.Fatal("unpinned build", err)
 	}
 	build := uuid.NewString()

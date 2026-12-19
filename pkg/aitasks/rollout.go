@@ -312,9 +312,9 @@ func routeFor(r Rollout, arm string) string {
 	return r.Config.Control
 }
 
-// Enroll assigns a task to an arm once. Ordinary (normal-arm) tasks skip
-// the pin check and never hold the rollout lock beyond the enrollment
-// counter's own update. Past the enrollment cap a task is served untracked
+// Enroll assigns a task to an arm once. It rechecks the pins for every
+// task but never holds the rollout lock beyond the enrollment counter's own
+// update. Past the enrollment cap a task is served untracked
 // on the control (or promoted) route instead of failing: the app's traffic
 // keeps flowing, only the receipt is missing.
 func (s *Store) Enroll(ctx context.Context, k Scope, task string) (Assignment, error) {
@@ -326,10 +326,8 @@ func (s *Store) Enroll(ctx context.Context, k Scope, task string) (Assignment, e
 		a.TaskID = task
 		err := tx.QueryRow(ctx, `SELECT arm,trace_id,started_at FROM outbound_ai_rollout_tasks WHERE rollout_id=$1 AND task_id=$2`, k.ID, task).Scan(&a.Arm, &a.Trace, &a.Started)
 		if err == nil {
-			if a.Arm != "normal" {
-				if err := r.current(ctx, tx, k.Account, k.App); err != nil {
-					return err
-				}
+			if err := r.current(ctx, tx, k.Account, k.App); err != nil {
+				return err
 			}
 			a.Route = routeFor(r, a.Arm)
 			return nil
@@ -357,10 +355,11 @@ func (s *Store) Enroll(ctx context.Context, k Scope, task string) (Assignment, e
 		} else if state == "running" && open {
 			a.Arm = armFor(k.ID, task)
 		}
-		if a.Arm != "normal" {
-			if err := r.current(ctx, tx, k.Account, k.App); err != nil {
-				return err
-			}
+		// Every enrollment rechecks the pins (once per task): a broken pin
+		// refuses ordinary traffic too, so the app falls back to its own
+		// route. Only per-call work skips it for ordinary tasks.
+		if err := r.current(ctx, tx, k.Account, k.App); err != nil {
+			return err
 		}
 		err = tx.QueryRow(ctx, `INSERT INTO outbound_ai_rollout_tasks(rollout_id,task_id,arm,trace_id) VALUES($1,$2,$3,$4)
  ON CONFLICT(rollout_id,task_id) DO NOTHING RETURNING trace_id,started_at`, k.ID, task, a.Arm, "g4_"+uuid.NewString()).Scan(&a.Trace, &a.Started)

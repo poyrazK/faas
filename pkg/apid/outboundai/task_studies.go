@@ -41,7 +41,8 @@ func writeTask(w http.ResponseWriter, status int, body any, err error) {
 		httpkit.WriteJSON(w, status, body)
 	case errors.Is(err, aitasks.ErrInvalid):
 		problem(w, 400, api.CodeValidation, "Check the IDs, app bindings, route formats, thresholds and outcome fields.")
-	case err == agentcheck.ErrReceipt, err == agentcheck.ErrExpired, err == agentcheck.ErrSuite, err == agentcheck.ErrBuild, err == agentcheck.ErrPrompt, err == agentcheck.ErrRoutes, err == agentcheck.ErrScope:
+	case errors.Is(err, agentcheck.ErrReceipt), errors.Is(err, agentcheck.ErrExpired), errors.Is(err, agentcheck.ErrSuite), errors.Is(err, agentcheck.ErrBuild),
+		errors.Is(err, agentcheck.ErrPrompt), errors.Is(err, agentcheck.ErrRoutes), errors.Is(err, agentcheck.ErrScope):
 		problem(w, 409, api.CodeConflict, err.Error())
 	case errors.Is(err, aitasks.ErrConflict):
 		problem(w, 409, api.CodeConflict, "A study limit or route revision changed, or this task or event has already been used.")

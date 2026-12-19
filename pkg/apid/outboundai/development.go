@@ -70,7 +70,7 @@ func (s *Service) IssueDevelopmentToken(w http.ResponseWriter, r *http.Request, 
 		developmentError(w, err)
 		return
 	}
-	undo := func() {}
+	undo := func(context.Context) {}
 	if req.Authorization != "" {
 		if undo, ok = s.provisionDevelopmentIntegration(w, r, acct, app, req.IntegrationID, req.Authorization); !ok {
 			return
@@ -78,7 +78,7 @@ func (s *Service) IssueDevelopmentToken(w http.ResponseWriter, r *http.Request, 
 	}
 	t, err := s.Development.Issue(r.Context(), acct.ID, app.ID, req.Issue, hash)
 	if err != nil {
-		undo()
+		undo(r.Context())
 		developmentError(w, err)
 		return
 	}
@@ -119,7 +119,7 @@ func decodeDevelopmentIssue(w http.ResponseWriter, r *http.Request, acct state.A
 // integration with the sealed key and binds it to the app. undo removes
 // only what was created here, also after a client disconnect; a failure
 // here undoes itself and writes the response.
-func (s *Service) provisionDevelopmentIntegration(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, id, authorization string) (func(), bool) {
+func (s *Service) provisionDevelopmentIntegration(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, id, authorization string) (func(context.Context), bool) {
 	store, ok := s.Host.Store().(state.OutboundBindingStore)
 	if !ok {
 		developmentError(w, state.ErrInvalidArgument)
@@ -139,19 +139,19 @@ func (s *Service) provisionDevelopmentIntegration(w http.ResponseWriter, r *http
 		developmentError(w, err)
 		return nil, false
 	}
-	undo := func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	undo := func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = store.UnbindOutboundIntegration(ctx, acct.ID, app.ID, id)
 		_ = store.DeleteOutboundIntegration(ctx, acct.ID, id)
 	}
 	if err := store.SetOutboundCredential(r.Context(), acct.ID, id, sealed); err != nil {
-		undo()
+		undo(r.Context())
 		developmentError(w, err)
 		return nil, false
 	}
 	if _, err := store.BindOutboundIntegration(r.Context(), acct.ID, app.ID, id); err != nil {
-		undo()
+		undo(r.Context())
 		developmentError(w, err)
 		return nil, false
 	}

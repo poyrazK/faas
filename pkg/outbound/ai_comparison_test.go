@@ -3,6 +3,7 @@ package outbound
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -232,7 +233,7 @@ func TestPostgresComparison(t *testing.T) {
 	if _, err := f.store.SetOutboundAIRouteCanary(ctx, f.account.ID, route.ID, trial); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.SetOutboundAIRouteCanary(ctx, f.account.ID, route.ID, trial); err != state.ErrComparisonChanged {
+	if _, err := f.store.SetOutboundAIRouteCanary(ctx, f.account.ID, route.ID, trial); !errors.Is(err, state.ErrComparisonChanged) {
 		t.Fatalf("replaced existing canary: %v", err)
 	}
 	if err := f.store.DeleteOutboundAIRouteCanary(ctx, f.account.ID, route.ID); err != nil {
@@ -273,7 +274,7 @@ func TestPostgresComparison(t *testing.T) {
 	if _, _, err := f.store.GetComparison(ctx, f.account.ID, route.ID, run); err == nil {
 		t.Fatal("expired result visible")
 	}
-	if _, err := f.store.SetOutboundAIRouteCanary(ctx, f.account.ID, route.ID, trial); err != state.ErrComparisonChanged {
+	if _, err := f.store.SetOutboundAIRouteCanary(ctx, f.account.ID, route.ID, trial); !errors.Is(err, state.ErrComparisonChanged) {
 		t.Fatalf("expired run started canary: %v", err)
 	}
 	threshold := 10

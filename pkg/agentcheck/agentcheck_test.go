@@ -111,15 +111,15 @@ func TestSignedRehearsal(t *testing.T) {
 	if _, err := Verify(token+"A", policy, pins, now, LaunchAge); err == nil {
 		t.Fatal("modified receipt accepted")
 	}
-	if _, err := Verify(token, Policy{}, pins, now, LaunchAge); err != ErrReceipt {
+	if _, err := Verify(token, Policy{}, pins, now, LaunchAge); !errors.Is(err, ErrReceipt) {
 		t.Fatal(err)
 	}
 	policy.Contract = strings.Repeat("d", 64)
-	if _, err := Verify(token, policy, pins, now, LaunchAge); err != ErrSuite {
+	if _, err := Verify(token, policy, pins, now, LaunchAge); !errors.Is(err, ErrSuite) {
 		t.Fatal(err)
 	}
 	r.Candidate.Commit = r.Baseline.Commit
-	if _, err = sign(); err != ErrBuild {
+	if _, err = sign(); !errors.Is(err, ErrBuild) {
 		t.Fatal(err)
 	}
 	r.Candidate.Commit = pins.Commit

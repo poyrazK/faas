@@ -63,7 +63,7 @@ func (h *Handler) allowsDevelopment(d *developmentCall, i Integration, path stri
 	t := d.token
 	if !h.developmentEnabled(t) || i.ID != t.IntegrationID || i.AccountID != t.AccountID || i.CredentialSource != CredentialSourceCustomerSealed ||
 		t.Plan != string(i.AccountPlan) ||
-		(!AIGatewayEntitled(i.AccountPlan) && !(i.AccountPlan == api.PlanFree && t.Pilot)) {
+		(!AIGatewayEntitled(i.AccountPlan) && (i.AccountPlan != api.PlanFree || !t.Pilot)) {
 		return false
 	}
 	switch i.AIProvider {
