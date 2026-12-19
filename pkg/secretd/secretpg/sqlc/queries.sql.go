@@ -272,6 +272,21 @@ func (q *Queries) InsertJobSecretOpenAudit(ctx context.Context, db DBTX, arg Ins
 	return err
 }
 
+const insertPostgresDatabaseTaskLoginOpenAudit = `-- name: InsertPostgresDatabaseTaskLoginOpenAudit :exec
+INSERT INTO secret_open_audit (node_id, postgres_database_task_id, via, entries)
+VALUES ($1::uuid, $2::uuid, 'grant', 1)
+`
+
+type InsertPostgresDatabaseTaskLoginOpenAuditParams struct {
+	NodeID pgtype.UUID
+	TaskID pgtype.UUID
+}
+
+func (q *Queries) InsertPostgresDatabaseTaskLoginOpenAudit(ctx context.Context, db DBTX, arg InsertPostgresDatabaseTaskLoginOpenAuditParams) error {
+	_, err := db.Exec(ctx, insertPostgresDatabaseTaskLoginOpenAudit, arg.NodeID, arg.TaskID)
+	return err
+}
+
 const insertSandboxCredentialSealAudit = `-- name: InsertSandboxCredentialSealAudit :exec
 INSERT INTO sandbox_credential_seal_audit (account_id, group_id, key, credential_set, created_by)
 VALUES ($1::uuid, $2::uuid, $3::text, $4::uuid, $5::text)
@@ -648,6 +663,46 @@ func (q *Queries) PostgresCutoverVerification(ctx context.Context, db DBTX, arg 
 		&i.Ciphertext,
 		&i.Kid,
 		&i.ValueHash,
+	)
+	return i, err
+}
+
+const postgresDatabaseTaskLogin = `-- name: PostgresDatabaseTaskLogin :one
+SELECT t.account_id, t.status, t.lease_token, t.lease_owner, t.lease_expires_at,
+       (t.cancel_requested_at IS NOT NULL)::boolean AS cancel_requested,
+       (t.login_disabled_at IS NOT NULL)::boolean AS login_disabled,
+       t.credential_ciphertext
+  FROM postgres_database_tasks t
+  JOIN managed_postgres_databases d ON d.id = t.database_id AND d.account_id = t.account_id
+ WHERE t.id = $1::uuid
+`
+
+type PostgresDatabaseTaskLoginRow struct {
+	AccountID            pgtype.UUID
+	Status               string
+	LeaseToken           pgtype.UUID
+	LeaseOwner           pgtype.Text
+	LeaseExpiresAt       pgtype.Timestamptz
+	CancelRequested      bool
+	LoginDisabled        bool
+	CredentialCiphertext []byte
+}
+
+// A database task's sealed login and the lease secretd checks before opening
+// it (ADR-20261204214006 amendment 2). The task's account must still own the
+// database.
+func (q *Queries) PostgresDatabaseTaskLogin(ctx context.Context, db DBTX, id pgtype.UUID) (PostgresDatabaseTaskLoginRow, error) {
+	row := db.QueryRow(ctx, postgresDatabaseTaskLogin, id)
+	var i PostgresDatabaseTaskLoginRow
+	err := row.Scan(
+		&i.AccountID,
+		&i.Status,
+		&i.LeaseToken,
+		&i.LeaseOwner,
+		&i.LeaseExpiresAt,
+		&i.CancelRequested,
+		&i.LoginDisabled,
+		&i.CredentialCiphertext,
 	)
 	return i, err
 }
