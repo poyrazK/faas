@@ -470,3 +470,12 @@ one landing, product click, signup and first live deployment in the same tab
 over 24 hours. The click is optional. Browsers with blocked storage or
 tracking opt-outs can be missing. The counts are browser estimates. Use
 server-side account records for authoritative signup totals.
+
+## `s3-replication.json`
+
+**Gregale S3 Replication** shows policy state, live lag, queue eligibility,
+inventory progress, verification latency, recovery attempts, repair backlog
+and verification, destination and source audit freshness, and replica checksum
+scrub progress, freshness, and outcomes. Select a policy to inspect its queues or select all policies
+to compare placement pairs. The
+runbook covers the private exporter and alert thresholds. [Replication pilot runbook](../../docs/runbooks/S3ReplicationPilot.md#monitor-replication)

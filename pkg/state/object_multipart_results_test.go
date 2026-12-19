@@ -292,11 +292,24 @@ func TestObjectMultipartResultMigrationPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	// This test rolls back one historical migration in isolation. The normal
+	// rollback order removes the newer replication trigger first.
+	var replicationTrigger string
+	if err := tx.QueryRow(ctx, `SELECT pg_get_triggerdef(oid) FROM pg_trigger
+WHERE tgrelid='object_storage_multipart_uploads'::regclass AND tgname='replication_multipart_destination_guard'`).Scan(&replicationTrigger); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `DROP TRIGGER replication_multipart_destination_guard ON object_storage_multipart_uploads`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = tx.Exec(ctx, parts[1]); err != nil {
 		t.Fatal("empty rollback", err)
 	}
 	if _, err = tx.Exec(ctx, parts[0]); err != nil {
 		t.Fatal("reapply", err)
+	}
+	if _, err := tx.Exec(ctx, replicationTrigger); err != nil {
+		t.Fatal(err)
 	}
 	if err = tx.Commit(ctx); err != nil {
 		t.Fatal(err)

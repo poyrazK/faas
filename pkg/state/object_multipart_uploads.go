@@ -167,6 +167,18 @@ type ObjectMultipartCompletionStore interface {
 	RejectObjectMultipartCompletionResult(context.Context, ObjectMultipartUpload, ObjectMultipartCompletionResult, string) error
 }
 
+// ObjectMultipartRepairGuardStore fences the first dispatch of a repair
+// until the completion owner has checked the destination under key custody.
+type ObjectMultipartRepairGuardStore interface {
+	ObjectMultipartRepairGuard(context.Context, ObjectMultipartUpload) (*ObjectMultipartRepairGuard, error)
+	DispatchVerifiedObjectMultipartCompletion(context.Context, ObjectMultipartUpload, ObjectMultipartRepairGuard) error
+}
+
+type ObjectMultipartRepairGuard struct {
+	// Empty means the key must have no current object or delete marker.
+	ExpectedNativeVersionID string
+}
+
 // OwnedMultipartCompletionReservationStore isolates the first owned-node
 // attempt's capacity hold until dispatch becomes definitive or uncertain.
 type OwnedMultipartCompletionReservationStore interface {
@@ -329,7 +341,8 @@ func multipartCompletionOperation(c api.ObjectWriteConditions) string {
 }
 
 func validMultipartCompletionFailure(code string) bool {
-	return code == "precondition_failed" || code == "conditional_conflict" || code == "conditional_not_found"
+	return code == "precondition_failed" || code == "conditional_conflict" || code == "conditional_not_found" ||
+		code == "completion_unsupported"
 }
 
 func cloneObjectMultipartUpload(u ObjectMultipartUpload) ObjectMultipartUpload {

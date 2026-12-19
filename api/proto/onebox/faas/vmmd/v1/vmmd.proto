@@ -4290,6 +4290,9 @@ message RunSandboxBooted {
   // brokered credentials, because its VM is registered with the agent
   // egress gateway (ADR-20261210094342 §3).
   bool credentials_update = 14;
+  // ipv6: the session's VM has IPv6 egress, its namespace and its guest
+  // both (ADR-20261213134629 §7, §8). An older vmmd leaves it unset.
+  bool ipv6 = 15;
 }
 
 // RunSandboxActivity reports the session's calls, at most once a second

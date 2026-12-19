@@ -39,6 +39,7 @@ func TestCompanyProjectsAdmitOnlyTheHoldersLoginKey(t *testing.T) {
 	}{
 		{"cli login key", state.APIKey{OrgID: personal.ID, Label: api.CLILoginKeyLabel}, true},
 		{"company key", state.APIKey{OrgID: company.ID, Label: "ci", OrgRole: state.OrgRoleAdmin}, true},
+		{"password sign-in key", state.APIKey{OrgID: personal.ID, Label: api.SignInKeyLabel}, true},
 		{"mcp login key", state.APIKey{OrgID: personal.ID, Label: api.MCPLoginKeyLabel}, false},
 		{"personal customer key", state.APIKey{OrgID: personal.ID, Label: "ci"}, false},
 	} {

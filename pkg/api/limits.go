@@ -801,6 +801,11 @@ const MCPBrowserAuthorizationTTL = time.Hour
 // sandbox session never records as its creator (ADR-20261209153953 §1).
 const CLILoginKeyLabel = "cli-login"
 
+// SignInKeyLabel marks the key a password sign-in (`gregale signup`, the
+// JSON login) mints, which the CLI saves as its credential like the key
+// `gregale login` mints.
+const SignInKeyLabel = "signup"
+
 const (
 	MCPLoginKeyLabel  = "mcp-login"
 	MCPLoginKeyIdle   = 7 * 24 * time.Hour
@@ -4921,6 +4926,8 @@ const (
 	MaxObjectSignedURLTTL                            = 15 * time.Minute
 	MaxObjectURLCapabilitiesPerBucket                = 1024
 	MaxObjectURLRequestBytes                         = 32 << 10
+	MaxObjectControlRequestBytes                     = 16 << 10
+	MaxObjectMultipartMetadataRequestBytes           = 2 << 20
 	ObjectUploadRecoveryBatch                        = 10
 	ObjectUploadPreparationTimeout                   = time.Minute
 	ObjectUploadRecoveryRetry                        = 30 * time.Second
@@ -18826,6 +18833,10 @@ const (
 	ObjectDeletionLease            = 2 * time.Minute
 	ObjectDeletionOperationTimeout = time.Minute
 	ObjectDeletionRetry            = 30 * time.Second
+	// ObjectDeletionPreparationRetryWindow bounds how long recovery re-runs
+	// a guarded deletion's preparation after a transient head-check error.
+	// Older prepared journals fail as preparation_expired.
+	ObjectDeletionPreparationRetryWindow = 10 * time.Minute
 	// A bucket admits one deletion per key at a time (ADR-547,
 	// ADR-20261025115958). A deletion refused only because other work on its
 	// key, or an inventory scan, is settling waits up to

@@ -2302,6 +2302,7 @@ export type { ObjectDownloadResumeRange } from './models/ObjectDownloadResumeRan
 export type { ObjectDownloadSignedPart } from './models/ObjectDownloadSignedPart.js';
 export type { ObjectEncryption } from './models/ObjectEncryption.js';
 export type { ObjectEncryptionCapabilities } from './models/ObjectEncryptionCapabilities.js';
+export type { ObjectHTTPMetadata } from './models/ObjectHTTPMetadata.js';
 export type { ObjectLifecycleDeleteMarkerPreview } from './models/ObjectLifecycleDeleteMarkerPreview.js';
 export type { ObjectLifecycleDeletionEntry } from './models/ObjectLifecycleDeletionEntry.js';
 export type { ObjectLifecycleDeletionList } from './models/ObjectLifecycleDeletionList.js';
