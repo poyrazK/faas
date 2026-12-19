@@ -11475,6 +11475,9 @@ type ManagedPostgresRecoveryAlert struct {
 	Attempts                 int16
 	LeaseToken               pgtype.UUID
 	ArchiveID                pgtype.UUID
+	ScheduledChecks          bool
+	ScheduleRevision         pgtype.UUID
+	FailedCheckNames         []string
 }
 
 type ManagedPostgresRecoveryAlertPolicy struct {
@@ -11489,6 +11492,7 @@ type ManagedPostgresRecoveryAlertPolicy struct {
 	BlockedScheduleID   pgtype.UUID
 	BlockedDueAt        pgtype.Timestamptz
 	BackupGraceSeconds  int32
+	ScheduledEvaluateAt pgtype.Timestamptz
 }
 
 type ManagedPostgresRehearsalPrLockRisk struct {
@@ -11575,21 +11579,26 @@ type ManagedPostgresRestoreDrill struct {
 	CleanedAt                pgtype.Timestamptz
 	LeaseToken               pgtype.UUID
 	LeaseUntil               pgtype.Timestamptz
+	RowCheckState            []byte
+	ScheduleRevision         pgtype.UUID
 }
 
 type ManagedPostgresRestoreDrillSchedule struct {
-	SourceDatabaseID pgtype.UUID
-	AccountID        pgtype.UUID
-	OrgID            pgtype.UUID
-	PolicySubjectID  pgtype.UUID
-	ScheduleID       pgtype.UUID
-	EverySeconds     int32
-	ExpectTable      string
-	NextDueAt        pgtype.Timestamptz
-	RetryAt          pgtype.Timestamptz
-	LastRunID        pgtype.UUID
-	Code             string
-	NextAction       string
+	SourceDatabaseID  pgtype.UUID
+	AccountID         pgtype.UUID
+	OrgID             pgtype.UUID
+	PolicySubjectID   pgtype.UUID
+	ScheduleID        pgtype.UUID
+	EverySeconds      int32
+	ExpectTable       string
+	NextDueAt         pgtype.Timestamptz
+	RetryAt           pgtype.Timestamptz
+	LastRunID         pgtype.UUID
+	Code              string
+	NextAction        string
+	CheckDefinitions  []byte
+	CheckedRunID      pgtype.UUID
+	RevisionStartedAt pgtype.Timestamptz
 }
 
 type ManagedPostgresRestoreProof struct {
@@ -15390,23 +15399,26 @@ type PlatformTenantOverdueHold struct {
 
 // Reusable platform tenant price and request-budget bundle; assigning one creates the tenant's rate card and sets its budget (ADR-1307).
 type PlatformTenantPlan struct {
-	ID                        pgtype.UUID
-	AccountID                 pgtype.UUID
-	Name                      string
-	Currency                  string
-	PriceMillicentsPerUnit    int64
-	IncludedUnitsPerMonth     int64
-	Tiers                     []byte
-	RouteWeights              []byte
-	MaxRequestsPerMinute      pgtype.Int8
-	MaxRequestsPerDay         pgtype.Int8
-	CreatedAt                 pgtype.Timestamptz
-	UpdatedAt                 pgtype.Timestamptz
-	TierMode                  string
-	Unit                      string
-	BaseFeeMillicentsPerMonth int64
-	MinimumMillicentsPerMonth int64
-	ProrateMonthlyFees        bool
+	ID                                 pgtype.UUID
+	AccountID                          pgtype.UUID
+	Name                               string
+	Currency                           string
+	PriceMillicentsPerUnit             int64
+	IncludedUnitsPerMonth              int64
+	Tiers                              []byte
+	RouteWeights                       []byte
+	MaxRequestsPerMinute               pgtype.Int8
+	MaxRequestsPerDay                  pgtype.Int8
+	CreatedAt                          pgtype.Timestamptz
+	UpdatedAt                          pgtype.Timestamptz
+	TierMode                           string
+	Unit                               string
+	BaseFeeMillicentsPerMonth          int64
+	MinimumMillicentsPerMonth          int64
+	ProrateMonthlyFees                 bool
+	AiCustomerDailyTokenLimit          pgtype.Int8
+	AiCustomerDailyCostLimitMillicents pgtype.Int8
+	AiMarkupBasisPoints                pgtype.Int8
 }
 
 type PlatformTenantPlanAssignment struct {
@@ -18314,6 +18326,8 @@ type ReleaseDatabaseSwitch struct {
 	HealthStatus          string
 	Verification          []byte
 	ReleasePromotionEpoch pgtype.Timestamptz
+	ReviewedSourceHash    string
+	RehearsalRunID        pgtype.UUID
 }
 
 type ReleaseDatabaseSwitchRecovery struct {
@@ -18331,6 +18345,14 @@ type ReleaseDatabaseSwitchRecovery struct {
 	ActivatedAt       pgtype.Timestamptz
 	ReleasedAt        pgtype.Timestamptz
 	ReleaseReviewHash pgtype.Text
+}
+
+type ReleaseDatabaseSwitchVerification struct {
+	SwitchID    pgtype.UUID
+	Slot        string
+	AttemptedAt pgtype.Timestamptz
+	AttemptID   pgtype.UUID
+	Receipt     []byte
 }
 
 type ReleaseEventExecutionReplayGuard struct {
@@ -20792,27 +20814,45 @@ type SandboxTool struct {
 
 // ADR-20261218142233 §6: one call of a ready tool version, run in a session from its ready checkpoint.
 type SandboxToolCall struct {
-	ID             pgtype.UUID
-	AccountID      pgtype.UUID
-	ToolID         pgtype.UUID
-	VersionID      pgtype.UUID
-	IdempotencyKey pgtype.Text
-	State          string
-	Input          []byte
-	Progress       []byte
-	Output         []byte
-	Files          []byte
-	ExitCode       pgtype.Int4
-	StderrTail     pgtype.Text
-	ErrorCode      pgtype.Text
-	ErrorMessage   pgtype.Text
-	LeaseToken     pgtype.Text
-	LeaseUntil     pgtype.Timestamptz
-	NextAt         pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
-	StartedAt      pgtype.Timestamptz
-	FinishedAt     pgtype.Timestamptz
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	ToolID          pgtype.UUID
+	VersionID       pgtype.UUID
+	CallerAccountID pgtype.UUID
+	GrantID         pgtype.UUID
+	IdempotencyKey  pgtype.Text
+	State           string
+	Input           []byte
+	Progress        []byte
+	Output          []byte
+	Files           []byte
+	ExitCode        pgtype.Int4
+	StderrTail      pgtype.Text
+	ErrorCode       pgtype.Text
+	ErrorMessage    pgtype.Text
+	LeaseToken      pgtype.Text
+	LeaseUntil      pgtype.Timestamptz
+	NextAt          pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	StartedAt       pgtype.Timestamptz
+	FinishedAt      pgtype.Timestamptz
+}
+
+// ADR-20261218142233 §7: an owner's grant of one tool to another account or an org, with a version range, a daily call cap and an expiry.
+type SandboxToolGrant struct {
+	ID           pgtype.UUID
+	ToolID       pgtype.UUID
+	AccountID    pgtype.UUID
+	GranteeKind  string
+	GranteeID    pgtype.UUID
+	GranteeLabel string
+	MinVersion   int32
+	MaxVersion   pgtype.Int4
+	CallsPerDay  int32
+	ExpiresAt    pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+	RevokedAt    pgtype.Timestamptz
 }
 
 // ADR-20261218142233 §1, §4: one immutable tool version and its publish pipeline.
@@ -22327,6 +22367,28 @@ type WorkerRecovery struct {
 	NextAttemptAt pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
 	Pools         []byte
+}
+
+type WorkflowAgentDraft struct {
+	RunID      pgtype.UUID
+	SessionID  pgtype.UUID
+	Seq        int32
+	Invocation int32
+	Turn       int32
+	FirstSlot  int32
+	Chunks     []string
+}
+
+type WorkflowAgentSession struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	WorkflowName string
+	CreateKey    []byte
+	Fingerprint  []byte
+	CreatedAt    pgtype.Timestamptz
+	ExpiresAt    pgtype.Timestamptz
+	Data         []byte
 }
 
 type WorkflowCallbackWebhookBinding struct {

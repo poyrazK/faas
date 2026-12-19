@@ -16,6 +16,6 @@ export type DeletedAppPurgeResponse = {
   /**
    * What still holds the app while purged is false; the grace sweep retries.
    */
-  pending_reason?: 'environment_clone' | 'exclusive_work' | 'foreign_key' | 'managed_postgres_binding' | 'multipart_write' | 'object_bucket' | 'retained_resources' | 'retry_pending';
+  pending_reason?: 'environment_clone' | 'exclusive_work' | 'foreign_key' | 'managed_postgres_binding' | 'multipart_write' | 'object_bucket' | 'restore_switch_rehearsal' | 'retained_resources' | 'retry_pending';
 };
 

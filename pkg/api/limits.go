@@ -555,6 +555,12 @@ const CLILoginKeysMax = 5
 // sessions sign in again first.
 const RecentSignInWindow = 15 * time.Minute
 
+// AgentSessionsLivePerApp caps an app's unexpired workflow agent sessions
+// (all workflows together). A session row lives up to 7 days, then 7 more
+// until cleanup, so an uncapped create loop would grow the table without
+// bound. Closed sessions count until they expire.
+const AgentSessionsLivePerApp = 1000
+
 // DashboardSessionIdleTimeout ends a dashboard session after this long
 // without a request, within its 7-day maximum lifetime (ADR 20261110120000).
 // Activity is sessions.last_seen_at, touched at most every 5 minutes.
@@ -10416,11 +10422,12 @@ const (
 	// gives a restarting vmmd time to accept builds again, so the retry does
 	// not fail at spawn.
 	BuildVMMInterruptionRetryDelay = 30 * time.Second
-	// BuildVMMInterruptionMaxWait is how long after it was enqueued a build
-	// whose vmmd went away is still returned to the queue. Past it the build
-	// fails as a build infrastructure failure, so a vmmd that stays down, or
-	// a build that keeps taking vmmd down, cannot hold its deployment in
-	// "building".
+	// BuildVMMInterruptionMaxWait is how long after vmmd first went away
+	// under a build that build is still returned to the queue when vmmd goes
+	// away again. Time queued before the first interruption does not count.
+	// Past it the build fails as a build infrastructure failure, so a vmmd
+	// that stays down, or a build that keeps taking vmmd down, cannot hold
+	// its deployment in "building".
 	BuildVMMInterruptionMaxWait = 15 * time.Minute
 	// SnapshotPrimeCapacityMaxWait is how long after its snapshot_prepare
 	// stage started a built deployment keeps waiting for a compute node with
