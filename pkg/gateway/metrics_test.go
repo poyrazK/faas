@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 	oteltrace "go.opentelemetry.io/otel/trace"
@@ -1559,5 +1560,34 @@ func TestMetricsTLSCertExpiryUnknownUntilObserved(t *testing.T) {
 		if !found {
 			t.Fatal("expiry gauge missing")
 		}
+	}
+}
+
+// TestMetricsPlatformWakeOverTargetCountsSlowWakesPerApp: the status page
+// needs to know which apps' platform wakes exceeded its wake p95 target, so
+// a breach set by one account's apps does not degrade App execution
+// (ADR-20261219122834). Only wakes above the target, with an app, count.
+func TestMetricsPlatformWakeOverTargetCountsSlowWakesPerApp(t *testing.T) {
+	m := NewMetrics()
+	target := time.Duration(api.StatusTargetWakeP95MS) * time.Millisecond
+	m.ObservePlatformWakeOverTarget("app-slow", target+time.Millisecond)
+	m.ObservePlatformWakeOverTarget("app-slow", 4*time.Second)
+	m.ObservePlatformWakeOverTarget("app-fast", target)
+	m.ObservePlatformWakeOverTarget("", 4*time.Second)
+	var nilMetrics *Metrics
+	nilMetrics.ObservePlatformWakeOverTarget("app-slow", 4*time.Second)
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	body := rec.Body.String()
+	if want := `gateway_platform_wake_over_target_total{app="app-slow"} 2`; !strings.Contains(body, want) {
+		t.Errorf("missing %q in body:\n%s", want, body)
+	}
+	for _, unwanted := range []string{`app="app-fast"`, `gateway_platform_wake_over_target_total{app=""}`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("unexpected %q in body", unwanted)
+		}
+	}
+	if want := `gateway_platform_wake_excluded_total{reason="first_byte_unstamped"} 0`; !strings.Contains(body, want) {
+		t.Errorf("pre-instantiated %q missing from body", want)
 	}
 }
