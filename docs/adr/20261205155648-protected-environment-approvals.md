@@ -190,7 +190,8 @@ Organization routes themselves (`/v1/orgs/{slug}/…`: members, keys,
 settings) already admit any key bound to the holder's personal organization
 (`keyMayActOnOrg`), and decision 4 counts any such key as the person
 (`keyActsAsHolder`). This amendment leaves both as they are; narrowing them
-to the login key is a separate decision.
+to the login key is a separate decision, taken in ADR-20261129100000
+amendment 1.
 
 ## Amendment 4 (2026-12-16): one guard refuses what cannot be held yet
 

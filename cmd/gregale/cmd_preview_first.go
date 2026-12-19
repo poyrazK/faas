@@ -14,7 +14,7 @@ import (
 
 func cmdPreviewFirst(args []string) int {
 	fs := newFlagSet("preview first", flag.ContinueOnError)
-	root := fs.String("source-root", "", "repository-relative FastAPI root")
+	root := fs.String("source-root", "", "repository-relative app directory")
 	path := fs.String("check-path", "", "application GET path to verify")
 	resume := fs.String("resume", "", "operation ID from a reviewed first preview")
 	apply := fs.Bool("yes", false, "submit the reviewed preview, production stage, or activation")
@@ -83,6 +83,11 @@ func cmdPreviewFirst(args []string) int {
 			input.PullRequest = fs.Arg(0)
 		}
 		out, err = client.PlanFirstGitPreview(ctx, input)
+		if candidates := firstGitWorkloadCandidates(err); len(candidates) != 0 && *root == "" && !jsonOutput {
+			code := printErr("Choose an app directory", err)
+			renderFirstGitCandidates(osStderr, candidates, "gregale preview first run", *path, fs.Arg(0))
+			return code
+		}
 	}
 	if err != nil {
 		return printErr("First preview failed", err)
@@ -133,7 +138,7 @@ func renderFirstGitPreview(out api.FirstGitPreview) {
 		}
 	}
 	if out.StartCommand != "" {
-		_, _ = fmt.Fprintf(osStdout, "FastAPI root %q, start %q, verify GET %q\n", out.SourceRoot, out.StartCommand, out.CheckPath)
+		_, _ = fmt.Fprintf(osStdout, "%s root %q, start %q, verify GET %q\n", firstGitFrameworkLabel(out.Framework), out.SourceRoot, out.StartCommand, out.CheckPath)
 	}
 	if len(out.MissingKeys) != 0 {
 		_, _ = fmt.Fprintf(osStdout, "Required %s keys: %s\n", keyScope, strings.Join(out.MissingKeys, ", "))

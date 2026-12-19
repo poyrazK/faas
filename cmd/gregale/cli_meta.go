@@ -4146,7 +4146,7 @@ var cliCommands = []cliCommand{
 		Short:   "Manage preview environments for GitHub repositories and pull requests",
 		Subcommands: []cliSub{
 			{Name: "first", Short: "Review and verify the first private preview of a GitHub repo or PR", Positionals: []string{"[GITHUB_URL]"}, Examples: []string{"gregale preview first run --check-path /ready https://github.com/acme/api", "gregale preview first run --check-path /ready https://github.com/acme/api/pull/42", "gregale preview first run --resume OPERATION_ID --yes", "gregale preview first run --resume OPERATION_ID", "gregale preview first run --resume OPERATION_ID --enable-previews", "gregale preview first run --resume OPERATION_ID --enable-repository-previews", "gregale preview first run --resume OPERATION_ID --activate-production", "gregale preview first run --resume OPERATION_ID --activate-production --activation-review TOKEN --yes"}, Flags: []cliFlag{
-				{Name: "source-root", Short: "repository-relative FastAPI root", Value: "DIR"},
+				{Name: "source-root", Short: "repository-relative app directory", Value: "DIR"},
 				{Name: "check-path", Short: "application GET path to verify", Value: "PATH"},
 				{Name: "resume", Short: "operation ID from the review", Value: "OPERATION_ID"},
 				{Name: "yes", Short: "submit the reviewed preview, production stage, or activation", Bool: true},

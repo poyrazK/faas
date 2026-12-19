@@ -755,6 +755,12 @@ func TestRenderManifestAnsibleFiles_AgentPerNodeGateway(t *testing.T) {
 	if strings.Contains(vars["fsn-1.yml"], "faas_agent_egress_") {
 		t.Errorf("the control plane got agent egress vars:\n%s", vars["fsn-1.yml"])
 	}
+	// Without agent_gateway.sessions no node's vmmd uses the gateway.
+	for _, host := range []string{"fsn-2.yml", "fsn-3.yml"} {
+		if strings.Contains(vars[host], "faas_agent_egress_gateway:") {
+			t.Errorf("%s turns sessions onto the gateway without sessions:\n%s", host, vars[host])
+		}
+	}
 	// N6: the control plane scrapes every node's proxy.
 	for _, want := range []string{"faas_agentproxyd_node_scrape: true\n", `faas_agentproxyd_node_scrape_nodes: "(fsn-2|fsn-3)(\\.faas)?"`} {
 		if !strings.Contains(vars["fsn-1.yml"], want) {
@@ -1534,6 +1540,42 @@ func TestRenderManifestAnsibleFiles_EdgeOverload(t *testing.T) {
 				t.Errorf("%q: compute host vars set the overload level:\n%s", tc.overload, body)
 			case !compute && has:
 				t.Errorf("%q: %s sets the overload level:\n%s", tc.overload, file.Path, body)
+			}
+		}
+	}
+}
+
+// ADR-20261117185346 §3: egress.agent_gateway.sessions turns every client
+// node's vmmd switch on.
+func TestRenderManifestAnsibleFiles_AgentGatewaySessions(t *testing.T) {
+	yaml := strings.Replace(validManifestYAML,
+		"    - name: fsn-1\n      role: control-plane\n",
+		"    - name: fsn-1\n      role: control-plane\n      address: fsn-1.gregale.dev:7100\n"+
+			"    - name: fsn-2\n      role: compute-only\n      address: fsn-2.gregale.dev:50051\n"+
+			"    - name: fsn-3\n      role: compute-only\n      address: fsn-3.gregale.dev:50051\n", 1)
+	yaml += "egress:\n  agent_gateway:\n    tunnel_cidr: 10.78.0.0/16\n    proxy: true\n    per_node: true\n    sessions: true\n"
+	m, err := manifest.Parse([]byte(yaml))
+	if err != nil {
+		t.Fatalf("manifest.Parse: %v", err)
+	}
+	if errs := m.Validate(); errs != nil {
+		t.Fatalf("manifest.Validate: %v", errs)
+	}
+	files, err := renderManifestAnsibleFiles(m, t.TempDir())
+	if err != nil {
+		t.Fatalf("renderManifestAnsibleFiles: %v", err)
+	}
+	for _, file := range files {
+		base := filepath.Base(file.Path)
+		on := strings.Contains(string(file.Body), "faas_agent_egress_gateway: true\n")
+		switch base {
+		case "fsn-2.yml", "fsn-3.yml":
+			if !on {
+				t.Errorf("%s lacks faas_agent_egress_gateway:\n%s", base, file.Body)
+			}
+		case "fsn-1.yml":
+			if on {
+				t.Errorf("the control plane got the vmmd gateway switch:\n%s", file.Body)
 			}
 		}
 	}

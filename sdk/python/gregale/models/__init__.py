@@ -1423,6 +1423,7 @@ from .first_git_production_stage_scope import FirstGitProductionStageScope
 from .first_git_production_tracking import FirstGitProductionTracking
 from .first_git_production_tracking_status import FirstGitProductionTrackingStatus
 from .first_git_tracking_request import FirstGitTrackingRequest
+from .first_git_workload_candidate import FirstGitWorkloadCandidate
 from .gdpr_audit_export_response import GdprAuditExportResponse
 from .gdpr_audit_export_response_action import GdprAuditExportResponseAction
 from .gdpr_audit_export_response_data import GdprAuditExportResponseData
@@ -5959,6 +5960,7 @@ __all__ = (
     "FirstGitProductionTracking",
     "FirstGitProductionTrackingStatus",
     "FirstGitTrackingRequest",
+    "FirstGitWorkloadCandidate",
     "GdprAuditExportResponse",
     "GdprAuditExportResponseAction",
     "GdprAuditExportResponseData",
