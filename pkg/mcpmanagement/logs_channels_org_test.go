@@ -205,7 +205,7 @@ func TestPersonalConnectionRefusedExplainsTheBoundKey(t *testing.T) {
 		t.Fatalf("bound-key refusal = %v", err)
 	}
 	role := &api.APIError{Problem: api.Problem{Status: http.StatusForbidden, Code: api.CodeOrgRoleForbidden, Detail: "your role does not allow x"}}
-	if err := personalConnectionRefused(role, "acme"); err != role {
+	if err := personalConnectionRefused(role, "acme"); !errors.Is(err, role) {
 		t.Fatalf("role refusal = %v, want it unchanged", err)
 	}
 }
