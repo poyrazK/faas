@@ -1,4 +1,4 @@
--- filename: 20261218161629100_sandbox_network_ipv6.sql
+-- filename: 20261219140324100_sandbox_network_ipv6.sql
 -- migration-compat: expand
 
 -- +goose Up

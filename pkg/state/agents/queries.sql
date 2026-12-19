@@ -123,6 +123,13 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
  AND (sqlc.narg(agent_id)::text::uuid IS NULL OR r.agent_id=sqlc.narg(agent_id)::text::uuid)
  AND (sqlc.narg(state)::text IS NULL OR r.state=sqlc.narg(state)::text)
  AND (sqlc.narg(tenant_id)::text::uuid IS NULL OR r.tenant_id=sqlc.narg(tenant_id)::text::uuid)
+ AND (NOT sqlc.arg(awaiting_approval)::boolean OR (
+      r.state='running' AND r.cancel_requested_at IS NULL AND EXISTS (
+        SELECT 1 FROM agent_run_approvals p
+         WHERE p.run_id=r.id AND p.account_id=r.account_id AND p.released_at IS NULL
+           AND p.expires_at > now()
+           AND NOT EXISTS (SELECT 1 FROM agent_run_approval_decisions d WHERE d.approval_id=p.id)
+      )))
  AND (sqlc.narg(before_queued_at)::timestamptz IS NULL
       OR (r.queued_at,r.id)<(sqlc.narg(before_queued_at)::timestamptz,sqlc.narg(before_id)::text::uuid))
  ORDER BY r.queued_at DESC, r.id DESC LIMIT sqlc.arg(max_rows)::integer;
@@ -631,6 +638,24 @@ UPDATE sandbox_sessions SET close_requested_at=coalesce(close_requested_at, now(
 UPDATE sandbox_sessions SET state='closed', outcome_code=sqlc.arg(outcome_code)::text,
   outcome_message=sqlc.arg(outcome_message)::text, closed_at=now(), updated_at=now()
  WHERE created_by_key_id=sqlc.arg(key_id)::text::uuid AND state='queued'
+RETURNING id::text AS id, account_id::text AS account_id;
+
+-- name: CloseQueuedSandboxSessionsByAccount :many
+-- An operator closes every session of an account (the sandbox beta runbook):
+-- queued sessions have no VM yet, so apid closes them itself.
+UPDATE sandbox_sessions SET state='closed', outcome_code=sqlc.arg(outcome_code)::text,
+  outcome_message=sqlc.arg(outcome_message)::text, closed_at=now(), updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND state='queued'
+RETURNING id::text AS id, account_id::text AS account_id;
+
+-- name: RequestSandboxSessionsCloseByAccount :many
+-- The account's claimed sessions, paused ones included, are agentd's: apid
+-- asks for their close with the operator's reason; a session already asked is
+-- not returned again.
+UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF(sqlc.arg(outcome_code)::text, ''),
+  close_reason_message=NULLIF(sqlc.arg(outcome_message)::text, ''), updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND close_requested_at IS NULL
+ AND state IN ('starting','ready','frozen','pausing','paused','resuming')
 RETURNING id::text AS id, account_id::text AS account_id;
 
 -- name: RequestSandboxSessionsCloseByKey :many
@@ -2162,24 +2187,35 @@ SELECT d.domain, d.refused, d.first_seen
 -- name: ListAgentRunApprovals :many
 -- ADR-20261027090016 amendment 2: a run's approvals with their decisions, oldest first.
 SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.created_at, a.expires_at,
-  coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at
- FROM agent_run_approvals a LEFT JOIN agent_run_approval_decisions d ON d.approval_id=a.id
+  coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
+  (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
+ FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id
+ LEFT JOIN agent_run_approval_decisions d ON d.approval_id=a.id
  WHERE a.run_id=sqlc.arg(run_id)::text::uuid AND a.account_id=sqlc.arg(account_id)::text::uuid
  ORDER BY a.created_at, a.id LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: GetAgentRunApproval :one
 SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.created_at, a.expires_at,
-  coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at
- FROM agent_run_approvals a LEFT JOIN agent_run_approval_decisions d ON d.approval_id=a.id
+  coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
+  (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
+ FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id
+ LEFT JOIN agent_run_approval_decisions d ON d.approval_id=a.id
  WHERE a.id=sqlc.arg(approval_id)::text::uuid AND a.run_id=sqlc.arg(run_id)::text::uuid AND a.account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: InsertAgentRunApprovalDecision :execrows
--- The decision is written once, and only before the approval expires.
-INSERT INTO agent_run_approval_decisions (approval_id, account_id, decision, note, decided_by)
-SELECT a.id, a.account_id, sqlc.arg(decision)::text, sqlc.arg(note)::text, sqlc.arg(decided_by)::text
- FROM agent_run_approvals a
+-- Serialize with cancellation and release. Recheck the deadline after
+-- acquiring the locks, even when the reviewer opened an older page.
+WITH held AS (
+ SELECT a.id, a.account_id, a.expires_at
+ FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id
  WHERE a.id=sqlc.arg(approval_id)::text::uuid AND a.run_id=sqlc.arg(run_id)::text::uuid
-   AND a.account_id=sqlc.arg(account_id)::text::uuid AND a.expires_at > now()
+   AND a.account_id=sqlc.arg(account_id)::text::uuid AND a.released_at IS NULL
+   AND r.state='running' AND r.cancel_requested_at IS NULL
+ FOR UPDATE OF r, a
+)
+INSERT INTO agent_run_approval_decisions (approval_id, account_id, decision, note, decided_by)
+SELECT h.id, h.account_id, sqlc.arg(decision)::text, sqlc.arg(note)::text, sqlc.arg(decided_by)::text
+ FROM held h WHERE h.expires_at > clock_timestamp()
 ON CONFLICT (approval_id) DO NOTHING;
 
 -- name: CountSandboxBrowserProfiles :one
@@ -2543,6 +2579,27 @@ INSERT INTO sandbox_jobs (account_id, sandbox_id, idempotency_key, request, expi
 VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(idempotency_key), sqlc.arg(request), sqlc.arg(expires_at))
 RETURNING *;
 
+-- name: LockSandboxJobWorkflow :one
+-- Serialize admission and completion with park/cancel. An account sandbox key
+-- cannot bind another account's run, a tenant run or a declarative workflow.
+SELECT w.id::text AS id FROM workflow_runs w JOIN apps a ON a.id = w.app_id
+WHERE w.id = sqlc.arg(run_id)::text::uuid AND a.account_id = sqlc.arg(account_id)::text::uuid
+  AND w.platform_tenant_id IS NULL AND jsonb_typeof(w.definition_snapshot->'code') = 'object'
+  AND w.status IN ('pending', 'running', 'awaiting_event') AND w.cancelled_at IS NULL
+FOR UPDATE OF w;
+
+-- name: SignalSandboxJobWorkflow :exec
+-- The caller holds the active parent and has just fenced a terminal job save.
+-- Store only the job ID. The workflow reads the authoritative job separately.
+WITH signal AS (
+    INSERT INTO workflow_events (run_id, event_name, payload, received_at)
+    VALUES (sqlc.arg(run_id)::text::uuid, 'sandbox.job.' || sqlc.arg(job_id)::text,
+            jsonb_build_object('job_id', sqlc.arg(job_id)::text), clock_timestamp())
+    RETURNING run_id
+)
+UPDATE workflow_runs w SET status = 'pending', scheduled_for = now(), updated_at = now()
+FROM signal WHERE w.id = signal.run_id AND w.status = 'awaiting_event';
+
 -- name: ClaimSandboxJob :one
 UPDATE sandbox_jobs AS j
 SET lease_token = sqlc.arg(token)::text, lease_until = now() + make_interval(secs => sqlc.arg(lease_seconds)::int)
@@ -2561,7 +2618,12 @@ RETURNING j.*;
 UPDATE sandbox_jobs
 SET lease_until = now() + make_interval(secs => sqlc.arg(lease_seconds)::int)
 WHERE id = sqlc.arg(job_id)::text::uuid AND lease_token = sqlc.arg(token)::text AND lease_until > now()
-  AND state = 'saving_archive' AND NOT cancel_requested;
+  AND state = 'saving_archive' AND NOT cancel_requested
+  AND (NOT (request ? 'workflow_run_id') OR EXISTS (
+      SELECT 1 FROM workflow_runs w
+      WHERE w.id = (sandbox_jobs.request->>'workflow_run_id')::uuid
+        AND w.status IN ('pending', 'running', 'awaiting_event') AND w.cancelled_at IS NULL
+  ));
 
 -- name: SaveSandboxJob :execrows
 UPDATE sandbox_jobs

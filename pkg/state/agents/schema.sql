@@ -242,12 +242,20 @@ CREATE TABLE platform_mail_agent_run_observations (
 );
 CREATE TABLE workflow_runs (
  id uuid PRIMARY KEY,
- status text NOT NULL
+ status text NOT NULL,
+ app_id uuid NOT NULL,
+ platform_tenant_id uuid,
+ definition_snapshot jsonb NOT NULL,
+ scheduled_for timestamptz NOT NULL,
+ updated_at timestamptz NOT NULL,
+ cancelled_at timestamptz
 );
 CREATE TABLE workflow_events (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  run_id uuid NOT NULL,
- event_name text NOT NULL
+ event_name text NOT NULL,
+ payload jsonb NOT NULL DEFAULT '{}',
+ received_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE agent_callback_revocations (
  endpoint_id uuid NOT NULL,

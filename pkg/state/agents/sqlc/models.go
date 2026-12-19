@@ -1314,12 +1314,20 @@ type UsageMinute struct {
 }
 
 type WorkflowEvent struct {
-	ID        pgtype.UUID
-	RunID     pgtype.UUID
-	EventName string
+	ID         pgtype.UUID
+	RunID      pgtype.UUID
+	EventName  string
+	Payload    []byte
+	ReceivedAt pgtype.Timestamptz
 }
 
 type WorkflowRun struct {
-	ID     pgtype.UUID
-	Status string
+	ID                 pgtype.UUID
+	Status             string
+	AppID              pgtype.UUID
+	PlatformTenantID   pgtype.UUID
+	DefinitionSnapshot []byte
+	ScheduledFor       pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	CancelledAt        pgtype.Timestamptz
 }

@@ -112,6 +112,9 @@ type Problem struct {
 	CrossedReleases []RollbackCrossedRelease `json:"crossed_releases,omitempty"`
 	RestorePoints   []ReleaseRestorePoint    `json:"restore_points,omitempty"`
 	RestorePlanHash string                   `json:"restore_plan_hash,omitempty"`
+	// WorkloadCandidates lists the deployable roots when a first Git deploy
+	// plan finds several and needs a source_root (ADR-20261218222848).
+	WorkloadCandidates []FirstGitWorkloadCandidate `json:"workload_candidates,omitempty"`
 	// ActiveOperationID identifies the running project rollback behind a conflict.
 	ActiveOperationID string `json:"active_operation_id,omitempty"`
 	// AgentApproval is the request behind approval_required: the link a

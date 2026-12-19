@@ -42,6 +42,12 @@ vmmd_adopt_running_vms: "{{ (faas_join_database_node | default(faas_node_name | 
 # after such a restart on bhs-3 adopted every session with none quarantined
 # ("vmmd: adopted sandbox sessions wait for their owners" in the journal,
 # agentd leases intact).
+#
+# 2026-12-18: bhs-3's rc.410 vmmd restart (2026-12-17 17:34Z) adopted 6 VMs
+# with none refused; both canary sessions (one ephemeral, one persistent) kept
+# their boot and process and were ready after. bhs-2 joins. Its first rollout
+# with this on still ends its sessions; the restart after that adopts them.
 vmmd_adoption_sandbox_canary_nodes:
+  - bhs-2.faas
   - bhs-3.faas
 vmmd_adopt_sandbox_sessions: "{{ vmmd_adopt_running_vms | bool and (faas_join_database_node | default(faas_node_name | default(''))) in vmmd_adoption_sandbox_canary_nodes }}"

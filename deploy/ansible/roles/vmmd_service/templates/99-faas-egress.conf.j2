@@ -105,6 +105,12 @@ Environment="FAAS_TENANT_IPV6=1"
 # a namespace; keep its uplink to the public NIC across runtime rebuilds.
 Environment="FAAS_AGENT_GATEWAY_UPLINK_IFACE={{ faas_agent_egress_node_uplink_iface | default('agwup-h') }}"
 Environment="FAAS_AGENT_GATEWAY_UPLINK_CIDR={{ faas_agent_egress_node_uplink_host }}"
+{% if (faas_agent_egress_ipv6 | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
+# ADR-20261213134629 amendment 2026-12-18: the uplink's IPv6 link, and IPv6
+# for agent VMs through the gateway.
+Environment="FAAS_AGENT_GATEWAY_UPLINK_CIDR6={{ faas_agent_egress_node_uplink_host6 }}"
+Environment="FAAS_AGENT_EGRESS_IPV6=1"
+{% endif %}
 {% endif %}
 {% if faas_agent_egress_iface | default('') %}
 # ADR-20261117185346: the agent tunnel and this node's slice of it. Sessions
@@ -115,5 +121,11 @@ Environment="FAAS_AGENT_EGRESS_SLICE={{ faas_agent_egress_node_slice }}"
 # ADR-20261117185346 §4: register each agent VM with the gateway's proxy
 # before it boots.
 Environment="FAAS_AGENT_EGRESS_PROXY_URL={{ faas_agent_egress_proxy_url }}"
+{% endif %}
+{% if (faas_agent_egress_gateway | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
+# ADR-20261117185346 §3: sandbox sessions with egress leave through the agent
+# gateway (egress.agent_gateway.sessions); this takes precedence over
+# FAAS_SANDBOX_WEB_NODE_EGRESS.
+Environment="FAAS_AGENT_EGRESS_GATEWAY=1"
 {% endif %}
 {% endif %}

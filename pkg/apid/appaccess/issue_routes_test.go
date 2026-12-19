@@ -34,6 +34,9 @@ func TestCompanyIssueRoutesFollowRoles(t *testing.T) {
 		want          int
 	}{
 		{state.OrgRoleViewer, "GET /v1/apps/{slug}/issues", "/v1/apps/team-api/issues", 204},
+		{state.OrgRoleViewer, "GET /v1/apps/{slug}/issues/{issue_id}/customers", "/v1/apps/team-api/issues/a/customers", 204},
+		{state.OrgRoleViewer, "POST /v1/apps/{slug}/issues/{issue_id}/customers", "/v1/apps/team-api/issues/a/customers", 403},
+		{state.OrgRoleDeveloper, "POST /v1/apps/{slug}/issues/{issue_id}/customers", "/v1/apps/team-api/issues/a/customers", 204},
 		{state.OrgRoleDeveloper, "POST /v1/apps/{slug}/issues/{issue_id}/actions", "/v1/apps/team-api/issues/a/actions", 204},
 		{state.OrgRoleViewer, "POST /v1/apps/{slug}/issues/{issue_id}/actions", "/v1/apps/team-api/issues/a/actions", 403},
 		{state.OrgRoleDeveloper, "PUT /v1/apps/{slug}/issue-frequency-alert-policy", "/v1/apps/team-api/issue-frequency-alert-policy", 403},

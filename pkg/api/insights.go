@@ -135,6 +135,15 @@ type InsightCohortRequest struct {
 	MinCount   int                  `json:"min_count,omitempty"`
 	Steps      []InsightStepRequest `json:"steps,omitempty"`
 	Window     string               `json:"window,omitempty"`
+	// Events publishes gregale.analytics cohort.entered / cohort.left when
+	// a refresh changes the members (ADR-20261218100941).
+	Events bool `json:"events,omitempty"`
+}
+
+// InsightCohortUpdate is PATCH …/cohorts/{key}.
+type InsightCohortUpdate struct {
+	// Events turns membership events on or off.
+	Events *bool `json:"events"`
 }
 
 // InsightCohort is a cohort and its last refresh. Rules target it with the

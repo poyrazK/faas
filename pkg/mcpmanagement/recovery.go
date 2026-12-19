@@ -221,6 +221,14 @@ func (m *management) toolErrorForCall(name string, args any, err error) *mcp.Cal
 		// A person decides; the plan and its retry advice wait for them.
 		return result
 	}
+	if name == planFirstGitPreviewTool {
+		if candidates := m.firstGitWorkloadCandidates(err); len(candidates) != 0 {
+			p.WorkloadCandidates = candidates
+			p.Outcome = "refused"
+			p.Recovery = m.recoveryTool(Recovery{Action: "replan", ReuseInputs: true}, planFirstGitPreviewTool, nil)
+			return errorResult(p)
+		}
+	}
 	if name == "gregale_verify_application_response" {
 		var target applicationResponseArgs
 		raw, _ := json.Marshal(args)

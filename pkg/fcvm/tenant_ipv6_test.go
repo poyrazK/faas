@@ -40,11 +40,11 @@ func TestTenantIPv6For(t *testing.T) {
 		{"rehearsal", WakeRequest{AppID: "a", RehearsalRunID: "r"}, false},
 		{"contained environment branch", WakeRequest{AppID: "a", environmentBranch: &environmentBranchContainment{}}, false},
 	} {
-		if got := m.tenantIPv6For(tc.req); got != tc.want {
+		if got := m.tenantIPv6For(t.Context(), tc.req); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	if newTestManager(&fakeRunner{}, &fakeVMM{}).tenantIPv6For(WakeRequest{AppID: "a"}) {
+	if newTestManager(&fakeRunner{}, &fakeVMM{}).tenantIPv6For(t.Context(), WakeRequest{AppID: "a"}) {
 		t.Error("IPv6 without the node switch")
 	}
 }

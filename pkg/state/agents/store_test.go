@@ -57,8 +57,11 @@ func open(t *testing.T) *pgxpool.Pool {
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
-		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL);
-		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL);
+		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL, app_id uuid, platform_tenant_id uuid,
+			definition_snapshot jsonb NOT NULL DEFAULT '{}', scheduled_for timestamptz NOT NULL DEFAULT now(),
+			updated_at timestamptz NOT NULL DEFAULT now(), cancelled_at timestamptz);
+		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL,
+			payload jsonb NOT NULL DEFAULT '{}', received_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY, account_id uuid, app_id uuid, enabled boolean DEFAULT true);
 		CREATE TABLE scenario_test_action_policies (app_id uuid);
 		CREATE TABLE events (actor text, kind text, subject uuid, data jsonb);
@@ -176,7 +179,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
 		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
 		// ADR-20261213134629 §7: whether a session VM has IPv6 egress.
-		"20261218161629100_sandbox_network_ipv6.sql"} {
+		"20261219140324100_sandbox_network_ipv6.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

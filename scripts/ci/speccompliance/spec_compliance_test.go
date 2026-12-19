@@ -986,6 +986,8 @@ func init() {
 // they cross the apid/CLI boundary — but they belong to non-public surfaces
 // (CLI device-code, public status page).
 var dtoExclude = map[string]bool{
+	"ManagedPostgresRestoreDrillPinnedCheck": true, // Client-side verdict for CLI and MCP. The REST response is ManagedPostgresRestoreDrillCheck.
+
 	"DeploymentRebuildSource":           true, // Inline in DeploymentStageState and embedded in DeploymentRebuild.
 	"GitHubPushRunSelection":            true, // Client-side query options.
 	"PreviewBrowserFixRequest":          true, // Path and query parameters of the browser comparison.
@@ -1173,9 +1175,11 @@ var dtoExclude = map[string]bool{
 	"AppWebhookDeliveryRow":                           true,
 	"ListAppWebhookDeliveriesOptions":                 true,
 	"ListAppWebhookDeliveryAttemptsOptions":           true,
+	"PostgresAppRehearsalTarget":                      true, // typed admission query parameters, not a JSON body
 	"ListPlatformTenantReconciliationReceiptsOptions": true, // client-only pagination query parameters, not a wire DTO
 	"ListPlatformTenantOffboardingReceiptsOptions":    true, // client-only pagination query parameters, not a wire DTO
 	"PlatformTenantActivityOptions":                   true, // client-only query parameters; the response DTOs are in the public spec
+	"ManagedPostgresRestoreDrillCheckOptions":         true, // typed query parameters; the check response has a schema
 	"ManagedPostgresRestoreDrillPlanRequest":          true, // typed query parameters; the plan response has a schema
 	"OperationMilestoneListOptions":                   true, // client-only milestone query selectors
 	"OperationListOptions":                            true, // client-only history query parameters; OperationListResponse is the wire DTO
@@ -1485,7 +1489,7 @@ var schemaSpecOnly = map[string]bool{
 	// including their flattened embedded fields, against the OpenAPI schemas.
 	"FlagRule": true, "FlagCondition": true, "FlagLifecycle": true, "FlagLifecycleReport": true, "FlagVariant": true, "ProgressiveRollout": true, "FeatureFlag": true, "FlagsConfig": true,
 	"FlagsBundle": true, "FeatureFlagVersion": true, "FlagEvent": true, "FlagEventsRequest": true, "FlagEventsResponse": true, "FlagExperimentCreateRequest": true, "FlagExperiment": true, "FlagExperimentList": true, "FlagExperimentArm": true, "FlagExperimentVariantResult": true, "FlagExperimentResults": true, "FlagExperimentGuardrail": true, "FlagExperimentGuardrailRequest": true, "FlagExperimentGuardrailSetting": true, "FlagExperimentGuardrailSettings": true, "FlagExperimentGuardrailVariant": true, "FlagExperimentGuardrailsRequest": true, "FlagExperimentLatency": true, "FlagExperimentRecommendation": true, "FlagExperimentShipRequest": true, "FlagExperimentShipResponse": true,
-	"InsightEventPoint": true, "InsightEventSeries": true, "InsightStepRequest": true, "InsightFunnelRequest": true, "InsightFunnelStep": true, "InsightFunnelBreakdown": true, "InsightFunnel": true, "InsightRetentionRequest": true, "InsightRetentionRow": true, "InsightRetention": true, "InsightRequestVariant": true, "InsightRequests": true, "InsightCohortRequest": true, "InsightCohort": true, "InsightCohortList": true, "InsightEventsQuery": true, "SavedInsightAlert": true, "SavedInsightRequest": true, "SavedInsight": true, "SavedInsightList": true, "SavedInsightResult": true, "FlagNotificationSettings": true, "FlagNotificationSettingsRequest": true, "FlagEdge": true, "FlagEdgeAction": true, "FlagEdgeRoute": true, "FlagExperimentFunnel": true, "FlagExperimentRetention": true, "FlagExperimentCuped": true, "FlagExperimentComparison": true,
+	"InsightEventPoint": true, "InsightEventSeries": true, "InsightStepRequest": true, "InsightFunnelRequest": true, "InsightFunnelStep": true, "InsightFunnelBreakdown": true, "InsightFunnel": true, "InsightRetentionRequest": true, "InsightRetentionRow": true, "InsightRetention": true, "InsightRequestVariant": true, "InsightRequests": true, "InsightCohortRequest": true, "InsightCohortUpdate": true, "InsightCohort": true, "InsightCohortList": true, "InsightEventsQuery": true, "SavedInsightAlert": true, "SavedInsightRequest": true, "SavedInsight": true, "SavedInsightList": true, "SavedInsightResult": true, "FlagNotificationSettings": true, "FlagNotificationSettingsRequest": true, "FlagEdge": true, "FlagEdgeAction": true, "FlagEdgeRoute": true, "FlagExperimentFunnel": true, "FlagExperimentRetention": true, "FlagExperimentCuped": true, "FlagExperimentComparison": true,
 	"FlagExperimentBandit": true, "FlagExperimentBanditArm": true, "FlagExperimentHoldout": true, "FlagExperimentHoldoutReport": true, "FlagExperimentLayer": true, "FlagExperimentLayerList": true, "FlagExperimentLayerRequest": true, "FlagExperimentLayerSlice": true, "FlagExperimentSegment": true, "FlagExperimentSpend": true, "FlagExperimentAISpend": true, "FlagExperimentIssuesSpend": true, "FlagExposure": true, "FlagHoldout": true, "FlagLayer": true, "FlagRolloutMetric": true, "FlagRuleExperiment": true,
 	"FlagDecision": true, "FlagEvidence": true,
 	"UpdateFeatureFlagsRequest": true, "RollbackFeatureFlagsRequest": true,
@@ -2051,6 +2055,12 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "data_api_runtime_connections.go"), // ADR-1730 private runtime reporting.
 		filepath.Join(root, "pkg", "api", "data_api_connection_budget.go"),   // ADR-650 read-only shared database planning DTOs.
 		filepath.Join(root, "pkg", "api", "data_api_pool_evidence.go"),       // Scoped serving-replica pool evidence for scale previews.
+		filepath.Join(root, "pkg", "api", "database_restore_switch_preview.go"),
+		filepath.Join(root, "pkg", "api", "postgres_restore_switch_verification.go"),
+		filepath.Join(root, "pkg", "api", "postgres_restore_switch_check.go"),
+		filepath.Join(root, "pkg", "api", "postgres_app_rehearsal.go"),
+		filepath.Join(root, "pkg", "api", "postgres_app_rehearsal_check.go"),
+		filepath.Join(root, "pkg", "api", "postgres_app_rehearsal_probe.go"),
 		filepath.Join(root, "pkg", "api", "postgres_migration_rehearsal.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill_runs.go"),
 		filepath.Join(root, "pkg", "api", "managed_postgres_restore_drill_schedule.go"),
@@ -2103,6 +2113,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "github_ci_gate.go"),
 		filepath.Join(root, "pkg", "api", "github_push_release.go"),
 		filepath.Join(root, "pkg", "api", "first_git_preview.go"),
+		filepath.Join(root, "pkg", "api", "first_git_actions.go"),
 		filepath.Join(root, "pkg", "api", "first_git_production_tracking.go"),
 		filepath.Join(root, "pkg", "api", "github_release_check.go"),
 		filepath.Join(root, "pkg", "api", "preview_browser_check.go"),
@@ -3002,6 +3013,36 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	// The abort guard uses the same wire shape as the captured comparison stage.
 	dtos["ComparisonCanaryAbortGuard"] = dtos["ComparisonCanaryStage"]
 	delete(dtos, "ComparisonCanaryStage")
+
+	// Workflow agent sessions and hosted agent runs keep Go names in their
+	// packages; the full spec (hidden from the public one) uses these names.
+	agentDTOs, err := scanDTOs([]string{
+		filepath.Join(root, "pkg", "agentsessions", "store.go"),
+		filepath.Join(root, "pkg", "agentsessions", "catalog.go"),
+		filepath.Join(root, "pkg", "api", "agents.go"),
+	})
+	if err != nil {
+		t.Fatalf("scan agent DTOs: %v", err)
+	}
+	for goName, schemaName := range map[string]string{
+		"Session":                       "WorkflowAgentSession",
+		"Turn":                          "WorkflowAgentTurn",
+		"Limits":                        "WorkflowAgentSessionBudget",
+		"Options":                       "WorkflowAgentSessionOptions",
+		"SessionSummary":                "WorkflowAgentSessionSummary",
+		"AgentRun":                      "HostedAgentRun",
+		"AgentRunList":                  "HostedAgentRunList",
+		"AgentRunOutcome":               "HostedAgentOutcome",
+		"AgentRunOutputs":               "HostedAgentOutputs",
+		"AgentRunApproval":              "HostedAgentApproval",
+		"AgentRunApprovalList":          "HostedAgentApprovalList",
+		"DecideAgentRunApprovalRequest": "HostedAgentDecision",
+	} {
+		if agentDTOs[goName] == nil {
+			t.Fatalf("missing agent DTO %s", goName)
+		}
+		dtos[schemaName] = agentDTOs[goName]
+	}
 
 	var missingInSpec []string
 	for name := range dtos {

@@ -847,6 +847,14 @@ from .data_apimcp_request_operation import DataAPIMCPRequestOperation
 from .data_apimcp_response import DataAPIMCPResponse
 from .data_apimcp_settings_request import DataAPIMCPSettingsRequest
 from .data_apimcp_settings_response import DataAPIMCPSettingsResponse
+from .database_restore_switch_binding import DatabaseRestoreSwitchBinding
+from .database_restore_switch_capacity import DatabaseRestoreSwitchCapacity
+from .database_restore_switch_preview import DatabaseRestoreSwitchPreview
+from .database_restore_switch_preview_status import DatabaseRestoreSwitchPreviewStatus
+from .database_restore_switch_rehearsal import DatabaseRestoreSwitchRehearsal
+from .database_restore_switch_rehearsal_cleanup import DatabaseRestoreSwitchRehearsalCleanup
+from .database_restore_switch_rehearsal_status import DatabaseRestoreSwitchRehearsalStatus
+from .database_restore_switch_target import DatabaseRestoreSwitchTarget
 from .database_switch import DatabaseSwitch
 from .database_switch_drain import DatabaseSwitchDrain
 from .database_switch_health_policy import DatabaseSwitchHealthPolicy
@@ -1398,7 +1406,10 @@ from .fire_cron_request_response import FireCronRequestResponse
 from .fire_cron_request_response_status import FireCronRequestResponseStatus
 from .fire_cron_response import FireCronResponse
 from .fire_cron_response_status import FireCronResponseStatus
+from .first_git_next_action import FirstGitNextAction
+from .first_git_next_action_arguments import FirstGitNextActionArguments
 from .first_git_preview import FirstGitPreview
+from .first_git_preview_list import FirstGitPreviewList
 from .first_git_preview_operation import FirstGitPreviewOperation
 from .first_git_preview_plan_request import FirstGitPreviewPlanRequest
 from .first_git_preview_quota import FirstGitPreviewQuota
@@ -1412,6 +1423,7 @@ from .first_git_production_stage_scope import FirstGitProductionStageScope
 from .first_git_production_tracking import FirstGitProductionTracking
 from .first_git_production_tracking_status import FirstGitProductionTrackingStatus
 from .first_git_tracking_request import FirstGitTrackingRequest
+from .first_git_workload_candidate import FirstGitWorkloadCandidate
 from .gdpr_audit_export_response import GdprAuditExportResponse
 from .gdpr_audit_export_response_action import GdprAuditExportResponseAction
 from .gdpr_audit_export_response_data import GdprAuditExportResponseData
@@ -1827,18 +1839,28 @@ from .managed_postgres_resize_state import ManagedPostgresResizeState
 from .managed_postgres_resize_target_class import ManagedPostgresResizeTargetClass
 from .managed_postgres_restore_drill_branch_capacity import ManagedPostgresRestoreDrillBranchCapacity
 from .managed_postgres_restore_drill_check import ManagedPostgresRestoreDrillCheck
+from .managed_postgres_restore_drill_check_changes import ManagedPostgresRestoreDrillCheckChanges
 from .managed_postgres_restore_drill_check_code import ManagedPostgresRestoreDrillCheckCode
 from .managed_postgres_restore_drill_check_status import ManagedPostgresRestoreDrillCheckStatus
 from .managed_postgres_restore_drill_list import ManagedPostgresRestoreDrillList
 from .managed_postgres_restore_drill_plan import ManagedPostgresRestoreDrillPlan
 from .managed_postgres_restore_drill_plan_billing import ManagedPostgresRestoreDrillPlanBilling
 from .managed_postgres_restore_drill_plan_status import ManagedPostgresRestoreDrillPlanStatus
+from .managed_postgres_restore_drill_row_check import ManagedPostgresRestoreDrillRowCheck
+from .managed_postgres_restore_drill_row_check_kind import ManagedPostgresRestoreDrillRowCheckKind
+from .managed_postgres_restore_drill_row_check_result import ManagedPostgresRestoreDrillRowCheckResult
+from .managed_postgres_restore_drill_row_check_result_status import ManagedPostgresRestoreDrillRowCheckResultStatus
 from .managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
 from .managed_postgres_restore_drill_run_status import ManagedPostgresRestoreDrillRunStatus
 from .managed_postgres_restore_drill_run_step import ManagedPostgresRestoreDrillRunStep
 from .managed_postgres_restore_drill_schedule import ManagedPostgresRestoreDrillSchedule
 from .managed_postgres_restore_drill_schedule_billing import ManagedPostgresRestoreDrillScheduleBilling
 from .managed_postgres_restore_drill_schedule_status import ManagedPostgresRestoreDrillScheduleStatus
+from .managed_postgres_restore_drill_schedule_update_preview import ManagedPostgresRestoreDrillScheduleUpdatePreview
+from .managed_postgres_restore_drill_schedule_update_preview_strict_evidence import (
+    ManagedPostgresRestoreDrillScheduleUpdatePreviewStrictEvidence,
+)
+from .managed_postgres_restore_drill_schedule_verification import ManagedPostgresRestoreDrillScheduleVerification
 from .managed_postgres_restore_range import ManagedPostgresRestoreRange
 from .managed_postgres_restore_readiness import ManagedPostgresRestoreReadiness
 from .managed_postgres_restore_readiness_status import ManagedPostgresRestoreReadinessStatus
@@ -2901,8 +2923,23 @@ from .platform_tenant_surface_deployment_changed_webhook_payload_deployment_stat
     PlatformTenantSurfaceDeploymentChangedWebhookPayloadDeploymentStatus,
 )
 from .post_account_sessions_revoke_all_body import PostAccountSessionsRevokeAllBody
+from .postgres_app_rehearsal import PostgresAppRehearsal
+from .postgres_app_rehearsal_admission import PostgresAppRehearsalAdmission
+from .postgres_app_rehearsal_admission_status import PostgresAppRehearsalAdmissionStatus
+from .postgres_app_rehearsal_app_capacity import PostgresAppRehearsalAppCapacity
+from .postgres_app_rehearsal_check import PostgresAppRehearsalCheck
+from .postgres_app_rehearsal_check_status import PostgresAppRehearsalCheckStatus
+from .postgres_app_rehearsal_cleanup import PostgresAppRehearsalCleanup
+from .postgres_app_rehearsal_probe import PostgresAppRehearsalProbe
 from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
+from .postgres_restore_switch_check import PostgresRestoreSwitchCheck
+from .postgres_restore_switch_check_current_target import PostgresRestoreSwitchCheckCurrentTarget
+from .postgres_restore_switch_check_status import PostgresRestoreSwitchCheckStatus
+from .postgres_restore_switch_probe import PostgresRestoreSwitchProbe
+from .postgres_restore_switch_probe_status import PostgresRestoreSwitchProbeStatus
+from .postgres_restore_switch_status import PostgresRestoreSwitchStatus
+from .postgres_restore_switch_verification import PostgresRestoreSwitchVerification
 from .pre_auth_enforcement_suggestion import PreAuthEnforcementSuggestion
 from .pre_auth_enforcement_suggestion_status import PreAuthEnforcementSuggestionStatus
 from .pre_auth_failed_response_limit import PreAuthFailedResponseLimit
@@ -2970,6 +3007,9 @@ from .preview_issue_compound_alert_request import PreviewIssueCompoundAlertReque
 from .preview_issue_lifecycle_alert_request import PreviewIssueLifecycleAlertRequest
 from .preview_issue_lifecycle_alert_request_event import PreviewIssueLifecycleAlertRequestEvent
 from .preview_list import PreviewList
+from .preview_managed_postgres_restore_drill_schedule_update_request import (
+    PreviewManagedPostgresRestoreDrillScheduleUpdateRequest,
+)
 from .preview_production_candidate import PreviewProductionCandidate
 from .preview_production_changes_response import PreviewProductionChangesResponse
 from .preview_production_changes_response_configuration_changed_groups_item import (
@@ -3698,6 +3738,7 @@ from .route_splits_response import RouteSplitsResponse
 from .run_budget_kind import RunBudgetKind
 from .run_budget_refusal import RunBudgetRefusal
 from .run_budget_refusal_metric import RunBudgetRefusalMetric
+from .run_managed_postgres_restore_drill_schedule_request import RunManagedPostgresRestoreDrillScheduleRequest
 from .run_stored_workflow_tests_request import RunStoredWorkflowTestsRequest
 from .runtime_config_restart_status_response import RuntimeConfigRestartStatusResponse
 from .runtime_config_restart_status_response_failure_reason import RuntimeConfigRestartStatusResponseFailureReason
@@ -4038,6 +4079,7 @@ from .staged_preview_route_request import StagedPreviewRouteRequest
 from .staged_preview_route_status import StagedPreviewRouteStatus
 from .start_deployment_cache_candidate_request import StartDeploymentCacheCandidateRequest
 from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
+from .start_postgres_app_rehearsal_request import StartPostgresAppRehearsalRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
 from .start_stored_workflow_live_verification_request import StartStoredWorkflowLiveVerificationRequest
 from .startup_probe_failure import StartupProbeFailure
@@ -4240,6 +4282,7 @@ from .update_issue_lifecycle_alert_policy_request import UpdateIssueLifecycleAle
 from .update_job_request import UpdateJobRequest
 from .update_job_request_env_overrides import UpdateJobRequestEnvOverrides
 from .update_job_request_status import UpdateJobRequestStatus
+from .update_managed_postgres_restore_drill_schedule_request import UpdateManagedPostgresRestoreDrillScheduleRequest
 from .update_managed_realtime_endpoint_request import UpdateManagedRealtimeEndpointRequest
 from .update_managed_realtime_endpoint_request_auth_algorithms_item import (
     UpdateManagedRealtimeEndpointRequestAuthAlgorithmsItem,
@@ -5359,6 +5402,14 @@ __all__ = (
     "DataAPIUsageReportResponse",
     "DataAPIUsageReportVersion",
     "DataAPIUserAuth",
+    "DatabaseRestoreSwitchBinding",
+    "DatabaseRestoreSwitchCapacity",
+    "DatabaseRestoreSwitchPreview",
+    "DatabaseRestoreSwitchPreviewStatus",
+    "DatabaseRestoreSwitchRehearsal",
+    "DatabaseRestoreSwitchRehearsalCleanup",
+    "DatabaseRestoreSwitchRehearsalStatus",
+    "DatabaseRestoreSwitchTarget",
     "DatabaseSwitch",
     "DatabaseSwitchDrain",
     "DatabaseSwitchHealthPolicy",
@@ -5892,7 +5943,10 @@ __all__ = (
     "FireCronRequestResponseStatus",
     "FireCronResponse",
     "FireCronResponseStatus",
+    "FirstGitNextAction",
+    "FirstGitNextActionArguments",
     "FirstGitPreview",
+    "FirstGitPreviewList",
     "FirstGitPreviewOperation",
     "FirstGitPreviewPlanRequest",
     "FirstGitPreviewQuota",
@@ -5906,6 +5960,7 @@ __all__ = (
     "FirstGitProductionTracking",
     "FirstGitProductionTrackingStatus",
     "FirstGitTrackingRequest",
+    "FirstGitWorkloadCandidate",
     "GdprAuditExportResponse",
     "GdprAuditExportResponseAction",
     "GdprAuditExportResponseData",
@@ -6309,18 +6364,26 @@ __all__ = (
     "ManagedPostgresResizeTargetClass",
     "ManagedPostgresRestoreDrillBranchCapacity",
     "ManagedPostgresRestoreDrillCheck",
+    "ManagedPostgresRestoreDrillCheckChanges",
     "ManagedPostgresRestoreDrillCheckCode",
     "ManagedPostgresRestoreDrillCheckStatus",
     "ManagedPostgresRestoreDrillList",
     "ManagedPostgresRestoreDrillPlan",
     "ManagedPostgresRestoreDrillPlanBilling",
     "ManagedPostgresRestoreDrillPlanStatus",
+    "ManagedPostgresRestoreDrillRowCheck",
+    "ManagedPostgresRestoreDrillRowCheckKind",
+    "ManagedPostgresRestoreDrillRowCheckResult",
+    "ManagedPostgresRestoreDrillRowCheckResultStatus",
     "ManagedPostgresRestoreDrillRun",
     "ManagedPostgresRestoreDrillRunStatus",
     "ManagedPostgresRestoreDrillRunStep",
     "ManagedPostgresRestoreDrillSchedule",
     "ManagedPostgresRestoreDrillScheduleBilling",
     "ManagedPostgresRestoreDrillScheduleStatus",
+    "ManagedPostgresRestoreDrillScheduleUpdatePreview",
+    "ManagedPostgresRestoreDrillScheduleUpdatePreviewStrictEvidence",
+    "ManagedPostgresRestoreDrillScheduleVerification",
     "ManagedPostgresRestoreRange",
     "ManagedPostgresRestoreReadiness",
     "ManagedPostgresRestoreReadinessStatus",
@@ -7253,8 +7316,23 @@ __all__ = (
     "PlatformTenantSurfaceDeploymentChangedWebhookPayload",
     "PlatformTenantSurfaceDeploymentChangedWebhookPayloadDeploymentStatus",
     "PostAccountSessionsRevokeAllBody",
+    "PostgresAppRehearsal",
+    "PostgresAppRehearsalAdmission",
+    "PostgresAppRehearsalAdmissionStatus",
+    "PostgresAppRehearsalAppCapacity",
+    "PostgresAppRehearsalCheck",
+    "PostgresAppRehearsalCheckStatus",
+    "PostgresAppRehearsalCleanup",
+    "PostgresAppRehearsalProbe",
     "PostgresChangeFeed",
     "PostgresChangeFeedOperationsItem",
+    "PostgresRestoreSwitchCheck",
+    "PostgresRestoreSwitchCheckCurrentTarget",
+    "PostgresRestoreSwitchCheckStatus",
+    "PostgresRestoreSwitchProbe",
+    "PostgresRestoreSwitchProbeStatus",
+    "PostgresRestoreSwitchStatus",
+    "PostgresRestoreSwitchVerification",
     "PreAuthEnforcementSuggestion",
     "PreAuthEnforcementSuggestionStatus",
     "PreAuthFailedResponseLimit",
@@ -7322,6 +7400,7 @@ __all__ = (
     "PreviewIssueLifecycleAlertRequest",
     "PreviewIssueLifecycleAlertRequestEvent",
     "PreviewList",
+    "PreviewManagedPostgresRestoreDrillScheduleUpdateRequest",
     "PreviewProductionCandidate",
     "PreviewProductionChangesResponse",
     "PreviewProductionChangesResponseConfigurationChangedGroupsItem",
@@ -8008,6 +8087,7 @@ __all__ = (
     "RunBudgetKind",
     "RunBudgetRefusal",
     "RunBudgetRefusalMetric",
+    "RunManagedPostgresRestoreDrillScheduleRequest",
     "RunStoredWorkflowTestsRequest",
     "RuntimeConfigRestartStatusResponse",
     "RuntimeConfigRestartStatusResponseFailureReason",
@@ -8338,6 +8418,7 @@ __all__ = (
     "StagedPreviewRouteStatus",
     "StartDeploymentCacheCandidateRequest",
     "StartManagedPostgresRestoreDrillRequest",
+    "StartPostgresAppRehearsalRequest",
     "StartStoredWorkflowLiveSuiteRequest",
     "StartStoredWorkflowLiveVerificationRequest",
     "StartupProbeFailure",
@@ -8532,6 +8613,7 @@ __all__ = (
     "UpdateJobRequest",
     "UpdateJobRequestEnvOverrides",
     "UpdateJobRequestStatus",
+    "UpdateManagedPostgresRestoreDrillScheduleRequest",
     "UpdateManagedRealtimeEndpointRequest",
     "UpdateManagedRealtimeEndpointRequestAuthAlgorithmsItem",
     "UpdateManagedRealtimeEndpointRequestAuthMode",

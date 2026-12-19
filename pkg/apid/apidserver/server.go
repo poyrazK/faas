@@ -25,6 +25,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/imageupload"
 	"github.com/onebox-faas/faas/pkg/apid/registrycreds"
 
+	"github.com/onebox-faas/faas/pkg/agentsessions"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid"
 	"github.com/onebox-faas/faas/pkg/apid/agentconnections"
@@ -338,8 +339,11 @@ type server struct {
 	dataAPIBudget *budgetstore.Store
 	// dataAPIMCPKeys holds ADR-20261129150000 sealed MCP data tool keys;
 	// dataAPIMCPClient, when set, replaces the outbound client (tests).
-	dataAPIMCPKeys   dataapimcp.KeyStore
-	dataAPIMCPClient *http.Client
+	// dataAPIMCPEnvironmentKeys is the view of one stage environment's keys
+	// (ADR-590 amendment 2026-12-18).
+	dataAPIMCPKeys            dataapimcp.KeyStore
+	dataAPIMCPEnvironmentKeys func(environmentID string) dataapimcp.KeyStore
+	dataAPIMCPClient          *http.Client
 	// candidatePostgresVerifier checks one enforced candidate's sealed
 	// PostgreSQL credential (ADR-20261019072523); nil uses the host identities.
 	candidatePostgresVerifier func(context.Context, state.EnvironmentQualificationPostgresCheck) error
@@ -350,7 +354,8 @@ type server struct {
 	// nobody until configured.
 	liveRollout livequeries.Rollout
 	// agentAPI serves the agent routes; nil until configureAgents runs.
-	agentAPI *agents.Handler
+	agentAPI      *agents.Handler
+	agentSessions *agentsessions.Store
 	// sandboxAPI serves the sandbox session routes; nil until
 	// configureSandboxes runs.
 	sandboxAPI *sandboxes.Handler
@@ -2397,6 +2402,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("DELETE /v1/postgres/databases/{id}/restore-drill-runs/alerts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.managedPostgresRecoveryAlerts)))))
 	mux.HandleFunc("GET /v1/postgres/databases/{id}/restore-drill-runs/schedule", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.managedPostgresRestoreDrillSchedule))))
 	mux.HandleFunc("PUT /v1/postgres/databases/{id}/restore-drill-runs/schedule", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.managedPostgresRestoreDrillSchedule)))))
+	mux.HandleFunc("PATCH /v1/postgres/databases/{id}/restore-drill-runs/schedule", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.managedPostgresRestoreDrillSchedule)))))
+	mux.HandleFunc("POST /v1/postgres/databases/{id}/restore-drill-runs/schedule/preview-update", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.managedPostgresRestoreDrillSchedule))))
+	mux.HandleFunc("POST /v1/postgres/databases/{id}/restore-drill-runs/schedule/run-now", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.runManagedPostgresRestoreDrillSchedule)))))
 	mux.HandleFunc("DELETE /v1/postgres/databases/{id}/restore-drill-runs/schedule", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.managedPostgresRestoreDrillSchedule)))))
 	mux.HandleFunc("GET /v1/postgres/databases/{id}/restore-drill-runs/{run_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.getManagedPostgresRestoreDrill))))
 	// ADR-20261102123523: PR preview databases; the preview-databases
@@ -2430,6 +2438,19 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/apps/{slug}/data-api/mcp/agents/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.PutAgent)))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/data-api/mcp/agents/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.DeleteAgent)))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/data-api/mcp/agents-mode", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.SetAgentsMode)))))
+	// A stage's own MCP key and agent scopes (ADR-590 am. 2026-12-18): the
+	// environment is in the path, so an older apid answers 404 rather than
+	// serving production.
+	mux.HandleFunc("GET /v1/apps/{slug}/environments/{environment}/data-api/mcp", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Settings))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Enable)))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/environments/{environment}/data-api/mcp", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Disable)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/read", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("read"))))))
+	mux.HandleFunc("POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/write", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("write")))))))
+	mux.HandleFunc("POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/delete", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("delete")))))))
+	mux.HandleFunc("GET /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Agents))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.PutAgent)))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.DeleteAgent)))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents-mode", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.SetAgentsMode)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/data-api/connection-budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.appDataAPIConnectionBudget))))
 	mux.HandleFunc("GET /v1/apps/{slug}/data-api/pool-evidence/{binding}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.appDataAPIPoolEvidence))))
 	// ADR-20261031095954: the CLI deploys the runtime apid serves.
@@ -2890,6 +2911,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/cohorts", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listInsightCohorts)))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/cohorts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createInsightCohort))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/cohorts/{key}", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getInsightCohort)))
+	mux.HandleFunc("PATCH /v1/projects/{slug}/environments/{environment}/cohorts/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateInsightCohort))))
 	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/cohorts/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteInsightCohort))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/cohorts/{key}/refresh", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.refreshInsightCohort))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/experiments/{key}/ship", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.shipFlagExperiment))))
@@ -3398,6 +3420,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/deleted-apps/{id}/purge", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.purgeDeletedAppNow))))
 	// First-class preview state keeps URL, expiry, production diff, and
 	// observability/configuration links behind the normal read surface.
+	mux.HandleFunc("GET /v1/first-git-previews", s.firstGitPreviewAuth(s.listFirstGitPreviews))
 	mux.HandleFunc("POST /v1/first-git-previews/plan", s.firstGitPreviewAuth(s.planFirstGitPreview))
 	mux.HandleFunc("POST /v1/first-git-previews/apply", s.firstGitPreviewAuth(s.applyFirstGitPreview))
 	mux.HandleFunc("POST /v1/first-git-previews/status", s.firstGitPreviewAuth(s.statusFirstGitPreview))
@@ -3529,6 +3552,11 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.promotionRepairDraft))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/deployment-promotions/{attempt_id}/repair", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.promotionRepairDraft))))
 	mux.HandleFunc("POST /v1/apps/{slug}/deployment-promotions/{attempt_id}/verify", s.authLimited(s.requireMFA(s.requireScope(api.ScopeAdmin, api.ScopeDeployWrite)(s.verifyDeploymentPromotion))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireScope(api.ScopesManagedPostgresManageSurface...)(s.requireVerifiedEmail(s.startPostgresAppRehearsal))))))
+	mux.HandleFunc("GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.checkPostgresAppRehearsalEvidence)))))
+	mux.HandleFunc("GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/preflight", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.previewPostgresAppRehearsalAdmission)))))
+	mux.HandleFunc("GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.getPostgresAppRehearsal)))))
+	mux.HandleFunc("GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}/probe", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.getPostgresAppRehearsalProbe)))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/deployment-promotions/{attempt_id}/replays/{run}", s.authLimited(s.requireMFA(s.requireScope(api.ScopeAdmin, api.ScopeDeployWrite)(s.requireVerifiedEmail(s.startProductionReplay)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/replays/{run}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.getProductionReplay))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/deployment-promotions/{attempt_id}/replay-comparisons/{comparison}", s.authLimited(s.requireMFA(s.requireScope(api.ScopeAdmin, api.ScopeDeployWrite)(s.requireVerifiedEmail(s.startProductionReplayComparison)))))
@@ -3983,6 +4011,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/apps/{slug}/regression-incidents/{id}/repair", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.registerRegressionIncidentRepair))))
 	mux.HandleFunc("POST /v1/apps/{slug}/rollback", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.rollbackApp)))))
 	// ADR-20261023181931: rollbacks that restore the database.
+	mux.HandleFunc("GET /v1/apps/{slug}/database-switches/restore-preview", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.previewRestoreDatabaseSwitch)))
 	mux.HandleFunc("GET /v1/apps/{slug}/database-switches/rollback-preview", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.previewRollbackDatabaseRestore)))
 	mux.HandleFunc("GET /v1/apps/{slug}/database-switches", s.authLimited(s.requireScope(api.ScopesReadSurface...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		s.listDatabaseSwitches(w, r, acct, false)
@@ -3998,6 +4027,8 @@ func (s *server) handler() http.Handler {
 	})))
 	// Amendment 3: a restore that switches the app and keeps its code.
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createDatabaseSwitch)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/{id}/restore/verification", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.verifyPostgresRestoreSwitch))))
+	mux.HandleFunc("GET /v1/apps/{slug}/database-switches/{id}/restore/verification", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getPostgresRestoreSwitchStatus)))
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/migration", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.activateManagedPostgresMigration))))
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/{id}/verify", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.verifyDatabaseSwitch)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/{id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -4499,6 +4530,77 @@ func (s *server) handler() http.Handler {
 	// generic response cache is keyed only by Idempotency-Key and would replay a
 	// prior response for a different input before that conflict can be detected.
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/{name}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createWorkflowRun))))
+	mux.HandleFunc("POST /v1/apps/{slug}/workflows/{name}/agent-sessions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.workflowAgentSession))))
+	mux.HandleFunc("GET /v1/apps/{slug}/session-agents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.workflowAgentSession))))
+	// Session lists (/workflows/{name}/agent-sessions) overlap run-start
+	// lookups (/workflows/run-starts/{name}) and stored workflow reads
+	// (/workflows/stored/{name}), which ServeMux rejects at registration.
+	// Dispatch the two-segment reads here; the literal namespaces win, so a
+	// workflow named run-starts or stored cannot list sessions by this path.
+	listAgentSessions := s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.workflowAgentSession)))
+	lookupRunStart := s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.lookupWorkflowRunStart)))
+	getStoredWorkflow := s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.storedWorkflowScope(true)(s.getStoredWorkflow))))
+	mux.HandleFunc("/v1/apps/{slug}/workflows/{workflow}/{child}", func(w http.ResponseWriter, r *http.Request) {
+		first, child := r.PathValue("workflow"), r.PathValue("child")
+		isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
+		var allow string
+		switch {
+		case first == "run-starts":
+			if isRead {
+				r.SetPathValue("name", child)
+				r.Pattern = "GET /v1/apps/{slug}/workflows/run-starts/{name}"
+				lookupRunStart(w, r)
+				return
+			}
+			allow = "GET, HEAD"
+		case first == "stored":
+			if isRead {
+				r.SetPathValue("name", child)
+				r.Pattern = "GET /v1/apps/{slug}/workflows/stored/{name}"
+				getStoredWorkflow(w, r)
+				return
+			}
+			allow = "DELETE, GET, HEAD, PUT"
+		case first == "schedules" && child == "occurrences":
+			allow = "GET, HEAD"
+		case first == "schedules" && (child == "occurrences:replay" || child == "occurrences:replay-preview"):
+			allow = "POST"
+		case child == "agent-sessions":
+			if isRead {
+				r.SetPathValue("name", first)
+				r.Pattern = "GET /v1/apps/{slug}/workflows/{name}/agent-sessions"
+				listAgentSessions(w, r)
+				return
+			}
+			allow = "GET, HEAD, POST"
+		case child == "runs":
+			allow = "POST"
+		default:
+			r.Pattern = ""
+			http.NotFound(w, r)
+			return
+		}
+		r.Pattern = ""
+		w.Header().Set("Allow", allow)
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	})
+	// Deeper session routes (/workflows/{name}/agent-sessions/{session}/...)
+	// partly overlap literal namespaces such as
+	// /workflows/stored/{name}/live-verifications, which ServeMux also
+	// rejects. This method-less catch-all is less specific than every
+	// registered route under /workflows/{a}/{b}/..., so those still win; it
+	// serves session paths itself and answers 404 or 405 for the rest, as
+	// the mux would have.
+	readSession := s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.workflowAgentSession)))
+	writeSession := s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.workflowAgentSession)))
+	const deepWorkflowPattern = "/v1/apps/{slug}/workflows/{workflow}/{child}/{rest...}"
+	mux.HandleFunc(deepWorkflowPattern, func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("child") == "agent-sessions" && serveAgentSessionRoute(w, r, readSession, writeSession) {
+			return
+		}
+		r.Pattern = ""
+		muxFallthrough(w, r, mux, deepWorkflowPattern)
+	})
 	mux.HandleFunc("POST /v1/account/platform-tenants/{tenant_id}/apps/{slug}/workflows/{name}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createTenantWorkflowRun))))
 	mux.HandleFunc("POST /v1/platform-tenant-self/apps/{slug}/workflows/{name}/runs", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsManage)(s.createPlatformTenantSelfWorkflowRun)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/workflows/runs/{id}", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsRead)(s.getPlatformTenantSelfWorkflowRun)))
@@ -4508,7 +4610,6 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/platform-tenant-self/workflows/runs/{id}/callbacks", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsRead)(s.listPlatformTenantSelfWorkflowCallbacks)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/workflows/runs/{id}/callbacks/{callback_id}", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsManage)(s.completePlatformTenantSelfWorkflowCallback)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/workflows/runs/{id}/events", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsManage)(s.idempotent(s.injectPlatformTenantSelfWorkflowEvent))))
-	mux.HandleFunc("GET /v1/apps/{slug}/workflows/run-starts/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.lookupWorkflowRunStart))))
 	mux.HandleFunc("GET /v1/apps/{slug}/workflows/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listWorkflowRuns))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/runs:cancel-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.previewUnstartedWorkflowRunCancellations))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/runs:cancel-queued", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.cancelUnstartedWorkflowRuns))))
@@ -4533,7 +4634,6 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/stored/{name}/tests/run", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.storedWorkflowScope(false)(s.runStoredWorkflowTests)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/stored/{name}/publish-check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.storedWorkflowScope(false)(s.checkStoredWorkflowPublication)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/workflows/stored", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.storedWorkflowScope(true)(s.listStoredWorkflows)))))
-	mux.HandleFunc("GET /v1/apps/{slug}/workflows/stored/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.storedWorkflowScope(true)(s.getStoredWorkflow)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/workflows/stored/{name}/failure-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.storedWorkflowScope(false)(s.getStoredWorkflowFailurePolicy)))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/workflows/stored/{name}/failure-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.storedWorkflowScope(false)(s.setStoredWorkflowFailurePolicy)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/stored/{name}/failure-policy/resume", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.storedWorkflowScope(false)(s.resumeStoredWorkflowFailurePause)))))
@@ -5595,6 +5695,10 @@ func (s *server) handler() http.Handler {
 		s.authLimited(s.requireAdminMutation(s.placeAccountAbuseHold)))
 	mux.HandleFunc("DELETE /v1/admin/accounts/{id}/abuse-hold",
 		s.authLimited(s.requireAdminMutation(s.releaseAccountAbuseHold)))
+	// An operator closes every sandbox session of an account, paused ones
+	// included (sandbox beta runbook: revoking the agents flag ends none).
+	mux.HandleFunc("POST /v1/admin/accounts/{id}/sandbox-sessions/close",
+		s.authLimited(s.requireAdminMutation(s.closeAccountSandboxes)))
 
 	// PR-D / ADR-012 §7 amendment: per-tenant GitHub App webhook
 	// secret rotation. Same two-layer gate as issueCredit (scope +
@@ -7994,4 +8098,100 @@ func (s *server) WithExecutionEnvironments(enabled bool, bases map[api.Execution
 	s.executionEnvironmentsEnabled = enabled
 	s.executionEnvironmentBases = bases
 	return s
+}
+
+// serveAgentSessionRoute serves one agent session path below
+// /v1/apps/{slug}/workflows/{workflow}/agent-sessions/ for the deep workflow
+// catch-all. It sets the path values and pattern each route would have had
+// as its own registration. It reports false when rest is not a session path,
+// so the caller answers 404.
+func serveAgentSessionRoute(w http.ResponseWriter, r *http.Request, read, write http.HandlerFunc) bool {
+	segs := strings.Split(r.PathValue("rest"), "/")
+	for _, seg := range segs {
+		if seg == "" {
+			return false
+		}
+	}
+	method := r.Method
+	if method == http.MethodHead {
+		method = http.MethodGet
+	}
+	var allow string
+	var h http.HandlerFunc
+	switch {
+	case len(segs) == 1:
+		allow = "DELETE, GET, HEAD"
+		switch method {
+		case http.MethodGet:
+			r.Pattern = "GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}"
+			h = read
+		case http.MethodDelete:
+			r.Pattern = "DELETE /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}"
+			h = write
+		}
+	case len(segs) == 2 && segs[1] == "messages":
+		allow = "POST"
+		if method == http.MethodPost {
+			r.Pattern = "POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/messages"
+			h = write
+		}
+	case len(segs) == 4 && segs[1] == "runs" && segs[3] == "events":
+		allow = "GET, HEAD"
+		if method == http.MethodGet {
+			r.Pattern = "GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/events"
+			h = read
+		}
+	case len(segs) == 4 && segs[1] == "runs" && segs[3] == "patch":
+		allow = "GET, HEAD"
+		if method == http.MethodGet {
+			r.Pattern = "GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/patch"
+			h = write
+		}
+	case len(segs) == 4 && segs[1] == "runs" && segs[3] == "model-stream":
+		allow = "POST"
+		if method == http.MethodPost {
+			r.Pattern = "POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/model-stream"
+			h = write
+		}
+	case len(segs) == 4 && segs[1] == "runs" && segs[3] == "cancel":
+		allow = "POST"
+		if method == http.MethodPost {
+			r.Pattern = "POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/cancel"
+			h = write
+		}
+	case len(segs) == 4 && segs[1] == "runs" && segs[3] == "retry":
+		allow = "POST"
+		if method == http.MethodPost {
+			r.Pattern = "POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/retry"
+			h = write
+		}
+	case len(segs) == 5 && segs[1] == "runs" && segs[3] == "approvals":
+		allow = "GET, HEAD, POST"
+		switch method {
+		case http.MethodGet:
+			r.Pattern = "GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}"
+			h = write
+		case http.MethodPost:
+			r.Pattern = "POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}"
+			h = write
+		}
+		if h != nil {
+			r.SetPathValue("approval", segs[4])
+		}
+	default:
+		return false
+	}
+	if h == nil {
+		r.Pattern = ""
+		w.Header().Set("Allow", allow)
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return true
+	}
+	r.SetPathValue("name", r.PathValue("workflow"))
+	r.SetPathValue("session", segs[0])
+	if len(segs) > 2 {
+		r.SetPathValue("run", segs[2])
+	}
+	h(w, r)
+	return true
 }

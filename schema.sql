@@ -17445,8 +17445,18 @@ BEGIN
         WHERE id = NEW.app_id AND starts_with(preview_of_slug, 'api-sandbox:')
           AND NOT (
               NEW.database_id = NEW.app_id AND NEW.scope = 'default'
-              AND ((NEW.environment_key = 'DATABASE_URL' AND NEW.access = 'read_write')
-                  OR (NEW.environment_key = 'MIGRATION_DATABASE_URL' AND NEW.access = 'migration'))
+              AND CASE
+                  WHEN manifest #> '{api_sandbox_replay,postgres_rehearsal}' IS NOT NULL THEN
+                      NEW.access = 'read_only' AND visibility = 'internal' AND public_auth_mode = 'internal_only'
+                      AND NEW.environment_key = COALESCE(manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,environment_key}', '')
+                      AND EXISTS (
+                          SELECT 1 FROM managed_postgres_databases d
+                          WHERE d.id = NEW.database_id AND d.account_id = NEW.account_id
+                            AND d.restore_source_database_id::text = manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,source_database_id}'
+                      )
+                  ELSE (NEW.environment_key = 'DATABASE_URL' AND NEW.access = 'read_write')
+                       OR (NEW.environment_key = 'MIGRATION_DATABASE_URL' AND NEW.access = 'migration')
+              END
           )
     ) OR EXISTS (
         SELECT 1 FROM apps
@@ -25260,6 +25270,82 @@ END $$;
 
 
 --
+-- Name: managed_postgres_recovery_alert_legacy_policy_update(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.managed_postgres_recovery_alert_legacy_policy_update() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+    IF OLD.scheduled_evaluate_at IS NOT NULL
+        AND NEW.scheduled_evaluate_at IS NOT DISTINCT FROM OLD.scheduled_evaluate_at
+        AND NEW.evaluate_at <> 'infinity'::timestamptz THEN
+        NEW.scheduled_evaluate_at := NEW.evaluate_at;
+        NEW.evaluate_at := 'infinity'::timestamptz;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: managed_postgres_restore_drill_legacy_cleanup(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.managed_postgres_restore_drill_legacy_cleanup() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE
+    verdicts jsonb;
+BEGIN
+    IF NEW.step NOT IN ('cleanup', 'complete')
+        OR NEW.row_check_state IS DISTINCT FROM OLD.row_check_state
+        OR NOT COALESCE(NEW.row_check_state ? 'definitions', false) THEN
+        RETURN NEW;
+    END IF;
+
+    SELECT jsonb_agg(
+        COALESCE(NEW.row_check_state -> 'results' -> (ordinality - 1)::int,
+            jsonb_build_object('name', item ->> 'name', 'status', 'not_run', 'code', 'restore_drill_row_check_not_run'))
+        ORDER BY ordinality)
+    INTO verdicts
+    FROM jsonb_array_elements(NEW.row_check_state -> 'definitions') WITH ORDINALITY AS checks(item, ordinality);
+
+    NEW.row_check_state := jsonb_build_object('digest', NEW.row_check_state ->> 'digest', 'results', verdicts);
+    IF NEW.status = 'passed' THEN
+        NEW.status := 'failed';
+        NEW.code := 'restore_drill_row_checks_unavailable';
+        NEW.checked_at := NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: managed_postgres_restore_drill_schedule_revision_grace(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.managed_postgres_restore_drill_schedule_revision_grace() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+    IF NEW.schedule_id IS DISTINCT FROM OLD.schedule_id
+        AND NEW.check_definitions IS NOT NULL
+        AND NEW.revision_started_at IS NOT DISTINCT FROM OLD.revision_started_at THEN
+        NEW.revision_started_at := NEW.next_due_at - make_interval(secs => NEW.every_seconds);
+        NEW.last_run_id := NULL;
+        NEW.checked_run_id := NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: managed_postgres_usage_subject(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28120,7 +28206,8 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
     AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments', 'gregale.product',
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
-                            'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai') $$;
+                            'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai',
+                            'gregale.analytics') $$;
 
 
 --
@@ -41293,6 +41380,8 @@ CREATE TABLE public.analytics_cohorts (
     created_by text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     refresh_claimed_until timestamp with time zone,
+    events boolean DEFAULT false NOT NULL,
+    members_computed boolean DEFAULT false NOT NULL,
     CONSTRAINT analytics_cohorts_chk CHECK (((key ~ '^[a-z][a-z0-9_-]{0,63}$'::text) AND (jsonb_typeof(definition) = 'object'::text) AND ((definition ->> 'kind'::text) = ANY (ARRAY['did'::text, 'did_not'::text, 'funnel'::text])) AND (members >= 0) AND (length(refresh_error) <= 512) AND ((length(created_by) >= 1) AND (length(created_by) <= 256))))
 );
 
@@ -48426,6 +48515,62 @@ COMMENT ON TABLE public.data_api_mcp_agent_scopes IS 'ADR-20261205134954 per-age
 
 
 --
+-- Name: data_api_mcp_environment_agent_scopes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.data_api_mcp_environment_agent_scopes (
+    app_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    connection_id uuid NOT NULL,
+    name text NOT NULL,
+    relations text[] DEFAULT '{}'::text[] NOT NULL,
+    functions text[] DEFAULT '{}'::text[] NOT NULL,
+    subject text DEFAULT ''::text NOT NULL,
+    read_only boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT data_api_mcp_environment_agent_scopes_created_at_check CHECK (isfinite(created_at)),
+    CONSTRAINT data_api_mcp_environment_agent_scopes_functions_check CHECK ((cardinality(functions) <= 50)),
+    CONSTRAINT data_api_mcp_environment_agent_scopes_name_check CHECK ((name ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT data_api_mcp_environment_agent_scopes_relations_check CHECK ((cardinality(relations) <= 50)),
+    CONSTRAINT data_api_mcp_environment_agent_scopes_subject_check CHECK (((octet_length(subject) <= 255) AND (strpos(subject, chr(10)) = 0) AND (strpos(subject, chr(13)) = 0))),
+    CONSTRAINT data_api_mcp_environment_agent_scopes_updated_at_check CHECK (isfinite(updated_at))
+);
+
+
+--
+-- Name: TABLE data_api_mcp_environment_agent_scopes; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.data_api_mcp_environment_agent_scopes IS 'ADR-590 am. 2026-12-18: per-agent limits on a stage environment''s Data API MCP data tools.';
+
+
+--
+-- Name: data_api_mcp_environment_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.data_api_mcp_environment_keys (
+    app_id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    sealed_key bytea NOT NULL,
+    subject text DEFAULT ''::text NOT NULL,
+    read_only boolean DEFAULT false NOT NULL,
+    agents_only_listed boolean DEFAULT false NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT data_api_mcp_environment_keys_sealed_key_check CHECK (((octet_length(sealed_key) >= 1) AND (octet_length(sealed_key) <= 8192))),
+    CONSTRAINT data_api_mcp_environment_keys_subject_check CHECK (((octet_length(subject) <= 255) AND (strpos(subject, chr(10)) = 0) AND (strpos(subject, chr(13)) = 0))),
+    CONSTRAINT data_api_mcp_environment_keys_updated_at_check CHECK (isfinite(updated_at))
+);
+
+
+--
+-- Name: TABLE data_api_mcp_environment_keys; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.data_api_mcp_environment_keys IS 'ADR-590 am. 2026-12-18: sealed Data API server key (slot m) apid uses for MCP data tools on a stage environment''s copy of the app.';
+
+
+--
 -- Name: data_api_mcp_keys; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -54294,6 +54439,21 @@ CREATE TABLE public.first_git_preview_repositories (
 
 
 --
+-- Name: first_git_preview_reviews; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.first_git_preview_reviews (
+    account_id uuid NOT NULL,
+    attempt_id text NOT NULL,
+    operation_id text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    submitted boolean DEFAULT false NOT NULL,
+    CONSTRAINT first_git_preview_reviews_attempt_id_check CHECK ((attempt_id ~ '^[0-9a-f]{32}$'::text)),
+    CONSTRAINT first_git_preview_reviews_operation_id_check CHECK ((operation_id <> ''::text))
+);
+
+
+--
 -- Name: flag_conversion_daily; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -59538,8 +59698,10 @@ CREATE TABLE public.managed_postgres_recovery_alert_policies (
     blocked_schedule_id uuid,
     blocked_due_at timestamp with time zone,
     backup_grace_seconds integer DEFAULT 0 NOT NULL,
+    scheduled_evaluate_at timestamp with time zone,
     CONSTRAINT managed_postgres_recovery_alert_pol_blocked_after_seconds_check CHECK (((blocked_after_seconds >= 60) AND (blocked_after_seconds <= 86400))),
     CONSTRAINT managed_postgres_recovery_alert_poli_backup_grace_seconds_check CHECK (((backup_grace_seconds = 0) OR ((backup_grace_seconds >= 60) AND (backup_grace_seconds <= 86400)))),
+    CONSTRAINT managed_postgres_recovery_alert_policies_evaluator_mode CHECK (((scheduled_evaluate_at IS NOT NULL) = (evaluate_at = 'infinity'::timestamp with time zone))),
     CONSTRAINT managed_postgres_recovery_alert_policies_max_age_seconds_check CHECK (((max_age_seconds >= 300) AND (max_age_seconds <= 2592000)))
 );
 
@@ -59569,6 +59731,9 @@ CREATE TABLE public.managed_postgres_recovery_alerts (
     attempts smallint DEFAULT 0 NOT NULL,
     lease_token uuid,
     archive_id uuid,
+    scheduled_checks boolean DEFAULT false NOT NULL,
+    schedule_revision uuid,
+    failed_check_names text[],
     CONSTRAINT managed_postgres_recovery_alerts_condition_check CHECK ((((condition = ANY (ARRAY['failed'::text, 'stale'::text, 'blocked'::text])) AND (archive_id IS NULL)) OR ((condition = ANY (ARRAY['backup_failed'::text, 'backup_overdue'::text, 'backup_cleanup_stalled'::text])) AND (archive_id IS NOT NULL)))),
     CONSTRAINT managed_postgres_recovery_alerts_email_status_check CHECK ((email_status = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text, 'failed'::text]))),
     CONSTRAINT managed_postgres_recovery_alerts_resolution_check CHECK ((resolution = ANY (ARRAY[''::text, 'verified'::text, 'condition_cleared'::text, 'source_changed'::text, 'monitoring_disabled'::text])))
@@ -59695,6 +59860,9 @@ CREATE TABLE public.managed_postgres_restore_drill_schedules (
     last_run_id uuid,
     code text DEFAULT ''::text NOT NULL,
     next_action text DEFAULT ''::text NOT NULL,
+    check_definitions jsonb,
+    checked_run_id uuid,
+    revision_started_at timestamp with time zone,
     CONSTRAINT managed_postgres_restore_drill_schedules_every_seconds_check CHECK (((every_seconds >= 3600) AND (every_seconds <= 2592000)))
 );
 
@@ -59725,6 +59893,9 @@ CREATE TABLE public.managed_postgres_restore_drills (
     cleaned_at timestamp with time zone,
     lease_token uuid,
     lease_until timestamp with time zone,
+    row_check_state jsonb,
+    schedule_revision uuid,
+    CONSTRAINT managed_postgres_restore_drills_confirm_row_checks CHECK (((status <> 'passed'::text) OR (row_check_state IS NULL) OR ((NOT (row_check_state ? 'definitions'::text)) AND (row_check_state ? 'results'::text) AND ((row_check_state -> 'results'::text) <> '[]'::jsonb)))),
     CONSTRAINT managed_postgres_restore_drills_status_check CHECK ((status = ANY (ARRAY['running'::text, 'passed'::text, 'failed'::text]))),
     CONSTRAINT managed_postgres_restore_drills_step_check CHECK ((step = ANY (ARRAY['restore'::text, 'check'::text, 'cleanup'::text, 'complete'::text])))
 );
@@ -66300,6 +66471,10 @@ CREATE TABLE public.platform_tenant_plans (
     base_fee_millicents_per_month bigint DEFAULT 0 NOT NULL,
     minimum_millicents_per_month bigint DEFAULT 0 NOT NULL,
     prorate_monthly_fees boolean DEFAULT false NOT NULL,
+    ai_customer_daily_token_limit bigint,
+    ai_customer_daily_cost_limit_millicents bigint,
+    ai_markup_basis_points bigint,
+    CONSTRAINT platform_tenant_plans_ai_chk CHECK ((((ai_customer_daily_token_limit IS NULL) OR ((ai_customer_daily_token_limit >= 1) AND (ai_customer_daily_token_limit <= '100000000000'::bigint))) AND ((ai_customer_daily_cost_limit_millicents IS NULL) OR ((ai_customer_daily_cost_limit_millicents >= 1) AND (ai_customer_daily_cost_limit_millicents <= '1000000000000'::bigint))) AND ((ai_markup_basis_points IS NULL) OR ((ai_markup_basis_points >= 0) AND (ai_markup_basis_points <= 100000))))),
     CONSTRAINT platform_tenant_plans_budget_chk CHECK ((((max_requests_per_minute IS NULL) = (max_requests_per_day IS NULL)) AND ((max_requests_per_minute IS NULL) OR ((max_requests_per_minute >= 0) AND (max_requests_per_day >= 0))))),
     CONSTRAINT platform_tenant_plans_currency_chk CHECK ((currency ~ '^[A-Z]{3}$'::text)),
     CONSTRAINT platform_tenant_plans_monthly_fees_chk CHECK (((base_fee_millicents_per_month >= 0) AND (minimum_millicents_per_month >= 0))),
@@ -69921,6 +70096,27 @@ CREATE TABLE public.project_environment_clone_postgres_write_fences (
 
 
 --
+-- Name: project_environment_clone_value_transforms; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.project_environment_clone_value_transforms (
+    operation_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    diff_sha256 text NOT NULL,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT project_environment_clone_value_transforms_app_id_check CHECK ((app_id <> '00000000-0000-0000-0000-000000000000'::uuid)),
+    CONSTRAINT project_environment_clone_value_transforms_diff_sha256_check CHECK ((diff_sha256 ~ '^[a-f0-9]{64}$'::text))
+);
+
+
+--
+-- Name: TABLE project_environment_clone_value_transforms; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.project_environment_clone_value_transforms IS 'ADR-590 am. 2026-12-18: digest of the intended difference between a clone''s captured values and its stage values, per app.';
+
+
+--
 -- Name: project_environment_clone_wake_dispatches; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -71499,6 +71695,20 @@ CREATE TABLE public.release_database_switch_recoveries (
 
 
 --
+-- Name: release_database_switch_verifications; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_database_switch_verifications (
+    switch_id uuid NOT NULL,
+    slot text NOT NULL,
+    attempted_at timestamp with time zone NOT NULL,
+    attempt_id uuid NOT NULL,
+    receipt jsonb NOT NULL,
+    CONSTRAINT release_database_switch_verifications_slot_check CHECK ((slot = ANY (ARRAY['latest_attempt'::text, 'last_pass'::text])))
+);
+
+
+--
 -- Name: release_database_switches; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -71543,6 +71753,8 @@ CREATE TABLE public.release_database_switches (
     health_status text DEFAULT ''::text NOT NULL,
     verification jsonb,
     release_promotion_epoch timestamp with time zone,
+    reviewed_source_hash text DEFAULT ''::text NOT NULL,
+    rehearsal_run_id uuid,
     CONSTRAINT release_database_switches_attempt_count_check CHECK (((attempt_count >= 0) AND (attempt_count <= 1000000))),
     CONSTRAINT release_database_switches_check CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
     CONSTRAINT release_database_switches_check1 CHECK (((phase = ANY (ARRAY['completed'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
@@ -79098,6 +79310,44 @@ CREATE TABLE public.worker_recovery (
 
 
 --
+-- Name: workflow_agent_drafts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workflow_agent_drafts (
+    run_id uuid NOT NULL,
+    session_id uuid NOT NULL,
+    seq integer NOT NULL,
+    invocation integer NOT NULL,
+    turn integer NOT NULL,
+    first_slot integer DEFAULT 0 NOT NULL,
+    chunks text[] DEFAULT '{}'::text[] NOT NULL,
+    CONSTRAINT workflow_agent_drafts_check CHECK (((first_slot + cardinality(chunks)) < 2048)),
+    CONSTRAINT workflow_agent_drafts_chunks_check CHECK ((octet_length(array_to_string(chunks, ''::text)) <= 16384)),
+    CONSTRAINT workflow_agent_drafts_first_slot_check CHECK (((first_slot >= 0) AND (first_slot <= 2047))),
+    CONSTRAINT workflow_agent_drafts_invocation_check CHECK ((invocation > 0)),
+    CONSTRAINT workflow_agent_drafts_seq_check CHECK (((seq >= 1) AND (seq <= 999))),
+    CONSTRAINT workflow_agent_drafts_turn_check CHECK (((turn >= 1) AND (turn <= 9999)))
+);
+
+
+--
+-- Name: workflow_agent_sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.workflow_agent_sessions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    workflow_name text NOT NULL,
+    create_key bytea NOT NULL,
+    fingerprint bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    data jsonb NOT NULL
+);
+
+
+--
 -- Name: workflow_callback_webhook_bindings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -84259,6 +84509,30 @@ ALTER TABLE ONLY public.data_api_mcp_agent_scopes
 
 
 --
+-- Name: data_api_mcp_environment_agent_scopes data_api_mcp_environment_agent_s_app_id_environment_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_environment_agent_scopes
+    ADD CONSTRAINT data_api_mcp_environment_agent_s_app_id_environment_id_name_key UNIQUE (app_id, environment_id, name);
+
+
+--
+-- Name: data_api_mcp_environment_agent_scopes data_api_mcp_environment_agent_scopes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_environment_agent_scopes
+    ADD CONSTRAINT data_api_mcp_environment_agent_scopes_pkey PRIMARY KEY (app_id, environment_id, connection_id);
+
+
+--
+-- Name: data_api_mcp_environment_keys data_api_mcp_environment_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_environment_keys
+    ADD CONSTRAINT data_api_mcp_environment_keys_pkey PRIMARY KEY (app_id, environment_id);
+
+
+--
 -- Name: data_api_mcp_keys data_api_mcp_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -86728,6 +87002,14 @@ ALTER TABLE ONLY public.financial_usage_evidence
 
 ALTER TABLE ONLY public.first_git_preview_repositories
     ADD CONSTRAINT first_git_preview_repositories_pkey PRIMARY KEY (account_id, installation_id, repository_id);
+
+
+--
+-- Name: first_git_preview_reviews first_git_preview_reviews_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_reviews
+    ADD CONSTRAINT first_git_preview_reviews_pkey PRIMARY KEY (account_id, attempt_id);
 
 
 --
@@ -93787,6 +94069,14 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_write_fences
 
 
 --
+-- Name: project_environment_clone_value_transforms project_environment_clone_value_transforms_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_clone_value_transforms
+    ADD CONSTRAINT project_environment_clone_value_transforms_pkey PRIMARY KEY (operation_id, app_id);
+
+
+--
 -- Name: project_environment_clone_wake_dispatches project_environment_clone_wake_dispatches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -94576,6 +94866,14 @@ ALTER TABLE ONLY public.release_bundles
 
 ALTER TABLE ONLY public.release_database_switch_recoveries
     ADD CONSTRAINT release_database_switch_recoveries_pkey PRIMARY KEY (switch_id);
+
+
+--
+-- Name: release_database_switch_verifications release_database_switch_verifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_database_switch_verifications
+    ADD CONSTRAINT release_database_switch_verifications_pkey PRIMARY KEY (switch_id, slot);
 
 
 --
@@ -97680,6 +97978,30 @@ ALTER TABLE ONLY public.webhook_deliveries
 
 ALTER TABLE ONLY public.worker_recovery
     ADD CONSTRAINT worker_recovery_pkey PRIMARY KEY (app_id);
+
+
+--
+-- Name: workflow_agent_drafts workflow_agent_drafts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_drafts
+    ADD CONSTRAINT workflow_agent_drafts_pkey PRIMARY KEY (run_id, seq);
+
+
+--
+-- Name: workflow_agent_sessions workflow_agent_sessions_account_id_app_id_workflow_name_cre_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_sessions
+    ADD CONSTRAINT workflow_agent_sessions_account_id_app_id_workflow_name_cre_key UNIQUE (account_id, app_id, workflow_name, create_key);
+
+
+--
+-- Name: workflow_agent_sessions workflow_agent_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_sessions
+    ADD CONSTRAINT workflow_agent_sessions_pkey PRIMARY KEY (id);
 
 
 --
@@ -101943,6 +102265,13 @@ CREATE INDEX customer_workflow_readiness_subscription_owner ON public.customer_w
 
 
 --
+-- Name: data_api_mcp_environment_keys_environment_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX data_api_mcp_environment_keys_environment_idx ON public.data_api_mcp_environment_keys USING btree (environment_id);
+
+
+--
 -- Name: data_api_usage_hourly_hour_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -106168,6 +106497,13 @@ CREATE UNIQUE INDEX managed_postgres_preview_key ON public.managed_postgres_data
 --
 
 CREATE INDEX managed_postgres_recovery_alert_policies_due ON public.managed_postgres_recovery_alert_policies USING btree (evaluate_at, source_database_id);
+
+
+--
+-- Name: managed_postgres_recovery_alert_policies_effective_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX managed_postgres_recovery_alert_policies_effective_due ON public.managed_postgres_recovery_alert_policies USING btree (LEAST(evaluate_at, scheduled_evaluate_at), source_database_id);
 
 
 --
@@ -112769,6 +113105,27 @@ CREATE INDEX worker_recovery_due_idx ON public.worker_recovery USING btree (next
 
 
 --
+-- Name: workflow_agent_drafts_session; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workflow_agent_drafts_session ON public.workflow_agent_drafts USING btree (session_id);
+
+
+--
+-- Name: workflow_agent_sessions_app_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workflow_agent_sessions_app_expiry ON public.workflow_agent_sessions USING btree (app_id, expires_at);
+
+
+--
+-- Name: workflow_agent_sessions_expiry; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX workflow_agent_sessions_expiry ON public.workflow_agent_sessions USING btree (expires_at);
+
+
+--
 -- Name: workflow_callback_webhook_bindings_endpoint_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -118631,6 +118988,13 @@ CREATE TRIGGER managed_postgres_permanent_cutover_target BEFORE INSERT OR UPDATE
 
 
 --
+-- Name: managed_postgres_recovery_alert_policies managed_postgres_recovery_alert_legacy_policy_update; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER managed_postgres_recovery_alert_legacy_policy_update BEFORE UPDATE OF evaluate_at ON public.managed_postgres_recovery_alert_policies FOR EACH ROW EXECUTE FUNCTION public.managed_postgres_recovery_alert_legacy_policy_update();
+
+
+--
 -- Name: managed_postgres_databases managed_postgres_resize_database_guard; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -118656,6 +119020,20 @@ CREATE CONSTRAINT TRIGGER managed_postgres_resize_receipt_guard AFTER INSERT OR 
 --
 
 CREATE TRIGGER managed_postgres_resource_owner BEFORE INSERT OR UPDATE OF org_id, account_id, restore_source_database_id ON public.managed_postgres_databases FOR EACH ROW EXECUTE FUNCTION public.bind_managed_postgres_resource_owner();
+
+
+--
+-- Name: managed_postgres_restore_drills managed_postgres_restore_drill_legacy_cleanup; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER managed_postgres_restore_drill_legacy_cleanup BEFORE UPDATE OF step ON public.managed_postgres_restore_drills FOR EACH ROW EXECUTE FUNCTION public.managed_postgres_restore_drill_legacy_cleanup();
+
+
+--
+-- Name: managed_postgres_restore_drill_schedules managed_postgres_restore_drill_schedule_revision_grace; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER managed_postgres_restore_drill_schedule_revision_grace BEFORE UPDATE OF schedule_id ON public.managed_postgres_restore_drill_schedules FOR EACH ROW EXECUTE FUNCTION public.managed_postgres_restore_drill_schedule_revision_grace();
 
 
 --
@@ -128097,6 +128475,30 @@ ALTER TABLE ONLY public.data_api_mcp_agent_scopes
 
 
 --
+-- Name: data_api_mcp_environment_agent_scopes data_api_mcp_environment_agent_scope_app_id_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_environment_agent_scopes
+    ADD CONSTRAINT data_api_mcp_environment_agent_scope_app_id_environment_id_fkey FOREIGN KEY (app_id, environment_id) REFERENCES public.data_api_mcp_environment_keys(app_id, environment_id) ON DELETE CASCADE;
+
+
+--
+-- Name: data_api_mcp_environment_keys data_api_mcp_environment_keys_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_environment_keys
+    ADD CONSTRAINT data_api_mcp_environment_keys_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: data_api_mcp_environment_keys data_api_mcp_environment_keys_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.data_api_mcp_environment_keys
+    ADD CONSTRAINT data_api_mcp_environment_keys_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
 -- Name: data_api_mcp_keys data_api_mcp_keys_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -131118,6 +131520,14 @@ ALTER TABLE ONLY public.first_git_preview_repositories
 
 ALTER TABLE ONLY public.first_git_preview_repositories
     ADD CONSTRAINT first_git_preview_repositories_parent_app_id_fkey FOREIGN KEY (parent_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: first_git_preview_reviews first_git_preview_reviews_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_reviews
+    ADD CONSTRAINT first_git_preview_reviews_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
@@ -138849,6 +139259,14 @@ ALTER TABLE ONLY public.project_environment_clone_postgres_write_fences
 
 
 --
+-- Name: project_environment_clone_value_transforms project_environment_clone_value_transforms_operation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.project_environment_clone_value_transforms
+    ADD CONSTRAINT project_environment_clone_value_transforms_operation_id_fkey FOREIGN KEY (operation_id) REFERENCES public.project_environment_clone_operations(id) ON DELETE CASCADE;
+
+
+--
 -- Name: project_environment_clone_workload_cleanups project_environment_clone_workload_cleanups_operation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -140014,6 +140432,14 @@ ALTER TABLE ONLY public.release_automation
 
 ALTER TABLE ONLY public.release_database_switch_recoveries
     ADD CONSTRAINT release_database_switch_recoveries_switch_id_fkey FOREIGN KEY (switch_id) REFERENCES public.release_database_switches(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
+
+--
+-- Name: release_database_switch_verifications release_database_switch_verifications_switch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_database_switch_verifications
+    ADD CONSTRAINT release_database_switch_verifications_switch_id_fkey FOREIGN KEY (switch_id) REFERENCES public.release_database_switches(id) ON DELETE CASCADE;
 
 
 --
@@ -143374,6 +143800,38 @@ ALTER TABLE ONLY public.usage_statement_invoice_exports
 
 ALTER TABLE ONLY public.worker_recovery
     ADD CONSTRAINT worker_recovery_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workflow_agent_drafts workflow_agent_drafts_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_drafts
+    ADD CONSTRAINT workflow_agent_drafts_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.workflow_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workflow_agent_drafts workflow_agent_drafts_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_drafts
+    ADD CONSTRAINT workflow_agent_drafts_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.workflow_agent_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workflow_agent_sessions workflow_agent_sessions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_sessions
+    ADD CONSTRAINT workflow_agent_sessions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: workflow_agent_sessions workflow_agent_sessions_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.workflow_agent_sessions
+    ADD CONSTRAINT workflow_agent_sessions_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --

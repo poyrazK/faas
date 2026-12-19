@@ -1550,8 +1550,15 @@ gregale platform-tenants plan-history --id TENANT_ID
   card from the same minute.
 - **Fees.** `--base-fee-millicents`, `--minimum-millicents` and
   `--prorate-monthly-fees` set the plan card's monthly fees.
+- **AI limits and markup.** `--ai-daily-tokens` and `--ai-daily-cost-millicents`
+  cap each customer on the plan per UTC day in every
+  [AI gateway](ai-gateway-customer-spend.md) integration of your account.
+  `--ai-markup-basis-points` bills their AI use at cost plus that markup
+  (USD request plans). Pass `none` to clear one.
 - **Changing a plan.** `plan-update` changes the plan for future assignments.
   Customers already on it keep their price until you run `set-plan` again.
+  AI daily limits are the exception: they apply to every customer on the plan
+  at once.
 - **Limits.** An account keeps up to 100 tenant plans. A plan's currency must
   match the tenant's existing cards.
 

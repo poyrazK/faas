@@ -56,7 +56,8 @@ type cloneDatabaseDeadlineProvider struct {
 
 func (p *cloneDatabaseDeadlineProvider) Capabilities() managedpostgres.Capabilities {
 	c := p.environmentClonePostgresProvider.Capabilities()
-	c.CredentialAccess = []managedpostgres.CredentialAccess{managedpostgres.CredentialReadWrite, managedpostgres.CredentialReadOnly, managedpostgres.CredentialMigration, managedpostgres.CredentialSession}
+	c.CredentialAccess = []managedpostgres.CredentialAccess{managedpostgres.CredentialReadWrite, managedpostgres.CredentialReadOnly, managedpostgres.CredentialMigration,
+		managedpostgres.CredentialSession, managedpostgres.CredentialDataAPI, managedpostgres.CredentialAuth}
 	return c
 }
 

@@ -19,6 +19,14 @@ export type ManagedPostgresRecoveryItem = {
   code: string;
   next_action: string;
   evidence?: ManagedPostgresRestoreDrillCheck;
+  /**
+   * Current scheduled row-check evidence used for the verdict when required by the alert policy. Its age limit is the smaller of the requested age and the policy limit.
+   */
+  scheduled_evidence?: ManagedPostgresRestoreDrillCheck;
+  /**
+   * End of the grace period for an active schedule revision awaiting its first result.
+   */
+  scheduled_grace_until?: string;
   portable_backup?: ManagedPostgresRecoveryBackup;
   schedule?: ManagedPostgresRecoverySchedule;
   alert_policy?: ManagedPostgresRecoveryAlertPolicy;

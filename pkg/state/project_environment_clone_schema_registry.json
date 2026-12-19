@@ -114,6 +114,17 @@
     "kind": "operational"
   },
   {
+    "table": "first_git_preview_reviews",
+    "kind": "operational",
+    "columns": [
+      "account_id",
+      "attempt_id",
+      "expires_at",
+      "operation_id",
+      "submitted"
+    ]
+  },
+  {
     "table": "project_postgres_promotion_capture_decisions",
     "columns": [
       "capture_expires_at",
@@ -5956,6 +5967,35 @@
     "table": "data_api_mcp_agent_scopes",
     "columns": [
       "app_id",
+      "connection_id",
+      "name",
+      "relations",
+      "functions",
+      "subject",
+      "read_only",
+      "created_at",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "data_api_mcp_environment_keys",
+    "columns": [
+      "app_id",
+      "environment_id",
+      "sealed_key",
+      "subject",
+      "read_only",
+      "agents_only_listed",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "data_api_mcp_environment_agent_scopes",
+    "columns": [
+      "app_id",
+      "environment_id",
       "connection_id",
       "name",
       "relations",
@@ -12445,6 +12485,7 @@
       "evaluate_at",
       "max_age_seconds",
       "org_id",
+      "scheduled_evaluate_at",
       "source_database_id"
     ],
     "kind": "operational"
@@ -12459,6 +12500,7 @@
       "code",
       "condition",
       "email_status",
+      "failed_check_names",
       "id",
       "last_success_at",
       "lease_token",
@@ -12468,6 +12510,8 @@
       "resolution",
       "resolved_at",
       "run_id",
+      "schedule_revision",
+      "scheduled_checks",
       "source_backend_fingerprint",
       "source_backend_id",
       "source_database_id",
@@ -12479,6 +12523,8 @@
     "table": "managed_postgres_restore_drill_schedules",
     "columns": [
       "account_id",
+      "check_definitions",
+      "checked_run_id",
       "code",
       "every_seconds",
       "expect_table",
@@ -12488,6 +12534,7 @@
       "org_id",
       "policy_subject_id",
       "retry_at",
+      "revision_started_at",
       "schedule_id",
       "source_database_id"
     ],
@@ -12509,7 +12556,9 @@
       "point_in_time",
       "policy_subject_id",
       "retry_at",
+      "row_check_state",
       "run_id",
+      "schedule_revision",
       "source_backend_fingerprint",
       "source_backend_id",
       "source_database_id",
@@ -17213,6 +17262,9 @@
     "table": "platform_tenant_plans",
     "columns": [
       "account_id",
+      "ai_customer_daily_cost_limit_millicents",
+      "ai_customer_daily_token_limit",
+      "ai_markup_basis_points",
       "base_fee_millicents_per_month",
       "created_at",
       "currency",
@@ -18778,6 +18830,16 @@
       "environment_id",
       "manifest",
       "manifest_sha256",
+      "operation_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "project_environment_clone_value_transforms",
+    "columns": [
+      "app_id",
+      "created_at",
+      "diff_sha256",
       "operation_id"
     ],
     "kind": "operational"
@@ -24374,6 +24436,34 @@
     "kind": "operational"
   },
   {
+    "table": "workflow_agent_sessions",
+    "columns": [
+      "account_id",
+      "app_id",
+      "create_key",
+      "created_at",
+      "data",
+      "expires_at",
+      "fingerprint",
+      "id",
+      "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "workflow_agent_drafts",
+    "columns": [
+      "chunks",
+      "first_slot",
+      "invocation",
+      "run_id",
+      "seq",
+      "session_id",
+      "turn"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "workflow_webhook_bindings",
     "columns": [
       "endpoint_id",
@@ -24540,6 +24630,17 @@
     "kind": "operational"
   },
   {
+    "table": "release_database_switch_verifications",
+    "columns": [
+      "attempt_id",
+      "attempted_at",
+      "receipt",
+      "slot",
+      "switch_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "release_database_switches",
     "columns": [
       "account_id",
@@ -24569,8 +24670,10 @@
       "migration_operation_id",
       "phase",
       "phase_started_at",
+      "rehearsal_run_id",
       "release_promotion_epoch",
       "release_switched_at",
+      "reviewed_source_hash",
       "requested_by",
       "restore_point",
       "retry_at",
@@ -26752,9 +26855,11 @@
       "created_by",
       "definition",
       "environment_id",
+      "events",
       "id",
       "key",
       "members",
+      "members_computed",
       "refresh_claimed_until",
       "refresh_error",
       "refresh_requested_at",
