@@ -43,3 +43,18 @@ func StartCommandHint(p Profile) string {
 	}
 	return ""
 }
+
+var serverFrameworkLabels = map[string]string{
+	"fastapi": "FastAPI", "django": "Django", "flask": "Flask",
+	"express": "Express", "hono": "Hono", "fastify": "Fastify", "nestjs": "NestJS", "node": "Node",
+	"go-net-http": "Go net/http", "gin": "Gin",
+}
+
+// DisplayName is the human name of a server framework, or "App" for any
+// other value, so CLI and agent output never echoes an unknown identifier.
+func DisplayName(framework string) string {
+	if label, ok := serverFrameworkLabels[framework]; ok {
+		return label
+	}
+	return "App"
+}
