@@ -3646,6 +3646,7 @@ type StartupProbeFailure struct {
 }
 
 type DeploymentResponse struct {
+	TaskRolloutsEnabled bool `json:"task_rollouts_enabled,omitempty"`
 	// StartupProbeFailure is omitted unless the startup probe recorded a non-2xx HTTP response.
 	StartupProbeFailure *StartupProbeFailure `json:"startup_probe_failure,omitempty"`
 

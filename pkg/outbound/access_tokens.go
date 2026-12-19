@@ -18,6 +18,7 @@ var ErrAIAccessTokenNotFound = errors.New("outbound: AI access token not found")
 // AIAccessToken is a live access token (ADR-1431). An empty integration set
 // allows every AI integration bound to the app.
 type AIAccessToken struct {
+	development    *developmentCall
 	ID             string
 	AccountID      string
 	AppID          string
@@ -166,10 +167,20 @@ func (p *PublicHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusServiceUnavailable, "outbound_access_token_unavailable", "AI gateway access tokens are unavailable", "1")
 		return
 	}
-	p.touch(r.Context(), token.ID)
+	if d := token.development; d != nil {
+		if !strings.HasPrefix(path, Prefix) || r.Method != http.MethodPost || len(r.Header.Values(developmentEnvironment)) != 1 || r.Header.Get(developmentEnvironment) != d.token.Environment || r.URL.RawQuery != "" {
+			writeProblem(w, http.StatusForbidden, "outbound_ai_development_scope", "Use the credential's environment and direct integration endpoint", "")
+			return
+		}
+	} else {
+		p.touch(r.Context(), token.ID)
+	}
 	request := r.Clone(withAccessToken(r.Context(), token))
 	for _, name := range append(append([]string{}, accessTokenHeaders...), publicStrippedHeaders...) {
 		request.Header.Del(name)
+	}
+	if token.development != nil {
+		request.Header.Del(developmentEnvironment)
 	}
 	request.URL.RawQuery = withoutQueryKey(request.URL.RawQuery, "key")
 	p.Handler.ServeHTTP(w, request)
@@ -205,6 +216,13 @@ func (p *PublicHandler) lookup(ctx context.Context, hash [32]byte) (AIAccessToke
 		return AIAccessToken{}, errAccessTokenLookupsBusy
 	}
 	token, err := p.Tokens.AIAccessToken(ctx, hash)
+	if errors.Is(err, ErrAIAccessTokenNotFound) {
+		// Development credentials are cached like access tokens: a busy CI
+		// job must not hold lookup slots on every call. Revocation is still
+		// re-checked per call by the development reserve (aidev.Store.Reserve)
+		// and the release gate by allowsDevelopment.
+		token, err = p.lookupDevelopment(ctx, hash)
+	}
 	if err != nil && !errors.Is(err, ErrAIAccessTokenNotFound) {
 		return AIAccessToken{}, err
 	}
