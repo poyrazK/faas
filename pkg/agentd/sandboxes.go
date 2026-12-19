@@ -860,7 +860,8 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			}
 			// The VM's network flags land before the row says ready, so a
 			// change made as soon as it does is not refused as unsupported.
-			s.networkBooted(ctx, ss, ev.GetBooted().GetNetworkUpdate(), ev.GetBooted().GetCredentialsUpdate())
+			b := ev.GetBooted()
+			s.networkBooted(ctx, ss, agentstore.SandboxNetworkBoot{Live: b.GetNetworkUpdate(), Credentials: b.GetCredentialsUpdate(), IPv6: b.GetIpv6()})
 			switch {
 			case ss.claim.Reattach != nil:
 				// The session is ready where it was; only its stream is new.

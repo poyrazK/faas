@@ -52,10 +52,10 @@ func TestSandboxNetworkRevisions(t *testing.T) {
 		t.Fatalf("state after a refusal = %+v, %v", n, err)
 	}
 
-	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "other", true, true); !errors.Is(err, agents.ErrLeaseLost) {
+	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "other", agents.SandboxNetworkBoot{Live: true, Credentials: true}); !errors.Is(err, agents.ErrLeaseLost) {
 		t.Fatalf("live under another lease = %v", err)
 	}
-	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "tok", true, false); err != nil {
+	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "tok", agents.SandboxNetworkBoot{Live: true, IPv6: true}); err != nil {
 		t.Fatal(err)
 	}
 	const set = "44444444-4444-4444-4444-444444444444"
@@ -67,10 +67,10 @@ func TestSandboxNetworkRevisions(t *testing.T) {
 	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, change); !errors.Is(err, agents.ErrSandboxNetworkRefused) {
 		t.Fatalf("credentials to a VM without a broker = %v", err)
 	}
-	if n, err := s.SandboxNetworkState(ctx, account, sb.ID); err != nil || !n.LiveUpdate || n.CredentialsUpdate {
+	if n, err := s.SandboxNetworkState(ctx, account, sb.ID); err != nil || !n.LiveUpdate || n.CredentialsUpdate || !n.IPv6 {
 		t.Fatalf("state = %+v, %v", n, err)
 	}
-	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "tok", true, true); err != nil {
+	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "tok", agents.SandboxNetworkBoot{Live: true, Credentials: true}); err != nil {
 		t.Fatal(err)
 	}
 	rev, st, err = s.UpdateSandboxNetwork(ctx, account, sb.ID, change)
@@ -145,7 +145,7 @@ func TestSandboxNetworkFlagsFollowTheirLease(t *testing.T) {
 	if _, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5)); err != nil || !found {
 		t.Fatalf("claim = %v, %v", found, err)
 	}
-	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "tok", true, true); err != nil {
+	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "tok", agents.SandboxNetworkBoot{Live: true, Credentials: true}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.MarkSandboxReady(ctx, sb.ID, "tok", "node-1", "inst-1"); err != nil {
@@ -167,7 +167,7 @@ func TestSandboxNetworkFlagsFollowTheirLease(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='pausing', lease_token='tok' WHERE id=$1`, sb.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "tok", false, false); err != nil {
+	if err := s.SetSandboxNetworkLive(ctx, sb.ID, "tok", agents.SandboxNetworkBoot{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.UpdateSandboxNetwork(ctx, account, sb.ID, agents.SandboxNetworkChange{EgressAllow: []string{"pypi.org"}}); !errors.Is(err, agents.ErrSandboxNetworkRefused) {

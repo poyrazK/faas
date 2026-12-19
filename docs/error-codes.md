@@ -2520,7 +2520,7 @@ See [Account and organization management](account.md#members-roles-and-invitatio
 
 ### `org_role_forbidden`
 
-HTTP 403 Forbidden · Application standards mutation forbidden; Approver not allowed; Insufficient role for this action
+HTTP 403 Forbidden · API key cannot act on this organization; Application standards mutation forbidden; Approver not allowed
 
 Ask a teammate the policy lets approve to approve this promotion, then promote with their approval.
 
@@ -4526,7 +4526,7 @@ Run postgres drill policy plan again and review the destination bindings before 
 
 HTTP 400 Bad Request · Invalid restore drill policy
 
-See [Managed PostgreSQL](postgres.md).
+See [Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md).
 
 ### `restore_drill_policy_inventory_incomplete`
 
@@ -4560,7 +4560,7 @@ HTTP 409 Conflict · Restore drill schedule review changed
 
 HTTP 409 Conflict · Restore drill schedule changed
 
-See [Managed PostgreSQL](postgres.md).
+See [Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md).
 
 ### `restore_drill_source_busy`
 
@@ -4570,13 +4570,13 @@ HTTP 409 Conflict · Restore drill already pending
 
 HTTP 400 Bad Request · Invalid restore drill verification receipt
 
-See [Managed PostgreSQL](postgres.md).
+See [Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md).
 
 ### `restore_drill_verification_receipt_target_mismatch`
 
 HTTP 400 Bad Request · Restore drill verification receipt target mismatch
 
-See [Managed PostgreSQL](postgres.md).
+See [Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md).
 
 ### `restore_plan_changed`
 

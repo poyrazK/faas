@@ -91,6 +91,9 @@ type authCreateOptions struct {
 	emailProvider, emailFrom, emailAPIKey string
 	redirectURLs                          []string
 	autoconfirm, noSignup, workflows      bool
+	// projectSlug and projectID place a new Auth app in a project
+	// (`--project`), so the project's full clones copy it.
+	projectSlug, projectID string
 }
 
 func cmdAuthCreate(args []string) int {
@@ -107,17 +110,18 @@ func cmdAuthCreate(args []string) int {
 	emailFrom := fs.String("email-from", "", "sender address, or a display name with the address in angle brackets")
 	emailKeyStdin := fs.Bool("email-api-key-stdin", false, "read the email provider API key from stdin (prompted on a terminal)")
 	workflows := fs.Bool("workflows", false, "let authorized users start workflows (mints an events:publish key sealed in the app)")
+	project := fs.String("project", "", "create the app in this project, so the project's environment clones copy it")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	opts := authCreateOptions{database: *database, scope: *scope, siteURL: *siteURL, autoconfirm: *autoconfirm, noSignup: *noSignup, workflows: *workflows}
+	opts := authCreateOptions{database: *database, scope: *scope, siteURL: *siteURL, autoconfirm: *autoconfirm, noSignup: *noSignup, workflows: *workflows, projectSlug: *project}
 	for _, value := range strings.Split(*redirects, ",") {
 		if value = strings.TrimSpace(value); value != "" {
 			opts.redirectURLs = append(opts.redirectURLs, value)
 		}
 	}
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || opts.database == "" || api.ValidateScope(opts.scope) != nil || !authRedirectURL(opts.siteURL) {
-		PrintUsage(os.Stderr, "usage: gregale auth create NAME --database DATABASE --site-url URL [--redirect-urls URLS] [--env SCOPE] [--autoconfirm] [--disable-signup] [--resume]", "auth")
+		PrintUsage(os.Stderr, "usage: gregale auth create NAME --database DATABASE --site-url URL [--project PROJECT] [--redirect-urls URLS] [--env SCOPE] [--autoconfirm] [--disable-signup] [--resume]", "auth")
 		return 1
 	}
 	if *emailProvider != "" || *emailFrom != "" || *emailKeyStdin {
@@ -145,6 +149,9 @@ func cmdAuthCreate(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
+	if opts.projectID, err = createProjectID(ctx, client, opts.projectSlug); err != nil {
+		return printErr("Could not resolve the project", err)
+	}
 	db, err := resolveManagedPostgresDatabase(ctx, client, opts.database)
 	if err != nil {
 		return printErr("Could not resolve PostgreSQL database", err)
@@ -173,11 +180,14 @@ func deployAuthApp(ctx context.Context, client *api.Client, slug, database strin
 	var err error
 	if resume {
 		app, err = client.GetApp(ctx, slug)
+		if err == nil {
+			err = resumedAppInProject(app, opts.projectSlug, opts.projectID)
+		}
 	} else {
 		requireAuthn := false
 		// managed_kind runs one Auth app per account outside the plan's
 		// deployed apps (ADR-20261206194000).
-		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: slug, Type: "app", RequireAuthn: &requireAuthn, ManagedKind: "auth"})
+		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: slug, Type: "app", RequireAuthn: &requireAuthn, ManagedKind: "auth", ProjectID: opts.projectID})
 	}
 	if err != nil {
 		return "", printErr("Could not create Auth app", err)
