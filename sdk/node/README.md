@@ -1334,7 +1334,7 @@ for a completion event and verifies the receipt. The worker cancels unfinished
 jobs when their parent stops. Requires sandbox access and a server supporting
 workflow-linked jobs.
 
-Pass [`sandboxTool({ repository, ref, commands })`](../../docs/code-workflows.md#let-a-node-agent-choose-a-sandbox-command)
+Pass [`sandboxTool({ repository, ref, commands })`](../../docs/code-workflows-agents.md#let-a-node-agent-choose-a-sandbox-command)
 to `defineAgent` to let a model choose from named commands. The loop checks
 arguments and approvals before launching jobs. Set `budget` to limit turns,
 tool calls, sandbox jobs, duration, reported tokens or estimated model spend.
@@ -1346,7 +1346,7 @@ helper to include bounded stdout and stderr, failure details and archive
 metadata. Logs are opt-in because tool results enter the workflow journal
 and may reach the model. Redaction matches exact strings.
 
-Use [`withWorkspace(wf, name, options, callback)`](../../docs/code-workflows.md#reuse-a-workspace-across-agent-turns)
+Use [`withWorkspace(wf, name, options, callback)`](../../docs/code-workflows-agents.md#reuse-a-workspace-across-agent-turns)
 to let a Node agent inspect, edit and retest one ephemeral checkout. Pass
 `workspace.listFiles()`, `readFile()`, `writeFile()`, `search()`, `exec()` or
 `diff()` to the agent as needed. Configure named commands for `exec()` and set
@@ -1354,7 +1354,7 @@ to let a Node agent inspect, edit and retest one ephemeral checkout. Pass
 The SDK requests closure on return or error. Forced stops rely on session
 expiry. File contents and tool output can appear in the journal and model input.
 
-For [persistent agent sessions](../../docs/code-workflows.md#continue-an-agent-across-workflow-runs),
+For [persistent agent sessions](../../docs/code-workflows-agent-sessions.md#continue-an-agent-across-workflow-runs),
 deploy `defineSessionAgent('repair', { app, workspace, agent })` on the named app.
 From a client, call `agentSessions({ app, agent: 'repair' }).create()`, keep
 the returned ID and use `session.send(message)`. Reconnect with
@@ -1362,7 +1362,7 @@ the returned ID and use `session.send(message)`. Reconnect with
 The latest successful snapshot and recent replies carry over. Use
 `session.close()` when finished. This requires the session API and agent access.
 
-For [live session updates and approvals](../../docs/code-workflows.md#stream-and-control-a-session-run),
+For [live session updates and approvals](../../docs/code-workflows-agent-sessions.md#stream-and-control-a-session-run),
 call `session.submit(message)` and iterate `session.stream(runId, { after })`.
 Persist the last handled event ID per run. Review pending tool input with
 `session.approval(approvalId)`, then call `approve` or `reject`. Stop work with
@@ -1371,7 +1371,7 @@ failure. Set `savePatch: true` on a workspace session workflow to retrieve a
 bounded Git patch with `session.patch(runId)`. The stream carries committed
 progress events and the final reply.
 
-To [stream assistant text](../../docs/code-workflows.md#stream-assistant-text) from
+To [stream assistant text](../../docs/code-workflows-agent-sessions.md#stream-assistant-text) from
 the OpenAI and Anthropic adapters, set `streamText: true` on `defineSessionAgent`.
 Clear the draft on `message.started`, append `event.data.text` on `message.delta`,
 and replace the draft on `message.completed`. The workflow needs a deploy write

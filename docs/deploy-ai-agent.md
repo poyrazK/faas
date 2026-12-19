@@ -88,7 +88,7 @@ For agent runs that take many minutes, wait for a person, or must not repeat
 a tool after a crash, run the agent in a workflow with `runAgent`
 (`run_agent` in Python): each model call and tool call is a durable step, and
 a tool can wait for approval. See
-[Run an AI agent](code-workflows.md#run-an-ai-agent). For research jobs or
+[Run an AI agent](code-workflows-agents.md#run-an-ai-agent). For research jobs or
 batches, start the work as a [job](jobs.md) and return its ID, then let the
 caller poll for the result or receive it by webhook. Scheduled
 agents run as [cron jobs](crons.md). Anything left running in the background
