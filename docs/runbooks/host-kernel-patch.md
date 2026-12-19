@@ -12,9 +12,14 @@ does that one compute node at a time without dropping guests:
    10 minutes). If the drain never empties, the node is re-activated on its
    old kernel and the play stops.
 4. Reboot, then require the target kernel, cgroup v2, every enabled `faas-*`
-   unit active and `vmmd base-adoption-check` passing. Any failure leaves the
-   node **drained** and stops the play before the next node.
-5. Re-activate the node if it was active before.
+   unit active (a oneshot passes when its last run succeeded) and
+   `vmmd base-adoption-check` passing. Any failure leaves the node
+   **drained** and stops the play before the next node.
+5. Re-activate the node if it was active before, then start
+   `faas-gatewayd-internal` and require it to stay active. It is left out of
+   step 4 because apid's mTLS node verifier admits only active nodes: on a
+   drained node its startup calls to apid fail with `tls: bad certificate`.
+   If it still does not start, the node is drained again and the play stops.
 
 ## Run it
 
@@ -64,3 +69,7 @@ re-activate it for you.
   7.0.0-1017.19~24.04.1, so the target release is `7.0.0-1017-gcp`.
   Firecracker already strips guest offloads (ADR-20261108170000), so this
   closes the host side.
+- 2026-12-19: OVH hosts (generic HWE kernel) moved to `7.0.0-44-generic`
+  (noble-security). The first run left bhs-2 drained because the unit check
+  required gatewayd-internal before re-activation and failed on the inactive
+  oneshot `faas-secrets-audit-reload`; both fixed in the play.

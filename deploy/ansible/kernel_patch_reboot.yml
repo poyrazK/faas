@@ -189,12 +189,24 @@
           changed_when: false
           failed_when: faas_kernel_cgroupfs.stdout | trim != 'cgroup2fs'
 
+        # gatewayd-internal is checked after activation instead: apid's mTLS
+        # node verifier (pkg/wire/pgverifier.go) admits only active nodes, so
+        # on a drained node its startup RPCs to apid fail with "bad
+        # certificate" and the unit exits until the node is active again.
+        # A oneshot unit is inactive once it has run; it passes when its last
+        # run succeeded.
         - name: Wait for every enabled faas unit to be active
           ansible.builtin.shell: |
             set -euo pipefail
             units=$(systemctl list-unit-files 'faas-*.service' --state=enabled --no-legend | awk '{print $1}')
             test -n "$units"
             for unit in $units; do
+              test "$unit" = faas-gatewayd-internal.service && continue
+              if test "$(systemctl show --property=Type --value "$unit")" = oneshot; then
+                test "$(systemctl show --property=Result --value "$unit")" = success || {
+                  echo "$unit last run did not succeed" >&2; exit 1; }
+                continue
+              fi
               systemctl is-active --quiet "$unit" || { echo "$unit not active" >&2; exit 1; }
             done
           args:
@@ -268,3 +280,56 @@
       changed_when: false
       failed_when: "'lifecycle=active' not in faas_kernel_node_after.stdout_lines"
       when: faas_kernel_was_active | bool
+
+    # Now that apid's node verifier admits the node again, gatewayd-internal
+    # can finish starting. systemd has usually given up on it by now (start
+    # limit), so clear that and start it again.
+    - name: Bring gatewayd-internal up on the re-activated node
+      when: faas_kernel_was_active | bool
+      block:
+        - name: Restart gatewayd-internal when it is not running
+          ansible.builtin.shell: |
+            set -euo pipefail
+            systemctl is-active --quiet faas-gatewayd-internal.service && exit 0
+            systemctl reset-failed faas-gatewayd-internal.service
+            systemctl restart faas-gatewayd-internal.service
+            echo restarted
+          args:
+            executable: /bin/bash
+          register: faas_kernel_gateway_restart
+          changed_when: "'restarted' in faas_kernel_gateway_restart.stdout"
+
+        - name: Wait for gatewayd-internal to stay active
+          ansible.builtin.command:
+            argv: [systemctl, is-active, faas-gatewayd-internal.service]
+          register: faas_kernel_gateway_active
+          changed_when: false
+          retries: 12
+          delay: 10
+          until: faas_kernel_gateway_active.rc == 0
+      rescue:
+        # An active node without its gateway would take placements it cannot
+        # route; put it back in maintenance before stopping the rollout.
+        - name: Drain the node again when gatewayd-internal does not start
+          ansible.builtin.command:
+            argv:
+              - /usr/local/bin/gregalectl
+              - compute-nodes
+              - drain
+              - --node
+              - "{{ faas_kernel_node }}"
+              - --reason
+              - kernel_patch_gateway_failed
+              - --break-glass-db
+              - --yes
+          changed_when: true
+
+        - name: Stop the rollout when gatewayd-internal does not start
+          ansible.builtin.fail:
+            msg: >-
+              {{ faas_kernel_node }} runs {{ faas_kernel_target_release }} but
+              faas-gatewayd-internal did not stay active after re-activation,
+              so the node was drained again. Check journalctl -u
+              faas-gatewayd-internal, then activate it by hand
+              (gregalectl compute-nodes activate --node {{ faas_kernel_node }}
+              --reason kernel_patch_reboot_done).
