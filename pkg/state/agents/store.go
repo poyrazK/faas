@@ -262,11 +262,12 @@ type WorkflowLink struct {
 
 // RunFilter narrows a run listing. Before pages backwards from a run.
 type RunFilter struct {
-	Agent    string
-	State    string
-	TenantID string
-	Before   *Run
-	Limit    int
+	AwaitingApproval bool
+	Agent            string
+	State            string
+	TenantID         string
+	Before           *Run
+	Limit            int
 }
 
 // Store reads and writes agents, agent_versions and agent_runs.
@@ -710,7 +711,8 @@ func (s *Store) Run(ctx context.Context, accountID, id string) (Run, error) {
 
 // Runs lists runs newest first.
 func (s *Store) Runs(ctx context.Context, accountID string, f RunFilter) ([]Run, error) {
-	params := sqlc.ListAgentRunsParams{AccountID: accountID, State: optText(f.State), TenantID: optText(f.TenantID), MaxRows: int32(f.Limit)}
+	params := sqlc.ListAgentRunsParams{AccountID: accountID, State: optText(f.State), TenantID: optText(f.TenantID),
+		AwaitingApproval: f.AwaitingApproval, MaxRows: int32(f.Limit)}
 	if f.Agent != "" {
 		agent, err := s.activeAgent(ctx, s.pool, accountID, f.Agent)
 		if errors.Is(err, ErrNotFound) {

@@ -18,6 +18,20 @@ func (s *PgStore) RuntimeAppValuesForDeployment(ctx context.Context, accountID, 
 	return runtimeAppValuesDB(ctx, s.pool, accountID, appID, deploymentID)
 }
 
+// ReadRuntimeAppConfigFingerprint reads the effective deployment inputs using
+// the caller's database transaction when one is supplied.
+func ReadRuntimeAppConfigFingerprint(ctx context.Context, db sqlc.DBTX, accountID, appID, deploymentID string) (string, error) {
+	if err := validateRuntimeAppEnvIDs(accountID, appID, deploymentID); err != nil {
+		return "", err
+	}
+	snapshot, err := runtimeAppValuesDB(ctx, db, accountID, appID, deploymentID)
+	if err != nil {
+		return "", err
+	}
+	fence, err := NewRuntimeAppConfigFence(snapshot)
+	return fence.Fingerprint, err
+}
+
 func runtimeAppValuesDB(ctx context.Context, db sqlc.DBTX, accountID, appID, deploymentID string) (RuntimeAppValuesSnapshot, error) {
 	row, err := sqlc.New().ReadRuntimeAppValuesForDeployment(ctx, db, sqlc.ReadRuntimeAppValuesForDeploymentParams{
 		AccountID: mustPgUUID(accountID), AppID: mustPgUUID(appID), DeploymentID: mustPgUUID(deploymentID),

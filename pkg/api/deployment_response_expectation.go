@@ -1,8 +1,10 @@
 package api
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 )
@@ -13,6 +15,31 @@ type DeploymentResponseEvidence struct {
 	HTTP2xx      bool   `json:"http_2xx"`
 	ContentCheck string `json:"content_check"`
 	Verified     bool   `json:"verified"`
+}
+
+// DeploymentResponseSHA256Evidence compares the exact complete response body.
+type DeploymentResponseSHA256Evidence struct {
+	DeploymentResponseEvidence
+	Code string `json:"code"`
+}
+
+// EvaluateDeploymentResponseSHA256 compares the raw UTF-8 body carried by the
+// response check. The caller validates the expected lowercase SHA-256.
+func EvaluateDeploymentResponseSHA256(result DeploymentResponseCheckResult, expected string) DeploymentResponseSHA256Evidence {
+	out := DeploymentResponseSHA256Evidence{
+		DeploymentResponseEvidence: DeploymentResponseEvidence{HTTP2xx: result.HTTPStatus >= 200 && result.HTTPStatus < 300},
+	}
+	switch {
+	case !out.HTTP2xx:
+		out.ContentCheck, out.Code = "not_checked", "http_status"
+	case result.BodyTruncated:
+		out.ContentCheck, out.Code = "unavailable", "body_truncated"
+	case fmt.Sprintf("%x", sha256.Sum256([]byte(result.Body))) != expected:
+		out.ContentCheck, out.Code = "failed", "body_mismatch"
+	default:
+		out.ContentCheck, out.Code, out.Verified = "passed", "matched", true
+	}
+	return out
 }
 
 // DeploymentResponseExpectation checks a whole JSON value. An omitted option

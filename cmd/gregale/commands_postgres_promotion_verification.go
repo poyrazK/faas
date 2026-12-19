@@ -120,7 +120,7 @@ func waitForPostgresPromotionVerification(ctx context.Context, wait bool, read f
 		return read(ctx)
 	}
 	const interval = 10 * time.Second
-	report, err := readPostgresBackupWithRetry(ctx, interval, read)
+	report, err := readPostgresOperationWithRetry(ctx, interval, read)
 	for err == nil && report.Status == api.PostgresPromotionVerificationPending {
 		delay := interval
 		if report.RetryAt != nil && report.RetryAt.After(report.CheckedAt) {
@@ -130,7 +130,7 @@ func waitForPostgresPromotionVerification(ctx context.Context, wait bool, read f
 			break
 		}
 		var next api.PostgresPromotionVerification
-		next, err = readPostgresBackupWithRetry(ctx, interval, read)
+		next, err = readPostgresOperationWithRetry(ctx, interval, read)
 		if err == nil {
 			report = next
 		}
