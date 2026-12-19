@@ -22759,8 +22759,8 @@ paths:
       summary: Mint a link to the tenant's hosted plan page.
       description: |
         The link is valid for 24 hours and lets whoever holds it change the
-        tenant's plan among the offered ones (ADR-20261219084814). The url is
-        empty when the tenant cannot change its plan.
+        tenant's plan among the offered ones. The url is empty when the
+        tenant cannot change its plan.
       responses:
         '200':
           description: The link, or an empty url.
@@ -126186,7 +126186,7 @@ components:
         ai_customer_daily_token_limit: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000000000, description: "AI tokens each customer on the plan may use per UTC day in every AI integration of the account. Applies at once to customers on the plan; a customer's own limit on an integration wins. On update, null clears it and a missing key keeps it." }
         ai_customer_daily_cost_limit_millicents: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000000, description: "AI cost in USD millicents each customer on the plan may use per UTC day in every AI integration of the account. Same rules as ai_customer_daily_token_limit." }
         ai_markup_basis_points: { type: [integer, 'null'], format: int64, minimum: 0, maximum: 100000, description: "AI gateway markup the rate card an assignment creates bills (USD request plans only). On update, null clears it and a missing key keeps it." }
-        self_serve_rank: { type: [integer, 'null'], minimum: 1, maximum: 20, description: "Offers the plan to tenants, who may pick it themselves (ADR-20261219084814); a higher rank is a bigger plan. Unique per account. A plan with a monthly fee or minimum needs prorate_monthly_fees. On update, null clears it and a missing key keeps it." }
+        self_serve_rank: { type: [integer, 'null'], minimum: 1, maximum: 20, description: "Offers the plan to tenants, who may pick it themselves; a higher rank is a bigger plan. Unique per account. A plan with a monthly fee or minimum needs prorate_monthly_fees. On update, null clears it and a missing key keeps it." }
 
     PlatformTenantPlanResponse:
       description: "One tenant plan."

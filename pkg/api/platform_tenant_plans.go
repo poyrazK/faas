@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"net/url"
 	"time"
 )
 
@@ -214,6 +215,41 @@ type PlatformTenantSelfPlanChangeRequest struct {
 type PlatformTenantUpgradeLinkResponse struct {
 	URL       string     `json:"url"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// PlatformTenantUpgradePageChangeRequest is the hosted page's plan change:
+// the link's token names the tenant.
+type PlatformTenantUpgradePageChangeRequest struct {
+	Token  string `json:"token"`
+	PlanID string `json:"plan_id"`
+}
+
+// GetPlatformTenantSelfPlan reads the tenant token's plan, any pending
+// change and the plans it may pick.
+func (c *Client) GetPlatformTenantSelfPlan(ctx context.Context) (PlatformTenantSelfPlanResponse, error) {
+	var out PlatformTenantSelfPlanResponse
+	return out, c.do(ctx, "GET", "/v1/platform-tenant-self/plan", nil, &out)
+}
+
+// ChangePlatformTenantSelfPlan moves the tenant token's tenant to an
+// offered plan.
+func (c *Client) ChangePlatformTenantSelfPlan(ctx context.Context, req PlatformTenantSelfPlanChangeRequest) (PlatformTenantSelfPlanChange, error) {
+	var out PlatformTenantSelfPlanChange
+	return out, c.do(ctx, "POST", "/v1/platform-tenant-self/plan-changes", req, &out)
+}
+
+// GetPlatformTenantUpgrade reads the plans an upgrade link's tenant may
+// pick; it needs no credential.
+func (c *Client) GetPlatformTenantUpgrade(ctx context.Context, token string) (PlatformTenantSelfPlanResponse, error) {
+	var out PlatformTenantSelfPlanResponse
+	return out, c.do(ctx, "GET", "/v1/platform-tenant-upgrade/plans?token="+url.QueryEscape(token), nil, &out)
+}
+
+// ChangePlatformTenantUpgrade moves an upgrade link's tenant to an offered
+// plan.
+func (c *Client) ChangePlatformTenantUpgrade(ctx context.Context, req PlatformTenantUpgradePageChangeRequest) (PlatformTenantSelfPlanChange, error) {
+	var out PlatformTenantSelfPlanChange
+	return out, c.do(ctx, "POST", "/v1/platform-tenant-upgrade/plan-changes", req, &out)
 }
 
 // MintPlatformTenantUpgradeLink mints a tenant's hosted upgrade page link.

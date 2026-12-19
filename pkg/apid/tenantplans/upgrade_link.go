@@ -223,16 +223,10 @@ func (s *Service) UpgradePlans(w http.ResponseWriter, r *http.Request) {
 	httpkit.WriteJSON(w, http.StatusOK, view.response(view.planNamer()))
 }
 
-// upgradeChangeRequest is the page's plan change.
-type upgradeChangeRequest struct {
-	Token  string `json:"token"`
-	PlanID string `json:"plan_id"`
-}
-
 // UpgradeChange answers the page's POST
 // /v1/platform-tenant-upgrade/plan-changes.
 func (s *Service) UpgradeChange(w http.ResponseWriter, r *http.Request) {
-	var req upgradeChangeRequest
+	var req api.PlatformTenantUpgradePageChangeRequest
 	if err := httpkit.DecodeJSON(r, &req); err != nil || req.PlanID == "" {
 		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad request", "send the token and a plan_id"))
 		return
