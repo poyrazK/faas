@@ -29,6 +29,7 @@ export type { ActiveProductionRollout } from './models/ActiveProductionRollout.j
 export type { ActivityActorResponse } from './models/ActivityActorResponse.js';
 export type { ActivityResourceResponse } from './models/ActivityResourceResponse.js';
 export type { AddOrgOwnerRequest } from './models/AddOrgOwnerRequest.js';
+export type { AddProjectAppRequest } from './models/AddProjectAppRequest.js';
 export type { AdvanceCanaryRequest } from './models/AdvanceCanaryRequest.js';
 export type { AdvanceStoredWorkflowLiveSuiteRequest } from './models/AdvanceStoredWorkflowLiveSuiteRequest.js';
 export type { AfterRestoreHook } from './models/AfterRestoreHook.js';
@@ -1072,6 +1073,7 @@ export type { ObjectDownloadPlanRequest } from './models/ObjectDownloadPlanReque
 export type { ObjectDownloadResumeRange } from './models/ObjectDownloadResumeRange.js';
 export type { ObjectDownloadSignedPart } from './models/ObjectDownloadSignedPart.js';
 export type { ObjectEncryption } from './models/ObjectEncryption.js';
+export type { ObjectHTTPMetadata } from './models/ObjectHTTPMetadata.js';
 export type { ObjectMultipartCompletedPart } from './models/ObjectMultipartCompletedPart.js';
 export type { ObjectMultipartDownloadChecksum } from './models/ObjectMultipartDownloadChecksum.js';
 export type { ObjectMultipartDownloadPart } from './models/ObjectMultipartDownloadPart.js';

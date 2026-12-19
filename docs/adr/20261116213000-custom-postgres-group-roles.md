@@ -145,11 +145,12 @@ Every create, grant, revoke and delete writes an audit event.
 
 Neon branches and restores copy the role catalog, so a copy keeps the
 roles and their table grants, marked with the source's scope. The control
-plane does not copy the declaration yet: the customer declares the roles
-again on the new database, and the apply adopts the copies (a role marked as
-another scope's custom role is re-marked; any other existing role of that
-name is refused). Copying declarations with environment clones, PR previews
-and restores is a follow-up.
+plane copies the declaration to restores, branches, PR previews and
+rehearsal copies (amendment 3), and the apply adopts the copied roles (a role
+marked as another scope's custom role is re-marked; any other existing role
+of that name is refused). On an environment clone the customer still
+declares the roles again; copying declarations with environment clones is a
+follow-up.
 
 ## Consequences
 
@@ -270,3 +271,61 @@ gregale postgres roles grant  windmill-db windmill_admin --to read_write --defau
 - `PUT` without `default_for` keeps the role's current defaults that are
   still granted, so an older CLI's `grant`/`revoke` never clears them.
   Revoking an access mode removes it from `default_for`.
+
+## Amendment 3 (2026-12-19): copies keep the declaration
+
+A restore copied the roles but not their declaration, so a copy's new logins
+got no custom-role grants and no default role. Windmill on a database restored
+with `restore --switch`, or rolled back with its database, lost row-level
+security bypass on its own connection until the customer declared every role
+again. The copies a database switch rehearses an app against, branches and PR
+preview copies had the same gap.
+
+- A new `managed_postgres_databases` row with a restore source and no
+  environment clone operation receives its source's declarations that are not
+  `deleting`, as `pending` rows at revision 1, in the inserting transaction.
+  An `AFTER INSERT` trigger does it, so every insert path is covered,
+  including N-1 apid (release N runs beside N-1). The copy belongs to the
+  caller's account and the source's organization, so the source is matched by
+  organization: another member's restore of an org database inherits too. The
+  function pins `search_path` like the other catalog triggers.
+- The copy takes the declaration as it stands when the copy is created. A
+  role declared after the restore point is created on the copy; one the copy
+  carried over that is no longer declared stays, marked for the source's
+  scope, as before.
+- The provider adopts the roles the copy carried over (the existing
+  re-marking rule) when the copy's declaration is applied. The login paths
+  grant only roles marked for the copy, so credential issue on a ready copy
+  applies its inherited declarations first, while every unsettled row is an
+  untried inheritance (no attempt yet, and due). It uses the sweep's apply,
+  so a failure records the same code and backoff, and the credential is then
+  issued as before; once a row has been tried, it is the sweep's alone and
+  credential issue no longer waits on it. A sweep that finds the copy not yet
+  ready defers it without counting an attempt, so a copy that provisions for
+  several sweeps is still adopted at its first credential. Binding issue,
+  reserved-credential preparation, local logins and `restore --switch`
+  cutover credentials all take this path. (A migration rehearsal's database
+  is empty, not a copy, so it inherits nothing.) The adopt call is bounded to a
+  quarter of the provider timeout (at least a second), so it and the
+  credential call that follows fit the binding lease. The custom-role sweep
+  applies any copy no credential reached.
+- The sweep reads databases without the customer view, so restore drill and
+  rehearsal copies settle. Before, the sweep's lookup refused them and their
+  rows would have stayed due on every sweep.
+- Only a database that is or may become ready (`provisioning`, `ready`,
+  `updating`) has due rows. A failed one is due again once its own retry makes
+  it provisioning; a deleting or deleted one's rows stay until its row goes
+  (the foreign key cascades).
+- A database whose backend cannot apply custom roles has its rows moved back
+  six hours, and one whose backend cannot be resolved (a fingerprint
+  rotating) by the usual backoff, so neither holds the head of the sweep's
+  queue.
+- Inheritance never crosses a plan boundary, so the plan gate (Hobby and
+  above, checked when a declaration changes) is not checked again. A copy has
+  its source's organization, which owns and is billed for org databases, and
+  a personal copy belongs to the source's account. A copy keeping its
+  source's roles is the same rule a database follows after its owner's plan
+  changes: existing declarations stay, and changing them needs the plan.
+- Environment clone targets get none: the clone registry classifies this table
+  as `configuration` shared at the account, and the role API does not serve
+  clone databases. Copying with environment clones stays a follow-up.

@@ -33,7 +33,8 @@
 //                     completion tokens), the output ceiling it was sent and
 //                     the SHA-256 of the Authorization it received
 //                     (a json_schema response_format answers the prompt's
-//                     page title and first heading as JSON instead)
+//                     page title, first heading and first line of page
+//                     text as JSON instead)
 //   POST /v1/embeddings  OpenAI-compatible embeddings stand-in for the Data
 //                     API search journey: each input's vector (of the
 //                     requested dimensions, default 1536) counts its
@@ -274,8 +275,8 @@ function fakeEmbeddings(req, res) {
 
 // chatContent is the stand-in's answer: "pong", or for a json_schema
 // response_format (sandbox browser extract, ADR-20261210083758) the page
-// title and first heading read from the prompt, so a journey sees the page
-// reached the model.
+// title, first heading and first line of page text read from the prompt, so
+// a journey sees the page reached the model.
 function chatContent(body) {
   if (!body.response_format || body.response_format.type !== "json_schema") return "pong";
   const user = [...(body.messages || [])]
@@ -283,8 +284,10 @@ function chatContent(body) {
     .find((m) => m.role === "user" && typeof m.content === "string" && m.content.includes("<page>"));
   const text = user ? user.content : "";
   const title = (text.match(/^Page title: (.*)$/m) || [])[1] || "";
-  const heading = (text.slice(text.indexOf("<page>")).match(/^#+ (.*)$/m) || [])[1] || "";
-  return JSON.stringify({ title, heading });
+  const block = text.slice(text.lastIndexOf("<page>") + "<page>".length, text.lastIndexOf("</page>"));
+  const heading = (block.match(/^#+ (.*)$/m) || [])[1] || "";
+  const first = block.split("\n").map((l) => l.trim()).find((l) => l) || "";
+  return JSON.stringify({ title, heading, text: first });
 }
 
 function fakeChatCompletion(req, res) {
