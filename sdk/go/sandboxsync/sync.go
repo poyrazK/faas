@@ -189,7 +189,9 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 		return Result{}, fmt.Errorf("read the local directory: %w", err)
 	}
 	s := &session{c: c, id: sandboxID}
-	remoteEntries, err := s.manifest(ctx, rel, matcher.Patterns())
+	// The scan's matcher holds the nested .gitignore patterns too.
+	matcher = scanned.Matcher
+	remoteEntries, err := s.manifest(ctx, rel, matcher)
 	if err != nil {
 		return Result{}, fmt.Errorf("read the sandbox directory: %w", err)
 	}
@@ -231,8 +233,10 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 			return res, err
 		}
 		if !pulled.Applied {
+			// The pull applied to the local tree: Apply's "local" is the
+			// sandbox's version and its "remote" is what the tree holds.
 			for _, cf := range pulled.Conflicts {
-				res.Conflicts = append(res.Conflicts, Conflict(cf))
+				res.Conflicts = append(res.Conflicts, Conflict{Path: cf.Path, Local: cf.Remote, Remote: cf.Local, Base: cf.Base})
 			}
 			return res, nil
 		}
@@ -497,9 +501,11 @@ func (c *Client) send(ctx context.Context, method, p string, q url.Values, beare
 }
 
 // manifest reads the sandbox directory's manifest; a directory that does
-// not exist yet is empty.
-func (s *session) manifest(ctx context.Context, rel string, patterns []string) ([]wsync.Entry, error) {
-	req, err := json.Marshal(map[string]any{"path": rel, "ignore": patterns})
+// not exist yet is empty. An entry the local side would skip (.git,
+// staging, ignored) or could not hold is dropped, so a pull never writes
+// there whatever the sandbox lists.
+func (s *session) manifest(ctx context.Context, rel string, matcher *wsync.Matcher) ([]wsync.Entry, error) {
+	req, err := json.Marshal(map[string]any{"path": rel, "ignore": matcher.Patterns()})
 	if err != nil {
 		return nil, err
 	}
@@ -535,7 +541,9 @@ func (s *session) manifest(ctx context.Context, rel string, patterns []string) (
 		if len(entries) >= MaxEntries {
 			return nil, fmt.Errorf("the sandbox directory holds more than %d files", MaxEntries)
 		}
-		entries = append(entries, l.Entry)
+		if wsync.SyncableRemoteEntry(l.Entry, matcher) {
+			entries = append(entries, l.Entry)
+		}
 	}
 	if err := sc.Err(); err != nil {
 		return nil, err

@@ -234,18 +234,40 @@ const ChunkStoreDir = StagingPrefix + "chunks"
 type ChunkStore struct {
 	root *os.Root
 	dir  string
+	// MkdirAll makes the store's directory, owned as the receiver's files
+	// are, when the first chunk arrives; nil makes it 0700 as the caller.
+	MkdirAll func(root *os.Root, name string) error
 }
 
-// OpenChunkStore opens (making it when missing) the store at dir in root.
+// OpenChunkStore opens the store at dir in root. Its directory is made only
+// when a chunk is stored, and removed once its last chunk is, so a sync
+// that sends no chunks leaves nothing behind.
 func OpenChunkStore(root *os.Root, dir string) (*ChunkStore, error) {
 	if err := refuseLinks(root, dir); err != nil {
 		return nil, err
 	}
-	if err := root.MkdirAll(dir, 0o700); err != nil {
-		return nil, applyErr(ApplyCodeFilesystem, "make the chunk store: %v", err)
-	}
 	return &ChunkStore{root: root, dir: dir}, nil
 }
+
+// ensureDir makes the store's directory when it is missing.
+func (s *ChunkStore) ensureDir() error {
+	if err := refuseLinks(s.root, s.dir); err != nil {
+		return err
+	}
+	if info, err := s.root.Lstat(s.dir); err == nil && info.IsDir() {
+		return nil
+	}
+	if s.MkdirAll != nil {
+		return s.MkdirAll(s.root, s.dir)
+	}
+	if err := s.root.MkdirAll(s.dir, 0o700); err != nil {
+		return applyErr(ApplyCodeFilesystem, "make the chunk store: %v", err)
+	}
+	return nil
+}
+
+// removeIfEmpty drops the store's directory once it holds no chunk.
+func (s *ChunkStore) removeIfEmpty() { _ = s.root.Remove(s.dir) }
 
 func (s *ChunkStore) name(hash string) string { return path.Join(s.dir, hash) }
 
@@ -262,6 +284,9 @@ func (s *ChunkStore) Put(hash string, data []byte) error {
 	}
 	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != hash {
 		return applyErr(ApplyCodeHash, "a chunk did not arrive as sent; send it again")
+	}
+	if err := s.ensureDir(); err != nil {
+		return err
 	}
 	tmp := s.name(hash + ".part")
 	if err := s.root.WriteFile(tmp, data, 0o600); err != nil {
@@ -296,6 +321,7 @@ func (s *ChunkStore) Remove(hashes []string) {
 			_ = s.root.Remove(s.name(h))
 		}
 	}
+	s.removeIfEmpty()
 }
 
 // Prune drops chunks (and half-written ones) older than maxAge and returns
@@ -316,6 +342,9 @@ func (s *ChunkStore) Prune(maxAge time.Duration, now time.Time) int64 {
 			continue
 		}
 		total += info.Size()
+	}
+	if total == 0 {
+		s.removeIfEmpty()
 	}
 	return total
 }

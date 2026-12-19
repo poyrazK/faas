@@ -23,6 +23,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/workspacearchive"
+	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
 // An image can declare the name of one top-level workspace directory for
@@ -103,6 +104,11 @@ func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxpro
 				return fs.SkipDir
 			}
 			return nil
+		}
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), wsync.StagingPrefix) {
+			// A workspace sync's staging directory or chunk store: transient
+			// state, not workspace content (ADR-20261218140941).
+			return fs.SkipDir
 		}
 		size, archived, err := s.archiveEntry(root, tw, rel, name, entry)
 		if archived {

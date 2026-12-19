@@ -112,6 +112,13 @@ func (s *sandboxServer) fileApply(ctx context.Context, req sandboxproto.Request,
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
+	store, err := s.openChunkStore(root)
+	if err != nil {
+		// Read the upload to its end, so the call finishes with this error
+		// rather than leaving the host blocked writing to nobody.
+		_, _ = call.ReadUpload(io.Discard, sandboxproto.MaxArchiveBytes)
+		return nil, syncApplyError(rel, err)
+	}
 	pr, pw := io.Pipe()
 	uploaded := make(chan error, 1)
 	go func() {
@@ -119,10 +126,6 @@ func (s *sandboxServer) fileApply(ctx context.Context, req sandboxproto.Request,
 		_ = pw.CloseWithError(err)
 		uploaded <- err
 	}()
-	store, err := wsync.OpenChunkStore(root, wsync.ChunkStoreDir)
-	if err != nil {
-		return nil, syncApplyError(rel, err)
-	}
 	var used []string
 	res, err := wsync.Apply(ctx, root, rel, pr, wsync.ApplyOptions{
 		Chunks: s.chunkSource(root, store),
@@ -152,6 +155,18 @@ func (s *sandboxServer) fileApply(ctx context.Context, req sandboxproto.Request,
 		store.Remove(used)
 	}
 	return res, nil
+}
+
+// openChunkStore opens the workspace's chunk store, whose directory (made
+// with the first chunk) belongs to the session's user like the files a
+// sync writes, so the user can remove it.
+func (s *sandboxServer) openChunkStore(root *os.Root) (*wsync.ChunkStore, error) {
+	store, err := wsync.OpenChunkStore(root, wsync.ChunkStoreDir)
+	if err != nil {
+		return nil, err
+	}
+	store.MkdirAll = s.mkdirAll
+	return store, nil
 }
 
 // chunkSource finds a chunk in the store, then in indexed workspace files.
@@ -190,7 +205,7 @@ func (s *sandboxServer) chunksMissing(req sandboxproto.Request, call *sandboxpro
 			return nil, fileError(src, err)
 		}
 	}
-	store, err := wsync.OpenChunkStore(root, wsync.ChunkStoreDir)
+	store, err := s.openChunkStore(root)
 	if err != nil {
 		return nil, syncApplyError(rel, err)
 	}
@@ -216,8 +231,9 @@ func (s *sandboxServer) chunksPut(req sandboxproto.Request, call *sandboxproto.C
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	store, err := wsync.OpenChunkStore(root, wsync.ChunkStoreDir)
+	store, err := s.openChunkStore(root)
 	if err != nil {
+		_, _ = call.ReadUpload(io.Discard, sandboxproto.MaxArchiveBytes)
 		return nil, syncApplyError(rel, err)
 	}
 	total := store.Prune(sandboxChunkMaxAge, s.now())
@@ -269,7 +285,7 @@ func (s *sandboxServer) chunksGet(req sandboxproto.Request, call *sandboxproto.C
 	if len(hashes) > sandboxproto.MaxChunksPerPut {
 		return nil, sandboxError(sandboxproto.CodeTooLarge, "ask for at most %d chunks at once", sandboxproto.MaxChunksPerPut)
 	}
-	store, err := wsync.OpenChunkStore(root, wsync.ChunkStoreDir)
+	store, err := s.openChunkStore(root)
 	if err != nil {
 		return nil, syncApplyError(rel, err)
 	}

@@ -82,10 +82,30 @@ func ValidHash(h string) bool {
 }
 
 // ValidPath reports whether p is a clean, slash-separated, relative path
-// that stays inside the sync root.
+// that stays inside the sync root. Line breaks are refused: a fetch names
+// its paths one per line, so a name holding one could never be fetched.
 func ValidPath(p string) bool {
-	return p != "" && p != "." && fs.ValidPath(p) && !strings.Contains(p, "\\") && !strings.ContainsRune(p, 0)
+	return p != "" && p != "." && fs.ValidPath(p) && !strings.ContainsAny(p, "\\\x00\n\r")
 }
+
+// SyncableRemoteEntry reports whether an entry the other side's manifest
+// lists may be planned on: a valid path the matcher keeps (never .git or a
+// staging name), naming a file or link with a valid hash. A side that does
+// not trust the other drops the rest, so a pull cannot write a path its own
+// scan would never list, such as .git/hooks.
+func SyncableRemoteEntry(e Entry, m *Matcher) bool {
+	if !ValidPath(e.Path) || !ValidHash(e.Hash) || (e.Type != TypeFile && e.Type != TypeSymlink) {
+		return false
+	}
+	if m == nil {
+		m = &Matcher{}
+	}
+	return !m.Ignored(e.Path, false)
+}
+
+// syncableName reports whether a scan may list a directory entry's name:
+// one ValidPath would refuse (a line break) is skipped on both sides.
+func syncableName(name string) bool { return !strings.ContainsAny(name, "\n\r") }
 
 // HashLink is a link entry's hash.
 func HashLink(target string) string {
@@ -166,6 +186,10 @@ type ScanResult struct {
 	// IgnoreFiles are the .gitignore files found, root-relative, when the
 	// scan read them.
 	IgnoreFiles []string
+	// Matcher is the options' matcher with the .gitignore files found added
+	// when the scan read them (the options' own matcher is left unchanged);
+	// otherwise the options' matcher.
+	Matcher *Matcher
 }
 
 // ScanOptions configure Scan.
@@ -192,6 +216,13 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 	if m == nil {
 		m = &Matcher{}
 	}
+	if opts.ReadIgnoreFiles {
+		// The walk adds nested .gitignore patterns: add them to a copy, so a
+		// caller's matcher neither grows with each scan nor changes under
+		// another goroutine reading it.
+		m = m.clone()
+	}
+	res.Matcher = m
 	var files []pendingHash
 	walkErr := fs.WalkDir(root.FS(), dir, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -207,7 +238,7 @@ func Scan(ctx context.Context, root *os.Root, dir string, opts ScanOptions) (Sca
 		if dir == "." {
 			rel = name
 		}
-		if m.IgnoredEntry(rel, d.IsDir()) {
+		if m.IgnoredEntry(rel, d.IsDir()) || !syncableName(d.Name()) {
 			if d.IsDir() {
 				return fs.SkipDir
 			}

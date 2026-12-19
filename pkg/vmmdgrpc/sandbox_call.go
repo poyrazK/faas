@@ -104,11 +104,16 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 	return relayFromGuest(ctx, stream, guest)
 }
 
-// admitPassive refuses a passive call to a VM that is frozen or being
-// paused or handed off, rather than waking it.
+// admitPassive refuses a passive call to a VM that is frozen, quiet-paused
+// (ADR-1151), or being paused or handed off, rather than waking it: a dial
+// to a quiet-paused guest would stall on its vsock until something else
+// resumed it, so the caller is told to retry instead.
 func (s *Server) admitPassive(ctx context.Context, instance string) error {
 	if act := s.sandboxActivityFor(instance); act != nil && !act.acceptsPassive() {
 		return status.Error(codes.Unavailable, "the sandbox is pausing; a passive watch does not resume it")
+	}
+	if q, ok := s.vmm.(quietReporter); ok && q.QuietPauseReport(instance).Paused {
+		return status.Error(codes.Unavailable, "the sandbox is paused while idle; a passive watch does not resume it")
 	}
 	if err := s.refuseFrozen(ctx, instance); err != nil {
 		return status.Error(codes.Unavailable, "the sandbox is frozen; a passive watch does not thaw it")

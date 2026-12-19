@@ -59,9 +59,9 @@ class SyncResult:
     left_remote: List[str] = field(default_factory=list)
 
 
-def _remote_manifest(conn: Connection, rel: str, patterns: List[str]) -> List[wsync.Entry]:
+def _remote_manifest(conn: Connection, rel: str, matcher: wsync.Matcher) -> List[wsync.Entry]:
     try:
-        res = conn.call("POST", "/files:manifest", json_body={"path": rel, "ignore": patterns}, accept="application/x-ndjson")
+        res = conn.call("POST", "/files:manifest", json_body={"path": rel, "ignore": matcher.patterns}, accept="application/x-ndjson")
     except NotFoundException as err:
         if "sandbox_entry_not_found" in str(err):
             return []
@@ -79,7 +79,9 @@ def _remote_manifest(conn: Connection, rel: str, patterns: List[str]) -> List[ws
         if "end" in d:
             ended = True
             continue
-        entries.append(wsync.Entry.from_json(d))
+        e = wsync.Entry.from_json(d)
+        if wsync.syncable_remote_entry(e, matcher):
+            entries.append(e)
     if not ended:
         raise ValueError("the sandbox manifest was cut short; sync again")
     return entries
@@ -101,7 +103,7 @@ def sync_workspace(
     local = os.path.abspath(local_dir)
     matcher = wsync.Matcher(wsync.root_ignore(local))
     scanned, _ = wsync.scan(local, matcher, max_entries=SYNC_MAX_ENTRIES)
-    remote_entries = _remote_manifest(conn, rel, matcher.patterns)
+    remote_entries = _remote_manifest(conn, rel, matcher)
     state_file = wsync.base_path(state_dir or os.path.join(wsync.user_cache_dir(), "gregale", "sync"), conn.sandbox_id, local, rel)
     base, git_head = wsync.load_base(state_file, conn.sandbox_id, local, rel)
     local_idx = wsync.new_index(scanned)

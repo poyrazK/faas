@@ -126,8 +126,9 @@ def valid_version(v: str) -> bool:
 
 
 def valid_path(p: str) -> bool:
-    """A clean, slash-separated, relative path inside the sync root."""
-    if p in ("", ".") or "\\" in p or "\0" in p:
+    """A clean, slash-separated, relative path inside the sync root. Line
+    breaks are refused: a fetch names its paths one per line."""
+    if p in ("", ".") or any(c in p for c in "\\\0\n\r"):
         return False
     return all(s not in ("", ".", "..") for s in p.split("/"))
 
@@ -430,6 +431,18 @@ def _hash_file(path: str) -> str:
     return h.hexdigest()
 
 
+def syncable_remote_entry(e: "Entry", matcher: "Matcher") -> bool:
+    """Whether an entry the sandbox's manifest lists may be planned on: a valid
+    path the matcher keeps (never .git or a staging name), naming a file or
+    link with a valid hash. The sandbox is not trusted to have applied the
+    patterns, so a pull never writes a path a local scan would skip."""
+    if not isinstance(e.path, str) or not isinstance(e.hash, str):
+        return False
+    if not valid_path(e.path) or not valid_hash(e.hash) or e.type not in ("file", "symlink"):
+        return False
+    return not matcher.ignored(e.path, False)
+
+
 def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0) -> Tuple[List[Entry], int]:
     """The manifest of root: every file and link the matcher keeps, links not
     followed, sorted by path. Each directory's .gitignore joins the matcher as
@@ -449,7 +462,8 @@ def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0) 
         for it in items:
             r = it.name if rel == "" else f"{rel}/{it.name}"
             is_dir = it.is_dir(follow_symlinks=False)
-            if matcher.ignored_entry(r, is_dir):
+            # A name with a line break could never be fetched: both sides skip it.
+            if matcher.ignored_entry(r, is_dir) or "\n" in it.name or "\r" in it.name:
                 continue
             if is_dir:
                 try:

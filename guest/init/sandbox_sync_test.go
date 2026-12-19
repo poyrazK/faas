@@ -5,8 +5,10 @@ package main
 // nothing it replaces changed, never through a link or into template state.
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -343,5 +345,66 @@ func TestSandboxSyncChunks(t *testing.T) {
 	}
 	if got := f.call(t, bigApply, &stream, nil); got.code() != sandboxproto.CodeMissingChunks {
 		t.Fatalf("apply with unknown chunks: %v", got.err)
+	}
+}
+
+// adr: 20261218140941 — a push whose chunk store cannot be opened fails
+// with that error and ends (the upload is read, nothing hangs); a push that
+// sends no chunks leaves no store behind; workspace archives skip a sync's
+// staging and chunk store.
+func TestSandboxSyncChunkStoreState(t *testing.T) {
+	f := newSandboxFixture(t)
+	store := filepath.Join(f.workspace, wsync.ChunkStoreDir)
+	if err := os.WriteFile(store, []byte("in the way"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, stream := localPush(t, map[string]string{"a.txt": "a"}, wsync.Index{}, wsync.Index{})
+	if got := f.call(t, applyReq("app"), bytes.NewReader(stream), nil); got.code() != sandboxproto.CodeNotADirectory {
+		t.Fatalf("apply with the store blocked = %v", got.err)
+	}
+	// The call ended cleanly: the next one runs.
+	if err := os.Remove(store); err != nil {
+		t.Fatal(err)
+	}
+	var res wsync.ApplyResult
+	f.call(t, applyReq("app"), bytes.NewReader(stream), nil).decode(t, &res)
+	if !res.Applied || res.Written != 1 {
+		t.Fatalf("apply = %+v", res)
+	}
+	if _, err := os.Lstat(store); !os.IsNotExist(err) {
+		t.Fatal("a push without chunks left a chunk store")
+	}
+
+	// An archive of the workspace leaves out sync state.
+	for _, name := range []string{wsync.ChunkStoreDir + "/abc", wsync.StagingPrefix + "123/0"} {
+		p := filepath.Join(f.workspace, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("state"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := f.call(t, sandboxproto.Request{Op: sandboxproto.OpArchiveCreate, Path: ".", MaxBytes: 1 << 20}, nil, nil)
+	var archived sandboxproto.ArchiveResult
+	got.decode(t, &archived)
+	gz, err := gzip.NewReader(&got.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gz)
+	sawApp := false
+	for {
+		hdr, err := tr.Next()
+		if err != nil {
+			break
+		}
+		if strings.Contains(hdr.Name, wsync.StagingPrefix) {
+			t.Errorf("the archive holds %s", hdr.Name)
+		}
+		sawApp = sawApp || strings.Contains(hdr.Name, "app/a.txt")
+	}
+	if !sawApp {
+		t.Fatal("the archive lost app/a.txt")
 	}
 }

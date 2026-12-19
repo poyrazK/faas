@@ -46,6 +46,12 @@ type syncSandbox struct {
 	// must be passive.
 	manifests   atomic.Int32
 	watchEvents chan string
+	// extraManifest are lines a tampered guest adds to every manifest;
+	// onFetch runs before a fetch is answered; failSyncs fails that many
+	// pushes before applying them.
+	extraManifest []api.SandboxManifestLine
+	onFetch       func()
+	failSyncs     int
 }
 
 func (s *syncSandbox) chunkSource(store *wsync.ChunkStore) wsync.ChunkSource {
@@ -173,11 +179,17 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 		for _, e := range res.Entries {
 			_ = enc.Encode(api.SandboxManifestLine{Path: e.Path, Type: e.Type, Mode: e.Mode, Size: e.Size, Hash: e.Hash})
 		}
+		for _, l := range s.extraManifest {
+			_ = enc.Encode(l)
+		}
 		_ = enc.Encode(api.SandboxManifestLine{End: &api.SandboxManifestEnd{Entries: len(res.Entries), Bytes: res.Bytes}})
 	case r.Method == http.MethodPost && r.URL.Path == commandSandbox+"/files:fetch":
 		s.fetches++
 		data, _ := io.ReadAll(r.Body)
 		paths := strings.Fields(string(data))
+		if s.onFetch != nil {
+			s.onFetch()
+		}
 		w.Header().Set("Content-Type", "application/gzip")
 		opts := wsync.FetchOptions{MaxBytes: 1 << 30}
 		if r.URL.Query().Get("chunked") == "true" {
@@ -190,6 +202,13 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 		}
 	case r.Method == http.MethodPost && r.URL.Path == commandSandbox+"/files:sync":
 		s.pushes++
+		if s.failSyncs > 0 {
+			s.failSyncs--
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(api.NewProblem(http.StatusBadRequest, "sandbox_invalid_request", "Bad request", "the push was cut off"))
+			return
+		}
 		res, err := wsync.Apply(r.Context(), s.root, r.URL.Query().Get("path"), r.Body,
 			wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: 100, MaxBytes: 1 << 30,
 				Chunks: s.chunkSource(s.store())})
@@ -619,7 +638,10 @@ func TestSandboxSessionSyncWatch(t *testing.T) {
 // sandbox fetch origin's commit and sends only local changes; local
 // commits follow as a bundle, so the sandbox's HEAD, branch and status
 // match the local repository's.
-func TestSandboxSessionSyncGitFastPath(t *testing.T) {
+// gitSyncRepos makes an origin with one commit and a local clone holding a
+// committed change, an untracked file and an ignored one.
+func gitSyncRepos(t *testing.T) (string, func(dir string, args ...string) string) {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
@@ -656,7 +678,11 @@ func TestSandboxSessionSyncGitFastPath(t *testing.T) {
 	writeFiles(t, local, map[string]string{"a.txt": "a2"})
 	git(local, "commit", "-qam", "local change")
 	writeFiles(t, local, map[string]string{"u.txt": "untracked", "debug.log": "ignored"})
+	return local, git
+}
 
+func TestSandboxSessionSyncGitFastPath(t *testing.T) {
+	local, git := gitSyncRepos(t)
 	remote := t.TempDir()
 	root, err := os.OpenRoot(remote)
 	if err != nil {
@@ -715,5 +741,110 @@ func TestSandboxSessionSyncGitFastPath(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(filepath.Join(app, "b.txt")); string(got) != "b2" {
 		t.Fatalf("b.txt = %q", got)
+	}
+}
+
+// A sync stopped after the git fast path (here, by a failed push) keeps the
+// fetched commit as its base: the rerun sends the local changes instead of
+// reporting each as added on both sides.
+func TestSandboxSessionSyncGitFastPathKeepsBaseOnFailure(t *testing.T) {
+	local, _ := gitSyncRepos(t)
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	sb := &syncSandbox{t: t, root: root, failSyncs: 1}
+	stdout, stderr := commandSandboxCLI(t, sb.handle)
+	sync := func() int {
+		stdout.Reset()
+		stderr.Reset()
+		return main.Run([]string{"sandbox", "session", "sync", commandSandboxID, local, "--to", "/workspace/app"})
+	}
+	if code := sync(); code == 0 {
+		t.Fatalf("a sync whose push failed exited 0: %s", stdout)
+	}
+	if code := sync(); code != 0 || !strings.Contains(stdout.String(), "To the sandbox: 2 written") {
+		t.Fatalf("rerun exited %d: %s %s", code, stdout, stderr)
+	}
+	if got, _ := root.ReadFile("app/a.txt"); string(got) != "a2" {
+		t.Fatalf("a.txt = %q", got)
+	}
+}
+
+// A pull never writes what a tampered sandbox's manifest names outside
+// what the local side would list: .git, staging names, ignored paths.
+func TestSandboxSessionSyncDropsUntrustedManifestEntries(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	local, remote := t.TempDir(), t.TempDir()
+	writeFiles(t, local, map[string]string{".gitignore": "*.log\n"})
+	writeFiles(t, remote, map[string]string{"app/real.txt": "real", "app/.gitignore": "*.log\n"})
+	root, err := os.OpenRoot(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	hash := strings.Repeat("ab", 32)
+	sb := &syncSandbox{t: t, root: root, extraManifest: []api.SandboxManifestLine{
+		{Path: ".git/hooks/post-checkout", Type: wsync.TypeFile, Mode: 0o755, Size: 4, Hash: hash},
+		{Path: wsync.StagingPrefix + "chunks/x", Type: wsync.TypeFile, Mode: 0o644, Size: 4, Hash: hash},
+		{Path: "debug.log", Type: wsync.TypeFile, Mode: 0o644, Size: 4, Hash: hash},
+	}}
+	stdout, stderr := commandSandboxCLI(t, sb.handle)
+	code := main.Run([]string{"sandbox", "session", "sync", commandSandboxID, local, "--to", "/workspace/app", "--direction", "pull"})
+	if code != 0 {
+		t.Fatalf("pull exited %d: %s %s", code, stdout, stderr)
+	}
+	if got, _ := os.ReadFile(filepath.Join(local, "real.txt")); string(got) != "real" {
+		t.Fatalf("real.txt = %q", got)
+	}
+	for _, p := range []string{".git", wsync.StagingPrefix + "chunks", "debug.log"} {
+		if _, err := os.Lstat(filepath.Join(local, p)); err == nil {
+			t.Errorf("the pull wrote %s", p)
+		}
+	}
+}
+
+// A pull that meets a local delete made meanwhile reports the conflict the
+// right way round: deleted here, changed in the sandbox.
+func TestSandboxSessionSyncPullConflictSides(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	local, remote := t.TempDir(), t.TempDir()
+	writeFiles(t, local, map[string]string{"x.txt": "v1"})
+	writeFiles(t, remote, map[string]string{"app/x.txt": "v1"})
+	root, err := os.OpenRoot(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	sb := &syncSandbox{t: t, root: root}
+	stdout, stderr := commandSandboxCLI(t, sb.handle)
+	sync := func(args ...string) int {
+		stdout.Reset()
+		stderr.Reset()
+		return main.Run(append(args, "sandbox", "session", "sync", commandSandboxID, local, "--to", "/workspace/app"))
+	}
+	if code := sync(); code != 0 {
+		t.Fatalf("first sync exited %d: %s %s", code, stdout, stderr)
+	}
+	writeFiles(t, remote, map[string]string{"app/x.txt": "v2"})
+	sb.onFetch = func() { _ = os.Remove(filepath.Join(local, "x.txt")) }
+	if code := sync("--json"); code != 1 {
+		t.Fatalf("sync exited %d: %s %s", code, stdout, stderr)
+	}
+	var p api.Problem
+	if err := json.Unmarshal([]byte(strings.TrimSpace(stderr.String())), &p); err != nil {
+		t.Fatalf("output %q: %v", stderr, err)
+	}
+	if len(p.SyncConflicts) != 1 {
+		t.Fatalf("conflicts = %+v", p.SyncConflicts)
+	}
+	c := p.SyncConflicts[0]
+	if c.Path != "x.txt" || c.Local != wsync.Absent || c.Remote == wsync.Absent || c.Remote == c.Base {
+		t.Fatalf("conflict = %+v, want deleted here and changed in the sandbox", c)
 	}
 }

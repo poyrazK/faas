@@ -126,9 +126,17 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 	if err != nil {
 		return ApplyResult{}, err
 	}
+	// deleted are the targets this stream deletes: a directory they empty
+	// may become a file, and a file they remove may become a directory.
+	deleted := map[string]bool{}
+	for _, op := range ops {
+		if op.Kind == OpDelete {
+			deleted[path.Join(dir, op.Path)] = true
+		}
+	}
 	for _, op := range ops {
 		target := path.Join(dir, op.Path)
-		if err := refuseLinks(root, path.Dir(target)); err != nil {
+		if err := refuseLinksUnlessDeleted(root, path.Dir(target), deleted); err != nil {
 			return ApplyResult{}, err
 		}
 		if op.Force {
@@ -138,6 +146,14 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 		if err != nil {
 			return ApplyResult{}, err
 		}
+		if cur == typeDir && op.Kind == OpPut {
+			// A directory replaced by a file: the directory holds no entry
+			// of its own, so it counts as absent when this stream deletes
+			// everything in it.
+			if cur, err = emptiedDirVersion(root, target, op.Path, deleted); err != nil {
+				return ApplyResult{}, err
+			}
+		}
 		if cur != op.Base {
 			res.Conflicts = append(res.Conflicts, Conflict{Path: op.Path, Local: op.Version(), Remote: cur, Base: op.Base})
 		}
@@ -145,13 +161,52 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 	if len(res.Conflicts) > 0 {
 		return ApplyResult{Conflicts: res.Conflicts}, nil
 	}
-	for _, op := range ops {
-		if err := commit(root, dir, op, mkdirAll, opts.Chown, &res); err != nil {
-			return res, err
+	// Deletes go first, so a directory is empty (and pruned) before a file
+	// takes its name, and a file is gone before a directory takes its name.
+	for _, deletes := range []bool{true, false} {
+		for _, op := range ops {
+			if (op.Kind == OpDelete) != deletes {
+				continue
+			}
+			if err := commit(root, dir, op, mkdirAll, opts.Chown, &res); err != nil {
+				return res, err
+			}
 		}
 	}
 	res.Applied = true
 	return res, nil
+}
+
+// errNotEmptied stops emptiedDirVersion's walk at the first entry the
+// stream does not delete.
+var errNotEmptied = errors.New("wsync: the directory keeps an entry")
+
+// emptiedDirVersion is the version a put to p meets at target, a directory:
+// Absent when the stream deletes every file and link under it, which leaves
+// it empty and pruned before the put commits. A directory that keeps an
+// entry the sync does not track (an ignored file) is refused rather than
+// reported as a conflict no policy could resolve.
+func emptiedDirVersion(root *os.Root, target, p string, deleted map[string]bool) (string, error) {
+	err := fs.WalkDir(root.FS(), target, func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !deleted[name] {
+			return errNotEmptied
+		}
+		return nil
+	})
+	switch {
+	case err == nil:
+		return Absent, nil
+	case errors.Is(err, errNotEmptied):
+		return "", applyErr(ApplyCodeIsADir, "%s is a directory holding files the sync does not track; move them to sync the file %s", p, p)
+	default:
+		return "", applyErr(ApplyCodeFilesystem, "read %s: %v", p, err)
+	}
 }
 
 // stage reads the stream, writing put files into the staging directory and
@@ -337,6 +392,13 @@ func currentEntry(root *os.Root, name string, cache Cache) (*Entry, error) {
 // link inside the tree cannot redirect a sync's writes. A missing component
 // ends the check.
 func refuseLinks(root *os.Root, name string) error {
+	return refuseLinksUnlessDeleted(root, name, nil)
+}
+
+// refuseLinksUnlessDeleted is refuseLinks where a file or link the stream
+// deletes ends the check, as a missing component does: it is gone before
+// any put commits, and the put makes the directory in its place.
+func refuseLinksUnlessDeleted(root *os.Root, name string, deleted map[string]bool) error {
 	if name == "." {
 		return nil
 	}
@@ -346,6 +408,9 @@ func refuseLinks(root *os.Root, name string) error {
 		info, err := root.Lstat(prefix)
 		if err != nil {
 			return nil //nolint:nilerr // missing or unreadable: the write that follows reports it
+		}
+		if !info.IsDir() && deleted[prefix] {
+			return nil
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
 			return applyErr(ApplyCodeOutside, "%s is a symlink; a sync does not write through links", prefix)

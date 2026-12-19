@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -73,11 +74,15 @@ func resumeSandboxForSync(ctx context.Context, client *Client, session api.Sandb
 
 // sandboxSyncWatch is one --watch run's state.
 type sandboxSyncWatch struct {
-	opts    sandboxSyncOptions
-	client  *Client
-	root    *os.Root
-	matcher *wsync.Matcher
-	cache   *wsync.MemoryCache
+	opts   sandboxSyncOptions
+	client *Client
+	root   *os.Root
+	// rootMatcher holds the root's ignore files; each scan starts from it.
+	// matcher is the last scan's, with the nested .gitignore patterns too:
+	// the fsnotify goroutine reads it while the loop replaces it.
+	rootMatcher *wsync.Matcher
+	matcher     atomic.Pointer[wsync.Matcher]
+	cache       *wsync.MemoryCache
 	// seen is the local tree as the last sync left it.
 	seen wsync.Index
 	// echoes are pushed paths whose remote events are ignored until then.
@@ -102,9 +107,10 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 	if err != nil {
 		return printErr("Invalid ignore pattern", err)
 	}
-	w := &sandboxSyncWatch{opts: opts, client: client, root: root, matcher: matcher,
+	w := &sandboxSyncWatch{opts: opts, client: client, root: root, rootMatcher: matcher,
 		cache: wsync.NewMemoryCache(sandboxSyncWatchCacheEntries), echoes: map[string]time.Time{},
 		kick: make(chan struct{}, 1), remote: make(chan api.SandboxWatchEvent, 1024), local: make(chan string, 1024)}
+	w.matcher.Store(matcher)
 	w.opts.Resume, w.opts.Cache = true, w.cache
 	// A first sync that never reached the sandbox ends the watch; one that
 	// stopped on conflicts waits for them to be resolved.
@@ -201,11 +207,12 @@ func (w *sandboxSyncWatch) ended(ctx context.Context) bool {
 }
 
 func (w *sandboxSyncWatch) scanLocal(ctx context.Context) (wsync.Index, error) {
-	res, err := wsync.Scan(ctx, w.root, ".", wsync.ScanOptions{Matcher: w.matcher, ReadIgnoreFiles: true, Cache: w.cache,
+	res, err := wsync.Scan(ctx, w.root, ".", wsync.ScanOptions{Matcher: w.rootMatcher, ReadIgnoreFiles: true, Cache: w.cache,
 		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
 	if err != nil {
 		return nil, err
 	}
+	w.matcher.Store(res.Matcher)
 	return wsync.NewIndex(res.Entries), nil
 }
 
@@ -239,7 +246,7 @@ func (w *sandboxSyncWatch) ignoredLocal(p string) bool {
 		}
 	}
 	info, err := w.root.Lstat(p)
-	return w.matcher.Ignored(p, err == nil && info.IsDir())
+	return w.matcher.Load().Ignored(p, err == nil && info.IsDir())
 }
 
 // wantRemote says whether a remote event may need a sync: not an ignored
@@ -254,7 +261,7 @@ func (w *sandboxSyncWatch) wantRemote(ev api.SandboxWatchEvent) bool {
 			return false
 		}
 	}
-	if w.matcher.Ignored(p, ev.IsDir) {
+	if w.matcher.Load().Ignored(p, ev.IsDir) {
 		return false
 	}
 	if until, ok := w.echoes[p]; ok {

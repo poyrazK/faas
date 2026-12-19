@@ -140,7 +140,11 @@ func TestScanHashesAndIgnores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idx := scan(t, root, m, nil)
+	full, err := Scan(context.Background(), root, ".", ScanOptions{Matcher: m, ReadIgnoreFiles: true, Limits: ScanLimits{MaxEntries: 1000}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := NewIndex(full.Entries)
 	var paths []string
 	for p := range idx {
 		paths = append(paths, p)
@@ -165,7 +169,7 @@ func TestScanHashesAndIgnores(t *testing.T) {
 	if l.Type != TypeSymlink || l.Hash != HashLink("a.txt") {
 		t.Errorf("link = %+v", l)
 	}
-	if pats := m.Patterns(); pats[len(pats)-1] != "/sub/**/gen/" {
+	if pats := full.Matcher.Patterns(); pats[len(pats)-1] != "/sub/**/gen/" {
 		t.Errorf("matcher did not learn nested patterns: %q", pats)
 	}
 }

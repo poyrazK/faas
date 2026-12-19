@@ -278,7 +278,7 @@ func buildVectors(t *testing.T) vectors {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.Scan.Entries, v.Scan.Patterns = res.Entries, m.Patterns()
+	v.Scan.Entries, v.Scan.Patterns = res.Entries, res.Matcher.Patterns()
 
 	// A fetch stream: a file, an executable, a link and a missing path.
 	var buf bytes.Buffer

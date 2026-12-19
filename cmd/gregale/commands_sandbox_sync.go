@@ -180,6 +180,9 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	if err != nil {
 		return printErr("Could not read the local directory", err)
 	}
+	// The scan's matcher holds the nested .gitignore patterns too: the
+	// sandbox skips the same paths, and its manifest is checked against them.
+	matcher = scanned.Matcher
 	session, err := client.GetSandbox(ctx, id)
 	if err == nil && o.Resume {
 		session, err = resumeSandboxForSync(ctx, client, session)
@@ -213,6 +216,13 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 			}
 			base, gitHead = wsync.NewIndex(remoteEntries), commit
 			gitReport = &sandboxSyncGit{Fetched: commit, Head: commit}
+			// Keep that base now: a sync that stops after this point would
+			// otherwise leave a sandbox full of origin's files and no base,
+			// and the next one would report every local edit as a conflict.
+			if err := saveSandboxSyncBase(statePath, sandboxSyncBase{Version: 1, SandboxID: session.ID, Local: localDir, Remote: rel,
+				Entries: remoteEntries, GitHead: commit}); err != nil {
+				_, _ = fmt.Fprintf(osStderr, "The sandbox fetched origin, but the sync's record could not be saved (%v).\n", err)
+			}
 		case note != "":
 			_, _ = fmt.Fprintf(osStderr, "Git fast path skipped: %s.\n", note)
 			gitReport = &sandboxSyncGit{Note: note}
@@ -252,8 +262,10 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 			return printErr("Could not sync the directory", err)
 		}
 		if !pulled.Applied {
+			// The pull applied to the local tree: what Apply calls the
+			// stream's version is the sandbox's, and what it found is ours.
 			for _, c := range pulled.Conflicts {
-				report.Conflicts = append(report.Conflicts, api.SandboxSyncConflict(c))
+				report.Conflicts = append(report.Conflicts, api.SandboxSyncConflict{Path: c.Path, Local: c.Remote, Remote: c.Local, Base: c.Base})
 			}
 			return printSandboxSyncConflicts(report)
 		}
@@ -382,12 +394,17 @@ func printSandboxSyncChunks(c *sandboxSyncChunkStats, verb string) {
 }
 
 // readSandboxManifest reads the sandbox directory's manifest; a directory
-// that does not exist yet is empty.
+// that does not exist yet is empty. The sandbox is not trusted to have
+// applied the patterns: an entry the local side would skip (.git, staging,
+// ignored) or could not hold is dropped, so a pull never writes there.
 func readSandboxManifest(ctx context.Context, client *Client, session api.Sandbox, rel string, matcher *wsync.Matcher) ([]wsync.Entry, error) {
 	var entries []wsync.Entry
 	_, err := client.ManifestSandboxFiles(ctx, session.ID, session.Token,
 		api.SandboxManifestRequest{Path: rel, Ignore: matcher.Patterns()}, func(l api.SandboxManifestLine) error {
-			entries = append(entries, wsync.Entry{Path: l.Path, Type: l.Type, Mode: l.Mode, Size: l.Size, Hash: l.Hash})
+			e := wsync.Entry{Path: l.Path, Type: l.Type, Mode: l.Mode, Size: l.Size, Hash: l.Hash}
+			if wsync.SyncableRemoteEntry(e, matcher) {
+				entries = append(entries, e)
+			}
 			return nil
 		})
 	if apiErrorCode(err) == api.CodeSandboxEntryNotFound {

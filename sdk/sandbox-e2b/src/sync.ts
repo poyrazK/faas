@@ -29,6 +29,7 @@ import {
   rootIgnore,
   saveBase,
   scan,
+  syncableRemoteEntry,
   userCacheDir,
   validPolicy,
   version,
@@ -78,10 +79,10 @@ export type SyncResult = {
 
 type ManifestLine = Partial<Entry> & { end?: { entries: number; bytes: number } };
 
-async function remoteManifest(conn: Connection, rel: string, patterns: string[], signal?: AbortSignal): Promise<Entry[]> {
+async function remoteManifest(conn: Connection, rel: string, matcher: Matcher, signal?: AbortSignal): Promise<Entry[]> {
   let text: string;
   try {
-    const res = await conn.call('POST', '/files:manifest', { json: { path: rel, ignore: patterns }, accept: 'application/x-ndjson', signal });
+    const res = await conn.call('POST', '/files:manifest', { json: { path: rel, ignore: matcher.patterns }, accept: 'application/x-ndjson', signal });
     text = await res.text();
   } catch (err) {
     if (err instanceof NotFoundError && String(err.message).includes('sandbox_entry_not_found')) return [];
@@ -96,7 +97,8 @@ async function remoteManifest(conn: Connection, rel: string, patterns: string[],
       ended = true;
       continue;
     }
-    entries.push({ path: l.path!, type: l.type!, mode: l.mode, size: l.size, hash: l.hash! });
+    const e: Entry = { path: l.path!, type: l.type!, mode: l.mode, size: l.size, hash: l.hash! };
+    if (syncableRemoteEntry(e, matcher)) entries.push(e);
   }
   if (!ended) throw new Error('the sandbox manifest was cut short; sync again');
   return entries;
@@ -113,7 +115,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
   const local = path.resolve(localDir);
   const matcher = new Matcher(await rootIgnore(local));
   const scanned = await scan(local, matcher, { maxEntries: SYNC_MAX_ENTRIES });
-  const remoteEntries = await remoteManifest(conn, rel, matcher.patterns, opts.signal);
+  const remoteEntries = await remoteManifest(conn, rel, matcher, opts.signal);
   const stateFile = basePath(opts.stateDir ?? path.join(userCacheDir(), 'gregale', 'sync'), conn.sandboxId, local, rel);
   const { base, gitHead } = await loadBase(stateFile, conn.sandboxId, local, rel);
   const localIdx = newIndex(scanned.entries);

@@ -63,9 +63,12 @@ export function validVersion(v: string): boolean {
   return !!m && (m[3] === undefined || m[1] === 'f');
 }
 
-/** A clean, slash-separated, relative path inside the sync root (Go's fs.ValidPath and more). */
+/**
+ * A clean, slash-separated, relative path inside the sync root (Go's fs.ValidPath and more). Line
+ * breaks are refused: a fetch names its paths one per line.
+ */
 export function validPath(p: string): boolean {
-  if (p === '' || p === '.' || p.includes('\\') || p.includes('\0')) return false;
+  if (p === '' || p === '.' || /[\\\0\n\r]/.test(p)) return false;
   return p.split('/').every((s) => s !== '' && s !== '.' && s !== '..');
 }
 
@@ -404,7 +407,8 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
     for (const d of names) {
       const r = rel === '' ? d.name : `${rel}/${d.name}`;
       const isDir = d.isDirectory();
-      if (matcher.ignoredEntry(r, isDir)) continue;
+      // A name with a line break could never be fetched: both sides skip it.
+      if (matcher.ignoredEntry(r, isDir) || /[\n\r]/.test(d.name)) continue;
       const full = path.join(dir, d.name);
       if (isDir) {
         let data: string | undefined;
@@ -439,6 +443,17 @@ export async function scan(root: string, matcher: Matcher, limits: ScanLimits = 
   await walk('');
   entries.sort((a, b) => compareBytes(a.path, b.path));
   return { entries, bytes };
+}
+
+/**
+ * Whether an entry the sandbox's manifest lists may be planned on: a valid path the matcher keeps
+ * (never .git or a staging name), naming a file or link with a valid hash. The sandbox is not
+ * trusted to have applied the patterns, so a pull never writes a path a local scan would skip.
+ */
+export function syncableRemoteEntry(e: Entry, matcher: Matcher): boolean {
+  if (typeof e.path !== 'string' || typeof e.hash !== 'string') return false;
+  if (!validPath(e.path) || !validHash(e.hash) || (e.type !== 'file' && e.type !== 'symlink')) return false;
+  return !matcher.ignored(e.path, false);
 }
 
 // ---- The plan ------------------------------------------------------------

@@ -86,6 +86,11 @@ func NewMatcher(lines []string) (*Matcher, error) {
 	return m, nil
 }
 
+// clone copies m, so patterns added to the copy leave m as it is.
+func (m *Matcher) clone() *Matcher {
+	return &Matcher{patterns: append([]pattern(nil), m.patterns...), raw: append([]string(nil), m.raw...), reserved: m.reserved}
+}
+
 // Patterns are the matcher's lines, without blanks and comments, in the
 // form NewMatcher reads: what a client sends the guest so both sides skip
 // the same paths.
