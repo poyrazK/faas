@@ -247,6 +247,12 @@ egress:
     tunnel_cidr: 10.78.0.0/16
     proxy: true
     sessions: true
+    # Owner 2026-12-18 (ADR-20261213134629 amendment 2026-12-18): sessions
+    # through the gateway get IPv6 too (tunnel fd64:fa01::/96, the
+    # namespace's uplink fd64:fa02::/96 masqueraded to the node's address),
+    # with the IPv4 proxy treatment. Metal: TestMetalAgentEgressGatewayIPv6.
+    # Rollback: drop this line.
+    ipv6: true
 
 # Branded S3 gateway (ADR 20261025111015). `managed` installs and health-gates
 # s3-gatewayd on the control-plane node from these operator-local files on the
