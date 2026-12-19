@@ -1122,6 +1122,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		startCohortRefresher(ctx, srv, log)          // ADR 20261119102741
 		startAnalyticsArchiver(ctx, srv)             // ADR 20261208165344
 		startPlatformFlagRamps(ctx, srv, log)        // ADR 20261021080640
+		startTenantPlanChangeWorker(ctx, srv, log)   // ADR 20261219084814
 		srv.startIssuesMaintenance(ctx)
 		srv.startIssueTrackerAutoSync(ctx)
 		srv.startIssueTrackerReminders(ctx)

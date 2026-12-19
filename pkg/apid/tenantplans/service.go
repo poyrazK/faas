@@ -38,6 +38,12 @@ type Host interface {
 	// FlagsNamingTenantPlan lists enabled flags whose rules name the plan
 	// (ADR-20261217171317 §1); ok is false when it cannot say.
 	FlagsNamingTenantPlan(ctx context.Context, accountID, plan string) (flags []string, ok bool)
+	// Released reports whether API monetization is released for the
+	// account (ADR-20261018090210); upgrade links need it.
+	Released(accountID string) bool
+	// AccountByID loads an account for work outside a request: the
+	// scheduled plan change worker and upgrade links.
+	AccountByID(ctx context.Context, accountID string) (state.Account, error)
 }
 
 // Service serves tenant plans.

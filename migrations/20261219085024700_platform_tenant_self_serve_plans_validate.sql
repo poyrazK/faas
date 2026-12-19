@@ -1,7 +1,8 @@
 -- filename: 20261219085024700_platform_tenant_self_serve_plans_validate.sql
 -- migration-compat: expand
 -- ADR-20261219084814: validates the checks 20261219085017052 added NOT
--- VALID and builds the unique self-serve rank index. Each step is its own
+-- VALID, drops the tenant token scope check the new one replaces, and
+-- builds the unique self-serve rank index. Each step is its own
 -- transaction, so nothing blocks writes for long.
 -- +goose NO TRANSACTION
 
@@ -12,6 +13,10 @@ SET statement_timeout = 0;
 ALTER TABLE platform_tenant_plans VALIDATE CONSTRAINT platform_tenant_plans_self_serve_rank_chk;
 
 ALTER TABLE platform_tenant_plan_assignments VALIDATE CONSTRAINT platform_tenant_plan_assignments_source_chk;
+
+ALTER TABLE platform_tenant_access_tokens VALIDATE CONSTRAINT platform_tenant_access_tokens_scopes_v2_chk;
+
+ALTER TABLE platform_tenant_access_tokens DROP CONSTRAINT IF EXISTS platform_tenant_access_tokens_scopes_check;
 
 -- Ranks order an account's offered plans, so each is used once.
 -- +goose StatementBegin
@@ -31,3 +36,14 @@ CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS platform_tenant_plans_self_serve_
 -- +goose Down
 SET lock_timeout = '5s';
 DROP INDEX CONCURRENTLY IF EXISTS platform_tenant_plans_self_serve_rank_uniq;
+-- The original comes back NOT VALID: tokens with newer scopes may exist.
+-- +goose StatementBegin
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'platform_tenant_access_tokens'::regclass
+      AND conname = 'platform_tenant_access_tokens_scopes_check') THEN
+    ALTER TABLE platform_tenant_access_tokens ADD CONSTRAINT platform_tenant_access_tokens_scopes_check
+        CHECK (cardinality(scopes) > 0 AND scopes <@ ARRAY['platform_tenant:usage:read', 'platform_tenant:statements:read', 'platform_tenant:activation:read', 'platform_tenant:hostnames:manage', 'platform_tenant:credentials:read', 'platform_tenant:credentials:manage', 'platform_tenant:consumers:manage', 'platform_tenant:invocations:read', 'platform_tenant:invocations:manage', 'platform_tenant:operations:read', 'platform_tenant:operations:manage']::text[]) NOT VALID;
+  END IF;
+END $$;
+-- +goose StatementEnd

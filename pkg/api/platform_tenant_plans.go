@@ -145,3 +145,79 @@ func (c *Client) ListPlatformTenantPlanAssignments(ctx context.Context, tenantID
 	var out PlatformTenantPlanAssignmentListResponse
 	return out, c.do(ctx, "GET", "/v1/account/platform-tenants/"+tenantID+"/plan-assignments", nil, &out)
 }
+
+// Tenant self-serve plan changes (ADR-20261219084814).
+const (
+	// CodePlatformTenantPlanChangeUnavailable refuses a tenant's own plan
+	// change: it is on a plan the owner did not offer, or the plan it picked
+	// is not offered to it.
+	CodePlatformTenantPlanChangeUnavailable = "platform_tenant_plan_change_unavailable"
+	// CodePlatformTenantPlanChangeLimit refuses a tenant past
+	// PlatformTenantSelfServePlanChangesPerDay changes today.
+	CodePlatformTenantPlanChangeLimit = "platform_tenant_plan_change_limit"
+)
+
+// PlatformTenantSelfPlan is a plan as a tenant sees it: the terms a buyer
+// needs, never the AI markup or other tenants.
+type PlatformTenantSelfPlan struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// SelfServeRank orders the offered plans; higher is bigger. It is
+	// absent on a plan the owner did not offer.
+	SelfServeRank             *int                      `json:"self_serve_rank,omitempty"`
+	Currency                  string                    `json:"currency"`
+	Unit                      string                    `json:"unit"`
+	PriceMillicentsPerUnit    int64                     `json:"price_millicents_per_unit"`
+	IncludedUnitsPerMonth     int64                     `json:"included_units_per_month"`
+	Tiers                     []APIConsumerRateCardTier `json:"tiers,omitempty"`
+	TierMode                  string                    `json:"tier_mode"`
+	BaseFeeMillicentsPerMonth int64                     `json:"base_fee_millicents_per_month,omitempty"`
+	MinimumMillicentsPerMonth int64                     `json:"minimum_millicents_per_month,omitempty"`
+	ProrateMonthlyFees        bool                      `json:"prorate_monthly_fees,omitempty"`
+	RequestBudget             *PlatformTenantPlanBudget `json:"request_budget,omitempty"`
+	// AI daily limits per customer in every AI integration.
+	AICustomerDailyTokenLimit          *int64 `json:"ai_customer_daily_token_limit,omitempty"`
+	AICustomerDailyCostLimitMillicents *int64 `json:"ai_customer_daily_cost_limit_millicents,omitempty"`
+}
+
+// PlatformTenantSelfPlanChange is a tenant's plan change: kind upgrade
+// (from the next minute), downgrade (from the next UTC month) or cancel (of
+// a pending downgrade).
+type PlatformTenantSelfPlanChange struct {
+	PlanID        string    `json:"plan_id"`
+	PlanName      string    `json:"plan_name"`
+	Kind          string    `json:"kind"`
+	EffectiveFrom time.Time `json:"effective_from"`
+}
+
+// PlatformTenantSelfPlanResponse is the tenant's plan, any pending change
+// and the plans it may pick (GET /v1/platform-tenant-self/plan).
+type PlatformTenantSelfPlanResponse struct {
+	Current *PlatformTenantSelfPlan `json:"current,omitempty"`
+	// CanChange is false while the tenant is on a plan the owner did not
+	// offer: only the owner moves it.
+	CanChange     bool                          `json:"can_change"`
+	PendingChange *PlatformTenantSelfPlanChange `json:"pending_change,omitempty"`
+	Offered       []PlatformTenantSelfPlan      `json:"offered"`
+}
+
+// PlatformTenantSelfPlanChangeRequest picks a plan
+// (POST /v1/platform-tenant-self/plan-changes); the current plan cancels a
+// pending downgrade.
+type PlatformTenantSelfPlanChangeRequest struct {
+	PlanID string `json:"plan_id"`
+}
+
+// PlatformTenantUpgradeLinkResponse is a hosted page link for one tenant
+// to change its plan (POST /v1/account/platform-tenants/{id}/upgrade-link).
+// URL is empty when the tenant has no plan to move to.
+type PlatformTenantUpgradeLinkResponse struct {
+	URL       string     `json:"url"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// MintPlatformTenantUpgradeLink mints a tenant's hosted upgrade page link.
+func (c *Client) MintPlatformTenantUpgradeLink(ctx context.Context, tenantID string) (PlatformTenantUpgradeLinkResponse, error) {
+	var out PlatformTenantUpgradeLinkResponse
+	return out, c.do(ctx, "POST", "/v1/account/platform-tenants/"+tenantID+"/upgrade-link", nil, &out)
+}
