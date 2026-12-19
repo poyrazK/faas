@@ -109,6 +109,7 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 		if err != nil {
 			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 		}
+		clone.capturedNewLogins = capturedCloneNewLogins(records)
 		clone.capturedPolicies, err = capturedCloneScopedPolicies(records)
 		if err != nil {
 			return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
@@ -217,7 +218,7 @@ func (s *PgStore) cloneProjectEnvironmentOnce(ctx context.Context, clone Project
 	if err := copyProjectEnvironmentWorkloadSpecs(ctx, tx, clone, created); err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err
 	}
-	clone.targetEnvironmentID, clone.secretCountMax = created.ID, limits.SecretCountMax
+	clone.targetEnvironmentID, clone.limits = created.ID, limits
 	result, err := copyProjectEnvironmentRows(ctx, tx, clone)
 	if err != nil {
 		return ProjectEnvironment{}, ProjectEnvironmentCloneResult{}, err

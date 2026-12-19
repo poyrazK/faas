@@ -39,6 +39,15 @@ func copyCapturedProjectEnvironmentCloneValues(ctx context.Context, tx pgx.Tx, c
 	if err != nil {
 		return 0, 0, err
 	}
+	if clone.valueTransform != nil && clone.capturedNewLogins {
+		// The quota was checked on the captured values; the transform can
+		// add secrets (a stage's MCP key hash), so check what is copied.
+		check := clone
+		check.capturedValues = transformed
+		if err := checkCapturedProjectEnvironmentCloneQuota(ctx, tx, check, clone.limits); err != nil {
+			return 0, 0, err
+		}
+	}
 	for appID, values := range transformed {
 		for _, value := range values.Variables {
 			if err := q.InsertProjectEnvironmentCloneCapturedVariable(ctx, tx, sqlc.InsertProjectEnvironmentCloneCapturedVariableParams{

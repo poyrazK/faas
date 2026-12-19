@@ -37,3 +37,19 @@ func testCloneValues(variables, secrets map[string]string) projectCloneWorkloadV
 	}
 	return out
 }
+
+// CloneTransformedVariablesForTest runs cloneTransformedValues on one app
+// "app" with variables and returns the stage's variables.
+func CloneTransformedVariablesForTest(newLogins bool, transform ProjectEnvironmentCloneValueTransform, variables map[string]string) (map[string]string, error) {
+	clone := ProjectEnvironmentClone{capturedValues: map[string]projectCloneWorkloadValues{"app": testCloneValues(variables, nil)},
+		capturedValueScopes: map[string]string{"app": "production"}, capturedNewLogins: newLogins, valueTransform: transform, targetEnvironmentID: "env"}
+	out, _, err := cloneTransformedValues(clone)
+	if err != nil {
+		return nil, err
+	}
+	got := map[string]string{}
+	for _, v := range out["app"].Variables {
+		got[v.Key] = v.Value
+	}
+	return got, nil
+}

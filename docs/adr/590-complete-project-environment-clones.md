@@ -10547,4 +10547,14 @@ Slices:
   committed replays its receipt, which ignores the transform, so a source
   changed or deleted since does not block it. Sealing is required only when an
   app gets a new secret value. Cloning a stage also maps that stage's own app
-  hosts, so its URLs move to the new stage.
+  hosts, so its URLs move to the new stage. Only a capture that holds a `data_api` or `auth` login is transformed:
+  the previous release refuses such a capture outright, and would fail to
+  publish any other capture whose values differ from it, so any other capture
+  is copied exactly as captured. A fresh materialization of a capture with
+  such a login and no transform is refused
+  (`ErrProjectEnvironmentCloneValueTransformRequired`). The plan's secret and
+  variable quotas are checked again on the transformed values. Auth delivery
+  settings are held whether they are secrets or plain variables;
+  `GOTRUE_SMS_TEST_OTP` and its expiry are kept so test users still sign in
+  by phone. `gregale data-api configure --scope <stage>` restarts only the
+  stage's copy.

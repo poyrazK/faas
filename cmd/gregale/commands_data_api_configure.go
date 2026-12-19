@@ -327,7 +327,7 @@ func cmdDataAPIConfigure(args []string) int {
 		return printErr("Could not configure MCP data tools", err)
 	}
 	if !*noRestart {
-		restart, parked, restartErr := restartDataAPISettings(ctx, client, app)
+		restart, parked, restartErr := restartDataAPISettingsInScope(ctx, client, app, *scope)
 		if restartErr != nil {
 			return printErr("Settings stored; fresh restart failed", restartErr)
 		}
@@ -664,7 +664,7 @@ func cmdDataAPIServerKey(args []string) int {
 	if !*noRestart {
 		var restart api.AppRestartResponse
 		var parked bool
-		restart, parked, restartErr = restartDataAPISettings(ctx, client, app)
+		restart, parked, restartErr = restartDataAPISettingsInScope(ctx, client, app, *scope)
 		receipt.Restarted, receipt.Parked, receipt.WakeID = restartErr == nil && !parked, parked, restart.WakeID
 	}
 	// A created key is shown once, so it is printed even when the restart

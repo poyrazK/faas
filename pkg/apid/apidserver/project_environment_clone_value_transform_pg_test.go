@@ -14,7 +14,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/clonevalues"
 	"github.com/onebox-faas/faas/pkg/apid/dataapimcp"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
-	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/state"
 	mcpkeystore "github.com/onebox-faas/faas/pkg/state/dataapimcp"
 )
@@ -23,12 +22,12 @@ import (
 // provider and moves in-project production URLs to the stage, while
 // production keeps its own values (ADR-590 amendment 2026-12-18).
 func TestPGFullCloneTransformsAuthAndDataAPIValues(t *testing.T) {
-	d := newFullCloneFixture(t, false)
-	d.open(runtimeconfig.KeyFullEnvironmentClones, fullCloneAdmissionKey)
+	d := newDatabaseCloneFixture(t)
 	ctx := t.Context()
 	store := *d.f.Store()
 	apps := *d.f.Apps()
 	auth, api := apps[0], apps[1]
+	d.withLogin(auth.ID, "auth")
 
 	// Values are set before admission, which fences the source configuration.
 	hosts, err := (*d.f.Srv()).CloneProductionHostsForTest(ctx, state.ProjectEnvironmentCloneOperation{AccountID: d.acct.ID, ProjectID: d.project.ID, SourceEnvironment: "production"})
@@ -68,7 +67,7 @@ func TestPGFullCloneTransformsAuthAndDataAPIValues(t *testing.T) {
 
 	op := d.admitted("stage", "auth-values")
 	current := d.step(op.OperationID)
-	for range 4 {
+	for range 8 {
 		if current.Status == state.CloneOperationReady || current.ErrorCode != "" {
 			break
 		}
@@ -164,14 +163,14 @@ func TestPGFullCloneTransformsAuthAndDataAPIValues(t *testing.T) {
 // agent scopes, and production's key is untouched. An app whose tools are
 // off loses the copied slot settings (ADR-590 amendment 2026-12-18).
 func TestPGFullCloneIssuesTheStageItsOwnMCPKey(t *testing.T) {
-	d := newFullCloneFixture(t, false)
-	d.open(runtimeconfig.KeyFullEnvironmentClones, fullCloneAdmissionKey)
+	d := newDatabaseCloneFixture(t)
 	ctx := t.Context()
 	srv := *d.f.Srv()
 	srv.ConfigureDataAPIMCPForTest(*d.f.Pool())
 	store := *d.f.Store()
 	apps := *d.f.Apps()
 	off, on := apps[0], apps[1]
+	d.withLogin(off.ID, "data_api")
 
 	prodKey, prodHash, err := clonevalues.NewMCPKey()
 	if err != nil {
@@ -201,7 +200,7 @@ func TestPGFullCloneIssuesTheStageItsOwnMCPKey(t *testing.T) {
 
 	op := d.admitted("stage", "mcp-key")
 	current := d.step(op.OperationID)
-	for range 4 {
+	for range 8 {
 		if current.Status == state.CloneOperationReady || current.ErrorCode != "" {
 			break
 		}
@@ -258,5 +257,16 @@ func TestPGFullCloneIssuesTheStageItsOwnMCPKey(t *testing.T) {
 	}
 	if _, err := srv.DataAPIMCPKeysForTest(stage.ID).Get(ctx, d.acct.ID, off.ID); !errors.Is(err, mcpkeystore.ErrNotFound) {
 		t.Fatalf("stage key for an app without tools: %v", err)
+	}
+}
+
+// withLogin gives the fixture's managed database login of appID the access
+// given: only a capture with a Data API or Auth login gets the value
+// transform (ADR-590 amendment 2026-12-18).
+func (d fullCloneFixture) withLogin(appID, access string) {
+	d.t.Helper()
+	tag, err := (*d.f.Pool()).Exec(d.t.Context(), `UPDATE managed_postgres_bindings SET access = $2 WHERE app_id = $1 AND environment_key = 'DATABASE_URL'`, appID, access)
+	if err != nil || tag.RowsAffected() != 1 {
+		d.t.Fatalf("give %s a %s login: %v (%d rows)", appID, access, err, tag.RowsAffected())
 	}
 }

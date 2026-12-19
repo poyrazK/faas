@@ -164,3 +164,22 @@ func TestDataAPIConfigureMCPOnInAStage(t *testing.T) {
 		t.Fatalf("calls = %s", got)
 	}
 }
+
+// Settings stored in a stage restart only the stage's copy, so the stage
+// serves its own MCP key hash and production keeps running (ADR-590
+// amendment 2026-12-18).
+func TestDataAPIConfigureMCPInAStageRestartsTheStage(t *testing.T) {
+	main.ResetJSONOut(t)
+	s := newMCPSettingsAPI(t)
+	out, restore := main.CaptureStdout(t)
+	defer restore()
+	if code := main.CmdDataAPI([]string{"configure", "shop-data", "--scope", "staging", "--mcp", "on"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, out.String())
+	}
+	s.mu.Lock()
+	got := strings.Join(s.queries, "|")
+	s.mu.Unlock()
+	if !strings.Contains(got, "POST /v1/apps/shop-data/restart?fresh=true&scope=staging") || strings.Contains(got, "restart?fresh=true|") || strings.HasSuffix(got, "restart?fresh=true") {
+		t.Fatalf("calls = %s, want a restart of the staging copy only", got)
+	}
+}

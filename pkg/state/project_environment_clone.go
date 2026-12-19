@@ -63,9 +63,14 @@ type ProjectEnvironmentClone struct {
 	// valueTransform, when set, changes the stage's copy of captured values
 	// inside the materialization transaction (ADR-590 amendment 2026-12-18).
 	valueTransform ProjectEnvironmentCloneValueTransform
-	// targetEnvironmentID and secretCountMax are set once the target exists.
+	// capturedNewLogins reports a capture that holds a data_api or auth
+	// login. Only such a capture gets the value transform: the previous
+	// release refuses it outright, so it never publishes values it cannot
+	// prove, and a capture it can publish is copied exactly as captured.
+	capturedNewLogins bool
+	// targetEnvironmentID and limits are set once the target exists.
 	targetEnvironmentID string
-	secretCountMax      int
+	limits              api.Limits
 }
 
 // ProjectEnvironmentCloneResult contains non-secret copy counts.

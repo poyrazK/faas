@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 )
@@ -29,13 +30,14 @@ type ProjectEnvironmentCloneAppValues struct {
 }
 
 // ProjectEnvironmentCloneValueOverride changes the stage's copy of one app's
-// values. Variables replaces values of captured variables; DropSecrets omits
-// captured secrets; Secrets replaces captured secrets of the same key or adds
-// new ones.
+// values. Variables replaces values of captured variables; DropVariables and
+// DropSecrets omit captured ones; Secrets replaces captured secrets of the
+// same key or adds new ones.
 type ProjectEnvironmentCloneValueOverride struct {
-	Variables   map[string]string
-	DropSecrets []string
-	Secrets     []ProjectEnvironmentCloneSecretValue
+	Variables     map[string]string
+	DropVariables []string
+	DropSecrets   []string
+	Secrets       []ProjectEnvironmentCloneSecretValue
 	// DataAPIMCPKey, when set, is the stage's own Data API MCP key. The
 	// materialization stores it with the source key's subject and modes and
 	// copies the source's agent scopes to it.
@@ -57,12 +59,38 @@ type ProjectEnvironmentCloneMCPKey struct {
 // unchanged.
 type ProjectEnvironmentCloneValueTransform func(environmentID string, apps []ProjectEnvironmentCloneAppValues) (map[string]ProjectEnvironmentCloneValueOverride, error)
 
+// ErrProjectEnvironmentCloneValueTransformRequired refuses a fresh
+// materialization of a capture with data_api or auth logins that has no
+// value transform: copied as captured, the stage would hold the source's
+// signing keys and MCP key hash.
+var ErrProjectEnvironmentCloneValueTransformRequired = errors.New("a stage with Data API or Auth logins needs its own keys")
+
+// capturedCloneNewLogins reports whether any captured workload binds a
+// data_api or auth login.
+func capturedCloneNewLogins(records []projectCloneWorkloadRecord) bool {
+	for _, record := range records {
+		if record.snapshot.Bindings == nil {
+			continue
+		}
+		for _, binding := range record.snapshot.Bindings.Postgres {
+			if binding.Access == "data_api" || binding.Access == "auth" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // cloneTransformedValues applies clone.valueTransform to the captured values
-// and returns the values to copy and the stage MCP keys by app. Without a
-// transform it returns the values as captured.
+// and returns the values to copy and the stage MCP keys by app. Only a
+// capture with data_api or auth logins is transformed (capturedNewLogins);
+// any other is copied as captured, which the previous release can publish.
 func cloneTransformedValues(clone ProjectEnvironmentClone) (map[string]projectCloneWorkloadValues, map[string]ProjectEnvironmentCloneMCPKey, error) {
-	if clone.valueTransform == nil {
+	if !clone.capturedNewLogins {
 		return clone.capturedValues, nil, nil
+	}
+	if clone.valueTransform == nil {
+		return nil, nil, ErrProjectEnvironmentCloneValueTransformRequired
 	}
 	if clone.targetEnvironmentID == "" {
 		return nil, nil, ErrConflict
@@ -99,7 +127,7 @@ func cloneTransformedValues(clone ProjectEnvironmentClone) (map[string]projectCl
 			out[appID] = values
 			continue
 		}
-		changed, err := applyCloneValueOverride(appID, clone.capturedValueScopes[appID], values, override, clone.secretCountMax)
+		changed, err := applyCloneValueOverride(appID, clone.capturedValueScopes[appID], values, override)
 		if err != nil {
 			return nil, nil, fmt.Errorf("transform stage values of app %s: %w", appID, err)
 		}
@@ -120,18 +148,30 @@ func cloneTransformedValues(clone ProjectEnvironmentClone) (map[string]projectCl
 }
 
 // applyCloneValueOverride returns values with override applied. It never adds
-// variables, never touches managed credentials and refuses a result over the
-// plan's secret count.
-func applyCloneValueOverride(appID, scope string, values projectCloneWorkloadValues, override ProjectEnvironmentCloneValueOverride, secretCountMax int) (projectCloneWorkloadValues, error) {
-	out := projectCloneWorkloadValues{Variables: append([]projectCloneVariable{}, values.Variables...)}
+// variables and never touches managed credentials; the caller checks the
+// result against the plan's quotas.
+func applyCloneValueOverride(appID, scope string, values projectCloneWorkloadValues, override ProjectEnvironmentCloneValueOverride) (projectCloneWorkloadValues, error) {
+	dropVariable := map[string]bool{}
+	for _, key := range override.DropVariables {
+		if _, both := override.Variables[key]; both {
+			return projectCloneWorkloadValues{}, ErrConflict
+		}
+		dropVariable[key] = true
+	}
+	out := projectCloneWorkloadValues{Variables: []projectCloneVariable{}}
 	seen := map[string]bool{}
-	for i, v := range out.Variables {
+	for _, v := range values.Variables {
+		if dropVariable[v.Key] {
+			seen[v.Key] = true
+			continue
+		}
 		if value, ok := override.Variables[v.Key]; ok {
-			out.Variables[i].Value = value
+			v.Value = value
 			seen[v.Key] = true
 		}
+		out.Variables = append(out.Variables, v)
 	}
-	if len(seen) != len(override.Variables) {
+	if len(seen) != len(override.Variables)+len(dropVariable) {
 		return projectCloneWorkloadValues{}, ErrConflict
 	}
 	drop, replace := map[string]bool{}, map[string]ProjectEnvironmentCloneSecretValue{}
@@ -180,9 +220,6 @@ func applyCloneValueOverride(appID, scope string, values projectCloneWorkloadVal
 	sort.Strings(keys)
 	for _, key := range keys {
 		out.Secrets = append(out.Secrets, sealedCloneSecret(appID, scope, replace[key]))
-	}
-	if secretCountMax > 0 && len(out.Secrets) > len(values.Secrets) && len(out.Secrets) > secretCountMax {
-		return projectCloneWorkloadValues{}, &ProjectEnvironmentCloneQuotaError{Resource: "secrets", Limit: secretCountMax, Observed: len(out.Secrets)}
 	}
 	return out, nil
 }

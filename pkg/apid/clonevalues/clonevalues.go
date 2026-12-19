@@ -45,6 +45,10 @@ const (
 
 const heldSMSPrefix = "GOTRUE_SMS_"
 
+// keptSMSKeys start with heldSMSPrefix but send nothing: test users' fixed
+// codes keep phone sign-in working on the stage for test accounts.
+var keptSMSKeys = []string{"GOTRUE_SMS_TEST_OTP", "GOTRUE_SMS_TEST_OTP_VALID_UNTIL"}
+
 // App is what Plan reads of one app's captured values: variables in plain
 // text and the names of its sealed secrets.
 type App struct {
@@ -53,17 +57,18 @@ type App struct {
 }
 
 // Change is how the stage's copy of one app differs. Variables and Secrets
-// hold new plain-text values (Secrets may name new keys); DropSecrets lists
-// secrets the stage does not get.
+// hold new plain-text values (Secrets may name new keys); DropVariables and
+// DropSecrets list values the stage does not get.
 type Change struct {
-	Variables   map[string]string
-	Secrets     map[string]string
-	DropSecrets []string
+	Variables     map[string]string
+	Secrets       map[string]string
+	DropVariables []string
+	DropSecrets   []string
 }
 
 // Empty reports a change that leaves the app as captured.
 func (c Change) Empty() bool {
-	return len(c.Variables) == 0 && len(c.Secrets) == 0 && len(c.DropSecrets) == 0
+	return len(c.Variables) == 0 && len(c.Secrets) == 0 && len(c.DropVariables) == 0 && len(c.DropSecrets) == 0
 }
 
 // Options carries what Plan cannot derive from the values.
@@ -107,6 +112,15 @@ func Plan(app App, opts Options) (Change, error) {
 		if err := planAuth(app.Secrets, opts, &change); err != nil {
 			return Change{}, err
 		}
+		// A delivery setting can be a plain variable too: held the same way,
+		// so the stage never keeps half a provider (a phone flag without its
+		// provider stops Auth from starting).
+		for key := range app.Variables {
+			if held(key) {
+				change.DropVariables = append(change.DropVariables, key)
+			}
+		}
+		sort.Strings(change.DropVariables)
 	}
 	for _, key := range URLKeys {
 		if value, ok := app.Variables[key]; ok {
@@ -173,12 +187,10 @@ func planAuth(secrets []string, opts Options, change *Change) error {
 }
 
 func held(name string) bool {
-	for _, key := range heldAuthKeys {
-		if name == key {
-			return true
-		}
+	if slices.Contains(heldAuthKeys, name) {
+		return true
 	}
-	return strings.HasPrefix(name, heldSMSPrefix)
+	return strings.HasPrefix(name, heldSMSPrefix) && !slices.Contains(keptSMSKeys, name)
 }
 
 func dropped(list []string, name string) bool {

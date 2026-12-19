@@ -2,6 +2,8 @@
 package state_test
 
 import (
+	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/state"
@@ -60,5 +62,28 @@ func TestCloneValueTransformDigest(t *testing.T) {
 	if state.CloneTransformedTargetMatchesForTest(vars, stageVars, map[string]string{"AUTH_JWT_KEY_A": `\x01`, "AUTH_EMAIL_API_KEY": `\x02`, "OTHER": `\x03`, "managed:DATABASE_URL": `\x09`},
 		map[string]string{"AUTH_JWT_KEY_B": `\x04`, "OTHER": `\x03`, "managed:DATABASE_URL": `\x0a`}, digest) {
 		t.Fatal("a different managed credential matched")
+	}
+}
+
+// Only a capture with a Data API or Auth login is transformed: the previous
+// release refuses such a capture, and publishes any other exactly as
+// captured. Without a transform a fresh copy of one is refused, and an
+// override can drop a variable (ADR-590 amendment 2026-12-18).
+func TestCloneTransformedValuesFollowTheLogins(t *testing.T) {
+	captured := map[string]string{"GOTRUE_EXTERNAL_PHONE_ENABLED": "true", "AUTH_SITE_URL": "https://shop.example.com"}
+	transform := func(_ string, _ []state.ProjectEnvironmentCloneAppValues) (map[string]state.ProjectEnvironmentCloneValueOverride, error) {
+		return map[string]state.ProjectEnvironmentCloneValueOverride{"app": {
+			Variables: map[string]string{"AUTH_SITE_URL": "https://stage.example.com"}, DropVariables: []string{"GOTRUE_EXTERNAL_PHONE_ENABLED"}}}, nil
+	}
+	got, err := state.CloneTransformedVariablesForTest(false, transform, captured)
+	if err != nil || !reflect.DeepEqual(got, captured) {
+		t.Fatalf("without new logins = %v, %v; want the capture", got, err)
+	}
+	got, err = state.CloneTransformedVariablesForTest(true, transform, captured)
+	if want := map[string]string{"AUTH_SITE_URL": "https://stage.example.com"}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("with new logins = %v, %v; want %v", got, err, want)
+	}
+	if _, err := state.CloneTransformedVariablesForTest(true, nil, captured); !errors.Is(err, state.ErrProjectEnvironmentCloneValueTransformRequired) {
+		t.Fatalf("new logins without a transform = %v", err)
 	}
 }

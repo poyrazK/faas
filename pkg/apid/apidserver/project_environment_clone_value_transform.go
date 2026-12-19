@@ -157,7 +157,7 @@ func (s *server) cloneMCPSourceKeys(ctx context.Context, op state.ProjectEnviron
 // are sealed (sealSecretValue).
 func sealCloneValueChange(accountID string, change clonevalues.Change, captured map[string]state.ProjectEnvironmentCloneSecretValue,
 	recipient *age.X25519Recipient, fingerprint func(string) string, maxBytes int) (state.ProjectEnvironmentCloneValueOverride, error) {
-	override := state.ProjectEnvironmentCloneValueOverride{DropSecrets: change.DropSecrets}
+	override := state.ProjectEnvironmentCloneValueOverride{DropVariables: change.DropVariables, DropSecrets: change.DropSecrets}
 	if len(change.Variables) > 0 {
 		override.Variables = change.Variables
 	}
