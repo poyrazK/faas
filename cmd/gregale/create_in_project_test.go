@@ -37,13 +37,13 @@ func TestCreateInProject(t *testing.T) {
 	}{
 		{name: "auth-in-project", run: auth, args: []string{"--project", "shop"}, wantCreate: true, wantProjectID: "p1"},
 		{name: "auth-standalone", run: auth, wantCreate: true},
-		{name: "auth-unknown-project", run: auth, args: []string{"--project", "nope"}, wantStderr: "Could not resolve the project"},
+		{name: "auth-unknown-project", run: auth, args: []string{"--project", "nope"}, wantStderr: "Not Found"},
 		{name: "auth-resume-outside", run: auth, args: []string{"--project", "shop", "--resume"},
 			existing: map[string]any{"id": "a1", "slug": "shop-auth", "type": "app"}, wantStderr: "does not move an app"},
 		{name: "auth-resume-other-project", run: auth, args: []string{"--project", "shop", "--resume"},
 			existing: map[string]any{"id": "a1", "slug": "shop-auth", "type": "app", "project_id": "p2"}, wantStderr: "in another project"},
 		{name: "data-api-in-project", run: dataAPI, args: []string{"--project", "shop"}, wantCreate: true, wantProjectID: "p1"},
-		{name: "data-api-unknown-project", run: dataAPI, args: []string{"--project", "nope"}, wantStderr: "Could not resolve the project"},
+		{name: "data-api-unknown-project", run: dataAPI, args: []string{"--project", "nope"}, wantStderr: "Not Found"},
 		{name: "data-api-resume-outside", run: dataAPI, args: []string{"--project", "shop", "--resume"},
 			existing: map[string]any{"id": "a2", "slug": "shop-api", "type": "app"}, wantStderr: "does not move an app"},
 	} {
