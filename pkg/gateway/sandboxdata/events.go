@@ -71,7 +71,7 @@ func (h *Handler) events(w http.ResponseWriter, r *http.Request) {
 	}
 	page, err := api.DecodeSandboxEvents(raw, q)
 	if err != nil {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", err.Error()))
+		h.unreadable(w, r, err)
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, page)

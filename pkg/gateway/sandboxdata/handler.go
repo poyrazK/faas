@@ -421,6 +421,15 @@ func limitProblem(field string, max, observed int64) *api.Problem {
 		fmt.Sprintf("%s is %d; the plan allows at most %d", field, observed, max)).WithLimit(max, observed).WithDocs(api.PlansDocsURL)
 }
 
+// unreadable answers a session reply that failed to decode. The detail is
+// fixed: the decode error stays in the log, never in a 5xx body.
+func (h *Handler) unreadable(w http.ResponseWriter, r *http.Request, err error) {
+	if h.Log != nil {
+		h.Log.WarnContext(r.Context(), "sandboxdata: unreadable session reply", "path", r.URL.Path, "err", err)
+	}
+	api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", "the session sent an unreadable result"))
+}
+
 func (h *Handler) now() time.Time {
 	if h.Now != nil {
 		return h.Now()

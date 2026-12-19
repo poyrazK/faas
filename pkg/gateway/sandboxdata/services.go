@@ -58,7 +58,7 @@ func (h *Handler) service(op string) http.HandlerFunc {
 			result, err = api.DecodeSandboxService(raw, name)
 		}
 		if err != nil {
-			api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", err.Error()))
+			h.unreadable(w, r, err)
 			return
 		}
 		httpkit.WriteJSON(w, http.StatusOK, result)

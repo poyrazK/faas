@@ -65,7 +65,7 @@ func (h *Handler) exec(w http.ResponseWriter, r *http.Request) {
 			if prob == nil {
 				started, err := api.DecodeSandboxCommandStart(raw, true)
 				if err != nil {
-					api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", err.Error()))
+					h.unreadable(w, r, err)
 					return
 				}
 				httpkit.WriteJSON(w, http.StatusAccepted, started)
@@ -329,7 +329,7 @@ func (h *Handler) execStats(w http.ResponseWriter, r *http.Request) {
 	}
 	stats, err := opts.Decode(raw, handle)
 	if err != nil {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", err.Error()))
+		h.unreadable(w, r, err)
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, stats)
@@ -379,7 +379,7 @@ func (h *Handler) execReady(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := api.DecodeSandboxCommandReady(raw, handle, check)
 	if err != nil {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", err.Error()))
+		h.unreadable(w, r, err)
 		return
 	}
 	// Only relay the typed diagnostics, even if the guest sent extra fields.
@@ -523,7 +523,7 @@ func (h *Handler) workspaceTracking(op string) http.HandlerFunc {
 				out, err = api.DecodeSandboxWorkspaceApply(raw, *req.Apply)
 			}
 			if err != nil {
-				api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", err.Error()))
+				h.unreadable(w, r, err)
 				return
 			}
 			httpkit.WriteJSON(w, http.StatusOK, out)

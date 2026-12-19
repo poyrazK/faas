@@ -79,7 +79,7 @@ func (h *Handler) stack(op string) http.HandlerFunc {
 		}
 		status, err := api.DecodeSandboxStackResult(raw, req.StackWaitMillis() > 0)
 		if err != nil {
-			api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", err.Error()))
+			h.unreadable(w, r, err)
 			return
 		}
 		httpkit.WriteJSON(w, http.StatusOK, status)
