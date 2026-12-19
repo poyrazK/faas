@@ -14,7 +14,7 @@ containing this Action. In the verification job for the same workflow run,
 save a passing receipt as `verification.json` and upload it as
 `postgres-drill-verification`. Use the same database and organization when
 creating the receipt and checking it. See the
-[schedule verification guide](../../../docs/postgres.md#verify-a-reviewed-schedule-revision).
+[schedule verification guide](../../../docs/postgres-restore-drill-schedules.md#verify-a-reviewed-schedule-revision).
 
 Add this step after verification in the producing job.
 
@@ -49,7 +49,7 @@ workspace or as an absolute path, and supply the read key as `api-key`.
 
 ## Gate several databases
 
-Use a [reviewed JSON policy](../../../docs/postgres.md#check-every-database-required-by-a-release)
+Use a [reviewed JSON policy](../../../docs/postgres-restore-drill-schedules.md#check-every-database-required-by-a-release)
 with one receipt and freshness limit per database. Upload the policy and
 receipts together as `postgres-drill-verification` and keep their relative
 paths intact. The Action resolves the policy path in the runner workspace
