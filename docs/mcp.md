@@ -11037,7 +11037,7 @@ selected restore point. After submission, call
 `gregale_get_postgres_app_rehearsal` with the `app`, `database`, and `run_id`
 to read the HTTP verdict and cleanup status. For a named environment, also
 supply `project` and `environment`. The lookup checks that the run belongs to
-the currently consented environment and source database. See [Plan an app recovery rehearsal](postgres.md#plan-an-app-recovery-rehearsal).
+the currently consented environment and source database. See [Plan an app recovery rehearsal](postgres-recovery-rehearsals.md#plan-an-app-recovery-rehearsal).
 
 To check recent app recovery evidence, call
 `gregale_check_postgres_app_rehearsal` with a consented `app`, `database` and
@@ -11104,7 +11104,7 @@ returns the same recorded schedule, standard branch billing, retry
 blockers and passing evidence as `restore-drill-schedule status`. When row
 checks are configured, it also includes their names, schedule revision,
 and the latest matching scheduled attempt with its verdicts.
-See [Schedule restore drills](postgres.md#schedule-restore-drills).
+See [Schedule restore drills](postgres-restore-drill-schedules.md#schedule-restore-drills).
 
 Supply `preview_every` such as `12h`, `preview_clear_checks`, or
 `preview_checks` with the proposed replacement definitions to preview a
@@ -11479,7 +11479,7 @@ rollout-related reason codes. App-wide spans require separate per-app
 diagnostic consent on hosted MCP.
 Missing or stale evidence stays explicit and the tool leaves sleeping
 databases idle. The response excludes span labels, SQL, and wake attribution
-details. See [PostgreSQL incident triage](postgres.md#triage-a-postgresql-incident).
+details. See [PostgreSQL incident triage](postgres-incident-triage.md).
 
 Set `live_pressure: true` for a read-only sample from a running native
 primary. The response labels primary-wide connections and database-wide
@@ -11557,9 +11557,9 @@ database. If the post-promotion window is still open, the section returns
 `waiting_for_samples` with `retry_at` and `retry_arguments`. At or after
 that timestamp call this tool with `retry_arguments`, which pins the
 resolved promotion UUID and database ID. See
-[query comparison windows](postgres.md#compare-queries-around-a-promotion).
+[query comparison windows](postgres-query-regressions.md#compare-queries-around-a-promotion).
 
-A [promotion regression webhook](postgres.md#notify-on-promotion-query-regressions)
+A [promotion regression webhook](postgres-query-regressions.md#notify-on-promotion-query-regressions)
 includes the tool name in `follow_up.tool` and pins the exact promotion
 and database UUIDs in `follow_up.arguments`. Pass those arguments to the
 tool on a connection with the required account-wide read access and
@@ -11570,7 +11570,7 @@ For opted-in environments, `promotion_queries.capture` reports the saved
 comparison's state, timestamps, database and release IDs. A saved result
 is historical evidence. Pass the exact promotion UUID to read it after a
 later release, while it is within its 30-day retention. Pending captures
-include retry arguments. See [promotion capture setup](postgres.md#save-comparisons-with-promotions).
+include retry arguments. See [promotion capture setup](postgres-query-regressions.md#save-comparisons-with-promotions).
 
 `gregale_get_postgres_writer_evidence` in the `diagnose` toolset checks staged
 writer compatibility against the releases currently serving two project
@@ -11608,7 +11608,7 @@ with a stable reason code. Pass `min_slowdown_percent` or
 requires account-wide PostgreSQL read access and consent for both promotion
 environments. Set `explain: true` to return sample coverage and up to five
 database-wide queries that met both thresholds, ranked by added execution
-time. See the [promotion verification command](postgres.md#verify-a-promotions-postgresql-query-budget).
+time. See the [promotion verification command](postgres-query-regressions.md#verify-a-promotions-postgresql-query-budget).
 
 `gregale_get_postgres_promotion_timeline` takes `project`, a named
 destination `environment`, and an exact `promotion_id`. It returns
@@ -11623,7 +11623,7 @@ The PostgreSQL promotion history API returns these exact tool arguments
 in `postgres_capture.saved_timeline.follow_up` for available snapshots.
 The tool requires account-wide PostgreSQL read access and consent
 for both promotion environments. See the
-[promotion timeline](postgres.md#investigate-a-promotion-on-a-timeline).
+[promotion timeline](postgres-query-regressions.md#investigate-a-promotion-on-a-timeline).
 
 `gregale_preview_postgres_capacity` takes `app`, a bound `database` name or
 ID, optional `project` and `environment`, and positive `extra_instances`
@@ -11631,7 +11631,7 @@ and `pool_max` counts. Extra instances describe peak demand above the current
 budget baseline, including extra rollout overlap. The tool returns
 `within_budget`, `over_budget`, or `unknown`, along with the arithmetic and
 the budget expiry. It requires `postgres:read` and access to the selected app
-and scope. See [rollout connection capacity](postgres.md#preview-rollout-connection-capacity).
+and scope. See [rollout connection capacity](postgres-query-regressions.md#preview-rollout-connection-capacity).
 
 `gregale_get_postgres_migration_status` in the `diagnose` toolset reads an
 upgrade rehearsal result. Pass the exact `run_id` from the GitHub job summary
