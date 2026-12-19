@@ -20987,6 +20987,8 @@ type SandboxSession struct {
 	BrowserRequestRulesApplied  int64
 	// ADR-20261213183141 §2: the keyless CI run token that created the session; NULL otherwise. apid writes it at insert.
 	CreatedByRunTokenID pgtype.UUID
+	// ADR-20261213134629 whether the running VM has IPv6 egress, recorded by agentd at boot; holds only under network_live_lease.
+	NetworkIpv6 bool
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
