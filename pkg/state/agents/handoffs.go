@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/agentcard"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -49,6 +50,10 @@ type Handoff struct {
 	// The output contract completion must meet (ADR-20261218143724 §2.3).
 	ResultSchema      []byte
 	RequiredArtifacts []string
+	// OtherAccount marks a handoff to another account's listed agent
+	// (§3); Holds are the approvals it still waits for.
+	OtherAccount bool
+	Holds        []string
 }
 
 type HandoffOffer struct {
@@ -58,6 +63,11 @@ type HandoffOffer struct {
 	Lifetime time.Duration
 	// Contract is the output contract; see agentcard.HandoffContract.
 	Contract api.AgentSkillOutput
+	// Skill is the card skill named by the offer, checked against a
+	// listing's skills. CrossAccount allows resolving Agent to another
+	// account's listed agent (the agent_cross_account flag).
+	Skill        string
+	CrossAccount bool
 }
 
 func handoffRow(r sqlc.AgentHandoff) Handoff {
@@ -66,12 +76,17 @@ func handoffRow(r sqlc.AgentHandoff) Handoff {
 		CreatedAt: r.CreatedAt.Time.UTC(), ExpiresAt: r.ExpiresAt.Time.UTC(),
 		AcceptedAt: r.AcceptedAt.Time.UTC(), FinishedAt: r.FinishedAt.Time.UTC(),
 		ResultSchema: r.ResultSchema, RequiredArtifacts: r.RequiredArtifacts,
+		OtherAccount: r.RecipientAccountID.Valid, Holds: nonNil(r.Holds),
 	}
 	h.Sender = HandoffParty{App: r.SenderApp, CallID: r.SenderCall, IssuedAt: r.SenderIssuedAt.Time.UTC(),
 		EventOwner: EventOwner{AccountID: r.AccountID.String(), EndpointID: r.SenderEndpoint.String(), ThreadID: r.SenderThread,
 			IssuerOrg: r.SenderOrg, IssuerAccount: r.SenderAccount, IssuerRevision: r.SenderRevision}}
+	recipientAccount := r.AccountID
+	if r.RecipientAccountID.Valid {
+		recipientAccount = r.RecipientAccountID
+	}
 	h.Recipient = HandoffParty{App: r.RecipientApp, CallID: r.RecipientCall, IssuedAt: r.RecipientIssuedAt.Time.UTC(),
-		EventOwner: EventOwner{AccountID: r.AccountID.String(), EndpointID: r.RecipientEndpoint.String(), ThreadID: "handoff-" + h.ID,
+		EventOwner: EventOwner{AccountID: recipientAccount.String(), EndpointID: r.RecipientEndpoint.String(), ThreadID: "handoff-" + h.ID,
 			IssuerOrg: r.RecipientOrg, IssuerAccount: r.RecipientAccount, IssuerRevision: r.RecipientRevision}}
 	if h.Recipient.CallID == "" {
 		h.Recipient.IssuedAt = h.CreatedAt
@@ -136,11 +151,7 @@ func (s *Store) CreateHandoff(ctx context.Context, in HandoffOffer, now time.Tim
 
 func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, now time.Time) (Handoff, error) {
 	o := in.Sender
-	route, err := s.q.AgentHandoffRoute(ctx, tx, sqlc.AgentHandoffRouteParams{
-		SenderEndpoint: eventID(o.EndpointID), AccountID: eventID(o.AccountID), Agent: in.Agent})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Handoff{}, ErrNotFound
-	}
+	route, cross, err := s.handoffRoute(ctx, tx, in, now)
 	if err != nil {
 		return Handoff{}, err
 	}
@@ -173,14 +184,23 @@ func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, n
 		SenderIssuedAt: eventTime(o.IssuedAt), SenderOrg: o.IssuerOrg, SenderAccount: o.IssuerAccount, SenderRevision: o.IssuerRevision,
 		RecipientAppID: route.RecipientID, RecipientApp: in.Agent, RecipientEndpoint: route.RecipientEndpoint, RequestBody: request,
 		CreatedAt: eventTime(now), ExpiresAt: eventTime(now.Add(in.Lifetime)),
-		ResultSchema: in.Contract.ResultSchema, RequiredArtifacts: nonNil(in.Contract.Publications)})
+		ResultSchema: in.Contract.ResultSchema, RequiredArtifacts: nonNil(in.Contract.Publications),
+		RecipientAccountID: cross.account, ListingID: cross.listing, AllowanceID: cross.allowance, Holds: nonNil(cross.holds)})
 	if err != nil {
 		return Handoff{}, err
 	}
-	if inMission {
-		if err := s.joinMission(ctx, tx, member, r, now); err != nil {
-			return Handoff{}, err
-		}
+	switch {
+	case inMission && cross.listing.Valid:
+		// A thread in another account does not join the mission
+		// (slice 3b); the handoff counts as one offered node.
+		err = s.q.InsertAgentMissionEvent(ctx, tx, sqlc.InsertAgentMissionEventParams{MissionID: member.MissionID, At: eventTime(now),
+			Kind: "handoff_offered", App: route.SenderApp, ThreadID: member.ThreadID, Depth: member.Depth, HandoffID: r.ID,
+			PeerApp: in.Agent, Reason: "other_account"})
+	case inMission:
+		err = s.joinMission(ctx, tx, member, r, now)
+	}
+	if err != nil {
+		return Handoff{}, err
 	}
 	return s.openHandoff(ctx, r, handoffRow(r))
 }
@@ -202,16 +222,22 @@ func (s *Store) Handoff(ctx context.Context, o EventOwner, id string, now time.T
 	}
 	// Pausing consumption stops offers and claims. The sender can still
 	// inspect or cancel work, and receive results already committed.
-	route, err := s.q.AgentHandoffRoute(ctx, s.pool, sqlc.AgentHandoffRouteParams{
-		SenderEndpoint: r.SenderEndpoint, AccountID: r.AccountID, Agent: r.RecipientApp, AllowPaused: h.Sender.matches(o)})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Handoff{}, ErrNotFound
-	}
-	if err != nil {
-		return Handoff{}, err
-	}
-	if route.SenderID != r.SenderAppID || route.RecipientID != r.RecipientAppID || route.RecipientEndpoint != r.RecipientEndpoint || route.OrgID != r.OrgID {
-		return Handoff{}, ErrNotFound
+	if r.ListingID.Valid {
+		if r, h, err = s.recheckCrossAccount(ctx, r, h, o, now); err != nil {
+			return Handoff{}, err
+		}
+	} else {
+		route, err := s.q.AgentHandoffRoute(ctx, s.pool, sqlc.AgentHandoffRouteParams{
+			SenderEndpoint: r.SenderEndpoint, AccountID: r.AccountID, Agent: r.RecipientApp, AllowPaused: h.Sender.matches(o)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Handoff{}, ErrNotFound
+		}
+		if err != nil {
+			return Handoff{}, err
+		}
+		if route.SenderID != r.SenderAppID || route.RecipientID != r.RecipientAppID || route.RecipientEndpoint != r.RecipientEndpoint || route.OrgID != r.OrgID {
+			return Handoff{}, ErrNotFound
+		}
 	}
 	// Reads at the deadline must agree with writes even before the sweep.
 	if h.FinishedAt.IsZero() && !now.Before(h.ExpiresAt) {
@@ -278,7 +304,9 @@ func (s *Store) ApplyHandoff(ctx context.Context, a HandoffAction, now time.Time
 				return Handoff{}, err
 			}
 		}
-		if result, err = s.payloads.Seal("handoff-result", a.Result, 1280, o.AccountID, h.ID); err != nil {
+		// The sender's account keys the result: the receiver may be in
+		// another account (ADR-20261218143724 §3).
+		if result, err = s.payloads.Seal("handoff-result", a.Result, 1280, h.Sender.AccountID, h.ID); err != nil {
 			return Handoff{}, err
 		}
 	}
@@ -416,4 +444,95 @@ func (s *Store) shareHandoffFiles(ctx context.Context, tx pgx.Tx, h Handoff, a H
 		}
 	}
 	return nil
+}
+
+// crossRoute is what a cross-account handoff records; zero for a handoff
+// within the account.
+type crossRoute struct {
+	account, listing, allowance pgtype.UUID
+	holds                       []string
+}
+
+// handoffRoute resolves the receiving agent: an app of the sender's account
+// and organization, or, with CrossAccount, another account's agent listed
+// for the sender's account and allowed by the sender's organization.
+func (s *Store) handoffRoute(ctx context.Context, tx pgx.Tx, in HandoffOffer, now time.Time) (sqlc.AgentHandoffRouteRow, crossRoute, error) {
+	o := in.Sender
+	route, err := s.q.AgentHandoffRoute(ctx, tx, sqlc.AgentHandoffRouteParams{
+		SenderEndpoint: eventID(o.EndpointID), AccountID: eventID(o.AccountID), Agent: in.Agent})
+	if err == nil || !errors.Is(err, pgx.ErrNoRows) {
+		return route, crossRoute{}, err
+	}
+	if !in.CrossAccount {
+		return route, crossRoute{}, ErrNotFound
+	}
+	c, err := s.q.AgentCrossAccountRoute(ctx, tx, sqlc.AgentCrossAccountRouteParams{
+		SenderEndpoint: eventID(o.EndpointID), AccountID: eventID(o.AccountID), Agent: in.Agent})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return route, crossRoute{}, ErrNotFound
+	}
+	if err != nil {
+		return route, crossRoute{}, err
+	}
+	if len(c.Skills) > 0 && !slices.Contains(c.Skills, in.Skill) {
+		return route, crossRoute{}, fmt.Errorf("%w: name one of %v", ErrListingSkill, c.Skills)
+	}
+	if len(in.Contract.Publications) > 0 {
+		return route, crossRoute{}, ErrCrossAccountFiles
+	}
+	open, err := s.q.CountOpenListingHandoffs(ctx, tx, sqlc.CountOpenListingHandoffsParams{ListingID: c.ListingID,
+		AccountID: eventID(o.AccountID), AsOf: eventTime(now)})
+	if err != nil {
+		return route, crossRoute{}, err
+	}
+	if open >= c.MaxConcurrent {
+		return route, crossRoute{}, &LimitError{Limit: "listing max_concurrent", Max: int(c.MaxConcurrent), Observed: int(open) + 1}
+	}
+	cr := crossRoute{account: c.RecipientAccount, listing: c.ListingID, allowance: c.AllowanceID}
+	if c.Approval == ApprovalAlways || c.Approval == ApprovalFirst && !c.FirstApprovedAt.Valid {
+		cr.holds = append(cr.holds, HoldCaller)
+	}
+	if c.ManualAccept {
+		cr.holds = append(cr.holds, HoldReceiver)
+	}
+	route = sqlc.AgentHandoffRouteRow{SenderID: c.SenderID, SenderApp: c.SenderApp, OrgID: c.OrgID, RecipientID: c.RecipientID,
+		RecipientEndpoint: c.RecipientEndpoint}
+	return route, cr, nil
+}
+
+// recheckCrossAccount cancels an open cross-account handoff whose listing
+// or allowance was revoked. The sender still reads the cancelled handoff;
+// the receiver loses access, as it does while its inbox is paused.
+func (s *Store) recheckCrossAccount(ctx context.Context, r sqlc.AgentHandoff, h Handoff, o EventOwner, now time.Time) (sqlc.AgentHandoff, Handoff, error) {
+	sender := h.Sender.matches(o)
+	for _, allowPaused := range []bool{true, false} {
+		c, err := s.q.AgentCrossAccountRoute(ctx, s.pool, sqlc.AgentCrossAccountRouteParams{SenderEndpoint: r.SenderEndpoint,
+			AccountID: r.AccountID, Agent: r.RecipientApp, AllowPaused: allowPaused})
+		live := err == nil && c.SenderID == r.SenderAppID && c.RecipientID == r.RecipientAppID && c.RecipientEndpoint == r.RecipientEndpoint &&
+			c.OrgID == r.OrgID && c.ListingID == r.ListingID && c.AllowanceID == r.AllowanceID && c.RecipientAccount == r.RecipientAccountID
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return r, h, err
+		}
+		switch {
+		case live && (sender || !allowPaused):
+			return r, h, nil
+		case live:
+			continue
+		case !allowPaused:
+			return r, h, ErrNotFound
+		}
+		if h.FinishedAt.IsZero() {
+			cancelled, err := s.q.CancelRevokedAgentHandoff(ctx, s.pool, sqlc.CancelRevokedAgentHandoffParams{AsOf: eventTime(now), ID: r.ID})
+			if err == nil {
+				r, h = cancelled, handoffRow(cancelled)
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return r, h, err
+			}
+		}
+		if !sender {
+			return r, h, ErrNotFound
+		}
+		return r, h, nil
+	}
+	return r, h, nil
 }

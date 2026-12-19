@@ -27,6 +27,18 @@ type Agent struct {
 	DeletedAt     pgtype.Timestamptz
 }
 
+type AgentAllowance struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	OrgID           pgtype.UUID
+	ListingID       pgtype.UUID
+	Approval        string
+	FirstApprovedAt pgtype.Timestamptz
+	CreatedBy       pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+	RevokedAt       pgtype.Timestamptz
+}
+
 type AgentArtifact struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -194,36 +206,40 @@ type AgentGithubSubscription struct {
 }
 
 type AgentHandoff struct {
-	ID                pgtype.UUID
-	AccountID         pgtype.UUID
-	OrgID             pgtype.UUID
-	SenderAppID       pgtype.UUID
-	SenderApp         string
-	SenderEndpoint    pgtype.UUID
-	SenderThread      string
-	SenderCall        string
-	SenderIssuedAt    pgtype.Timestamptz
-	SenderOrg         string
-	SenderAccount     string
-	SenderRevision    int64
-	RecipientAppID    pgtype.UUID
-	RecipientApp      string
-	RecipientEndpoint pgtype.UUID
-	RecipientCall     string
-	RecipientIssuedAt pgtype.Timestamptz
-	RecipientOrg      string
-	RecipientAccount  string
-	RecipientRevision int64
-	RequestBody       []byte
-	ResultBody        []byte
-	State             string
-	CreatedAt         pgtype.Timestamptz
-	ExpiresAt         pgtype.Timestamptz
-	AcceptedAt        pgtype.Timestamptz
-	FinishedAt        pgtype.Timestamptz
-	NextAttemptAt     pgtype.Timestamptz
-	ResultSchema      []byte
-	RequiredArtifacts []string
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	OrgID              pgtype.UUID
+	SenderAppID        pgtype.UUID
+	SenderApp          string
+	SenderEndpoint     pgtype.UUID
+	SenderThread       string
+	SenderCall         string
+	SenderIssuedAt     pgtype.Timestamptz
+	SenderOrg          string
+	SenderAccount      string
+	SenderRevision     int64
+	RecipientAppID     pgtype.UUID
+	RecipientApp       string
+	RecipientEndpoint  pgtype.UUID
+	RecipientCall      string
+	RecipientIssuedAt  pgtype.Timestamptz
+	RecipientOrg       string
+	RecipientAccount   string
+	RecipientRevision  int64
+	RequestBody        []byte
+	ResultBody         []byte
+	State              string
+	CreatedAt          pgtype.Timestamptz
+	ExpiresAt          pgtype.Timestamptz
+	AcceptedAt         pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	NextAttemptAt      pgtype.Timestamptz
+	ResultSchema       []byte
+	RequiredArtifacts  []string
+	RecipientAccountID pgtype.UUID
+	ListingID          pgtype.UUID
+	AllowanceID        pgtype.UUID
+	Holds              []string
 }
 
 type AgentHumanInput struct {
@@ -248,6 +264,20 @@ type AgentHumanInput struct {
 	AnsweredBy     pgtype.Text
 	ClosedAt       pgtype.Timestamptz
 	NextAttemptAt  pgtype.Timestamptz
+}
+
+type AgentListing struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	Skills        []string
+	Public        bool
+	Accounts      []pgtype.UUID
+	MaxConcurrent int32
+	ManualAccept  bool
+	CreatedBy     pgtype.UUID
+	CreatedAt     pgtype.Timestamptz
+	RevokedAt     pgtype.Timestamptz
 }
 
 type AgentLiveInput struct {

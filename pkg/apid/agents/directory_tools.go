@@ -58,6 +58,9 @@ type directorySummary struct {
 	Description string                  `json:"description"`
 	Skills      []directorySkillSummary `json:"skills"`
 	More        int                     `json:"more_skills,omitempty"`
+	// OtherAccount marks another account's listed agent; it needs an
+	// allowance by this thread's organization.
+	OtherAccount bool `json:"other_account,omitempty"`
 }
 
 func clip(s string, max int) string {
@@ -71,7 +74,7 @@ func clip(s string, max int) string {
 }
 
 func summarize(e api.AgentDirectoryEntry) directorySummary {
-	out := directorySummary{Agent: e.App, Name: e.Card.Name, Description: clip(e.Card.Description, api.AgentDirectorySummaryBytes)}
+	out := directorySummary{Agent: e.App, Name: e.Card.Name, Description: clip(e.Card.Description, api.AgentDirectorySummaryBytes), OtherAccount: e.OtherAccount}
 	for i, s := range e.Card.Skills {
 		if i == 4 {
 			out.More = len(e.Card.Skills) - i
@@ -109,6 +112,10 @@ func (h *Handler) findAgentTool(ctx context.Context, g CallbackToken, inv rapInv
 	}
 	q := agentstore.DirectoryQuery{AccountID: g.AccountID, CallerEndpoint: g.EndpointID, App: args.Agent, Query: args.Query,
 		After: args.After, Limit: api.AgentDirectoryPageSize + 1}
+	var err error
+	if q.IncludeListed, err = h.crossAccountReleased(ctx, g, caller); err != nil {
+		return api.ErrCapacity("could not check whether agents in other accounts are released")
+	}
 	entries, err := store.AgentDirectory(ctx, q)
 	if err != nil {
 		if errors.Is(err, agentstore.ErrNotFound) {
@@ -212,8 +219,12 @@ func (h *Handler) checkHandoffSkill(ctx context.Context, g CallbackToken, inv ra
 	if !released {
 		return nil, fmt.Errorf("%w: handoffs to a skill are not available for this account yet", errHandoffArgs)
 	}
+	listed, err := h.crossAccountReleased(ctx, g, caller)
+	if err != nil {
+		return nil, err
+	}
 	entries, err := store.AgentDirectory(ctx, agentstore.DirectoryQuery{AccountID: g.AccountID, CallerEndpoint: g.EndpointID,
-		App: strings.TrimSpace(args.Agent), Limit: 1})
+		App: strings.TrimSpace(args.Agent), Limit: 1, IncludeListed: listed})
 	if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
 		return nil, err
 	}
@@ -228,4 +239,17 @@ func (h *Handler) checkHandoffSkill(ctx context.Context, g CallbackToken, inv ra
 		return nil, fmt.Errorf("%w: %w", errHandoffArgs, err)
 	}
 	return &s, nil
+}
+
+// crossAccountReleased reports whether the thread may reach agents of
+// other accounts (the agent_cross_account flag, ADR-20261218143724 §3).
+func (h *Handler) crossAccountReleased(ctx context.Context, g CallbackToken, caller *CallbackCaller) (bool, error) {
+	if h.CrossAccountReleased == nil {
+		return false, nil
+	}
+	endpoint, err := h.Inbox.ManagedRealtimeEndpointByID(ctx, g.EndpointID)
+	if err != nil {
+		return false, err
+	}
+	return endpoint.AccountID == caller.Account.ID && h.CrossAccountReleased(ctx, caller.Account, endpoint.AppID), nil
 }

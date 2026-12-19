@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -45,12 +46,15 @@ type DirectoryQuery struct {
 	Query          string
 	After          string
 	Limit          int
+	// IncludeListed adds other accounts' agents listed for this account
+	// (ADR-20261218143724 §3.1), showing only their listed skills.
+	IncludeListed bool
 }
 
 // AgentDirectory returns cards in app slug order.
 func (s *Store) AgentDirectory(ctx context.Context, q DirectoryQuery) ([]api.AgentDirectoryEntry, error) {
 	p := sqlc.AgentDirectoryParams{AccountID: eventID(q.AccountID), Slug: q.App, After: q.After,
-		Query: strings.ToLower(strings.TrimSpace(q.Query)), MaxRows: int32(q.Limit)}
+		Query: strings.ToLower(strings.TrimSpace(q.Query)), MaxRows: int32(q.Limit), IncludeListed: q.IncludeListed}
 	if q.CallerEndpoint != "" {
 		caller, err := s.q.AgentDirectoryCaller(ctx, s.pool, sqlc.AgentDirectoryCallerParams{EndpointID: eventID(q.CallerEndpoint), AccountID: p.AccountID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -71,7 +75,14 @@ func (s *Store) AgentDirectory(ctx context.Context, q DirectoryQuery) ([]api.Age
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, api.AgentDirectoryEntry{App: r.Slug, DeploymentID: r.DeploymentID.String(), Card: c})
+		if r.Listed && len(r.ListingSkills) > 0 {
+			c.Skills = slices.DeleteFunc(c.Skills, func(s api.AgentCardSkill) bool { return !slices.Contains(r.ListingSkills, s.ID) })
+		}
+		e := api.AgentDirectoryEntry{App: r.Slug, DeploymentID: r.DeploymentID.String(), Card: c, OtherAccount: r.Listed}
+		if r.Listed {
+			e.DeploymentID = ""
+		}
+		out = append(out, e)
 	}
 	return out, nil
 }

@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	agentsUsage            = "usage: gregale agent <run approval list|run approve|run deny|input list|input respond|mission list|mission get|mission events|mission cancel|mission budget|directory list|directory get> [args]"
+	agentsUsage            = "usage: gregale agent <run approval list|run approve|run deny|input list|input respond|mission list|mission get|mission events|mission cancel|mission budget|directory list|directory get|listing …|allowance …|approval …> [args]"
 	agentRunApprovalsUsage = "usage: gregale agent run approval list <run-id> [--json]"
 	// agentRunArgumentsWidth caps the untrusted arguments summary in the
 	// approvals table so one row stays on one terminal line.
@@ -43,6 +43,14 @@ func cmdAgents(args []string) int {
 	}
 	if args[0] == "directory" {
 		return cmdAgentDirectory(args[1:])
+	}
+	switch args[0] {
+	case "listings":
+		return cmdAgentListings(args[1:])
+	case "allowances":
+		return cmdAgentAllowances(args[1:])
+	case "approvals":
+		return cmdAgentApprovals(args[1:])
 	}
 	return printUnknownSubcommand(os.Stderr, "agents", parent, args[0])
 }

@@ -3598,16 +3598,21 @@ SELECT count(*)::integer FROM agent_handoffs WHERE account_id = $1 AND created_a
 -- name: InsertAgentHandoff :one
 INSERT INTO agent_handoffs (account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call,
  sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint,
- request_body, created_at, expires_at, next_attempt_at, result_schema, required_artifacts)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$16,sqlc.narg(result_schema),sqlc.arg(required_artifacts)::text[])
+ request_body, created_at, expires_at, next_attempt_at, result_schema, required_artifacts,
+ recipient_account_id, listing_id, allowance_id, holds)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
+ CASE WHEN cardinality(sqlc.arg(holds)::text[]) = 0 THEN $16::timestamptz END,
+ sqlc.narg(result_schema),sqlc.arg(required_artifacts)::text[],
+ sqlc.narg(recipient_account_id),sqlc.narg(listing_id),sqlc.narg(allowance_id),sqlc.arg(holds)::text[])
 RETURNING *;
 
 -- name: AgentHandoffByCall :one
 SELECT * FROM agent_handoffs WHERE sender_endpoint = $1 AND sender_thread = $2 AND sender_call = $3;
 
 -- name: FindAgentHandoff :one
-SELECT * FROM agent_handoffs h WHERE h.id = $1 AND h.account_id = $2
- AND (h.sender_endpoint = sqlc.arg(endpoint_id)::uuid OR h.recipient_endpoint = sqlc.arg(endpoint_id))
+SELECT * FROM agent_handoffs h WHERE h.id = $1
+ AND ((h.account_id = $2 AND h.sender_endpoint = sqlc.arg(endpoint_id)::uuid)
+   OR (coalesce(h.recipient_account_id, h.account_id) = $2 AND h.recipient_endpoint = sqlc.arg(endpoint_id) AND cardinality(h.holds) = 0))
  AND (h.finished_at IS NULL OR h.finished_at > sqlc.arg(cutoff)::timestamptz);
 
 -- name: AcceptAgentHandoff :one
@@ -4529,7 +4534,8 @@ ON CONFLICT (deployment_id) DO UPDATE SET card = EXCLUDED.card, search = EXCLUDE
 -- shows once it carries the release. org_scoped limits it to one
 -- organization, as handoffs are.
 -- name: AgentDirectory :many
-SELECT a.slug, live.id AS deployment_id, c.card
+SELECT a.slug, live.id AS deployment_id, c.card, (a.account_id <> sqlc.arg(account_id)) AS listed,
+       coalesce(lst.skills, '{}')::text[] AS listing_skills
   FROM apps a
   JOIN LATERAL (
     SELECT d.id FROM deployments d
@@ -4538,8 +4544,14 @@ SELECT a.slug, live.id AS deployment_id, c.card
      ORDER BY d.traffic_percent DESC, d.created_at DESC, d.id DESC
      LIMIT 1) live ON true
   JOIN agent_cards c ON c.deployment_id = live.id
- WHERE a.account_id = sqlc.arg(account_id) AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
-   AND (NOT sqlc.arg(org_scoped)::boolean OR a.org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid)
+  LEFT JOIN LATERAL (
+    SELECT l.skills FROM agent_listings l WHERE l.app_id = a.id AND l.revoked_at IS NULL
+       AND a.account_id <> sqlc.arg(account_id) AND (l.public OR sqlc.arg(account_id)::uuid = ANY(l.accounts))
+     LIMIT 1) lst ON true
+ WHERE a.status <> 'deleted' AND a.preview_of_slug IS NULL
+   AND ((a.account_id = sqlc.arg(account_id)
+         AND (NOT sqlc.arg(org_scoped)::boolean OR a.org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid))
+     OR (sqlc.arg(include_listed)::boolean AND lst.skills IS NOT NULL))
    AND a.id IS DISTINCT FROM sqlc.narg(exclude_app)::uuid
    AND (sqlc.arg(slug)::text = '' OR a.slug = sqlc.arg(slug))
    AND (sqlc.arg(query)::text = '' OR strpos(c.search, sqlc.arg(query)) > 0)
@@ -4636,3 +4648,105 @@ UPDATE agent_mission_subscriptions SET notified_seq = sqlc.arg(seq),
 
 -- name: DeleteAgentMissionSubscription :exec
 DELETE FROM agent_mission_subscriptions WHERE mission_id = $1 AND topic = $2 AND endpoint_id = $3 AND thread_id = $4;
+
+-- name: InsertAgentListing :one
+-- ADR-20261218143724 §3.1. The app must be the receiving account's.
+INSERT INTO agent_listings (account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by)
+SELECT a.account_id, a.id, sqlc.arg(skills)::text[], sqlc.arg(public), sqlc.arg(accounts)::uuid[], sqlc.arg(max_concurrent),
+ sqlc.arg(manual_accept), sqlc.narg(created_by)
+ FROM apps a WHERE a.account_id = sqlc.arg(account_id) AND a.slug = sqlc.arg(app) AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
+RETURNING *;
+
+-- name: ListAgentListings :many
+SELECT l.*, a.slug AS app FROM agent_listings l JOIN apps a ON a.id = l.app_id
+ WHERE l.account_id = $1 ORDER BY l.created_at DESC, l.id DESC LIMIT 200;
+
+-- name: RevokeAgentListing :one
+-- Revoking cancels open offers on their next transition (Handoff rechecks).
+UPDATE agent_listings SET revoked_at = coalesce(revoked_at, sqlc.arg(at)::timestamptz)
+ WHERE id = sqlc.arg(id) AND account_id = sqlc.arg(account_id)
+RETURNING *;
+
+-- name: VisibleAgentListing :one
+-- A live listing of another account's agent that this account may use.
+SELECT l.*, a.slug AS app FROM agent_listings l JOIN apps a ON a.id = l.app_id
+ WHERE a.slug = sqlc.arg(agent) AND l.revoked_at IS NULL AND l.account_id <> sqlc.arg(account_id)
+ AND (l.public OR sqlc.arg(account_id)::uuid = ANY(l.accounts)) AND a.status <> 'deleted';
+
+-- name: InsertAgentAllowance :one
+INSERT INTO agent_allowances (account_id, org_id, listing_id, approval, created_by)
+VALUES (sqlc.arg(account_id), sqlc.arg(org_id), sqlc.arg(listing_id), sqlc.arg(approval), sqlc.narg(created_by))
+RETURNING *;
+
+-- name: ListAgentAllowances :many
+SELECT w.*, a.slug AS app FROM agent_allowances w JOIN agent_listings l ON l.id = w.listing_id JOIN apps a ON a.id = l.app_id
+ WHERE w.org_id = $1 ORDER BY w.created_at DESC, w.id DESC LIMIT 200;
+
+-- name: RevokeAgentAllowance :one
+UPDATE agent_allowances SET revoked_at = coalesce(revoked_at, sqlc.arg(at)::timestamptz)
+ WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id)
+RETURNING *;
+
+-- name: AgentCrossAccountRoute :one
+-- A handoff to another account's agent needs a live listing visible to
+-- the calling account and a live allowance of the calling organization.
+SELECT s.id AS sender_id, s.slug AS sender_app, s.org_id, a.id AS recipient_id, a.account_id AS recipient_account,
+ e.id AS recipient_endpoint, l.id AS listing_id, l.skills, l.max_concurrent, l.manual_accept,
+ w.id AS allowance_id, w.approval, w.first_approved_at
+ FROM managed_realtime_endpoints origin JOIN apps s ON s.id = origin.app_id AND s.account_id = origin.account_id
+ JOIN apps a ON a.slug = sqlc.arg(agent) AND a.account_id <> s.account_id
+ JOIN agent_listings l ON l.app_id = a.id AND l.revoked_at IS NULL AND (l.public OR s.account_id = ANY(l.accounts))
+ JOIN agent_allowances w ON w.listing_id = l.id AND w.org_id = s.org_id AND w.revoked_at IS NULL
+ JOIN managed_realtime_endpoints e ON e.app_id = a.id AND e.account_id = a.account_id
+ WHERE origin.id = sqlc.arg(sender_endpoint) AND origin.account_id = sqlc.arg(account_id) AND origin.enabled
+ AND e.enabled AND e.slug = 'handoffs'
+ AND a.status <> 'deleted' AND s.status <> 'deleted' AND a.preview_of_slug IS NULL AND s.preview_of_slug IS NULL
+ AND NOT EXISTS (SELECT 1 FROM scenario_test_action_policies p WHERE p.app_id IN (a.id, s.id))
+ AND (sqlc.arg(allow_paused)::boolean OR EXISTS (
+    SELECT 1 FROM managed_realtime_consumer_groups g WHERE g.endpoint_id = e.id
+    AND g.channel = 'agent-inbox' AND g.ordering_metadata_key = 'thread_id' AND g.paused_at IS NULL AND NOT g.draining));
+
+-- name: CountOpenListingHandoffs :one
+SELECT count(*)::integer FROM agent_handoffs
+ WHERE listing_id = sqlc.arg(listing_id) AND account_id = sqlc.arg(account_id) AND finished_at IS NULL
+ AND expires_at > sqlc.arg(as_of)::timestamptz;
+
+-- name: CancelRevokedAgentHandoff :one
+-- The listing or allowance behind an open cross-account handoff is gone.
+UPDATE agent_handoffs SET state = 'cancelled', finished_at = sqlc.arg(as_of)::timestamptz, next_attempt_at = sqlc.arg(as_of), holds = '{}'
+ WHERE id = sqlc.arg(id) AND finished_at IS NULL AND expires_at > sqlc.arg(as_of)
+RETURNING *;
+
+-- name: AgentHandoffHolds :many
+-- Offers waiting for a person: the calling organization's ('caller') or
+-- the receiving account's ('receiver').
+SELECT * FROM agent_handoffs h
+ WHERE sqlc.arg(hold)::text = ANY(h.holds) AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)::timestamptz
+ AND ((sqlc.arg(hold) = 'caller' AND h.org_id = sqlc.narg(org_id)::uuid)
+   OR (sqlc.arg(hold) = 'receiver' AND h.recipient_account_id = sqlc.narg(recipient_account)::uuid AND NOT 'caller' = ANY(h.holds)))
+ ORDER BY h.created_at, h.id LIMIT 100;
+
+-- name: ReleaseAgentHandoffHold :one
+-- Once no hold is left the offer is scheduled for delivery.
+UPDATE agent_handoffs h SET holds = array_remove(h.holds, sqlc.arg(hold)::text),
+ next_attempt_at = CASE WHEN cardinality(array_remove(h.holds, sqlc.arg(hold)::text)) = 0 THEN sqlc.arg(as_of)::timestamptz END
+ WHERE h.id = sqlc.arg(id) AND sqlc.arg(hold) = ANY(h.holds) AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)
+ AND ((sqlc.arg(hold) = 'caller' AND h.org_id = sqlc.narg(org_id)::uuid)
+   OR (sqlc.arg(hold) = 'receiver' AND h.recipient_account_id = sqlc.narg(recipient_account)::uuid AND NOT 'caller' = ANY(h.holds)))
+RETURNING *;
+
+-- name: ApproveAgentAllowanceFirst :exec
+UPDATE agent_allowances SET first_approved_at = coalesce(first_approved_at, sqlc.arg(at)::timestamptz) WHERE id = $1;
+
+-- name: RefuseAgentHandoffHold :one
+-- A person refused a held offer: the caller side cancels, the receiving
+-- account declines with a platform reason.
+UPDATE agent_handoffs h SET state = sqlc.arg(final_state), result_body = sqlc.narg(result_body), holds = '{}',
+ finished_at = sqlc.arg(as_of)::timestamptz, next_attempt_at = sqlc.arg(as_of)
+ WHERE h.id = sqlc.arg(id) AND sqlc.arg(hold)::text = ANY(h.holds) AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)
+ AND ((sqlc.arg(hold) = 'caller' AND h.org_id = sqlc.narg(org_id)::uuid)
+   OR (sqlc.arg(hold) = 'receiver' AND h.recipient_account_id = sqlc.narg(recipient_account)::uuid AND NOT 'caller' = ANY(h.holds)))
+RETURNING *;
+
+-- name: LockAgentHandoff :one
+SELECT * FROM agent_handoffs WHERE id = $1 FOR UPDATE;

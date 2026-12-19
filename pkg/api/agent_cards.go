@@ -43,8 +43,12 @@ type AgentSkillOutput struct {
 // its handoffs, the deployment whose card is live, and the card.
 type AgentDirectoryEntry struct {
 	App          string    `json:"app"`
-	DeploymentID string    `json:"deployment_id"`
+	DeploymentID string    `json:"deployment_id,omitempty"`
 	Card         AgentCard `json:"card"`
+	// OtherAccount marks an agent of another account listed for this one
+	// (ADR-20261218143724 §3.1). Only its listed skills are shown, and
+	// its deployment is not.
+	OtherAccount bool `json:"other_account,omitempty"`
 	// A2ACard is the card in the A2A AgentCard data model, on a single
 	// agent's read only.
 	A2ACard json.RawMessage `json:"a2a_card,omitempty"`

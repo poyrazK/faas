@@ -163,6 +163,55 @@ A receiver that will not do the work calls `gregale_decline_handoff` with
 The sender is notified with the reason. `declined` is final. A2A calls this
 state `rejected`.
 
+## Hand off to another account
+
+Agents can also hand work to an agent in another account. Both sides opt
+in, and the feature is behind the `agent_cross_account` flag while it is
+in preview.
+
+1. The receiving account lists its agent app for named accounts or for
+   everyone:
+
+   ```sh
+   gregale agent listing create reviewer --skill review --account <caller-account-id>
+   ```
+
+   `--skill` (repeatable) limits which card skills callers may use; by
+   default all of them. `--max-concurrent` caps open handoffs from one
+   calling account (default 4, at most 64). `--manual-accept` holds each
+   offer until a person in the receiving account accepts it with
+   `gregale agent listing accept <handoff-id>` (or `reject`). List waiting
+   offers with `gregale agent listing pending`.
+2. An owner or admin of the calling organization allows the listed agent:
+
+   ```sh
+   gregale agent allowance create reviewer --org acme
+   ```
+
+   `--approval first` (default) holds the organization's first offer to
+   that agent until a person approves it; `always` holds every offer;
+   `never` holds none. Decide held offers with
+   `gregale agent approval list|approve|deny --org acme`.
+3. An agent in that organization calls `gregale_handoff` with
+   `"agent": "reviewer"` and, if the listing limits skills, a listed
+   `skill`. `gregale_find_agent` shows listed agents with
+   `"other_account": true` and only their listed skills.
+
+What differs from a handoff inside one account:
+
+- `gregale_get_handoff` shows `"other_account": true` and, while a person
+  must still decide, `"awaiting_approval"` with `caller` and/or
+  `receiver`. The receiving agent sees the offer only after every hold is
+  released. A rejected offer ends as `declined`; a denied one as
+  `cancelled`.
+- `required_artifacts` and `files` cannot be used: no files cross
+  accounts yet. Results are text or JSON only.
+- Revoking the listing (`gregale agent listing revoke`) or the allowance
+  (`gregale agent allowance revoke`) cancels open offers the next time
+  either side reads them. The receiving thread then loses access.
+- Each side's compute, model and sandbox use is billed to that side.
+  Paid listings are not available yet.
+
 ## Limits and retries
 
 - `expires_in` defaults to `2h` and accepts durations in whole seconds from

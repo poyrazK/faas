@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
 	"github.com/onebox-faas/faas/pkg/apid/runtasks"
+	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -73,6 +74,14 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 			return false
 		}
 		return s.platformFlagFor(platformflags.AgentMissionChannel, appFlagSubject(acct, app))
+	}
+	// ADR-20261218143724 §3: agents in other accounts have their own flag.
+	h.CrossAccountReleased = func(ctx context.Context, acct state.Account, appID string) bool {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != acct.ID {
+			return false
+		}
+		return s.platformFlagFor(platformflags.AgentCrossAccount, appFlagSubject(acct, app))
 	}
 	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
@@ -535,4 +544,40 @@ func (s *server) deliverGitHubSubscriptions(ctx context.Context, accountID, deli
 		return nil
 	}
 	return s.agentAPI.DeliverGitHubEvent(ctx, accountID, deliveryID, event)
+}
+
+// agentListingRoute serves a receiving account's listing route once the
+// agent_cross_account flag is on for it (ADR-20261218143724 §3.1).
+func (s *server) agentListingRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if !s.platformFlagFor(platformflags.AgentCrossAccount, flagSubject(r, acct)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "agents in other accounts are not available for this account"))
+			return
+		}
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct)
+		}
+	}
+}
+
+// agentOrgRoute serves a calling organization's allowance or approval
+// route: the org is loaded from {slug} and only its owners and admins may
+// act (ADR-20261218143724 §3.1).
+func (s *server) agentOrgRoute(serve func(*agents.Handler, http.ResponseWriter, *http.Request, state.Account, string)) func(http.ResponseWriter, *http.Request, state.Account) {
+	return s.loadOrg(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		if !s.platformFlagFor(platformflags.AgentCrossAccount, flagSubject(r, acct)) {
+			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "agents in other accounts are not available for this account"))
+			return
+		}
+		if !s.requireOrgAction(w, r, authz.OrgActionManageAppSecurity) {
+			return
+		}
+		mem, ok := s.requireMembership(w, r)
+		if !ok {
+			return
+		}
+		if h, ok := s.agentHandlers(w); ok {
+			serve(h, w, r, acct, mem.OrgID)
+		}
+	})
 }

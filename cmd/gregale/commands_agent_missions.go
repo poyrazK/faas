@@ -18,7 +18,7 @@ import (
 const agentMissionsUsage = "usage: gregale agent mission list [--state STATE] [--before ID] | get <mission-id> | events <mission-id> [--after SEQ] | posts <mission-id> [--topic TOPIC] [--after SEQ] | cancel <mission-id> | budget <mission-id> --set USD [--json]"
 
 func cmdAgentMissions(args []string) int {
-	if len(args) == 0 || !slices.Contains([]string{"list", "get", "events", "posts", "cancel", "budget"}, args[0]) {
+	if len(args) == 0 || !slices.Contains([]string{"list", "get", "events", "read", "cancel", "budget"}, args[0]) {
 		PrintUsage(os.Stderr, agentMissionsUsage, "agents")
 		return 1
 	}
@@ -36,7 +36,7 @@ func cmdAgentMissions(args []string) int {
 		wantArgs = 0
 	}
 	if fs.NArg() != wantArgs || (*state != "" && !slices.Contains(api.AgentMissionStates, *state)) ||
-		(args[0] != "list" && (flagWasSet(fs, "state") || flagWasSet(fs, "before"))) || (args[0] != "events" && args[0] != "posts" && flagWasSet(fs, "after")) || (args[0] != "posts" && flagWasSet(fs, "topic")) ||
+		(args[0] != "list" && (flagWasSet(fs, "state") || flagWasSet(fs, "before"))) || (args[0] != "events" && args[0] != "read" && flagWasSet(fs, "after")) || (args[0] != "read" && flagWasSet(fs, "topic")) ||
 		(args[0] == "budget") != flagWasSet(fs, "set") {
 		PrintUsage(os.Stderr, agentMissionsUsage, "agents")
 		return 1
@@ -68,7 +68,7 @@ func cmdAgentMissions(args []string) int {
 		}
 		printAgentMission(m)
 		return 0
-	case "posts":
+	case "read":
 		out, err := client.ListAgentMissionPosts(ctx, fs.Arg(0), *topic, *after)
 		if err != nil {
 			return printErr("Could not read the mission's posts", err)
@@ -178,7 +178,7 @@ func printAgentMissionPosts(out api.AgentMissionPostList) int {
 	}
 	_ = tw.Flush()
 	if out.NextAfter != 0 {
-		_, _ = fmt.Fprintf(osStdout, "More: gregale agent mission posts <mission-id> --after %d\n", out.NextAfter)
+		_, _ = fmt.Fprintf(osStdout, "More: gregale agent mission read <mission-id> --after %d\n", out.NextAfter)
 	}
 	return 0
 }

@@ -91,6 +91,12 @@ then `schemas_omitted` is `true` and the account owner can read them with
 Finding an agent grants nothing. Handoffs to it work as before: it must
 take handoffs, and it uses its own permissions.
 
+The directory also shows agents that another account listed for your
+account or for everyone, marked `"other_account": true`, with only the
+skills the listing offers. Handing work to one also needs an allowance
+from your organization. See
+[Hand off to another account](agent-handoffs.md#hand-off-to-another-account).
+
 ## Hand work to a skill
 
 Add `skill` to `gregale_handoff`:

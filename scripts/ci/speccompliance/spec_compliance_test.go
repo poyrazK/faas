@@ -626,6 +626,18 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-missions/{id}/cancel":                    true, // ADR-20261218143724 slice 1b, dark behind agent_missions
 	"POST /v1/agent-missions/{id}/budget":                    true, // ADR-20261218143724 slice 1c, dark behind agent_missions
 	"GET /v1/agent-missions/{id}/posts":                      true, // ADR-20261218143724 slice 4, dark behind agent_missions
+	"POST /v1/agent-listings":                                true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"GET /v1/agent-listings":                                 true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/agent-listings/{id}/revoke":                    true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"GET /v1/agent-listing-offers":                           true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/agent-listing-offers/{id}/accept":              true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/agent-listing-offers/{id}/decline":             true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-allowances":                  true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"GET /v1/orgs/{slug}/agent-allowances":                   true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-allowances/{id}/revoke":      true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"GET /v1/orgs/{slug}/agent-approvals":                    true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-approvals/{id}/approve":      true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
+	"POST /v1/orgs/{slug}/agent-approvals/{id}/deny":         true, // ADR-20261218143724 slice 3a, dark behind agent_cross_account
 	"GET /v1/agent-directory":                                true, // ADR-20261218143724 slice 2, dark behind agent_directory
 	"GET /v1/agent-directory/{app}":                          true, // ADR-20261218143724 slice 2, dark behind agent_directory
 	"GET /v1/agent-runs":                                     true,

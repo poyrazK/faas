@@ -1031,6 +1031,10 @@ CREATE TABLE agent_handoffs (
     CHECK (sender_app_id <> recipient_app_id),
     result_schema jsonb,
     required_artifacts text[] NOT NULL DEFAULT '{}',
+    recipient_account_id uuid,
+    listing_id uuid,
+    allowance_id uuid,
+    holds text[] NOT NULL DEFAULT '{}',
     CHECK ((state IN ('completed','expired','cancelled','declined')) = (finished_at IS NOT NULL)),
     CHECK ((state IN ('completed','declined')) = (result_body IS NOT NULL)),
     CHECK ((accepted_at IS NOT NULL) = (recipient_issued_at IS NOT NULL AND recipient_call <> '')),
@@ -1428,4 +1432,30 @@ CREATE TABLE agent_cards (
     card jsonb NOT NULL,
     search text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE agent_listings (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    skills text[] NOT NULL DEFAULT '{}',
+    public boolean NOT NULL DEFAULT false,
+    accounts uuid[] NOT NULL DEFAULT '{}',
+    max_concurrent integer NOT NULL DEFAULT 4,
+    manual_accept boolean NOT NULL DEFAULT false,
+    created_by uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    revoked_at timestamptz
+);
+
+CREATE TABLE agent_allowances (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    org_id uuid NOT NULL,
+    listing_id uuid NOT NULL,
+    approval text NOT NULL DEFAULT 'first',
+    first_approved_at timestamptz,
+    created_by uuid,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    revoked_at timestamptz
 );

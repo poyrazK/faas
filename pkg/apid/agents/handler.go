@@ -96,8 +96,11 @@ type Handler struct {
 	// MissionChannelReleased decides the agent_mission_channel platform
 	// flag (ADR-20261218143724 §4). Nil leaves the channel off.
 	MissionChannelReleased MissionsReleasedFunc
-	taskDeliveryMu         sync.Mutex
-	taskCallbackCursor     string
+	// CrossAccountReleased decides the agent_cross_account platform flag
+	// (ADR-20261218143724 §3). Nil keeps handoffs inside the account.
+	CrossAccountReleased MissionsReleasedFunc
+	taskDeliveryMu       sync.Mutex
+	taskCallbackCursor   string
 	// GitHubSubscriptions holds gregale_github_subscribe's subscriptions
 	// (github_subscribe_tool.go); nil leaves the tool unavailable.
 	GitHubSubscriptions GitHubSubscriptionStore

@@ -45,7 +45,7 @@ func handoffTools() []rapTool {
 	ref := map[string]any{"handoff_id": id}
 	text := map[string]any{"type": "string", "minLength": 1, "maxLength": api.AgentHandoffBodyMaxBytes}
 	return []rapTool{
-		objectTool(toolHandoff, "Offer work to another opted-in hosted agent in this account and organization. Send only non-secret context. The agent uses its own permissions. Returns a handoff_id and subscribes to progress.", map[string]any{
+		objectTool(toolHandoff, "Offer work to another opted-in hosted agent in this account and organization, or to another account's agent listed for this account and allowed by its organization (other_account in gregale_find_agent; a person may need to approve it first, see awaiting_approval in gregale_get_handoff). Send only non-secret context. The agent uses its own permissions. Returns a handoff_id and subscribes to progress.", map[string]any{
 			"agent": map[string]any{"type": "string", "description": "Receiving production app slug", "maxLength": api.AppSlugMaxLength},
 			"task":  text, "context": map[string]any{"type": "object", "description": "Non-secret structured input; checked against the skill's input_schema when skill is set"},
 			"skill":         map[string]any{"type": "string", "maxLength": api.AgentSkillIDMaxBytes, "description": "A skill from the agent's card (gregale_find_agent)"},
@@ -100,6 +100,11 @@ type handoffStatus struct {
 	AcceptedAt time.Time `json:"accepted_at,omitzero"`
 	FinishedAt time.Time `json:"finished_at,omitzero"`
 	Untrusted  bool      `json:"untrusted"`
+	// OtherAccount marks a handoff to another account's listed agent;
+	// AwaitingApproval names the people it still waits for: "caller"
+	// (this organization) or "receiver" (the receiving account).
+	OtherAccount     bool     `json:"other_account,omitempty"`
+	AwaitingApproval []string `json:"awaiting_approval,omitempty"`
 	handoffTask
 	handoffContract
 	handoffOutcome
@@ -109,7 +114,10 @@ type handoffStatus struct {
 // byte, even after a later transition. A fresh get always reads live state.
 func handoffBody(r agentstore.Handoff, op string) ([]byte, error) {
 	out := handoffStatus{ID: r.ID, State: r.State, From: r.Sender.App, Agent: r.Recipient.App, CreatedAt: r.CreatedAt,
-		ExpiresAt: r.ExpiresAt, AcceptedAt: r.AcceptedAt, FinishedAt: r.FinishedAt, Untrusted: true}
+		ExpiresAt: r.ExpiresAt, AcceptedAt: r.AcceptedAt, FinishedAt: r.FinishedAt, Untrusted: true, OtherAccount: r.OtherAccount}
+	if r.State == agentstore.HandoffPending && op != toolHandoff {
+		out.AwaitingApproval = r.Holds
+	}
 	switch op {
 	case toolHandoff:
 		out.State, out.AcceptedAt, out.FinishedAt = agentstore.HandoffPending, time.Time{}, time.Time{}
@@ -146,7 +154,7 @@ func handoffContent(v any) ([]byte, error) {
 
 var errHandoffArgs = errors.New("invalid handoff arguments")
 
-func parseHandoffOffer(inv rapInvocation, actor agentstore.HandoffParty, skill *api.AgentCardSkill) (agentstore.HandoffOffer, error) {
+func parseHandoffOffer(inv rapInvocation, actor agentstore.HandoffParty, skill *api.AgentCardSkill, crossAccount bool) (agentstore.HandoffOffer, error) {
 	var args struct {
 		Agent     string          `json:"agent"`
 		ExpiresIn string          `json:"expires_in"`
@@ -173,7 +181,8 @@ func parseHandoffOffer(inv rapInvocation, actor agentstore.HandoffParty, skill *
 		return agentstore.HandoffOffer{}, fmt.Errorf("%w: %w", errHandoffArgs, err)
 	}
 	body, err := handoffContent(args.handoffTask)
-	return agentstore.HandoffOffer{Sender: actor, Agent: args.Agent, Request: body, Lifetime: ttl, Contract: contract}, err
+	return agentstore.HandoffOffer{Sender: actor, Agent: args.Agent, Request: body, Lifetime: ttl, Contract: contract,
+		Skill: args.Skill, CrossAccount: crossAccount}, err
 }
 
 func parseHandoffAction(inv rapInvocation, actor agentstore.HandoffParty) (agentstore.HandoffAction, error) {
@@ -268,11 +277,14 @@ func (h *Handler) handoffTool(ctx context.Context, grant CallbackToken, inv rapI
 		IssuerAccount: grant.IssuerAccountID, IssuerRevision: grant.IssuerOrgVersion, RevokedBefore: revoked}}
 	var r agentstore.Handoff
 	var skill *api.AgentCardSkill
+	cross := false
 	if inv.Operation == toolHandoff {
-		skill, err = h.checkHandoffSkill(ctx, grant, inv, caller)
+		if skill, err = h.checkHandoffSkill(ctx, grant, inv, caller); err == nil {
+			cross, err = h.crossAccountReleased(ctx, grant, caller)
+		}
 	}
 	if err == nil {
-		r, err = h.doHandoff(ctx, actor, inv, skill)
+		r, err = h.doHandoff(ctx, actor, inv, skill, cross)
 	}
 	if err != nil {
 		return h.handoffError(ctx, grant, inv, caller, err)
@@ -296,11 +308,11 @@ func (h *Handler) handoffTool(ctx context.Context, grant CallbackToken, inv rapI
 	return problem
 }
 
-func (h *Handler) doHandoff(ctx context.Context, actor agentstore.HandoffParty, inv rapInvocation, skill *api.AgentCardSkill) (agentstore.Handoff, error) {
+func (h *Handler) doHandoff(ctx context.Context, actor agentstore.HandoffParty, inv rapInvocation, skill *api.AgentCardSkill, cross bool) (agentstore.Handoff, error) {
 	now := h.now().UTC().Truncate(time.Microsecond)
 	store := h.handoffStore()
 	if inv.Operation == toolHandoff {
-		offer, err := parseHandoffOffer(inv, actor, skill)
+		offer, err := parseHandoffOffer(inv, actor, skill, cross)
 		if err != nil {
 			return agentstore.Handoff{}, err
 		}
@@ -342,7 +354,8 @@ func (h *Handler) handoffError(ctx context.Context, g CallbackToken, inv rapInvo
 		return h.answerTool(ctx, g, inv, "No such handoff or available agent for this thread")
 	case errors.Is(err, agentstore.ErrHandoffConflict):
 		return h.answerTool(ctx, g, inv, "Handoff state or call ID conflict. Check gregale_get_handoff with a new call ID.")
-	case errors.Is(err, errHandoffArgs), errors.As(err, &limit):
+	case errors.Is(err, errHandoffArgs), errors.As(err, &limit), errors.Is(err, agentstore.ErrListingSkill),
+		errors.Is(err, agentstore.ErrCrossAccountFiles):
 		return h.answerTool(ctx, g, inv, err.Error())
 	default:
 		return h.problem(caller.Account, inv.Operation, err)

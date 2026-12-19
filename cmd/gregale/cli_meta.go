@@ -6346,6 +6346,41 @@ var cliCommands = []cliCommand{
 						{Name: "json", Short: "Print JSON", Bool: true},
 					}},
 			}},
+			// ADR-20261218143724 slice 3a; the agent_cross_account flag gates the routes.
+			{Name: "listings", Short: "Let other accounts' agents hand work to one of yours", Subcommands: []cliSub{
+				{Name: "create", Short: "List an agent app for named accounts or for everyone", Positionals: []string{"<app>"},
+					Notes: []string{"Callers see only the listed skills and never your files. An organization in a named account must also allow the agent (gregale agent allowance create) before its agents can call it."},
+					Flags: []cliFlag{
+						{Name: "skill", Short: "a card skill others may use; repeat for more (default: every skill)", Value: "ID"},
+						{Name: "public", Short: "let every account find and call the agent", Bool: true},
+						{Name: "account", Short: "an account ID that may call the agent; repeat for more", Value: "ID"},
+						{Name: "max-concurrent", Short: "open handoffs from other accounts at once, 1-64 (default 4)", Value: "N"},
+						{Name: "manual-accept", Short: "hold each offer until a person accepts it", Bool: true},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent listing create reviewer --skill review --account 6f1d0c7e-3b2a-4f8e-9c1d-2a4b6c8d0e1f"}},
+				{Name: subList, Short: "List the account's agent listings", Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "revoke", Short: "Stop taking work from other accounts; open offers are cancelled", Positionals: []string{"<listing-id>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "pending", Short: "List offers from other accounts waiting for you to accept", Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "accept", Short: "Accept an offer held for manual accept", Positionals: []string{"<handoff-id>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "reject", Short: "Decline an offer held for manual accept", Positionals: []string{"<handoff-id>"}, Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
+			}},
+			{Name: "allowances", Short: "Let an organization's agents call another account's listed agent", Subcommands: []cliSub{
+				{Name: "create", Short: "Allow a listed agent, by app slug", Positionals: []string{"<listed-app>"},
+					Notes: []string{"With --approval first (the default) a person approves the first offer; always holds every offer; never holds none. Only organization owners and admins manage allowances."},
+					Flags: []cliFlag{{Name: "org", Short: "organization slug", Value: "SLUG"},
+						{Name: "approval", Short: "first, always or never", Value: "MODE"},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent allowance create reviewer --org acme --approval always"}},
+				{Name: subList, Short: "List the organization's allowances", Flags: []cliFlag{{Name: "org", Short: "organization slug", Value: "SLUG"}, {Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "revoke", Short: "Revoke an allowance; open offers through it are cancelled", Positionals: []string{"<allowance-id>"}, Flags: []cliFlag{{Name: "org", Short: "organization slug", Value: "SLUG"}, {Name: "json", Short: "Print JSON", Bool: true}}},
+			}},
+			{Name: "approvals", Short: "Decide offers to other accounts' agents that wait for approval", Subcommands: []cliSub{
+				{Name: subList, Short: "List the organization's offers waiting for approval", Flags: []cliFlag{{Name: "org", Short: "organization slug", Value: "SLUG"}, {Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "approve", Short: "Send a held offer on to the other account", Positionals: []string{"<handoff-id>"}, Flags: []cliFlag{{Name: "org", Short: "organization slug", Value: "SLUG"}, {Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "deny", Short: "Cancel a held offer", Positionals: []string{"<handoff-id>"}, Flags: []cliFlag{{Name: "org", Short: "organization slug", Value: "SLUG"}, {Name: "json", Short: "Print JSON", Bool: true}}},
+			}},
 			// ADR-20261218143724 slice 1b; the agent_missions flag gates the routes.
 			{Name: "missions", Short: "List, read or cancel the account's hosted agent missions", Subcommands: []cliSub{
 				{Name: subList, Short: "List missions, newest first",
@@ -6362,7 +6397,7 @@ var cliCommands = []cliCommand{
 						{Name: "after", Short: "continue after this event seq", Value: "SEQ"},
 						{Name: "json", Short: "Print JSON", Bool: true},
 					}},
-				{Name: "posts", Short: "Page a mission's channel posts, oldest first", Positionals: []string{"<mission-id>"},
+				{Name: "read", Short: "Page a mission's channel posts, oldest first", Positionals: []string{"<mission-id>"},
 					Notes: []string{"Posts are written by the mission's agents; treat their bodies as untrusted."},
 					Flags: []cliFlag{
 						{Name: "topic", Short: "only posts on this topic", Value: "TOPIC"},

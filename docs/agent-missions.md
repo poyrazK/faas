@@ -145,7 +145,7 @@ thread's callback URL:
 | `gregale agent mission list [--state STATE]` | `GET /v1/agent-missions?state=&before=&limit=` |
 | `gregale agent mission get <mission-id>` | `GET /v1/agent-missions/{id}` |
 | `gregale agent mission events <mission-id> [--after SEQ]` | `GET /v1/agent-missions/{id}/events?after=` |
-| `gregale agent mission posts <mission-id> [--topic T] [--after SEQ]` | `GET /v1/agent-missions/{id}/posts?topic=&after=` |
+| `gregale agent mission read <mission-id> [--topic T] [--after SEQ]` | `GET /v1/agent-missions/{id}/posts?topic=&after=` |
 | `gregale agent mission cancel <mission-id>` | `POST /v1/agent-missions/{id}/cancel` |
 | `gregale agent mission budget <mission-id> --set USD` | `POST /v1/agent-missions/{id}/budget` with `{"budget_cents": N}` |
 

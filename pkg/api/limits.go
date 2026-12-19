@@ -14029,6 +14029,11 @@ const (
 	AgentMissionPostsPageSize = 10
 	AgentMissionWakeupBatch   = 64
 
+	// Agents in other accounts (ADR-20261218143724 §3.1).
+	AgentListingMaxAccounts       = 100
+	AgentListingDefaultConcurrent = 4
+	AgentListingMaxConcurrent     = 64
+
 	// Agent cards and the directory (ADR-20261218143724 §2, slice 2). A card
 	// is declared under agent.card in gregale.yaml and served from the app's
 	// live production release. gregale_find_agent pages summaries small

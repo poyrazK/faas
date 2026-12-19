@@ -1,0 +1,137 @@
+package api
+
+// ADR-20261218143724 slice 3a: agents in other accounts. A listing (by the
+// receiving account) and an allowance (by the calling organization) let one
+// organization's hosted agents hand work to another account's agent. These
+// routes stay out of the public OpenAPI spec while the agent_cross_account
+// flag is off by default.
+import (
+	"context"
+	"net/url"
+	"time"
+)
+
+// AgentListingApprovals are the approval modes of an allowance.
+var AgentListingApprovals = []string{"first", "always", "never"}
+
+// AgentListing makes one agent app callable from named accounts or from
+// everyone. Skills, when set, limits which card skills others may use.
+type AgentListing struct {
+	ID            string    `json:"id"`
+	App           string    `json:"app"`
+	Skills        []string  `json:"skills"`
+	Public        bool      `json:"public"`
+	Accounts      []string  `json:"accounts"`
+	MaxConcurrent int       `json:"max_concurrent"`
+	ManualAccept  bool      `json:"manual_accept"`
+	CreatedAt     time.Time `json:"created_at"`
+	RevokedAt     time.Time `json:"revoked_at,omitzero"`
+}
+
+type CreateAgentListingRequest struct {
+	App           string   `json:"app"`
+	Skills        []string `json:"skills,omitempty"`
+	Public        bool     `json:"public,omitempty"`
+	Accounts      []string `json:"accounts,omitempty"`
+	MaxConcurrent int      `json:"max_concurrent,omitempty"`
+	ManualAccept  bool     `json:"manual_accept,omitempty"`
+}
+
+type AgentListingList struct {
+	Items []AgentListing `json:"items"`
+}
+
+// AgentAllowance lets an organization's agents call a listed agent.
+type AgentAllowance struct {
+	ID              string    `json:"id"`
+	App             string    `json:"app"`
+	ListingID       string    `json:"listing_id"`
+	Approval        string    `json:"approval"`
+	FirstApprovedAt time.Time `json:"first_approved_at,omitzero"`
+	CreatedAt       time.Time `json:"created_at"`
+	RevokedAt       time.Time `json:"revoked_at,omitzero"`
+}
+
+type CreateAgentAllowanceRequest struct {
+	Agent    string `json:"agent"`
+	Approval string `json:"approval,omitempty"`
+}
+
+type AgentAllowanceList struct {
+	Items []AgentAllowance `json:"items"`
+}
+
+// AgentHeldHandoff is an offer to or from another account waiting for a
+// person. Task, skill and context are untrusted agent output.
+type AgentHeldHandoff struct {
+	ID        string    `json:"id"`
+	From      string    `json:"from"`
+	Agent     string    `json:"agent"`
+	Skill     string    `json:"skill,omitempty"`
+	Task      string    `json:"task,omitempty"`
+	Holds     []string  `json:"holds"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type AgentHeldHandoffList struct {
+	Items []AgentHeldHandoff `json:"items"`
+}
+
+func (c *Client) CreateAgentListing(ctx context.Context, req CreateAgentListingRequest) (AgentListing, error) {
+	var out AgentListing
+	return out, c.do(ctx, "POST", "/v1/agent-listings", req, &out)
+}
+
+func (c *Client) ListAgentListings(ctx context.Context) (AgentListingList, error) {
+	var out AgentListingList
+	return out, c.do(ctx, "GET", "/v1/agent-listings", nil, &out)
+}
+
+func (c *Client) RevokeAgentListing(ctx context.Context, id string) (AgentListing, error) {
+	var out AgentListing
+	return out, c.do(ctx, "POST", "/v1/agent-listings/"+url.PathEscape(id)+"/revoke", nil, &out)
+}
+
+func (c *Client) ListAgentListingOffers(ctx context.Context) (AgentHeldHandoffList, error) {
+	var out AgentHeldHandoffList
+	return out, c.do(ctx, "GET", "/v1/agent-listing-offers", nil, &out)
+}
+
+// DecideAgentListingOffer accepts or declines an offer held for manual
+// accept. verb is "accept" or "decline".
+func (c *Client) DecideAgentListingOffer(ctx context.Context, id, verb string) (AgentHeldHandoff, error) {
+	var out AgentHeldHandoff
+	return out, c.do(ctx, "POST", "/v1/agent-listing-offers/"+url.PathEscape(id)+"/"+verb, nil, &out)
+}
+
+func orgAgentPath(org, rest string) string {
+	return "/v1/orgs/" + url.PathEscape(org) + rest
+}
+
+func (c *Client) CreateAgentAllowance(ctx context.Context, org string, req CreateAgentAllowanceRequest) (AgentAllowance, error) {
+	var out AgentAllowance
+	return out, c.do(ctx, "POST", orgAgentPath(org, "/agent-allowances"), req, &out)
+}
+
+func (c *Client) ListAgentAllowances(ctx context.Context, org string) (AgentAllowanceList, error) {
+	var out AgentAllowanceList
+	return out, c.do(ctx, "GET", orgAgentPath(org, "/agent-allowances"), nil, &out)
+}
+
+func (c *Client) RevokeAgentAllowance(ctx context.Context, org, id string) (AgentAllowance, error) {
+	var out AgentAllowance
+	return out, c.do(ctx, "POST", orgAgentPath(org, "/agent-allowances/"+url.PathEscape(id)+"/revoke"), nil, &out)
+}
+
+func (c *Client) ListAgentHandoffApprovals(ctx context.Context, org string) (AgentHeldHandoffList, error) {
+	var out AgentHeldHandoffList
+	return out, c.do(ctx, "GET", orgAgentPath(org, "/agent-approvals"), nil, &out)
+}
+
+// DecideAgentHandoffApproval approves or denies an offer the calling
+// organization must approve. verb is "approve" or "deny".
+func (c *Client) DecideAgentHandoffApproval(ctx context.Context, org, id, verb string) (AgentHeldHandoff, error) {
+	var out AgentHeldHandoff
+	return out, c.do(ctx, "POST", orgAgentPath(org, "/agent-approvals/"+url.PathEscape(id)+"/"+verb), nil, &out)
+}

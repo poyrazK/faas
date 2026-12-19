@@ -72,6 +72,9 @@ const (
 	// AgentMissionChannel lists and runs the mission channel tools
 	// (ADR-20261218143724 §4) for the accounts it releases.
 	AgentMissionChannel = "agent_mission_channel"
+	// AgentCrossAccount lets hosted agents hand work to listed agents of
+	// other accounts (ADR-20261218143724 §3) for the accounts it releases.
+	AgentCrossAccount = "agent_cross_account"
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
@@ -515,6 +518,16 @@ var catalog = []Spec{
 		Key:         AgentMissionChannel,
 		Label:       "Agent mission channel",
 		Description: "Let the threads of a mission post to, read and subscribe to its topics (gregale_mission_post, gregale_mission_read, gregale_mission_subscribe). Subscribers are woken with the topic and latest sequence number, never a post's body. Needs agent_missions too. Off, the tools answer that the channel is unavailable; stored posts are kept with their mission.",
+		ADR:         "ADR-20261218143724",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentCrossAccount,
+		Label:       "Agents in other accounts",
+		Description: "Let an account list a hosted agent for named accounts or everyone (gregale agent listing), let an organization's owners and admins allow a listed agent with an approval mode (gregale agent allow), and let that organization's agents hand work to it, with held offers approved by people on either side. Results only: files, mission membership and pricing across accounts are not in this release. Off, handoffs stay inside the account and the routes do not exist; listings and allowances are kept.",
 		ADR:         "ADR-20261218143724",
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
