@@ -296,9 +296,14 @@ preview copies had the same gap.
 - The provider adopts the roles the copy carried over (the existing
   re-marking rule) when the copy's declaration is applied. The login paths
   grant only roles marked for the copy, so credential issue on a ready copy
-  with unsettled declarations applies them first. That is best effort: a
-  failed apply is recorded for the sweep and the credential is issued as
-  before. The custom-role sweep applies any copy no credential reached.
+  applies its inherited declarations first, while every unsettled row is an
+  untried inheritance (no attempt yet, and due). It uses the sweep's apply,
+  so a failure records the same code and backoff, and the credential is then
+  issued as before; once a row has been tried, it is the sweep's alone and
+  credential issue no longer waits on it. The adopt call is bounded to a
+  quarter of the provider timeout (at least a second), so it and the
+  credential call that follows fit the binding lease. The custom-role sweep
+  applies any copy no credential reached.
 - The sweep reads databases without the customer view, so restore drill and
   rehearsal copies settle. Before, the sweep's lookup refused them and their
   rows would have stayed due on every sweep.
@@ -306,9 +311,16 @@ preview copies had the same gap.
   `updating`) has due rows. A failed one is due again once its own retry makes
   it provisioning; a deleting or deleted one's rows stay until its row goes
   (the foreign key cascades).
-- A database whose backend cannot be resolved or cannot apply custom roles
-  has its rows moved back six hours, so it never holds the head of the sweep's
+- A database whose backend cannot apply custom roles has its rows moved back
+  six hours, and one whose backend cannot be resolved (a fingerprint
+  rotating) by the usual backoff, so neither holds the head of the sweep's
   queue.
+- Inheritance never crosses a plan boundary, so the plan gate (Hobby and
+  above, checked when a declaration changes) is not checked again. A copy has
+  its source's organization, which owns and is billed for org databases, and
+  a personal copy belongs to the source's account. A copy keeping its
+  source's roles is the same rule a database follows after its owner's plan
+  changes: existing declarations stay, and changing them needs the plan.
 - Environment clone targets get none: the clone registry classifies this table
   as `configuration` shared at the account, and the role API does not serve
   clone databases. Copying with environment clones stays a follow-up.

@@ -193,8 +193,18 @@ func TestCustomRoleGrantsAdoptACopyBeforeIssue(t *testing.T) {
 	if err != nil || !slices.Equal(grants.Names(), []string{"windmill_user"}) {
 		t.Fatalf("failed adoption blocked the credential: %q %v", grants, err)
 	}
-	if roles, err := f.store.ListCustomRoles(ctx, failing.AccountID, failing.ID); err != nil || roles[0].State != CustomRolePending || roles[0].LastError == "" {
-		t.Fatalf("failed adoption not recorded for the sweep: %+v %v", roles, err)
+	if roles, err := f.store.ListCustomRoles(ctx, failing.AccountID, failing.ID); err != nil || roles[0].State != CustomRolePending ||
+		roles[0].LastError != "unavailable" || roles[0].AttemptCount != 1 || !roles[0].RetryAt.After(time.Now()) {
+		t.Fatalf("failed adoption not recorded with the sweep's code and backoff: %+v %v", roles, err)
+	}
+	// Once tried, the declaration is the sweep's: credential issue no longer
+	// waits on the provider for it.
+	calls = len(f.provider.applied)
+	if _, _, err := customRoleGrants(ctx, f.store, backend, failing, CredentialReadWrite, time.Second); err != nil || len(f.provider.applied) != calls {
+		t.Fatalf("credential issue retried a backed-off declaration: %v", err)
+	}
+	if got := customRoleAdoptTimeout(20 * time.Second); got != 5*time.Second {
+		t.Fatalf("adopt timeout %v, want a quarter of the provider timeout", got)
 	}
 }
 
@@ -214,7 +224,9 @@ func TestCustomRoleSweepBacksOffCopiesThatCannotApply(t *testing.T) {
 		t.Fatal("sweep hid the unresolvable backend")
 	}
 	roles, err := f.store.ListCustomRoles(ctx, stranded.AccountID, stranded.ID)
-	if err != nil || roles[0].LastError != "backend_unavailable" || roles[0].RetryAt.Before(f.now.Add(customRoleBackendRetry)) {
+	// A resolve failure (a fingerprint rotating) backs off as usual, not for
+	// the hours a backend without custom roles waits.
+	if err != nil || roles[0].LastError != "backend_unavailable" || !roles[0].RetryAt.After(f.now) || !roles[0].RetryAt.Before(f.now.Add(customRoleBackendRetry)) {
 		t.Fatalf("stranded copy not backed off: %+v %v", roles, err)
 	}
 	if customRolesDueAt(t, f.store, f.now, stranded.ID) {
