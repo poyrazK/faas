@@ -147,6 +147,7 @@ export type { ActiveProductionRollout } from './ActiveProductionRollout.js';
 export type { ActivityActorResponse } from './ActivityActorResponse.js';
 export type { ActivityResourceResponse } from './ActivityResourceResponse.js';
 export type { AddOrgOwnerRequest } from './AddOrgOwnerRequest.js';
+export type { AddProjectAppRequest } from './AddProjectAppRequest.js';
 export type { AddTenantHostnameRequest } from './AddTenantHostnameRequest.js';
 export type { AddTrustedSignerRequest } from './AddTrustedSignerRequest.js';
 export type { AdminRefundResponse } from './AdminRefundResponse.js';
