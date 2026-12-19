@@ -224,7 +224,7 @@ that sweep. Use the preview again if the inventory has changed.
 The Go client provides `GetSandboxStorageInsights`,
 `PreviewSandboxStorageCleanup`, `PutSandboxCachePolicy` and
 `DeleteSandboxCachePolicy`. Apply migration
-`20261218233810130_sandbox_cache_policies.sql` and upgrade all apid
+`20261219083556130_sandbox_cache_policies.sql` and upgrade all apid
 replicas before enabling custom policies so every restore records its lease.
 
 #### Concurrency groups
@@ -471,7 +471,7 @@ Setting or removing a policy is audited and creates no plan revision.
 
 The Go client provides `GetSandboxJobDefinitionProtection`,
 `PutSandboxJobDefinitionProtection` and `DeleteSandboxJobDefinitionProtection`.
-Apply `20261218233810150_sandbox_job_definition_protection.sql` before
+Apply `20261219083556150_sandbox_job_definition_protection.sql` before
 deploying the API. During rollout the database rejects publication by
 older replicas for protected names. Enable policies once all API replicas
 support protected promotion and rollback.
@@ -648,7 +648,7 @@ policy edits, identical saves and failed attempts create no publication.
 The Go client provides `GetSandboxJobDefinitionHistory` and
 `GetSandboxJobDefinitionHistoryWithOptions`.
 
-Apply `20261218233810160_sandbox_job_definition_publications.sql` before
+Apply `20261219083556160_sandbox_job_definition_publications.sql` before
 updating the API. Revisions published before this feature or by older
 replicas appear as `legacy`. They retain their revision relationships
 but omit unknown publisher, time, policy and gate details. Downgrading

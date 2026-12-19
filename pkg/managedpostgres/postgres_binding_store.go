@@ -76,7 +76,11 @@ func (s *PostgresStore) ReserveBinding(ctx context.Context, binding Binding) (Bi
 	if err := capacitySQL.New().CapacityLockBindingTarget(ctx, tx, capacitySQL.CapacityLockBindingTargetParams{AccountID: binding.DatabaseNamespace(), DatabaseID: binding.DatabaseID}); err != nil {
 		return Binding{}, false, mapPostgresError(err)
 	}
-	if _, err := sqlc.New().LockManagedPostgresCustomerDatabase(ctx, tx, sqlc.LockManagedPostgresCustomerDatabaseParams{AccountID: databaseNamespace, ID: databaseID}); err != nil {
+	if binding.rehearsalCopy != nil {
+		if err := lockAppRehearsalBindingTarget(ctx, tx, binding); err != nil {
+			return Binding{}, false, err
+		}
+	} else if _, err := sqlc.New().LockManagedPostgresCustomerDatabase(ctx, tx, sqlc.LockManagedPostgresCustomerDatabaseParams{AccountID: databaseNamespace, ID: databaseID}); err != nil {
 		return Binding{}, false, mapPostgresError(err)
 	}
 	database, err := sqlc.New().ReadManagedPostgresLifecycleRestoreSource(ctx, tx, databaseID)
@@ -195,6 +199,31 @@ func (s *PostgresStore) GetBinding(ctx context.Context, accountID, bindingID str
 		 WHERE account_id = $1 AND id = $2`,
 		account, id,
 	)
+}
+
+// lockAppRehearsalBindingTarget applies the private reservation guard under
+// the same transaction as the public binding's secret and capacity fences.
+func lockAppRehearsalBindingTarget(ctx context.Context, tx pgx.Tx, binding Binding) error {
+	copy := binding.rehearsalCopy
+	if !copy.valid() || !copy.ownsBinding(binding) {
+		return ErrConflict
+	}
+	var id pgtype.UUID
+	err := tx.QueryRow(ctx, `
+		SELECT d.id FROM managed_postgres_databases d JOIN apps a ON a.id=d.id
+		WHERE d.id=$1 AND d.account_id=$2 AND a.account_id=$2 AND a.org_id=d.org_id
+		  AND d.restore_source_database_id=$3 AND d.restore_point_in_time=$4
+		  AND d.name=$5 AND d.state='ready' AND d.expires_at>statement_timestamp()
+		  AND a.visibility='internal' AND a.public_auth_mode='internal_only'
+		  AND a.status='active' AND a.preview_pr_state='open' AND a.preview_expires_at>statement_timestamp()
+		  AND a.preview_of_slug LIKE 'api-sandbox:%' AND a.manifest->>'api_sandbox_run'='true'
+		  AND a.manifest #>> '{api_sandbox_replay,postgres_rehearsal,database_hash}'=$6
+		  AND a.manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,source_database_id}'=$3::text
+		  AND a.manifest #>> '{api_sandbox_replay,postgres_rehearsal,request,environment_key}'=$7
+		FOR KEY SHARE OF d FOR SHARE OF a`,
+		copy.AppID, copy.AccountID, copy.SourceID, copy.PointInTime, restoreDrillCopyName(copy.AppID), copy.SourceHash, copy.EnvironmentKey,
+	).Scan(&id)
+	return mapPostgresError(err)
 }
 
 func (s *PostgresStore) ListBindings(ctx context.Context, accountID, databaseID string) ([]Binding, error) {

@@ -6957,10 +6957,18 @@ promote, follow redirects or retry the GET automatically. Passive
 `gregale_verify_plan` reports readiness and available release comparisons
 without contacting the application.
 
+For exact byte comparison, pass `expect_sha256` with a lowercase SHA-256 and
+omit `expect_json`. In this mode the tool returns the verdict and a reason
+code (`matched`, `body_mismatch`, `body_truncated`, or `http_status`). The
+`body` field is omitted. Named environments can pin the reviewed lifetime with
+both `project_id` and `environment_id` alongside their slugs.
+
 The result includes `schema_version: 1`, the exact app/deployment/environment
-and running-instance identities, `path`, `checked_at`, `http_status`, `body`
-(at most 4 KB, with known credentials redacted), and `body_truncated`. Only an
-application 2xx sets `verified: true`. A redirect, 401 or 500 is valid response
+and running-instance identities, `path`, `checked_at`, `http_status`, and
+`body_truncated`. Status-only and JSON expectation modes also include
+`body` with known credentials redacted, up to 4 KB. Verification requires
+an application 2xx and a match for any supplied expectation. A redirect,
+401 or 500 is valid response
 evidence with `verified: false`, rather than a failed tool call. API failures,
 unsupported checks, identity mismatches and revoked access are tool errors;
 they never fall back to the public URL or another deployment. A timed-out or
@@ -11300,37 +11308,152 @@ metadata and leaves sleeping databases idle.
 
 The diagnosis includes `latest_restore_drill_attempt` and
 `latest_restore_drill` when the selected database has a recorded attempt or
-successful check for its current data identity.
+successful check for its current data identity. The `recovery` field
+reports the same verdict and read-only follow-up as the dashboard brief.
 
 `gregale_list_postgres_restore_drills` takes `app`, a bound `database` name
 or ID, and optional `project` and `environment`. It requires `postgres:read`
 and consent for the selected app and environment. It lists attempts newest
 recorded first, including failures and pending cleanup. Each item identifies
-whether it matches the current source data. Pass `next_cursor` as `cursor`
+whether it matches the current source data and includes `check_results`
+with named row verdicts when the drill ran those checks. Pass `next_cursor` as `cursor`
 to continue, with a `limit` of 1 to 100 (default 20). The tool reads
 recorded metadata and leaves the database idle.
 
 `gregale_check_postgres_restore_drill` takes `app`, a bound `database`, a
 required `max_age` such as `7d`, and optional `project` and `environment`.
 It requires `postgres:read` and consent for the selected app and environment.
-It returns the same server verdict as `gregale postgres drill check`,
+It returns the same verdict as `gregale postgres drill check`,
 including `passed`, a stable result code, and the relevant run and cleanup
-details. It reads recorded metadata and leaves the database idle.
+details. Set `require_scheduled_checks: true` to require passing row checks
+from the current schedule revision. To pin it, also pass the reviewed UUID
+in `expected_schedule_revision`. The result reports the expected and
+observed revisions and returns `restore_drill_schedule_revision_changed`
+when the evidence evaluates a different revision. When the matching
+revision lacks evidence,
+`run_now_command_args` provides the exact revision-pinned CLI command for
+an operator with PostgreSQL manage permission. For missing or stale
+scheduled evidence, `verify_command_args` gives the operator a command
+that checks the exact revision, reuses or starts a drill as needed, and
+waits for cleanup and passing evidence. Row verdicts are available in
+`latest_attempt.check_results` and `last_success.check_results` when applicable. It reads recorded metadata
+and leaves the database idle.
 
 `gregale_plan_postgres_restore_drill` takes `app`, a bound `database`, and
 optional `project`, `environment`, `point_in_time` and `expect_table`.
 It requires `postgres:read` and consent for the selected app and environment.
 It returns the same plan as the CLI, including reported restore bounds,
 observed branch capacity, a stable `code` and `next_action`, and
-`command_args` for a ready plan. It reads metadata and leaves the database
-idle. See [Plan a restore drill](postgres.md#plan-a-restore-drill).
+`command_args` for a ready plan. For an unconfirmed policy-based point,
+`verification_command_args` gives a separate command for human review.
+Running it reserves a branch slot and incurs standard branch usage. The
+planning tool reads metadata and leaves the database idle. See [Plan a restore drill](postgres.md#plan-a-restore-drill).
+
+To plan an isolated app recovery rehearsal, call
+`gregale_plan_postgres_app_rehearsal` with `app`, a bound `database`, and
+`point_in_time` set to an exact RFC3339 timestamp or `"latest"`. For
+`"latest"`, read the exact `point_in_time` in the result once the preflight
+confirms restore coverage. When coverage is uncertain, follow the
+blocker's `next_action`. Supply a relative `probe_path` and
+`expected_body_sha256`, set `probe_from_run_id` to a completed passing
+rehearsal UUID, or set `probe_from` to `"last_passing"` to select the last
+completed passing HTTP check for the same app, database and environment.
+Choose one probe source. The plan records the resolved UUID in
+`probe_source_run_id`. A `rehearsal_probe_missing` or `http_check_required`
+blocker returns `probe_setup` with `mcp_fields` for the explicit path and hash
+and `cli_flags` for producing a plan from a local response fixture. Supply `project` and
+`environment` for a named scope. The tool requires app and PostgreSQL read permissions and rechecks
+binding consent before returning. It reports the serving deployment, the one
+runtime binding, restore preflight evidence, and any blocker. After those
+checks pass, `admission` reports whether the hosted runner can accept the
+reviewed workload, with a reason code, next action and observed developer
+environment capacity when available. An operator approves the hosted run
+through the CLI. A ready plan also provides `verify_probe_action` with the
+exact arguments for an optional live SHA-256 check. Calling that action
+requires deploy access and can wake the app. The check is advisory for the
+selected restore point. After submission, call
+`gregale_get_postgres_app_rehearsal` with the `app`, `database`, and `run_id`
+to read the HTTP verdict and cleanup status. For a named environment, also
+supply `project` and `environment`. The lookup checks that the run belongs to
+the currently consented environment and source database. See [Plan an app recovery rehearsal](postgres.md#plan-an-app-recovery-rehearsal).
+
+To check recent app recovery evidence, call
+`gregale_check_postgres_app_rehearsal` with a consented `app`, `database` and
+`max_age` such as `24h`. Include `project` and `environment` for a named scope.
+It returns the CLI verdict, any qualifying run ID and its age, and the most
+recent attempt and last passing receipt when available. It rechecks consent
+before returning and reads recorded evidence without starting a rehearsal.
+
+To preview an app recovery, call `gregale_preview_postgres_restore_switch`
+with `app`, a bound `database`, and `target_name`. Supply `project` and
+`environment` for a named scope. Provide an RFC3339 `point_in_time` for an
+explicit restore point, or provide `rehearsal_run_id` and omit `point_in_time`
+to use the point recorded in the verified app, database and environment receipt.
+When a completed passing receipt recommends `review_restore_switch`,
+`gregale_get_postgres_app_rehearsal` returns `restore_switch_follow_up` with
+the pinned preview arguments. Add the chosen `target_name` before calling it.
+An explicit point can also be compared with evidence from `rehearsal_run_id`. The `rehearsal` field
+shows whether the evidence matches and gives a next action when it cannot
+support the review. The preview also returns switch admission checks. A reviewable result
+includes an expiring `plan_hash` for a human to use with the CLI. The tool
+requires app and PostgreSQL read permissions and current app and environment
+consent. It leaves the database and traffic unchanged.
+
+After apply, call `gregale_get_postgres_restore_switch_status` with `app` and
+`switch_id` from the restore receipt. Supply `project` and `environment` for a
+named scope. A read-only connection with app and PostgreSQL read permissions and
+consent for that app and scope can retrieve `switch.phase`, `latest_attempt`,
+`last_pass`, and `next_action` after the original database binding moves. A
+failed verification stays visible as the latest attempt alongside an earlier
+pass. The tool reads saved evidence without waking the app or running a probe.
+When `next_action` is `verify_switch`, an operator with deploy access can run
+[restore-switch verify](postgres.md#verify-the-application-after-a-restore-switch).
+
+Pass `max_age`, such as `30m`, to evaluate the same read-only freshness gate
+as [restore-switch check](postgres.md#check-restore-switch-verification-in-ci).
+Read `check.passed`, `check.code`, and `check.next_action` to decide whether
+recorded recovery verification qualifies. A newer failure blocks the gate while
+the last pass remains visible. Set `require_current: true` with `max_age` to
+require the serving release and restored database binding to still match the
+retained rehearsal. Read `check.current_target` and `check.code` to distinguish
+a current match, target change, or unavailable evidence.
+
+`gregale_plan_postgres_restore_drill_schedule` previews the first schedule
+for a database bound to a consented app and environment. Supply `app`,
+`database`, `every`, `max_age`, and the reviewed `checks` array. The tool
+returns check names, the projected first slot, freshness warnings, and
+current restore and branch readiness. An optional `checks_file` is a local
+path to include in the suggested CLI command. The tool reads schedule and
+restore metadata without opening that file or sending the check definitions
+to the database API.
+
+For a ready plan, use the ordered `steps` to create the schedule once,
+supply its revision to the run command template, and check strict evidence.
+Applying those commands requires an operator credential for the write steps.
+An operator can also run `gregale postgres drill schedule setup` with the
+reviewed manifest and a new `--receipt-out` file to complete the same steps.
+The receipt supplies the exact resume arguments if the first drill is
+interrupted after the schedule revision is known.
 
 `gregale_get_postgres_restore_drill_schedule` takes `app`, a bound
 `database`, and optional `project` and `environment`. It requires
 `postgres:read` and consent for the selected app and environment. It
 returns the same recorded schedule, standard branch billing, retry
-blockers and passing evidence as `restore-drill-schedule status`.
+blockers and passing evidence as `restore-drill-schedule status`. When row
+checks are configured, it also includes their names, schedule revision,
+and the latest matching scheduled attempt with its verdicts.
 See [Schedule restore drills](postgres.md#schedule-restore-drills).
+
+Supply `preview_every` such as `12h`, `preview_clear_checks`, or
+`preview_checks` with the proposed replacement definitions to preview a
+schedule edit. A replacement preview compares the submitted definitions
+with the active revision and returns added, removed and modified check
+names, order changes, and the proposed manifest's review digest. Use
+`checks_file` to include a local manifest path in the arguments or
+substitute your local path for `<CHECKS_FILE>`. The tool reads the current
+schedule with `postgres:read` and consent for the selected binding.
+`apply_command_args` carries the reviewed revision and, for replacement
+checks, the review digest for an operator with `postgres:manage`.
 
 `gregale_get_postgres_backup_verification_status` takes `app`, a bound
 `database` name or ID, and optional `project` and `environment`. It requires
@@ -11641,7 +11764,29 @@ It requires `postgres:read` and checks consent and the database binding
 before and after reading. It returns the same metadata-only recovery brief
 as `gregale postgres recovery status DATABASE --json`, including drill
 evidence, blockers, alert delivery and resolutions, and exact arguments for
-any read-only follow-up. See [Read recovery status for one database](postgres.md#read-recovery-status-for-one-database).
+any read-only follow-up. A schedule-aware alert includes its schedule revision
+and failed check names when available. The alert's `scheduled_action.command_args`
+can help an operator inspect a failed run or start a new scheduled drill.
+Starting a drill requires manage access and user authorization.
+For databases whose alert policy requires scheduled row checks, both
+`gregale_get_postgres_recovery_status` and `gregale_list_postgres_recovery`
+use the current revision's `scheduled_evidence` for their verdict and
+attention count. Use its `max_age_seconds`, `schedule_revision`, and named
+`latest_attempt.check_results` to explain the verdict. When available,
+`scheduled_grace_until` gives the alert grace deadline and
+`scheduled_evidence.run_now_command_args` gives the pinned CLI command for
+an authorized operator.
+See [Read recovery status for one database](postgres.md#read-recovery-status-for-one-database).
+
+Set `rehearsal_max_age` to include the current `app_rehearsal` verdict for
+the same consented binding, for example `24h`. It includes the latest
+attempt and last successful receipt when available. Read the database
+and rehearsal verdicts independently. When the rehearsal needs attention,
+`rehearsal_follow_up` gives an exact read-only MCP tool call, and
+`rehearsal_action.command_args` gives the CLI equivalent. For a stale verdict
+with a completed passing receipt, `rehearsal_plan_follow_up` gives the
+planner arguments for a fresh restore point and the saved probe. Use
+`rehearsal_plan_action.command_args` for the equivalent CLI command.
 
 When native PostgreSQL operations are enabled, these recovery tools include
 `portable_backup` for a consented database with recorded backup evidence.

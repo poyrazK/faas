@@ -24,7 +24,7 @@ class ManagedPostgresRecoveryAlerts:
     database_id: UUID
     alerts: list[ManagedPostgresRecoveryAlert]
     policy: ManagedPostgresRecoveryAlertPolicy | Unset = UNSET
-    """Freshness, schedule-blocker and portable backup thresholds for recovery alerts."""
+    """Evidence requirements, freshness, schedule-blocker and portable backup thresholds for recovery alerts."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
