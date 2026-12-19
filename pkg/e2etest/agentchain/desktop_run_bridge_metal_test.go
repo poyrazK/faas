@@ -98,7 +98,17 @@ func openAPIDesktop(ctx context.Context, d *desktopTool, resolution string) (str
 			return "", err
 		}
 	}
-	return sb.ID, nil
+	// A session is ready before its screen is: wait for a screenshot.
+	for n := 0; ; n++ {
+		res, err := desktopStoreAction(ctx, d, sb.ID, fmt.Sprintf("wait-%d", n), "desktop_screenshot", agentstore.SandboxActionArgs{})
+		if err == nil && res.Screenshot.Key != "" {
+			return sb.ID, nil
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("desktop session %s never showed a screen: %v", sb.ID, err)
+		}
+		time.Sleep(time.Second)
+	}
 }
 
 type desktopRunEvalRequest struct {
@@ -340,10 +350,10 @@ func runScriptedDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 		t.Fatalf("open an API desktop: %v", err)
 	}
 	defer func() { _, _ = d.http(ctx, http.MethodDelete, "/v1/sandboxes/"+session, nil, http.StatusOK) }()
-	if got, err := d.exec(ctx, session, []string{"xfce4-terminal"}, false, true, 30*time.Second); err != nil || got.ExitCode != 0 {
-		t.Fatalf("start a terminal: %v %+v", err, got)
+	if res, err := desktopStoreAction(ctx, d, session, "terminal", "desktop_launch", agentstore.SandboxActionArgs{App: "xfce4-terminal"}); err != nil ||
+		res.ExitCode == nil || *res.ExitCode != 0 {
+		t.Fatalf("start a terminal: %v %+v", err, res)
 	}
-	time.Sleep(4 * time.Second)
 	in := func(v any) json.RawMessage {
 		raw, _ := json.Marshal(v)
 		return raw
@@ -393,4 +403,23 @@ func runScriptedDesktopRun(t *testing.T, ctx context.Context, d *desktopTool) {
 		t.Fatalf("the typed commands did not run: %v %q", err, got.Stdout)
 	}
 	t.Logf("scripted run, agentd steps %t: %d actions, act per turn %.2v s, %.1f s in all", res.AgentdSteps, res.Actions, res.ActS, res.AgentS)
+}
+
+// desktopStoreAction runs one desktop action the way agentd's runs do: the
+// sandboxes API leaves a desktop's actions to its agent.
+func desktopStoreAction(ctx context.Context, d *desktopTool, session, key, kind string,
+	args agentstore.SandboxActionArgs) (agentstore.SandboxActionResult, error) {
+	a, _, err := d.agents.CreateSandboxAPIAction(ctx, d.account, session, kind, args, "e2e:"+session+":"+key, 1000)
+	if err != nil {
+		return agentstore.SandboxActionResult{}, err
+	}
+	deadline := time.Now().Add(time.Minute)
+	for time.Now().Before(deadline) {
+		res, err := d.agents.SandboxActionResult(ctx, d.account, session, a.Seq)
+		if err == nil && res.State == agentstore.SandboxActionDone {
+			return res, nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return agentstore.SandboxActionResult{}, fmt.Errorf("%s did not end in time", kind)
 }
