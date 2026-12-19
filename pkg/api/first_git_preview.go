@@ -15,6 +15,10 @@ type FirstGitPreviewPlanRequest struct {
 	RepositoryURL string `json:"repository_url,omitempty"`
 	SourceRoot    string `json:"source_root,omitempty" jsonschema:"App directory, default repo root"`
 	CheckPath     string `json:"check_path,omitempty" jsonschema:"GET, default health route or /"`
+	// StartCommand pins the command when the repository's is missing or
+	// only guessed (ADR-20261218222848 amendment 1). It becomes the app's
+	// start command for previews and production.
+	StartCommand string `json:"start_command,omitempty" jsonschema:"Only after start_command_required"`
 }
 
 // FirstGitWorkloadCandidate is one deployable root a first Git deploy plan
@@ -54,6 +58,7 @@ type FirstGitPreview struct {
 	PreviewAppLimit    int                            `json:"preview_app_limit,omitempty"`
 	Framework          string                         `json:"framework"`
 	StartCommand       string                         `json:"start_command"`
+	StartCommandPinned bool                           `json:"start_command_pinned,omitempty"`
 	CheckPath          string                         `json:"check_path"`
 	App                string                         `json:"app"`
 	PreviewApp         string                         `json:"preview_app"`

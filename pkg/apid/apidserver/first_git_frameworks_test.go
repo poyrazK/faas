@@ -45,8 +45,9 @@ const (
 // lists monorepo candidates. Off, it stays FastAPI-only.
 func TestFirstGitPlanFrameworks(t *testing.T) {
 	repo := "https://github.com/" + firstPreviewTestRepo
-	plan := func(t *testing.T, files map[string]string, flag bool, sourceRoot string) (api.FirstGitPreview, *api.Problem) {
+	plan := func(t *testing.T, files map[string]string, flag bool, sourceRoot string, pin ...string) (api.FirstGitPreview, *api.Problem) {
 		t.Helper()
+		start := strings.Join(pin, "")
 		head, archive := firstPreviewArchiveFrom(t, files)
 		g := &firstPreviewGitHubFixture{archive: archive}
 		g.head.Store(&head)
@@ -56,7 +57,7 @@ func TestFirstGitPlanFrameworks(t *testing.T) {
 		}
 		backend := httptest.NewServer(s.handler())
 		t.Cleanup(backend.Close)
-		out, err := api.NewClient(backend.URL, token).PlanFirstGitPreview(t.Context(), api.FirstGitPreviewPlanRequest{RepositoryURL: repo, SourceRoot: sourceRoot})
+		out, err := api.NewClient(backend.URL, token).PlanFirstGitPreview(t.Context(), api.FirstGitPreviewPlanRequest{RepositoryURL: repo, SourceRoot: sourceRoot, StartCommand: start})
 		var response *api.APIError
 		if errors.As(err, &response) {
 			return out, &response.Problem
@@ -96,10 +97,30 @@ func TestFirstGitPlanFrameworks(t *testing.T) {
 			t.Fatalf("django plan = %+v %+v", out, problem)
 		}
 	})
-	t.Run("guessed_entrypoint_names_the_fix", func(t *testing.T) {
-		_, problem := plan(t, map[string]string{"requirements.txt": "flask\ngunicorn\n", "README.md": "no app object\n"}, true, "")
-		if problem == nil || !strings.Contains(problem.Detail, "hosting.start") || !strings.Contains(problem.Detail, "Procfile") {
+	guessed := map[string]string{"requirements.txt": "flask\ngunicorn\n", "README.md": "no app object\n"}
+	t.Run("guessed_entrypoint_suggests_a_command", func(t *testing.T) {
+		_, problem := plan(t, guessed, true, "")
+		if problem == nil || !problem.StartCommandRequired || problem.SuggestedStartCommand == "" || !strings.Contains(problem.Detail, "start_command") ||
+			!strings.Contains(problem.Detail, "hosting.start") {
 			t.Fatalf("guessed Flask entrypoint: %+v", problem)
+		}
+	})
+	t.Run("pinned_start_command_is_reviewed", func(t *testing.T) {
+		out, problem := plan(t, guessed, true, "", "  gunicorn web:app  ")
+		if problem != nil || out.StartCommand != "gunicorn web:app" || !out.StartCommandPinned || out.SourceRoot != "." {
+			t.Fatalf("pinned plan = %+v %+v", out, problem)
+		}
+	})
+	t.Run("pin_never_overrides_a_declared_command", func(t *testing.T) {
+		_, problem := plan(t, express, true, "", "node other.js")
+		if problem == nil || !strings.Contains(problem.Detail, "omit start_command") {
+			t.Fatalf("pin replaced the repository's command: %+v", problem)
+		}
+	})
+	t.Run("pin_is_one_line", func(t *testing.T) {
+		_, problem := plan(t, guessed, true, "", "gunicorn web:app\nrm -rf /")
+		if problem == nil || !strings.Contains(problem.Detail, "start_command") {
+			t.Fatalf("multi-line pin accepted: %+v", problem)
 		}
 	})
 	t.Run("monorepo_lists_candidates", func(t *testing.T) {
@@ -119,4 +140,46 @@ func TestFirstGitPlanFrameworks(t *testing.T) {
 			t.Fatalf("re-plan with a candidate root = %+v %+v", out, problem)
 		}
 	})
+}
+
+// ADR-20261218222848 amendment 1: the pinned command becomes the parent app's
+// start command at apply, the preview inherits it, and a later plan for the
+// same app reuses it without asking again.
+func TestFirstGitPinnedStartCommandReachesTheApps(t *testing.T) {
+	head, archive := firstPreviewArchiveFrom(t, map[string]string{"requirements.txt": "flask\ngunicorn\n", "README.md": "no app object\n"})
+	g := &firstPreviewGitHubFixture{archive: archive}
+	g.head.Store(&head)
+	s, store, acct, token := firstPreviewTestAPI(t, g, api.PlanPro)
+	s.EnablePlatformFlagForAll(platformflags.FirstGitFrameworks)
+	backend := httptest.NewServer(s.handler())
+	t.Cleanup(backend.Close)
+	client := api.NewClient(backend.URL, token)
+	request := api.FirstGitPreviewPlanRequest{RepositoryURL: "https://github.com/" + firstPreviewTestRepo, CheckPath: "/ready", StartCommand: "gunicorn web:app"}
+	review, err := client.PlanFirstGitPreview(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.ApplyFirstGitPreview(t.Context(), review.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	apps, err := store.ListApps(t.Context(), acct.ID)
+	if err != nil || len(apps) != 2 {
+		t.Fatalf("apps = %d, %v", len(apps), err)
+	}
+	for _, app := range apps {
+		if app.StartCommand != "gunicorn web:app" {
+			t.Fatalf("%s start command = %q", app.Slug, app.StartCommand)
+		}
+	}
+	request.StartCommand = ""
+	again, err := client.PlanFirstGitPreview(t.Context(), request)
+	if err != nil || again.StartCommand != "gunicorn web:app" || !again.StartCommandPinned {
+		t.Fatalf("re-plan without a pin = %+v, %v", again, err)
+	}
+	request.StartCommand = "gunicorn other:app"
+	_, err = client.PlanFirstGitPreview(t.Context(), request)
+	var response *api.APIError
+	if !errors.As(err, &response) || !strings.Contains(response.Problem.Detail, "different start command") {
+		t.Fatalf("a different pin changed an existing app: %v", err)
+	}
 }
