@@ -167,6 +167,36 @@ class VectorsTest(unittest.TestCase):
         finally:
             shutil.rmtree(d)
 
+    def test_line_break_names_are_skipped(self) -> None:
+        for p in ("a\nb", "a\rb", "dir/x\n"):
+            self.assertFalse(w.valid_path(p), repr(p))
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for name, body in (("ok", "1"), ("a\nb", "2")):
+            with open(os.path.join(d, name), "w") as f:
+                f.write(body)
+        os.mkdir(os.path.join(d, "d\nir"))
+        with open(os.path.join(d, "d\nir", "c"), "w") as f:
+            f.write("3")
+        entries, _ = w.scan(d, w.Matcher([]))
+        self.assertEqual([e.path for e in entries], ["ok"])
+
+    def test_untrusted_manifest_entries_are_dropped(self) -> None:
+        h = "a" * 64
+        m = w.Matcher(["*.secret"])
+        cases = [
+            (w.Entry(path="src/main.py", type="file", hash=h), True),
+            (w.Entry(path="ln", type="symlink", hash=h), True),
+            (w.Entry(path=".git/hooks/post-checkout", type="file", hash=h, mode=0o755), False),
+            (w.Entry(path=w.STAGING_PREFIX + "chunks/x", type="file", hash=h), False),
+            (w.Entry(path="k.secret", type="file", hash=h), False),
+            (w.Entry(path="../escape", type="file", hash=h), False),
+            (w.Entry(path="a\nb", type="file", hash=h), False),
+            (w.Entry(path="f", type="file", hash="nope"), False),
+        ]
+        for e, want in cases:
+            self.assertEqual(w.syncable_remote_entry(e, m), want, e.path)
+
     def test_paths_and_workspace(self) -> None:
         self.assertFalse(w.valid_path("../x"))
         self.assertFalse(w.valid_path("a//b"))

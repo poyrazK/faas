@@ -332,3 +332,30 @@ test('Sandbox.sync syncs into a workspace subdirectory and refuses bad options',
     for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
   }
 });
+
+test('a name with a line break is not a sync path and no scan lists it', async () => {
+  for (const p of ['a\nb', 'a\rb', 'dir/x\n']) assert.equal(w.validPath(p), false, JSON.stringify(p));
+  const dir = await tmpdir();
+  await fsp.writeFile(path.join(dir, 'ok'), '1');
+  await fsp.writeFile(path.join(dir, 'a\nb'), '2');
+  await fsp.mkdir(path.join(dir, 'd\nir'));
+  await fsp.writeFile(path.join(dir, 'd\nir', 'c'), '3');
+  const { entries } = await w.scan(dir, new w.Matcher([]));
+  assert.deepEqual(entries.map((e) => e.path), ['ok']);
+});
+
+test('a manifest entry the local side would skip is dropped before planning', () => {
+  const hash = 'a'.repeat(64);
+  const m = new w.Matcher(['*.secret']);
+  const cases: [w.Entry, boolean][] = [
+    [{ path: 'src/main.ts', type: 'file', hash }, true],
+    [{ path: 'ln', type: 'symlink', hash }, true],
+    [{ path: '.git/hooks/post-checkout', type: 'file', mode: 0o755, hash }, false],
+    [{ path: `${w.STAGING_PREFIX}chunks/x`, type: 'file', hash }, false],
+    [{ path: 'k.secret', type: 'file', hash }, false],
+    [{ path: '../escape', type: 'file', hash }, false],
+    [{ path: 'a\nb', type: 'file', hash }, false],
+    [{ path: 'f', type: 'file', hash: 'nope' }, false],
+  ];
+  for (const [e, want] of cases) assert.equal(w.syncableRemoteEntry(e, m), want, e.path);
+});
