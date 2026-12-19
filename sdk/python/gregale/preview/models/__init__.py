@@ -71,6 +71,7 @@ from .activity_actor_response import ActivityActorResponse
 from .activity_actor_response_type import ActivityActorResponseType
 from .activity_resource_response import ActivityResourceResponse
 from .add_org_owner_request import AddOrgOwnerRequest
+from .add_project_app_request import AddProjectAppRequest
 from .add_tenant_hostname_request import AddTenantHostnameRequest
 from .add_trusted_signer_request import AddTrustedSignerRequest
 from .admin_refund_response import AdminRefundResponse
@@ -9216,6 +9217,7 @@ __all__ = (
     "ActivityActorResponseType",
     "ActivityResourceResponse",
     "AddOrgOwnerRequest",
+    "AddProjectAppRequest",
     "AddTenantHostnameRequest",
     "AddTrustedSignerRequest",
     "AdminRefundResponse",

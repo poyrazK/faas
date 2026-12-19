@@ -25444,6 +25444,33 @@ END $$;
 
 
 --
+-- Name: managed_postgres_copy_custom_roles(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.managed_postgres_copy_custom_roles() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+    IF NEW.restore_source_database_id IS NULL OR NEW.environment_clone_operation_id IS NOT NULL THEN
+        RETURN NULL;
+    END IF;
+    INSERT INTO public.managed_postgres_custom_roles
+        (database_id, account_id, name, bypass_rls, granted_to, member_of, default_for, state, retry_at, created_at, updated_at)
+    SELECT NEW.id, NEW.account_id, r.name, r.bypass_rls, r.granted_to, r.member_of, r.default_for, 'pending',
+           clock_timestamp(), clock_timestamp(), clock_timestamp()
+      FROM public.managed_postgres_custom_roles r
+      JOIN public.managed_postgres_databases s ON s.id = r.database_id
+     WHERE r.database_id = NEW.restore_source_database_id
+       AND s.org_id = NEW.org_id
+       AND r.state <> 'deleting'
+    ON CONFLICT (database_id, name) DO NOTHING;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: managed_postgres_recovery_alert_legacy_policy_update(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -120532,6 +120559,13 @@ CREATE TRIGGER managed_postgres_binding_owner_guard BEFORE INSERT OR UPDATE OF a
 --
 
 CREATE TRIGGER managed_postgres_clone_sql_owner BEFORE INSERT OR UPDATE OF state, backend_id, backend_fingerprint, source_data_resource_id ON public.project_environment_clone_postgres_write_fences FOR EACH ROW EXECUTE FUNCTION public.guard_managed_postgres_source_fence_owner();
+
+
+--
+-- Name: managed_postgres_databases managed_postgres_copy_custom_roles; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER managed_postgres_copy_custom_roles AFTER INSERT ON public.managed_postgres_databases FOR EACH ROW EXECUTE FUNCTION public.managed_postgres_copy_custom_roles();
 
 
 --
