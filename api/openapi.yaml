@@ -125116,6 +125116,9 @@ components:
         minimum_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "Minimum monthly usage charge per tenant the plan's card sets." }
         prorate_monthly_fees: { type: boolean, default: false, description: "Prorate the first month's fees." }
         tier_mode: { type: string, enum: [graduated, volume], default: graduated, description: "How the plan's ladder prices a tenant's month; volume needs tiers." }
+        ai_customer_daily_token_limit: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000000000, description: "AI tokens each customer on the plan may use per UTC day in every AI integration of the account. Applies at once to customers on the plan; a customer's own limit on an integration wins. On update, null clears it and a missing key keeps it." }
+        ai_customer_daily_cost_limit_millicents: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000000, description: "AI cost in USD millicents each customer on the plan may use per UTC day in every AI integration of the account. Same rules as ai_customer_daily_token_limit." }
+        ai_markup_basis_points: { type: [integer, 'null'], format: int64, minimum: 0, maximum: 100000, description: "AI gateway markup the rate card an assignment creates bills (USD request plans only). On update, null clears it and a missing key keeps it." }
 
     PlatformTenantPlanResponse:
       description: "One tenant plan."
@@ -125139,6 +125142,9 @@ components:
         minimum_millicents_per_month: { type: integer, format: int64, minimum: 0 }
         prorate_monthly_fees: { type: boolean }
         tier_mode: { type: string, enum: [graduated, volume], description: "How the plan's ladder prices a month." }
+        ai_customer_daily_token_limit: { type: integer, format: int64, description: "AI tokens per customer per UTC day in every AI integration; absent when unset." }
+        ai_customer_daily_cost_limit_millicents: { type: integer, format: int64, description: "AI cost in USD millicents per customer per UTC day in every AI integration; absent when unset." }
+        ai_markup_basis_points: { type: integer, format: int64, description: "AI markup an assignment copies into the rate card; absent when unset." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 

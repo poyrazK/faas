@@ -17224,6 +17224,9 @@
     "table": "platform_tenant_plans",
     "columns": [
       "account_id",
+      "ai_customer_daily_cost_limit_millicents",
+      "ai_customer_daily_token_limit",
+      "ai_markup_basis_points",
       "base_fee_millicents_per_month",
       "created_at",
       "currency",
