@@ -265,6 +265,14 @@
     {"query": "promote the staged release from a merged pull request URL", "want": ["github-production-promotion#promote-from-a-reviewed-pull-request", "github-production-promotion"]},
     {"query": "turn on automatic promotion of staged releases with a canary", "want": ["github-production-promotion#promote-staged-releases-automatically", "github-production-promotion"]},
     {"query": "find the last release that passed the production check", "want": ["github-production-checks"]},
-    {"query": "open a draft pull request with a fix for a failed production release", "want": ["github-production-repair"]}
+    {"query": "open a draft pull request with a fix for a failed production release", "want": ["github-production-repair"]},
+    {"query": "run an AI agent inside a durable workflow that survives crashes and deploys", "want": ["code-workflows-agents#run-an-ai-agent", "code-workflows-agents"]},
+    {"query": "let a Node agent choose a sandbox command such as running the tests", "want": ["code-workflows-agents#let-a-node-agent-choose-a-sandbox-command", "code-workflows-agents"]},
+    {"query": "reuse a workspace across agent turns", "want": ["code-workflows-agents#reuse-a-workspace-across-agent-turns", "code-workflows-agents"]},
+    {"query": "cap an agent's turns, tool calls and cost with a budget", "want": ["code-workflows-agents"]},
+    {"query": "continue an agent across workflow runs with defineSessionAgent", "want": ["code-workflows-agent-sessions#continue-an-agent-across-workflow-runs", "code-workflows-agent-sessions"]},
+    {"query": "try a session agent in the Agent Playground", "want": ["code-workflows-agent-sessions#use-the-agent-playground", "code-workflows-agent-sessions"]},
+    {"query": "stream assistant text while the model is still answering", "want": ["code-workflows-agent-sessions#stream-assistant-text", "code-workflows-agent-sessions"]},
+    {"query": "approve a session agent's tool call and review its Git patch", "want": ["code-workflows-agent-sessions#stream-and-control-a-session-run", "code-workflows-agent-sessions"]}
   ]
 }
