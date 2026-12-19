@@ -190,6 +190,9 @@ func (s *MemoryStore) DueCustomRoleDatabases(_ context.Context, limit int, now t
 	defer s.mu.Unlock()
 	var out []CustomRoleDatabase
 	for databaseID, roles := range s.customRoles {
+		if database, ok := s.databases[databaseID]; !ok || database.State == StateDeleted {
+			continue
+		}
 		for _, role := range roles {
 			if role.State != CustomRoleReady && !role.RetryAt.After(now) {
 				out = append(out, CustomRoleDatabase{AccountID: role.AccountID, DatabaseID: databaseID})
@@ -211,4 +214,28 @@ func (s *MemoryStore) HasBypassRLSCustomRole(_ context.Context, accountID, datab
 		return false, err
 	}
 	return s.hasBypassRLSRoleLocked(databaseID), nil
+}
+
+// inheritCustomRolesLocked gives a new copy its source's live declarations as
+// pending rows, as the Postgres catalog trigger does (ADR-20261116213000
+// amendment 3). The custom-role sweep adopts the roles the copy carried over
+// once it is ready. Environment clone targets keep none; mu is held.
+func (s *MemoryStore) inheritCustomRolesLocked(database Database) {
+	if database.RestoreSourceDatabaseID == "" || database.EnvironmentCloneOperationID != "" {
+		return
+	}
+	source, ok := s.databases[database.RestoreSourceDatabaseID]
+	if !ok || source.AccountID != database.AccountID {
+		return
+	}
+	now := database.CreatedAt
+	for _, role := range s.customRoles[source.ID] {
+		if role.State == CustomRoleDeleting {
+			continue
+		}
+		copied := cloneCustomRole(role)
+		copied.AccountID, copied.DatabaseID, copied.State, copied.Revision = database.AccountID, database.ID, CustomRolePending, 1
+		copied.LastError, copied.AttemptCount, copied.RetryAt, copied.CreatedAt, copied.UpdatedAt = "", 0, now, now, now
+		s.customRolesOf(database.ID)[copied.Name] = copied
+	}
 }

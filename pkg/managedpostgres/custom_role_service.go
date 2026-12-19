@@ -148,9 +148,15 @@ func (s *CustomRoleService) Delete(ctx context.Context, accountID, databaseID, n
 	return s.find(ctx, accountID, databaseID, name, role)
 }
 
-// Reconcile applies one database's declaration again.
+// Reconcile applies one database's declaration again. It reads the database
+// without the customer view: a restore drill or rehearsal copy inherits its
+// source's declaration (amendment 3) and must settle too.
 func (s *CustomRoleService) Reconcile(ctx context.Context, accountID, databaseID string) error {
-	database, backend, err := s.backendFor(ctx, accountID, databaseID)
+	database, err := s.databases.Get(ctx, accountID, databaseID)
+	if err != nil {
+		return err
+	}
+	backend, err := s.backendOf(database)
 	if err != nil {
 		return err
 	}
@@ -180,14 +186,22 @@ func (s *CustomRoleService) backendFor(ctx context.Context, accountID, databaseI
 	if err != nil {
 		return Database{}, Backend{}, err
 	}
-	backend, err := s.registry.Resolve(database.BackendID, database.BackendFingerprint)
+	backend, err := s.backendOf(database)
 	if err != nil {
 		return Database{}, Backend{}, err
 	}
-	if _, ok := backend.Provider.(CustomRoleApplier); !ok {
-		return Database{}, Backend{}, ErrCustomRolesUnsupported
-	}
 	return database, backend, nil
+}
+
+func (s *CustomRoleService) backendOf(database Database) (Backend, error) {
+	backend, err := s.registry.Resolve(database.BackendID, database.BackendFingerprint)
+	if err != nil {
+		return Backend{}, err
+	}
+	if _, ok := backend.Provider.(CustomRoleApplier); !ok {
+		return Backend{}, ErrCustomRolesUnsupported
+	}
+	return backend, nil
 }
 
 func (s *CustomRoleService) find(ctx context.Context, accountID, databaseID, name string, fallback CustomRole) (CustomRole, error) {
