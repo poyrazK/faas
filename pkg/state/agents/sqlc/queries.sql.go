@@ -6283,9 +6283,8 @@ type GrantedSandboxToolsRow struct {
 	ToolName     string
 }
 
-// The live, unexpired grants of live tools to any of grantee_ids (an
-// account and the orgs it belongs to), with each tool's newest ready
-// version.
+// The live, unexpired grants of other accounts' live tools to any of
+// grantee_ids (an account and the orgs it belongs to).
 func (q *Queries) GrantedSandboxTools(ctx context.Context, db DBTX, arg GrantedSandboxToolsParams) ([]GrantedSandboxToolsRow, error) {
 	rows, err := db.Query(ctx, grantedSandboxTools, arg.GranteeIds, arg.CallerAccountID)
 	if err != nil {
