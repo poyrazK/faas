@@ -190,7 +190,7 @@ func (s *MemoryStore) DueCustomRoleDatabases(_ context.Context, limit int, now t
 	defer s.mu.Unlock()
 	var out []CustomRoleDatabase
 	for databaseID, roles := range s.customRoles {
-		if database, ok := s.databases[databaseID]; !ok || database.State == StateDeleted {
+		if database, ok := s.databases[databaseID]; !ok || !customRolesMayApply(database.State) {
 			continue
 		}
 		for _, role := range roles {
@@ -224,8 +224,10 @@ func (s *MemoryStore) inheritCustomRolesLocked(database Database) {
 	if database.RestoreSourceDatabaseID == "" || database.EnvironmentCloneOperationID != "" {
 		return
 	}
+	// The copy belongs to the caller and the source's organization, as in
+	// the catalog trigger.
 	source, ok := s.databases[database.RestoreSourceDatabaseID]
-	if !ok || source.AccountID != database.AccountID {
+	if !ok || source.OrgID != database.OrgID || source.OrgID == "" && source.AccountID != database.AccountID {
 		return
 	}
 	now := database.CreatedAt
@@ -238,4 +240,10 @@ func (s *MemoryStore) inheritCustomRolesLocked(database Database) {
 		copied.LastError, copied.AttemptCount, copied.RetryAt, copied.CreatedAt, copied.UpdatedAt = "", 0, now, now, now
 		s.customRolesOf(database.ID)[copied.Name] = copied
 	}
+}
+
+// customRolesMayApply reports a database state whose declarations are due:
+// one that is or may become ready.
+func customRolesMayApply(state State) bool {
+	return state == StateProvisioning || state == StateReady || state == StateUpdating
 }

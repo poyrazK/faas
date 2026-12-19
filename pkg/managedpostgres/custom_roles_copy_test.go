@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,4 +140,127 @@ func TestCustomRoleSweepSettlesHiddenCopies(t *testing.T) {
 	if err != nil || len(roles) != 1 || roles[0].State != CustomRoleReady {
 		t.Fatalf("drill copy's declaration did not settle: %+v %v", roles, err)
 	}
+}
+
+// copyFixture declares windmill_user on the fixture's database and returns a
+// ready copy of it that inherited the declaration as pending.
+func copyFixture(t *testing.T, f *customRoleFixture, name string) Database {
+	t.Helper()
+	if _, err := f.roles.Save(context.Background(), SaveCustomRoleRequest{AccountID: f.database.AccountID, DatabaseID: f.database.ID, Name: "windmill_user",
+		GrantedTo: []CredentialAccess{CredentialReadWrite}, DefaultFor: &[]CredentialAccess{CredentialReadWrite}}); err != nil && !errors.Is(err, ErrConflict) {
+		t.Fatal(err)
+	}
+	input := postgresTestDatabaseOn(f.database, name, f.now, f.database)
+	input.AccountID = f.database.AccountID
+	copied := retirementReadyDatabase(t, f.store, input)
+	roles, err := f.store.ListCustomRoles(context.Background(), copied.AccountID, copied.ID)
+	if err != nil || len(roles) != 1 || roles[0].State != CustomRolePending {
+		t.Fatalf("copy did not inherit: %+v %v", roles, err)
+	}
+	return copied
+}
+
+// A credential issued on a copy before the sweep runs still gets its custom
+// roles: the copy's declaration is applied (adopting the carried-over roles)
+// first. A failed apply leaves the credential path as before.
+func TestCustomRoleGrantsAdoptACopyBeforeIssue(t *testing.T) {
+	f := newCustomRoleServiceFixture(t)
+	ctx := context.Background()
+	copied := copyFixture(t, f, "restored")
+	backend, err := f.roles.registry.Resolve(copied.BackendID, copied.BackendFingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := len(f.provider.applied)
+	grants, defaultRole, err := customRoleGrants(ctx, f.store, backend, copied, CredentialReadWrite, time.Second)
+	if err != nil || !slices.Equal(grants.Names(), []string{"windmill_user"}) || defaultRole != "windmill_user" {
+		t.Fatalf("grants %q default %q: %v", grants, defaultRole, err)
+	}
+	if len(f.provider.applied) != calls+1 {
+		t.Fatalf("issue applied %d times, want 1", len(f.provider.applied)-calls)
+	}
+	if roles, err := f.store.ListCustomRoles(ctx, copied.AccountID, copied.ID); err != nil || roles[0].State != CustomRoleReady {
+		t.Fatalf("copy's declaration not settled: %+v %v", roles, err)
+	}
+	// Settled: no further apply.
+	if _, _, err := customRoleGrants(ctx, f.store, backend, copied, CredentialReadWrite, time.Second); err != nil || len(f.provider.applied) != calls+1 {
+		t.Fatalf("settled copy applied again: %v", err)
+	}
+
+	failing := copyFixture(t, f, "restored-two")
+	f.provider.applyErr = ErrUnavailable
+	grants, _, err = customRoleGrants(ctx, f.store, backend, failing, CredentialReadWrite, time.Second)
+	if err != nil || !slices.Equal(grants.Names(), []string{"windmill_user"}) {
+		t.Fatalf("failed adoption blocked the credential: %q %v", grants, err)
+	}
+	if roles, err := f.store.ListCustomRoles(ctx, failing.AccountID, failing.ID); err != nil || roles[0].State != CustomRolePending || roles[0].LastError == "" {
+		t.Fatalf("failed adoption not recorded for the sweep: %+v %v", roles, err)
+	}
+}
+
+// A copy whose backend cannot apply moves its rows back instead of holding
+// the head of the sweep's queue, and a failed copy is not due.
+func TestCustomRoleSweepBacksOffCopiesThatCannotApply(t *testing.T) {
+	f := newCustomRoleServiceFixture(t)
+	ctx := context.Background()
+	stranded := copyFixture(t, f, "stranded")
+	f.store.mu.Lock()
+	database := f.store.databases[stranded.ID]
+	database.BackendFingerprint = strings.Repeat("f", 64)
+	f.store.databases[stranded.ID] = database
+	f.store.mu.Unlock()
+	f.now = f.now.Add(time.Hour)
+	if err := f.roles.Sweep(ctx, 10); err == nil {
+		t.Fatal("sweep hid the unresolvable backend")
+	}
+	roles, err := f.store.ListCustomRoles(ctx, stranded.AccountID, stranded.ID)
+	if err != nil || roles[0].LastError != "backend_unavailable" || roles[0].RetryAt.Before(f.now.Add(customRoleBackendRetry)) {
+		t.Fatalf("stranded copy not backed off: %+v %v", roles, err)
+	}
+	if customRolesDueAt(t, f.store, f.now, stranded.ID) {
+		t.Fatal("stranded copy still due")
+	}
+
+	failed := copyFixture(t, f, "failed")
+	f.store.mu.Lock()
+	database = f.store.databases[failed.ID]
+	database.State = StateFailed
+	f.store.databases[failed.ID] = database
+	f.store.mu.Unlock()
+	if customRolesDueAt(t, f.store, f.now.Add(time.Hour), failed.ID) {
+		t.Fatal("a failed copy's declarations are due")
+	}
+}
+
+// Another member's copy of an org database inherits: the copy belongs to the
+// caller and the source's organization.
+func TestCustomRoleDeclarationsFollowOrgCopies(t *testing.T) {
+	f := newCustomRoleServiceFixture(t)
+	if _, err := f.save("windmill_user", false, []CredentialAccess{CredentialReadWrite}); err != nil {
+		t.Fatal(err)
+	}
+	f.store.mu.Lock()
+	source := f.store.databases[f.database.ID]
+	source.OrgID = "org-1"
+	f.store.databases[f.database.ID] = source
+	member := postgresTestDatabaseOn(source, "member-copy", f.now, source)
+	member.AccountID, member.OrgID = "account-b", "org-1"
+	f.store.inheritCustomRolesLocked(member)
+	outsider := postgresTestDatabaseOn(source, "outsider-copy", f.now, source)
+	outsider.AccountID, outsider.OrgID = "account-c", "org-2"
+	f.store.inheritCustomRolesLocked(outsider)
+	inherited, foreign := len(f.store.customRoles[member.ID]), len(f.store.customRoles[outsider.ID])
+	f.store.mu.Unlock()
+	if inherited != 1 || foreign != 0 {
+		t.Fatalf("org member copy inherited %d, other org %d; want 1 and 0", inherited, foreign)
+	}
+}
+
+func customRolesDueAt(t *testing.T, roles CustomRoleStore, at time.Time, databaseID string) bool {
+	t.Helper()
+	due, err := roles.DueCustomRoleDatabases(context.Background(), 1000, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.ContainsFunc(due, func(item CustomRoleDatabase) bool { return item.DatabaseID == databaseID })
 }

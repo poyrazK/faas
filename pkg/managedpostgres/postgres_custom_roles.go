@@ -280,10 +280,11 @@ func (s *PostgresStore) DueCustomRoleDatabases(ctx context.Context, limit int, n
 	if limit <= 0 {
 		limit = 20
 	}
-	// A deleted database's rows stay until its row goes, and are never due:
-	// expired branches and other copies keep their declarations.
+	// Only a database that is or may become ready is due. A failed one is
+	// due again once its own retry makes it provisioning; a deleting or
+	// deleted one never applies, and its rows go with its row.
 	rows, err := s.catalog.Query(ctx, `SELECT r.account_id, r.database_id FROM managed_postgres_custom_roles r
- JOIN managed_postgres_databases d ON d.id = r.database_id AND d.state <> 'deleted'
+ JOIN managed_postgres_databases d ON d.id = r.database_id AND d.state IN ('provisioning', 'ready', 'updating')
  WHERE r.state <> 'ready' AND r.retry_at <= $1 GROUP BY r.account_id, r.database_id ORDER BY min(r.retry_at) LIMIT $2`, now, limit)
 	if err != nil {
 		return nil, mapPostgresError(err)

@@ -285,22 +285,30 @@ preview copies had the same gap.
   environment clone operation receives its source's declarations that are not
   `deleting`, as `pending` rows at revision 1, in the inserting transaction.
   An `AFTER INSERT` trigger does it, so every insert path is covered,
-  including N-1 apid (release N runs beside N-1). Source rows are matched by
-  database, and only when the source belongs to the copy's account.
+  including N-1 apid (release N runs beside N-1). The copy belongs to the
+  caller's account and the source's organization, so the source is matched by
+  organization: another member's restore of an org database inherits too. The
+  function pins `search_path` like the other catalog triggers.
 - The copy takes the declaration as it stands when the copy is created. A
   role declared after the restore point is created on the copy; one the copy
   carried over that is no longer declared stays, marked for the source's
   scope, as before.
-- The custom-role sweep applies the copy once it is ready, and the provider
-  adopts the roles the copy carried over (the existing re-marking rule).
-  Logins issued before that already receive the grants and default role:
-  credential issue reads the copy's declaration, and the roles exist on the
-  copy.
+- The provider adopts the roles the copy carried over (the existing
+  re-marking rule) when the copy's declaration is applied. The login paths
+  grant only roles marked for the copy, so credential issue on a ready copy
+  with unsettled declarations applies them first. That is best effort: a
+  failed apply is recorded for the sweep and the credential is issued as
+  before. The custom-role sweep applies any copy no credential reached.
 - The sweep reads databases without the customer view, so restore drill and
   rehearsal copies settle. Before, the sweep's lookup refused them and their
   rows would have stayed due on every sweep.
-- A deleted database's rows are never due. They stay until the database row
-  goes (the foreign key cascades).
+- Only a database that is or may become ready (`provisioning`, `ready`,
+  `updating`) has due rows. A failed one is due again once its own retry makes
+  it provisioning; a deleting or deleted one's rows stay until its row goes
+  (the foreign key cascades).
+- A database whose backend cannot be resolved or cannot apply custom roles
+  has its rows moved back six hours, so it never holds the head of the sweep's
+  queue.
 - Environment clone targets get none: the clone registry classifies this table
   as `configuration` shared at the account, and the role API does not serve
   clone databases. Copying with environment clones stays a follow-up.

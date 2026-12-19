@@ -167,9 +167,11 @@ run on time.
 A branch, a restore (including `restore --switch` and a rollback that
 restores the database), a PR preview copy and a rehearsal copy keep the
 source's roles, their table grants and their declaration. The copy starts
-with the source's declared roles as `pending`, and Gregale adopts the roles it
-carried over once the copy is ready, so its logins get the same grants and
-default role. `gregale postgres roles list <copy>` shows them.
+with the source's declared roles as `pending`. Gregale adopts the roles it
+carried over once the copy is ready, at the latest before it issues the
+copy's first login, so its logins get the same grants and default role.
+`gregale postgres roles list <copy>` shows them. This holds when another
+member of the organization makes the copy.
 
 - The copy takes the declaration as it stands when the copy is created, not
   as it stood at the restore point. A role declared after the restore point

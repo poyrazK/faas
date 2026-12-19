@@ -3,6 +3,7 @@ package managedpostgres
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"time"
 )
@@ -158,7 +159,14 @@ func (s *CustomRoleService) Reconcile(ctx context.Context, accountID, databaseID
 	}
 	backend, err := s.backendOf(database)
 	if err != nil {
-		return err
+		// Move the rows back so a backend that cannot apply never holds the
+		// head of the sweep's queue.
+		code := "backend_unavailable"
+		if errors.Is(err, ErrCustomRolesUnsupported) {
+			code = "custom_roles_unsupported"
+		}
+		now := s.now()
+		return errors.Join(err, s.store.FailCustomRoleApply(context.WithoutCancel(ctx), accountID, databaseID, code, now.Add(customRoleBackendRetry), now))
 	}
 	if database.State != StateReady || database.ProviderResourceID == "" {
 		return s.store.FailCustomRoleApply(ctx, accountID, databaseID, "database_not_ready", s.now().Add(time.Minute), s.now())
@@ -261,10 +269,16 @@ func (s *CustomRoleService) apply(ctx context.Context, database Database, backen
 	return s.store.FinishCustomRoleApply(context.WithoutCancel(ctx), database.AccountID, database.ID, applied, now)
 }
 
+// customRoleBackendRetry is how long rows wait after their database's backend
+// could not be resolved or cannot apply custom roles.
+const customRoleBackendRetry = 6 * time.Hour
+
 // customRoleGrants names the declared roles a login of access on database
 // receives when issued, and the one it starts as ("" for none). Stores
-// without declarations grant none.
-func customRoleGrants(ctx context.Context, databases Store, database Database, access CredentialAccess) (CustomRoleGrants, string, error) {
+// without declarations grant none. On a copy with unsettled declarations it
+// first applies them through backend, so the roles the copy carried over are
+// adopted (re-marked for the copy) before the login is granted them.
+func customRoleGrants(ctx context.Context, databases Store, backend Backend, database Database, access CredentialAccess, timeout time.Duration) (CustomRoleGrants, string, error) {
 	store, ok := databases.(CustomRoleStore)
 	if !ok {
 		return "", "", nil
@@ -276,7 +290,42 @@ func customRoleGrants(ctx context.Context, databases Store, database Database, a
 	if err != nil {
 		return "", "", err
 	}
+	if adoptCopiedCustomRoles(ctx, store, backend, database, roles, timeout) {
+		if roles, err = store.ListCustomRoles(ctx, database.AccountID, database.ID); err != nil {
+			return "", "", err
+		}
+	}
 	return CustomRoleGrantsFor(roles, access), CustomRoleDefaultFor(roles, access), nil
+}
+
+// adoptCopiedCustomRoles applies a ready copy's unsettled declarations
+// before a credential is issued on it (ADR-20261116213000 amendment 3). The
+// login paths grant only roles marked for the copy, and the roles a copy
+// carried over are still marked for its source. It is best effort: a failure
+// is recorded for the sweep and the credential is issued as before. It
+// reports whether the declarations were settled.
+func adoptCopiedCustomRoles(ctx context.Context, store CustomRoleStore, backend Backend, database Database, roles []CustomRole, timeout time.Duration) bool {
+	applier, ok := backend.Provider.(CustomRoleApplier)
+	if !ok || database.RestoreSourceDatabaseID == "" || database.State != StateReady || database.ProviderResourceID == "" ||
+		!slices.ContainsFunc(roles, func(role CustomRole) bool { return role.State != CustomRoleReady }) {
+		return false
+	}
+	applied := make(map[string]int64, len(roles))
+	for _, role := range roles {
+		applied[role.Name] = role.Revision
+	}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	err := applier.ApplyCustomRoles(callCtx, databaseDataResource(database), DesiredCustomRoles(roles))
+	cancel()
+	now := time.Now().UTC()
+	storeCtx := context.WithoutCancel(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "managed postgres: could not adopt a copy's custom roles before issuing a credential",
+			"database", database.ID, "source", database.RestoreSourceDatabaseID, "error", providerErrorCode(err))
+		_ = store.FailCustomRoleApply(storeCtx, database.AccountID, database.ID, providerErrorCode(err), now.Add(time.Minute), now)
+		return false
+	}
+	return store.FinishCustomRoleApply(storeCtx, database.AccountID, database.ID, applied, now) == nil
 }
 
 // CustomRoles returns a custom-role service over the binding service's
