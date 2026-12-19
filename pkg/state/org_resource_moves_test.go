@@ -122,6 +122,29 @@ func exerciseOrgResourceMoves(t *testing.T, store state.Store, adopt func(orgID 
 		return app.OrgID
 	}
 
+	t.Run("only an admin of the target moves into it", func(t *testing.T) {
+		bobPersonal, err := store.OrgByPersonalAccount(ctx, f.bob.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.AddOrgMember(ctx, f.company.ID, f.bob.ID, state.OrgRoleDeveloper, nil); err != nil {
+			t.Fatal(err)
+		}
+		bobs, err := store.CreateProject(ctx, state.Project{AccountID: f.bob.ID, OrgID: bobPersonal.ID, Slug: "bob-side"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dryRun := range []bool{true, false} {
+			_, err = moves.MoveOrgResources(ctx, state.OrgResourceMoveRequest{
+				Kind: state.OrgResourceMoveProject, SubjectID: bobs.ID, FromOrgID: bobPersonal.ID, ToOrgID: f.company.ID,
+				ActorAccountID: f.bob.ID, PersonalLimits: pro, DryRun: dryRun,
+			})
+			if !errors.Is(err, state.ErrOrgResourceMoveNotAdmin) {
+				t.Fatalf("dry run %v: a developer of the target moved into it: err = %v", dryRun, err)
+			}
+		}
+	})
+
 	t.Run("a dry run lists what moves and moves nothing", func(t *testing.T) {
 		got, err := moves.MoveOrgResources(ctx, state.OrgResourceMoveRequest{
 			Kind: state.OrgResourceMoveProject, SubjectID: project.ID, FromOrgID: f.alicePersonal, ToOrgID: f.company.ID,

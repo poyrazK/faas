@@ -22,9 +22,12 @@
 package api
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // OrgSlugPattern + MaxOrgSlugLen live in pkg/api/errors.go (PR 1
@@ -509,6 +512,34 @@ func ValidateOrgSlug(slug string) string {
 		return "slug must be lowercase alphanumeric and may contain dashes"
 	}
 	return ""
+}
+
+// ValidateOrgName trims raw and returns it, or the reason it is not a valid
+// organization name: 1 to OrgNameMaxChars characters of valid UTF-8, with
+// no control or invisible formatting characters (bidirectional overrides
+// among them), no angle brackets and no "://". The name is shown in
+// invitation mail sent to any address, where a long name, a link or markup
+// would let anyone write their own message from Gregale.
+func ValidateOrgName(raw string) (string, string) {
+	name := strings.TrimSpace(raw)
+	switch {
+	case name == "":
+		return "", "name must be a non-empty string"
+	case !utf8.ValidString(name):
+		return "", "name must be valid UTF-8"
+	case utf8.RuneCountInString(name) > OrgNameMaxChars:
+		return "", fmt.Sprintf("name is %d characters; the limit is %d", utf8.RuneCountInString(name), OrgNameMaxChars)
+	case strings.ContainsAny(name, "<>"):
+		return "", "name must not contain < or >"
+	case strings.Contains(name, "://"):
+		return "", "name must not contain a link"
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return "", "name must not contain control or formatting characters"
+		}
+	}
+	return name, ""
 }
 
 // OrgSecurityPolicy is GET/PUT /v1/orgs/{slug}/security-policy (ADR
