@@ -2874,6 +2874,7 @@ from .first_git_production_stage_scope import FirstGitProductionStageScope
 from .first_git_production_tracking import FirstGitProductionTracking
 from .first_git_production_tracking_status import FirstGitProductionTrackingStatus
 from .first_git_tracking_request import FirstGitTrackingRequest
+from .first_git_workload_candidate import FirstGitWorkloadCandidate
 from .flag_condition import FlagCondition
 from .flag_condition_op import FlagConditionOp
 from .flag_decision import FlagDecision
@@ -6485,6 +6486,7 @@ from .project_environment_branch_summary import ProjectEnvironmentBranchSummary
 from .project_environment_branch_summary_data import ProjectEnvironmentBranchSummaryData
 from .project_environment_branch_summary_private_networks import ProjectEnvironmentBranchSummaryPrivateNetworks
 from .project_environment_branch_workload import ProjectEnvironmentBranchWorkload
+from .project_environment_clone_error_detail import ProjectEnvironmentCloneErrorDetail
 from .project_environment_clone_operation_response import ProjectEnvironmentCloneOperationResponse
 from .project_environment_clone_operation_response_status import ProjectEnvironmentCloneOperationResponseStatus
 from .project_environment_clone_resource_response import ProjectEnvironmentCloneResourceResponse
@@ -11923,6 +11925,7 @@ __all__ = (
     "FirstGitProductionTracking",
     "FirstGitProductionTrackingStatus",
     "FirstGitTrackingRequest",
+    "FirstGitWorkloadCandidate",
     "FlagCondition",
     "FlagConditionOp",
     "FlagDecision",
@@ -15312,6 +15315,7 @@ __all__ = (
     "ProjectEnvironmentBranchSummaryData",
     "ProjectEnvironmentBranchSummaryPrivateNetworks",
     "ProjectEnvironmentBranchWorkload",
+    "ProjectEnvironmentCloneErrorDetail",
     "ProjectEnvironmentCloneOperationResponse",
     "ProjectEnvironmentCloneOperationResponseStatus",
     "ProjectEnvironmentCloneResourceResponse",

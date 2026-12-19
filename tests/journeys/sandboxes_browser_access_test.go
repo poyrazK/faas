@@ -114,6 +114,11 @@ func (j *sandboxJourney) mcpExtract(ctx context.Context, t *testing.T, session *
 		}
 		t.Fatalf("an extract through another account's integration should be refused: %s", tail(problem, 500))
 	}
+	if j.tg.token == "" {
+		// The integration is created with a raw API call, which the CLI's own
+		// login cannot make; the CLI has no command for it.
+		t.Skip("the extract through an AI integration needs GREGALE_E2E_TOKEN (a full-access key) for a raw API call")
+	}
 	integration := j.probeAIIntegration(t) //nolint:contextcheck // the harness's CLI and API calls carry their own timeouts, like every sharedProbe caller
 	raw, problem := browserExtract(ctx, t, session, id, integration)
 	if problem != "" {

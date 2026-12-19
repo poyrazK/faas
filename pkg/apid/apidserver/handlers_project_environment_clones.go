@@ -337,7 +337,9 @@ func (s *server) getProjectEnvironmentCloneOperation(w http.ResponseWriter, r *h
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, projectEnvironmentCloneOperationResponse(project.Slug, op))
+	response := projectEnvironmentCloneOperationResponse(project.Slug, op)
+	response.ErrorDetail = s.cloneErrorDetail(r.Context(), acct.ID, op.ErrorCode)
+	writeJSON(w, http.StatusOK, response)
 }
 
 func projectEnvironmentCloneOperationResponse(projectSlug string, op state.ProjectEnvironmentCloneOperation) api.ProjectEnvironmentCloneOperationResponse {

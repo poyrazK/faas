@@ -1302,6 +1302,10 @@ func renderAgentEgressGatewayVars(g *manifest.AgentEgressGateway, nodeName strin
 		}
 	}
 	fmt.Fprintf(&b, "faas_agent_egress_proxy_url: %q\n", proxyURL)
+	if g.Sessions {
+		// ADR-20261117185346 §3: vmmd sends sessions through the gateway.
+		b.WriteString("faas_agent_egress_gateway: true\n")
+	}
 	return b.String(), nil
 }
 
