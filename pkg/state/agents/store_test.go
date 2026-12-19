@@ -182,20 +182,22 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261216064421100_agent_runaway_guardrails.sql",
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
 		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
-		"20261219083556010_sandbox_job_cache_entries.sql",
-		"20261219083556020_sandbox_job_definitions.sql",
-		"20261219083556030_sandbox_job_waiters.sql",
-		"20261219083556040_sandbox_workflow_stages.sql",
-		"20261219083556050_sandbox_pipeline_plans.sql",
-		"20261219083556060_sandbox_pipeline_attempts.sql",
-		"20261219083556070_sandbox_pipeline_reuse.sql",
-		"20261219083556080_sandbox_pipeline_dispatch.sql",
-		"20261219083556110_sandbox_pipeline_capacity.sql",
-		"20261219083556120_sandbox_pipeline_daily_usage.sql",
-		"20261219083556130_sandbox_cache_policies.sql",
-		"20261219083556140_sandbox_job_definition_drafts.sql",
-		"20261219083556150_sandbox_job_definition_protection.sql",
-		"20261219083556160_sandbox_job_definition_publications.sql"} {
+		// ADR-20261213134629 §7: whether a session VM has IPv6 egress.
+		"20261219140324100_sandbox_network_ipv6.sql",
+		"20261219195938010_sandbox_job_cache_entries.sql",
+		"20261219195938020_sandbox_job_definitions.sql",
+		"20261219195938030_sandbox_job_waiters.sql",
+		"20261219195938040_sandbox_workflow_stages.sql",
+		"20261219195938050_sandbox_pipeline_plans.sql",
+		"20261219195938060_sandbox_pipeline_attempts.sql",
+		"20261219195938070_sandbox_pipeline_reuse.sql",
+		"20261219195938080_sandbox_pipeline_dispatch.sql",
+		"20261219195938110_sandbox_pipeline_capacity.sql",
+		"20261219195938120_sandbox_pipeline_daily_usage.sql",
+		"20261219195938130_sandbox_cache_policies.sql",
+		"20261219195938140_sandbox_job_definition_drafts.sql",
+		"20261219195938150_sandbox_job_definition_protection.sql",
+		"20261219195938160_sandbox_job_definition_publications.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

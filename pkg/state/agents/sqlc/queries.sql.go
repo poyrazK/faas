@@ -6316,6 +6316,7 @@ const getSandboxSessionNetworkState = `-- name: GetSandboxSessionNetworkState :o
 SELECT state, network_revision, network_applied_revision,
   coalesce(network_live_update AND network_live_lease = lease_token, false)::boolean AS network_live_update,
   coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update,
+  coalesce(network_ipv6 AND network_live_lease = lease_token, false)::boolean AS network_ipv6,
   (egress_proxy_id IS NOT NULL)::boolean AS egress_proxied
  FROM sandbox_sessions WHERE id=$1::text::uuid AND account_id=$2::text::uuid
 `
@@ -6331,6 +6332,7 @@ type GetSandboxSessionNetworkStateRow struct {
 	NetworkAppliedRevision   int64
 	NetworkLiveUpdate        bool
 	NetworkCredentialsUpdate bool
+	NetworkIpv6              bool
 	EgressProxied            bool
 }
 
@@ -6345,6 +6347,7 @@ func (q *Queries) GetSandboxSessionNetworkState(ctx context.Context, db DBTX, ar
 		&i.NetworkAppliedRevision,
 		&i.NetworkLiveUpdate,
 		&i.NetworkCredentialsUpdate,
+		&i.NetworkIpv6,
 		&i.EgressProxied,
 	)
 	return i, err
@@ -17229,23 +17232,27 @@ func (q *Queries) SetSandboxSessionFrozen(ctx context.Context, db DBTX, arg SetS
 
 const setSandboxSessionNetworkLive = `-- name: SetSandboxSessionNetworkLive :execrows
 UPDATE sandbox_sessions SET network_live_update=$1::boolean,
-  network_credentials_update=$2::boolean, network_live_lease=lease_token, updated_at=now()
- WHERE id=$3::text::uuid AND lease_token=$4::text
+  network_credentials_update=$2::boolean, network_ipv6=$3::boolean,
+  network_live_lease=lease_token, updated_at=now()
+ WHERE id=$4::text::uuid AND lease_token=$5::text
 `
 
 type SetSandboxSessionNetworkLiveParams struct {
 	Live        bool
 	Credentials bool
+	Ipv6        bool
 	SessionID   string
 	LeaseToken  string
 }
 
 // ADR-20261210094342 §3: whether the VM's node applies live network updates.
 // network_credentials_update: whether it can also take brokered credentials.
+// network_ipv6: whether it has IPv6 egress (ADR-20261213134629).
 func (q *Queries) SetSandboxSessionNetworkLive(ctx context.Context, db DBTX, arg SetSandboxSessionNetworkLiveParams) (int64, error) {
 	result, err := db.Exec(ctx, setSandboxSessionNetworkLive,
 		arg.Live,
 		arg.Credentials,
+		arg.Ipv6,
 		arg.SessionID,
 		arg.LeaseToken,
 	)
@@ -17534,7 +17541,7 @@ func (q *Queries) StartSandboxPipelineAttempt(ctx context.Context, db DBTX, arg 
 const startSandboxSession = `-- name: StartSandboxSession :execrows
 UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 'starting' END,
   resume_requested_at=CASE WHEN state='paused' THEN NULL ELSE resume_requested_at END, resume_not_before=NULL,
-  placed_node_id=NULL, placed_instance_id=NULL, network_live_update=false, network_credentials_update=false,
+  placed_node_id=NULL, placed_instance_id=NULL, network_live_update=false, network_credentials_update=false, network_ipv6=false,
   lease_token=$1::text, lease_owner=$2::text,
   lease_expires_at=now()+make_interval(secs=>$3::double precision), updated_at=now()
  WHERE id=$4::text::uuid

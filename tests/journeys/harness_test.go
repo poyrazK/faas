@@ -796,6 +796,15 @@ func (tg *target) deployWith(t *testing.T, slug string, smoke bool, args ...stri
 		receipt["rollout_state"] = field(final, "rollout_state")
 		receipt["status"] = field(final, "status")
 	}
+	if smoke && field(receipt, "hosting_receipt") == nil && str(receipt, "id") != "" {
+		// deploy --wait reads the hosting receipt best-effort, within 3 s
+		// (cmd/gregale deploymentWithReceipt), and prints the deployment
+		// without it when that read is slow; read the durable row again.
+		got := object(t, tg.ok(t, time.Minute, "release", "get", str(receipt, "id"), "--json").stdout)
+		if hr := field(got, "hosting_receipt"); hr != nil {
+			receipt["hosting_receipt"] = hr
+		}
+	}
 	if str(receipt, "status") != "live" || str(receipt, "rollout_state") != "complete" ||
 		(smoke && str(receipt, "hosting_receipt.smoke.status") != "verified") {
 		t.Fatalf("deploy %s receipt is not live, rollout-complete and smoke-verified: %s", slug,

@@ -795,9 +795,12 @@ type SandboxEgress struct {
 	// Revision is the session's network policy revision, which each PATCH
 	// /v1/sandboxes/{id}/network bumps; AppliedRevision is the one its VM
 	// runs (ADR-20261210094342 §6).
-	Revision        int64                 `json:"revision"`
-	AppliedRevision int64                 `json:"applied_revision"`
-	Domains         []SandboxEgressDomain `json:"domains"`
+	Revision        int64 `json:"revision"`
+	AppliedRevision int64 `json:"applied_revision"`
+	// IPv6 says the running VM has IPv6 egress (ADR-20261213134629); false
+	// when it is not running or its node gives it IPv4 only.
+	IPv6    bool                  `json:"ipv6"`
+	Domains []SandboxEgressDomain `json:"domains"`
 }
 
 // SandboxEgressDomain is one entry of a session's domain log. A grant names

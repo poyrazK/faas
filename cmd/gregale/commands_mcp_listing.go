@@ -271,7 +271,7 @@ func renderMCPListing(w io.Writer, l api.MCPListingResponse) {
 		_, _ = fmt.Fprintln(w, "Usage:     the page shows the open customer count")
 	}
 	if l.ShowStatus {
-		_, _ = fmt.Fprintln(w, "Status:    the page shows availability, errors and latency from real calls (gregale mcp server uptime)")
+		_, _ = fmt.Fprintln(w, "Status:    the page shows availability, errors and latency from real calls (gregale mcp server uptime get)")
 	}
 	if l.ContractSHA256 != "" {
 		_, _ = fmt.Fprintf(w, "Contract:  %s; production deploys that break these tools need gregale mcp server deploy --allow-breaking\n", shortSHA(l.ContractSHA256))
