@@ -149,6 +149,9 @@ func driveDesktopRun(ctx context.Context, d *desktopTool, req desktopRunEvalRequ
 	if req.Model == "" {
 		req.Model = "scripted"
 	}
+	if req.Goal == "" && req.Script != nil {
+		req.Goal = "scripted run"
+	}
 	if req.MaxSteps <= 0 {
 		req.MaxSteps = 60
 	}
