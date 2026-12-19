@@ -6236,6 +6236,24 @@
       ]
     },
     {
+      "id": "secret-sync",
+      "name": "Secret sync",
+      "category": "runtime",
+      "description": "Keep app secrets in step with a Doppler config: changes, additions and removals apply on their own.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/secrets",
+      "acceptance_test": "pkg/apid/secretsync/runner_test.go::TestRunnerMirrorsTheSource",
+      "parent": "secrets",
+      "routes": [
+        "/v1/secret-syncs"
+      ]
+    },
+    {
       "id": "security-headers",
       "name": "Security headers",
       "category": "edge",

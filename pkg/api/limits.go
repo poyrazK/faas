@@ -6642,6 +6642,9 @@ type Limits struct {
 	SecretGroupCountMax     int // (Free 2, Hobby 10, Pro 50, Scale 200)
 	SecretGroupKeyCountMax  int // = ProjectSecretCountMax (Free 8, Hobby 25, Pro 50, Scale 100)
 	SecretGroupLinkCountMax int // 100 on every plan
+	// SecretSyncCountMax bounds the ongoing provider syncs (Doppler,
+	// 1Password) one owner keeps (ADR-20261218082208).
+	SecretSyncCountMax int // (Free 0, Hobby 2, Pro 10, Scale 50)
 	// PostgresBindingsPerAppMax bounds the live managed PostgreSQL bindings
 	// one app holds across every scope. Each binding issues its own provider
 	// role, so the count is capped on its own now that managed values left
@@ -8207,6 +8210,7 @@ var planLimits = map[Plan]Limits{
 		SecretGroupCountMax:            2,
 		SecretGroupKeyCountMax:         8,
 		SecretGroupLinkCountMax:        100,
+		SecretSyncCountMax:             0,
 		PostgresBindingsPerAppMax:      8,
 		SecretValueMaxBytes:            4 * 1024,
 		EnvVarsMax:                     16,
@@ -8638,6 +8642,7 @@ var planLimits = map[Plan]Limits{
 		SecretGroupCountMax:            10,
 		SecretGroupKeyCountMax:         25,
 		SecretGroupLinkCountMax:        100,
+		SecretSyncCountMax:             2,
 		PostgresBindingsPerAppMax:      25,
 		SecretValueMaxBytes:            8 * 1024,
 		EnvVarsMax:                     32,
@@ -9099,6 +9104,7 @@ var planLimits = map[Plan]Limits{
 		SecretGroupCountMax:            50,
 		SecretGroupKeyCountMax:         50,
 		SecretGroupLinkCountMax:        100,
+		SecretSyncCountMax:             10,
 		PostgresBindingsPerAppMax:      50,
 		SecretValueMaxBytes:            16 * 1024,
 		EnvVarsMax:                     64,
@@ -9526,6 +9532,7 @@ var planLimits = map[Plan]Limits{
 		SecretGroupCountMax:            200,
 		SecretGroupKeyCountMax:         100,
 		SecretGroupLinkCountMax:        100,
+		SecretSyncCountMax:             50,
 		PostgresBindingsPerAppMax:      100,
 		SecretValueMaxBytes:            32 * 1024,
 		EnvVarsMax:                     256,
