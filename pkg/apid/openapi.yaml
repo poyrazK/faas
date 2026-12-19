@@ -16081,8 +16081,13 @@ paths:
       - { name: bucket, description: Bucket containing the objects., in: path, required: true, schema: { type: string, format: uuid } }
     post:
       operationId: batchBucketObjectSyncHead
+      parameters:
+        - name: tag_scope
+          in: query
+          description: Request observed object tags on a compatible backend. Versioned scope reads only immutable revisions. Current scope also reads mutable objects.
+          schema: { type: string, enum: [versioned, current] }
       summary: Read object metadata for restore preflight
-      description: Reads the current object or exact immutable version for each selector in order. Requires the bucket read grant. Each provider HEAD is metered. Branch overlay buckets use the signed gateway HEAD path.
+      description: Reads the current object or exact immutable version for each selector in order. Requires the bucket read grant. Each provider HEAD and optional tag lookup is metered. Branch overlay buckets use the signed gateway HEAD path.
       tags: [storage]
       x-internal: true
       requestBody:
@@ -52335,6 +52340,47 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/projects/{slug}/apps:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Project slug the app joins.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+    post:
+      tags: [projects]
+      operationId: addAppToProject
+      summary: Move a standalone app into a project.
+      description: |
+        The app keeps its slug, URL, domains, secrets and deployments, and its
+        production deployment becomes the project's production lane, so the
+        project's full environment clones copy it. The move is refused with
+        409 when the app is already in a project
+        (project_app_already_in_project), has deployments outside production
+        (project_app_has_scoped_deployments), its name is taken in the project
+        (project_workload_name_taken), the project is linked to a repository
+        or has published a release (project_app_managed), or the app and the
+        project have different owners (project_app_owner_mismatch). Previews,
+        sandboxes, developer copies and functions are refused with 422
+        (project_app_not_movable). A move cannot be undone yet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddProjectAppRequest' }
+      responses:
+        '200':
+          description: The moved app.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
   /v1/projects/{slug}/rollbacks/preview:
@@ -108538,6 +108584,7 @@ components:
         id: { type: string, format: uuid }
         key: { type: string, minLength: 1, maxLength: 1024 }
         version_id: { type: string, pattern: '^(null|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$', description: Omit for ordinary deletion; use null or an owned public version UUID for permanent deletion. }
+        expected_current_version_id: { type: string, pattern: '^(absent|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$', description: For marker creation on an enabled S3 bucket. Require this exact current public version or use absent to require that the key has no current version (no history or a latest delete marker). Omit version_id when using this precondition. }
     ObjectDeletion:
       type: object
       description: Durable deletion receipt; uncertain attempts retain their bucket fence.
@@ -108550,7 +108597,7 @@ components:
         state: { type: string, enum: [prepared, dispatched, completed, failed] }
         version_id: { type: string, description: Selected public version UUID or new public marker UUID or null when acknowledged; private provider IDs are never exposed. }
         delete_marker: { type: boolean }
-        last_error_code: { type: string, enum: [provider_uncertain, configuration, preparation_failed, preparation_expired, provider_rejected, object_protected], description: object_protected defers a lifecycle target under retention or a hold until a later scan. }
+        last_error_code: { type: string, enum: [provider_uncertain, configuration, preparation_failed, preparation_expired, provider_rejected, object_protected, precondition_failed], description: object_protected defers a lifecycle target under retention or a hold until a later scan. precondition_failed means expected_current_version_id did not match the current version. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     ObjectTaggingRequest:
@@ -118465,7 +118512,7 @@ components:
         key: { type: string, minLength: 1, maxLength: 1024 }
         version_id: { type: string, format: uuid, description: GET/HEAD only. Exact owned immutable public version UUID. Mutable null and native provider selectors are rejected. Omit for the current object. }
         part_number: { type: integer, minimum: 1, maximum: 10000, description: GET only. One completed part of a multipart object. Use a strong quoted if_match ETag on owned storage or an immutable version_id on an enrolled versioned S3 backend. The whole-object resume_range field cannot be combined with part_number. }
-        if_match: { type: string, minLength: 1, maxLength: 256, description: 'For GET with checksum_mode or part_number, one strong quoted ETag pins the current object. For PUT, mutually exclusive with if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content generation; a concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the signed capability.' }
+        if_match: { type: string, minLength: 1, maxLength: 256, description: 'For GET, one strong quoted ETag pins the current object. Without checksum_mode or part_number, GET returns the stored bytes. For PUT, mutually exclusive with if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content generation; a concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the signed capability.' }
         if_none_match: { type: string, enum: ['*'], description: PUT only. Create only if no live object exists. Mutually exclusive with if_match. }
         expires_in: { type: integer, minimum: 0, maximum: 900, default: 300 }
         size_bytes: { type: integer, format: int64, minimum: 0, description: Required for PUT; forbidden for GET. }
@@ -118607,6 +118654,10 @@ components:
           minItems: 1
           maxItems: 50
           items: { $ref: '#/components/schemas/ObjectSyncHeadResult' }
+        http_metadata_supported: { type: boolean, description: The API can return stored HTTP metadata for observed revisions. }
+        user_metadata_supported: { type: boolean, description: The API can return stored user metadata for observed revisions. }
+        encoding_and_language_supported: { type: boolean, description: The API can verify stored Content-Encoding and Content-Language for observed revisions. }
+        tags_supported: { type: boolean, description: The backend can read tags for the selected revision. }
     ObjectSyncHeadResult:
       description: Outcome of inspecting a single planned restore source.
       type: object
@@ -118617,6 +118668,18 @@ components:
         status: { type: string, enum: [observed, missing, unverified] }
         etag: { type: string, description: Strong quoted ETag for an observed revision. }
         size_bytes: { type: integer, format: int64, minimum: 0, description: Object size for an observed revision. }
+        http_metadata: { $ref: '#/components/schemas/ObjectHTTPMetadata' }
+        user_metadata: { type: object, additionalProperties: { type: string }, description: Stored user metadata with lowercase keys. An empty map means the object has no user metadata. Omitted when unavailable. }
+        tags: { type: object, additionalProperties: { type: string }, description: Observed tag set. An empty map confirms no tags. Omitted when tags were not read. }
+    ObjectHTTPMetadata:
+      description: Stored HTTP metadata of the selected revision. Missing fields have no stored value.
+      type: object
+      properties:
+        content_type: { type: string, maxLength: 255 }
+        cache_control: { type: string, maxLength: 255 }
+        content_disposition: { type: string, maxLength: 255 }
+        content_encoding: { type: string, maxLength: 255 }
+        content_language: { type: string, maxLength: 255 }
     ObjectDownloadPlan:
       description: Verified multipart layout and expiring proofs for the selected object revision.
       type: object
@@ -119304,6 +119367,12 @@ components:
         part_size_bytes: { type: integer, format: int64, minimum: 1, maximum: 5368709120 }
         part_count: { type: integer, minimum: 1, maximum: 10000 }
         content_type: { type: string, maxLength: 255 }
+        cache_control: { type: string, maxLength: 255 }
+        content_disposition: { type: string, maxLength: 255 }
+        content_encoding: { type: string, maxLength: 255 }
+        content_language: { type: string, maxLength: 255 }
+        metadata: { type: object, additionalProperties: { type: string }, description: User metadata bound at initiation with lowercase keys. }
+        tags: { type: object, additionalProperties: { type: string }, description: Object tags bound at initiation. }
         resume_fingerprint: { type: string, pattern: '^[0-9a-f]{64}$', description: File fingerprint bound at session creation. }
         checksum_algorithm: { type: string, description: Checksum algorithm bound when the upload was created. }
         checksum_sha256: { type: string, maxLength: 50, description: Provider-verified composite SHA-256 for a completed upload. }
@@ -119334,6 +119403,12 @@ components:
         key: { type: string, minLength: 1, maxLength: 1024 }
         size_bytes: { type: integer, format: int64, minimum: 1, maximum: 5497558138880 }
         content_type: { type: string, maxLength: 255 }
+        cache_control: { type: string, maxLength: 255 }
+        content_disposition: { type: string, maxLength: 255 }
+        content_encoding: { type: string, maxLength: 255 }
+        content_language: { type: string, maxLength: 255 }
+        metadata: { type: object, additionalProperties: { type: string }, description: User metadata to store with the completed object. Supply keys without the x-amz-meta- prefix. }
+        tags: { type: object, additionalProperties: { type: string }, description: Object tags to store when the upload completes. }
         resume_fingerprint: { type: string, pattern: '^[0-9a-f]{64}$', description: Optional client file fingerprint. Retries must supply the same fingerprint to reuse an active upload. }
         checksum_algorithm: { type: string, enum: [SHA256], description: Require SHA-256 for every part on a supported bucket. }
         if_match: { type: string, maxLength: 256, description: A single strong quoted ETag. The provider must match it at completion. Mutually exclusive with if_none_match. }
@@ -150684,6 +150759,12 @@ components:
         gateways_applied_at: { type: string, format: date-time }
         first_success_at: { type: string, format: date-time }
 
+    AddProjectAppRequest:
+      description: Names the standalone app to move into the project.
+      type: object
+      required: [app]
+      properties:
+        app: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$', description: Slug of the standalone app. }
     UpdateProjectRequest:
       description: Patch for the customer-managed repository binding and production branch.
       type: object

@@ -53,6 +53,7 @@ export type { ActiveProductionRollout } from './models/ActiveProductionRollout.j
 export type { ActivityActorResponse } from './models/ActivityActorResponse.js';
 export type { ActivityResourceResponse } from './models/ActivityResourceResponse.js';
 export type { AddOrgOwnerRequest } from './models/AddOrgOwnerRequest.js';
+export type { AddProjectAppRequest } from './models/AddProjectAppRequest.js';
 export type { AddTenantHostnameRequest } from './models/AddTenantHostnameRequest.js';
 export type { AddTrustedSignerRequest } from './models/AddTrustedSignerRequest.js';
 export type { AdminRefundResponse } from './models/AdminRefundResponse.js';
@@ -2301,6 +2302,7 @@ export type { ObjectDownloadResumeRange } from './models/ObjectDownloadResumeRan
 export type { ObjectDownloadSignedPart } from './models/ObjectDownloadSignedPart.js';
 export type { ObjectEncryption } from './models/ObjectEncryption.js';
 export type { ObjectEncryptionCapabilities } from './models/ObjectEncryptionCapabilities.js';
+export type { ObjectHTTPMetadata } from './models/ObjectHTTPMetadata.js';
 export type { ObjectLifecycleDeleteMarkerPreview } from './models/ObjectLifecycleDeleteMarkerPreview.js';
 export type { ObjectLifecycleDeletionEntry } from './models/ObjectLifecycleDeletionEntry.js';
 export type { ObjectLifecycleDeletionList } from './models/ObjectLifecycleDeletionList.js';

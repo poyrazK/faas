@@ -8408,8 +8408,10 @@ type AgentRunBooted struct {
 	// credentials_update relays vmmd's RunSandboxBooted.credentials_update
 	// (ADR-20261210094342 §3).
 	CredentialsUpdate bool `protobuf:"varint,14,opt,name=credentials_update,json=credentialsUpdate,proto3" json:"credentials_update,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// ipv6 relays vmmd's RunSandboxBooted.ipv6 (ADR-20261213134629 §7).
+	Ipv6          bool `protobuf:"varint,15,opt,name=ipv6,proto3" json:"ipv6,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AgentRunBooted) Reset() {
@@ -8508,6 +8510,13 @@ func (x *AgentRunBooted) GetNetworkUpdate() bool {
 func (x *AgentRunBooted) GetCredentialsUpdate() bool {
 	if x != nil {
 		return x.CredentialsUpdate
+	}
+	return false
+}
+
+func (x *AgentRunBooted) GetIpv6() bool {
+	if x != nil {
+		return x.Ipv6
 	}
 	return false
 }
@@ -13669,7 +13678,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05frame\"E\n" +
 	"\x0eAgentRunPlaced\x12\x1a\n" +
 	"\binstance\x18\x01 \x01(\tR\binstance\x12\x17\n" +
-	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xda\x02\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\"\xee\x02\n" +
 	"\x0eAgentRunBooted\x12\x16\n" +
 	"\x06method\x18\x01 \x01(\tR\x06method\x12\x17\n" +
 	"\aboot_ms\x18\x02 \x01(\x03R\x06bootMs\x12\x1e\n" +
@@ -13682,7 +13691,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\fegress_proxy\x18\a \x01(\bR\vegressProxy\x12+\n" +
 	"\x11credential_broker\x18\f \x01(\bR\x10credentialBroker\x12%\n" +
 	"\x0enetwork_update\x18\r \x01(\bR\rnetworkUpdate\x12-\n" +
-	"\x12credentials_update\x18\x0e \x01(\bR\x11credentialsUpdate\">\n" +
+	"\x12credentials_update\x18\x0e \x01(\bR\x11credentialsUpdate\x12\x12\n" +
+	"\x04ipv6\x18\x0f \x01(\bR\x04ipv6\">\n" +
 	"\x0eAgentRunOutput\x12\x16\n" +
 	"\x06stream\x18\x01 \x01(\tR\x06stream\x12\x14\n" +
 	"\x05chunk\x18\x02 \x01(\fR\x05chunk\"(\n" +
