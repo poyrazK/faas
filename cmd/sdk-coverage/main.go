@@ -370,6 +370,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
+	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
+	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
+	"GET /v1/apps/{slug}/agent-artifacts/{id}":                  true, // private downloads under the internal agents capability
 	"POST /v1/sandboxes":                                        true,
 	"POST /v1/sandboxes:batch_create":                           true,
 	"GET /v1/sandboxes":                                         true,
@@ -436,6 +440,24 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/pipelines/{id}":                        true, // internal app/workload Agent continuation receipt
 	"GET /v1/agent-tools/runs/{id}":                             true,
 	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":     true,
+	// Workflow agent sessions and hosted-agent approvals: routes of the same
+	// internal agents capability (IsAgentPath), served by the Node SDK
+	// (agentSessions, defineSessionAgent). model-stream is SDK-internal.
+	"GET /v1/agent-runs/{id}/approvals":                                                              true,
+	"POST /v1/agent-runs/{id}/approvals/{approval_id}":                                               true,
+	"GET /v1/apps/{slug}/session-agents":                                                             true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions":                                            true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions":                                           true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}":                                  true,
+	"DELETE /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}":                               true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/messages":                        true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}":  true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}": true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/events":                true,
+	"GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/patch":                 true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/cancel":               true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/model-stream":         true,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/retry":                true,
 
 	// Issue #777 / ADR-091: operator observability backend. Same
 	// operator-only posture as /v1/compute-nodes — admin scope
@@ -760,6 +782,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/replay-comparisons/{comparison}":          "GetProductionReplayComparison",
 	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/replays/{run}":                            "GetProductionReplay",
 	"GET /v1/apps/{slug}/github/pushes/{commit_sha}":                                                  "GetGitHubPushReleaseSelection",
+	"POST /v1/apps/{slug}/github/pushes/{commit_sha}":                                                 "VerifyGitHubPushRelease",
 	"GET /v1/apps/{slug}/preview-fix-tracks/{preview}/{id}/{commit}":                                  "GetAppsSlugPreviewFixTracksPreviewIDCommit",
 	"GET /v1/apps/{slug}/release-automation":                                                          "GetReleaseAutomation",
 	"GET /v1/apps/{slug}/replay-comparisons/{comparison}/draft":                                       "GetProductionReplayDraft",
@@ -1499,6 +1522,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/projects/{slug}/environments/{environment}/cohorts":                               "CreateProjectInsightCohort",
 	"GET /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                          "GetProjectInsightCohort",
 	"DELETE /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                       "DeleteProjectInsightCohort",
+	"PATCH /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                        "UpdateProjectInsightCohort",
 	"POST /v1/projects/{slug}/environments/{environment}/cohorts/{key}/refresh":                 "RefreshProjectInsightCohort",
 	// Flag notifications (ADR-20261125085913).
 	"GET /v1/projects/{slug}/environments/{environment}/flags/notifications": "ProjectFlagNotifications",
@@ -1790,6 +1814,12 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/alert-rollbacks/{fire}":                      "GetAlertRollback",
 	"GET /v1/apps/{slug}/rollbacks/{operation}":                       "GetRollbackOperation",
 	"GET /v1/apps/{slug}/rollbacks/preflight":                         "PreflightCheckedRollback",
+	"GET /v1/apps/{slug}/rollbacks/targets":                           "AppRollbackTargets",
+	"POST /v1/apps/{slug}/rollbacks/protect":                          "ProtectAppRollback",
+	"POST /v1/apps/{slug}/rollbacks/{operation}/cancel":               "CancelCheckedRollback",
+	"POST /v1/apps/{slug}/rollbacks/{operation}/recheck":              "RecheckRollbackHealth",
+	"GET /v1/apps/{slug}/rollbacks/{operation}/undo/preview":          "PreviewAppRollbackUndo",
+	"POST /v1/apps/{slug}/rollbacks/{operation}/undo":                 "UndoAppRollback",
 	"GET /v1/apps/{slug}/operational-summary":                         "GetAppOperationalSummary",
 	// The hyphenated path uses its explicit OpenAPI operationId in the Go SDK.
 	"GET /v1/service-caller-keys": "GetServiceCallerKeys",
@@ -1810,6 +1840,8 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/orgs/{slug}/invitations/{invitation_id}":                 "RevokeInvitation",
 	"GET /v1/github/repos":                                               "ListGitHubRepositories",
 	"DELETE /v1/keys/{id}":                                               "DeleteKey",
+	"GET /v1/agent-tools/inputs":                                         "ListAgentInputs",
+	"POST /v1/agent-tools/inputs/{id}/answer":                            "AnswerAgentInput",
 	"GET /v1/agent-connections":                                          "ListAgentConnections",
 	"GET /v1/agent-approvals":                                            "ListAgentApprovals",
 	"GET /v1/agent-approvals/{id}":                                       "GetAgentApproval",
@@ -1893,12 +1925,21 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/database-switches":                              "ListDatabaseSwitches",
 	"POST /v1/apps/{slug}/database-switches":                             "CreateDatabaseSwitch",
 	"GET /v1/apps/{slug}/database-switches/rollback-preview":             "PreviewRollbackDatabaseRestore",
+	"GET /v1/apps/{slug}/database-switches/restore-preview":              "PreviewDatabaseRestoreSwitch",
+	"GET /v1/apps/{slug}/database-switches/{id}/restore/verification":    "GetPostgresRestoreSwitchStatus",
+	"POST /v1/apps/{slug}/database-switches/{id}/restore/verification":   "VerifyPostgresRestoreSwitch",
 	"GET /v1/apps/{slug}/database-switches/migration":                    "ListMigrationDatabaseSwitches",
 	"POST /v1/apps/{slug}/database-switches/migration":                   "ActivateManagedPostgresMigration",
 	"GET /v1/apps/{slug}/database-switches/migration/{id}":               "GetMigrationDatabaseSwitch",
 	"POST /v1/apps/{slug}/database-switches/migration/{id}/cancel":       "CancelMigrationDatabaseSwitch",
 	"GET /v1/apps/{slug}/database-switches/{id}":                         "GetDatabaseSwitch",
 	"POST /v1/apps/{slug}/database-switches/{id}/cancel":                 "CancelDatabaseSwitch",
+	"GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/check":         "GetPostgresAppRehearsalCheck",
+	"GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/preflight":     "CheckPostgresAppRehearsalAdmission",
+	"GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}":         "GetPostgresAppRehearsal",
+	"GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}/probe":   "GetPostgresAppRehearsalProbe",
+	"PUT /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}":         "StartPostgresAppRehearsal",
+	"POST /v1/apps/{slug}/database-switches/{id}/verify":                 "VerifyDatabaseSwitch",
 	"PUT /v1/apps/{slug}/secrets/{key}":                                  "SetSecret",
 	"POST /v1/apps/{slug}/secrets/{key}/undo":                            "UndoAppSecret",
 	"DELETE /v1/apps/{slug}/secrets/{key}/versions":                      "PurgeAppSecretHistory",
@@ -2234,12 +2275,18 @@ var methodRouteMap = map[string]string{
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/check":                        "GetManagedPostgresRestoreDrillCheck",
 	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/plan":                         "PlanManagedPostgresRestoreDrill",
 
-	"GET /v1/postgres/databases/{id}/restore-drill-runs/schedule":                        "GetManagedPostgresRestoreDrillSchedule",
-	"PUT /v1/postgres/databases/{id}/restore-drill-runs/schedule":                        "SetManagedPostgresRestoreDrillSchedule",
-	"DELETE /v1/postgres/databases/{id}/restore-drill-runs/schedule":                     "DisableManagedPostgresRestoreDrillSchedule",
-	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule":    "GetManagedPostgresRestoreDrillSchedule",
-	"PUT /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule":    "SetManagedPostgresRestoreDrillSchedule",
-	"DELETE /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule": "DisableManagedPostgresRestoreDrillSchedule",
+	"GET /v1/postgres/databases/{id}/restore-drill-runs/schedule":                                     "GetManagedPostgresRestoreDrillSchedule",
+	"PUT /v1/postgres/databases/{id}/restore-drill-runs/schedule":                                     "SetManagedPostgresRestoreDrillSchedule",
+	"DELETE /v1/postgres/databases/{id}/restore-drill-runs/schedule":                                  "DisableManagedPostgresRestoreDrillSchedule",
+	"PATCH /v1/postgres/databases/{id}/restore-drill-runs/schedule":                                   "UpdateManagedPostgresRestoreDrillSchedule",
+	"POST /v1/postgres/databases/{id}/restore-drill-runs/schedule/preview-update":                     "PreviewManagedPostgresRestoreDrillScheduleUpdate",
+	"POST /v1/postgres/databases/{id}/restore-drill-runs/schedule/run-now":                            "RunManagedPostgresRestoreDrillSchedule",
+	"GET /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule":                 "GetManagedPostgresRestoreDrillSchedule",
+	"PUT /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule":                 "SetManagedPostgresRestoreDrillSchedule",
+	"DELETE /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule":              "DisableManagedPostgresRestoreDrillSchedule",
+	"PATCH /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule":               "UpdateManagedPostgresRestoreDrillSchedule",
+	"POST /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule/preview-update": "PreviewManagedPostgresRestoreDrillScheduleUpdate",
+	"POST /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule/run-now":        "RunManagedPostgresRestoreDrillSchedule",
 
 	"POST /v1/postgres/databases/{id}/masked-branches":                  "CreateManagedPostgresMaskedBranch",
 	"POST /v1/postgres/databases/{id}/migration-check":                  "CheckManagedPostgresMigration",
@@ -2355,6 +2402,13 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/github":                                                   "GetGitHubConnection",
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
 	"POST /v1/preview/{slug}/configuration/retry":                                  "RetryPreviewConfiguration",
+	"GET /v1/first-git-previews":                                                   "ListFirstGitPreviews",
+	"POST /v1/first-git-previews/plan":                                             "PlanFirstGitPreview",
+	"POST /v1/first-git-previews/apply":                                            "ApplyFirstGitPreview",
+	"POST /v1/first-git-previews/status":                                           "GetFirstGitPreviewStatus",
+	"POST /v1/first-git-previews/verify":                                           "ContinueFirstGitPreview",
+	"POST /v1/first-git-previews/production-tracking":                              "FirstGitProductionTracking",
+	"POST /v1/first-git-previews/enable-previews":                                  "EnableFirstGitPreviewAutomation",
 	"POST /v1/preview/{slug}/verify":                                               "VerifyPreview",
 	"POST /v1/preview/{slug}/request":                                              "RequestPreview",
 	"POST /v1/apps/{slug}/preview-request":                                         "InspectPreview",
@@ -2836,6 +2890,13 @@ var methodRouteMap = map[string]string{
 	"GET /v1/consumer-credentials/{slug}":                                                 "ConsumerCredentials",
 	"PUT /v1/consumer-credentials/{slug}/{name}":                                          "PutConsumerCredential",
 	"DELETE /v1/consumer-credentials/{slug}/{name}":                                       "DeleteConsumerCredential",
+	"GET /v1/consumer-team/{slug}/members":                                                "ConsumerTeam",
+	"POST /v1/consumer-team/{slug}/members":                                               "InviteConsumerTeamMember",
+	"PATCH /v1/consumer-team/{slug}/members/{member_id}":                                  "UpdateConsumerTeamMember",
+	"DELETE /v1/consumer-team/{slug}/members/{member_id}":                                 "RemoveConsumerTeamMember",
+	"POST /v1/consumer-team/{slug}/transfer":                                              "TransferConsumerTeam",
+	"GET /v1/consumer-team/{slug}/usage":                                                  "ConsumerTeamUsage",
+	"POST /v1/consumer-signup/{slug}/join":                                                "JoinConsumerTeam",
 	"GET /v1/consumer-signup/{slug}/credentials/state":                                    "ConsumerCredentialPageState",
 	"PUT /v1/consumer-signup/{slug}/credentials/{name}":                                   "PutConsumerCredentialFromPage",
 	"DELETE /v1/consumer-signup/{slug}/credentials/{name}":                                "DeleteConsumerCredentialFromPage",
@@ -3282,8 +3343,9 @@ var methodRouteMap = map[string]string{
 	// ADR-361 account abuse hold. The literal hyphen in "abuse-hold" makes
 	// the auto-derived name an illegal Go identifier; the SDK follows the
 	// spec operationIds placeAccountAbuseHold / releaseAccountAbuseHold.
-	"POST /v1/admin/accounts/{id}/abuse-hold":   "PlaceAccountAbuseHold",
-	"DELETE /v1/admin/accounts/{id}/abuse-hold": "ReleaseAccountAbuseHold",
+	"POST /v1/admin/accounts/{id}/abuse-hold":             "PlaceAccountAbuseHold",
+	"DELETE /v1/admin/accounts/{id}/abuse-hold":           "ReleaseAccountAbuseHold",
+	"POST /v1/admin/accounts/{id}/sandbox-sessions/close": "CloseAccountSandboxSessions",
 	// PR-D / ADR-012 §7 amendment — per-tenant webhook secret
 	// rotation. Auto-derivation produces
 	// "PostAdminGithub-webhook-secrets" (literal hyphen); the SDK

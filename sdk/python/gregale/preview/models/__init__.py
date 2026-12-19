@@ -51,6 +51,8 @@ from .account_risk_link_signal import AccountRiskLinkSignal
 from .account_risk_response import AccountRiskResponse
 from .account_risk_signup import AccountRiskSignup
 from .account_risk_strike import AccountRiskStrike
+from .account_sandbox_close_action import AccountSandboxCloseAction
+from .account_sandbox_close_response import AccountSandboxCloseResponse
 from .account_slo_response import AccountSLOResponse
 from .account_slo_response_wake_queue_sample_status import AccountSLOResponseWakeQueueSampleStatus
 from .account_slo_response_window import AccountSLOResponseWindow
@@ -140,6 +142,11 @@ from .agent_connections_revoke_all_response import AgentConnectionsRevokeAllResp
 from .agent_execution_file_grant import AgentExecutionFileGrant
 from .agent_git_hub_actions_trust_request import AgentGitHubActionsTrustRequest
 from .agent_git_hub_actions_trust_response import AgentGitHubActionsTrustResponse
+from .agent_human_answer_type_1 import AgentHumanAnswerType1
+from .agent_human_input import AgentHumanInput
+from .agent_human_input_fields_item import AgentHumanInputFieldsItem
+from .agent_human_input_fields_item_type import AgentHumanInputFieldsItemType
+from .agent_human_input_state import AgentHumanInputState
 from .agent_limit_value import AgentLimitValue
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
@@ -216,6 +223,7 @@ from .analytics_ingest_key_list import AnalyticsIngestKeyList
 from .analytics_settings import AnalyticsSettings
 from .anonymous_session_request import AnonymousSessionRequest
 from .anonymous_session_response import AnonymousSessionResponse
+from .answer_agent_input_body import AnswerAgentInputBody
 from .api_consumer_billing_invoice_progress import APIConsumerBillingInvoiceProgress
 from .api_consumer_billing_invoice_progress_payment_status import APIConsumerBillingInvoiceProgressPaymentStatus
 from .api_consumer_billing_policy_response import APIConsumerBillingPolicyResponse
@@ -230,6 +238,8 @@ from .api_consumer_credit_list_response import APIConsumerCreditListResponse
 from .api_consumer_credit_response import APIConsumerCreditResponse
 from .api_consumer_credit_response_status import APIConsumerCreditResponseStatus
 from .api_consumer_list_response import APIConsumerListResponse
+from .api_consumer_member_webhook_payload import APIConsumerMemberWebhookPayload
+from .api_consumer_member_webhook_payload_role import APIConsumerMemberWebhookPayloadRole
 from .api_consumer_meter_usage import APIConsumerMeterUsage
 from .api_consumer_overdue_hold_list_response import APIConsumerOverdueHoldListResponse
 from .api_consumer_overdue_hold_response import APIConsumerOverdueHoldResponse
@@ -539,6 +549,12 @@ from .app_response_visibility import AppResponseVisibility
 from .app_response_workload_class import AppResponseWorkloadClass
 from .app_restart_not_running_response import AppRestartNotRunningResponse
 from .app_restart_response import AppRestartResponse
+from .app_rollback_protection import AppRollbackProtection
+from .app_rollback_protection_request import AppRollbackProtectionRequest
+from .app_rollback_target import AppRollbackTarget
+from .app_rollback_targets import AppRollbackTargets
+from .app_rollback_undo_preview import AppRollbackUndoPreview
+from .app_rollback_undo_request import AppRollbackUndoRequest
 from .app_routes_response import AppRoutesResponse
 from .app_routes_response_source import AppRoutesResponseSource
 from .app_scaling_receipt import AppScalingReceipt
@@ -1115,6 +1131,14 @@ from .consumer_signup_response import ConsumerSignupResponse
 from .consumer_signup_response_status import ConsumerSignupResponseStatus
 from .consumer_signup_settings_response import ConsumerSignupSettingsResponse
 from .consumer_signup_settings_response_provider import ConsumerSignupSettingsResponseProvider
+from .consumer_team_member import ConsumerTeamMember
+from .consumer_team_member_role import ConsumerTeamMemberRole
+from .consumer_team_member_status import ConsumerTeamMemberStatus
+from .consumer_team_response import ConsumerTeamResponse
+from .consumer_team_response_your_role import ConsumerTeamResponseYourRole
+from .consumer_team_usage_member import ConsumerTeamUsageMember
+from .consumer_team_usage_member_role import ConsumerTeamUsageMemberRole
+from .consumer_team_usage_response import ConsumerTeamUsageResponse
 from .consumer_upgrade_response import ConsumerUpgradeResponse
 from .consumer_upgrade_result import ConsumerUpgradeResult
 from .container_options import ContainerOptions
@@ -1603,10 +1627,22 @@ from .data_upstream_list_response import DataUpstreamListResponse
 from .data_upstream_response import DataUpstreamResponse
 from .data_upstream_response_kind import DataUpstreamResponseKind
 from .data_upstream_response_source import DataUpstreamResponseSource
+from .database_restore_switch_binding import DatabaseRestoreSwitchBinding
+from .database_restore_switch_capacity import DatabaseRestoreSwitchCapacity
+from .database_restore_switch_preview import DatabaseRestoreSwitchPreview
+from .database_restore_switch_preview_status import DatabaseRestoreSwitchPreviewStatus
+from .database_restore_switch_rehearsal import DatabaseRestoreSwitchRehearsal
+from .database_restore_switch_rehearsal_cleanup import DatabaseRestoreSwitchRehearsalCleanup
+from .database_restore_switch_rehearsal_status import DatabaseRestoreSwitchRehearsalStatus
+from .database_restore_switch_target import DatabaseRestoreSwitchTarget
 from .database_switch import DatabaseSwitch
 from .database_switch_drain import DatabaseSwitchDrain
+from .database_switch_health_policy import DatabaseSwitchHealthPolicy
 from .database_switch_list import DatabaseSwitchList
 from .database_switch_phase import DatabaseSwitchPhase
+from .database_switch_probe import DatabaseSwitchProbe
+from .database_switch_verification import DatabaseSwitchVerification
+from .database_switch_verification_run import DatabaseSwitchVerificationRun
 from .dead_letter_event import DeadLetterEvent
 from .dead_letter_event_error_detail import DeadLetterEventErrorDetail
 from .dead_letter_event_headers import DeadLetterEventHeaders
@@ -1707,6 +1743,8 @@ from .debug_route_recovery_evidence_coverage import DebugRouteRecoveryEvidenceCo
 from .debug_route_recovery_example import DebugRouteRecoveryExample
 from .debug_route_rollout_comparison import DebugRouteRolloutComparison
 from .debug_route_rollout_window import DebugRouteRolloutWindow
+from .debug_route_runtime_event import DebugRouteRuntimeEvent
+from .debug_route_runtime_event_kind import DebugRouteRuntimeEventKind
 from .debug_route_selector import DebugRouteSelector
 from .debug_route_startup_group import DebugRouteStartupGroup
 from .debug_route_successful_sample import DebugRouteSuccessfulSample
@@ -1744,6 +1782,8 @@ from .decide_environment_change_request import DecideEnvironmentChangeRequest
 from .decide_environment_change_response import DecideEnvironmentChangeResponse
 from .decide_release_approval_request import DecideReleaseApprovalRequest
 from .decide_release_approval_request_decision import DecideReleaseApprovalRequestDecision
+from .decide_workflow_agent_approval_body import DecideWorkflowAgentApprovalBody
+from .decide_workflow_agent_approval_response_200 import DecideWorkflowAgentApprovalResponse200
 from .declared_route import DeclaredRoute
 from .declared_route_methods_item import DeclaredRouteMethodsItem
 from .delayed_task_after_request import DelayedTaskAfterRequest
@@ -1868,6 +1908,10 @@ from .deployment_stage_history_entry_name import DeploymentStageHistoryEntryName
 from .deployment_stage_history_entry_status import DeploymentStageHistoryEntryStatus
 from .deployment_stage_state import DeploymentStageState
 from .deployment_stage_state_current import DeploymentStageStateCurrent
+from .deployment_stage_state_first_git_production_activation import DeploymentStageStateFirstGitProductionActivation
+from .deployment_stage_state_first_git_production_activation_status import (
+    DeploymentStageStateFirstGitProductionActivationStatus,
+)
 from .deployment_stage_state_preview_fix_publication import DeploymentStageStatePreviewFixPublication
 from .deployment_stage_state_preview_route_publications import DeploymentStageStatePreviewRoutePublications
 from .deployment_stage_state_preview_route_publications_additional_property import (
@@ -1948,6 +1992,7 @@ from .diff_request import DiffRequest
 from .diff_request_env_by_scope import DiffRequestEnvByScope
 from .diff_response import DiffResponse
 from .diff_response_plan import DiffResponsePlan
+from .discover_workflow_session_agents_response_200 import DiscoverWorkflowSessionAgentsResponse200
 from .discovered_api_route import DiscoveredAPIRoute
 from .discovered_routes_response import DiscoveredRoutesResponse
 from .discovered_routes_response_source import DiscoveredRoutesResponseSource
@@ -2812,6 +2857,23 @@ from .fire_cron_request_response import FireCronRequestResponse
 from .fire_cron_request_response_status import FireCronRequestResponseStatus
 from .fire_cron_response import FireCronResponse
 from .fire_cron_response_status import FireCronResponseStatus
+from .first_git_next_action import FirstGitNextAction
+from .first_git_next_action_arguments import FirstGitNextActionArguments
+from .first_git_preview import FirstGitPreview
+from .first_git_preview_list import FirstGitPreviewList
+from .first_git_preview_operation import FirstGitPreviewOperation
+from .first_git_preview_plan_request import FirstGitPreviewPlanRequest
+from .first_git_preview_quota import FirstGitPreviewQuota
+from .first_git_preview_secret_entry import FirstGitPreviewSecretEntry
+from .first_git_preview_secret_entry_scope import FirstGitPreviewSecretEntryScope
+from .first_git_preview_visibility import FirstGitPreviewVisibility
+from .first_git_production_activation import FirstGitProductionActivation
+from .first_git_production_activation_visibility import FirstGitProductionActivationVisibility
+from .first_git_production_stage import FirstGitProductionStage
+from .first_git_production_stage_scope import FirstGitProductionStageScope
+from .first_git_production_tracking import FirstGitProductionTracking
+from .first_git_production_tracking_status import FirstGitProductionTrackingStatus
+from .first_git_tracking_request import FirstGitTrackingRequest
 from .flag_condition import FlagCondition
 from .flag_condition_op import FlagConditionOp
 from .flag_decision import FlagDecision
@@ -2991,6 +3053,8 @@ from .get_secret_rotation_report_status import GetSecretRotationReportStatus
 from .get_service_map_range import GetServiceMapRange
 from .get_slow_routes_view import GetSlowRoutesView
 from .get_worker_rollout_observation_scope import GetWorkerRolloutObservationScope
+from .get_workflow_agent_approval_response_200 import GetWorkflowAgentApprovalResponse200
+from .get_workflow_agent_patch_response_200 import GetWorkflowAgentPatchResponse200
 from .get_workflow_operation_execution_control_x_gregale_operation_execution_kind import (
     GetWorkflowOperationExecutionControlXGregaleOperationExecutionKind,
 )
@@ -3025,6 +3089,7 @@ from .git_hub_production_smoke_report import GitHubProductionSmokeReport
 from .git_hub_production_smoke_report_status import GitHubProductionSmokeReportStatus
 from .git_hub_push_actions_run import GitHubPushActionsRun
 from .git_hub_push_failed_job import GitHubPushFailedJob
+from .git_hub_push_production import GitHubPushProduction
 from .git_hub_push_release import GitHubPushRelease
 from .git_hub_push_release_check import GitHubPushReleaseCheck
 from .git_hub_push_run_failure import GitHubPushRunFailure
@@ -3045,6 +3110,20 @@ from .guarded_debug_regression_action_request_action import GuardedDebugRegressi
 from .held_link_review import HeldLinkReview
 from .held_links_response import HeldLinksResponse
 from .host_entry import HostEntry
+from .hosted_agent_approval import HostedAgentApproval
+from .hosted_agent_approval_list import HostedAgentApprovalList
+from .hosted_agent_approval_state import HostedAgentApprovalState
+from .hosted_agent_decision import HostedAgentDecision
+from .hosted_agent_decision_decision import HostedAgentDecisionDecision
+from .hosted_agent_outcome import HostedAgentOutcome
+from .hosted_agent_outputs import HostedAgentOutputs
+from .hosted_agent_outputs_deliveries_item import HostedAgentOutputsDeliveriesItem
+from .hosted_agent_outputs_files_item import HostedAgentOutputsFilesItem
+from .hosted_agent_run import HostedAgentRun
+from .hosted_agent_run_checkout import HostedAgentRunCheckout
+from .hosted_agent_run_github import HostedAgentRunGithub
+from .hosted_agent_run_list import HostedAgentRunList
+from .hosted_agent_run_state import HostedAgentRunState
 from .hosted_task_binding_check import HostedTaskBindingCheck
 from .hosted_task_binding_result import HostedTaskBindingResult
 from .hosted_task_binding_result_name import HostedTaskBindingResultName
@@ -3121,6 +3200,7 @@ from .insight_cohort_list import InsightCohortList
 from .insight_cohort_request import InsightCohortRequest
 from .insight_cohort_request_kind import InsightCohortRequestKind
 from .insight_cohort_request_where import InsightCohortRequestWhere
+from .insight_cohort_update import InsightCohortUpdate
 from .insight_event_point import InsightEventPoint
 from .insight_event_series import InsightEventSeries
 from .insight_event_series_interval import InsightEventSeriesInterval
@@ -3166,6 +3246,9 @@ from .instance_response_lifecycle_failure_reason_type_2_type_1 import InstanceRe
 from .instance_response_lifecycle_failure_reason_type_3_type_1 import InstanceResponseLifecycleFailureReasonType3Type1
 from .invitation_list_response import InvitationListResponse
 from .invitation_with_token_response import InvitationWithTokenResponse
+from .invite_consumer_team_member_request import InviteConsumerTeamMemberRequest
+from .invite_consumer_team_member_request_role import InviteConsumerTeamMemberRequestRole
+from .invite_consumer_team_member_response import InviteConsumerTeamMemberResponse
 from .invite_member_request import InviteMemberRequest
 from .invite_member_request_role import InviteMemberRequestRole
 from .invocation import Invocation
@@ -3318,6 +3401,8 @@ from .job_task_response_output_manifest_artifacts_item import JobTaskResponseOut
 from .job_task_response_output_manifest_version import JobTaskResponseOutputManifestVersion
 from .job_task_response_status import JobTaskResponseStatus
 from .job_task_retry_response import JobTaskRetryResponse
+from .join_consumer_team_request import JoinConsumerTeamRequest
+from .join_consumer_team_response import JoinConsumerTeamResponse
 from .kafka_sasl_config import KafkaSASLConfig
 from .kafka_sasl_mechanism import KafkaSASLMechanism
 from .kafka_tls_config import KafkaTLSConfig
@@ -3361,7 +3446,9 @@ from .list_account_workflow_readiness_follow_ups_sort import ListAccountWorkflow
 from .list_account_workflow_readiness_follow_ups_view import ListAccountWorkflowReadinessFollowUpsView
 from .list_account_workflow_readiness_queue_requirement import ListAccountWorkflowReadinessQueueRequirement
 from .list_admin_status_events_kind import ListAdminStatusEventsKind
+from .list_agent_inputs_response_200 import ListAgentInputsResponse200
 from .list_app_debug_requests_method import ListAppDebugRequestsMethod
+from .list_app_deployments_status import ListAppDeploymentsStatus
 from .list_app_release_performance_snapshots_view import ListAppReleasePerformanceSnapshotsView
 from .list_app_route_release_reviews_scope import ListAppRouteReleaseReviewsScope
 from .list_audit_events_response import ListAuditEventsResponse
@@ -3406,6 +3493,7 @@ from .list_event_subscription_deadlines_status import ListEventSubscriptionDeadl
 from .list_event_subscription_deadlines_waiting_reason import ListEventSubscriptionDeadlinesWaitingReason
 from .list_execution_environments_response_200 import ListExecutionEnvironmentsResponse200
 from .list_executions_status import ListExecutionsStatus
+from .list_hosted_agent_runs_state import ListHostedAgentRunsState
 from .list_incidents_status import ListIncidentsStatus
 from .list_instances_response import ListInstancesResponse
 from .list_invocations_response import ListInvocationsResponse
@@ -3507,6 +3595,7 @@ from .list_tenant_workflow_schedules_response import ListTenantWorkflowSchedules
 from .list_trigger_dead_letter_response import ListTriggerDeadLetterResponse
 from .list_trigger_records_response import ListTriggerRecordsResponse
 from .list_wake_timeline_pagination import ListWakeTimelinePagination
+from .list_workflow_agent_sessions_response_200 import ListWorkflowAgentSessionsResponse200
 from .list_workflow_callbacks_response import ListWorkflowCallbacksResponse
 from .list_workflow_resumes_response import ListWorkflowResumesResponse
 from .list_workflow_runs_response import ListWorkflowRunsResponse
@@ -3695,18 +3784,28 @@ from .managed_postgres_restore_check_outcome import ManagedPostgresRestoreCheckO
 from .managed_postgres_restore_drill import ManagedPostgresRestoreDrill
 from .managed_postgres_restore_drill_branch_capacity import ManagedPostgresRestoreDrillBranchCapacity
 from .managed_postgres_restore_drill_check import ManagedPostgresRestoreDrillCheck
+from .managed_postgres_restore_drill_check_changes import ManagedPostgresRestoreDrillCheckChanges
 from .managed_postgres_restore_drill_check_code import ManagedPostgresRestoreDrillCheckCode
 from .managed_postgres_restore_drill_check_status import ManagedPostgresRestoreDrillCheckStatus
 from .managed_postgres_restore_drill_list import ManagedPostgresRestoreDrillList
 from .managed_postgres_restore_drill_plan import ManagedPostgresRestoreDrillPlan
 from .managed_postgres_restore_drill_plan_billing import ManagedPostgresRestoreDrillPlanBilling
 from .managed_postgres_restore_drill_plan_status import ManagedPostgresRestoreDrillPlanStatus
+from .managed_postgres_restore_drill_row_check import ManagedPostgresRestoreDrillRowCheck
+from .managed_postgres_restore_drill_row_check_kind import ManagedPostgresRestoreDrillRowCheckKind
+from .managed_postgres_restore_drill_row_check_result import ManagedPostgresRestoreDrillRowCheckResult
+from .managed_postgres_restore_drill_row_check_result_status import ManagedPostgresRestoreDrillRowCheckResultStatus
 from .managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
 from .managed_postgres_restore_drill_run_status import ManagedPostgresRestoreDrillRunStatus
 from .managed_postgres_restore_drill_run_step import ManagedPostgresRestoreDrillRunStep
 from .managed_postgres_restore_drill_schedule import ManagedPostgresRestoreDrillSchedule
 from .managed_postgres_restore_drill_schedule_billing import ManagedPostgresRestoreDrillScheduleBilling
 from .managed_postgres_restore_drill_schedule_status import ManagedPostgresRestoreDrillScheduleStatus
+from .managed_postgres_restore_drill_schedule_update_preview import ManagedPostgresRestoreDrillScheduleUpdatePreview
+from .managed_postgres_restore_drill_schedule_update_preview_strict_evidence import (
+    ManagedPostgresRestoreDrillScheduleUpdatePreviewStrictEvidence,
+)
+from .managed_postgres_restore_drill_schedule_verification import ManagedPostgresRestoreDrillScheduleVerification
 from .managed_postgres_restore_drill_status import ManagedPostgresRestoreDrillStatus
 from .managed_postgres_restore_drill_status_outcome import ManagedPostgresRestoreDrillStatusOutcome
 from .managed_postgres_restore_range import ManagedPostgresRestoreRange
@@ -3927,6 +4026,7 @@ from .mcp_connection_health_issue import MCPConnectionHealthIssue
 from .mcp_connection_health_issue_kind import MCPConnectionHealthIssueKind
 from .mcp_connection_health_snapshot import MCPConnectionHealthSnapshot
 from .mcp_connection_health_snapshot_counts import MCPConnectionHealthSnapshotCounts
+from .mcp_consumer_email_response import MCPConsumerEmailResponse
 from .mcp_contract_change import MCPContractChange
 from .mcp_contract_change_severity import MCPContractChangeSeverity
 from .mcp_contract_changed_webhook_payload import MCPContractChangedWebhookPayload
@@ -3942,10 +4042,14 @@ from .mcp_instance_health_probe_response import MCPInstanceHealthProbeResponse
 from .mcp_instance_protocol_probe_request import MCPInstanceProtocolProbeRequest
 from .mcp_instance_protocol_probe_request_protocol_version import MCPInstanceProtocolProbeRequestProtocolVersion
 from .mcp_instance_protocol_probe_response import MCPInstanceProtocolProbeResponse
+from .mcp_listing_incident import MCPListingIncident
 from .mcp_listing_install import MCPListingInstall
 from .mcp_listing_install_client_config import MCPListingInstallClientConfig
 from .mcp_listing_response import MCPListingResponse
 from .mcp_listing_response_behavior_checks import MCPListingResponseBehaviorChecks
+from .mcp_listing_status import MCPListingStatus
+from .mcp_listing_status_day import MCPListingStatusDay
+from .mcp_listing_status_span import MCPListingStatusSpan
 from .mcp_listing_tool import MCPListingTool
 from .mcp_policy_convergence_snapshot import MCPPolicyConvergenceSnapshot
 from .mcp_policy_convergence_snapshot_state import MCPPolicyConvergenceSnapshotState
@@ -4062,6 +4166,8 @@ from .mcp_seller_stats_month import MCPSellerStatsMonth
 from .mcp_seller_stats_month_signed_up_by_source import MCPSellerStatsMonthSignedUpBySource
 from .mcp_seller_stats_response import MCPSellerStatsResponse
 from .mcp_seller_stats_tool import MCPSellerStatsTool
+from .mcp_server_status_response import MCPServerStatusResponse
+from .mcp_server_status_window import MCPServerStatusWindow
 from .mcp_task_compatibility_report_request import MCPTaskCompatibilityReportRequest
 from .mcp_task_compatibility_report_response import MCPTaskCompatibilityReportResponse
 from .mcp_task_handler_compatibility import MCPTaskHandlerCompatibility
@@ -5830,6 +5936,14 @@ from .post_force_restart_instance_confirm import PostForceRestartInstanceConfirm
 from .post_otlp_metrics_json_body import PostOTLPMetricsJsonBody
 from .post_otlp_metrics_response_200 import PostOTLPMetricsResponse200
 from .post_sweep_stuck_builds_confirm import PostSweepStuckBuildsConfirm
+from .postgres_app_rehearsal import PostgresAppRehearsal
+from .postgres_app_rehearsal_admission import PostgresAppRehearsalAdmission
+from .postgres_app_rehearsal_admission_status import PostgresAppRehearsalAdmissionStatus
+from .postgres_app_rehearsal_app_capacity import PostgresAppRehearsalAppCapacity
+from .postgres_app_rehearsal_check import PostgresAppRehearsalCheck
+from .postgres_app_rehearsal_check_status import PostgresAppRehearsalCheckStatus
+from .postgres_app_rehearsal_cleanup import PostgresAppRehearsalCleanup
+from .postgres_app_rehearsal_probe import PostgresAppRehearsalProbe
 from .postgres_change_feed import PostgresChangeFeed
 from .postgres_change_feed_operations_item import PostgresChangeFeedOperationsItem
 from .postgres_changes_pending_install import PostgresChangesPendingInstall
@@ -5945,6 +6059,13 @@ from .postgres_query_comparison import PostgresQueryComparison
 from .postgres_query_comparison_metrics import PostgresQueryComparisonMetrics
 from .postgres_query_comparison_row import PostgresQueryComparisonRow
 from .postgres_query_comparison_window import PostgresQueryComparisonWindow
+from .postgres_restore_switch_check import PostgresRestoreSwitchCheck
+from .postgres_restore_switch_check_current_target import PostgresRestoreSwitchCheckCurrentTarget
+from .postgres_restore_switch_check_status import PostgresRestoreSwitchCheckStatus
+from .postgres_restore_switch_probe import PostgresRestoreSwitchProbe
+from .postgres_restore_switch_probe_status import PostgresRestoreSwitchProbeStatus
+from .postgres_restore_switch_status import PostgresRestoreSwitchStatus
+from .postgres_restore_switch_verification import PostgresRestoreSwitchVerification
 from .pre_auth_enforcement_suggestion import PreAuthEnforcementSuggestion
 from .pre_auth_enforcement_suggestion_status import PreAuthEnforcementSuggestionStatus
 from .pre_auth_failed_response_limit import PreAuthFailedResponseLimit
@@ -6047,6 +6168,9 @@ from .preview_issue_compound_alert_request import PreviewIssueCompoundAlertReque
 from .preview_issue_lifecycle_alert_request import PreviewIssueLifecycleAlertRequest
 from .preview_issue_lifecycle_alert_request_event import PreviewIssueLifecycleAlertRequestEvent
 from .preview_list import PreviewList
+from .preview_managed_postgres_restore_drill_schedule_update_request import (
+    PreviewManagedPostgresRestoreDrillScheduleUpdateRequest,
+)
 from .preview_platform_tenant_self_workflow_actions_body import PreviewPlatformTenantSelfWorkflowActionsBody
 from .preview_production_candidate import PreviewProductionCandidate
 from .preview_production_changes_response import PreviewProductionChangesResponse
@@ -6792,6 +6916,7 @@ from .put_job_registry_credential_request import PutJobRegistryCredentialRequest
 from .put_managed_postgres_custom_role_request import PutManagedPostgresCustomRoleRequest
 from .put_managed_postgres_custom_role_request_default_for_item import PutManagedPostgresCustomRoleRequestDefaultForItem
 from .put_managed_postgres_custom_role_request_granted_to_item import PutManagedPostgresCustomRoleRequestGrantedToItem
+from .put_mcp_consumer_email_request import PutMCPConsumerEmailRequest
 from .put_mcp_listing_request import PutMCPListingRequest
 from .put_mcp_listing_request_behavior_checks import PutMCPListingRequestBehaviorChecks
 from .put_mcp_listing_request_contract import PutMCPListingRequestContract
@@ -7259,6 +7384,7 @@ from .release_timeline_event_kind import ReleaseTimelineEventKind
 from .release_timeline_phase import ReleaseTimelinePhase
 from .release_traffic_deployment import ReleaseTrafficDeployment
 from .release_traffic_snapshot import ReleaseTrafficSnapshot
+from .remove_consumer_team_member_response import RemoveConsumerTeamMemberResponse
 from .remove_environment_git_ops_override_request import RemoveEnvironmentGitOpsOverrideRequest
 from .rename_app_request import RenameAppRequest
 from .reopen_support_ticket_request import ReopenSupportTicketRequest
@@ -7357,15 +7483,25 @@ from .revoke_platform_tenant_self_consumers_request import RevokePlatformTenantS
 from .rollback_cache_status import RollbackCacheStatus
 from .rollback_cache_status_first_hit_state import RollbackCacheStatusFirstHitState
 from .rollback_cache_status_status import RollbackCacheStatusStatus
+from .rollback_comparison_metrics import RollbackComparisonMetrics
+from .rollback_comparison_window import RollbackComparisonWindow
 from .rollback_crossed_release import RollbackCrossedRelease
 from .rollback_database_restore_preview import RollbackDatabaseRestorePreview
 from .rollback_edge_rules_request import RollbackEdgeRulesRequest
 from .rollback_feature_flags_request import RollbackFeatureFlagsRequest
+from .rollback_health_recheck_request import RollbackHealthRecheckRequest
+from .rollback_live_traffic import RollbackLiveTraffic
 from .rollback_operation import RollbackOperation
 from .rollback_operation_status import RollbackOperationStatus
 from .rollback_operation_trigger import RollbackOperationTrigger
 from .rollback_operator_runtime_config_request import RollbackOperatorRuntimeConfigRequest
+from .rollback_pre_cutover_health import RollbackPreCutoverHealth
+from .rollback_regression_guard import RollbackRegressionGuard
 from .rollback_request import RollbackRequest
+from .rollback_route_comparison import RollbackRouteComparison
+from .rollback_routing import RollbackRouting
+from .rollback_stage import RollbackStage
+from .rollback_stage_comparison import RollbackStageComparison
 from .rollout_aborted_webhook_payload import RolloutAbortedWebhookPayload
 from .rollout_aborted_webhook_payload_rollout_state import RolloutAbortedWebhookPayloadRolloutState
 from .rollout_completed_webhook_payload import RolloutCompletedWebhookPayload
@@ -7745,6 +7881,7 @@ from .run_history_entry_result_validation_status import RunHistoryEntryResultVal
 from .run_history_entry_runtime import RunHistoryEntryRuntime
 from .run_history_entry_status import RunHistoryEntryStatus
 from .run_history_response import RunHistoryResponse
+from .run_managed_postgres_restore_drill_schedule_request import RunManagedPostgresRestoreDrillScheduleRequest
 from .run_project_saved_insight_format import RunProjectSavedInsightFormat
 from .run_stored_workflow_tests_request import RunStoredWorkflowTestsRequest
 from .runtime_config_restart_status_response import RuntimeConfigRestartStatusResponse
@@ -7775,6 +7912,8 @@ from .safe_apply_project_project_release_mode import SafeApplyProjectProjectRele
 from .safe_apply_project_project_stabilization import SafeApplyProjectProjectStabilization
 from .safe_apply_project_project_worker_health import SafeApplyProjectProjectWorkerHealth
 from .sales_inquiry_challenge_response_200 import SalesInquiryChallengeResponse200
+from .sandbox_usage_summary_response import SandboxUsageSummaryResponse
+from .sandbox_usage_summary_response_billing_mode import SandboxUsageSummaryResponseBillingMode
 from .save_app_route_release_review_scope import SaveAppRouteReleaseReviewScope
 from .save_app_route_release_verdict_scope import SaveAppRouteReleaseVerdictScope
 from .save_profile_deployment_policy_request import SaveProfileDeploymentPolicyRequest
@@ -8019,6 +8158,7 @@ from .send_email_batch_result import SendEmailBatchResult
 from .send_email_request import SendEmailRequest
 from .send_email_request_headers import SendEmailRequestHeaders
 from .send_stripe_invoice_request import SendStripeInvoiceRequest
+from .send_workflow_agent_message_body import SendWorkflowAgentMessageBody
 from .service_abort_receipt import ServiceAbortReceipt
 from .service_authorization_check import ServiceAuthorizationCheck
 from .service_authorization_check_result import ServiceAuthorizationCheckResult
@@ -8207,6 +8347,7 @@ from .start_durable_entity_retirement_body import StartDurableEntityRetirementBo
 from .start_durable_entity_retirement_response_200 import StartDurableEntityRetirementResponse200
 from .start_managed_postgres_backup_refresh_request import StartManagedPostgresBackupRefreshRequest
 from .start_managed_postgres_restore_drill_request import StartManagedPostgresRestoreDrillRequest
+from .start_postgres_app_rehearsal_request import StartPostgresAppRehearsalRequest
 from .start_project_backup_schedule_recovery_request import StartProjectBackupScheduleRecoveryRequest
 from .start_project_environment_backup_batch_request import StartProjectEnvironmentBackupBatchRequest
 from .start_stored_workflow_live_suite_request import StartStoredWorkflowLiveSuiteRequest
@@ -8514,6 +8655,7 @@ from .traffic_runtime_status import TrafficRuntimeStatus
 from .traffic_runtime_status_enforcement_status import TrafficRuntimeStatusEnforcementStatus
 from .traffic_runtime_status_scope import TrafficRuntimeStatusScope
 from .traffic_runtime_status_state import TrafficRuntimeStatusState
+from .transfer_consumer_team_request import TransferConsumerTeamRequest
 from .transfer_ownership_request import TransferOwnershipRequest
 from .trigger import Trigger
 from .trigger_broker_poison_strategy import TriggerBrokerPoisonStrategy
@@ -8599,6 +8741,8 @@ from .update_app_webhook_request import UpdateAppWebhookRequest
 from .update_app_webhook_request_delivery_format import UpdateAppWebhookRequestDeliveryFormat
 from .update_app_webhook_request_event_filter_item import UpdateAppWebhookRequestEventFilterItem
 from .update_app_webhook_request_retry_policy import UpdateAppWebhookRequestRetryPolicy
+from .update_consumer_team_member_request import UpdateConsumerTeamMemberRequest
+from .update_consumer_team_member_request_role import UpdateConsumerTeamMemberRequestRole
 from .update_cors_preset_request import UpdateCorsPresetRequest
 from .update_cron_request import UpdateCronRequest
 from .update_deployment_min_instances_body import UpdateDeploymentMinInstancesBody
@@ -8633,6 +8777,7 @@ from .update_issue_tracker_linear_connection_request import UpdateIssueTrackerLi
 from .update_job_request import UpdateJobRequest
 from .update_job_request_env_overrides import UpdateJobRequestEnvOverrides
 from .update_job_request_status import UpdateJobRequestStatus
+from .update_managed_postgres_restore_drill_schedule_request import UpdateManagedPostgresRestoreDrillScheduleRequest
 from .update_managed_realtime_endpoint_request import UpdateManagedRealtimeEndpointRequest
 from .update_managed_realtime_endpoint_request_auth_algorithms_item import (
     UpdateManagedRealtimeEndpointRequestAuthAlgorithmsItem,
@@ -8701,6 +8846,7 @@ from .upsert_work_policy_request_max_running_per_key import UpsertWorkPolicyRequ
 from .upsert_work_policy_request_pending_updates import UpsertWorkPolicyRequestPendingUpdates
 from .usage_export_response import UsageExportResponse
 from .usage_response import UsageResponse
+from .usage_response_kind import UsageResponseKind
 from .usage_summary_response import UsageSummaryResponse
 from .usage_summary_response_egress_billing_mode import UsageSummaryResponseEgressBillingMode
 from .validate_stored_workflow_request import ValidateStoredWorkflowRequest
@@ -8738,6 +8884,14 @@ from .worker_rollout_observation import WorkerRolloutObservation
 from .worker_rollout_observation_basis import WorkerRolloutObservationBasis
 from .worker_scaling import WorkerScaling
 from .worker_scaling_metric import WorkerScalingMetric
+from .workflow_agent_session import WorkflowAgentSession
+from .workflow_agent_session_budget import WorkflowAgentSessionBudget
+from .workflow_agent_session_options import WorkflowAgentSessionOptions
+from .workflow_agent_session_state import WorkflowAgentSessionState
+from .workflow_agent_session_summary import WorkflowAgentSessionSummary
+from .workflow_agent_session_summary_state import WorkflowAgentSessionSummaryState
+from .workflow_agent_session_used import WorkflowAgentSessionUsed
+from .workflow_agent_turn import WorkflowAgentTurn
 from .workflow_callback_response import WorkflowCallbackResponse
 from .workflow_callback_webhook_binding_response import WorkflowCallbackWebhookBindingResponse
 from .workflow_callback_webhook_receipt_response import WorkflowCallbackWebhookReceiptResponse
@@ -9032,6 +9186,8 @@ __all__ = (
     "AccountRiskResponse",
     "AccountRiskSignup",
     "AccountRiskStrike",
+    "AccountSandboxCloseAction",
+    "AccountSandboxCloseResponse",
     "AccountSLOResponse",
     "AccountSLOResponseWakeQueueSampleStatus",
     "AccountSLOResponseWindow",
@@ -9121,6 +9277,11 @@ __all__ = (
     "AgentExecutionFileGrant",
     "AgentGitHubActionsTrustRequest",
     "AgentGitHubActionsTrustResponse",
+    "AgentHumanAnswerType1",
+    "AgentHumanInput",
+    "AgentHumanInputFieldsItem",
+    "AgentHumanInputFieldsItemType",
+    "AgentHumanInputState",
     "AgentLimitValue",
     "AgentUndoItem",
     "AgentUndoItemKind",
@@ -9195,6 +9356,7 @@ __all__ = (
     "AnalyticsSettings",
     "AnonymousSessionRequest",
     "AnonymousSessionResponse",
+    "AnswerAgentInputBody",
     "APIConsumerBillingInvoiceProgress",
     "APIConsumerBillingInvoiceProgressPaymentStatus",
     "APIConsumerBillingPolicyResponse",
@@ -9209,6 +9371,8 @@ __all__ = (
     "APIConsumerCreditResponse",
     "APIConsumerCreditResponseStatus",
     "APIConsumerListResponse",
+    "APIConsumerMemberWebhookPayload",
+    "APIConsumerMemberWebhookPayloadRole",
     "APIConsumerMeterUsage",
     "APIConsumerOverdueHoldListResponse",
     "APIConsumerOverdueHoldResponse",
@@ -9613,6 +9777,12 @@ __all__ = (
     "AppResponseWorkloadClass",
     "AppRestartNotRunningResponse",
     "AppRestartResponse",
+    "AppRollbackProtection",
+    "AppRollbackProtectionRequest",
+    "AppRollbackTarget",
+    "AppRollbackTargets",
+    "AppRollbackUndoPreview",
+    "AppRollbackUndoRequest",
     "AppRoutesResponse",
     "AppRoutesResponseSource",
     "ApproveApplicationStandardExceptionRequest",
@@ -10080,6 +10250,14 @@ __all__ = (
     "ConsumerSignupResponseStatus",
     "ConsumerSignupSettingsResponse",
     "ConsumerSignupSettingsResponseProvider",
+    "ConsumerTeamMember",
+    "ConsumerTeamMemberRole",
+    "ConsumerTeamMemberStatus",
+    "ConsumerTeamResponse",
+    "ConsumerTeamResponseYourRole",
+    "ConsumerTeamUsageMember",
+    "ConsumerTeamUsageMemberRole",
+    "ConsumerTeamUsageResponse",
     "ConsumerUpgradeResponse",
     "ConsumerUpgradeResult",
     "ContainerOptions",
@@ -10456,10 +10634,22 @@ __all__ = (
     "DataAPIUsageReportResponse",
     "DataAPIUsageReportVersion",
     "DataAPIUserAuth",
+    "DatabaseRestoreSwitchBinding",
+    "DatabaseRestoreSwitchCapacity",
+    "DatabaseRestoreSwitchPreview",
+    "DatabaseRestoreSwitchPreviewStatus",
+    "DatabaseRestoreSwitchRehearsal",
+    "DatabaseRestoreSwitchRehearsalCleanup",
+    "DatabaseRestoreSwitchRehearsalStatus",
+    "DatabaseRestoreSwitchTarget",
     "DatabaseSwitch",
     "DatabaseSwitchDrain",
+    "DatabaseSwitchHealthPolicy",
     "DatabaseSwitchList",
     "DatabaseSwitchPhase",
+    "DatabaseSwitchProbe",
+    "DatabaseSwitchVerification",
+    "DatabaseSwitchVerificationRun",
     "DataConnection",
     "DataConnectionCheck",
     "DataConnectionCheckMode",
@@ -10648,6 +10838,8 @@ __all__ = (
     "DebugRouteRecoveryExample",
     "DebugRouteRolloutComparison",
     "DebugRouteRolloutWindow",
+    "DebugRouteRuntimeEvent",
+    "DebugRouteRuntimeEventKind",
     "DebugRouteSelector",
     "DebugRouteStartupGroup",
     "DebugRouteSuccessfulSample",
@@ -10685,6 +10877,8 @@ __all__ = (
     "DecideEnvironmentChangeResponse",
     "DecideReleaseApprovalRequest",
     "DecideReleaseApprovalRequestDecision",
+    "DecideWorkflowAgentApprovalBody",
+    "DecideWorkflowAgentApprovalResponse200",
     "DeclaredRoute",
     "DeclaredRouteMethodsItem",
     "DelayedTaskAfterRequest",
@@ -10806,6 +11000,8 @@ __all__ = (
     "DeploymentStageHistoryEntryStatus",
     "DeploymentStageState",
     "DeploymentStageStateCurrent",
+    "DeploymentStageStateFirstGitProductionActivation",
+    "DeploymentStageStateFirstGitProductionActivationStatus",
     "DeploymentStageStatePreviewFixPublication",
     "DeploymentStageStatePreviewRoutePublications",
     "DeploymentStageStatePreviewRoutePublicationsAdditionalProperty",
@@ -10888,6 +11084,7 @@ __all__ = (
     "DiscoveredAPIRoute",
     "DiscoveredRoutesResponse",
     "DiscoveredRoutesResponseSource",
+    "DiscoverWorkflowSessionAgentsResponse200",
     "DispatchInvocationBatchBody",
     "DispatchInvocationBatchBodyRecordsItem",
     "DispatchInvocationBatchBodyRecordsItemHeaders",
@@ -11709,6 +11906,23 @@ __all__ = (
     "FireCronRequestResponseStatus",
     "FireCronResponse",
     "FireCronResponseStatus",
+    "FirstGitNextAction",
+    "FirstGitNextActionArguments",
+    "FirstGitPreview",
+    "FirstGitPreviewList",
+    "FirstGitPreviewOperation",
+    "FirstGitPreviewPlanRequest",
+    "FirstGitPreviewQuota",
+    "FirstGitPreviewSecretEntry",
+    "FirstGitPreviewSecretEntryScope",
+    "FirstGitPreviewVisibility",
+    "FirstGitProductionActivation",
+    "FirstGitProductionActivationVisibility",
+    "FirstGitProductionStage",
+    "FirstGitProductionStageScope",
+    "FirstGitProductionTracking",
+    "FirstGitProductionTrackingStatus",
+    "FirstGitTrackingRequest",
     "FlagCondition",
     "FlagConditionOp",
     "FlagDecision",
@@ -11886,6 +12100,8 @@ __all__ = (
     "GetServiceMapRange",
     "GetSlowRoutesView",
     "GetWorkerRolloutObservationScope",
+    "GetWorkflowAgentApprovalResponse200",
+    "GetWorkflowAgentPatchResponse200",
     "GetWorkflowOperationExecutionControlXGregaleOperationExecutionKind",
     "GitHubAccountConnection",
     "GitHubAccountConnectionHealth",
@@ -11920,6 +12136,7 @@ __all__ = (
     "GitHubProductionSmokeReportStatus",
     "GitHubPushActionsRun",
     "GitHubPushFailedJob",
+    "GitHubPushProduction",
     "GitHubPushRelease",
     "GitHubPushReleaseCheck",
     "GitHubPushRunFailure",
@@ -11937,6 +12154,20 @@ __all__ = (
     "GuardedDebugRegressionActionRequestAction",
     "HeldLinkReview",
     "HeldLinksResponse",
+    "HostedAgentApproval",
+    "HostedAgentApprovalList",
+    "HostedAgentApprovalState",
+    "HostedAgentDecision",
+    "HostedAgentDecisionDecision",
+    "HostedAgentOutcome",
+    "HostedAgentOutputs",
+    "HostedAgentOutputsDeliveriesItem",
+    "HostedAgentOutputsFilesItem",
+    "HostedAgentRun",
+    "HostedAgentRunCheckout",
+    "HostedAgentRunGithub",
+    "HostedAgentRunList",
+    "HostedAgentRunState",
     "HostedTaskBindingCheck",
     "HostedTaskBindingResult",
     "HostedTaskBindingResultName",
@@ -12014,6 +12245,7 @@ __all__ = (
     "InsightCohortRequest",
     "InsightCohortRequestKind",
     "InsightCohortRequestWhere",
+    "InsightCohortUpdate",
     "InsightEventPoint",
     "InsightEventSeries",
     "InsightEventSeriesInterval",
@@ -12059,6 +12291,9 @@ __all__ = (
     "InstanceResponseLifecycleFailureReasonType3Type1",
     "InvitationListResponse",
     "InvitationWithTokenResponse",
+    "InviteConsumerTeamMemberRequest",
+    "InviteConsumerTeamMemberRequestRole",
+    "InviteConsumerTeamMemberResponse",
     "InviteMemberRequest",
     "InviteMemberRequestRole",
     "Invocation",
@@ -12211,6 +12446,8 @@ __all__ = (
     "JobTaskResponseOutputManifestVersion",
     "JobTaskResponseStatus",
     "JobTaskRetryResponse",
+    "JoinConsumerTeamRequest",
+    "JoinConsumerTeamResponse",
     "KafkaSASLConfig",
     "KafkaSASLMechanism",
     "KafkaTLSConfig",
@@ -12246,7 +12483,9 @@ __all__ = (
     "ListAccountWorkflowReadinessFollowUpsView",
     "ListAccountWorkflowReadinessQueueRequirement",
     "ListAdminStatusEventsKind",
+    "ListAgentInputsResponse200",
     "ListAppDebugRequestsMethod",
+    "ListAppDeploymentsStatus",
     "ListAppReleasePerformanceSnapshotsView",
     "ListAppRouteReleaseReviewsScope",
     "ListAuditEventsResponse",
@@ -12289,6 +12528,7 @@ __all__ = (
     "ListEventSubscriptionDeadlinesWaitingReason",
     "ListExecutionEnvironmentsResponse200",
     "ListExecutionsStatus",
+    "ListHostedAgentRunsState",
     "ListIncidentsStatus",
     "ListInstancesResponse",
     "ListInvocationsResponse",
@@ -12358,6 +12598,7 @@ __all__ = (
     "ListTriggerDeadLetterResponse",
     "ListTriggerRecordsResponse",
     "ListWakeTimelinePagination",
+    "ListWorkflowAgentSessionsResponse200",
     "ListWorkflowCallbacksResponse",
     "ListWorkflowResumesResponse",
     "ListWorkflowRunsResponse",
@@ -12544,18 +12785,26 @@ __all__ = (
     "ManagedPostgresRestoreDrill",
     "ManagedPostgresRestoreDrillBranchCapacity",
     "ManagedPostgresRestoreDrillCheck",
+    "ManagedPostgresRestoreDrillCheckChanges",
     "ManagedPostgresRestoreDrillCheckCode",
     "ManagedPostgresRestoreDrillCheckStatus",
     "ManagedPostgresRestoreDrillList",
     "ManagedPostgresRestoreDrillPlan",
     "ManagedPostgresRestoreDrillPlanBilling",
     "ManagedPostgresRestoreDrillPlanStatus",
+    "ManagedPostgresRestoreDrillRowCheck",
+    "ManagedPostgresRestoreDrillRowCheckKind",
+    "ManagedPostgresRestoreDrillRowCheckResult",
+    "ManagedPostgresRestoreDrillRowCheckResultStatus",
     "ManagedPostgresRestoreDrillRun",
     "ManagedPostgresRestoreDrillRunStatus",
     "ManagedPostgresRestoreDrillRunStep",
     "ManagedPostgresRestoreDrillSchedule",
     "ManagedPostgresRestoreDrillScheduleBilling",
     "ManagedPostgresRestoreDrillScheduleStatus",
+    "ManagedPostgresRestoreDrillScheduleUpdatePreview",
+    "ManagedPostgresRestoreDrillScheduleUpdatePreviewStrictEvidence",
+    "ManagedPostgresRestoreDrillScheduleVerification",
     "ManagedPostgresRestoreDrillStatus",
     "ManagedPostgresRestoreDrillStatusOutcome",
     "ManagedPostgresRestoreRange",
@@ -12760,6 +13009,7 @@ __all__ = (
     "MCPConnectionHealthIssueKind",
     "MCPConnectionHealthSnapshot",
     "MCPConnectionHealthSnapshotCounts",
+    "MCPConsumerEmailResponse",
     "MCPContractChange",
     "MCPContractChangedWebhookPayload",
     "MCPContractChangedWebhookPayloadVerdict",
@@ -12775,10 +13025,14 @@ __all__ = (
     "MCPInstanceProtocolProbeRequest",
     "MCPInstanceProtocolProbeRequestProtocolVersion",
     "MCPInstanceProtocolProbeResponse",
+    "MCPListingIncident",
     "MCPListingInstall",
     "MCPListingInstallClientConfig",
     "MCPListingResponse",
     "MCPListingResponseBehaviorChecks",
+    "MCPListingStatus",
+    "MCPListingStatusDay",
+    "MCPListingStatusSpan",
     "MCPListingTool",
     "MCPOAuthRetirement",
     "MCPOAuthRetirementAction",
@@ -12893,6 +13147,8 @@ __all__ = (
     "MCPSellerStatsMonthSignedUpBySource",
     "MCPSellerStatsResponse",
     "MCPSellerStatsTool",
+    "MCPServerStatusResponse",
+    "MCPServerStatusWindow",
     "MCPTaskCompatibilityReportRequest",
     "MCPTaskCompatibilityReportResponse",
     "MCPTaskHandlerCompatibility",
@@ -14522,6 +14778,14 @@ __all__ = (
     "PostForceColdBootAppConfirm",
     "PostForceParkInstanceConfirm",
     "PostForceRestartInstanceConfirm",
+    "PostgresAppRehearsal",
+    "PostgresAppRehearsalAdmission",
+    "PostgresAppRehearsalAdmissionStatus",
+    "PostgresAppRehearsalAppCapacity",
+    "PostgresAppRehearsalCheck",
+    "PostgresAppRehearsalCheckStatus",
+    "PostgresAppRehearsalCleanup",
+    "PostgresAppRehearsalProbe",
     "PostgresChangeFeed",
     "PostgresChangeFeedOperationsItem",
     "PostgresChangesPendingInstall",
@@ -14631,6 +14895,13 @@ __all__ = (
     "PostgresQueryComparisonMetrics",
     "PostgresQueryComparisonRow",
     "PostgresQueryComparisonWindow",
+    "PostgresRestoreSwitchCheck",
+    "PostgresRestoreSwitchCheckCurrentTarget",
+    "PostgresRestoreSwitchCheckStatus",
+    "PostgresRestoreSwitchProbe",
+    "PostgresRestoreSwitchProbeStatus",
+    "PostgresRestoreSwitchStatus",
+    "PostgresRestoreSwitchVerification",
     "PostOTLPMetricsJsonBody",
     "PostOTLPMetricsResponse200",
     "PostSweepStuckBuildsConfirm",
@@ -14734,6 +15005,7 @@ __all__ = (
     "PreviewIssueLifecycleAlertRequest",
     "PreviewIssueLifecycleAlertRequestEvent",
     "PreviewList",
+    "PreviewManagedPostgresRestoreDrillScheduleUpdateRequest",
     "PreviewPlatformTenantSelfWorkflowActionsBody",
     "PreviewProductionCandidate",
     "PreviewProductionChangesResponse",
@@ -15435,6 +15707,7 @@ __all__ = (
     "PutManagedPostgresCustomRoleRequest",
     "PutManagedPostgresCustomRoleRequestDefaultForItem",
     "PutManagedPostgresCustomRoleRequestGrantedToItem",
+    "PutMCPConsumerEmailRequest",
     "PutMCPListingRequest",
     "PutMCPListingRequestBehaviorChecks",
     "PutMCPListingRequestContract",
@@ -15868,6 +16141,7 @@ __all__ = (
     "ReleaseTimelinePhase",
     "ReleaseTrafficDeployment",
     "ReleaseTrafficSnapshot",
+    "RemoveConsumerTeamMemberResponse",
     "RemoveEnvironmentGitOpsOverrideRequest",
     "RenameAppRequest",
     "ReopenSupportTicketRequest",
@@ -15960,15 +16234,25 @@ __all__ = (
     "RollbackCacheStatus",
     "RollbackCacheStatusFirstHitState",
     "RollbackCacheStatusStatus",
+    "RollbackComparisonMetrics",
+    "RollbackComparisonWindow",
     "RollbackCrossedRelease",
     "RollbackDatabaseRestorePreview",
     "RollbackEdgeRulesRequest",
     "RollbackFeatureFlagsRequest",
+    "RollbackHealthRecheckRequest",
+    "RollbackLiveTraffic",
     "RollbackOperation",
     "RollbackOperationStatus",
     "RollbackOperationTrigger",
     "RollbackOperatorRuntimeConfigRequest",
+    "RollbackPreCutoverHealth",
+    "RollbackRegressionGuard",
     "RollbackRequest",
+    "RollbackRouteComparison",
+    "RollbackRouting",
+    "RollbackStage",
+    "RollbackStageComparison",
     "RolloutAbortedWebhookPayload",
     "RolloutAbortedWebhookPayloadRolloutState",
     "RolloutCompletedWebhookPayload",
@@ -16340,6 +16624,7 @@ __all__ = (
     "RunHistoryEntryRuntime",
     "RunHistoryEntryStatus",
     "RunHistoryResponse",
+    "RunManagedPostgresRestoreDrillScheduleRequest",
     "RunProjectSavedInsightFormat",
     "RunStoredWorkflowTestsRequest",
     "RuntimeConfigRestartStatusResponse",
@@ -16370,6 +16655,8 @@ __all__ = (
     "SafeApplyProjectProjectStabilization",
     "SafeApplyProjectProjectWorkerHealth",
     "SalesInquiryChallengeResponse200",
+    "SandboxUsageSummaryResponse",
+    "SandboxUsageSummaryResponseBillingMode",
     "SaveAppRouteReleaseReviewScope",
     "SaveAppRouteReleaseVerdictScope",
     "SavedInsight",
@@ -16610,6 +16897,7 @@ __all__ = (
     "SendEmailRequest",
     "SendEmailRequestHeaders",
     "SendStripeInvoiceRequest",
+    "SendWorkflowAgentMessageBody",
     "ServiceAbortReceipt",
     "ServiceAuthorizationCheck",
     "ServiceAuthorizationCheckResult",
@@ -16790,6 +17078,7 @@ __all__ = (
     "StartDurableEntityRetirementResponse200",
     "StartManagedPostgresBackupRefreshRequest",
     "StartManagedPostgresRestoreDrillRequest",
+    "StartPostgresAppRehearsalRequest",
     "StartProjectBackupScheduleRecoveryRequest",
     "StartProjectEnvironmentBackupBatchRequest",
     "StartStoredWorkflowLiveSuiteRequest",
@@ -17087,6 +17376,7 @@ __all__ = (
     "TrafficRuntimeStatusEnforcementStatus",
     "TrafficRuntimeStatusScope",
     "TrafficRuntimeStatusState",
+    "TransferConsumerTeamRequest",
     "TransferOwnershipRequest",
     "Trigger",
     "TriggerBrokerPoisonStrategy",
@@ -17168,6 +17458,8 @@ __all__ = (
     "UpdateAppWebhookRequestDeliveryFormat",
     "UpdateAppWebhookRequestEventFilterItem",
     "UpdateAppWebhookRequestRetryPolicy",
+    "UpdateConsumerTeamMemberRequest",
+    "UpdateConsumerTeamMemberRequestRole",
     "UpdateCorsPresetRequest",
     "UpdateCronRequest",
     "UpdateDeploymentMinInstancesBody",
@@ -17198,6 +17490,7 @@ __all__ = (
     "UpdateJobRequest",
     "UpdateJobRequestEnvOverrides",
     "UpdateJobRequestStatus",
+    "UpdateManagedPostgresRestoreDrillScheduleRequest",
     "UpdateManagedRealtimeEndpointRequest",
     "UpdateManagedRealtimeEndpointRequestAuthAlgorithmsItem",
     "UpdateManagedRealtimeEndpointRequestAuthMode",
@@ -17254,6 +17547,7 @@ __all__ = (
     "UpsertWorkPolicyRequestPendingUpdates",
     "UsageExportResponse",
     "UsageResponse",
+    "UsageResponseKind",
     "UsageSummaryResponse",
     "UsageSummaryResponseEgressBillingMode",
     "ValidateStoredWorkflowRequest",
@@ -17287,6 +17581,14 @@ __all__ = (
     "WorkerRolloutObservationBasis",
     "WorkerScaling",
     "WorkerScalingMetric",
+    "WorkflowAgentSession",
+    "WorkflowAgentSessionBudget",
+    "WorkflowAgentSessionOptions",
+    "WorkflowAgentSessionState",
+    "WorkflowAgentSessionSummary",
+    "WorkflowAgentSessionSummaryState",
+    "WorkflowAgentSessionUsed",
+    "WorkflowAgentTurn",
     "WorkflowCallbackResponse",
     "WorkflowCallbackWebhookBindingResponse",
     "WorkflowCallbackWebhookReceiptResponse",

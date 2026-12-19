@@ -1,0 +1,141 @@
+package agents_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/storage"
+)
+
+// Exercise the real discovery response. These stores advertise capabilities
+// through their method sets. No live services are needed for discovery.
+func TestAgentToolsetRelease(t *testing.T) {
+	data, err := os.ReadFile("../../../scripts/agent-tools/inventory.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var groups map[string][]string
+	if err := json.Unmarshal(data, &groups); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile("../../../scripts/agent-tools/required.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var required map[string][]string
+	if err := json.Unmarshal(data, &required); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile("../../../scripts/agent-tools/types.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	f, _, _ := newSandboxFixture(t)
+	h := f.h
+	files, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Store = agentstore.New(nil)
+	h.EventSubscriptions = agentstore.New(nil)
+	h.Files = files
+	h.DesktopOpen = (&fakeDesktop{}).admit
+	pg := state.NewPgStore(nil)
+	h.Sleeps = pg
+	h.SchedulesEnabled = func() bool { return true }
+	h.WorkQueues = pg
+	h.PipelineToolEnabled, h.TaskToolEnabled = true, true
+	check := func(t *testing.T, off ...string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.Toolset(rec, httptest.NewRequest(http.MethodGet, "/v1/agent-tools/.well-known/rap-toolset", nil))
+		var manifest struct {
+			Name, Endpoint string
+			Tools          []struct {
+				Name, Description string
+				InputSchema       struct {
+					Type       string
+					Properties map[string]json.RawMessage
+					Required   []string
+				}
+			}
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &manifest); err != nil || rec.Code != 200 || manifest.Name != "gregale" || manifest.Endpoint != h.CallbackBaseURL+"/v1/agent-tools/invoke" {
+			t.Fatalf("discovery HTTP %d: %v", rec.Code, err)
+		}
+		var expected, got []string
+		for group, names := range groups {
+			if !slices.Contains(off, group) {
+				expected = append(expected, names...)
+			}
+		}
+		for _, tool := range manifest.Tools {
+			if !h.HasToolHandler(tool.Name) {
+				t.Errorf("advertised tool %q has no dispatch route", tool.Name)
+			}
+			if tool.Description == "" || tool.InputSchema.Type != "object" || tool.InputSchema.Properties == nil {
+				t.Errorf("incomplete schema for %s", tool.Name)
+			}
+			want, ok := required[tool.Name]
+			slices.Sort(want)
+			slices.Sort(tool.InputSchema.Required)
+			if !ok || !slices.Equal(want, tool.InputSchema.Required) {
+				t.Errorf("%s requires %v, expected %v", tool.Name, tool.InputSchema.Required, want)
+			}
+			for _, p := range tool.InputSchema.Required {
+				if _, ok := tool.InputSchema.Properties[p]; !ok {
+					t.Errorf("%s requires undeclared field %s", tool.Name, p)
+				}
+			}
+			for field := range fields[tool.Name] {
+				if field == "required_artifacts" && slices.Contains(off, "publications") {
+					continue
+				}
+				if _, present := tool.InputSchema.Properties[field]; !present {
+					t.Errorf("%s omitted %s with disabled groups %v", tool.Name, field, off)
+				}
+			}
+			switch tool.Name {
+			case "gregale_enqueue", "gregale_enqueue_batch", "gregale_enqueue_after":
+				props := tool.InputSchema.Properties
+				_, files := props["required_artifacts"]
+				if props["result_schema"] == nil || files != slices.Contains(expected, "gregale_publish_work_artifact") {
+					t.Errorf("%s output contract fields do not match available tools", tool.Name)
+				}
+			}
+			if slices.Contains(got, tool.Name) {
+				t.Errorf("duplicate tool %s", tool.Name)
+			}
+			got = append(got, tool.Name)
+		}
+		slices.Sort(got)
+		slices.Sort(expected)
+		if !slices.Equal(expected, got) {
+			t.Fatalf("expected %v, got %v", expected, got)
+		}
+		if path := os.Getenv("GREGALE_TEST_AGENT_MANIFEST"); path != "" && len(off) == 0 {
+			if err := os.WriteFile(path, rec.Body.Bytes(), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check(t)
+	h.WorkQueues = nil
+	check(t, "queues", "pools", "publications")
+	h.WorkQueues = pg
+	h.ExecOpen = nil
+	check(t, "sandbox", "artifacts", "publications")
+	h.SchedulesEnabled = func() bool { return false }
+	h.TaskToolEnabled, h.PipelineToolEnabled = false, false
+	check(t, "sandbox", "artifacts", "publications", "schedules", "task", "pipeline")
+}

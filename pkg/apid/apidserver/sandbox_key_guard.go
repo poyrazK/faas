@@ -33,6 +33,7 @@ const (
 // sandboxKeyGuardStore is the sandbox store's part this file uses.
 type sandboxKeyGuardStore interface {
 	CloseSandboxesCreatedByKey(ctx context.Context, keyID, code, message string) ([]agentstore.SandboxRef, error)
+	CloseAccountSandboxes(ctx context.Context, accountID, code, message string) ([]agentstore.SandboxRef, error)
 	DeadKeysWithOpenSandboxes(ctx context.Context, limit int) ([]string, error)
 	ChargeSandboxBudgets(ctx context.Context, rateMillicents int64, agentScope, loginLabel string) ([]agentstore.SandboxBudgetCharge, error)
 	MeterSandboxRunningUse(ctx context.Context, mode api.SandboxRunningBillingMode, batch int) (agentstore.SandboxRunningMetered, error)
@@ -69,6 +70,7 @@ func (s *server) guardSandboxKeys(ctx context.Context) {
 		s.closeKeySandboxes(ctx, st, keyID, agentstore.SandboxOutcomeKeyRevoked, sandboxKeyRevokedMessage)
 	}
 	s.meterSandboxRunningUse(ctx, st)
+	s.mailSandboxRunningBillingNotices(ctx)
 	charges, err := st.ChargeSandboxBudgets(ctx, api.OverageMillicentsPerGBHour, api.ScopeAgent, api.MCPLoginKeyLabel)
 	if err != nil {
 		s.log.Warn("sandbox_key_guard.charge", "err", err)

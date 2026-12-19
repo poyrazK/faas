@@ -3,6 +3,7 @@
 # ADR-20261117185346 agent egress gateway policy, in its own table beside the
 # tenant gateway's faas_tenant_gw. Agent traffic leaves only from the agent
 # addresses, and nothing else ever leaves from them.
+{% set agent_ipv6 = (faas_agent_egress_ipv6 | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
 table inet faas_agent_gw
 delete table inet faas_agent_gw
 
@@ -21,6 +22,9 @@ table inet faas_agent_gw {
     # agentproxyd: the redirected agent connections, and the nodes'
     # registrations (agentproxyd accepts those only from node addresses).
     iifname "{{ faas_agent_egress_iface }}" ip daddr {{ faas_agent_egress_gateway_address | regex_replace('/.*$', '') }} tcp dport { {{ faas_agentproxyd_http_port }}, {{ faas_agentproxyd_tls_port }}, {{ faas_agentproxyd_registration_port }} } accept
+{% if agent_ipv6 %}
+    iifname "{{ faas_agent_egress_iface }}" ip6 daddr {{ faas_agent_egress_gateway_address6 }} tcp dport { {{ faas_agentproxyd_http_port }}, {{ faas_agentproxyd_tls_port }} } accept
+{% endif %}
 {% endif %}
     iifname "{{ faas_agent_egress_iface }}" counter name "faas_agent_gw_input_drop" drop
   }
@@ -35,8 +39,14 @@ table inet faas_agent_gw {
     ct state established,related accept
     iifname "{{ faas_agent_egress_iface }}" oifname "{{ faas_agent_egress_iface }}" drop
     iifname "{{ faas_agent_egress_iface }}" ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3 } counter name "faas_agent_gw_deny_private" drop
+{% if agent_ipv6 %}
+    # ADR-20261213134629 amendment 2026-12-18: IPv6 reaches public unicast
+    # only, never 6to4, Teredo or NAT64 (ADR-023's IPv6 deny set there).
+    iifname "{{ faas_agent_egress_iface }}" ip6 daddr != 2000::/3 counter name "faas_agent_gw_deny_private" drop
+    iifname "{{ faas_agent_egress_iface }}" ip6 daddr { 2002::/16, 2001::/32 } counter name "faas_agent_gw_deny_private" drop
+{% endif %}
     iifname "{{ faas_agent_egress_iface }}" tcp dport { 25, 465, 587 } counter name "faas_agent_gw_deny_smtp" drop
-    iifname "{{ faas_agent_egress_iface }}" meta l4proto != { tcp, udp, icmp } drop
+    iifname "{{ faas_agent_egress_iface }}" meta l4proto != { tcp, udp, icmp, ipv6-icmp } drop
     iifname "{{ faas_agent_egress_iface }}" oifname "{{ faas_agent_egress_gateway_public_iface }}" counter name "faas_agent_gw_forwarded" accept
     iifname "{{ faas_agent_egress_iface }}" drop
     oifname "{{ faas_agent_egress_iface }}" drop
@@ -50,6 +60,10 @@ table inet faas_agent_gw {
     type nat hook prerouting priority dstnat; policy accept;
     iifname "{{ faas_agent_egress_iface }}" ip daddr != {{ faas_agent_egress_gateway_address | regex_replace('/.*$', '') }} tcp dport 80 redirect to :{{ faas_agentproxyd_http_port }}
     iifname "{{ faas_agent_egress_iface }}" ip daddr != {{ faas_agent_egress_gateway_address | regex_replace('/.*$', '') }} tcp dport 443 redirect to :{{ faas_agentproxyd_tls_port }}
+{% if agent_ipv6 %}
+    iifname "{{ faas_agent_egress_iface }}" ip6 daddr != {{ faas_agent_egress_gateway_address6 }} tcp dport 80 redirect to :{{ faas_agentproxyd_http_port }}
+    iifname "{{ faas_agent_egress_iface }}" ip6 daddr != {{ faas_agent_egress_gateway_address6 }} tcp dport 443 redirect to :{{ faas_agentproxyd_tls_port }}
+{% endif %}
   }
 
 {% endif %}
@@ -66,6 +80,9 @@ table inet faas_agent_gw {
 {% set ns = namespace(size=1) %}
 {% for _ in range(6) %}{% if ns.size < n %}{% set ns.size = ns.size * 2 %}{% endif %}{% endfor %}
     ip saddr {{ faas_agent_egress_tunnel_cidr }} oifname "{{ faas_agent_egress_gateway_public_iface }}" snat ip to ip saddr & 0.0.0.{{ ns.size - 1 }} map { {% for i in range(ns.size) %}0.0.0.{{ i }} : {{ faas_agent_egress_addresses[i % n] }}{{ ", " if not loop.last }}{% endfor %} }
+{% endif %}
+{% if agent_ipv6 %}
+    ip6 saddr {{ faas_agent_egress_tunnel_cidr6 }} oifname "{{ faas_agent_egress_gateway_public_iface }}" snat ip6 to {{ faas_agent_egress_address6 }}
 {% endif %}
   }
 }

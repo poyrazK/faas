@@ -42,6 +42,22 @@ type RestoreCreationProvider interface {
 	DeleteRestoreCreation(context.Context, RestoreRequest, CreationAcknowledgement, CreationCleanup) (DeleteResult, error)
 }
 
+// AccountingHook commits a restore's accounting obligation (ADR-581) under
+// the worker's lifecycle lease.
+type AccountingHook func(context.Context) error
+
+// DeferredRestoreAccounting is a RestoreCreationProvider whose restore makes
+// only read-only provider calls until it is about to create or adopt the
+// target. It calls beginAccounting immediately before that, and before
+// anything else that can leave a resource behind, so a pass that fails
+// earlier owes nothing: it does not hold the account's admission and its
+// reservation retires without a provider call (ADR-581 amendment
+// 2026-12-17).
+type DeferredRestoreAccounting interface {
+	RestoreCreationProvider
+	RestoreWithDeferredAccounting(ctx context.Context, request RestoreRequest, accepted *CreationAcknowledgement, record CreationRecorder, beginAccounting AccountingHook) (ObservedDatabase, error)
+}
+
 type SnapshotCreationProvider interface {
 	CaptureSnapshotWithCreationReceipt(context.Context, SnapshotCaptureRequest, *CreationAcknowledgement, CreationRecorder) (DatabaseSnapshot, error)
 	ObserveSnapshotCreation(context.Context, SnapshotCaptureRequest, CreationAcknowledgement) (DatabaseSnapshot, error)
@@ -108,19 +124,23 @@ func (s *Service) restoreCreation(ctx context.Context, d Database) (*CreationAck
 	return &r.Acknowledgement, nil
 }
 
-func (s *Service) reconcileRestoreCreation(ctx context.Context, p RestoreCreationProvider, d Database, request RestoreRequest) (ObservedDatabase, error) {
+func (s *Service) reconcileRestoreCreation(ctx context.Context, p RestoreCreationProvider, d Database, request RestoreRequest, beginAccounting AccountingHook) (ObservedDatabase, error) {
 	expected, err := s.restoreCreation(ctx, d)
 	if err != nil {
 		return ObservedDatabase{}, err
 	}
-	return p.RestoreWithCreationReceipt(ctx, request, expected, func(ctx context.Context, a CreationAcknowledgement) error {
+	record := func(ctx context.Context, a CreationAcknowledgement) error {
 		if a.SourceResourceID != d.RestoreSourceResourceID {
 			return ErrConflict
 		}
 		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultStoreTimeout)
 		defer cancel()
 		return s.store.(CreationReceiptStore).RecordCreationReceipt(writeCtx, restoreCreationReceipt(d, a), d.LeaseToken)
-	})
+	}
+	if deferred, ok := p.(DeferredRestoreAccounting); ok && beginAccounting != nil {
+		return deferred.RestoreWithDeferredAccounting(ctx, request, expected, record, beginAccounting)
+	}
+	return p.RestoreWithCreationReceipt(ctx, request, expected, record)
 }
 
 func (s *Service) deleteRestoreCreation(ctx, providerCtx context.Context, p RestoreCreationProvider, d Database, accepted CreationAcknowledgement) (Database, error) {

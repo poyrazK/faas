@@ -33,7 +33,7 @@ const (
 	CodeAgentRunNotFound = "agent_run_not_found"
 	CodeAgentRunFinished = "agent_run_finished"
 	// CodeAgentRunApprovalNotFound: the run has no such approval;
-	// CodeAgentRunApprovalClosed: it already has a decision or expired
+	// CodeAgentRunApprovalClosed: the tool request is no longer pending
 	// (ADR-20261027090016 amendment 2).
 	CodeAgentRunApprovalNotFound = "agent_run_approval_not_found"
 	CodeAgentRunApprovalClosed   = "agent_run_approval_closed"
@@ -194,6 +194,9 @@ const (
 // (ADR-20261027090018 tier 1).
 const AgentCapabilityWebFetch = "web_fetch"
 
+// AgentCapabilityWebSearch is opt-in on both apid and outboundd.
+const AgentCapabilityWebSearch = "web_search"
+
 // AgentCapabilityMCPPath is the capability gateway's MCP endpoint under
 // GREGALE_OUTBOUND_URL, and AgentCapabilityMCPURLEnv the variable that gives
 // a run its full URL when its version allows a tool.
@@ -208,7 +211,7 @@ const (
 var AgentCapabilityTools = []string{AgentCapabilityWebFetch}
 
 // AgentCapabilityPolicy is a version's capability policy (ADR-20261027090016
-// §3, amendment 1). Sensitive, TaintMode, Web and Data are refused until
+// §3, amendment 1). Sensitive, TaintMode and Data are refused until
 // their rollout steps ship, so a seller never believes a rule is enforced
 // that is not.
 type AgentCapabilityPolicy struct {
@@ -262,6 +265,7 @@ const (
 	AgentRunApprovalApproved = "approved"
 	AgentRunApprovalDenied   = "denied"
 	AgentRunApprovalExpired  = "expired"
+	AgentRunApprovalClosed   = "closed"
 
 	AgentRunApprovalDecisionApprove = "approve"
 	AgentRunApprovalDecisionDeny    = "deny"
@@ -503,6 +507,9 @@ func ErrAgentCallbackRateLimited(limit, observed int) *Problem {
 // AgentInboxChannel is the realtime channel of a stateless agent app's inbox
 // (ADR-20261030125501 §2). Its consumer group orders messages by thread_id.
 const AgentInboxChannel = "agent-inbox"
+
+// AgentSchedulePrefix names recurring inbox events from gregale_create_schedule.
+const AgentSchedulePrefix = "agent-sched-"
 
 // Agent callback message kinds (ADR-20261030125501 §3).
 const (

@@ -99,6 +99,8 @@ func UnitGithubd() daemonunit.Unit {
 		PrivateDevices:          true,
 		ProtectKernelTunables:   true,
 		ProtectKernelModules:    true,
+		ProtectKernelLogs:       true,
+		SystemCallLog:           syscallLogOutsideServiceSet(),
 		ProtectControlGroups:    true,
 		SystemCallArchitectures: "native",
 		LockPersonality:         true,

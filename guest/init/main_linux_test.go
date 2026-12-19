@@ -740,6 +740,66 @@ func TestPrepareRailpackConfig_GoFunctionsUseSupportedToolchain(t *testing.T) {
 	}
 }
 
+// A Go function keeps Railpack's Go provider, which builds /app/out, and gets
+// the platform placeholder start command that imaged reads back as /app/out
+// (pkg/imaged TestGoFunctionExecutableCommandContract). A customer's own start
+// command and a Go app's provider default are left alone.
+func TestPrepareRailpackConfig_GoFunctionStartCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		runtime   string
+		function  bool
+		customer  string // railpack.json written before the build, "" for none
+		wantStart any    // nil: no deploy.startCommand, so Railpack's ./out
+	}{
+		{"go124 function", "go124", true, "", api.FunctionBuildStartCommand},
+		{"go124-alpine function", "go124-alpine", true, "", api.FunctionBuildStartCommand},
+		{"customer start command", "go124", true, `{"deploy":{"startCommand":"./out"}}`, "./out"},
+		{"go app", "go124", false, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			workdir := t.TempDir()
+			files := map[string]string{"go.mod": "module gregale-function\n\ngo 1.26\n", "handler.go": "package main\n\nfunc main() {}\n"}
+			if tc.customer != "" {
+				files["railpack.json"] = tc.customer
+			}
+			for name, body := range files {
+				if err := os.WriteFile(filepath.Join(workdir, name), []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restore, err := prepareRailpackConfig(api.BuildManifest{
+				Framework:      api.FrameworkRailpackGo,
+				Runtime:        tc.runtime,
+				RuntimeBaseRef: "ghcr.io/poyrazk/runner-" + tc.runtime + "@sha256:" + strings.Repeat("f", 64),
+				Workdir:        workdir,
+				Function:       tc.function,
+			})
+			if err != nil {
+				t.Fatalf("prepareRailpackConfig: %v", err)
+			}
+			defer func() { _ = restore() }()
+			data, err := os.ReadFile(filepath.Join(workdir, "railpack.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var config map[string]any
+			if err := json.Unmarshal(data, &config); err != nil {
+				t.Fatal(err)
+			}
+			if got := config["deploy"].(map[string]any)["startCommand"]; got != tc.wantStart {
+				t.Fatalf("deploy.startCommand = %v, want %v", got, tc.wantStart)
+			}
+			if provider, ok := config["provider"]; ok {
+				t.Fatalf("a Go build lost Railpack's Go provider (provider %v), so nothing builds /app/out", provider)
+			}
+			if _, err := os.Stat(filepath.Join(workdir, "start.sh")); !os.IsNotExist(err) {
+				t.Fatalf("a Go build got a copy-only start script: %v", err)
+			}
+		})
+	}
+}
+
 func TestPrepareRailpackConfig_MinimalBaseDefaultsAptPackagesEmpty(t *testing.T) {
 	workdir := t.TempDir()
 	restore, err := prepareRailpackConfig(api.BuildManifest{

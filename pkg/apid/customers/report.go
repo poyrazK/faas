@@ -29,9 +29,10 @@ type Inputs struct {
 	AppTraffic map[string]state.Customer360AppTraffic
 	Flags      []api.Customer360Flag
 	// AppCostMillicents is each app's Gregale cost in the period, in
-	// CostCurrency.
-	AppCostMillicents map[string]int64
-	CostCurrency      string
+	// CostCurrency, and AppPlanFeeMillicents the plan fee part of it.
+	AppCostMillicents    map[string]int64
+	AppPlanFeeMillicents map[string]int64
+	CostCurrency         string
 	// AI is the customer's AI gateway usage per integration and app
 	// (ADR-20261212122309).
 	AI          []state.Customer360AIUsage
@@ -186,6 +187,7 @@ func usageAndCost(in Inputs) (api.Customer360Usage, api.Customer360Cost) {
 		usage.ComputeMS += u.ComputeMS
 		usage.ResponseBytes += u.ResponseBytes
 		cost.CostMillicents += share
+		cost.PlanFeeMillicents += CostShare(in.AppPlanFeeMillicents[u.AppID], u.ComputeMS, traffic.RequestTimeMS)
 	}
 	return usage, cost
 }

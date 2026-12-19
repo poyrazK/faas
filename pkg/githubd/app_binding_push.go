@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -110,13 +111,18 @@ func (s *Service) appsBoundToBranch(ctx context.Context, binding state.GitHubBin
 // appsBoundForPush returns the apps a push to repo's branch deploys at the
 // app level. Apps whose production deploys belong to GitHub Actions are left
 // out; actionsOnly reports that every bound app was left out for that reason.
-func (s *Service) appsBoundForPush(ctx context.Context, binding state.GitHubBinding, installationID int64, repo, branch, projectID string) (apps []state.App, actionsOnly bool, err error) {
-	bound, err := s.appsBoundToBranch(ctx, binding, installationID, repo, branch, projectID)
+func (s *Service) appsBoundForPush(ctx context.Context, binding state.GitHubBinding, installationID int64, repo PushRepository, branch, projectID string, isTag bool) (apps []state.App, actionsOnly bool, err error) {
+	bound, err := s.appsBoundToBranch(ctx, binding, installationID, repo.FullName, branch, projectID)
 	if err != nil {
 		return nil, false, err
 	}
 	actions := 0
+	received, _ := ctx.Value(webhookReceivedAtKey{}).(time.Time)
 	for _, candidate := range bound {
+		if state.IsFirstGitTrackingBinding(candidate.binding.BindingID) &&
+			(isTag || repo.ID <= 0 || repo.ID != candidate.binding.RepoID || !received.IsZero() && received.Before(candidate.binding.LinkedAt)) {
+			continue
+		}
 		trigger, owned, err := s.boundAppProductionTrigger(ctx, candidate.app, candidate.binding)
 		if err != nil {
 			return nil, false, err

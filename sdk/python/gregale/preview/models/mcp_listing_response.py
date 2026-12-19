@@ -35,6 +35,7 @@ class MCPListingResponse:
     page_url: str
     """The public listing page."""
     registry_name: str | Unset = UNSET
+    show_status: bool | Unset = UNSET
     server_json_url: str | Unset = UNSET
     """The registry server.json, when registry_name is set."""
     contract_sha256: str | Unset = UNSET
@@ -73,6 +74,8 @@ class MCPListingResponse:
 
         registry_name = self.registry_name
 
+        show_status = self.show_status
+
         server_json_url = self.server_json_url
 
         contract_sha256 = self.contract_sha256
@@ -106,6 +109,8 @@ class MCPListingResponse:
         )
         if registry_name is not UNSET:
             field_dict["registry_name"] = registry_name
+        if show_status is not UNSET:
+            field_dict["show_status"] = show_status
         if server_json_url is not UNSET:
             field_dict["server_json_url"] = server_json_url
         if contract_sha256 is not UNSET:
@@ -153,6 +158,8 @@ class MCPListingResponse:
 
         registry_name = d.pop("registry_name", UNSET)
 
+        show_status = d.pop("show_status", UNSET)
+
         server_json_url = d.pop("server_json_url", UNSET)
 
         contract_sha256 = d.pop("contract_sha256", UNSET)
@@ -186,6 +193,7 @@ class MCPListingResponse:
             published_at=published_at,
             page_url=page_url,
             registry_name=registry_name,
+            show_status=show_status,
             server_json_url=server_json_url,
             contract_sha256=contract_sha256,
             probe_secret=probe_secret,

@@ -218,7 +218,7 @@ RULES = [
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
-    (r"agent-run|agent-execution|agent-callback|agent-tool|sandbox|^workspacearchive$|browser-recording|browserrecording|desktopscale|desktoprun|^agent|agents|^volbackup$", "Gregale Agents"),
+    (r"agent-run|agent-execution|agent-callback|agent-tool|agent-artifacts|sandbox|^workspacearchive$|browser-recording|browserrecording|desktopscale|desktoprun|^agent|agents|^volbackup$", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -383,7 +383,7 @@ RULES = [
     (r"freeze", "Deploy freezes"),
     (r"approval", "Release approvals"),
     (r"release-gate|gate", "Release gates"),
-    (r"preview", "Pull-request previews"),
+    (r"preview|^resume$|^promote$", "Pull-request previews"),
     (r"alias", "Deployment aliases"),
     (r"canary|rollout|progressive|safe-release|safedeploy|traffic-split|promotion|service-aborts|service-abort-attempts|^comparison(?:abort|advance)$", "Progressive rollouts"),
     (r"rollback", "Rollback to a named revision"),
@@ -419,7 +419,7 @@ RULES = [
 # infra list would misfile.
 PRIORITY_RULES = [
     # Customer 360 (ADR-20261209093623): Auth organization links, digests and issue links.
-    (r"^customer-360$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$", "Customer 360 and the support loop"),
+    (r"^customer-360$|auth-customers|^/v1/account/customers|^auth[-_]customer[-_](links|orgs)$|^issue[-_]customer[-_]links$|^platform[-_]tenant[-_]user[-_]minutes$|^account[-_]subject[-_]keys$|^customer[-_]margin[-_](checks|negatives)$", "Customer 360 and the support loop"),
     # Sales qualification and message templates are real staff surfaces, not test/tooling names.
     (r"^/v1/referrals(?:/|$)|^/dashboard/referrals$|^referrals?$|^referral-", "Referral codes and conversion estimates"),
     (r"^/v1/sales/inquiries(?:/|$)|^sales-(?:inquiries|intake)(?:-|$)", "Website sales inquiries"),
@@ -448,7 +448,10 @@ PRIORITY_RULES = [
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
     # ADR-20261207194149: tracker integrations stay preview while the rest of
     # Issues is beta, so they have their own inventory row.
-    (r"issue-trackers?|tracker-(links|notifications|review|sync)|native-(linear-)?tickets|slack-routing|^/integrations/slack|^/oauth/(linear|slack)|issue-tracker-linear|issuetracker", "Issue tracker integrations"),
+    # ADR-20261218081654: native Slack split from the tracker integrations
+    # into its own preview capability (issue-slack) and inventory row.
+    (r"slack-routing|^/integrations/slack|^/oauth/slack|issueslack|issue-slack", "Issue Slack alerts"),
+    (r"issue-trackers?|tracker-(links|notifications|review|sync)|native-(linear-)?tickets|^/oauth/linear|issue-tracker-linear|issuetracker", "Issue tracker integrations"),
     (r"^security-headers$", "Edge rules (incl"),
     # ADR-20261031193635: environment branches are beta while environments
     # stay preview, so they have their own inventory row.
@@ -526,6 +529,9 @@ INFRA_RULES = [
     # ADR-20261127170000: vmmd closes port 80 on the entry addresses when the
     # edge runs no HTTP redirect listener.
     r"^public-entry-http$",
+    # ADR-20261022184951 amendment 2: openat2 with a userspace fallback for
+    # units whose RestrictSUIDSGID filter answers the syscall with ENOSYS.
+    r"^openat2$",
 ]
 
 

@@ -22,18 +22,54 @@ var (
 	ErrUnauthorized        = errors.New("outbound integration token is invalid")
 	ErrAppNotAttached      = errors.New("app is not attached to outbound integration")
 	ErrInvalidIntegration  = errors.New("invalid outbound integration")
+	errStaleCooldownPolicy = errors.New("outbound provider cooldown policy has changed")
 )
 
+// staleCooldownPolicyError reports the integration's current policy revision,
+// so a caller admitted under an older revision can re-check the cooldown
+// instead of failing. It matches errStaleCooldownPolicy via errors.Is.
+type staleCooldownPolicyError struct{ current int64 }
+
+func (staleCooldownPolicyError) Error() string { return errStaleCooldownPolicy.Error() }
+func (staleCooldownPolicyError) Unwrap() error { return errStaleCooldownPolicy }
+
+// allowProviderRequestCurrent gates an ordinary outbound request. A policy
+// write between admission and the gate must not turn the request into a 503:
+// re-check once against the current revision, which honors any cooldown
+// recorded under it. Web search keeps the strict per-revision gate.
+func allowProviderRequestCurrent(ctx context.Context, cooldown ProviderCooldownBackend, integrationID string, policyRevision int64) (ProviderCooldownDecision, error) {
+	gate, err := cooldown.AllowProviderRequest(ctx, integrationID, policyRevision)
+	var stale staleCooldownPolicyError
+	if errors.As(err, &stale) && stale.current != policyRevision {
+		return cooldown.AllowProviderRequest(ctx, integrationID, stale.current)
+	}
+	return gate, err
+}
+
+// recordProviderCooldownCurrent records a provider-requested cooldown for an
+// ordinary request. The request may have passed the gate under a newer policy
+// revision (allowProviderRequestCurrent); the provider's backoff still
+// applies, so record it under the current revision instead of dropping it.
+func recordProviderCooldownCurrent(ctx context.Context, cooldown ProviderCooldownBackend, integrationID string, policyRevision int64, delay time.Duration) error {
+	err := cooldown.RecordProviderCooldown(ctx, integrationID, policyRevision, delay)
+	var stale staleCooldownPolicyError
+	if errors.As(err, &stale) && stale.current != policyRevision {
+		return cooldown.RecordProviderCooldown(ctx, integrationID, stale.current, delay)
+	}
+	return err
+}
+
 const (
-	ReasonRate             = "rate_limit"
-	ReasonConcurrency      = "concurrency_limit"
-	ReasonDailyLimit       = "daily_request_limit"
-	ReasonAppNotAttached   = "app_not_attached"
-	ReasonCircuitOpen      = "circuit_breaker_open"
-	ReasonProviderCooldown = "provider_cooldown"
-	ReasonDailyTokenLimit  = "daily_token_limit"
-	ReasonDailyCostLimit   = "daily_cost_limit"
-	ReasonMonthlyCostLimit = "monthly_cost_limit"
+	ReasonRate              = "rate_limit"
+	ReasonConcurrency       = "concurrency_limit"
+	ReasonDailyLimit        = "daily_request_limit"
+	ReasonMissingDailyLimit = "missing_daily_request_limit"
+	ReasonAppNotAttached    = "app_not_attached"
+	ReasonCircuitOpen       = "circuit_breaker_open"
+	ReasonProviderCooldown  = "provider_cooldown"
+	ReasonDailyTokenLimit   = "daily_token_limit"
+	ReasonDailyCostLimit    = "daily_cost_limit"
+	ReasonMonthlyCostLimit  = "monthly_cost_limit"
 	// Per-app per-minute AI limits (ADR-991).
 	ReasonRequestsPerMinute = "requests_per_minute_limit"
 	ReasonTokensPerMinute   = "tokens_per_minute_limit"
@@ -370,6 +406,9 @@ type Resolver interface {
 // AdmissionSpec is the policy snapshot supplied to the shared admission
 // backend. Backends must enforce it atomically across all gateway processes.
 type AdmissionSpec struct {
+	// RequireDailyLimit makes a positive limit a condition of admission,
+	// including when the stored policy changed since integration resolution.
+	RequireDailyLimit bool
 	IntegrationID     string
 	RatePerSecond     float64
 	Burst             int
@@ -446,8 +485,11 @@ type AdmissionSpec struct {
 // Decision describes an admission or a deterministic rejection. A granted
 // decision always has a lease ID which must be released exactly once.
 type Decision struct {
-	Granted                        bool
-	LeaseID                        string
+	Granted bool
+	LeaseID string
+	// LeaseDeadline bounds search dispatch, including time spent committing
+	// the grant. Search must never restart the full timeout after admission.
+	LeaseDeadline                  time.Time
 	RetryAfter                     time.Duration
 	Reason                         string
 	RequestTimeout                 time.Duration

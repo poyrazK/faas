@@ -165,6 +165,8 @@ gregale postgres attach orders my-api --env DATABASE_URL
 > instances never receive it. The access levels are listed under
 > [Connect from your laptop](#connect-from-your-laptop).
 
+[Try the migration and runtime roles on a disposable app](https://gregale.dev/docs/postgres-migration-role-vs-app-role).
+
 ### Declare the database in gregale.yaml
 
 Instead of `gregale postgres attach`, you can declare the database in
@@ -931,11 +933,15 @@ to check. `--expect-table` selects the table the drill will try to read.
 A `ready` plan includes `command_args` with the database ID, restore
 point and a run ID to reuse if the start request needs a retry. A
 `blocked` or `unknown` plan includes a stable `code` and `next_action`.
-When the provider reports a policy without the actual history bounds, an
-explicit drill within that policy can verify the chosen point. The plan
-still reports known branch capacity and blocks a full queue.
-In scripts, read `status` to decide whether to proceed. The command exits
-0 when it retrieves a plan.
+When the provider reports a policy without actual history bounds, the
+plan stays `unknown` with code `restore_history_bounds_unverified`. If
+admission and branch capacity are known, `verification_command_args`
+offers a drill for the proposed point and pins a reusable run ID. Review
+the point and branch usage before starting it. A passing drill verifies
+that point for the current source data identity. A full branch allowance
+or drill queue blocks both kinds of plan.
+In scripts, read `status` and `next_action` to decide whether to proceed.
+The command exits 0 when it retrieves a plan.
 
 Planning uses `postgres:read` and leaves the database idle. Starting the
 drill requires `postgres:manage` and checks admission again. On backends
@@ -967,7 +973,34 @@ read-only queries.
 With `--wait`, the CLI exits successfully when the check passed and cleanup
 finished. Use `restore-drill-status` to read the current step after a timeout
 or a disconnect. Supply a UUID with `--run-id` and reuse it with the same
-point and table when retrying an uncertain start.
+point, table and row checks when retrying an uncertain start.
+
+Use `--checks` to verify which writes made it into the restored copy.
+For a recovery point between two commits, require the earlier order to
+exist and the later order to be absent. Save the JSON array below as
+`postgres-recovery-checks.json`.
+
+```json
+[
+  {"name":"earlier-order","kind":"row_exists","table":"public.orders","key_column":"id","key_value":"1001"},
+  {"name":"later-order","kind":"row_absent","table":"public.orders","key_column":"id","key_value":"1002"}
+]
+```
+
+```sh
+gregale postgres drill run orders --point-in-time "$RECOVERY_POINT" \
+  --checks ./postgres-recovery-checks.json --wait --json
+```
+
+The file accepts up to four checks and 8 KiB. Use distinct lowercase
+names, unquoted `schema.table` and column names, and string key values
+even for numeric or UUID columns. Each check compares one column for
+equality in a local table. The drill fails if a check disagrees with the
+restored data or cannot run, such as when the drill login cannot read the
+full table. `check_results` records only the check name, status and stable
+code. The receipt is available from status, history and the freshness
+check after the copy is removed. With `--wait`, a failed check gives CI
+a nonzero exit code after cleanup.
 
 JSON reports the run ID, restore point, status, step, and result code.
 A successful check records `checked_at` and `time_to_check_ms`.
@@ -976,6 +1009,9 @@ A successful check records `checked_at` and `time_to_check_ms`.
 cleanup was confirmed. Database detail and `doctor` show the latest attempt
 in `latest_restore_drill_attempt` and the last successful check in
 `latest_restore_drill`, both for the current source data identity.
+Doctor also returns the recovery verdict and its read-only follow-up in
+`recovery`. A database with missing evidence can follow the plan command
+from either doctor or its dashboard recovery brief.
 
 `restore-drill-list` returns retained attempts for the database, newest
 recorded first. This includes failed and in-progress checks and runs from
@@ -995,7 +1031,8 @@ gregale postgres drill schedule disable orders
 Each database can have one opt-in schedule with a fixed cadence from
 `1h` to `30d`. Use a regular credential with `postgres:manage` to set it.
 The first slot is due one cadence after setup. Repeating the same settings
-preserves that time. Changing the cadence or table starts a new cadence.
+preserves that time. Changing the cadence, expected table, or row checks
+starts a new cadence.
 A late run catches up with one drill and advances to the next future slot.
 
 Gregale chooses a recent point inside the reported restore bounds or
@@ -1005,11 +1042,296 @@ allowance and billing. When the schedule is blocked, status reports a
 reason code, a next action and when Gregale will retry. Disabling the
 schedule stops new runs and any admitted drill continues through cleanup.
 
+#### Plan a first schedule with strict row checks
+
+Use the same JSON manifest as an on-demand drill. Choose stable test
+markers whose expected state holds at the recent restore points the
+scheduler can choose.
+
+```sh
+gregale postgres drill schedule plan orders --every 24h --max-age 48h --checks ./postgres-recovery-checks.json --json
+```
+
+The plan validates the file locally and reads the current schedule,
+restore readiness, and branch capacity with `postgres:read`. It shows the
+proposed check names, a projected first slot, and whether a qualifying
+drill can start after setup. A cadence equal to or longer than the
+freshness limit produces a warning. Check results come from running the
+scheduled drill on the restored copy.
+
+A ready plan returns the individual steps. To run them together, use a
+regular credential with `postgres:manage`.
+
+```sh
+gregale postgres drill schedule setup orders --every 24h --max-age 48h \
+  --checks ./postgres-recovery-checks.json --receipt-out ./orders-drill-setup.json --json
+```
+
+Setup checks the plan again, creates the schedule with `--create-only`,
+and runs the revision returned by creation. It uses standard branch
+allowance and billing. Exit 0 means the drill passed, the copy was cleaned
+up, and the strict evidence check passed for that revision.
+
+The JSON receipt records `last_completed_step`, `schedule_revision`,
+`request_id`, and the observed verdicts. Use `--receipt-out` with a new
+filename to checkpoint before creation and again before admitting the
+drill. After a disconnect, run the receipt's `resume_command_args` with
+the same profile and credentials. Resuming uses the same request ID to
+recover the admitted drill while its run record is retained. When
+creation is unconfirmed and the receipt has no revision, use
+`inspect_command_args` to reconcile the current schedule before starting
+a drill. A verified receipt includes `check_command_args` for checking
+freshness in CI with `postgres:read`, pinned to the setup revision.
+
+To apply the steps individually, use `--create-only` and substitute the
+`schedule_revision` from the create response in the plan's run command.
+
+```sh
+gregale postgres drill schedule set orders --every 24h \
+  --checks ./postgres-recovery-checks.json
+gregale postgres drill schedule status orders --json
+```
+
+Omit `--checks` to preserve the saved row checks when using `set` to edit
+the cadence or table check. To review a cadence change or replace saved
+checks, use `schedule update`. Status shows `check_names` and
+`last_scheduled_attempt` for the current revision and source data, with
+the same named verdicts as the on-demand drill.
+
+#### Change the cadence of an active schedule
+
+```sh
+gregale postgres drill schedule update orders --every 12h --dry-run --json
+```
+
+The preview shows the projected next due time, retained check names, and
+the effect on strict recovery evidence. Run the arguments in
+`update_preview.apply_command_args` with a regular `postgres:manage`
+credential to apply the edit. If another operator changed the revision,
+refresh the preview before applying.
+
+A cadence update preserves the saved row checks and expected table. Use
+`--clear-checks` explicitly to remove the row checks. Strict recovery then
+requires row checks to be configured again. An edit that changes the
+cadence or clears existing checks starts a new revision and resets the next
+slot. The first edit after organization billing adoption also starts a new
+revision under the organization's billing identity. Otherwise, an identical
+request against the active revision preserves the revision and next slot.
+
+#### Replace the row checks on an active schedule
+
+To replace the saved row checks after a schema or fixture change, preview
+the replacement manifest.
+
+```sh
+gregale postgres drill schedule update orders \
+  --checks ./postgres-recovery-checks.json --dry-run --json
+```
+
+The preview lists added, removed and modified check names and shows any
+change to their relative order. A key change under the same name appears
+under `modified`. The comparison sends the proposed manifest to the
+control plane over HTTPS and returns names and a review digest.
+
+Use `update_preview.apply_command_args` with a regular `postgres:manage`
+credential. The apply command checks both the active revision and the
+digest of the reviewed database, revision, cadence option and manifest
+contents. Whitespace and JSON object property order can change between
+review and apply. Replacing the checks preserves the expected table and,
+unless supplied, the cadence. With the same billing identity, an identical
+replacement preserves the revision, due time and evidence.
+
+A changed replacement starts a new revision and needs fresh evidence.
+Use `update_verification.run_now_command_args` to run that revision
+immediately. Replace `<MAX_AGE>` in
+`update_verification.pinned_check_command_args_template` with your CI
+freshness limit, such as `48h`. The template checks the revision created by
+the update.
+
+#### Verify a reviewed schedule revision
+
+```sh
+gregale postgres drill schedule verify orders --schedule-revision "$REVIEWED_REVISION" \
+  --max-age 48h --receipt-out ./orders-verification.json --json
+```
+
+Use the revision from the setup or update receipt. Verification reuses a
+fresh passing attempt with confirmed cleanup, joins a matching attempt
+that is still running or cleaning up, or starts an immediate drill when
+fresh evidence is needed. Reading and joining use `postgres:read`. A new
+drill requires a regular `postgres:manage` credential and uses standard
+branch allowance and billing.
+
+With `--receipt-out`, Gregale saves the request ID before admission or the
+run ID before waiting on an existing drill. After a disconnect, use the
+receipt's `resume_command_args` to continue. Exit 0 confirms fresh strict
+evidence and cleanup for the reviewed revision. The JSON receipt includes
+the run state, expected and observed revisions under `evidence`, and
+`check_command_args` for CI. A completed verification receipt can also
+be passed directly to `drill check --verification-receipt`.
+
+To verify a new or edited schedule immediately, run its saved checks with
+
+```sh
+gregale postgres drill schedule run orders --wait --json
+```
+
+The run uses standard branch allowance and billing and preserves the next
+recurring slot. It requires a regular credential with `postgres:manage`.
+Automation can read `schedule_revision` from status and pass it as
+`--schedule-revision UUID`. If the API response is lost, JSON output includes
+the attempted `request_id`, the expected `run_id`, and
+`resume_command_args`. Retry with the same request ID to recover the same
+run. With `--wait`, the command exits 0 after the check passes and cleanup
+finishes.
+
 Read status with `postgres:read`. JSON includes `next_due_at`,
 `last_run_id` for the latest scheduled attempt, and `last_success` for the
 latest passing check on the current source from either a manual or
 scheduled drill. Use `restore-drill-status` with that run ID to inspect its
 result, or keep using `restore-drill-check` to gate CI.
+
+### Plan an app recovery rehearsal
+
+Start with a bound database and app. For the first rehearsal, supply a GET
+path that reads from the database and a file containing the expected response
+body.
+
+```sh
+gregale postgres rehearsal plan orders --app checkout \
+  --point-in-time latest --path /internal/recovery-proof \
+  --expect-body-file testdata/recovery-proof.json --json > rehearsal.json
+```
+
+`--expect-body-file` hashes the file locally and saves only the SHA-256 in the
+plan. Use a regular UTF-8 file up to 4096 bytes, the hosted response check's
+body limit. The digest includes every byte, including a trailing newline.
+Provide `--expect-sha256` instead when you already have the digest.
+
+`latest` uses the rehearsal restore preflight and records an exact
+timestamp in `point_in_time`. When the provider cannot confirm historical
+coverage, the plan evaluates a candidate against the configured retention
+window. The isolated restore tests whether history is available at that
+point. Supply an exact RFC3339 timestamp to review a particular point.
+
+For repeat rehearsals, `--probe-from last-passing` selects the last completed
+passing HTTP check for the same app, bound database and environment.
+
+```sh
+gregale postgres rehearsal plan orders --app checkout --env staging \
+  --point-in-time latest --probe-from last-passing --json > rehearsal.json
+```
+
+`--probe-from` also accepts a specific rehearsal UUID. It supplies the saved GET
+path and expected body hash. Choose one source for the probe. The plan
+records the resolved UUID in `probe_source_run_id` and reviews the current
+release, binding and restore point. The saved probe can come from an older
+passing run when a newer attempt failed or is still running. A recreated
+environment needs its own passing rehearsal. If no reusable probe is available,
+`rehearsal_probe_missing` returns `probe_setup` with the CLI flags and MCP
+fields for a first probe. A plan without probe inputs returns the same hint
+under `http_check_required`.
+Review the new plan before approving a hosted run.
+
+Use `--env staging` or the app's named environment to pin its project and
+environment IDs in the plan. For a company database, select its organization
+with `gregale --org` when planning. The plan checks a single serving
+deployment, one runtime PostgreSQL binding,
+and the database's restore eligibility and branch capacity. A release-only migration
+binding can coexist with the runtime binding. If the release or binding changes
+while planning, request a fresh plan.
+
+The command reads metadata and returns two verdicts. The JSON `status`
+describes the release, binding and restore-point preflight. After those checks
+pass, `admission` reports whether the hosted runner can accept the proposed
+workload. It includes `status`, `code`, `detail` and `next_action`.
+Use `execution_status: requires_approval` to identify a plan ready for operator
+review. Follow the reason and next action when admission is `blocked` or
+`unknown`.
+
+The plan reports observed branch and developer environment capacity when
+available. A ready admission includes the runtime configuration fingerprint
+of the serving release. Submission rechecks that fingerprint and reserves
+resources against the current limits. Save the plan as `rehearsal.json`, review
+its inputs and verdicts, then approve the run. Regenerate older plans to start
+a new rehearsal with a reviewed fingerprint.
+
+```sh
+gregale postgres rehearsal run --plan rehearsal.json --yes \
+  --run-id "$RUN_ID" --wait --timeout 25m --json
+```
+
+The hosted runner supports personal workspace apps in the default scope or
+a named project environment. Choose one retained HTTP workload and one native
+PostgreSQL runtime binding. The release must start without a migration command
+or other workloads. GitOps-managed releases need separate qualification. The
+isolated app uses the restored copy's read-only credential. The copy uses
+standard branch capacity and metering. The app receives one private GET
+check and the receipt records its status, body hash match, elapsed time and
+cleanup. A failed HTTP check still triggers cleanup.
+
+Supply a lowercase UUID for `RUN_ID` that CI can reuse on retries. Gregale
+generates one if you omit `--run-id`. The wait budget begins after submission
+and defaults to 25 minutes. `run --wait` and `status --wait` exit `0` for a
+passing HTTP check with completed cleanup, `2` for a failed or interrupted
+check or a changed named source after cleanup, and `3` when the wait deadline
+expires.
+
+JSON includes the latest confirmed receipt and sets `wait_status` to
+`complete` or `timed_out`. If a status read fails after submission,
+`run --wait` keeps that receipt with `wait_status: incomplete`. Use the
+returned ID to resume tracking the same run.
+
+```sh
+gregale postgres rehearsal status "$RUN_ID" --app checkout --wait --timeout 25m --json
+```
+
+If the API reply leaves submission unconfirmed, `run --json` returns the
+attempted ID with `wait_status: submission_unconfirmed` and
+`next_action: retry_submission`. This includes IDs generated by the CLI.
+Repeat the original submission with the same plan and `--run-id`.
+
+Named receipts include `project_id`, `environment_id` and `source_status`.
+A changed or recreated environment keeps its original receipt and reports
+what changed. Use `failure_phase`, `source_code` and `next_action` to decide
+what to do next. Ask your platform operator if hosted rehearsals are
+available in your workspace.
+
+### Verify the rehearsal probe on the live deployment
+
+```sh
+gregale postgres rehearsal probe verify --plan rehearsal.json --json
+```
+
+This optional check sends one owner-authorized GET to the deployment and
+environment pinned in the saved plan. It requires deploy access and can wake
+the app and execute the handler. The result reports the HTTP status and exact
+body hash match without including the response body. It uses no restore branch
+capacity and saves no rehearsal receipt.
+
+The result describes the live deployment. Its response can differ from what the
+app should return at the selected restore point. Use the isolated rehearsal to
+verify recovery. The live check exits `0` for a match, `2` for a hash mismatch,
+non-2xx status or truncated body, and `5` when the reviewed deployment changes.
+Other request failures use the standard CLI error codes.
+
+### Check app recovery evidence
+
+```sh
+gregale postgres rehearsal check orders --app checkout --env staging --max-age 24h --json
+```
+
+Use this read-only check in CI to qualify the app's newest rehearsal against
+the current environment identity, serving release, configuration and database
+binding. It passes when the HTTP check succeeded within the requested age and
+cleanup completed. A newer failed, pending or stale attempt blocks the gate.
+The command exits zero for a pass and nonzero for all other verdicts.
+
+JSON includes the newest attempt, the last completed passing receipt when
+available, and a reason code and next action. A passing verdict contains
+`evidence_run_id` and `evidence_age_seconds`. An older passing receipt remains
+visible through `last_success` while a newer attempt needs attention. To use a
+receipt for an exact restore point, pass its ID to the restore-switch preview.
 
 ### Review recovery across databases
 
@@ -1049,6 +1371,16 @@ needed, `action` contains a stable code, the database ID, a run ID when the
 action concerns a particular drill, and `command_args` for a read-only
 follow-up. A successful read exits 0, including when action is needed.
 
+When the alert policy requires scheduled row checks, the per-database and
+fleet verdicts use `scheduled_evidence` from the current schedule revision
+and data identity. Its age limit is the smaller of `--max-age` and the alert
+policy's age limit. The general drill receipt remains available in `evidence`.
+The CLI shows the qualifying run and any failed check names. While a revision
+awaits its first result, `scheduled_grace_until` shows when the missing-evidence
+alert grace period ends. Missing proof still needs attention during that
+period. When now is a suitable time to try again, `scheduled_evidence.run_now_command_args`
+contains a revision-pinned command for an operator with `postgres:manage`.
+
 With native PostgreSQL operations enabled, databases with a portable backup
 schedule or retained verification history include `portable_backup`. The
 recovery inbox and CLI show the delivery and verification state. Use the
@@ -1064,9 +1396,26 @@ enabled, `verification_pending` shows the latest delivery is queued before it
 has a run ID. `verification_blocker` explains why it is waiting. The recovery summary
 counts and `--max-age` apply to restore drill evidence.
 
+Add `--app` to include rehearsal evidence for one bound app and environment.
+
+```sh
+gregale postgres recovery status orders --app checkout --env staging --rehearsal-max-age 24h --json
+```
+
+The `database` verdict covers the restore drill, and `app_rehearsal` covers
+the HTTP check, cleanup and current app source. A database can pass while
+the app rehearsal is stale, failed or missing. Use `rehearsal_action.command_args`
+to inspect the latest receipt or recheck the verdict. When the rehearsal
+is stale and a completed passing receipt is available in this environment,
+`rehearsal_plan_action.command_args` prepares a fresh plan using its probe.
+The rehearsal age defaults to 24 hours. `--max-age` controls the restore drill age separately.
+Omitting `--env` uses the linked environment or the default scope. Use
+`postgres rehearsal check` for a CI exit code based on the rehearsal verdict.
+
 Agents can read the same brief for a bound database in a consented app and
 environment with
-[`gregale_get_postgres_recovery_status`](mcp.md#query-postgresql).
+[`gregale_get_postgres_recovery_status`](mcp.md#query-postgresql). Supply
+`rehearsal_max_age` to include the app rehearsal.
 
 ### Get recovery alert email
 
@@ -1091,6 +1440,29 @@ Disabling monitoring records that reason on open alerts. Alert history
 shows up to ten entries per database and keeps resolved entries for
 30 days. Setting or disabling alerts requires `postgres:manage`.
 Reading alert history requires `postgres:read`.
+
+#### Alert on scheduled row checks
+
+Set up a drill schedule with row checks, then require evidence from that
+schedule in recovery alerts.
+
+```sh
+gregale postgres recovery alerts set orders --max-age 48h --blocked-for 30m --require-scheduled-checks
+gregale postgres recovery alerts status orders --json
+```
+
+The policy uses the same evidence as `postgres drill check --require-scheduled-checks`.
+A failing scheduled drill opens an alert. A passing scheduled drill on
+the current revision clears failure and stale-evidence alerts. You can
+start a new scheduled drill immediately with `postgres drill schedule run`.
+Passing manual drills leave these alerts open.
+
+Gregale gives each new schedule revision a full `--max-age` window to
+produce its first result before alerting on missing evidence. A failed
+check can alert during that window. Status and email include the revision
+and failed check names when available. Use `scheduled_action.command_args`
+in JSON output for the exact follow-up command. Use
+`--require-scheduled-checks=false` to return to general drill evidence.
 
 #### Alert on portable backup verification
 
@@ -1136,6 +1508,210 @@ and `restore_drill_evidence_unavailable`. Blocked verdicts exit 1.
 A successful SQL check can pass while copy cleanup is pending. The gate
 uses the server clock and recorded metadata, and leaves the database idle.
 
+When a release requires proof of specific data, use the scheduled row
+evidence gate.
+
+```sh
+gregale postgres drill check orders --max-age 48h --require-scheduled-checks --json
+```
+
+The latest scheduled attempt for the current configuration and source
+data must have passed all configured row checks within the age limit.
+A schedule edit requires a fresh scheduled attempt. A manual drill
+has no effect on this gate. JSON includes the matched `schedule_revision`,
+when configured, and the latest scheduled attempt with its row verdicts.
+When the current revision lacks evidence, `run_now_command_args` gives an
+operator the revision-pinned command to start a qualifying run immediately.
+
+To require evidence for the revision reviewed by your release, add
+`--schedule-revision` alongside `--require-scheduled-checks`. The gate
+evaluates the same evidence read and reports `expected_schedule_revision`
+and `observed_schedule_revision`. A different revision, or a missing
+schedule with row checks, blocks the gate with
+`restore_drill_schedule_revision_changed`. An unreadable revision retains
+the evidence unavailable verdict.
+
+```sh
+gregale postgres drill check orders --max-age 48h --require-scheduled-checks \
+  --schedule-revision "$REVIEWED_REVISION" --json
+```
+
+To pass the reviewed revision into CI, save a passing receipt with
+`drill schedule verify --receipt-out` and use it directly.
+
+```sh
+gregale postgres drill check "$DATABASE_ID" --max-age 48h \
+  --verification-receipt ./orders-verification.json --json
+```
+
+Select the same database and organization used to verify the schedule.
+The receipt supplies the reviewed revision and enables scheduled row
+checks. The CI job supplies its own `--max-age`, and the verdict uses
+live evidence at that freshness limit. With `--json`, a live verdict goes to
+stdout. An invalid receipt or target mismatch exits with code 1 and writes a
+JSON problem to stderr with code `restore_drill_verification_receipt_invalid`
+or `restore_drill_verification_receipt_target_mismatch`.
+
+Use the [PostgreSQL restore drill check Action](../.github/actions/postgres-restore-drill-check/README.md)
+to require a passing verdict before deployment. The
+[example workflow](../examples/postgres-restore-drill-gate/github-actions.yml)
+downloads the receipt from a verification job in the same trusted release
+workflow run, checks it with a `postgres:read` credential, and saves the
+JSON report even when the check blocks the release.
+
+For a production acceptance check, use a disposable database with a known
+fixture table. Run one manual drill and wait for cleanup, then set a schedule
+and verify the first scheduled run through the same check and drill history.
+Record the run IDs, SQL check times, and confirmed cleanup. Disable the
+trial schedule after it admits a run if ongoing checks are outside the test.
+
+#### Check every database required by a release
+
+List the database UUIDs, reviewed receipts, and freshness limits in a
+version 1 JSON policy.
+
+```json
+{
+  "schema_version": 1,
+  "databases": [
+    {
+      "database_id": "51942b2f-7d08-4d07-ac6e-b973fe20dfae",
+      "verification_receipt": "receipts/orders.json",
+      "max_age": "24h"
+    },
+    {
+      "database_id": "49121775-3a37-445a-9558-63484f0c9852",
+      "verification_receipt": "receipts/reporting.json",
+      "max_age": "72h"
+    }
+  ]
+}
+```
+
+```sh
+gregale --org commerce postgres drill check --policy ./recovery-gate.json --json
+```
+
+Use one organization or personal context for all 1 to 32 databases. Each UUID
+must be unique. Relative receipt paths start at the policy file's directory.
+Each database uses the reviewed revision from its own receipt and the age
+limit from the policy. The check reads live evidence in parallel and reports
+each result in policy order.
+
+CI gets exit 0 only when every database passes. Blocked policies exit 1
+with a JSON verdict on stdout. The `databases` array gives every target's
+`status`, `code`, known revisions and evidence age, and a read-only
+`follow_up_command_args` for failures. A malformed policy fails before any
+live reads and writes a `restore_drill_policy_invalid` JSON problem to stderr.
+Supply the same file as the [Action's `policy` input](../.github/actions/postgres-restore-drill-check/README.md#gate-several-databases).
+
+#### Draft a policy from a project environment
+
+```sh
+gregale --org commerce postgres drill policy plan \
+  --project shop --env production --max-age 48h --json > restore-drill-plan.json
+jq -e '.policy' restore-drill-plan.json > recovery-gate.json
+```
+
+The planner reads the destination's PostgreSQL binding snapshot, including
+bindings prepared for workloads in that environment. It reports a shared
+database once and lists every binding. Review the draft `policy` and change
+individual freshness limits where needed.
+
+Each database row shows the schedule revision and row check names when
+available. A ready row includes `verify_command_args` with an exact revision
+and a suggested receipt filename. Run verification from the policy file's
+directory. Verification may start a billed drill when fresh proof is needed.
+When a schedule is disabled, lacks row checks, or cannot be read, the
+planner exits 1 and identifies the affected database. Incomplete inventory
+or an environment with no applicable databases yields no draft policy.
+
+Add `--pin-bindings` to the planner to have CI check the reviewed
+environment identity and binding snapshot before checking receipts and again
+before returning a passing verdict.
+The policy's `scope` carries that review to the CLI and GitHub Action.
+A changed database list or rebound database blocks the gate. Rerun the
+planner and review the new scope before updating the policy.
+
+#### Generate receipts for a reviewed policy
+
+Preview the work and check the admission budget with a `postgres:read`
+credential before generating receipts. A binding-pinned policy also needs
+`project_environments:read` or `apps:read` on the reviewed destination.
+
+```sh
+gregale --org commerce postgres drill policy verify \
+  --plan restore-drill-plan.json --policy recovery-gate.json \
+  --max-new-drills 2 --dry-run --json
+```
+
+Preflight reads the reviewed binding pin, saved checkpoints, and current
+scheduled evidence. It submits zero admissions and writes zero receipts.
+Each database gets a decision and a read-only follow-up command.
+
+| Decision | Meaning |
+| --- | --- |
+| `reuse` | Fresh passing evidence already has confirmed cleanup. |
+| `wait` | An existing run or its cleanup is in progress. |
+| `start` | Current evidence calls for a new drill. |
+| `replay` | Verification would replay an unresolved saved request. |
+| `review` | A schedule, reviewed input, or saved result needs attention. |
+| `unavailable` | A live evidence or run lookup could not be confirmed. |
+
+`admissions_needed` counts projected starts and replays. Each of those
+rows includes `within_admission_limit` in policy order. A ready preview
+exits 0. Known blockers and a projected demand above the cap exit 1.
+The estimate reflects current evidence. A run can finish or expire before
+verification, and admission checks capacity and credentials when submitted.
+
+Run verification to generate receipts for the live gate.
+
+```sh
+gregale --org commerce postgres drill policy verify \
+  --plan restore-drill-plan.json --policy recovery-gate.json \
+  --max-new-drills 2 --json
+```
+
+The plan supplies each reviewed schedule revision. The policy supplies the
+freshness limits and the receipt paths, relative to the policy file. Use
+the same database list and binding pin in both files.
+
+The command verifies databases in policy order, reuses fresh evidence, and
+joins available runs. When evidence needs a new drill, admission requires
+a credential with `postgres:manage` and uses the normal branch allowance
+and billing. `--max-new-drills` limits admission requests for the
+invocation, including replays of unresolved starts. Set it to `0` to use
+existing evidence and wait for visible runs without submitting an admission
+request.
+
+Use `--concurrency 2` to start the next verification while another database
+is waiting for its drill or cleanup. The default is 1 and the maximum is 8.
+Initial decisions and the final report follow policy order. All workers
+share one admission cap, including requests replayed from saved checkpoints.
+Choose a limit that fits the available branch capacity.
+
+Rerun the same command after an interruption. It uses the saved request or
+run IDs to resume each verification. JSON includes a result for every
+database with its receipt path, status, and run identity when available.
+Exit 0 means every receipt is ready. Pass the same policy to
+`postgres drill check --policy` or to the GitHub Action to check live
+release readiness.
+
+CI can supply `--request-key` with a 64-character lowercase SHA-256 key
+unique to the workflow run and its reviewed inputs. Use the same key on
+the original invocation and on retries. When receipt files are lost,
+`--recover --request-key "$REQUEST_KEY"` looks up the matching runs
+with zero admissions, waits for cleanup, and recreates passing receipts.
+Recovery requires `postgres:read` and reports missing runs separately
+from unavailable reads.
+
+Use the [restore drill verification Action](../.github/actions/postgres-restore-drill-verify/README.md)
+to generate receipts in GitHub Actions. The
+[verify-and-check workflow](../examples/postgres-restore-drill-gate/verify-and-check.yml)
+publishes the policy and passing receipts for the gate. Retry a failed
+verification job in the same workflow run to resume from its checkpoints
+or recover drills when the checkpoint download is unavailable.
+
 A restored copy counts toward your plan's database limit, but one restore may
 go one database past it for 7 days (`restore_slot_until`). A source you
 delete while a copy of it exists is kept until the copy is gone. See
@@ -1147,6 +1723,55 @@ delete while a copy of it exists is kept until the copy is gone. See
 without changing its code. Use it when bad data, not bad code, is the
 problem.
 
+Preview the exact switch first:
+
+```sh
+gregale postgres restore orders --name orders-0900 --point-in-time 2026-10-30T09:00:00Z --switch my-api --env production --dry-run --json
+```
+
+The preview reads the serving release, binding keys that would move, database
+capacity, restore evidence, and any blocker. It counts the other apps that stay
+on the source and includes names for apps the caller can read. It leaves the database and traffic unchanged. A `ready`
+verdict means admission checks passed and the provider reports bounds that
+contain the selected point. An `unknown` verdict can include a plan hash
+when a reported retention policy allows a reviewed attempt. The restore
+itself must still verify that the point is recoverable.
+
+To preview a switch at the exact point recorded in a rehearsal, supply the
+run ID and choose a name for the restored database.
+
+```sh
+gregale postgres rehearsal switch plan "$RUN_ID" --app checkout \
+  --env staging --name orders-recovered --json > switch.json
+```
+
+Gregale reads the source database and restore point from the receipt and
+checks the selected environment lifetime. The existing switch preview
+rechecks the release artifact, configuration, source, runtime binding, HTTP
+verdict and cleanup. Its `rehearsal` field reports whether the evidence
+matches and what to do when it cannot support the review. A successful
+preview read exits zero. A preview with a review hash includes versioned
+`saved_plan` metadata. Review the target, restore point, affected bindings,
+downtime, and post-restore writes in that file before approval.
+
+```sh
+gregale postgres restore --plan switch.json --yes --json
+```
+
+Apply uses the saved app, serving release, environment, source database,
+restore point, target name, and rehearsal. Select the same API endpoint and
+organization you used to preview. A different selection returns
+`restore_switch_plan_context_mismatch`. The preview needs `apps:read` and
+`postgres:read`. Starting the switch requires the existing deploy and
+Postgres management permissions. Add `--no-wait` to return the switch receipt
+as soon as Gregale accepts the request.
+
+Review hashes expire after 10 minutes. Handle
+`restore_switch_plan_expired` and `restore_switch_plan_changed` by generating
+and reviewing a fresh preview. Gregale also checks the reviewed release and
+bindings before fencing traffic. The scalar form with `--plan-hash` and
+`--rehearsal-run` remains available for an existing workflow.
+
 ```sh
 gregale postgres restore orders --name orders-0900 --point-in-time 2026-10-30T09:00:00Z --switch my-api
 ```
@@ -1155,6 +1780,102 @@ The app stops serving for about a minute plus a cold start, and the original
 database keeps every write. The steps, time limits and how to cancel are in
 [Undo bad data: restore and switch an app](postgres-restore-and-switch.md).
 The API is `POST /v1/apps/{slug}/database-switches`.
+
+### Verify the application after a restore switch
+
+Use the switch ID from the apply receipt. Gregale looks up the saved rehearsal,
+confirms the serving deployment and its restored binding, and runs the
+rehearsal's deployment-specific GET with the original expected response digest.
+
+```sh
+gregale postgres switch verify "$SWITCH_ID" --app checkout --json
+```
+
+The probe requires deploy access and `postgres:read`. It can wake the app and
+execute the handler. The receipt includes the HTTP status and digest verdict.
+Gregale rechecks the environment, release configuration, and restored binding
+after the request so a target change returns a stale verdict.
+
+Use `switch_phase` for cutover progress and `verification.status` for the
+application check. The command exits `0` for a match, `2` for a failed probe,
+`5` for a stale target, and `3` when the switch is pending or verification is
+unavailable. Read `verification.code` and `verification.next_action` to
+decide how to follow up. A switch recorded with a rehearsal reference can be
+verified while the rehearsal is retained.
+
+To go from cutover to verification in one command, add `--wait`.
+
+```sh
+gregale postgres switch verify "$SWITCH_ID" --app checkout --wait --timeout 20m --json
+```
+
+The wait reads the switch status until it completes. It defaults to one hour
+and polls every two seconds. Use `--poll-interval` to adjust the delay.
+Verification runs once after a completed switch. A failed or cancelled switch
+or an elapsed wait exits 3 without sending a probe. Ctrl-C ends the local wait
+with exit 130. An interrupted wait includes `switch_id`, `switch_phase` if
+observed, a `verification.code`, and a `resume_command` for reading status.
+
+If the verification reply cannot be confirmed, read the saved receipts before
+retrying. The interruption receipt reports
+`restore_switch_verification_outcome_unknown` and the `previous_attempt_id`
+when the wait observed one. This lets another session distinguish that earlier
+receipt from a newly recorded attempt.
+
+### Read the verification receipts for a restore switch
+
+Use the app and switch ID from the restore receipt to pick up verification
+from another terminal or a CI job.
+
+```sh
+gregale postgres switch status "$SWITCH_ID" --app checkout --json
+```
+
+`switch.phase` shows current cutover progress. `latest_attempt` shows the
+most recent recorded verification, and `last_pass` preserves the most recent
+passing receipt across later failures. Each receipt includes an `attempt_id`,
+`attempted_at`, and the verdict and follow-up from that attempt.
+
+Status requires app read access and `postgres:read`. It reads stored evidence
+from the control plane and exits zero when the read succeeds. Use
+`latest_attempt.verification.status` to evaluate the stored verdict.
+
+Agents can read the same receipts and a structured next action with
+[`gregale_get_postgres_restore_switch_status`](mcp.md#query-postgresql).
+
+### Check restore-switch verification in CI
+
+```sh
+gregale postgres switch check "$SWITCH_ID" --app checkout --max-age 30m --json
+```
+
+Use a credential with app read access and `postgres:read`. Gregale evaluates
+the completed switch and its latest verification against the control-plane
+clock. The check passes when the latest probe passed within the requested age
+for the recorded deployment and restored database. A later failure blocks the
+gate and the previous pass remains available in `last_pass`.
+
+The command exits 0 for a pass and 1 for a blocked verdict. JSON includes
+`check.passed`, `check.code`, `check.next_action`, and
+`check.evidence_age_seconds` when a probe completion time is available. Both
+verification receipts remain visible when present. The check reads stored
+evidence without waking the app. MCP clients can pass `max_age` to
+`gregale_get_postgres_restore_switch_status` for the same verdict.
+
+Add `--require-current` when CI needs to confirm that the verified release still
+serves in the rehearsed environment and its application binding still points to
+the restored database.
+
+```sh
+gregale postgres switch check "$SWITCH_ID" --app checkout --max-age 30m --require-current --json
+```
+
+The current-target gate uses control-plane metadata and the retained rehearsal.
+A changed release, environment, or binding blocks the gate and preserves the
+passing receipt. Missing rehearsal or target evidence also blocks it. Read
+`check.current_target` for `matched`, `changed`, `unavailable`, or
+`not_checked` when the freshness gate already blocks. MCP clients can set
+`require_current: true` with `max_age`.
 
 ### Recovery objectives
 

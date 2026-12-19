@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -27,6 +28,7 @@ func scalingRequest(p *releasePlan) (api.ApplyAppScalingRequest, error) {
 	req.ExpectedRevision, req.RequestID = &revision, scalingRequestID(p)
 	req.ExpectedEnvironmentID = p.EnvironmentID
 	req.ExpectedAppID = p.AppID
+	req.ExpectedCurrentDeploymentID = p.ExpectedCurrentID
 	return req, nil
 }
 
@@ -51,6 +53,24 @@ func validScalingReceipt(p *releasePlan, receipt api.AppScalingReceipt) bool {
 	return receipt.AppID == p.AppID && receipt.Scope == p.Scope && receipt.EnvironmentID == p.EnvironmentID && receipt.RequestID == req.RequestID && receipt.PreviousRevision == *req.ExpectedRevision && receipt.Revision >= receipt.PreviousRevision && (p.Scope != "default" || receipt.Revision > receipt.PreviousRevision) && receipt.Settings == expected && !receipt.CommittedAt.IsZero()
 }
 
+// Incident-driven plans are tied to one deployment. Manual scaling has
+// no incident baseline and retains its normal native revision checks.
+func (m *management) checkScaleDeployment(ctx context.Context, p *releasePlan) error {
+	if p.ExpectedCurrentID == "" {
+		return nil
+	}
+	h, err := m.scopedHealth(ctx, appArgs{App: p.App, Project: p.Project, Environment: namedScope(p.Scope)})
+	if err != nil {
+		return err
+	}
+	if h.AppID != p.AppID || h.Scope != p.Scope || h.EnvironmentID != p.EnvironmentID ||
+		(p.EnvironmentID != "" && h.ProjectID != p.ProjectID) || !h.Current(time.Now()) ||
+		len(h.ServingDeploymentIDs) != 1 || h.ServingDeploymentIDs[0] != p.ExpectedCurrentID {
+		return invalid("plan_stale", "cannot confirm the incident's serving deployment. Capture the incident again before reviewing scaling")
+	}
+	return nil
+}
+
 func (m *management) applyNativeScaling(ctx context.Context, p *releasePlan, retry bool) (any, error) {
 	req, err := scalingRequest(p)
 	if err != nil {
@@ -69,7 +89,19 @@ func (m *management) applyNativeScaling(ctx context.Context, p *releasePlan, ret
 			return nil, err
 		}
 	}
+	// A receipt remains recoverable after a rollout. Every fresh write
+	// attempt, including the first, revalidates the incident deployment
+	// here; the native check below is atomic but an older API lacks it.
+	if err := m.checkScaleDeployment(ctx, p); err != nil {
+		return nil, err
+	}
 	receipt, err := m.client.ApplyAppScaling(ctx, p.App, p.Scope, req)
+	if err != nil && req.ExpectedCurrentDeploymentID != "" && olderScalingAPI(err) {
+		// An N-1 apid rejects the unknown field before committing anything.
+		// The client-side check above already confirmed the deployment.
+		req.ExpectedCurrentDeploymentID = ""
+		receipt, err = m.client.ApplyAppScaling(ctx, p.App, p.Scope, req)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +143,16 @@ func (m *management) verifyScaling(ctx context.Context, t verificationTarget, v 
 	return v, nil
 }
 
+// olderScalingAPI matches the decode refusal an apid without
+// expected_current_deployment_id returns: its strict decoder rejects the
+// unknown field with this generic validation problem and commits nothing.
+func olderScalingAPI(err error) bool {
+	var native *api.APIError
+	return errors.As(err, &native) && native.Problem.Status == http.StatusBadRequest &&
+		native.Problem.Code == api.CodeValidation && native.Problem.Detail == "invalid scaling request"
+}
+
 func knownScalingRefusal(err error) bool {
 	var native *api.APIError
-	return errors.As(err, &native) && native.Problem.Status == http.StatusConflict && (native.Problem.Code == "scaling_revision_conflict" || native.Problem.Code == "scaling_request_conflict")
+	return errors.As(err, &native) && native.Problem.Status == http.StatusConflict && (native.Problem.Code == "scaling_revision_conflict" || native.Problem.Code == "scaling_request_conflict" || native.Problem.Code == api.CodeTrafficServingChanged)
 }

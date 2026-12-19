@@ -145,3 +145,52 @@ func sandboxSpend(t *testing.T, pool *pgxpool.Pool, keyID string) int64 {
 	}
 	return spent
 }
+
+// An operator closes every session of an account: queued ones close at once,
+// live and paused ones are asked to close with the operator reason, and the
+// paused one ends with it on the next sweep.
+func TestCloseAccountSandboxes(t *testing.T) {
+	pool, s := agentdFixture(t)
+	ctx := context.Background()
+	live := admitSandbox(t, s, agents.SandboxAdmission{})
+	if claim, found, err := s.ClaimSandbox(ctx, "agentd", "tok", ttl, maxLive(5)); err != nil || !found || claim.ID != live.ID {
+		t.Fatalf("claim = %+v, %v, %v", claim, found, err)
+	}
+	if err := s.MarkSandboxReady(ctx, live.ID, "tok", "node-a", "vm"); err != nil {
+		t.Fatal(err)
+	}
+	queued := admitSandbox(t, s, agents.SandboxAdmission{})
+	paused := admitSandbox(t, s, agents.SandboxAdmission{})
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_sessions SET state='paused', kind='persistent', paused_at=now() WHERE id=$1`, paused.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if refs, err := s.CloseAccountSandboxes(ctx, "not-a-uuid", agents.SandboxOutcomeOperatorClosed, "closed"); err != nil || len(refs) != 0 {
+		t.Fatalf("bad id = %+v, %v", refs, err)
+	}
+	refs, err := s.CloseAccountSandboxes(ctx, account, agents.SandboxOutcomeOperatorClosed, "an operator closed it")
+	if err != nil || len(refs) != 3 {
+		t.Fatalf("closed = %+v, %v; want all three sessions", refs, err)
+	}
+	for _, r := range refs {
+		if r.AccountID != account {
+			t.Fatalf("ref %+v is not the account's", r)
+		}
+	}
+	if got, _ := s.Sandbox(ctx, account, queued.ID); got.State != agents.SandboxClosed || got.OutcomeCode != agents.SandboxOutcomeOperatorClosed {
+		t.Fatalf("queued session = %s %q, want closed by the operator", got.State, got.OutcomeCode)
+	}
+	if lease, err := s.RenewSandbox(ctx, live.ID, "tok", ttl, time.Now()); err != nil || !lease.CloseRequested ||
+		lease.CloseCode != agents.SandboxOutcomeOperatorClosed {
+		t.Fatalf("renew = %+v, %v; want the close requested with the operator reason", lease, err)
+	}
+	if again, err := s.CloseAccountSandboxes(ctx, account, agents.SandboxOutcomeOperatorClosed, "again"); err != nil || len(again) != 0 {
+		t.Fatalf("second close = %+v, %v; want nothing left", again, err)
+	}
+	if _, _, _, err := s.ExpireSandboxLeases(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Sandbox(ctx, account, paused.ID); got.State != agents.SandboxClosed || got.OutcomeCode != agents.SandboxOutcomeOperatorClosed {
+		t.Fatalf("paused session = %s %q, want closed by the operator", got.State, got.OutcomeCode)
+	}
+}

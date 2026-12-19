@@ -20,6 +20,7 @@ trigger:
   type: manual
 code:
   run: order_followup
+  agent_session: true
   timeout: 90s
   retry:
     max_attempts: 4
@@ -41,7 +42,7 @@ code:
 	if err := json.Unmarshal(raw, &fromJSON); err != nil {
 		t.Fatal(err)
 	}
-	if fromJSON.Code == nil || *fromJSON.Code.Retry != *fromYAML.Code.Retry || fromJSON.Code.Timeout != fromYAML.Code.Timeout || len(fromJSON.Steps) != 0 {
+	if fromJSON.Code == nil || !fromJSON.Code.AgentSession || *fromJSON.Code.Retry != *fromYAML.Code.Retry || fromJSON.Code.Timeout != fromYAML.Code.Timeout || len(fromJSON.Steps) != 0 {
 		t.Fatalf("round trip = %+v", fromJSON.Code)
 	}
 	if err := json.Unmarshal([]byte(`{"run":"x","timout":"1s"}`), &api.WorkflowCodeSpec{}); err == nil {

@@ -34,7 +34,7 @@ type actionOutcomeArgs struct {
 }
 
 func registerActionOutcomes(s *mcp.Server, m *management) {
-	register(s, m, "gregale_get_action_outcome", "Read native acceptance with current consent, even after plan expiry. Follow observation for rollout and health.", m.getPhasedActionOutcome)
+	register(s, m, "gregale_get_action_outcome", "Check the native receipt by app slug and this connection's plan ID after a lost reply or expiry.", m.getPhasedActionOutcome)
 }
 
 func (m *management) getActionOutcome(ctx context.Context, args getActionArgs) (any, error) {

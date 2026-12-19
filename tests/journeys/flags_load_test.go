@@ -78,6 +78,7 @@ const (
 	// flagsLoadInstances is the app's instance ceiling for the run: a Scale
 	// app's most (api.PlanScale's MaxConcurrency); a smaller plan keeps its own.
 	flagsLoadInstances = 20
+	flagsLoadWarm      = 4
 	flagsLoadWorkers   = 64
 	flagsLoadReadFor   = 3 * time.Minute
 	// flagsLoadFreshness is how long after a change every instance must serve
@@ -131,14 +132,17 @@ type flagsLoadReads struct {
 }
 
 type flagsLoadIngest struct {
-	Batches      int64         `json:"batches"`
-	RatePerSec   float64       `json:"sent_per_second"`
-	Status       map[int]int64 `json:"status"`
-	Errors       int64         `json:"transport_errors"`
-	Accepted     int64         `json:"events_accepted"`
-	Dropped      int64         `json:"events_dropped"`
-	RetryAfter   int64         `json:"429_with_retry_after"`
-	AcceptedRate float64       `json:"accepted_batches_per_second"`
+	Batches    int64         `json:"batches"`
+	RatePerSec float64       `json:"sent_per_second"`
+	Status     map[int]int64 `json:"status"`
+	Errors     int64         `json:"transport_errors"`
+	Accepted   int64         `json:"events_accepted"`
+	Dropped    int64         `json:"events_dropped"`
+	RetryAfter int64         `json:"429_with_retry_after"`
+	// IngestLimited counts the 429s from the ingest key's own limit
+	// (api_rate_limited), as opposed to the per-IP auth-failure limiter.
+	IngestLimited int64   `json:"429_ingest_limit"`
+	AcceptedRate  float64 `json:"accepted_batches_per_second"`
 }
 
 type flagsLoadQuotaRun struct {
@@ -155,6 +159,11 @@ func (l *flagsLoad) scaleOut(t *testing.T) {
 	res := l.j.tg.run(t, time.Minute, "app", "scale", l.j.app, "--max-concurrency", strconv.Itoa(flagsLoadInstances))
 	if res.exit != 0 {
 		t.Logf("app scale --max-concurrency %d: %s (the plan's ceiling applies)", flagsLoadInstances, res.problem())
+	}
+	// One instance absorbs the read rate on its own (prod load run
+	// 2026-12-16: 43,318 reads, 1 instance), so keep several warm.
+	if res := l.j.tg.run(t, time.Minute, "app", "scale", l.j.app, "--min", strconv.Itoa(flagsLoadWarm)); res.exit != 0 {
+		t.Logf("app scale --min %d: %s (the plan's ceiling applies)", flagsLoadWarm, res.problem())
 	}
 }
 
@@ -321,6 +330,10 @@ func (l *flagsLoad) pace(name string, rate int, d time.Duration, last func(api.F
 				if r.header.Get("Retry-After") != "" {
 					out.RetryAfter++
 				}
+				var p api.Problem
+				if json.Unmarshal(r.body, &p) == nil && p.Code == api.CodeAPIRateLimited {
+					out.IngestLimited++
+				}
 			}
 		}()
 	}
@@ -358,6 +371,15 @@ func (l *flagsLoad) ingestAboveLimit(t *testing.T) {
 	}
 	if res.RetryAfter != res.Status[http.StatusTooManyRequests] {
 		t.Errorf("%d of %d 429 answers had Retry-After", res.RetryAfter, res.Status[http.StatusTooManyRequests])
+	}
+	// A valid key never answers 401, and every 429 is the key's own limit: a
+	// 401 trips the per-IP auth-failure limiter, whose 429s would hide the
+	// ingest limit (prod load run 2026-12-16).
+	if n := res.Status[http.StatusUnauthorized]; n > 0 {
+		t.Errorf("%d batches with a valid key answered 401", n)
+	}
+	if res.IngestLimited != res.Status[http.StatusTooManyRequests] {
+		t.Errorf("%d of %d 429 answers came from the ingest key's limit (api_rate_limited)", res.IngestLimited, res.Status[http.StatusTooManyRequests])
 	}
 	for code, n := range res.Status {
 		if code >= 500 {
@@ -429,7 +451,16 @@ func (l *flagsLoad) quotaDrops(t *testing.T) {
 			month = r.Month
 		}
 	}
-	probe := l.pace(flagsLoadEvent, 1, time.Second, keep)
+	// The phase before may leave the key's limiter, or the per-IP one,
+	// answering 429 for a while: wait it out before reading the quota.
+	var probe flagsLoadIngest
+	for deadline := time.Now().Add(90 * time.Second); ; {
+		probe = l.pace(flagsLoadEvent, 1, time.Second, keep)
+		if probe.Status[http.StatusOK] > 0 || probe.Status[http.StatusTooManyRequests] == 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Second)
+	}
 	if probe.Status[http.StatusOK] == 0 {
 		t.Fatalf("read the month's quota: %+v", probe)
 	}
