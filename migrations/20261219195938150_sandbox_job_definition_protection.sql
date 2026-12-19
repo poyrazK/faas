@@ -2,7 +2,7 @@
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE sandbox_job_definition_protections (
+CREATE TABLE IF NOT EXISTS sandbox_job_definition_protections (
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     name text NOT NULL,
     version uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -12,9 +12,9 @@ CREATE TABLE sandbox_job_definition_protections (
 
 -- Preserve the policy version used at publication. Older writers have
 -- no version and therefore cannot publish a protected name during rollout.
-ALTER TABLE sandbox_job_definitions ADD COLUMN protection_version uuid;
+ALTER TABLE sandbox_job_definitions ADD COLUMN IF NOT EXISTS protection_version uuid;
 -- +goose StatementBegin
-CREATE FUNCTION guard_sandbox_job_definition_protection() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION guard_sandbox_job_definition_protection() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.protection_version IS DISTINCT FROM (
         SELECT p.version FROM sandbox_job_definition_protections p
@@ -26,7 +26,7 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER sandbox_job_definition_protection_guard BEFORE INSERT ON sandbox_job_definitions
+CREATE OR REPLACE TRIGGER sandbox_job_definition_protection_guard BEFORE INSERT ON sandbox_job_definitions
 FOR EACH ROW EXECUTE FUNCTION guard_sandbox_job_definition_protection();
 
 -- +goose Down

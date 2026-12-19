@@ -3,7 +3,7 @@
 -- Workflow receipts outlive the source job. Only executed rows can seed reuse.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE sandbox_pipeline_reuse (
+CREATE TABLE IF NOT EXISTS sandbox_pipeline_reuse (
     event_name text PRIMARY KEY,
     receipt_id uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
     run_id uuid NOT NULL REFERENCES sandbox_pipeline_plans(run_id) ON DELETE CASCADE,
@@ -20,9 +20,9 @@ CREATE TABLE sandbox_pipeline_reuse (
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (run_id, generation, step_name)
 );
-CREATE INDEX sandbox_pipeline_reuse_lookup_idx ON sandbox_pipeline_reuse
+CREATE INDEX IF NOT EXISTS sandbox_pipeline_reuse_lookup_idx ON sandbox_pipeline_reuse
     (account_id,app_id,fingerprint,created_at DESC) WHERE mode='executed';
-CREATE INDEX sandbox_pipeline_reuse_followers_idx ON sandbox_pipeline_reuse
+CREATE INDEX IF NOT EXISTS sandbox_pipeline_reuse_followers_idx ON sandbox_pipeline_reuse
     (account_id,job_id) WHERE mode='joined' AND NOT delivered;
 
 -- +goose Down

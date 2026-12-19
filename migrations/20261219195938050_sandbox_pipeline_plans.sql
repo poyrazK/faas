@@ -3,7 +3,7 @@
 -- A run keeps its resolved inputs through handoffs and manual resumes.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE sandbox_pipeline_plans (
+CREATE TABLE IF NOT EXISTS sandbox_pipeline_plans (
     run_id uuid PRIMARY KEY REFERENCES workflow_runs(id) ON DELETE CASCADE,
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
@@ -11,7 +11,7 @@ CREATE TABLE sandbox_pipeline_plans (
     plan jsonb NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX sandbox_pipeline_plans_history_idx ON sandbox_pipeline_plans (account_id, app_id, workflow_name, created_at DESC);
+CREATE INDEX IF NOT EXISTS sandbox_pipeline_plans_history_idx ON sandbox_pipeline_plans (account_id, app_id, workflow_name, created_at DESC);
 
 -- +goose Down
 DROP TABLE IF EXISTS sandbox_pipeline_plans;

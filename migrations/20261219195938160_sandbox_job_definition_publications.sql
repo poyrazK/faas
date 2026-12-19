@@ -4,7 +4,7 @@
 SET LOCAL lock_timeout = '5s';
 -- The immutable revision supplies its predecessor and rollback source.
 -- Older writers leave the publication details unknown during rollout.
-CREATE TABLE sandbox_job_definition_publications (
+CREATE TABLE IF NOT EXISTS sandbox_job_definition_publications (
     account_id uuid NOT NULL,
     name text NOT NULL,
     revision integer NOT NULL,

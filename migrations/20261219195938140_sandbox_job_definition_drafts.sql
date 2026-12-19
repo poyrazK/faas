@@ -4,7 +4,7 @@
 SET LOCAL lock_timeout = '5s';
 -- Old readers still select the newest published revision. Keep staged
 -- plans out of that table until promotion commits.
-CREATE TABLE sandbox_job_definition_drafts (
+CREATE TABLE IF NOT EXISTS sandbox_job_definition_drafts (
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     name text NOT NULL CHECK (name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
     revision integer NOT NULL CHECK (revision > 1),
@@ -16,7 +16,7 @@ CREATE TABLE sandbox_job_definition_drafts (
 -- A pre-upgrade writer also holds the account lock, but does not know to
 -- skip reserved draft numbers. Never let it overwrite a pinned revision.
 -- +goose StatementBegin
-CREATE FUNCTION guard_sandbox_job_draft_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION guard_sandbox_job_draft_revision() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF EXISTS (SELECT 1 FROM sandbox_job_definition_drafts
                WHERE account_id = NEW.account_id AND name = NEW.name AND revision = NEW.revision) THEN
@@ -26,7 +26,7 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER sandbox_job_draft_revision_guard BEFORE INSERT ON sandbox_job_definitions
+CREATE OR REPLACE TRIGGER sandbox_job_draft_revision_guard BEFORE INSERT ON sandbox_job_definitions
 FOR EACH ROW EXECUTE FUNCTION guard_sandbox_job_draft_revision();
 
 -- +goose Down
