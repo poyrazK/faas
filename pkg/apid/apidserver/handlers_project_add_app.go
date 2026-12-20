@@ -35,6 +35,7 @@ func (s *server) addAppToProject(w http.ResponseWriter, r *http.Request, acct st
 	}
 	moved, err := adder.AddAppToProject(r.Context(), state.ProjectAppAddition{
 		AccountID: project.AccountID, OrgID: project.OrgID, ProjectID: project.ID, AppID: app.ID,
+		StopScopes: req.StopScopes, Principal: actorAccount(r, acct).ID,
 	})
 	if err != nil {
 		if problem := projectapps.Problem(err, app.Slug, project.Slug); problem != nil {
@@ -45,7 +46,7 @@ func (s *server) addAppToProject(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	s.audit.Emit(r.Context(), "project.app.added", &acct.ID, map[string]any{
-		"project_id": project.ID, "project": project.Slug, "app_id": moved.ID, "app": moved.Slug,
+		"project_id": project.ID, "project": project.Slug, "app_id": moved.ID, "app": moved.Slug, "stop_scopes": req.StopScopes,
 	})
 	writeJSON(w, http.StatusOK, s.appResponseWithContext(r.Context(), moved, acct.Plan))
 }

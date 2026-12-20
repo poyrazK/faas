@@ -148,8 +148,13 @@ policies on) from `faas_sandbox_egress_address_rules`;
 `FAAS_SANDBOX_EGRESS_IPV6` (IPv6 ranges in those rules, once the compute
 nodes have manifest `egress.tenant_ipv6`) from `faas_sandbox_egress_ipv6`; and
 `FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
-mode) from `faas_sandbox_network_update`
-(`group_vars/control_plane/sandbox_sessions.yml`). With browser sessions on,
+mode) from `faas_sandbox_network_update`; and `FAAS_SANDBOX_EGRESS_PROXIES`
+(customer egress proxies, needs web mode and the agent egress gateway on
+every agent-pool node) from `faas_sandbox_egress_proxies`
+(`group_vars/control_plane/sandbox_sessions.yml`). The converge removes the
+2026-12-20 hand drop-in (`zzz-sandbox-egress-proxies.conf`, which would
+override the rendered value) and restarts apid, so the variable alone decides
+whether proxies are on. With browser sessions on,
 `FAAS_SANDBOX_BROWSER_FORM_ACTIONS`, `FAAS_SANDBOX_BROWSER_REQUEST_RULES` and
 `FAAS_SANDBOX_BROWSER_EXTRACT` come from `faas_sandbox_browser_form_actions`,
 `faas_sandbox_browser_request_rules` and `faas_sandbox_browser_extract`; the

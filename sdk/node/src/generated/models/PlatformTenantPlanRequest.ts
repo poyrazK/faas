@@ -47,5 +47,9 @@ export type PlatformTenantPlanRequest = {
    * AI gateway markup the rate card an assignment creates bills (USD request plans only). On update, null clears it and a missing key keeps it.
    */
   ai_markup_basis_points?: number | null;
+  /**
+   * Offers the plan to tenants, who may pick it themselves; a higher rank is a bigger plan. Unique per account. A plan with a monthly fee or minimum needs prorate_monthly_fees. On update, null clears it and a missing key keeps it.
+   */
+  self_serve_rank?: number | null;
 };
 

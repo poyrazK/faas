@@ -555,6 +555,10 @@ case "${phase}" in
   storage-grants-only)
     [[ -x "${FAAS_E2E_MINIO_BIN:-}" ]] || die "storage-grants-only needs FAAS_E2E_MINIO_BIN (a minio server binary)"
     export FAAS_E2E_STORAGE_GRANTS=1
+    # The source test's Commit subtests write receipts, and the receipt-usage
+    # triggers address public.commit_receipt_usage. A per-test schema has no
+    # such table, so run on per-test databases cloned from a migrated template.
+    export FAAS_PGTEST_TEMPLATE_DATABASE=1
     ;;
   financial|financial-system)
     [[ -z "${FAAS_SKIP_PG_TESTS:-}" ]] || die "financial acceptance rejects FAAS_SKIP_PG_TESTS"

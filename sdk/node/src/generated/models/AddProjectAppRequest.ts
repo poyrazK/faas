@@ -10,5 +10,9 @@ export type AddProjectAppRequest = {
    * Slug of the standalone app.
    */
   app: string;
+  /**
+   * Stop serving the app's non-production scopes in the same step instead of refusing the move. Their settings stay.
+   */
+  stop_scopes?: boolean;
 };
 
