@@ -12,10 +12,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/wsync"
 )
@@ -423,5 +425,22 @@ func TestSandboxSyncChunkStoreState(t *testing.T) {
 	}
 	if !sawApp || !sawNotes {
 		t.Fatalf("the archive lost app/a.txt (%v) or the user's %snotes (%v)", sawApp, wsync.StagingPrefix, sawNotes)
+	}
+}
+
+// TestWorkspaceTrackingSkipsSyncState: a workspace diff does not report the
+// sync's chunk store or staging directories, only workspace content.
+func TestWorkspaceTrackingSkipsSyncState(t *testing.T) {
+	f := newSandboxFixture(t)
+	writeSearchFile(t, f, "app/a.txt", "a")
+	base := captureWorkspace(t, f, api.SandboxWorkspaceBaselineRequest{Path: "."})
+	staging := wsync.StagingPrefix + "0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e"
+	for _, name := range []string{wsync.ChunkStoreDir + "/abc", "app/" + staging + "/0", "app/new.txt", "app/" + wsync.StagingPrefix + "notes/n"} {
+		writeSearchFile(t, f, name, "x")
+	}
+	page := compareWorkspace(t, f, trackingDiff(base.BaselineID, false))
+	added := slices.Sorted(slices.Values(page.Added))
+	if want := []string{"app/" + wsync.StagingPrefix + "notes/n", "app/new.txt"}; !slices.Equal(added, want) {
+		t.Fatalf("added = %v, want %v", added, want)
 	}
 }

@@ -227,6 +227,9 @@ func buildVectors(t *testing.T) vectors {
 	cp.Path = ConflictCopy("p")
 	v.Plans = append(v.Plans,
 		planVector([]Entry{}, []Entry{f1}, []Entry{f2, cp}, DirectionBoth, OnConflictKeepBoth),
+		// keep-both resumed after a stopped push: the copy here is the sandbox's version.
+		planVector([]Entry{}, []Entry{f1, cp}, []Entry{f2}, DirectionBoth, OnConflictKeepBoth),
+		planVector([]Entry{}, []Entry{f1, withPath(f1, cp.Path)}, []Entry{f2}, DirectionBoth, OnConflictKeepBoth),
 		planVector([]Entry{withPath(f1, "a"), withPath(f1, "b"), withPath(f1, "c")},
 			[]Entry{withPath(f2, "a"), withPath(f1, "b"), withPath(f1, "d"), withPath(f2, "e")},
 			[]Entry{withPath(f1, "a"), withPath(f2, "b"), withPath(f2, "d"), withPath(f1, "e")}, DirectionBoth, OnConflictFail),

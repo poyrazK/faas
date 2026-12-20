@@ -277,7 +277,10 @@ func TestPlanSyncKeepBothResumesAfterAStoppedPush(t *testing.T) {
 // large to send is refused with a scan-limit error naming the cause.
 func TestScanTakesDeepNestedIgnoreFiles(t *testing.T) {
 	dir := t.TempDir()
-	deep := strings.Repeat("d123456789/", 90) + "leaf" // ~1 KB of path
+	// Each '[' is escaped when the pattern is rebased, so this 603-byte
+	// directory rebases to a line over MaxPatternBytes.
+	seg := strings.Repeat("[", 200)
+	deep := seg + "/" + seg + "/" + seg
 	writeTree(t, dir, map[string]string{deep + "/.gitignore": "*.tmp\n", deep + "/x.tmp": "t", deep + "/keep": "k"})
 	idx := scan(t, openRoot(t, dir), nil, nil)
 	if _, ok := idx[deep+"/x.tmp"]; ok {
@@ -292,7 +295,7 @@ func TestScanTakesDeepNestedIgnoreFiles(t *testing.T) {
 	for i := range 600 {
 		fmt.Fprintf(&lines, "%s%d\n", strings.Repeat("p", 1000), i)
 	}
-	writeTree(t, big, map[string]string{".gitignore": lines.String()})
+	writeTree(t, big, map[string]string{"sub/.gitignore": lines.String()}) // the root file is the caller's to read
 	_, err := Scan(context.Background(), openRoot(t, big), ".", ScanOptions{ReadIgnoreFiles: true, Limits: ScanLimits{MaxEntries: 100}})
 	if !errors.Is(err, ErrScanLimit) {
 		t.Fatalf("scan = %v, want a scan limit", err)

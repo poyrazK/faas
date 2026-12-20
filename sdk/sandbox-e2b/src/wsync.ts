@@ -15,7 +15,7 @@ export const STAGING_PREFIX = '.gregale-sync-';
 export const DEFAULT_IGNORE = ['node_modules/', '.venv/', '__pycache__/', '.pytest_cache/', '.mypy_cache/', '.DS_Store'];
 export const MAX_PATTERNS = 4096;
 export const MAX_PATTERN_BYTES = 1024;
-/** A rebased line: a pattern under its directory's (escaped) path and "/**/". */
+/** A rebased line: a pattern under its directory's (escaped) path and a globstar. */
 export const MAX_LINE_BYTES = MAX_PATTERN_BYTES + 2 * 4096 + 8;
 /** The whole list, sent with each manifest request. */
 export const MAX_PATTERN_LIST_BYTES = 448 << 10;
