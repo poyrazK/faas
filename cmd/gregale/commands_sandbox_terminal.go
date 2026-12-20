@@ -308,8 +308,8 @@ func (t *sandboxTerminal) send(ctx context.Context, input sandboxTerminalInput) 
 	return t.call(ctx, http.MethodPost, "/exec/"+t.handle+"/input", nil, input, nil)
 }
 
-func (t *sandboxTerminal) read(ctx context.Context, stdout, stderr int64) (sandboxproto.ExecOutput, error) {
-	out, err := t.readOutput(ctx, t.handle, stdout, stderr)
+func (t *sandboxTerminal) read(ctx context.Context, stdout, stderr int64, wait bool) (sandboxproto.ExecOutput, error) {
+	out, err := t.readOutput(ctx, t.handle, stdout, stderr, wait)
 	if err == nil && !out.TTY {
 		err = errors.New("the handle does not refer to a terminal")
 	}
@@ -319,7 +319,7 @@ func (t *sandboxTerminal) read(ctx context.Context, stdout, stderr int64) (sandb
 func attachSandboxTerminal(parent context.Context, terminal *sandboxTerminal, input *os.File, reconnect bool) int {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	first, err := terminal.read(ctx, 0, 0)
+	first, err := terminal.read(ctx, 0, 0, false)
 	if err != nil {
 		return printErr("Could not read the sandbox terminal", err)
 	}
@@ -388,6 +388,7 @@ func relaySandboxInput(ctx context.Context, terminal *sandboxTerminal, input io.
 }
 
 func followSandboxTerminal(ctx context.Context, terminal *sandboxTerminal, out sandboxproto.ExecOutput, output io.Writer) (int, error) {
+	wait := true
 	for {
 		if _, err := output.Write(out.Stdout); err != nil {
 			return 1, err
@@ -399,20 +400,26 @@ func followSandboxTerminal(ctx context.Context, terminal *sandboxTerminal, out s
 			exitCode, _ := out.Exited()
 			return sandboxCommandExitCode(exitCode, out.Signal, false), nil
 		}
-		if out.Running && len(out.Stdout) == 0 && len(out.Stderr) == 0 {
+		if !wait && out.Running && len(out.Stdout) == 0 && len(out.Stderr) == 0 {
 			select {
 			case <-ctx.Done():
 				return 1, ctx.Err()
 			case <-time.After(sandboxTerminalPoll):
 			}
 		}
-		next, err := terminal.read(ctx, out.StdoutOffset, out.StderrOffset)
+		next, err := terminal.read(ctx, out.StdoutOffset, out.StderrOffset, wait)
+		if err != nil && wait && sandboxWaitsBusy(err) {
+			// Other clients hold every command wait: poll from here on.
+			wait = false
+			next, err = terminal.read(ctx, out.StdoutOffset, out.StderrOffset, false)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return 1, ctx.Err()
 			}
 			return 1, err
 		}
+		wait = wait && next.WaitedFor == sandboxproto.ExecWaitOutput
 		out = next
 	}
 }

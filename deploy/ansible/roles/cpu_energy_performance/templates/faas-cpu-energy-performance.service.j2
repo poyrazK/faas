@@ -1,0 +1,16 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Gregale CPU energy/performance preference for capped tenant VMs
+DefaultDependencies=no
+After=sysinit.target
+Before=faas-vmmd.service
+# Hosts without intel_pstate HWP (nested KVM, other CPUs) have no EPP file.
+ConditionPathExists=/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/faas-cpu-energy-performance
+
+[Install]
+WantedBy=multi-user.target

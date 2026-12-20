@@ -7,12 +7,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func renameExclusive(parent *os.Root, stage, destination string) error {
+func renameExclusive(parent *os.Root, stage string, target *os.Root, destination string) error {
 	src, err := windows.UTF16PtrFromString(filepath.Join(parent.Name(), stage))
 	if err != nil {
 		return err
 	}
-	dst, err := windows.UTF16PtrFromString(filepath.Join(parent.Name(), destination))
+	dst, err := windows.UTF16PtrFromString(filepath.Join(target.Name(), destination))
 	if err != nil {
 		return err
 	}

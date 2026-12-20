@@ -1,9 +1,9 @@
--- filename: 20261219160017052_platform_tenant_self_serve_plans.sql
+-- filename: 20261220080743100_platform_tenant_self_serve_plans.sql
 -- migration-compat: expand
 -- ADR-20261219084814: platform tenants change their own plan.
 -- A plan's self_serve_rank offers it to tenants (null: not offered; higher
 -- is bigger). An assignment records who made it. The CHECKs are validated
--- and the rank index built by 20261219160024700.
+-- and the rank index built by 20261220080743200.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
