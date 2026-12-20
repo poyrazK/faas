@@ -76,6 +76,30 @@ func TestHostPolicyAgentGatewayUplink(t *testing.T) {
 	}
 }
 
+// adr: 20261220090000 §5 — a dedicated sandbox egress address routed into the
+// gateway's namespace is forwarded out after the deny block and never
+// masqueraded; without the uplink nothing renders.
+func TestHostPolicyAgentGatewayDedicated(t *testing.T) {
+	p := DefaultHostPolicy
+	p.AgentGatewayUplink = &LocalUplink{Iface: "agwup-h", Prefix: netip.MustParsePrefix("10.79.255.5/30")}
+	p.AgentGatewayDedicated = []netip.Addr{netip.MustParseAddr("203.0.113.40")}
+	out := p.Render()
+	accept := `iifname "agwup-h" ip saddr 203.0.113.40 oifname "` + p.PublicIface + `" accept comment "faas sandbox dedicated egress"`
+	if !strings.Contains(out, accept) {
+		t.Fatalf("render missing %q", accept)
+	}
+	if strings.Index(out, "ip daddr 10.0.0.0/8") > strings.Index(out, accept) {
+		t.Error("the dedicated accept must follow the private-range deny")
+	}
+	if strings.Contains(out, "ip saddr 203.0.113.40 oifname \""+p.PublicIface+"\" masquerade") {
+		t.Error("a dedicated address must leave unmasqueraded")
+	}
+	p.AgentGatewayUplink = nil
+	if strings.Contains(p.Render(), "203.0.113.40") {
+		t.Error("no uplink, yet the dedicated address renders")
+	}
+}
+
 // adr: 20261213134629 amendment 2026-12-18 G2 — an agent VM with IPv6 through
 // the gateway is marked, kept to the tunnel and source-NATed in IPv6 too, and
 // the gateway's IPv6 uplink is forwarded and masqueraded beside the IPv4 one.

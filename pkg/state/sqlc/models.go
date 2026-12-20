@@ -20958,6 +20958,27 @@ type SandboxCredentialSealAudit struct {
 	SealedAt      pgtype.Timestamptz
 }
 
+// ADR-20261220090000 §6 when each dedicated sandbox egress address was assigned to an account; kept by a trigger on static_egress_addresses.
+type SandboxDedicatedEgressAssignment struct {
+	ID         pgtype.UUID
+	Ip         netip.Addr
+	AccountID  pgtype.UUID
+	AssignedAt pgtype.Timestamptz
+	ReleasedAt pgtype.Timestamptz
+}
+
+// ADR-20261220090000 §6 one closed UTC month of dedicated sandbox egress addresses per account: address-days at the month's prorated rate, integer cents.
+type SandboxDedicatedEgressBillingPeriod struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	PeriodStart   pgtype.Timestamptz
+	PeriodEnd     pgtype.Timestamptz
+	AddressDays   int32
+	CentsPerMonth int64
+	AmountCents   int64
+	FinalizedAt   pgtype.Timestamptz
+}
+
 type SandboxDesktopRun struct {
 	ID               pgtype.UUID
 	SessionID        pgtype.UUID
@@ -21387,6 +21408,8 @@ type SandboxSession struct {
 	CreatedByRunTokenID pgtype.UUID
 	// ADR-20261213134629 whether the running VM has IPv6 egress, recorded by agentd at boot; holds only under network_live_lease.
 	NetworkIpv6 bool
+	// ADR-20261220090000 shared or dedicated: the session runs only on the nodes holding its static egress address; NULL leaves from any node.
+	StaticEgress pgtype.Text
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
@@ -22357,6 +22380,8 @@ type StaticEgressAddress struct {
 	Note      string
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+	// ADR-20261220090000 app (an app pin), sandbox_pool (a node's own address in the published sandbox pool, no account) or sandbox_dedicated (an account's sandbox address).
+	Kind string
 }
 
 type StaticEgressProvisioningGrant struct {

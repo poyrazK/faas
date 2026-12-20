@@ -67,6 +67,13 @@ func TestPublicV6(t *testing.T) {
 // records the egress address it was asked to leave from.
 func ipv6Harness(t *testing.T, dst netip.AddrPort, addresses6 []netip.Addr) (proxied string, egress netip.Addr) {
 	t.Helper()
+	return dedicatedHarness(t, dst, addresses6, netip.Addr{})
+}
+
+// proxyHarness is ipv6Harness for a VM registered with dedicated, its
+// dedicated egress address when valid.
+func dedicatedHarness(t *testing.T, dst netip.AddrPort, addresses6 []netip.Addr, dedicated netip.Addr) (proxied string, egress netip.Addr) {
+	t.Helper()
 	upstream, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +96,7 @@ func ipv6Harness(t *testing.T, dst netip.AddrPort, addresses6 []netip.Addr) (pro
 	registry := testRegistry(&now)
 	vm := netip.MustParseAddr("127.0.0.1")
 	registry.regs[vm] = Registration{Addr: vm, Node: netip.MustParseAddr("10.78.8.1"), AccountID: "acct", SandboxID: "sb",
-		Expires: now.Add(time.Hour)}
+		Expires: now.Add(time.Hour), Egress: dedicated}
 	var mu sync.Mutex
 	p := &Proxy{Registry: registry, Blocklist: &Blocklist{}, Addresses: []netip.Addr{netip.MustParseAddr("198.51.100.7")},
 		Addresses6:          addresses6,
