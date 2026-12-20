@@ -39,6 +39,10 @@ export type PlatformTenantPlanResponse = {
    * AI markup an assignment copies into the rate card; absent when unset.
    */
   ai_markup_basis_points?: number;
+  /**
+   * Rank among the plans tenants may pick themselves; absent when the plan is not offered.
+   */
+  self_serve_rank?: number;
   created_at: string;
   updated_at: string;
 };

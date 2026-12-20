@@ -118834,7 +118834,7 @@ components:
         tasks: { type: integer }
         passed: { type: integer }
         pass_percent: { type: [number, 'null'], description: Quality passes per 100 assigned tasks. }
-        millicents_per_pass: { type: [integer, 'null'], format: int64, description: All measured AI spend divided by quality passes, in whole millicents. }
+        millicents_per_pass: { type: [integer, 'null'], format: int64, description: 'All measured AI spend divided by quality passes, in whole millicents.' }
     AITaskQualityProjection:
       description: 'Projected quality and savings of the candidate against control.'
       type: object
