@@ -72,6 +72,7 @@ export type { ActiveProductionRollout } from './ActiveProductionRollout.js';
 export type { ActivityActorResponse } from './ActivityActorResponse.js';
 export type { ActivityResourceResponse } from './ActivityResourceResponse.js';
 export type { AddOrgOwnerRequest } from './AddOrgOwnerRequest.js';
+export type { AddProjectAppRequest } from './AddProjectAppRequest.js';
 export type { AdvanceCanaryRequest } from './AdvanceCanaryRequest.js';
 export type { AdvanceStoredWorkflowLiveSuiteRequest } from './AdvanceStoredWorkflowLiveSuiteRequest.js';
 export type { AfterRestoreHook } from './AfterRestoreHook.js';
@@ -2034,6 +2035,7 @@ export type { RuntimePolicyStatusResponse } from './RuntimePolicyStatusResponse.
 export type { RuntimeReleaseResponse } from './RuntimeReleaseResponse.js';
 export type { RuntimeUpgradePreviewResponse } from './RuntimeUpgradePreviewResponse.js';
 export type { SandboxComparisonID } from './SandboxComparisonID.js';
+export type { SandboxJobRevisionSummary } from './SandboxJobRevisionSummary.js';
 export type { SandboxScenarioExpectedRevision } from './SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './SandboxSourceDeploymentID.js';

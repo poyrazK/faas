@@ -51,7 +51,7 @@ func archiveExcludes(exclude, name string) bool {
 
 // An archive may store symlinks, but following one while selecting its
 // source or writing a file could bypass the template state exclusion.
-func refuseArchiveSymlinks(root *os.Root, name string) error {
+func refuseWorkspaceSymlinks(root *os.Root, name, operation string) error {
 	prefix := "."
 	for part := range strings.SplitSeq(name, "/") {
 		prefix = path.Join(prefix, part)
@@ -63,7 +63,7 @@ func refuseArchiveSymlinks(root *os.Root, name string) error {
 			return fileError(prefix, err)
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
-			return sandboxError(sandboxproto.CodeOutsideWorkspace, "archive path %q traverses a symlink", prefix)
+			return sandboxError(sandboxproto.CodeOutsideWorkspace, "%s path %q traverses a symlink", operation, prefix)
 		}
 	}
 	return nil
@@ -317,7 +317,7 @@ func (s *sandboxServer) extract(dest *os.Root, archive io.Reader, maxEntries int
 			if hdr.Typeflag == tar.TypeSymlink {
 				target = path.Dir(name)
 			}
-			if err := refuseArchiveSymlinks(dest, target); err != nil {
+			if err := refuseWorkspaceSymlinks(dest, target, "archive"); err != nil {
 				return result, err
 			}
 		}

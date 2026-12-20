@@ -19,7 +19,7 @@ func IsAgentPath(path string) bool {
 		parts := strings.SplitN(tail, "/", 4)
 		return len(parts) >= 3 && parts[0] == "workflows" && parts[2] == "agent-sessions"
 	}
-	for _, root := range []string{"/v1/agents", "/v1/agent-runs", "/v1/agent-callbacks", ToolsetPath, "/v1/sandboxes", "/v1/sandbox-snapshots", "/v1/sandbox-templates", "/v1/sandbox-jobs", "/v1/sandbox-sdk"} {
+	for _, root := range []string{"/v1/agents", "/v1/agent-runs", "/v1/agent-callbacks", ToolsetPath, "/v1/sandboxes", "/v1/sandbox-snapshots", "/v1/sandbox-templates", "/v1/sandbox-jobs", "/v1/sandbox-sdk", "/v1/sandbox-job-definitions", "/v1/sandbox-pipelines"} {
 		if rest, ok := strings.CutPrefix(path, root); ok && (rest == "" || strings.HasPrefix(rest, "/")) {
 			return true
 		}

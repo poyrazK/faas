@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from ..models.first_git_workload_candidate import FirstGitWorkloadCandidate
     from ..models.log_excerpt import LogExcerpt
     from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+    from ..models.problem_sandbox_job_definition_gate import ProblemSandboxJobDefinitionGate
     from ..models.project_promotion_backup_gate import ProjectPromotionBackupGate
     from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
     from ..models.release_approval_status import ReleaseApprovalStatus
@@ -68,6 +69,8 @@ class Problem:
     """Metadata-only configuration checks for the exact production source and app."""
     promotion_backup_gate: ProjectPromotionBackupGate | Unset = UNSET
     """Refused promotion admission with optional authorized database details."""
+    sandbox_job_definition_gate: ProblemSandboxJobDefinitionGate | Unset = UNSET
+    """Evidence for a sandbox_job_promotion_blocked conflict. The active revision remains unchanged."""
     promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset = UNSET
     """PostgreSQL schema verdict and observation time for one promotion check."""
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
@@ -245,6 +248,10 @@ class Problem:
         promotion_backup_gate: dict[str, Any] | Unset = UNSET
         if not isinstance(self.promotion_backup_gate, Unset):
             promotion_backup_gate = self.promotion_backup_gate.to_dict()
+
+        sandbox_job_definition_gate: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.sandbox_job_definition_gate, Unset):
+            sandbox_job_definition_gate = self.sandbox_job_definition_gate.to_dict()
 
         promotion_schema_check: dict[str, Any] | Unset = UNSET
         if not isinstance(self.promotion_schema_check, Unset):
@@ -435,6 +442,8 @@ class Problem:
             field_dict["configuration_preflight"] = configuration_preflight
         if promotion_backup_gate is not UNSET:
             field_dict["promotion_backup_gate"] = promotion_backup_gate
+        if sandbox_job_definition_gate is not UNSET:
+            field_dict["sandbox_job_definition_gate"] = sandbox_job_definition_gate
         if promotion_schema_check is not UNSET:
             field_dict["promotion_schema_check"] = promotion_schema_check
         if event_loss_promotion is not UNSET:
@@ -550,6 +559,7 @@ class Problem:
         from ..models.first_git_workload_candidate import FirstGitWorkloadCandidate
         from ..models.log_excerpt import LogExcerpt
         from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+        from ..models.problem_sandbox_job_definition_gate import ProblemSandboxJobDefinitionGate
         from ..models.project_promotion_backup_gate import ProjectPromotionBackupGate
         from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
         from ..models.release_approval_status import ReleaseApprovalStatus
@@ -580,6 +590,13 @@ class Problem:
             promotion_backup_gate = UNSET
         else:
             promotion_backup_gate = ProjectPromotionBackupGate.from_dict(_promotion_backup_gate)
+
+        _sandbox_job_definition_gate = d.pop("sandbox_job_definition_gate", UNSET)
+        sandbox_job_definition_gate: ProblemSandboxJobDefinitionGate | Unset
+        if isinstance(_sandbox_job_definition_gate, Unset):
+            sandbox_job_definition_gate = UNSET
+        else:
+            sandbox_job_definition_gate = ProblemSandboxJobDefinitionGate.from_dict(_sandbox_job_definition_gate)
 
         _promotion_schema_check = d.pop("promotion_schema_check", UNSET)
         promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset
@@ -813,6 +830,7 @@ class Problem:
             code=code,
             configuration_preflight=configuration_preflight,
             promotion_backup_gate=promotion_backup_gate,
+            sandbox_job_definition_gate=sandbox_job_definition_gate,
             promotion_schema_check=promotion_schema_check,
             event_loss_promotion=event_loss_promotion,
             active_operation_id=active_operation_id,

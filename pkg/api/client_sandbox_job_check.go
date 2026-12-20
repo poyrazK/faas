@@ -49,15 +49,21 @@ type SandboxJobCheckSource struct {
 
 // SandboxJobCheck describes the settings eligible at the time of the check.
 type SandboxJobCheck struct {
-	Source            SandboxJobCheckSource `json:"source"`
-	Preset            string                `json:"preset,omitempty"`
-	Template          string                `json:"template,omitempty"`
-	TemplateBuildID   string                `json:"template_build_id,omitempty"`
-	Network           SandboxNetwork        `json:"network"`
-	Secrets           []SandboxJobSecretRef `json:"secrets,omitempty"`
-	RAMMB             int                   `json:"ram_mb"`
-	TimeoutSeconds    int                   `json:"timeout_seconds"`
-	MaxTimeoutSeconds int                   `json:"max_timeout_seconds"`
+	JUnitFile         string                   `json:"junit_file,omitempty"`
+	TestGate          *SandboxJobTestGate      `json:"test_gate,omitempty"`
+	Assertions        []SandboxJobAssertion    `json:"assertions,omitempty"`
+	Definition        *SandboxJobDefinitionRef `json:"definition,omitempty"`
+	OutputFile        string                   `json:"output_file,omitempty"`
+	Source            SandboxJobCheckSource    `json:"source"`
+	Preset            string                   `json:"preset,omitempty"`
+	Template          string                   `json:"template,omitempty"`
+	TemplateBuildID   string                   `json:"template_build_id,omitempty"`
+	Network           SandboxNetwork           `json:"network"`
+	Secrets           []SandboxJobSecretRef    `json:"secrets,omitempty"`
+	RAMMB             int                      `json:"ram_mb"`
+	TimeoutSeconds    int                      `json:"timeout_seconds"`
+	MaxTimeoutSeconds int                      `json:"max_timeout_seconds"`
+	Steps             []SandboxJobStepResult   `json:"steps,omitempty"`
 }
 
 func (c *Client) CheckSandboxJob(ctx context.Context, request SandboxJobCheckRequest) (SandboxJobCheck, error) {
