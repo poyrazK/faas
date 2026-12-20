@@ -760,6 +760,9 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
 | `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
 | `gregale sandbox-sessions network` | `gregale sandbox session network update` |
+| `gregale sandbox-sessions stack down` | `gregale sandbox session stack stop` |
+| `gregale sandbox-sessions stack up` | `gregale sandbox session stack start` |
+| `gregale sandbox-sessions workspace baseline` | `gregale sandbox session workspace capture` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |
