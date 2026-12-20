@@ -20,7 +20,7 @@ import (
 // Conversion events for experiments (ADR 20261115163113).
 
 // flagSDKCapabilities is what this SDK advertises to the runtime endpoints.
-const flagSDKCapabilities = "subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, tenant-plan-targeting-v1, experiment-layers-v1, subject-exposures-v1"
+const flagSDKCapabilities = "subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, tenant-plan-targeting-v1, experiment-layers-v1, subject-exposures-v1, identify-v1"
 
 const (
 	flagEventBatch         = 100
@@ -73,6 +73,32 @@ type flagEventQueue struct {
 	// were last queued (ADR 20261119173702 §1).
 	exposures []flagExposure
 	exposed   map[string]time.Time
+	// identities link anonymous identifiers to users (ADR-20261220100138).
+	identities []flagIdentity
+}
+
+type flagIdentity struct {
+	AnonymousID string `json:"anonymous_id"`
+	Subject     string `json:"subject"`
+}
+
+// Identify says the anonymous identifier anonymousID (for example one your
+// front end kept before sign-in) is the user subject. Product analytics
+// then counts the anonymous identifier's events, past and future, as the
+// user's. Experiments are not affected. Only hashes of both identifiers are
+// stored. It returns false, and counts it in DroppedEvents, when either
+// identifier is invalid or the local queue is full. Identities are sent
+// with the next event batch.
+func (f *GregaleFlags) Identify(anonymousID, subject string) bool {
+	q := &f.events
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !validFlagSubjectID(anonymousID) || !validFlagSubjectID(subject) || len(q.identities) >= flagEventQueueMax {
+		q.dropped++
+		return false
+	}
+	q.identities = append(q.identities, flagIdentity{AnonymousID: anonymousID, Subject: subject})
+	return true
 }
 
 func (q *flagEventQueue) drop(n int) {
@@ -189,11 +215,14 @@ func (f *GregaleFlags) Flush(ctx context.Context) error {
 		m := min(len(q.exposures), flagExposureBatch)
 		exposures := append([]flagExposure(nil), q.exposures[:m]...)
 		q.exposures = q.exposures[m:]
+		k := min(len(q.identities), flagEventBatch)
+		identities := append([]flagIdentity(nil), q.identities[:k]...)
+		q.identities = q.identities[k:]
 		q.mu.Unlock()
-		if len(batch) == 0 && len(exposures) == 0 {
+		if len(batch) == 0 && len(exposures) == 0 && len(identities) == 0 {
 			return firstErr
 		}
-		accepted, err := f.sendEvents(ctx, batch, exposures)
+		accepted, err := f.sendEvents(ctx, batch, exposures, identities)
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -203,7 +232,7 @@ func (f *GregaleFlags) Flush(ctx context.Context) error {
 	}
 }
 
-func (f *GregaleFlags) sendEvents(parent context.Context, batch []flagEvent, exposures []flagExposure) (int, error) {
+func (f *GregaleFlags) sendEvents(parent context.Context, batch []flagEvent, exposures []flagExposure, identities []flagIdentity) (int, error) {
 	token, err := f.identityToken(parent)
 	if err != nil {
 		return 0, err
@@ -213,6 +242,9 @@ func (f *GregaleFlags) sendEvents(parent context.Context, batch []flagEvent, exp
 	payload := map[string]any{"events": batch}
 	if len(exposures) > 0 {
 		payload["exposures"] = exposures
+	}
+	if len(identities) > 0 {
+		payload["identities"] = identities
 	}
 	if batch == nil {
 		payload["events"] = []flagEvent{}

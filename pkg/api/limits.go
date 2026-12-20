@@ -3728,6 +3728,14 @@ const (
 	AnalyticsEventMaxFlags = 32
 	// AnalyticsSubjectMaxBytes bounds an opaque end-user subject.
 	AnalyticsSubjectMaxBytes = 128
+	// AnalyticsIdentitiesPerBatch bounds the identities one event batch
+	// carries (ADR-20261220100138 §1). Identities do not count against the
+	// event quota; the ingest rate limit and the per-user bound below bound
+	// them.
+	AnalyticsIdentitiesPerBatch = 100
+	// AnalyticsAnonymousIDsPerSubject bounds the anonymous identifiers that
+	// link to one user; later ones are refused as limit.
+	AnalyticsAnonymousIDsPerSubject = 100
 	// AnalyticsQueryMaxDays bounds a query's range, inside the plan's
 	// retention.
 	AnalyticsQueryMaxDays = 90

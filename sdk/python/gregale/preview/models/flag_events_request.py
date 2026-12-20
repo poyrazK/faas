@@ -8,6 +8,7 @@ from attrs import define as _attrs_define
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.analytics_identify import AnalyticsIdentify
     from ..models.flag_event import FlagEvent
     from ..models.flag_exposure import FlagExposure
 
@@ -20,8 +21,11 @@ class FlagEventsRequest:
     """A batch of runtime conversion events."""
 
     events: list[FlagEvent] | Unset = UNSET
-    """1 to 100 events, or none when the batch carries only exposures."""
+    """1 to 100 events, or none when the batch carries only exposures or identities."""
     exposures: list[FlagExposure] | Unset = UNSET
+    identities: list[AnalyticsIdentify] | Unset = UNSET
+    """Identities an app reports for its signed-in users, linking each anonymous identifier to a user for product
+    analytics."""
 
     def to_dict(self) -> dict[str, Any]:
         events: list[dict[str, Any]] | Unset = UNSET
@@ -38,6 +42,13 @@ class FlagEventsRequest:
                 exposures_item = exposures_item_data.to_dict()
                 exposures.append(exposures_item)
 
+        identities: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.identities, Unset):
+            identities = []
+            for identities_item_data in self.identities:
+                identities_item = identities_item_data.to_dict()
+                identities.append(identities_item)
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
@@ -45,11 +56,14 @@ class FlagEventsRequest:
             field_dict["events"] = events
         if exposures is not UNSET:
             field_dict["exposures"] = exposures
+        if identities is not UNSET:
+            field_dict["identities"] = identities
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.analytics_identify import AnalyticsIdentify
         from ..models.flag_event import FlagEvent
         from ..models.flag_exposure import FlagExposure
 
@@ -72,9 +86,19 @@ class FlagEventsRequest:
 
                 exposures.append(exposures_item)
 
+        _identities = d.pop("identities", UNSET)
+        identities: list[AnalyticsIdentify] | Unset = UNSET
+        if _identities is not UNSET:
+            identities = []
+            for identities_item_data in _identities:
+                identities_item = AnalyticsIdentify.from_dict(identities_item_data)
+
+                identities.append(identities_item)
+
         flag_events_request = cls(
             events=events,
             exposures=exposures,
+            identities=identities,
         )
 
         return flag_events_request

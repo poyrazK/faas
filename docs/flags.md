@@ -1100,6 +1100,44 @@ Up to 100 events are kept per telemetry row; they count toward the monthly
 event quota. Turning it on starts from that moment; past traffic is not
 backfilled. Preview apps are left out.
 
+### Join anonymous visitors to users
+
+A visitor often sends events before signing in, under an identifier your page
+made up, and then under the user's own ID. Send an identity when they sign in,
+and subject queries count the visitor's earlier events as the user's. The link
+also covers events sent before it, so a landing → sign-up → order funnel
+counts one person, not two:
+
+```ts
+flags.identify(anonymousId, 'user_17');
+```
+```python
+flags.identify(anonymous_id, "user_17")
+```
+```go
+flagClient.Identify(anonymousID, "user_17")
+```
+
+From a page or any backend, send `identities` in the same batch as events,
+with or without events:
+
+```
+curl -X POST https://api.gregale.dev/v1/events \
+  -H "Authorization: Bearer $GREGALE_INGEST_KEY" -H "Content-Type: application/json" \
+  -d '{"events":[],"identities":[{"anonymous_id":"anon_7f3c","subject":"user_17"}]}'
+```
+
+- Gregale stores only hashes of both identifiers, as it does for subjects.
+- An anonymous identifier belongs to one user. The first link wins: a browser
+  key cannot move it to another user later, but a server key or `identify()`
+  in your app can. Two users are never merged, and a user has at most 100
+  anonymous identifiers. The response counts each identity as `linked`,
+  `unchanged`, `conflict`, `limit` or `invalid`.
+- Identities do not count against the event quota.
+- Only product analytics uses them. Experiment results count each subject as
+  it was exposed, so an identity never moves someone between variants.
+- A link expires with the plan's analytics retention.
+
 ### Query
 
 ```bash

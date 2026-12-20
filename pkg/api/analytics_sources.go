@@ -69,6 +69,32 @@ type IngestEvent struct {
 // IngestEventsRequest is the body of POST /v1/events.
 type IngestEventsRequest struct {
 	Events []IngestEvent `json:"events"`
+	// Identities link anonymous identifiers to users
+	// (ADR-20261220100138 §1), at most AnalyticsIdentitiesPerBatch.
+	Identities []AnalyticsIdentify `json:"identities,omitempty"`
+}
+
+// AnalyticsIdentify says the anonymous identifier AnonymousID is the user
+// Subject (ADR-20261220100138 §1). Both are opaque end-user identifiers
+// like an event's subject; Gregale stores only their hashes. Subject
+// queries then count the anonymous identifier's events as the user's.
+type AnalyticsIdentify struct {
+	AnonymousID string `json:"anonymous_id"`
+	Subject     string `json:"subject"`
+}
+
+// AnalyticsIdentitiesResult counts a batch's identities by outcome.
+type AnalyticsIdentitiesResult struct {
+	// Linked made or changed a link; Unchanged already held.
+	Linked    int `json:"linked"`
+	Unchanged int `json:"unchanged"`
+	// Conflict: the anonymous identifier already links to another user and
+	// a browser key cannot change it, or the link would merge two users.
+	Conflict int `json:"conflict"`
+	// Limit: the user already has AnalyticsAnonymousIDsPerSubject
+	// anonymous identifiers.
+	Limit   int `json:"limit"`
+	Invalid int `json:"invalid"`
 }
 
 // AnalyticsExportEvent is one exported event (NDJSON line).

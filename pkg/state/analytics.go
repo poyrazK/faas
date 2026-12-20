@@ -18,11 +18,28 @@ import (
 
 // Product analytics events (ADR 20261117084505).
 
-// Analytics units: a query counts customers or end-user subjects.
+// Analytics units: a query counts customers or end-user subjects. A
+// subject unit resolves anonymous identifiers to the user they link to
+// (ADR-20261220100138 §2). AnalyticsUnitExposureSubject counts subjects as
+// recorded, without links: experiments use it, so a link never moves a unit
+// between variants. It is internal and never part of a request.
 const (
-	AnalyticsUnitCustomer = "customer"
-	AnalyticsUnitSubject  = "subject"
+	AnalyticsUnitCustomer        = "customer"
+	AnalyticsUnitSubject         = "subject"
+	AnalyticsUnitExposureSubject = "exposure_subject"
 )
+
+// analyticsSubjectUnit reports whether unit counts subjects, and whether it
+// resolves links.
+func analyticsSubjectUnit(unit string) (subject, resolve bool) {
+	switch unit {
+	case AnalyticsUnitSubject:
+		return true, true
+	case AnalyticsUnitExposureSubject:
+		return true, false
+	}
+	return false, false
+}
 
 // AnalyticsSubjectHash is the stored form of an opaque end-user subject:
 // sha256 over the environment and the subject, so one app identifier never
@@ -295,8 +312,8 @@ func (s *PgStore) AnalyticsEntries(ctx context.Context, m AnalyticsMatch, unit s
 		return nil, err
 	}
 	q := sqlc.New()
-	if unit == AnalyticsUnitSubject {
-		rows, err := q.AnalyticsEntriesBySubject(ctx, s.pool, sqlc.AnalyticsEntriesBySubjectParams{
+	if subject, resolve := analyticsSubjectUnit(unit); subject {
+		rows, err := q.AnalyticsEntriesBySubject(ctx, s.pool, sqlc.AnalyticsEntriesBySubjectParams{Resolve: resolve,
 			EnvironmentID: uuidToPgtype(m.EnvironmentID), Name: m.Name, RangeFrom: pgTimestamptzUTC(m.From),
 			RangeUntil: pgTimestamptzUTC(m.Until), Filter: filter, MaxRows: int32(maxUnits)})
 		if err != nil {
@@ -340,13 +357,14 @@ func (s *PgStore) AnalyticsNextSteps(ctx context.Context, m AnalyticsMatch, unit
 		deadlines = append(deadlines, pgTimestamptzUTC(st.Deadline))
 	}
 	q := sqlc.New()
-	if unit == AnalyticsUnitSubject {
+	if subject, resolve := analyticsSubjectUnit(unit); subject {
 		hashes := make([][]byte, 0, len(steps))
 		for _, st := range steps {
 			hashes = append(hashes, st.Unit.SubjectHash)
 		}
 		rows, err := q.AnalyticsNextStepSubjects(ctx, s.pool, sqlc.AnalyticsNextStepSubjectsParams{
-			SubjectHashes: hashes, AfterAts: afters, Deadlines: deadlines, EnvironmentID: uuidToPgtype(m.EnvironmentID), Name: m.Name, Filter: filter})
+			SubjectHashes: hashes, AfterAts: afters, Deadlines: deadlines, EnvironmentID: uuidToPgtype(m.EnvironmentID), Name: m.Name, Filter: filter,
+			Resolve: resolve})
 		if err != nil {
 			return nil, fmt.Errorf("analytics next step: %w", err)
 		}
@@ -377,12 +395,12 @@ func (s *PgStore) AnalyticsUnitFlags(ctx context.Context, environmentID, unit, f
 		return out, nil
 	}
 	q := sqlc.New()
-	if unit == AnalyticsUnitSubject {
+	if subject, resolve := analyticsSubjectUnit(unit); subject {
 		hashes := make([][]byte, 0, len(units))
 		for _, u := range units {
 			hashes = append(hashes, u.SubjectHash)
 		}
-		rows, err := q.AnalyticsUnitFlagSubjects(ctx, s.pool, sqlc.AnalyticsUnitFlagSubjectsParams{Flag: flag,
+		rows, err := q.AnalyticsUnitFlagSubjects(ctx, s.pool, sqlc.AnalyticsUnitFlagSubjectsParams{Flag: flag, Resolve: resolve,
 			EnvironmentID: uuidToPgtype(environmentID), SubjectHashes: hashes, RangeFrom: pgTimestamptzUTC(from), RangeUntil: pgTimestamptzUTC(until)})
 		if err != nil {
 			return nil, fmt.Errorf("analytics unit flags: %w", err)
@@ -426,14 +444,14 @@ func (s *PgStore) AnalyticsReturns(ctx context.Context, m AnalyticsMatch, unit s
 	}
 	q := sqlc.New()
 	var out []AnalyticsReturnRow
-	if unit == AnalyticsUnitSubject {
+	if subject, resolve := analyticsSubjectUnit(unit); subject {
 		hashes := make([][]byte, 0, len(units))
 		for _, u := range units {
 			hashes = append(hashes, u.Unit.SubjectHash)
 		}
 		rows, err := q.AnalyticsReturnsSubjects(ctx, s.pool, sqlc.AnalyticsReturnsSubjectsParams{
 			SubjectHashes: hashes, FirstAts: firsts, Cohorts: cohorts, Breakdowns: breakdowns, EnvironmentID: uuidToPgtype(m.EnvironmentID),
-			PeriodSeconds: period.Seconds(), Periods: int32(periods), Name: m.Name, Filter: filter})
+			PeriodSeconds: period.Seconds(), Periods: int32(periods), Name: m.Name, Filter: filter, Resolve: resolve})
 		if err != nil {
 			return nil, fmt.Errorf("analytics returns: %w", err)
 		}
@@ -517,5 +535,22 @@ func (s *PgStore) SweepAnalyticsEvents(ctx context.Context, now time.Time, reten
 			return deleted, err
 		}
 	}
-	return deleted, nil
+	// Identity links expire with the events they resolve
+	// (ADR-20261220100138 §1); they are not counted as events.
+	events := deleted
+	if err := run(func() (int64, error) {
+		return q.DeleteAnalyticsSubjectLinksOutsidePlans(ctx, s.pool, sqlc.DeleteAnalyticsSubjectLinksOutsidePlansParams{KnownPlans: plans, MaxRows: int32(batch)})
+	}); err != nil {
+		return events, err
+	}
+	for _, p := range plans {
+		cutoff := now.UTC().AddDate(0, 0, -retentionDays[p])
+		if err := run(func() (int64, error) {
+			return q.DeleteExpiredAnalyticsSubjectLinksForPlan(ctx, s.pool, sqlc.DeleteExpiredAnalyticsSubjectLinksForPlanParams{
+				Cutoff: pgTimestamptzUTC(cutoff), Plan: p, MaxRows: int32(batch)})
+		}); err != nil {
+			return events, err
+		}
+	}
+	return events, nil
 }

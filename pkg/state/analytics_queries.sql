@@ -36,9 +36,11 @@ SELECT date_bin(make_interval(secs => sqlc.arg(bucket_seconds)::float8), e.at, s
             WHEN 'flag' THEN COALESCE(e.flags->>sqlc.arg(by_key)::text, '(none)')
             ELSE '' END)::text AS breakdown,
        count(*)::bigint AS events,
-       count(DISTINCT CASE WHEN sqlc.arg(unit)::text = 'subject' THEN encode(e.subject_hash, 'hex') ELSE e.customer_id::text END)::bigint AS units,
+       count(DISTINCT CASE WHEN sqlc.arg(unit)::text = 'subject' THEN encode(COALESCE(l.subject_hash, e.subject_hash), 'hex') ELSE e.customer_id::text END)::bigint AS units,
        COALESCE(sum(e.value), 0)::bigint AS value_sum
 FROM analytics_events e
+LEFT JOIN analytics_subject_links l ON sqlc.arg(unit)::text = 'subject'
+     AND l.environment_id = e.environment_id AND l.anonymous_hash = e.subject_hash
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.name = sqlc.arg(name)::text
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
@@ -127,10 +129,12 @@ SELECT date_bin(make_interval(secs => sqlc.arg(bucket_seconds)::float8), e.at, s
        (GROUPING(p.property_value) = 1)::boolean AS overall,
        COALESCE(p.property_value, '')::text AS property_value,
        count(*)::bigint AS events,
-       count(DISTINCT CASE WHEN sqlc.arg(unit)::text = 'subject' THEN encode(e.subject_hash, 'hex') ELSE e.customer_id::text END)::bigint AS units,
+       count(DISTINCT CASE WHEN sqlc.arg(unit)::text = 'subject' THEN encode(COALESCE(l.subject_hash, e.subject_hash), 'hex') ELSE e.customer_id::text END)::bigint AS units,
        COALESCE(sum(e.value), 0)::bigint AS value_sum
 FROM analytics_events e
 LEFT JOIN popular p ON p.property_value = e.properties->>sqlc.arg(property_key)::text
+LEFT JOIN analytics_subject_links l ON sqlc.arg(unit)::text = 'subject'
+     AND l.environment_id = e.environment_id AND l.anonymous_hash = e.subject_hash
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid AND e.name = sqlc.arg(name)::text
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.properties @> sqlc.arg(filter)::jsonb
@@ -233,15 +237,20 @@ WHERE e.environment_id = sqlc.arg(environment_id)::uuid AND e.name = sqlc.arg(na
   ));
 
 -- name: AnalyticsEntriesBySubject :many
--- Each subject's first matching event in the range.
-SELECT DISTINCT ON (e.subject_hash) e.subject_hash, e.at, e.properties, e.flags
+-- Each subject's first matching event in the range. With resolve, an
+-- anonymous identifier's events belong to the user it links to
+-- (ADR-20261220100138 §2).
+SELECT DISTINCT ON (COALESCE(l.subject_hash, e.subject_hash)) COALESCE(l.subject_hash, e.subject_hash)::bytea AS subject_hash,
+       e.at, e.properties, e.flags
 FROM analytics_events e
+LEFT JOIN analytics_subject_links l ON sqlc.arg(resolve)::bool
+     AND l.environment_id = e.environment_id AND l.anonymous_hash = e.subject_hash
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.subject_hash IS NOT NULL
   AND e.name = sqlc.arg(name)::text
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.properties @> sqlc.arg(filter)::jsonb
-ORDER BY e.subject_hash, e.at
+ORDER BY COALESCE(l.subject_hash, e.subject_hash), e.at
 LIMIT sqlc.arg(max_rows)::int;
 
 -- name: AnalyticsEntriesFromSavedCohort :many
@@ -343,16 +352,25 @@ CROSS JOIN LATERAL (
 ) following_event;
 
 -- name: AnalyticsNextStepSubjects :many
-SELECT u.subject_hash::bytea AS subject_hash, min(e.at)::timestamptz AS at
-FROM (
+-- With resolve, a unit's events include those of its linked anonymous
+-- identifiers (ADR-20261220100138 §2).
+WITH u AS (
     SELECT unnest(sqlc.arg(subject_hashes)::bytea[]) AS subject_hash, unnest(sqlc.arg(after_ats)::timestamptz[]) AS after_at,
            unnest(sqlc.arg(deadlines)::timestamptz[]) AS deadline
-) u
-JOIN analytics_events e ON e.environment_id = sqlc.arg(environment_id)::uuid AND e.subject_hash = u.subject_hash
-     AND e.at > u.after_at AND e.at <= u.deadline
+), members AS (
+    SELECT u.subject_hash AS unit, u.subject_hash AS member, u.after_at, u.deadline FROM u
+    UNION ALL
+    SELECT u.subject_hash, l.anonymous_hash, u.after_at, u.deadline
+    FROM u JOIN analytics_subject_links l ON sqlc.arg(resolve)::bool
+         AND l.environment_id = sqlc.arg(environment_id)::uuid AND l.subject_hash = u.subject_hash
+)
+SELECT m.unit::bytea AS subject_hash, min(e.at)::timestamptz AS at
+FROM members m
+JOIN analytics_events e ON e.environment_id = sqlc.arg(environment_id)::uuid AND e.subject_hash = m.member
+     AND e.at > m.after_at AND e.at <= m.deadline
 WHERE e.name = sqlc.arg(name)::text
   AND e.properties @> sqlc.arg(filter)::jsonb
-GROUP BY u.subject_hash;
+GROUP BY m.unit;
 
 -- name: AnalyticsUnitFlagCustomers :many
 -- Each customer's value for a flag on its earliest event in the range that
@@ -366,13 +384,21 @@ WHERE e.customer_id = ANY(sqlc.arg(customer_ids)::uuid[])
 ORDER BY e.customer_id, e.at;
 
 -- name: AnalyticsUnitFlagSubjects :many
-SELECT DISTINCT ON (e.subject_hash) e.subject_hash, (e.flags->>sqlc.arg(flag)::text)::text AS value
-FROM analytics_events e
-WHERE e.environment_id = sqlc.arg(environment_id)::uuid
-  AND e.subject_hash = ANY(sqlc.arg(subject_hashes)::bytea[])
-  AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
+-- With resolve, a unit's earliest event may be one of its linked anonymous
+-- identifiers' (ADR-20261220100138 §2).
+WITH members AS (
+    SELECT h AS unit, h AS member FROM unnest(sqlc.arg(subject_hashes)::bytea[]) AS h
+    UNION ALL
+    SELECT l.subject_hash, l.anonymous_hash FROM analytics_subject_links l
+    WHERE sqlc.arg(resolve)::bool AND l.environment_id = sqlc.arg(environment_id)::uuid
+      AND l.subject_hash = ANY(sqlc.arg(subject_hashes)::bytea[])
+)
+SELECT DISTINCT ON (m.unit) m.unit::bytea AS subject_hash, (e.flags->>sqlc.arg(flag)::text)::text AS value
+FROM members m
+JOIN analytics_events e ON e.environment_id = sqlc.arg(environment_id)::uuid AND e.subject_hash = m.member
+WHERE e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.flags->>sqlc.arg(flag)::text IS NOT NULL
-ORDER BY e.subject_hash, e.at;
+ORDER BY m.unit, e.at;
 
 -- name: AnalyticsReturnsCustomers :many
 -- Customers of each cohort and breakdown value that sent the return event in
@@ -394,13 +420,22 @@ GROUP BY 1, 2, 3
 ORDER BY 1, 2, 3;
 
 -- name: AnalyticsReturnsSubjects :many
-SELECT u.cohort::timestamptz AS cohort, u.breakdown::text AS breakdown, p.k::int AS period,
-       count(DISTINCT u.subject_hash)::bigint AS units
-FROM (
+-- With resolve, a unit returns through any of its linked anonymous
+-- identifiers' events too (ADR-20261220100138 §2).
+WITH u0 AS (
     SELECT unnest(sqlc.arg(subject_hashes)::bytea[]) AS subject_hash, unnest(sqlc.arg(first_ats)::timestamptz[]) AS first_at,
            unnest(sqlc.arg(cohorts)::timestamptz[]) AS cohort, unnest(sqlc.arg(breakdowns)::text[]) AS breakdown
-) u
-JOIN analytics_events e ON e.environment_id = sqlc.arg(environment_id)::uuid AND e.subject_hash = u.subject_hash
+), u AS (
+    SELECT u0.subject_hash, u0.subject_hash AS member, u0.first_at, u0.cohort, u0.breakdown FROM u0
+    UNION ALL
+    SELECT u0.subject_hash, l.anonymous_hash, u0.first_at, u0.cohort, u0.breakdown
+    FROM u0 JOIN analytics_subject_links l ON sqlc.arg(resolve)::bool
+         AND l.environment_id = sqlc.arg(environment_id)::uuid AND l.subject_hash = u0.subject_hash
+)
+SELECT u.cohort::timestamptz AS cohort, u.breakdown::text AS breakdown, p.k::int AS period,
+       count(DISTINCT u.subject_hash)::bigint AS units
+FROM u
+JOIN analytics_events e ON e.environment_id = sqlc.arg(environment_id)::uuid AND e.subject_hash = u.member
      AND e.at > u.first_at
      AND e.at < u.cohort + make_interval(secs => sqlc.arg(period_seconds)::float8 * (sqlc.arg(periods)::int + 1))
 CROSS JOIN LATERAL (SELECT floor(extract(epoch FROM e.at - u.cohort) / sqlc.arg(period_seconds)::float8)::int AS k) p

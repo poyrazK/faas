@@ -1567,6 +1567,14 @@ type AnalyticsPropertyKey struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type AnalyticsSubjectLink struct {
+	EnvironmentID pgtype.UUID
+	AnonymousHash []byte
+	SubjectHash   []byte
+	Source        string
+	LinkedAt      pgtype.Timestamptz
+}
+
 type ApiConsumer struct {
 	ID                    pgtype.UUID
 	AccountID             pgtype.UUID

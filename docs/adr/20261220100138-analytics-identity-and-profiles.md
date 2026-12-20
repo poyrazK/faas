@@ -42,23 +42,26 @@ The owner chose before this record (2026-12-20):
 
 ### 1. Identify
 
-An **identify** says "anonymous identifier *A* is user *U*". It is a new item
-type in the existing batch, so it shares the ingest key, the rate limit and
-the ordering of the events around it:
+An **identify** says "anonymous identifier *A* is user *U*". It travels in
+the existing batch, in its own `identities` array next to `events` (and
+`exposures` on the runtime endpoint), so it shares the ingest key and the
+rate limit:
 
 ```json
-{"events": [
-  {"type": "identify", "anonymous_id": "anon_7f3c…", "subject": "user_17",
-   "customer_ref": "acct_42", "properties": {"plan": "pro"}},
-  {"name": "order_completed", "subject": "user_17", "customer_ref": "acct_42"}
-]}
+{"events": [{"name": "order_completed", "subject": "user_17", "customer_ref": "acct_42"}],
+ "identities": [{"anonymous_id": "anon_7f3c…", "subject": "user_17"}]}
 ```
 
-`type` defaults to `track`, so every existing body keeps its meaning. The
-runtime SDKs gain `flags.identify(anonymousId, subject, properties?)`
-(Node, Python) and `TrackOptions`-style `Identify` (Go), sent in the same
-batch as `track()`. An identify counts as one event against
-`FlagEventsPerMonth`.
+A batch may carry only identities. An older apid ignores the field instead of
+counting the entries as invalid events, and links resolve at query time, so
+their order relative to events does not matter. The runtime SDKs gain
+`flags.identify(anonymousId, subject)` (Node, Python) and
+`Identify(anonymousID, subject)` (Go), sent with the next event batch. Up to
+`AnalyticsIdentitiesPerBatch` (100) identities ride in a batch. Like
+exposures, identities do not count against `FlagEventsPerMonth`: the ingest
+rate limit and the per-user bound below bound them, and the response counts
+them by outcome (`linked`, `unchanged`, `conflict`, `limit`, `invalid`).
+Profile properties (§4) arrive on identities in slice 2.
 
 apid hashes both identifiers with the environment, as it hashes subjects
 today, and writes:
@@ -112,9 +115,9 @@ variants (ADR-20261205221000 already keeps browser events out of
 experiments).
 
 Archived days (Scale, ADR-20261208165344) answer only per-day counts and
-downloads, which are not per-unit. A download carries each event's raw
-`subject_hash` plus a `resolved_subject_hash` column computed when the
-download is produced.
+downloads. A day's subject count resolves links as they stand when the day is
+archived. Downloads keep each event's raw `subject_hash`; adding a resolved
+column is left to the lookup slice (§7).
 
 ### 3. Anonymous visitors without a customer
 
@@ -245,8 +248,9 @@ refuses other analytics writes.
 
 ## Slices
 
-1. Links: migration, `identify` item, SDK `identify` (Node, Python, Go),
-   resolution in every subject query, counters, docs.
+1. Links: migration, `identities` in both event endpoints, SDK `identify`
+   (Node, Python, Go), resolution in every subject query and the archived
+   day summary, link expiry, docs.
 2. Profiles: migration, `set` item, `profile.<key>` filters and breakdowns,
    expiry, limits.
 3. Anonymous visitors: nullable `customer_id`, browser events without a

@@ -229,6 +229,8 @@ from .analytics_export_event import AnalyticsExportEvent
 from .analytics_export_event_flags import AnalyticsExportEventFlags
 from .analytics_export_event_properties import AnalyticsExportEventProperties
 from .analytics_export_event_source import AnalyticsExportEventSource
+from .analytics_identify import AnalyticsIdentify
+from .analytics_identities_result import AnalyticsIdentitiesResult
 from .analytics_ingest_key import AnalyticsIngestKey
 from .analytics_ingest_key_kind import AnalyticsIngestKeyKind
 from .analytics_ingest_key_list import AnalyticsIngestKeyList
@@ -9590,6 +9592,8 @@ __all__ = (
     "AnalyticsExportEventFlags",
     "AnalyticsExportEventProperties",
     "AnalyticsExportEventSource",
+    "AnalyticsIdentify",
+    "AnalyticsIdentitiesResult",
     "AnalyticsIngestKey",
     "AnalyticsIngestKeyKind",
     "AnalyticsIngestKeyList",

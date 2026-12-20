@@ -41,14 +41,8 @@ func (s *server) runtimeFeatureFlagEvents(w http.ResponseWriter, r *http.Request
 	if !decodeJSONLimit(w, r, &req, api.FlagEventsMaxBodyBytes) {
 		return
 	}
-	if len(req.Events) > api.FlagEventsMaxBatch || len(req.Events)+len(req.Exposures) == 0 {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid event batch",
-			"a batch carries 1 to 100 events, or exposures only").WithLimit(api.FlagEventsMaxBatch, int64(len(req.Events))))
-		return
-	}
-	if len(req.Exposures) > api.FlagExposuresPerRequest {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid exposure batch",
-			"a batch carries at most 100 exposures").WithLimit(api.FlagExposuresPerRequest, int64(len(req.Exposures))))
+	if problem := eventBatchProblem(len(req.Events), len(req.Identities), len(req.Exposures)); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	acct, err := s.store.AccountByID(r.Context(), scope.AccountID)
@@ -75,8 +69,15 @@ func (s *server) runtimeFeatureFlagEvents(w http.ResponseWriter, r *http.Request
 		api.WriteProblem(w, api.ErrInternal("flag events unavailable"))
 		return
 	}
+	var identities *api.AnalyticsIdentitiesResult
+	if analytics {
+		if identities, err = s.linkAnalyticsIdentities(r, scope.EnvironmentID, state.AnalyticsSourceApp, req.Identities, now); err != nil {
+			api.WriteProblem(w, api.ErrInternal("flag events unavailable"))
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, api.FlagEventsResponse{
-		Accepted: res.Accepted, Exposures: exposures,
+		Accepted: res.Accepted, Exposures: exposures, Identities: identities,
 		Dropped: api.FlagEventsDropped{Quota: res.DroppedQuota, UnknownCustomer: res.DroppedUnknownCustomer, NameLimit: res.DroppedNameLimit, Invalid: invalid},
 		Month:   api.FlagEventsMonth{Limit: quota, Accepted: res.MonthAccepted, Dropped: res.MonthDropped},
 	})

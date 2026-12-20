@@ -320,18 +320,22 @@ func (q *Queries) AnalyticsEntriesByCustomer(ctx context.Context, db DBTX, arg A
 }
 
 const analyticsEntriesBySubject = `-- name: AnalyticsEntriesBySubject :many
-SELECT DISTINCT ON (e.subject_hash) e.subject_hash, e.at, e.properties, e.flags
+SELECT DISTINCT ON (COALESCE(l.subject_hash, e.subject_hash)) COALESCE(l.subject_hash, e.subject_hash)::bytea AS subject_hash,
+       e.at, e.properties, e.flags
 FROM analytics_events e
-WHERE e.environment_id = $1::uuid
+LEFT JOIN analytics_subject_links l ON $1::bool
+     AND l.environment_id = e.environment_id AND l.anonymous_hash = e.subject_hash
+WHERE e.environment_id = $2::uuid
   AND e.subject_hash IS NOT NULL
-  AND e.name = $2::text
-  AND e.at >= $3::timestamptz AND e.at < $4::timestamptz
-  AND e.properties @> $5::jsonb
-ORDER BY e.subject_hash, e.at
-LIMIT $6::int
+  AND e.name = $3::text
+  AND e.at >= $4::timestamptz AND e.at < $5::timestamptz
+  AND e.properties @> $6::jsonb
+ORDER BY COALESCE(l.subject_hash, e.subject_hash), e.at
+LIMIT $7::int
 `
 
 type AnalyticsEntriesBySubjectParams struct {
+	Resolve       bool
 	EnvironmentID pgtype.UUID
 	Name          string
 	RangeFrom     pgtype.Timestamptz
@@ -347,9 +351,12 @@ type AnalyticsEntriesBySubjectRow struct {
 	Flags       []byte
 }
 
-// Each subject's first matching event in the range.
+// Each subject's first matching event in the range. With resolve, an
+// anonymous identifier's events belong to the user it links to
+// (ADR-20261220100138 §2).
 func (q *Queries) AnalyticsEntriesBySubject(ctx context.Context, db DBTX, arg AnalyticsEntriesBySubjectParams) ([]AnalyticsEntriesBySubjectRow, error) {
 	rows, err := db.Query(ctx, analyticsEntriesBySubject,
+		arg.Resolve,
 		arg.EnvironmentID,
 		arg.Name,
 		arg.RangeFrom,
@@ -777,10 +784,12 @@ SELECT date_bin(make_interval(secs => $1::float8), e.at, $2::timestamptz)::times
        (GROUPING(p.property_value) = 1)::boolean AS overall,
        COALESCE(p.property_value, '')::text AS property_value,
        count(*)::bigint AS events,
-       count(DISTINCT CASE WHEN $3::text = 'subject' THEN encode(e.subject_hash, 'hex') ELSE e.customer_id::text END)::bigint AS units,
+       count(DISTINCT CASE WHEN $3::text = 'subject' THEN encode(COALESCE(l.subject_hash, e.subject_hash), 'hex') ELSE e.customer_id::text END)::bigint AS units,
        COALESCE(sum(e.value), 0)::bigint AS value_sum
 FROM analytics_events e
 LEFT JOIN popular p ON p.property_value = e.properties->>$4::text
+LEFT JOIN analytics_subject_links l ON $3::text = 'subject'
+     AND l.environment_id = e.environment_id AND l.anonymous_hash = e.subject_hash
 WHERE e.environment_id = $5::uuid AND e.name = $6::text
   AND e.at >= $7::timestamptz AND e.at < $8::timestamptz
   AND e.properties @> $9::jsonb
@@ -867,9 +876,11 @@ SELECT date_bin(make_interval(secs => $1::float8), e.at, $2::timestamptz)::times
             WHEN 'flag' THEN COALESCE(e.flags->>$4::text, '(none)')
             ELSE '' END)::text AS breakdown,
        count(*)::bigint AS events,
-       count(DISTINCT CASE WHEN $5::text = 'subject' THEN encode(e.subject_hash, 'hex') ELSE e.customer_id::text END)::bigint AS units,
+       count(DISTINCT CASE WHEN $5::text = 'subject' THEN encode(COALESCE(l.subject_hash, e.subject_hash), 'hex') ELSE e.customer_id::text END)::bigint AS units,
        COALESCE(sum(e.value), 0)::bigint AS value_sum
 FROM analytics_events e
+LEFT JOIN analytics_subject_links l ON $5::text = 'subject'
+     AND l.environment_id = e.environment_id AND l.anonymous_hash = e.subject_hash
 WHERE e.environment_id = $6::uuid
   AND e.name = $7::text
   AND e.at >= $8::timestamptz AND e.at < $9::timestamptz
@@ -1059,25 +1070,33 @@ func (q *Queries) AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg A
 }
 
 const analyticsNextStepSubjects = `-- name: AnalyticsNextStepSubjects :many
-SELECT u.subject_hash::bytea AS subject_hash, min(e.at)::timestamptz AS at
-FROM (
-    SELECT unnest($1::bytea[]) AS subject_hash, unnest($2::timestamptz[]) AS after_at,
-           unnest($3::timestamptz[]) AS deadline
-) u
-JOIN analytics_events e ON e.environment_id = $4::uuid AND e.subject_hash = u.subject_hash
-     AND e.at > u.after_at AND e.at <= u.deadline
-WHERE e.name = $5::text
-  AND e.properties @> $6::jsonb
-GROUP BY u.subject_hash
+WITH u AS (
+    SELECT unnest($4::bytea[]) AS subject_hash, unnest($5::timestamptz[]) AS after_at,
+           unnest($6::timestamptz[]) AS deadline
+), members AS (
+    SELECT u.subject_hash AS unit, u.subject_hash AS member, u.after_at, u.deadline FROM u
+    UNION ALL
+    SELECT u.subject_hash, l.anonymous_hash, u.after_at, u.deadline
+    FROM u JOIN analytics_subject_links l ON $7::bool
+         AND l.environment_id = $1::uuid AND l.subject_hash = u.subject_hash
+)
+SELECT m.unit::bytea AS subject_hash, min(e.at)::timestamptz AS at
+FROM members m
+JOIN analytics_events e ON e.environment_id = $1::uuid AND e.subject_hash = m.member
+     AND e.at > m.after_at AND e.at <= m.deadline
+WHERE e.name = $2::text
+  AND e.properties @> $3::jsonb
+GROUP BY m.unit
 `
 
 type AnalyticsNextStepSubjectsParams struct {
-	SubjectHashes [][]byte
-	AfterAts      []pgtype.Timestamptz
-	Deadlines     []pgtype.Timestamptz
 	EnvironmentID pgtype.UUID
 	Name          string
 	Filter        []byte
+	SubjectHashes [][]byte
+	AfterAts      []pgtype.Timestamptz
+	Deadlines     []pgtype.Timestamptz
+	Resolve       bool
 }
 
 type AnalyticsNextStepSubjectsRow struct {
@@ -1085,14 +1104,17 @@ type AnalyticsNextStepSubjectsRow struct {
 	At          pgtype.Timestamptz
 }
 
+// With resolve, a unit's events include those of its linked anonymous
+// identifiers (ADR-20261220100138 §2).
 func (q *Queries) AnalyticsNextStepSubjects(ctx context.Context, db DBTX, arg AnalyticsNextStepSubjectsParams) ([]AnalyticsNextStepSubjectsRow, error) {
 	rows, err := db.Query(ctx, analyticsNextStepSubjects,
-		arg.SubjectHashes,
-		arg.AfterAts,
-		arg.Deadlines,
 		arg.EnvironmentID,
 		arg.Name,
 		arg.Filter,
+		arg.SubjectHashes,
+		arg.AfterAts,
+		arg.Deadlines,
+		arg.Resolve,
 	)
 	if err != nil {
 		return nil, err
@@ -1294,33 +1316,41 @@ func (q *Queries) AnalyticsReturnsCustomers(ctx context.Context, db DBTX, arg An
 }
 
 const analyticsReturnsSubjects = `-- name: AnalyticsReturnsSubjects :many
+WITH u0 AS (
+    SELECT unnest($6::bytea[]) AS subject_hash, unnest($7::timestamptz[]) AS first_at,
+           unnest($8::timestamptz[]) AS cohort, unnest($9::text[]) AS breakdown
+), u AS (
+    SELECT u0.subject_hash, u0.subject_hash AS member, u0.first_at, u0.cohort, u0.breakdown FROM u0
+    UNION ALL
+    SELECT u0.subject_hash, l.anonymous_hash, u0.first_at, u0.cohort, u0.breakdown
+    FROM u0 JOIN analytics_subject_links l ON $10::bool
+         AND l.environment_id = $1::uuid AND l.subject_hash = u0.subject_hash
+)
 SELECT u.cohort::timestamptz AS cohort, u.breakdown::text AS breakdown, p.k::int AS period,
        count(DISTINCT u.subject_hash)::bigint AS units
-FROM (
-    SELECT unnest($1::bytea[]) AS subject_hash, unnest($2::timestamptz[]) AS first_at,
-           unnest($3::timestamptz[]) AS cohort, unnest($4::text[]) AS breakdown
-) u
-JOIN analytics_events e ON e.environment_id = $5::uuid AND e.subject_hash = u.subject_hash
+FROM u
+JOIN analytics_events e ON e.environment_id = $1::uuid AND e.subject_hash = u.member
      AND e.at > u.first_at
-     AND e.at < u.cohort + make_interval(secs => $6::float8 * ($7::int + 1))
-CROSS JOIN LATERAL (SELECT floor(extract(epoch FROM e.at - u.cohort) / $6::float8)::int AS k) p
-WHERE e.name = $8::text
-  AND e.properties @> $9::jsonb
-  AND p.k BETWEEN 1 AND $7::int
+     AND e.at < u.cohort + make_interval(secs => $2::float8 * ($3::int + 1))
+CROSS JOIN LATERAL (SELECT floor(extract(epoch FROM e.at - u.cohort) / $2::float8)::int AS k) p
+WHERE e.name = $4::text
+  AND e.properties @> $5::jsonb
+  AND p.k BETWEEN 1 AND $3::int
 GROUP BY 1, 2, 3
 ORDER BY 1, 2, 3
 `
 
 type AnalyticsReturnsSubjectsParams struct {
-	SubjectHashes [][]byte
-	FirstAts      []pgtype.Timestamptz
-	Cohorts       []pgtype.Timestamptz
-	Breakdowns    []string
 	EnvironmentID pgtype.UUID
 	PeriodSeconds float64
 	Periods       int32
 	Name          string
 	Filter        []byte
+	SubjectHashes [][]byte
+	FirstAts      []pgtype.Timestamptz
+	Cohorts       []pgtype.Timestamptz
+	Breakdowns    []string
+	Resolve       bool
 }
 
 type AnalyticsReturnsSubjectsRow struct {
@@ -1330,17 +1360,20 @@ type AnalyticsReturnsSubjectsRow struct {
 	Units     int64
 }
 
+// With resolve, a unit returns through any of its linked anonymous
+// identifiers' events too (ADR-20261220100138 §2).
 func (q *Queries) AnalyticsReturnsSubjects(ctx context.Context, db DBTX, arg AnalyticsReturnsSubjectsParams) ([]AnalyticsReturnsSubjectsRow, error) {
 	rows, err := db.Query(ctx, analyticsReturnsSubjects,
-		arg.SubjectHashes,
-		arg.FirstAts,
-		arg.Cohorts,
-		arg.Breakdowns,
 		arg.EnvironmentID,
 		arg.PeriodSeconds,
 		arg.Periods,
 		arg.Name,
 		arg.Filter,
+		arg.SubjectHashes,
+		arg.FirstAts,
+		arg.Cohorts,
+		arg.Breakdowns,
+		arg.Resolve,
 	)
 	if err != nil {
 		return nil, err
@@ -1417,21 +1450,28 @@ func (q *Queries) AnalyticsUnitFlagCustomers(ctx context.Context, db DBTX, arg A
 }
 
 const analyticsUnitFlagSubjects = `-- name: AnalyticsUnitFlagSubjects :many
-SELECT DISTINCT ON (e.subject_hash) e.subject_hash, (e.flags->>$1::text)::text AS value
-FROM analytics_events e
-WHERE e.environment_id = $2::uuid
-  AND e.subject_hash = ANY($3::bytea[])
-  AND e.at >= $4::timestamptz AND e.at < $5::timestamptz
+WITH members AS (
+    SELECT h AS unit, h AS member FROM unnest($5::bytea[]) AS h
+    UNION ALL
+    SELECT l.subject_hash, l.anonymous_hash FROM analytics_subject_links l
+    WHERE $6::bool AND l.environment_id = $2::uuid
+      AND l.subject_hash = ANY($5::bytea[])
+)
+SELECT DISTINCT ON (m.unit) m.unit::bytea AS subject_hash, (e.flags->>$1::text)::text AS value
+FROM members m
+JOIN analytics_events e ON e.environment_id = $2::uuid AND e.subject_hash = m.member
+WHERE e.at >= $3::timestamptz AND e.at < $4::timestamptz
   AND e.flags->>$1::text IS NOT NULL
-ORDER BY e.subject_hash, e.at
+ORDER BY m.unit, e.at
 `
 
 type AnalyticsUnitFlagSubjectsParams struct {
 	Flag          string
 	EnvironmentID pgtype.UUID
-	SubjectHashes [][]byte
 	RangeFrom     pgtype.Timestamptz
 	RangeUntil    pgtype.Timestamptz
+	SubjectHashes [][]byte
+	Resolve       bool
 }
 
 type AnalyticsUnitFlagSubjectsRow struct {
@@ -1439,13 +1479,16 @@ type AnalyticsUnitFlagSubjectsRow struct {
 	Value       string
 }
 
+// With resolve, a unit's earliest event may be one of its linked anonymous
+// identifiers' (ADR-20261220100138 §2).
 func (q *Queries) AnalyticsUnitFlagSubjects(ctx context.Context, db DBTX, arg AnalyticsUnitFlagSubjectsParams) ([]AnalyticsUnitFlagSubjectsRow, error) {
 	rows, err := db.Query(ctx, analyticsUnitFlagSubjects,
 		arg.Flag,
 		arg.EnvironmentID,
-		arg.SubjectHashes,
 		arg.RangeFrom,
 		arg.RangeUntil,
+		arg.SubjectHashes,
+		arg.Resolve,
 	)
 	if err != nil {
 		return nil, err

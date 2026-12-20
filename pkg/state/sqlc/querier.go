@@ -257,7 +257,9 @@ type Querier interface {
 	AnalyticsDailySeries(ctx context.Context, db DBTX, arg AnalyticsDailySeriesParams) ([]AnalyticsDailySeriesRow, error)
 	// Each customer's first matching event in the range.
 	AnalyticsEntriesByCustomer(ctx context.Context, db DBTX, arg AnalyticsEntriesByCustomerParams) ([]AnalyticsEntriesByCustomerRow, error)
-	// Each subject's first matching event in the range.
+	// Each subject's first matching event in the range. With resolve, an
+	// anonymous identifier's events belong to the user it links to
+	// (ADR-20261220100138 §2).
 	AnalyticsEntriesBySubject(ctx context.Context, db DBTX, arg AnalyticsEntriesBySubjectParams) ([]AnalyticsEntriesBySubjectRow, error)
 	// Read both sides from one snapshot. The row limit applies independently to each cohort.
 	AnalyticsEntriesFromLiveCohorts(ctx context.Context, db DBTX, arg AnalyticsEntriesFromLiveCohortsParams) ([]AnalyticsEntriesFromLiveCohortsRow, error)
@@ -292,6 +294,8 @@ type Querier interface {
 	// Each customer's first matching event after its previous step and by its
 	// deadline. The arrays are parallel.
 	AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg AnalyticsNextStepCustomersParams) ([]AnalyticsNextStepCustomersRow, error)
+	// With resolve, a unit's events include those of its linked anonymous
+	// identifiers (ADR-20261220100138 §2).
 	AnalyticsNextStepSubjects(ctx context.Context, db DBTX, arg AnalyticsNextStepSubjectsParams) ([]AnalyticsNextStepSubjectsRow, error)
 	AnalyticsPropertyKeysKnown(ctx context.Context, db DBTX, arg AnalyticsPropertyKeysKnownParams) ([]string, error)
 	AnalyticsRequestEventEnvironments(ctx context.Context, db DBTX) ([]AnalyticsRequestEventEnvironmentsRow, error)
@@ -302,10 +306,17 @@ type Querier interface {
 	// Customers of each cohort and breakdown value that sent the return event in
 	// period k (1..periods) after their cohort's start. The arrays are parallel.
 	AnalyticsReturnsCustomers(ctx context.Context, db DBTX, arg AnalyticsReturnsCustomersParams) ([]AnalyticsReturnsCustomersRow, error)
+	// With resolve, a unit returns through any of its linked anonymous
+	// identifiers' events too (ADR-20261220100138 §2).
 	AnalyticsReturnsSubjects(ctx context.Context, db DBTX, arg AnalyticsReturnsSubjectsParams) ([]AnalyticsReturnsSubjectsRow, error)
+	// Whether a hash is already an anonymous identifier, and how many anonymous
+	// identifiers link to it.
+	AnalyticsSubjectLinkRoles(ctx context.Context, db DBTX, arg AnalyticsSubjectLinkRolesParams) (AnalyticsSubjectLinkRolesRow, error)
 	// Each customer's value for a flag on its earliest event in the range that
 	// carries it.
 	AnalyticsUnitFlagCustomers(ctx context.Context, db DBTX, arg AnalyticsUnitFlagCustomersParams) ([]AnalyticsUnitFlagCustomersRow, error)
+	// With resolve, a unit's earliest event may be one of its linked anonymous
+	// identifiers' (ADR-20261220100138 §2).
 	AnalyticsUnitFlagSubjects(ctx context.Context, db DBTX, arg AnalyticsUnitFlagSubjectsParams) ([]AnalyticsUnitFlagSubjectsRow, error)
 	// A publication and its terminal receipt commit together. Acknowledging a
 	// transport retry must still work after the realtime history has been pruned.
@@ -1717,6 +1728,9 @@ type Querier interface {
 	// retention in known_plans.
 	DeleteAnalyticsEventsOutsidePlans(ctx context.Context, db DBTX, arg DeleteAnalyticsEventsOutsidePlansParams) (int64, error)
 	DeleteAnalyticsExportDestination(ctx context.Context, db DBTX, arg DeleteAnalyticsExportDestinationParams) (int64, error)
+	// Deletes up to max_rows links of accounts on a plan without analytics
+	// retention in known_plans.
+	DeleteAnalyticsSubjectLinksOutsidePlans(ctx context.Context, db DBTX, arg DeleteAnalyticsSubjectLinksOutsidePlansParams) (int64, error)
 	DeleteApp(ctx context.Context, db DBTX, id pgtype.UUID) error
 	DeleteAppConfigGuardSecrets(ctx context.Context, db DBTX, guardID pgtype.UUID) error
 	DeleteAppConfigVariable(ctx context.Context, db DBTX, arg DeleteAppConfigVariableParams) error
@@ -1797,6 +1811,9 @@ type Querier interface {
 	// Deletes up to max_rows of the oldest events of accounts on plan that are
 	// older than cutoff.
 	DeleteExpiredAnalyticsEventsForPlan(ctx context.Context, db DBTX, arg DeleteExpiredAnalyticsEventsForPlanParams) (int64, error)
+	// Deletes up to max_rows links of accounts on plan made before cutoff: the
+	// anonymous identifier's events are past retention by then.
+	DeleteExpiredAnalyticsSubjectLinksForPlan(ctx context.Context, db DBTX, arg DeleteExpiredAnalyticsSubjectLinksForPlanParams) (int64, error)
 	DeleteExpiredBindingVerificationRunReceipts(ctx context.Context, db DBTX, appID pgtype.UUID) error
 	DeleteExpiredMirrorSlotLeases(ctx context.Context, db DBTX, ruleID pgtype.UUID) (int64, error)
 	DeleteExpiredOperationWebhookReceipts(ctx context.Context, db DBTX, arg DeleteExpiredOperationWebhookReceiptsParams) (int64, error)
@@ -3165,6 +3182,7 @@ type Querier interface {
 	GetAnalyticsArchiveDay(ctx context.Context, db DBTX, arg GetAnalyticsArchiveDayParams) (AnalyticsArchiveDay, error)
 	GetAnalyticsCohort(ctx context.Context, db DBTX, arg GetAnalyticsCohortParams) (AnalyticsCohort, error)
 	GetAnalyticsDashboard(ctx context.Context, db DBTX, arg GetAnalyticsDashboardParams) (AnalyticsDashboard, error)
+	GetAnalyticsSubjectLink(ctx context.Context, db DBTX, arg GetAnalyticsSubjectLinkParams) (GetAnalyticsSubjectLinkRow, error)
 	GetAppConfigGuard(ctx context.Context, db DBTX, id pgtype.UUID) (AppConfigGuard, error)
 	GetAppConfigRevision(ctx context.Context, db DBTX, arg GetAppConfigRevisionParams) (GetAppConfigRevisionRow, error)
 	GetAppEgressCircuits(ctx context.Context, db DBTX, appID pgtype.UUID) (GetAppEgressCircuitsRow, error)
@@ -5946,6 +5964,10 @@ type Querier interface {
 	// count as computed when they hold members or their last refresh succeeded,
 	// so turning events on takes their current members as the baseline.
 	LockAnalyticsCohortEvents(ctx context.Context, db DBTX, id pgtype.UUID) (LockAnalyticsCohortEventsRow, error)
+	// Product analytics identity (ADR-20261220100138 §1).
+	// Serializes identifies per environment so the one-level rule holds under
+	// concurrent batches.
+	LockAnalyticsSubjectLinks(ctx context.Context, db DBTX, environmentID pgtype.UUID) error
 	LockAnomalyAlertEnvironment(ctx context.Context, db DBTX, arg LockAnomalyAlertEnvironmentParams) (pgtype.UUID, error)
 	// App UPDATE triggers lock their parent account. Acquire it before the app
 	// row so account/app foreign-key writers cannot form a reverse lock cycle.
@@ -11134,7 +11156,10 @@ type Querier interface {
 	UpsertAgentConnectionPause(ctx context.Context, db DBTX, arg UpsertAgentConnectionPauseParams) (bool, error)
 	UpsertAgentKeyBudget(ctx context.Context, db DBTX, arg UpsertAgentKeyBudgetParams) error
 	// Summarizes one environment's raw events of one UTC day per event name.
+	// Subjects count users with their linked anonymous identifiers resolved
+	// when the day is archived (ADR-20261220100138 §2).
 	UpsertAnalyticsDailyForDay(ctx context.Context, db DBTX, arg UpsertAnalyticsDailyForDayParams) error
+	UpsertAnalyticsSubjectLink(ctx context.Context, db DBTX, arg UpsertAnalyticsSubjectLinkParams) error
 	// ADR-20261020085706: release approvals.
 	UpsertAppReleaseApprovalPolicy(ctx context.Context, db DBTX, arg UpsertAppReleaseApprovalPolicyParams) (AppReleaseApprovalPolicy, error)
 	// Hold the matching claim through the observation write, so a replacement

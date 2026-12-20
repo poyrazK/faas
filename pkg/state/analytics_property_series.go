@@ -65,7 +65,7 @@ func (m *MemStore) AnalyticsEventPropertyKeys(_ context.Context, q AnalyticsSeri
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	keys := map[string]struct{}{}
-	for _, event := range m.analyticsTrendEventsLocked(q.LiveCohortID) {
+	for _, event := range m.unitEventsLocked(m.analyticsTrendEventsLocked(q.LiveCohortID), q.Unit) {
 		if _, ok := event.unit(q.Unit); !ok || !event.matches(q.AnalyticsMatch, false) {
 			continue
 		}
@@ -79,7 +79,7 @@ func (m *MemStore) AnalyticsEventPropertyKeys(_ context.Context, q AnalyticsSeri
 func (m *MemStore) AnalyticsEventPropertySeries(_ context.Context, q AnalyticsSeriesQuery, key string, selectedValues []string, maxValues int) ([]AnalyticsPropertySeriesRow, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	events := m.analyticsTrendEventsLocked(q.LiveCohortID)
+	events := m.unitEventsLocked(m.analyticsTrendEventsLocked(q.LiveCohortID), q.Unit)
 	grouped := map[string][]memAnalyticsEvent{}
 	for _, event := range events {
 		if _, ok := event.unit(q.Unit); !ok || !event.matches(q.AnalyticsMatch, false) {

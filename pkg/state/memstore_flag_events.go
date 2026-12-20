@@ -22,6 +22,9 @@ type memFlagEvents struct {
 	analytics    []memAnalyticsEvent
 	analyticsSeq int64
 	propertyKeys map[string]map[string]bool
+	// subjectLinks by environment, then anonymous hash (hex)
+	// (ADR-20261220100138 §1).
+	subjectLinks map[string]map[string]memSubjectLink
 	// cohorts by ID and their members (ADR 20261119102741 §3).
 	cohorts             map[string]*AnalyticsCohort
 	cohortMembers       map[string][]string

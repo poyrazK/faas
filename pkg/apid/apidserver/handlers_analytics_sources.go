@@ -16,6 +16,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/insights"
 	"github.com/onebox-faas/faas/pkg/flags"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -282,9 +283,8 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONLimit(w, r, &req, api.FlagEventsMaxBodyBytes) {
 		return
 	}
-	if len(req.Events) == 0 || len(req.Events) > api.FlagEventsMaxBatch {
-		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid event batch", "a batch carries 1 to 100 events").
-			WithLimit(api.FlagEventsMaxBatch, int64(len(req.Events))))
+	if problem := eventBatchProblem(len(req.Events), len(req.Identities), 0); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	now := time.Now().UTC()
@@ -305,12 +305,52 @@ func (s *server) ingestAnalyticsEvents(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, api.ErrInternal("analytics events unavailable"))
 		return
 	}
+	identities, err := s.linkAnalyticsIdentities(r, key.EnvironmentID, source, req.Identities, now)
+	if err != nil {
+		api.WriteProblem(w, api.ErrInternal("analytics events unavailable"))
+		return
+	}
 	if sources, ok := s.store.(state.AnalyticsSourceStore); ok {
 		_ = sources.TouchAnalyticsIngestKey(r.Context(), key.ID, now)
 	}
-	writeJSON(w, http.StatusOK, api.FlagEventsResponse{Accepted: res.Accepted,
+	writeJSON(w, http.StatusOK, api.FlagEventsResponse{Accepted: res.Accepted, Identities: identities,
 		Dropped: api.FlagEventsDropped{Quota: res.DroppedQuota, UnknownCustomer: res.DroppedUnknownCustomer, NameLimit: res.DroppedNameLimit, Invalid: invalid},
 		Month:   api.FlagEventsMonth{Limit: quota, Accepted: res.MonthAccepted, Dropped: res.MonthDropped}})
+}
+
+// eventBatchProblem bounds an event batch: at most FlagEventsMaxBatch
+// events, AnalyticsIdentitiesPerBatch identities and FlagExposuresPerRequest
+// exposures, and at least one of them.
+func eventBatchProblem(events, identities, exposures int) *api.Problem {
+	switch {
+	case events > api.FlagEventsMaxBatch || events+identities+exposures == 0:
+		return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid event batch",
+			"a batch carries 1 to 100 events, or only identities or exposures").WithLimit(api.FlagEventsMaxBatch, int64(events))
+	case identities > api.AnalyticsIdentitiesPerBatch:
+		return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid identity batch",
+			"a batch carries at most 100 identities").WithLimit(api.AnalyticsIdentitiesPerBatch, int64(identities))
+	case exposures > api.FlagExposuresPerRequest:
+		return api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Invalid exposure batch",
+			"a batch carries at most 100 exposures").WithLimit(api.FlagExposuresPerRequest, int64(exposures))
+	}
+	return nil
+}
+
+// linkAnalyticsIdentities records a batch's identities
+// (ADR-20261220100138 §1); it returns nil when there are none.
+func (s *server) linkAnalyticsIdentities(r *http.Request, environmentID, source string, in []api.AnalyticsIdentify, now time.Time) (*api.AnalyticsIdentitiesResult, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	store, ok := s.store.(state.AnalyticsIdentityStore)
+	if !ok {
+		return nil, errors.New("analytics identities unavailable")
+	}
+	res, err := insights.LinkIdentities(r.Context(), store, environmentID, source, in, now)
+	if err != nil {
+		s.log.Error("analytics identities", "err", err, "environment", environmentID)
+	}
+	return res, err
 }
 
 // analyticsIngestKeyAuth checks the key, its origin rule, its rate limit,

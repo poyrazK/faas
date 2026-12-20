@@ -27750,6 +27750,17 @@
     "kind": "operational"
   },
   {
+    "table": "analytics_subject_links",
+    "columns": [
+      "anonymous_hash",
+      "environment_id",
+      "linked_at",
+      "source",
+      "subject_hash"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "analytics_ingest_keys",
     "columns": [
       "account_id",

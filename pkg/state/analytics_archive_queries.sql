@@ -55,14 +55,17 @@ WHERE d.environment_id = sqlc.arg(environment_id)::uuid AND d.day = sqlc.arg(day
 
 -- name: UpsertAnalyticsDailyForDay :exec
 -- Summarizes one environment's raw events of one UTC day per event name.
+-- Subjects count users with their linked anonymous identifiers resolved
+-- when the day is archived (ADR-20261220100138 §2).
 INSERT INTO analytics_daily (environment_id, account_id, name, day, events, customers, subjects, value_sum,
                              subject_events, subject_value_sum)
 SELECT e.environment_id, e.account_id, e.name, sqlc.arg(day)::date,
        count(*)::bigint, count(DISTINCT e.customer_id)::bigint,
-       count(DISTINCT e.subject_hash)::bigint, COALESCE(sum(e.value), 0)::bigint,
+       count(DISTINCT COALESCE(l.subject_hash, e.subject_hash))::bigint, COALESCE(sum(e.value), 0)::bigint,
        count(*) FILTER (WHERE e.subject_hash IS NOT NULL)::bigint,
        COALESCE(sum(e.value) FILTER (WHERE e.subject_hash IS NOT NULL), 0)::bigint
 FROM analytics_events e
+LEFT JOIN analytics_subject_links l ON l.environment_id = e.environment_id AND l.anonymous_hash = e.subject_hash
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.at >= sqlc.arg(day_start)::timestamptz AND e.at < sqlc.arg(day_end)::timestamptz
 GROUP BY e.environment_id, e.account_id, e.name

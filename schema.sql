@@ -42146,6 +42146,20 @@ CREATE TABLE public.analytics_property_keys (
 
 
 --
+-- Name: analytics_subject_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_subject_links (
+    environment_id uuid NOT NULL,
+    anonymous_hash bytea NOT NULL,
+    subject_hash bytea NOT NULL,
+    source text NOT NULL,
+    linked_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT analytics_subject_links_chk CHECK (((length(anonymous_hash) = 32) AND (length(subject_hash) = 32) AND (anonymous_hash <> subject_hash) AND (source = ANY (ARRAY['app'::text, 'server'::text, 'browser'::text]))))
+);
+
+
+--
 -- Name: api_consumer_billing_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -82780,6 +82794,14 @@ ALTER TABLE ONLY public.analytics_property_keys
 
 
 --
+-- Name: analytics_subject_links analytics_subject_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_subject_links
+    ADD CONSTRAINT analytics_subject_links_pkey PRIMARY KEY (environment_id, anonymous_hash);
+
+
+--
 -- Name: api_consumer_billing_policies api_consumer_billing_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -101720,6 +101742,20 @@ CREATE INDEX analytics_ingest_keys_env_idx ON public.analytics_ingest_keys USING
 --
 
 CREATE UNIQUE INDEX analytics_ingest_keys_hash_idx ON public.analytics_ingest_keys USING btree (key_hash);
+
+
+--
+-- Name: analytics_subject_links_linked_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_subject_links_linked_at_idx ON public.analytics_subject_links USING btree (linked_at);
+
+
+--
+-- Name: analytics_subject_links_subject_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX analytics_subject_links_subject_idx ON public.analytics_subject_links USING btree (environment_id, subject_hash);
 
 
 --
@@ -126796,6 +126832,14 @@ ALTER TABLE ONLY public.analytics_ingest_keys
 
 ALTER TABLE ONLY public.analytics_property_keys
     ADD CONSTRAINT analytics_property_keys_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_subject_links analytics_subject_links_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_subject_links
+    ADD CONSTRAINT analytics_subject_links_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
 
 
 --

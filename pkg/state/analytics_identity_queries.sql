@@ -1,0 +1,50 @@
+-- Product analytics identity (ADR-20261220100138 §1).
+
+-- name: LockAnalyticsSubjectLinks :exec
+-- Serializes identifies per environment so the one-level rule holds under
+-- concurrent batches.
+SELECT pg_advisory_xact_lock(hashtextextended('analytics-subject-links:' || sqlc.arg(environment_id)::uuid::text, 0));
+
+-- name: GetAnalyticsSubjectLink :one
+SELECT subject_hash, source FROM analytics_subject_links
+WHERE environment_id = sqlc.arg(environment_id)::uuid AND anonymous_hash = sqlc.arg(anonymous_hash)::bytea;
+
+-- name: AnalyticsSubjectLinkRoles :one
+-- Whether a hash is already an anonymous identifier, and how many anonymous
+-- identifiers link to it.
+SELECT EXISTS (SELECT 1 FROM analytics_subject_links a
+               WHERE a.environment_id = sqlc.arg(environment_id)::uuid AND a.anonymous_hash = sqlc.arg(hash)::bytea)::bool AS is_anonymous,
+       (SELECT count(*) FROM analytics_subject_links t
+        WHERE t.environment_id = sqlc.arg(environment_id)::uuid AND t.subject_hash = sqlc.arg(hash)::bytea)::bigint AS linked;
+
+-- name: UpsertAnalyticsSubjectLink :exec
+INSERT INTO analytics_subject_links (environment_id, anonymous_hash, subject_hash, source, linked_at)
+VALUES (sqlc.arg(environment_id)::uuid, sqlc.arg(anonymous_hash)::bytea, sqlc.arg(subject_hash)::bytea,
+        sqlc.arg(source)::text, sqlc.arg(linked_at)::timestamptz)
+ON CONFLICT (environment_id, anonymous_hash) DO UPDATE
+SET subject_hash = EXCLUDED.subject_hash, source = EXCLUDED.source, linked_at = EXCLUDED.linked_at;
+
+-- name: DeleteExpiredAnalyticsSubjectLinksForPlan :execrows
+-- Deletes up to max_rows links of accounts on plan made before cutoff: the
+-- anonymous identifier's events are past retention by then.
+DELETE FROM analytics_subject_links
+WHERE (environment_id, anonymous_hash) IN (
+    SELECT l.environment_id, l.anonymous_hash FROM analytics_subject_links l
+    JOIN project_environments pe ON pe.id = l.environment_id
+    JOIN accounts a ON a.id = pe.account_id
+    WHERE l.linked_at < sqlc.arg(cutoff)::timestamptz AND a.plan::text = sqlc.arg(plan)::text
+    ORDER BY l.linked_at
+    LIMIT sqlc.arg(max_rows)::int
+);
+
+-- name: DeleteAnalyticsSubjectLinksOutsidePlans :execrows
+-- Deletes up to max_rows links of accounts on a plan without analytics
+-- retention in known_plans.
+DELETE FROM analytics_subject_links
+WHERE (environment_id, anonymous_hash) IN (
+    SELECT l.environment_id, l.anonymous_hash FROM analytics_subject_links l
+    JOIN project_environments pe ON pe.id = l.environment_id
+    JOIN accounts a ON a.id = pe.account_id
+    WHERE NOT (a.plan::text = ANY(sqlc.arg(known_plans)::text[]))
+    LIMIT sqlc.arg(max_rows)::int
+);

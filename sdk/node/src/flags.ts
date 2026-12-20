@@ -100,7 +100,7 @@ const EVENT_QUEUE_MAX = 1000;
 const EVENT_FLUSH_MS = 5000;
 const EVENT_MAX_ABS_VALUE = 1_000_000_000_000;
 /** Capabilities this SDK advertises to the runtime endpoint. */
-export const GREGALE_FLAG_SDK_CAPABILITIES = 'subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, tenant-plan-targeting-v1, experiment-layers-v1, subject-exposures-v1';
+export const GREGALE_FLAG_SDK_CAPABILITIES = 'subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, tenant-plan-targeting-v1, experiment-layers-v1, subject-exposures-v1, identify-v1';
 /** Product analytics event bounds (ADR 20261117084505). */
 const EVENT_PROPERTY_KEY = /^[a-z][a-z0-9_]{0,63}$/;
 const EVENT_MAX_PROPERTIES = 10;
@@ -276,6 +276,7 @@ export class GregaleFlags {
   private readonly identityURL: URL;
   private events: QueuedFlagEvent[] = [];
   private exposures: QueuedFlagExposure[] = [];
+  private identities: Array<{ anonymous_id: string; subject: string }> = [];
   private exposed = new Map<string, number>();
   private eventsDropped = 0;
   private flushing?: Promise<void>;
@@ -384,6 +385,21 @@ export class GregaleFlags {
     this.exposures.push({ flag: d.flag, rule_id: d.rule_id ?? '', variant: d.value, customer_id: customer, subject, at: new Date(now).toISOString() });
     if (this.exposures.length >= EXPOSURE_BATCH) void this.flush().catch(() => {});
   }
+  /** Says the anonymous identifier anonymousId (for example one your front end kept
+   * before sign-in) is the user subject (ADR-20261220100138). Product analytics then counts
+   * the anonymous identifier's events, past and future, as the user's; experiments are not
+   * affected. Only hashes of both are stored. Returns false, and counts it in
+   * droppedEvents(), when either identifier is invalid or the local queue is full. Sent with
+   * the next event batch. */
+  identify(anonymousId: string, subject: string): boolean {
+    if (!validFlagSubjectID(anonymousId) || !validFlagSubjectID(subject) || this.identities.length >= EVENT_QUEUE_MAX) {
+      this.eventsDropped += 1;
+      return false;
+    }
+    this.identities.push({ anonymous_id: anonymousId, subject });
+    if (this.identities.length >= EVENT_BATCH) void this.flush().catch(() => {});
+    return true;
+  }
   /** Events dropped locally or refused by the API since this client started. */
   droppedEvents(): number { return this.eventsDropped; }
   /** Sends queued events now. A failed batch is dropped and counted, never retried forever. */
@@ -393,16 +409,20 @@ export class GregaleFlags {
     return this.flushing;
   }
   private async sendEvents(): Promise<void> {
-    while (this.events.length > 0 || this.exposures.length > 0) {
+    while (this.events.length > 0 || this.exposures.length > 0 || this.identities.length > 0) {
       const batch = this.events.splice(0, EVENT_BATCH);
       const exposures = this.exposures.splice(0, EXPOSURE_BATCH);
+      const identities = this.identities.splice(0, EVENT_BATCH);
+      const body: Record<string, unknown> = { events: batch };
+      if (exposures.length > 0) body.exposures = exposures;
+      if (identities.length > 0) body.identities = identities;
       try {
         const token = await this.identityToken();
         const signal = AbortSignal.timeout(this.timeoutMs);
         const response = await this.fetchImpl(this.eventsURL, {
           method: 'POST', signal, redirect: 'error', cache: 'no-store',
           headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Faas-Flags-Capabilities': GREGALE_FLAG_SDK_CAPABILITIES },
-          body: JSON.stringify(exposures.length > 0 ? { events: batch, exposures } : { events: batch }),
+          body: JSON.stringify(body),
         });
         if (response.status === 401) this.identity = undefined;
         if (!response.ok) { this.eventsDropped += batch.length; continue; }
