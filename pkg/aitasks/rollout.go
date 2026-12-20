@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/pkg/agentcheck"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // A task canary uses a separate namespace from observational studies. No
@@ -152,10 +153,11 @@ func evidence(ctx context.Context, tx pgx.Tx, account, app string, c RolloutConf
     JOIN outbound_ai_route_targets a ON a.route_id=e.route_id AND a.position=1
     JOIN outbound_ai_route_targets b ON b.route_id=$4 AND b.position=1
     WHERE e.account_id=$1 AND e.route_id=$3 AND e.id=$5 AND e.state='done' AND e.result->>'verdict'='pass'
-    AND e.created_at>now()-interval '30 minutes'
+    AND e.updated_at>now()-make_interval(mins=>$6::int)
     AND coalesce(e.request#>>'{Request,app_id}','') IN ('',$2::text)
     AND e.result#>>'{baseline,integration_id}'=a.integration_id::text AND e.result#>>'{baseline,model}'=a.model
-    AND e.result#>>'{candidate,integration_id}'=b.integration_id::text AND e.result#>>'{candidate,model}'=b.model)`, account, app, c.Control, c.Candidate, c.Comparison).Scan(&ok)
+    AND e.result#>>'{candidate,integration_id}'=b.integration_id::text AND e.result#>>'{candidate,model}'=b.model)`, account, app, c.Control, c.Candidate, c.Comparison,
+			api.AIComparisonResultMinutes).Scan(&ok)
 		if err != nil {
 			return err
 		}

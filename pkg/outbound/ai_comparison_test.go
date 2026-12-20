@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -31,12 +32,12 @@ func TestComparisonDarkAndCoverage(t *testing.T) {
 		}
 		items = append(items, AIEvaluationItem{Verdict: v})
 	}
-	b := &PostgresBackend{ComparisonEnabled: func(id string) bool { return id == "pilot" }}
-	v, code := b.evaluationDecision("ordinary", items, 20, "")
+	b := &PostgresBackend{ComparisonEnabled: func(id string, _ api.Plan) bool { return id == "pilot" }}
+	v, code := b.evaluationDecision(t.Context(), "ordinary", items, 20, "")
 	if !v.Pass || code != "" {
 		t.Fatalf("legacy changed %+v %s", v, code)
 	}
-	v, code = b.evaluationDecision("pilot", items, 20, "")
+	v, code = b.evaluationDecision(t.Context(), "pilot", items, 20, "")
 	if v.Pass || code != "outbound_ai_evaluation_inconclusive" {
 		t.Fatalf("insufficient coverage %+v %s", v, code)
 	}
@@ -44,11 +45,11 @@ func TestComparisonDarkAndCoverage(t *testing.T) {
 		items[i].Verdict = api.OutboundAIEvaluationItemTie
 	}
 	items[8].Verdict = api.OutboundAIEvaluationItemCandidateError
-	v, code = b.evaluationDecision("pilot", items, 20, "")
+	v, code = b.evaluationDecision(t.Context(), "pilot", items, 20, "")
 	if v.Pass || code != "" || v.CandidateErrors != 1 {
 		t.Fatalf("4/16 did not fail %+v %s", v, code)
 	}
-	v, code = b.evaluationDecision("pilot", items, 25, "")
+	v, code = b.evaluationDecision(t.Context(), "pilot", items, 25, "")
 	if !v.Pass || code != "" {
 		t.Fatal("25% loss should pass at the boundary")
 	}
@@ -69,6 +70,15 @@ func TestComparisonTextOnly(t *testing.T) {
 		if _, reason := ComparisonMessages("/v1/messages", []byte(body)); reason == "" {
 			t.Fatalf("accepted %s", body)
 		}
+	}
+	// Development credentials share the text rules but not the comparison
+	// text cap: their own body limit (32 KiB) bounds them.
+	long := `{"messages":[{"role":"user","content":"` + strings.Repeat("a", 12<<10) + `"}]}`
+	if _, reason := ComparisonMessages("/v1/chat/completions", []byte(long)); reason != "too_large" {
+		t.Fatalf("comparison text cap: %q", reason)
+	}
+	if turns, reason := textMessages("/v1/chat/completions", []byte(long), 0); reason != "" || len(turns) != 1 {
+		t.Fatalf("development text rejected: %q", reason)
 	}
 	r := api.AIComparisonRequest{Expected: map[string]json.RawMessage{"total": []byte("42")}}
 	if !*comparisonValid(`{"total":42}`, r) || *comparisonValid(`{"total":41}`, r) || *comparisonValid("hello", r) {
@@ -208,7 +218,14 @@ func TestPostgresComparison(t *testing.T) {
 	}
 	h := f.handler(nil, b)
 	h.AIGatewayFlags = comparisonFlags()
-	b.ComparisonEnabled = func(id string) bool { return id == f.account.ID }
+	// Settlement and canary judgement read the plan with their own rows.
+	var seenPlan atomic.Value
+	b.ComparisonEnabled = func(id string, plan api.Plan) bool {
+		if id == f.account.ID {
+			seenPlan.Store(plan)
+		}
+		return id == f.account.ID
+	}
 	job := sampleComparison(f.offer.ID, second.ID)
 	job.Plan.Quote = "approved"
 	run, err := f.store.QueueComparison(ctx, f.account.ID, route.ID, job)
@@ -261,7 +278,18 @@ func TestPostgresComparison(t *testing.T) {
 			t.Fatalf("selection %+v got %d, %v", tc, len(captures), err)
 		}
 	}
-	if _, err := f.pool.Exec(ctx, `UPDATE outbound_ai_comparisons SET created_at=now()-interval '31 minutes' WHERE id=$1`, run); err != nil {
+	// A queue can delay a run: a result stays valid for its own window
+	// after it finishes, however long ago it was approved.
+	if _, err := f.pool.Exec(ctx, `UPDATE outbound_ai_comparisons SET created_at=now()-interval '45 minutes' WHERE id=$1`, run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.PruneAIUsage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if result, _, err := f.store.GetComparison(ctx, f.account.ID, route.ID, run); err != nil || result.Verdict != "pass" {
+		t.Fatalf("late-finished result expired early: %+v %v", result, err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE outbound_ai_comparisons SET updated_at=now()-interval '31 minutes' WHERE id=$1`, run); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.PruneAIUsage(ctx); err != nil {
@@ -292,6 +320,9 @@ func TestPostgresComparison(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+	if plan, _ := seenPlan.Load().(api.Plan); plan != f.account.Plan {
+		t.Fatalf("flag decided for plan %q, account is %q", plan, f.account.Plan)
 	}
 	eval := AIRouteCanaryEvaluator{Store: b}
 	if n, err := eval.EvaluateOnce(ctx); err != nil || n != 1 {

@@ -18,16 +18,31 @@ import (
 // integration row is locked for the short transaction, so twenty gateway
 // processes still consume one token bucket and one lease set.
 type PostgresBackend struct {
-	// ComparisonEnabled reads the live operator release gate. Nil keeps all extensions dark.
-	ComparisonEnabled func(accountID string) bool
+	// ComparisonEnabled reads the live operator release gate for an
+	// account and its plan. It must not touch the database: settlement calls
+	// it while holding the integration row lock. Nil keeps all extensions dark.
+	ComparisonEnabled func(accountID string, plan api.Plan) bool
 	pool              *pgxpool.Pool
+	plans             *AccountPlans
+}
+
+// comparisonEnabled decides the comparison extensions for a plan the
+// caller already read.
+func (b *PostgresBackend) comparisonEnabled(accountID string, plan api.Plan) bool {
+	return b.ComparisonEnabled != nil && b.ComparisonEnabled(accountID, plan)
+}
+
+// comparisonEnabledFor looks the account's plan up first. Only callers that
+// hold no row lock or transaction use it.
+func (b *PostgresBackend) comparisonEnabledFor(ctx context.Context, accountID string) bool {
+	return b.ComparisonEnabled != nil && b.comparisonEnabled(accountID, b.plans.Plan(ctx, accountID))
 }
 
 func NewPostgresBackend(pool *pgxpool.Pool) (*PostgresBackend, error) {
 	if pool == nil {
 		return nil, fmt.Errorf("outbound postgres pool is required")
 	}
-	return &PostgresBackend{pool: pool}, nil
+	return &PostgresBackend{pool: pool, plans: NewAccountPlans(pool)}, nil
 }
 
 // Admit decides one call in three pipelined round trips inside one

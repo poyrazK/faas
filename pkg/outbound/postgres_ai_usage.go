@@ -33,6 +33,7 @@ func (b *PostgresBackend) RecordAIUsage(ctx context.Context, record AIUsageRecor
 // to find budget alerts (ADR-991).
 type aiSettlementLimits struct {
 	accountID                           uuid.UUID
+	plan                                api.Plan
 	name                                string
 	dailyTokens, dailyCost, monthlyCost int64
 	// Per-end-user UTC-day limits (ADR-995).
@@ -113,7 +114,7 @@ func openAISettlement(ctx context.Context, tx pgx.Tx, integrationID, leaseID uui
 			RETURNING lease_id`, leaseID, integrationID)
 	}
 	batch.Queue(`
-		SELECT now(), account_id, name, COALESCE(ai_daily_token_limit, 0),
+		SELECT now(), account_id, COALESCE((SELECT plan FROM accounts WHERE id = account_id), ''), name, COALESCE(ai_daily_token_limit, 0),
 		       COALESCE(ai_daily_cost_limit_millicents, 0), COALESCE(ai_monthly_cost_limit_millicents, 0),
 		       COALESCE(ai_user_daily_token_limit, 0), COALESCE(ai_user_daily_cost_limit_millicents, 0)
 		  FROM outbound_integrations WHERE id = $1`, integrationID)
@@ -142,7 +143,7 @@ func scanOpenedAISettlement(results pgx.BatchResults, leaseID uuid.UUID, record 
 		}
 	}
 	limits := &opened.limits
-	if err := results.QueryRow().Scan(&opened.now, &limits.accountID, &limits.name, &limits.dailyTokens, &limits.dailyCost,
+	if err := results.QueryRow().Scan(&opened.now, &limits.accountID, &limits.plan, &limits.name, &limits.dailyTokens, &limits.dailyCost,
 		&limits.monthlyCost, &limits.userTokens, &limits.userCost); err != nil {
 		return opened, err
 	}
@@ -239,7 +240,7 @@ func (b *PostgresBackend) settleAIUsageRows(ctx context.Context, tx pgx.Tx, inte
 		queueAIOnlineEvaluation(batch, integrationID, opened.logID)
 	}
 	var flaggedCount int64
-	if (plan.route || plan.prompt) && len(record.QualityFlags) > 0 && b.ComparisonEnabled != nil && b.ComparisonEnabled(opened.limits.accountID.String()) {
+	if (plan.route || plan.prompt) && len(record.QualityFlags) > 0 && b.comparisonEnabled(opened.limits.accountID.String(), opened.limits.plan) {
 		flaggedCount = 1
 	}
 	if plan.route {
@@ -829,8 +830,10 @@ func (b *PostgresBackend) PruneAIUsage(ctx context.Context) (int64, error) {
 		{`DELETE FROM outbound_ai_settlements WHERE settled_at < now() - make_interval(mins => $1::int)`, api.OutboundAISettlementKeyRetentionMinutes},
 		// ADR-1340: canary rows and export lines.
 		// Expire content independently of the route's rolling daily run limit.
+		// A finished result stays readable for its own window after it finishes.
 		{`UPDATE outbound_ai_comparisons SET request=NULL, result=NULL
-		   WHERE created_at < now() - make_interval(mins => $1::int) AND (request IS NOT NULL OR result IS NOT NULL)`, api.AIComparisonLifetimeMinutes},
+		   WHERE GREATEST(created_at, CASE WHEN state IN ('done','failed') THEN updated_at END) < now() - make_interval(mins => $1::int)
+		     AND (request IS NOT NULL OR result IS NOT NULL)`, max(api.AIComparisonLifetimeMinutes, api.AIComparisonResultMinutes)},
 		{`DELETE FROM outbound_ai_agent_trials WHERE created_at < now() - make_interval(days => $1::int)`, 1},
 		{`DELETE FROM outbound_ai_comparisons WHERE created_at < now() - make_interval(days => $1::int)`, 1},
 		{`DELETE FROM outbound_ai_route_target_minutes WHERE minute < now() - make_interval(hours => $1::int)`, api.OutboundAIRouteStatsRetentionHours},

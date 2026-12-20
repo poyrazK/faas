@@ -4393,6 +4393,7 @@ const (
 	AIComparisonCaptureWindow                   = 100
 	AIComparisonLifetimeMinutes                 = 30
 	AIComparisonRunMinutes                      = 10 // a run is claimed only while it fits in the lifetime
+	AIComparisonResultMinutes                   = 30 // a finished result can start a canary this long after it finishes
 	AIComparisonMinCostDelta                    = 1  // millicent per call
 	AIComparisonMaxCostIncrease                 = 1000
 	OutboundAIEvaluationSampleDefault           = 20

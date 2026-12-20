@@ -113,7 +113,8 @@ func developmentReservation(d *developmentCall, i Integration, plan *aiCallPlan,
 	if body["max_tokens"] != nil && body["max_completion_tokens"] != nil {
 		return 0, false
 	}
-	turns, reason := ComparisonMessages(plan.path, req.body)
+	// The body limits above bound the text; the comparison text cap is smaller.
+	turns, reason := textMessages(plan.path, req.body, 0)
 	if reason != "" || len(turns) > 64 {
 		return 0, false
 	}
@@ -123,7 +124,19 @@ func developmentReservation(d *developmentCall, i Integration, plan *aiCallPlan,
 	return max(cost, plan.reserve.cost), cost > 0
 }
 
+// developmentMaxRequestBytes is the body limit of a development credential.
+func developmentMaxRequestBytes(t aidev.Token) int {
+	if t.Pilot {
+		return api.AIDevelopmentPilotMaxRequestBytes
+	}
+	return api.AIDevelopmentMaxRequestBytes
+}
+
 func (h *Handler) reserveDevelopment(w http.ResponseWriter, r *http.Request, d *developmentCall, i Integration, plan *aiCallPlan, req *aiRequest) bool {
+	if req != nil && len(req.body) > developmentMaxRequestBytes(d.token) {
+		writeProblem(w, http.StatusRequestEntityTooLarge, "outbound_request_too_large", "Outbound request body exceeds the gateway limit", "")
+		return false
+	}
 	amount, valid := developmentReservation(d, i, plan, req)
 	if !valid || !h.developmentEnabled(d.token) {
 		writeProblem(w, 403, "outbound_ai_development_scope", "This token requires an allowed text model and explicit output limit", "")

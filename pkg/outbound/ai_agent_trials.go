@@ -191,15 +191,19 @@ func (b *PostgresBackend) RunAgentTrials(ctx context.Context, h *Handler) {
 }
 
 func (h *Handler) processTrials(ctx context.Context, store agenttrial.Store) error {
-	p, created, err := store.Claim(ctx)
+	p, started, err := store.Claim(ctx)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	run, cancel := context.WithDeadline(ctx, created.Add(time.Duration(p.Request.Seconds)*time.Second))
+	run, cancel := context.WithDeadline(ctx, started.Add(time.Duration(p.Request.Seconds)*time.Second))
 	report := h.runTrials(run, store, p)
 	cancel()
-	return store.Finish(ctx, p, report)
+	// The run may have spent money: record its report even while the worker
+	// is shutting down, as the comparison worker does.
+	write, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer done()
+	return store.Finish(write, p, report)
 }

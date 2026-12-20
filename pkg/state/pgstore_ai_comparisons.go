@@ -88,7 +88,9 @@ func (s *PgStore) GetComparison(ctx context.Context, account, route, id string) 
 	var body []byte
 	var status, app string
 	err := s.pool.QueryRow(ctx, `SELECT state, coalesce(result, request->'Plan'), coalesce(request->'Request'->>'app_id','')
- FROM outbound_ai_comparisons WHERE account_id=$1 AND route_id=$2 AND id=$3 AND created_at>now()-make_interval(mins=>$4::int)`, account, route, id, api.AIComparisonLifetimeMinutes).Scan(&status, &body, &app)
+ FROM outbound_ai_comparisons WHERE account_id=$1 AND route_id=$2 AND id=$3
+ AND CASE WHEN state IN ('done','failed') THEN updated_at>now()-make_interval(mins=>$5::int)
+          ELSE created_at>now()-make_interval(mins=>$4::int) END`, account, route, id, api.AIComparisonLifetimeMinutes, api.AIComparisonResultMinutes).Scan(&status, &body, &app)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
 	}
@@ -112,14 +114,14 @@ func checkComparisonForCanary(ctx context.Context, tx pgx.Tx, route, account str
 		JOIN outbound_ai_route_targets b ON b.route_id=c.route_id AND b.position=1
 		JOIN outbound_ai_route_targets n ON n.route_id=c.route_id AND n.position=$4
 		WHERE c.account_id=$1 AND c.route_id=$2 AND c.id=$3 AND c.state='done'
-		  AND c.created_at>now()-make_interval(mins=>$5::int) AND c.result->>'verdict'='pass'
+		  AND c.updated_at>now()-make_interval(mins=>$5::int) AND c.result->>'verdict'='pass'
 		  AND (c.result->>'target')::int=n.position
 		  AND c.result->'baseline'->>'integration_id'=b.integration_id::text
 		  AND c.result->'candidate'->>'integration_id'=n.integration_id::text
 		  AND (b.model IS NULL OR c.result->'baseline'->>'model'=b.model)
 		  AND (n.model IS NULL OR c.result->'candidate'->>'model'=n.model)
 		  AND NOT EXISTS (SELECT 1 FROM outbound_ai_route_canaries WHERE route_id=c.route_id AND state='active')
-	)`, account, route, canary.ComparisonID, canary.Position, api.AIComparisonLifetimeMinutes).Scan(&valid)
+	)`, account, route, canary.ComparisonID, canary.Position, api.AIComparisonResultMinutes).Scan(&valid)
 	if err != nil {
 		return err
 	}

@@ -199,13 +199,16 @@ func (s Store) Read(ctx context.Context, account, app, id string, price Price) (
 	return j, nil
 }
 
+// Claim starts the oldest pending trial and returns its start time. The
+// run's deadline counts from the claim: a claim at four minutes plus the
+// longest run (600 s) still finishes before a trial reads as interrupted.
 func (s Store) Claim(ctx context.Context) (Plan, time.Time, error) {
 	var p Plan
-	var created time.Time
+	var started time.Time
 	err := s.Pool.QueryRow(ctx, `UPDATE outbound_ai_agent_trials SET state='running'
  WHERE id=(SELECT id FROM outbound_ai_agent_trials WHERE state='pending' AND created_at>now()-interval '4 minutes'
- ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING plan,created_at`).Scan(&p, &created)
-	return p, created, err
+ ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING plan,clock_timestamp()`).Scan(&p, &started)
+	return p, started, err
 }
 
 func (s Store) Finish(ctx context.Context, p Plan, r Report) error {

@@ -12,6 +12,12 @@ import (
 // supplied as plain text, but never forward tool declarations or executable
 // references, file handles, system IDs, or provider-side conversation state.
 func ComparisonMessages(path string, raw []byte) ([]api.AIComparisonMessage, string) {
+	return textMessages(path, raw, api.AIComparisonMaxText)
+}
+
+// textMessages applies the comparison text rules. maxText bounds the
+// normalized text; zero leaves size to the caller's own body limit.
+func textMessages(path string, raw []byte, maxText int) ([]api.AIComparisonMessage, string) {
 	var root map[string]any
 	if json.Unmarshal(raw, &root) != nil {
 		return nil, "invalid_json"
@@ -111,9 +117,10 @@ func ComparisonMessages(path string, raw []byte) ([]api.AIComparisonMessage, str
 			return nil, "tools_or_media"
 		}
 	}
-	encoded, _ := json.Marshal(messages)
-	if len(encoded) > api.AIComparisonMaxText {
-		return nil, "too_large"
+	if maxText > 0 {
+		if encoded, _ := json.Marshal(messages); len(encoded) > maxText {
+			return nil, "too_large"
+		}
 	}
 	return messages, ""
 }

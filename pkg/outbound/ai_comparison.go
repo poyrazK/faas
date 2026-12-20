@@ -51,8 +51,8 @@ func comparisonVerdict(items []AIEvaluationItem, maxLoss int) (AIEvaluationVerdi
 	return v, complete
 }
 
-func (b *PostgresBackend) evaluationDecision(account string, items []AIEvaluationItem, threshold int, code string) (AIEvaluationVerdict, string) {
-	if b.ComparisonEnabled == nil || !b.ComparisonEnabled(account) {
+func (b *PostgresBackend) evaluationDecision(ctx context.Context, account string, items []AIEvaluationItem, threshold int, code string) (AIEvaluationVerdict, string) {
+	if !b.comparisonEnabledFor(ctx, account) {
 		return JudgeAIEvaluation(items, threshold), code
 	}
 	v, ok := comparisonVerdict(items, threshold)
@@ -82,12 +82,13 @@ func (b *PostgresBackend) RunComparisons(ctx context.Context, h *Handler) {
 	}
 }
 func (b *PostgresBackend) processComparison(ctx context.Context, h *Handler) error {
-	var id, account, route string
+	var id, account, route, plan string
 	var data []byte
 	err := b.pool.QueryRow(ctx, `UPDATE outbound_ai_comparisons SET state='running',updated_at=now()
  WHERE id=(SELECT id FROM outbound_ai_comparisons WHERE state='pending'
  AND created_at>now()-make_interval(mins=>$1::int) ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
- RETURNING id::text,account_id::text,route_id::text,request`, api.AIComparisonLifetimeMinutes-api.AIComparisonRunMinutes).Scan(&id, &account, &route, &data)
+ RETURNING id::text,account_id::text,route_id::text,request,COALESCE((SELECT plan FROM accounts WHERE id=account_id),'')`,
+		api.AIComparisonLifetimeMinutes-api.AIComparisonRunMinutes).Scan(&id, &account, &route, &data, &plan)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -100,7 +101,7 @@ func (b *PostgresBackend) processComparison(ctx context.Context, h *Handler) err
 	}
 	result := job.Plan
 	result.ID, result.State, result.Verdict = id, "failed", "inconclusive"
-	if b.ComparisonEnabled == nil || !b.ComparisonEnabled(account) {
+	if !b.comparisonEnabled(account, api.Plan(plan)) {
 		result.Reason = "disabled"
 	} else {
 		// A target can be replaced between approval and the worker claiming the job.

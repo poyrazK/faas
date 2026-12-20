@@ -275,10 +275,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.AIGatewayFlags = aiGatewayFlags
 	handler.Development = aidev.New(pool)
 	// The subject carries the plan, as apid's check does, so a flag rule
-	// targeted by plan decides the same way in both daemons.
-	accountPlans := outbound.NewAccountPlans(pool)
-	backend.ComparisonEnabled = func(account string) bool {
-		plan := accountPlans.Plan(context.WithoutCancel(ctx), account)
+	// targeted by plan decides the same way in both daemons. Callers read
+	// the plan with their own rows; this never queries.
+	backend.ComparisonEnabled = func(account string, plan api.Plan) bool {
 		return aiGatewayFlags.Enabled(platformflags.AIGatewayModelComparisons, platformflags.Subject{AccountID: account, Plan: string(plan)})
 	}
 	_, flagVersion, _ := aiGatewayFlags.Snapshot().Definition(platformflags.AIGateway)
