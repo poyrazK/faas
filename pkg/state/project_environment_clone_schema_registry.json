@@ -27507,7 +27507,186 @@
       "next_digest_at",
       "query",
       "range_days",
-      "updated_at"
+      "updated_at",
+      "alert_min_entrants",
+      "alert_segment_property"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_dashboards",
+    "columns": [
+      "environment_id",
+      "id",
+      "name",
+      "report_keys",
+      "revision"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "funnel_release_comparison_reviews",
+    "columns": [
+      "created_at",
+      "environment_id",
+      "id",
+      "release_id",
+      "report_name",
+      "snapshot"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "funnel_release_monitor_checks",
+    "columns": [
+      "activation_id",
+      "checked_at",
+      "dispatch_attempts",
+      "dispatch_retry_at",
+      "dispatch_started_at",
+      "environment_id",
+      "monitor_revision",
+      "notify",
+      "review_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "funnel_release_monitors",
+    "columns": [
+      "channel_id",
+      "environment_id",
+      "lease_until",
+      "min_entrants",
+      "next_check_at",
+      "report_id",
+      "revision",
+      "started_at",
+      "threshold"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "funnel_release_reviews",
+    "columns": [
+      "config_version",
+      "created_at",
+      "environment_id",
+      "flag",
+      "id",
+      "report_name",
+      "snapshot"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_recovery_closeouts",
+    "columns": [
+      "closed_at",
+      "cohort_id",
+      "counts",
+      "dispatch_attempts",
+      "dispatch_retry_at",
+      "dispatch_started_at",
+      "fix_activation_id",
+      "lease_until",
+      "monitor_revision",
+      "next_check_at",
+      "validation_lease_until",
+      "validation_next_check_at",
+      "validation_unavailable"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_recovery_retention_captures",
+    "columns": [
+      "cohort_id",
+      "fix_activation_id",
+      "follow_up_days",
+      "lease_until",
+      "next_check_at",
+      "ready_at",
+      "segment_index",
+      "target",
+      "unavailable_reason"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_account_cohort_members",
+    "columns": [
+      "cohort_id",
+      "customer_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_account_cohorts",
+    "columns": [
+      "accounts",
+      "captured_at",
+      "environment_id",
+      "id",
+      "name",
+      "source"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_funnel_alert_history",
+    "columns": [
+      "drop_fraction",
+      "id",
+      "occurred_at",
+      "saved_insight_id",
+      "snapshot",
+      "transition"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_retention_alert_history",
+    "columns": [
+      "id",
+      "saved_insight_id",
+      "snapshot"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_retention_alert_missed_accounts",
+    "columns": [
+      "alert_id",
+      "customer_id",
+      "saved_insight_id",
+      "segment_index"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_retention_follow_up_closeouts",
+    "columns": [
+      "alert_id",
+      "closed_at",
+      "cohort_id",
+      "lease_until",
+      "next_check_at",
+      "result",
+      "window_end_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_retention_follow_up_notifications",
+    "columns": [
+      "attempts",
+      "channel_id",
+      "cohort_id",
+      "lease_until",
+      "next_attempt_at",
+      "report_id",
+      "status"
     ],
     "kind": "operational"
   },
