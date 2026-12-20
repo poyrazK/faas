@@ -8,11 +8,14 @@ package fcvm
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentproxy"
+	"github.com/onebox-faas/faas/pkg/netns"
 )
 
 // AgentEgressProxy is the proxy's registration API (agentproxy.Client).
@@ -141,5 +144,81 @@ func (m *Manager) renewOneAgentEgress(ctx context.Context, addr netip.Addr) {
 	if err != nil && m.log != nil {
 		m.log.Warn("fcvm: agent egress registration renewal failed", "addr", addr.String(),
 			"instance", reg.instance, "err", err)
+	}
+}
+
+// agentEgressAdoptableLocked reports whether inst's agent tunnel state can be
+// journaled for a successor: it has none, or its address's proxy
+// registration carries no customer proxy and no credential broker, so the
+// successor rebuilds it from the address, account and session alone. The
+// caller holds Manager.mu.
+func (m *Manager) agentEgressAdoptableLocked(inst *Instance) bool {
+	if !inst.agentEgressIP.IsValid() {
+		return true
+	}
+	s := &m.agentEgress
+	if s.cfg == nil {
+		return false
+	}
+	if s.cfg.Proxy == nil {
+		return true
+	}
+	reg, ok := s.registered[inst.agentEgressIP]
+	return ok && reg.instance == inst.Lease.Instance && reg.upstream == "" && reg.broker == nil
+}
+
+// adoptAgentEgress gives an adopted session back its agent tunnel address
+// and registers it with the gateway's proxy before the session is live, so
+// its traffic keeps leaving through the tunnel and a renewal keeps the
+// registration. It fails closed: a session it cannot restore is not
+// adopted, and its owner resumes or ends it as before.
+func (m *Manager) adoptAgentEgress(ctx context.Context, inst *Instance, raw string) error {
+	s := &m.agentEgress
+	cfg := s.cfg
+	if cfg == nil {
+		return errors.New("the agent egress gateway is off on this vmmd")
+	}
+	addr, err := netip.ParseAddr(raw)
+	if err != nil || !addr.Is4() {
+		return fmt.Errorf("agent egress address %q", raw)
+	}
+	if !cfg.Slice.Contains(addr) || !addr.Less(lastAddr(cfg.Slice)) || !cfg.Slice.Addr().Next().Less(addr) {
+		return fmt.Errorf("agent egress address %s is not a VM address of this node's slice %s", addr, cfg.Slice)
+	}
+	policy := netns.ActiveHostPolicyForRender()
+	if policy == nil || policy.BridgeName == "" {
+		return errors.New("agent egress requires the host egress policy")
+	}
+	if err := m.ensureAgentEgressRouting(ctx, policy.BridgeName, cfg.Table, cfg.IPv6); err != nil {
+		return err
+	}
+	id := inst.Lease.Instance
+	m.mu.Lock()
+	if owner, held := s.addrs[addr]; held && owner != id {
+		m.mu.Unlock()
+		return fmt.Errorf("agent egress address %s is held by %q", addr, owner)
+	}
+	s.addrs[addr] = id
+	m.mu.Unlock()
+	if err := m.registerAgentEgress(ctx, addr, id, inst.AccountID, inst.SandboxID, "", nil); err != nil {
+		m.mu.Lock()
+		s.releaseLocked(id)
+		m.mu.Unlock()
+		return fmt.Errorf("%w: %w", errAgentEgressUnavailable, err)
+	}
+	m.mu.Lock()
+	inst.agentEgressIP = addr
+	m.mu.Unlock()
+	return nil
+}
+
+// releaseAdoptedAgentEgress undoes adoptAgentEgress for a session whose
+// adoption failed after it.
+func (m *Manager) releaseAdoptedAgentEgress(inst *Instance) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if inst.agentEgressIP.IsValid() {
+		m.agentEgress.releaseLocked(inst.Lease.Instance)
+		inst.agentEgressIP = netip.Addr{}
 	}
 }

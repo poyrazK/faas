@@ -408,7 +408,19 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 	inst := m.adoptedInstance(lease, r.Adoption)
 	if sandbox != nil {
 		adoptedSandboxInstance(inst, *sandbox)
+		if sandbox.AgentEgressIP != "" {
+			if err := m.adoptAgentEgress(ctx, inst, sandbox.AgentEgressIP); err != nil {
+				m.alloc.unadopt(id)
+				return fmt.Errorf("restore agent egress: %w", err)
+			}
+		}
 	}
+	tunnelKept := false
+	defer func() {
+		if !tunnelKept {
+			m.releaseAdoptedAgentEgress(inst)
+		}
+	}()
 	if restoreEgress {
 		if err := m.restoreAdoptedEgress(ctx, inst); err != nil {
 			m.alloc.unadopt(id)
@@ -439,7 +451,7 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 	}
 	m.adoptDriveHandoff(ctx, adopter, lease, r)
 
-	adopted = true
+	adopted, tunnelKept = true, true
 	m.restoreAdoptedPolicy(id, inst.AppID, r.Adoption)
 	m.mu.Lock()
 	m.live[id] = inst
