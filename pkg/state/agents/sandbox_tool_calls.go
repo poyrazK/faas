@@ -89,7 +89,8 @@ type SandboxToolCallCreate struct {
 }
 
 // CreateSandboxToolCall records a queued call, or returns the call a
-// repeated key made (created false). ErrNotFound when the version is no
+// repeated key made (created false), which may be another tool's: the
+// caller checks. ErrNotFound when the version is no
 // longer ready.
 func (s *Store) CreateSandboxToolCall(ctx context.Context, a SandboxToolCallCreate) (SandboxToolCall, bool, error) {
 	if !isUUID(a.VersionID) {
@@ -137,11 +138,31 @@ func (s *Store) CreateSandboxToolCall(ctx context.Context, a SandboxToolCallCrea
 		created = true
 		return nil
 	})
+	if a.IdempotencyKey != "" && isUniqueIndexViolation(err, "sandbox_tool_calls_idempotency") {
+		// The same key on a tool of another owner, under another lock: the
+		// call it made answers, and the caller compares the tool.
+		c, keyErr := s.SandboxToolCallByKey(ctx, a.CallerAccountID, a.IdempotencyKey)
+		return c, false, keyErr
+	}
 	if err != nil {
 		return SandboxToolCall{}, false, err
 	}
 	c, err := s.SandboxToolCall(ctx, a.CallerAccountID, id)
 	return c, created, err
+}
+
+// SandboxToolCallByKey reads the call the caller made with idempotency key
+// key, of whichever tool; ErrNotFound when there is none.
+func (s *Store) SandboxToolCallByKey(ctx context.Context, callerAccountID, key string) (SandboxToolCall, error) {
+	id, err := s.q.SandboxToolCallIDByKey(ctx, s.pool, sqlc.SandboxToolCallIDByKeyParams{CallerAccountID: callerAccountID,
+		IdempotencyKey: key})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SandboxToolCall{}, ErrNotFound
+	}
+	if err != nil {
+		return SandboxToolCall{}, fmt.Errorf("find tool call by key: %w", err)
+	}
+	return s.SandboxToolCall(ctx, callerAccountID, id)
 }
 
 // SandboxToolCall reads a call the account made, or one of its tools.

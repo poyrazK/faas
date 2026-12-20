@@ -1,6 +1,7 @@
 package sandboxtool_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxtool"
@@ -134,6 +136,16 @@ func TestTail(t *testing.T) {
 		t.Fatalf("Tail = %q", got)
 	}
 	if got := sandboxtool.Tail([]byte("ok"), 4); got != "ok" {
+		t.Fatalf("Tail = %q", got)
+	}
+	// Invalid bytes widen to a 3-byte U+FFFD and NULs are refused by
+	// Postgres text and jsonb: the tail stays within max, valid and NUL-free.
+	binary := bytes.Repeat([]byte{0xff, 0x00}, 4096)
+	got := sandboxtool.Tail(binary, 4096)
+	if len(got) > 4096 || !utf8.ValidString(got) || strings.ContainsRune(got, 0) {
+		t.Fatalf("Tail of binary = %d bytes, valid %v, has NUL %v", len(got), utf8.ValidString(got), strings.ContainsRune(got, 0))
+	}
+	if got := sandboxtool.Tail([]byte("a\x00b\xffc"), 16); got != "ab\uFFFDc" {
 		t.Fatalf("Tail = %q", got)
 	}
 }

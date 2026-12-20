@@ -67,6 +67,12 @@ func TestSandboxToolGrantsBoundGrantedCalls(t *testing.T) {
 	if again, created, err := call(other, g.ID, "k"); err != nil || created || again.ID != first.ID {
 		t.Fatalf("repeated key = %+v %v, %v", again, created, err)
 	}
+	if byKey, err := store.SandboxToolCallByKey(ctx, other, "k"); err != nil || byKey.ID != first.ID || byKey.ToolName != "analyze-report" {
+		t.Fatalf("call by key = %+v, %v", byKey, err)
+	}
+	if _, err := store.SandboxToolCallByKey(ctx, other, "unused"); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("unused key = %v", err)
+	}
 	if own, created, err := call(account, "", "k"); err != nil || !created || own.ID == first.ID {
 		t.Fatalf("the owner's call with the grantee's key = %+v %v, %v", own, created, err)
 	}
@@ -93,6 +99,24 @@ func TestSandboxToolGrantsBoundGrantedCalls(t *testing.T) {
 	}
 	if granted, err := store.GrantedSandboxTools(ctx, other, []string{testOrg}); err != nil || len(granted) != 0 {
 		t.Fatalf("revoked or expired grants listed: %+v, %v", granted, err)
+	}
+
+	// Deleting one version frees its place under SandboxToolVersionsMax and
+	// leaves the tool.
+	if err := store.DeleteSandboxToolVersion(ctx, account, "analyze-report", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteSandboxToolVersion(ctx, account, "analyze-report", 1); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("second version delete = %v", err)
+	}
+	var step string
+	var deleted bool
+	if err := pool.QueryRow(ctx, `SELECT step, deleted_at IS NOT NULL FROM sandbox_tool_versions WHERE id=$1`, versionID).
+		Scan(&step, &deleted); err != nil || step != "cleanup" || !deleted {
+		t.Fatalf("deleted version step %q deleted %v, %v", step, deleted, err)
+	}
+	if tools, err := store.SandboxTools(ctx, account, "analyze-report"); err != nil || len(tools) != 1 {
+		t.Fatalf("the tool after its version went = %+v, %v", tools, err)
 	}
 }
 

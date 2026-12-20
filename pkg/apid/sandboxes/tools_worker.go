@@ -76,7 +76,7 @@ func (h *Handler) stepTool(ctx context.Context, store ToolStore, v *agentstore.S
 	if v.Step != api.SandboxToolStepCleanup && v.Step != api.SandboxToolStepDone {
 		switch {
 		case v.Deleted:
-			failTool(v, api.SandboxToolErrDeleted, "the tool was deleted while this version was publishing")
+			failTool(v, api.SandboxToolErrDeleted, "the tool or this version was deleted while it was publishing")
 			return 0, nil
 		case h.now().Sub(v.CreatedAt) > time.Duration(api.SandboxToolPublishSec)*time.Second:
 			failTool(v, api.SandboxToolErrTimeout, fmt.Sprintf("the version was not ready within %d seconds", api.SandboxToolPublishSec))
@@ -153,6 +153,11 @@ func (h *Handler) toolSourceCheckpoint(ctx context.Context, store ToolStore, acc
 	}
 	v.Progress.CleanSessionID = id
 	v.Step = api.SandboxToolStepCleanBoot
+	// Record the clean session at once, keeping the lease: a step that lost
+	// it would boot a second one and leak this one until it expires.
+	if err := store.SaveSandboxToolVersion(ctx, *v, 0, false); err != nil {
+		return 0, errors.Join(err, h.abandonToolSession(ctx, store, v.AccountID, id))
+	}
 	return toolStepDelay, nil
 }
 
@@ -274,7 +279,7 @@ func (h *Handler) toolCleanup(ctx context.Context, store ToolStore, v *agentstor
 	case final == "" || v.Deleted:
 		final = api.SandboxToolFailed
 		if v.ErrorCode == "" {
-			v.ErrorCode, v.ErrorMessage = api.SandboxToolErrDeleted, "the tool was deleted while this version was publishing"
+			v.ErrorCode, v.ErrorMessage = api.SandboxToolErrDeleted, "the tool or this version was deleted while it was publishing"
 		}
 	}
 	keepReady := final == api.SandboxToolReady && !v.Deleted

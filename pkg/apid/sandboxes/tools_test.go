@@ -36,6 +36,8 @@ type toolStore struct {
 	seq         int
 	calls       []*agentstore.SandboxToolCall
 	grants      []agentstore.SandboxToolGrant
+	deleted     []int
+	fenceErr    error
 }
 
 func newToolStore(f *fakeStore) *toolStore {
@@ -83,6 +85,12 @@ func (s *toolStore) SandboxToolVersions(_ context.Context, _ string, n int) ([]a
 }
 
 func (s *toolStore) DeleteSandboxTool(context.Context, string, string) error { return nil }
+func (s *toolStore) DeleteSandboxToolVersion(_ context.Context, _, _ string, n int) error {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	s.deleted = append(s.deleted, n)
+	return nil
+}
 
 func (s *toolStore) SetSandboxToolVersionPrice(_ context.Context, _, _ string, n int, price int64) error {
 	s.tmu.Lock()
@@ -288,6 +296,16 @@ func TestPublishToolChecksBeforeRecording(t *testing.T) {
 			t.Errorf("%s: problem %+v, want %s", name, p, tc.code)
 		}
 	}
+	// A checkpoint start keeps the source's brokered credentials, so a
+	// version from such a session would hand them to every caller.
+	last := len(f.store.sessions) - 1
+	f.store.sessions[last].Credentials = []api.SandboxCredentialView{{Name: "github"}}
+	var cred api.Problem
+	if code := f.call(t, f.h.PublishTool, pro(), http.MethodPost, "/v1/sandbox-tools", publishBody, "", &cred); code != http.StatusConflict ||
+		cred.Code != api.CodeSandboxToolInvalid {
+		t.Errorf("credentialed session: %d %+v", code, cred)
+	}
+	f.store.sessions[last].Credentials = nil
 	if ts.published != nil {
 		t.Fatalf("a refused publish recorded %+v", ts.published)
 	}
@@ -295,6 +313,25 @@ func TestPublishToolChecksBeforeRecording(t *testing.T) {
 	var p api.Problem
 	if f.call(t, f.h.PublishTool, pro(), http.MethodPost, "/v1/sandbox-tools", publishBody, "", &p); p.Code != api.CodeSandboxUnsupported {
 		t.Fatalf("switch off = %+v", p)
+	}
+}
+
+func TestDeleteToolVersion(t *testing.T) {
+	f, ts := toolFixture(t, &guest{})
+	for path, want := range map[string]int{"/v1/sandbox-tools/analyze-report/versions/2": http.StatusNoContent,
+		"/v1/sandbox-tools/analyze-report/versions/0": http.StatusBadRequest,
+		"/v1/sandbox-tools/analyze-report/versions/x": http.StatusBadRequest} {
+		req := httptest.NewRequest(http.MethodDelete, path, nil)
+		req.SetPathValue("name", "analyze-report")
+		req.SetPathValue("n", path[strings.LastIndex(path, "/")+1:])
+		rec := httptest.NewRecorder()
+		f.h.DeleteToolVersion(rec, req, pro())
+		if rec.Code != want {
+			t.Errorf("%s = %d %s, want %d", path, rec.Code, rec.Body, want)
+		}
+	}
+	if len(ts.deleted) != 1 || ts.deleted[0] != 2 {
+		t.Fatalf("deleted versions %v, want [2]", ts.deleted)
 	}
 }
 

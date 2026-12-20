@@ -38,6 +38,17 @@ func (s *toolStore) CreateSandboxToolCall(_ context.Context, a agentstore.Sandbo
 	return *c, true, nil
 }
 
+func (s *toolStore) SandboxToolCallByKey(_ context.Context, caller, key string) (agentstore.SandboxToolCall, error) {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	for _, c := range s.calls {
+		if c.IdempotencyKey == key && c.CallerAccountID == caller {
+			return *c, nil
+		}
+	}
+	return agentstore.SandboxToolCall{}, agentstore.ErrNotFound
+}
+
 func (s *toolStore) SandboxToolCall(_ context.Context, accountID, id string) (agentstore.SandboxToolCall, error) {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
@@ -63,9 +74,12 @@ func (s *toolStore) ClaimSandboxToolCall(context.Context) (agentstore.SandboxToo
 	return agentstore.SandboxToolCall{}, agentstore.ErrNotFound
 }
 
-func (s *toolStore) SaveSandboxToolCall(_ context.Context, c agentstore.SandboxToolCall, _ time.Duration, _ bool) error {
+func (s *toolStore) SaveSandboxToolCall(_ context.Context, c agentstore.SandboxToolCall, _ time.Duration, release bool) error {
 	s.tmu.Lock()
 	defer s.tmu.Unlock()
+	if !release && s.fenceErr != nil {
+		return s.fenceErr
+	}
 	if c.Lease != "lease" {
 		return agentstore.ErrSandboxToolCallLeaseLost
 	}
@@ -158,6 +172,27 @@ func TestToolCallRunsOnceFromTheReadyCheckpoint(t *testing.T) {
 	if w.Code != http.StatusOK || read.State != api.SandboxToolCallSucceeded || string(read.Output) != `{"score":0.9}` {
 		t.Fatalf("read = %d %s", w.Code, w.Body)
 	}
+	// A retry of a lost reply answers with the call as it is now, even once
+	// the version is no longer ready to call.
+	ts.tmu.Lock()
+	ts.version.State = api.SandboxToolFailed
+	ts.tmu.Unlock()
+	var retry api.SandboxToolCall
+	if code := callTool(t, f, `{"input":{"ticker":"ACME"}}`, "k-1", &retry); code != http.StatusOK || retry.ID != first.ID ||
+		retry.State != api.SandboxToolCallSucceeded {
+		t.Fatalf("retry = %d %+v", code, retry)
+	}
+	// The same key on another tool is a client error, never that tool's call.
+	r = httptest.NewRequest(http.MethodPost, "/v1/sandbox-tools/other-tool/calls", strings.NewReader(`{"input":{}}`))
+	r.SetPathValue("name", "other-tool")
+	r.Header.Set("Idempotency-Key", "k-1")
+	w = httptest.NewRecorder()
+	f.h.CallTool(w, r, pro())
+	var reused api.Problem
+	_ = json.Unmarshal(w.Body.Bytes(), &reused)
+	if reused.Code != api.CodeIdempotencyKeyReused {
+		t.Fatalf("key on another tool = %d %s", w.Code, w.Body)
+	}
 }
 
 func TestToolCallFailsWithTheCommandsError(t *testing.T) {
@@ -243,5 +278,62 @@ func TestToolCallFailsWhenItsFilesDoNotSave(t *testing.T) {
 	c := runCall(t, f, ts, call.ID)
 	if c.State != api.SandboxToolCallFailed || c.ErrorCode != api.SandboxToolCallErrFiles || c.ExitCode == nil || *c.ExitCode != 0 {
 		t.Fatalf("call = %+v", c)
+	}
+}
+
+// TestToolCallRecordsItsSessionBeforeGoingOn: a session the step could not
+// record is closed, so a re-claimed call starts one session, never two.
+func TestToolCallRecordsItsSessionBeforeGoingOn(t *testing.T) {
+	f, ts := readyTool(t, &guest{stdout: `{"score":0.9}`})
+	var call api.SandboxToolCall
+	callTool(t, f, `{"input":{"ticker":"ACME"}}`, "", &call)
+	ts.tmu.Lock()
+	ts.fenceErr = errors.New("database restarting")
+	starts := len(ts.starts)
+	ts.tmu.Unlock()
+	before := map[string]bool{}
+	for _, sb := range ts.sessions {
+		before[sb.ID] = true
+	}
+	if err := f.h.ProcessToolCall(t.Context(), ts); err == nil {
+		t.Fatal("a step whose session was not recorded succeeded")
+	}
+	ts.tmu.Lock()
+	ts.fenceErr = nil
+	started := len(ts.starts) - starts
+	ts.tmu.Unlock()
+	c, _ := ts.SandboxToolCall(t.Context(), account, call.ID)
+	if started != 1 || c.Run.SessionID != "" {
+		t.Fatalf("started %d sessions, recorded %q", started, c.Run.SessionID)
+	}
+	for _, sb := range ts.sessions {
+		if !before[sb.ID] && !agentstore.SandboxTerminal(sb.State) {
+			t.Fatalf("the unrecorded session %s is still %s", sb.ID, sb.State)
+		}
+	}
+}
+
+// TestToolCallJudgesAnExitedRunWhoseSessionEnded: a command that finished
+// before its session ended is judged on its output, not failed as a start.
+func TestToolCallJudgesAnExitedRunWhoseSessionEnded(t *testing.T) {
+	f, ts := readyTool(t, &guest{stdout: `{"score":0.9}`})
+	var call api.SandboxToolCall
+	callTool(t, f, `{"input":{"ticker":"ACME"}}`, "", &call)
+	for range 8 {
+		if err := f.h.ProcessToolCall(t.Context(), ts); err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+			t.Fatal(err)
+		}
+		c, _ := ts.SandboxToolCall(t.Context(), account, call.ID)
+		if c.Run.Exited {
+			ts.setSession(c.Run.SessionID, agentstore.SandboxClosed)
+			break
+		}
+		if c.Run.SessionID != "" {
+			ts.setSession(c.Run.SessionID, agentstore.SandboxReady)
+		}
+	}
+	c := runCall(t, f, ts, call.ID)
+	if c.State != api.SandboxToolCallSucceeded || string(c.Output) != `{"score":0.9}` {
+		t.Fatalf("call = %s %s %s", c.State, c.ErrorCode, c.ErrorMessage)
 	}
 }

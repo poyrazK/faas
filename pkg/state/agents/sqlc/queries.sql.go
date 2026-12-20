@@ -3755,6 +3755,30 @@ func (q *Queries) DeleteSandboxTool(ctx context.Context, db DBTX, arg DeleteSand
 	return i, err
 }
 
+const deleteSandboxToolVersion = `-- name: DeleteSandboxToolVersion :one
+UPDATE sandbox_tool_versions sv SET deleted_at=now(), updated_at=now(), next_at=now(),
+  step=CASE WHEN sv.step='done' AND sv.state='ready' THEN 'cleanup' ELSE sv.step END
+ FROM sandbox_tools t
+ WHERE t.id=sv.tool_id AND t.account_id=$1::text::uuid AND t.name=$2::text
+   AND t.deleted_at IS NULL AND sv.n=$3::integer AND sv.deleted_at IS NULL
+RETURNING sv.id::text AS id
+`
+
+type DeleteSandboxToolVersionParams struct {
+	AccountID string
+	Name      string
+	N         int32
+}
+
+// One version goes, as with DeleteSandboxTool, freeing its place under
+// SandboxToolVersionsMax; the tool and its other versions stay.
+func (q *Queries) DeleteSandboxToolVersion(ctx context.Context, db DBTX, arg DeleteSandboxToolVersionParams) (string, error) {
+	row := db.QueryRow(ctx, deleteSandboxToolVersion, arg.AccountID, arg.Name, arg.N)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const deleteSandboxVolume = `-- name: DeleteSandboxVolume :execrows
 DELETE FROM sandbox_volumes v USING sandbox_sessions sb
  WHERE v.session_id=$1::text::uuid AND sb.id=v.session_id AND sb.state IN ('closed','expired','failed')

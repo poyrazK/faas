@@ -43,6 +43,12 @@ func (c *Client) DeleteSandboxTool(ctx context.Context, name string) error {
 	return c.do(ctx, "DELETE", "/v1/sandbox-tools/"+url.PathEscape(name), nil, nil)
 }
 
+// DeleteSandboxToolVersion deletes version n of a tool; the tool and its
+// other versions stay.
+func (c *Client) DeleteSandboxToolVersion(ctx context.Context, name string, n int) error {
+	return c.do(ctx, "DELETE", "/v1/sandbox-tools/"+url.PathEscape(name)+"/versions/"+strconv.Itoa(n), nil, nil)
+}
+
 // CallSandboxTool starts a call of tool name; key, when set, is sent as
 // the Idempotency-Key. waitSec asks the server to answer once the call is
 // done or after that many seconds (at most SandboxToolCallWaitMaxSec).

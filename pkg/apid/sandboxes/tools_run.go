@@ -61,7 +61,7 @@ type toolRunResult struct {
 // stepToolRun advances run by one step and returns the delay until the
 // next. Once the run ends it returns its result, with the session closed
 // and run cleared. fence records run durably, keeping the caller's lease,
-// before the command is sent.
+// once its session starts and before the command is sent.
 func (h *Handler) stepToolRun(ctx context.Context, store ToolStore, acct state.Account, spec toolRunSpec,
 	run *agentstore.SandboxToolRun, fence func() error) (time.Duration, *toolRunResult, error) {
 	if run.SessionID == "" {
@@ -74,12 +74,20 @@ func (h *Handler) stepToolRun(ctx context.Context, store ToolStore, acct state.A
 		}
 		now := h.now().UTC()
 		run.SessionID, run.StartedAt = id, &now
+		// Record the session before anything else: a step that lost it
+		// would start a second one and leak this one until it expires.
+		if err := fence(); err != nil {
+			run.SessionID, run.StartedAt = "", nil
+			return 0, nil, errors.Join(err, h.abandonToolSession(ctx, store, spec.AccountID, id))
+		}
 		return toolStepDelay, nil, nil
 	}
 	ready, ended, err := h.toolSession(ctx, spec.AccountID, run.SessionID)
 	switch {
 	case err != nil:
 		return 0, nil, err
+	case ended != "" && run.Exited:
+		return h.endExitedToolRun(ctx, store, spec, run, fence)
 	case ended != "":
 		return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrStart, Error: ended})
 	case !ready:
@@ -101,6 +109,19 @@ func (h *Handler) stepToolRun(ctx context.Context, store ToolStore, acct state.A
 		return h.collectToolRunFiles(ctx, store, spec, run, token, fence)
 	}
 	return h.pollToolRun(ctx, store, spec, run, token)
+}
+
+// endExitedToolRun ends a run whose command finished before its session
+// ended (a drained node, a close, expiry): the output already collected is
+// judged, never reported as a start failure. An archive of its files that
+// was requested may still have been made; otherwise the files are lost
+// with the session and the result stands on its output.
+func (h *Handler) endExitedToolRun(ctx context.Context, store ToolStore, spec toolRunSpec, run *agentstore.SandboxToolRun,
+	fence func() error) (time.Duration, *toolRunResult, error) {
+	if run.FilesAttempt != "" {
+		return h.collectToolRunFiles(ctx, store, spec, run, "", fence)
+	}
+	return h.endToolRun(ctx, store, spec, run, judgeToolRun(spec, run, run.ExitCode, run.Signal))
 }
 
 // startToolSession starts one ephemeral session from a checkpoint the
@@ -144,6 +165,14 @@ func (h *Handler) toolSession(ctx context.Context, accountID, id string) (bool, 
 		return false, "the session ended before it was ready", nil
 	}
 	return sb.State == agentstore.SandboxReady || sb.State == agentstore.SandboxFrozen, "", nil
+}
+
+// abandonToolSession closes a session the step could not record, with its
+// own deadline: the step's may be what ran out.
+func (h *Handler) abandonToolSession(ctx context.Context, store ToolStore, accountID, id string) error {
+	closeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer stop()
+	return h.closeToolSession(closeCtx, store, accountID, id)
 }
 
 func (h *Handler) closeToolSession(ctx context.Context, store ToolStore, accountID, id string) error {

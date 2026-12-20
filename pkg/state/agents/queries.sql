@@ -5256,6 +5256,16 @@ WITH t AS (
 )
 SELECT t.id::text AS id, (SELECT count(*) FROM v)::bigint AS versions FROM t;
 
+-- name: DeleteSandboxToolVersion :one
+-- One version goes, as with DeleteSandboxTool, freeing its place under
+-- SandboxToolVersionsMax; the tool and its other versions stay.
+UPDATE sandbox_tool_versions sv SET deleted_at=now(), updated_at=now(), next_at=now(),
+  step=CASE WHEN sv.step='done' AND sv.state='ready' THEN 'cleanup' ELSE sv.step END
+ FROM sandbox_tools t
+ WHERE t.id=sv.tool_id AND t.account_id=sqlc.arg(account_id)::text::uuid AND t.name=sqlc.arg(name)::text
+   AND t.deleted_at IS NULL AND sv.n=sqlc.arg(n)::integer AND sv.deleted_at IS NULL
+RETURNING sv.id::text AS id;
+
 -- name: ClaimSandboxToolVersion :one
 -- The publish worker leases one version whose pipeline has a step due.
 UPDATE sandbox_tool_versions AS v

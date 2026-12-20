@@ -282,18 +282,33 @@ func cmdSandboxToolGet(args []string) int {
 
 func cmdSandboxToolRm(args []string) int {
 	if len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale sandbox tool delete <name>", "sandbox-tools")
+		PrintUsage(os.Stderr, "usage: gregale sandbox tool delete <name>[@N]", "sandbox-tools")
+		return 1
+	}
+	name, n, err := sandboxToolRef(args[0])
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	if err := client.DeleteSandboxTool(context.Background(), args[0]); err != nil {
+	if n > 0 {
+		// One version goes; the tool, its grants and its other versions stay.
+		if err := client.DeleteSandboxToolVersion(context.Background(), name, n); err != nil {
+			return printErr("Could not delete the sandbox tool version", err)
+		}
+		if !jsonOutput {
+			_, _ = fmt.Fprintf(osStdout, "deleted sandbox tool %s version %d\n", name, n)
+		}
+		return 0
+	}
+	if err := client.DeleteSandboxTool(context.Background(), name); err != nil {
 		return printErr("Could not delete the sandbox tool", err)
 	}
 	if !jsonOutput {
-		_, _ = fmt.Fprintf(osStdout, "deleted sandbox tool %s and its versions\n", args[0])
+		_, _ = fmt.Fprintf(osStdout, "deleted sandbox tool %s and its versions\n", name)
 	}
 	return 0
 }

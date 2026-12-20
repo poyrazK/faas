@@ -48,7 +48,10 @@ func (h *Handler) CallTool(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, prob)
 		return
 	}
-	name := r.PathValue("name")
+	name, key := r.PathValue("name"), r.Header.Get("Idempotency-Key")
+	if done := h.repeatedToolCall(w, r, store, acct, name, key, wait); done {
+		return
+	}
 	create, prob := h.toolCallCreate(r.Context(), store, acct, name, body.Version)
 	if prob != nil {
 		api.WriteProblem(w, prob)
@@ -58,7 +61,7 @@ func (h *Handler) CallTool(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, prob)
 		return
 	}
-	create.Input, create.IdempotencyKey = body.Input, r.Header.Get("Idempotency-Key")
+	create.Input, create.IdempotencyKey = body.Input, key
 	c, created, err := store.CreateSandboxToolCall(r.Context(), create.SandboxToolCallCreate)
 	if errors.Is(err, agentstore.ErrNotFound) {
 		api.WriteProblem(w, toolNotReady(name, "the version stopped being ready; call again"))
@@ -68,10 +71,48 @@ func (h *Handler) CallTool(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, h.toolProblem(create.payer, "sandbox.tool.call", name, err))
 		return
 	}
+	if !created && !toolCallIsFor(c, acct, name) {
+		api.WriteProblem(w, api.ErrIdempotencyKeyReused())
+		return
+	}
 	if created {
 		h.auditToolCall(r.Context(), acct, create, name)
 	}
 	h.writeToolCall(w, r, store, c, wait, created)
+}
+
+// repeatedToolCall answers a repeated Idempotency-Key with the call it made,
+// as it is now, before the version is resolved again: a retry after the
+// version stopped being ready or the grant ended still finds its call. A key
+// the caller used on another tool is refused. It reports whether it
+// answered.
+func (h *Handler) repeatedToolCall(w http.ResponseWriter, r *http.Request, store ToolStore, acct state.Account, name, key string,
+	wait time.Duration) bool {
+	if key == "" {
+		return false
+	}
+	c, err := store.SandboxToolCallByKey(r.Context(), acct.ID, key)
+	switch {
+	case errors.Is(err, agentstore.ErrNotFound):
+		return false
+	case err != nil:
+		api.WriteProblem(w, h.toolProblem(acct, "sandbox.tool.call", name, err))
+	case !toolCallIsFor(c, acct, name):
+		api.WriteProblem(w, api.ErrIdempotencyKeyReused())
+	default:
+		h.writeToolCall(w, r, store, c, wait, false)
+	}
+	return true
+}
+
+// toolCallIsFor reports whether c is a call acct made of name: its own tool
+// TOOL, or OWNER.TOOL of another account.
+func toolCallIsFor(c agentstore.SandboxToolCall, acct state.Account, name string) bool {
+	handle, tool := api.SplitSandboxToolName(name)
+	if handle == "" {
+		return c.AccountID == acct.ID && c.ToolName == name
+	}
+	return c.AccountID != acct.ID && c.ToolName == tool
 }
 
 // toolCall is a call about to be recorded: the version it runs and the
@@ -327,7 +368,9 @@ func (h *Handler) RunToolCalls(ctx context.Context) {
 			ctx.Err() == nil && h.Log != nil {
 			h.Log.WarnContext(ctx, "process sandbox tool call", "err", err)
 		}
-		if errors.Is(err, agentstore.ErrNotFound) {
+		// A processed step goes straight on to the next due one; nothing due
+		// or a failure (the database down) waits a tick, so it never spins.
+		if err != nil {
 			select {
 			case <-ctx.Done():
 				return

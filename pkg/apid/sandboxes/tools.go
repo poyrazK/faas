@@ -31,6 +31,7 @@ type ToolStore interface {
 	SandboxTools(ctx context.Context, accountID, name string) ([]agentstore.SandboxTool, error)
 	SandboxToolVersions(ctx context.Context, toolID string, n int) ([]agentstore.SandboxToolVersion, error)
 	DeleteSandboxTool(ctx context.Context, accountID, name string) error
+	DeleteSandboxToolVersion(ctx context.Context, accountID, name string, n int) error
 	SetSandboxToolVersionPrice(ctx context.Context, accountID, toolID string, n int, priceMillicents int64) error
 	ClaimSandboxToolVersion(ctx context.Context) (agentstore.SandboxToolVersion, error)
 	SaveSandboxToolVersion(ctx context.Context, v agentstore.SandboxToolVersion, delay time.Duration, release bool) error
@@ -38,6 +39,7 @@ type ToolStore interface {
 	DeleteToolSandboxCheckpoint(ctx context.Context, accountID, toolVersionID, ref string) error
 	CloseSandbox(ctx context.Context, accountID, id string) (agentstore.Sandbox, error)
 	CreateSandboxToolCall(ctx context.Context, a agentstore.SandboxToolCallCreate) (agentstore.SandboxToolCall, bool, error)
+	SandboxToolCallByKey(ctx context.Context, callerAccountID, key string) (agentstore.SandboxToolCall, error)
 	SandboxToolCall(ctx context.Context, accountID, id string) (agentstore.SandboxToolCall, error)
 	ClaimSandboxToolCall(ctx context.Context) (agentstore.SandboxToolCall, error)
 	SaveSandboxToolCall(ctx context.Context, c agentstore.SandboxToolCall, delay time.Duration, release bool) error
@@ -105,6 +107,14 @@ func (h *Handler) PublishTool(w http.ResponseWriter, r *http.Request, acct state
 		// The version would run with the linked app's access, as a
 		// checkpoint of the session would.
 		api.WriteProblem(w, linkedAppAccessDenied())
+		return
+	}
+	if len(sb.Credentials) > 0 {
+		// A version starts from a checkpoint of this session, and a
+		// checkpoint start keeps the source's brokered credentials: every
+		// call, a grantee's too, would use them (ADR-20261218142233 §1).
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeSandboxToolInvalid, "Sandbox tool would carry credentials",
+			"the session has brokered credentials and a version must carry none; publish from a session without them"))
 		return
 	}
 	tool, v, err := store.PublishSandboxTool(r.Context(), agentstore.SandboxToolPublish{AccountID: acct.ID, Name: body.Name,
@@ -242,6 +252,32 @@ func (h *Handler) DeleteTool(w http.ResponseWriter, r *http.Request, acct state.
 		return
 	}
 	h.auditTool(r.Context(), "sandbox.tool.deleted", acct.ID, name, 0, "")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// DeleteToolVersion handles DELETE /v1/sandbox-tools/{name}/versions/{n}:
+// one version goes and frees its place under SandboxToolVersionsMax; the
+// tool, its grants and its other versions stay.
+func (h *Handler) DeleteToolVersion(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store, ok := h.tools(w, acct)
+	if !ok {
+		return
+	}
+	name := r.PathValue("name")
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 1 {
+		api.WriteProblem(w, api.ErrValidation("the version must be a number from 1"))
+		return
+	}
+	err = agentstore.ErrNotFound
+	if api.ValidSandboxToolName(name) {
+		err = store.DeleteSandboxToolVersion(r.Context(), acct.ID, name, n)
+	}
+	if err != nil {
+		api.WriteProblem(w, h.toolProblem(acct, "sandbox.tool.version.delete", name, err))
+		return
+	}
+	h.auditTool(r.Context(), "sandbox.tool.version_deleted", acct.ID, name, n, "")
 	w.WriteHeader(http.StatusNoContent)
 }
 

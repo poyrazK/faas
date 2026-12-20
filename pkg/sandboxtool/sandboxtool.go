@@ -276,14 +276,22 @@ func Result(out *jsonschema.Schema, stdout []byte) (json.RawMessage, error) {
 	return json.RawMessage(trimmed), nil
 }
 
-// Tail is the last max bytes of b, cut at a UTF-8 boundary.
+// Tail is at most the last max bytes of b as valid UTF-8 without NUL
+// bytes, so Postgres text and jsonb columns accept it. Invalid bytes become
+// U+FFFD before the cut, so the replacement can never push it over max.
 func Tail(b []byte, max int) string {
-	if len(b) <= max {
-		return strings.ToValidUTF8(string(b), "\uFFFD")
+	if len(b) > 2*max {
+		// Only the end is kept; a rune cut here is replaced, then dropped
+		// by the boundary cut below.
+		b = b[len(b)-2*max:]
 	}
-	b = b[len(b)-max:]
-	for n := 0; n < utf8.UTFMax && len(b) > 0 && !utf8.RuneStart(b[0]); n++ {
-		b = b[1:]
+	s := strings.ReplaceAll(strings.ToValidUTF8(string(b), "\uFFFD"), "\x00", "")
+	if len(s) <= max {
+		return s
 	}
-	return strings.ToValidUTF8(string(b), "\uFFFD")
+	s = s[len(s)-max:]
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return s
 }

@@ -110,7 +110,7 @@ type SandboxToolVersion struct {
 	// PriceMillicents is what another account pays the owner per
 	// succeeded call, in USD millicents; a grant can override it.
 	PriceMillicents int64
-	// Deleted: the tool was deleted while this version was claimed.
+	// Deleted: the tool or this version was deleted while it was claimed.
 	Deleted bool
 	Lease   string
 }
@@ -306,6 +306,21 @@ func (s *Store) DeleteSandboxTool(ctx context.Context, accountID, name string) e
 	}
 	if err != nil {
 		return fmt.Errorf("delete tool: %w", err)
+	}
+	return nil
+}
+
+// DeleteSandboxToolVersion deletes version n of the account's live tool
+// name; the publish worker then deletes its checkpoints and closes its
+// sessions. ErrNotFound when there is no such live version.
+func (s *Store) DeleteSandboxToolVersion(ctx context.Context, accountID, name string, n int) error {
+	_, err := s.q.DeleteSandboxToolVersion(ctx, s.pool, sqlc.DeleteSandboxToolVersionParams{AccountID: accountID, Name: name,
+		N: int32(n)}) //nolint:gosec // G115: a version number.
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("delete tool version: %w", err)
 	}
 	return nil
 }
