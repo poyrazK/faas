@@ -3420,6 +3420,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/deleted-apps/{id}/purge", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.purgeDeletedAppNow))))
 	// First-class preview state keeps URL, expiry, production diff, and
 	// observability/configuration links behind the normal read surface.
+	mux.HandleFunc("GET /v1/unfinished", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listUnfinished))))
 	mux.HandleFunc("GET /v1/first-git-previews", s.firstGitPreviewAuth(s.listFirstGitPreviews))
 	mux.HandleFunc("POST /v1/first-git-previews/plan", s.firstGitPreviewAuth(s.planFirstGitPreview))
 	mux.HandleFunc("POST /v1/first-git-previews/apply", s.firstGitPreviewAuth(s.applyFirstGitPreview))

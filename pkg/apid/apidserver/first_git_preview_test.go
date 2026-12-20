@@ -789,6 +789,7 @@ func TestFirstGitRepositoryPreviewWithoutPullRequest(t *testing.T) {
 	if pending.Status != "pending" || pending.DeploymentID != dep.ID || probes.Load() != 0 {
 		t.Fatalf("fresh client did not recover the exact pending release: %s %s", pending.Status, pending.DeploymentID)
 	}
+	assertFirstGitUnfinished(t, client, map[string]string{plan.OperationID: api.UnfinishedActionVerify, blocked.OperationID: api.UnfinishedActionReview}, dep.ID)
 	finishFirstPreviewFixtureDeployment(t, store, dep.ID)
 	source, _, found, err := readSourceRefArchiveFile(dep.SourcePath, dep.SourceRoot, []string{"main.py"}, 65536, "repository FastAPI fixture", true)
 	if err != nil || !found || string(source) != firstPreviewConfiguredFixture {
@@ -802,6 +803,7 @@ func TestFirstGitRepositoryPreviewWithoutPullRequest(t *testing.T) {
 		probes.Load() != 1 {
 		t.Fatalf("the preview did not verify the reviewed response: status %s deployment %s", verified.Status, verified.DeploymentID)
 	}
+	assertFirstGitUnfinished(t, client, map[string]string{blocked.OperationID: api.UnfinishedActionReview}, "")
 
 	g.head.Store(&moved)
 	fresh, _ := startFirstPreviewMCP(t, backend.URL, firstPreviewTestKey(t, store, acct))
@@ -1678,4 +1680,37 @@ func checkSecondRepositoryPR(t *testing.T, fresh *mcp.ClientSession, webhook *gi
 		t.Fatalf("the second PR did not verify its exact FastAPI release: %+v %v", proof, err)
 	}
 	checkFirstPreviewCommitLookup(t, fresh, sha, dep.ID, expected)
+}
+
+// assertFirstGitUnfinished checks GET /v1/unfinished lists exactly the given
+// first Git operations with their next actions, and that a release the
+// preview covers is not listed twice (ADR-20261219224215).
+func assertFirstGitUnfinished(t *testing.T, client *api.Client, want map[string]string, deployment string) {
+	t.Helper()
+	out, err := client.ListUnfinished(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, item := range out.Items {
+		switch item.Kind {
+		case api.UnfinishedKindFirstGitPreview:
+			got[item.OperationID] = item.Next.Action
+			if want[item.OperationID] == api.UnfinishedActionVerify && item.DeploymentID != deployment {
+				t.Fatalf("unfinished preview names deployment %q, want %q", item.DeploymentID, deployment)
+			}
+		case api.UnfinishedKindRelease:
+			if item.DeploymentID == deployment {
+				t.Fatal("the preview's release was listed twice")
+			}
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("unfinished previews = %v, want %v", got, want)
+	}
+	for op, action := range want {
+		if got[op] != action {
+			t.Fatalf("unfinished previews = %v, want %v", got, want)
+		}
+	}
 }
