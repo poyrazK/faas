@@ -412,6 +412,49 @@ func (q *Queries) ListSecretSyncs(ctx context.Context, db DBTX, accountID pgtype
 	return items, nil
 }
 
+const lockSecretSyncForRun = `-- name: LockSecretSyncForRun :one
+SELECT s.status, s.last_error_code, s.source_ref, s.target_kind, s.account_id,
+       COALESCE(s.app_id::text, '')::text AS app_id, COALESCE(s.scope, '')::text AS scope,
+       COALESCE((SELECT pe.id::text FROM apps a JOIN project_environments pe ON pe.project_id = a.project_id AND pe.slug = s.scope
+                 WHERE a.id = s.app_id), '')::text AS environment_id
+FROM secret_syncs s
+WHERE s.id = $1::uuid AND s.lease_owner = $2::text
+FOR UPDATE OF s
+`
+
+type LockSecretSyncForRunParams struct {
+	ID         pgtype.UUID
+	LeaseOwner string
+}
+
+type LockSecretSyncForRunRow struct {
+	Status        string
+	LastErrorCode string
+	SourceRef     string
+	TargetKind    string
+	AccountID     pgtype.UUID
+	AppID         string
+	Scope         string
+	EnvironmentID string
+}
+
+// Locks a leased sync while its run is recorded, for the event decision.
+func (q *Queries) LockSecretSyncForRun(ctx context.Context, db DBTX, arg LockSecretSyncForRunParams) (LockSecretSyncForRunRow, error) {
+	row := db.QueryRow(ctx, lockSecretSyncForRun, arg.ID, arg.LeaseOwner)
+	var i LockSecretSyncForRunRow
+	err := row.Scan(
+		&i.Status,
+		&i.LastErrorCode,
+		&i.SourceRef,
+		&i.TargetKind,
+		&i.AccountID,
+		&i.AppID,
+		&i.Scope,
+		&i.EnvironmentID,
+	)
+	return i, err
+}
+
 const lockSecretSyncOwner = `-- name: LockSecretSyncOwner :exec
 
 SELECT pg_advisory_xact_lock(hashtextextended('secret-syncs:' || $1::uuid::text, 0))
@@ -441,6 +484,30 @@ func (q *Queries) MarkSecretSyncDue(ctx context.Context, db DBTX, arg MarkSecret
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const publishSecretSyncEvent = `-- name: PublishSecretSyncEvent :exec
+SELECT publish_platform_event($1::uuid, 'gregale.secrets', $2::text, $3::jsonb,
+                              $4::uuid, NULLIF($5::text, ''))
+`
+
+type PublishSecretSyncEventParams struct {
+	AccountID     pgtype.UUID
+	Type          string
+	Data          []byte
+	EnvironmentID pgtype.UUID
+	Producer      string
+}
+
+func (q *Queries) PublishSecretSyncEvent(ctx context.Context, db DBTX, arg PublishSecretSyncEventParams) error {
+	_, err := db.Exec(ctx, publishSecretSyncEvent,
+		arg.AccountID,
+		arg.Type,
+		arg.Data,
+		arg.EnvironmentID,
+		arg.Producer,
+	)
+	return err
 }
 
 const recordSecretSyncRun = `-- name: RecordSecretSyncRun :execrows

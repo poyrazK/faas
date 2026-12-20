@@ -26,10 +26,18 @@ const (
 	// AnalyticsEventSource carries cohort membership changes
 	// (ADR-20261218100941).
 	AnalyticsEventSource = "gregale.analytics"
+	// SecretEventSource carries secret sync runs (ADR-20261218082208 §6).
+	SecretEventSource = "gregale.secrets"
 
 	AnalyticsEventCohortEntered = "cohort.entered"
 	AnalyticsEventCohortLeft    = "cohort.left"
 	AnalyticsEventCohortChanged = "cohort.changed"
+
+	// SecretEventSyncApplied is a sync run that changed at least one key;
+	// SecretEventSyncFailed is a sync that starts failing, changes error
+	// code, or is disabled. Neither carries a value.
+	SecretEventSyncApplied = "secret.sync.applied"
+	SecretEventSyncFailed  = "secret.sync.failed"
 
 	ProductEventCustomerCreated              = "product.customer.created"
 	ProductEventCustomerPlanChanged          = "product.customer.plan_changed"
@@ -104,7 +112,7 @@ func PlatformEventDropsUnreceived(source string) bool {
 	case ObjectEventSource, DeploymentEventSource, ProductEventSource, IssueEventSource,
 		JobEventSource, BuildEventSource, AppEventSource, AlertEventSource, BudgetEventSource,
 		PostgresEventSource, DomainEventSource, SandboxEventSource, EmailEventSource, AIEventSource,
-		AnalyticsEventSource:
+		AnalyticsEventSource, SecretEventSource:
 		return true
 	}
 	return false
@@ -127,6 +135,19 @@ type CohortChangedEvent struct {
 	Left      int    `json:"left"`
 	Published int    `json:"published"`
 	Truncated bool   `json:"truncated"`
+}
+
+// SecretSyncPlatformEvent is the data of a gregale.secrets event: key names
+// and codes only, never a value. Environment is "production" for the default
+// scope, else the scope.
+type SecretSyncPlatformEvent struct {
+	SyncID      string   `json:"sync_id"`
+	Source      string   `json:"source"`
+	AppID       string   `json:"app_id,omitempty"`
+	Environment string   `json:"environment,omitempty"`
+	Status      string   `json:"status"`
+	ChangedKeys []string `json:"changed_keys,omitempty"`
+	ErrorCode   string   `json:"error_code,omitempty"`
 }
 
 // DeploymentPlatformEvent is the data of a gregale.deployments event.

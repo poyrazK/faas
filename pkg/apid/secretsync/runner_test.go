@@ -359,3 +359,30 @@ func TestRunnerAdoptsOnlyWhenAsked(t *testing.T) {
 		}
 	}
 }
+
+// A synced key changed in Gregale out of band (an env rollback restores an
+// old value) is put back on the next run even though the source did not
+// change: the digest covers the target's owned values, not just the source.
+func TestRunnerRestoresAnOwnedKeyChangedInTheTarget(t *testing.T) {
+	f := newFixture(t, api.PlanPro)
+	sync := f.create(t, false)
+	f.host.source = pairs("A", "1", "B", "2")
+	f.tick(t)
+	applied := len(f.host.applied)
+
+	f.tick(t)
+	if len(f.host.applied) != applied {
+		t.Fatal("an unchanged source and target wrote")
+	}
+
+	f.host.secrets["A"] = "rolled-back"
+	delete(f.host.secrets, "B")
+	f.tick(t)
+	want := map[string]string{"A": "1", "B": "2"}
+	if !reflect.DeepEqual(f.host.secrets, want) || len(f.host.applied) != applied+1 {
+		t.Fatalf("after out-of-band change: secrets %v, %d applies", f.host.secrets, len(f.host.applied)-applied)
+	}
+	if got := f.get(t, sync.ID); !reflect.DeepEqual(got.LastChangedKeys, []string{"A", "B"}) {
+		t.Fatalf("changed keys = %v", got.LastChangedKeys)
+	}
+}

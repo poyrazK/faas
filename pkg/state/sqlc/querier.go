@@ -6482,6 +6482,8 @@ type Querier interface {
 	LockSecretRekeyApp(ctx context.Context, db DBTX, arg LockSecretRekeyAppParams) error
 	// Serializes one owner's policy writes so the count limit holds.
 	LockSecretRotationPolicies(ctx context.Context, db DBTX, accountID pgtype.UUID) error
+	// Locks a leased sync while its run is recorded, for the event decision.
+	LockSecretSyncForRun(ctx context.Context, db DBTX, arg LockSecretSyncForRunParams) (LockSecretSyncForRunRow, error)
 	// ADR-20261218082208: ongoing secret sync from Doppler and 1Password.
 	// Serializes sync creation in one namespace so the sync count limit holds.
 	LockSecretSyncOwner(ctx context.Context, db DBTX, accountID pgtype.UUID) error
@@ -8041,6 +8043,7 @@ type Querier interface {
 	PublishRuntimeUpgradeGatewayRoster(ctx context.Context, db DBTX, arg PublishRuntimeUpgradeGatewayRosterParams) (int64, error)
 	PublishRuntimeUpgradeOperationBuild(ctx context.Context, db DBTX, arg PublishRuntimeUpgradeOperationBuildParams) (int64, error)
 	PublishRuntimeUpgradePublicEdgeRoster(ctx context.Context, db DBTX, arg PublishRuntimeUpgradePublicEdgeRosterParams) (int64, error)
+	PublishSecretSyncEvent(ctx context.Context, db DBTX, arg PublishSecretSyncEventParams) error
 	// What a pull request's branch copies per app: the source's plain values plus
 	// the pr-preview ones (an upper bound: an overlaid key replaces a copied one),
 	// and the pr-preview secrets that are not managed credentials.

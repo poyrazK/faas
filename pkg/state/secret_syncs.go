@@ -8,6 +8,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/eventcontract"
 )
 
 // ErrSecretSyncLimit is returned when a new sync would exceed the owner's
@@ -97,6 +100,35 @@ type SecretSyncRun struct {
 	ChangedKeys        []string
 	Succeeded          bool
 	At, NextRunAt      time.Time
+}
+
+// secretSyncEventType is the gregale.secrets event a recorded run publishes:
+// applied when it changed a key, failed when the sync starts failing, is
+// disabled or fails with a new code; otherwise none, so a retry that fails
+// the same way publishes nothing (ADR-20261218082208 §6).
+func secretSyncEventType(prevStatus, prevCode string, run SecretSyncRun) string {
+	switch {
+	case run.Succeeded && len(run.ChangedKeys) > 0:
+		return api.SecretEventSyncApplied
+	case (run.Status == SecretSyncFailing || run.Status == SecretSyncDisabled) &&
+		(prevStatus != run.Status || prevCode != run.ErrorCode):
+		return api.SecretEventSyncFailed
+	}
+	return ""
+}
+
+// secretSyncEventData is the event's data. A non-production scope is named;
+// production is "production", as deployment events do.
+func secretSyncEventData(s SecretSync, run SecretSyncRun) api.SecretSyncPlatformEvent {
+	data := api.SecretSyncPlatformEvent{SyncID: s.ID, Source: s.SourceRef, AppID: s.AppID, Status: run.Status,
+		ChangedKeys: slices.Clone(run.ChangedKeys), ErrorCode: run.ErrorCode}
+	if s.TargetKind == SecretSyncTargetApp {
+		data.Environment = "production"
+		if !IsProductionScope(s.Scope) {
+			data.Environment = s.Scope
+		}
+	}
+	return data
 }
 
 // SecretSyncStore keeps secret syncs and the keys each one owns. Syncs are
@@ -318,6 +350,7 @@ func (m *MemStore) RecordSecretSyncRun(_ context.Context, run SecretSyncRun) err
 		return ErrNotFound
 	}
 	delete(m.secretSyncLeases, run.SyncID)
+	typ := secretSyncEventType(s.Status, s.LastErrorCode, run)
 	s.Status, s.LastErrorCode, s.LastRunAt, s.NextRunAt = run.Status, run.ErrorCode, run.At.UTC(), run.NextRunAt.UTC()
 	s.LastChangedKeys = slices.Clone(run.ChangedKeys)
 	if run.AppliedDigest != "" {
@@ -335,7 +368,29 @@ func (m *MemStore) RecordSecretSyncRun(_ context.Context, run SecretSyncRun) err
 	}
 	s.UpdatedAt = time.Now().UTC()
 	m.secretSyncs[run.SyncID] = s
+	if typ != "" {
+		m.publishSecretSyncEventLocked(s, typ, run)
+	}
 	return nil
+}
+
+// publishSecretSyncEventLocked publishes a run's event. A stage with no
+// project environment publishes nothing: unstamped, it would reach
+// production (ADR-20261207230000 §5).
+func (m *MemStore) publishSecretSyncEventLocked(s SecretSync, typ string, run SecretSyncRun) {
+	environmentID, producer := "", ""
+	if s.TargetKind == SecretSyncTargetApp {
+		producer = eventcontract.AppProducer(s.AppID)
+		if !IsProductionScope(s.Scope) {
+			if app, ok := m.apps[s.AppID]; ok && app.ProjectID != "" {
+				environmentID = m.projectEnvironmentIDLocked(app.ProjectID, s.Scope)
+			}
+			if environmentID == "" {
+				return
+			}
+		}
+	}
+	_ = m.publishPlatformEventLocked(s.AccountID, api.SecretEventSource, typ, environmentID, producer, secretSyncEventData(s, run), run.At)
 }
 
 func (m *MemStore) ListSecretSyncKeys(_ context.Context, syncID string) ([]string, error) {

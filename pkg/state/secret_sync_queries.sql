@@ -65,6 +65,20 @@ WHERE s.id IN (
 )
 RETURNING s.*;
 
+-- name: LockSecretSyncForRun :one
+-- Locks a leased sync while its run is recorded, for the event decision.
+SELECT s.status, s.last_error_code, s.source_ref, s.target_kind, s.account_id,
+       COALESCE(s.app_id::text, '')::text AS app_id, COALESCE(s.scope, '')::text AS scope,
+       COALESCE((SELECT pe.id::text FROM apps a JOIN project_environments pe ON pe.project_id = a.project_id AND pe.slug = s.scope
+                 WHERE a.id = s.app_id), '')::text AS environment_id
+FROM secret_syncs s
+WHERE s.id = sqlc.arg(id)::uuid AND s.lease_owner = sqlc.arg(lease_owner)::text
+FOR UPDATE OF s;
+
+-- name: PublishSecretSyncEvent :exec
+SELECT publish_platform_event(sqlc.arg(account_id)::uuid, 'gregale.secrets', sqlc.arg(type)::text, sqlc.arg(data)::jsonb,
+                              sqlc.narg(environment_id)::uuid, NULLIF(sqlc.arg(producer)::text, ''));
+
 -- name: RecordSecretSyncRun :execrows
 UPDATE secret_syncs SET
     status = sqlc.arg(status)::text,

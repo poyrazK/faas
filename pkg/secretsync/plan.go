@@ -179,6 +179,10 @@ type DigestInput struct {
 	Prefix string
 	Only   []string
 	Owned  []string
+	// Target holds "KEY=fingerprint" for each owned key present in the
+	// target, so a change made there out of band (a rollback, say) makes
+	// the next run re-plan instead of skipping.
+	Target []string
 }
 
 // Digest is a keyed fingerprint of in. It is keyed so the stored digest says
@@ -218,5 +222,6 @@ func Digest(key []byte, in DigestInput) string {
 	field(in.Prefix)
 	list("only", in.Only)
 	list("owned", in.Owned)
+	list("target", in.Target)
 	return hex.EncodeToString(mac.Sum(nil))
 }

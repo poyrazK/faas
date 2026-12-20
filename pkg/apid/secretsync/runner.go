@@ -124,7 +124,11 @@ func (r Runner) run(ctx context.Context, sync state.SecretSync, opts RunOptions)
 			return failed(core.CodeProviderUnavailable, fmt.Errorf("list owned keys: %w", err))
 		}
 	}
-	digest := core.Digest(r.Host.DigestKey(), core.DigestInput{Pairs: pairs, Prefix: sync.KeyPrefix, Only: sync.OnlyKeys, Owned: owned})
+	secrets, err := r.Host.AppSecrets(ctx, app, sync.Scope)
+	if err != nil {
+		return failed(core.CodeProviderUnavailable, fmt.Errorf("list target secrets: %w", err))
+	}
+	digest := core.Digest(r.Host.DigestKey(), core.DigestInput{Pairs: pairs, Prefix: sync.KeyPrefix, Only: sync.OnlyKeys, Owned: owned, Target: ownedState(secrets, owned)})
 	if !opts.DryRun && digest == sync.AppliedDigest && !opts.ConfirmRemovals && sync.Status != state.SecretSyncPausedLargeRemoval {
 		return Outcome{Status: state.SecretSyncActive, ChangedKeys: []string{}}
 	}
@@ -132,10 +136,7 @@ func (r Runner) run(ctx context.Context, sync state.SecretSync, opts RunOptions)
 	if !ok {
 		return failed(core.CodeProviderUnavailable, fmt.Errorf("unknown plan %q", owner.Plan))
 	}
-	plan, target, err := r.plan(ctx, app, sync, pairs, owned, limits, opts)
-	if err != nil {
-		return failed(core.CodeProviderUnavailable, err)
-	}
+	plan, target := r.plan(sync, secrets, pairs, owned, limits, opts)
 	out := Outcome{Plan: &plan}
 	// An unconfirmed large removal is a pause, not a failure; Blocked
 	// reports it too, so it is checked first.
@@ -165,7 +166,7 @@ func (r Runner) run(ctx context.Context, sync state.SecretSync, opts RunOptions)
 	out.Status, out.ChangedKeys = state.SecretSyncActive, changedKeys(plan)
 	// The digest is recorded only after a write that went through, so a
 	// failed apply is retried in full next time.
-	out.digest = core.Digest(r.Host.DigestKey(), core.DigestInput{Pairs: pairs, Prefix: sync.KeyPrefix, Only: sync.OnlyKeys, Owned: r.ownedAfter(owned, plan)})
+	out.digest = r.appliedDigest(ctx, app, sync, pairs, r.ownedAfter(owned, plan))
 	if sync.RestartOnChange && len(out.ChangedKeys) > 0 {
 		if err := r.Host.RestartApp(ctx, owner, app, sync.Scope); err != nil {
 			r.Host.Log().Warn("secret sync: restart after change failed", "sync", sync.ID, "err", err)
@@ -174,12 +175,34 @@ func (r Runner) run(ctx context.Context, sync state.SecretSync, opts RunOptions)
 	return out
 }
 
-// plan reads the target and builds the run's plan.
-func (r Runner) plan(ctx context.Context, app state.App, sync state.SecretSync, pairs []secretimport.Pair, owned []string, limits api.Limits, opts RunOptions) (core.Plan, string, error) {
+// appliedDigest is the digest after a write: the target is read again, so
+// the recorded state is what the write left. When the read fails the digest
+// is left empty and the next run re-plans in full.
+func (r Runner) appliedDigest(ctx context.Context, app state.App, sync state.SecretSync, pairs []secretimport.Pair, owned []string) string {
 	secrets, err := r.Host.AppSecrets(ctx, app, sync.Scope)
 	if err != nil {
-		return core.Plan{}, "", fmt.Errorf("list target secrets: %w", err)
+		return ""
 	}
+	return core.Digest(r.Host.DigestKey(), core.DigestInput{Pairs: pairs, Prefix: sync.KeyPrefix, Only: sync.OnlyKeys, Owned: owned, Target: ownedState(secrets, owned)})
+}
+
+// ownedState lists "KEY=fingerprint" for the owned keys the target holds.
+func ownedState(secrets []AppSecret, owned []string) []string {
+	isOwned := map[string]bool{}
+	for _, k := range owned {
+		isOwned[k] = true
+	}
+	out := []string{}
+	for _, s := range secrets {
+		if isOwned[s.Key] {
+			out = append(out, s.Key+"="+s.Fingerprint)
+		}
+	}
+	return out
+}
+
+// plan builds the run's plan from the target's secrets.
+func (r Runner) plan(sync state.SecretSync, secrets []AppSecret, pairs []secretimport.Pair, owned []string, limits api.Limits, opts RunOptions) (core.Plan, string) {
 	isOwned := map[string]bool{}
 	for _, k := range owned {
 		isOwned[k] = true
@@ -196,7 +219,7 @@ func (r Runner) plan(ctx context.Context, app state.App, sync state.SecretSync, 
 		Prefix: sync.KeyPrefix, Only: sync.OnlyKeys, Adopt: opts.Adopt, ConfirmRemovals: opts.ConfirmRemovals,
 		ValueMaxBytes: limits.SecretValueMaxBytes, Fingerprint: r.Host.Fingerprint,
 	})
-	return plan, sync.Target(), nil
+	return plan, sync.Target()
 }
 
 // overLimit refuses a run whose creates minus removals would put the app

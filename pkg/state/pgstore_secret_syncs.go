@@ -3,6 +3,7 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/onebox-faas/faas/pkg/eventcontract"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -180,12 +182,51 @@ func (s *PgStore) RecordSecretSyncRun(ctx context.Context, run SecretSyncRun) er
 	if changed == nil {
 		changed = []string{}
 	}
-	n, err := sqlc.New().RecordSecretSyncRun(ctx, s.pool, sqlc.RecordSecretSyncRunParams{
-		Status: run.Status, AppliedDigest: run.AppliedDigest, ErrorCode: run.ErrorCode, ChangedKeys: changed,
-		At: secretSyncTime(run.At), Succeeded: run.Succeeded, NextRunAt: secretSyncTime(run.NextRunAt),
-		ID: mustPgUUID(run.SyncID), LeaseOwner: run.LeaseOwner,
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := sqlc.New()
+		prev, err := q.LockSecretSyncForRun(ctx, tx, sqlc.LockSecretSyncForRunParams{ID: mustPgUUID(run.SyncID), LeaseOwner: run.LeaseOwner})
+		if err != nil {
+			return mapErr(err)
+		}
+		n, err := q.RecordSecretSyncRun(ctx, tx, sqlc.RecordSecretSyncRunParams{
+			Status: run.Status, AppliedDigest: run.AppliedDigest, ErrorCode: run.ErrorCode, ChangedKeys: changed,
+			At: secretSyncTime(run.At), Succeeded: run.Succeeded, NextRunAt: secretSyncTime(run.NextRunAt),
+			ID: mustPgUUID(run.SyncID), LeaseOwner: run.LeaseOwner,
+		})
+		if err := secretSyncRows(n, err); err != nil {
+			return err
+		}
+		typ := secretSyncEventType(prev.Status, prev.LastErrorCode, run)
+		if typ == "" {
+			return nil
+		}
+		return s.publishSecretSyncEvent(ctx, tx, prev, typ, run)
 	})
-	return secretSyncRows(n, err)
+}
+
+// publishSecretSyncEvent publishes a run's event in the run's transaction.
+// A stage with no project environment publishes nothing (ADR-20261207230000
+// §5), as MemStore does.
+func (s *PgStore) publishSecretSyncEvent(ctx context.Context, tx pgx.Tx, prev sqlc.LockSecretSyncForRunRow, typ string, run SecretSyncRun) error {
+	sync := SecretSync{ID: run.SyncID, SourceRef: prev.SourceRef, TargetKind: prev.TargetKind, AppID: prev.AppID, Scope: prev.Scope}
+	var environment pgtype.UUID
+	producer := ""
+	if sync.TargetKind == SecretSyncTargetApp {
+		producer = eventcontract.AppProducer(sync.AppID)
+		if !IsProductionScope(sync.Scope) {
+			if prev.EnvironmentID == "" {
+				return nil
+			}
+			environment = mustPgUUID(prev.EnvironmentID)
+		}
+	}
+	data, err := json.Marshal(secretSyncEventData(sync, run))
+	if err != nil {
+		return fmt.Errorf("encode secret sync event: %w", err)
+	}
+	return mapErr(sqlc.New().PublishSecretSyncEvent(ctx, tx, sqlc.PublishSecretSyncEventParams{
+		AccountID: prev.AccountID, Type: typ, Data: data, EnvironmentID: environment, Producer: producer,
+	}))
 }
 
 func (s *PgStore) ListSecretSyncKeys(ctx context.Context, syncID string) ([]string, error) {
