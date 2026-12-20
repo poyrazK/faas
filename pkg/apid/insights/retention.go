@@ -2,9 +2,12 @@ package insights
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/flags"
@@ -18,10 +21,13 @@ const DefaultRetentionPeriods = 7
 // RetentionQuery is a retention request for one environment, evaluated at
 // Now: a period counts only for units whose period has ended by then.
 type RetentionQuery struct {
-	EnvironmentID string
-	Request       api.InsightRetentionRequest
-	Range         Range
-	Now           time.Time
+	EnvironmentID     string
+	Request           api.InsightRetentionRequest
+	Range             Range
+	Now               time.Time
+	FlagAtEntry       bool // use only the start event's flag for rollout attribution
+	cohortRefreshedAt *time.Time
+	segmentProperty   string // keep entry values for joint grouping across alert cohorts
 }
 
 // periodStart is the UTC start of the day or ISO week holding t.
@@ -49,23 +55,40 @@ func (t *retentionTally) row(periods int) api.InsightRetentionRow {
 	return r
 }
 
-// Retention counts, per cohort of first start events, the units that sent
-// the return event in each following period (ADR 20261117084505 §3).
-func Retention(ctx context.Context, store Store, q RetentionQuery) (api.InsightRetention, error) {
+type retentionRun struct {
+	report      api.InsightRetention
+	units       []state.AnalyticsCohortUnit
+	period      time.Duration
+	returnMatch state.AnalyticsMatch
+	liveCohorts []*state.AnalyticsCohort
+}
+
+func (r retentionRun) periodWindow(cohort time.Time, period int) (time.Time, time.Time) {
+	from := cohort.Add(time.Duration(period) * r.period)
+	return from, from.Add(r.period)
+}
+
+func (r retentionRun) periodEnded(cohort time.Time, period int, now time.Time) bool {
+	_, until := r.periodWindow(cohort, period)
+	return !until.After(now)
+}
+
+// prepareRetention defines the same population and grouping for reports and account drill-down.
+func prepareRetention(ctx context.Context, store Store, q RetentionQuery) (retentionRun, error) {
 	req := q.Request
 	if err := validStep(req.Start); err != nil {
-		return api.InsightRetention{}, err
+		return retentionRun{}, err
 	}
 	if err := validStep(req.Return); err != nil {
-		return api.InsightRetention{}, err
+		return retentionRun{}, err
 	}
 	unit, err := Unit(req.Unit)
 	if err != nil {
-		return api.InsightRetention{}, err
+		return retentionRun{}, err
 	}
 	by, err := ParseBreakdown(req.By)
 	if err != nil {
-		return api.InsightRetention{}, err
+		return retentionRun{}, err
 	}
 	week := false
 	period := 24 * time.Hour
@@ -75,27 +98,52 @@ func Retention(ctx context.Context, store Store, q RetentionQuery) (api.InsightR
 	case "week":
 		week, period = true, 7*24*time.Hour
 	default:
-		return api.InsightRetention{}, invalid("period is day or week")
+		return retentionRun{}, invalid("period is day or week")
 	}
 	periods := req.Periods
 	if periods == 0 {
 		periods = DefaultRetentionPeriods
 	}
 	if periods < 1 || periods > api.AnalyticsRetentionMaxPeriods {
-		return api.InsightRetention{}, invalid("periods is 1 to %d", api.AnalyticsRetentionMaxPeriods)
+		return retentionRun{}, invalid("periods is 1 to %d", api.AnalyticsRetentionMaxPeriods)
 	}
-	entries, err := store.AnalyticsEntries(ctx, state.AnalyticsMatch{EnvironmentID: q.EnvironmentID, Name: req.Start.Event,
-		From: q.Range.From, Until: q.Range.Until, Properties: req.Start.Where}, unit, api.AnalyticsQueryMaxUnits+1)
-	if err != nil {
-		return api.InsightRetention{}, err
+	if err := validLiveRetentionCohorts(req, unit); err != nil {
+		return retentionRun{}, err
 	}
 	out := api.InsightRetention{Unit: unit, Period: req.Period, Periods: periods, By: byString(by), From: q.Range.From, Until: q.Range.Until}
+	returnMatch := state.AnalyticsMatch{EnvironmentID: q.EnvironmentID, Name: req.Return.Event, Properties: req.Return.Where}
+	if req.Cohort != "" {
+		return prepareLiveRetention(ctx, store, q, retentionRun{report: out, period: period, returnMatch: returnMatch})
+	}
+	entries, err := retentionEntries(ctx, store, q, unit)
+	if err != nil {
+		return retentionRun{}, err
+	}
 	if len(entries) > api.AnalyticsQueryMaxUnits {
 		entries, out.Truncated = entries[:api.AnalyticsQueryMaxUnits], true
 	}
-	breakdowns, err := unitBreakdowns(ctx, store, q.EnvironmentID, unit, by, entries, q.Range)
-	if err != nil {
-		return api.InsightRetention{}, err
+	if q.segmentProperty != "" {
+		units := make([]state.AnalyticsCohortUnit, 0, len(entries))
+		for _, e := range entries {
+			units = append(units, state.AnalyticsCohortUnit{Unit: e.Unit, FirstAt: e.At, Cohort: periodStart(e.At, week), Breakdown: retentionEntrySegment(e, q.segmentProperty)})
+		}
+		return retentionRun{report: out, units: units, period: period, returnMatch: returnMatch}, nil
+	}
+	var breakdowns map[string]string
+	if q.FlagAtEntry && by.Kind == "flag" {
+		breakdowns = make(map[string]string, len(entries))
+		for _, e := range entries {
+			value, ok := e.Flags[by.Key]
+			if !ok {
+				value = api.InsightsNone
+			}
+			breakdowns[e.Unit.Key()] = value
+		}
+	} else {
+		breakdowns, err = unitBreakdowns(ctx, store, q.EnvironmentID, unit, by, entries, q.Range)
+		if err != nil {
+			return retentionRun{}, err
+		}
 	}
 	weight := map[string]int64{}
 	for _, v := range breakdowns {
@@ -106,10 +154,108 @@ func Retention(ctx context.Context, store Store, q RetentionQuery) (api.InsightR
 	for _, e := range entries {
 		units = append(units, state.AnalyticsCohortUnit{Unit: e.Unit, FirstAt: e.At, Cohort: periodStart(e.At, week), Breakdown: top[breakdowns[e.Unit.Key()]]})
 	}
-	returns, err := store.AnalyticsReturns(ctx, state.AnalyticsMatch{EnvironmentID: q.EnvironmentID, Name: req.Return.Event, Properties: req.Return.Where},
-		unit, units, period, periods)
+	return retentionRun{
+		report: out, units: units, period: period,
+		returnMatch: returnMatch,
+	}, nil
+}
+
+func retentionCohortID(id, unit string) (string, error) {
+	if id == "" {
+		return "", nil
+	}
+	if unit != state.AnalyticsUnitCustomer {
+		return "", invalid("a saved account cohort requires customer units")
+	}
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return "", invalid("cohort_id must be a saved account cohort UUID")
+	}
+	return parsed.String(), nil
+}
+
+// CompareRetention applies the same entry range and completed-period cutoff
+// to two distinct saved account cohorts.
+func CompareRetention(ctx context.Context, store Store, q RetentionQuery, baselineID string) (api.InsightRetentionComparison, error) {
+	if q.Request.Cohort != "" || q.Request.ComparisonCohort != "" {
+		return api.InsightRetentionComparison{}, invalid("this comparison requires saved account cohort IDs")
+	}
+	unit, err := Unit(q.Request.Unit)
+	if err != nil {
+		return api.InsightRetentionComparison{}, err
+	}
+	primary, err := retentionCohortID(q.Request.CohortID, unit)
+	if err != nil {
+		return api.InsightRetentionComparison{}, err
+	}
+	baseline, err := retentionCohortID(baselineID, unit)
+	if err != nil {
+		return api.InsightRetentionComparison{}, err
+	}
+	if primary == "" || baseline == "" || primary == baseline {
+		return api.InsightRetentionComparison{}, invalid("select two different saved account cohorts")
+	}
+	// The comparison exposes overall counts, so it needs no breakdown query.
+	q.Request.By, q.Request.CohortID = "", primary
+	first, err := Retention(ctx, store, q)
+	if err != nil {
+		return api.InsightRetentionComparison{}, err
+	}
+	q.Request.CohortID = baseline
+	second, err := Retention(ctx, store, q)
+	if err != nil {
+		return api.InsightRetentionComparison{}, err
+	}
+	return api.InsightRetentionComparison{
+		From: first.From, Until: first.Until, AsOf: q.Now.UTC(), Period: first.Period, Periods: first.Periods,
+		Primary: first.Overall, Baseline: second.Overall, Truncated: first.Truncated || second.Truncated,
+	}, nil
+}
+
+func retentionEntries(ctx context.Context, store Store, q RetentionQuery, unit string) ([]state.AnalyticsEntry, error) {
+	req := q.Request
+	match := state.AnalyticsMatch{EnvironmentID: q.EnvironmentID, Name: req.Start.Event,
+		From: q.Range.From, Until: q.Range.Until, Properties: req.Start.Where}
+	id, err := retentionCohortID(req.CohortID, unit)
+	if err != nil {
+		return nil, err
+	}
+	if id == "" {
+		return store.AnalyticsEntries(ctx, match, unit, api.AnalyticsQueryMaxUnits+1)
+	}
+	cohorts, ok := store.(state.SavedAccountCohortEntries)
+	if !ok {
+		return nil, errors.New("saved account cohort entries unavailable")
+	}
+	entries, err := cohorts.AnalyticsEntriesFromSavedCohort(ctx, match, id, api.AnalyticsQueryMaxUnits+1)
+	if errors.Is(err, state.ErrNotFound) {
+		return nil, invalid("the saved account cohort was not found in this environment")
+	}
+	return entries, err
+}
+
+// Retention counts, per cohort of first start events, the units that sent
+// the return event in each following period (ADR 20261117084505 §3).
+func Retention(ctx context.Context, store Store, q RetentionQuery) (api.InsightRetention, error) {
+	run, err := prepareRetention(ctx, store, q)
 	if err != nil {
 		return api.InsightRetention{}, err
+	}
+	return run.measure(ctx, store, q.Now)
+}
+
+func (run retentionRun) measure(ctx context.Context, store Store, now time.Time) (api.InsightRetention, error) {
+	out, units := run.report, run.units
+	periods := out.Periods
+	returns, err := store.AnalyticsReturns(ctx, run.returnMatch, out.Unit, units, run.period, periods)
+	if err != nil {
+		return api.InsightRetention{}, err
+	}
+	if err := run.checkCohorts(ctx, store); err != nil {
+		return api.InsightRetention{}, err
+	}
+	if len(run.liveCohorts) == 2 {
+		return compareLiveRetention(run, returns, now), nil
 	}
 	newTally := func() *retentionTally {
 		return &retentionTally{eligible: make([]int64, periods), returned: make([]int64, periods)}
@@ -117,19 +263,13 @@ func Retention(ctx context.Context, store Store, q RetentionQuery) (api.InsightR
 	overall := newTally()
 	cohorts := map[time.Time]*retentionTally{}
 	values := map[string]*retentionTally{}
-	ended := func(cohort time.Time, k int) bool { return !cohort.Add(time.Duration(k+1) * period).After(q.Now) }
 	for _, u := range units {
 		for _, t := range []*retentionTally{overall, tallyFor(cohorts, u.Cohort, newTally), tallyFor(values, u.Breakdown, newTally)} {
-			t.units++
-			for k := 1; k <= periods; k++ {
-				if ended(u.Cohort, k) {
-					t.eligible[k-1]++
-				}
-			}
+			run.countEligible(t, u.Cohort, now)
 		}
 	}
 	for _, r := range returns {
-		if r.Period < 1 || r.Period > periods || !ended(r.Cohort, r.Period) {
+		if r.Period < 1 || r.Period > periods || !run.periodEnded(r.Cohort, r.Period, now) {
 			continue
 		}
 		for _, t := range []*retentionTally{overall, cohorts[r.Cohort], values[r.Breakdown]} {
@@ -151,7 +291,7 @@ func Retention(ctx context.Context, store Store, q RetentionQuery) (api.InsightR
 		row.Start = &start
 		out.Cohorts = append(out.Cohorts, row)
 	}
-	if by.Kind == "" {
+	if out.By == "" {
 		return out, nil
 	}
 	names := make([]string, 0, len(values))
@@ -188,6 +328,7 @@ func tallyFor[K comparable](m map[K]*retentionTally, k K, mk func() *retentionTa
 type RequestsQuery struct {
 	AccountID, ProjectID, EnvironmentSlug string
 	Flag                                  string
+	ConfigVersion                         int64
 	Range                                 Range
 }
 
@@ -198,7 +339,7 @@ func Requests(ctx context.Context, store Store, q RequestsQuery) (api.InsightReq
 		return api.InsightRequests{}, invalid("flag is a flag key")
 	}
 	rows, err := store.AnalyticsRequestsByFlag(ctx, state.AnalyticsRequestsQuery{AccountID: q.AccountID, ProjectID: q.ProjectID,
-		EnvironmentSlug: q.EnvironmentSlug, Flag: q.Flag, From: q.Range.From, Until: q.Range.Until})
+		EnvironmentSlug: q.EnvironmentSlug, Flag: q.Flag, ConfigVersion: q.ConfigVersion, From: q.Range.From, Until: q.Range.Until})
 	if err != nil {
 		return api.InsightRequests{}, err
 	}
