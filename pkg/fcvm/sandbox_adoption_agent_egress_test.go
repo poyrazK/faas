@@ -118,18 +118,23 @@ func TestAdoptAgentEgress(t *testing.T) {
 	if got := proxy.log(); !slices.Equal(got, []string{"PUT 10.78.8.7 acct-1 sbx-1"}) {
 		t.Fatalf("proxy calls = %v", got)
 	}
-	m.mu.Lock()
-	rules := m.agentEgressRulesLocked()
-	m.mu.Unlock()
-	if len(rules) != 0 {
-		t.Fatalf("rules before the session is live = %+v", rules)
-	}
-	m.mu.Lock()
-	m.live[idLive] = inst
-	rules = m.agentEgressRulesLocked()
-	m.mu.Unlock()
-	if len(rules) != 1 || rules[0].AgentIP != addr || rules[0].PerVMHostIP != inst.Lease.HostIP || rules[0].SandboxID != "sbx-1" {
-		t.Fatalf("host rules of the adopted session = %+v", rules)
+	// A host render before the session is live keeps it on the tunnel, and
+	// so does one after.
+	for _, live := range []bool{false, true} {
+		m.mu.Lock()
+		if live {
+			m.live[idLive] = inst
+			m.agentEgressAdoptedLiveLocked(idLive)
+		}
+		rules := m.agentEgressRulesLocked()
+		_, starting := m.agentEgress.starting[idLive]
+		m.mu.Unlock()
+		if len(rules) != 1 || rules[0].AgentIP != addr || rules[0].PerVMHostIP != inst.Lease.HostIP || rules[0].SandboxID != "sbx-1" {
+			t.Fatalf("live=%v: host rules of the adopted session = %+v", live, rules)
+		}
+		if starting == live {
+			t.Fatalf("live=%v: rule in starting = %v", live, starting)
+		}
 	}
 
 	// An adoption that fails later gives the address back through the proxy.
@@ -175,4 +180,70 @@ func TestAdoptAgentEgressFailsClosed(t *testing.T) {
 			t.Fatalf("address still owned by %q", owner)
 		}
 	})
+}
+
+func TestAdoptAgentEgressRefusesALeaseWithoutIPv4(t *testing.T) {
+	m, _, _, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
+	proxy := &fakeAgentProxy{}
+	withAgentProxy(t, m, proxy)
+	inst := sandboxAdoptionInstance()
+	inst.Lease.HostIP = netip.Addr{}
+	if err := m.adoptAgentEgress(t.Context(), inst, "10.78.8.2"); err == nil {
+		t.Fatal("adopted a tunnel session no host rule can keep on the tunnel")
+	}
+	if got := proxy.log(); len(got) != 0 {
+		t.Fatalf("proxy calls = %v", got)
+	}
+}
+
+// An adopted session that had IPv6 loses it when this vmmd's tunnel does not
+// carry IPv6, as a wake would not get it (tenantIPv6For).
+func TestAdoptedAgentEgressIPv6Revoked(t *testing.T) {
+	m, _, probe, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
+	inst := sandboxAdoptionInstance()
+	inst.Net.IPv6 = true
+	if m.adoptedAgentEgressIPv6Revoked(t.Context(), inst) {
+		t.Fatal("a session off the tunnel is revoked by the tunnel's IPv6")
+	}
+	inst.agentEgressIP = netip.MustParseAddr("10.78.8.2")
+	if !m.adoptedAgentEgressIPv6Revoked(t.Context(), inst) {
+		t.Fatal("kept IPv6 for a session whose tunnel carries none")
+	}
+	cfg := *m.agentEgress.cfg
+	cfg.IPv6 = true
+	now := m.agentEgress.now
+	if err := m.SetAgentEgress(cfg); err != nil {
+		t.Fatal(err)
+	}
+	m.agentEgress.now = now
+	probe.mu.Lock()
+	probe.routes6 = "default via fe80::1 dev wg-agent metric 1024\n"
+	probe.mu.Unlock()
+	if m.adoptedAgentEgressIPv6Revoked(t.Context(), inst) {
+		t.Fatal("revoked IPv6 the tunnel carries")
+	}
+	inst.Net.IPv6 = false
+	if m.adoptedAgentEgressIPv6Revoked(t.Context(), inst) {
+		t.Fatal("revoked IPv6 the session does not have")
+	}
+}
+
+// A live update that gives the gateway a broker first stops the record
+// saying adoptable (sandbox_network_update.go).
+func TestAgentEgressSecretHeldIsNotAdoptable(t *testing.T) {
+	m, _, _, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
+	withAgentProxy(t, m, &fakeAgentProxy{})
+	m.adoptSandboxSessions = true
+	inst := sandboxAdoptionInstance()
+	addr := netip.MustParseAddr("10.78.8.2")
+	inst.agentEgressIP = addr
+	m.agentEgress.addrs[addr] = idLive
+	m.agentEgress.registered[addr] = agentEgressRegistration{instance: idLive, accountID: "acct-1", sandboxID: "sbx-1"}
+	if block := m.adoptionBlockFor(inst, time.Now()); block.Kind != adoptionKindSandbox {
+		t.Fatalf("fixture: block kind %q; want sandbox", block.Kind)
+	}
+	inst.agentEgressSecretHeld = true
+	if block := m.adoptionBlockFor(inst, time.Now()); block.Kind != adoptionKindExecution || block.Sandbox != nil {
+		t.Fatalf("block kind %q sandbox %s with a broker pending; want an execution", block.Kind, block.Sandbox)
+	}
 }

@@ -156,6 +156,9 @@ func (m *Manager) agentEgressAdoptableLocked(inst *Instance) bool {
 	if !inst.agentEgressIP.IsValid() {
 		return true
 	}
+	if inst.agentEgressSecretHeld {
+		return false
+	}
 	s := &m.agentEgress
 	if s.cfg == nil {
 		return false
@@ -185,6 +188,10 @@ func (m *Manager) adoptAgentEgress(ctx context.Context, inst *Instance, raw stri
 	if !cfg.Slice.Contains(addr) || !addr.Less(lastAddr(cfg.Slice)) || !cfg.Slice.Addr().Next().Less(addr) {
 		return fmt.Errorf("agent egress address %s is not a VM address of this node's slice %s", addr, cfg.Slice)
 	}
+	if !inst.Lease.HostIP.Is4() {
+		// No host rule can keep a VM without an IPv4 lease on the tunnel.
+		return errors.New("agent egress requires an IPv4 lease")
+	}
 	policy := netns.ActiveHostPolicyForRender()
 	if policy == nil || policy.BridgeName == "" {
 		return errors.New("agent egress requires the host egress policy")
@@ -199,9 +206,13 @@ func (m *Manager) adoptAgentEgress(ctx context.Context, inst *Instance, raw stri
 		return fmt.Errorf("agent egress address %s is held by %q", addr, owner)
 	}
 	s.addrs[addr] = id
+	// Until the session is live its rule renders from starting, as a
+	// booting VM's does: a host render in between keeps it on the tunnel.
+	s.starting[id] = agentEgressRule(cfg, inst.Lease.HostIP, addr, inst.AccountID, inst.SandboxID)
 	m.mu.Unlock()
 	if err := m.registerAgentEgress(ctx, addr, id, inst.AccountID, inst.SandboxID, "", nil); err != nil {
 		m.mu.Lock()
+		delete(s.starting, id)
 		s.releaseLocked(id)
 		m.mu.Unlock()
 		return fmt.Errorf("%w: %w", errAgentEgressUnavailable, err)
@@ -212,11 +223,28 @@ func (m *Manager) adoptAgentEgress(ctx context.Context, inst *Instance, raw stri
 	return nil
 }
 
+// agentEgressAdoptedLiveLocked moves an adopted session's rule from starting
+// onto the live instance. The caller holds Manager.mu.
+func (m *Manager) agentEgressAdoptedLiveLocked(instance string) {
+	if m.agentEgress.starting != nil {
+		delete(m.agentEgress.starting, instance)
+	}
+}
+
+// adoptedAgentEgressIPv6Revoked reports whether an adopted session on the
+// tunnel must lose IPv6: it had IPv6, and this vmmd's tunnel does not carry
+// it, so its IPv6 would leave from the node (tenantIPv6For's rule for a
+// wake, ADR-20261213134629 amendment 2026-12-18).
+func (m *Manager) adoptedAgentEgressIPv6Revoked(ctx context.Context, inst *Instance) bool {
+	return inst.Net.IPv6 && inst.agentEgressIP.IsValid() && !m.agentEgressIPv6Ready(ctx)
+}
+
 // releaseAdoptedAgentEgress undoes adoptAgentEgress for a session whose
 // adoption failed after it.
 func (m *Manager) releaseAdoptedAgentEgress(inst *Instance) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.agentEgressAdoptedLiveLocked(inst.Lease.Instance)
 	if inst.agentEgressIP.IsValid() {
 		m.agentEgress.releaseLocked(inst.Lease.Instance)
 		inst.agentEgressIP = netip.Addr{}

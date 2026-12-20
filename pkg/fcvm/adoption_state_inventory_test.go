@@ -133,6 +133,7 @@ var adoptionInstanceInventory = map[string]string{
 	"SandboxID":                       "rebuilt", // a marked session's sandbox block (sandbox_adoption.go); any other session is killed
 	"sandboxSession":                  "rebuilt", // the owner's state in the sandbox block
 	"agentEgressIP":                   "rebuilt", // the sandbox block's agent_egress_ip, registered again before the session is live
+	"agentEgressSecretHeld":           "refused", // a session whose gateway holds a broker is never marked adoptable
 	"ExecutionID":                     "refused",
 	"ExecutionLeaseToken":             "refused",
 	"ExecutionOutboundIntegrationIDs": "refused",
