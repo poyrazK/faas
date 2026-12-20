@@ -2759,19 +2759,13 @@ func (s *server) renderOrgDetail(w http.ResponseWriter, r *http.Request, log *sl
 		renderProblem(w, log, err)
 		return
 	}
-	callerRole, err := resolveCallerRole(r.Context(), s.store, org.ID, acct.ID)
-	if err != nil {
-		// ErrNotFound from resolveCallerRole means the caller is
-		// not an active member — surface 404, not 403, so the
-		// dashboard preserves the org-scoped IDOR posture (don't
-		// reveal that a slug exists unless the caller belongs to it).
-		if errors.Is(err, state.ErrNotFound) {
-			http.NotFound(w, r)
-			return
-		}
-		log.Error("dashboard renderOrgDetail: resolveCallerRole",
-			"org_id", org.ID, "account_id", acct.ID, "err", err)
-		renderProblem(w, log, err)
+	// A non-member gets 404, not 403, so the dashboard preserves the
+	// org-scoped IDOR posture (don't reveal that a slug exists unless the
+	// caller belongs to it); a member the organization's two-factor policy
+	// holds out sees members and usage no more than the API shows them.
+	callerRole, problem := s.admittedOrgRole(r.Context(), org.ID, acct.ID)
+	if problem != nil {
+		writeDashboardOrgRefusal(w, r, problem)
 		return
 	}
 	data := dashboard.OrgDetailData{

@@ -391,6 +391,16 @@ It then binds the bucket again with a stored key, checks that
 `GRGW` credential and no key in its environment, and that audit lists nothing
 (ADR-20261210085843).
 
+Versioned buckets (ADR-20261220081023) are preview, like versioning, so they
+are not a GA row. `TestVersionedBucket` skips while `add bucket --versioning`
+answers `object_storage_versioning_unavailable`, which production does until
+its region gets versioned storage. It creates a bucket with `--versioning`,
+checks that `bucket versioning status` reads `Enabled` and settled from the
+start and that `bucket versioning suspend` answers
+`object_storage_versioning_permanent`, overwrites one key through the AWS SDK
+and lists two distinct version IDs, reads the older version, then deletes
+every version and the bucket.
+
 `TestKeylessBucketClone` is the beta gate's clone step (ADR-20261208152756
 amendment 1). It deploys the same app as a one-service project, binds a bucket
 keyless in production, and makes a full environment clone
