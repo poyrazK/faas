@@ -10492,9 +10492,10 @@ func (e *Engine) KillStuck(ctx context.Context, instanceID, appID string, reason
 // (probe set {liveness_n_consecutive, liveness_timeout,
 // liveness_conn_refused, liveness_conn_err, liveness_non_200} plus
 // source classifications {liveness_infrastructure,
-// liveness_process_exited}). Infrastructure is recoverable but is
-// deliberately excluded from the app-wide permanent-eviction budget;
-// process_exited remains eligible for that budget.
+// liveness_process_exited, liveness_memory_starved}). Infrastructure is
+// recoverable but is deliberately excluded from the app-wide
+// permanent-eviction budget; process_exited and memory_starved remain
+// eligible for that budget.
 // Audit-kind discriminator is `liveness_failed` (the state-machine
 // event); `reason` lands in the audit row's data JSON so the
 // dashboard can group by outcome class.
