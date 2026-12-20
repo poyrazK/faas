@@ -1,0 +1,15 @@
+version: 1
+scenarios:
+  agent-refunds:
+    project: agent-refunds
+    source: .
+    command: [sh, observer.sh]
+    simulation: [sh, observer.sh]
+    timeout: 30s
+    behavior:
+      version: 1
+      fixtures: [fixture.json]
+      observers: [observer.sh]
+      observations:
+        - key: agent.check
+          kind: application

@@ -35,6 +35,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agenttrial"
+	"github.com/onebox-faas/faas/pkg/aidev"
+	"github.com/onebox-faas/faas/pkg/aitasks"
 	"github.com/onebox-faas/faas/pkg/apid/background"
 	"github.com/onebox-faas/faas/pkg/apid/certexpiry"
 	"github.com/onebox-faas/faas/pkg/apid/consumersignup"
@@ -1960,6 +1963,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return fmt.Errorf("apid live queries configuration: %w", err)
 	}
 	srv.configureAgents(deps.pool)
+	if deps.pool != nil {
+		srv.outboundAI.Development = aidev.New(deps.pool)
+		srv.outboundAI.Tasks = aitasks.New(deps.pool)
+		srv.outboundAI.Trials = agenttrial.Store{Pool: deps.pool}
+		srv.outboundAI.Rollouts = aitasks.NewRollouts(deps.pool, deps.getenv("FAAS_AI_AGENT_CHECK_POLICIES"))
+	}
 	srv.agentAPI.WebSearchEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_WEB_SEARCH")) == "1"
 	if err := srv.configureSandboxes(deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid sandbox sessions: %w", err)

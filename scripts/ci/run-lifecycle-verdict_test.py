@@ -276,13 +276,18 @@ class CoverageTests(unittest.TestCase):
     def test_release_template_clones_requires_every_runtime_base(self):
         cases, exits = self.template_inputs()
         runtime = ["TestSourceRuntimeBasesMetal"] + ["TestSourceRuntimeBasesMetal/" + c for c in gate.RUNTIME_BASE_CASES]
-        self.write("template-clones", gate.SOURCE, cases + runtime, self.UNIT_LINE)
+        shapes = ["TestSourceDefaultShapeTemplatesMetal"] + ["TestSourceDefaultShapeTemplatesMetal/" + c for c in gate.DEFAULT_SHAPE_TEMPLATE_CASES]
+        self.write("template-clones", gate.SOURCE, cases + runtime + shapes, self.UNIT_LINE)
         exits = dict(exits, runtime_bases=0)
         result = gate.template_clone_verdict(self.host, self.root, exits)
         self.assertTrue(result["release_binaries"])
         self.assertIn("TestSourceRuntimeBasesMetal/python312_cold_boot", result["runtime_base_tests"])
+        self.assertIn("TestSourceDefaultShapeTemplatesMetal/python312_default_run_restores", result["default_shape_template_tests"])
         with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, dict(exits, runtime_bases=1))
-        self.write("template-clones", gate.SOURCE, cases + runtime[:-2], self.UNIT_LINE)
+        self.write("template-clones", gate.SOURCE, cases + runtime[:-2] + shapes, self.UNIT_LINE)
+        with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
+        # A release whose default-shape templates did not all restore fails.
+        self.write("template-clones", gate.SOURCE, cases + runtime + shapes[:-3], self.UNIT_LINE)
         with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
 
     def native_inputs(self):
