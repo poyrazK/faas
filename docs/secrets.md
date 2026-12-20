@@ -453,6 +453,12 @@ sync shows `failing` and the error code. A token refused for over an hour
 disables the sync until you give it a new one with
 `gregale env sync set-token <id>` (token on stdin).
 
+Each run that changes keys publishes `secret.sync.applied`, and a sync that
+starts failing publishes `secret.sync.failed`, to your
+[event bus](events.md#platform-events), with key names and error codes but
+never values. A synced key changed in Gregale some other way, such as by
+`env rollback`, is put back on the next run.
+
 ## Use secrets in scripts
 
 Use `--json` or `FAAS_JSON=1` in scripts. Successful `set`, `rotate`, and
