@@ -293,7 +293,7 @@ func TestRolloutJourney(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.LaunchVerified(ctx, acct, app, c, token); err != agentcheck.ErrReceipt {
+	if _, err = store.LaunchVerified(ctx, acct, app, c, token); !errors.Is(err, agentcheck.ErrReceipt) {
 		t.Fatal("no trust root", err)
 	}
 	verified, err := checked.LaunchVerified(ctx, acct, app, c, token)
@@ -315,7 +315,7 @@ func TestRolloutJourney(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(`UPDATE outbound_ai_routes SET updated_at=clock_timestamp() WHERE id=$1`, cfg.Control)
-	if _, err = checked.LaunchVerified(ctx, acct, app, c, token); err != agentcheck.ErrRoutes {
+	if _, err = checked.LaunchVerified(ctx, acct, app, c, token); !errors.Is(err, agentcheck.ErrRoutes) {
 		t.Fatal("stale receipt", err)
 	}
 	testFallbackSettlements(t, store, k, integration, exec)
