@@ -662,6 +662,10 @@ const (
 	reclaimBudget     = 2 * time.Second
 )
 
+// FreezeReclaimBudget is the longest one compression of a frozen instance
+// runs. A FreezeReport whose Reclaim reached it stopped with pages left.
+const FreezeReclaimBudget = reclaimBudget
+
 // procMeminfoPath is replaced in tests.
 var procMeminfoPath = "/proc/meminfo"
 

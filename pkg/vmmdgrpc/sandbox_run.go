@@ -80,9 +80,11 @@ type sandboxActivity struct {
 	// brokerLive then says whether the VM holds brokered credentials, which
 	// a reattach reports in place of its start's (ADR-20261210094342 §3).
 	networkUpdated atomic.Bool
-	// frozenUncompressed marks a session frozen below the reclaim
-	// watermark: paused, its memory neither squeezed nor compressed.
-	frozenUncompressed atomic.Bool
+	// compressPassesLeft is above zero for a session frozen below the
+	// reclaim watermark: paused, its memory neither squeezed nor compressed.
+	// It counts the compression passes the session may still get once the
+	// node is above the watermark.
+	compressPassesLeft atomic.Int32
 	brokerLive         atomic.Bool
 
 	mu       sync.Mutex
@@ -721,7 +723,10 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			case msg.GetFreeze() != nil:
 				var reclaimed bool
 				ev, reclaimed = s.freezeSandbox(ctx, instance)
-				act.frozenUncompressed.Store(ev.GetFrozen() != nil && !reclaimed && s.sandboxFreezeReclaim)
+				act.compressPassesLeft.Store(0)
+				if ev.GetFrozen() != nil && !reclaimed && s.sandboxFreezeReclaim {
+					act.compressPassesLeft.Store(sandboxDeferredCompressPasses)
+				}
 			case msg.GetPause() != nil:
 				paused, refused, err := s.pauseSandbox(ctx, instance, act, msg.GetPause())
 				if err != nil {
@@ -798,8 +803,14 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 				// A session frozen while the node had memory to spare was
 				// only paused: compress it now that the node needs the
 				// memory. SqueezeRunning skips a frozen VM.
-				if act.frozenUncompressed.Load() && s.compressFrozenSandbox(ctx, instance) {
-					act.frozenUncompressed.Store(false)
+				if left := act.compressPassesLeft.Load(); left > 0 {
+					switch s.compressFrozenSandbox(ctx, instance) {
+					case compressDone:
+						act.compressPassesLeft.Store(0)
+					case compressMore:
+						act.compressPassesLeft.Store(left - 1)
+					case compressRetry:
+					}
 				}
 				s.squeezeRunningSandbox(ctx, instance)
 			}
@@ -882,23 +893,53 @@ type frozenCompressor interface {
 	CompressFrozen(ctx context.Context, instance string) (fcvm.FreezeReport, bool, error)
 }
 
+// sandboxDeferredCompressPasses bounds how many squeeze ticks compress one
+// session that was frozen below the reclaim watermark. A pass stops at the
+// reclaim budget (2 s), and without the squeeze a paused guest keeps its page
+// cache, so one pass left a worked 1 GB session at 64 MB and a 2 GB one at
+// 122 MB against 18 MB (test host, 2026-12-20). The bound keeps a session
+// whose memory does not compress from costing a pass on every tick.
+const sandboxDeferredCompressPasses = 4
+
+type compressOutcome int
+
+const (
+	// compressDone: nothing is left to do for the session.
+	compressDone compressOutcome = iota
+	// compressMore: the pass ran out of budget; another may free more.
+	compressMore
+	// compressRetry: the instance was busy; the pass did not run.
+	compressRetry
+)
+
 // compressFrozenSandbox compresses a session a freeze below the reclaim
-// watermark left only paused, and reports whether there is nothing left to
-// do for it: it was compressed, or is no longer frozen. A busy instance is
-// tried again at the next tick; any other failure is logged and not retried.
-func (s *Server) compressFrozenSandbox(ctx context.Context, instance string) bool {
+// watermark left only paused. A session that is no longer frozen, or whose
+// compression failed (logged), is done.
+func (s *Server) compressFrozenSandbox(ctx context.Context, instance string) compressOutcome {
 	c, ok := s.vmm.(frozenCompressor)
 	if !ok {
-		return true
+		return compressDone
 	}
-	_, _, err := c.CompressFrozen(ctx, instance)
-	if errors.Is(err, fcvm.ErrInstanceBusy) {
-		return false
-	}
+	outcome, err := compressFrozenOnce(ctx, c, instance)
 	if err != nil {
 		s.log.Warn("sandbox: compress frozen session failed", "instance", instance, "err", err)
 	}
-	return true
+	return outcome
+}
+
+// compressFrozenOnce runs one compression pass and says what the session
+// needs next. The error is a failed pass, which is not retried.
+func compressFrozenOnce(ctx context.Context, c frozenCompressor, instance string) (compressOutcome, error) {
+	rep, frozen, err := c.CompressFrozen(ctx, instance)
+	switch {
+	case errors.Is(err, fcvm.ErrInstanceBusy):
+		return compressRetry, nil
+	case err != nil:
+		return compressDone, err
+	case frozen && rep.Reclaim >= fcvm.FreezeReclaimBudget:
+		return compressMore, nil
+	}
+	return compressDone, nil
 }
 
 // freezeSandbox pauses the idle VM in place. A call in flight refuses the

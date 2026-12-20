@@ -1,9 +1,15 @@
 package vmmdgrpc
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/fcvm"
 )
 
 func TestSandboxReclaimGate(t *testing.T) {
@@ -56,5 +62,42 @@ func TestSandboxReclaimGate(t *testing.T) {
 	stat(t, "anon 1048576\nshmem 0\nfile_mapped 0\n")
 	if got, ok := tenantChargedBytes(); !ok || got != mib {
 		t.Fatalf("tenantChargedBytes without zswap = %d, %v", got, ok)
+	}
+}
+
+// scriptedCompressor answers CompressFrozen with a scripted report.
+type scriptedCompressor struct {
+	rep    fcvm.FreezeReport
+	frozen bool
+	err    error
+}
+
+func (c scriptedCompressor) CompressFrozen(context.Context, string) (fcvm.FreezeReport, bool, error) {
+	return c.rep, c.frozen, c.err
+}
+
+// A session frozen below the watermark is compressed again while a pass runs
+// out of budget, is retried when busy, and is left alone once a pass finishes
+// inside the budget, the session thawed or the compression failed.
+func TestCompressFrozenOnce(t *testing.T) {
+	failed := errors.New("reclaim: EIO")
+	for _, tc := range []struct {
+		name    string
+		c       scriptedCompressor
+		want    compressOutcome
+		wantErr error
+	}{
+		{"finished inside the budget", scriptedCompressor{fcvm.FreezeReport{Reclaim: 300 * time.Millisecond}, true, nil}, compressDone, nil},
+		{"ran out of budget", scriptedCompressor{fcvm.FreezeReport{Reclaim: fcvm.FreezeReclaimBudget}, true, nil}, compressMore, nil},
+		{"thawed meanwhile", scriptedCompressor{fcvm.FreezeReport{}, false, nil}, compressDone, nil},
+		{"busy", scriptedCompressor{fcvm.FreezeReport{}, false, fmt.Errorf("compress: %w", fcvm.ErrInstanceBusy)}, compressRetry, nil},
+		{"failed", scriptedCompressor{fcvm.FreezeReport{Reclaim: fcvm.FreezeReclaimBudget}, true, failed}, compressDone, failed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := compressFrozenOnce(context.Background(), tc.c, "sandbox-1")
+			if got != tc.want || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("outcome %d, err %v; want %d, %v", got, err, tc.want, tc.wantErr)
+			}
+		})
 	}
 }
