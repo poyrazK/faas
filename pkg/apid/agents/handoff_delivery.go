@@ -93,6 +93,9 @@ func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 			failures = append(failures, fmt.Errorf("handoff %s: %w", leased.ID, err))
 		}
 	}
+	if err := h.deliverA2APushes(ctx); err != nil {
+		failures = append(failures, fmt.Errorf("a2a push: %w", err))
+	}
 	return n, errors.Join(failures...)
 }
 

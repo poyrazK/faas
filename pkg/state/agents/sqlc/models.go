@@ -27,6 +27,21 @@ type Agent struct {
 	DeletedAt     pgtype.Timestamptz
 }
 
+type AgentA2aPushConfig struct {
+	HandoffID     pgtype.UUID
+	ConfigID      string
+	ConsumerID    pgtype.UUID
+	Url           string
+	Token         string
+	AuthScheme    string
+	Credentials   []byte
+	CreatedAt     pgtype.Timestamptz
+	DeliveredKey  string
+	Attempts      int32
+	NextAttemptAt pgtype.Timestamptz
+	LastStatus    int32
+}
+
 type AgentAllowance struct {
 	ID                pgtype.UUID
 	AccountID         pgtype.UUID

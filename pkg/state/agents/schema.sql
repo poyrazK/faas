@@ -1520,3 +1520,20 @@ CREATE TABLE agent_task_charges (
     price_cents bigint NOT NULL,
     charged_at timestamptz NOT NULL
 );
+
+-- ADR-20261218143724 slice 5b-3.
+CREATE TABLE agent_a2a_push_configs (
+    handoff_id uuid NOT NULL,
+    config_id text NOT NULL,
+    consumer_id uuid NOT NULL,
+    url text NOT NULL,
+    token text NOT NULL DEFAULT '',
+    auth_scheme text NOT NULL DEFAULT '',
+    credentials bytea,
+    created_at timestamptz NOT NULL,
+    delivered_key text NOT NULL DEFAULT '',
+    attempts integer NOT NULL DEFAULT 0,
+    next_attempt_at timestamptz,
+    last_status integer NOT NULL DEFAULT 0,
+    PRIMARY KEY (handoff_id, config_id)
+);

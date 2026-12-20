@@ -102,5 +102,30 @@ on the handoff's subscription, and the task is `TASK_STATE_WORKING` again.
   `GET /v1/a2a/agents/{app}/tasks/{id}/files/{name}`. Download them with
   the same credential, while the task is kept (24 hours after it ends).
 
-Not yet supported: push notifications and callers that sign in with an
-external OAuth issuer.
+## Push notifications
+
+Register a webhook in `configuration.taskPushNotificationConfig` of
+`SendMessage`, or with `CreateTaskPushNotificationConfig` (HTTP+JSON:
+`POST /tasks/{id}/pushNotificationConfigs`). Gregale POSTs
+`{"task": …}` to it whenever the task's state changes or it asks for
+input, and once more when it ends.
+
+```json
+{"id": "default", "url": "https://example.com/a2a-hook", "token": "a-value-you-check",
+ "authentication": {"scheme": "Bearer", "credentials": "a-secret-you-check"}}
+```
+
+- The URL must be https and reach a public address; redirects aren't
+  followed.
+- Each delivery carries `X-A2A-Notification-Token` with your token, and an
+  `Authorization` header when you set `authentication` (Bearer or Basic).
+  Credentials are stored encrypted and never returned.
+- At most 4 webhooks per task. A failed delivery (non-2xx, timeout after
+  10 seconds) is retried up to 5 times with backoff; after that, the next
+  change is delivered.
+- Get, list and delete configs with `GetTaskPushNotificationConfig`,
+  `ListTaskPushNotificationConfigs` and `DeleteTaskPushNotificationConfig`
+  (HTTP+JSON: `GET`/`DELETE /tasks/{id}/pushNotificationConfigs/{configId}`).
+  They go with the task.
+
+Not yet supported: callers that sign in with an external OAuth issuer.

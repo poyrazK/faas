@@ -66,7 +66,7 @@ func errA2AContent(msg string) *a2aError {
 var (
 	errA2ATaskNotFound  = &a2aError{-32001, http.StatusNotFound, "task not found"}
 	errA2ANotCancelable = &a2aError{-32002, http.StatusConflict, "the task has already ended"}
-	errA2ANoPush        = &a2aError{-32003, http.StatusBadRequest, "push notifications are not supported yet"}
+	errA2ANoPush        = &a2aError{-32003, http.StatusBadRequest, "push notifications are unavailable"}
 	errA2AUnsupported   = func(msg string) *a2aError { return &a2aError{-32004, http.StatusBadRequest, msg} }
 	errA2AVersion       = &a2aError{-32009, http.StatusBadRequest, "send A2A-Version: 1.0; earlier protocol versions are not supported"}
 	errA2AInternal      = &a2aError{-32603, http.StatusInternalServerError, "the task could not be processed"}
@@ -126,7 +126,7 @@ func (h *Handler) writeA2ACard(w http.ResponseWriter, c a2aCall) {
 		{"url": base, "protocolBinding": "JSONRPC", "protocolVersion": a2aVersion},
 		{"url": base, "protocolBinding": "HTTP+JSON", "protocolVersion": a2aVersion}}
 	if caps, ok := card["capabilities"].(map[string]any); ok {
-		caps["streaming"], caps["pushNotifications"] = true, false
+		caps["streaming"], caps["pushNotifications"] = true, true
 	}
 	card["securitySchemes"] = map[string]any{"gregale": map[string]any{"httpAuthSecurityScheme": map[string]any{"scheme": "Bearer",
 		"description": "A Gregale API or agent key, or a consumer key of this app"}}}
@@ -189,8 +189,14 @@ func (h *Handler) serveA2ARPC(w http.ResponseWriter, r *http.Request, s a2aStore
 			h.writeA2AError(w, req.ID, true, errA2AParams("invalid params"))
 			return
 		}
-	case "CreateTaskPushNotificationConfig", "GetTaskPushNotificationConfig", "ListTaskPushNotificationConfigs", "DeleteTaskPushNotificationConfig":
-		h.writeA2AError(w, req.ID, true, errA2ANoPush)
+	case "CreateTaskPushNotificationConfig", "GetTaskPushNotificationConfig", "ListTaskPushNotificationConfigs",
+		"ListTaskPushNotificationConfig", "DeleteTaskPushNotificationConfig":
+		out, e := h.a2aPushRPC(r.Context(), s, c, req.Method, req.Params)
+		if e != nil {
+			h.writeA2AError(w, req.ID, true, e)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": out})
 		return
 	default:
 		h.writeA2AError(w, req.ID, true, &a2aError{-32601, http.StatusNotFound, "method not found"})
@@ -294,13 +300,17 @@ func (h *Handler) serveA2AREST(w http.ResponseWriter, r *http.Request, s a2aStor
 
 func (h *Handler) serveA2ATask(w http.ResponseWriter, r *http.Request, s a2aStore, c a2aCall, ref string) {
 	ctx := r.Context()
+	if id, cfg, ok := strings.Cut(ref, "/pushNotificationConfigs"); ok && (cfg == "" || strings.HasPrefix(cfg, "/")) {
+		h.serveA2APush(w, r, s, c, id, strings.TrimPrefix(cfg, "/"))
+		return
+	}
 	if id, name, ok := strings.Cut(ref, "/files/"); ok && r.Method == http.MethodGet {
 		h.a2aResultFile(w, r, s, c, id, name)
 		return
 	}
 	id, verb, _ := strings.Cut(ref, ":")
 	if strings.Contains(id, "/") {
-		h.writeA2AError(w, nil, false, errA2ANoPush)
+		h.writeA2AError(w, nil, false, &a2aError{-32601, http.StatusNotFound, "no such A2A operation"})
 		return
 	}
 	var t agentstore.Handoff
@@ -332,14 +342,30 @@ func (h *Handler) serveA2ATask(w http.ResponseWriter, r *http.Request, s a2aStor
 // input-required (slice 5b). Unless returnImmediately, it waits a short
 // while for the receiver to finish.
 func (h *Handler) a2aSend(ctx context.Context, s a2aStore, c a2aCall, p a2aSendParams) (agentstore.Handoff, *a2aError) {
+	var push *a2aPushWire
+	if p.Configuration != nil && len(p.Configuration.TaskPushNotificationConfig) > 0 && string(p.Configuration.TaskPushNotificationConfig) != "null" {
+		push = new(a2aPushWire)
+		if json.Unmarshal(p.Configuration.TaskPushNotificationConfig, push) != nil {
+			return agentstore.Handoff{}, errA2AParams("configuration.taskPushNotificationConfig is invalid")
+		}
+		if _, e := a2aPushConfig(*push, "", ""); e != nil {
+			return agentstore.Handoff{}, e
+		}
+	}
+	t, e := h.a2aSendMessage(ctx, s, c, p)
+	if e == nil && push != nil {
+		_, e = h.a2aSetPush(ctx, s, c, t.ID, *push)
+	}
+	return t, e
+}
+
+func (h *Handler) a2aSendMessage(ctx context.Context, s a2aStore, c a2aCall, p a2aSendParams) (agentstore.Handoff, *a2aError) {
 	m := p.Message
 	switch {
 	case m.MessageID == "" || len(m.MessageID) > a2aMessageMax:
 		return agentstore.Handoff{}, errA2AParams(fmt.Sprintf("message.messageId is required, at most %d bytes", a2aMessageMax))
 	case m.Role != "ROLE_USER":
 		return agentstore.Handoff{}, errA2AParams("message.role must be ROLE_USER")
-	case p.Configuration != nil && len(p.Configuration.TaskPushNotificationConfig) > 0 && string(p.Configuration.TaskPushNotificationConfig) != "null":
-		return agentstore.Handoff{}, errA2ANoPush
 	case len(m.ContextID) > 128:
 		return agentstore.Handoff{}, errA2AParams("message.contextId is at most 128 bytes")
 	}

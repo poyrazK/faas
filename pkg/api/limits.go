@@ -13984,6 +13984,11 @@ const (
 	// request body, so a message carries about one full-size file.
 	AgentA2AFilesPerTask    = 8
 	AgentA2ARequestMaxBytes = 12 << 20
+	// AgentA2APushConfigsPerTask bounds the push notification webhooks a
+	// caller registers on one A2A task (slice 5b-3); AgentA2APushAttempts
+	// bounds deliveries of one task change to one webhook.
+	AgentA2APushConfigsPerTask = 4
+	AgentA2APushAttempts       = 5
 	// Agent artifact transfers are bounded independently of inbox messages.
 	AgentArtifactMaxBytes            = 8 << 20
 	AgentArtifactMaxNameBytes        = 128

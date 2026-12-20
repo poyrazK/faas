@@ -3075,6 +3075,52 @@ func (q *Queries) ChargeSandboxSessionBudgets(ctx context.Context, db DBTX, arg 
 	return items, nil
 }
 
+const claimAgentA2APushes = `-- name: ClaimAgentA2APushes :many
+UPDATE agent_a2a_push_configs p SET next_attempt_at = $1::timestamptz + interval '60 seconds'
+ WHERE (p.handoff_id, p.config_id) IN (SELECT d.handoff_id, d.config_id FROM agent_a2a_push_configs d
+  WHERE d.next_attempt_at <= $1 ORDER BY d.next_attempt_at LIMIT $2::int FOR UPDATE SKIP LOCKED)
+RETURNING p.handoff_id, p.config_id, p.consumer_id, p.url, p.token, p.auth_scheme, p.credentials, p.created_at, p.delivered_key, p.attempts, p.next_attempt_at, p.last_status
+`
+
+type ClaimAgentA2APushesParams struct {
+	AsOf  pgtype.Timestamptz
+	Batch int32
+}
+
+// A 60 s lease covers one attempt and its timeout.
+func (q *Queries) ClaimAgentA2APushes(ctx context.Context, db DBTX, arg ClaimAgentA2APushesParams) ([]AgentA2aPushConfig, error) {
+	rows, err := db.Query(ctx, claimAgentA2APushes, arg.AsOf, arg.Batch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentA2aPushConfig{}
+	for rows.Next() {
+		var i AgentA2aPushConfig
+		if err := rows.Scan(
+			&i.HandoffID,
+			&i.ConfigID,
+			&i.ConsumerID,
+			&i.Url,
+			&i.Token,
+			&i.AuthScheme,
+			&i.Credentials,
+			&i.CreatedAt,
+			&i.DeliveredKey,
+			&i.Attempts,
+			&i.NextAttemptAt,
+			&i.LastStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimAgentArtifactCleanup = `-- name: ClaimAgentArtifactCleanup :many
 WITH due AS (
  SELECT f.id FROM agent_artifacts f WHERE f.sweep_after<=now()
@@ -4288,6 +4334,24 @@ func (q *Queries) CountAgentA2AFiles(ctx context.Context, db DBTX, handoffID pgt
 	return column_1, err
 }
 
+const countAgentA2APushConfigs = `-- name: CountAgentA2APushConfigs :one
+
+SELECT count(*)::int FROM agent_a2a_push_configs WHERE handoff_id = $1 AND config_id <> $2
+`
+
+type CountAgentA2APushConfigsParams struct {
+	HandoffID pgtype.UUID
+	ConfigID  string
+}
+
+// ADR-20261218143724 slice 5b-3: A2A push notifications.
+func (q *Queries) CountAgentA2APushConfigs(ctx context.Context, db DBTX, arg CountAgentA2APushConfigsParams) (int32, error) {
+	row := db.QueryRow(ctx, countAgentA2APushConfigs, arg.HandoffID, arg.ConfigID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countAgentArtifacts = `-- name: CountAgentArtifacts :one
 SELECT ((SELECT count(*) FROM agent_artifacts f JOIN sandbox_actions a ON a.id=f.id
  WHERE f.account_id=$1 AND f.deleted_at IS NULL AND f.expires_at>now() AND (a.state<>'done' OR a.exit_code=0))
@@ -4867,6 +4931,23 @@ func (q *Queries) CreateSandboxEgressProxy(ctx context.Context, db DBTX, arg Cre
 		&i.Country,
 	)
 	return i, err
+}
+
+const deleteAgentA2APushConfig = `-- name: DeleteAgentA2APushConfig :execrows
+DELETE FROM agent_a2a_push_configs WHERE handoff_id = $1 AND config_id = $2
+`
+
+type DeleteAgentA2APushConfigParams struct {
+	HandoffID pgtype.UUID
+	ConfigID  string
+}
+
+func (q *Queries) DeleteAgentA2APushConfig(ctx context.Context, db DBTX, arg DeleteAgentA2APushConfigParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteAgentA2APushConfig, arg.HandoffID, arg.ConfigID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteAgentArtifact = `-- name: DeleteAgentArtifact :execrows
@@ -6419,6 +6500,33 @@ type FinishAgentA2AFileParams struct {
 
 func (q *Queries) FinishAgentA2AFile(ctx context.Context, db DBTX, arg FinishAgentA2AFileParams) error {
 	_, err := db.Exec(ctx, finishAgentA2AFile, arg.Receipt, arg.ID, arg.HandoffID)
+	return err
+}
+
+const finishAgentA2APush = `-- name: FinishAgentA2APush :exec
+UPDATE agent_a2a_push_configs SET delivered_key = $1, attempts = $2,
+ next_attempt_at = $3, last_status = $4
+ WHERE handoff_id = $5 AND config_id = $6
+`
+
+type FinishAgentA2APushParams struct {
+	DeliveredKey  string
+	Attempts      int32
+	NextAttemptAt pgtype.Timestamptz
+	LastStatus    int32
+	HandoffID     pgtype.UUID
+	ConfigID      string
+}
+
+func (q *Queries) FinishAgentA2APush(ctx context.Context, db DBTX, arg FinishAgentA2APushParams) error {
+	_, err := db.Exec(ctx, finishAgentA2APush,
+		arg.DeliveredKey,
+		arg.Attempts,
+		arg.NextAttemptAt,
+		arg.LastStatus,
+		arg.HandoffID,
+		arg.ConfigID,
+	)
 	return err
 }
 
@@ -10718,6 +10826,43 @@ func (q *Queries) ListAgentA2AFiles(ctx context.Context, db DBTX, handoffID pgty
 	for rows.Next() {
 		var i ListAgentA2AFilesRow
 		if err := rows.Scan(&i.ID, &i.Name, &i.CopyReceipt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentA2APushConfigs = `-- name: ListAgentA2APushConfigs :many
+SELECT handoff_id, config_id, consumer_id, url, token, auth_scheme, credentials, created_at, delivered_key, attempts, next_attempt_at, last_status FROM agent_a2a_push_configs WHERE handoff_id = $1 ORDER BY created_at, config_id
+`
+
+func (q *Queries) ListAgentA2APushConfigs(ctx context.Context, db DBTX, handoffID pgtype.UUID) ([]AgentA2aPushConfig, error) {
+	rows, err := db.Query(ctx, listAgentA2APushConfigs, handoffID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentA2aPushConfig{}
+	for rows.Next() {
+		var i AgentA2aPushConfig
+		if err := rows.Scan(
+			&i.HandoffID,
+			&i.ConfigID,
+			&i.ConsumerID,
+			&i.Url,
+			&i.Token,
+			&i.AuthScheme,
+			&i.Credentials,
+			&i.CreatedAt,
+			&i.DeliveredKey,
+			&i.Attempts,
+			&i.NextAttemptAt,
+			&i.LastStatus,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -19787,6 +19932,57 @@ func (q *Queries) UpdateSandboxTemplateCommands(ctx context.Context, db DBTX, ar
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const upsertAgentA2APushConfig = `-- name: UpsertAgentA2APushConfig :one
+INSERT INTO agent_a2a_push_configs (handoff_id, config_id, consumer_id, url, token, auth_scheme, credentials, created_at, next_attempt_at)
+VALUES ($1, $2, $3, $4, $5, $6,
+ $7, $8, $8)
+ON CONFLICT (handoff_id, config_id) DO UPDATE SET url = excluded.url, token = excluded.token, auth_scheme = excluded.auth_scheme,
+ credentials = excluded.credentials, delivered_key = '', attempts = 0, next_attempt_at = excluded.next_attempt_at, last_status = 0
+ WHERE agent_a2a_push_configs.consumer_id = excluded.consumer_id
+RETURNING handoff_id, config_id, consumer_id, url, token, auth_scheme, credentials, created_at, delivered_key, attempts, next_attempt_at, last_status
+`
+
+type UpsertAgentA2APushConfigParams struct {
+	HandoffID   pgtype.UUID
+	ConfigID    string
+	ConsumerID  pgtype.UUID
+	Url         string
+	Token       string
+	AuthScheme  string
+	Credentials []byte
+	AsOf        pgtype.Timestamptz
+}
+
+// Replacing a config redelivers the current state to it.
+func (q *Queries) UpsertAgentA2APushConfig(ctx context.Context, db DBTX, arg UpsertAgentA2APushConfigParams) (AgentA2aPushConfig, error) {
+	row := db.QueryRow(ctx, upsertAgentA2APushConfig,
+		arg.HandoffID,
+		arg.ConfigID,
+		arg.ConsumerID,
+		arg.Url,
+		arg.Token,
+		arg.AuthScheme,
+		arg.Credentials,
+		arg.AsOf,
+	)
+	var i AgentA2aPushConfig
+	err := row.Scan(
+		&i.HandoffID,
+		&i.ConfigID,
+		&i.ConsumerID,
+		&i.Url,
+		&i.Token,
+		&i.AuthScheme,
+		&i.Credentials,
+		&i.CreatedAt,
+		&i.DeliveredKey,
+		&i.Attempts,
+		&i.NextAttemptAt,
+		&i.LastStatus,
+	)
+	return i, err
 }
 
 const upsertAgentMissionSubscription = `-- name: UpsertAgentMissionSubscription :one

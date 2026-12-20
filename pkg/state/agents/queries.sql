@@ -5005,3 +5005,36 @@ SELECT f.account_id, f.name, f.receipt FROM agent_ready_artifacts f
 -- name: ListAgentA2AFiles :many
 SELECT id, name, copy_receipt FROM agent_artifacts
  WHERE copy_handoff_id = sqlc.arg(handoff_id) AND copy_of IS NULL AND deleted_at IS NULL ORDER BY created_at, id;
+
+-- ADR-20261218143724 slice 5b-3: A2A push notifications.
+
+-- name: CountAgentA2APushConfigs :one
+SELECT count(*)::int FROM agent_a2a_push_configs WHERE handoff_id = sqlc.arg(handoff_id) AND config_id <> sqlc.arg(config_id);
+
+-- name: UpsertAgentA2APushConfig :one
+-- Replacing a config redelivers the current state to it.
+INSERT INTO agent_a2a_push_configs (handoff_id, config_id, consumer_id, url, token, auth_scheme, credentials, created_at, next_attempt_at)
+VALUES (sqlc.arg(handoff_id), sqlc.arg(config_id), sqlc.arg(consumer_id), sqlc.arg(url), sqlc.arg(token), sqlc.arg(auth_scheme),
+ sqlc.narg(credentials), sqlc.arg(as_of), sqlc.arg(as_of))
+ON CONFLICT (handoff_id, config_id) DO UPDATE SET url = excluded.url, token = excluded.token, auth_scheme = excluded.auth_scheme,
+ credentials = excluded.credentials, delivered_key = '', attempts = 0, next_attempt_at = excluded.next_attempt_at, last_status = 0
+ WHERE agent_a2a_push_configs.consumer_id = excluded.consumer_id
+RETURNING *;
+
+-- name: ListAgentA2APushConfigs :many
+SELECT * FROM agent_a2a_push_configs WHERE handoff_id = sqlc.arg(handoff_id) ORDER BY created_at, config_id;
+
+-- name: DeleteAgentA2APushConfig :execrows
+DELETE FROM agent_a2a_push_configs WHERE handoff_id = sqlc.arg(handoff_id) AND config_id = sqlc.arg(config_id);
+
+-- name: ClaimAgentA2APushes :many
+-- A 60 s lease covers one attempt and its timeout.
+UPDATE agent_a2a_push_configs p SET next_attempt_at = sqlc.arg(as_of)::timestamptz + interval '60 seconds'
+ WHERE (p.handoff_id, p.config_id) IN (SELECT d.handoff_id, d.config_id FROM agent_a2a_push_configs d
+  WHERE d.next_attempt_at <= sqlc.arg(as_of) ORDER BY d.next_attempt_at LIMIT sqlc.arg(batch)::int FOR UPDATE SKIP LOCKED)
+RETURNING p.*;
+
+-- name: FinishAgentA2APush :exec
+UPDATE agent_a2a_push_configs SET delivered_key = sqlc.arg(delivered_key), attempts = sqlc.arg(attempts),
+ next_attempt_at = sqlc.narg(next_attempt_at), last_status = sqlc.arg(last_status)
+ WHERE handoff_id = sqlc.arg(handoff_id) AND config_id = sqlc.arg(config_id);

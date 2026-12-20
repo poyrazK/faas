@@ -62,8 +62,11 @@ type Handler struct {
 	Callbacks       *CallbackSigner
 	Inbox           CallbackInbox
 	CallbackBaseURL string
-	AgentsEnabled   func(ctx context.Context, accountID string) (bool, error)
-	Now             func() time.Time
+	// A2APushClient delivers A2A push notifications (slice 5b-3); nil uses
+	// the shared egress-guarded webhook client.
+	A2APushClient *http.Client
+	AgentsEnabled func(ctx context.Context, accountID string) (bool, error)
+	Now           func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.
 	Revocations CallbackRevocations
