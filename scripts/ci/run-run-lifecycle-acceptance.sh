@@ -380,8 +380,14 @@ if [[ $cohort == warm-oom || $cohort == template-clones || $cohort == native-rec
     tests='^(TestSourceTemplateClonesMetal|TestSourceWarmRestoreOOMMetal)$'
     if ((${#extra_runtimes[@]})); then tests='^(TestSourceTemplateClonesMetal|TestSourceWarmRestoreOOMMetal|TestSourceRuntimeBasesMetal)$'; fi
     if [[ $cohort == native-recovery ]]; then tests='^(TestSourceTemplateClonesMetal|TestSourceWarmRestoreOOMMetal|TestSourceNativeRecoveryMetal)$'; fi
+    # The legacy-profile vmmd production runs for code-run templates starts
+    # inside a transient service carrying faas-vmmd.service's sandbox, so a
+    # call the unit forbids fails here instead of on a node (rc.411). The
+    # native-recovery fixture needs the runner's private mount namespace.
+    vmmd_unit=
+    if [[ $cohort == template-clones ]]; then vmmd_unit=1; fi
     set +e
-    "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=20m -run "$tests" ./pkg/e2etest/runlifecycle >"$output/template-clones.jsonl" 2>"$output/template-clones.stderr"
+    FAAS_E2E_VMMD_SYSTEMD=$vmmd_unit "$FAAS_RUN_LIFECYCLE_GO" test -json -tags metal -race -ldflags=-w -count=1 -timeout=20m -run "$tests" ./pkg/e2etest/runlifecycle >"$output/template-clones.jsonl" 2>"$output/template-clones.stderr"
     warm_oom_rc=$?
     set -e
     ((warm_oom_rc == 0)) || die 'template/clone matrix failed; inspect retained logs'

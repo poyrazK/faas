@@ -107,17 +107,1485 @@ Control-plane routes are served by apid and gated. Data-plane routes are served 
 |---|---|---|
 | `POST /v1/sandboxes` | control | Create. Body: `{image \| preset, manifest?, ram_mb?, tenant?, network, idle_timeout_s?, snapshot_id?, env?, labels?, ports?}`. Returns `{id, state, expires_at, token}` |
 | `GET /v1/sandboxes`, `GET`/`PATCH`/`DELETE /v1/sandboxes/{id}` | control | List (filter by label); read state (re-mints the token on resume); change the idle timeout or lifetime within plan limits; close |
-| `POST /v1/sandboxes/{id}/exec` | data | `{cmd, workdir?, env?, tty?, background?, timeout_ms?, max_output_bytes?, run_as?, reseed_on_fork?}`. `run_as` is `user` (default) or `root` (§10). `reseed_on_fork`, background only, sends the command `SIGUSR2` in each fork of the session (ADR-20261122132055 §3). Returns `{stdout, stderr, exit_code, wall_time_s, pty_session_id?}` with SSE streaming, or `{handle}` when `background` |
+| `POST /v1/sandboxes/{id}/exec` | data | `{cmd, workdir?, env?, tty?, background?, timeout_ms?, max_output_bytes?, run_as?, reseed_on_fork?, idempotency_key?}`. `run_as` is `user` (default) or `root` (§10). `reseed_on_fork`, background only, sends the command `SIGUSR2` in each fork of the session (ADR-20261122132055 §3). Returns `{stdout, stderr, exit_code, wall_time_s, pty_session_id?}` with SSE streaming, or a handle for background commands |
 | `GET …/exec`, `GET`/`DELETE …/exec/{handle}` | data | List, read the output of, and kill background commands |
+| `GET /v1/sandboxes/{id}/events` | data | Replay or wait for background command and named service activity |
 | `POST /v1/sandboxes/{id}/exec/{handle}/input` | data | Write to a background command's stdin, end its input, or resize its terminal (step 12; replaces `…/stdin` and the WebSocket) |
+| `POST /v1/sandboxes/{id}/exec/{handle}/ready` | data | Wait for a background command's loopback service over TCP or HTTP |
+| `GET /v1/sandboxes/{id}/exec/{handle}/stats` | data | Read a background command's status and final usage, or sample a running process group with `?live=true` |
+| `PUT /v1/sandboxes/{id}/services/{name}` | data | Define a named service with optional startup readiness, continuous health checks and automatic restarts |
+| `GET …/services`, `GET …/services/{name}` | data | List services by name or read one status and command handle |
+| `POST …/services/{name}/stop`, `POST …/services/{name}/restart` | data | Stop while keeping the definition, or launch a new run |
+| `DELETE …/services/{name}` | data | Stop the service and forget the definition |
+| `PUT`, `GET`, `DELETE /v1/sandboxes/{id}/stack` | data | Start a stack of named services, inspect dependencies or shut down in reverse dependency order |
 | `GET`/`PUT /v1/sandboxes/{id}/files?path=`, `GET …/files:list?path=`, `POST …/files:remove`, `…/files:mkdir`, `…/files:rename` | data | Read, write, list, remove, create directories and rename inside the workspace |
+| `GET /v1/sandboxes/{id}/files:range` | data | Read a byte range or the end of a workspace file |
+| `POST /v1/sandboxes/{id}/files:search` | data | Find workspace files by filename glob, literal text, or both |
+| `POST /v1/sandboxes/{id}/files:edit` | data | Preview or atomically replace literal text in one workspace file |
 | `POST /v1/sandboxes/{id}/ports`, `GET …/ports`, `DELETE …/ports/{port}` | control | Expose, list and close preview URLs (§11) |
 | `POST /v1/sandboxes/{id}/workspace:persist` | data | Archive the workspace to object storage. Returns `{snapshot_id, bytes}` |
 | `POST /v1/sandboxes/{id}/workspace:hydrate` | data | Unpack an uploaded archive into the workspace |
+| `POST /v1/sandboxes/{id}/workspace:baseline` | data | Record the current state of a directory in guest memory |
+| `POST /v1/sandboxes/{id}/workspace:diff` | data | Compare files against the session's baseline and optionally return unified diffs |
+| `POST /v1/sandboxes/{id}/workspace:restore` | data | Preview or restore one file from retained baseline text |
+| `POST /v1/sandboxes/{id}/workspace:plan` | data | Preview ordered edits and capture the hashes for a later apply |
+| `POST /v1/sandboxes/{id}/workspace:apply` | data | Preview or apply text file changes across up to 32 paths |
+| `POST /v1/sandboxes/{id}/workspace:undo` | data | Preview or reverse one complete apply against retained baseline text |
 
 - **Tokens:** apid mints the session token: short-lived, bound to sandbox, account and tenant, and revoked at close, like ADR-1037's attach tokens.
 - **Gating:** a data-plane call without a valid token is indistinguishable from an absent route.
 - **Exposed ports** follow §11.
+
+#### Per-command resource limits
+
+`POST /v1/sandboxes/{id}/exec` and `PUT /v1/sandboxes/{id}/services/{name}`
+accept the same optional `limits` object. This example gives the entire
+process tree half a CPU, 256 MiB of memory and up to 64 tasks.
+
+```json
+{
+  "cmd": ["npm", "test"],
+  "limits": {"cpu_millicores": 500, "memory_mb": 256, "pids": 64}
+}
+```
+
+```sh
+gregale sandbox session exec "$ID" --cpu-millicores 500 --memory-mb 256 --pids 64 -- npm test
+gregale sandbox session service start "$ID" api --memory-mb 512 --pids 128 -- npm run dev
+```
+
+| Field | Range | Behavior |
+| --- | --- | --- |
+| `cpu_millicores` | 10–8000 | Linux throttles the group over 100 ms periods. 1000 represents one CPU. |
+| `memory_mb` | 1–16384 | The guest sets `memory.max` in MiB, disables swap for the group where available and requests group termination on out-of-memory. |
+| `pids` | 1–65536 | New tasks fail at the cap. Threads count toward this limit. |
+
+Supply at least one positive limit. Omitted or zero-valued fields in the
+API leave that resource at its existing ceiling. The CLI accepts positive
+values only. Limits never increase the sandbox allocation or reserve
+resources. Commands without `limits` keep the existing launch path.
+
+Limits apply to foreground, background and terminal commands under the
+session user. Requests with `run_as: "root"` are invalid because root can
+modify cgroups. These controls help contain resource use within a session.
+They do not isolate commands from privileged users or cover work handed
+to an independent daemon.
+
+Guest-init configures a fresh cgroup v2 leaf before `clone3` places the
+command there. An image that lacks the requested controllers rejects the
+start with HTTP 422. There is no retry without limits. When the leader exits,
+guest-init kills remaining descendants, including detached workers, and
+removes the leaf. Run servers in the foreground of the managed command.
+
+Background command stats and service status include the configured `limits`.
+Changing them conflicts with a retained idempotency key or service definition.
+A service restart reapplies the saved caps to a new cgroup. To change them,
+remove and recreate the service.
+
+#### Named services
+
+Use a session token to start a long-running background command under a
+stable name. For example, send this body to
+`PUT /v1/sandboxes/{id}/services/api`.
+
+```json
+{
+  "cmd": ["npm", "run", "dev"],
+  "workdir": "/workspace/backend",
+  "readiness": {"port": 3000, "path": "/health", "timeout_ms": 15000}
+}
+```
+
+The CLI accepts the program and arguments after `--`.
+
+```sh
+gregale sandbox session service start "$ID" api --workdir /workspace/backend --port 3000 --path /health --ready-timeout 15s -- npm run dev
+gregale sandbox session service list "$ID"
+gregale sandbox session service status "$ID" api --json
+gregale sandbox session service restart "$ID" api
+gregale sandbox session service stop "$ID" api
+gregale sandbox session service rm "$ID" api
+```
+
+Names use 1–63 lowercase letters, digits and inner hyphens. `cmd` accepts
+an argument vector or a shell line. Optional `env` overrides the current
+session environment on each launch. `timeout_ms` and `max_output_bytes`
+default to the session's command limits. A service uses a normal background
+command slot. A session keeps at most 32 definitions, including stopped ones.
+
+The response includes `name`, `state`, `handle` and `started_at_unix_ms`.
+Pass `handle` to the command logs, input and statistics endpoints.
+Service responses omit the command and its environment. Ordinary command
+listings still include arguments. Keep secrets out of command lines.
+
+* A start without a probe returns `running` while the command is alive.
+  With `readiness`, the start waits for the existing guest loopback check.
+  Give `port` for TCP, or add `path` for HTTP GET and optionally
+  `expected_status` (default 200). The wait defaults to 30 seconds or the
+  command lifetime, whichever is shorter, and cannot exceed 60 seconds.
+  No port is published.
+* During the check status reads report `starting`. A successful check
+  produces `ready`. A timeout produces `unready` and leaves the command
+  running. Read `readiness` for the startup result. Status reads never
+  trigger probes.
+* Retrying the same PUT returns the existing run, including after exit.
+  A retry for an `unready` service checks the same process again. A different
+  definition under the same name returns 409. Remove it before replacing it.
+* Stop signals the command group and allows two seconds for the command
+  to exit before escalating to a kill. The state moves from `stopping` to
+  `stopped`. A command that ends on its own reports `exited` or `failed`,
+  with its exit code and any signal or timeout. Use restart for a new handle
+  and a fresh startup check. Restart checks the current limits first.
+* Delete returns `removed`. Old handles follow normal command retention.
+  Evicting logs does not erase a service's last status or definition.
+  Removing a service releases its saved environment overrides. These count
+  toward the session environment check for checkpoint capture even after stop.
+
+Definitions live in guest memory. Pausing and resuming preserves them, and
+closing the session discards them. Periodic health checks and automatic
+restarts are off by default. Older guests return 422 through an updated
+gateway. The Go client provides `StartSandboxService`, `ListSandboxServices`,
+`GetSandboxService`, `StopSandboxService`, `RestartSandboxService` and
+`DeleteSandboxService`.
+
+#### Service stacks
+
+Use a stack to launch up to eight named services in the same guest.
+Each member uses the normal command and service limits. The guest
+admits one stack per session. Other named services can run alongside it.
+
+Save this as `stack.yaml` in a project that provides the sample programs.
+
+```yaml
+services:
+  redis:
+    cmd: ["redis-server"]
+    readiness: {port: 6379}
+  migrate:
+    cmd: ["npm", "run", "migrate"]
+    depends_on: {redis: ready}
+  api:
+    cmd: ["npm", "run", "dev"]
+    depends_on: {redis: ready, migrate: completed_successfully}
+    readiness: {port: 3000, path: /health}
+    health_check: {interval_ms: 5000, timeout_ms: 1500, failure_threshold: 3}
+    restart_policy: {mode: on_failure, restart_on_unhealthy: true}
+  worker:
+    cmd: ["npm", "run", "worker"]
+    depends_on: {api: healthy}
+```
+
+```sh
+gregale sandbox session stack up "$ID" --file stack.yaml
+gregale sandbox session stack status "$ID" --json
+gregale sandbox session events "$ID" --follow
+gregale sandbox session stack down "$ID"
+```
+
+The CLI accepts a single YAML or JSON document up to 512 KiB. For the
+HTTP API, send the equivalent JSON object with `PUT /v1/sandboxes/{id}/stack`
+using the session token. Use an argument array for each `cmd`. To run a
+shell line, use `["/bin/sh", "-c", "…"]`. Each definition accepts the
+normal service settings, including `env`, `workdir`, `limits`, `timeout_ms`,
+`max_output_bytes`, `readiness`, `health_check` and `restart_policy`.
+Go clients use `StartSandboxStack`, `GetSandboxStack` and `StopSandboxStack`.
+
+All conditions in `depends_on` must hold when the dependent first launches.
+
+| Condition | When the guest can launch the dependent |
+| --- | --- |
+| `running` | The process is alive, even if its startup probe is still running. |
+| `ready` | The startup readiness probe succeeded. Requires `readiness`. |
+| `healthy` | Periodic health is healthy. Requires `health_check`. The first check runs one interval after the startup probe finishes. |
+| `completed_successfully` | The command exited with code zero. Use this for one-time setup. Restart mode `always` is incompatible. |
+
+The gateway and guest validate the graph, service names, conditions and
+execution limits before launch. The guest checks for name conflicts and
+available capacity, then reserves all member names. Cycles and missing
+dependencies fail with 400. Name collisions or a different active stack
+return 409. An identical PUT returns the current status without repeating
+setup commands. To replace a definition, bring the stack down first.
+
+By default, `up` returns `starting` after admission. Startup continues if the client
+disconnects. Up to four independent starts can wait on readiness at once.
+Pending members wake on service transitions. Dependencies waiting on a
+scheduled restart can proceed on the replacement handle. After a member
+launches, losing a dependency does not stop or restart it.
+
+Read `GET /v1/sandboxes/{id}/stack` for `state` and `items` in dependency
+order. Each launched item includes a `service` receipt with its current
+handle, health and restart details. A waiting member reports `pending`.
+A failed prerequisite leaves its dependents `blocked` with `blocked_by`,
+`condition` and `reason`. The guest emits `service.blocked` for each such
+member. Other branches keep running. A failed launch has state `failed`
+and a fixed reason, such as `start_failed`. A stack with failed, blocked,
+stopped, unready or unhealthy members reports `degraded`.
+
+Use individual service status, stop and restart actions on launched
+members. Removal belongs to `stack down`. It cancels pending starts and
+automatic retries, then stops dependents before prerequisites and releases
+the stack definitions. Unrelated services keep running. A failed stop
+preserves the definitions and reports `stop_failed` so `down` can be
+retried. With no stack, status and repeated down return `stopped` with
+an empty `items` array. Older guests return 422 through an updated gateway.
+
+##### Waiting for startup and recovering a branch
+
+```sh
+gregale sandbox session stack up "$ID" --file stack.yaml --wait
+gregale sandbox session stack wait "$ID" --timeout 60s --json
+gregale sandbox session stack retry "$ID" --service api --idempotency-key fix-api-1 --wait
+gregale sandbox session stack retry "$ID" --failed
+```
+
+Use `GET /v1/sandboxes/{id}/stack/wait?wait_ms=60000` to wait for the
+current stack. The guest accepts 1 to 60000 ms and defaults to 60000.
+For `PUT …/stack` or `POST …/stack/retry`, include `wait_ms` in the JSON
+body to wait in the same request. Omitting it or sending zero returns
+after admission. The CLI accepts `--timeout` in whole milliseconds with
+`wait` or `--wait`. A wait covers the entire stack, including independent
+branches. An unrelated failure can therefore make a targeted retry's
+wait fail. Inspect the member receipts to see which services recovered.
+
+Each wait returns the stack status and a `wait_outcome`. The CLI prints
+the receipt in all four cases and returns zero only for `ready`.
+
+| Outcome | Meaning |
+| --- | --- |
+| `ready` | The stack is `running`. All required dependency conditions and startup probes have passed. Ongoing health checks gate startup only for `healthy` dependencies. |
+| `failed` | The stack is `degraded` or `stop_failed`. Other branches can still be starting. |
+| `timeout` | The stack is still `starting` at the deadline. Call `wait` again to continue observing. |
+| `stopped` | The stack is absent, stopping or was removed during the wait. |
+
+Up to four clients can wait concurrently. The guest wakes on service
+transitions. A disconnect or timeout ends only the wait. A wait never
+follows a replacement stack. Each member shows a one-based `attempt`
+and `startup_ms` from admission or requeue through dependency waiting,
+launch and the startup probe, or until blocked. For setup commands with
+a `completed_successfully` dependent the clock runs through process exit.
+This clock advances while the attempt is pending. Automatic supervisor restarts have their
+own history in `service`.
+
+After fixing a failed service, send `POST …/stack/retry` with
+`{"service":"api","idempotency_key":"fix-api-1","wait_ms":30000}`.
+Choose exactly one selector. `service` retries that member and rechecks
+its blocked descendants. `{"failed":true}` selects every failed,
+unready and blocked member. A failed process gets a fresh run under the
+current session limits. An unready process keeps its handle and repeats
+its readiness probe. A blocked member rechecks all of its dependencies.
+Choose the failed prerequisite if it also needs a new run. For example,
+retrying `api` after a failed migration leaves the migration untouched.
+Retry the migration to resume both branches.
+
+Running services, pending launches, automatic restarts in progress,
+manually stopped members and successfully completed setup commands
+keep their state. A retry never changes the definition. Use `down` and
+`up` to replace it. Overlapping requests cannot launch a second copy of
+an active member. A later unkeyed request may retry a fresh failure.
+To safely repeat an uncertain request, reuse the same `idempotency_key`
+(1 to 128 visible ASCII characters) and selector. The guest keeps the
+last 32 distinct key digests until `down`. A repeat returns the current
+status with `replayed: true` and may use a different wait duration.
+Changing the selector for a retained key returns 409.
+
+Go clients can set `WaitMillis` on `SandboxStackRequest` and
+`SandboxStackRetryRequest`, call `WaitSandboxStack` or `RetrySandboxStack`,
+and inspect `WaitOutcome` on the returned `SandboxStack`.
+
+#### Continuous service health checks
+
+Include `"health_check": {}` alongside `readiness` in the service PUT,
+use `--health` in the CLI, or set `HealthCheck` on the Go client's
+`SandboxServiceStartRequest`. The guest reuses the startup TCP port or
+HTTP GET path and expected status. Use a lightweight, read-only path.
+The guest checks its own loopback interface, even with networking disabled.
+Checks do not publish a port or require calls from the host.
+
+```json
+{
+  "cmd": ["npm", "run", "dev"],
+  "readiness": {"port": 3000, "path": "/health"},
+  "health_check": {"interval_ms": 30000, "timeout_ms": 3000, "failure_threshold": 3},
+  "restart_policy": {"mode": "on_failure", "restart_on_unhealthy": true}
+}
+```
+
+```sh
+gregale sandbox session service start "$ID" api --port 3000 --path /health \
+  --health-interval 30s --health-timeout 3s --health-failures 3 \
+  --restart on_failure --restart-on-unhealthy -- npm run dev
+gregale sandbox session service status "$ID" api --json
+```
+
+Each of these CLI options also enables monitoring. Zero numeric API
+fields select defaults.
+
+| Field | CLI flag | Range | Default |
+| --- | --- | --- | --- |
+| `interval_ms` | `--health-interval` | 5–300 seconds | 30 seconds |
+| `timeout_ms` | `--health-timeout` | 100 ms to 10 seconds, up to the interval | 3 seconds |
+| `failure_threshold` | `--health-failures` | 1–10 consecutive failures | 3 |
+
+The guest waits one interval after startup readiness finishes, including
+a startup timeout, and after each periodic check. Each check makes one
+attempt. At most two periodic probes run at once per session. Time waiting
+for a slot does not count toward the probe timeout.
+
+The top-level `state` still describes lifecycle and startup readiness.
+Read `health.state` for ongoing health. It begins as `unknown` on each
+launch. A success sets `healthy` and resets `consecutive_failures`.
+Failures leave the previous state in place until the threshold sets
+`unhealthy`. A single success then restores `healthy`. The status includes
+`last_checked_at_unix_ms`, `latency_ms`, the last HTTP status if available,
+and a fixed `last_error` category on failure. Response bodies and headers
+are discarded. `health.history` keeps the eight latest transitions across
+runs, oldest first, with a handle and timestamp. Checks stop on exit,
+manual stop, removal or session shutdown. A stopped run keeps its last result.
+
+Monitoring alone leaves the process running. To replace it on transition
+to `unhealthy`, set `restart_on_unhealthy` with `on_failure` or `always`.
+The guest checks the shared restart budget and deadline before signaling
+the process group. If blocked, it keeps monitoring and reports
+`health.recovery_blocked_reason` as `budget_exhausted` or `timeout`.
+`stop_failed` means the stop failed while the process was still running.
+The guest makes one recovery attempt per unhealthy transition. A new
+attempt requires a return to healthy and a new outage, or a manual restart.
+Successful replacements mark the previous run `restarted_unhealthy` in
+`restart_history`, including when the process handled TERM and exited cleanly.
+
+#### Automatic service restarts
+
+Include `restart_policy` in the service PUT or set `RestartPolicy` on the
+Go client's `SandboxServiceStartRequest`. Ordinary background commands
+have no restart policy. This example retries a failed API service up to
+three times within one minute, checking readiness on every launch.
+
+```json
+{
+  "cmd": ["npm", "run", "dev"],
+  "readiness": {"port": 3000, "path": "/health"},
+  "restart_policy": {
+    "mode": "on_failure",
+    "max_restarts": 3,
+    "window_ms": 60000,
+    "backoff_ms": 1000,
+    "max_backoff_ms": 30000
+  }
+}
+```
+
+```sh
+gregale sandbox session service start "$ID" api --restart on_failure \
+  --max-restarts 3 --restart-window 1m --restart-backoff 1s \
+  --restart-max-backoff 30s --port 3000 --path /health -- npm run dev
+gregale sandbox session service status "$ID" api --json
+```
+
+| Field | Behavior |
+| --- | --- |
+| `mode` | `never` disables automatic restarts. `on_edit` restarts a live service after matching workspace edits. `on_failure` retries nonzero exits and unrequested fatal signals. `always` also retries clean exits. |
+| `max_restarts` | Allow 1–10 automatic replacements per rolling window. Default 3. |
+| `window_ms` | Count automatic starts within the previous 10,000–3,600,000 ms. Default 60,000. |
+| `backoff_ms` | Delay the first retry by 250–60,000 ms. Default 1,000. Each recent automatic start doubles the delay. |
+| `max_backoff_ms` | Cap the delay between `backoff_ms` and 300,000 ms. Default 30,000 or the first delay if higher. |
+| `restart_on_oom` | Confirmed OOM kills stop retries unless this is true. The CLI flag is `--restart-on-oom`. |
+| `restart_on_unhealthy` | Replace a running service on a transition to unhealthy. Requires `health_check` and defaults to false. The CLI flag is `--restart-on-unhealthy`. |
+
+Zero numeric API fields select defaults. Budget and delay options work
+with `on_edit`, `on_failure` and `always`. OOM and health recovery require
+`on_failure` or `always`. The first launch and manual restarts start a
+fresh budget and timeout. Automatic runs and their delays share that
+deadline. Exhausting the budget stops the cycle until a manual restart.
+Service stop, deletion and session shutdown cancel pending restarts.
+A user-canceled command also stays down.
+
+The guest waits for command exit and output drain. During exit backoff the
+state is `restarting`, `handle` still identifies the completed run, and
+`next_restart_at_unix_ms` gives the scheduled retry time. A replacement
+uses a fresh handle, the same resource limits, the current session
+environment and the saved overrides. It consumes a normal command slot.
+Readiness runs again on the new handle. An `unready` result alone leaves
+the process running. Repeating the original PUT returns the current
+service without resetting its budget.
+
+`restart_count` counts successful automatic launches across the life of
+the definition and is omitted at zero. `restart_history` holds up to ten
+previous runs, oldest first, with handles, start times, exit codes, signals
+and termination reasons. `automatic` records whether the replacement was
+automatic. The history survives normal log eviction and omits command
+arguments and environment values.
+
+When the guest declines a replacement, `restart_blocked_reason` explains
+why. Possible values are `budget_exhausted`, `timeout`, `oom_killed`,
+`capacity`, `previous_group_running` and `start_failed`. A failed launch
+retains the prior handle. Inspect the cause before a manual restart. To
+change the policy, remove and recreate the service.
+
+#### Restarting services after workspace edits
+
+Use `--restart-on-edit` once per file or directory to reload a named
+service after a successful workspace apply or undo. For example, this
+API restarts when a batch changes `backend/src/main.py`. Editing
+`backend/src-old/main.py` alone leaves it running.
+Creating or deleting a matching file also counts. A rename checks both
+paths. A service that matches both receives one restart per batch.
+
+```sh
+gregale sandbox session service start "$ID" api \
+  --restart-on-edit backend/src --restart-on-edit backend/config \
+  --port 3000 --path /health -- python -m myapi
+gregale sandbox session workspace apply "$ID" --file changes.yaml --json
+gregale sandbox session service status "$ID" api --json
+```
+
+Set `"restart_on_edit":["backend/src","backend/config"]` alongside `cmd`
+in the service PUT or a stack member. Go callers set `RestartOnEdit` on
+`SandboxServiceStartRequest`. Supply up to eight distinct literal paths
+(1 KiB of JSON in total), relative to the workspace root regardless of
+the command's working directory. Matching is case-sensitive and covers
+the exact path and its descendants. Omit trailing slashes. Globs, `.`
+and `..` components are invalid.
+
+Paths alone select `on_edit`. A service that exits stays down in this
+mode. To also recover from exits, set `on_failure` or `always`. All
+triggers share the restart budget, delay and original deadline. The
+default allows three automatic launches per rolling minute, starting
+with a one-second delay that doubles up to 30 seconds. Explicit `never`
+conflicts with edit paths. Each stack member opts in independently.
+Restarting a prerequisite leaves its running dependents alone.
+
+The guest schedules at most one restart per matching live service per
+batch. The old process runs during the delay. More matching batches
+during that time share the pending restart and its original start time.
+The guest stops the old process group before launching the replacement
+and repeating readiness. A manual stop, removal, restart or stack
+shutdown cancels pending work. Previews, rejected or rolled-back writes,
+partial failures and replayed receipts schedule nothing. The guest uses
+the workspace batch operation directly. Shell writes, uploads,
+single-file edits and restores do not trigger restarts.
+
+By default, apply and undo return `service_restarts` immediately. Each
+entry names a service, includes its `restart_id` and reports `scheduled`,
+`coalesced` or `blocked`. Coalesced batches share a restart ID.
+A blocked entry gives `budget_exhausted` or `timeout` and leaves the
+current process running. By default a later restart failure leaves the batch applied.
+Save the complete receipt, including this field, for undo.
+
+Read `edit_restart_history` in service status for the last four decisions,
+including the operation (`apply`, `undo` or `mixed`), old and replacement
+handles, timing and outcome. Each entry keeps up to four matching paths
+within 512 bytes of JSON. `truncated` indicates omitted paths. Look for
+`ready` or `unready` when using a probe and `running` otherwise.
+`restart_history` marks the previous run with `restarted_on_edit`.
+
+##### Verifying workspace restarts
+
+Add `--wait-services` to apply or undo to wait for the replacements
+triggered by that batch. For an undoable edit, capture a retained
+baseline first and save the entire JSON receipt, even on a nonzero exit.
+
+```sh
+gregale sandbox session workspace baseline "$ID" --retain-text
+gregale sandbox session workspace apply "$ID" --file changes.yaml \
+  --require-undo --idempotency-key change-1 --wait-services --timeout 30s \
+  --json > receipt.json
+```
+
+Use reviewed edits with `expected_sha256` or supply `--plan`. Check
+`state` for the file result and `service_verification.outcome` for the
+service result. Only a completed write with `state: "applied"` can have
+verification. The guest releases the workspace lock before waiting.
+
+| Outcome | Meaning |
+| --- | --- |
+| `ready` | Every replacement passed its startup probe or reached `running` without a probe. |
+| `no_matches` | No matching live service requested a restart. The wait ended immediately. |
+| `failed` | All restarts settled and at least one failed, was blocked or canceled, or could no longer be verified. |
+| `timeout` | At least one restart was still pending at the deadline. The restart continues. |
+
+`service_verification.items` pairs each service name and `restart_id`
+with its state, replacement handle when launched and a reason when
+available. An `unready` item with reason `timeout` means the startup probe
+expired. A wait timeout instead shows unfinished items as `scheduled`,
+`stopping` or `starting`. A newer run cannot satisfy an older wait.
+`superseded` identifies a replaced or stopping run, and `unavailable`
+means the service or its history entry is gone.
+
+The CLI defaults to 30 seconds with `--wait-services`. Set `--timeout`
+to a whole number of milliseconds from 1 ms to 60 s. The HTTP apply and
+undo bodies accept `"wait_services_ms":30000`. In Go set `WaitServicesMillis`
+on either request. Zero or omission skips the wait. Previews reject a
+nonzero wait. One deadline covers all services, including restart delays.
+The guest allows four concurrent verification requests and rejects excess
+requests before writing any files.
+
+The CLI exits nonzero and Go's `Success()` returns false on `failed` or
+`timeout`. Without automatic rollback, the files remain applied. Retry the identical write with the
+same key or plan to check the same restart IDs while the receipt is
+retained. You may change the wait duration. A replay neither rewrites
+files nor schedules another restart. To undo after reviewing a failure,
+use the saved receipt.
+
+```sh
+gregale sandbox session workspace undo "$ID" --receipt receipt.json --dry-run
+gregale sandbox session workspace undo "$ID" --receipt receipt.json \
+  --idempotency-key undo-change-1 --wait-services
+```
+
+##### Automatic rollback on startup failure
+
+Use `--rollback-on-failure` on a verified apply to attempt one guarded
+undo if the new service fails to start. Capture the original files before
+creating a plan. The following example assumes a service already has
+`restart_on_edit` paths matching the files in `changes.yaml`.
+
+```sh
+gregale sandbox session workspace baseline "$ID" --retain-text
+gregale sandbox session workspace plan "$ID" --file changes.yaml \
+  --require-undo --out plan.json
+# Review the preview before continuing.
+gregale sandbox session workspace apply "$ID" --file changes.yaml \
+  --plan plan.json --wait-services --timeout 30s \
+  --rollback-on-failure --json > receipt.json
+```
+
+For direct writes, supply `expected_sha256` on every existing source and use an
+idempotency key for retries. HTTP callers set `"rollback_on_failure":true`
+and a positive `wait_services_ms` on `workspace:apply`. Go callers set
+`RollbackOnFailure` and `WaitServicesMillis`. The policy implies
+`require_undo`. Missing or mismatched retained originals reject the batch
+before any file changes. Plans must include undo protection. Preview and
+undo requests cannot enable this policy.
+
+The guest waits for all matching replacements. A failed launch, an exit
+during startup or a completed readiness check that timed out can trigger
+recovery. An expired overall wait, a probe that could not run, or a
+blocked restart alone leaves the edits in place. A shared restart, manual
+service change, replaced baseline or concurrent workspace operation can
+prevent automatic recovery. The guest rechecks the write receipt and
+every published hash before restoring any files. The same per-file rename
+and concurrent writer limitations as [batch undo](#undoing-a-workspace-apply)
+apply.
+
+The top-level `state` and `service_verification` preserve the original
+write and startup diagnostics. Read `service_rollback.state` for the
+subsequent file outcome.
+
+| State | What happened |
+| --- | --- |
+| `not_needed` | Verification succeeded or no service matched. |
+| `skipped` | No recovery write was attempted. Check `reason` for the guard or timeout. |
+| `restored` | All original files were restored and the undo receipt was consumed. Check `service_rollback.service_verification.outcome` for the restored services. |
+| `rejected` | A file check or staging step failed before any file was restored. |
+| `rolled_back` | Restoration failed partway through and the guest put the edited versions back. |
+| `partial` | Some files could not be put back. Inspect the workspace before continuing. |
+
+Each `service_rollback.failures` entry gives a zero-based `index` into the
+original `items` and a `reason`. The guest uses the remaining verification
+time and the existing service restart budgets for recovery. Restoration
+can succeed even if the supervisor cannot restart the service. A second
+failure does not trigger another undo. The CLI exits nonzero and Go's
+`Success()` stays false after a failed change, even if recovery succeeds.
+
+After publication the guest continues the policy if the client disconnects.
+While the receipt is retained, retrying the same key or plan during recovery
+returns 409. Once complete, it returns the original decision, including any
+timeout. Changing the wait duration on a replay cannot trigger another
+rollback. Use service status for subsequent readiness updates.
+
+#### Session activity events
+
+Use a session token with `GET /v1/sandboxes/{id}/events`, or call the
+Go client's `ListSandboxEvents` with a `SandboxEventQuery`. A service
+filter follows its name across restarts. A handle filter follows one run.
+The guest keeps the latest 256 events in memory independently of log
+retention. No event includes arguments, environment values, logs or HTTP
+response content. Foreground commands keep their existing output stream.
+
+```sh
+gregale sandbox session events "$ID" --follow
+gregale sandbox session events "$ID" --service api --after 42 --follow --json
+gregale sandbox session events "$ID" --handle "$HANDLE" --type command.exited --wait 20s
+```
+
+```http
+GET /v1/sandboxes/sbx-1/events?service=api&after=42&limit=8&wait_ms=20000
+```
+
+```json
+{
+  "items": [
+    {"seq": 44, "at_unix_ms": 1797501000000, "type": "service.unhealthy", "service": "api", "handle": "c0123456789abcdef", "http_status": 503, "reason": "unexpected_status"}
+  ],
+  "next_after": 45,
+  "has_more": false
+}
+```
+
+* Start with `after=0` or omit it. Each page returns up to `limit` matches
+  in sequence order (1–64, default 64). Combine `service`, `handle` and
+  `type` to require every filter to match.
+* Save `next_after` after processing the page, even on an empty page.
+  It includes skipped events. Pass it as `after` to continue or reconnect
+  with the same filters. `has_more` means another match is already available.
+  With `--follow --json` the CLI prints one JSON page per line.
+* `dropped` counts overwritten events since the cursor, before filtering.
+  On a gap, refresh service or command status to reconcile missed changes.
+  A cursor ahead of this guest's history returns 400. Restart at zero after
+  a cold boot. A marked fork clears the copied history. Closing a session
+  discards its feed. The feed is independent of account lifecycle webhooks.
+* Reads return immediately by default. Set `wait_ms` up to 30000 to wait
+  for a match, a gap or the deadline. Four callers can wait concurrently
+  in a session. Disconnecting releases the wait and leaves commands alone.
+  The guest wakes readers on transitions without periodic status queries.
+  An updated gateway returns 422 for an older guest without event support.
+
+| Type | Meaning |
+| --- | --- |
+| `command.started` | A background command started, including a named service launch. Replaying a start does not duplicate this event. |
+| `command.oom_killed` | Exit diagnostics confirmed an OOM kill. The normal exit event follows. |
+| `command.exited` | The leader exited. Includes `exit_code` and termination `reason`. Output may still be draining. |
+| `service.ready`, `service.unready` | Startup readiness succeeded or timed out. |
+| `service.unhealthy` | A periodic check reached the failure threshold. Includes the failure category and HTTP status when available. |
+| `service.recovered` | A periodic check succeeded after an outage, including on a replacement handle. |
+| `service.restarting` | An automatic replacement was scheduled. `attempt` is the next automatic launch number for the definition. |
+| `service.restart_blocked` | Recovery or replacement was declined. `reason` identifies the cause, such as `budget_exhausted`. |
+| `service.blocked` | A stack member could not start because `dependency` failed. The event has no command handle. |
+
+#### Command resource statistics
+
+Foreground commands include a `usage` object in their JSON response and
+in the final SSE `result` event. Background commands include the same
+object in their list and output records after completion. The existing
+`wall_time_s` in foreground responses remains in seconds.
+
+To inspect a retained background command without downloading its arguments
+or logs, use a session token with `GET /v1/sandboxes/{id}/exec/{handle}/stats`.
+The Go client provides `GetSandboxCommandStats`. From the CLI, run
+`gregale sandbox session stats ID HANDLE --json`. The dedicated response
+places the measurements at the top level. For example,
+
+```json
+{
+  "handle": "c0123456789abcdef",
+  "running": false,
+  "exit_code": 0,
+  "termination_reason": "exited",
+  "timed_out": false,
+  "wall_time_ms": 8420,
+  "cpu_user_ms": 3120,
+  "cpu_system_ms": 480,
+  "peak_memory_bytes": 268435456
+}
+```
+
+By default, while a command runs the endpoint returns HTTP 200 with
+`running: true` and omits the exit code and measurements. Wait for exit
+with `wait_for=exit` on the output endpoint if needed. A timeout or signal
+still produces final measurements. `signal` is present for a signal exit,
+and `timed_out` indicates whether the command's timeout fired.
+
+For one sample of a running command, add `?live=true` or run
+`gregale sandbox session stats ID HANDLE --live --json`. In Go, call
+`GetSandboxCommandStatsWithOptions(ctx, id, token, handle, api.SandboxCommandStatsOptions{Live: true})`.
+If the command has already exited, the same request returns final usage.
+
+```json
+{
+  "handle": "c0123456789abcdef",
+  "running": true,
+  "timed_out": false,
+  "live": {
+    "process_count": 3,
+    "elapsed_ms": 12400,
+    "cpu_user_ms": 2430,
+    "cpu_system_ms": 320,
+    "rss_bytes": 184549376,
+    "partial": false
+  }
+}
+```
+
+`elapsed_ms` measures time since launch. The other live measurements cover
+the command's current process group, including workers that stay in that
+group. Detached processes and terminal jobs in other groups are excluded.
+CPU times sum the active members' accumulated times and can decrease when
+a member exits. `rss_bytes` sums current resident memory and can count
+shared pages more than once. It is distinct from the final peak.
+
+The guest checks the leader's original Linux process handle and scans up to
+1,024 entries in `/proc` per request. The sample is approximate because
+processes can change during the scan. `partial: true` flags a truncated scan
+or unreadable entries. If the leader cannot be verified or sampled, the
+guest returns 422. A session accepts two concurrent live scans and returns
+429 for additional scans. Omitting `live` or passing `live=false` skips the scan.
+
+The Linux guest collects per-command resource accounting at exit using
+the existing process reaper. It records wall time from launch to exit,
+excluding the final output drain. User and system CPU times are in whole
+milliseconds, so a short command may report zero. Peak memory is the
+kernel-reported high-water resident set converted to bytes. It cannot
+measure the combined peak of a whole process tree or the entire VM.
+Detached descendants may continue after an uncapped command exits.
+
+There is no periodic sampling or separate metrics store. Statistics last
+as long as the retained command. Unknown or evicted handles return 404.
+The dedicated `exec_stats` operation requires updated gateway, vmmd and
+guest-init binaries. The updated gateway returns 422 for unsupported
+guests. Older command results can omit `usage`.
+
+#### Command termination and diagnostics
+
+Updated guests report `termination_reason` in the foreground response
+(including the final SSE event), completed background list and output
+records, command stats and the final state of a named service. Running
+commands and older guests omit it. A completed command can report these
+fields alongside its usual status and usage.
+
+```json
+{
+  "exit_code": 137,
+  "signal": 9,
+  "termination_reason": "oom_killed",
+  "diagnostics": {
+    "peak_memory_mb": 256,
+    "oom_kills": 1,
+    "cpu_throttled_periods": 18,
+    "cpu_throttled_ms": 1240,
+    "pids_limit_hits": 0
+  }
+}
+```
+
+| Reason | Meaning |
+| --- | --- |
+| `timeout` | The execution deadline fired, even if the command handled TERM and exited cleanly. |
+| `canceled` | The leader died from a signal matching a successful stop or kill request. |
+| `oom_killed` | The leader died from SIGKILL and the command's cgroup recorded at least one OOM kill. |
+| `signal` | The leader died from another signal or SIGKILL without OOM or cancellation evidence. |
+| `exited` | The program returned an exit code. Check `exit_code` for success or failure. |
+
+Timeout takes precedence over the other reasons. An explicit kill takes
+precedence over the group's OOM count. The kernel counters cover the entire
+group, so an OOM kill can involve a worker. Exit code 137 alone cannot
+identify a memory failure.
+
+Only commands launched with `limits` get a private cgroup. The guest reads
+its counters once at cleanup and retains them with the command. A restart
+uses a fresh group. Each unavailable reading is omitted, and a measured zero
+is preserved. If no counters are available, `diagnostics` is absent.
+
+| Field | Kernel reading |
+| --- | --- |
+| `peak_memory_mb` | `memory.peak` for the whole cgroup rounded up to MiB, including charged cache. The existing `peak_memory_bytes` measures peak resident memory from the reaper. |
+| `oom_kills` | `oom_kill` in `memory.events`, counting processes killed for memory pressure. |
+| `cpu_throttled_periods` | `nr_throttled` in `cpu.stat`, the number of throttled periods. |
+| `cpu_throttled_ms` | `throttled_usec` in `cpu.stat` converted to whole milliseconds. |
+| `pids_limit_hits` | `max` in `pids.events`, counting task creation attempts denied by the limit. |
+
+#### Retrying a background command start
+
+Choose an `idempotency_key` before starting a background command. If the
+response is lost, repeat the same `POST /v1/sandboxes/{id}/exec` request
+with that key in the JSON body. For example,
+
+```json
+{"cmd":"npm run dev","background":true,"idempotency_key":"start-dev-server"}
+```
+
+Use 1 to 128 visible ASCII characters without spaces. Foreground requests
+reject the field. Omitting it keeps the original behavior of starting a
+process for each request.
+
+The first successful keyed start returns HTTP 202 with `handle`,
+`replayed: false` and `running: true`. Concurrent identical requests and
+later retries return the original handle with `replayed: true`. If the
+command already finished, the response includes its exit status, even for
+a successful exit. For example,
+
+```json
+{"handle":"c0123456789abcdef","replayed":true,"running":false,"exit_code":0}
+```
+
+Replaying a start preserves the command's original timeout, input and
+output. To intentionally start a new process, use a fresh key. Reusing a
+retained key for a different command, workdir, environment, user, terminal
+setup, fork option or effective resource limit returns HTTP 409
+`sandbox_command_conflict`. The comparison uses the resolved argument
+vector, request environment and gateway defaults. Later changes to the
+session environment leave the original handle intact.
+
+The gateway binds the key to the authenticated sandbox ID. Refreshing the
+token preserves the scope. A fork or a new session from a checkpoint has
+its own scope. The guest keeps only the key and request digests with each
+command. The command registry holds up to 32 entries, evicting the oldest
+finished command when a replacement starts. An evicted keyed command leaves
+its two digests and final status behind, so a later retry still replays
+`{handle, replayed: true, running: false, exit_code}` (or conflicts) without
+launching it again. The handle still answers wait, output and stats with
+the final status; its output is gone and reads report it as skipped. The
+handle leaves the command list. The guest remembers the
+256 most recently evicted keys per session. **Protection ends when that
+record is evicted too or the session state is lost.** A failed launch
+neither reserves its key nor evicts another command. After an uncertain delay,
+check the command list and any external side effects before retrying.
+
+Use `StartSandboxCommand` with `SandboxCommandStartRequest.IdempotencyKey`
+in Go. The CLI accepts
+`gregale sandbox session exec ID --background --idempotency-key start-dev-server -- npm run dev`.
+Plain output remains the handle. Add `--json` for the replay and process
+state. Keyed starts require an updated gateway, vmmd and guest-init.
+The updated gateway returns 422 `sandbox_unsupported` when an older
+decoder refuses the new field. It never retries a keyed start without the key.
+
+#### Waiting for command output or exit
+
+`GET /v1/sandboxes/{id}/exec/{handle}` reads a background command's
+output immediately by default. To wait, send both `wait_for` and `wait_ms`
+once, with a duration from 1 to 45,000 milliseconds. For example,
+
+```http
+GET /v1/sandboxes/sbx-1/exec/c0123456789abcdef?stdout_offset=512&stderr_offset=17&max_bytes=4096&wait_for=output&wait_ms=30000
+```
+
+- `output` returns as soon as either stream has unread bytes or the
+  command finishes. Retained output returns immediately. A cursor outside
+  the retained range also returns immediately with its corrected offset.
+- `exit` waits for the command to finish and its output to drain, even if
+  the buffers already contain data. The command's own timeout still applies.
+
+The deadline returns HTTP 200 with the current command state and output
+page. A quiet command can still have `running: true` and two empty streams.
+Pass both returned offsets on the next read. `max_bytes` still caps each
+stream separately, so an exited command can have more pages. A slow
+reader can lose older bytes, which sets `skipped_output`.
+
+The guest wakes all readers at a stream's current offset on its next
+write. It permits up to eight blocked command reads per session, then
+returns HTTP 429. Immediate reads, input and kill remain available.
+Disconnecting releases the wait and leaves the process running.
+
+The updated gateway, vmmd and guest-init support these optional fields
+on `exec_output`. The response echoes the accepted mode in `waited_for`,
+including when the deadline expires. An older gateway ignores the new
+parameters. If an older guest or vmmd rejects the new fields, the gateway
+retries once as an immediate read with the same cursors. With no
+`waited_for` in the result, clients can resume ordinary polling.
+The CLI uses 30-second output waits for `logs --follow` and attached
+terminals. Initial terminal attachment and one-shot reads remain immediate.
+
+#### Service readiness
+
+Start the command with `background: true`, then use its handle and the
+session token to call `POST /v1/sandboxes/{id}/exec/{handle}/ready`.
+The Go client provides `WaitSandboxCommandReady`. For a TCP listener send
+`{"port":3000}`. To wait for a specific HTTP response, send
+
+```json
+{"port":3000,"path":"/health","expected_status":200,"timeout_ms":30000}
+```
+
+The guest connects on IPv4 or IPv6 loopback. Platform, browser, desktop and
+registry mirror ports are reserved. Providing `path` selects a plain HTTP
+GET. Use a safe endpoint that tolerates repeated requests. The path must
+start with a single slash and contain at most 1024 UTF-8 bytes. Hosts,
+queries, fragments, percent escapes, backslashes, whitespace and control
+characters are rejected. The expected status defaults to 200 and may be
+any exact status from 200 through 599. The probe sends no credentials,
+ignores proxy settings, follows no redirects and discards response bodies.
+
+The wait defaults to 30 seconds or the session's command limit, whichever
+is shorter. An explicit wait may be at most 60 seconds and must fit the
+session limit. The guest probes immediately, then retries after 100 ms,
+doubling the delay up to one second. Each probe has at most two seconds
+within the remaining budget. Four waits can run concurrently per sandbox.
+Disconnecting or reaching the deadline ends only the wait. The command
+keeps its own timeout and its logs remain available.
+
+All three outcomes return HTTP 200 with `handle`, `port`, `ready`,
+`reason`, `attempts` and `elapsed_ms`. For example, a service still
+returning 503 at the deadline can yield
+
+```json
+{"handle":"c0123456789abcdef","port":3000,"ready":false,"reason":"timeout","attempts":3,"elapsed_ms":500,"last_status":503,"last_error":"unexpected_status"}
+```
+
+- `ready` means the check passed while the command was running. Another
+  process can own the port. This is a single observation of availability.
+- `timeout` means the wait expired. The last probe can report `last_status`
+  and `last_error` (`connection_failed`, `probe_timeout`, `http_error` or
+  `unexpected_status`).
+- `exited` includes `exit_code`, even for zero, and `signal` when applicable.
+  The probe stops on exit, including while an HTTP request is pending.
+
+An unknown handle returns 404. Excess concurrent waits return 429. The
+`exec_ready` operation needs updated vmmd and guest-init binaries along
+with the gateway. An older decoder returns `sandbox_unsupported` (422)
+through the new gateway. Start a session with an updated image.
+
+#### Reading part of a file (amendment 2026-12-16)
+
+Use the session token to read a regular file under `/workspace`. For example,
+`GET /v1/sandboxes/{id}/files:range?path=server.log&tail=true&max_bytes=3`
+on a six-byte file containing `abcdef` returns
+`{"offset":3,"next_offset":6,"size":6,"data":"ZGVm"}`.
+The `data` field is base64. The Go client method `ReadSandboxFileRange`
+returns the decoded bytes in `Data`.
+
+- `path` is required. `max_bytes` defaults to 65,536 and accepts 1 to
+  65,536. All positions count bytes from zero.
+- `offset` defaults to zero. Use `tail=true` without `offset` to read
+  the last `max_bytes` once. A shorter file starts at zero.
+- Continue with `offset` set to `next_offset`. At the observed end,
+  `next_offset` equals `size`. Reading there returns empty data until
+  the file grows. An offset beyond the end returns 400. If a log has
+  been truncated, restart at zero or request a fresh tail.
+- One read opens the path once and uses the same file descriptor for
+  size and data. Later calls can see new content or a replaced file.
+  The cursor does not pin a snapshot.
+
+The guest operation `file_range` uses the same workspace confinement
+as `file_read`. It reads only the requested bytes and returns one
+bounded result frame. Normal session activity and resume rules apply.
+Deploy vmmd and the gateway, then update guest-init in the images.
+A new gateway reports `422 sandbox_unsupported` for a vmmd or guest
+without range support. Whole-file reads and file links are unchanged.
+
+#### Searching the workspace
+
+Use the session token with `POST /v1/sandboxes/{id}/files:search`.
+The request body keeps search text out of the URL. This example looks
+for a literal function call in Go files under `/workspace/src`.
+
+```json
+{"path":"src","name_glob":"*.go","text":"Start(","limit":10}
+```
+
+One possible response is
+
+```json
+{
+  "items": [
+    {"path":"src/main.go","line":2,"offset":12,"preview":"Start(ctx)"}
+  ],
+  "entries_scanned":3,
+  "bytes_scanned":71,
+  "truncated":false
+}
+```
+
+`path` defaults to the workspace root. Provide at least one of
+`name_glob` and `text`. Each accepts up to 128 UTF-8 bytes on one line.
+The glob uses Go `path.Match` syntax on the filename alone and is
+case-sensitive. A glob alone returns only paths and reads no file contents.
+With `text`, each matching line contributes one result at its first
+match. Set `ignore_case` for Unicode case folding of the literal text.
+Use `include_hidden` to include dot-prefixed entries. `max_depth` defaults
+to 16 levels and accepts 1 to 16. A depth of 1 searches direct children.
+
+Paths are workspace-relative even when `path` names a subdirectory.
+Lines start at 1. Byte offsets start at 0 and can be passed to
+`files:range` with the returned path. Previews contain up to 256 bytes
+around the hit. A later read can see a changed file.
+
+The guest runs one bounded walk without a shell or an index. It skips
+symbolic links and special files and rejects a symlink in the starting
+path. Text searches skip files over 1 MiB (`skipped_large`) and files
+with a NUL byte or invalid UTF-8 (`skipped_binary`). `skipped_errors`
+counts inaccessible or unrepresentable descendants. The starting
+directory must be accessible. Check these counters even when the
+result has no matches.
+
+The default `limit` is 50 matches and the maximum is 100. A partial
+report sets `truncated` and gives a `reason`. Narrow the directory
+or filter before retrying.
+
+| Reason | Bound |
+|---|---|
+| `limit` | An additional match exceeded the requested count |
+| `entries` | 4,096 directory entries loaded, including filtered entries |
+| `bytes` | Reading another file would exceed 8 MiB |
+| `response_bytes` | The JSON response must fit in 96 KiB |
+| `timeout` | Five seconds of search time |
+| `cancelled` | The caller disconnected |
+
+Two searches can run at once per session. Further calls get
+`429 sandbox_busy`. Ordinary activity and resume rules apply.
+Deploy the updated vmmd and gateway before the guest image. The new
+gateway reports `422 sandbox_unsupported` for older nodes or guests.
+The Go method is `SearchSandboxFiles` with `SandboxFileSearchRequest`.
+
+#### Atomic file edits
+
+Use the session token with `POST /v1/sandboxes/{id}/files:edit`. Send all
+parameters in the JSON body. For example, preview a change with
+
+```json
+{"path":"src/config.go","old_text":"timeout = 30","new_text":"timeout = 60","dry_run":true}
+```
+
+The response includes `path`, `matches`, `applied`, `before_bytes`,
+`after_bytes`, `before_sha256` and `after_sha256`. It contains no file
+content. A preview reports `applied: false` and describes the proposed
+result without writing or reserving the file. To apply that change, send
+the same request with `dry_run` omitted and copy `before_sha256` into
+`expected_sha256`. This optional check covers the entire file, including
+text outside the match. A successful edit reports `applied: true`.
+
+- `old_text` is a nonempty, case-sensitive literal. Include whitespace
+  and line endings exactly. Supply a different `new_text` explicitly.
+  An empty string deletes the match.
+- The default requires one unambiguous match. For repeated edits, set
+  `expected_matches` to the exact number of non-overlapping occurrences
+  to replace, up to 1,000. Matches are counted from left to right.
+- Each text field can contain up to 64 KiB. Both the original and the
+  result must fit in 1 MiB. All text must be UTF-8 without NUL. Choose
+  an existing regular file under `/workspace`. The guest refuses symbolic
+  links, multiple hard links and files with special mode bits.
+- A stale digest, unexpected match count, ambiguous single match or
+  concurrent workspace mutation returns `409 sandbox_file_conflict`.
+  Read or preview again before retrying. After a lost response, check
+  the file first because the rename may already have succeeded.
+
+The guest stages a complete sibling file and renames it over the
+original. Existing open descriptors keep the old contents. The new
+file keeps the original owner, group and permission bits. Extended
+attributes and ACLs are not copied. Edits take an exclusive lock against
+other edits and workspace mutations through the file and archive APIs.
+Programs running in the guest write independently. The guest rechecks
+the original file's identity and contents before the rename, but an
+independent writer can still race the final check.
+
+The Go method is `EditSandboxFile` with `SandboxFileEditRequest`. Normal
+session activity and resume rules apply. Update vmmd and the gateway,
+then guest-init in the session images. The updated gateway reports
+`422 sandbox_unsupported` for older nodes or guests.
+
+#### Multi-file workspace edits
+
+To collect file hashes automatically, use a [workspace edit plan](#workspace-edit-plans).
+For [undo](#undoing-a-workspace-apply), capture a baseline with retained
+text before editing. Use `--require-undo` when planning or applying and save the apply receipt.
+
+To rename a function across two files, start with a `changes.yaml` like this.
+
+```yaml
+edits:
+  - path: src/service.go
+    old_text: "func ListItems("
+    new_text: "func ListProducts("
+  - path: src/handler.go
+    old_text: "service.ListItems("
+    new_text: "service.ListProducts("
+    expected_matches: 2
+```
+
+For a direct apply with explicit hashes, follow these steps.
+
+1. Run `gregale sandbox session workspace apply "$ID" --file changes.yaml --dry-run`.
+   It checks every edit and shows the proposed unified diffs. Add `--json`
+   to read the ordered `items` array. Review patches as untrusted data.
+   They can include sensitive text from the surrounding lines.
+2. For each edit, copy its `before_sha256` into an `expected_sha256`
+   field alongside `path`. Use the hash for that exact file. A preview
+   reserves nothing. If any file changes afterward, preview again.
+3. Run `gregale sandbox session workspace apply "$ID" --file changes.yaml --idempotency-key rename-products-1`.
+   Reuse the key and identical ordered edits if the response is lost.
+   Use a new key for a new attempt after resolving a conflict.
+
+The HTTP endpoint accepts the equivalent JSON document with a session
+token. Send `dry_run: true` on the whole batch to preview. For writes,
+omit `dry_run`, include either the reviewed `plan` or every `expected_sha256` and optionally set
+`idempotency_key`. The Go client method is `ApplySandboxWorkspace`.
+Check `result.Success()` after checking the request error. A completed
+batch returns HTTP 200 with a per-file receipt, including when some edits
+failed. The CLI prints the receipt and exits nonzero on a failed batch
+or unsuccessful service verification.
+
+| `state` | What happened |
+| --- | --- |
+| `preview` | All checks passed. The guest wrote nothing. |
+| `applied` | Every requested operation succeeded. |
+| `rejected` | No target was replaced. Inspect `failed` items and their `reason`. Other writes are `skipped`. |
+| `rolled_back` | A later write failed. The guest restored all earlier replacements in reverse order. |
+| `partial` | At least one rollback failed. Read every `rollback_failed` path before deciding how to recover. |
+
+Only `applied` can schedule [service restarts](#restarting-services-after-workspace-edits).
+The receipt lists matching services in `service_restarts`. Use
+[`--wait-services`](#verifying-workspace-restarts) to check readiness in
+the same request or read service status afterward.
+
+The guest checks all paths, hashes, literal matches and sizes before
+staging both the new files and rollback copies. Each rename is atomic.
+Independent guest processes and readers may observe intermediate states.
+Rollback is best effort. The guest checks the published file's identity
+and hash before restoring it. If another writer changed it, the receipt
+reports `rollback_conflict`. Independent writers can still race the final
+check. A guest crash can interrupt publication or rollback. The same
+metadata limitations as [single-file edits](#atomic-file-edits) apply.
+The active workspace baseline is unchanged.
+
+The guest serializes batches with other workspace mutations and retains
+the last 16 keyed apply and undo write receipts together in session memory. A matching retry
+returns the original outcome with `replayed: true`, even if files have
+since changed. Writes return no patches. Keys use 1 to 128 visible ASCII
+characters. A busy workspace or key reuse with different edits returns
+409. Forks start with no retained receipts. After eviction or a guest
+restart, check the files before retrying.
+
+Each batch has 1 to 32 distinct workspace-relative paths. The `edits`
+form supports one literal edit per existing UTF-8 file. The [single-file limits](#atomic-file-edits)
+apply, with a 4 MiB total for originals and 4 MiB for results. The JSON
+request is limited to 512 KiB and encoded paths to 32 KiB in total. The
+96 KiB response reserves 48 KiB for encoded patches. Files over 32 KiB
+before or after editing report `patch_omitted: file_too_large`. A diff
+that cannot fit reports `patch_omitted: patch_too_large`. Both cases
+still return hashes. Update the gateway, vmmd and guest image for this
+operation. Older guests return 422 through an updated gateway.
+
+##### Creating, renaming and deleting files
+
+Use `changes` for a batch that includes more than literal edits. Both
+`workspace:plan` and `workspace:apply` accept either `changes` or `edits`.
+For example, to add a module, update its caller, move a test and retire
+an obsolete file in one reviewed change, save this as `changes.yaml`.
+
+```yaml
+changes:
+  - operation: create
+    path: src/auth.py
+    content: |
+      def enabled():
+          return True
+  - operation: edit
+    path: src/main.py
+    old_text: "import legacy_auth as auth"
+    new_text: "import auth"
+  - operation: rename
+    path: tests/test_legacy_auth.py
+    to: tests/test_auth.py
+  - operation: delete
+    path: src/legacy_auth.py
+```
+
+```sh
+gregale sandbox session workspace baseline "$ID" --retain-text
+gregale sandbox session workspace plan "$ID" --file changes.yaml \
+  --require-undo --out plan.json
+# Review the preview and the rename destination before applying.
+gregale sandbox session workspace apply "$ID" --file changes.yaml \
+  --plan plan.json --json > receipt.json
+gregale sandbox session workspace undo "$ID" --receipt receipt.json --dry-run
+```
+
+Each source and destination counts toward the 32-path limit and can appear
+only once. Splitting a rename into a chain or swapping paths in the same
+batch is unsupported. Parent directories must already exist. The guest
+accepts regular UTF-8 text files without NUL, special mode bits, symlinks
+or hard links. Existing sources are limited to 1 MiB each. The request
+and aggregate byte limits above still apply.
+
+| Operation | Required fields and conditions |
+| --- | --- |
+| `create` | Supply `path` and `content`. Use `""` for an empty file. A new file uses the session owner and mode `0644`. |
+| `edit` | Supply `path`, `old_text` and `new_text`. Optionally set `expected_matches`. |
+| `rename` | Supply `path` and `to`. The guest moves the existing file within the same filesystem, preserving ownership and permissions. |
+| `delete` | Supply `path`. The guest keeps the original entry until the batch completes so it can reverse a failed write. |
+
+For a direct write without a plan, supply `expected_sha256` for each
+edit, rename source and deletion. Omit the hash for a create. Both create
+and rename require an absent destination. An existing target reports
+`already_exists` during inspection. Publication uses an exclusive rename
+so a file that appears later also blocks the write. Each rename is atomic.
+Other processes can observe intermediate states across the batch.
+
+Go callers set `Changes` to an ordered slice of `api.SandboxWorkspaceFileChange`
+on the plan and apply requests. Use a string pointer for `Content` or `NewText`.
+Each result item includes `operation` and the source `path`, plus `to` for
+a rename. An absent side has an empty hash. An empty file has the SHA-256
+of zero bytes. A rename has identical hashes. Preview patches use
+`/dev/null` for creation and deletion. A content-preserving move reports
+`patch_omitted: rename` and an empty create or delete reports `empty_file`.
+
+#### Workspace edit plans
+
+Start with the [edits document](#multi-file-workspace-edits) above. A plan
+records the current and proposed SHA-256 hashes without changing files.
+Review the diffs, then submit the same edits and the saved plan. No manual
+hash copying is required.
+
+```sh
+gregale sandbox session workspace plan "$ID" --file changes.yaml --out plan.json
+gregale sandbox session workspace apply "$ID" --file changes.yaml \
+  --plan plan.json --json > receipt.json
+```
+
+To make undo available, first capture a baseline with `--retain-text` and
+add `--require-undo` to the plan command. The guest carries this requirement
+into apply. Replacing that baseline invalidates the plan even if all files
+still match. Planning without this flag works without a baseline.
+
+The CLI writes `plan.json` only after a successful preview. Choose a new
+path each time. The private file contains IDs, expiry, an edits digest and
+ordered pairs of hashes. It contains no paths, patches, literal edits or
+session credentials. Keep the original edits document. With `--json` the
+CLI prints the full preview, including the `plan` object, and `--out` is
+optional. Preview patches can contain sensitive text. Check `patch_omitted`
+and review the source separately when a diff is unavailable.
+
+Send `edits` or `changes` and optional `require_undo` to
+`POST /v1/sandboxes/{id}/workspace:plan` with a session token. Check for
+`state: "preview"`. A rejected preview has per-file diagnostics and no
+plan. Send the returned `plan` object alongside the same ordered input list to
+`POST /v1/sandboxes/{id}/workspace:apply`. Keep any explicit hashes from
+the original edits unchanged. A plan cannot be combined with `dry_run`.
+The Go client uses the same flow.
+
+```go
+preview, err := client.PlanSandboxWorkspace(ctx, id, token,
+    api.SandboxWorkspacePlanRequest{Edits: edits, RequireUndo: true})
+if err != nil || !preview.Success() {
+    // Inspect the error or preview.Items before continuing.
+    return
+}
+// Review preview.Items before submitting the write.
+receipt, err := client.ApplySandboxWorkspace(ctx, id, token,
+    api.SandboxWorkspaceApplyRequest{Edits: edits, Plan: preview.Plan})
+if err != nil || !receipt.Success() {
+    // Check the error or per-file receipt before retrying.
+    return
+}
+```
+
+The guest retains at most 16 pending plan digests and their expirations
+under the workspace write lock. Plans expire after ten minutes. A new
+plan can evict the oldest one. Forks start with an empty cache. A plan
+is bound to the sandbox, ordered edit fields, file hashes and any required
+baseline. It reserves no files. The guest rechecks the current and proposed
+hashes before staging the batch. A changed file rejects the batch with
+per-file diagnostics. A changed edits document fails validation. An
+expired, evicted or altered plan returns 409. Review a fresh plan after
+resolving a conflict.
+
+Each completed apply consumes the plan, including a rejected or rolled-back
+batch. If the response is lost, resend the identical request. A planned
+write uses its plan ID for retries unless an explicit `idempotency_key`
+was supplied. Reuse that same key if supplied. The guest checks its
+16-entry write receipt cache before expiry and returns `replayed: true`
+for an exact retry. After receipt eviction, check the files before
+planning again. A consumed plan cannot publish another write.
+
+The normalized plan request is limited to 503 KiB to leave room for the
+plan and retry key in a 512 KiB apply. Planning allows up to 40 KiB of
+encoded patches within the 96 KiB response. Update the gateway, vmmd and
+guest image for plan support.
+
+#### Undoing a workspace apply
+
+Use this workflow to revert a refactor after testing it. The undo targets
+exactly the files in one successful apply. Changes elsewhere are preserved.
+
+```sh
+gregale sandbox session workspace baseline "$ID" --path src --retain-text
+gregale sandbox session workspace plan "$ID" --file changes.yaml --require-undo --out plan.json
+# Review the preview before applying.
+gregale sandbox session workspace apply "$ID" --file changes.yaml \
+  --plan plan.json --json > receipt.json
+
+# After running tests, review the reverse diff before undoing the change.
+gregale sandbox session workspace undo "$ID" --receipt receipt.json --dry-run
+gregale sandbox session workspace undo "$ID" --receipt receipt.json \
+  --idempotency-key undo-refactor-1
+```
+
+The CLI baseline defaults to the workspace root. Use `--path` to narrow
+the scan and repeat `--exclude-dir NAME` to leave directories out. Capture
+replaces the previous baseline and invalidates its undo receipts. Text
+retention is opt-in and may include secrets. It covers at most 32 KiB per
+file and 1 MiB total. Keep the receipt outside the sandbox.
+
+If every original matches retained, restorable baseline text, a successful
+apply includes `baseline_id` and `undo_id`. Set `require_undo: true` to
+reject the whole apply before staging when any original is unavailable
+(`text_not_retained`) or missing from or different from the baseline
+(`baseline_mismatch`). Without this option, apply can succeed without an
+undo receipt. A preview neither reserves files nor issues an undo ID.
+
+Send the unmodified JSON result of apply as the `receipt` field of
+`POST /v1/sandboxes/{id}/workspace:undo` with the same session token
+authentication as apply. For example, use `jq '{receipt: ., dry_run: true}' receipt.json`
+to build the preview body. To write, omit `dry_run` and optionally set
+`idempotency_key` on the outer request. The Go method is `UndoSandboxWorkspace`
+with `SandboxWorkspaceUndoRequest`. Check `Success()` on the result.
+
+The guest stores a digest of the ordered write receipt for every affected
+path. The digest includes the restart IDs and excludes
+`replayed`, `service_verification` and `service_rollback`. A changed, shortened,
+consumed or superseded write receipt
+fails with `receipt_mismatch`. An expired baseline or one from a different
+session returns 404. The guest checks the recorded hashes and expected
+absences before restoring any files. A conflict blocks the whole batch.
+The original baseline remains intact.
+
+Undo of an edit preserves the file's current ownership and permissions.
+Undo of a create removes the published file. Undo of a rename moves the
+same file back. Both check the published file's identity, metadata and
+contents. Undo of a delete recreates the original with the retained mode
+and owner. This requires matching ownership and permissions at apply time.
+New destinations must have been absent in the retained baseline and fall
+within its tracked scope. The guest keeps up to 8,192 path guards per
+baseline. If `require_undo` reports `undo_limit`, finish any pending undos
+before capturing a new baseline. Automatic rollback uses the same checks.
+
+The response uses the [apply states](#multi-file-workspace-edits).
+`before_sha256` now describes the edited file and `after_sha256` describes
+the retained original. `matches` counts the original replacements. Only
+previews include patches. A successful undo returns `applied` and consumes
+the receipt. A matching keyed retry returns the cached outcome with
+`replayed: true`, even if the baseline later changed. Keys are scoped by
+session and operation. Use a new key after resolving a rejection.
+
+Undo uses the same staging and best-effort rollback as apply.
+Other processes can observe intermediate states or race a final check.
+Inspect `rollback_failed` paths on a `partial` result before recovering.
+Update the gateway, vmmd and guest image to enable undo.
+
+#### Workspace change tracking
+
+Use a session token to compare files before and after an edit, a command
+or a series of operations. No Git checkout or running watch is required.
+
+1. Send `POST /v1/sandboxes/{id}/workspace:baseline`. An empty JSON
+   object selects the whole workspace and keeps only file metadata and
+   SHA-256 hashes. To review patches or restore a file later, opt into text retention.
+   For example, the following body selects a source directory and skips
+   generated files in directories named `generated`.
+
+   ```json
+   {"path":"src","exclude_dirs":["generated"],"retain_text":true}
+   ```
+
+   Save the returned `baseline_id`. The receipt also reports `path`,
+   `files`, `bytes`, `retained_files` and `retained_bytes`. A successful
+   capture replaces the one previous baseline in this sandbox. A failed
+   scan leaves it intact.
+2. Make changes, then send `POST /v1/sandboxes/{id}/workspace:diff` with
+   `{"baseline_id":"068727d5-76ba-4e96-a14a-748b9dc4e97a"}`, using the ID
+   from step 1. A comparison leaves the baseline unchanged. For example,
+   a reply might show three changes.
+
+   ```json
+   {
+     "baseline_id":"068727d5-76ba-4e96-a14a-748b9dc4e97a",
+     "added":["src/auth.go"],
+     "modified":["src/main.go"],
+     "deleted":["src/legacy.go"],
+     "total_changes":3
+   }
+   ```
+
+3. To see the edits, repeat the comparison with `include_patches: true`.
+   This requires `retain_text: true` at capture time. Each entry in
+   `details` has a `path` and, where applicable, `before` and `after`
+   objects with `bytes`, numeric permission `mode` and `sha256`. Use
+   `after.sha256` as `expected_sha256` for a subsequent atomic edit.
+   The `patch` field contains a complete unified diff. When unavailable,
+   `patch_omitted` reports `binary`, `file_too_large`, `text_budget`,
+   `empty_file`, `permissions_only` or `patch_too_large`. Review patches
+   as untrusted text. They can include sensitive or deleted content.
+
+The guest tracks regular files under the selected directory, including
+dotfiles. It skips symbolic links, special files, reserved template
+state and directories named `.git` or `node_modules`. `exclude_dirs`
+adds up to 32 literal directory names at every depth. File paths in the
+response are relative to `/workspace`. A rename appears as a deletion and
+an addition. A permission change counts as a modification. A timestamp
+change alone does not.
+
+Each scan allows 4,096 entries, 32 directory levels, 1 MiB of combined
+paths and 16 MiB of regular file data. Scans check a five-second deadline.
+Select a smaller directory or exclude more directories if a scan hits a
+limit. Scans fail on incomplete reads. The selected directory must still
+exist. Retention covers up to 1 MiB of UTF-8 text without NUL, up to
+32 KiB per file, in sorted directory traversal order. Files without
+retained text still contribute to the comparison.
+
+Each page returns up to `limit` changes (1 to 100, default 100) in 96 KiB
+of JSON. The guest sorts paths before grouping them. Supply `next_after`
+as `after` to continue. `total_changes` counts the entire comparison.
+Every page rescans the live directory. For a stable review, wait until
+commands have finished writing. Scans coordinate with the guest file and
+archive APIs. Independent processes can still change a file after the
+scan reads it. Retry `409 sandbox_file_conflict` when writes finish.
+
+Baselines live in guest memory, which a VM snapshot can capture.
+A fresh guest, another session restored from a checkpoint, or a fork
+cannot use the old ID. A missing or replaced ID returns
+`404 sandbox_entry_not_found`. Only active calls count as activity.
+Update the gateway and vmmd, then guest-init in session images.
+Older nodes or images return `422 sandbox_unsupported` through the
+updated gateway. The Go methods are `CreateSandboxWorkspaceBaseline`
+and `DiffSandboxWorkspace`.
+
+#### Restoring a workspace file
+
+Use the session token with `POST /v1/sandboxes/{id}/workspace:restore`
+to undo a change to one file. Create the baseline with `retain_text: true`
+before making changes. Use the exact workspace-relative path from the
+comparison, even if the baseline covers only a subdirectory. The guest
+reads only this path and leaves the baseline and other files unchanged.
+
+First preview the restore with a JSON body such as
+
+```json
+{"baseline_id":"068727d5-76ba-4e96-a14a-748b9dc4e97a","path":"src/main.go","dry_run":true}
+```
+
+The response has `applied: false`. The `before` object describes the
+current file, if present. The `after` object describes the baseline file.
+Both include `bytes`, numeric permission `mode` and `sha256`. A preview
+of a change includes a unified `patch` from current to baseline text or
+a `patch_omitted` reason. The same text and response limits as workspace
+comparisons apply. A patch may expose deleted or sensitive text.
+
+Use the returned `action` to decide what to do next.
+
+- **`replace`**. Send `before.sha256` as `expected_sha256` and
+  `before.mode` as `expected_mode`. The hash is required. The mode is
+  required when restoring would change permissions and checked whenever
+  supplied. For example, if the current file contains `modified` followed
+  by a newline and has mode `0644`, the request would be
+
+  ```json
+  {
+    "baseline_id":"068727d5-76ba-4e96-a14a-748b9dc4e97a",
+    "path":"src/main.go",
+    "expected_sha256":"4487e24377581c1a43c957c7700c8b49920de7b8500c05590cee74996ef73f42",
+    "expected_mode":420
+  }
+  ```
+
+- **`recreate`**. Send `expected_missing: true` with the ID and path.
+  Omit the hash and mode. The parent directory must still exist. If
+  another writer recreates the file, the guest cannot overwrite it.
+- **`unchanged`**. No write is needed. Repeating the request against the
+  same contents and permissions returns `applied: false`.
+
+A successful write reports `applied: true` without a patch. The guest
+stages a complete file with the baseline permissions. A replacement
+keeps the current owner and group. A recreation uses the baseline owner
+and group. The same metadata and independent writer limitations as
+[atomic edits](#atomic-file-edits) apply to replacements. A preview
+reserves nothing. On `409 sandbox_file_conflict` or a lost response,
+preview again before retrying.
+
+Paths added after capture and expired or replaced baseline IDs return
+`404 sandbox_entry_not_found`. The guest never deletes new files.
+Hash-only baselines, files without retained text, special mode bits and
+multiple hard links are unsupported. The guest rejects symlinks, including
+parent links, and refuses current files over 16 MiB. Upgrade the gateway,
+vmmd and guest-init to use this operation. The Go client method is
+`RestoreSandboxWorkspaceFile`.
 
 ### 4. Ownership and data path
 
