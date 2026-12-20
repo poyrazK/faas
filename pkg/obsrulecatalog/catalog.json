@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "785b2c52b4443ca859e1abdac2497bae6c67bbf6cf18379ec5bde38c2a43d943",
+      "revision": "7a5aff7e8b647418e5061c0abe8b6259e7802b26f87c67e2bc2d8c019af2fc7f",
       "files": [
         "faas.rules.yml"
       ],
@@ -1411,6 +1411,19 @@
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
             "fingerprint": "21a78307ea8045100cff6880fa906a2eb3c8c60953617ab0f954a2924ea9a0f5"
+          }
+        },
+        {
+          "id": "29f78ad066e9982b8141b268debe5f525bc3216fa670cc5b473382a630e673d7",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_billing",
+          "rule_name": "FaasRequestTelemetryUnaccounted",
+          "definition": {
+            "expression_hash": "1ab580fcc4297de7b2bbb0abfbc9202596488e27a43083bee3924fc984c521f5",
+            "labels_hash": "2164a7a574f26a8a44bc06f46174dafd04315fed7ba842b810f16cbc00dd9e3a",
+            "for_seconds": 1800,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "5a9d74cfabeef636446e6a3c5a377760acea0ecfc385df115b7b6efb1897c1f1"
           }
         },
         {
@@ -7121,6 +7134,19 @@
           }
         },
         {
+          "id": "e9140a7c7d2b94fcb29fc485b1e7869a9f3a8f6fd362e9351b028c33b2fb6123",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_sandboxes",
+          "rule_name": "FaasSandboxSessionsVolumeBehind",
+          "definition": {
+            "expression_hash": "f048b6e71700939543e30160fdbfe33133aa5809505b5eb4889648b72b87ebe1",
+            "labels_hash": "98fd4b84a62d8aa1bc8fdf9ab19e87b3bd45d1d9d16a4644c0c407a47b70178c",
+            "for_seconds": 900,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "a8a719746d60a92f11eabba60c7b32171da72837bb4acb8e985fdd1aab0ce1ef"
+          }
+        },
+        {
           "id": "ea056e3776cc86433a18ea03176655d533b11e380a19b5fdf7e9138331410714",
           "file_name": "faas.rules.yml",
           "group_name": "faas_udp_ingress",
@@ -7761,7 +7787,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "6cb91d66ad357e48991f0b19942acae209ab71af0d4838f89aac9878cf36a336",
+      "revision": "ce17ba25f9d156b1fc71d3f9049f716dd88343ab9ae58e261fe19bbd710f5c67",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -9250,6 +9276,19 @@
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
             "fingerprint": "21a78307ea8045100cff6880fa906a2eb3c8c60953617ab0f954a2924ea9a0f5"
+          }
+        },
+        {
+          "id": "29f78ad066e9982b8141b268debe5f525bc3216fa670cc5b473382a630e673d7",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_billing",
+          "rule_name": "FaasRequestTelemetryUnaccounted",
+          "definition": {
+            "expression_hash": "1ab580fcc4297de7b2bbb0abfbc9202596488e27a43083bee3924fc984c521f5",
+            "labels_hash": "2164a7a574f26a8a44bc06f46174dafd04315fed7ba842b810f16cbc00dd9e3a",
+            "for_seconds": 1800,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "5a9d74cfabeef636446e6a3c5a377760acea0ecfc385df115b7b6efb1897c1f1"
           }
         },
         {
@@ -15165,6 +15204,19 @@
             "for_seconds": 300,
             "keep_firing_for_seconds": 0,
             "fingerprint": "60f8c857195d84e8201cc1451d8dea66cb61dd2ce5eb0f77a0e889130bca6c6a"
+          }
+        },
+        {
+          "id": "e9140a7c7d2b94fcb29fc485b1e7869a9f3a8f6fd362e9351b028c33b2fb6123",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_sandboxes",
+          "rule_name": "FaasSandboxSessionsVolumeBehind",
+          "definition": {
+            "expression_hash": "f048b6e71700939543e30160fdbfe33133aa5809505b5eb4889648b72b87ebe1",
+            "labels_hash": "98fd4b84a62d8aa1bc8fdf9ab19e87b3bd45d1d9d16a4644c0c407a47b70178c",
+            "for_seconds": 900,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "a8a719746d60a92f11eabba60c7b32171da72837bb4acb8e985fdd1aab0ce1ef"
           }
         },
         {

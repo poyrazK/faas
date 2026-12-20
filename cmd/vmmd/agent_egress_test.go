@@ -66,3 +66,39 @@ func TestAgentGatewayUplink(t *testing.T) {
 		t.Fatal("no uplink configured, yet the policy carries one")
 	}
 }
+
+// adr: 20261213134629 amendment 2026-12-18 G1–G2 — FAAS_AGENT_EGRESS_IPV6
+// turns the tunnel's IPv6 on, and the uplink's IPv6 link is a ULA prefix
+// that needs the uplink interface and reaches the runtime host policy.
+func TestAgentEgressIPv6FromEnv(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	base := map[string]string{"FAAS_AGENT_EGRESS_IFACE": "wg-agent", "FAAS_AGENT_EGRESS_SLICE": "10.78.8.0/22"}
+	if cfg, err := agentEgressConfigFromEnv(env(base)); err != nil || cfg.IPv6 {
+		t.Fatalf("IPv6 on without the switch: %+v, %v", cfg, err)
+	}
+	base["FAAS_AGENT_EGRESS_IPV6"] = "1"
+	if cfg, err := agentEgressConfigFromEnv(env(base)); err != nil || !cfg.IPv6 {
+		t.Fatalf("IPv6 off with the switch: %+v, %v", cfg, err)
+	}
+	for _, tc := range []struct {
+		iface, cidr string
+		ok          bool
+	}{
+		{"", "", true},
+		{"agwup-h", "", true},
+		{"agwup-h", "fd64:fa02::a4f:ff05/126", true},
+		{"", "fd64:fa02::a4f:ff05/126", false},
+		{"agwup-h", "2001:db8::5/126", false},
+		{"agwup-h", "10.79.255.5/30", false},
+		{"agwup-h", "nope", false},
+	} {
+		if err := validateAgentGatewayUplink6(tc.iface, tc.cidr); (err == nil) != tc.ok {
+			t.Errorf("validateAgentGatewayUplink6(%q, %q) = %v, want ok=%t", tc.iface, tc.cidr, err, tc.ok)
+		}
+	}
+	policy := runtimeHostPolicy(ComputeNodeConfig{AgentGatewayUplinkIface: "agwup-h", AgentGatewayUplinkCIDR: "10.79.255.5/30",
+		AgentGatewayUplinkCIDR6: "fd64:fa02::a4f:ff05/126"}, netip.MustParsePrefix("10.100.0.0/16"), false)
+	if u := policy.AgentGatewayUplink; u == nil || u.Prefix6.String() != "fd64:fa02::a4f:ff04/126" {
+		t.Fatalf("AgentGatewayUplink = %+v", u)
+	}
+}

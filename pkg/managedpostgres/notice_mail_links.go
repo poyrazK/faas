@@ -46,6 +46,9 @@ func (s *PostgresStore) LinkCapEventMail(ctx context.Context, event CapEvent, ma
 	if err != nil {
 		return false, ErrInvalid
 	}
+	if event.Threshold == CapThresholdHistoryLimited {
+		return s.linkHistoryLimitNoticeMail(ctx, event, subject, id)
+	}
 	period := pgtype.Timestamptz{Time: event.PeriodStart.UTC(), Valid: true}
 	var n int64
 	if event.DatabaseID != "" {
@@ -130,6 +133,9 @@ func (s *PostgresStore) LinkPlanExcessReminderMail(ctx context.Context, database
 func (s *MemoryStore) LinkCapEventMail(_ context.Context, event CapEvent, _ string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if event.Threshold == CapThresholdHistoryLimited {
+		return s.linkHistoryLimitNoticeMailLocked(event), nil
+	}
 	if event.DatabaseID != "" {
 		key := memoryEgressHoldKey{event.DatabaseID, monthStart(event.PeriodStart)}
 		stored, ok := s.egressHolds[key]

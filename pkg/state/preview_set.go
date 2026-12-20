@@ -46,7 +46,8 @@ type PRPreviewSet struct {
 	// made for the current CommitSHA; a new head clears them.
 	MemberCommitSHAs map[string]string
 	// pinnedHead is the head MemStore's pins were made for.
-	pinnedHead string
+	pinnedHead      string
+	firstGitPreview FirstGitPreviewEnrollment
 }
 
 // MemberCommit is the commit member appID must be live at for the set to be
@@ -222,6 +223,10 @@ func (s *PgStore) PutPRPreviewSet(ctx context.Context, set PRPreviewSet) error {
 		on conflict (account_id, installation_id, repo_full_name, pr_number)
 		do update set commit_sha = excluded.commit_sha,
 		              root_app_id = excluded.root_app_id,
+		first_preview_repository_id = case when pr_preview_sets.root_app_id = excluded.root_app_id
+		  then pr_preview_sets.first_preview_repository_id end,
+		first_preview_check_path = case when pr_preview_sets.root_app_id = excluded.root_app_id
+		  then pr_preview_sets.first_preview_check_path end,
 		              member_app_ids = excluded.member_app_ids,
 		              closed_at = null,
 		              setup_error = null,
@@ -418,6 +423,9 @@ func (m *MemStore) PutPRPreviewSet(_ context.Context, set PRPreviewSet) error {
 	set.SetupError = ""
 	set.MemberCommitSHAs, set.pinnedHead = nil, ""
 	set.ResponseVerification = previous.ResponseVerification
+	if set.RootAppID == previous.RootAppID {
+		set.firstGitPreview = previous.firstGitPreview
+	}
 	set.Configuration = previous.Configuration
 	m.previewSets[key] = set
 	for _, id := range previous.MemberAppIDs {

@@ -133,14 +133,20 @@ gregale api consumer key create my-app CONSUMER_ID --name production --scopes re
 The client sends the key as `Authorization: Bearer ck_...`. To refuse
 requests without one, run `gregale app my-app --consumer-auth-mode required
 --platform-tenant-required`. Use the tenant id in rules and in `gregale flag
-inspect --customer-id`. Free accounts cannot create consumer keys, so they
-have no verified customers, and their customer rules and rollouts match no
-request.
+inspect --customer-id`. Free accounts can register up to 10 customers
+(tenants) and 10 consumer keys, and create up to 50 consumers. These are
+lifetime limits: suspended tenants and revoked consumers still count.
+Upgrade to register more.
 
 Flags are scoped to a project and named environment. A project app's `default`
 deployment scope reads `production`; other scopes must match the environment
 registry. Standalone apps and PR preview apps do not currently read runtime flags.
-Use existing platform tenant UUIDs, not external customer references.
+Rules and groups name platform tenants by UUID or by `ref:EXTERNAL_REF`
+(the tenant's external reference, for example `ref:acme`). Gregale resolves
+a reference to the tenant's UUID when the change is saved, so the stored rule
+keeps working if the reference is renamed; an unknown or inactive reference is
+refused. `gregale flag inspect`, `flag requests` and `flag outcomes` accept
+`--customer-id ref:acme` too.
 
 A protected environment other than production takes flag changes, rollbacks and
 rollout promotions from an approved project plan or promotion, like its other
@@ -285,6 +291,13 @@ constraints:
   `flags.WithAttributes(ctx, map[string]string{"plan": "pro"})` in Go. Names
   are lowercase identifiers, at most 16 per request; values are printable ASCII
   up to 128 bytes, and an invalid value is dropped.
+- `gregale.tenant_plan` is the name of the verified customer's
+  [tenant plan](platform-tenants.md) in effect, or `-` for a customer on
+  none. Rules may only name plans that exist (a rollback to a version that
+  names a removed plan is refused too); a plan any rule names, enabled or
+  not, cannot be renamed until the rule changes. A new assignment reaches rules
+  within about a minute; if the lookup fails the attribute is missing.
+  Runtime SDKs need capability `tenant-plan-targeting-v1`.
 - Operators are `in`, `not_in` and, for `app.*` only, `ends_with`. A condition
   on a missing attribute never matches, including `not_in`.
 - A verified customer is still required: anonymous requests use the default.
@@ -295,10 +308,11 @@ constraints:
 
 From the CLI, `--attr country=DE,FR` means `in`, `--attr 'plan!=free'` means
 `not_in` and `--attr 'email$=@example.com'` means `ends_with`. `country` and
-`ua_family` and `cohort` are the gateway's attributes; any other bare name is `app.<name>`:
+`ua_family`, `cohort` and `tenant_plan` are the gateway's attributes; any other bare name is `app.<name>`:
 
 ```bash
 gregale flag rule create new-export --id eu-pro --attr country=DE,FR --attr plan=pro --project exports
+gregale flag rule create new-export --id paid --attr tenant_plan=growth,enterprise --project exports
 gregale flag inspect --project exports --key new-export --customer-id 11111111-1111-4111-8111-111111111111 --attr country=DE --attr plan=pro
 ```
 
@@ -796,6 +810,49 @@ gregale flag experiment create checkout-v2 ... --max-error-increase 0.01 --max-s
 gregale flag experiment create checkout-v2 ... --no-guardrails
 ```
 
+An AI cost guardrail (in preview, released per account) is off unless you
+set it. It watches the mean AI gateway cost per exposed customer and rolls
+back like the others when a variant costs clearly more than control, by
+more than the tolerance you give:
+
+```bash
+gregale flag experiment create checkout-v2 ... --max-ai-cost-increase 20%
+```
+
+It breaches when a 99% always-valid interval puts the variant's extra cost
+above 20% of control's mean, once each arm has 100 customers, 50 of them
+with AI use, and control spends something.
+
+### AI cost and issues per variant
+
+Results of a customer experiment also show what each variant costs: AI
+gateway use (calls from the project's apps) and issue events (from the
+environment's deployments) per exposed customer, counted from each
+customer's first exposure. Customers without any
+count as 0, so the arms compare like for like.
+
+```text
+AI cost and issues per exposed customer (no significance test):
+VARIANT           EXPOSED  AI COST / CUSTOMER  CHANGE  AI COST    TOKENS  ISSUE EVENTS / CUSTOMER  CHANGE
+legacy (control)  5000     $0.00100            -       $5.00000   9000    0.000                    -
+new               5000     $0.00142            +42.0%  $7.10000   12000   0.005                    -
+```
+
+These figures are descriptive: no p-value. AI figures trail live traffic by
+about five minutes; issue figures by about 70 minutes, the time Gregale takes
+to settle which customer an issue event belongs to. Subject experiments have none, because AI use and issues name
+a customer, not a subject.
+
+To test whether a variant is cheaper, make AI cost the metric (in preview,
+released per account). Lower is better: the recommendation ships the
+variant that costs significantly less, and keeps control when every
+significant variant costs more.
+
+```bash
+gregale flag experiment create cheaper-prompt --flag prompt --rule weighted \
+  --control v1 --metric-kind ai_cost --start
+```
+
 ### Recommendations and shipping
 
 `gregale flag experiment result get` ends with a recommendation and the
@@ -885,6 +942,11 @@ This adds the results of the cohort's members and of everyone else, with
 p-values adjusted for the number of comparisons (Benjamini–Hochberg). Use
 segments to explore; the recommendation ignores them. Binary metrics of
 customer experiments only.
+
+`--segment plan:growth` splits by [tenant plan](platform-tenants.md) instead
+(`plan:-` for customers on none). Customers are grouped by the plan they are
+on now, not the plan they had when exposed, and each segment says
+`segment_basis: "current_plan"`.
 
 ### Let a bandit allocate traffic
 
@@ -1114,7 +1176,32 @@ so rules use `in` and `not_in` on cohort keys like any other gateway
 attribute; `ends_with` is refused. Membership seen by a request can lag a
 refresh by up to a minute, and if the lookup fails the attribute is missing,
 so neither `in` nor `not_in` matches. Runtime SDKs need capability
-`cohort-targeting-v1`.
+`cohort-targeting-v1`; older SDKs receive `426 flags_sdk_capability_required`
+while an enabled flag targets a cohort. Edge-routed flags see a verified
+customer's cohorts and tenant plan too.
+
+#### React when customers enter or leave a cohort
+
+With events on, each refresh that changes a cohort's members publishes to the
+[event bus](events.md#platform-events): `cohort.entered` and `cohort.left`
+from source `gregale.analytics`, with the cohort and the customer's tenant ID.
+A workflow or subscription on them can email a nudge or open a task. The
+cohort's first computation is the baseline and publishes nothing, as does
+turning events on. One refresh publishes at most 1,000 per-customer events;
+past that it adds one `cohort.changed` summary with the counts, so read the
+members list for the rest. Events go to the cohort's environment's
+subscriptions, and only production cohorts start workflows.
+
+```bash
+gregale insight cohort create quiet-14d --kind did_not --event order_completed --days 14 --events --project shop
+gregale insight cohort update power-buyers --events=true --project shop
+```
+
+```yaml
+event_triggers:
+  - source: gregale.analytics
+    type: cohort.entered
+```
 
 ### Save, share and export an insight
 

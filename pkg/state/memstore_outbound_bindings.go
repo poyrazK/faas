@@ -239,11 +239,22 @@ func (m *MemStore) DeleteOutboundIntegration(_ context.Context, accountID, integ
 }
 
 func (m *MemStore) SetOutboundCredential(_ context.Context, accountID, integrationID string, sealed []byte) error {
+	return m.writeOutboundCredential(accountID, integrationID, sealed, false)
+}
+
+func (m *MemStore) CreateOutboundCredential(_ context.Context, accountID, integrationID string, sealed []byte) error {
+	return m.writeOutboundCredential(accountID, integrationID, sealed, true)
+}
+
+func (m *MemStore) writeOutboundCredential(accountID, integrationID string, sealed []byte, createOnly bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	offer, ok := m.outboundIntegrationOffers[integrationID]
 	if !ok || offer.AccountID != accountID || !offer.Enabled || offer.CredentialSource != "customer_sealed" || len(sealed) == 0 {
 		return ErrNotFound
+	}
+	if createOnly && offer.CredentialConfigured {
+		return ErrConflict
 	}
 	m.outboundCredentialRevisions[integrationID]++
 	m.outboundCredentials[integrationID] = append([]byte(nil), sealed...)

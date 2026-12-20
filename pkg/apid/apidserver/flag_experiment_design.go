@@ -6,6 +6,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/flags"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -41,6 +42,9 @@ func (s *server) flagExperimentDesignFrom(req api.FlagExperimentCreateRequest, k
 		if req.Guardrails != nil {
 			return d, invalidExperiment("subject experiments have no guardrails: request telemetry is per customer, not per subject")
 		}
+	}
+	if g := req.Guardrails; g != nil && g.AICost != nil && !g.AICost.Disabled && !s.platformFlagEnabled(platformflags.FlagExperimentAICost, acct) {
+		return d, invalidExperiment("the ai_cost guardrail is not available to this account yet")
 	}
 	return d, nil
 }

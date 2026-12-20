@@ -1,7 +1,36 @@
 package agentd
 
+import (
+	"github.com/onebox-faas/faas/pkg/desktoprun"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
 // CloseOutcome exposes closeOutcome to the external tests.
 var CloseOutcome = closeOutcome
 
 // BrowserFormFrame exposes browserFormFrame to the external tests.
 var BrowserFormFrame = browserFormFrame
+
+// DesktopRunAction and DesktopRunImage expose a computer-use run's member
+// mapping and screenshot scaling to the external tests.
+var (
+	DesktopRunAction = desktopRunAction
+	DesktopRunImage  = desktopRunImage
+)
+
+// DesktopRunGroupPlan is a run turn's group starting at uses[i]
+// (ADR-20261215080439 amendment 1): the action that runs it, the blocks it
+// stands for, the folded screenshot block's index (-1 none) and whether the
+// turn ends with it; ok false when uses[i] runs alone.
+func DesktopRunGroupPlan(uses []desktoprun.ToolUse, i int, answered map[string]bool, w, h int) (kind string,
+	args agentstore.SandboxActionArgs, start, end, shot int, screenAfter, ok bool) {
+	g, ok := planDesktopRunGroup(uses, i, answered, w, h)
+	kind, args = g.action()
+	return kind, args, g.start, g.end, g.shot, g.screenAfter, ok
+}
+
+// DesktopRunGroupProgress is how far a group of n steps got by its action's
+// result: steps done, the failed step's index (-1 none) and why.
+func DesktopRunGroupProgress(n int, res agentstore.SandboxActionResult) (int, int, string) {
+	return desktopRunGroup{steps: make([]agentstore.SandboxDesktopStep, n)}.progress(res)
+}

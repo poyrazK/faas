@@ -769,9 +769,15 @@ on top of its per-run price
   and admitted usage price. Exported invoices get "row units of export on plan
   pro" at the usage price and "included row units of export on plan pro" at 0.
   A run credit can credit the run's whole charge, units included.
-- **Release gate.** Usage features need the same
-  `product_control_plan_pricing_enabled` setting as included starts, because an
-  earlier apid would neither reserve nor bill units.
+- **Release gate.** Usage features need their own
+  `product_control_usage_pricing_enabled` setting as well as
+  `product_control_plan_pricing_enabled`
+  ([amendment 1](../adr/20261216100339-product-control-usage-pricing.md#amendment-1-2026-12-16-a-release-gate-of-its-own)).
+  Without it the publication is refused with 409
+  `product_usage_pricing_unavailable`. Enable it only once every apid replica
+  runs the release that reserves and bills units: an earlier apid would admit
+  such starts at the per-run price only. The plan pricing setting alone is not
+  enough, because it may have been on since plan fees shipped.
 
 ### Free trials
 
@@ -1957,6 +1963,70 @@ and blocks new Product Control starts. Legacy submission paths still cannot
 bypass the opted-in app's product policy. Already admitted operations retain their execution,
 recovery and success settlement, preventing lost commercial evidence during
 rollback. Existing tenant Operations reads remain under their original policy.
+
+## First production enable (owner account)
+
+Every switch below is hot configuration: no deploy or restart, and each one
+reverses with the matching revoke or `false`. Run them only after the release
+carrying owner webhooks (ADR-20261217075549) and the key journey is on every
+apid and gatewayd-internal, and with the owner's OK. `<owner>` is the UUID of
+the account the journeys sign in as.
+
+1. **Operations for the owner account.** Product starts are Operations, so the
+   account needs Operations admission:
+
+   ```sh
+   gregalectl flags allow --key operations --account-id <owner> --reason "Product Control first run" --yes
+   gregalectl config show --key operations_general_admission
+   ```
+
+   If general admission is off, opening it admits only accounts with the
+   `operations` flag; that is the Operations Stage B decision, so take it
+   with that runbook (`docs/ops/operations-http-preview.md`), not here.
+
+2. **Product Control for the owner account only:**
+
+   ```sh
+   gregalectl flags enable --key product_control --reason "Product Control first run" --yes
+   gregalectl flags allow  --key product_control --account-id <owner> --reason "owner account" --yes
+   gregalectl flags inspect --key product_control --account-id <owner>
+   gregalectl flags show --key product_control   # an apply receipt from every apid
+   ```
+
+   Every other account keeps the 404 answers.
+
+3. **Run the core journey:**
+
+   ```sh
+   GREGALE_JOURNEY_REQUIRE_PRODUCT_CONTROL=1 scripts/e2e-journeys.sh --tier full --run '^TestProductControl$'
+   ```
+
+   It must pass every step through `owner_webhook_events`. The usage phase
+   skips until step 4.
+
+4. **Pricing settings.** They are platform-wide, but reach only the accounts
+   the flag admits:
+
+   ```sh
+   gregalectl config set --key product_control_plan_pricing_enabled --value true --reason "Product Control first run" --yes
+   gregalectl config set --key product_control_usage_pricing_enabled --value true --reason "Product Control first run" --yes
+   GREGALE_JOURNEY_REQUIRE_PRODUCT_CONTROL=1 GREGALE_JOURNEY_REQUIRE_PRODUCT_USAGE=1 \
+     scripts/e2e-journeys.sh --tier full --run '^TestProductControl$'
+   ```
+
+5. **Customer API keys.** Needs Application Auth for the owner account
+   (`gregale feature list` shows `application-auth`):
+
+   ```sh
+   GREGALE_JOURNEY_REQUIRE_PRODUCT_CONTROL=1 scripts/e2e-journeys.sh --tier full --run '^TestProductControlKeys$'
+   ```
+
+Leave `product_control_signup_enabled` off: self-serve signup with a card stays
+internal until a live provider is qualified (see Provider qualification).
+
+**Turning it off.** `gregalectl flags revoke --key product_control --account-id <owner>`
+returns the owner account to 404s; set either pricing setting to `false` to
+refuse catalogs that use it again. Nothing is deleted.
 
 ## Qualification
 

@@ -61,20 +61,44 @@ status, start and finish times, and the databases it can migrate.
 
 `gregale rollback my-api --to v41 --restore-databases` rolls back the code and
 the managed PostgreSQL database that its release commands migrate (attached
-with `--access migration`) together. The database is restored as a new one
-named `<name>-before-v<revision>`, to the start of the earliest release the
-rollback undoes, including the release that replaced the target. The app keeps
-serving until the copy's credentials are verified; then it is fenced and
+with `--access migration`) together. Gregale restores a copy named
+`<name>-before-v<revision>` to the last whole second before the earliest
+affected release command, including the release that replaced the target.
+If a matching permanent copy is ready, Gregale can reuse it. Review any
+writes to that copy before confirming. The app keeps
+serving until the copy's credentials are verified. Then it is fenced and
 drained, its bindings move to the copy under the same variable names, the
 target becomes live, and the first request cold-boots it. Until that switch,
 any failure or `gregale release rollback status my-api <id> --cancel` unwinds
 it.
 
+Run [`gregale rollback check my-api --to v41`](rollback-to-revision.md#check-a-rollback-before-changing-traffic)
+to see code and database readiness together. Add `--restore-databases` to
+use the database result for the exit code. For a new copy, a passing check
+requires provider history covering the restore point and either room in
+the plan or an available [replacement](rollback-with-database.md#recover-at-the-database-limit).
+Both checks are read-only.
+
+After the app resumes, Gregale [checks production HTTP health](rollback-with-database.md#verify-the-restored-app).
+If the switch ends in `health_failed`, the bindings have already moved.
+Keep both databases and inspect the live revision. Use
+`gregale rollback diagnose <slug> <switch-id>` for probe evidence and
+`gregale rollback verify <slug> <switch-id>` to recheck health once the issue
+is resolved. A switch with
+`health_status: skipped` needs a separate health check.
+
+The CLI shows every affected migration before asking you to type the app name.
+For automation, preview the pair with
+`gregale release diff v43 --app my-api --against v41 --restore-impact` and
+pass the reviewed hash with `--acknowledge-releases --restore-plan-hash <SHA256>`.
+Gregale rejects a changed plan before starting the switch.
+See [Review the plan before approval](rollback-with-database.md#review-the-plan-before-approval).
+
 Writes after the restore point stay only in the original database. The app is
-unavailable for usually under a minute plus a cold start. One database per
-switch; the restore point must be inside the restore window; the copy must fit
-the plan's database limit (`managed_postgres_quota_exceeded`, 403); an account
-runs at most three switches at once (`database_switches_active`, 429). After a
+usually unavailable for under a minute plus a cold start. Each switch handles
+one database. Approval reserves the exact copy. At the database limit
+one extra billable copy may be reserved for recovery. An account runs at most three
+switches at once (`database_switches_active`, 429). After a
 switch, rolling back to a release whose migration it undid is refused with
 `rollback_target_database_restored`.
 

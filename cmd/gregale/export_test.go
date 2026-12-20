@@ -1111,6 +1111,7 @@ var CmdPreviewDestroy = cmdPreviewDestroy
 var CmdPreviewReport = cmdPreviewReport
 var CmdProfile = cmdProfile
 var CmdProjects = cmdProjects
+var CmdReleaseStop = cmdReleaseStop
 var CmdProjectsEnvironmentConfig = cmdProjectsEnvironmentConfig
 var CmdProjectsEnvironmentConfigDiff = cmdProjectsEnvironmentConfigDiff
 var CmdProjectsEnvironmentCreate = cmdProjectsEnvironmentCreate
@@ -1933,6 +1934,8 @@ var RenderSummaryHeader = renderSummaryHeader
 var RenderTestComparisonMarkdown = renderTestComparisonMarkdown
 var RenderTriggerClassSummary = renderTriggerClassSummary
 var RenderUsageSummary = renderUsageSummary
+var SandboxChargeText = sandboxChargeText
+var UsageAppLabel = usageAppLabel
 var RenderWakeTimelinePage = renderWakeTimelinePage
 var RenderWakeTimelinePageWithOptions = renderWakeTimelinePageWithOptions
 var RenderWorkflowRunDiagnostics = renderWorkflowRunDiagnostics
@@ -3809,5 +3812,10 @@ var (
 	ErrDataAPIScaleOutUnavailable = errDataAPIScaleOutUnavailable
 )
 
+var PrintSecretUpdateNextSteps = printSecretUpdateNextSteps
+
 // RenderIssueDetail is `debug issue get` without --json.
 var RenderIssueDetail = renderIssueDetail
+
+// RenderProjectEnvironmentCloneOperation prints a clone's receipt.
+var RenderProjectEnvironmentCloneOperation = renderProjectEnvironmentCloneOperation

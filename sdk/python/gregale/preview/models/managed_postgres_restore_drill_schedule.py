@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import UUID
 
 from attrs import define as _attrs_define
@@ -20,6 +20,12 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
+    from ..models.managed_postgres_restore_drill_schedule_update_preview import (
+        ManagedPostgresRestoreDrillScheduleUpdatePreview,
+    )
+    from ..models.managed_postgres_restore_drill_schedule_verification import (
+        ManagedPostgresRestoreDrillScheduleVerification,
+    )
 
 
 T = TypeVar("T", bound="ManagedPostgresRestoreDrillSchedule")
@@ -42,6 +48,16 @@ class ManagedPostgresRestoreDrillSchedule:
     last_run_id: UUID | Unset = UNSET
     last_success: ManagedPostgresRestoreDrillRun | Unset = UNSET
     """Recorded progress and outcome of one restore drill."""
+    schedule_revision: UUID | Unset = UNSET
+    """Current configuration revision of the enabled schedule."""
+    check_names: list[str] | Unset = UNSET
+    """Names of the configured row checks in request order."""
+    last_scheduled_attempt: ManagedPostgresRestoreDrillRun | Unset = UNSET
+    """Recorded progress and outcome of one restore drill."""
+    update_preview: ManagedPostgresRestoreDrillScheduleUpdatePreview | Unset = UNSET
+    """Proposed configuration and exact CLI arguments for applying a partial schedule update."""
+    update_verification: ManagedPostgresRestoreDrillScheduleVerification | Unset = UNSET
+    """Follow-up commands after changing a schedule with replacement checks."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -77,6 +93,26 @@ class ManagedPostgresRestoreDrillSchedule:
         if not isinstance(self.last_success, Unset):
             last_success = self.last_success.to_dict()
 
+        schedule_revision: str | Unset = UNSET
+        if not isinstance(self.schedule_revision, Unset):
+            schedule_revision = str(self.schedule_revision)
+
+        check_names: list[str] | Unset = UNSET
+        if not isinstance(self.check_names, Unset):
+            check_names = self.check_names
+
+        last_scheduled_attempt: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.last_scheduled_attempt, Unset):
+            last_scheduled_attempt = self.last_scheduled_attempt.to_dict()
+
+        update_preview: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.update_preview, Unset):
+            update_preview = self.update_preview.to_dict()
+
+        update_verification: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.update_verification, Unset):
+            update_verification = self.update_verification.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -101,12 +137,28 @@ class ManagedPostgresRestoreDrillSchedule:
             field_dict["last_run_id"] = last_run_id
         if last_success is not UNSET:
             field_dict["last_success"] = last_success
+        if schedule_revision is not UNSET:
+            field_dict["schedule_revision"] = schedule_revision
+        if check_names is not UNSET:
+            field_dict["check_names"] = check_names
+        if last_scheduled_attempt is not UNSET:
+            field_dict["last_scheduled_attempt"] = last_scheduled_attempt
+        if update_preview is not UNSET:
+            field_dict["update_preview"] = update_preview
+        if update_verification is not UNSET:
+            field_dict["update_verification"] = update_verification
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.managed_postgres_restore_drill_run import ManagedPostgresRestoreDrillRun
+        from ..models.managed_postgres_restore_drill_schedule_update_preview import (
+            ManagedPostgresRestoreDrillScheduleUpdatePreview,
+        )
+        from ..models.managed_postgres_restore_drill_schedule_verification import (
+            ManagedPostgresRestoreDrillScheduleVerification,
+        )
 
         d = dict(src_dict)
         source_database_id = UUID(d.pop("source_database_id"))
@@ -153,6 +205,36 @@ class ManagedPostgresRestoreDrillSchedule:
         else:
             last_success = ManagedPostgresRestoreDrillRun.from_dict(_last_success)
 
+        _schedule_revision = d.pop("schedule_revision", UNSET)
+        schedule_revision: UUID | Unset
+        if isinstance(_schedule_revision, Unset):
+            schedule_revision = UNSET
+        else:
+            schedule_revision = UUID(_schedule_revision)
+
+        check_names = cast(list[str], d.pop("check_names", UNSET))
+
+        _last_scheduled_attempt = d.pop("last_scheduled_attempt", UNSET)
+        last_scheduled_attempt: ManagedPostgresRestoreDrillRun | Unset
+        if isinstance(_last_scheduled_attempt, Unset):
+            last_scheduled_attempt = UNSET
+        else:
+            last_scheduled_attempt = ManagedPostgresRestoreDrillRun.from_dict(_last_scheduled_attempt)
+
+        _update_preview = d.pop("update_preview", UNSET)
+        update_preview: ManagedPostgresRestoreDrillScheduleUpdatePreview | Unset
+        if isinstance(_update_preview, Unset):
+            update_preview = UNSET
+        else:
+            update_preview = ManagedPostgresRestoreDrillScheduleUpdatePreview.from_dict(_update_preview)
+
+        _update_verification = d.pop("update_verification", UNSET)
+        update_verification: ManagedPostgresRestoreDrillScheduleVerification | Unset
+        if isinstance(_update_verification, Unset):
+            update_verification = UNSET
+        else:
+            update_verification = ManagedPostgresRestoreDrillScheduleVerification.from_dict(_update_verification)
+
         managed_postgres_restore_drill_schedule = cls(
             source_database_id=source_database_id,
             enabled=enabled,
@@ -166,6 +248,11 @@ class ManagedPostgresRestoreDrillSchedule:
             retry_at=retry_at,
             last_run_id=last_run_id,
             last_success=last_success,
+            schedule_revision=schedule_revision,
+            check_names=check_names,
+            last_scheduled_attempt=last_scheduled_attempt,
+            update_preview=update_preview,
+            update_verification=update_verification,
         )
 
         managed_postgres_restore_drill_schedule.additional_properties = d

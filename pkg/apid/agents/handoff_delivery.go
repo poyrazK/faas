@@ -1,0 +1,140 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+func (h *Handler) liveHandoffParty(ctx context.Context, p agentstore.HandoffParty) (CallbackToken, error) {
+	return h.liveToolOwner(ctx, p.EventOwner, p.IssuedAt)
+}
+
+// liveToolOwner rechecks the original grant's revocation clock, app owner
+// and issuer. This local routing descriptor is never signed or sent.
+func (h *Handler) liveToolOwner(ctx context.Context, p agentstore.EventOwner, issuedAt time.Time) (CallbackToken, error) {
+	g := CallbackToken{EndpointID: p.EndpointID, ThreadID: p.ThreadID, AccountID: p.AccountID, IssuedAt: issuedAt,
+		IssuerOrgID: p.IssuerOrg, IssuerAccountID: p.IssuerAccount, IssuerOrgVersion: p.IssuerRevision, Kinds: []string{api.AgentCallbackKindEvent}}
+	ok, err := h.threadReceives(ctx, g)
+	if err != nil {
+		return g, err
+	}
+	if !ok {
+		return g, agentstore.ErrNotFound
+	}
+	endpoint, err := h.Inbox.ManagedRealtimeEndpointByID(ctx, g.EndpointID)
+	if err != nil {
+		return g, err
+	}
+	if problem := h.admitIssuer(ctx, g, endpoint); problem != nil {
+		if problem == errCallbackGone {
+			return g, agentstore.ErrNotFound
+		}
+		return g, errors.New(problem.Title)
+	}
+	return g, nil
+}
+
+// DeliverHandoffs runs on every apid. A lost publish acknowledgement
+// retries with the same inbox key after the database lease elapses.
+func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
+	store := h.handoffStore()
+	if store == nil || !h.callbacksConfigured() {
+		return 0, nil
+	}
+	batch, err := store.ClaimHandoffs(ctx, h.now(), runCallbackBatch)
+	if err != nil {
+		return 0, err
+	}
+	var failures []error
+	n := 0
+	for _, leased := range batch {
+		owner := leased.Sender.EventOwner
+		if leased.State == agentstore.HandoffPending {
+			owner = leased.Recipient.EventOwner
+		}
+		r, err := store.Handoff(ctx, owner, leased.ID, h.now())
+		// A disabled or paused inbox can come back. Leave the lease for
+		// retry. New transitions schedule their own delivery immediately.
+		if errors.Is(err, agentstore.ErrNotFound) || err == nil && r.State != leased.State {
+			continue
+		}
+		if err == nil {
+			err = h.deliverHandoff(ctx, r)
+			if err == nil || errors.Is(err, agentstore.ErrNotFound) {
+				if err == nil {
+					n++
+				}
+				err = store.MarkHandoffDelivered(ctx, r.ID, r.State)
+			}
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("handoff %s: %w", leased.ID, err))
+		}
+	}
+	return n, errors.Join(failures...)
+}
+
+func (h *Handler) deliverHandoff(ctx context.Context, r agentstore.Handoff) error {
+	sender, err := h.liveHandoffParty(ctx, r.Sender)
+	if err != nil {
+		return err
+	}
+	if r.State == agentstore.HandoffPending {
+		return h.publishHandoffOffer(ctx, r)
+	}
+	body, err := handoffBody(r, "")
+	if err != nil {
+		return err
+	}
+	if err = h.notifyHandoff(ctx, sender, r, r.Sender.CallID, body); err != nil {
+		return err
+	}
+	if r.Recipient.CallID != "" && (r.State == agentstore.HandoffCancelled || r.State == agentstore.HandoffExpired) {
+		recipient, err := h.liveHandoffParty(ctx, r.Recipient)
+		if errors.Is(err, agentstore.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return h.notifyHandoff(ctx, recipient, r, r.Recipient.CallID, body)
+	}
+	return nil
+}
+
+func (h *Handler) notifyHandoff(ctx context.Context, g CallbackToken, r agentstore.Handoff, call string, body []byte) error {
+	if problem := h.admit(ctx, g); problem != nil {
+		return errors.New(problem.Title)
+	}
+	if problem := h.publishSubscriptionEvent(ctx, g, "handoff-"+r.ID, call, r.State, body); problem != nil {
+		return errors.New(problem.Title)
+	}
+	return nil
+}
+
+func (h *Handler) publishHandoffOffer(ctx context.Context, r agentstore.Handoff) error {
+	g, err := h.liveHandoffParty(ctx, r.Recipient)
+	if err != nil {
+		return err
+	}
+	if problem := h.admit(ctx, g); problem != nil {
+		return errors.New(problem.Title)
+	}
+	// A new thread has no subscription call to answer. Start with an
+	// inert inspection request containing only a platform-generated UUID.
+	data, err := json.Marshal(map[string]string{"type": "handoff_offer", "handoff_id": r.ID, "text": "gregale_get_handoff " + r.ID})
+	if err != nil {
+		return err
+	}
+	post := api.AgentCallbackPost{Kind: "user", MessageID: "offer-" + r.ID, Data: data}
+	if _, problem := h.publish(ctx, g, post); problem != nil {
+		return errors.New(problem.Title)
+	}
+	return nil
+}

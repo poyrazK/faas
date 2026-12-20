@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -29,7 +31,15 @@ func (s *testTenantBudgetStore) AdmitTenantRequest(_ context.Context, _, _ strin
 	return TenantRequestBudgetDecision{Allowed: true}, nil
 }
 
+type testTenantLinker struct{ accountID, tenantID string }
+
+func (l *testTenantLinker) TenantUpgradeLink(_ context.Context, accountID, tenantID string) (string, time.Time, error) {
+	l.accountID, l.tenantID = accountID, tenantID
+	return "https://plans.example/v1/platform-tenant-upgrade?token=t", time.Now().Add(24 * time.Hour), nil
+}
+
 // adr: 240
+// adr: 20261219084814 — the refusal carries the tenant's plan page link.
 func TestTenantRequestBudgetRejectsBeforeWakeWithoutBilling(t *testing.T) {
 	accountID, appID, tenantID, surfaceID := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	var forwarded atomic.Int64
@@ -47,7 +57,8 @@ func TestTenantRequestBudgetRejectsBeforeWakeWithoutBilling(t *testing.T) {
 		t.Fatal(err)
 	}
 	budget := &testTenantBudgetStore{}
-	h := NewHandlerWith(backend, NewMetrics(), nil).WithTenantRequestBudgetStore(budget)
+	linker := &testTenantLinker{}
+	h := NewHandlerWith(backend, NewMetrics(), nil).WithTenantRequestBudgetStore(budget).WithTenantUpgradeLinks(linker)
 	h.usageOutbox = q
 	h.requestTelemetry = makeTestRecorder()
 	request := func() *httptest.ResponseRecorder {
@@ -60,8 +71,12 @@ func TestTenantRequestBudgetRejectsBeforeWakeWithoutBilling(t *testing.T) {
 		t.Fatalf("first request status=%d body=%s", w.Code, w.Body.String())
 	}
 	if w := request(); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "37" ||
-		w.Header().Get("x-faas-rate-limit-scope") != "platform-tenant" {
+		w.Header().Get("x-faas-rate-limit-scope") != "platform-tenant" ||
+		!strings.Contains(w.Body.String(), `"upgrade_url":"https://plans.example/v1/platform-tenant-upgrade?token=t"`) {
 		t.Fatalf("budget denial status=%d headers=%v body=%s", w.Code, w.Header(), w.Body.String())
+	}
+	if linker.accountID != accountID || linker.tenantID != tenantID {
+		t.Fatalf("link asked for %+v", linker)
 	}
 	budget.fail.Store(true)
 	if w := request(); w.Code != http.StatusServiceUnavailable {

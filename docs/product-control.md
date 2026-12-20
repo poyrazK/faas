@@ -108,6 +108,45 @@ gregale product usage --app exports --tenant TENANT_UUID
 gregale product explain OPERATION_UUID --app exports
 ```
 
+## Customer API keys
+
+A customer's own systems can call your product without a browser session.
+Workspace owners and admins (any role with `keys:manage` in your access
+policy) create keys in the portal or with
+`POST /v1/product-control/customer/APP/keys`:
+
+```json
+{"name": "nightly-export", "permissions": ["work:run"], "features": ["export"],
+ "expires_in_days": 90, "monthly_starts": 200}
+```
+
+- **Permissions** are any of `work:read`, `work:run` and `billing:read`, never
+  more than the creator's role holds. Each call is also cut to what that role
+  holds under your current access policy, so narrowing a role narrows its
+  keys.
+- **Features**, when listed, are the only ones the key may start; others
+  answer 403 `product_key_feature_denied`.
+- **Expiry** defaults to 90 days and may be at most 365. Rotating a key
+  (`POST …/keys/KEY_ID/rotate`) makes a replacement and leaves the old one
+  working until it expires or is revoked, so you can switch callers over.
+- **`monthly_starts`** and, for usage-priced features, **`monthly_units`** cap
+  the key's own month on top of the plan's allowance.
+
+The secret (`gpk_…`) is shown once. Callers send it as
+`Authorization: Bearer gpk_…` to the product, guidance, billing, start,
+submission lookup, work history and run routes. A key never manages the team,
+plans, billing details or other keys. An unknown, expired or revoked key, or one
+for another product, answers 401 `product_key_invalid`. A workspace holds at
+most 20 live keys.
+
+Runs record the key that started them; run details show it. You can see and
+revoke any customer's keys:
+
+```sh
+gregale product customers keys --app exports --tenant TENANT_UUID
+gregale product customers revoke-key --app exports --tenant TENANT_UUID --id KEY_UUID
+```
+
 ## 4. Close the month
 
 Usage is provisional until the UTC month ends. Then review it and finalize
@@ -184,6 +223,40 @@ gregale product statements handoff --app exports --tenant TENANT_UUID --period 2
 Use the handoff for Paddle and Lago credit notes, which those providers can't
 take as negative documents. To invoice every customer for a month in one step,
 see billing runs in the [runbook](ops/product-control.md#bill-every-customer-in-a-billing-run).
+
+## Webhooks for your own systems
+
+Your product's app webhooks can send Product Control events to your own
+systems, so they can provision a new customer, chase a failed payment or
+reconcile each run's charge. Name the events you want; a webhook with no
+`--event` doesn't receive them:
+
+```sh
+gregale webhook create --app my-product \
+  --target-url https://hooks.example.com/gregale \
+  --event product.customer.created --event product.run.finished \
+  --event product.cap_reached
+```
+
+| Event | Sent when |
+|---|---|
+| `product.customer.created` | a customer is assigned to the product |
+| `product.customer.plan_changed` | a customer's plan or catalog revision changes |
+| `product.customer.trial_converted`, `product.customer.trial_fell_back` | a trial ends on the paid plan, or falls back |
+| `product.customer.payment_method_saved`, `product.customer.payment_method_removed` | a customer saves or removes a card |
+| `product.customer.suspended`, `product.customer.unsuspended` | you suspend a customer or lift it |
+| `product.customer.overdue_blocked`, `product.customer.overdue_unblocked` | an unpaid statement blocks new work, or the block lifts |
+| `product.run.finished` | a run succeeds, fails or is cancelled; carries its feature, plan, outcome, `charge_millicents` (before waivers and credits), units for a usage feature, and the API key that started it |
+| `product.key.created`, `product.key.rotated`, `product.key.revoked` | a customer API key is created, replaced or revoked; carries its prefix and permissions, never the secret |
+| `product.statement.issued`, `product.credit.issued` | a month's statement or a credit note is recorded |
+| `product.cap_reached` | the first start in a month refused by a plan cap or a key cap |
+
+Each delivery's `data` holds IDs and small facts: the `tenant_id`, plan,
+feature, amounts with their currency, outcomes and times. It never holds your
+customers' names, emails or addresses, a key's name or a credit's reason;
+read those from the owner API. Signing, retries and deduplication work as for
+every [webhook](webhooks.md). The same events reach your account's event bus
+as source `gregale.product`, so a workflow can react to them too.
 
 ## Retries are safe
 

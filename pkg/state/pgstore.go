@@ -32,6 +32,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/cursor"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -67,6 +68,7 @@ func newPgCore(pool *pgxpool.Pool) pgCore {
 // PgStore implements Store against Postgres. It holds a connection pool and
 // is safe for concurrent use.
 type PgStore struct {
+	agentPayloads agentpayload.Keys
 	pgCore
 	trafficAppsSuffix                  string
 	trafficScopedBinding               bool
@@ -2650,8 +2652,8 @@ func (s *PgStore) CreateApp(ctx context.Context, app App) (App, error) {
 	if workloadClass == "" {
 		workloadClass = WorkloadClassHTTP
 	}
-	insertAppSQL := `insert into apps (account_id, slug, type, runtime, ram_mb, idle_timeout_s, max_concurrency, status, manifest, min_instances, egress_allowlist, public_auth_ip_allowlist, streaming_enabled, project_id, root_dir, workload_name, workload_class, start_command, node_id, warm_snapshot_enabled, warm_snapshot_min_requests, warm_snapshot_min_ms, warm_pool_size, eviction_priority, require_authn, public_auth_mode, websocket_enabled, route_metrics_enabled, overflow_node, preview_of_slug, preview_pr_number, preview_pr_state, preview_expires_at, preview_destroy_commented_at, maintenance_mode, app_protocol, cpu_millicores, visibility, retry_policy, org_id, platform_tenant_required, sandbox_template)
-		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::cidr[], $12::cidr[], $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39::jsonb, coalesce(nullif($40, '')::uuid, (select id from orgs where personal_org = true and personal_owner_account_id = $1)), $41, $42)
+	insertAppSQL := `insert into apps (account_id, slug, type, runtime, ram_mb, idle_timeout_s, max_concurrency, status, manifest, min_instances, egress_allowlist, public_auth_ip_allowlist, streaming_enabled, project_id, root_dir, workload_name, workload_class, start_command, node_id, warm_snapshot_enabled, warm_snapshot_min_requests, warm_snapshot_min_ms, warm_pool_size, eviction_priority, require_authn, public_auth_mode, websocket_enabled, route_metrics_enabled, overflow_node, preview_of_slug, preview_pr_number, preview_pr_state, preview_expires_at, preview_destroy_commented_at, maintenance_mode, app_protocol, cpu_millicores, visibility, retry_policy, org_id, platform_tenant_required, sandbox_template, preview_private)
+		 values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::cidr[], $12::cidr[], $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39::jsonb, coalesce(nullif($40, '')::uuid, (select id from orgs where personal_org = true and personal_owner_account_id = $1)), $41, $42, $43)
 		returning ` + appsSelectColumns
 	// status: pull from app.Status when non-empty (the API surfaces it on
 	// update / restore paths); fall back to 'active' on the Go zero so the
@@ -2726,7 +2728,7 @@ func (s *PgStore) CreateApp(ctx context.Context, app App) (App, error) {
 		// before reaching this path, so the floor is a
 		// last-line defence for internal callers that build an
 		// App by hand.
-		appProtocol, cpuMillicores, string(visibility), retryPolicy, nullString(app.OrgID), app.PlatformTenantRequired, app.SandboxTemplate)
+		appProtocol, cpuMillicores, string(visibility), retryPolicy, nullString(app.OrgID), app.PlatformTenantRequired, app.SandboxTemplate, app.PreviewPrivate)
 	created, err := scanApp(row)
 	if err != nil {
 		return App{}, err
@@ -2985,8 +2987,8 @@ func createAppIfUnderQuotaTx(ctx context.Context, tx pgx.Tx, app App, limits api
 	// parent's gates through this path, and dropping them left a preview of
 	// an IP-allowlisted, password-protected or egress-restricted app open.
 	// The declared-route contract is one of those gates.
-	insertAppSQL := `insert into apps (id, account_id, slug, type, runtime, ram_mb, idle_timeout_s, max_concurrency, status, manifest, min_instances, streaming_enabled, project_id, root_dir, workload_name, workload_class, start_command, node_id, warm_snapshot_enabled, warm_snapshot_min_requests, warm_snapshot_min_ms, warm_pool_size, eviction_priority, require_authn, public_auth_mode, websocket_enabled, route_metrics_enabled, overflow_node, preview_of_slug, preview_pr_number, preview_pr_state, preview_expires_at, preview_destroy_commented_at, maintenance_mode, app_protocol, cpu_millicores, visibility, retry_policy, org_id, platform_tenant_required, egress_allowlist, public_auth_ip_allowlist, public_auth_basic, require_signed, consumer_auth_mode, only_declared_routes, declared_routes, security_policy, sandbox_template, managed_kind)
-		 values (coalesce(nullif($40, '')::uuid, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37::jsonb, coalesce(nullif($38, '')::uuid, (select id from orgs where personal_org = true and personal_owner_account_id = $1)), $39, $41, $42, $43, $44, $45, $46, $47::jsonb, $48, $49, nullif($50, ''))
+	insertAppSQL := `insert into apps (id, account_id, slug, type, runtime, ram_mb, idle_timeout_s, max_concurrency, status, manifest, min_instances, streaming_enabled, project_id, root_dir, workload_name, workload_class, start_command, node_id, warm_snapshot_enabled, warm_snapshot_min_requests, warm_snapshot_min_ms, warm_pool_size, eviction_priority, require_authn, public_auth_mode, websocket_enabled, route_metrics_enabled, overflow_node, preview_of_slug, preview_pr_number, preview_pr_state, preview_expires_at, preview_destroy_commented_at, maintenance_mode, app_protocol, cpu_millicores, visibility, retry_policy, org_id, platform_tenant_required, egress_allowlist, public_auth_ip_allowlist, public_auth_basic, require_signed, consumer_auth_mode, only_declared_routes, declared_routes, security_policy, sandbox_template, managed_kind, preview_private)
+		 values (coalesce(nullif($40, '')::uuid, gen_random_uuid()), $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37::jsonb, coalesce(nullif($38, '')::uuid, (select id from orgs where personal_org = true and personal_owner_account_id = $1)), $39, $41, $42, $43, $44, $45, $46, $47::jsonb, $48, $49, nullif($50, ''), $51)
 		returning ` + appsSelectColumns
 	declaredRoutes, err := json.Marshal(previewDeclaredRoutes(app.DeclaredRoutes))
 	if err != nil {
@@ -3059,7 +3061,7 @@ func createAppIfUnderQuotaTx(ctx context.Context, tx pgx.Tx, app App, limits api
 		appProtocol, cpuMillicores, string(visibility), retryPolicy, nullString(app.OrgID), app.PlatformTenantRequired, app.ID,
 		cidrPrefixesToArray(app.EgressAllowlist), cidrPrefixesToArray(app.PublicAuthIPAllowlist), app.PublicAuthBasicSealed,
 		app.RequireSigned, string(consumerAuth), app.OnlyAllowDeclaredRoutes, string(declaredRoutes),
-		string(previewSecurityPolicy(app.SecurityPolicy)), app.SandboxTemplate, app.ManagedKind)
+		string(previewSecurityPolicy(app.SecurityPolicy)), app.SandboxTemplate, app.ManagedKind, app.PreviewPrivate)
 	created, err := scanApp(row)
 	if err != nil {
 		return App{}, err
@@ -3359,8 +3361,8 @@ func (s *PgStore) SetPreviewPrState(ctx context.Context, appID, prState string) 
 }
 
 // ClosePRPreview atomically starts the post-close grace period. A duplicate
-// webhook delivery leaves an already-closed preview's deadline unchanged;
-// stale or torn-down rows cannot be reopened by a delayed close event.
+// webhook delivery leaves an already-closed preview's deadline unchanged.
+// Each processed close advances the revision used to fence preview renewal.
 func (s *PgStore) ClosePRPreview(ctx context.Context, appID string, expiresAt time.Time) (App, error) {
 	var a App
 	row := s.pool.QueryRow(ctx, `
@@ -4421,11 +4423,9 @@ func (s *PgStore) UpdateApp(ctx context.Context, id string, p UpdateAppParams) (
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	if p.ExpectedServiceBindingFingerprint != "" {
-		// The mutation already holds the app row; read it inside the same
-		// transaction to check the reviewed service-binding plan.
-		var before App
-		if err := scanAppInto(&before, tx.QueryRow(ctx, `select `+appsSelectColumns+` from apps where id = $1 for update`, id)); err != nil {
-			return App{}, mapErr(err)
+		before, err := readAppForConfigUpdateTx(ctx, tx, id)
+		if err != nil {
+			return App{}, err
 		}
 		p, err = prepareServiceBindingPlanUpdate(before, p)
 		if err != nil {
@@ -5464,6 +5464,24 @@ func (s *PgStore) deleteAppPermanentlyOnce(ctx context.Context, id string) error
 	}
 	if cutoverRefs != 0 {
 		return &AppPurgeBlockedError{Reason: AppPurgeBlockedManagedPostgresBinding, Count: cutoverRefs}
+	}
+	// An unfinished restore switch re-reads its rehearsal copy's pinned
+	// request when it fences admission. Purging the copy first would fail an
+	// accepted switch with restore_switch_plan_changed, so the copy waits.
+	// Locking the copy's runs first orders this count with CreateDatabaseSwitch,
+	// which key-share locks the run it names before inserting the switch.
+	if _, err := tx.Exec(ctx, `select 1 from api_sandbox_runs where sandbox_app_id = $1 for update`, id); err != nil {
+		return fmt.Errorf("state: lock app rehearsal runs: %w", err)
+	}
+	var rehearsalRefs int64
+	if err := tx.QueryRow(ctx,
+		`select count(*) from release_database_switches s
+		   join api_sandbox_runs r on r.id = s.rehearsal_run_id
+		  where r.sandbox_app_id = $1 and s.finished_at is null`, id).Scan(&rehearsalRefs); err != nil {
+		return fmt.Errorf("state: count restore switch rehearsal references: %w", err)
+	}
+	if rehearsalRefs != 0 {
+		return &AppPurgeBlockedError{Reason: AppPurgeBlockedRestoreSwitchRehearsal, Count: rehearsalRefs}
 	}
 	var exists int
 	if err := tx.QueryRow(ctx,
@@ -7216,6 +7234,27 @@ func (s *PgStore) UpsertGithubInstallBinding(ctx context.Context, b GitHubBindin
 			return fmt.Errorf("state: mark rebound app's PR previews stale: %w", err)
 		}
 	}
+	if err := writeGitHubInstallBinding(ctx, tx, b); err != nil {
+		return err
+	}
+	// A project left without an installation by a revoke or a repository
+	// removal takes the installation its app is reconnected through, for the
+	// same repository (ADR-20261102100001).
+	if _, err := tx.Exec(ctx, `
+		update projects p set install_id = $2, updated_at = now()
+		  from apps a
+		 where a.id = $1 and a.account_id = $4 and p.id = a.project_id and p.account_id = a.account_id
+		   and p.install_id is null and lower(p.repo_full_name) = lower($3)`,
+		b.AppID, b.InstallID, b.RepoFullName, b.AccountID); err != nil {
+		return fmt.Errorf("state: restore project GitHub installation: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("state: commit GitHub bind: %w", err)
+	}
+	return nil
+}
+
+func writeGitHubInstallBinding(ctx context.Context, tx pgx.Tx, b GitHubBinding) error {
 	tag, err := tx.Exec(ctx,
 		`update apps
 		 set github_install_id = $2,
@@ -7235,20 +7274,6 @@ func (s *PgStore) UpsertGithubInstallBinding(ctx context.Context, b GitHubBindin
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
-	}
-	// A project left without an installation by a revoke or a repository
-	// removal takes the installation its app is reconnected through, for the
-	// same repository (ADR-20261102100001).
-	if _, err := tx.Exec(ctx, `
-		update projects p set install_id = $2, updated_at = now()
-		  from apps a
-		 where a.id = $1 and a.account_id = $4 and p.id = a.project_id and p.account_id = a.account_id
-		   and p.install_id is null and lower(p.repo_full_name) = lower($3)`,
-		b.AppID, b.InstallID, b.RepoFullName, b.AccountID); err != nil {
-		return fmt.Errorf("state: restore project GitHub installation: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("state: commit GitHub bind: %w", err)
 	}
 	return nil
 }
@@ -8257,20 +8282,51 @@ func (s *PgStore) CreateDeploymentWithActivity(ctx context.Context, d Deployment
 func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {
 	var created Deployment
 	var outboxID int64
-	err := retryTrafficAnalysisTimeout(ctx, func() error {
+	err := retryDeploymentSerialization(ctx, func() error {
+		return s.createDeploymentAnalysisRetried(ctx, d, activity, promotionInput, &created, &outboxID, cloneInputs...)
+	})
+	return created, outboxID, err
+}
+
+// retryDeploymentSerialization reruns a deployment insert that Postgres
+// aborted with a serialization failure: a concurrent writer (a wake, a
+// rollout, layer GC) committed rows its snapshot read. The aborted attempt
+// committed nothing and its deferred rollback freed its locks, so the rerun
+// takes a fresh snapshot with the same guards. An environment branch reset
+// deletes the branch before it publishes again, so one such failure used to
+// leave the branch gone.
+func retryDeploymentSerialization(ctx context.Context, op func() error) error {
+	for attempt := 1; ; attempt++ {
+		err := op()
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != pgerrcode.SerializationFailure || attempt == deploymentSerializationAttempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Duration(attempt) * api.TrafficPolicyMutationLockRetry):
+		}
+	}
+}
+
+// deploymentSerializationAttempts bounds retryDeploymentSerialization.
+const deploymentSerializationAttempts = 4
+
+func (s *PgStore) createDeploymentAnalysisRetried(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, created *Deployment, outboxID *int64, cloneInputs ...*projectEnvironmentCloneDeploymentInput) error {
+	return retryTrafficAnalysisTimeout(ctx, func() error {
 		var attemptActivity *OrgActivity
 		if activity != nil {
 			copied := *activity
 			attemptActivity = &copied
 		}
 		var err error
-		created, outboxID, err = s.createDeploymentOnce(ctx, d, attemptActivity, promotionInput, cloneInputs...)
+		*created, *outboxID, err = s.createDeploymentOnce(ctx, d, attemptActivity, promotionInput, cloneInputs...)
 		if err == nil && activity != nil {
 			*activity = *attemptActivity
 		}
 		return err
 	})
-	return created, outboxID, err
 }
 
 func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {
@@ -8414,6 +8470,19 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 		}
 		if err := checkReleaseReview(*d.ExpectedReview, review); err != nil {
 			return Deployment{}, 0, err
+		}
+		if review.LatestDeploymentID != "" && d.firstGitProductionStage() {
+			app, err := appByIDDB(ctx, tx, d.AppID)
+			if err != nil {
+				return Deployment{}, 0, err
+			}
+			previous, err := pgFirstGitActivationDeployment(ctx, tx, review.LatestDeploymentID)
+			if err != nil {
+				return Deployment{}, 0, err
+			}
+			if !CanRestageFirstGitProduction(app, previous) {
+				return Deployment{}, 0, ErrReleaseReviewChanged
+			}
 		}
 		if d.RebuildSource() != nil {
 			policy, err := readDeploymentCheckPolicy(ctx, tx, d.AppID)
@@ -8713,6 +8782,11 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 	}
 	if d.submissionAttemptID != "" {
 		if _, err := attachDeploymentSubmission(ctx, tx, created.AppID, d.submissionAttemptID, created.ID); err != nil {
+			return Deployment{}, 0, err
+		}
+	}
+	if reviewedPreview, ok := ctx.Value(reviewedPRPreviewKey{}).(reviewedPRPreview); ok {
+		if err := acceptReviewedPRPreviewTx(ctx, tx, d, reviewedPreview); err != nil {
 			return Deployment{}, 0, err
 		}
 	}
@@ -9515,7 +9589,13 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 		return Deployment{}, fmt.Errorf("state: update deployment traffic %d: %w", newPercent, ErrInvalidTrafficPercent)
 	}
 
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	var tx pgx.Tx
+	var err error
+	if target, ok := ctx.Value(firstGitActivationKey{}).(FirstGitActivationTarget); ok {
+		tx, err = s.beginAccountAppTrafficMutation(ctx, target.AccountID, target.AppID)
+	} else {
+		tx, err = s.pool.BeginTx(ctx, pgx.TxOptions{})
+	}
 	if err != nil {
 		return Deployment{}, fmt.Errorf("state: begin update traffic tx: %w", err)
 	}
@@ -9621,6 +9701,14 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 			return Deployment{}, ErrNotFound
 		}
 		return Deployment{}, fmt.Errorf("state: lock deployment %s: %w", id, err)
+	}
+
+	var firstActivation FirstGitActivation
+	if target, ok := ctx.Value(firstGitActivationKey{}).(FirstGitActivationTarget); ok {
+		firstActivation, err = pgAcceptFirstGitActivation(ctx, tx, target)
+		if err != nil {
+			return Deployment{}, err
+		}
 	}
 
 	// (2) Confirm the target row is 'live'. A superseded/failed row
@@ -9897,6 +9985,12 @@ func (s *PgStore) updateDeploymentTraffic(ctx context.Context, id string, newPer
 			return Deployment{}, ErrReleaseReviewChanged
 		}
 		if err := stampComparisonCanary(ctx, tx, *promotionReceipt, canaryLeaseExpiresAt); err != nil {
+			return Deployment{}, err
+		}
+	}
+
+	if firstActivation.Status != "" {
+		if err := pgWriteFirstGitActivation(ctx, tx, firstActivation, api.AppVisibilityPublic, 100); err != nil {
 			return Deployment{}, err
 		}
 	}
@@ -10661,81 +10755,6 @@ func (s *PgStore) ListDeploymentsForApp(ctx context.Context, appID string, limit
 			`select `+deploymentSelectColumnsWithRootfs+`
 			 from deployments where app_id = $1 order by created_at desc offset $2`,
 			appID, offset)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanDeployments(rows)
-}
-
-// ListDeploymentsForAppBefore returns one cursor page of deployments for an
-// app, newest first. A non-zero before excludes rows at or newer than the
-// cursor; this mirrors ListDeploymentsForAccount and keeps the app-scoped
-// history endpoint on the (app_id, created_at) index. limit <= 0 returns the
-// full remaining tail for parity with ListDeploymentsForApp.
-func (s *PgStore) ListDeploymentsForAppBefore(ctx context.Context, appID string, before time.Time, limit int) ([]Deployment, error) {
-	var (
-		rows pgx.Rows
-		err  error
-	)
-	if before.IsZero() {
-		if limit > 0 {
-			rows, err = s.pool.Query(ctx,
-				`select `+deploymentSelectColumnsWithRootfs+`
-				 from deployments where app_id = $1 order by created_at desc limit $2`,
-				appID, limit)
-		} else {
-			rows, err = s.pool.Query(ctx,
-				`select `+deploymentSelectColumnsWithRootfs+`
-				 from deployments where app_id = $1 order by created_at desc`, appID)
-		}
-	} else if limit > 0 {
-		rows, err = s.pool.Query(ctx,
-			`select `+deploymentSelectColumnsWithRootfs+`
-			 from deployments where app_id = $1 and created_at < $2
-			 order by created_at desc limit $3`, appID, before, limit)
-	} else {
-		rows, err = s.pool.Query(ctx,
-			`select `+deploymentSelectColumnsWithRootfs+`
-			 from deployments where app_id = $1 and created_at < $2
-			 order by created_at desc`, appID, before)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanDeployments(rows)
-}
-
-// ListDeploymentsForAccount returns every deployment whose app belongs
-// to the account, ordered DESC by created_at. Cursor pagination: pass
-// the previous response's last created_at as `before` to page
-// backwards. before.IsZero() = first page.
-//
-// LIMIT/OFFSET isn't quite right here (timestamps can collide); we
-// instead use a keyset filter `created_at < $2`. With an index on
-// (account_id, created_at desc) — added in slice 4's migration as a
-// forward-only addition so this stays cheap.
-func (s *PgStore) ListDeploymentsForAccount(ctx context.Context, accountID string, before time.Time, limit int) ([]Deployment, error) {
-	var (
-		rows pgx.Rows
-		err  error
-	)
-	if before.IsZero() {
-		rows, err = s.pool.Query(ctx,
-			`select `+deploymentSelectColumnsQualified+`
-			 from deployments d join apps a on a.id = d.app_id
-			 where a.account_id = $1 and a.status <> 'deleted'
-			 order by d.created_at desc limit $2`,
-			accountID, limit)
-	} else {
-		rows, err = s.pool.Query(ctx,
-			`select `+deploymentSelectColumnsQualified+`
-			 from deployments d join apps a on a.id = d.app_id
-			 where a.account_id = $1 and a.status <> 'deleted' and d.created_at < $2
-			 order by d.created_at desc limit $3`,
-			accountID, before, limit)
 	}
 	if err != nil {
 		return nil, err
@@ -12097,6 +12116,9 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 			 where id = $1`, id); err != nil {
 			return fmt.Errorf("state: mark stable deployment live: %w", err)
 		}
+		if err := recordDatabaseSwitchPromotionTx(ctx, tx, dep); err != nil {
+			return err
+		}
 		snap, policySnap, err := s.captureDeploymentOpenAPISnapshotTx(ctx, tx, dep)
 		if err != nil {
 			return err
@@ -12624,6 +12646,14 @@ func (s *PgStore) ClearDeployment(ctx context.Context, id, principal string) err
 	if status.IsCancelEligible() {
 		return ErrClearInFlightForbidden
 	}
+	var protected bool
+	if err := tx.QueryRow(ctx, `select exists (select 1 from app_rollback_protections
+		where deployment_id=$1 and greatest(automatic_until,manual_until,undo_until)>clock_timestamp())`, id).Scan(&protected); err != nil {
+		return err
+	}
+	if protected {
+		return ErrConflict
+	}
 	now := time.Now().UTC()
 	if _, err := tx.Exec(ctx, `
 		UPDATE deployments
@@ -12656,6 +12686,10 @@ func (s *PgStore) ClearObsoleteDeployments(ctx context.Context, appID string, ol
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	now := time.Now().UTC()
+	// Take a fresh statement snapshot after any concurrent protection writer.
+	if _, err := tx.Exec(ctx, "SELECT id FROM apps WHERE id=$1 FOR NO KEY UPDATE", appID); err != nil {
+		return 0, err
+	}
 	// Subquery "retention_id" returns the most-recent 2
 	// deployment_ids per app_id (the current + immediate previous
 	// snapshot retention). We explicitly do NOT touch them.
@@ -14718,6 +14752,15 @@ func (s *PgStore) createBuildWithIDOnce(ctx context.Context, id, deploymentID st
 	if _, err := tx.Exec(ctx, `select 1 from accounts where id=(select a.account_id from deployments d join apps a on a.id=d.app_id where d.id=$1) for no key update`, deploymentID); err != nil {
 		return Build{}, 0, err
 	}
+	if preview, ok := ctx.Value(reviewedPRPreviewKey{}).(reviewedPRPreview); ok {
+		if err := checkReviewedPRPreviewBuildTx(ctx, tx, deploymentID, preview); err != nil {
+			return Build{}, 0, err
+		}
+	}
+	access, err := applyBuildManifestAccessTx(ctx, tx, deploymentID)
+	if err != nil {
+		return Build{}, 0, err
+	}
 	tag, err := tx.Exec(ctx, `update deployments set status='building' where id=$1 and status in ('pending','building')`, deploymentID)
 	if err != nil {
 		return Build{}, 0, err
@@ -14748,6 +14791,7 @@ func (s *PgStore) createBuildWithIDOnce(ctx context.Context, id, deploymentID st
 	if err := tx.Commit(ctx); err != nil {
 		return Build{}, 0, err
 	}
+	access.report(ctx)
 	return build, outboxID, nil
 }
 
@@ -24068,7 +24112,7 @@ func (s *PgStore) UsageByMonth(ctx context.Context, accountID string, month time
 		    and minute_rows > 0
 		    and $2 >= (select tracked_from from tracking)
 		 union all
-		 select account_id, coalesce(app_id, job_id, account_id) as app_id,
+		 select account_id, coalesce(app_id, job_id, sandbox_id, account_id) as app_id,
 		        $2::timestamptz as month,
 		        sum(mb_seconds)::bigint     as mb_seconds,
 		        sum(cpu_usec)::bigint       as cpu_usec,
@@ -24082,7 +24126,7 @@ func (s *PgStore) UsageByMonth(ctx context.Context, accountID string, month time
 		    and minute >= $2
 		    and minute <  $3
 		    and $2 < coalesce((select tracked_from from tracking), 'infinity'::timestamptz)
-		  group by account_id, coalesce(app_id, job_id, account_id)
+		  group by account_id, coalesce(app_id, job_id, sandbox_id, account_id)
 		  order by app_id`,
 		accountID, monthStart, monthEnd)
 	if err != nil {
@@ -24987,7 +25031,7 @@ func (s *PgStore) CurrentMonthOverageCents(ctx context.Context, accountID string
 // per-hour egress dashboards feed off this without a re-roll.
 func (s *PgStore) UsageByHour(ctx context.Context, accountID string, start, end time.Time) ([]Usage, error) {
 	rows, err := s.pool.Query(ctx,
-		`select account_id, coalesce(app_id, job_id, account_id) as app_id,
+		`select account_id, coalesce(app_id, job_id, sandbox_id, account_id) as app_id,
 		        date_trunc('hour', minute AT TIME ZONE 'UTC') as hour,
 		        sum(mb_seconds)::bigint      as mb_seconds,
 		        sum(cpu_usec)::bigint        as cpu_usec,
@@ -24998,8 +25042,8 @@ func (s *PgStore) UsageByHour(ctx context.Context, accountID string, start, end 
 		        sum(cold_boot_count)::bigint as cold_boot_count
 		 from usage_minutes
 		 where account_id = $1 and minute >= $2 and minute < $3
-		 group by account_id, coalesce(app_id, job_id, account_id), hour
-		 order by coalesce(app_id, job_id, account_id)`,
+		 group by account_id, coalesce(app_id, job_id, sandbox_id, account_id), hour
+		 order by coalesce(app_id, job_id, sandbox_id, account_id)`,
 		accountID, start.UTC(), end.UTC())
 	if err != nil {
 		return nil, err
@@ -27887,7 +27931,8 @@ func scanAppInto(a *App, row pgx.Row) error {
 		&onlyAllowDeclaredRoutes, &declaredRoutesBytes, &visibility,
 		&a.RetryPolicyJSON, &securityPolicy, &orgID,
 		&a.RequestRateLimitRPS, &a.RequestRateLimitBurst, &egressPorts,
-		&a.PlatformTenantRequired, &a.EgressAllowlistRevision, &a.SandboxTemplate, &a.RouteOfAppID, &a.ManagedKind); err != nil {
+		&a.PlatformTenantRequired, &a.EgressAllowlistRevision, &a.SandboxTemplate, &a.RouteOfAppID, &a.ManagedKind, &a.PreviewPrivate,
+		&a.PreviewCloseRevision); err != nil {
 		return mapErr(err)
 	}
 	a.EgressPorts = egressPortsFromDB(egressPorts)
@@ -28095,7 +28140,8 @@ const appsSelectColumns = `
 	-- ADR-20261121170000 amendment 6: a route split's route app.
 	coalesce(route_of_app_id::text, ''),
 	-- ADR-20261206194000: an app created for Gregale Auth.
-	coalesce(managed_kind, '')`
+	coalesce(managed_kind, ''),
+	preview_private, preview_close_revision`
 
 // Compile-time anchor: the const is interpolated only inside SQL raw-string
 // literals (the 9 SELECT/RETURNING sites), which golangci-lint's `unused`
@@ -30546,20 +30592,20 @@ func (s *PgStore) UsageByAccount(ctx context.Context, accountID string, since ti
 	var err error
 	if since.IsZero() {
 		rows, err = s.pool.Query(ctx,
-			`select account_id, coalesce(app_id, job_id, account_id) as app_id, date_trunc('month', minute AT TIME ZONE 'UTC') as month,
+			`select account_id, coalesce(app_id, job_id, sandbox_id, account_id) as app_id, date_trunc('month', minute AT TIME ZONE 'UTC') as month,
 			        sum(mb_seconds)::bigint, sum(requests)::bigint
 			 from usage_minutes
 			 where account_id = $1
-			 group by account_id, coalesce(app_id, job_id, account_id), month
-			 order by coalesce(app_id, job_id, account_id), month`, accountID)
+			 group by account_id, coalesce(app_id, job_id, sandbox_id, account_id), month
+			 order by coalesce(app_id, job_id, sandbox_id, account_id), month`, accountID)
 	} else {
 		rows, err = s.pool.Query(ctx,
-			`select account_id, coalesce(app_id, job_id, account_id) as app_id, date_trunc('month', minute AT TIME ZONE 'UTC') as month,
+			`select account_id, coalesce(app_id, job_id, sandbox_id, account_id) as app_id, date_trunc('month', minute AT TIME ZONE 'UTC') as month,
 			        sum(mb_seconds)::bigint, sum(requests)::bigint
 			 from usage_minutes
 			 where account_id = $1 and minute >= $2
-			 group by account_id, coalesce(app_id, job_id, account_id), month
-			 order by coalesce(app_id, job_id, account_id), month`, accountID, since.UTC())
+			 group by account_id, coalesce(app_id, job_id, sandbox_id, account_id), month
+			 order by coalesce(app_id, job_id, sandbox_id, account_id), month`, accountID, since.UTC())
 	}
 	if err != nil {
 		return nil, err
@@ -34851,7 +34897,7 @@ func (s *PgStore) ListDistinctUpstreamHostHashes(ctx context.Context) ([]DataUps
 func scanConsumerKeyRow(row pgx.Row) (ConsumerKey, error) {
 	var k ConsumerKey
 	var scopes []string
-	var consumerID *string
+	var consumerID, memberID *string
 	var expiresAt, lastUsedAt, revokedAt *time.Time
 	if err := row.Scan(
 		&k.ID,
@@ -34867,11 +34913,15 @@ func scanConsumerKeyRow(row pgx.Row) (ConsumerKey, error) {
 		&lastUsedAt,
 		&revokedAt,
 		&k.EnvironmentID,
+		&memberID,
 	); err != nil {
 		return ConsumerKey{}, err
 	}
 	if consumerID != nil {
 		k.ConsumerID = *consumerID
+	}
+	if memberID != nil {
+		k.MemberID = *memberID
 	}
 	k.Scopes = scopes
 	k.ExpiresAt = expiresAt
@@ -34883,7 +34933,11 @@ func scanConsumerKeyRow(row pgx.Row) (ConsumerKey, error) {
 // consumerKeySelectCols is the column list every read uses. Keeping
 // the order stable means scanConsumerKeyRow above is the single scan
 // helper, not five copies.
-const consumerKeySelectCols = `id, account_id, app_id, consumer_id, name, prefix, hashed_secret, scopes, created_at, expires_at, last_used_at, revoked_at, coalesce(environment_id::text, '')`
+// The last column is the member the key's usage is attributed to
+// (ADR-20261209184216 §3): its own member, or for a member-less key the
+// consumer's owner member when the consumer has a team row.
+const consumerKeySelectCols = `id, account_id, app_id, consumer_id, name, prefix, hashed_secret, scopes, created_at, expires_at, last_used_at, revoked_at, coalesce(environment_id::text, ''),
+	coalesce(consumer_keys.member_id, (select m.id from api_consumer_members m where m.consumer_id = consumer_keys.consumer_id and m.role = 'owner'))::text`
 
 func (s *PgStore) CreateConsumerKey(ctx context.Context, accountID, appID, name, prefix string, hash []byte, scopes []string, expiresAt *time.Time) (ConsumerKey, error) {
 	if accountID == "" || appID == "" {

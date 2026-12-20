@@ -59,9 +59,8 @@ func TestFlagsFreePlan(t *testing.T) {
 		tg.ok(t, time.Minute, "flag", "rollout", "set", "checkout", "50", "--project", project)
 		tg.ok(t, time.Minute, "flag", "create", "journey-plan", "--project", project)
 		tg.ok(t, time.Minute, "flag", "rule", "create", "journey-plan", "--id", "pro", "--attr", "plan=pro", "--project", project)
-		// Free has no platform customers (the platform-tenants API is not on
-		// Free), so a rule never matches there: inspect explains the decision
-		// from the current configuration as customer_missing.
+		// Without a customer id, inspect explains the decision from the
+		// current configuration as customer_missing.
 		res := tg.ok(t, time.Minute, "flag", "inspect", "--project", project, "--key", "journey-plan", "--attr", "plan=pro")
 		if doc := object(t, res.stdout); num(doc, "config_version") < 1 || str(doc, "reason") != "customer_missing" {
 			t.Fatalf("inspect on Free: %s", compact(doc))
@@ -81,6 +80,29 @@ func TestFlagsFreePlan(t *testing.T) {
 	}) {
 		return
 	}
+
+	// Free registers flag customers within its lifetime caps (10 tenants,
+	// 10 keys, 50 consumers; ADR-20261210122852 amendment 3). The tenant's
+	// fixed external ref makes reruns reuse one tenant; each run adds one
+	// consumer and one key on its own app, which go with the app.
+	s.check("register_customer", func(t *testing.T) {
+		tenant := str(object(t, tg.ok(t, time.Minute, "api", "tenant", "add", "--external-ref", "e2ej-flags-free-customer", "--name", "E2E flags Free customer").stdout), "id")
+		consumer := str(object(t, tg.ok(t, time.Minute, "api", "consumer", "create", web, "--external-ref", "e2ej-flags-free-customer", "--name", "E2E flags Free customer").stdout), "id")
+		if tenant == "" || consumer == "" {
+			t.Fatalf("register on Free: tenant %q consumer %q", tenant, consumer)
+		}
+		tg.ok(t, time.Minute, "api", "tenant", "consumer", "link", "--id", tenant, "--consumer-id", consumer)
+		out := tg.ok(t, time.Minute, "api", "consumer", "key", "create", web, consumer, "--name", tg.slug("flags-free-key"), "--scopes", "read")
+		key := consumerKeyRe.FindString(string(out.stdout))
+		if key == "" {
+			t.Fatal("consumer key create on Free printed no ck_ key")
+		}
+		tg.addSensitive(key)
+		res := tg.ok(t, time.Minute, "flag", "inspect", "--project", project, "--key", "checkout", "--customer-id", tenant)
+		if doc := object(t, res.stdout); str(doc, "reason") == "customer_missing" || str(doc, "reason") == "" {
+			t.Fatalf("inspect for a registered Free customer: %s", compact(doc))
+		}
+	})
 
 	s.check("edge_routing", func(t *testing.T) {
 		tg.ok(t, time.Minute, "flag", "edge", "set", "checkout", "--path", "/page", "--variant", "new", "--rewrite", "/page-b", "--project", project)

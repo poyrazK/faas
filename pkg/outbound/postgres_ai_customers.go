@@ -79,10 +79,11 @@ func queueAICustomerUsageRollups(batch *pgx.Batch, integrationID, accountID uuid
 		        updated_at = now()
 		    RETURNING usage.usage_date, usage.input_tokens + usage.output_tokens AS tokens, usage.cost_millicents AS cost),
 		limits AS (
-		    SELECT COALESCE(own.daily_token_limit, integration.ai_customer_daily_token_limit) AS tokens,
-		           COALESCE(own.daily_cost_limit_millicents, integration.ai_customer_daily_cost_limit_millicents) AS cost
+		    SELECT COALESCE(own.daily_token_limit, tenant_plan.tokens, integration.ai_customer_daily_token_limit) AS tokens,
+		           COALESCE(own.daily_cost_limit_millicents, tenant_plan.cost, integration.ai_customer_daily_cost_limit_millicents) AS cost
 		      FROM outbound_integrations integration
-		      LEFT JOIN outbound_ai_customer_limits own ON own.integration_id = integration.id AND own.platform_tenant_id = $2
+		      LEFT JOIN outbound_ai_customer_limits own ON own.integration_id = integration.id AND own.platform_tenant_id = $2`+
+		aiCustomerPlanLimitsJoin("$2")+`
 		     WHERE integration.id = $1)
 		INSERT INTO outbound_ai_customer_limit_events (integration_id, platform_tenant_id, usage_date, limit_kind, event, percent)
 		SELECT $1, $2, day.usage_date, crossed.kind, 'threshold', least(crossed.used * 100 / crossed.lim, 1000000)::int

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -68,5 +70,31 @@ func TestWorkflowEnqueueRecoversDeploymentWithoutOverwritingSource(t *testing.T)
 	saved, err := m.DeploymentByID(ctx, dep)
 	if err != nil || saved.SourceSHA256 != "original-checksum" {
 		t.Fatal("immutable input changed")
+	}
+}
+
+func TestFirstGitSourceOperationBuildID(t *testing.T) {
+	attempt, err := uuid.NewV7()
+	if err != nil {
+		t.Fatal(err)
+	}
+	appID := uuid.NewString()
+	operation := "first-git-preview-" + strings.ReplaceAll(attempt.String(), "-", "")
+	deploymentID, buildID := OperationIDs(operation, appID)
+	if id := uuid.MustParse(buildID); id.Version() != 7 || id.Time() != attempt.Time() {
+		t.Fatalf("build ID %s did not retain the reviewed timestamp", buildID)
+	}
+	if repeatedDeployment, repeatedBuild := OperationIDs(operation, appID); repeatedDeployment != deploymentID || repeatedBuild != buildID {
+		t.Fatal("resume changed the deployment or build ID")
+	}
+	if _, productionBuild := OperationIDs(strings.Replace(operation, "preview", "production", 1), appID); productionBuild == buildID {
+		t.Fatal("preview and production share a source key")
+	}
+	legacy := "first-git-preview-1234567890ab4cde8f0123456789abcd"
+	_, legacyBuild := OperationIDs(legacy, appID)
+	ns := uuid.NewSHA1(uuid.NameSpaceURL, []byte("gregale.dev/project-migration/v1"))
+	want := uuid.NewSHA1(ns, []byte(legacy+"\x00"+appID+"\x00build"))
+	if legacyBuild != want.String() {
+		t.Fatalf("legacy source identity changed: %s, want %s", legacyBuild, want)
 	}
 }

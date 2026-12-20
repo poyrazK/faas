@@ -334,6 +334,7 @@ sql:
       - "pkg/state/agent_connection_queries.sql"
       - "pkg/state/ai_budget_alert_queries.sql"
       - "pkg/state/github_connection_queries.sql"
+      - "pkg/state/first_git_production_verification_queries.sql"
       - "pkg/state/github_push_release_queries.sql"
       - "pkg/state/audit_anchor_queries.sql"
       - "pkg/state/audit_outbox_delivery_queries.sql"
@@ -419,6 +420,8 @@ sql:
       - "pkg/state/issue_frequency_alert_queries.sql"
       - "pkg/state/issue_lifecycle_alert_queries.sql"
       - "pkg/state/customer_360_queries.sql"
+      - "pkg/state/customer_margin_queries.sql"
+      - "pkg/state/flag_tenant_plan_queries.sql"
       - "pkg/state/outbound_ai_customer_queries.sql"
       - "pkg/state/auth_customer_queries.sql"
       - "pkg/state/customer_users_queries.sql"
@@ -502,6 +505,7 @@ sql:
       - "pkg/state/product_billing_queries.sql"
       - "pkg/state/product_control_queries.sql"
       - "pkg/state/product_credit_note_queries.sql"
+      - "pkg/state/product_customer_key_queries.sql"
       - "pkg/state/product_help_queries.sql"
       - "pkg/state/product_notification_queries.sql"
       - "pkg/state/product_onboarding_queries.sql"
@@ -593,6 +597,9 @@ sql:
       - "pkg/state/node_cache_retention_queries.sql"
       - "pkg/state/flag_experiment_queries.sql"
       - "pkg/state/analytics_queries.sql"
+      - "pkg/state/analytics_path_queries.sql"
+      - "pkg/state/analytics_dashboard_queries.sql"
+      - "pkg/state/funnel_release_review_queries.sql"
       - "pkg/state/analytics_source_queries.sql"
       - "pkg/state/analytics_cohort_queries.sql"
       - "pkg/state/analytics_archive_queries.sql"
@@ -932,3 +939,49 @@ sql:
             go_type: string
           - column: data_api_shared_budgets.app_id
             go_type: string
+
+  - engine: postgresql
+    queries: pkg/s3replication/backfill_queries.sql
+    schema: schema.sql
+    gen:
+      go:
+        package: backfilldb
+        out: pkg/s3replication/backfilldb
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true
+  - engine: postgresql
+    queries: pkg/s3replication/qualification_queries.sql
+    schema: schema.sql
+    gen:
+      go:
+        package: qualificationdb
+        out: pkg/s3replication/qualificationdb
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true
+
+  - engine: postgresql
+    queries: pkg/s3replication/metrics_queries.sql
+    schema: schema.sql
+    gen:
+      go:
+        package: metricsdb
+        out: pkg/s3replication/metricsdb
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true
+
+  - engine: postgresql
+    queries:
+      - pkg/s3replication/work_queries.sql
+      - pkg/s3replication/audit_queries.sql
+      - pkg/s3replication/repair_queries.sql
+    schema: schema.sql
+    gen:
+      go:
+        package: workdb
+        out: pkg/s3replication/workdb
+        sql_package: pgx/v5
+        emit_methods_with_db_argument: true
+        omit_unused_structs: true

@@ -9,11 +9,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const apiConsumerIdentityCols = `id::text, account_id::text, app_id::text, consumer_id::text, issuer, subject, email, created_at, updated_at`
+const apiConsumerIdentityCols = `id::text, account_id::text, app_id::text, consumer_id::text, issuer, subject, email, email_verified, created_at, updated_at`
 
 func scanAPIConsumerIdentity(row pgx.Row) (APIConsumerIdentity, error) {
 	var id APIConsumerIdentity
-	err := row.Scan(&id.ID, &id.AccountID, &id.AppID, &id.ConsumerID, &id.Issuer, &id.Subject, &id.Email, &id.CreatedAt, &id.UpdatedAt)
+	err := row.Scan(&id.ID, &id.AccountID, &id.AppID, &id.ConsumerID, &id.Issuer, &id.Subject, &id.Email, &id.EmailVerified, &id.CreatedAt, &id.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return APIConsumerIdentity{}, ErrNotFound
 	}
@@ -60,6 +60,9 @@ func (s *PgStore) EnrollAPIConsumerIdentity(ctx context.Context, in APIConsumerE
 		if err != nil {
 			return APIConsumerIdentity{}, APIConsumer{}, false, fmt.Errorf("get enrolled consumer: %w", err)
 		}
+		if id, err = refreshAPIConsumerIdentityEmail(ctx, tx, id, in.Email, in.EmailVerified); err != nil {
+			return APIConsumerIdentity{}, APIConsumer{}, false, err
+		}
 		return id, c, false, tx.Commit(ctx)
 	}
 	if !errors.Is(err, ErrNotFound) {
@@ -103,8 +106,10 @@ func (s *PgStore) EnrollAPIConsumerIdentity(ctx context.Context, in APIConsumerE
 			return APIConsumerIdentity{}, APIConsumer{}, false, fmt.Errorf("assign enrolled consumer plan: %w", err)
 		}
 	}
-	id, err = scanAPIConsumerIdentity(tx.QueryRow(ctx, `insert into api_consumer_identities (account_id, app_id, consumer_id, issuer, subject, email)
-		values ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6) returning `+apiConsumerIdentityCols, in.AccountID, in.AppID, c.ID, in.Issuer, in.Subject, in.Email))
+	id, err = scanAPIConsumerIdentity(tx.QueryRow(ctx, `insert into api_consumer_identities
+		(account_id, app_id, consumer_id, issuer, subject, email, email_verified)
+		values ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7 and $6 <> '') returning `+apiConsumerIdentityCols,
+		in.AccountID, in.AppID, c.ID, in.Issuer, in.Subject, in.Email, in.EmailVerified))
 	if err != nil {
 		return APIConsumerIdentity{}, APIConsumer{}, false, fmt.Errorf("create consumer identity: %w", err)
 	}
@@ -133,5 +138,29 @@ func (s *PgStore) enrolledAPIConsumer(ctx context.Context, in APIConsumerEnrollm
 	if err != nil {
 		return APIConsumerIdentity{}, APIConsumer{}, false, fmt.Errorf("get enrolled consumer: %w", err)
 	}
+	if id, err = refreshAPIConsumerIdentityEmail(ctx, s.pool, id, in.Email, in.EmailVerified); err != nil {
+		return APIConsumerIdentity{}, APIConsumer{}, false, err
+	}
 	return id, c, true, nil
+}
+
+// apiConsumerIdentityQueryRower is a pool or a transaction.
+type apiConsumerIdentityQueryRower interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// refreshAPIConsumerIdentityEmail stores a newly verified email on id; it
+// writes nothing when the sign-in changes nothing.
+func refreshAPIConsumerIdentityEmail(ctx context.Context, q apiConsumerIdentityQueryRower, id APIConsumerIdentity, email string,
+	verified bool) (APIConsumerIdentity, error) {
+	email, changed := apiConsumerIdentityEmailUpdate(id, email, verified)
+	if !changed {
+		return id, nil
+	}
+	out, err := scanAPIConsumerIdentity(q.QueryRow(ctx, `update api_consumer_identities set email = $2, email_verified = true,
+		updated_at = now() where id = $1::uuid returning `+apiConsumerIdentityCols, id.ID, email))
+	if err != nil {
+		return APIConsumerIdentity{}, fmt.Errorf("refresh consumer identity email: %w", err)
+	}
+	return out, nil
 }

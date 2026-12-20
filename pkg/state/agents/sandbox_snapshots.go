@@ -114,6 +114,21 @@ func (s *Store) ReserveSandboxSnapshot(ctx context.Context, r SnapshotReservatio
 		if cancelled {
 			return ErrSnapshotUnavailable
 		}
+		// A job archive uses a v5 snapshot ID. Enforce the remaining
+		// pipeline allowance on the storage grant, before any upload.
+		if id.Version() == 5 {
+			cap, err := s.q.SandboxPipelineArchiveAllowance(ctx, tx, sqlc.SandboxPipelineArchiveAllowanceParams{
+				AccountID: r.AccountID, SandboxID: r.SandboxID, SnapshotID: id.String(),
+			})
+			if err == nil {
+				if cap.Consumed >= cap.Allowance {
+					return &LimitError{Limit: "SandboxPipelineArtifactBytes", Max: int(cap.Allowance), Observed: int(cap.Consumed)}
+				}
+				r.MaxBytes = min(r.MaxBytes, cap.Allowance-cap.Consumed)
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("check pipeline archive limit: %w", err)
+			}
+		}
 		// Workspaces and browser profiles share the quota.
 		used, err := s.storedBytes(ctx, tx, r.AccountID)
 		if err != nil {

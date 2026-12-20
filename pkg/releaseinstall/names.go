@@ -62,6 +62,10 @@ var supportBinaryNames = []string{
 	// digest list without an attestation (ADR-20261029155852).
 	"sigstore-trusted-root.json",
 	"base-provenance-legacy.txt",
+	// sandbox-sdk.tar carries the sandbox SDK package files apid serves to
+	// beta accounts (ADR-20261027090013 §12, amendment 2026-12-17); releases
+	// whose SDK pack failed simply lack it.
+	"sandbox-sdk.tar",
 }
 
 // legacyUnhashedSupportBinaryNames contains support files that appeared in

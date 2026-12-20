@@ -1448,11 +1448,16 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if err != nil {
 			return err
 		}
+		if cfg.IPv6 && !mgr.TenantIPv6() {
+			log.Warn("vmmd: FAAS_AGENT_EGRESS_IPV6=1 without tenant IPv6 on this node; sessions through the agent gateway stay IPv4",
+				"event", "agent_egress_ipv6_unavailable")
+			cfg.IPv6 = false
+		}
 		if err := mgr.SetAgentEgress(cfg); err != nil {
 			return fmt.Errorf("vmmd: %w", err)
 		}
 		log.Info("vmmd: sandbox sessions leave through the agent egress gateway", "iface", cfg.Iface, "slice", cfg.Slice.String(),
-			"proxy", cfg.Proxy != nil)
+			"proxy", cfg.Proxy != nil, "ipv6", cfg.IPv6)
 		go mgr.RunAgentEgressRenewal(ctx)
 	}
 	// ADR-477: journal survivors remain quarantined. The legacy name reaper

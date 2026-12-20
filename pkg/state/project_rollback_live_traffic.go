@@ -17,6 +17,20 @@ type ProjectRollbackLiveTrafficPolicy struct {
 	Routes   []api.RouteMonitorRoute `json:"routes"`
 }
 
+// RollbackTrafficPolicy excludes latency-only budgets and pooled pre-cutover samples.
+func RollbackTrafficPolicy(monitor api.RouteMonitorConfig) ProjectRollbackLiveTrafficPolicy {
+	policy := ProjectRollbackLiveTrafficPolicy{Revision: monitor.Revision}
+	if monitor.Enabled {
+		for _, route := range routemonitor.CloneRoutes(monitor.Routes) {
+			if route.Max5xxRateBPS != nil {
+				route.MaxP95MS = 0
+				policy.Routes = append(policy.Routes, route)
+			}
+		}
+	}
+	return policy
+}
+
 type ProjectRollbackLiveTrafficStore interface {
 	GetRouteMonitor(context.Context, string, string) (api.RouteMonitorConfig, error)
 	ProjectRollbackLiveTrafficReport(context.Context, string, api.ProjectRollbackStep, ProjectRollbackLiveTrafficPolicy) (api.RouteMonitorReport, error)
@@ -43,21 +57,36 @@ func (s *PgStore) ProjectRollbackLiveTrafficReport(ctx context.Context, operatio
 	if err != nil {
 		return report, mapErr(err)
 	}
-	owner, err := pgRouteMonitorOwner(ctx, tx, account, step.AppID, false)
-	if err != nil {
-		return report, err
-	}
-	now, err := sqlc.New().RouteHealthClock(ctx, tx)
-	if err != nil {
-		return report, err
-	}
-	report = routemonitor.NewReport(api.RouteMonitorConfig{
-		AppID: step.AppID, Enabled: true, Revision: policy.Revision, Routes: policy.Routes,
-	}, now.Time)
 	if step.LiveTraffic.ObserveAfter != nil && step.LiveTraffic.ObserveAfter.After(anchor) {
 		anchor = *step.LiveTraffic.ObserveAfter
 	}
-	report.DeploymentID, report.ObservationAnchor = step.TargetID, &anchor
+	report, err = rollbackTrafficReportTx(ctx, tx, account, step.AppID, step.TargetID, anchor, policy)
+	if err != nil {
+		return report, err
+	}
+	return report, tx.Commit(ctx)
+}
+
+func rollbackTrafficReportTx(ctx context.Context, tx pgx.Tx, account, app, target string, anchor time.Time, policy ProjectRollbackLiveTrafficPolicy) (api.RouteMonitorReport, error) {
+	report, _, err := rollbackTrafficReportsTx(ctx, tx, account, app, target, "", anchor, policy)
+	return report, err
+}
+
+func rollbackTrafficReportsTx(ctx context.Context, tx pgx.Tx, account, app, target, predecessor string, anchor time.Time, policy ProjectRollbackLiveTrafficPolicy) (api.RouteMonitorReport, []api.RouteHealthFinding, error) {
+	var report api.RouteMonitorReport
+	var comparisons []api.RouteHealthFinding
+	owner, err := pgRouteMonitorOwner(ctx, tx, account, app, false)
+	if err != nil {
+		return report, nil, err
+	}
+	now, err := sqlc.New().RouteHealthClock(ctx, tx)
+	if err != nil {
+		return report, nil, err
+	}
+	report = routemonitor.NewReport(api.RouteMonitorConfig{
+		AppID: app, Enabled: true, Revision: policy.Revision, Routes: policy.Routes,
+	}, now.Time)
+	report.DeploymentID, report.ObservationAnchor = target, &anchor
 	unavailable := ""
 	switch {
 	case !owner.Account.Plan.DebugTelemetryEnabled():
@@ -67,14 +96,17 @@ func (s *PgStore) ProjectRollbackLiveTrafficReport(ctx context.Context, operatio
 	case !routehealth.Windows(now.Time)[0].Start.Before(anchor):
 		lost, err := pgRouteTelemetryLost(ctx, tx, now.Time)
 		if err != nil {
-			return report, err
+			return report, nil, err
 		}
 		if lost {
 			unavailable = routeMonitorTelemetryUnavailable
-		} else if err := pgReadRouteMonitorObservations(ctx, tx, account, &report); err != nil {
-			return report, err
+		} else {
+			comparisons, err = pgReadRouteMonitorTraffic(ctx, tx, account, &report, predecessor)
+			if err != nil {
+				return report, nil, err
+			}
 		}
 	}
 	routemonitor.Evaluate(&report, unavailable)
-	return report, tx.Commit(ctx)
+	return report, comparisons, nil
 }

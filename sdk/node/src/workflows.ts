@@ -8,6 +8,7 @@
 // must therefore be deterministic and must not await I/O.
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { runSandboxJob, type WorkflowSandboxJobOptions, type WorkflowSandboxJobResult } from './workflow-sandbox.js';
 
 export const WORKFLOW_CODE_PROTOCOL = 'gregale.workflow.code/v1';
 
@@ -51,6 +52,8 @@ export interface WorkflowContext {
   readonly invocation: number;
   /** Runs `fn` once (at least once on failure) and records its JSON result. */
   step<T>(name: string, fn: (context: StepContext) => T | Promise<T>, options?: StepOptions): Promise<T>;
+  /** Submit a sandbox job once per step, park for completion, and verify the receipt. */
+  sandboxJob(name: string, options: WorkflowSandboxJobOptions): Promise<WorkflowSandboxJobResult>;
   /** Parks the run; its app may scale to zero meanwhile. */
   sleep(name: string, duration: Duration): Promise<void>;
   /**
@@ -241,6 +244,10 @@ class Invocation implements WorkflowContext {
       }
     })());
     return suspended<T>();
+  }
+
+  sandboxJob(name: string, options: WorkflowSandboxJobOptions): Promise<WorkflowSandboxJobResult> {
+    return runSandboxJob(this, name, options);
   }
 
   sleep(name: string, duration: Duration): Promise<void> {
@@ -531,3 +538,11 @@ export async function runWorkflowLocally<I, O>(definition: WorkflowDefinition<I,
   }
   return { status: 'failed', error: `workflow did not finish within ${limit} invocations`, journal, invocations: limit };
 }
+
+// The durable agent loop (ADR-20261211080000) builds on the primitives above.
+export * from './workflow-agents.js';
+export * from './workflow-desktop.js';
+export { runSandboxJob, type WorkflowSandboxJobOptions, type WorkflowSandboxJobResult,
+  type SandboxOutput, type SandboxOutputOptions } from './workflow-sandbox.js';
+export * from './workflow-workspace.js';
+export * from './workflow-sessions.js';

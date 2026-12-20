@@ -171,6 +171,10 @@ func (s *server) undoProjectRollback(w http.ResponseWriter, r *http.Request, acc
 		}
 	}
 	if source.UndoOperationID == "" {
+		if problem := s.projectRollbackHoldProblem(r.Context(), plan, "undoing a project rollback"); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
 		initializeProjectRollback(&plan)
 	}
 	undo, err := undoStore.CreateProjectRollbackUndo(r.Context(), acct.ID, source, plan)

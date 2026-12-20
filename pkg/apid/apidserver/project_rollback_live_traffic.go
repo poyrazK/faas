@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/routemonitor"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -21,16 +20,7 @@ func pinProjectRollbackLiveTraffic(ctx context.Context, store state.ProjectRollb
 	if err != nil {
 		return api.ErrCapacity("could not read the service production route budgets")
 	}
-	if !monitor.Enabled {
-		return nil
-	}
-	policy := state.ProjectRollbackLiveTrafficPolicy{Revision: monitor.Revision}
-	for _, route := range routemonitor.CloneRoutes(monitor.Routes) {
-		if route.Max5xxRateBPS != nil {
-			route.MaxP95MS = 0
-			policy.Routes = append(policy.Routes, route)
-		}
-	}
+	policy := state.RollbackTrafficPolicy(monitor)
 	if len(policy.Routes) > 0 {
 		if op.LiveTrafficPolicies == nil {
 			op.LiveTrafficPolicies = make(map[string]state.ProjectRollbackLiveTrafficPolicy)

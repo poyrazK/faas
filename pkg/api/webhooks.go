@@ -149,6 +149,7 @@ var AllowedAppWebhookEvents = []string{
 	"consumer.signed_up",
 	"consumer.plan_changed",
 	"consumer.closed",
+	WebhookEventConsumerMemberJoined, WebhookEventConsumerMemberRemoved,
 	"mcp.contract.changed",
 	"outbound.ai_budget.threshold",
 	"outbound.ai_quality.drift",
@@ -241,12 +242,13 @@ const AgentRunApprovalRequestedWebhookEvent = "agent_run.approval_requested"
 // AllowedAccountAgentWebhookEvents are the account events agent runs add.
 var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent}
 
-// AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, job, action
+// AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, pipeline, job, action
 // and recording events account receivers may name (ADR-20261210083328). The
 // same events reach the account's bus as source gregale.sandboxes.
 var AllowedAccountSandboxWebhookEvents = []string{
 	SandboxEventReady, SandboxEventPaused, SandboxEventResumed, SandboxEventEnded,
 	SandboxEventJobFinished, SandboxEventActionFinished, SandboxEventRecordingFinished,
+	SandboxEventPipelineFinished, SandboxEventPipelineSuperseded, SandboxEventStageRetryScheduled, SandboxEventPipelineBudgetExceeded,
 }
 
 // ReservedAppWebhookEvent reports whether typ names an event Gregale itself
@@ -260,7 +262,7 @@ func ReservedAppWebhookEvent(typ string) bool {
 	if strings.HasPrefix(typ, ReservedPlatformTenantWebhookEventPrefix) {
 		return true
 	}
-	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, AllowedAccountSandboxWebhookEvents, DatadogWebhookEvents} {
+	for _, set := range [][]string{AllowedAppWebhookEvents, AllowedAccountReleaseWebhookEvents, AllowedAccountAgentWebhookEvents, AllowedAccountRunWebhookEvents, AllowedAccountSandboxWebhookEvents, ProductWebhookEvents, DatadogWebhookEvents} {
 		if slices.Contains(set, typ) {
 			return true
 		}

@@ -3,10 +3,10 @@
   "fingerprint_algorithm": "promql_ast_v1",
   "sets": [
     {
-      "revision": "293f5bc05269501abfbfab297e8944cdf377c97cb856c087dfcbaeb189b88cbb",
+      "revision": "6d68c79f2f087b2901bd203afa16a1cad98217c32eebeeae813275d38944ec28",
       "expected": {
         "id": "gregale-core-v1",
-        "revision": "d9dcd76f85158d36e4897e3a905d348572cb55fcc0d7879dbf5cc1c9e70cb365",
+        "revision": "963c824cef4f111a601c5357f84f2d7c54c387cc028351b65c67c9d277c56383",
         "files": [
           "faas.rules.yml"
         ],
@@ -831,6 +831,19 @@
             }
           },
           {
+            "id": "4f1e86e3abe648ddbcf990133c6778f4259c5eee8f65372ad486c3eeb9064b1e",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_billing",
+            "rule_name": "faas_request_telemetry_unaccounted_requests_1h",
+            "definition": {
+              "expression_hash": "4fa2f6f6151c00f3a5e044a90d64eafe8981e0e3e5cd230d56b827df3e918602",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "425c74b3f44b3591e14740a34b1969be76c267b9a0236a113de40c491c2de251"
+            }
+          },
+          {
             "id": "53b31facbad130e736f3d2545880de34084a0c118cc9e143e32dc07a9200e60a",
             "file_name": "faas.rules.yml",
             "group_name": "faas_internal_ci",
@@ -1478,6 +1491,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "9fe3be00523ddebe55a176763af8b1175dffde4b442aac29e6e09b5f6f7299b9"
+            }
+          },
+          {
+            "id": "adc0873de41fc702da4b4e2a73801a10d1d9030067c8a5d4cccff35dd1f42459",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_billing",
+            "rule_name": "faas_request_telemetry_expected_requests_1h",
+            "definition": {
+              "expression_hash": "91c3cd3660db8afe75469d9f32d03b95aeb71ecc4338da327e3d53ae7ba00d12",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "fe1ad87a60c75a4f1a3cdc3400d91e81e8c3a43e73b65b43e3755ef503ad9280"
             }
           },
           {
@@ -2275,8 +2301,8 @@
           }
         ]
       },
-      "alert_set_revision": "785b2c52b4443ca859e1abdac2497bae6c67bbf6cf18379ec5bde38c2a43d943",
-      "alert_count": 596,
+      "alert_set_revision": "7a5aff7e8b647418e5061c0abe8b6259e7802b26f87c67e2bc2d8c019af2fc7f",
+      "alert_count": 598,
       "dependents": [
         {
           "rule_id": "0334e9dd652d8034eae35eed898be3ec03fb7548b2af3a4479360eee5f146041",
@@ -3149,6 +3175,17 @@
           ]
         },
         {
+          "rule_id": "4f1e86e3abe648ddbcf990133c6778f4259c5eee8f65372ad486c3eeb9064b1e",
+          "alerts": [
+            {
+              "id": "29f78ad066e9982b8141b268debe5f525bc3216fa670cc5b473382a630e673d7",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_billing",
+              "rule_name": "FaasRequestTelemetryUnaccounted"
+            }
+          ]
+        },
+        {
           "rule_id": "53b31facbad130e736f3d2545880de34084a0c118cc9e143e32dc07a9200e60a",
           "alerts": [
             {
@@ -3791,6 +3828,17 @@
               "file_name": "faas.rules.yml",
               "group_name": "faas_alert_preset_signals",
               "rule_name": "FaasApiDownAccount"
+            }
+          ]
+        },
+        {
+          "rule_id": "adc0873de41fc702da4b4e2a73801a10d1d9030067c8a5d4cccff35dd1f42459",
+          "alerts": [
+            {
+              "id": "29f78ad066e9982b8141b268debe5f525bc3216fa670cc5b473382a630e673d7",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_billing",
+              "rule_name": "FaasRequestTelemetryUnaccounted"
             }
           ]
         },
@@ -4771,10 +4819,10 @@
       ]
     },
     {
-      "revision": "a75111d37470b130d62a84e982af88ab739086d116233e82e2d9795c30067249",
+      "revision": "77255b2480934f3844fec0cda3d7835a1a3df9fd8f6e0343a38ee068e1d04d93",
       "expected": {
         "id": "gregale-full-v1",
-        "revision": "32618f596dff587407fc52f66d1fde939195c49cb8b2ad33405e3f317292e629",
+        "revision": "76c0a644da16c7a57a22a272d7f15f8a8e5f19706d0f1bc8306665694f8cca48",
         "files": [
           "bridge.rules.yml",
           "data_placement.yaml",
@@ -5603,6 +5651,19 @@
             }
           },
           {
+            "id": "4f1e86e3abe648ddbcf990133c6778f4259c5eee8f65372ad486c3eeb9064b1e",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_billing",
+            "rule_name": "faas_request_telemetry_unaccounted_requests_1h",
+            "definition": {
+              "expression_hash": "4fa2f6f6151c00f3a5e044a90d64eafe8981e0e3e5cd230d56b827df3e918602",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "425c74b3f44b3591e14740a34b1969be76c267b9a0236a113de40c491c2de251"
+            }
+          },
+          {
             "id": "53b31facbad130e736f3d2545880de34084a0c118cc9e143e32dc07a9200e60a",
             "file_name": "faas.rules.yml",
             "group_name": "faas_internal_ci",
@@ -6250,6 +6311,19 @@
               "for_seconds": 0,
               "keep_firing_for_seconds": 0,
               "fingerprint": "9fe3be00523ddebe55a176763af8b1175dffde4b442aac29e6e09b5f6f7299b9"
+            }
+          },
+          {
+            "id": "adc0873de41fc702da4b4e2a73801a10d1d9030067c8a5d4cccff35dd1f42459",
+            "file_name": "faas.rules.yml",
+            "group_name": "faas_billing",
+            "rule_name": "faas_request_telemetry_expected_requests_1h",
+            "definition": {
+              "expression_hash": "91c3cd3660db8afe75469d9f32d03b95aeb71ecc4338da327e3d53ae7ba00d12",
+              "labels_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+              "for_seconds": 0,
+              "keep_firing_for_seconds": 0,
+              "fingerprint": "fe1ad87a60c75a4f1a3cdc3400d91e81e8c3a43e73b65b43e3755ef503ad9280"
             }
           },
           {
@@ -7047,8 +7121,8 @@
           }
         ]
       },
-      "alert_set_revision": "6cb91d66ad357e48991f0b19942acae209ab71af0d4838f89aac9878cf36a336",
-      "alert_count": 621,
+      "alert_set_revision": "ce17ba25f9d156b1fc71d3f9049f716dd88343ab9ae58e261fe19bbd710f5c67",
+      "alert_count": 623,
       "dependents": [
         {
           "rule_id": "0334e9dd652d8034eae35eed898be3ec03fb7548b2af3a4479360eee5f146041",
@@ -7921,6 +7995,17 @@
           ]
         },
         {
+          "rule_id": "4f1e86e3abe648ddbcf990133c6778f4259c5eee8f65372ad486c3eeb9064b1e",
+          "alerts": [
+            {
+              "id": "29f78ad066e9982b8141b268debe5f525bc3216fa670cc5b473382a630e673d7",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_billing",
+              "rule_name": "FaasRequestTelemetryUnaccounted"
+            }
+          ]
+        },
+        {
           "rule_id": "53b31facbad130e736f3d2545880de34084a0c118cc9e143e32dc07a9200e60a",
           "alerts": [
             {
@@ -8563,6 +8648,17 @@
               "file_name": "faas.rules.yml",
               "group_name": "faas_alert_preset_signals",
               "rule_name": "FaasApiDownAccount"
+            }
+          ]
+        },
+        {
+          "rule_id": "adc0873de41fc702da4b4e2a73801a10d1d9030067c8a5d4cccff35dd1f42459",
+          "alerts": [
+            {
+              "id": "29f78ad066e9982b8141b268debe5f525bc3216fa670cc5b473382a630e673d7",
+              "file_name": "faas.rules.yml",
+              "group_name": "faas_billing",
+              "rule_name": "FaasRequestTelemetryUnaccounted"
             }
           ]
         },

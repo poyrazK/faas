@@ -29,6 +29,29 @@ func (b *PGBackend) ProjectRollbackTargetInstalled(app, deployment string) bool 
 		picker.weights[0].DeploymentID == deployment && picker.weights[0].Percent == 100
 }
 
+// ProjectRollbackSplitInstalled checks the authoritative local picker. A
+// notification can be replayed after the database has installed a later split.
+func (b *PGBackend) ProjectRollbackSplitInstalled(app, target, predecessor string, percent int) bool {
+	if percent == 0 {
+		return b.ProjectRollbackTargetInstalled(app, predecessor)
+	}
+	b.tgtMu.RLock()
+	defer b.tgtMu.RUnlock()
+	picker := b.appsPicker[app]
+	if picker == nil || !picker.weightsAuthoritative || len(picker.weights) != 2 {
+		return false
+	}
+	for _, w := range picker.weights {
+		if w.DeploymentID == target && w.Percent == percent {
+			continue
+		}
+		if w.DeploymentID != predecessor || w.Percent != 100-percent {
+			return false
+		}
+	}
+	return picker.weights[0].DeploymentID != picker.weights[1].DeploymentID
+}
+
 // HasProjectRollbackRoute lets retries reach restarted gateways without
 // refreshing the response cache on gateways that applied it already.
 func (b *PGBackend) HasProjectRollbackRoute(app string, generation int64) bool {

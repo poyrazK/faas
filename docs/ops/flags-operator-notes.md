@@ -38,6 +38,7 @@ time, or a rollout. Changes apply without a restart.
 | `product_analytics` | Stored raw events, insights, cohorts, ingest keys and export | Insight routes answer `403`; `track()` events still feed experiments but are not stored |
 | `saved_insights` | Saved insights (on top of `product_analytics`) | Saved insight routes answer `403` |
 | `flag_notifications` | Experiment and stale-flag notifications | `flag notify` answers `403` |
+| `flag_experiment_ai_cost` | The `ai_cost` experiment metric and the AI cost guardrail (default off) | Creating an experiment with either answers `422`; running ones keep them |
 | `edge_flags` | Gateway routing of variant flags | Changing routes answers `403`; the gateway serves requests unchanged |
 
 `flags_enabled` / `FAAS_FLAGS_ENABLED=1` (off by default) is only the boot

@@ -40,6 +40,7 @@ import type { CreateAppRequest } from '../models/CreateAppRequest.js';
 import type { CreateBindingVerificationRunRequest } from '../models/CreateBindingVerificationRunRequest.js';
 import type { CreateDeployTokenRequest } from '../models/CreateDeployTokenRequest.js';
 import type { CreateIssueIngestTokenRequest } from '../models/CreateIssueIngestTokenRequest.js';
+import type { CreateRouteSplitRequest } from '../models/CreateRouteSplitRequest.js';
 import type { CustomMetricListResponse } from '../models/CustomMetricListResponse.js';
 import type { CustomMetricRequest } from '../models/CustomMetricRequest.js';
 import type { DebugCoverageResponse } from '../models/DebugCoverageResponse.js';
@@ -103,6 +104,9 @@ import type { ReviewBindingVerificationRequest } from '../models/ReviewBindingVe
 import type { RotateDeployTokenRequest } from '../models/RotateDeployTokenRequest.js';
 import type { RotateDeployTokenResponse } from '../models/RotateDeployTokenResponse.js';
 import type { RouteCustomerUsageResponse } from '../models/RouteCustomerUsageResponse.js';
+import type { RouteResourcesResponse } from '../models/RouteResourcesResponse.js';
+import type { RouteSplit } from '../models/RouteSplit.js';
+import type { RouteSplitsResponse } from '../models/RouteSplitsResponse.js';
 import type { RuntimeConfigRestartStatusResponse } from '../models/RuntimeConfigRestartStatusResponse.js';
 import type { RuntimePolicyStatusResponse } from '../models/RuntimePolicyStatusResponse.js';
 import type { SaveReleasePerformanceSnapshotRequest } from '../models/SaveReleasePerformanceSnapshotRequest.js';
@@ -114,6 +118,7 @@ import type { SetServiceWakeAheadRequest } from '../models/SetServiceWakeAheadRe
 import type { SlowRoutesResponse } from '../models/SlowRoutesResponse.js';
 import type { SourceReviewRequest } from '../models/SourceReviewRequest.js';
 import type { SourceReviewResponse } from '../models/SourceReviewResponse.js';
+import type { StopAppScopeResponse } from '../models/StopAppScopeResponse.js';
 import type { UpdateAppRequest } from '../models/UpdateAppRequest.js';
 import type { UpdateIssueCompoundAlertPolicyRequest } from '../models/UpdateIssueCompoundAlertPolicyRequest.js';
 import type { UpdateIssueFrequencyAlertPolicyRequest } from '../models/UpdateIssueFrequencyAlertPolicyRequest.js';
@@ -1813,6 +1818,255 @@ export class AppsService {
         503: `code: capacity_unavailable — no host headroom.
         Resource increases can return service_recovery_capacity_unavailable
         when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Which routes the app's memory and CPU peaks come from.
+   * Joins each instance's per-minute memory and CPU with the routes that
+   * instance served in the same minutes. A memory peak is a minute whose
+   * memory rose by at least high_memory_rise_mb above where it started; a
+   * CPU peak is a minute whose busiest second reached 80% of the CPU limit.
+   * For each route the response gives the share of peaks it was in flight
+   * for, how often it ran at all, and the p95 peak in minutes with and
+   * without it. This is a correlation over minutes, not a per-request
+   * measurement: a route that runs in every minute shares every peak.
+   * Available only where route resource peaks are enabled for the account.
+   *
+   * @returns RouteResourcesResponse Route attribution of the app's memory and CPU peaks.
+   * @throws ApiError
+   */
+  public static getAppRouteResources({
+    slug,
+    since = '24h',
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Lookback duration, at least 1m and at most 336h.
+     */
+    since?: string,
+  }): CancelablePromise<RouteResourcesResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/analytics/route-resources',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'since': since,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        422: `code: validation_failed | env_var_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Apply the suggested route split.
+   * Moves one heavy route to its own app. The body repeats the split the
+   * route-resources read suggested; Gregale recomputes it over the same
+   * window and answers route_split_changed when it moved. It then creates
+   * the route's app from the app's live build with its variables, secrets
+   * and runtime and security settings, and in the background routes the
+   * path to it with an edge rule once it is live and, for a memory split,
+   * sizes the app down. A split that fails before traffic moves deletes
+   * the route's app and ends rolled_back. The route's app gets its own
+   * Postgres and bucket bindings like the app's; a binding still being
+   * set up or rotated refuses the split until it is ready. Apps in a
+   * project, previews, apps with app-wide (@app)
+   * edge rules, apps with a static egress IP, and apps with a route,
+   * rewrite, redirect, respond, async or throttle rule whose path may
+   * overlap the route are refused with route_split_unsupported. The
+   * route's app is reachable only through the app: its own hostnames get
+   * an ip rule that denies every request, so the account must be able to
+   * create ip rules.
+   * Available only where route resource peaks are enabled for the
+   * account.
+   *
+   * @returns RouteSplit The split started; follow its phase.
+   * @throws ApiError
+   */
+  public static createAppRouteSplit({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: CreateRouteSplitRequest,
+  }): CancelablePromise<RouteSplit> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/route-splits',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The suggestion changed (route_split_changed), a split is in flight (route_split_in_flight), or the app has no live build.`,
+        422: `code: validation_failed | env_var_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * The app's route splits, newest first.
+   * @returns RouteSplitsResponse The app's route splits.
+   * @throws ApiError
+   */
+  public static listAppRouteSplits({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<RouteSplitsResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/route-splits',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * One route split.
+   * @returns RouteSplit The split.
+   * @throws ApiError
+   */
+  public static getAppRouteSplit({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The route split's ID.
+     */
+    id: string,
+  }): CancelablePromise<RouteSplit> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/route-splits/{id}',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Reverse a finished route split.
+   * Gives the app its previous size back, removes the split's edge rules
+   * and deletes the route's app. A split that is still in flight is
+   * refused with route_split_in_flight; a rolled-back or undone split is
+   * returned as it is.
+   *
+   * @returns RouteSplit The undone split.
+   * @throws ApiError
+   */
+  public static undoAppRouteSplit({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The route split's ID.
+     */
+    id: string,
+  }): CancelablePromise<RouteSplit> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/route-splits/{id}',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The split is still in flight (route_split_in_flight).`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
         `,
       },
     });
@@ -5442,7 +5696,7 @@ export class AppsService {
         401: `code: unauthorized`,
         403: `Write permission, MFA, capability or plan admission denied.`,
         404: `code: not_found`,
-        409: `Scaling revision changed, request ID reused, or environment protected.`,
+        409: `Scaling revision or serving deployment changed, request ID reused, or environment protected.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -5492,6 +5746,55 @@ export class AppsService {
         400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
         401: `code: unauthorized`,
         404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Stop serving a standalone app's non-production scope.
+   * Cancels the scope's in-flight deployments and stops its live ones,
+   * so its URL stops answering and its instances drain. The scope's
+   * variables, secrets and policies stay; a later deploy to it serves
+   * again. Stopping a scope with nothing serving returns zero counts.
+   * Production is refused with 422 (app_scope_production), and an app in
+   * a project with 409 (app_scope_in_project): its environments are
+   * deleted instead.
+   *
+   * @returns StopAppScopeResponse The stopped scope.
+   * @throws ApiError
+   */
+  public static stopAppScope({
+    slug,
+    environment,
+  }: {
+    /**
+     * Slug of a standalone app.
+     */
+    slug: string,
+    /**
+     * The non-production scope to stop, e.g. staging.
+     */
+    environment: string,
+  }): CancelablePromise<StopAppScopeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/environments/{environment}/stop',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

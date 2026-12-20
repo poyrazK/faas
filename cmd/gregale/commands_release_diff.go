@@ -181,16 +181,27 @@ func readReleaseDiffRollbackImpact(ctx context.Context, c *api.Client, diff api.
 		}
 		return result
 	}
-	result.TargetDeploymentID = diff.From.DeploymentID
+	return readRollbackImpact(ctx, c, diff.App, diff.To.DeploymentID, diff.From.DeploymentID, restore)
+}
+
+// Both release diff and rollback check use the same read-only, exact-pair
+// endpoints. Never acknowledge a crossed migration on a caller's behalf.
+func readRollbackImpact(ctx context.Context, c *api.Client, slug, current, target string, restore bool) releaseDiffRollbackImpact {
+	result := releaseDiffRollbackImpact{Status: "unavailable", ExpectedCurrentDeploymentID: current, TargetDeploymentID: target}
 	var err error
 	if restore {
 		var preview api.RollbackDatabaseRestorePreview
-		preview, err = c.PreviewRollbackDatabaseRestore(ctx, diff.App, result.ExpectedCurrentDeploymentID, result.TargetDeploymentID)
+		preview, err = c.PreviewRollbackDatabaseRestore(ctx, slug, current, target)
 		if err == nil {
-			result.Restore = &preview
+			if !sameBindingDeployment(preview.CurrentDeploymentID, current) || !sameBindingDeployment(preview.TargetDeploymentID, target) {
+				result.Status, result.Message = "stale", "The database preview describes different releases. Refresh the comparison."
+				return result
+			}
+			result.checkRestorePreview(&preview)
+			return result
 		}
 	} else {
-		result.Warnings, err = c.PreflightCheckedRollback(ctx, diff.App, result.ExpectedCurrentDeploymentID, result.TargetDeploymentID, false)
+		result.Warnings, err = c.PreflightCheckedRollback(ctx, slug, current, target, false)
 	}
 	if err == nil {
 		result.Status = "passed"
@@ -220,13 +231,22 @@ func releaseDiffRollbackImpactLines(diff api.ReleaseDiff, result releaseDiffRoll
 	if diff.From != nil {
 		heading += fmt.Sprintf(" (%s → %s)", releaseDiffRef(diff.To), releaseDiffRef(*diff.From))
 	}
+	return rollbackImpactLines(heading, result, restore)
+}
+
+func rollbackImpactLines(heading string, result releaseDiffRollbackImpact, restore bool) []string {
 	lines := []string{heading + ": " + result.Status}
 	var runs []api.RollbackCrossedRelease
 	if preview := result.Restore; preview != nil {
+		if preview.RestorePlanHash != "" {
+			lines = append(lines, "  Restore plan hash: "+preview.RestorePlanHash)
+		}
 		lines = append(lines,
 			fmt.Sprintf("  Source database: %s (%s)", preview.SourceDatabase.Name, preview.SourceDatabase.ID),
 			"  Restored copy: "+preview.TargetName,
-			"  Restore point (UTC): "+preview.RestorePoint,
+			"  Restore point (UTC): "+preview.RestorePoint)
+		lines = append(lines, restoreEvidenceLines(preview)...)
+		lines = append(lines,
 			"  Writes after the restore point remain in the original database. The app would use the restored copy.",
 			"  Release tasks the restore would roll back past:")
 		runs = preview.UndoneReleases
@@ -240,7 +260,7 @@ func releaseDiffRollbackImpactLines(diff api.ReleaseDiff, result releaseDiffRoll
 		} else {
 			lines = append(lines, "  "+result.Problem.Error())
 		}
-		if restore && result.Problem.Hint != "" {
+		if result.Problem.Hint != "" {
 			lines = append(lines, "  "+result.Problem.Hint)
 		}
 	}

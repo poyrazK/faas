@@ -115,6 +115,12 @@ func renderProjectEnvironmentCloneOperation(op api.ProjectEnvironmentCloneOperat
 		}
 		if op.ErrorCode != "" {
 			_, _ = fmt.Fprintf(osStdout, "  error: %s\n", op.ErrorCode)
+			if detail := op.ErrorDetail; detail != nil {
+				_, _ = fmt.Fprintf(osStdout, "  %s\n", detail.Message)
+				if detail.DocsURL != "" {
+					_, _ = fmt.Fprintf(osStdout, "  docs: %s\n", detail.DocsURL)
+				}
+			}
 		}
 		if receipt.ResumeCommand != "" {
 			_, _ = fmt.Fprintf(osStdout, "  resume: %s\n", receipt.ResumeCommand)

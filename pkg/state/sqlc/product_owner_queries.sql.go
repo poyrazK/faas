@@ -797,7 +797,7 @@ func (q *Queries) ProductOwnerResolveSchedule(ctx context.Context, db DBTX, arg 
 }
 
 const productOwnerRuns = `-- name: ProductOwnerRuns :many
-SELECT r.operation_id, r.account_id, r.app_id, r.tenant_id, r.revision, r.feature, r.plan, r.currency, r.period, r.unit_price_millicents, r.admitted_at, r.succeeded_at, r.admission_evidence, r.resolved_state, r.resolved_at, r.max_units, r.usage_unit, r.usage_result_field, r.usage_price_millicents, r.included_units, r.units, r.units_reported, r.units_capped, r.usage_amount_millicents,w.reason AS waiver_reason,w.created_at AS waived_at,
+SELECT r.operation_id, r.account_id, r.app_id, r.tenant_id, r.revision, r.feature, r.plan, r.currency, r.period, r.unit_price_millicents, r.admitted_at, r.succeeded_at, r.admission_evidence, r.resolved_state, r.resolved_at, r.max_units, r.usage_unit, r.usage_result_field, r.usage_price_millicents, r.included_units, r.units, r.units_reported, r.units_capped, r.usage_amount_millicents, r.customer_key_id,w.reason AS waiver_reason,w.created_at AS waived_at,
  coalesce(CASE WHEN o.state IN ('accepted','running','waiting') OR o.expires_at > $5::timestamptz
   OR o.record->'data_repair'->>'phase' IN ('applying','outcome_unknown','replacing','resolving') THEN o.state END,'')::text AS state,
  (SELECT coalesce(-sum(d.amount_millicents),0)::bigint FROM product_control_billing_documents d
@@ -850,6 +850,7 @@ type ProductOwnerRunsRow struct {
 	UnitsReported         bool
 	UnitsCapped           bool
 	UsageAmountMillicents int64
+	CustomerKeyID         pgtype.UUID
 	WaiverReason          pgtype.Text
 	WaivedAt              pgtype.Timestamptz
 	State                 string
@@ -902,6 +903,7 @@ func (q *Queries) ProductOwnerRuns(ctx context.Context, db DBTX, arg ProductOwne
 			&i.UnitsReported,
 			&i.UnitsCapped,
 			&i.UsageAmountMillicents,
+			&i.CustomerKeyID,
 			&i.WaiverReason,
 			&i.WaivedAt,
 			&i.State,

@@ -24,20 +24,32 @@ native profile. The preview gate is release-mode `template-clones` evidence.
    vmmd-jail-helper,init}`, the kernel named by `release.kernel_digest`
    (`/srv/fc/base/vmlinux-<version>`) as `vmlinux`, the release Firecracker
    (`bin/firecracker-vmm`) as `firecracker`, the installed `jailer`, and the
-   signed runner base as `runner-node24-amd64.ext4`. The base is
+   signed runner base of every offered runtime as
+   `runner-{node22,node24,python312,python313}-amd64.ext4`. Bases are
    generation-addressed: take the generation whose digest the release
-   signed (`base/generations/<gen>/runner-node24-amd64.ext4`, cached under
-   `/srv/fc/cache`), not the plain `base/runner-node24-amd64.ext4` key.
+   signed (`base/generations/<gen>/runner-<runtime>-amd64.ext4`, cached under
+   `/srv/fc/cache`), not the plain `base/runner-<runtime>-amd64.ext4` key.
 2. On the acceptance host, from an archive of the release commit, run
    `scripts/ci/run-run-lifecycle-acceptance.sh` with
    `FAAS_RUN_LIFECYCLE_COHORT=template-clones`,
    `FAAS_RUN_LIFECYCLE_RELEASE_DIR=<dir>` and `FAAS_TEST_KERNEL=<dir>/vmlinux`.
-   It must exit 0: every template/clone and warm/OOM scenario passes, both
-   leakchecks are clean, and `report.json` names the release commit.
+   It must exit 0: every template/clone and warm/OOM scenario and one cold
+   boot per runtime on its own release base (`TestSourceRuntimeBasesMetal`)
+   pass, both leakchecks are clean, and `report.json` names the release
+   commit and has `release_binaries: true`.
+   The cohort also reruns vmmd's native snapshot opens (`pkg/openat2`,
+   `pkg/storage`, `pkg/fcvm`) inside a transient service carrying
+   `faas-vmmd.service`'s sandbox (`template-unit-sandbox-checks.jsonl`).
+   The rest of the matrix runs vmmd outside its unit, where
+   `RestrictSUIDSGID=yes` does not refuse `openat2`; rc.411 crash-looped
+   vmmd on bhs-2 on exactly that. If `TestWalkUnderVMMDUnit` logs that
+   openat2 passed through the unit's filter, the acceptance host's systemd
+   differs from the compute nodes' (255 on production-us) and the run did
+   not cover the path vmmd takes there.
 3. Check that the cohort ran the release bytes:
 
    ```sh
-   for f in vmmd vmmd-jail-helper init vmlinux runner-node24-amd64.ext4 firecracker jailer; do
+   for f in vmmd vmmd-jail-helper init vmlinux firecracker jailer runner-{node22,node24,python312,python313}-amd64.ext4; do
      grep -q "$(sha256sum "$DIR/$f" | cut -d' ' -f1)" "$EVIDENCE/artifacts.sha256" || echo "not tested: $f"
    done
    ```

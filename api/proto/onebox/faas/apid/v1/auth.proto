@@ -143,6 +143,12 @@ service Auth {
   // required" refusal. Same messages and errors as ConsumerUpgradeLink.
   rpc ConsumerCredentialsLink(ConsumerUpgradeLinkRequest) returns (ConsumerUpgradeLinkResponse);
 
+  // PlatformTenantUpgradeLink returns the hosted plan page link of a
+  // platform tenant (ADR-20261219084814 §5), or an empty url when the
+  // tenant has no bigger plan to move to. Gateways put it in a tenant
+  // budget refusal and outboundd in a plan-sourced AI limit refusal.
+  rpc PlatformTenantUpgradeLink(PlatformTenantUpgradeLinkRequest) returns (ConsumerUpgradeLinkResponse);
+
   // LinkOAuthConsumer points a verified OAuth caller of an app's MCP server
   // at the consumer whose key the caller proved (ADR-20261124094745), and
   // revokes the consumer the caller's first sign-in enrolled. The gateway
@@ -185,6 +191,9 @@ message LinkOAuthConsumerRequest {
   string email = 5;
   // key is the consumer key the caller sent; apid compares its hash.
   string key = 6;
+  // email_verified is the token's email_verified claim. Only verified
+  // addresses get consumer email (ADR-20261209184217 §5).
+  bool email_verified = 7;
 }
 
 message LinkOAuthConsumerResponse {
@@ -197,6 +206,11 @@ message ConsumerUpgradeLinkRequest {
   string account_id = 1;
   string app_id = 2;
   string consumer_id = 3;
+}
+
+message PlatformTenantUpgradeLinkRequest {
+  string account_id = 1;
+  string tenant_id = 2;
 }
 
 message ConsumerUpgradeLinkResponse {
@@ -214,6 +228,9 @@ message EnrollOAuthConsumerRequest {
   // email is the token's email claim, when it has one; it names the
   // consumer and is never used to match one.
   string email = 5;
+  // email_verified is the token's email_verified claim. Only verified
+  // addresses get consumer email (ADR-20261209184217 §5).
+  bool email_verified = 6;
 }
 
 message EnrollOAuthConsumerResponse {
@@ -225,6 +242,10 @@ message EnrollOAuthConsumerResponse {
   // account_tools reports the app's opt-in to account tools
   // (ADR-20261125194510).
   bool account_tools = 4;
+  // member_id is the caller's team member (ADR-20261209184216 §3): the
+  // member bound to the identity, else the consumer's owner; empty when
+  // the consumer has no team.
+  string member_id = 5;
 }
 
 message DecideAgentRequestRequest {

@@ -295,10 +295,10 @@ jobs:
   checks:
     name: "light: codegen, policy, migrations"
     runs-on: ubuntu-latest
-    # Cold generation builds plus the complete migration history and ledger
-    # recovery/replay checks can exceed 15 minutes. Keep every gate and the
-    # individual test deadlines; give the job enough time to finish them.
-    timeout-minutes: 30
+    # Cold generation builds and the complete migration history can leave
+    # too little of a 30-minute job for ledger recovery and replay checks.
+    # The individual test deadlines still apply.
+    timeout-minutes: 45
     services:
       postgres:
         image: mirror.gcr.io/library/postgres:16
@@ -365,7 +365,7 @@ jobs:
         run: |
           python3 scripts/ci/rehearsal-native_test.py
           python3 scripts/ci/run-native-summary_test.py
-      - name: Gregale Action scripts (vendored CLI, preflight, PostgreSQL recovery, baseline and migration)
+      - name: Gregale Action scripts (vendored CLI, preflight and PostgreSQL checks)
         run: |
           make deploy-action-cli-check
           make verify-action-ref-contents-check
@@ -376,10 +376,12 @@ jobs:
           make postgres-recovery-action-check
           make postgres-schema-baseline-action-check
           make postgres-migration-action-check
+          make postgres-restore-drill-action-check
           python3 scripts/ci/postgres_promotion_verify_action_test.py
           make route-release-review-action-check
       - name: release-safety tool tests (migration lint, SLO gate, deploy preflight, post-deploy watch)
         run: |
+          make agent-tools-check-test
           python3 scripts/ci/check_migration_expand_contract_test.py
           python3 scripts/ci/slo_gate_test.py
           python3 scripts/migrations_land_test.py
@@ -415,6 +417,7 @@ jobs:
           bash scripts/ci/unit_deploy_test.sh
           bash scripts/ci/observe_rollout_availability_test.sh
           bash scripts/ci/observe_remote_rollout_test.sh
+          bash scripts/sandbox-beta-account_test.sh
           bash scripts/ci/check_edge_store_test.sh
           bash scripts/ci/seal_domain_vars_test.sh
           bash scripts/ci/key_escrow_test.sh
@@ -789,23 +792,52 @@ jobs:
         if: matrix.shard == 1
         with:
           python-version: '3.12'
+      - name: Test published preview qualification contracts
+        if: matrix.shard == 1
+        run: python3 scripts/first-hour/qualify_git_preview_test.py
+      - name: isolated FastAPI first-preview acceptance
+        if: matrix.shard == 1
+        env:
+          GOCACHE: ${{ runner.temp }}/first-preview-go-cache
+          GOMEMLIMIT: 5GiB
+          GOGC: "50"
+          GOMAXPROCS: "2"
+          GOFLAGS: '"-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver=-dwarf=false -c=1" "-gcflags=github.com/onebox-faas/faas/pkg/apid/apidserver_test=-dwarf=false -c=1"'
+        run: |
+          if ! grep -qE '^(pkg/(api|apid/apidserver|githubd|mcpmanagement|state)/.*(first_git_preview|first_git_production|first_git_actions|first_git_activation|first_git_reviews|repository_preview|first_preview|preview_verification|preview_set|account_dispatch)|cmd/gregale/(cmd_preview_first|cmd_start|cmd_promote|main\.go)|\.github/workflows/ci-light\.yml)' "$RUNNER_TEMP/changed-paths.txt"; then
+            exit 0
+          fi
+          python3 -m venv "$RUNNER_TEMP/first-preview-python"
+          "$RUNNER_TEMP/first-preview-python/bin/python" -m pip install fastapi==0.168.0 uvicorn==0.56.0
+          GREGALE_TEST_FASTAPI_PYTHON="$RUNNER_TEMP/first-preview-python/bin/python" \
+            go test -p 1 -vet=off -ldflags='-s -w' ./pkg/apid/apidserver \
+              -run '^(TestFirstGitPreviewReconnectsToExactPrivateFastAPI|TestFirstGitRepositoryPreviewWithoutPullRequest|TestFirstGitApplyRecoversInterruptedBuildAndRestages|TestFirstGitProductionTrackingFastAPI|TestCanRestageFirstGitProduction|TestMCPSecretEntryStoresTheValueOnlyThroughTheOwnersSession)$' -count=1 -v
       # Sandbox session SDKs (ADR-20261027090013 §8, §12): the OpenAI Agents
-      # SDK backend and the E2B-compatible clients. Each runs only when its
+      # SDK backend, the E2B-compatible clients and the Deep Agents and Mastra
+      # adapters over them. Each runs only when its
       # directory, the Makefile or this workflow changed.
-      - name: sandbox SDKs (Agents SDK backend, E2B shims)
+      - name: sandbox SDKs (Agents SDK backend, E2B shims, framework adapters)
         if: matrix.shard == 1
         run: |
           set -euo pipefail
           ran=0
-          for sdk in agents-sandbox:test-agents-sandbox sandbox-e2b:test-sandbox-e2b sandbox-e2b-python:test-sandbox-e2b-python; do
+          # dirs:target; an adapter reruns when the shim it wraps changes.
+          for sdk in agents-sandbox:test-agents-sandbox sandbox-e2b:test-sandbox-e2b sandbox-e2b-python:test-sandbox-e2b-python \
+            'openai-agents-gregale|sandbox-e2b-python:test-openai-agents-gregale' \
+            'langchain-gregale|sandbox-e2b-python:test-langchain-gregale' 'mastra-sandbox|sandbox-e2b:test-mastra-sandbox' \
+            'deepagents-sandbox|sandbox-e2b:test-deepagents-sandbox'; do
             dir="${sdk%%:*}" target="${sdk#*:}"
-            if grep -qE "^(sdk/${dir}/|Makefile|\.github/workflows/ci-light\.yml)" "$RUNNER_TEMP/changed-paths.txt"; then
+            if grep -qE "^(sdk/(${dir})/|Makefile|\.github/workflows/ci-light\.yml)" "$RUNNER_TEMP/changed-paths.txt"; then
               echo "::group::make ${target}"
               make "${target}"
               echo "::endgroup::"
               ran=1
             fi
           done
+          # One beta version across all seven packages (make sandbox-sdk-pack).
+          if grep -qE '^(sdk/(SANDBOX_SDK_VERSION|sandbox-e2b|sandbox-e2b-python|agents-sandbox|deepagents-sandbox|mastra-sandbox|openai-agents-gregale|langchain-gregale)/?|scripts/sandbox_sdk_pack\.py)' "$RUNNER_TEMP/changed-paths.txt"; then
+            python3 scripts/sandbox_sdk_pack.py check
+          fi
           [[ "$ran" == 1 ]] || echo "no sandbox SDK changed"
       - name: generated Python PostgreSQL starter TLS recovery
         if: matrix.shard == 1

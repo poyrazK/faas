@@ -23,3 +23,10 @@
   - **Quantity reported with no cap.** The customer could not know the most a run costs before starting it.
   - **A separate SDK call to report units.** Needs a new runtime API in every SDK and execution kind; the typed result is already verified, stored and settled atomically.
   - **Per-unit price only for usage features.** Loses the per-run base price many products need (owner chose both).
+
+## Amendment 1 (2026-12-16): a release gate of its own
+
+- **Status:** accepted (owner decision 2026-12-16)
+- **Decision:** publishing a catalog with a usage-priced feature needs a new runtime setting, `product_control_usage_pricing_enabled` (default off), as well as `product_control_plan_pricing_enabled`. While it is off, such a publication is refused with 409 `product_usage_pricing_unavailable`, both from the API and from guided setup; published catalogs keep working.
+- **Why:** the decision above reused the plan pricing gate, but that gate may have been on since plan fees shipped. A usage catalog could then be published while earlier apid replicas still run, and those replicas would admit its starts at the per-run price without reserving or billing units. A gate of its own is turned on only once every replica runs this release.
+- **Consequences:** operators turn the new setting on after the rollout. The `TestProductControl` journey's usage phase skips while either setting is off, unless `GREGALE_JOURNEY_REQUIRE_PRODUCT_USAGE=1`.

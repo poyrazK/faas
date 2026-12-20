@@ -154,7 +154,7 @@ func (s *PgStore) ClaimRollbackChecks(ctx context.Context, limit int) ([]Rollbac
 	rows, err := s.pool.Query(ctx, `
 		with due as (
 			select id from deployment_rollback_operations
-			where status='complete' and production_verify_after <= now()
+			where status='complete' and production_verify_after <= now() and not (receipt ? 'verification')
 			order by production_verify_after, id
 			limit $1 for update skip locked
 		)

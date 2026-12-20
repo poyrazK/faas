@@ -25,6 +25,8 @@ var routes = []string{
 	"/v1/apps/{}/consumer-signup",
 	"/v1/apps/{}/consumer-signups",
 	"/v1/apps/{}/mcp-stats",
+	"/v1/apps/{}/mcp-status",
+	"/v1/apps/{}/consumer-email",
 	"/v1/apps/{}/mcp-listing",
 	"/v1/apps/{}/mcp-contract",
 	"/v1/apps/{}/consumers/{}/usage/quote",
@@ -50,9 +52,15 @@ var routes = []string{
 	"/v1/account/platform-tenants/{}/trial",
 	"/v1/account/platform-tenants/{}/credits",
 	"/v1/account/platform-tenants/{}/spend-cap",
+	"/v1/account/platform-tenants/{}/upgrade-link",
 	"/v1/consumer-billing",
 	"/v1/consumer-signup",
 	"/v1/platform-tenant-self/usage-statements",
+	"/v1/platform-tenant-self/plan",
+	"/v1/platform-tenant-self/plan-changes",
+	"/v1/platform-tenant-upgrade",
+	"/v1/platform-tenant-upgrade.js",
+	"/v1/platform-tenant-upgrade.css",
 }
 
 // Path reports whether a request path, or an OpenAPI path template, belongs
@@ -87,6 +95,8 @@ var WebhookEvents = []string{
 	"consumer.signed_up",
 	"consumer.plan_changed",
 	"consumer.closed",
+	"consumer.member_joined",
+	"consumer.member_removed",
 	"mcp.contract.changed",
 	"platform_tenant.statement.finalized",
 }

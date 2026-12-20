@@ -28,6 +28,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/authz"
+	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/labels"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -68,8 +69,16 @@ type Handler struct {
 	JobSecrets        *SandboxJobSecretService
 	// JobTemplates is enabled after agentd and schedd honor pinned builds.
 	JobTemplates bool
-	JobClient    *api.Client
-	JobAccount   func(context.Context, string) (state.Account, error)
+	// JobSteps gates admission until all apid workers understand step progress.
+	JobSteps          bool
+	JobQueue          bool
+	JobPipelines      bool
+	JobWorkflowEvents SandboxWorkflowEvents
+	JobApp            func(context.Context, string) (state.App, error)
+	PipelineHead      func(context.Context, ci.GitHubBinding, string) (string, bool, error)
+	PipelineChanges   ci.AutomationChangesResolver
+	JobClient         *api.Client
+	JobAccount        func(context.Context, string) (state.Account, error)
 	// PersistJobWorkspace uses the private compute gateway for job archives.
 	PersistJobWorkspace func(context.Context, string, string, string, string) (api.PersistSandboxWorkspaceResponse, error)
 	// OpenCheckout and PublishCheckout import source from a connected GitHub
@@ -86,6 +95,10 @@ type Handler struct {
 	// CreatorCaps returns the open-session caps a session the calling key
 	// starts counts against (ADR-20261213183141 §1–§2); nil caps nothing.
 	CreatorCaps func(ctx context.Context, acct state.Account) (agentstore.CreatorCaps, *api.Problem)
+	// UsageCharge prices a session's billable MB-seconds against the
+	// account's month (ADR-20261214155209 amendment 1); nil prices it all
+	// at the overage rate, unbilled.
+	UsageCharge func(ctx context.Context, acct state.Account, mbSeconds int64) (api.SandboxUsageCharge, error)
 	Log         *slog.Logger
 	Now         func() time.Time
 	// PreviewDomain is FAAS_SANDBOX_PREVIEW_DOMAIN: preview hosts are
@@ -124,6 +137,9 @@ type Handler struct {
 	// (ADR-20261210083758 §7), once outboundd runs its extraction worker.
 	// Off, extract is sandbox_extract_unavailable.
 	BrowserExtract bool
+	// DesktopRuns is FAAS_SANDBOX_DESKTOP_RUNS: hosted computer-use runs on
+	// desktop sessions (ADR-20261215080439 §10).
+	DesktopRuns bool
 	// BrowserFormActions is FAAS_SANDBOX_BROWSER_FORM_ACTIONS: drag, check,
 	// CSS selectors, click buttons and counts, and the selector and
 	// network_idle waits (ADR-20261211201414 §8), once vmmd and the agent
@@ -179,6 +195,10 @@ type Handler struct {
 	// the agents capability, so a create from a checkpoint or with named
 	// volumes asks it for sandbox-checkpoints or sandbox-named-volumes.
 	CapabilityOn func(acct state.Account, capability string) bool
+	// SDKArchive is the signed release's sandbox-sdk.tar beside apid: the
+	// SDK package files GET /v1/sandbox-sdk serves. Missing, the routes
+	// answer sandbox_unsupported.
+	SDKArchive string
 	// CodeInterpreterImage is FAAS_SANDBOX_CODE_INTERPRETER_IMAGE: the
 	// image preset code-interpreter boots (ADR-20261027090013 step 14).
 	// Empty, the preset is sandbox_unsupported.
