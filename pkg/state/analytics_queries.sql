@@ -29,11 +29,15 @@ ON CONFLICT (environment_id, key) DO NOTHING;
 
 -- name: AnalyticsEventSeries :many
 -- Events, units and value per time bucket and breakdown value. by_kind is
--- property, flag or empty; a series breaks down by the event's own value.
+-- property, flag, profile or empty; a series breaks down by the event's own
+-- value, or by the current profile of the event's user (subject units only,
+-- ADR-20261220100138 §4). profile_filter keeps events of users whose
+-- profile holds every given value.
 SELECT date_bin(make_interval(secs => sqlc.arg(bucket_seconds)::float8), e.at, sqlc.arg(origin)::timestamptz)::timestamptz AS bucket_start,
        (CASE sqlc.arg(by_kind)::text
             WHEN 'property' THEN COALESCE(e.properties->>sqlc.arg(by_key)::text, '(none)')
             WHEN 'flag' THEN COALESCE(e.flags->>sqlc.arg(by_key)::text, '(none)')
+            WHEN 'profile' THEN COALESCE(sp.properties->>sqlc.arg(by_key)::text, '(none)')
             ELSE '' END)::text AS breakdown,
        count(*)::bigint AS events,
        count(DISTINCT CASE WHEN sqlc.arg(unit)::text = 'subject' THEN encode(COALESCE(l.subject_hash, e.subject_hash), 'hex') ELSE e.customer_id::text END)::bigint AS units,
@@ -41,10 +45,14 @@ SELECT date_bin(make_interval(secs => sqlc.arg(bucket_seconds)::float8), e.at, s
 FROM analytics_events e
 LEFT JOIN analytics_subject_links l ON sqlc.arg(unit)::text = 'subject'
      AND l.environment_id = e.environment_id AND l.anonymous_hash = e.subject_hash
+LEFT JOIN analytics_subject_profiles sp ON sqlc.arg(unit)::text = 'subject'
+     AND (sqlc.arg(by_kind)::text = 'profile' OR sqlc.arg(profile_filter)::jsonb <> '{}'::jsonb)
+     AND sp.environment_id = e.environment_id AND sp.subject_hash = COALESCE(l.subject_hash, e.subject_hash)
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.name = sqlc.arg(name)::text
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.properties @> sqlc.arg(filter)::jsonb
+  AND (sqlc.arg(profile_filter)::jsonb = '{}'::jsonb OR sp.properties @> sqlc.arg(profile_filter)::jsonb)
   AND (sqlc.arg(unit)::text <> 'subject' OR e.subject_hash IS NOT NULL)
   AND (sqlc.narg(cohort_id)::uuid IS NULL OR EXISTS (
       SELECT 1 FROM analytics_cohort_members m
@@ -93,9 +101,14 @@ ORDER BY 1, 2;
 -- name: AnalyticsEventPropertyKeys :many
 SELECT DISTINCT jsonb_object_keys(e.properties)::text AS property_key
 FROM analytics_events e
+LEFT JOIN analytics_subject_links l ON sqlc.arg(unit)::text = 'subject'
+     AND l.environment_id = e.environment_id AND l.anonymous_hash = e.subject_hash
+LEFT JOIN analytics_subject_profiles sp ON sqlc.arg(unit)::text = 'subject' AND sqlc.arg(profile_filter)::jsonb <> '{}'::jsonb
+     AND sp.environment_id = e.environment_id AND sp.subject_hash = COALESCE(l.subject_hash, e.subject_hash)
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid AND e.name = sqlc.arg(name)::text
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.properties @> sqlc.arg(filter)::jsonb
+  AND (sqlc.arg(profile_filter)::jsonb = '{}'::jsonb OR sp.properties @> sqlc.arg(profile_filter)::jsonb)
   AND (sqlc.arg(unit)::text <> 'subject' OR e.subject_hash IS NOT NULL)
   AND (sqlc.narg(cohort_id)::uuid IS NULL OR EXISTS (
       SELECT 1 FROM analytics_cohort_members m
@@ -111,9 +124,14 @@ WITH popular AS (
     FROM (
         SELECT e.properties->>sqlc.arg(property_key)::text AS property_value, count(*) AS events
         FROM analytics_events e
+        LEFT JOIN analytics_subject_links l ON sqlc.arg(unit)::text = 'subject'
+             AND l.environment_id = e.environment_id AND l.anonymous_hash = e.subject_hash
+        LEFT JOIN analytics_subject_profiles sp ON sqlc.arg(unit)::text = 'subject' AND sqlc.arg(profile_filter)::jsonb <> '{}'::jsonb
+             AND sp.environment_id = e.environment_id AND sp.subject_hash = COALESCE(l.subject_hash, e.subject_hash)
         WHERE e.environment_id = sqlc.arg(environment_id)::uuid AND e.name = sqlc.arg(name)::text
           AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
           AND e.properties @> sqlc.arg(filter)::jsonb AND e.properties ? sqlc.arg(property_key)::text
+          AND (sqlc.arg(profile_filter)::jsonb = '{}'::jsonb OR sp.properties @> sqlc.arg(profile_filter)::jsonb)
           AND (sqlc.arg(unit)::text <> 'subject' OR e.subject_hash IS NOT NULL)
           AND (sqlc.narg(cohort_id)::uuid IS NULL OR EXISTS (
               SELECT 1 FROM analytics_cohort_members m
@@ -135,9 +153,12 @@ FROM analytics_events e
 LEFT JOIN popular p ON p.property_value = e.properties->>sqlc.arg(property_key)::text
 LEFT JOIN analytics_subject_links l ON sqlc.arg(unit)::text = 'subject'
      AND l.environment_id = e.environment_id AND l.anonymous_hash = e.subject_hash
+LEFT JOIN analytics_subject_profiles sp ON sqlc.arg(unit)::text = 'subject' AND sqlc.arg(profile_filter)::jsonb <> '{}'::jsonb
+     AND sp.environment_id = e.environment_id AND sp.subject_hash = COALESCE(l.subject_hash, e.subject_hash)
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid AND e.name = sqlc.arg(name)::text
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.properties @> sqlc.arg(filter)::jsonb
+  AND (sqlc.arg(profile_filter)::jsonb = '{}'::jsonb OR sp.properties @> sqlc.arg(profile_filter)::jsonb)
   AND (sqlc.arg(unit)::text <> 'subject' OR e.subject_hash IS NOT NULL)
   AND (sqlc.narg(cohort_id)::uuid IS NULL OR EXISTS (
       SELECT 1 FROM analytics_cohort_members m
@@ -239,17 +260,22 @@ WHERE e.environment_id = sqlc.arg(environment_id)::uuid AND e.name = sqlc.arg(na
 -- name: AnalyticsEntriesBySubject :many
 -- Each subject's first matching event in the range. With resolve, an
 -- anonymous identifier's events belong to the user it links to
--- (ADR-20261220100138 §2).
+-- (ADR-20261220100138 §2), and the user's current profile comes back with
+-- the entry; profile_filter keeps users whose profile holds every given
+-- value (§4).
 SELECT DISTINCT ON (COALESCE(l.subject_hash, e.subject_hash)) COALESCE(l.subject_hash, e.subject_hash)::bytea AS subject_hash,
-       e.at, e.properties, e.flags
+       e.at, e.properties, e.flags, COALESCE(sp.properties, '{}'::jsonb)::jsonb AS profile
 FROM analytics_events e
 LEFT JOIN analytics_subject_links l ON sqlc.arg(resolve)::bool
      AND l.environment_id = e.environment_id AND l.anonymous_hash = e.subject_hash
+LEFT JOIN analytics_subject_profiles sp ON sqlc.arg(resolve)::bool
+     AND sp.environment_id = e.environment_id AND sp.subject_hash = COALESCE(l.subject_hash, e.subject_hash)
 WHERE e.environment_id = sqlc.arg(environment_id)::uuid
   AND e.subject_hash IS NOT NULL
   AND e.name = sqlc.arg(name)::text
   AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
   AND e.properties @> sqlc.arg(filter)::jsonb
+  AND (sqlc.arg(profile_filter)::jsonb = '{}'::jsonb OR sp.properties @> sqlc.arg(profile_filter)::jsonb)
 ORDER BY COALESCE(l.subject_hash, e.subject_hash), e.at
 LIMIT sqlc.arg(max_rows)::int;
 
@@ -370,6 +396,10 @@ JOIN analytics_events e ON e.environment_id = sqlc.arg(environment_id)::uuid AND
      AND e.at > m.after_at AND e.at <= m.deadline
 WHERE e.name = sqlc.arg(name)::text
   AND e.properties @> sqlc.arg(filter)::jsonb
+  AND (sqlc.arg(profile_filter)::jsonb = '{}'::jsonb OR EXISTS (
+      SELECT 1 FROM analytics_subject_profiles sp
+      WHERE sp.environment_id = sqlc.arg(environment_id)::uuid AND sp.subject_hash = m.unit AND sp.properties @> sqlc.arg(profile_filter)::jsonb
+  ))
 GROUP BY m.unit;
 
 -- name: AnalyticsUnitFlagCustomers :many
@@ -441,6 +471,10 @@ JOIN analytics_events e ON e.environment_id = sqlc.arg(environment_id)::uuid AND
 CROSS JOIN LATERAL (SELECT floor(extract(epoch FROM e.at - u.cohort) / sqlc.arg(period_seconds)::float8)::int AS k) p
 WHERE e.name = sqlc.arg(name)::text
   AND e.properties @> sqlc.arg(filter)::jsonb
+  AND (sqlc.arg(profile_filter)::jsonb = '{}'::jsonb OR EXISTS (
+      SELECT 1 FROM analytics_subject_profiles sp
+      WHERE sp.environment_id = sqlc.arg(environment_id)::uuid AND sp.subject_hash = u.subject_hash AND sp.properties @> sqlc.arg(profile_filter)::jsonb
+  ))
   AND p.k BETWEEN 1 AND sqlc.arg(periods)::int
 GROUP BY 1, 2, 3
 ORDER BY 1, 2, 3;

@@ -119,8 +119,12 @@ func runFunnel(ctx context.Context, store Store, q FunnelQuery, trace bool) (fun
 	if n := len(req.Steps); n < api.AnalyticsFunnelMinSteps || n > api.AnalyticsFunnelMaxSteps {
 		return funnelRun{}, invalid("a funnel has %d to %d steps", api.AnalyticsFunnelMinSteps, api.AnalyticsFunnelMaxSteps)
 	}
+	unit, err := Unit(req.Unit)
+	if err != nil {
+		return funnelRun{}, err
+	}
 	for _, s := range req.Steps {
-		if err := validStep(s); err != nil {
+		if err := validUnitStep(s, unit); err != nil {
 			return funnelRun{}, err
 		}
 	}
@@ -128,11 +132,7 @@ func runFunnel(ctx context.Context, store Store, q FunnelQuery, trace bool) (fun
 	if err != nil {
 		return funnelRun{}, err
 	}
-	unit, err := Unit(req.Unit)
-	if err != nil {
-		return funnelRun{}, err
-	}
-	by, err := ParseBreakdown(req.By)
+	by, err := ParseUnitBreakdown(req.By, unit)
 	if err != nil {
 		return funnelRun{}, err
 	}

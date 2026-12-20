@@ -51,6 +51,9 @@ type FlagEventsRequest struct {
 	// Identities link anonymous identifiers to users
 	// (ADR-20261220100138 §1), at most AnalyticsIdentitiesPerBatch.
 	Identities []AnalyticsIdentify `json:"identities,omitempty"`
+	// Profiles change users' profiles (ADR-20261220100138 §4), at most
+	// AnalyticsProfilesPerBatch.
+	Profiles []AnalyticsProfileSet `json:"profiles,omitempty"`
 }
 
 // FlagExposure is one end user's exposure to a subject experiment's rule.
@@ -475,6 +478,9 @@ type FlagEventsResponse struct {
 	Month     FlagEventsMonth   `json:"month"`
 	// Identities is set when the batch carried identities.
 	Identities *AnalyticsIdentitiesResult `json:"identities,omitempty"`
+	// Profiles is set when the batch changed profiles, through profiles or
+	// through identities with properties.
+	Profiles *AnalyticsProfilesResult `json:"profiles,omitempty"`
 }
 
 // FlagNotificationSettings are an environment's notification channels for

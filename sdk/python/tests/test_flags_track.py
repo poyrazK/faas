@@ -156,3 +156,23 @@ async def test_identify_sends_identities_and_refuses_invalid_identifiers():
     assert "identify-v1" in sent[0]["capabilities"]
     assert sent[0]["body"] == {"events": [], "identities": [{"anonymous_id": "anon-1", "subject": "user-1"}]}
     assert flags.dropped_events() == 2
+
+
+@pytest.mark.asyncio
+async def test_set_profile_sends_profile_changes_and_refuses_invalid_ones():
+    """ADR-20261220100138 §4: set_profile() queues profile changes and flush()
+    sends them without events; invalid changes are refused and counted."""
+    flags, sent = flags_client()
+    assert flags.set_profile("user-1", {"plan": "pro"}, ["company"])
+    assert not flags.set_profile("bad id", {"plan": "pro"})
+    assert not flags.set_profile("user-1")
+    assert not flags.set_profile("user-1", {"Bad Key": "x"})
+    assert not flags.set_profile("user-1", unset=["Bad Key"])
+    await flags.flush()
+    assert len(sent) == 1
+    assert "profile-v1" in sent[0]["capabilities"]
+    assert sent[0]["body"] == {
+        "events": [],
+        "profiles": [{"subject": "user-1", "properties": {"plan": "pro"}, "unset": ["company"]}],
+    }
+    assert flags.dropped_events() == 4

@@ -1138,6 +1138,60 @@ curl -X POST https://api.gregale.dev/v1/events \
   it was exposed, so an identity never moves someone between variants.
 - A link expires with the plan's analytics retention.
 
+### User profiles
+
+A profile holds a few current facts about a user, such as their plan or
+company, so you can ask "how do Pro users convert?" without sending the plan
+on every event. Set values when they change:
+
+```ts
+flags.setProfile('user_17', { plan: 'pro', company: 'acme' });
+flags.setProfile('user_17', {}, ['company']); // remove a value
+```
+```python
+flags.set_profile("user_17", {"plan": "pro", "company": "acme"})
+```
+```go
+flagClient.SetProfile("user_17", map[string]string{"plan": "pro", "company": "acme"})
+```
+
+From a page or any backend, send `profiles` in a batch, or put `properties`
+on an identity to set them as the visitor signs in:
+
+```
+curl -X POST https://api.gregale.dev/v1/events \
+  -H "Authorization: Bearer $GREGALE_INGEST_KEY" -H "Content-Type: application/json" \
+  -d '{"events":[],"profiles":[{"subject":"user_17","properties":{"plan":"pro"},"unset":["trial_ends"]}]}'
+```
+
+Then filter and break down subject queries by profile:
+
+```bash
+gregale insights events checkout --unit subject --by profile:plan
+gregale insights events checkout --unit subject --where profile.plan:pro
+```
+
+Funnels and retention take the same `profile.KEY` filters and `profile:KEY`
+breakdown with `--unit subject`.
+
+- A profile holds up to 10 string values. Keys and values follow event
+  properties (keys `^[a-z][a-z0-9_]{0,63}$`, values up to 256 bytes), and an
+  environment has up to 50 distinct profile keys. Values over these limits
+  are dropped and counted in the response as `dropped_keys`.
+- A profile is the user's current state, not history. A query uses the
+  values the profile holds when it runs, for old events too. To keep what
+  was true at the time, send it as an event property instead.
+- Gregale stores only a hash of the user's identifier. Do not put names or
+  email addresses in a profile.
+- A subject that is an anonymous identifier linked to a user changes that
+  user's profile. A browser key cannot create a profile for a subject no
+  identity has named; the response counts it as `unknown_subject`.
+- An environment keeps up to 10,000 profiles on Hobby, 100,000 on Pro and
+  1,000,000 on Scale. New profiles over that are dropped and counted as
+  `limit`; existing ones keep updating.
+- Profile changes do not count against the event quota. A profile is deleted
+  when it has not been set for longer than the plan's analytics retention.
+
 ### Query
 
 ```bash

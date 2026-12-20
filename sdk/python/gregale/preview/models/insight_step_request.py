@@ -20,7 +20,8 @@ class InsightStepRequest:
 
     event: str
     where: InsightStepRequestWhere | Unset = UNSET
-    """Property values the step's events must carry."""
+    """Property values the step's events must carry. With unit subject, a profile.KEY entry keeps users whose
+    profile holds the value."""
 
     def to_dict(self) -> dict[str, Any]:
         event = self.event

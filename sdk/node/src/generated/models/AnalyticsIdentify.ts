@@ -8,5 +8,9 @@
 export type AnalyticsIdentify = {
   anonymous_id: string;
   subject: string;
+  /**
+   * Profile values to set for the user, such as plan or company. Values already on the profile under other keys are kept.
+   */
+  properties?: Record<string, string>;
 };
 

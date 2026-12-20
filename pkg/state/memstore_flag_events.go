@@ -25,6 +25,10 @@ type memFlagEvents struct {
 	// subjectLinks by environment, then anonymous hash (hex)
 	// (ADR-20261220100138 §1).
 	subjectLinks map[string]map[string]memSubjectLink
+	// subjectProfiles by environment, then subject hash (hex), and the
+	// environment's profile keys (ADR-20261220100138 §4).
+	subjectProfiles map[string]map[string]*memSubjectProfile
+	profileKeys     map[string]map[string]bool
 	// cohorts by ID and their members (ADR 20261119102741 §3).
 	cohorts             map[string]*AnalyticsCohort
 	cohortMembers       map[string][]string

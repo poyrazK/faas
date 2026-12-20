@@ -79996,8 +79996,8 @@ paths:
         - { name: include_properties, in: query, required: false, description: Include property names observed in the raw event range., schema: { type: boolean } }
         - { name: property, in: query, required: false, description: "Include independently counted series for up to twenty literal values, prioritizing property_value selections and then frequency for this key. Requires raw event history and cannot be combined with by.", schema: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' } }
         - { name: property_value, in: query, required: false, style: form, explode: true, description: Literal values to include even when less frequent. Requires property., schema: { type: array, maxItems: 5, uniqueItems: true, items: { type: string, maxLength: 256 } } }
-        - { name: by, in: query, required: false, description: "Breakdown: flag:KEY or property:KEY.", schema: { type: string, maxLength: 80 } }
-        - { name: where, in: query, required: false, description: "Repeatable KEY:VALUE property filter.", schema: { type: array, items: { type: string } }, style: form, explode: true }
+        - { name: by, in: query, required: false, description: "Breakdown: flag:KEY or property:KEY, or with unit subject profile:KEY.", schema: { type: string, maxLength: 80 } }
+        - { name: where, in: query, required: false, description: "Repeatable KEY:VALUE property filter. With unit subject, profile.KEY:VALUE keeps users whose profile holds the value.", schema: { type: array, items: { type: string } }, style: form, explode: true }
         - { name: from, in: query, required: false, description: Range start (RFC 3339)., schema: { type: string, format: date-time } }
         - { name: until, in: query, required: false, description: Range end (RFC 3339); defaults to now., schema: { type: string, format: date-time } }
         - { name: cohort, in: query, required: false, description: Key of a live cohort in this environment. Only account units are supported. The series uses its latest successful materialization., schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$' } }
@@ -116002,7 +116002,7 @@ components:
       required: [event]
       properties:
         event: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$' }
-        where: { type: object, maxProperties: 10, additionalProperties: { type: string }, description: Property values the step's events must carry. }
+        where: { type: object, maxProperties: 10, additionalProperties: { type: string }, description: "Property values the step's events must carry. With unit subject, a profile.KEY entry keeps users whose profile holds the value." }
     InsightFunnelRequest:
       description: A funnel query.
       type: object
@@ -116014,7 +116014,7 @@ components:
         until: { type: string, format: date-time }
         window: { type: string, description: "Go duration from the first step to the last, 1h to 720h; default 168h." }
         unit: { type: string, enum: [customer, subject], default: customer }
-        by: { type: string, description: "flag:KEY or property:KEY." }
+        by: { type: string, description: "flag:KEY or property:KEY, or with unit subject profile:KEY." }
         cohort: { type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$', description: Live cohort key for an account funnel without a breakdown. }
         comparison_cohort: { type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$', description: A second live cohort evaluated with the same settings as cohort. }
     InsightFunnelStep:
@@ -116062,7 +116062,7 @@ components:
         period: { type: string, enum: [day, week], default: day }
         periods: { type: integer, minimum: 1, maximum: 12 }
         unit: { type: string, enum: [customer, subject], default: customer }
-        by: { type: string, description: "Split cohorts by flag:KEY or property:KEY." }
+        by: { type: string, description: "Split cohorts by flag:KEY or property:KEY, or with unit subject profile:KEY." }
         cohort_id: { type: string, format: uuid, description: Restrict account retention to a saved cohort in this environment. }
         cohort: { type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$', description: Environment live cohort key for account retention without a saved cohort or breakdown. }
         comparison_cohort: { type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$', description: A distinct live cohort evaluated with the same events and completed-period cutoff. }
@@ -116307,13 +116307,18 @@ components:
         events:
           type: array
           maxItems: 100
-          description: "1 to 100 events, or none when the batch carries only identities."
+          description: "1 to 100 events, or none when the batch carries only identities or profiles."
           items: { $ref: '#/components/schemas/IngestEvent' }
         identities:
           type: array
           maxItems: 100
           description: "Links of anonymous identifiers to users. Product analytics then counts each anonymous identifier's events as its user's."
           items: { $ref: '#/components/schemas/AnalyticsIdentify' }
+        profiles:
+          type: array
+          maxItems: 100
+          description: "Changes to users' profiles, applied after the batch's identities. A browser key changes only the profile of a user some identity already named."
+          items: { $ref: '#/components/schemas/AnalyticsProfileSet' }
     AnalyticsIdentify:
       description: "Says an anonymous identifier, such as one a web page kept before sign-in, is a user. Only hashes of both identifiers are stored."
       type: object
@@ -116322,6 +116327,40 @@ components:
       properties:
         anonymous_id: { type: string, pattern: '^[!-~]{1,128}$' }
         subject: { type: string, pattern: '^[!-~]{1,128}$' }
+        properties:
+          type: object
+          maxProperties: 10
+          propertyNames: { pattern: '^[a-z][a-z0-9_]{0,63}$' }
+          additionalProperties: { type: string, maxLength: 256 }
+          description: "Profile values to set for the user, such as plan or company. Values already on the profile under other keys are kept."
+    AnalyticsProfileSet:
+      description: "A change to one user's profile: up to 10 current string values, such as plan or company, that subject queries filter by (where profile.KEY) and break down by (by profile:KEY). Only a hash of the subject is stored. At least one of properties and unset is required."
+      type: object
+      additionalProperties: false
+      required: [subject]
+      properties:
+        subject: { type: string, pattern: '^[!-~]{1,128}$', description: "The user, or an anonymous identifier linked to one." }
+        properties:
+          type: object
+          maxProperties: 10
+          propertyNames: { pattern: '^[a-z][a-z0-9_]{0,63}$' }
+          additionalProperties: { type: string, maxLength: 256 }
+          description: Values to set. Other keys keep their values.
+        unset:
+          type: array
+          maxItems: 10
+          items: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+          description: Keys to remove from the profile.
+    AnalyticsProfilesResult:
+      description: A batch's profile changes by outcome.
+      type: object
+      required: [updated, unknown_subject, limit, invalid, dropped_keys]
+      properties:
+        updated: { type: integer, description: Profiles written. }
+        unknown_subject: { type: integer, description: "A browser key named a subject that has no profile and is linked to no user." }
+        limit: { type: integer, description: "The environment already keeps as many profiles as its plan allows (Hobby 10,000, Pro 100,000, Scale 1,000,000)." }
+        invalid: { type: integer, description: "A subject, key or value is malformed, or the change sets and removes nothing." }
+        dropped_keys: { type: integer, description: "Values left out because the profile already holds 10 keys or the environment 50 distinct keys." }
     AnalyticsIdentitiesResult:
       description: A batch's identities by outcome.
       type: object
@@ -116393,7 +116432,7 @@ components:
           type: array
           maxItems: 100
           items: { $ref: '#/components/schemas/FlagEvent' }
-          description: "1 to 100 events, or none when the batch carries only exposures or identities."
+          description: "1 to 100 events, or none when the batch carries only exposures, identities or profiles."
         exposures:
           type: array
           maxItems: 100
@@ -116403,6 +116442,11 @@ components:
           maxItems: 100
           description: "Identities an app reports for its signed-in users, linking each anonymous identifier to a user for product analytics."
           items: { $ref: '#/components/schemas/AnalyticsIdentify' }
+        profiles:
+          type: array
+          maxItems: 100
+          description: "Profile changes an app reports for its users, applied after the batch's identities."
+          items: { $ref: '#/components/schemas/AnalyticsProfileSet' }
     FlagExposure:
       description: "One end user's exposure to a running subject experiment's rule, which SDKs report at most hourly per subject and variant. Only the subject's hash is kept."
       type: object
@@ -116423,6 +116467,7 @@ components:
         accepted: { type: integer }
         exposures: { type: integer, description: "Exposures that matched a running subject experiment of an active customer." }
         identities: { $ref: '#/components/schemas/AnalyticsIdentitiesResult' }
+        profiles: { $ref: '#/components/schemas/AnalyticsProfilesResult' }
         dropped:
           type: object
           required: [quota, unknown_customer, name_limit, invalid]

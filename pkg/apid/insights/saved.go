@@ -197,7 +197,11 @@ func savedQuery(req *api.SavedInsightRequest) (json.RawMessage, int, error) {
 }
 
 func validEvents(q *api.InsightEventsQuery) error {
-	if err := validStep(api.InsightStepRequest{Event: q.Event, Where: q.Where}); err != nil {
+	unit, err := Unit(q.Unit)
+	if err != nil {
+		return err
+	}
+	if err := validUnitStep(api.InsightStepRequest{Event: q.Event, Where: q.Where}, unit); err != nil {
 		return err
 	}
 	if q.Trend != nil {
@@ -238,10 +242,7 @@ func validEvents(q *api.InsightEventsQuery) error {
 		}
 		return validSeriesProperty(q.Trend.Property, q.Trend.Values, q.By)
 	}
-	if _, err := Unit(q.Unit); err != nil {
-		return err
-	}
-	if _, err := ParseBreakdown(q.By); err != nil {
+	if _, err := ParseUnitBreakdown(q.By, unit); err != nil {
 		return err
 	}
 	switch q.Interval {
@@ -264,18 +265,19 @@ func validFunnel(q *api.InsightFunnelRequest) error {
 	if n := len(q.Steps); n < api.AnalyticsFunnelMinSteps || n > api.AnalyticsFunnelMaxSteps {
 		return invalid("a funnel has %d to %d steps", api.AnalyticsFunnelMinSteps, api.AnalyticsFunnelMaxSteps)
 	}
+	unit, err := Unit(q.Unit)
+	if err != nil {
+		return err
+	}
 	for _, s := range q.Steps {
-		if err := validStep(s); err != nil {
+		if err := validUnitStep(s, unit); err != nil {
 			return err
 		}
 	}
 	if _, err := funnelWindow(q.Window); err != nil {
 		return err
 	}
-	if _, err := Unit(q.Unit); err != nil {
-		return err
-	}
-	if _, err := ParseBreakdown(q.By); err != nil {
+	if _, err := ParseUnitBreakdown(q.By, unit); err != nil {
 		return err
 	}
 	return validFunnelCohorts(*q)
@@ -285,14 +287,14 @@ func validRetention(q *api.InsightRetentionRequest) error {
 	if q.From != nil || q.Until != nil {
 		return invalid("a saved insight sets range_days, not from or until")
 	}
-	for _, s := range []api.InsightStepRequest{q.Start, q.Return} {
-		if err := validStep(s); err != nil {
-			return err
-		}
-	}
 	unit, err := Unit(q.Unit)
 	if err != nil {
 		return err
+	}
+	for _, s := range []api.InsightStepRequest{q.Start, q.Return} {
+		if err := validUnitStep(s, unit); err != nil {
+			return err
+		}
 	}
 	if _, err := retentionCohortID(q.CohortID, unit); err != nil {
 		return err
@@ -300,7 +302,7 @@ func validRetention(q *api.InsightRetentionRequest) error {
 	if err := validLiveRetentionCohorts(*q, unit); err != nil {
 		return err
 	}
-	if _, err := ParseBreakdown(q.By); err != nil {
+	if _, err := ParseUnitBreakdown(q.By, unit); err != nil {
 		return err
 	}
 	switch q.Period {

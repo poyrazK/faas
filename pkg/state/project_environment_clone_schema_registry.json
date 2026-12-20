@@ -27761,6 +27761,26 @@
     "kind": "operational"
   },
   {
+    "table": "analytics_subject_profiles",
+    "columns": [
+      "environment_id",
+      "first_seen",
+      "last_seen",
+      "properties",
+      "subject_hash"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_profile_keys",
+    "columns": [
+      "created_at",
+      "environment_id",
+      "key"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "analytics_ingest_keys",
     "columns": [
       "account_id",

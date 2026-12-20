@@ -58,8 +58,12 @@ var propertyKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 // ValidPropertyKey reports whether key names an event property.
 func ValidPropertyKey(key string) bool { return propertyKeyPattern.MatchString(key) }
 
-// Breakdown is a parsed "flag:KEY" or "property:KEY".
+// Breakdown is a parsed "flag:KEY", "property:KEY" or "profile:KEY".
 type Breakdown struct{ Kind, Key string }
+
+// breakdownProfile breaks down by the current profile of the unit's user
+// (ADR-20261220100138 §4).
+const breakdownProfile = "profile"
 
 // ParseBreakdown parses a breakdown spec; empty is no breakdown.
 func ParseBreakdown(spec string) (Breakdown, error) {
@@ -72,8 +76,20 @@ func ParseBreakdown(spec string) (Breakdown, error) {
 		return Breakdown{Kind: kind, Key: key}, nil
 	case ok && kind == "flag" && flags.ValidKey(key):
 		return Breakdown{Kind: kind, Key: key}, nil
+	case ok && kind == breakdownProfile && ValidPropertyKey(key):
+		return Breakdown{Kind: kind, Key: key}, nil
 	}
-	return Breakdown{}, invalid("by is flag:KEY or property:KEY")
+	return Breakdown{}, invalid("by is flag:KEY, property:KEY or profile:KEY")
+}
+
+// ParseUnitBreakdown parses a breakdown for a query that counts unit. Only
+// subject queries break down by profile: profiles belong to users.
+func ParseUnitBreakdown(spec, unit string) (Breakdown, error) {
+	by, err := ParseBreakdown(spec)
+	if err == nil && by.Kind == breakdownProfile && unit != state.AnalyticsUnitSubject {
+		return Breakdown{}, invalid("by profile:%s needs unit subject", by.Key)
+	}
+	return by, err
 }
 
 // Unit validates a unit kind; empty is customer.
@@ -118,6 +134,28 @@ func ResolveRange(from, until *time.Time, now time.Time, retentionDays, defaultD
 		return Range{}, invalid("a query covers at most %d days", api.AnalyticsQueryMaxDays)
 	}
 	return r, nil
+}
+
+// validUnitStep is validStep for a query that counts unit. A subject query
+// also filters by its users' profiles: a where key "profile.<key>" keeps
+// users whose current profile holds the value (ADR-20261220100138 §4).
+func validUnitStep(s api.InsightStepRequest, unit string) error {
+	event := api.InsightStepRequest{Event: s.Event, Where: make(map[string]string, len(s.Where))}
+	for k, v := range s.Where {
+		key, profile := strings.CutPrefix(k, state.AnalyticsProfilePrefix)
+		switch {
+		case !profile:
+			event.Where[k] = v
+		case unit != state.AnalyticsUnitSubject:
+			return invalid("where.%s needs unit subject", k)
+		case !ValidPropertyKey(key) || len(v) > api.AnalyticsPropertyValueMaxBytes:
+			return invalid("where.%s is not a profile key with a value of at most %d bytes", k, api.AnalyticsPropertyValueMaxBytes)
+		}
+	}
+	if len(s.Where) > api.AnalyticsEventMaxProperties {
+		return invalid("where holds at most %d properties", api.AnalyticsEventMaxProperties)
+	}
+	return validStep(event)
 }
 
 func validStep(s api.InsightStepRequest) error {
@@ -174,12 +212,17 @@ func unitBreakdowns(ctx context.Context, store Store, env, unit string, by Break
 		return out, nil
 	}
 	var missing []state.AnalyticsUnitRef
+	key := by.Key
+	if by.Kind == breakdownProfile {
+		// A subject entry carries its user's profile under prefixed keys.
+		key = state.AnalyticsProfilePrefix + by.Key
+	}
 	for _, e := range entries {
 		src := e.Properties
 		if by.Kind == "flag" {
 			src = e.Flags
 		}
-		if v, ok := src[by.Key]; ok {
+		if v, ok := src[key]; ok {
 			out[e.Unit.Key()] = v
 			continue
 		}
@@ -232,17 +275,17 @@ type SeriesQuery struct {
 // that starts before the hot window is day-aligned, takes no breakdown or filter,
 // and reads archived days from their summaries.
 func Series(ctx context.Context, store Store, q SeriesQuery) (api.InsightEventSeries, error) {
-	if err := validStep(api.InsightStepRequest{Event: q.Event, Where: q.Where}); err != nil {
-		return api.InsightEventSeries{}, err
-	}
 	unit, err := Unit(q.Unit)
 	if err != nil {
+		return api.InsightEventSeries{}, err
+	}
+	if err := validUnitStep(api.InsightStepRequest{Event: q.Event, Where: q.Where}, unit); err != nil {
 		return api.InsightEventSeries{}, err
 	}
 	if q.Cohort != "" && unit != state.AnalyticsUnitCustomer {
 		return api.InsightEventSeries{}, invalid("trend cohorts require account units")
 	}
-	by, err := ParseBreakdown(q.By)
+	by, err := ParseUnitBreakdown(q.By, unit)
 	if err != nil {
 		return api.InsightEventSeries{}, err
 	}

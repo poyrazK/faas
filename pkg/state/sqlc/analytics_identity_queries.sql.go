@@ -11,6 +11,58 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addAnalyticsProfileKey = `-- name: AddAnalyticsProfileKey :execrows
+INSERT INTO analytics_profile_keys (environment_id, key)
+SELECT $1::uuid, $2::text
+WHERE (SELECT count(*) FROM analytics_profile_keys k WHERE k.environment_id = $1::uuid) < $3::bigint
+ON CONFLICT (environment_id, key) DO NOTHING
+`
+
+type AddAnalyticsProfileKeyParams struct {
+	EnvironmentID pgtype.UUID
+	Key           string
+	MaxKeys       int64
+}
+
+// Registers a profile key while the environment holds fewer than max_keys.
+func (q *Queries) AddAnalyticsProfileKey(ctx context.Context, db DBTX, arg AddAnalyticsProfileKeyParams) (int64, error) {
+	result, err := db.Exec(ctx, addAnalyticsProfileKey, arg.EnvironmentID, arg.Key, arg.MaxKeys)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const analyticsProfileKeysKnown = `-- name: AnalyticsProfileKeysKnown :many
+SELECT key FROM analytics_profile_keys
+WHERE environment_id = $1::uuid AND key = ANY($2::text[])
+`
+
+type AnalyticsProfileKeysKnownParams struct {
+	EnvironmentID pgtype.UUID
+	Keys          []string
+}
+
+func (q *Queries) AnalyticsProfileKeysKnown(ctx context.Context, db DBTX, arg AnalyticsProfileKeysKnownParams) ([]string, error) {
+	rows, err := db.Query(ctx, analyticsProfileKeysKnown, arg.EnvironmentID, arg.Keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const analyticsSubjectLinkRoles = `-- name: AnalyticsSubjectLinkRoles :one
 SELECT EXISTS (SELECT 1 FROM analytics_subject_links a
                WHERE a.environment_id = $1::uuid AND a.anonymous_hash = $2::bytea)::bool AS is_anonymous,
@@ -37,6 +89,18 @@ func (q *Queries) AnalyticsSubjectLinkRoles(ctx context.Context, db DBTX, arg An
 	return i, err
 }
 
+const countAnalyticsSubjectProfiles = `-- name: CountAnalyticsSubjectProfiles :one
+SELECT count(*)::bigint FROM analytics_subject_profiles
+WHERE environment_id = $1::uuid
+`
+
+func (q *Queries) CountAnalyticsSubjectProfiles(ctx context.Context, db DBTX, environmentID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, countAnalyticsSubjectProfiles, environmentID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteAnalyticsSubjectLinksOutsidePlans = `-- name: DeleteAnalyticsSubjectLinksOutsidePlans :execrows
 DELETE FROM analytics_subject_links
 WHERE (environment_id, anonymous_hash) IN (
@@ -57,6 +121,32 @@ type DeleteAnalyticsSubjectLinksOutsidePlansParams struct {
 // retention in known_plans.
 func (q *Queries) DeleteAnalyticsSubjectLinksOutsidePlans(ctx context.Context, db DBTX, arg DeleteAnalyticsSubjectLinksOutsidePlansParams) (int64, error) {
 	result, err := db.Exec(ctx, deleteAnalyticsSubjectLinksOutsidePlans, arg.KnownPlans, arg.MaxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteAnalyticsSubjectProfilesOutsidePlans = `-- name: DeleteAnalyticsSubjectProfilesOutsidePlans :execrows
+DELETE FROM analytics_subject_profiles
+WHERE (environment_id, subject_hash) IN (
+    SELECT p.environment_id, p.subject_hash FROM analytics_subject_profiles p
+    JOIN project_environments pe ON pe.id = p.environment_id
+    JOIN accounts a ON a.id = pe.account_id
+    WHERE NOT (a.plan::text = ANY($1::text[]))
+    LIMIT $2::int
+)
+`
+
+type DeleteAnalyticsSubjectProfilesOutsidePlansParams struct {
+	KnownPlans []string
+	MaxRows    int32
+}
+
+// Deletes up to max_rows profiles of accounts on a plan without analytics
+// retention in known_plans.
+func (q *Queries) DeleteAnalyticsSubjectProfilesOutsidePlans(ctx context.Context, db DBTX, arg DeleteAnalyticsSubjectProfilesOutsidePlansParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteAnalyticsSubjectProfilesOutsidePlans, arg.KnownPlans, arg.MaxRows)
 	if err != nil {
 		return 0, err
 	}
@@ -91,6 +181,34 @@ func (q *Queries) DeleteExpiredAnalyticsSubjectLinksForPlan(ctx context.Context,
 	return result.RowsAffected(), nil
 }
 
+const deleteExpiredAnalyticsSubjectProfilesForPlan = `-- name: DeleteExpiredAnalyticsSubjectProfilesForPlan :execrows
+DELETE FROM analytics_subject_profiles
+WHERE (environment_id, subject_hash) IN (
+    SELECT p.environment_id, p.subject_hash FROM analytics_subject_profiles p
+    JOIN project_environments pe ON pe.id = p.environment_id
+    JOIN accounts a ON a.id = pe.account_id
+    WHERE p.last_seen < $1::timestamptz AND a.plan::text = $2::text
+    ORDER BY p.last_seen
+    LIMIT $3::int
+)
+`
+
+type DeleteExpiredAnalyticsSubjectProfilesForPlanParams struct {
+	Cutoff  pgtype.Timestamptz
+	Plan    string
+	MaxRows int32
+}
+
+// Deletes up to max_rows profiles of accounts on plan last seen before
+// cutoff.
+func (q *Queries) DeleteExpiredAnalyticsSubjectProfilesForPlan(ctx context.Context, db DBTX, arg DeleteExpiredAnalyticsSubjectProfilesForPlanParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteExpiredAnalyticsSubjectProfilesForPlan, arg.Cutoff, arg.Plan, arg.MaxRows)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAnalyticsSubjectLink = `-- name: GetAnalyticsSubjectLink :one
 SELECT subject_hash, source FROM analytics_subject_links
 WHERE environment_id = $1::uuid AND anonymous_hash = $2::bytea
@@ -110,6 +228,30 @@ func (q *Queries) GetAnalyticsSubjectLink(ctx context.Context, db DBTX, arg GetA
 	row := db.QueryRow(ctx, getAnalyticsSubjectLink, arg.EnvironmentID, arg.AnonymousHash)
 	var i GetAnalyticsSubjectLinkRow
 	err := row.Scan(&i.SubjectHash, &i.Source)
+	return i, err
+}
+
+const getAnalyticsSubjectProfile = `-- name: GetAnalyticsSubjectProfile :one
+SELECT properties, first_seen, last_seen FROM analytics_subject_profiles
+WHERE environment_id = $1::uuid AND subject_hash = $2::bytea
+FOR UPDATE
+`
+
+type GetAnalyticsSubjectProfileParams struct {
+	EnvironmentID pgtype.UUID
+	SubjectHash   []byte
+}
+
+type GetAnalyticsSubjectProfileRow struct {
+	Properties []byte
+	FirstSeen  pgtype.Timestamptz
+	LastSeen   pgtype.Timestamptz
+}
+
+func (q *Queries) GetAnalyticsSubjectProfile(ctx context.Context, db DBTX, arg GetAnalyticsSubjectProfileParams) (GetAnalyticsSubjectProfileRow, error) {
+	row := db.QueryRow(ctx, getAnalyticsSubjectProfile, arg.EnvironmentID, arg.SubjectHash)
+	var i GetAnalyticsSubjectProfileRow
+	err := row.Scan(&i.Properties, &i.FirstSeen, &i.LastSeen)
 	return i, err
 }
 
@@ -149,6 +291,32 @@ func (q *Queries) UpsertAnalyticsSubjectLink(ctx context.Context, db DBTX, arg U
 		arg.SubjectHash,
 		arg.Source,
 		arg.LinkedAt,
+	)
+	return err
+}
+
+const upsertAnalyticsSubjectProfile = `-- name: UpsertAnalyticsSubjectProfile :exec
+INSERT INTO analytics_subject_profiles (environment_id, subject_hash, properties, first_seen, last_seen)
+VALUES ($1::uuid, $2::bytea, $3::jsonb,
+        $4::timestamptz, $4::timestamptz)
+ON CONFLICT (environment_id, subject_hash) DO UPDATE
+SET properties = EXCLUDED.properties,
+    last_seen = GREATEST(analytics_subject_profiles.last_seen, EXCLUDED.last_seen)
+`
+
+type UpsertAnalyticsSubjectProfileParams struct {
+	EnvironmentID pgtype.UUID
+	SubjectHash   []byte
+	Properties    []byte
+	SeenAt        pgtype.Timestamptz
+}
+
+func (q *Queries) UpsertAnalyticsSubjectProfile(ctx context.Context, db DBTX, arg UpsertAnalyticsSubjectProfileParams) error {
+	_, err := db.Exec(ctx, upsertAnalyticsSubjectProfile,
+		arg.EnvironmentID,
+		arg.SubjectHash,
+		arg.Properties,
+		arg.SeenAt,
 	)
 	return err
 }

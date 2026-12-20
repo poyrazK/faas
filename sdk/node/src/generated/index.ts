@@ -142,6 +142,8 @@ export type { AnalyticsIdentify } from './models/AnalyticsIdentify.js';
 export type { AnalyticsIdentitiesResult } from './models/AnalyticsIdentitiesResult.js';
 export type { AnalyticsIngestKey } from './models/AnalyticsIngestKey.js';
 export type { AnalyticsIngestKeyList } from './models/AnalyticsIngestKeyList.js';
+export type { AnalyticsProfileSet } from './models/AnalyticsProfileSet.js';
+export type { AnalyticsProfilesResult } from './models/AnalyticsProfilesResult.js';
 export type { AnalyticsReleaseReview } from './models/AnalyticsReleaseReview.js';
 export type { AnalyticsReleaseReviewList } from './models/AnalyticsReleaseReviewList.js';
 export type { AnalyticsReleaseReviewRequest } from './models/AnalyticsReleaseReviewRequest.js';

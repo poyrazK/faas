@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AnalyticsIdentitiesResult } from './AnalyticsIdentitiesResult.js';
+import type { AnalyticsProfilesResult } from './AnalyticsProfilesResult.js';
 /**
  * Accepted and dropped events of a batch, with the month's event usage.
  */
@@ -13,6 +14,7 @@ export type FlagEventsResponse = {
    */
   exposures?: number;
   identities?: AnalyticsIdentitiesResult;
+  profiles?: AnalyticsProfilesResult;
   dropped: {
     /**
      * Over the monthly event quota.

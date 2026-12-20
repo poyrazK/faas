@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -79,7 +80,8 @@ type AnalyticsMatch struct {
 }
 
 // AnalyticsSeriesQuery is an event series. Origin aligns buckets independently
-// of the requested range and defaults to From. ByKind is "property", "flag"
+// of the requested range and defaults to From. ByKind is "property", "flag",
+// "profile" (the current profile of the event's user, subject units only)
 // or "", and Unit is a unit kind.
 type AnalyticsSeriesQuery struct {
 	AnalyticsMatch
@@ -187,6 +189,41 @@ func analyticsFilter(props map[string]string) ([]byte, error) {
 	return json.Marshal(props)
 }
 
+// AnalyticsProfilePrefix marks a property key that names the unit's profile
+// instead of the event (ADR-20261220100138 §4): a match on "profile.plan"
+// keeps events of users whose profile holds that plan, and a subject entry
+// carries its user's profile under such keys. Event property keys hold no
+// dot, so the two never collide. Only subject queries that resolve links
+// read profiles; elsewhere such a key matches nothing.
+const AnalyticsProfilePrefix = "profile."
+
+// analyticsFilters splits a match's properties into the event filter and
+// the profile filter.
+func analyticsFilters(props map[string]string) (event, profile []byte, err error) {
+	ev, pr := map[string]string{}, map[string]string{}
+	for k, v := range props {
+		if key, ok := strings.CutPrefix(k, AnalyticsProfilePrefix); ok {
+			pr[key] = v
+		} else {
+			ev[k] = v
+		}
+	}
+	if event, err = analyticsFilter(ev); err != nil {
+		return nil, nil, err
+	}
+	profile, err = analyticsFilter(pr)
+	return event, profile, err
+}
+
+// withAnalyticsProfile adds a stored profile to an entry's properties under
+// AnalyticsProfilePrefix keys.
+func withAnalyticsProfile(props map[string]string, profile []byte) map[string]string {
+	for k, v := range decodeStringMap(profile) {
+		props[AnalyticsProfilePrefix+k] = v
+	}
+	return props
+}
+
 func decodeStringMap(raw []byte) map[string]string {
 	out := map[string]string{}
 	if len(raw) > 0 {
@@ -287,14 +324,14 @@ func (s *PgStore) AnalyticsEventCatalog(ctx context.Context, environmentID strin
 
 // AnalyticsEventSeries implements AnalyticsStore.
 func (s *PgStore) AnalyticsEventSeries(ctx context.Context, in AnalyticsSeriesQuery) ([]AnalyticsSeriesRow, error) {
-	filter, err := analyticsFilter(in.Properties)
+	filter, profile, err := analyticsFilters(in.Properties)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := sqlc.New().AnalyticsEventSeries(ctx, s.pool, sqlc.AnalyticsEventSeriesParams{
 		BucketSeconds: in.Bucket.Seconds(), Origin: pgTimestamptzUTC(in.bucketOrigin()), ByKind: in.ByKind, ByKey: in.ByKey, Unit: in.Unit,
 		EnvironmentID: uuidToPgtype(in.EnvironmentID), Name: in.Name, RangeFrom: pgTimestamptzUTC(in.From),
-		RangeUntil: pgTimestamptzUTC(in.Until), Filter: filter, CohortID: uuidToPgtype(in.LiveCohortID)})
+		RangeUntil: pgTimestamptzUTC(in.Until), Filter: filter, ProfileFilter: profile, CohortID: uuidToPgtype(in.LiveCohortID)})
 	if err != nil {
 		return nil, fmt.Errorf("analytics series: %w", err)
 	}
@@ -313,16 +350,20 @@ func (s *PgStore) AnalyticsEntries(ctx context.Context, m AnalyticsMatch, unit s
 	}
 	q := sqlc.New()
 	if subject, resolve := analyticsSubjectUnit(unit); subject {
+		filter, profile, err := analyticsFilters(m.Properties)
+		if err != nil {
+			return nil, err
+		}
 		rows, err := q.AnalyticsEntriesBySubject(ctx, s.pool, sqlc.AnalyticsEntriesBySubjectParams{Resolve: resolve,
 			EnvironmentID: uuidToPgtype(m.EnvironmentID), Name: m.Name, RangeFrom: pgTimestamptzUTC(m.From),
-			RangeUntil: pgTimestamptzUTC(m.Until), Filter: filter, MaxRows: int32(maxUnits)})
+			RangeUntil: pgTimestamptzUTC(m.Until), Filter: filter, ProfileFilter: profile, MaxRows: int32(maxUnits)})
 		if err != nil {
 			return nil, fmt.Errorf("analytics entries: %w", err)
 		}
 		out := make([]AnalyticsEntry, 0, len(rows))
 		for _, r := range rows {
 			out = append(out, AnalyticsEntry{Unit: AnalyticsUnitRef{SubjectHash: r.SubjectHash}, At: r.At.Time.UTC(),
-				Properties: decodeStringMap(r.Properties), Flags: decodeStringMap(r.Flags)})
+				Properties: withAnalyticsProfile(decodeStringMap(r.Properties), r.Profile), Flags: decodeStringMap(r.Flags)})
 		}
 		return out, nil
 	}
@@ -362,7 +403,11 @@ func (s *PgStore) AnalyticsNextSteps(ctx context.Context, m AnalyticsMatch, unit
 		for _, st := range steps {
 			hashes = append(hashes, st.Unit.SubjectHash)
 		}
-		rows, err := q.AnalyticsNextStepSubjects(ctx, s.pool, sqlc.AnalyticsNextStepSubjectsParams{
+		filter, profile, err := analyticsFilters(m.Properties)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := q.AnalyticsNextStepSubjects(ctx, s.pool, sqlc.AnalyticsNextStepSubjectsParams{ProfileFilter: profile,
 			SubjectHashes: hashes, AfterAts: afters, Deadlines: deadlines, EnvironmentID: uuidToPgtype(m.EnvironmentID), Name: m.Name, Filter: filter,
 			Resolve: resolve})
 		if err != nil {
@@ -449,9 +494,13 @@ func (s *PgStore) AnalyticsReturns(ctx context.Context, m AnalyticsMatch, unit s
 		for _, u := range units {
 			hashes = append(hashes, u.Unit.SubjectHash)
 		}
+		subjectFilter, profile, err := analyticsFilters(m.Properties)
+		if err != nil {
+			return nil, err
+		}
 		rows, err := q.AnalyticsReturnsSubjects(ctx, s.pool, sqlc.AnalyticsReturnsSubjectsParams{
 			SubjectHashes: hashes, FirstAts: firsts, Cohorts: cohorts, Breakdowns: breakdowns, EnvironmentID: uuidToPgtype(m.EnvironmentID),
-			PeriodSeconds: period.Seconds(), Periods: int32(periods), Name: m.Name, Filter: filter, Resolve: resolve})
+			PeriodSeconds: period.Seconds(), Periods: int32(periods), Name: m.Name, Filter: subjectFilter, ProfileFilter: profile, Resolve: resolve})
 		if err != nil {
 			return nil, fmt.Errorf("analytics returns: %w", err)
 		}
@@ -547,6 +596,21 @@ func (s *PgStore) SweepAnalyticsEvents(ctx context.Context, now time.Time, reten
 		cutoff := now.UTC().AddDate(0, 0, -retentionDays[p])
 		if err := run(func() (int64, error) {
 			return q.DeleteExpiredAnalyticsSubjectLinksForPlan(ctx, s.pool, sqlc.DeleteExpiredAnalyticsSubjectLinksForPlanParams{
+				Cutoff: pgTimestamptzUTC(cutoff), Plan: p, MaxRows: int32(batch)})
+		}); err != nil {
+			return events, err
+		}
+	}
+	// Profiles expire when last seen outside retention (§4).
+	if err := run(func() (int64, error) {
+		return q.DeleteAnalyticsSubjectProfilesOutsidePlans(ctx, s.pool, sqlc.DeleteAnalyticsSubjectProfilesOutsidePlansParams{KnownPlans: plans, MaxRows: int32(batch)})
+	}); err != nil {
+		return events, err
+	}
+	for _, p := range plans {
+		cutoff := now.UTC().AddDate(0, 0, -retentionDays[p])
+		if err := run(func() (int64, error) {
+			return q.DeleteExpiredAnalyticsSubjectProfilesForPlan(ctx, s.pool, sqlc.DeleteExpiredAnalyticsSubjectProfilesForPlanParams{
 				Cutoff: pgTimestamptzUTC(cutoff), Plan: p, MaxRows: int32(batch)})
 		}); err != nil {
 			return events, err

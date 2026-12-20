@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.analytics_identities_result import AnalyticsIdentitiesResult
+    from ..models.analytics_profiles_result import AnalyticsProfilesResult
     from ..models.flag_events_response_dropped import FlagEventsResponseDropped
     from ..models.flag_events_response_month import FlagEventsResponseMonth
 
@@ -28,6 +29,8 @@ class FlagEventsResponse:
     """Exposures that matched a running subject experiment of an active customer."""
     identities: AnalyticsIdentitiesResult | Unset = UNSET
     """A batch's identities by outcome."""
+    profiles: AnalyticsProfilesResult | Unset = UNSET
+    """A batch's profile changes by outcome."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -43,6 +46,10 @@ class FlagEventsResponse:
         if not isinstance(self.identities, Unset):
             identities = self.identities.to_dict()
 
+        profiles: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.profiles, Unset):
+            profiles = self.profiles.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -56,12 +63,15 @@ class FlagEventsResponse:
             field_dict["exposures"] = exposures
         if identities is not UNSET:
             field_dict["identities"] = identities
+        if profiles is not UNSET:
+            field_dict["profiles"] = profiles
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.analytics_identities_result import AnalyticsIdentitiesResult
+        from ..models.analytics_profiles_result import AnalyticsProfilesResult
         from ..models.flag_events_response_dropped import FlagEventsResponseDropped
         from ..models.flag_events_response_month import FlagEventsResponseMonth
 
@@ -81,12 +91,20 @@ class FlagEventsResponse:
         else:
             identities = AnalyticsIdentitiesResult.from_dict(_identities)
 
+        _profiles = d.pop("profiles", UNSET)
+        profiles: AnalyticsProfilesResult | Unset
+        if isinstance(_profiles, Unset):
+            profiles = UNSET
+        else:
+            profiles = AnalyticsProfilesResult.from_dict(_profiles)
+
         flag_events_response = cls(
             accepted=accepted,
             dropped=dropped,
             month=month,
             exposures=exposures,
             identities=identities,
+            profiles=profiles,
         )
 
         flag_events_response.additional_properties = d

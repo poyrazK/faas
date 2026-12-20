@@ -140,30 +140,43 @@ after every apid runs a release that reads them (docs/release-compatibility.md).
 analytics_subject_profiles (
   environment_id uuid,
   subject_hash   bytea,
-  customer_id    uuid NULL,      -- last customer seen with this user
   properties     jsonb,          -- ≤ 10 string keys
   first_seen     timestamptz,
-  last_seen      timestamptz,
+  last_seen      timestamptz,    -- last time the profile was set
   PRIMARY KEY (environment_id, subject_hash)
 )
+analytics_profile_keys (environment_id uuid, key text, PRIMARY KEY (environment_id, key))
 ```
 
-- Set through `identify` (`properties` is a merge: given keys are set,
-  others kept) and through a `set` item (`{"type": "set", "subject": …,
-  "properties": {…}, "unset": ["k"]}`) for changes outside sign-in.
+- Set through an identity's `properties` (a merge: given keys are set,
+  others kept) and through a batch's `profiles` array (`{"subject": …,
+  "properties": {…}, "unset": ["k"]}`) for changes outside sign-in. At most
+  `AnalyticsProfilesPerBatch` (100) ride in a batch, applied after its
+  identities; like identities they do not count against the event quota.
+  The SDKs send them with `setProfile` / `set_profile` / `SetProfile`.
+- The table holds no customer: the lookup view (§7) reads the user's
+  customers from their events.
 - Keys and values follow event properties: `^[a-z][a-z0-9_]{0,63}$`, values
   up to 256 bytes, at most `AnalyticsProfilePropertiesMax` (10) per profile
   and `AnalyticsProfileKeysPerEnvironment` (50) distinct keys per environment.
   Over-limit keys are dropped and counted.
-- Only the user's profile is kept; anonymous identifiers have none. A browser
-  `set` for an anonymous identifier that links to a user writes the user's
-  profile; one that links to nobody is dropped (`profile_unknown_subject`).
+- Only the user's profile is kept; anonymous identifiers have none. A change
+  for an anonymous identifier that links to a user writes the user's
+  profile. An identity names the user, so its `properties` may create the
+  profile from any key; so may an app or server `profiles` item. A browser
+  `profiles` item only changes a profile that exists or that its subject
+  links to, because Gregale cannot tell a browser's unlinked anonymous
+  identifier from a user; otherwise it is counted as `unknown_subject`.
 - A profile is a current value, not history: filters and breakdowns use what
   the profile holds when the query runs, as PostHog's person properties do.
-  Queries name profile keys as `profile.<key>`, next to event properties and
-  `flag.<key>`.
+  Subject trends, funnels and retention filter with a `where` key
+  `profile.<key>` and break down with `by=profile:<key>`; account queries
+  refuse both. Ranges served from the archive take no filter or breakdown
+  today, and so none by profile. Cohorts by profile are §5.
 - A profile is deleted when its `last_seen` leaves the plan's analytics
-  retention, so profiles never outlive their events.
+  retention. `last_seen` is the last time the profile was set, not the
+  user's last event: tracking activity per event would add a write to every
+  ingest. An app that sets the profile at sign-in keeps it alive.
 - Profiles per environment are capped by plan (`Limits.AnalyticsProfilesMax`).
   New profiles over the cap are dropped and counted; existing ones keep
   updating.
@@ -227,8 +240,8 @@ New entries in `pkg/api/limits.go`:
 | `AnalyticsProfilesMax` (per environment) | 0 | 10,000 | 100,000 | 1,000,000 |
 
 and constants `AnalyticsAnonymousIDsPerSubject` (100),
-`AnalyticsProfilePropertiesMax` (10), `AnalyticsProfileKeysPerEnvironment`
-(50). Free refuses identify and set with the existing 402 plan problem, as it
+`AnalyticsProfilesPerBatch` (100), `AnalyticsProfilePropertiesMax` (10),
+`AnalyticsProfileKeysPerEnvironment` (50). Free refuses identify and set with the existing 402 plan problem, as it
 refuses other analytics writes.
 
 ## Consequences
@@ -251,7 +264,8 @@ refuses other analytics writes.
 1. Links: migration, `identities` in both event endpoints, SDK `identify`
    (Node, Python, Go), resolution in every subject query and the archived
    day summary, link expiry, docs.
-2. Profiles: migration, `set` item, `profile.<key>` filters and breakdowns,
+2. Profiles: migration, identity `properties` and `profiles` items, SDK
+   `setProfile`, `profile.<key>` filters and `profile:<key>` breakdowns,
    expiry, limits.
 3. Anonymous visitors: nullable `customer_id`, browser events without a
    customer behind `analytics_anonymous_visitors`.

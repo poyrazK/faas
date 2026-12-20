@@ -37,7 +37,7 @@ func newSavedInsightFlags(fs *flag.FlagSet) *savedInsightFlags {
 		measure:     fs.String("measure", "", "save: events: events (default) or value"),
 		interval:    fs.String("interval", "", "save: events: day (default) or hour"),
 		unit:        fs.String("unit", "", "save: customer (default) or subject"),
-		by:          fs.String("by", "", "save: breakdown flag:KEY or property:KEY"),
+		by:          fs.String("by", "", "save: breakdown flag:KEY, property:KEY or profile:KEY"),
 		window:      fs.String("window", "", "save: funnel: conversion window, 1h to 720h"),
 		startEvent:  fs.String("start-event", "", "save: retention: the start event"),
 		returnEvent: fs.String("return-event", "", "save: retention: the return event"),

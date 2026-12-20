@@ -41,7 +41,7 @@ func (s *server) runtimeFeatureFlagEvents(w http.ResponseWriter, r *http.Request
 	if !decodeJSONLimit(w, r, &req, api.FlagEventsMaxBodyBytes) {
 		return
 	}
-	if problem := eventBatchProblem(len(req.Events), len(req.Identities), len(req.Exposures)); problem != nil {
+	if problem := eventBatchProblem(len(req.Events), len(req.Identities), len(req.Profiles), len(req.Exposures)); problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
@@ -70,14 +70,15 @@ func (s *server) runtimeFeatureFlagEvents(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var identities *api.AnalyticsIdentitiesResult
+	var profiles *api.AnalyticsProfilesResult
 	if analytics {
-		if identities, err = s.linkAnalyticsIdentities(r, scope.EnvironmentID, state.AnalyticsSourceApp, req.Identities, now); err != nil {
+		if identities, profiles, err = s.applyAnalyticsIdentities(r, scope.EnvironmentID, state.AnalyticsSourceApp, api.Plan(acct.Plan), req.Identities, req.Profiles, now); err != nil {
 			api.WriteProblem(w, api.ErrInternal("flag events unavailable"))
 			return
 		}
 	}
 	writeJSON(w, http.StatusOK, api.FlagEventsResponse{
-		Accepted: res.Accepted, Exposures: exposures, Identities: identities,
+		Accepted: res.Accepted, Exposures: exposures, Identities: identities, Profiles: profiles,
 		Dropped: api.FlagEventsDropped{Quota: res.DroppedQuota, UnknownCustomer: res.DroppedUnknownCustomer, NameLimit: res.DroppedNameLimit, Invalid: invalid},
 		Month:   api.FlagEventsMonth{Limit: quota, Accepted: res.MonthAccepted, Dropped: res.MonthDropped},
 	})

@@ -72,6 +72,9 @@ type IngestEventsRequest struct {
 	// Identities link anonymous identifiers to users
 	// (ADR-20261220100138 §1), at most AnalyticsIdentitiesPerBatch.
 	Identities []AnalyticsIdentify `json:"identities,omitempty"`
+	// Profiles change users' profiles (ADR-20261220100138 §4), at most
+	// AnalyticsProfilesPerBatch.
+	Profiles []AnalyticsProfileSet `json:"profiles,omitempty"`
 }
 
 // AnalyticsIdentify says the anonymous identifier AnonymousID is the user
@@ -81,6 +84,35 @@ type IngestEventsRequest struct {
 type AnalyticsIdentify struct {
 	AnonymousID string `json:"anonymous_id"`
 	Subject     string `json:"subject"`
+	// Properties are merged into the user's profile (§4): given keys are
+	// set, the rest are kept.
+	Properties map[string]string `json:"properties,omitempty"`
+}
+
+// AnalyticsProfileSet changes one user's profile (ADR-20261220100138 §4):
+// up to AnalyticsProfilePropertiesMax current string properties, such as
+// plan or company, that subject queries filter and break down by.
+// Properties are set, Unset keys are removed and the rest are kept. Subject
+// is the user, or an anonymous identifier linked to one; Gregale stores
+// only its hash.
+type AnalyticsProfileSet struct {
+	Subject    string            `json:"subject"`
+	Properties map[string]string `json:"properties,omitempty"`
+	Unset      []string          `json:"unset,omitempty"`
+}
+
+// AnalyticsProfilesResult counts a batch's profile updates by outcome.
+type AnalyticsProfilesResult struct {
+	Updated int `json:"updated"`
+	// UnknownSubject: a browser key named a subject that has no profile
+	// and links to no user.
+	UnknownSubject int `json:"unknown_subject"`
+	// Limit: the environment already keeps its plan's number of profiles.
+	Limit   int `json:"limit"`
+	Invalid int `json:"invalid"`
+	// DroppedKeys counts properties left out because the profile or the
+	// environment already holds its maximum of keys.
+	DroppedKeys int `json:"dropped_keys"`
 }
 
 // AnalyticsIdentitiesResult counts a batch's identities by outcome.

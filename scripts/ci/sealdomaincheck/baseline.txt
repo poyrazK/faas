@@ -51,6 +51,7 @@ plain analytics_ingest_keys.key_hash
 # ADR-20261220100138 §1: SHA-256 of an anonymous identifier and of the user it links to, as analytics_events.subject_hash; not credentials.
 plain analytics_subject_links.anonymous_hash
 plain analytics_subject_links.subject_hash
+plain analytics_subject_profiles.subject_hash
 plain api_consumer_signups.claim_hash
 plain api_keys.key_sha256
 # Sandbox invite, report-share and receiver outcome tokens are stored as SHA-256 digests.

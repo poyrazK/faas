@@ -160,3 +160,22 @@ test('identify sends identities and refuses invalid identifiers', async () => {
   assert.deepEqual(sent[0]!.body, { events: [], identities: [{ anonymous_id: 'anon-1', subject: 'user-1' }] });
   assert.equal(flags.droppedEvents(), 2);
 });
+
+// ADR-20261220100138 §4: setProfile() queues profile changes and flush() sends
+// them without events; invalid changes are refused and counted.
+test('setProfile sends profile changes and refuses invalid ones', async () => {
+  const sent: Sent[] = [];
+  const flags = client(sent);
+  await flags.start();
+  flags.close();
+  assert.equal(flags.setProfile('user-1', { plan: 'pro' }, ['company']), true);
+  assert.equal(flags.setProfile('bad id', { plan: 'pro' }), false);
+  assert.equal(flags.setProfile('user-1'), false);
+  assert.equal(flags.setProfile('user-1', { 'Bad Key': 'x' }), false);
+  assert.equal(flags.setProfile('user-1', {}, ['Bad Key']), false);
+  await flags.flush();
+  assert.equal(sent.length, 1);
+  assert.match(sent[0]!.capabilities, /profile-v1/);
+  assert.deepEqual(sent[0]!.body, { events: [], profiles: [{ subject: 'user-1', properties: { plan: 'pro' }, unset: ['company'] }] });
+  assert.equal(flags.droppedEvents(), 4);
+});

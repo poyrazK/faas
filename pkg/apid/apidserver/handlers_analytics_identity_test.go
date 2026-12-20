@@ -53,3 +53,42 @@ func TestAnalyticsIngestIdentities(t *testing.T) {
 		t.Fatalf("oversized identity batch = %d; want 400", res.Code)
 	}
 }
+
+// ADR-20261220100138 §4: POST /v1/events writes profiles from identify
+// properties and from profiles; a browser key cannot create a profile for a
+// subject nobody identified; the batch bound is enforced.
+func TestAnalyticsIngestProfiles(t *testing.T) {
+	e, _, _ := flagEventsRuntime(t, api.PlanPro)
+	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
+	browser := createIngestKey(t, e, api.CreateAnalyticsIngestKeyRequest{Kind: "browser", Name: "shop", AllowedOrigins: []string{"https://shop.example"}})
+	auth := map[string]string{"Authorization": "Bearer " + browser.Key, "Origin": "https://shop.example"}
+	send := func(req api.IngestEventsRequest) api.FlagEventsResponse {
+		t.Helper()
+		req.Events = []api.IngestEvent{}
+		res := e.Do(t, http.MethodPost, "/v1/events", req, auth)
+		var got api.FlagEventsResponse
+		if err := json.Unmarshal(res.Body.Bytes(), &got); res.Code != http.StatusOK || err != nil || got.Profiles == nil {
+			t.Fatalf("profiles = %d %s", res.Code, res.Body.String())
+		}
+		return got
+	}
+	// One batch links the visitor, sets the user's plan from the identify
+	// and changes it through the anonymous identifier.
+	got := send(api.IngestEventsRequest{
+		Identities: []api.AnalyticsIdentify{{AnonymousID: "anon-1", Subject: "user-1", Properties: map[string]string{"plan": "free"}}},
+		Profiles: []api.AnalyticsProfileSet{
+			{Subject: "anon-1", Properties: map[string]string{"company": "acme"}},
+			{Subject: "anon-2", Properties: map[string]string{"plan": "pro"}},
+			{Subject: "user-1", Properties: map[string]string{"Bad": "x"}},
+		}})
+	if got.Identities == nil || got.Identities.Linked != 1 || got.Profiles.Updated != 2 || got.Profiles.UnknownSubject != 1 || got.Profiles.Invalid != 1 {
+		t.Fatalf("batch = identities %+v profiles %+v; want 1 linked, 2 updated, 1 unknown subject, 1 invalid", got.Identities, got.Profiles)
+	}
+	many := make([]api.AnalyticsProfileSet, api.AnalyticsProfilesPerBatch+1)
+	for i := range many {
+		many[i] = api.AnalyticsProfileSet{Subject: "user-1", Properties: map[string]string{"plan": "pro"}}
+	}
+	if res := e.Do(t, http.MethodPost, "/v1/events", api.IngestEventsRequest{Events: []api.IngestEvent{}, Profiles: many}, auth); res.Code != http.StatusBadRequest {
+		t.Fatalf("oversized profile batch = %d; want 400", res.Code)
+	}
+}

@@ -3,6 +3,7 @@ package state
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"maps"
 	"slices"
 	"strings"
@@ -34,15 +35,28 @@ func (e memAnalyticsEvent) unit(kind string) (AnalyticsUnitRef, bool) {
 }
 
 // unitEventsLocked returns events with each subject replaced by the user
-// it links to when unit resolves links (ADR-20261220100138 §2).
+// it links to when unit resolves links (ADR-20261220100138 §2), and with
+// that user's profile added to the event's properties under
+// AnalyticsProfilePrefix keys (§4), so matches and breakdowns read it.
 func (m *MemStore) unitEventsLocked(events []memAnalyticsEvent, unit string) []memAnalyticsEvent {
-	if _, resolve := analyticsSubjectUnit(unit); !resolve || len(m.flagEventsLocked().subjectLinks) == 0 {
+	fe := m.flagEventsLocked()
+	if _, resolve := analyticsSubjectUnit(unit); !resolve || len(fe.subjectLinks)+len(fe.subjectProfiles) == 0 {
 		return events
 	}
 	out := make([]memAnalyticsEvent, len(events))
 	for i, e := range events {
 		if e.subjectHash != nil {
 			e.subjectHash = m.resolvedSubjectLocked(e.environmentID, e.subjectHash)
+			if p := fe.subjectProfiles[e.environmentID][hex.EncodeToString(e.subjectHash)]; p != nil && len(p.properties) > 0 {
+				props := maps.Clone(e.properties)
+				if props == nil {
+					props = map[string]string{}
+				}
+				for k, v := range p.properties {
+					props[AnalyticsProfilePrefix+k] = v
+				}
+				e.properties = props
+			}
 		}
 		out[i] = e
 	}
@@ -168,6 +182,8 @@ func memAnalyticsSeries(q AnalyticsSeriesQuery, events []memAnalyticsEvent) []An
 			breakdown = valueOrNone(e.properties, q.ByKey)
 		case "flag":
 			breakdown = valueOrNone(e.flags, q.ByKey)
+		case "profile":
+			breakdown = valueOrNone(e.properties, AnalyticsProfilePrefix+q.ByKey)
 		}
 		k := key{start, breakdown}
 		if rows[k] == nil {

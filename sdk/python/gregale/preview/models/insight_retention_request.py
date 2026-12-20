@@ -35,7 +35,7 @@ class InsightRetentionRequest:
     periods: int | Unset = UNSET
     unit: InsightRetentionRequestUnit | Unset = "customer"
     by: str | Unset = UNSET
-    """Split cohorts by flag:KEY or property:KEY."""
+    """Split cohorts by flag:KEY or property:KEY, or with unit subject profile:KEY."""
     cohort_id: UUID | Unset = UNSET
     """Restrict account retention to a saved cohort in this environment."""
     cohort: str | Unset = UNSET

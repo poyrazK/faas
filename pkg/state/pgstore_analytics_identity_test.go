@@ -3,6 +3,8 @@
 package state_test
 
 import (
+	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -110,5 +112,179 @@ func TestPg_AnalyticsSubjectLinks(t *testing.T) {
 	var left int
 	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM analytics_subject_links WHERE environment_id = $1`, f.env).Scan(&left); err != nil || left != 0 {
 		t.Fatalf("links after sweep = %d, %v; want expired", left, err)
+	}
+}
+
+// ADR-20261220100138 §4 on Postgres: profile merge, link resolution, the
+// profile, property and key bounds, and expiry with the plan's retention.
+func TestPg_AnalyticsSubjectProfiles(t *testing.T) {
+	f := newFlagExperimentPgFixture(t, "profiles-pg")
+	s, ctx := f.s, f.ctx
+	now := time.Now().UTC().Truncate(time.Second)
+	hash := func(v string) []byte { return state.AnalyticsSubjectHash(f.env, v) }
+	limits := state.AnalyticsProfileLimits{MaxProfiles: 2, MaxProperties: 2, MaxKeys: 3}
+	apply := func(at time.Time, ups ...state.AnalyticsProfileUpdate) state.AnalyticsProfileResult {
+		t.Helper()
+		for i := range ups {
+			ups[i].At = at
+		}
+		res, err := s.ApplyAnalyticsProfiles(ctx, f.env, ups, limits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	up := func(subject string, create bool, set map[string]string, unset ...string) state.AnalyticsProfileUpdate {
+		return state.AnalyticsProfileUpdate{SubjectHash: hash(subject), Set: set, Unset: unset, Create: create}
+	}
+	profile := func(subject string) map[string]string {
+		t.Helper()
+		p, err := s.GetAnalyticsProfile(ctx, f.env, hash(subject))
+		if errors.Is(err, state.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Properties
+	}
+	if _, err := s.LinkAnalyticsSubjects(ctx, f.env, []state.AnalyticsSubjectLink{
+		{AnonymousHash: hash("anon-1"), SubjectHash: hash("user-1"), Source: state.AnalyticsSourceBrowser, At: now}}, 10); err != nil {
+		t.Fatal(err)
+	}
+	old := now.AddDate(0, 0, -40)
+	res := apply(old,
+		up("user-1", true, map[string]string{"plan": "free", "company": "acme"}),
+		up("anon-1", false, map[string]string{"plan": "pro", "role": "admin"}, "company"),
+		up("anon-9", false, map[string]string{"plan": "pro"}),
+		up("user-2", true, map[string]string{"plan": "scale", "seats": "4"}),
+		up("user-3", true, map[string]string{"plan": "free"}))
+	want := state.AnalyticsProfileResult{Updated: 3, Unknown: 1, Limit: 1, DroppedKeys: 1}
+	if res != want {
+		t.Fatalf("apply = %+v; want %+v (seats is a fourth key of the environment)", res, want)
+	}
+	if got := profile("anon-1"); !maps.Equal(got, map[string]string{"plan": "pro", "role": "admin"}) {
+		t.Fatalf("user-1 via anon-1 = %v", got)
+	}
+	if got := profile("user-2"); !maps.Equal(got, map[string]string{"plan": "scale"}) {
+		t.Fatalf("user-2 = %v", got)
+	}
+	// A full profile drops a new key and still updates an existing one.
+	if res := apply(old, up("user-1", true, map[string]string{"company": "acme", "plan": "scale"})); res.Updated != 1 || res.DroppedKeys != 1 {
+		t.Fatalf("full profile = %+v", res)
+	}
+	if got := profile("user-1"); !maps.Equal(got, map[string]string{"plan": "scale", "role": "admin"}) {
+		t.Fatalf("user-1 = %v", got)
+	}
+	// user-2 is seen again inside retention; user-1 is not and expires.
+	apply(now, up("user-2", true, nil, "seats"))
+	acct, err := s.AccountByID(ctx, f.acct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SweepAnalyticsEvents(ctx, now, map[string]int{string(acct.Plan): 30}, 100, 10); err != nil {
+		t.Fatal(err)
+	}
+	if profile("user-1") != nil || profile("user-2") == nil {
+		t.Fatalf("after sweep user-1 = %v, user-2 = %v; want only user-2 kept", profile("user-1"), profile("user-2"))
+	}
+}
+
+// ADR-20261220100138 §4 on Postgres: every subject query filters by a
+// "profile.<key>" match through identity links, the series breaks down by
+// profile, entries carry the user's profile, and account and exposure
+// queries read no profile.
+func TestPg_AnalyticsProfileQueries(t *testing.T) {
+	f := newFlagExperimentPgFixture(t, "profile-queries-pg")
+	s, ctx := f.s, f.ctx
+	a := f.tenant("a")
+	now := time.Now().UTC().Truncate(time.Second)
+	h := time.Hour
+	scope := state.FeatureFlagScope{AccountID: f.acct, ProjectID: f.project, EnvironmentID: f.env}
+	hash := func(v string) []byte { return state.AnalyticsSubjectHash(f.env, v) }
+	ev := func(name string, ago time.Duration, subject string) state.FlagConversionEvent {
+		return state.FlagConversionEvent{CustomerID: a, Name: name, At: now.Add(-ago), Subject: subject, Properties: map[string]string{"page": "home"}}
+	}
+	if _, err := s.IngestFlagEvents(ctx, state.FlagEventIngest{Scope: scope, Quota: 1000, MaxNames: 10, Now: now, Analytics: true, MaxPropertyKeys: 10,
+		Events: []state.FlagConversionEvent{
+			ev("landing", 6*h, "anon-1"), ev("signup", 5*h, "user-1"), ev("return", 2*h, "anon-1"),
+			ev("landing", 6*h, "user-2"), ev("signup", 5*h, "user-2"), ev("return", 2*h, "user-2"),
+			ev("landing", 6*h, "user-3"),
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LinkAnalyticsSubjects(ctx, f.env, []state.AnalyticsSubjectLink{
+		{AnonymousHash: hash("anon-1"), SubjectHash: hash("user-1"), Source: state.AnalyticsSourceServer, At: now}}, 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyAnalyticsProfiles(ctx, f.env, []state.AnalyticsProfileUpdate{
+		{SubjectHash: hash("user-1"), Set: map[string]string{"plan": "pro"}, Create: true, At: now},
+		{SubjectHash: hash("user-2"), Set: map[string]string{"plan": "free"}, Create: true, At: now},
+	}, state.AnalyticsProfileLimits{MaxProfiles: 10, MaxProperties: 10, MaxKeys: 10}); err != nil {
+		t.Fatal(err)
+	}
+	subject := state.AnalyticsUnitSubject
+	match := func(name string, props map[string]string) state.AnalyticsMatch {
+		return state.AnalyticsMatch{EnvironmentID: f.env, Name: name, From: now.Add(-24 * h), Until: now, Properties: props}
+	}
+	pro := map[string]string{"profile.plan": "pro", "page": "home"}
+
+	rows, err := s.AnalyticsEventSeries(ctx, state.AnalyticsSeriesQuery{AnalyticsMatch: match("landing", nil), Bucket: 24 * h, Unit: subject,
+		ByKind: "profile", ByKey: "plan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	units := map[string]int64{}
+	for _, r := range rows {
+		units[r.Breakdown] += r.Units
+	}
+	if !maps.Equal(units, map[string]int64{"pro": 1, "free": 1, "(none)": 1}) {
+		t.Fatalf("series by profile = %v; want anon-1 under user-1's plan", units)
+	}
+	for unit, want := range map[string]int64{subject: 1, state.AnalyticsUnitCustomer: 0, state.AnalyticsUnitExposureSubject: 0} {
+		rows, err := s.AnalyticsEventSeries(ctx, state.AnalyticsSeriesQuery{AnalyticsMatch: match("landing", pro), Bucket: 24 * h, Unit: unit})
+		var got int64
+		for _, r := range rows {
+			got += r.Units
+		}
+		if err != nil || got != want {
+			t.Fatalf("%s series where profile.plan=pro = %d units, %v; want %d", unit, got, err, want)
+		}
+	}
+	keys, err := s.AnalyticsEventPropertyKeys(ctx, state.AnalyticsSeriesQuery{AnalyticsMatch: match("landing", pro), Unit: subject})
+	if err != nil || len(keys) != 1 || keys[0] != "page" {
+		t.Fatalf("property keys = %v, %v; want the event's keys only", keys, err)
+	}
+	series, err := s.AnalyticsEventPropertySeries(ctx, state.AnalyticsSeriesQuery{AnalyticsMatch: match("landing", pro), Bucket: 24 * h, Unit: subject}, "page", nil, 5)
+	if err != nil || len(series) != 2 || series[0].Units != 1 || series[1].Units != 1 {
+		t.Fatalf("property series = %+v, %v; want overall and home, one user each", series, err)
+	}
+
+	entries, err := s.AnalyticsEntries(ctx, match("landing", nil), subject, 10)
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("entries = %+v, %v", entries, err)
+	}
+	plans := map[string]string{}
+	for _, e := range entries {
+		plans[e.Unit.Key()] = e.Properties["profile.plan"]
+	}
+	user := state.AnalyticsUnitRef{SubjectHash: hash("user-1")}
+	other := state.AnalyticsUnitRef{SubjectHash: hash("user-2")}
+	if plans[user.Key()] != "pro" || plans[other.Key()] != "free" {
+		t.Fatalf("entry profiles = %v", plans)
+	}
+	if entries, err = s.AnalyticsEntries(ctx, match("landing", pro), subject, 10); err != nil || len(entries) != 1 || entries[0].Unit.Key() != user.Key() {
+		t.Fatalf("entries where profile.plan=pro = %+v, %v; want user-1", entries, err)
+	}
+	steps := []state.AnalyticsStep{{Unit: user, After: now.Add(-7 * h), Deadline: now}, {Unit: other, After: now.Add(-7 * h), Deadline: now}}
+	next, err := s.AnalyticsNextSteps(ctx, match("signup", pro), subject, steps)
+	if _, ok := next[user.Key()]; err != nil || len(next) != 1 || !ok {
+		t.Fatalf("next steps where profile.plan=pro = %v, %v; want user-1", next, err)
+	}
+	cohort := now.Add(-6 * h)
+	returns, err := s.AnalyticsReturns(ctx, match("return", pro), subject,
+		[]state.AnalyticsCohortUnit{{Unit: user, FirstAt: cohort, Cohort: cohort}, {Unit: other, FirstAt: cohort, Cohort: cohort}}, h, 12)
+	if err != nil || len(returns) != 1 || returns[0].Units != 1 {
+		t.Fatalf("returns where profile.plan=pro = %+v, %v; want user-1 through anon-1", returns, err)
 	}
 }

@@ -100,7 +100,7 @@ const EVENT_QUEUE_MAX = 1000;
 const EVENT_FLUSH_MS = 5000;
 const EVENT_MAX_ABS_VALUE = 1_000_000_000_000;
 /** Capabilities this SDK advertises to the runtime endpoint. */
-export const GREGALE_FLAG_SDK_CAPABILITIES = 'subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, tenant-plan-targeting-v1, experiment-layers-v1, subject-exposures-v1, identify-v1';
+export const GREGALE_FLAG_SDK_CAPABILITIES = 'subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, tenant-plan-targeting-v1, experiment-layers-v1, subject-exposures-v1, identify-v1, profile-v1';
 /** Product analytics event bounds (ADR 20261117084505). */
 const EVENT_PROPERTY_KEY = /^[a-z][a-z0-9_]{0,63}$/;
 const EVENT_MAX_PROPERTIES = 10;
@@ -277,6 +277,7 @@ export class GregaleFlags {
   private events: QueuedFlagEvent[] = [];
   private exposures: QueuedFlagExposure[] = [];
   private identities: Array<{ anonymous_id: string; subject: string }> = [];
+  private profiles: Array<{ subject: string; properties?: Record<string, string>; unset?: string[] }> = [];
   private exposed = new Map<string, number>();
   private eventsDropped = 0;
   private flushing?: Promise<void>;
@@ -400,6 +401,27 @@ export class GregaleFlags {
     if (this.identities.length >= EVENT_BATCH) void this.flush().catch(() => {});
     return true;
   }
+  /** Sets values on a user's profile and removes the unset keys; other keys keep their
+   * values (ADR-20261220100138). A profile holds up to 10 current string values, such as
+   * plan or company, that product analytics filters subject queries by (profile.plan) and
+   * breaks them down by (profile:plan). Keys and values follow event properties; only a hash
+   * of subject is stored. Returns false, and counts it in droppedEvents(), when the subject,
+   * a key or a value is invalid, when nothing is set or unset, or when the local queue is
+   * full. Sent with the next event batch. */
+  setProfile(subject: string, properties: Record<string, string> = {}, unset: string[] = []): boolean {
+    const keys = Object.keys(properties).length;
+    if (!validFlagSubjectID(subject) || !validEventProperties(properties) || unset.length > EVENT_MAX_PROPERTIES ||
+      !unset.every((k) => EVENT_PROPERTY_KEY.test(k)) || keys + unset.length === 0 || this.profiles.length >= EVENT_QUEUE_MAX) {
+      this.eventsDropped += 1;
+      return false;
+    }
+    const change: { subject: string; properties?: Record<string, string>; unset?: string[] } = { subject };
+    if (keys > 0) change.properties = { ...properties };
+    if (unset.length > 0) change.unset = [...unset];
+    this.profiles.push(change);
+    if (this.profiles.length >= EVENT_BATCH) void this.flush().catch(() => {});
+    return true;
+  }
   /** Events dropped locally or refused by the API since this client started. */
   droppedEvents(): number { return this.eventsDropped; }
   /** Sends queued events now. A failed batch is dropped and counted, never retried forever. */
@@ -409,13 +431,15 @@ export class GregaleFlags {
     return this.flushing;
   }
   private async sendEvents(): Promise<void> {
-    while (this.events.length > 0 || this.exposures.length > 0 || this.identities.length > 0) {
+    while (this.events.length > 0 || this.exposures.length > 0 || this.identities.length > 0 || this.profiles.length > 0) {
       const batch = this.events.splice(0, EVENT_BATCH);
       const exposures = this.exposures.splice(0, EXPOSURE_BATCH);
       const identities = this.identities.splice(0, EVENT_BATCH);
       const body: Record<string, unknown> = { events: batch };
       if (exposures.length > 0) body.exposures = exposures;
       if (identities.length > 0) body.identities = identities;
+      const profiles = this.profiles.splice(0, EVENT_BATCH);
+      if (profiles.length > 0) body.profiles = profiles;
       try {
         const token = await this.identityToken();
         const signal = AbortSignal.timeout(this.timeoutMs);

@@ -9,6 +9,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.analytics_identify import AnalyticsIdentify
+    from ..models.analytics_profile_set import AnalyticsProfileSet
     from ..models.ingest_event import IngestEvent
 
 
@@ -20,10 +21,13 @@ class IngestEventsRequest:
     """A batch of events sent with an ingest key."""
 
     events: list[IngestEvent]
-    """1 to 100 events, or none when the batch carries only identities."""
+    """1 to 100 events, or none when the batch carries only identities or profiles."""
     identities: list[AnalyticsIdentify] | Unset = UNSET
     """Links of anonymous identifiers to users. Product analytics then counts each anonymous identifier's events as
     its user's."""
+    profiles: list[AnalyticsProfileSet] | Unset = UNSET
+    """Changes to users' profiles, applied after the batch's identities. A browser key changes only the profile of
+    a user some identity already named."""
 
     def to_dict(self) -> dict[str, Any]:
         events = []
@@ -38,6 +42,13 @@ class IngestEventsRequest:
                 identities_item = identities_item_data.to_dict()
                 identities.append(identities_item)
 
+        profiles: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.profiles, Unset):
+            profiles = []
+            for profiles_item_data in self.profiles:
+                profiles_item = profiles_item_data.to_dict()
+                profiles.append(profiles_item)
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -47,12 +58,15 @@ class IngestEventsRequest:
         )
         if identities is not UNSET:
             field_dict["identities"] = identities
+        if profiles is not UNSET:
+            field_dict["profiles"] = profiles
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.analytics_identify import AnalyticsIdentify
+        from ..models.analytics_profile_set import AnalyticsProfileSet
         from ..models.ingest_event import IngestEvent
 
         d = dict(src_dict)
@@ -72,9 +86,19 @@ class IngestEventsRequest:
 
                 identities.append(identities_item)
 
+        _profiles = d.pop("profiles", UNSET)
+        profiles: list[AnalyticsProfileSet] | Unset = UNSET
+        if _profiles is not UNSET:
+            profiles = []
+            for profiles_item_data in _profiles:
+                profiles_item = AnalyticsProfileSet.from_dict(profiles_item_data)
+
+                profiles.append(profiles_item)
+
         ingest_events_request = cls(
             events=events,
             identities=identities,
+            profiles=profiles,
         )
 
         return ingest_events_request

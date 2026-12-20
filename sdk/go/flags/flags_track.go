@@ -20,7 +20,7 @@ import (
 // Conversion events for experiments (ADR 20261115163113).
 
 // flagSDKCapabilities is what this SDK advertises to the runtime endpoints.
-const flagSDKCapabilities = "subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, tenant-plan-targeting-v1, experiment-layers-v1, subject-exposures-v1, identify-v1"
+const flagSDKCapabilities = "subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, tenant-plan-targeting-v1, experiment-layers-v1, subject-exposures-v1, identify-v1, profile-v1"
 
 const (
 	flagEventBatch         = 100
@@ -75,6 +75,39 @@ type flagEventQueue struct {
 	exposed   map[string]time.Time
 	// identities link anonymous identifiers to users (ADR-20261220100138).
 	identities []flagIdentity
+	// profiles change users' profiles (ADR-20261220100138 §4).
+	profiles []flagProfile
+}
+
+type flagProfile struct {
+	Subject    string            `json:"subject"`
+	Properties map[string]string `json:"properties,omitempty"`
+	Unset      []string          `json:"unset,omitempty"`
+}
+
+// SetProfile sets values on a user's profile and removes the unset keys;
+// other keys keep their values. A profile holds up to 10 current string
+// values, such as plan or company, that product analytics filters subject
+// queries by (profile.plan) and breaks them down by (profile:plan). Keys and
+// values follow event properties. Only a hash of subject is stored. It
+// returns false, and counts it in DroppedEvents, when the subject, a key or
+// a value is invalid, when nothing is set or unset, or when the local queue
+// is full. Profile changes are sent with the next event batch.
+func (f *GregaleFlags) SetProfile(subject string, properties map[string]string, unset ...string) bool {
+	q := &f.events
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	valid := validFlagSubjectID(subject) && validFlagEventProperties(properties) && len(unset) <= flagEventMaxProperties &&
+		len(properties)+len(unset) > 0 && len(q.profiles) < flagEventQueueMax
+	for _, k := range unset {
+		valid = valid && flagEventPropertyKey.MatchString(k)
+	}
+	if !valid {
+		q.dropped++
+		return false
+	}
+	q.profiles = append(q.profiles, flagProfile{Subject: subject, Properties: maps.Clone(properties), Unset: slices.Clone(unset)})
+	return true
 }
 
 type flagIdentity struct {
@@ -218,11 +251,14 @@ func (f *GregaleFlags) Flush(ctx context.Context) error {
 		k := min(len(q.identities), flagEventBatch)
 		identities := append([]flagIdentity(nil), q.identities[:k]...)
 		q.identities = q.identities[k:]
+		p := min(len(q.profiles), flagEventBatch)
+		profiles := append([]flagProfile(nil), q.profiles[:p]...)
+		q.profiles = q.profiles[p:]
 		q.mu.Unlock()
-		if len(batch) == 0 && len(exposures) == 0 && len(identities) == 0 {
+		if len(batch) == 0 && len(exposures) == 0 && len(identities) == 0 && len(profiles) == 0 {
 			return firstErr
 		}
-		accepted, err := f.sendEvents(ctx, batch, exposures, identities)
+		accepted, err := f.sendEvents(ctx, batch, exposures, identities, profiles)
 		if err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -232,7 +268,7 @@ func (f *GregaleFlags) Flush(ctx context.Context) error {
 	}
 }
 
-func (f *GregaleFlags) sendEvents(parent context.Context, batch []flagEvent, exposures []flagExposure, identities []flagIdentity) (int, error) {
+func (f *GregaleFlags) sendEvents(parent context.Context, batch []flagEvent, exposures []flagExposure, identities []flagIdentity, profiles []flagProfile) (int, error) {
 	token, err := f.identityToken(parent)
 	if err != nil {
 		return 0, err
@@ -245,6 +281,9 @@ func (f *GregaleFlags) sendEvents(parent context.Context, batch []flagEvent, exp
 	}
 	if len(identities) > 0 {
 		payload["identities"] = identities
+	}
+	if len(profiles) > 0 {
+		payload["profiles"] = profiles
 	}
 	if batch == nil {
 		payload["events"] = []flagEvent{}
