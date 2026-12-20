@@ -584,6 +584,9 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	if cmd, ready, timeout, ok := desktopCommands(claim); ok {
 		start.StartCmd, start.ReadyCmd, start.ReadyTimeoutMs = cmd, ready, timeout.Milliseconds()
 	}
+	// ADR-20261220090000 §3: schedd places the session on its static egress
+	// address's nodes.
+	start.StaticEgress = claim.StaticEgress
 	if claim.VolumeGB > 0 {
 		// The session's /workspace is its volume, backed up while a
 		// persistent session runs (ADR-20261122132055 §4). A fork's starts

@@ -2990,6 +2990,9 @@ func testExecutionIntentLifecycle(t *testing.T, fx *Fixture) {
 	if err := fx.Store.RenewExecutionLease(fx.Ctx, created.ID, *claim.LeaseToken, base.Add(20*time.Millisecond), time.Second); err != nil {
 		t.Fatalf("RenewExecutionLease: %v", err)
 	}
+	if _, err := fx.Store.MarkExecutionRunning(fx.Ctx, created.ID, "00000000-0000-4000-8000-000000000000", base.Add(30*time.Millisecond)); !errors.Is(err, state.ErrExecutionLeaseLost) {
+		t.Fatalf("MarkExecutionRunning with another lease = %v, want ErrExecutionLeaseLost", err)
+	}
 	if _, err := fx.Store.MarkExecutionRunningVia(fx.Ctx, created.ID, *claim.LeaseToken, "warm", base.Add(30*time.Millisecond)); !errors.Is(err, state.ErrExecutionInvalid) {
 		t.Fatalf("MarkExecutionRunningVia with an unknown start path = %v, want ErrExecutionInvalid", err)
 	}

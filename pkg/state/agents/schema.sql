@@ -372,6 +372,7 @@ CREATE TABLE sandbox_sessions (
  network_credentials_update boolean NOT NULL DEFAULT false,
  network_live_lease text,
  network_ipv6 boolean NOT NULL DEFAULT false,
+ static_egress text CHECK (static_egress IS NULL OR static_egress IN ('shared', 'dedicated')),
  CHECK (network_revision >= 0 AND network_applied_revision >= 0 AND network_applied_revision <= network_revision)
 );
 

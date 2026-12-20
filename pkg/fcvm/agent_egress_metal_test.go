@@ -61,7 +61,8 @@ type recordingProxy struct {
 	calls []string
 }
 
-func (p *recordingProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, _ *agentproxy.BrokerSpec) error {
+func (p *recordingProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, _ *agentproxy.BrokerSpec,
+	_ netip.Addr) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls = append(p.calls, fmt.Sprintf("register %s %s %s %q", addr, accountID, sandboxID, upstream))
