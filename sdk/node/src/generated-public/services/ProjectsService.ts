@@ -812,7 +812,9 @@ export class ProjectsService {
    * or has published a release (project_app_managed), or the app and the
    * project have different owners (project_app_owner_mismatch). Previews,
    * sandboxes, developer copies and functions are refused with 422
-   * (project_app_not_movable). A move cannot be undone yet.
+   * (project_app_not_movable). A move cannot be undone yet. With
+   * stop_scopes the app's non-production scopes stop serving in the same
+   * step instead of refusing the move; their settings stay.
    *
    * @returns AppResponse The moved app.
    * @throws ApiError

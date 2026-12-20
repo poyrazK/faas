@@ -16,7 +16,24 @@ faas_code_runs_enabled: true
 # tree without openat2 since #8987 (rc.413), shown under the unit's sandbox
 # on 2026-12-19. Code-runs template platform account (Scale, complimentary).
 faas_execution_template_account_id: "022d0347-c6d2-4908-b583-dee2026873bf"
+# A template serves a Run only on its exact runtime, memory and disk. The
+# first four are the default Run shape (api.ExecutionMemoryDefaultMB,
+# api.ExecutionEphemeralDiskDefaultMB) in every offered runtime, restored in
+# the release evidence by TestSourceDefaultShapeTemplatesMetal; without them
+# every default Run cold boots.
 faas_execution_template_shapes:
+  - runtime: node22
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - runtime: node24
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - runtime: python312
+    memory_mb: 128
+    ephemeral_disk_mb: 64
+  - runtime: python313
+    memory_mb: 128
+    ephemeral_disk_mb: 64
   - runtime: node24
     memory_mb: 512
     ephemeral_disk_mb: 512

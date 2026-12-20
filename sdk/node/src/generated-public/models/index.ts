@@ -2035,6 +2035,7 @@ export type { RuntimePolicyStatusResponse } from './RuntimePolicyStatusResponse.
 export type { RuntimeReleaseResponse } from './RuntimeReleaseResponse.js';
 export type { RuntimeUpgradePreviewResponse } from './RuntimeUpgradePreviewResponse.js';
 export type { SandboxComparisonID } from './SandboxComparisonID.js';
+export type { SandboxJobRevisionSummary } from './SandboxJobRevisionSummary.js';
 export type { SandboxScenarioExpectedRevision } from './SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './SandboxSourceDeploymentID.js';
@@ -2210,6 +2211,7 @@ export type { StartupProbeFailure } from './StartupProbeFailure.js';
 export type { StatusIncident } from './StatusIncident.js';
 export type { StatusPage } from './StatusPage.js';
 export type { StatusUptimeBucket } from './StatusUptimeBucket.js';
+export type { StopAppScopeResponse } from './StopAppScopeResponse.js';
 export type { StorageUsageListResponse } from './StorageUsageListResponse.js';
 export type { StorageUsageResponse } from './StorageUsageResponse.js';
 export type { StoredWorkflowCheckAttempt } from './StoredWorkflowCheckAttempt.js';

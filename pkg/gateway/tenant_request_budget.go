@@ -90,8 +90,12 @@ func (h *Handler) enforceTenantRequestBudget(w http.ResponseWriter, r *http.Requ
 	}
 	w.Header().Set("Retry-After", strconv.FormatInt(decision.RetryAfterSeconds, 10))
 	w.Header().Set("X-Faas-Rate-Limit-Scope", "platform-tenant")
-	api.WriteProblem(w, api.NewProblem(http.StatusTooManyRequests, "tenant_request_budget_exceeded",
-		"Customer request budget exceeded", "the platform customer has exhausted its request budget"))
+	problem := api.NewProblem(http.StatusTooManyRequests, "tenant_request_budget_exceeded",
+		"Customer request budget exceeded", "the platform customer has exhausted its request budget")
+	// A bigger plan lifts the budget: the tenant's plan page, when it may
+	// pick one (ADR-20261219084814 §5).
+	problem.UpgradeURL = h.tenantUpgradeURL(r.Context(), app.AccountID, tenantID)
+	api.WriteProblem(w, problem)
 	h.observe(r, rec.status, app.ID, string(app.Plan), false, Target{})
 	return false
 }

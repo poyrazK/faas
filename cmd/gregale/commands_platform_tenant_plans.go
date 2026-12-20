@@ -18,11 +18,14 @@ import (
 var platformTenantPlanVerbs = map[string][]string{
 	"plans": {},
 	"plan-create": {"name", "currency", "price-millicents", "included-units", "tier", "weight", "max-requests-per-minute", "max-requests-per-day", "unit", "tier-mode",
-		"base-fee-millicents", "minimum-millicents", "prorate-monthly-fees", "ai-daily-tokens", "ai-daily-cost-millicents", "ai-markup-basis-points"},
+		"base-fee-millicents", "minimum-millicents", "prorate-monthly-fees", "ai-daily-tokens", "ai-daily-cost-millicents", "ai-markup-basis-points",
+		"self-serve-rank"},
 	"plan-update": {"plan", "name", "currency", "price-millicents", "included-units", "tier", "weight", "max-requests-per-minute", "max-requests-per-day", "unit", "tier-mode",
-		"base-fee-millicents", "minimum-millicents", "prorate-monthly-fees", "ai-daily-tokens", "ai-daily-cost-millicents", "ai-markup-basis-points"},
+		"base-fee-millicents", "minimum-millicents", "prorate-monthly-fees", "ai-daily-tokens", "ai-daily-cost-millicents", "ai-markup-basis-points",
+		"self-serve-rank"},
 	"set-plan":     {"id", "plan"},
 	"plan-history": {"id"},
+	"upgrade-link": {"id"},
 }
 
 type platformTenantPlanFlags struct {
@@ -36,6 +39,7 @@ type platformTenantPlanFlags struct {
 	prorate                  bool
 	// AI terms (ADR-20261218203421): a number, or "none" to clear.
 	aiTokens, aiCost, aiMarkup string
+	selfServeRank              string
 	set                        map[string]bool
 }
 
@@ -64,6 +68,7 @@ func cmdPlatformTenantPlans(verb string, args []string) (handled bool, code int)
 	fs.StringVar(&f.aiTokens, "ai-daily-tokens", "", "AI tokens per customer per UTC day in every AI integration, or none")
 	fs.StringVar(&f.aiCost, "ai-daily-cost-millicents", "", "AI cost per customer per UTC day in every AI integration, or none; 100000 = 1.00 USD")
 	fs.StringVar(&f.aiMarkup, "ai-markup-basis-points", "", "AI gateway markup the assigned card bills, in basis points (USD request plans), or none")
+	fs.StringVar(&f.selfServeRank, "self-serve-rank", "", "offer the plan to tenants that change their own plan: 1-20, higher is bigger; or none")
 	fs.Int64Var(&f.maxPerMinute, "max-requests-per-minute", -1, "request budget per minute the plan sets; 0 disables the ceiling")
 	fs.Int64Var(&f.maxPerDay, "max-requests-per-day", -1, "request budget per day the plan sets; 0 disables the ceiling")
 	if err := fs.Parse(args); err != nil {
@@ -74,7 +79,7 @@ func cmdPlatformTenantPlans(verb string, args []string) (handled bool, code int)
 	}
 	f.set = map[string]bool{}
 	fs.Visit(func(fl *flag.Flag) { f.set[fl.Name] = true })
-	needsID := verb == "set-plan" || verb == "plan-history"
+	needsID := verb == "set-plan" || verb == "plan-history" || verb == "upgrade-link"
 	needsPlan := verb == "set-plan" || verb == "plan-update"
 	if fs.NArg() != 0 || !flagsWithin(fs, allowed) || (needsID && f.id == "") || (needsPlan && f.plan == "") {
 		PrintUsage(osStderr, platformTenantBillingUsage(verb, allowed), "platform-tenants")
@@ -115,7 +120,8 @@ func callPlatformTenantPlans(ctx context.Context, client *Client, verb string, f
 			Tiers: plan.Tiers, RouteWeights: plan.RouteWeights, RequestBudget: plan.RequestBudget, Unit: plan.Unit, TierMode: plan.TierMode,
 			BaseFeeMillicentsPerMonth: plan.BaseFeeMillicentsPerMonth, MinimumMillicentsPerMonth: plan.MinimumMillicentsPerMonth,
 			ProrateMonthlyFees: plan.ProrateMonthlyFees, AICustomerDailyTokenLimit: plan.AICustomerDailyTokenLimit,
-			AICustomerDailyCostLimitMillicents: plan.AICustomerDailyCostLimitMillicents, AIMarkupBasisPoints: plan.AIMarkupBasisPoints}, f)
+			AICustomerDailyCostLimitMillicents: plan.AICustomerDailyCostLimitMillicents, AIMarkupBasisPoints: plan.AIMarkupBasisPoints,
+			SelfServeRank: plan.SelfServeRank}, f)
 		if err != nil {
 			return nil, err
 		}
@@ -128,6 +134,8 @@ func callPlatformTenantPlans(ctx context.Context, client *Client, verb string, f
 		return client.AssignPlatformTenantPlan(ctx, f.id, api.AssignPlatformTenantPlanRequest{PlanID: plan.ID})
 	case "plan-history":
 		return client.ListPlatformTenantPlanAssignments(ctx, f.id)
+	case "upgrade-link":
+		return client.MintPlatformTenantUpgradeLink(ctx, f.id)
 	}
 	return nil, fmt.Errorf("unknown platform-tenants verb %q", verb)
 }
@@ -193,6 +201,17 @@ func applyPlanFlags(req api.PlatformTenantPlanRequest, f platformTenantPlanFlags
 		}
 		*term.dst = v
 	}
+	if f.set["self-serve-rank"] {
+		v, err := parseOptionalInt64(f.selfServeRank)
+		if err != nil || (v != nil && (*v < 1 || *v > api.PlatformTenantSelfServePlanRankMax)) {
+			return req, fmt.Errorf("--self-serve-rank: want 1 to %d or none", api.PlatformTenantSelfServePlanRankMax)
+		}
+		req.SelfServeRank = nil
+		if v != nil {
+			rank := int(*v)
+			req.SelfServeRank = &rank
+		}
+	}
 	if f.set["max-requests-per-minute"] != f.set["max-requests-per-day"] {
 		return req, errors.New("set --max-requests-per-minute and --max-requests-per-day together")
 	}
@@ -244,13 +263,20 @@ func printPlatformTenantPlans(out any) {
 			formatTenantPlanPrice(v), v.IncludedUnitsPerMonth, len(v.RouteWeights), formatPlanBudget(v.RequestBudget))
 		_, _ = fmt.Fprintf(tw, "AI per customer per day\t%s tokens, %s millicents (every AI integration)\nAI markup\t%s\n",
 			formatOptionalInt64(v.AICustomerDailyTokenLimit), formatOptionalInt64(v.AICustomerDailyCostLimitMillicents), formatPlanMarkup(v.AIMarkupBasisPoints))
+		_, _ = fmt.Fprintf(tw, "Self-serve rank\t%s\n", formatSelfServeRank(v.SelfServeRank))
 	case api.PlatformTenantPlanAssignmentResponse:
 		_, _ = fmt.Fprintf(tw, "Plan\t%s\nRate card\t%s\nEffective from\t%s\n", dashIfEmpty(v.PlanName), v.RateCardID, v.EffectiveFrom.Format(time.RFC3339))
 	case api.PlatformTenantPlanAssignmentListResponse:
-		_, _ = fmt.Fprintln(tw, "EFFECTIVE FROM\tPLAN\tRATE CARD")
+		_, _ = fmt.Fprintln(tw, "EFFECTIVE FROM\tPLAN\tRATE CARD\tBY")
 		for _, a := range v.Assignments {
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", a.EffectiveFrom.Format(time.RFC3339), dashIfEmpty(a.PlanName), a.RateCardID)
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", a.EffectiveFrom.Format(time.RFC3339), dashIfEmpty(a.PlanName), a.RateCardID, dashIfEmpty(a.Source))
 		}
+	case api.PlatformTenantUpgradeLinkResponse:
+		if v.URL == "" {
+			_, _ = fmt.Fprintln(tw, "No link: the tenant is on a plan you set, or you offer no plans (plan update --self-serve-rank).")
+			break
+		}
+		_, _ = fmt.Fprintf(tw, "Link\t%s\nExpires\t%s\n", v.URL, v.ExpiresAt.Format(time.RFC3339))
 	}
 	_ = tw.Flush()
 }
@@ -271,6 +297,13 @@ func formatOptionalInt64(v *int64) string {
 		return "-"
 	}
 	return strconv.FormatInt(*v, 10)
+}
+
+func formatSelfServeRank(v *int) string {
+	if v == nil {
+		return "- (not offered to tenants)"
+	}
+	return strconv.Itoa(*v)
 }
 
 func formatPlanMarkup(v *int64) string {

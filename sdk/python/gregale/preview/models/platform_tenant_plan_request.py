@@ -54,6 +54,10 @@ class PlatformTenantPlanRequest:
     ai_markup_basis_points: int | None | Unset = UNSET
     """AI gateway markup the rate card an assignment creates bills (USD request plans only). On update, null clears
     it and a missing key keeps it."""
+    self_serve_rank: int | None | Unset = UNSET
+    """Offers the plan to tenants, who may pick it themselves; a higher rank is a bigger plan. Unique per account.
+    A plan with a monthly fee or minimum needs prorate_monthly_fees. On update, null clears it and a missing key
+    keeps it."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -110,6 +114,12 @@ class PlatformTenantPlanRequest:
         else:
             ai_markup_basis_points = self.ai_markup_basis_points
 
+        self_serve_rank: int | None | Unset
+        if isinstance(self.self_serve_rank, Unset):
+            self_serve_rank = UNSET
+        else:
+            self_serve_rank = self.self_serve_rank
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -143,6 +153,8 @@ class PlatformTenantPlanRequest:
             field_dict["ai_customer_daily_cost_limit_millicents"] = ai_customer_daily_cost_limit_millicents
         if ai_markup_basis_points is not UNSET:
             field_dict["ai_markup_basis_points"] = ai_markup_basis_points
+        if self_serve_rank is not UNSET:
+            field_dict["self_serve_rank"] = self_serve_rank
 
         return field_dict
 
@@ -230,6 +242,15 @@ class PlatformTenantPlanRequest:
 
         ai_markup_basis_points = _parse_ai_markup_basis_points(d.pop("ai_markup_basis_points", UNSET))
 
+        def _parse_self_serve_rank(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        self_serve_rank = _parse_self_serve_rank(d.pop("self_serve_rank", UNSET))
+
         platform_tenant_plan_request = cls(
             name=name,
             currency=currency,
@@ -246,6 +267,7 @@ class PlatformTenantPlanRequest:
             ai_customer_daily_token_limit=ai_customer_daily_token_limit,
             ai_customer_daily_cost_limit_millicents=ai_customer_daily_cost_limit_millicents,
             ai_markup_basis_points=ai_markup_basis_points,
+            self_serve_rank=self_serve_rank,
         )
 
         platform_tenant_plan_request.additional_properties = d

@@ -1,12 +1,14 @@
 from typing import Literal
 
-SavedInsightAlertComparison = Literal["gt", "gte", "lt", "lte"]
+SavedInsightAlertComparison = Literal["gt", "gte", "lt", "lte", "previous_period_drop", "retention_period_drop"]
 
 SAVED_INSIGHT_ALERT_COMPARISON_VALUES: set[SavedInsightAlertComparison] = {
     "gt",
     "gte",
     "lt",
     "lte",
+    "previous_period_drop",
+    "retention_period_drop",
 }
 
 

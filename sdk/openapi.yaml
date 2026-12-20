@@ -9875,6 +9875,22 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/unfinished:
+    get:
+      tags: [deployments]
+      operationId: listUnfinished
+      summary: List deploy work left in progress, with the step that continues each item.
+      description: Requires read access. Lists first Git previews (only to a caller with personal workspace deploy access), releases that have not gone live, and live releases staged at 0%, split or rolling out that were never promoted, newest first, at most 50. Each item names its next step as an action, never a client command. This read never wakes an app, probes a deployment or contacts GitHub.
+      responses:
+        '200':
+          description: Unfinished deploy work, newest first.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UnfinishedWork'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/first-git-previews:
     get:
       tags: [previews]
@@ -24408,6 +24424,42 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/environments/{environment}/stop:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Slug of a standalone app.
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$'}
+      - name: environment
+        in: path
+        required: true
+        description: The non-production scope to stop, e.g. staging.
+        schema: {type: string}
+    post:
+      tags: [apps]
+      operationId: stopAppScope
+      summary: Stop serving a standalone app's non-production scope.
+      description: |
+        Cancels the scope's in-flight deployments and stops its live ones,
+        so its URL stops answering and its instances drain. The scope's
+        variables, secrets and policies stay; a later deploy to it serves
+        again. Stopping a scope with nothing serving returns zero counts.
+        Production is refused with 422 (app_scope_production), and an app in
+        a project with 409 (app_scope_in_project): its environments are
+        deleted instead.
+      responses:
+        '200':
+          description: The stopped scope.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StopAppScopeResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/projects/{slug}/apps:
     parameters:
       - name: slug
@@ -24430,7 +24482,9 @@ paths:
         or has published a release (project_app_managed), or the app and the
         project have different owners (project_app_owner_mismatch). Previews,
         sandboxes, developer copies and functions are refused with 422
-        (project_app_not_movable). A move cannot be undone yet.
+        (project_app_not_movable). A move cannot be undone yet. With
+        stop_scopes the app's non-production scopes stop serving in the same
+        step instead of refusing the move; their settings stay.
       requestBody:
         required: true
         content:
@@ -52041,6 +52095,52 @@ components:
         path: {type: string, maxLength: 2048, description: App-relative GET path.}
         parent_app: {type: string, description: Optional expected parent app slug.}
         deployment_id: {type: string, description: Optional exact deployment UUID. A replacement for the same head returns 409.}
+    UnfinishedWork:
+      type: object
+      description: Deploy flows left in progress.
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: '#/components/schemas/UnfinishedItem'}
+        truncated:
+          type: boolean
+          description: More unfinished work exists than the list shows.
+    UnfinishedItem:
+      type: object
+      description: One flow in progress and the step that continues it.
+      required: [kind, status, updated_at, summary, next]
+      properties:
+        kind:
+          type: string
+          enum: [first_git_preview, release]
+          description: The flow. New kinds may be added; skip unknown ones.
+        operation_id:
+          type: string
+          description: First Git preview operation to continue.
+        deployment_id: {type: string}
+        app: {type: string, description: Slug of the app the flow deploys.}
+        status: {type: string, description: The flow's own status.}
+        updated_at: {type: string, format: date-time}
+        summary: {type: string, description: One line for people.}
+        next: {$ref: '#/components/schemas/UnfinishedNext'}
+    UnfinishedNext:
+      type: object
+      description: The step that continues an unfinished item.
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect]
+          description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect.
+        label: {type: string}
+        arguments:
+          type: object
+          additionalProperties: {type: boolean}
+          description: Flags the step passes back, for a first Git preview the continue flags.
+        requires_approval: {type: boolean}
+        expires_at: {type: string, format: date-time}
     FirstGitPreviewList:
       type: object
       description: Recent Git preview reviews visible to this account.
@@ -65343,6 +65443,18 @@ components:
       required: [app]
       properties:
         app: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$', description: Slug of the standalone app.}
+        stop_scopes:
+          type: boolean
+          description: Stop serving the app's non-production scopes in the same step instead of refusing the move. Their settings stay.
+    StopAppScopeResponse:
+      description: A stopped non-production scope of a standalone app. Its settings stay, so a later deploy to it serves again.
+      type: object
+      required: [app, scope, cancelled, superseded]
+      properties:
+        app: {type: string}
+        scope: {type: string}
+        cancelled: {type: integer, description: In-flight deployments cancelled.}
+        superseded: {type: integer, description: Live deployments that stopped serving.}
     UpdateProjectRequest:
       description: Patch for the customer-managed repository binding and production branch.
       type: object
@@ -76251,6 +76363,30 @@ components:
             (jsonb decode failed). Mirrors `ScanResult.error`.
             Empty on the success path — `status` carries the
             closed-set signal there.
+    SandboxJobRevisionSummary:
+      type: object
+      description: Retained execution counts and measurements for a single sandbox job revision.
+      required: [definition, ram_mb, timeout_seconds, docker, jobs, cancelled, successes, retried_jobs, timed_jobs, compute_jobs]
+      properties:
+        definition:
+          type: object
+          required: [name, revision]
+          properties:
+            name: {type: string}
+            revision: {type: integer, minimum: 1}
+        ram_mb: {type: integer}
+        timeout_seconds: {type: integer}
+        docker: {type: boolean}
+        jobs: {type: integer}
+        cancelled: {type: integer}
+        successes: {type: integer}
+        retried_jobs: {type: integer}
+        timed_jobs: {type: integer}
+        compute_jobs: {type: integer}
+        success_rate: {type: number}
+        retry_rate: {type: number}
+        median_command_ms: {type: number}
+        mean_compute_mb_seconds: {type: number}
     Problem:
       type: object
       required: [title, status, code]
@@ -76284,6 +76420,49 @@ components:
         docs_url: "https://gregale.dev/docs/errors/validation_failed"
       properties:
         configuration_preflight: {$ref: '#/components/schemas/SourceConfigurationPreflight'}
+        sandbox_job_definition_gate:
+          type: object
+          description: Evidence for a sandbox_job_promotion_blocked conflict. The active revision remains unchanged.
+          required: [current, baseline, mode, comparison_mode, min_runs, window, comparable_pairs, outcome, reason, checks]
+          properties:
+            current: {$ref: '#/components/schemas/SandboxJobRevisionSummary'}
+            baseline: {$ref: '#/components/schemas/SandboxJobRevisionSummary'}
+            mode: {type: string, enum: [fail]}
+            comparison_mode: {type: string, enum: [strict, matched]}
+            matching:
+              type: object
+              description: In matched mode the baseline summary includes only paired jobs. Any unmatched current job prevents evaluation.
+              required: [pairs]
+              properties:
+                pairs:
+                  type: array
+                  items:
+                    type: object
+                    required: [current_job_id, baseline_job_id]
+                    properties:
+                      current_job_id: {type: string}
+                      baseline_job_id: {type: string}
+                unmatched_current: {type: array, items: {type: string}}
+                excluded_baseline: {type: array, items: {type: string}}
+                cancelled_current: {type: array, items: {type: string}}
+                cancelled_baseline: {type: array, items: {type: string}}
+            min_runs: {type: integer}
+            window: {type: integer}
+            comparable_pairs: {type: integer}
+            outcome: {type: string, enum: [failed, not_evaluated]}
+            reason: {type: string}
+            checks:
+              type: array
+              items:
+                type: object
+                required: [metric, unit, limit, outcome, reason]
+                properties:
+                  metric: {type: string}
+                  unit: {type: string, enum: [percent, percentage_points]}
+                  limit: {type: integer}
+                  observed: {type: number}
+                  outcome: {type: string, enum: [passed, exceeded, not_evaluated]}
+                  reason: {type: string}
         promotion_schema_check: {$ref: '#/components/schemas/ProjectPromotionPostgresSchemaObservation'}
         event_loss_promotion:
           $ref: '#/components/schemas/EventLossPromotionReport'
@@ -78579,7 +78758,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"]}
+          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"]}
         retry_policy: {type: string, enum: [default, aggressive, none], default: default}
         delivery_format: {type: string, enum: [json, cloudevents], default: json}
         enabled: {type: boolean, default: true}
@@ -78728,7 +78907,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"]}
+          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"]}
         retry_policy: {type: string, enum: [default, aggressive, none]}
         delivery_format: {type: string, enum: [json, cloudevents]}
         enabled: {type: boolean}

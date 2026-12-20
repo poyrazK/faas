@@ -51,6 +51,8 @@ class PlatformTenantPlanResponse:
     """AI cost in USD millicents per customer per UTC day in every AI integration; absent when unset."""
     ai_markup_basis_points: int | Unset = UNSET
     """AI markup an assignment copies into the rate card; absent when unset."""
+    self_serve_rank: int | Unset = UNSET
+    """Rank among the plans tenants may pick themselves; absent when the plan is not offered."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -101,6 +103,8 @@ class PlatformTenantPlanResponse:
 
         ai_markup_basis_points = self.ai_markup_basis_points
 
+        self_serve_rank = self.self_serve_rank
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -136,6 +140,8 @@ class PlatformTenantPlanResponse:
             field_dict["ai_customer_daily_cost_limit_millicents"] = ai_customer_daily_cost_limit_millicents
         if ai_markup_basis_points is not UNSET:
             field_dict["ai_markup_basis_points"] = ai_markup_basis_points
+        if self_serve_rank is not UNSET:
+            field_dict["self_serve_rank"] = self_serve_rank
 
         return field_dict
 
@@ -204,6 +210,8 @@ class PlatformTenantPlanResponse:
 
         ai_markup_basis_points = d.pop("ai_markup_basis_points", UNSET)
 
+        self_serve_rank = d.pop("self_serve_rank", UNSET)
+
         platform_tenant_plan_response = cls(
             id=id,
             name=name,
@@ -223,6 +231,7 @@ class PlatformTenantPlanResponse:
             ai_customer_daily_token_limit=ai_customer_daily_token_limit,
             ai_customer_daily_cost_limit_millicents=ai_customer_daily_cost_limit_millicents,
             ai_markup_basis_points=ai_markup_basis_points,
+            self_serve_rank=self_serve_rank,
         )
 
         platform_tenant_plan_response.additional_properties = d

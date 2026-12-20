@@ -1,0 +1,33 @@
+# ADR-171 amendment 2: a configured code-run template that stays not ready.
+rule_files:
+  - ../../../deploy/ansible/roles/prometheus/files/faas.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a template that never becomes ready warns after 30 minutes; a ready one does not
+    interval: 1m
+    input_series:
+      - series: schedd_execution_template_ready{job="schedd-compute",instance="bhs-2:9102",runtime="node24"}
+        values: 0x40
+      - series: schedd_execution_template_ready{job="schedd-compute",instance="bhs-3:9102",runtime="node24"}
+        values: 0 0 0 1x37
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FaasExecutionTemplateNotReady
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: FaasExecutionTemplateNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              component: schedd
+              family: code_run_templates
+              public_status: internal
+              job: schedd-compute
+              instance: "bhs-2:9102"
+              runtime: node24
+            exp_annotations:
+              summary: "No ready code-run template for node24 on bhs-2:9102"
+              description: "schedd's template capture loop has not held a ready node24 template on this node for 30 minutes, so those runs cold boot. Check schedd's journal for execution template release unresolved, publication failed or template platform account unavailable, and vmmd's for native snapshot errors."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md"

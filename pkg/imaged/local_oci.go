@@ -1037,10 +1037,13 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	// not on the app layer, so it runs while the layer is built and is
 	// joined before the stamp below (0.5–18 s of each deploy on prod,
 	// 2026-11-29, which used to follow the layer build).
+	var stagedBase BaseStageResult
 	waitRuntimeBase := stageRuntimeBaseAsync(ctx, runtime, func(ctx context.Context) error {
 		selected := app
 		selected.Runtime = runtime
-		return h.ensureDeploymentRuntimeBase(ctx, selected)
+		var err error
+		stagedBase, err = h.stageDeploymentRuntimeBase(ctx, selected)
+		return err
 	})
 	ctx = withImageProgress(ctx, h.store, dep.ID, "app image")
 	// ADR-20261204195146: a developer layer built on its owner's node is
@@ -1092,12 +1095,14 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	}
 	h.updateBuildProvenanceSBOM(ctx, dep.ID, result.SBOMKey)
 	if runtime != "" {
-		// The caller's own staging pass reads the deployment from before
-		// this stamp and stages minimal. runtime_base_ms is now only the
-		// wait left after the layer build.
+		// runtime_base_ms is only the wait left after the layer build. An
+		// image preparation attempt's scan step reloads the deployment,
+		// sees this stamp, and skips staging the same base again
+		// (runtimeBaseStagedThisAttempt).
 		if err := waitRuntimeBase(); err != nil {
 			return err
 		}
+		h.noteStagedRuntimeBase(ctx, runtime, stagedBase)
 		markLayerPhase(ctx, "runtime_base")
 	}
 	if source == nil && runtime != "" {

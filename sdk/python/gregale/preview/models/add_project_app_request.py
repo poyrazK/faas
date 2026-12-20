@@ -6,6 +6,8 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="AddProjectAppRequest")
 
 
@@ -15,10 +17,15 @@ class AddProjectAppRequest:
 
     app: str
     """Slug of the standalone app."""
+    stop_scopes: bool | Unset = UNSET
+    """Stop serving the app's non-production scopes in the same step instead of refusing the move. Their settings
+    stay."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         app = self.app
+
+        stop_scopes = self.stop_scopes
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -27,6 +34,8 @@ class AddProjectAppRequest:
                 "app": app,
             }
         )
+        if stop_scopes is not UNSET:
+            field_dict["stop_scopes"] = stop_scopes
 
         return field_dict
 
@@ -35,8 +44,11 @@ class AddProjectAppRequest:
         d = dict(src_dict)
         app = d.pop("app")
 
+        stop_scopes = d.pop("stop_scopes", UNSET)
+
         add_project_app_request = cls(
             app=app,
+            stop_scopes=stop_scopes,
         )
 
         add_project_app_request.additional_properties = d
