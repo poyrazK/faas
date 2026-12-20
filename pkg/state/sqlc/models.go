@@ -1495,6 +1495,14 @@ type AnalyticsDaily struct {
 	SubjectValueSum int64
 }
 
+type AnalyticsDashboard struct {
+	ID            pgtype.UUID
+	EnvironmentID pgtype.UUID
+	Name          string
+	ReportKeys    []string
+	Revision      int32
+}
+
 type AnalyticsEnvironmentSetting struct {
 	EnvironmentID   pgtype.UUID
 	AccountID       pgtype.UUID
@@ -8761,6 +8769,49 @@ type FunctionMigrationSource struct {
 	CaptureGrant  []byte
 	RecoveryGrant []byte
 	CaptureResult []byte
+}
+
+type FunnelReleaseComparisonReview struct {
+	ID            pgtype.UUID
+	EnvironmentID pgtype.UUID
+	ReleaseID     pgtype.UUID
+	ReportName    string
+	CreatedAt     pgtype.Timestamptz
+	Snapshot      []byte
+}
+
+type FunnelReleaseMonitor struct {
+	EnvironmentID pgtype.UUID
+	ReportID      pgtype.UUID
+	Revision      pgtype.UUID
+	ChannelID     pgtype.UUID
+	Threshold     float64
+	MinEntrants   int32
+	StartedAt     pgtype.Timestamptz
+	NextCheckAt   pgtype.Timestamptz
+	LeaseUntil    pgtype.Timestamptz
+}
+
+type FunnelReleaseMonitorCheck struct {
+	EnvironmentID     pgtype.UUID
+	ActivationID      pgtype.UUID
+	MonitorRevision   pgtype.UUID
+	CheckedAt         pgtype.Timestamptz
+	ReviewID          pgtype.UUID
+	Notify            bool
+	DispatchStartedAt pgtype.Timestamptz
+	DispatchAttempts  int32
+	DispatchRetryAt   pgtype.Timestamptz
+}
+
+type FunnelReleaseReview struct {
+	ID            pgtype.UUID
+	EnvironmentID pgtype.UUID
+	ConfigVersion int64
+	Flag          string
+	ReportName    string
+	CreatedAt     pgtype.Timestamptz
+	Snapshot      []byte
 }
 
 type GatewayConcurrencyQueueLease struct {
@@ -19154,6 +19205,34 @@ type ReleasePerformanceSnapshot struct {
 	PromotionID          pgtype.UUID
 }
 
+type ReleaseRecoveryCloseout struct {
+	CohortID              pgtype.UUID
+	FixActivationID       pgtype.UUID
+	NextCheckAt           pgtype.Timestamptz
+	LeaseUntil            pgtype.Timestamptz
+	ClosedAt              pgtype.Timestamptz
+	Counts                []byte
+	MonitorRevision       pgtype.UUID
+	DispatchStartedAt     pgtype.Timestamptz
+	ValidationNextCheckAt pgtype.Timestamptz
+	ValidationLeaseUntil  pgtype.Timestamptz
+	ValidationUnavailable pgtype.Text
+	DispatchAttempts      int32
+	DispatchRetryAt       pgtype.Timestamptz
+}
+
+type ReleaseRecoveryRetentionCapture struct {
+	CohortID          pgtype.UUID
+	FixActivationID   pgtype.UUID
+	SegmentIndex      int32
+	FollowUpDays      int32
+	ReadyAt           pgtype.Timestamptz
+	NextCheckAt       pgtype.Timestamptz
+	LeaseUntil        pgtype.Timestamptz
+	UnavailableReason pgtype.Text
+	Target            []byte
+}
+
 type ReleaseSecretKeyRetirement struct {
 	Kid       string
 	RetiredAt pgtype.Timestamptz
@@ -21349,30 +21428,55 @@ type SandboxWorkspaceSnapshot struct {
 	UnpackedBytes     pgtype.Int8
 }
 
+type SavedAccountCohort struct {
+	ID            pgtype.UUID
+	EnvironmentID pgtype.UUID
+	Name          string
+	Source        []byte
+	CapturedAt    pgtype.Timestamptz
+	Accounts      int32
+}
+
+type SavedAccountCohortMember struct {
+	CohortID   pgtype.UUID
+	CustomerID pgtype.UUID
+}
+
+type SavedFunnelAlertHistory struct {
+	ID             pgtype.UUID
+	SavedInsightID pgtype.UUID
+	OccurredAt     pgtype.Timestamptz
+	Transition     string
+	DropFraction   float64
+	Snapshot       []byte
+}
+
 // Named analytics queries per environment; digests and threshold alerts run by meterd (ADR-20261122190000).
 type SavedInsight struct {
-	ID              pgtype.UUID
-	AccountID       pgtype.UUID
-	EnvironmentID   pgtype.UUID
-	Key             string
-	Name            string
-	Kind            string
-	Query           []byte
-	RangeDays       int32
-	Digest          string
-	AlertComparison string
-	AlertThreshold  float64
-	ChannelIds      []pgtype.UUID
-	AlertState      string
-	LastValue       pgtype.Float8
-	LastRunAt       pgtype.Timestamptz
-	LastError       string
-	NextDigestAt    pgtype.Timestamptz
-	NextCheckAt     pgtype.Timestamptz
-	LeaseUntil      pgtype.Timestamptz
-	CreatedBy       string
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	EnvironmentID        pgtype.UUID
+	Key                  string
+	Name                 string
+	Kind                 string
+	Query                []byte
+	RangeDays            int32
+	Digest               string
+	AlertComparison      string
+	AlertThreshold       float64
+	ChannelIds           []pgtype.UUID
+	AlertState           string
+	LastValue            pgtype.Float8
+	LastRunAt            pgtype.Timestamptz
+	LastError            string
+	NextDigestAt         pgtype.Timestamptz
+	NextCheckAt          pgtype.Timestamptz
+	LeaseUntil           pgtype.Timestamptz
+	CreatedBy            string
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	AlertMinEntrants     int32
+	AlertSegmentProperty string
 }
 
 type SavedPreviewRolloutInvestigation struct {
@@ -21390,6 +21494,39 @@ type SavedPreviewRolloutTransition struct {
 	AttemptID    string
 	FinishedAt   pgtype.Timestamptz
 	RolloutState string
+}
+
+type SavedRetentionAlertHistory struct {
+	SavedInsightID pgtype.UUID
+	ID             pgtype.UUID
+	Snapshot       []byte
+}
+
+type SavedRetentionAlertMissedAccount struct {
+	SavedInsightID pgtype.UUID
+	AlertID        pgtype.UUID
+	SegmentIndex   int32
+	CustomerID     pgtype.UUID
+}
+
+type SavedRetentionFollowUpCloseout struct {
+	CohortID    pgtype.UUID
+	AlertID     pgtype.UUID
+	WindowEndAt pgtype.Timestamptz
+	NextCheckAt pgtype.Timestamptz
+	LeaseUntil  pgtype.Timestamptz
+	ClosedAt    pgtype.Timestamptz
+	Result      []byte
+}
+
+type SavedRetentionFollowUpNotification struct {
+	CohortID      pgtype.UUID
+	ChannelID     pgtype.UUID
+	ReportID      pgtype.UUID
+	NextAttemptAt pgtype.Timestamptz
+	LeaseUntil    pgtype.Timestamptz
+	Attempts      int32
+	Status        string
 }
 
 type SavedRouteRequirement struct {

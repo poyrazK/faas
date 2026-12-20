@@ -92,9 +92,21 @@ See [Alerts](alerts.md).
 
 HTTP 503 Service Unavailable · Analytics archive unavailable
 
+### `analytics_cohort_changed`
+
+HTTP 409 Conflict · Saved cohort membership changed; Cohort membership changed
+
 ### `analytics_cohort_limit`
 
-HTTP 409 Conflict · Cohort limit reached
+HTTP 409 Conflict · Saved cohort limit reached; Cohort limit reached
+
+### `analytics_dashboard_changed`
+
+HTTP 409 Conflict · Dashboard changed
+
+### `analytics_dashboard_limit`
+
+HTTP 409 Conflict · Dashboard limit reached
 
 ### `analytics_export_destination_limit`
 
@@ -4470,6 +4482,38 @@ HTTP 422 Unprocessable Entity · Release commands unavailable
 
 See [Application scenario tests](scenario-tests.md).
 
+### `release_recovery_fix_changed`
+
+HTTP 409 Conflict · Recovery fix changed
+
+### `release_recovery_membership_changed`
+
+HTTP 409 Conflict · Drop-off path changed
+
+### `release_recovery_retention_changed`
+
+HTTP 409 Conflict · Retention comparison changed
+
+### `release_recovery_retention_snapshot_not_found`
+
+HTTP 404 Not Found · Saved comparison unavailable
+
+### `release_recovery_target_locked`
+
+HTTP 409 Conflict · Success target locked
+
+### `release_recovery_validation_accounts_changed`
+
+HTTP 409 Conflict · Account list unavailable
+
+### `release_recovery_validation_segment_not_found`
+
+HTTP 404 Not Found · Saved segment unavailable
+
+### `release_recovery_window_locked`
+
+HTTP 409 Conflict · Validation window locked
+
 ### `release_scheduled`
 
 HTTP 409 Conflict · Release is scheduled
@@ -4881,6 +4925,10 @@ See [Run Docker in a sandbox](sandbox-docker.md).
 HTTP 503 Service Unavailable · Sandbox previews are off
 
 See [Run Docker in a sandbox](sandbox-docker.md).
+
+### `saved_insight_changed`
+
+HTTP 409 Conflict · Saved report changed
 
 ### `saved_insight_limit`
 

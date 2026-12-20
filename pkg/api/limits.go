@@ -3731,6 +3731,9 @@ const (
 	AnalyticsEventMaxProperties = 10
 	// AnalyticsPropertyValueMaxBytes bounds one property value.
 	AnalyticsPropertyValueMaxBytes = 256
+
+	// AnalyticsTrendMaxValues bounds the number of explicit trend lines.
+	AnalyticsTrendMaxValues = 5
 	// AnalyticsPropertyKeysMaxPerEnvironment bounds distinct property keys
 	// per environment; a new key over the bound is dropped from the event.
 	AnalyticsPropertyKeysMaxPerEnvironment = 50
@@ -3753,8 +3756,9 @@ const (
 	AnalyticsFunnelMaxSteps = 6
 	// AnalyticsFunnelMinWindow and AnalyticsFunnelMaxWindow bound a
 	// funnel's conversion window.
-	AnalyticsFunnelMinWindow = time.Hour
-	AnalyticsFunnelMaxWindow = 30 * 24 * time.Hour
+	AnalyticsFunnelMinWindow     = time.Hour
+	AnalyticsFunnelMaxWindow     = 30 * 24 * time.Hour
+	AnalyticsFunnelDefaultWindow = 7 * 24 * time.Hour
 	// AnalyticsRetentionMaxPeriods bounds a retention query's periods.
 	AnalyticsRetentionMaxPeriods = 12
 	// AnalyticsQueryTimeout bounds one analytics query.
@@ -3833,9 +3837,15 @@ const (
 	SavedInsightDigestHourUTC = 8
 	// SavedInsightRunBatch bounds the saved insights one meterd pass runs.
 	SavedInsightRunBatch = 10
-	// SavedInsightItemBudget bounds one saved insight's run: its query
-	// (AnalyticsQueryTimeout) and at most two channel sends of 30 s each.
-	SavedInsightItemBudget = AnalyticsQueryTimeout + time.Minute
+	// SavedInsightReleaseTimelineTimeout bounds the release history collected for a transition.
+	SavedInsightReleaseTimelineTimeout = 3 * time.Second
+	// SavedInsightRunTimeout bounds one saved insight run. A unique-account
+	// trend runs its series and its distinct-account count, each within
+	// AnalyticsQueryTimeout.
+	SavedInsightRunTimeout = 2 * AnalyticsQueryTimeout
+	// SavedInsightItemBudget allows separate regression and digest runs,
+	// release context for a transition, and at most two channel sends of 30 s each.
+	SavedInsightItemBudget = 2*SavedInsightRunTimeout + SavedInsightReleaseTimelineTimeout + time.Minute
 	// SavedInsightLease is how long a claimed batch stays leased; a pass
 	// releases the items it cannot start with SavedInsightItemBudget left.
 	SavedInsightLease = SavedInsightRunBatch*SavedInsightItemBudget + time.Minute

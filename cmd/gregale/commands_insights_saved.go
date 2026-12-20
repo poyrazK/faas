@@ -203,12 +203,26 @@ func savedInsightSchedule(si api.SavedInsight) string {
 		parts = append(parts, si.Digest+" digest")
 	}
 	if si.Alert != nil {
-		parts = append(parts, fmt.Sprintf("alert %s %s (%s)", si.Alert.Comparison, savedInsightValue(si.Kind, si.Alert.Threshold), si.AlertState))
+		if si.Alert.Comparison == api.SavedInsightAlertPreviousPeriodDrop {
+			parts = append(parts, fmt.Sprintf("alert on a drop of %.2f pp or more, %d entrants per period (%s)", si.Alert.Threshold*100, si.Alert.MinEntrants, si.AlertState))
+		} else {
+			parts = append(parts, fmt.Sprintf("alert %s %s (%s)", si.Alert.Comparison, savedInsightValue(si.Kind, si.Alert.Threshold), si.AlertState))
+		}
 	}
 	if len(parts) == 0 {
 		return "-"
 	}
 	return strings.Join(parts, ", ")
+}
+
+func savedInsightLastValue(si api.SavedInsight) string {
+	if si.LastValue == nil {
+		return "-"
+	}
+	if si.Alert != nil && si.Alert.Comparison == api.SavedInsightAlertPreviousPeriodDrop {
+		return fmt.Sprintf("%+.2f pp", -*si.LastValue*100)
+	}
+	return savedInsightValue(si.Kind, *si.LastValue)
 }
 
 func printSavedInsights(list []api.SavedInsight, project string) {
@@ -219,11 +233,7 @@ func printSavedInsights(list []api.SavedInsight, project string) {
 	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "KEY\tKIND\tDAYS\tLAST VALUE\tSCHEDULE\tNAME")
 	for _, si := range list {
-		last := "-"
-		if si.LastValue != nil {
-			last = savedInsightValue(si.Kind, *si.LastValue)
-		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\n", si.Key, si.Kind, si.RangeDays, last, savedInsightSchedule(si), si.Name)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\n", si.Key, si.Kind, si.RangeDays, savedInsightLastValue(si), savedInsightSchedule(si), si.Name)
 	}
 	_ = tw.Flush()
 }
@@ -232,11 +242,7 @@ func printSavedInsight(si api.SavedInsight, project, environment, verb string) {
 	_, _ = fmt.Fprintf(osStdout, "Saved insight %s (%s): %s over the last %d days\n", si.Key, si.Name, si.Kind, si.RangeDays)
 	_, _ = fmt.Fprintf(osStdout, "Schedule: %s\n", savedInsightSchedule(si))
 	if si.LastRunAt != nil {
-		last := "-"
-		if si.LastValue != nil {
-			last = savedInsightValue(si.Kind, *si.LastValue)
-		}
-		_, _ = fmt.Fprintf(osStdout, "Last scheduled run: %s, value %s\n", si.LastRunAt.UTC().Format(time.RFC3339), last)
+		_, _ = fmt.Fprintf(osStdout, "Last scheduled run: %s, value %s\n", si.LastRunAt.UTC().Format(time.RFC3339), savedInsightLastValue(si))
 	}
 	if si.LastError != "" {
 		_, _ = fmt.Fprintf(osStdout, "Last error: %s\n", si.LastError)
