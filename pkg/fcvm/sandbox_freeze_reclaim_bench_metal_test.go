@@ -103,6 +103,7 @@ cat /workspace/blob >/dev/null`
 	compareDrop := os.Getenv("FAAS_TEST_SANDBOX_BENCH_DROP_CACHES") == "1"
 	dropCaches := false
 	guestMemoryLogged := false
+	swapOutsAtStart := hostSwapOuts()
 
 	seq := 0
 	// The modes compared: a plain pause; production's squeeze and reclaim;
@@ -178,6 +179,13 @@ cat /workspace/blob >/dev/null`
 			t.Fatalf("freeze: %v", err)
 		}
 		r.squeezeMS, r.reclaimMS = rep.Squeeze.Took.Milliseconds(), rep.Reclaim.Milliseconds()
+		if seq <= 2 {
+			stat, _ := readCgroupStat(scope)
+			swap, _ := os.ReadFile(scope + "/memory.swap.current")
+			t.Logf("frozen %s: squeeze target %d reached %d MiB | anon %d zswap %d zswapped %d file %d MB | swap.current %s bytes | host pswpout since start %d pages",
+				id, rep.Squeeze.TargetMiB, rep.Squeeze.ReachedMiB, stat["anon"]>>20, stat["zswap"]>>20, stat["zswapped"]>>20, stat["file"]>>20,
+				strings.TrimSpace(string(swap)), hostSwapOuts()-swapOutsAtStart)
+		}
 		r.freezeMS = time.Since(started).Milliseconds()
 		if mode == modeLater {
 			time.Sleep(2 * time.Second)
@@ -314,4 +322,17 @@ func processCPUms(t *testing.T) int64 {
 		t.Fatal(err)
 	}
 	return (ru.Utime.Nano() + ru.Stime.Nano()) / int64(time.Millisecond)
+}
+
+// hostSwapOuts is the host's count of pages written to a swap device, which
+// pages held in compressed swap never are.
+func hostSwapOuts() int64 {
+	raw, _ := os.ReadFile("/proc/vmstat")
+	for _, line := range strings.Split(string(raw), "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[0] == "pswpout" {
+			n, _ := strconv.ParseInt(f[1], 10, 64)
+			return n
+		}
+	}
+	return 0
 }
