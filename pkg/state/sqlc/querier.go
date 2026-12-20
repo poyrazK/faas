@@ -1838,6 +1838,8 @@ type Querier interface {
 	DeleteOutboundAICustomerLimit(ctx context.Context, db DBTX, arg DeleteOutboundAICustomerLimitParams) (int64, error)
 	DeleteOutboundBindingProbePolicy(ctx context.Context, db DBTX, arg DeleteOutboundBindingProbePolicyParams) (int64, error)
 	DeleteOwnedProject(ctx context.Context, db DBTX, arg DeleteOwnedProjectParams) (int64, error)
+	// Prunes points older than the kept history.
+	DeletePlatformTenantHealthDaysBefore(ctx context.Context, db DBTX, before pgtype.Date) (int64, error)
 	DeletePostgresPromotionCapturePolicy(ctx context.Context, db DBTX, arg DeletePostgresPromotionCapturePolicyParams) error
 	DeletePostgresPromotionQueryAlertPolicy(ctx context.Context, db DBTX, arg DeletePostgresPromotionQueryAlertPolicyParams) error
 	DeletePrivateNetworkPeeringForRevocation(ctx context.Context, db DBTX, arg DeletePrivateNetworkPeeringForRevocationParams) (DeletePrivateNetworkPeeringForRevocationRow, error)
@@ -3405,6 +3407,8 @@ type Querier interface {
 	// Plan-fit notices (billing review H17-4): the plan and over-plan app set a
 	// billing subject was last emailed about.
 	GetPlanFitNotice(ctx context.Context, db DBTX, subjectID pgtype.UUID) (GetPlanFitNoticeRow, error)
+	// One tenant's current score (ADR-20261220191127 §2).
+	GetPlatformTenantHealth(ctx context.Context, db DBTX, arg GetPlatformTenantHealthParams) (PlatformTenantHealth, error)
 	GetPostgresMigrationLockProbe(ctx context.Context, db DBTX, arg GetPostgresMigrationLockProbeParams) ([]byte, error)
 	GetPostgresMigrationRehearsal(ctx context.Context, db DBTX, arg GetPostgresMigrationRehearsalParams) (ManagedPostgresMigrationRehearsal, error)
 	GetPostgresMigrationTraffic(ctx context.Context, db DBTX, arg GetPostgresMigrationTrafficParams) ([]byte, error)
@@ -5543,6 +5547,8 @@ type Querier interface {
 	// The tenant creation index supports descending keyset paging. Only public
 	// summary fields cross this boundary; source input/results/capabilities do not.
 	ListPlatformTenantCustomerOperationsBySubject(ctx context.Context, db DBTX, arg ListPlatformTenantCustomerOperationsBySubjectParams) ([][]byte, error)
+	// A tenant's daily points from since, oldest first.
+	ListPlatformTenantHealthDays(ctx context.Context, db DBTX, arg ListPlatformTenantHealthDaysParams) ([]ListPlatformTenantHealthDaysRow, error)
 	// ADR-1445: post-release watch.
 	// Completed live releases that kept automatic rollback, finished within the
 	// watch window (plus telemetry grace), are the newest deployment in their
@@ -11201,6 +11207,10 @@ type Querier interface {
 	// Sets one customer's limits while the integration has fewer than the cap,
 	// or the customer already has a row. No row back means the cap is full.
 	UpsertOutboundAICustomerLimit(ctx context.Context, db DBTX, arg UpsertOutboundAICustomerLimitParams) (pgtype.Timestamptz, error)
+	// Stores the current score; the event days are kept unless given.
+	UpsertPlatformTenantHealth(ctx context.Context, db DBTX, arg UpsertPlatformTenantHealthParams) error
+	// The tenant's point for one UTC day: the day's latest score.
+	UpsertPlatformTenantHealthDay(ctx context.Context, db DBTX, arg UpsertPlatformTenantHealthDayParams) error
 	// ADR-20261019120004 amendment 2: the Compose datastore services a project's
 	// last non-atomic deploy declared.
 	UpsertProjectComposeDatastores(ctx context.Context, db DBTX, arg UpsertProjectComposeDatastoresParams) (int64, error)

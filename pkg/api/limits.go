@@ -23832,6 +23832,41 @@ const (
 	Customer360ListMax                  = 200
 )
 
+// Customer health score (ADR-20261220191127). A score starts at 100 and loses
+// the points of each signal; bands split it at CustomerHealthAtRiskBelow and
+// CustomerHealthCriticalBelow. Usage compares the last
+// CustomerHealthWindow with the one before it. A drop event fires when a
+// score is CustomerHealthDropPoints below the highest daily point of the last
+// CustomerHealthDropWindow. The hourly pass scores at most
+// CustomerHealthTenantsPerPass tenants per account, a tenant counts as active
+// with requests in the last CustomerHealthActiveWindow, daily points are kept
+// CustomerHealthHistoryDays, and a view lists CustomerHealthMaxReasons.
+const (
+	CustomerHealthMax              = 100
+	CustomerHealthAtRiskBelow      = 70
+	CustomerHealthCriticalBelow    = 40
+	CustomerHealthWindow           = 7 * 24 * time.Hour
+	CustomerHealthActiveWindow     = 14 * 24 * time.Hour
+	CustomerHealthDropPoints       = 20
+	CustomerHealthDropWindow       = 7 * 24 * time.Hour
+	CustomerHealthTenantsPerPass   = 5000
+	CustomerHealthHistoryDays      = 30
+	CustomerHealthMaxReasons       = 5
+	CustomerHealthTrialEndingAhead = 3 * 24 * time.Hour
+
+	// Points each signal costs. Usage: down at least 25 %, 50 %, or to zero.
+	CustomerHealthUsageDown25Points  = 15
+	CustomerHealthUsageDown50Points  = 30
+	CustomerHealthUsageStoppedPoints = 40
+	CustomerHealthErrorsWorsePoints  = 20
+	CustomerHealthOpenIssuePoints    = 5
+	CustomerHealthOpenIssuesMax      = 15
+	CustomerHealthLimitsHitPoints    = 10
+	CustomerHealthNegMarginPoints    = 15
+	CustomerHealthOverduePoints      = 25
+	CustomerHealthTrialEndingPoints  = 10
+)
+
 // apid checks each account with a negative_margin_customers rule every
 // CustomerMarginCheckInterval, CustomerMarginChecksPerPass accounts at most
 // per pass; meterd treats a check older than two intervals as no data, and a
