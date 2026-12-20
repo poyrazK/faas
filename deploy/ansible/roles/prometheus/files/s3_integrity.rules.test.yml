@@ -1,0 +1,51 @@
+rule_files:
+  - faas.rules.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'faas_s3_replication_policy_enabled{job="replication",instance="new",policy_id="p-new"}'
+        values: '1x8'
+      - series: 'faas_s3_replication_scrub_schedule_enabled{job="replication",instance="new",policy_id="p-new"}'
+        values: '1x8'
+      - series: 'faas_s3_replication_scrub_confirmed_mismatches{job="replication",instance="new",policy_id="p-new"}'
+        values: '1x8'
+      - series: 'faas_s3_replication_integrity_open_findings{job="replication",instance="new",policy_id="p-new"}'
+        values: '1 1 1 1 0x4'
+      - series: 'faas_s3_replication_policy_enabled{job="replication",instance="old",policy_id="p-old"}'
+        values: '1x8'
+      - series: 'faas_s3_replication_scrub_schedule_enabled{job="replication",instance="old",policy_id="p-old"}'
+        values: '1x8'
+      - series: 'faas_s3_replication_scrub_confirmed_mismatches{job="replication",instance="old",policy_id="p-old"}'
+        values: '1x8'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: FaasS3ReplicationScrubMismatch
+        exp_alerts:
+          - exp_labels:
+              job: replication
+              instance: new
+              policy_id: p-new
+              severity: warn
+              component: s3-bucket-replicator
+              family: s3_replication
+            exp_annotations:
+              summary: "S3 replica checksum mismatch for policy p-new"
+              description: "A recorded replica has an unresolved checksum mismatch. Inspect the affected key, exact version, and repair state in the integrity report."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#inspect-open-checksum-findings"
+          - &old_exporter_alert
+            exp_labels:
+              job: replication
+              instance: old
+              policy_id: p-old
+              severity: warn
+              component: s3-bucket-replicator
+              family: s3_replication
+            exp_annotations:
+              summary: "S3 replica checksum mismatch for policy p-old"
+              description: "A recorded replica has an unresolved checksum mismatch. Inspect the affected key, exact version, and repair state in the integrity report."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#inspect-open-checksum-findings"
+      - eval_time: 5m
+        alertname: FaasS3ReplicationScrubMismatch
+        exp_alerts:
+          - *old_exporter_alert

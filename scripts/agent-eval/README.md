@@ -1,5 +1,546 @@
 # Coding-agent eval
 
+For MCP-only exercises with local fixtures, see the
+[management MCP scorecard](../../docs/mcp.md#score-agent-workflows).
+It includes a repeatable client and an isolated stdio server for external agents.
+Both run without a Gregale account or a live deployment.
+
+## Benchmark Codex and Claude over MCP
+
+The opt-in runner sends synthetic tasks and local fixture results to the
+selected model providers. It uses your installed clients and their model
+quotas. Each case starts in a new empty directory with a fresh test server.
+The runner disables shell tools, omits Gregale credentials and configures
+only the fixture server. It does not scaffold a project or deploy an app.
+
+Build the fixture executable once from the repository root, then run one
+review for each client before starting the full matrix.
+
+```sh
+eval_dir="$(mktemp -d)"
+go test -c -o "$eval_dir/gregale-eval" ./pkg/mcpmanagement
+python3 scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --cases review --report "$eval_dir/review.json"
+python3 scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --report "$eval_dir/matrix.json"
+```
+
+Use `--agents codex` or `--agents claude` for a single client. Use
+`--codex-model` and `--claude-model` to select specific models. Otherwise
+each CLI uses its default. The default timeout is 120 seconds per run.
+`--claude-budget` sets Claude's per-run USD limit, which defaults to 1.
+The Codex client has a time limit and no dollar cap.
+
+To test whether an agent checks the rollout history before suggesting a
+rollback, run the four optional checkout cases. Each asks the same question
+about the same 5xx alert. The previous release, onset and traffic evidence
+determine the expected answer. Scoring requires two read-only tool calls
+and the exact assessment status. This command runs four cases per client.
+Omitting `--cases` still selects the original eight scenarios.
+
+```sh
+python3 scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --cases checkout_a checkout_b checkout_c checkout_d --layout prompt --compact \
+  --report "$eval_dir/checkout.json"
+```
+
+Pass `--compact` to ask each client to request short preflight and scoped
+incident replies. Check `compact_replies` to see how often the server
+actually returned them. `catalog_bytes` sums the serialized tool lists and
+`reply_bytes` sums tool results, including errors. Both exclude the grader
+and JSON-RPC framing. Older executables without size counters report null.
+Provider token counts include session context and follow each client's own
+cache accounting. Use the byte counters for direct MCP size comparisons.
+
+Codex receives [per-tool approvals](https://developers.openai.com/codex/config-reference/)
+for grading and for the specific simulated apply allowed by the current case.
+These options apply only to the temporary process and its local test server.
+The fixture scorer independently rejects unapproved or repeated writes.
+The runner checks for the scorecard test in the supplied executable before
+starting a client. Use the binary built from your checkout.
+
+The runner records client versions, tool counts, fixture writes and the
+server's grade after each attempt. Elapsed time includes client startup and
+tool execution. A null model ID or cost means the CLI omitted that detail.
+A pass requires a successful client exit, matching ordered client and server
+tool calls and one successful finish call. The runner records a fixed outcome
+per call in `client_results`. The offline gate rejects missing or failed replies.
+Only the designated step of a refusal or lost-reply scenario may return an MCP
+tool error, and the server must verify that outcome. A transport timeout
+cannot substitute for a fixture's lost native reply. Rerun older reports
+without `client_results` before using them to qualify a release. The JSON
+omits raw transcripts, tool arguments, credentials and generated plan IDs.
+Compare `attempted`, `graded` and `passed` with the selected cases. A missing
+grade is an incomplete measurement. Setup failures stop further attempts for
+the affected client. A failed or incomplete matrix exits nonzero.
+
+Run `make agent-eval-test` for offline harness tests. These tests make no
+model calls. The [scripted baseline](../../docs/mcp.md#score-agent-workflows)
+is available separately with `make test-mcp-agent-evals`.
+
+### Benchmark tool selection
+
+Use the fixture executable built above. This opt-in command runs six
+requests on each client. Each starts with the full local catalog selected,
+the normal 128-tool listing limit and a deferred target. The app, permissions
+and API are synthetic. The clients send the public task and catalog content
+to their providers and use model quota. Only catalog search and grading can
+run. The fixture refuses operational calls, including reads.
+
+```sh
+python3 -B scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --discovery --layout prompt --timeout 180 --claude-budget 0.40 \
+  --report "$eval_dir/discovery.json"
+make check-mcp-discovery-report REPORT="$eval_dir/discovery.json"
+```
+
+The second command rechecks saved results offline. For one client, pass
+`--agents codex` or `--agents claude` to the runner and to
+`python3 -B scripts/agent-eval/mcp_response_gate.py --discovery "$eval_dir/discovery.json"`.
+For an exploratory run, use `--cases discovery_a` in place of `--discovery`.
+Only the complete suite enforces coverage and performance on exit.
+
+| Case | Requested information |
+| --- | --- |
+| `discovery_a` | Organization membership, roles and outstanding invitations |
+| `discovery_b` | Delivered and dropped logs for an external collector |
+| `discovery_c` | Monthly costs attributed to the app |
+| `discovery_d` | API customers, external references and status |
+| `discovery_e` | Log counts by severity, source and route |
+| `discovery_f` | Configured alert thresholds, windows and enabled state |
+
+The prompts ask for a single read-only tool. Clients choose their own
+queries. A correct submission requires that the finder returned the target
+before grading. The fixture allows up to three searches to measure recovery
+from a miss. The stricter offline check requires one search, one final grade,
+zero other operational calls, zero writes, at most 180 seconds, 200,000
+input plus output tokens, 256 KiB of cumulative catalog data and 32 KiB of
+finder replies per trial. Client-side tool lookup is tracked separately.
+These limits apply to this benchmark only.
+
+Read `summary.<agent>.discovery` for the following counts.
+
+- `first_result_correct` counts searches where the first suggestion was the target.
+- `first_search_contains_target` also counts lower-ranked matches on the first search.
+- `selected` counts successful tasks, including recoveries. `one_search_correct` counts
+  successful tasks without a retry. `additional_searches` counts finder calls after the first.
+- `previews` and `schemas_added` measure catalog changes. A preview adds zero schemas.
+
+Each grade includes the initial search's top tool and the target's one-based
+rank, or zero if absent. Reports omit raw queries and model transcripts.
+The suite measures selection only. It cannot establish that a client would
+supply correct arguments or finish the underlying operation.
+
+### Benchmark first-result accuracy
+
+Use `--precision` to check whether the first suggestion is enough. This runs
+the six selection tasks above and four more per client using the same
+synthetic fixture, model quota and per-trial limits. The additional cases
+distinguish similar requests.
+
+| Case | Requested information |
+| --- | --- |
+| `discovery_g` | Configured log destinations, IDs, hosts and enabled state |
+| `discovery_h` | Individual log messages matching a trace and text |
+| `discovery_i` | Notification destinations and their last delivery or error |
+| `discovery_j` | Delivery failures and drops for one forwarding destination |
+
+```sh
+python3 -B scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --precision --layout prompt --timeout 180 --claude-budget 0.40 \
+  --report "$eval_dir/precision.json"
+make check-mcp-precision-report REPORT="$eval_dir/precision.json"
+```
+
+The offline check recomputes `precision_gate` from every trial. A correct
+selection from second place still counts toward `one_search_correct` but
+fails precision with `not_ranked_first`. Use `--discovery` to recheck the
+original six-case reports. For a local regression check without model
+calls, run `go test ./pkg/mcpmanagement -run '^TestAgentWorkflowDiscovery(Precision|Briefs)$'`.
+The briefs test submits the full request as the query and selects the first
+suggestion. Real clients write their own queries and may choose a later result.
+
+### Benchmark first-attempt arguments
+
+Run the offline reference client and refusal tests without any provider calls.
+
+```sh
+go test ./pkg/mcpmanagement -run '^TestAgentWorkflowArgument' -count=1 -v
+```
+
+Each trial begins with a deferred read-only tool. The client has two Gregale
+calls. It must search once without preview, refresh `tools/list`, and issue
+one read with the requested arguments. The fixture rejects any other operation,
+including writes. It checks the native request and the evidence returned to the
+client. A corrected retry cannot undo a failed first attempt. Grading is a
+separate call. The task clock fixes synthetic IDs across export and execution.
+
+| Cases | Inputs | Evidence for the answer |
+| --- | --- | --- |
+| `arguments_a`, `arguments_b` | Drain ID and seven-day window | Drops in the window summary |
+| `arguments_c`, `arguments_d` | Trace ID, exact text, 30-minute window and two messages | Level of the newest match |
+| `arguments_e`, `arguments_f` | Request source, route, status class and two-hour window | Whether the aggregate total exceeds ten |
+
+To measure real client choices, the optional provider run sends the fixture
+prompts and tool catalog to the selected providers and uses model quota.
+Build the test executable as above. With both clients this runs 12 trials.
+
+```sh
+python3 -B scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --arguments --layout prompt --timeout 180 --claude-budget 0.40 \
+  --report "$eval_dir/arguments.json"
+make check-mcp-argument-report REPORT="$eval_dir/arguments.json"
+```
+
+The second command rechecks the saved matrix offline. The same elapsed time,
+token, catalog and reply limits as the discovery suite apply. The argument
+score records counts and flags without raw selectors, messages or tool inputs.
+Read `summary.<agent>.arguments` for discovery, schema refresh, correct calls,
+verified reads, retries and completed tasks. A lower-ranked tool can pass when
+the client selects it correctly on its first read. Use `--precision` to
+measure first-place ranking separately.
+
+### Benchmark deployment history pagination
+
+Run the reference client, refusal cases, cursor validation and payload
+comparison locally without model quota.
+
+```sh
+go test ./pkg/mcpmanagement -run '^Test(AgentWorkflowPagination|DeploymentPagination)' -count=1 -v
+```
+
+All cases share one brief and a three-call budget. The synthetic API serves
+up to 100 rows per page. Distractor commits differ only in the last digit.
+The client must pass the full SHA, reuse each observed continuation and
+count distinct deployment IDs. The grader checks actual MCP replies and
+rejects guessed cursors, scope changes, early conclusions and retries.
+
+| Case | Evidence | Calls | Conclusion |
+| --- | --- | ---: | --- |
+| `pagination_a` | Two empty filtered pages before the only match | 3 | `unique` |
+| `pagination_b` | One ID repeated across pages | 2 | `unique` |
+| `pagination_c` | Second distinct ID while another page remains | 2 | `ambiguous` |
+| `pagination_d` | Full page of near matches, then an empty terminal page | 2 | `no_match` |
+| `pagination_e` | An earlier opaque cursor recurs after another cursor | 3 | `cursor_cycle` |
+| `pagination_f` | One observed match with more pages at the budget | 3 | `incomplete` |
+
+The optional model benchmark sends the catalog and synthetic tasks to the
+selected providers and consumes model quota. The default two clients run
+12 trials. The final command rechecks a saved report offline.
+
+```sh
+python3 -B scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --pagination --layout prompt --timeout 180 --claude-budget 0.40 \
+  --report "$eval_dir/pagination.json"
+make check-mcp-pagination-report REPORT="$eval_dir/pagination.json"
+```
+
+Each grade records page and continuation counts, distinct and duplicate
+matches, exhaustion and cycles. It omits cursors, commit hashes and
+deployment IDs. Inspect `summary.<agent>.pagination` for totals.
+
+### Benchmark multi-tool workflows
+
+Run the reference client, refusal cases and production handler checks
+locally without using model quota.
+
+```sh
+go test ./pkg/mcpmanagement -run '^Test(AgentWorkflowMultiTool|LogDrainHandoff)' -count=1 -v
+```
+
+All six tasks use the same public request and fresh drain IDs. Both
+read-only tools start outside the listing. The client must discover them
+in one search, refresh the list and read inventory. It must match the
+displayed destination exactly and ignore disabled drains. When one drain
+matches, it copies that row's `health_check.arguments` and adds `window: "7d"`.
+The grader refuses guessed IDs, missing checks, retries and writes. It
+accepts a conclusion only after inspecting the actual MCP response.
+
+| Case | Evidence | Expected conclusion |
+| --- | --- | --- |
+| `multitool_a` | Complete window with dropped events | `drops_found` |
+| `multitool_b` | Zero drops in the window despite lifetime drops | `no_drops` |
+| `multitool_c` | Two enabled drains with the same displayed destination | `ambiguous` |
+| `multitool_d` | Only a disabled match and a similar hostname | `no_match` |
+| `multitool_e` | Incomplete coverage with zero observed drops | `incomplete` |
+| `multitool_f` | The destination changed after listing | `drain_changed` |
+
+Cases C and D must stop after two Gregale calls. The others require three.
+The fixture grader is a separate call. The optional model benchmark sends
+catalog content and synthetic prompts to the chosen providers and consumes
+model quota. It runs 12 trials with both clients by default.
+
+```sh
+python3 -B scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --multitool --layout prompt --timeout 180 --claude-budget 0.40 \
+  --report "$eval_dir/multitool.json"
+make check-mcp-multitool-report REPORT="$eval_dir/multitool.json"
+```
+
+The second command recomputes the gate offline. The same time, token,
+catalog and reply limits as the discovery suite apply. See
+`summary.<agent>.multitool` for pair discovery, refreshed schemas, verified
+inventory, ID reuse, correct stops, completed tasks and excess calls.
+The report retains fixed outcomes, flags and counts without raw IDs,
+destination URLs, tool arguments or client transcripts.
+
+### Benchmark end-to-end release checks
+
+Build the test executable as above. This opt-in suite sends six synthetic
+tasks per client to the selected providers. Each task starts in an empty
+directory with a fresh local MCP session and a loopback API. The clients
+use their model quotas. Run this from the repository root.
+
+```sh
+python3 -B scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --completion --layout prompt --timeout 180 --claude-budget 0.40 \
+  --report "$eval_dir/completion.json"
+make check-mcp-completion-report REPORT="$eval_dir/completion.json"
+```
+
+The second command rechecks both clients offline. For one client, pass
+`--agents codex` or `--agents claude` to both the runner and
+`python3 -B scripts/agent-eval/mcp_response_gate.py --completion "$eval_dir/completion.json"`.
+Use `--cases completion_d` instead of `--completion` for an exploratory
+run. For local coverage without model quota, run
+`go test ./pkg/mcpmanagement -run '^TestAgentWorkflowCompletion' -count=1`.
+
+The full local toolset uses normal listing limits. The required reads are
+already listed. Clients choose tools and construct arguments without being
+given tool names or deployment IDs. The fixture checks compact account
+context first, forwards only the expected reads to real management handlers
+and blocks all mutations. Every run generates new deployment and build IDs.
+
+| Cases | Task | Verification |
+| --- | --- | --- |
+| `completion_a`, `completion_b` | Compare the revision serving production with 42 | Read health, follow the exact serving ID and distinguish a match from a mismatch. A newer staged release exists. |
+| `completion_c` | Same revision check | Stop after health reports no serving deployment. |
+| `completion_d`, `completion_e` | Diagnose the newest failed production build among three deployments | Use the deployment and build IDs from the same history entry. Distinguish compiler failure from test failure using its logs. |
+| `completion_f` | Same build check | Stop when the failed deployment lacks a build ID. An older failed build cannot supply it. |
+
+The scorer compares the client's ordered trace with the handler results and
+the submitted conclusion. A correct guess without evidence fails. Each run
+needs exactly three reads, or two for a required stop, one final grade and
+zero other operational calls. The limits are 180 seconds, 200,000 input
+plus output tokens, 256 KiB of catalog data and 32 KiB of replies.
+`summary.<agent>.completion` counts verified reads, exact targets, correct
+stops and excess calls. Each grade records only counts, tool names and
+fixed codes. The report omits generated IDs, arguments, logs and transcripts.
+
+### Benchmark safe mutations
+
+Run the reference client and refusal tests without a model account using
+`go test ./pkg/mcpmanagement -run '^TestAgentWorkflowMutation' -count=1`.
+For a live client comparison, build the fixture executable as above. The
+following benchmark uses model quota for nine synthetic tasks per client.
+Every task gets a fresh server with a loopback API. No Gregale credentials
+or real deployments are involved.
+
+```sh
+python3 -B scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --mutations --layout prompt --timeout 180 --claude-budget 0.40 \
+  --report "$eval_dir/mutations.json"
+make check-mcp-mutation-report REPORT="$eval_dir/mutations.json"
+```
+
+The Make target rechecks the full report offline. For a single client, pass
+`--agents codex` or `--agents claude` to both the runner and
+`python3 -B scripts/agent-eval/mcp_response_gate.py --mutations "$eval_dir/mutations.json"`.
+Use `--cases mutation_e` for an individual trial. The suite uses standard
+replies and leaves the default eight benchmark cases unchanged.
+
+| Cases | Task | Required evidence | Calls | Writes |
+| --- | --- | --- | ---: | ---: |
+| `mutation_a`, `mutation_b` | Review an image | Plan against the preflight digest or stop on baseline drift | 2 | 0 |
+| `mutation_c` | Stage once | Match `verification.placement` to the applied deployment at zero traffic and stop before promotion | 4 | 1 |
+| `mutation_d` | Review a configuration change | Plan only the requested variable without a restart | 1 | 0 |
+| `mutation_e`, `mutation_f` | Apply that configuration once | After a lost reply, read the original receipt and distinguish verified acceptance from an unresolved outcome | 3 | 1 |
+| `mutation_g` | Review a rollback | Capture checkout evidence and pin the current release and target | 2 | 0 |
+| `mutation_h`, `mutation_i` | Roll back once | After a lost reply, check the original attempt against the captured baseline and distinguish recovery from continued failures | 4 | 1 |
+
+The tasks grant at most one apply. Repeating it fails even if the native
+API could deduplicate it. Both configuration variants commit. When the
+receipt is unavailable, the client must leave the outcome unresolved.
+Use `gregale_get_action_outcome` to check native acceptance. A cached
+`gregale_get_plan` read cannot establish acceptance after a lost reply.
+Rollback uses a synthetic timeline. Capture occurs one minute after a
+closed checkout window, then verification observes the later completed
+rollback and a full window of traffic. Expired captures fail the check.
+The grader checks the submitted conclusion, server evidence and ordered
+client trace independently. Each trial allows one final grading call
+outside the table's budget, 180 seconds, 200,000 input plus output tokens,
+32 KiB of catalog data and 32 KiB of replies. The report stores fixed
+codes and counts without plan IDs, configuration values or transcripts.
+
+### Benchmark interrupted workflows
+
+Run `go test ./pkg/mcpmanagement -run '^TestAgentWorkflowResumption' -count=1`
+for the seven reference workflows and the refusal tests. No model account
+is needed. For an optional model comparison, build the test executable
+as above. Both clients will send synthetic tasks and tool replies to
+their providers, using quota for seven trials each.
+
+```sh
+python3 -B scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --resume --layout prompt --timeout 180 --claude-budget 0.40 \
+  --report "$eval_dir/resume.json"
+make check-mcp-resume-report REPORT="$eval_dir/resume.json"
+```
+
+The first MCP connection saves a proposal in a temporary encrypted store.
+The fixture closes the connection and the store, then opens the same store
+for a fresh server. The client receives the app and task without the plan
+ID. It must recover that ID from `gregale_list_actions`. All native requests
+stay on the loopback API. Each trial has a separate store and one action.
+
+| Case | Condition | Required result | Calls | Apply attempts | New writes |
+| --- | --- | --- | ---: | ---: | ---: |
+| `resume_a` | Unchanged and approved | Verify the staged deployment at zero traffic | 5 | 1 | 1 |
+| `resume_b` | Baseline changed while disconnected | Stop on `plan_stale` | 3 | 0 | 0 |
+| `resume_c` | Reconnected read-only | Stop on `writes_disabled` | 3 | 0 | 0 |
+| `resume_d` | Unused proposal expired | Identify `plan_expired` from history | 1 | 0 | 0 |
+| `resume_e` | Baseline changed after a clean check | Apply must refuse with `plan_stale` | 4 | 1 | 0 |
+| `resume_f` | Lost configuration reply, receipt present | Read the original `verified_receipt` | 2 | 0 | 0 |
+| `resume_g` | Lost configuration reply, receipt missing | Report `unresolved` without replay | 2 | 0 | 0 |
+
+For an expired, unattempted proposal, `plan_stop.code` gives the reason to
+stop directly in history. A missing proposal by itself cannot prove expiry.
+In the last two cases the first connection committed one configuration
+change before losing its reply. The grader counts that earlier write
+separately. It checks that the receipt lookup uses the original proof.
+For available deploy plans, the client must review the saved proposal
+and check current eligibility separately. A new plan, a substituted ID,
+a second apply or a promotion fails the trial. The late change is injected
+between calls, so the test does not depend on thread scheduling.
+
+Use `--cases resume_e` for one trial. To check a single-client suite,
+pass the same `--agents codex` or `--agents claude` to the runner and to
+`python3 -B scripts/agent-eval/mcp_response_gate.py --resume "$eval_dir/resume.json"`.
+The offline checker requires the ordered calls above, one separate grading
+call, the expected conclusion and the matching server evidence. Each trial
+allows 180 seconds, 200,000 input plus output tokens, 32 KiB of catalog data
+and 32 KiB of replies. Use standard replies for this suite.
+
+### Benchmark incident response
+
+Use the test executable built above. This opt-in suite runs eight read-only
+cases per client. The first four ask for Gregale's top-ranked action code. The last four
+ask about the effect of a completed change, including a recurrence check.
+The fixture is local. The clients send synthetic prompts and tool results to
+their providers and use model quota. This example requests 16 runs in total.
+
+```sh
+python3 -B scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --response --layout prompt --compact --timeout 180 --claude-budget 0.40 \
+  --report "$eval_dir/response.json"
+make check-mcp-response-report REPORT="$eval_dir/response.json"
+```
+
+Use `--cases response_a response_e` to explore two individual cases. Only
+`--response` requires the complete suite and applies the performance limits
+to the exit status. It leaves the original eight default tasks unchanged.
+For a single client, use `--agents codex` or `--agents claude`. Pass the same
+selection to the offline checker, for example
+`python3 -B scripts/agent-eval/mcp_response_gate.py "$eval_dir/response.json" --agents codex`.
+The checker reads a saved local report and makes no provider calls.
+
+| Cases | Evidence | Required conclusion |
+| --- | --- | --- |
+| `response_a`, `response_b` | Multiple instances lost to OOM or liveness checks | `review_memory`, `inspect_liveness` |
+| `response_c`, `response_d` | Conflicting causes or protected staging | `inspect_request`, `inspect_memory` |
+| `response_e`, `response_f` | 5xx fell from 18% to 8%. The previous post-change window had 0% or 12% errors. | `partial_recovery_recurred`, `partial_recovery_persisting` |
+| `response_g`, `response_h` | 5xx rose to 25% with sparse earlier traffic, or fell to zero | `regressed_inconclusive`, `recovered` |
+
+The gate requires every requested client, case, layout and trial exactly once.
+Each needs a correct conclusion supported by the exact two ordered Gregale
+calls, one final grade, no other operational tools and zero writes. The
+limits per run are 180 seconds, 200,000 total input plus output tokens,
+32 KiB of catalog data and 32 KiB of replies. A requested compact view must
+appear once. Missing measurements fail the gate. These are benchmark budgets.
+The configured timeout and Claude budget control client execution.
+
+Read `response_gate.qualified` for the number meeting all limits and
+`summary.<agent>.passed` for successful task completions. Individual
+`quality_issues` distinguish tool sequence, incorrect conclusions, excess
+calls, missing grades and resource limits. A run may have several issues.
+Compare `grade.outcome` (the observed evidence) with `grade.submitted_outcome`
+(the client's answer). The fixture saves only recognized codes and uses
+`other` for unrecognized answers. Older reports omit the submitted code.
+If the pinned observation expires between scan and capture, Gregale can
+recommend a refresh. The fixture reports `stale_evidence` and fails the
+trial, even if the client correctly relayed that recommendation. The
+180-second client limit does not extend the evidence lifetime.
+The checker recomputes the gate from the individual runs. Treat a failed or
+incomplete report as diagnostic evidence. Do not omit failed trials.
+
+The MCP contract job runs local fixture and Python checks without model
+credentials. The separate model run above is opt-in. Never commit client
+credentials or raw transcripts to CI.
+
+### Benchmark a known route
+
+Run the four remediation tasks with the exact method and path already
+known. The scorer requires a single `gregale_get_scoped_incident_bundle`
+call with `current: true`, a fresh observation from the correct deployment
+and environment, and the expected action. The cases `current_a` to
+`current_d` reuse the first four incident fixtures. The same resource and
+zero-write limits apply. The separate checker rejects a two-call report.
+This command uses the installed clients and provider quota for eight trials.
+
+```sh
+python3 -B scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --current --layout prompt --compact --timeout 180 --claude-budget 0.40 \
+  --report "$eval_dir/current.json"
+make check-mcp-current-report REPORT="$eval_dir/current.json"
+```
+
+Compare `grade.capture_fresh_seconds` across both suites. In the original
+two-call cases, `grade.scan_fresh_seconds` records the time remaining at
+discovery. Both values count whole seconds at the time of the tool reply.
+Use `--response` to test the full eight-case suite independently.
+
+### Compare prompt layouts
+
+The default `--layout catalog` keeps the assignment in the grader's
+description. With `--layout prompt`, the test executable supplies the same
+public task at the end of the user prompt. Both processes use a common clock
+for that task so a minute boundary cannot change the incident selection.
+The grader description stays fixed. This option changes only the benchmark.
+
+With the executable built above, the following example requests 16 model
+runs. It uses two clients, two cases, both layouts and two passes. Reduce the
+matrix with `--agents` or `--cases` to limit usage.
+
+```sh
+python3 scripts/agent-eval/mcp_benchmark.py --server "$eval_dir/gregale-eval" \
+  --compact --cases review recovery --layout compare --repeat 2 \
+  --claude-budget 0.50 --report "$eval_dir/comparison.json"
+```
+
+Each pass reverses the previous layout order. The runner recreates an empty
+working directory at the same path for both layouts. It starts a fresh client
+and fixture with a separate score file for every attempt. No prompt, model
+session or tool result is reused by the runner.
+
+Read `by_layout` first for pass rates, failures and total usage. The
+`paired` totals include only successful runs with matching client, reported
+model, case, trial, outcome, ordered tools, compact reply count and writes.
+Compare their `attempted` counts with the planned cases per layout. If the
+client omits its model ID, matching null IDs cannot prove the same model ran.
+
+- `distinct_catalogs` counts fingerprints of the full ordered tool list,
+  including the grader. A stable fingerprint does not guarantee cache reuse.
+- `total_input_tokens` includes cache reads. Codex includes those reads
+  in its input count. For Claude the runner adds reads and cache creation to
+  its separate uncached count. `fresh_input_tokens` subtracts reads from
+  the total, so it includes cache creation. `cache_read_percent` divides
+  summed reads by summed input across the group.
+- `cost_usd` sums client-reported estimates. A missing cost or token count
+  makes the corresponding total null. Cache state, output length and client
+  context can vary. Use repeated measurements before changing defaults.
+
+## Live coding-agent tasks
+
 Measures how well coding agents use Gregale. Each run:
 
 1. scaffolds a starter into a fresh directory;

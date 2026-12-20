@@ -254,6 +254,9 @@ type ProductOperationReceipt struct {
 	UnitsReported         bool   `json:"units_reported,omitempty"`
 	UnitsCapped           bool   `json:"units_capped,omitempty"`
 	UsageAmountMillicents int64  `json:"usage_amount_millicents,omitempty"`
+	// CustomerKeyID is the customer API key that started the run, empty for
+	// a session (ADR-20261216185411).
+	CustomerKeyID string `json:"customer_key_id,omitempty"`
 }
 
 // ChargeMillicents is what a run charges once it succeeds: its per-run

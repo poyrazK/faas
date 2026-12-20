@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -132,6 +133,22 @@ func printEnvironmentChange(c api.EnvironmentChange) {
 	if c.App != "" {
 		_, _ = fmt.Fprintf(osStdout, "  app: %s\n", c.App)
 	}
+	if c.RollbackTo != "" {
+		_, _ = fmt.Fprintf(osStdout, "  rollback to: %s\n", c.RollbackTo)
+	}
+	if heldRequestKind(c.Kind) {
+		var req struct {
+			Method string   `json:"method"`
+			Path   string   `json:"path"`
+			Keys   []string `json:"keys"`
+		}
+		if json.Unmarshal(c.Summary, &req) == nil && req.Method != "" {
+			_, _ = fmt.Fprintf(osStdout, "  request: %s %s\n", req.Method, req.Path)
+			if len(req.Keys) > 0 {
+				_, _ = fmt.Fprintf(osStdout, "  names: %s\n", strings.Join(req.Keys, ", "))
+			}
+		}
+	}
 	if c.Deployment != "" {
 		_, _ = fmt.Fprintf(osStdout, "  release: %s\n", c.Deployment)
 	}
@@ -190,11 +207,12 @@ func cmdEnvironmentChangeDecide(args []string, approve bool) int {
 	}
 	out := environmentChangeDecision{Change: decided.Change}
 	var startErr error
-	if approve && !*noStart && decided.Change.Kind == "deploy" && decided.Change.Deployment != "" {
-		if _, startErr = client.PromoteDeploymentWithBindings(ctx, decided.Change.Deployment, api.BindingPromotionRequest{}); startErr == nil {
-			out.Started = true
-		} else {
-			out.StartError = startErr.Error()
+	if approve && !*noStart {
+		if started, err := startApprovedChange(ctx, client, decided.Change); started || err != nil {
+			out.Started, startErr = err == nil, err
+			if err != nil {
+				out.StartError = err.Error()
+			}
 		}
 	}
 	if jsonOutput {
@@ -206,6 +224,30 @@ func cmdEnvironmentChangeDecide(args []string, approve bool) int {
 	return renderEnvironmentChangeDecision(out, startErr)
 }
 
+// heldRequestKind reports whether kind is a held request, which applies
+// when its requester repeats it (ADR-20261205155648 amendment 6).
+func heldRequestKind(kind string) bool {
+	return kind == "config" || kind == "scaling" || kind == "routing"
+}
+
+// repeatedKind reports whether an approved change of kind applies when its
+// requester repeats the command: a held request or rollback.
+func repeatedKind(kind string) bool {
+	return heldRequestKind(kind) || kind == "rollback"
+}
+
+// startApprovedChange starts what an approved change unlocks: a held
+// deploy's release through the ordinary promote. started is false when
+// there is nothing to start; a rollback or request applies when its
+// requester repeats it, where the server checks it still applies.
+func startApprovedChange(ctx context.Context, client *api.Client, c api.EnvironmentChange) (started bool, err error) {
+	if c.Kind == "deploy" && c.Deployment != "" {
+		_, err = client.PromoteDeploymentWithBindings(ctx, c.Deployment, api.BindingPromotionRequest{})
+		return true, err
+	}
+	return false, nil
+}
+
 func renderEnvironmentChangeDecision(out environmentChangeDecision, startErr error) int {
 	c := out.Change
 	if c.State == api.EnvironmentChangeRejected {
@@ -213,6 +255,10 @@ func renderEnvironmentChangeDecision(out environmentChangeDecision, startErr err
 		return 0
 	}
 	PrintOK(osStdout, "Approved change %s.", c.ID)
+	if repeatedKind(c.Kind) {
+		PrintProgress(osStdout, "It applies when %s repeats the same command (with --wait-for-approval it repeats on its own).", c.RequestedBy)
+		return 0
+	}
 	switch {
 	case out.Started:
 		PrintProgress(osStdout, "Started release %s; follow: gregale release wait %s --rollout", c.Deployment, c.Deployment)

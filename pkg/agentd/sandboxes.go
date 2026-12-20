@@ -156,6 +156,15 @@ type SandboxConfig struct {
 	// (ADR-20261027090013 step 7); the sweep deletes their archives from
 	// it. Without it sessions persist nothing.
 	Workspaces storage.StorageBackend
+	// DesktopRuns has the replica act hosted computer-use runs' turns on
+	// the desktop sessions it holds (ADR-20261215080439;
+	// FAAS_AGENTD_SANDBOX_DESKTOP_RUNS).
+	DesktopRuns bool
+	// DesktopRunSteps runs a run turn's consecutive screen-changing actions
+	// as one desktop_steps action and answers the turn's last action with
+	// the screen (ADR-20261215080439 amendment 1;
+	// FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS).
+	DesktopRunSteps bool
 }
 
 func (c SandboxConfig) withDefaults() SandboxConfig {
@@ -256,6 +265,9 @@ type Sandboxes struct {
 	// claimable wakes the claim loop when a session becomes claimable
 	// (ADR-20261124075005 amendment 21).
 	claimable chan struct{}
+	// desktopRuns is the computer-use runs the replica works now
+	// (sandbox_desktop_runs.go).
+	desktopRuns desktopRuns
 }
 
 // NewSandboxes returns a replica's session driver; cfg is the replica's
@@ -848,7 +860,8 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			}
 			// The VM's network flags land before the row says ready, so a
 			// change made as soon as it does is not refused as unsupported.
-			s.networkBooted(ctx, ss, ev.GetBooted().GetNetworkUpdate(), ev.GetBooted().GetCredentialsUpdate())
+			b := ev.GetBooted()
+			s.networkBooted(ctx, ss, agentstore.SandboxNetworkBoot{Live: b.GetNetworkUpdate(), Credentials: b.GetCredentialsUpdate(), IPv6: b.GetIpv6()})
 			switch {
 			case ss.claim.Reattach != nil:
 				// The session is ready where it was; only its stream is new.

@@ -54,8 +54,15 @@ with a healthy occupied slot is normal saturation. Existing queue-age warnings
 still describe customer waiting time; do not change the slot fence to clear
 them. Consult capacity and build execution before adding an eligible builder.
 
-Requeues distinguish `no_slot`, `source_unavailable`, `context_canceled` and
-`lookup_failure`. `accepted` means the existing store call succeeded; another
+Requeues distinguish `no_slot`, `source_unavailable`, `context_canceled`,
+`lookup_failure` and `vmmd_unavailable`. `vmmd_unavailable` is a build whose
+vmmd went away under it (a release restart or a crash): builderd waits
+`BuildVMMInterruptionRetryDelay`, stops any leftover builder VM and requeues
+the build with the no-redeploy notice. Once vmmd first went away under the
+build `BuildVMMInterruptionMaxWait` ago (time queued before that does not
+count), the next interruption fails it as `build_infrastructure_failed`. The
+window is per builderd process, so a requeue claimed on another node, or a
+builderd restart, starts a new one. `accepted` means the existing store call succeeded; another
 claim can immediately take that queued row. `not_requeued` includes protective
 claim fencing or a missing/terminal row. Neither proves a database failure.
 `canceled` means an error matched an actually canceled caller context. An

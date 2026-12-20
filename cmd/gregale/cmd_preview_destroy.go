@@ -25,6 +25,8 @@ func cmdPreview(args []string) int {
 		return cmdPreviewList(nil)
 	}
 	switch args[0] {
+	case "first":
+		return cmdPreviewFirst(args[1:])
 	case "create":
 		return cmdPreviewCreate(args[1:])
 	case "list":
@@ -68,7 +70,7 @@ func cmdPreview(args []string) int {
 	case "destroy":
 		return cmdPreviewDestroy(args[1:])
 	default:
-		printCommandValidation(os.Stderr, "unknown preview subcommand %q (try: create, list, show, report, review, customers, wait, verify, require-browser-check, retry-browser-check, checkout, check-build, submit-fix, track-fix, verify-fix, regression, request, trace, compare-route, retry, destroy)\n", args[0])
+		printCommandValidation(os.Stderr, "unknown preview subcommand %q (try: first, create, list, show, report, review, customers, wait, verify, require-browser-check, retry-browser-check, checkout, check-build, submit-fix, track-fix, verify-fix, regression, request, trace, compare-route, retry, destroy)\n", args[0])
 		return 1
 	}
 }

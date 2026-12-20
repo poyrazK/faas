@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestOrgPostgresClientKeepsTenantInPath(t *testing.T) {
@@ -37,5 +38,26 @@ func TestOrgPostgresClientKeepsTenantInPath(t *testing.T) {
 		if paths[i] != tc.path {
 			t.Fatalf("request escaped organization path: %s; want %s", paths[i], tc.path)
 		}
+	}
+}
+
+func TestManagedPostgresRestoreDrillVerificationOrganization(t *testing.T) {
+	point := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	plan := ManagedPostgresRestoreDrillPlan{
+		SourceDatabaseID: "3f1c2a9e-8b7d-4c6e-9a1b-0d2e4f6a8c10",
+		Status:           "unknown", Code: "restore_history_bounds_unverified", NextAction: "verify_restore_point",
+		PointInTime: &point, ExpectTable: "public.orders",
+	}
+	const runID = "110d6f54-ef70-4d77-b7de-28c084ab46ce"
+	plan.VerificationCommandArgs = plan.StartCommandArgs("tag-orders", runID)
+	if !plan.validVerificationCommand("") || !plan.validVerificationCommand("Tag-Orders") {
+		t.Fatal("verification rejected a valid resolved organization")
+	}
+	if plan.validVerificationCommand("another-org") {
+		t.Fatal("verification accepted a different organization")
+	}
+	plan.VerificationCommandArgs = plan.StartCommandArgs("", runID)
+	if !plan.validVerificationCommand("") || plan.validVerificationCommand("tag-orders") {
+		t.Fatal("personal verification crossed the organization boundary")
 	}
 }

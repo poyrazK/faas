@@ -6,6 +6,7 @@ from typing import Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.usage_response_kind import UsageResponseKind, check_usage_response_kind
 from ..types import UNSET, Unset
 
 T = TypeVar("T", bound="UsageResponse")
@@ -24,6 +25,8 @@ class UsageResponse:
     included_gb_hours: int
     app_slug: str | Unset = UNSET
     """The app's slug, kept for an app deleted since; absent when the app row is gone."""
+    kind: UsageResponseKind | Unset = UNSET
+    """sandbox when the row is a sandbox session's running time and app_id is the session's id; absent for apps."""
     cpu_usec: int | Unset = UNSET
     """Cumulative host cgroup CPU-µs (informational; not billed)."""
     tx_bytes: int | Unset = UNSET
@@ -53,6 +56,10 @@ class UsageResponse:
 
         app_slug = self.app_slug
 
+        kind: str | Unset = UNSET
+        if not isinstance(self.kind, Unset):
+            kind = self.kind
+
         cpu_usec = self.cpu_usec
 
         tx_bytes = self.tx_bytes
@@ -75,6 +82,8 @@ class UsageResponse:
         )
         if app_slug is not UNSET:
             field_dict["app_slug"] = app_slug
+        if kind is not UNSET:
+            field_dict["kind"] = kind
         if cpu_usec is not UNSET:
             field_dict["cpu_usec"] = cpu_usec
         if tx_bytes is not UNSET:
@@ -101,6 +110,13 @@ class UsageResponse:
 
         app_slug = d.pop("app_slug", UNSET)
 
+        _kind = d.pop("kind", UNSET)
+        kind: UsageResponseKind | Unset
+        if isinstance(_kind, Unset):
+            kind = UNSET
+        else:
+            kind = check_usage_response_kind(_kind)
+
         cpu_usec = d.pop("cpu_usec", UNSET)
 
         tx_bytes = d.pop("tx_bytes", UNSET)
@@ -117,6 +133,7 @@ class UsageResponse:
             requests=requests,
             included_gb_hours=included_gb_hours,
             app_slug=app_slug,
+            kind=kind,
             cpu_usec=cpu_usec,
             tx_bytes=tx_bytes,
             net_tx_bytes=net_tx_bytes,

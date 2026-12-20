@@ -298,6 +298,22 @@ func postgresBackupURLStagingReservation(t *testing.T, st objectURLTestStore) {
 	}
 }
 
+func TestConditionalObjectGETCredentialMem(t *testing.T) {
+	st := state.NewMemStore()
+	bucket, _ := seedAccounting(t, st)
+	const etag = `"selected"`
+	request := newTestDownloadURL(t, bucket, false, time.Now().Add(time.Minute))
+	request.URL.Request.IfMatch = etag
+	issued, _, err := st.IssueObjectURLCredential(t.Context(), request, state.ObjectUploadCompletion{}, accountingPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, _, err := st.ResolveObjectS3Credential(t.Context(), issued.AccessKeyID)
+	if err != nil || resolved.URL == nil || resolved.URL.Request.IfMatch != etag || resolved.URL.Request.ChecksumMode != "" {
+		t.Fatalf("conditional read did not round-trip through the store: %+v (%v)", resolved.URL, err)
+	}
+}
+
 func TestObjectURLDownloadClaimMem(t *testing.T) {
 	testObjectURLDownloadClaim(t, state.NewMemStore())
 }

@@ -3,9 +3,30 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AppPostgresBindingList } from '../models/AppPostgresBindingList.js';
+import type { AppTaskResponse } from '../models/AppTaskResponse.js';
 import type { ChangeManagedPostgresComputePolicyRequest } from '../models/ChangeManagedPostgresComputePolicyRequest.js';
+import type { CreateDataAPIContractTaskRequest } from '../models/CreateDataAPIContractTaskRequest.js';
 import type { CreateManagedPostgresBindingRequest } from '../models/CreateManagedPostgresBindingRequest.js';
 import type { CreateManagedPostgresDatabaseRequest } from '../models/CreateManagedPostgresDatabaseRequest.js';
+import type { DataAPIChangeEventBatch } from '../models/DataAPIChangeEventBatch.js';
+import type { DataAPIChangeEventBatchResponse } from '../models/DataAPIChangeEventBatchResponse.js';
+import type { DataAPIChangeHookReport } from '../models/DataAPIChangeHookReport.js';
+import type { DataAPIConnectionBudgets } from '../models/DataAPIConnectionBudgets.js';
+import type { DataAPIEmbeddingReport } from '../models/DataAPIEmbeddingReport.js';
+import type { DataAPIMCPAgentScope } from '../models/DataAPIMCPAgentScope.js';
+import type { DataAPIMCPAgentScopeRequest } from '../models/DataAPIMCPAgentScopeRequest.js';
+import type { DataAPIMCPAgentsModeRequest } from '../models/DataAPIMCPAgentsModeRequest.js';
+import type { DataAPIMCPAgentsResponse } from '../models/DataAPIMCPAgentsResponse.js';
+import type { DataAPIMCPRequest } from '../models/DataAPIMCPRequest.js';
+import type { DataAPIMCPResponse } from '../models/DataAPIMCPResponse.js';
+import type { DataAPIMCPSettingsRequest } from '../models/DataAPIMCPSettingsRequest.js';
+import type { DataAPIMCPSettingsResponse } from '../models/DataAPIMCPSettingsResponse.js';
+import type { DataAPIRuntime } from '../models/DataAPIRuntime.js';
+import type { DataAPIRuntimeConnectionReport } from '../models/DataAPIRuntimeConnectionReport.js';
+import type { DataAPIStatus } from '../models/DataAPIStatus.js';
+import type { DataAPIUsage } from '../models/DataAPIUsage.js';
+import type { DataAPIUsageReport } from '../models/DataAPIUsageReport.js';
+import type { DataAPIUsageReportResponse } from '../models/DataAPIUsageReportResponse.js';
 import type { ManagedPostgresActivity } from '../models/ManagedPostgresActivity.js';
 import type { ManagedPostgresBinding } from '../models/ManagedPostgresBinding.js';
 import type { ManagedPostgresBindingList } from '../models/ManagedPostgresBindingList.js';
@@ -33,14 +54,22 @@ import type { ManagedPostgresRestoreDrillSchedule } from '../models/ManagedPostg
 import type { ManagedPostgresSuspendTimeout } from '../models/ManagedPostgresSuspendTimeout.js';
 import type { ManagedPostgresUsageResponse } from '../models/ManagedPostgresUsageResponse.js';
 import type { ManagedPostgresWakeWithApp } from '../models/ManagedPostgresWakeWithApp.js';
+import type { PostgresAppRehearsal } from '../models/PostgresAppRehearsal.js';
+import type { PostgresAppRehearsalAdmission } from '../models/PostgresAppRehearsalAdmission.js';
+import type { PostgresAppRehearsalCheck } from '../models/PostgresAppRehearsalCheck.js';
+import type { PostgresAppRehearsalProbe } from '../models/PostgresAppRehearsalProbe.js';
+import type { PreviewManagedPostgresRestoreDrillScheduleUpdateRequest } from '../models/PreviewManagedPostgresRestoreDrillScheduleUpdateRequest.js';
 import type { Problem } from '../models/Problem.js';
 import type { PutManagedPostgresCustomRoleRequest } from '../models/PutManagedPostgresCustomRoleRequest.js';
 import type { ResizeManagedPostgresDatabaseRequest } from '../models/ResizeManagedPostgresDatabaseRequest.js';
 import type { RestoreManagedPostgresDatabaseRequest } from '../models/RestoreManagedPostgresDatabaseRequest.js';
+import type { RunManagedPostgresRestoreDrillScheduleRequest } from '../models/RunManagedPostgresRestoreDrillScheduleRequest.js';
 import type { SetManagedPostgresRestoreDrillScheduleRequest } from '../models/SetManagedPostgresRestoreDrillScheduleRequest.js';
 import type { SetManagedPostgresSuspendTimeoutRequest } from '../models/SetManagedPostgresSuspendTimeoutRequest.js';
 import type { SetManagedPostgresWakeWithAppRequest } from '../models/SetManagedPostgresWakeWithAppRequest.js';
 import type { StartManagedPostgresRestoreDrillRequest } from '../models/StartManagedPostgresRestoreDrillRequest.js';
+import type { StartPostgresAppRehearsalRequest } from '../models/StartPostgresAppRehearsalRequest.js';
+import type { UpdateManagedPostgresRestoreDrillScheduleRequest } from '../models/UpdateManagedPostgresRestoreDrillScheduleRequest.js';
 import type { CancelablePromise } from '../../generated/core/CancelablePromise.js';
 import { OpenAPI } from '../../generated/core/OpenAPI.js';
 import { request as __request } from '../../generated/core/request.js';
@@ -862,6 +891,7 @@ export class ManagedPostgresService {
   public static getManagedPostgresRestoreDrillCheck({
     id,
     maxAge,
+    requireScheduledChecks,
   }: {
     /**
      * Opaque Gregale managed PostgreSQL resource identifier.
@@ -871,6 +901,10 @@ export class ManagedPostgresService {
      * Positive age limit such as 24h or 7d. Each day is a fixed 24-hour interval.
      */
     maxAge: string,
+    /**
+     * Require passing row checks recorded for the active schedule revision and current source data.
+     */
+    requireScheduledChecks?: boolean,
   }): CancelablePromise<ManagedPostgresRestoreDrillCheck | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -880,6 +914,7 @@ export class ManagedPostgresService {
       },
       query: {
         'max_age': maxAge,
+        'require_scheduled_checks': requireScheduledChecks,
       },
     });
   }
@@ -894,6 +929,7 @@ export class ManagedPostgresService {
     id,
     pointInTime,
     expectTable,
+    appRehearsal = false,
   }: {
     /**
      * Opaque Gregale managed PostgreSQL resource identifier.
@@ -907,6 +943,10 @@ export class ManagedPostgresService {
      * Optional unquoted schema.table name for the future SQL check.
      */
     expectTable?: string,
+    /**
+     * Preview a native app recovery rehearsal restore. Omit expect_table in this mode. When available history is unconfirmed, the plan can propose a point within the configured retention window.
+     */
+    appRehearsal?: boolean,
   }): CancelablePromise<ManagedPostgresRestoreDrillPlan | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -917,6 +957,7 @@ export class ManagedPostgresService {
       query: {
         'point_in_time': pointInTime,
         'expect_table': expectTable,
+        'app_rehearsal': appRehearsal,
       },
     });
   }
@@ -1034,18 +1075,28 @@ export class ManagedPostgresService {
   }
   /**
    * Read the restore drill schedule for a personal database
-   * Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database.
+   * Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database. Supply every_seconds or clear_checks to preview a partial update.
    * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence
    * @returns Problem Database access, plan admission, lookup or validation failed
    * @throws ApiError
    */
   public static getManagedPostgresRestoreDrillSchedule({
     id,
+    everySeconds,
+    clearChecks,
   }: {
     /**
      * Opaque Gregale managed PostgreSQL resource identifier.
      */
     id: string,
+    /**
+     * Preview a cadence edit with this interval in seconds.
+     */
+    everySeconds?: number,
+    /**
+     * Preview clearing the saved row checks when true.
+     */
+    clearChecks?: boolean,
   }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -1053,11 +1104,15 @@ export class ManagedPostgresService {
       path: {
         'id': id,
       },
+      query: {
+        'every_seconds': everySeconds,
+        'clear_checks': clearChecks,
+      },
     });
   }
   /**
    * Enable or update the restore drill schedule for a personal database
-   * Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating the same cadence and table preserves the existing due time.
+   * Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating identical settings preserves the existing due time.
    * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (restore drill runs schedule update).
    * @returns Problem Database access, plan admission, lookup or validation failed (restore drill runs schedule update).
    * @throws ApiError
@@ -1083,6 +1138,36 @@ export class ManagedPostgresService {
     });
   }
   /**
+   * Apply a partial update to the reviewed restore drill schedule
+   * Requires managed PostgreSQL manage permission and a regular credential. The active revision must match schedule_revision. Saved row checks are preserved unless clear_checks is true or replacement checks are supplied with the review_digest from a preview.
+   * @returns ManagedPostgresRestoreDrillSchedule Active schedule configuration after the update
+   * @returns Problem The personal database schedule update failed admission or input validation.
+   * @throws ApiError
+   */
+  public static updateManagedPostgresRestoreDrillSchedule({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: UpdateManagedPostgresRestoreDrillScheduleRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/schedule',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        409: `The schedule revision or reviewed configuration changed, or the schedule was disabled`,
+      },
+    });
+  }
+  /**
    * Disable the restore drill schedule for a personal database
    * Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run continues its normal lifecycle.
    * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (restore drill runs schedule disable).
@@ -1103,6 +1188,60 @@ export class ManagedPostgresService {
       path: {
         'id': id,
       },
+    });
+  }
+  /**
+   * Preview replacement restore drill checks for a personal database
+   * Requires managed PostgreSQL read permission. Compares the proposed checks with the active schedule without changing it. Returns only check names, the reviewed revision and the digest of the proposed replacement.
+   * @returns ManagedPostgresRestoreDrillSchedule Active schedule and redacted replacement preview
+   * @returns Problem Database access, lookup or validation failed
+   * @throws ApiError
+   */
+  public static previewManagedPostgresRestoreDrillScheduleUpdate({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: PreviewManagedPostgresRestoreDrillScheduleUpdateRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/schedule/preview-update',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Run the active restore drill schedule for a personal database
+   * Starts a private restore with the active schedule's checks and preserves the next recurring slot. Requires a regular credential with managed PostgreSQL manage permission. Reuse the request ID to recover an existing run.
+   * @returns ManagedPostgresRestoreDrillRun The run already admitted for this request ID.
+   * @returns Problem Authorization, readiness, schedule revision, or capacity prevented a start.
+   * @throws ApiError
+   */
+  public static runManagedPostgresRestoreDrillSchedule({
+    id,
+    requestBody,
+  }: {
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: RunManagedPostgresRestoreDrillScheduleRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillRun | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/postgres/databases/{id}/restore-drill-runs/schedule/run-now',
+      path: {
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
     });
   }
   /**
@@ -1154,6 +1293,1165 @@ export class ManagedPostgresService {
       url: '/v1/postgres/databases/{id}/connection-budget',
       path: {
         'id': id,
+      },
+    });
+  }
+  /**
+   * Read whether MCP data tools are on
+   * Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
+   * @returns DataAPIMCPSettingsResponse MCP data tool settings without the key
+   * @returns Problem App lookup or settings storage failure
+   * @throws ApiError
+   */
+  public static getAppDataApimcp({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/data-api/mcp',
+      path: {
+        'slug': slug,
+      },
+    });
+  }
+  /**
+   * Turn MCP data tools on
+   * Hands Gregale the Data API server key stored in the app's slot m, which
+   * Gregale seals and sends MCP data tool requests with. `gregale data-api
+   * configure NAME --mcp on` makes the key, stores its hash in the app's
+   * settings and calls this route. An agent key needs a person's approval
+   * (credentials).
+   *
+   * @returns DataAPIMCPSettingsResponse MCP data tools are on
+   * @returns Problem Validation, app lookup, sealing or storage failure
+   * @throws ApiError
+   */
+  public static enableAppDataApimcp({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPSettingsRequest,
+  }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/data-api/mcp',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Turn MCP data tools off
+   * Forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the slot m hash from the app's settings.
+   * @returns Problem App lookup or storage failure
+   * @throws ApiError
+   */
+  public static disableAppDataApimcp({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/data-api/mcp',
+      path: {
+        'slug': slug,
+      },
+    });
+  }
+  /**
+   * Read data through MCP data tools
+   * Sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+   * @returns DataAPIMCPResponse The Data API's answer
+   * @returns Problem Validation, disabled tools, unreachable Data API or an answer above 1 MiB
+   * @throws ApiError
+   */
+  public static readAppDataApimcp({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/data-api/mcp/read',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Write data through MCP data tools
+   * Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and data:read, because the answer carries the written rows.
+   * @returns DataAPIMCPResponse The Data API's answer to the write
+   * @returns Problem Validation, approval, read-only, disabled tools or unreachable Data API
+   * @throws ApiError
+   */
+  public static writeAppDataApimcp({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/data-api/mcp/write',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Delete rows through MCP data tools
+   * Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required. An API key needs both deploy:write and data:read, because the answer carries the deleted rows.
+   * @returns DataAPIMCPResponse The Data API's answer to the delete
+   * @returns Problem Validation, approval, read-only, disabled tools or unreachable Data API for a delete
+   * @throws ApiError
+   */
+  public static deleteAppDataApimcp({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/data-api/mcp/delete',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * List per-agent MCP data scopes
+   * The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
+   * @returns DataAPIMCPAgentsResponse The agents mode and scopes
+   * @returns Problem App lookup, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static listAppDataApimcpAgents({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/data-api/mcp/agents',
+      path: {
+        'slug': slug,
+      },
+    });
+  }
+  /**
+   * Give an agent connection its own MCP data scope
+   * Adds or replaces the scope named name for one agent connection (the id
+   * `gregale mcp connection list` shows; hosted OAuth connections keep it).
+   * With neither tables nor functions the agent reaches everything; once
+   * either is given both are allowlists. The agent acts as subject and every
+   * request carries X-Gregale-Agent, the runtime's gregale_agent claim.
+   * Needs deploy:write and MFA; agent credentials are refused with
+   * data_api_mcp_agent_credential. At most 20 scopes per Data API.
+   *
+   * @returns DataAPIMCPAgentScope The stored scope
+   * @returns Problem Validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static putAppDataApimcpAgent({
+    slug,
+    name,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The agent's name on this Data API.
+     */
+    name: string,
+    requestBody: DataAPIMCPAgentScopeRequest,
+  }): CancelablePromise<DataAPIMCPAgentScope | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/data-api/mcp/agents/{name}',
+      path: {
+        'slug': slug,
+        'name': name,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Remove an agent's MCP data scope
+   * The connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
+   * @returns Problem Unknown agent, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static deleteAppDataApimcpAgent({
+    slug,
+    name,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The agent's name on this Data API.
+     */
+    name: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/data-api/mcp/agents/{name}',
+      path: {
+        'slug': slug,
+        'name': name,
+      },
+    });
+  }
+  /**
+   * Let unlisted agents use MCP data tools, or refuse them
+   * all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
+   * @returns DataAPIMCPAgentsResponse The new agents mode and the scopes it applies to
+   * @returns Problem Validation, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static setAppDataApimcpAgentsMode({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: DataAPIMCPAgentsModeRequest,
+  }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/data-api/mcp/agents-mode',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Read whether MCP data tools are on in a stage
+   * In the stage, whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
+   * @returns DataAPIMCPSettingsResponse In the stage, MCP data tool settings without the key
+   * @returns Problem In the stage, app lookup or settings storage failure
+   * @throws ApiError
+   */
+  public static getAppEnvironmentDataApimcp({
+    slug,
+    environment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+  }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+    });
+  }
+  /**
+   * Turn MCP data tools on in a stage
+   * In the stage, hands Gregale the Data API server key stored in the app's slot m, which
+   * Gregale seals and sends MCP data tool requests with. `gregale data-api
+   * configure NAME --mcp on` makes the key, stores its hash in the app's
+   * settings and calls this route. An agent key needs a person's approval
+   * (credentials).
+   *
+   * @returns DataAPIMCPSettingsResponse In the stage, MCP data tools are on
+   * @returns Problem In the stage, validation, app lookup, sealing or storage failure
+   * @throws ApiError
+   */
+  public static enableAppEnvironmentDataApimcp({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPSettingsRequest,
+  }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Turn MCP data tools off in a stage
+   * In the stage, forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the slot m hash from the app's settings.
+   * @returns Problem In the stage, app lookup or storage failure
+   * @throws ApiError
+   */
+  public static disableAppEnvironmentDataApimcp({
+    slug,
+    environment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+    });
+  }
+  /**
+   * Read data through MCP data tools in a stage
+   * In the stage, sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+   * @returns DataAPIMCPResponse In the stage, the Data API's answer
+   * @returns Problem In the stage, validation, disabled tools, unreachable Data API or an answer above 1 MiB
+   * @throws ApiError
+   */
+  public static readAppEnvironmentDataApimcp({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/read',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Write data through MCP data tools in a stage
+   * In the stage, sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and data:read, because the answer carries the written rows.
+   * @returns DataAPIMCPResponse In the stage, the Data API's answer to the write
+   * @returns Problem In the stage, validation, approval, read-only, disabled tools or unreachable Data API
+   * @throws ApiError
+   */
+  public static writeAppEnvironmentDataApimcp({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/write',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Delete rows through MCP data tools in a stage
+   * In the stage, deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required. An API key needs both deploy:write and data:read, because the answer carries the deleted rows.
+   * @returns DataAPIMCPResponse In the stage, the Data API's answer to the delete
+   * @returns Problem In the stage, validation, approval, read-only, disabled tools or unreachable Data API for a delete
+   * @throws ApiError
+   */
+  public static deleteAppEnvironmentDataApimcp({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/delete',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * List per-agent MCP data scopes in a stage
+   * In the stage, the agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
+   * @returns DataAPIMCPAgentsResponse In the stage, the agents mode and scopes
+   * @returns Problem In the stage, app lookup, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static listAppEnvironmentDataApimcpAgents({
+    slug,
+    environment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+  }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/agents',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+    });
+  }
+  /**
+   * Give an agent connection its own MCP data scope in a stage
+   * In the stage, adds or replaces the scope named name for one agent connection (the id
+   * `gregale mcp connection list` shows; hosted OAuth connections keep it).
+   * With neither tables nor functions the agent reaches everything; once
+   * either is given both are allowlists. The agent acts as subject and every
+   * request carries X-Gregale-Agent, the runtime's gregale_agent claim.
+   * Needs deploy:write and MFA; agent credentials are refused with
+   * data_api_mcp_agent_credential. At most 20 scopes per Data API.
+   *
+   * @returns DataAPIMCPAgentScope In the stage, the stored scope
+   * @returns Problem In the stage, validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static putAppEnvironmentDataApimcpAgent({
+    slug,
+    environment,
+    name,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    /**
+     * The agent's name on the stage's Data API.
+     */
+    name: string,
+    requestBody: DataAPIMCPAgentScopeRequest,
+  }): CancelablePromise<DataAPIMCPAgentScope | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'name': name,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Remove an agent's MCP data scope in a stage
+   * In the stage, the connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
+   * @returns Problem In the stage, unknown agent, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static deleteAppEnvironmentDataApimcpAgent({
+    slug,
+    environment,
+    name,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    /**
+     * The agent's name on the stage's Data API.
+     */
+    name: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'name': name,
+      },
+    });
+  }
+  /**
+   * Let unlisted agents use MCP data tools, or refuse them in a stage
+   * In the stage, all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
+   * @returns DataAPIMCPAgentsResponse In the stage, the new agents mode and the scopes it applies to
+   * @returns Problem In the stage, validation, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static setAppEnvironmentDataApimcpAgentsMode({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPAgentsModeRequest,
+  }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/agents-mode',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Inspect shared database budgets for Data API bindings
+   * Lists independently sampled planning reports for the app's shared managed Data API databases, including other bindings in the same account. Requires managed PostgreSQL read permission. Reads metadata without waking SQL or changing admission; current adapters retain unknown capacity.
+   * @returns DataAPIConnectionBudgets Per-database estimates and unknown coverage for this app's managed Data API bindings
+   * @returns Problem Data API app lookup, permission or budget inventory failure
+   * @throws ApiError
+   */
+  public static getAppDataApiConnectionBudgets({
+    slug,
+  }: {
+    /**
+     * App whose managed Data API bindings select the shared database reports.
+     */
+    slug: string,
+  }): CancelablePromise<DataAPIConnectionBudgets | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/data-api/connection-budget',
+      path: {
+        'slug': slug,
+      },
+    });
+  }
+  /**
+   * Check current app recovery rehearsal evidence.
+   * Reads the latest attempt and last completed passing receipt for one bound database and environment lifetime. Requires app and PostgreSQL read access.
+   * @returns PostgresAppRehearsalCheck Freshness verdict and scoped rehearsal evidence.
+   * @throws ApiError
+   */
+  public static getPostgresAppRehearsalCheck({
+    slug,
+    databaseId,
+    maxAge,
+    scope,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Source database bound to the selected app and scope.
+     */
+    databaseId: string,
+    /**
+     * Maximum age of the passing HTTP check such as 24h or 7d.
+     */
+    maxAge: string,
+    /**
+     * Named source environment. Omit for the default scope.
+     */
+    scope?: string,
+  }): CancelablePromise<PostgresAppRehearsalCheck> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/postgres/app-recovery-rehearsals/check',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'database_id': databaseId,
+        'scope': scope,
+        'max_age': maxAge,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The current scoped target could not be verified.`,
+      },
+    });
+  }
+  /**
+   * Check hosted admission for a reviewed Postgres app recovery rehearsal.
+   * Reads the hosted runner, app release, binding and developer environment capacity without reservations. Use with the restore drill plan to check the restore point and branch capacity. Named scopes require the reviewed project and environment IDs.
+   * @returns PostgresAppRehearsalAdmission Hosted admission and observed developer environment capacity.
+   * @throws ApiError
+   */
+  public static checkPostgresAppRehearsalAdmission({
+    slug,
+    appId,
+    deploymentId,
+    configurationHash,
+    sourceDatabaseId,
+    sourceBindingId,
+    environmentKey,
+    pointInTime,
+    scope,
+    projectId,
+    environmentId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Reviewed app ID.
+     */
+    appId: string,
+    /**
+     * Reviewed serving deployment ID.
+     */
+    deploymentId: string,
+    /**
+     * Reviewed workload configuration hash.
+     */
+    configurationHash: string,
+    /**
+     * Reviewed source database ID.
+     */
+    sourceDatabaseId: string,
+    /**
+     * Reviewed runtime PostgreSQL binding ID.
+     */
+    sourceBindingId: string,
+    /**
+     * Environment variable name used by the reviewed binding.
+     */
+    environmentKey: string,
+    /**
+     * Exact restore point reviewed by the restore drill plan.
+     */
+    pointInTime: string,
+    /**
+     * Source environment for the rehearsal preflight. Omit to check the default binding.
+     */
+    scope?: string,
+    /**
+     * Reviewed project ID for a named scope.
+     */
+    projectId?: string,
+    /**
+     * Reviewed environment ID for a named scope.
+     */
+    environmentId?: string,
+  }): CancelablePromise<PostgresAppRehearsalAdmission> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/postgres/app-recovery-rehearsals/preflight',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'app_id': appId,
+        'deployment_id': deploymentId,
+        'configuration_hash': configurationHash,
+        'source_database_id': sourceDatabaseId,
+        'source_binding_id': sourceBindingId,
+        'environment_key': environmentKey,
+        'point_in_time': pointInTime,
+        'scope': scope,
+        'project_id': projectId,
+        'environment_id': environmentId,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a reusable app recovery rehearsal probe.
+   * Reads the saved path and expected body hash from a passing rehearsal with completed cleanup for the same bound database and exact app environment.
+   * @returns PostgresAppRehearsalProbe Saved HTTP expectation and its scoped rehearsal identity.
+   * @throws ApiError
+   */
+  public static getPostgresAppRehearsalProbe({
+    slug,
+    run,
+    databaseId,
+    scope,
+    projectId,
+    environmentId,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * ID of the completed passing rehearsal whose HTTP probe will be reused.
+     */
+    run: string,
+    /**
+     * Source database currently bound to the selected app and scope.
+     */
+    databaseId: string,
+    /**
+     * Source environment whose live deployment should receive the reviewed probe.
+     */
+    scope?: string,
+    /**
+     * Project UUID pinned by the saved rehearsal when it uses a named environment.
+     */
+    projectId?: string,
+    /**
+     * Environment UUID pinned by the saved rehearsal for this probe.
+     */
+    environmentId?: string,
+  }): CancelablePromise<PostgresAppRehearsalProbe> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}/probe',
+      path: {
+        'slug': slug,
+        'run': run,
+      },
+      query: {
+        'database_id': databaseId,
+        'scope': scope,
+        'project_id': projectId,
+        'environment_id': environmentId,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The rehearsal lacks a passing HTTP check or completed cleanup.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `The scoped rehearsal or its cleanup cannot currently be verified.`,
+      },
+    });
+  }
+  /**
+   * Start an approved Postgres app recovery rehearsal.
+   * Requires a personal workspace with hosted rehearsals enabled, deployment write and PostgreSQL management scopes, and verified email.
+   * @returns PostgresAppRehearsal Existing rehearsal receipt.
+   * @throws ApiError
+   */
+  public static startPostgresAppRehearsal({
+    slug,
+    run,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Caller-selected rehearsal UUID. Reuse it with the original reviewed inputs to retry.
+     */
+    run: string,
+    requestBody: StartPostgresAppRehearsalRequest,
+  }): CancelablePromise<PostgresAppRehearsal> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}',
+      path: {
+        'slug': slug,
+        'run': run,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `Reviewed inputs, restore eligibility, or rehearsal identity changed.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Hosted rehearsal service unavailable.`,
+      },
+    });
+  }
+  /**
+   * Read the app recovery verdict and cleanup status.
+   * Requires deployment and PostgreSQL read scopes for the parent app.
+   * @returns PostgresAppRehearsal Rehearsal receipt.
+   * @throws ApiError
+   */
+  public static getPostgresAppRehearsal({
+    slug,
+    run,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Caller-selected rehearsal UUID. Reuse it with the original reviewed inputs to retry.
+     */
+    run: string,
+  }): CancelablePromise<PostgresAppRehearsal> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}',
+      path: {
+        'slug': slug,
+        'run': run,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Rehearsal receipt unavailable.`,
+      },
+    });
+  }
+  /**
+   * Download the current Data API runtime
+   * Returns the Data API runtime this control plane serves: its version,
+   * and a gzipped tar of the runtime under one `data-api/` directory with
+   * its SHA-256. `gregale data-api create` and `gregale data-api deploy`
+   * deploy this archive, so an older CLI release does not redeploy an older
+   * runtime. A running Data API reports the version it was built from as
+   * `runtime_version` on `/healthz`; a different version is not the
+   * platform's current runtime.
+   *
+   * @returns DataAPIRuntime The current runtime
+   * @returns Problem App lookup, permission or runtime failure
+   * @throws ApiError
+   */
+  public static getDataApiRuntime({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<DataAPIRuntime | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/data-api/runtime',
+      path: {
+        'slug': slug,
+      },
+    });
+  }
+  /**
+   * Read a Data API's platform status
+   * Returns what the platform knows about the app's Data API without
+   * waking it: the runtime version this control plane serves, whether
+   * this installation accepts runtime reports, and the change hook
+   * delivery the app's runtime last reported. Without runtime reports,
+   * usage reports, monthly caps, keyless live reads and change hooks do
+   * not reach the platform. `change_hooks` is absent until a runtime with
+   * change hooks on has reported.
+   *
+   * @returns DataAPIStatus The Data API's status
+   * @returns Problem App lookup, permission or status read failure
+   * @throws ApiError
+   */
+  public static getDataApiStatus({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<DataAPIStatus | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/data-api/status',
+      path: {
+        'slug': slug,
+      },
+    });
+  }
+  /**
+   * Inspect a Data API app's database contract
+   * Runs one fixed schema inspection inside a fresh task VM from the app's
+   * live deployment: `types` renders the TypeScript contract, `validators`
+   * the table and RPC input validators, and `schema` the JSON contract
+   * snapshot. By default the output arrives in `stdout_tail`. With
+   * `output=artifact`, the receipt omits the generated output and the
+   * owner can download up to 8 MiB while the task's deployment is live.
+   * Belongs to the Data API, so it works without the general app-task API.
+   *
+   * @returns AppTaskResponse Contract inspection admitted and queued.
+   * @throws ApiError
+   */
+  public static createDataApiContractTask({
+    slug,
+    requestBody,
+    idempotencyKey,
+    output,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: CreateDataAPIContractTaskRequest,
+    /**
+     * Idempotency key for the POST. Stored for 24h. On replay the server
+     * returns the original response with `Idempotent-Replayed: true`.
+     *
+     */
+    idempotencyKey?: string,
+    /**
+     * Request a downloadable result and the larger export limit.
+     */
+    output?: 'artifact',
+  }): CancelablePromise<AppTaskResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/data-api/contract-tasks',
+      path: {
+        'slug': slug,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      query: {
+        'output': output,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        501: `code: not_implemented — this optional capability is not enabled on the serving daemon.`,
+      },
+    });
+  }
+  /**
+   * Get one Data API contract inspection
+   * Reads the task receipt or downloads a completed artifact for the current serving deployment.
+   * @returns AppTaskResponse Current or terminal contract inspection receipt, or an artifact download.
+   * @throws ApiError
+   */
+  public static getDataApiContractTask({
+    slug,
+    id,
+    output,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Canonical UUID for a deployment-attached app task.
+     */
+    id: string,
+    /**
+     * Download the artifact from a task created with the same option.
+     */
+    output?: 'artifact',
+  }): CancelablePromise<AppTaskResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/data-api/contract-tasks/{id}',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      query: {
+        'output': output,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        501: `code: not_implemented — this optional capability is not enabled on the serving daemon.`,
+      },
+    });
+  }
+  /**
+   * Read Data API usage
+   * Usage that the app's Data API runtime reported, per hour or UTC day, with month-to-date totals that owner caps compare against. Counts come from the app's own runtime and are owner telemetry, not billing records. Apps created before usage reporting, or with it off, have no rows.
+   * @returns DataAPIUsage Zero-filled usage buckets, window totals and month-to-date totals
+   * @returns Problem App lookup, window validation or usage storage failure
+   * @throws ApiError
+   */
+  public static getAppDataApiUsage({
+    slug,
+    since,
+    granularity,
+  }: {
+    /**
+     * Data API app whose reported usage to read.
+     */
+    slug: string,
+    /**
+     * Lookback in whole hours or days, such as 24h, 7d or 30d (default 7d, at most 90d).
+     */
+    since?: string,
+    /**
+     * Bucket size; hour covers at most 48h. Defaults to hour up to 48h, else day.
+     */
+    granularity?: 'hour' | 'day',
+  }): CancelablePromise<DataAPIUsage | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/data-api/usage',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'since': since,
+        'granularity': granularity,
       },
     });
   }
@@ -1328,6 +2626,178 @@ export class ManagedPostgresService {
       },
       headers: {
         'Idempotency-Key': idempotencyKey,
+      },
+    });
+  }
+  /**
+   * Report resident Data API pool configuration
+   * Private runtime surface. Requires a short-lived gregale:data-api:connections workload assertion for the live instance. Owner API keys and application JWTs are not accepted. Reports are reconciled against current catalog identity and expire within 30 seconds. This does not reserve connections or establish complete demand coverage.
+   * @returns void
+   * @throws ApiError
+   */
+  public static reportDataApiRuntimeConnections({
+    requestBody,
+  }: {
+    requestBody: DataAPIRuntimeConnectionReport,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/runtime/data-api/connection-observations',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        409: `code: conflict`,
+        422: `Observation reporting is unsupported by this catalog adapter.`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Report Data API usage deltas
+   * Private runtime surface. Requires a short-lived gregale:data-api:usage workload assertion from a live instance of an active app; account, app and instance come from it, never from the body. Only a production deployment reports; a stage, preview or cloned environment is refused for good with 403 workload_not_production, so its usage never counts against production's caps and its access settings never govern production's live reads. Each report id is applied once, so retried or snapshot-duplicated reports add nothing. Hours must be aligned and at most 48 hours old. Owner API keys and application JWTs are not accepted.
+   * @returns DataAPIUsageReportResponse Report applied, or already applied; month-to-date totals for owner caps.
+   * @throws ApiError
+   */
+  public static reportDataApiUsage({
+    requestBody,
+  }: {
+    requestBody: DataAPIUsageReport,
+  }): CancelablePromise<DataAPIUsageReportResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/runtime/data-api/usage',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Spend shared Data API request credit
+   * Private runtime surface. Requires a dedicated gregale:data-api:budget workload assertion. Account and app come from the assertion. The body contains a digest of a verified subject or tenant and owner deployment policy. Admission spends one credit atomically across replicas; a lost reply may spend credit without customer SQL. No automatic replay is permitted.
+   * @returns any Admission decision; a refusal does not dispatch customer SQL.
+   * @throws ApiError
+   */
+  public static admitDataApiSharedBudget({
+    requestBody,
+  }: {
+    requestBody: {
+      version: 1;
+      key: string;
+      requests: number;
+      window_seconds: number;
+    },
+  }): CancelablePromise<{
+    allowed: boolean;
+    retry_after_seconds: number;
+  }> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/runtime/data-api/budget',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Publish recorded Data API row changes
+   * Private runtime surface for change hooks. Requires a short-lived gregale:data-api:events workload assertion from a live instance of an active app; account and app come from it, never from the body. Only a production deployment publishes; a stage, preview or cloned environment is refused for good with 403 workload_not_production. Each event publishes as an app-scoped producer-key event under the app's own source with key data-api.change.ID, so a republished change deduplicates while its receipt is retained. Events publish in order; publication stops at the first event that may succeed later, and later events are reported as retryable without being attempted. Owner API keys and application JWTs are not accepted.
+   * @returns DataAPIChangeEventBatchResponse Per-event outcomes in input order.
+   * @throws ApiError
+   */
+  public static publishDataApiChangeEvents({
+    requestBody,
+  }: {
+    requestBody: DataAPIChangeEventBatch,
+  }): CancelablePromise<DataAPIChangeEventBatchResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/runtime/data-api/events',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        413: `The publication exceeds 1 MiB.`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Report Data API change hook delivery
+   * Private runtime surface for change hook delivery. Requires the same gregale:data-api:events workload assertion from a live instance of an active app as publication; account and app come from it, never from the body. The report carries counts the runtime read from its change event table (waiting and rejected changes, when the oldest waiting change was recorded, the latest rejection code, whether publications keep failing) and when it last published; it never carries change data. Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are not accepted.
+   * @returns void
+   * @throws ApiError
+   */
+  public static reportDataApiChangeStatus({
+    requestBody,
+  }: {
+    requestBody: DataAPIChangeHookReport,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/runtime/data-api/change-status',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Report Data API embedding progress
+   * Private runtime surface for embeddings done by the Data API. Requires the gregale:data-api:usage workload assertion from a live instance of an active app; account and app come from it, never from the body. The report carries counts the runtime read from its embedding queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code) and when it last stored an embedding; it never carries row data. Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are not accepted.
+   * @returns void
+   * @throws ApiError
+   */
+  public static reportDataApiEmbeddingStatus({
+    requestBody,
+  }: {
+    requestBody: DataAPIEmbeddingReport,
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/runtime/data-api/embedding-status',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
       },
     });
   }
@@ -2006,6 +3476,7 @@ export class ManagedPostgresService {
     organization,
     id,
     maxAge,
+    requireScheduledChecks,
   }: {
     /**
      * Organization whose database is assessed for recent restore evidence.
@@ -2019,6 +3490,10 @@ export class ManagedPostgresService {
      * Positive age limit such as 24h or 7d. Each day is a fixed 24-hour interval.
      */
     maxAge: string,
+    /**
+     * Require passing row checks for the organization's current source and active schedule revision.
+     */
+    requireScheduledChecks?: boolean,
   }): CancelablePromise<ManagedPostgresRestoreDrillCheck | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -2029,6 +3504,7 @@ export class ManagedPostgresService {
       },
       query: {
         'max_age': maxAge,
+        'require_scheduled_checks': requireScheduledChecks,
       },
     });
   }
@@ -2044,6 +3520,7 @@ export class ManagedPostgresService {
     id,
     pointInTime,
     expectTable,
+    appRehearsal = false,
   }: {
     /**
      * Organization whose database and branch allowance are assessed.
@@ -2061,6 +3538,10 @@ export class ManagedPostgresService {
      * Optional unquoted schema.table name for the future SQL check.
      */
     expectTable?: string,
+    /**
+     * Preview a native app recovery rehearsal restore. Omit expect_table in this mode. When available history is unconfirmed, the plan can propose a point within the configured retention window.
+     */
+    appRehearsal?: boolean,
   }): CancelablePromise<ManagedPostgresRestoreDrillPlan | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -2072,6 +3553,7 @@ export class ManagedPostgresService {
       query: {
         'point_in_time': pointInTime,
         'expect_table': expectTable,
+        'app_rehearsal': appRehearsal,
       },
     });
   }
@@ -2213,7 +3695,7 @@ export class ManagedPostgresService {
   }
   /**
    * Read the restore drill schedule for an organization database
-   * Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database (organization restore drill runs schedule read).
+   * Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database. Supply every_seconds or clear_checks to preview a partial update (organization restore drill runs schedule read).
    * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (organization restore drill runs schedule read).
    * @returns Problem Database access, plan admission, lookup or validation failed (organization restore drill runs schedule read).
    * @throws ApiError
@@ -2221,6 +3703,8 @@ export class ManagedPostgresService {
   public static getOrgManagedPostgresRestoreDrillSchedule({
     organization,
     id,
+    everySeconds,
+    clearChecks,
   }: {
     /**
      * Organization owning the source database and its drill schedule.
@@ -2230,6 +3714,14 @@ export class ManagedPostgresService {
      * Opaque Gregale managed PostgreSQL resource identifier.
      */
     id: string,
+    /**
+     * Proposed interval in seconds for an organization database's cadence preview.
+     */
+    everySeconds?: number,
+    /**
+     * Preview removing saved checks from this organization database's schedule.
+     */
+    clearChecks?: boolean,
   }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -2238,11 +3730,15 @@ export class ManagedPostgresService {
         'organization': organization,
         'id': id,
       },
+      query: {
+        'every_seconds': everySeconds,
+        'clear_checks': clearChecks,
+      },
     });
   }
   /**
    * Enable or update the restore drill schedule for an organization database
-   * Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating the same cadence and table preserves the existing due time (organization restore drill runs schedule update).
+   * Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating identical settings preserves the existing due time (organization restore drill runs schedule update).
    * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (organization restore drill runs schedule update).
    * @returns Problem Database access, plan admission, lookup or validation failed (organization restore drill runs schedule update).
    * @throws ApiError
@@ -2274,6 +3770,42 @@ export class ManagedPostgresService {
     });
   }
   /**
+   * Apply a reviewed organization restore drill schedule update
+   * Requires a regular organization credential with managed PostgreSQL manage permission. Submit the active schedule revision. Preserve saved checks by omitting check changes or provide reviewed replacements and their digest. Use clear_checks to remove the checks.
+   * @returns ManagedPostgresRestoreDrillSchedule The organization database's active schedule after the reviewed update.
+   * @returns Problem Organization access or validation prevented the reviewed schedule update.
+   * @throws ApiError
+   */
+  public static updateOrgManagedPostgresRestoreDrillSchedule({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Organization owning the source database and its drill schedule.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: UpdateManagedPostgresRestoreDrillScheduleRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        409: `The reviewed organization schedule is disabled or its configuration or revision has changed.`,
+      },
+    });
+  }
+  /**
    * Disable the restore drill schedule for an organization database
    * Requires managed PostgreSQL manage permission. No new drills are scheduled and any admitted run continues its normal lifecycle (organization restore drill runs schedule disable).
    * @returns ManagedPostgresRestoreDrillSchedule Schedule state and latest passing evidence (organization restore drill runs schedule disable).
@@ -2300,6 +3832,72 @@ export class ManagedPostgresService {
         'organization': organization,
         'id': id,
       },
+    });
+  }
+  /**
+   * Preview replacement restore drill checks for an organization database
+   * Compares replacement checks against the organization's active schedule without changing it. Requires managed PostgreSQL read permission and returns only the check names, reviewed revision and proposed replacement digest.
+   * @returns ManagedPostgresRestoreDrillSchedule Current organization schedule with a preview that omits row-check values.
+   * @returns Problem The organization database schedule or its proposed replacement inputs could not be read.
+   * @throws ApiError
+   */
+  public static previewOrgManagedPostgresRestoreDrillScheduleUpdate({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Organization whose proposed restore drill check changes should be reviewed.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: PreviewManagedPostgresRestoreDrillScheduleUpdateRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillSchedule | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule/preview-update',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Run the active restore drill schedule for an organization database
+   * Admits a private drill with the organization's active row checks and leaves the recurring slot in place. Requires a regular credential with managed PostgreSQL manage permission. Replay the same request ID to retrieve the admitted drill.
+   * @returns ManagedPostgresRestoreDrillRun The existing organization drill for the submitted request ID.
+   * @returns Problem The organization's run-now request was blocked by access, readiness, revision or capacity.
+   * @throws ApiError
+   */
+  public static runOrgManagedPostgresRestoreDrillSchedule({
+    organization,
+    id,
+    requestBody,
+  }: {
+    /**
+     * Organization whose restore drill schedule should run on demand.
+     */
+    organization: string,
+    /**
+     * Opaque Gregale managed PostgreSQL resource identifier.
+     */
+    id: string,
+    requestBody: RunManagedPostgresRestoreDrillScheduleRequest,
+  }): CancelablePromise<ManagedPostgresRestoreDrillRun | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule/run-now',
+      path: {
+        'organization': organization,
+        'id': id,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
     });
   }
   /**

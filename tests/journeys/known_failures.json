@@ -60,13 +60,8 @@
     "since": "2026-11-14"
   },
   {
-    "step": "TestDisposableCodeRuns/code_runs_enabled",
-    "bug": "code runs (`gregale run --runtime`, ADR-171) are off on production: FAAS_EXECUTION_API_ENABLED=0 until the run-lifecycle native qualification passes on a bare-metal host (vmmd run-release preflight) and ADR-171 is accepted",
-    "since": "2026-12-10"
-  },
-  {
-    "step": "TestAIAccessTokens/ai_access_tokens_enabled",
-    "bug": "AI access tokens stay preview until the public host ai.<platform domain> is served (ADR-20261209135431): it needs the proxied Cloudflare record, ai_gateway.public_host in the manifest and a control-plane converge, then the ai_access_tokens flag; the journey's other steps report blocked until then",
-    "since": "2026-12-10"
+    "step": "TestAIModelComparisons/comparisons_enabled",
+    "bug": "model comparisons (ai_gateway_model_comparisons, ADR 20261217151500) are off for the e2e account on production; remove once the owner allows the flag for it",
+    "since": "2026-12-20"
   }
 ]

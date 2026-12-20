@@ -26,7 +26,7 @@ func renderFailedDeploymentHistory(page api.DeploymentListResponse, app string, 
 	if len(page.Items) > 0 && app == "" {
 		_, _ = fmt.Fprintln(osStdout, "For scoped log commands, repeat this history read with --app APP_SLUG.")
 	}
-	if page.NextBefore != "" {
+	if page.NextCursor != "" {
 		appArg, wideArg := "", ""
 		if app != "" {
 			appArg = " --app " + recoveryArgument(app)
@@ -34,7 +34,7 @@ func renderFailedDeploymentHistory(page api.DeploymentListResponse, app string, 
 		if wide {
 			wideArg = " --wide"
 		}
-		_, _ = fmt.Fprintf(osStdout, "Next history page with this filter (POSIX shells):\n  %s deployments%s --failed-only --limit %d --cursor %s%s\n", recoveryCLI(), appArg, limit, recoveryArgument(page.NextBefore), wideArg)
+		_, _ = fmt.Fprintf(osStdout, "Next history page with this filter (POSIX shells):\n  %s deployments%s --failed-only --limit %d --cursor %s%s\n", recoveryCLI(), appArg, limit, recoveryArgument(page.NextCursor), wideArg)
 	}
 	return 0
 }

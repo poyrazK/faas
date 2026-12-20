@@ -36,7 +36,7 @@ class ProjectPromotionRecoveryDatabase:
     latest_run_id: UUID | Unset = UNSET
     last_passing_at: datetime.datetime | Unset = UNSET
     action: ManagedPostgresRecoveryAction | Unset = UNSET
-    """Read-only CLI follow-up scoped to the database and organization."""
+    """CLI follow-up scoped to the database and organization."""
     backup_check: ManagedPostgresBackupCheck | Unset = UNSET
     """Recorded portable backup freshness evidence for the latest delivery."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

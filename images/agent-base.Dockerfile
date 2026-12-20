@@ -27,7 +27,41 @@
 #
 # Node 22 on Alpine (musl), the same digest as runner-node22: every harness
 # ships a musl build, and the memory experiment measured this base.
-FROM mirror.gcr.io/library/node:22-alpine@sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c
+# ---- runc (Docker's OCI runtime) ------------------------------------------
+# Docker 29.10.1 bundles runc 1.5.3 (CVE-2026-151720, HIGH) and the official
+# runc release binary embeds golang.org/x/net v0.55.0, so build runc 1.5.4
+# from checksum-pinned source the way builder-base does, with Go 1.26.12 and
+# x/net v0.64.0. install-docker-engine.sh installs it over the bundle's runc.
+FROM --platform=$TARGETPLATFORM mirror.gcr.io/library/golang:1.26.12@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3 AS runc-build
+WORKDIR /src/runc
+ARG TARGETARCH
+ARG RUNC_VERSION=1.5.4
+ARG RUNC_SOURCE_SHA256=ae97415d626e82c0e579adc72161494ca485318bdd7364e1bfa644b8e6e4b767
+ARG RUNC_EBPF_VERSION=0.22.0
+ARG RUNC_CGROUPS_VERSION=0.1.0
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl libseccomp-dev && \
+      rm -rf /var/lib/apt/lists/* && \
+      curl -fsSL -o /tmp/runc-source.tgz \
+        "https://codeload.github.com/opencontainers/runc/tar.gz/refs/tags/v${RUNC_VERSION}" && \
+      echo "${RUNC_SOURCE_SHA256}  /tmp/runc-source.tgz" | sha256sum -c - && \
+      tar -xzf /tmp/runc-source.tgz --strip-components=1 -C /src/runc && \
+      rm /tmp/runc-source.tgz && \
+      go mod edit -go=1.26.12 && \
+      go mod edit -require=github.com/opencontainers/cgroups@v${RUNC_CGROUPS_VERSION} && \
+      go mod edit -require=github.com/cilium/ebpf@v${RUNC_EBPF_VERSION} && \
+      go mod edit -require=golang.org/x/net@v0.64.0 && \
+      go mod download && \
+      CGO_ENABLED=1 GOOS=linux GOARCH=${TARGETARCH:-amd64} \
+        go build -mod=mod -trimpath -buildmode=pie \
+          -tags "seccomp urfave_cli_no_docs netgo osusergo" \
+          -ldflags "-linkmode external -extldflags -static-pie -X main.gitCommit=v${RUNC_VERSION}" \
+          -o /out/runc . && \
+      go version -m /out/runc | tee /tmp/runc-build-info && \
+      grep -q 'golang.org/x/net.*v0.64.0' /tmp/runc-build-info && \
+      ! grep -Eq 'golang\.org/x/net[[:space:]]+v0\.(50|55)\.0|go1\.25\.' /tmp/runc-build-info
+
+FROM mirror.gcr.io/library/node:22-alpine@sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975
 # Issue #197 B3.6: mutable tag pinned via images/Dockerfile.lock.
 
 # Node 22 bundles npm 10.9, whose own dependencies carry fixed HIGH advisories
@@ -40,12 +74,12 @@ ARG NPM_VERSION=11.21.2
 ARG NPM_SHA256=8ad8563b81e71b90ef405b140bccf3ba9b5e7884ab210bd49ee4e2f4bc6f61f5
 
 # Git LFS 3.8.1 fixes CVE-2026-105802 and CVE-2026-105803. Build that release
-# with patched x/net to also clear GO-2026-6612.
+# with patched x/net to also clear GO-2026-6612, GO-2026-7051 and GO-2026-7052.
 ARG GIT_LFS_VERSION=3.8.1
 ARG GIT_LFS_SHA256=1939307bef808580f7c8954ede7072889d7e76721f5d6fdc4ab110bf907330ab
 ARG GIT_LFS_REVISION=a662a6db
 ARG GIT_LFS_GO_VERSION=go1.26.12
-ARG GIT_LFS_X_NET_VERSION=v0.62.0
+ARG GIT_LFS_X_NET_VERSION=v0.64.0
 
 COPY --chmod=0644 images/agent-base/package.json images/agent-base/package-lock.json /opt/gregale/agents/
 COPY --chmod=0644 pkg/agentpresets/presets.json /usr/share/faas/agent-presets.json
@@ -116,6 +150,9 @@ ARG DOCKER_BUILDX_VERSION=0.39.1
 ARG DOCKER_BUILDX_SHA256=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
 ARG CONTAINERD_VERSION=2.4.3
 ARG CONTAINERD_SHA256=3c04696609939393e9943924009ce39177bdf0718d742b35796cb2b42adcbf05
+# runc 1.5.4 from the runc-build stage, over Docker's bundled 1.5.3.
+ARG RUNC_VERSION=1.5.4
+COPY --from=runc-build --chmod=0755 /out/runc /tmp/runc
 COPY --chmod=0755 images/install-docker-engine.sh /tmp/install-docker-engine.sh
 RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt \
     apk add --no-cache iptables iptables-legacy && \

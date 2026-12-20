@@ -230,6 +230,7 @@ const (
 	// command.
 	CodeSandboxEntryNotFound     = "sandbox_entry_not_found"
 	CodeSandboxPathExists        = "sandbox_path_exists"
+	CodeSandboxFileConflict      = "sandbox_file_conflict"
 	CodeSandboxOutsideWorkspace  = "sandbox_path_outside_workspace"
 	CodeSandboxNotADirectory     = "sandbox_not_a_directory"
 	CodeSandboxIsADirectory      = "sandbox_is_a_directory"
@@ -239,6 +240,9 @@ const (
 	// background commands as it can.
 	CodeSandboxBusy               = "sandbox_busy"
 	CodeSandboxCommandStartFailed = "sandbox_command_start_failed"
+	// CodeSandboxCommandConflict means a retained command already used the
+	// supplied idempotency key for different start parameters.
+	CodeSandboxCommandConflict = "sandbox_command_conflict"
 	// CodeSandboxCommandEnded: input for a background command that has
 	// exited, or whose input was already ended.
 	CodeSandboxCommandEnded = "sandbox_command_ended"
@@ -599,10 +603,12 @@ var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "
 // desktop_choose_file chooses a file in the open file dialog (amendment 26).
 // desktop_request_help asks a person for help and desktop_type_secret types
 // one of the session's typed credentials (amendment 27).
+// desktop_help_status reads how the last help request ended; only agentd
+// sends it, for a computer-use run that waits (ADR-20261215080439 §5).
 var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
 	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
 	"desktop_tree", "desktop_element", SandboxDesktopActionSteps, SandboxDesktopActionFindText, SandboxDesktopActionChooseFile,
-	SandboxDesktopActionRequestHelp, SandboxDesktopActionTypeSecret}
+	SandboxDesktopActionRequestHelp, SandboxDesktopActionTypeSecret, SandboxDesktopActionHelpStatus}
 
 // SandboxDesktopActionRequestHelp is the desktop kind that asks a person
 // for help in the live view (ADR-20261124075005 amendment 27 §1). Its text
@@ -789,9 +795,12 @@ type SandboxEgress struct {
 	// Revision is the session's network policy revision, which each PATCH
 	// /v1/sandboxes/{id}/network bumps; AppliedRevision is the one its VM
 	// runs (ADR-20261210094342 §6).
-	Revision        int64                 `json:"revision"`
-	AppliedRevision int64                 `json:"applied_revision"`
-	Domains         []SandboxEgressDomain `json:"domains"`
+	Revision        int64 `json:"revision"`
+	AppliedRevision int64 `json:"applied_revision"`
+	// IPv6 says the running VM has IPv6 egress (ADR-20261213134629); false
+	// when it is not running or its node gives it IPv4 only.
+	IPv6    bool                  `json:"ipv6"`
+	Domains []SandboxEgressDomain `json:"domains"`
 }
 
 // SandboxEgressDomain is one entry of a session's domain log. A grant names
@@ -889,6 +898,24 @@ type SandboxStorageHour struct {
 // window and their total in GB-hours (GiB stored for an hour). Storage above
 // free_gb is billed at millicents_per_gib_month once billable is true
 // (ADR-20261122132055 §8 amendment 2).
+// SandboxSDK is GET /v1/sandbox-sdk: the sandbox SDK package files this
+// control plane serves while the packages are on no public registry
+// (ADR-20261027090013 §12, amendment 2026-12-17).
+type SandboxSDK struct {
+	// Version is every package's version, npm form (0.1.0-beta.1); the
+	// wheels carry its PEP 440 form.
+	Version string           `json:"version"`
+	Files   []SandboxSDKFile `json:"files"`
+}
+
+// SandboxSDKFile is one package file: GET /v1/sandbox-sdk/{name}.
+type SandboxSDKFile struct {
+	Name      string `json:"name"`
+	Kind      string `json:"kind"` // npm | python
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256"`
+}
+
 type SandboxStorageUsage struct {
 	From     time.Time            `json:"from"`
 	To       time.Time            `json:"to"`
@@ -902,9 +929,8 @@ type SandboxStorageUsage struct {
 
 // SandboxUsage is GET /v1/sandboxes/{id}/usage (ADR-20261214155209 §1): the
 // session VM's measured use so far, cumulative across pauses and resumes,
-// and what it would cost at the overage rate. Nothing bills it yet. Seconds
-// and GB-hours lag the VM by at most SandboxUsageReportSec; a session with
-// no record yet reads as zeros.
+// and its charge (amendment 1). Seconds and GB-hours lag the VM by at most
+// SandboxUsageReportSec; a session with no record yet reads as zeros.
 type SandboxUsage struct {
 	SandboxID       string  `json:"sandbox_id"`
 	MeasuredSeconds float64 `json:"measured_seconds"`
@@ -914,15 +940,42 @@ type SandboxUsage struct {
 	FrozenSeconds float64 `json:"frozen_seconds"`
 	// GBHours is the billable measured memory: GiB of private memory held
 	// for an hour, paused and frozen time excluded.
-	GBHours      float64              `json:"gb_hours"`
-	PeakMemoryMB int64                `json:"peak_memory_mb"`
-	Final        bool                 `json:"final"`
-	UpdatedAt    *time.Time           `json:"updated_at,omitempty"`
-	Estimate     SandboxUsageEstimate `json:"estimate"`
+	GBHours      float64            `json:"gb_hours"`
+	PeakMemoryMB int64              `json:"peak_memory_mb"`
+	Final        bool               `json:"final"`
+	UpdatedAt    *time.Time         `json:"updated_at,omitempty"`
+	Charge       SandboxUsageCharge `json:"charge"`
+	// Estimate is the session's GB-hours priced at the overage rate.
+	//
+	// Deprecated: read Charge. Kept for one release (ADR-20261214155209
+	// amendment 1).
+	Estimate SandboxUsageEstimate `json:"estimate"`
 }
 
+// SandboxUsageCharge is what the session's running time costs this month
+// (ADR-20261214155209 amendment 1). Basis is included while the account's
+// monthly allowance covers it (AmountMillicents 0) and overage once part of
+// it is past the allowance; AmountMillicents is that part at
+// RateMillicentsPerGBHour. The session is priced as the month's newest use.
+// Billed is true only while sandbox billing is live; in off and shadow the
+// charge is what it would be.
+type SandboxUsageCharge struct {
+	AmountMillicents        int64  `json:"amount_millicents"`
+	RateMillicentsPerGBHour int64  `json:"rate_millicents_per_gb_hour"`
+	Basis                   string `json:"basis"`
+	Billed                  bool   `json:"billed"`
+}
+
+// Sandbox usage charge bases.
+const (
+	SandboxUsageChargeIncluded = "included"
+	SandboxUsageChargeOverage  = "overage"
+)
+
 // SandboxUsageEstimate prices a session's GB-hours. Basis names the price
-// used; Billed is false while sandbox sessions are not billed.
+// used; Billed is false.
+//
+// Deprecated: see SandboxUsageCharge.
 type SandboxUsageEstimate struct {
 	AmountMillicents        int64  `json:"amount_millicents"`
 	RateMillicentsPerGBHour int64  `json:"rate_millicents_per_gb_hour"`
@@ -1199,7 +1252,7 @@ func IsSandboxDataPath(p string) bool {
 	resource, _, _ := strings.Cut(tail, "/")
 	resource, _, _ = strings.Cut(resource, ":")
 	switch resource {
-	case "exec", "files", "stdin", "env", "code", "workspace", "tcp", "stats":
+	case "exec", "services", "stack", "events", "files", "stdin", "env", "code", "workspace", "tcp", "stats":
 		return true
 	}
 	return false

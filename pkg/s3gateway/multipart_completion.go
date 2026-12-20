@@ -228,6 +228,8 @@ func (h *Handler) executeMultipartCompletion(w http.ResponseWriter, r *http.Requ
 
 func (h *Handler) writeMultipartCompletionFailure(w http.ResponseWriter, r *http.Request, req requestContext, code string) bool {
 	switch code {
+	case "completion_unsupported":
+		writeS3Error(w, http.StatusNotImplemented, "NotImplemented", "This storage backend cannot verify the multipart completion result.", r.URL.Path, req.requestID)
 	case "precondition_failed":
 		writeS3Error(w, http.StatusPreconditionFailed, "PreconditionFailed", "The object does not satisfy the write condition.", r.URL.Path, req.requestID)
 	case "conditional_conflict":

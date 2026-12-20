@@ -7,7 +7,7 @@
 // names and layers the go124 runner over the go124 base, and the gateway
 // wakes the function from its snapshot.
 //
-// Two functions are deployed:
+// Three functions are deployed:
 //
 //   - the CLI's function-rust template, unchanged, proves the customer path
 //     (Rust toolchain, crates, static musl binary, persistent protocol);
@@ -15,7 +15,11 @@
 //     getrandom when its process starts. Two restore wakes from the same
 //     snapshot must return different tokens: a handler process resumed from
 //     the snapshot would answer both with the token it held at capture
-//     (ADR-687, GHSA-24j2-p895-mwc9).
+//     (ADR-687, GHSA-24j2-p895-mwc9);
+//   - the CLI's function-go template as a go124 function. It is not a binary
+//     function: Railpack builds it, and imaged must find Railpack's /app/out
+//     although guest-init gives every function build a placeholder start
+//     command. It shares this test's go124 runner and base.
 //
 // Requires, beyond the TestBuildMetal environment, the real linux/amd64
 // go124 runner at FAAS_E2E_FUNCTION_RUNNER_GO124 (the harness stages
@@ -87,6 +91,24 @@ func TestBinaryFunctionMetal(t *testing.T) {
 		t.Logf("rust template served: %s", body)
 	})
 
+	// Every other metal function test deploys a binary (Dockerfile)
+	// function, so Railpack's go124 function path went untested here and
+	// every go124 deploy failed on production with "compiled function
+	// executable must be inside /app: \"/bin/true\"".
+	t.Run("go124-template", func(t *testing.T) {
+		result := deployFunction(t, h, pool, key, "gofn", "go124", "handler.go", goTemplateSource(t))
+		body, _, status := getBinaryFunction(t, h, key, result.slug, "hello")
+		if status != http.StatusOK {
+			t.Fatalf("GET /hello: status=%d body=%s", status, body)
+		}
+		for _, want := range []string{`"ok":true`, `"path":"/hello"`, `"method":"GET"`} {
+			if !strings.Contains(string(body), want) {
+				t.Fatalf("GET /hello body=%s, want %s", body, want)
+			}
+		}
+		t.Logf("go template served: %s", body)
+	})
+
 	t.Run("restore-replaces-handler", func(t *testing.T) {
 		result := deployBinaryFunction(t, h, pool, key, "cfn", staticCHandlerSource(t))
 		appID := mustGetAppID(t, h, key, result.slug)
@@ -135,15 +157,23 @@ func TestBinaryFunctionMetal(t *testing.T) {
 // waits for the build to succeed and the deployment to go live.
 func deployBinaryFunction(t *testing.T, h *e2etest.Harness, pool *pgxpool.Pool, key, slug string, source []byte) buildResult {
 	t.Helper()
+	return deployFunction(t, h, pool, key, slug, api.FunctionRuntimeBinary, "handler", source)
+}
+
+// deployFunction creates a function app of runtime, uploads source with the
+// handler field the CLI sends, and waits for the build to succeed and the
+// deployment to go live.
+func deployFunction(t *testing.T, h *e2etest.Harness, pool *pgxpool.Pool, key, slug, runtime, handler string, source []byte) buildResult {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), sourceDeployCtxTimeout())
 	defer cancel()
 	public := false
 	if got := postOK(t, h, key, "/v1/apps", api.CreateAppRequest{
-		Slug: slug, Type: "function", Runtime: api.FunctionRuntimeBinary, RequireAuthn: &public,
+		Slug: slug, Type: "function", Runtime: runtime, RequireAuthn: &public,
 	}); got != http.StatusCreated {
-		t.Fatalf("create binary function %s: status=%d", slug, got)
+		t.Fatalf("create %s function %s: status=%d", runtime, slug, got)
 	}
-	body, status := postBinaryFunctionDeployment(t, h, key, slug, source, api.FunctionRuntimeBinary, "handler")
+	body, status := postBinaryFunctionDeployment(t, h, key, slug, source, runtime, handler)
 	if status != http.StatusAccepted {
 		t.Fatalf("deploy %s: status=%d body=%s", slug, status, body)
 	}
@@ -151,10 +181,10 @@ func deployBinaryFunction(t *testing.T, h *e2etest.Harness, pool *pgxpool.Pool, 
 	dep, build, err := e2etest.WaitForSourceDeployment(ctx, t, pool, depID,
 		e2etest.DefaultBuildStallWindow, e2etest.DefaultBuildCeiling)
 	if err != nil {
-		t.Fatalf("binary function %s (build %s, deployment %s) did not go live: %v", slug, buildID, depID, err)
+		t.Fatalf("%s function %s (build %s, deployment %s) did not go live: %v", runtime, slug, buildID, depID, err)
 	}
 	if build.Status != state.BuildSucceeded || dep.Status != state.DeployLive {
-		t.Fatalf("binary function %s: build=%s deployment=%s", slug, build.Status, dep.Status)
+		t.Fatalf("%s function %s: build=%s deployment=%s", runtime, slug, build.Status, dep.Status)
 	}
 	return buildResult{deploymentID: depID, buildID: buildID, slug: slug}
 }
@@ -235,8 +265,33 @@ func assertBinaryBuiltFromDockerfile(t *testing.T, pool *pgxpool.Pool, deploymen
 // rustTemplateSource packs the CLI's function-rust template as shipped.
 func rustTemplateSource(t *testing.T) []byte {
 	t.Helper()
+	files := templateFiles(t, "function-rust")
+	if _, ok := files["Dockerfile"]; !ok {
+		t.Fatalf("function-rust template has no Dockerfile: %v", files)
+	}
+	return buildTarGz(t, files)
+}
+
+// goTemplateSource packs the CLI's function-go template the way `gregale
+// deploy` uploads it: the template ships no go.mod, so the CLI adds the
+// build-only module file (cmd/gregale functionGoBuildModule).
+func goTemplateSource(t *testing.T) []byte {
+	t.Helper()
+	files := templateFiles(t, "function-go")
+	if _, ok := files["handler.go"]; !ok {
+		t.Fatalf("function-go template has no handler.go: %v", files)
+	}
+	if _, ok := files["go.mod"]; !ok {
+		files["go.mod"] = "module gregale-function\n\ngo " + templates.GoToolchainVersion + "\n"
+	}
+	return buildTarGz(t, files)
+}
+
+// templateFiles reads one embedded CLI template, keyed by path inside it.
+func templateFiles(t *testing.T, name string) map[string]string {
+	t.Helper()
 	files := map[string]string{}
-	err := fs.WalkDir(templates.FS, "function-rust", func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(templates.FS, name, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
@@ -244,16 +299,13 @@ func rustTemplateSource(t *testing.T) []byte {
 		if err != nil {
 			return err
 		}
-		files[strings.TrimPrefix(path, "function-rust/")] = string(data)
+		files[strings.TrimPrefix(path, name+"/")] = string(data)
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("read function-rust template: %v", err)
+		t.Fatalf("read %s template: %v", name, err)
 	}
-	if _, ok := files["Dockerfile"]; !ok {
-		t.Fatalf("function-rust template has no Dockerfile: %v", files)
-	}
-	return buildTarGz(t, files)
+	return files
 }
 
 // staticCHandlerSource is a persistent-protocol handler in C, built static

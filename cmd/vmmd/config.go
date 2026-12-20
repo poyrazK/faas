@@ -572,6 +572,10 @@ type ComputeNodeConfig struct {
 	// that runs it, so runtime policy rebuilds keep its way out.
 	AgentGatewayUplinkIface string `toml:"agent_gateway_uplink_iface"`
 	AgentGatewayUplinkCIDR  string `toml:"agent_gateway_uplink_cidr"`
+	// AgentGatewayUplinkCIDR6 is the uplink's IPv6 link when the gateway
+	// carries IPv6 (FAAS_AGENT_GATEWAY_UPLINK_CIDR6, ADR-20261213134629
+	// amendment 2026-12-18); the host forwards and masquerades it too.
+	AgentGatewayUplinkCIDR6 string `toml:"agent_gateway_uplink_cidr6"`
 	// PrivateIngressCIDRs and PrivateIngressTCPPorts preserve the
 	// deployment-owned control-plane ingress rules across runtime nftables
 	// rebuilds. Both are supplied by the vmmd systemd egress drop-in.
@@ -587,6 +591,13 @@ type ComputeNodeConfig struct {
 	// wakes), as the boot policy's compute-peer rule does.
 	PrivatePeerIngressCIDRs    []string `toml:"private_peer_ingress_cidrs"`
 	PrivatePeerIngressTCPPorts []int    `toml:"private_peer_ingress_tcp_ports"`
+	// TangIngressCIDRs and TangIngressTCPPorts admit the fleet to this
+	// node's Tang key server (ADR-20261109120000), as the boot policy's
+	// faas_tang_allowed_cidrs rule does. Without them the first runtime
+	// rebuild drops that rule, and a host whose encrypted data volume is
+	// bound to this node's Tang cannot unlock at its next boot.
+	TangIngressCIDRs    []string `toml:"tang_ingress_cidrs"`
+	TangIngressTCPPorts []int    `toml:"tang_ingress_tcp_ports"`
 	// PublicIngressCIDRs, when set, restricts the public 80/443 accept to
 	// these sources, as the nftables role does for
 	// faas_cloudflare_origin_only. The vmmd egress drop-in supplies
@@ -1045,6 +1056,9 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	if v := os.Getenv("FAAS_AGENT_GATEWAY_UPLINK_CIDR"); v != "" {
 		c.ComputeNode.AgentGatewayUplinkCIDR = v
 	}
+	if v := os.Getenv("FAAS_AGENT_GATEWAY_UPLINK_CIDR6"); v != "" {
+		c.ComputeNode.AgentGatewayUplinkCIDR6 = v
+	}
 	if v := os.Getenv("FAAS_PRIVATE_INGRESS_CIDRS"); v != "" {
 		c.ComputeNode.PrivateIngressCIDRs = splitNonEmpty(v)
 	}
@@ -1063,6 +1077,16 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: FAAS_PRIVATE_PEER_INGRESS_TCP_PORTS %q invalid: %w", v, perr)
 		}
 		c.ComputeNode.PrivatePeerIngressTCPPorts = ports
+	}
+	if v := os.Getenv("FAAS_TANG_INGRESS_CIDRS"); v != "" {
+		c.ComputeNode.TangIngressCIDRs = splitNonEmpty(v)
+	}
+	if v := os.Getenv("FAAS_TANG_INGRESS_TCP_PORTS"); v != "" {
+		ports, perr := parseTCPPorts(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_TANG_INGRESS_TCP_PORTS %q invalid: %w", v, perr)
+		}
+		c.ComputeNode.TangIngressTCPPorts = ports
 	}
 	if v := os.Getenv("FAAS_PUBLIC_ENTRY_ADDRS"); v != "" {
 		c.ComputeNode.PublicEntryAddrs = splitNonEmpty(v)
@@ -1500,6 +1524,9 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 		}
 		c.ComputeNode.TenantEgressIface = iface
 	}
+	if err := validateAgentGatewayUplink6(c.ComputeNode.AgentGatewayUplinkIface, c.ComputeNode.AgentGatewayUplinkCIDR6); err != nil {
+		return nil, err
+	}
 	if err := validateAgentGatewayUplink(c.ComputeNode.AgentGatewayUplinkIface, c.ComputeNode.AgentGatewayUplinkCIDR); err != nil {
 		return nil, err
 	}
@@ -1713,6 +1740,23 @@ func validateAgentGatewayUplink(iface, cidr string) error {
 	return nil
 }
 
+// validateAgentGatewayUplink6 checks the uplink's IPv6 link: it needs the
+// uplink interface, and is a ULA prefix (agentproxy.UplinkIPv6Prefix).
+func validateAgentGatewayUplink6(iface, cidr string) error {
+	cidr = strings.TrimSpace(cidr)
+	if cidr == "" {
+		return nil
+	}
+	if strings.TrimSpace(iface) == "" {
+		return errors.New("vmmd: FAAS_AGENT_GATEWAY_UPLINK_CIDR6 needs FAAS_AGENT_GATEWAY_UPLINK_IFACE")
+	}
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil || !prefix.Addr().Is6() || prefix.Addr().Is4In6() || !prefix.Addr().IsPrivate() {
+		return fmt.Errorf("vmmd: FAAS_AGENT_GATEWAY_UPLINK_CIDR6 %q must be a unique-local IPv6 prefix", cidr)
+	}
+	return nil
+}
+
 // runtimeHostPolicy seeds the policy vmmd re-renders after every VM cache
 // mutation. serviceHTTPS mirrors whether the private service HTTPS listener
 // is staged on this node (ADR-576 keeps service-address :443 off otherwise).
@@ -1729,6 +1773,9 @@ func runtimeHostPolicy(cfg ComputeNodeConfig, bridge netip.Prefix, serviceHTTPS 
 	if iface := strings.TrimSpace(cfg.AgentGatewayUplinkIface); iface != "" {
 		if prefix, err := netip.ParsePrefix(strings.TrimSpace(cfg.AgentGatewayUplinkCIDR)); err == nil {
 			policy.AgentGatewayUplink = &netns.LocalUplink{Iface: iface, Prefix: prefix.Masked()}
+			if p6, err := netip.ParsePrefix(strings.TrimSpace(cfg.AgentGatewayUplinkCIDR6)); err == nil && p6.Addr().Is6() {
+				policy.AgentGatewayUplink.Prefix6 = p6.Masked()
+			}
 		}
 	}
 	controlSources := cfg.PrivateIngressCIDRs
@@ -1737,6 +1784,7 @@ func runtimeHostPolicy(cfg ComputeNodeConfig, bridge netip.Prefix, serviceHTTPS 
 	}
 	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, controlSources, cfg.PrivateIngressTCPPorts)
 	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, cfg.PrivatePeerIngressCIDRs, cfg.PrivatePeerIngressTCPPorts)
+	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, cfg.TangIngressCIDRs, cfg.TangIngressTCPPorts)
 	for _, raw := range cfg.PublicIngressCIDRs {
 		if prefix, err := netip.ParsePrefix(raw); err == nil {
 			policy.PublicInputSourceCIDRs = append(policy.PublicInputSourceCIDRs, prefix.Masked())

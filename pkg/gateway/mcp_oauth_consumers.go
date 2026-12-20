@@ -23,7 +23,7 @@ import (
 // apidgrpc.OAuthConsumers. Refusals are apidgrpc.ErrOAuthConsumersOff and
 // apidgrpc.ErrOAuthConsumerSignupLimit.
 type OAuthConsumerEnroller interface {
-	EnrollOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject, email string) (apidgrpc.OAuthConsumer, error)
+	EnrollOAuthConsumer(ctx context.Context, accountID, appID, issuer, subject string, email apidgrpc.OAuthEmail) (apidgrpc.OAuthConsumer, error)
 }
 
 const (
@@ -58,8 +58,10 @@ type oauthConsumerEntry struct {
 	// accountTools is the app's opt-in to MCP account tools
 	// (ADR-20261125194510).
 	accountTools bool
-	err          error
-	expires      time.Time
+	// memberID is the caller's team member (ADR-20261209184216 §3).
+	memberID string
+	err      error
+	expires  time.Time
 	// fetched is when apid gave this answer; zero for refusals and marks.
 	fetched time.Time
 }
@@ -132,7 +134,7 @@ func (h *Handler) WithOAuthConsumers(e OAuthConsumerEnroller) *Handler {
 // oauthConsumer returns the consumer an OAuth caller is, from the cache or
 // apid. An empty ID with a nil error means the app does not enroll callers,
 // or is not known to while apid cannot answer.
-func (h *Handler) oauthConsumer(ctx context.Context, app App, issuer, subject, email string) (oauthConsumerEntry, error) {
+func (h *Handler) oauthConsumer(ctx context.Context, app App, issuer, subject string, email apidgrpc.OAuthEmail) (oauthConsumerEntry, error) {
 	now := time.Now()
 	key := oauthConsumerCacheKey(app.ID, issuer, subject)
 	if e, ok := h.oauthConsumerCache.get(key, now); ok {
@@ -150,7 +152,8 @@ func (h *Handler) oauthConsumer(ctx context.Context, app App, issuer, subject, e
 // answer. It runs once per cache key at a time, on a context detached from
 // the request that started it, so that request's cancellation does not fail
 // the others waiting on it.
-func (h *Handler) refreshOAuthConsumer(ctx context.Context, app App, issuer, subject, email, key string) (oauthConsumerEntry, error) {
+func (h *Handler) refreshOAuthConsumer(ctx context.Context, app App, issuer, subject string, email apidgrpc.OAuthEmail,
+	key string) (oauthConsumerEntry, error) {
 	now := time.Now()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), oauthConsumerEnrollTimeout)
 	defer cancel()
@@ -182,7 +185,7 @@ func (h *Handler) refreshOAuthConsumer(ctx context.Context, app App, issuer, sub
 		}
 		return oauthConsumerEntry{}, nil
 	}
-	e := oauthConsumerEntry{id: enrolled.ID, active: enrolled.Active, accountTools: enrolled.AccountTools,
+	e := oauthConsumerEntry{id: enrolled.ID, active: enrolled.Active, accountTools: enrolled.AccountTools, memberID: enrolled.MemberID,
 		expires: now.Add(oauthConsumerTTL), fetched: now}
 	h.oauthConsumerCache.put(key, e)
 	h.oauthConsumerCache.put(onKey, oauthConsumerEntry{expires: now.Add(oauthConsumersOnTTL)})
@@ -218,7 +221,7 @@ func (h *Handler) attachOAuthConsumer(w http.ResponseWriter, r *http.Request, ap
 	if h.oauthConsumers == nil || authenticated.ConsumerID != "" || !h.APIMonetizationEnabledFor(app.AccountID) {
 		return false
 	}
-	e, err := h.oauthConsumer(r.Context(), app, oauthIssuer(rule, claims), claims.Subject, claims.Custom["email"])
+	e, err := h.oauthConsumer(r.Context(), app, oauthIssuer(rule, claims), claims.Subject, oauthEmail(rule, claims))
 	switch {
 	case errors.Is(err, apidgrpc.ErrOAuthConsumerSignupLimit):
 		w.Header().Set("Retry-After", "3600")
@@ -246,6 +249,7 @@ func (h *Handler) attachOAuthConsumer(w http.ResponseWriter, r *http.Request, ap
 		return mcpRefuseWithoutChallenge(w, "This account was closed by the MCP server's owner")
 	}
 	authenticated.ConsumerID = e.id
+	authenticated.ConsumerMemberID = e.memberID
 	// A stage's callers are never billed or plan-capped, like a stage's
 	// consumer keys (ADR-20261104120000 amendment 2026-11-22). A consumer
 	// key wins over a tenant surface, and so does an OAuth consumer
@@ -257,4 +261,26 @@ func (h *Handler) attachOAuthConsumer(w http.ResponseWriter, r *http.Request, ap
 	}
 	*r = *r.WithContext(ctx)
 	return false
+}
+
+// emailVerifyingIssuers are the identity providers whose email_verified
+// claim Gregale trusts enough to email the address (ADR-20261209184217 §5),
+// keyed by issuer with the JWKS that must have signed the token. The seller
+// configures the rule's issuer and JWKS, so a claim from any other rule is
+// the seller's word: a seller could mint tokens naming anyone's address and
+// have Gregale mail them. Both must match, or a rule that names Google's
+// issuer with the seller's own keys would pass.
+var emailVerifyingIssuers = map[string]string{
+	"https://accounts.google.com": "https://www.googleapis.com/oauth2/v3/certs",
+	"accounts.google.com":         "https://www.googleapis.com/oauth2/v3/certs",
+	"https://appleid.apple.com":   "https://appleid.apple.com/auth/keys",
+}
+
+// oauthEmail is the token's email claim and whether a trusted provider
+// verified it. The verifier passes a boolean email_verified claim as
+// "true".
+func oauthEmail(rule *EdgeRuleJWTResolved, claims *JWTClaims) apidgrpc.OAuthEmail {
+	jwks, known := emailVerifyingIssuers[oauthIssuer(rule, claims)]
+	trusted := known && rule != nil && strings.TrimRight(rule.JWKSURL, "/") == jwks
+	return apidgrpc.OAuthEmail{Address: claims.Custom["email"], Verified: trusted && claims.Custom["email_verified"] == "true"}
 }

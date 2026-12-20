@@ -155,7 +155,7 @@ func (q *Queries) Customer360AccountRevenue(ctx context.Context, db DBTX, arg Cu
 
 const customer360AccountUsage = `-- name: Customer360AccountUsage :many
 SELECT platform_tenant_id, app_id, sum(request_count)::bigint AS requests, sum(error_count)::bigint AS errors,
-       sum(compute_ms)::bigint AS compute_ms
+       sum(compute_ms + unbilled_compute_ms)::bigint AS compute_ms
 FROM platform_tenant_usage_minutes
 WHERE account_id = $1
   AND window_start >= $2 AND window_start < $3
@@ -204,16 +204,17 @@ func (q *Queries) Customer360AccountUsage(ctx context.Context, db DBTX, arg Cust
 }
 
 const customer360ActivityEvents = `-- name: Customer360ActivityEvents :many
-SELECT a.id, a.kind, a.received_at,
-       COALESCE(a.data->>'app_id', '')::text AS app_id,
-       COALESCE(a.data->>'plan', '')::text AS plan,
-       COALESCE(a.data->>'status', '')::text AS status
-FROM audit_log a
-WHERE a.account_id = $1
-  AND a.received_at >= $2 AND a.received_at < $3
-  AND (a.kind LIKE 'platform\_tenant.%' OR a.kind LIKE 'product.customer.%')
-  AND a.data->>'tenant_id' = $4::text
-ORDER BY a.received_at DESC, a.id
+SELECT e.id::text AS id, e.kind, e.at,
+       COALESCE(e.data->>'app_id', '')::text AS app_id,
+       COALESCE(e.data->>'plan', '')::text AS plan,
+       COALESCE(e.data->>'status', '')::text AS status
+FROM events e
+WHERE e.subject = $1
+  AND ((e.kind COLLATE "C" >= 'platform_tenant.' AND e.kind COLLATE "C" < 'platform_tenant/')
+    OR (e.kind COLLATE "C" >= 'product.customer.' AND e.kind COLLATE "C" < 'product.customer/'))
+  AND e.at >= $2 AND e.at < $3
+  AND e.data->>'tenant_id' = $4::text
+ORDER BY e.at DESC, e.id DESC
 LIMIT $5
 `
 
@@ -226,17 +227,19 @@ type Customer360ActivityEventsParams struct {
 }
 
 type Customer360ActivityEventsRow struct {
-	ID         pgtype.UUID
-	Kind       string
-	ReceivedAt pgtype.Timestamptz
-	AppID      string
-	Plan       string
-	Status     string
+	ID     string
+	Kind   string
+	At     pgtype.Timestamptz
+	AppID  string
+	Plan   string
+	Status string
 }
 
 // The tenant's platform_tenant.* and product.customer.* audit records in a
-// window, newest first (slice 1c). Only the kind, time and the IDs and plan
-// or status the record names are read, never its actor.
+// window, newest first (slice 1c). apid writes them to events with the
+// account as subject; audit_log only receives operator actions. The kind
+// ranges use events_subject_kind_c_at_id_idx. Only the kind, time and the
+// IDs and plan or status the record names are read, never its actor.
 func (q *Queries) Customer360ActivityEvents(ctx context.Context, db DBTX, arg Customer360ActivityEventsParams) ([]Customer360ActivityEventsRow, error) {
 	rows, err := db.Query(ctx, customer360ActivityEvents,
 		arg.AccountID,
@@ -255,7 +258,7 @@ func (q *Queries) Customer360ActivityEvents(ctx context.Context, db DBTX, arg Cu
 		if err := rows.Scan(
 			&i.ID,
 			&i.Kind,
-			&i.ReceivedAt,
+			&i.At,
 			&i.AppID,
 			&i.Plan,
 			&i.Status,
@@ -567,7 +570,7 @@ func (q *Queries) Customer360TenantAIUsage(ctx context.Context, db DBTX, arg Cus
 
 const customer360TenantUsage = `-- name: Customer360TenantUsage :many
 SELECT app_id, sum(request_count)::bigint AS requests, sum(error_count)::bigint AS errors,
-       sum(compute_ms)::bigint AS compute_ms, sum(response_bytes)::bigint AS response_bytes
+       sum(compute_ms + unbilled_compute_ms)::bigint AS compute_ms, sum(response_bytes)::bigint AS response_bytes
 FROM platform_tenant_usage_minutes
 WHERE account_id = $1 AND platform_tenant_id = $2
   AND window_start >= $3 AND window_start < $4
@@ -591,6 +594,8 @@ type Customer360TenantUsageRow struct {
 }
 
 // The tenant's usage per app over the window.
+// compute_ms counts unbilled requests' execution time too
+// (ADR-20261209093623 amendment 1); billing reads compute_ms alone.
 func (q *Queries) Customer360TenantUsage(ctx context.Context, db DBTX, arg Customer360TenantUsageParams) ([]Customer360TenantUsageRow, error) {
 	rows, err := db.Query(ctx, customer360TenantUsage,
 		arg.AccountID,

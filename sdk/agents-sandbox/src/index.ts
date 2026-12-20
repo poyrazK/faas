@@ -20,6 +20,7 @@ export {
   type GregaleLiveView,
   type GregaleFileLink,
   type GregaleSessionStats,
+  type GregaleSessionCharge,
   type GregaleSessionUsage,
   type GregaleStatsSample,
   type GregaleTcpPort,
@@ -27,4 +28,12 @@ export {
   type GregaleSessionOptions,
   type GregaleWorkspaceSnapshot,
 } from './session.js';
+export {
+  DesktopRuns,
+  desktopRunEnded,
+  type GregaleDesktopRun,
+  type GregaleDesktopRunAction,
+  type GregaleDesktopRunOptions,
+  type GregaleDesktopRunState,
+} from './desktop-runs.js';
 export { DEFAULT_API_BASE, GregaleApiError, type ApiOptions, type Problem, type SandboxPortView, type SandboxView } from './api.js';

@@ -97,6 +97,9 @@ func main() {
 	if os.Getenv(dependencyInputsHelperEnv) == nodeTraceHelperValue && os.Getpid() != 1 {
 		os.Exit(runNodeTrace(os.Args[1:]))
 	}
+	if os.Getenv(dependencyInputsHelperEnv) == miseRuntimeHelperValue && os.Getpid() != 1 {
+		os.Exit(runMiseRuntime(os.Args[1:]))
+	}
 	// A re-executed copy-out child (ADR-1037) never boots.
 	if len(os.Args) > 0 && os.Args[0] == appTaskCopyOutHelperArg0 && os.Getpid() != 1 {
 		os.Exit(runCopyOutHelper(os.Args[1:]))
@@ -1977,17 +1980,20 @@ func prepareRailpackConfig(m api.BuildManifest) (func() error, error) {
 				map[string]any{"image": m.RuntimeBaseRef},
 				map[string]any{"local": true, "include": []any{"."}},
 			}
-			deploy["startCommand"] = "/bin/true"
+			deploy["startCommand"] = api.FunctionBuildStartCommand
 		}
 	}
 	// imaged starts every function through its runner, never the image's
 	// start command. Without one Railpack printed its "No start command"
 	// advice, with Railway docs and RAILPACK_* variables, into every function
 	// deploy (prod hunt r38). This covers functions with a package manifest
-	// too, which the copy-only branch above does not.
+	// too, which the copy-only branch above does not. Railpack puts the
+	// placeholder in the image config in place of its Go provider's ./out,
+	// so imaged reads it back as /app/out for Go functions
+	// (pkg/imaged goFunctionExecutable).
 	if m.Function {
 		if _, configured := deploy["startCommand"]; !configured {
-			deploy["startCommand"] = "/bin/true"
+			deploy["startCommand"] = api.FunctionBuildStartCommand
 		}
 	}
 	if err := devWatchRailpackConfig(config, m); err != nil {
@@ -2223,6 +2229,10 @@ func buildArgv(m api.BuildManifest) []string {
 	if len(m.PublicBuildURLs) > 0 || m.BuildDependencyDigest != "" {
 		prepare += " && " + dependencyInputsHelperEnv + "=" + publicBuildURLsHelperValue + " /proc/1/exe " + shellQuote(planPath)
 	}
+	// Keep mise out of the app image (ADR-20261213190000). Never fails the
+	// build: an unrewritten plan only keeps the binary.
+	prepare += " && { " + dependencyInputsHelperEnv + "=" + miseRuntimeHelperValue + " /proc/1/exe " + shellQuote(planPath) + " " +
+		shellQuote(m.StartCommand) + " " + shellQuote(m.ReleaseCommand) + " || true; }"
 	if m.CacheExportOnly {
 		// Solve the plan the deferred run built, not a fresh one, so every
 		// step hits the BuildKit state it left on this drive.

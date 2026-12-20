@@ -35,7 +35,18 @@ const (
 // Flag keys. Each one is consumed through Set.Enabled by the daemons listed
 // in its Spec.Consumers.
 const (
-	AIGateway            = "ai_gateway"
+	AIGateway = "ai_gateway"
+
+	AIGatewayModelComparisons    = "ai_gateway_model_comparisons"
+	AIGatewayDevCredentialsAndCI = "ai_gateway_dev_credentials_and_ci"
+	AIGatewayTaskOutcomes        = "ai_gateway_task_outcomes"
+	AIGatewayTaskCanaries        = "ai_gateway_task_canaries"
+	AIGatewayCanaryPlanning      = "ai_gateway_canary_planning"
+	AIGatewayAgentRehearsals     = "ai_gateway_agent_rehearsals"
+	AIGatewayCostPerQualityPass  = "ai_gateway_cost_per_quality_pass"
+	AIGatewaySimulatedToolTrials = "ai_gateway_simulated_tool_trials"
+	AIGatewayFallbackAnalysis    = "ai_gateway_fallback_analysis"
+
 	CustomerFlags        = "customer_flags"
 	ApplicationAuth      = "application_auth"
 	LiveQueries          = "live_queries"
@@ -155,10 +166,20 @@ const (
 	// MCPConsumerCredentials lets sellers declare per-consumer upstream
 	// credentials (ADR-20261206150000).
 	MCPConsumerCredentials = "mcp_consumer_credentials"
+	// MCPServerStatus releases a sold MCP server's status (availability,
+	// errors, latency from real calls) to its seller and, opted in, its
+	// listing, and consumer email (ADR-20261209184217).
+	MCPServerStatus = "mcp_server_status"
+	// APIConsumerTeams lets a seller give consumer plans more than one seat,
+	// so one subscription has members (ADR-20261209184216).
+	APIConsumerTeams = "api_consumer_teams"
 	// PublicSourceDeploys lets source-ref deploys and scans read a public
 	// GitHub repository no installation of the account sees
 	// (ADR-20261126164847).
 	PublicSourceDeploys = "public_source_deploys"
+	// FirstGitFrameworks lets first Git deploy plan every inferred HTTP
+	// server framework, not only FastAPI (ADR-20261218222848).
+	FirstGitFrameworks = "first_git_frameworks"
 	// OneClickStarters lets the console deploy a starter that needs no setup
 	// from the archive the CLI uploads (ADR-20261206162856).
 	OneClickStarters = "one_click_starters"
@@ -265,6 +286,78 @@ type Spec struct {
 }
 
 var catalog = []Spec{
+	{
+		Key:         AIGatewayModelComparisons,
+		Label:       "AI gateway model comparisons",
+		Description: "Compare candidate models in the playground, apply stricter evaluation scoring and run extended route canary checks.",
+		Consumers:   []string{"apid", "outboundd"},
+		ADR:         "ADR-20261217151500",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayDevCredentialsAndCI,
+		Label:       "AI gateway development credentials and CI",
+		Description: "Issue scoped development credentials, isolate preview usage and check reviewed fixtures in CI. Includes the bring-your-own-key pilot.",
+		Consumers:   []string{"apid", "outboundd"},
+		ADR:         "ADR-20261217191000",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayTaskOutcomes,
+		Label:       "AI gateway task outcomes",
+		Description: "Record task outcomes and compare cost per completion across two routes without changing traffic.",
+		Consumers:   []string{"apid", "outboundd"},
+		ADR:         "ADR-20261217222500",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayTaskCanaries,
+		Label:       "AI gateway task canaries",
+		Description: "Compare pinned routes on live tasks for one deployment and require manual promotion.",
+		Consumers:   []string{"apid", "outboundd"},
+		ADR:         "ADR-20261217234800",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayCanaryPlanning,
+		Label:       "AI gateway canary planning",
+		Description: "Estimate sample size, spend and decision feasibility before enrolling tasks.",
+		Consumers:   []string{"apid"},
+		ADR:         "ADR-20261218003000",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayAgentRehearsals,
+		Label:       "AI gateway agent rehearsals",
+		Description: "Require a verified agent rehearsal to launch a task canary and recheck the evidence before promotion.",
+		Consumers:   []string{"apid"},
+		ADR:         "ADR-20261218004500",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayCostPerQualityPass,
+		Label:       "AI gateway cost per quality pass",
+		Description: "Show cost per quality pass and compare quality between routes without changing the live promotion rule.",
+		Consumers:   []string{"apid"},
+		ADR:         "ADR-20261218010000",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewaySimulatedToolTrials,
+		Label:       "AI gateway simulated tool trials",
+		Description: "Compare two pinned models on synthetic tickets with simulated tools before a task canary.",
+		Consumers:   []string{"apid", "outboundd"},
+		ADR:         "ADR-20261218013000",
+		Default:     Definition{Enabled: false, Default: false},
+	},
+	{
+		Key:         AIGatewayFallbackAnalysis,
+		Label:       "AI gateway fallback analysis",
+		Description: "Count tasks that reached a backup model and estimate how price changes affect savings per quality pass.",
+		Consumers:   []string{"apid"},
+		ADR:         "ADR-20261218020000",
+		Default:     Definition{Enabled: false, Default: false},
+	},
 	{
 		Key:         AIGateway,
 		Label:       "AI gateway",
@@ -815,12 +908,43 @@ var catalog = []Spec{
 		RetireBy:   "2027-06-30",
 	},
 	{
+		Key:   MCPServerStatus,
+		Label: "MCP server status",
+		Description: "Show a sold MCP server's availability, error rate and latency from its consumers' real calls to the seller, " +
+			"and on its listing once the seller opts in. Off, the status reads are refused; apid keeps recording calls.",
+		ADR:        "ADR-20261209184217",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   APIConsumerTeams,
+		Label: "API consumer teams",
+		Description: "Let a seller give a consumer plan more than one seat, so one subscription has an owner, admins and members " +
+			"who share its usage pool. Off, apid refuses new seats above 1 and new invites; existing teams keep working.",
+		ADR:        "ADR-20261209184216",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
 		Key:   PublicSourceDeploys,
 		Label: "Public repository deploys",
 		Description: "Let source-ref deploys and project scans read a public GitHub repository that no installation of the account sees, " +
 			"through githubd's public-read path, pinned to one commit and with no push-to-deploy binding. Decided by account and plan. " +
 			"Off, apid answers such a repository with the installation refusal it always gave.",
 		ADR:        "ADR-20261126164847",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan},
+		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:   FirstGitFrameworks,
+		Label: "First Git deploy frameworks",
+		Description: "Let first Git deploy (start, resume and promote from a GitHub repository or pull request) plan every HTTP server " +
+			"framework whose start command is inferred: FastAPI, Django, Flask, Express, Hono, Fastify, NestJS, Node and Go. " +
+			"Off, it plans FastAPI workloads only, as before.",
+		ADR:        "ADR-20261218222848",
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributePlan},
 		RetireBy:   "2027-06-30",

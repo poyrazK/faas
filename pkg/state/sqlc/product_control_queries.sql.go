@@ -238,7 +238,7 @@ func (q *Queries) ProductControlGetHead(ctx context.Context, db DBTX, arg Produc
 }
 
 const productControlGetReceipt = `-- name: ProductControlGetReceipt :one
-SELECT r.operation_id, r.account_id, r.app_id, r.tenant_id, r.revision, r.feature, r.plan, r.currency, r.period, r.unit_price_millicents, r.admitted_at, r.succeeded_at, r.admission_evidence, r.resolved_state, r.resolved_at, r.max_units, r.usage_unit, r.usage_result_field, r.usage_price_millicents, r.included_units, r.units, r.units_reported, r.units_capped, r.usage_amount_millicents,w.reason AS waiver_reason,w.created_at AS waived_at,o.record AS operation_record FROM product_control_receipts r
+SELECT r.operation_id, r.account_id, r.app_id, r.tenant_id, r.revision, r.feature, r.plan, r.currency, r.period, r.unit_price_millicents, r.admitted_at, r.succeeded_at, r.admission_evidence, r.resolved_state, r.resolved_at, r.max_units, r.usage_unit, r.usage_result_field, r.usage_price_millicents, r.included_units, r.units, r.units_reported, r.units_capped, r.usage_amount_millicents, r.customer_key_id,w.reason AS waiver_reason,w.created_at AS waived_at,o.record AS operation_record FROM product_control_receipts r
 JOIN apps a ON a.id=r.app_id AND a.account_id=r.account_id
 LEFT JOIN product_control_waivers w USING(operation_id)
 LEFT JOIN customer_operations o ON o.id=r.operation_id AND o.account_id=r.account_id
@@ -277,6 +277,7 @@ type ProductControlGetReceiptRow struct {
 	UnitsReported         bool
 	UnitsCapped           bool
 	UsageAmountMillicents int64
+	CustomerKeyID         pgtype.UUID
 	WaiverReason          pgtype.Text
 	WaivedAt              pgtype.Timestamptz
 	OperationRecord       []byte
@@ -310,6 +311,7 @@ func (q *Queries) ProductControlGetReceipt(ctx context.Context, db DBTX, arg Pro
 		&i.UnitsReported,
 		&i.UnitsCapped,
 		&i.UsageAmountMillicents,
+		&i.CustomerKeyID,
 		&i.WaiverReason,
 		&i.WaivedAt,
 		&i.OperationRecord,
@@ -336,8 +338,8 @@ func (q *Queries) ProductControlGetRevision(ctx context.Context, db DBTX, arg Pr
 
 const productControlInsertReceipt = `-- name: ProductControlInsertReceipt :exec
 INSERT INTO product_control_receipts(operation_id,account_id,app_id,tenant_id,revision,feature,plan,currency,period,unit_price_millicents,admitted_at,admission_evidence,
- max_units,usage_unit,usage_result_field,usage_price_millicents,included_units)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+ max_units,usage_unit,usage_result_field,usage_price_millicents,included_units,customer_key_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 `
 
 type ProductControlInsertReceiptParams struct {
@@ -358,6 +360,7 @@ type ProductControlInsertReceiptParams struct {
 	UsageResultField     string
 	UsagePriceMillicents int64
 	IncludedUnits        int64
+	CustomerKeyID        pgtype.UUID
 }
 
 func (q *Queries) ProductControlInsertReceipt(ctx context.Context, db DBTX, arg ProductControlInsertReceiptParams) error {
@@ -379,6 +382,7 @@ func (q *Queries) ProductControlInsertReceipt(ctx context.Context, db DBTX, arg 
 		arg.UsageResultField,
 		arg.UsagePriceMillicents,
 		arg.IncludedUnits,
+		arg.CustomerKeyID,
 	)
 	return err
 }
@@ -583,6 +587,40 @@ func (q *Queries) ProductControlPutRevision(ctx context.Context, db DBTX, arg Pr
 		arg.AppID,
 		arg.Revision,
 		arg.Spec,
+	)
+	return err
+}
+
+const productControlRecordCapNotice = `-- name: ProductControlRecordCapNotice :exec
+INSERT INTO product_control_cap_notices(id,account_id,app_id,tenant_id,feature,kind,period,customer_key_id,limit_value)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING
+`
+
+type ProductControlRecordCapNoticeParams struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	TenantID      pgtype.UUID
+	Feature       string
+	Kind          string
+	Period        string
+	CustomerKeyID pgtype.UUID
+	LimitValue    int64
+}
+
+// ADR-20261217075549: the first refusal of a month by a plan or key cap;
+// the insert's trigger publishes product.cap_reached.
+func (q *Queries) ProductControlRecordCapNotice(ctx context.Context, db DBTX, arg ProductControlRecordCapNoticeParams) error {
+	_, err := db.Exec(ctx, productControlRecordCapNotice,
+		arg.ID,
+		arg.AccountID,
+		arg.AppID,
+		arg.TenantID,
+		arg.Feature,
+		arg.Kind,
+		arg.Period,
+		arg.CustomerKeyID,
+		arg.LimitValue,
 	)
 	return err
 }

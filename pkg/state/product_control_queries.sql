@@ -149,8 +149,8 @@ GROUP BY feature ORDER BY feature;
 
 -- name: ProductControlInsertReceipt :exec
 INSERT INTO product_control_receipts(operation_id,account_id,app_id,tenant_id,revision,feature,plan,currency,period,unit_price_millicents,admitted_at,admission_evidence,
- max_units,usage_unit,usage_result_field,usage_price_millicents,included_units)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17);
+ max_units,usage_unit,usage_result_field,usage_price_millicents,included_units,customer_key_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18);
 
 -- name: ProductControlSettleReceipt :exec
 UPDATE product_control_receipts SET resolved_state=sqlc.arg(resolved_state), resolved_at=sqlc.arg(resolved_at),
@@ -201,3 +201,9 @@ LEFT JOIN product_control_waivers w USING(operation_id)
 LEFT JOIN customer_operations o ON o.id=r.operation_id AND o.account_id=r.account_id
  AND o.app_id=r.app_id AND o.platform_tenant_id=r.tenant_id
 WHERE r.account_id=$1 AND r.app_id=$2 AND r.operation_id=$3 AND a.status<>'deleted';
+
+-- name: ProductControlRecordCapNotice :exec
+-- ADR-20261217075549: the first refusal of a month by a plan or key cap;
+-- the insert's trigger publishes product.cap_reached.
+INSERT INTO product_control_cap_notices(id,account_id,app_id,tenant_id,feature,kind,period,customer_key_id,limit_value)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (id) DO NOTHING;

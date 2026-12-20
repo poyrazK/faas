@@ -402,18 +402,26 @@ extra pages. Item limits reduce the requested page size to the remaining
 budget, so a page is never sliced while retaining a cursor past omitted rows.
 The API `limit` remains the page size (1–200, default 50).
 
-Cursors are opaque: pass a saved `next_before` as `before`, with the same
-filters. Empty pages with a cursor advance; an absent, null, or empty cursor
-ends traversal. `PaginationError` reports `repeated_cursor` for a cycle and
-`invalid_page` for an invalid envelope or an oversized server page. It excludes
-cursor values and response bodies. HTTP errors propagate without resetting the
-cursor or restarting the walk. Response observers run for each HTTP attempt;
-their attempt count restarts on each page.
+For deployments, save `page.next_cursor ?? page.next_before` after processing
+the entire page. Pass that exact string as `before` with the same filters.
+For builds, use `page.next_before`. An empty page can have a continuation.
+Stopping partway through a page leaves the remaining rows unprocessed.
 
-Lists are live retained reads, not a snapshot of the account. Limits can stop a
-walk before the server's end. Resume from a saved cursor only after its entire
-page has been processed; stopping partway through an item page does not create
-a resumable item checkpoint.
+Deployment history is live by default. To exclude new inserts, request
+`snapshot: 'start'` and save the returned `page.snapshot` alongside the cursor.
+The iterator sends it automatically on later pages. Pass both values when
+resuming. Status, visibility and deletions still reflect the latest state.
+
+App deployment iterators require server confirmation for `status`,
+`environment`, `since` and `until` on every page. Commit-only searches also
+work on older servers. The iterator checks each `commit_sha` locally and only
+matches count toward `maxItems`.
+
+`PaginationError` reports `repeated_cursor` for a cycle and `invalid_page` for
+an invalid or oversized page, unconfirmed filters, a changed snapshot or a
+timestamp-only continuation after keyset pagination begins. Discard incomplete
+results and restart a failed walk. HTTP errors propagate without restarting.
+Response observers run for each HTTP attempt and restart their count on each page.
 
 ### Build and deployment waiters
 
@@ -1319,6 +1327,56 @@ export async function POST(request: Request) {
 `isTriggerBatch(request.headers)` tells batch and single-record deliveries apart.
 
 ## Code-first workflows
+
+Use [`wf.sandboxJob(name, options)`](../../docs/code-workflows.md#run-a-sandbox-job-from-node)
+to run a command from a pinned checkout or workspace snapshot. It parks the run
+for a completion event and verifies the receipt. The worker cancels unfinished
+jobs when their parent stops. Requires sandbox access and a server supporting
+workflow-linked jobs.
+
+Pass [`sandboxTool({ repository, ref, commands })`](../../docs/code-workflows-agents.md#let-a-node-agent-choose-a-sandbox-command)
+to `defineAgent` to let a model choose from named commands. The loop checks
+arguments and approvals before launching jobs. Set `budget` to limit turns,
+tool calls, sandbox jobs, duration, reported tokens or estimated model spend.
+`runAgent` returns the budget report and stop reason. Cost limits require
+explicit token prices and apply after each reported model turn.
+
+Add `output: { maxBytes: 4096, redact: ['sensitive-value'] }` to either job
+helper to include bounded stdout and stderr, failure details and archive
+metadata. Logs are opt-in because tool results enter the workflow journal
+and may reach the model. Redaction matches exact strings.
+
+Use [`withWorkspace(wf, name, options, callback)`](../../docs/code-workflows-agents.md#reuse-a-workspace-across-agent-turns)
+to let a Node agent inspect, edit and retest one ephemeral checkout. Pass
+`workspace.listFiles()`, `readFile()`, `writeFile()`, `search()`, `exec()` or
+`diff()` to the agent as needed. Configure named commands for `exec()` and set
+`trackChanges: true` for Git diffs. Commands default to 15 seconds (20 maximum).
+The SDK requests closure on return or error. Forced stops rely on session
+expiry. File contents and tool output can appear in the journal and model input.
+
+For [persistent agent sessions](../../docs/code-workflows-agent-sessions.md#continue-an-agent-across-workflow-runs),
+deploy `defineSessionAgent('repair', { app, workspace, agent })` on the named app.
+From a client, call `agentSessions({ app, agent: 'repair' }).create()`, keep
+the returned ID and use `session.send(message)`. Reconnect with
+`sessions.open(id)`. Each message starts an independent code workflow.
+The latest successful snapshot and recent replies carry over. Use
+`session.close()` when finished. This requires the session API and agent access.
+
+For [live session updates and approvals](../../docs/code-workflows-agent-sessions.md#stream-and-control-a-session-run),
+call `session.submit(message)` and iterate `session.stream(runId, { after })`.
+Persist the last handled event ID per run. Review pending tool input with
+`session.approval(approvalId)`, then call `approve` or `reject`. Stop work with
+`cancel(runId)`. Use `retry(runId)` to submit another attempt for an eligible
+failure. Set `savePatch: true` on a workspace session workflow to retrieve a
+bounded Git patch with `session.patch(runId)`. The stream carries committed
+progress events and the final reply.
+
+To [stream assistant text](../../docs/code-workflows-agent-sessions.md#stream-assistant-text) from
+the OpenAI and Anthropic adapters, set `streamText: true` on `defineSessionAgent`.
+Clear the draft on `message.started`, append `event.data.text` on `message.delta`,
+and replace the draft on `message.completed`. The workflow needs a deploy write
+credential and an API connection that supports duplex streaming. The preview
+is limited to 16 KiB per model step.
 
 `@gregale/sdk-node/workflows` serves a workflow written as async code
 (ADR-20261021204307). Declare `code: { run: order_followup }` on the workflow in

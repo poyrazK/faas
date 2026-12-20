@@ -21,10 +21,15 @@ type recoveryAlertPolicy struct {
 	blockedScheduleID                   string
 }
 
+func (p recoveryAlertPolicy) requiresScheduledChecks() bool {
+	return p.RequireScheduledChecks != nil && *p.RequireScheduledChecks
+}
+
 type recoveryAlertChange struct {
 	condition, code, nextAction, runID, resolution string
 	archiveID                                      string
 	lastBackupPass                                 time.Time
+	failedCheckNames                               []string
 }
 
 // RecoveryAlertNotice is addressed by the catalog to the current verified owner.

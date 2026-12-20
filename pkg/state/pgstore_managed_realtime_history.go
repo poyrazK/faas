@@ -101,11 +101,28 @@ func (s *PgStore) appendManagedRealtimeChannel(ctx context.Context, endpointID, 
 	if err := validateManagedRealtimeHistoryAppend(endpointID, channel, data, idempotencyKey); err != nil {
 		return ManagedRealtimeChannelMessage{}, err
 	}
+	grant, private := ctx.Value(agentInboxKey{}).(AgentInboxGrant)
+	var address AgentInboxAddress
+	if private {
+		var err error
+		address, err = s.privateInboxAddress(ctx, grant, endpointID, channel, metadata)
+		if err != nil {
+			return ManagedRealtimeChannelMessage{}, err
+		}
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return ManagedRealtimeChannelMessage{}, fmt.Errorf("state: begin realtime history append: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if channel == api.AgentInboxChannel {
+		if schedule != nil {
+			ctx = context.WithValue(ctx, agentSleepKey{}, schedule.ID)
+		}
+		if err := guardAgentInboxPublication(ctx, tx, endpointID, idempotencyKey, metadata); err != nil {
+			return ManagedRealtimeChannelMessage{}, err
+		}
+	}
 	publisher, _ := ctx.Value(realtimePublisherAppendKey{}).(*realtimePublisherAppend)
 	if publisher != nil {
 		previous, found, err := lockRealtimePublisherAppend(ctx, tx, publisher, endpointID, channel, data)
@@ -227,8 +244,13 @@ func (s *PgStore) appendManagedRealtimeChannel(ctx context.Context, endpointID, 
 			if publisher != nil {
 				return ManagedRealtimeChannelMessage{}, ErrConflict
 			}
-			if !equalRealtimeMetadata(existing.Metadata, metadata) || existing.Version > 1 || existing.Deleted || existing.Binary != binary || !bytes.Equal(existing.Data, data) {
+			if !equalRealtimeMetadata(existing.Metadata, metadata) || existing.Version > 1 || existing.Deleted || existing.Binary != binary || !private && !bytes.Equal(existing.Data, data) {
 				return ManagedRealtimeChannelMessage{}, ErrConflict
+			}
+			if private {
+				if err := s.matchAgentInboxPayload(ctx, tx, address, grant, existing.Data, data); err != nil {
+					return ManagedRealtimeChannelMessage{}, err
+				}
 			}
 			existing.EndpointID, existing.Channel, existing.IdempotencyKey = endpointID, channel, idempotencyKey
 			if commit != nil {
@@ -304,6 +326,13 @@ func (s *PgStore) appendManagedRealtimeChannel(ctx context.Context, endpointID, 
 	}
 	if expiration == nil {
 		if err := validateEventSchemaPG(ctx, tx, s.realtimeEventSchemas, endpointID, channel, data, binary, metadata); err != nil {
+			return ManagedRealtimeChannelMessage{}, err
+		}
+	}
+	// Only the reference may reach the history insert and its downstream copies.
+	if private {
+		data, err = s.saveAgentInboxPayload(ctx, tx, address, grant, data)
+		if err != nil {
 			return ManagedRealtimeChannelMessage{}, err
 		}
 	}

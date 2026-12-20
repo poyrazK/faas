@@ -113,7 +113,7 @@ func waitEnvironmentBackupBatchStep(ctx context.Context, client *api.Client, org
 	if batch.State == "awaiting_resume" {
 		next, err = client.AdvanceProjectEnvironmentBackupBatch(ctx, org, project, environment, batch.Plan.BatchID, batch.Plan.PlanDigest)
 	} else {
-		next, err = readPostgresBackupWithRetry(ctx, interval, func(ctx context.Context) (api.ProjectEnvironmentBackupBatch, error) {
+		next, err = readPostgresOperationWithRetry(ctx, interval, func(ctx context.Context) (api.ProjectEnvironmentBackupBatch, error) {
 			return client.GetProjectEnvironmentBackupBatch(ctx, org, project, environment, batch.Plan.BatchID)
 		})
 	}

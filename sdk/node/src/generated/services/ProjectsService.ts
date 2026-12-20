@@ -2,11 +2,13 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AddProjectAppRequest } from '../models/AddProjectAppRequest.js';
 import type { AdoptEnvironmentGitOpsRequest } from '../models/AdoptEnvironmentGitOpsRequest.js';
 import type { AdoptEnvironmentGitOpsResponse } from '../models/AdoptEnvironmentGitOpsResponse.js';
 import type { ApplyCachedProjectPlanRequest } from '../models/ApplyCachedProjectPlanRequest.js';
 import type { ApplyProjectBackupScheduleChangeRequest } from '../models/ApplyProjectBackupScheduleChangeRequest.js';
 import type { ApplyResponse } from '../models/ApplyResponse.js';
+import type { AppResponse } from '../models/AppResponse.js';
 import type { ApproveEnvironmentGitRevisionRequest } from '../models/ApproveEnvironmentGitRevisionRequest.js';
 import type { ApproveEnvironmentGitRevisionResponse } from '../models/ApproveEnvironmentGitRevisionResponse.js';
 import type { BindingVerificationRunList } from '../models/BindingVerificationRunList.js';
@@ -990,6 +992,59 @@ export class ProjectsService {
         401: `code: unauthorized`,
         404: `code: not_found`,
         409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Move a standalone app into a project.
+   * The app keeps its slug, URL, domains, secrets and deployments, and its
+   * production deployment becomes the project's production lane, so the
+   * project's full environment clones copy it. The move is refused with
+   * 409 when the app is already in a project
+   * (project_app_already_in_project), has deployments outside production
+   * (project_app_has_scoped_deployments), its name is taken in the project
+   * (project_workload_name_taken), the project is linked to a repository
+   * or has published a release (project_app_managed), or the app and the
+   * project have different owners (project_app_owner_mismatch). Previews,
+   * sandboxes, developer copies and functions are refused with 422
+   * (project_app_not_movable). A move cannot be undone yet. With
+   * stop_scopes the app's non-production scopes stop serving in the same
+   * step instead of refusing the move; their settings stay.
+   *
+   * @returns AppResponse The moved app.
+   * @throws ApiError
+   */
+  public static addAppToProject({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * Project slug the app joins.
+     */
+    slug: string,
+    requestBody: AddProjectAppRequest,
+  }): CancelablePromise<AppResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/apps',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and

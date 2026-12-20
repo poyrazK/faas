@@ -25,8 +25,22 @@ import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { GregaleFlags, GREGALE_FLAG_EVIDENCE_HEADER, GREGALE_FLAG_SDK_CAPABILITIES } from "./gregale-flags.mts";
 
-// INSTANCE tells this process apart from the app's other instances.
-const INSTANCE = randomUUID();
+// instanceID tells this VM apart from the app's other instances. It is read
+// on first use, after any snapshot restore, from the kernel RNG that the
+// resume hook reseeds: a value made at module load is baked into the
+// snapshot and every restored instance would share it (prod load run
+// 2026-12-20 counted 1 instance).
+let instance = "";
+function instanceID() {
+  if (!instance) {
+    try {
+      instance = readFileSync("/proc/sys/kernel/random/uuid", "utf8").trim();
+    } catch {
+      instance = randomUUID();
+    }
+  }
+  return instance;
+}
 
 const config = JSON.parse(readFileSync(new URL("./config.json", import.meta.url), "utf8"));
 const flags = new GregaleFlags({ apiURL: config.apiURL, refreshMs: 2000, maxStaleMs: 10000 });
@@ -156,7 +170,7 @@ http
             reason: decision.reason,
             rule_id: decision.rule_id || "",
             config_version: decision.config_version,
-            instance: INSTANCE,
+            instance: instanceID(),
             tracked,
             dropped: flags.droppedEvents(),
           },

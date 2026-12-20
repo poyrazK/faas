@@ -485,6 +485,11 @@ type Instance struct {
 	// agentEgressIP is the VM's address in this node's agent tunnel slice
 	// (ADR-20261117185346 §2); invalid for a VM on the tenant path.
 	agentEgressIP netip.Addr
+	// agentEgressSecretHeld is set before the gateway is given a credential
+	// broker for this VM, so its adoption record stops saying adoptable
+	// before the gateway holds a secret the journal must not
+	// (agentEgressAdoptableLocked). Guarded by Manager.mu.
+	agentEgressSecretHeld bool
 	// AgentRunRelay is the run principal of the VM's relay; host-only.
 	AgentRunRelay *AgentRunRelay `json:"-"`
 	// ExecutionID is the Runs execution principal (the one-shot instance ID).
@@ -5726,7 +5731,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	}
 	// IPv6 is decided on the merged allowlist: an IPv4-only operator bundle
 	// closes the ip6 family as surely as an IPv4-only app list.
-	nc.IPv6 = m.tenantIPv6For(req) && !allowlistClosesIPv6(nc.EgressAllowlist) && m.ensureTenantIPv6Bridge(ctx)
+	nc.IPv6 = m.tenantIPv6For(ctx, req) && !allowlistClosesIPv6(nc.EgressAllowlist) && m.ensureTenantIPv6Bridge(ctx)
 	// A restore asks the guest to match the namespace's IPv6 and learns
 	// whether it did (ADR-20261213134629 §8).
 	wakeNet := &resumeNetwork{ipv6: nc.IPv6}

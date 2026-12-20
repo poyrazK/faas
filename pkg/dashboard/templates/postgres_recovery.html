@@ -121,12 +121,33 @@
   </dl>
   {{end}}
   {{with .FollowUp}}
-    <h4>Suggested follow-up</h4>
+    {{if and $inbox.Selected (eq $inbox.Selected.Status "missing") (eq $inbox.Selected.NextAction "plan_restore_drill")}}
+      <h4>Plan the first restore drill</h4>
+      <p>Planning shows the proposed restore point and branch capacity. Running a drill uses a short-lived branch and standard branch billing.</p>
+    {{else}}
+      <h4>Suggested follow-up</h4>
+    {{end}}
     <pre class="recovery-command"><code id="recovery-command">{{.}}</code></pre>
     <button type="button" id="copy-recovery-command" hidden>Copy command</button>
     <span id="recovery-copy-status" role="status"></span>
   {{end}}
   <h4 id="recovery-alert-history-title">Alert history</h4>
+  {{with .AppRehearsals}}
+    <h4>App recovery rehearsals</h4>
+    <ul>
+    {{range .}}
+      <li>
+        <code>{{.App}}</code>{{if .Scope}} · <code>{{.Scope}}</code>{{end}} · {{.Status}} · cleanup {{.Cleanup}}
+        {{if .SourceCode}} · source {{.SourceStatus}} (<code>{{.SourceCode}}</code>){{end}}
+        {{if .HTTPStatus}} · HTTP {{.HTTPStatus}}{{end}}
+        {{if eq .Status "passed"}} · body hash matched{{end}}
+        {{if .ElapsedMS}} · {{.ElapsedMS}} ms{{end}}
+        {{if .FailureCode}} · <code>{{.FailureCode}}</code>{{end}}
+        <div><code>gregale postgres rehearsal status {{.ID}} --app {{.App}}</code></div>
+      </li>
+    {{end}}
+    </ul>
+  {{end}}
   {{with .Selected.Alerts}}
     <div class="recovery-table">
       <table aria-labelledby="recovery-alert-history-title">

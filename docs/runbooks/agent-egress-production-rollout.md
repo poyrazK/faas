@@ -124,6 +124,35 @@ Verify on that node:
 Leave it a day, then roll the drop-in to every agent-pool node. Move it into
 the manifest or env contract only once it has run clean.
 
+The manifest key is `egress.agent_gateway.sessions: true`: it renders
+`faas_agent_egress_gateway` for every client node and vmmd's egress drop-in
+(`99-faas-egress.conf`) carries `FAAS_AGENT_EGRESS_GATEWAY=1`. Drop
+`egress.sandbox_node_egress` in the same change. After the converge, check
+that the rendered drop-in itself carries the switch on each node (`grep
+FAAS_AGENT_EGRESS_GATEWAY=1
+/etc/systemd/system/faas-vmmd.service.d/99-faas-egress.conf`):
+`systemctl show` cannot tell, the hand drop-in sets the same value. Only then
+remove the hand drop-in (`sudo rm
+/etc/systemd/system/faas-vmmd.service.d/60-agent-egress.conf && sudo
+systemctl daemon-reload`); vmmd needs no restart, its environment is
+unchanged. Without the switch and with `sandbox_node_egress` gone, web-mode
+sessions on that node would be refused at the next vmmd restart.
+
+Production, 2026-12-18 (rc.409): on bhs-3 since 10:25 UTC
+(`60-agent-egress.conf`, vmmd restart adopted its three running VMs). The
+priority 95/96 rules appeared at the first session's wake, the handshake was
+96 s old. A `registries` session's `git ls-remote` and `pip download` and a
+`web` session's HTTPS request went through, each connection logged
+`accepted` with its sandbox, none `unregistered`; registries mode still
+refused other hosts. Traffic still leaves from bhs-3's own address
+(15.235.50.109): the gateway is node-placed. A day later bhs-3 had logged
+only `accepted` connections apart from names on the public suffix list
+(httpbin.org), refused `no_sni` until #8968 (rc.412).
+
+bhs-2 since 2026-12-19 10:27 UTC (rc.412, same drop-in): vmmd adopted its
+five running VMs; a `web` session reached example.com, httpbin.org and
+api.github.com through agentproxyd from 15.235.50.108.
+
 ## 6. Web mode
 
 The gating rule for customer features applies: the owner tests it in

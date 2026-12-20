@@ -90,6 +90,13 @@ var ErrProvisioningClosed = fmt.Errorf("%w: provisioning is not open for this ac
 // wraps ErrUnavailable; the service retries it at the poll interval.
 var ErrLineageUnproven = fmt.Errorf("%w: restore lineage not proven yet", ErrUnavailable)
 
+// ErrRestoreSourceHeld reports a restore whose source the provider cannot
+// make ready: its compute is held (a deletion hold, say), so an archived
+// source branch will never be restored. It wraps ErrConflict; the service
+// fails the target at once instead of retrying it until a deadline
+// (ADR-1259 amendment 2026-12-17).
+var ErrRestoreSourceHeld = fmt.Errorf("%w: restore source compute is held", ErrConflict)
+
 // ErrNotInPlan refuses a compute target the account's plan does not include
 // (a class or always-on compute). It unwraps to ErrQuotaExceeded for existing
 // checks, but it is an entitlement, not a usage quota: on production-us
@@ -1351,6 +1358,9 @@ type Binding struct {
 	// appBindingLimit is the reservation's per-app ceiling, read by
 	// ReserveBinding and never stored; zero leaves the count unbounded.
 	appBindingLimit int
+	// rehearsalCopy authorizes the worker's reservation on a hidden owned
+	// restore copy. The reservation store does not persist this intent.
+	rehearsalCopy *AppRehearsalCopy
 }
 
 // CredentialSink is implemented by the app-secret subsystem. Put must seal

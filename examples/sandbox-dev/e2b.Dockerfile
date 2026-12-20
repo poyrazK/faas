@@ -1,5 +1,5 @@
 # Linux/amd64 Node 22 Alpine base used by the shared agent image.
-FROM mirror.gcr.io/library/node:22-alpine@sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c
+FROM mirror.gcr.io/library/node:22-alpine@sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975
 
 ARG PNPM_VERSION=11.29.0
 ARG GH_VERSION=2.106.1
@@ -12,7 +12,7 @@ ARG GIT_LFS_VERSION=3.8.1
 ARG GIT_LFS_SHA256=1939307bef808580f7c8954ede7072889d7e76721f5d6fdc4ab110bf907330ab
 ARG GIT_LFS_REVISION=a662a6db
 ARG GIT_LFS_GO_VERSION=go1.26.12
-ARG GIT_LFS_X_NET_VERSION=v0.62.0
+ARG GIT_LFS_X_NET_VERSION=v0.64.0
 
 RUN cd /tmp && \
     npm pack "npm@${NPM_VERSION}" --silent && \

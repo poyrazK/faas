@@ -30,6 +30,9 @@ const (
 // usage phase then prices the rows each export reports (ADR-20261216100339):
 // a start declares its most rows, one beyond the month's ceiling is refused,
 // and the review bills the rows the run reported beyond the included one.
+// The owner's webhook on the product app names Product Control events
+// (ADR-20261217075549) and receives the customer's creation and the run's
+// finish with its charge.
 // Closing a month (finalize, credit notes, handoff and provider export)
 // needs a month to end, so the journey stops at the review.
 //
@@ -47,13 +50,17 @@ func TestProductControl(t *testing.T) {
 		ops: &customerOperationRun{tg: tg, kind: customerOperationKind{name: "product", template: "customer-operation-export"}},
 	}
 	r.ops.slug = tg.app(t, "product")
+	// Steps are subtests; their TempDirs go when they end, so files later
+	// steps read live in the journey's own directory.
+	r.dir = t.TempDir()
 	s := newStory(t)
 
 	s.step("reserve_app", func(t *testing.T) {
-		tg.ok(t, 2*time.Minute, "deploy", "--name", r.ops.slug, "--create-only", "--yes", "--no-require-authn")
+		tg.ok(t, 2*time.Minute, "deploy", "--name", r.ops.slug, "--create-only", "--app", "--no-require-authn")
 		tg.ok(t, 5*time.Minute, "env", "set", "--app", r.ops.slug, "GREGALE_API_URL="+tg.api, "GREGALE_EXPORT_SCOPE=default", "HOST=0.0.0.0")
 	})
 	s.step("publish_catalog", r.publishCatalog)
+	s.step("owner_webhook", r.ownerWebhook)
 	s.step("deploy_operation", r.deployOperation)
 	s.step("assign_customer", r.assignCustomer)
 	s.step("quote_and_start", r.quoteAndStart)
@@ -61,6 +68,8 @@ func TestProductControl(t *testing.T) {
 	s.check("owner_usage_and_review", r.ownerReview)
 	s.check("explain_run", r.explainRun)
 	s.check("idempotent_retry", r.idempotentRetry)
+	s.check("owner_lists_customer_keys", r.ownerListsCustomerKeys)
+	s.check("owner_webhook_events", r.ownerWebhookEvents)
 	s.step("publish_usage_catalog", r.publishUsageCatalog)
 	s.step("usage_quote_and_start", r.usageQuoteAndStart)
 	s.check("usage_billed", r.usageBilled)
@@ -70,6 +79,7 @@ type productControlRun struct {
 	ops                       *customerOperationRun
 	dir, tenantID, revision   string
 	operationID, quote, input string
+	webhookID                 string
 	// usage is set once the usage catalog is published; its steps skip
 	// otherwise.
 	usage      bool
@@ -84,7 +94,6 @@ func (r *productControlRun) productKey() string { return "journey-" + r.ops.tg.r
 // the journey account.
 func (r *productControlRun) publishCatalog(t *testing.T) {
 	tg := r.ops.tg
-	r.dir = t.TempDir()
 	file := filepath.Join(r.dir, "product.json")
 	tg.ok(t, time.Minute, "product", "init", "--operation", "customer-export", "--env", "default", "--file", file)
 	tg.ok(t, time.Minute, "product", "validate", "--file", file)
@@ -133,7 +142,7 @@ func (r *productControlRun) quoteAndStart(t *testing.T) {
 	if r.quote = str(quote, "quote"); r.quote == "" {
 		t.Fatalf("quote printed no quote hash: %s", compact(quote))
 	}
-	if price, _ := field(quote, "next_start_price_millicents").(float64); int64(price) != productControlPrice {
+	if price := num(quote, "next_start_price_millicents"); int64(price) != productControlPrice {
 		t.Fatalf("quoted price = %v; want %d millicents", field(quote, "next_start_price_millicents"), productControlPrice)
 	}
 	writeFile(t, r.dir, "input.json", `{"count":3}`)
@@ -167,7 +176,7 @@ func (r *productControlRun) ownerReview(t *testing.T) {
 		return tg.ok(t, time.Minute, "product", "usage", "--app", r.ops.slug, "--tenant", r.tenantID, "--json").stdout
 	})
 	review := object(t, tg.ok(t, time.Minute, "product", "statements", "review", "--app", r.ops.slug, "--tenant", r.tenantID, "--json").stdout)
-	if amount, _ := field(review, "amount_millicents").(float64); int64(amount) != productControlPrice {
+	if amount := num(review, "amount_millicents"); int64(amount) != productControlPrice {
 		t.Fatalf("review amount = %v; want %d: %s", field(review, "amount_millicents"), productControlPrice, compact(review))
 	}
 	hash := str(review, "review_hash")
@@ -186,6 +195,18 @@ func (r *productControlRun) explainRun(t *testing.T) {
 	out := tg.ok(t, time.Minute, "product", "explain", r.operationID, "--app", r.ops.slug, "--json").stdout
 	if !strings.Contains(string(out), strconv.Itoa(productControlPrice)) {
 		t.Fatalf("explain does not show the run's price %d: %s", productControlPrice, tail(string(out), 1500))
+	}
+}
+
+// ownerListsCustomerKeys reads the customer's API keys (ADR-20261216185411)
+// as the owner. The journey customer signs in with a platform-tenant token,
+// not Application Auth, so it has no keys: the list is empty, and that the
+// owner can read it is what is checked.
+func (r *productControlRun) ownerListsCustomerKeys(t *testing.T) {
+	out := object(t, r.ops.tg.ok(t, time.Minute, "product", "customers", "keys", "--app", r.ops.slug, "--tenant", r.tenantID, "--json").stdout)
+	keys, ok := out["keys"].([]any)
+	if !ok || len(keys) != 0 {
+		t.Fatalf("customer keys: want an empty list, got %v", out)
 	}
 }
 
@@ -296,7 +317,7 @@ func (r *productControlRun) usageQuoteAndStart(t *testing.T) {
 	quote := object(t, r.asCustomer(t, "product", "quote", "--app", r.ops.slug, "--feature", "export", "--max-units", "10", "--json").stdout)
 	hash := str(quote, "quote")
 	want := productControlPrice + productUsagePrice*(10-productUsageIncluded)
-	if charge, _ := field(quote, "max_charge_millicents").(float64); hash == "" || int64(charge) != int64(want) || str(quote, "unit") != "row" {
+	if charge := num(quote, "max_charge_millicents"); hash == "" || int64(charge) != int64(want) || str(quote, "unit") != "row" {
 		t.Fatalf("usage quote = %s; want unit row and max_charge_millicents %d", compact(quote), want)
 	}
 	tg := r.ops.tg

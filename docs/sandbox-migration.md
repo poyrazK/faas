@@ -9,8 +9,8 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | What you run today | On Gregale | Status |
 |---|---|---|
 | Coding agents: clone, install, edit, test, open a PR | Agent runs, or sandbox sessions | Available at launch |
-| A tool sandbox for a harness running elsewhere (OpenAI Agents SDK) | Sandbox sessions and `@gregale/agents-sandbox` | Available at launch |
-| A LangChain Deep Agents (LangGraph) or Mastra agent's sandbox | `langchain-gregale` (a Deep Agents backend) and `@gregale/mastra-sandbox` (a Mastra workspace sandbox) | Available at launch |
+| A tool sandbox for a harness running elsewhere (OpenAI Agents SDK) | Sandbox sessions and `@gregale/agents-sandbox` (TypeScript) or `openai-agents-gregale` (Python) | Available at launch |
+| A LangChain Deep Agents (LangGraph) or Mastra agent's sandbox | `langchain-gregale` and `@gregale/deepagents-sandbox` (Deep Agents backends for Python and TypeScript) and `@gregale/mastra-sandbox` (a Mastra workspace sandbox) | Available at launch |
 | Code written against the E2B SDK | E2B-compatible clients: `@gregale/sandbox-e2b` (TypeScript) and `gregale-sandbox-e2b` (Python) | Available at launch |
 | OS package installs at run time (`apk`, `apt`, `sudo`) | Root inside the guest, in `registries` network mode | Available at launch |
 | Dev servers and previews | Exposed ports with preview URLs, private behind a token by default | Available at launch |
@@ -89,6 +89,19 @@ const result = await run(agent, input, { sandbox: { client: new GregaleSandboxCl
 
 The model call stays in your process. `file`, `dir`, `local_file`, `local_dir` and `git_repo` manifest entries are supported; mounts are not yet.
 
+In Python, use `GregaleSandboxClient` from `openai-agents-gregale` in the run's `SandboxRunConfig`:
+
+```python
+from agents.run import RunConfig
+from agents.sandbox import SandboxRunConfig
+from openai_agents_gregale import GregaleSandboxClient, GregaleSandboxClientOptions
+
+run_config = RunConfig(sandbox=SandboxRunConfig(client=GregaleSandboxClient(), options=GregaleSandboxClientOptions(network="registries")))
+result = await Runner.run(agent, input, run_config=run_config)
+```
+
+It takes the place of `E2BSandboxClient` and `E2BSandboxClientOptions`. Mounts and manifest users are not supported yet.
+
 ## Move a Deep Agents or Mastra agent
 
 Deep Agents (LangChain's agent harness on LangGraph) takes a sandbox backend. Pass `GregaleSandbox` from `langchain-gregale`, wrapping a session from the Python client:
@@ -103,6 +116,18 @@ agent = create_deep_agent(backend=GregaleSandbox(sandbox=Sandbox.create("ubuntu"
 
 The agent's shell commands and file tools (`ls`, `read_file`, `write_file`, `edit_file`, `glob`, `grep`) run in the session. A command's default timeout is 300 seconds, the Hobby plan's cap; pass `timeout=` for longer on Pro or Scale.
 
+In TypeScript, the `deepagents` package takes the same backend from `@gregale/deepagents-sandbox`:
+
+```ts
+import { createDeepAgent } from 'deepagents';
+import { Sandbox } from '@gregale/sandbox-e2b';
+import { GregaleSandbox } from '@gregale/deepagents-sandbox';
+
+const agent = createDeepAgent({ backend: new GregaleSandbox({ sandbox: await Sandbox.create('ubuntu') }) });
+```
+
+Pass `timeout` (seconds) to the constructor for a longer default on Pro or Scale.
+
 Mastra takes a workspace sandbox. Pass `GregaleSandbox` from `@gregale/mastra-sandbox` in place of `E2BSandbox`:
 
 ```ts
@@ -110,11 +135,12 @@ import { Agent } from '@mastra/core/agent';
 import { Workspace } from '@mastra/core/workspace';
 import { GregaleSandbox } from '@gregale/mastra-sandbox';
 
-const workspace = new Workspace({ sandbox: new GregaleSandbox({ sandboxOptions: { network: 'registries' } }) });
+const sandbox = new GregaleSandbox({ sandboxOptions: { network: 'registries' } });
+const workspace = new Workspace({ sandbox, filesystem: sandbox.filesystem });
 const agent = new Agent({ name: 'coder', instructions: '…', model, workspace });
 ```
 
-The agent gets Mastra's execute-command tool. Preview URLs come from `networking.getPortUrl`. Mastra's background-process, filesystem and computer-use tools are not available on Gregale yet; use `sandbox.instance`, the `@gregale/sandbox-e2b` session, for those.
+The agent gets Mastra's execute-command, background-process and file tools; with `template: 'desktop'` (Pro and Scale) it also gets the computer-use tools. Preview URLs come from `networking.getPortUrl`. A background process ends at the plan's command time cap like any Gregale command; set `processTimeoutMs` up to that cap for dev servers. `sandbox.instance` is the `@gregale/sandbox-e2b` session for the rest (the browser, checkpoints, forks).
 
 ## Batch create
 
@@ -166,16 +192,18 @@ POST /v1/sandboxes
 
 ## See what a session uses
 
-`GET /v1/sandboxes/{id}/usage` (`sandboxes:read`) shows the memory a session's VM measured so far, added up across pauses and resumes. It also shows what that would cost at the overage rate:
+`GET /v1/sandboxes/{id}/usage` (`sandboxes:read`) shows the memory a session's VM measured so far, added up across pauses and resumes, and what it costs:
 
 ```json
 {"sandbox_id": "…", "running_seconds": 5400, "paused_seconds": 3600, "frozen_seconds": 2400,
  "gb_hours": 3, "peak_memory_mb": 2100, "final": true, "updated_at": "2026-12-14T16:00:00Z",
+ "charge": {"amount_millicents": 0, "rate_millicents_per_gb_hour": 5000, "basis": "included", "billed": false},
  "estimate": {"amount_millicents": 15000, "rate_millicents_per_gb_hour": 5000, "basis": "overage_rate", "billed": false}}
 ```
 
 - **What a GB-hour measures.** `gb_hours` counts the session's private memory (GiB held for an hour) while it runs. Paused and frozen time count nothing.
-- **The estimate is not a charge.** It prices `gb_hours` at $0.05 per GB-hour (`OverageMillicentsPerGBHour`), in integer millicents (100,000 per dollar). Sandbox sessions are not billed yet, so `billed` is `false`. An agent key's monthly budget is charged the same amount for the sessions the key starts.
+- **The charge.** Running time draws on your plan's included GB-hours first ([plans](plans.md#sandbox-running-time)). `basis` is `included` while the month's allowance covers the session, with `amount_millicents` 0, and `overage` once part of it is past the allowance; that part costs $0.05 per GB-hour, in integer millicents (100,000 per dollar). The session is priced as the month's newest use. `billed` is `false` until sandbox billing goes live: until then the charge is what the session would cost.
+- **The estimate is deprecated.** `estimate` prices all of `gb_hours` at the overage rate and is never billed; it goes away after one release. An agent key's monthly budget is charged that amount for the sessions the key starts.
 - **How current it is.** The figures lag a running session by up to a minute. A session that has not reported yet reads as zeros, with no `updated_at`. `final` is `true` once the session has ended and its last report is in.
 - **CLI.** `gregale sandbox session usage <id>` prints the same figures.
 
@@ -323,7 +351,7 @@ event_triggers:
 Each event carries the sandbox ID and the session's labels (from `--label`
 or the SDK's `metadata`), so a receiver can route on them. Keep secrets out of
 labels. Events never carry logs, commands, or messages. See
-[account webhooks](account-release-webhooks.md#sandbox-events) for every type
+[account webhooks](account-webhooks-preview-events.md#sandbox-events) for every type
 and field.
 
 ## Keep API keys out of the sandbox
@@ -374,7 +402,7 @@ The API is `PATCH /v1/sandboxes/{id}/network` with `network` (`allow`, `deny`), 
 - **Older sessions.** A session running on a node from before this feature answers 409 `sandbox_network_update_unsupported` and nothing changes.
 - **Adding credentials.** A running session that started without the egress gateway that brokers credentials answers 409 `sandbox_network_update_unsupported` to a change that gives it credentials. Pause it, change its credentials, then resume it, or start a new session with them.
 - **Starting sessions and concurrent changes.** While a session's VM is starting or resuming, and when another change lands first, the call answers 409 `conflict` and nothing changes; retry once the session is ready, or after reading it again.
-- **History.** `GET /v1/sandboxes/{id}/egress` shows `revision` and `applied_revision`. Each change is audited as `sandbox.network.updated`, with credential names and hosts but never values.
+- **History.** `GET /v1/sandboxes/{id}/egress` shows `revision`, `applied_revision` and `ipv6`, whether the running VM has IPv6 egress. Each change is audited as `sandbox.network.updated`, with credential names and hosts but never values.
 
 ## Reach your own hosts and ports
 
@@ -399,7 +427,7 @@ gregale sandbox session network update $SANDBOX_ID \
 - **Bounds.** When the account's egress policy has an allow list, a rule with a port or a range must fall under an account rule with the same port.
 - **Not with a proxy.** A session that leaves through an egress proxy refuses rules with a port or a range: that traffic would leave beside the proxy.
 - **Free plan.** Domain rules on ports 80 and 443 only; other rules answer 403 `agent_limit` naming `SandboxEgressAddressRules`.
-- **IPv6.** Sessions reach IPv4 only for now, so IPv6 ranges are refused.
+- **IPv6.** Public IPv6 ranges are taken where Gregale has turned IPv6 on; elsewhere they are refused. A running session reaches IPv6 only when its node gives it IPv6 egress: `GET /v1/sandboxes/{id}/egress` says so in `ipv6`.
 
 The account's egress policy holds the same rule forms. Web sessions started afterwards take it, and their own rules must stay inside its allow list:
 

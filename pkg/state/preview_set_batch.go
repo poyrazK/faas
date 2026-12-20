@@ -174,6 +174,17 @@ func (s *PgStore) ReopenPRPreview(ctx context.Context, appID string, expiresAt t
 	if err != nil {
 		return App{}, err
 	}
+	app, err = reopenPRPreviewTx(ctx, tx, app, expiresAt, limits)
+	if err != nil {
+		return App{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return App{}, fmt.Errorf("state: commit preview reopen: %w", err)
+	}
+	return app, nil
+}
+
+func reopenPRPreviewTx(ctx context.Context, tx pgx.Tx, app App, expiresAt time.Time, limits api.Limits) (App, error) {
 	if !reopenablePRPreview(app) {
 		return App{}, ErrNotFound
 	}
@@ -184,13 +195,10 @@ func (s *PgStore) ReopenPRPreview(ctx context.Context, appID string, expiresAt t
 			return App{}, err
 		}
 	}
-	app, err = scanApp(tx.QueryRow(ctx, `update apps set preview_pr_state = $2, preview_expires_at = $3
-		where id = $1 returning `+appsSelectColumns, appID, PreviewPrStateOpen, expiresAt))
+	app, err := scanApp(tx.QueryRow(ctx, `update apps set preview_pr_state = $2, preview_expires_at = $3
+		where id = $1 returning `+appsSelectColumns, app.ID, PreviewPrStateOpen, expiresAt))
 	if err != nil {
 		return App{}, fmt.Errorf("state: reopen preview: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return App{}, fmt.Errorf("state: commit preview reopen: %w", err)
 	}
 	return app, nil
 }
@@ -198,8 +206,16 @@ func (s *PgStore) ReopenPRPreview(ctx context.Context, appID string, expiresAt t
 func (m *MemStore) ReopenPRPreview(_ context.Context, appID string, expiresAt time.Time, limits api.Limits) (App, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	app, ok := m.apps[appID]
-	if !ok || !reopenablePRPreview(app) {
+	app, err := m.preparePRPreviewReopenLocked(m.apps[appID], expiresAt, limits)
+	if err != nil {
+		return App{}, err
+	}
+	m.apps[appID] = app
+	return app, nil
+}
+
+func (m *MemStore) preparePRPreviewReopenLocked(app App, expiresAt time.Time, limits api.Limits) (App, error) {
+	if !reopenablePRPreview(app) {
 		return App{}, ErrNotFound
 	}
 	if app.PreviewPrState != PreviewPrStateOpen {
@@ -211,7 +227,6 @@ func (m *MemStore) ReopenPRPreview(_ context.Context, appID string, expiresAt ti
 	}
 	app.PreviewPrState = PreviewPrStateOpen
 	app.PreviewExpiresAt = &expiresAt
-	m.apps[appID] = app
 	return app, nil
 }
 
@@ -311,6 +326,7 @@ func (s *PgStore) ReservePRPreviewSet(ctx context.Context, head PRPreviewHead, a
 					return nil, err
 				}
 			}
+			desired.PreviewPrivate = desired.PreviewPrivate || app.PreviewPrivate
 			if err := refreshPreviewGatesTx(ctx, tx, app.ID, desired); err != nil {
 				return nil, err
 			}
@@ -343,6 +359,10 @@ func (s *PgStore) ReservePRPreviewSet(ctx context.Context, head PRPreviewHead, a
 		values ($1, $2, $3, $4, $5, $6, nullif($7, ''))
 		on conflict (account_id, installation_id, repo_full_name, pr_number)
 		do update set commit_sha = excluded.commit_sha, root_app_id = excluded.root_app_id,
+		first_preview_repository_id = case when pr_preview_sets.root_app_id = excluded.root_app_id
+		  then pr_preview_sets.first_preview_repository_id end,
+		first_preview_check_path = case when pr_preview_sets.root_app_id = excluded.root_app_id
+		  then pr_preview_sets.first_preview_check_path end,
 		member_app_ids = excluded.member_app_ids, closed_at = null, setup_error = null,
 		configuration_preflight = case when pr_preview_sets.commit_sha = excluded.commit_sha
 		  and pr_preview_sets.root_app_id = excluded.root_app_id then pr_preview_sets.configuration_preflight end,
@@ -372,7 +392,10 @@ func refreshPreviewGatesTx(ctx context.Context, tx pgx.Tx, id string, desired Ap
 	if consumerAuth == "" {
 		consumerAuth = ConsumerAuthModeOptional
 	}
-	visibility := string(api.NormalizeAppVisibility(desired.Visibility))
+	visibility := api.NormalizeAppVisibility(desired.Visibility)
+	if desired.PreviewPrivate {
+		visibility = api.AppVisibilityInternal
+	}
 	declaredRoutes, err := json.Marshal(previewDeclaredRoutes(desired.DeclaredRoutes))
 	if err != nil {
 		return fmt.Errorf("state: encode PR preview declared routes: %w", err)
@@ -381,18 +404,19 @@ func refreshPreviewGatesTx(ctx context.Context, tx pgx.Tx, id string, desired Ap
 			update apps set require_authn = $2, public_auth_mode = $3, public_auth_basic = $4,
 			       public_auth_ip_allowlist = $5, consumer_auth_mode = $6, require_signed = $7,
 			       egress_allowlist = $8, visibility = $9, only_declared_routes = $10, declared_routes = $11::jsonb,
-			       websocket_enabled = $12, streaming_enabled = $13, platform_tenant_required = $14, security_policy = $15
+			       websocket_enabled = $12, streaming_enabled = $13, platform_tenant_required = $14, security_policy = $15,
+			       preview_private = $16
 			where id = $1
 			  and (require_authn, public_auth_mode, public_auth_basic, public_auth_ip_allowlist,
 			       consumer_auth_mode, require_signed, egress_allowlist, visibility, only_declared_routes, declared_routes,
-			       websocket_enabled, streaming_enabled, platform_tenant_required, security_policy)
-			      is distinct from ($2, $3, $4::bytea, $5::cidr[], $6, $7, $8::cidr[], $9, $10, $11::jsonb, $12, $13, $14, $15)
+			       websocket_enabled, streaming_enabled, platform_tenant_required, security_policy, preview_private)
+			      is distinct from ($2, $3, $4::bytea, $5::cidr[], $6, $7, $8::cidr[], $9, $10, $11::jsonb, $12, $13, $14, $15, $16)
 			returning id)
 		select pg_notify('app_changed', id::text) from changed`,
 		id, desired.RequireAuthn, publicAuthMode, desired.PublicAuthBasicSealed,
 		cidrPrefixesToArray(desired.PublicAuthIPAllowlist), string(consumerAuth), desired.RequireSigned,
-		cidrPrefixesToArray(desired.EgressAllowlist), visibility, desired.OnlyAllowDeclaredRoutes, string(declaredRoutes),
-		desired.WebSocketEnabled, desired.StreamingEnabled, desired.PlatformTenantRequired, string(previewSecurityPolicy(desired.SecurityPolicy)))
+		cidrPrefixesToArray(desired.EgressAllowlist), string(visibility), desired.OnlyAllowDeclaredRoutes, string(declaredRoutes),
+		desired.WebSocketEnabled, desired.StreamingEnabled, desired.PlatformTenantRequired, string(previewSecurityPolicy(desired.SecurityPolicy)), desired.PreviewPrivate)
 	if err != nil {
 		return fmt.Errorf("state: refresh PR preview gates: %w", err)
 	}
@@ -408,7 +432,11 @@ func copyPreviewGates(row, desired App) App {
 	row.ConsumerAuthMode = desired.ConsumerAuthMode
 	row.RequireSigned = desired.RequireSigned
 	row.EgressAllowlist = append([]netip.Prefix(nil), desired.EgressAllowlist...)
+	row.PreviewPrivate = row.PreviewPrivate || desired.PreviewPrivate
 	row.Visibility = desired.Visibility
+	if row.PreviewPrivate {
+		row.Visibility = api.AppVisibilityInternal
+	}
 	row.OnlyAllowDeclaredRoutes = desired.OnlyAllowDeclaredRoutes
 	row.DeclaredRoutes = previewDeclaredRoutes(desired.DeclaredRoutes)
 	row.WebSocketEnabled = desired.WebSocketEnabled
@@ -539,6 +567,9 @@ func (m *MemStore) FailPRPreviewSetup(ctx context.Context, head PRPreviewHead, r
 	}
 	recorded := set.CommitSHA
 	set.CommitSHA, set.SetupError = head.CommitSHA, boundedSetupError(reason)
+	if previous := m.previewSets[key]; previous.RootAppID == set.RootAppID {
+		set.firstGitPreview = previous.firstGitPreview
+	}
 	m.previewSets[key] = set
 	if recorded != head.CommitSHA {
 		return nil
@@ -778,6 +809,9 @@ func (m *MemStore) ReservePRPreviewSet(ctx context.Context, head PRPreviewHead, 
 	}
 	if previous.RootAppID == set.RootAppID && previous.CommitSHA == set.CommitSHA {
 		set.Configuration = previous.Configuration
+	}
+	if previous := m.previewSets[key]; previous.RootAppID == set.RootAppID {
+		set.firstGitPreview = previous.firstGitPreview
 	}
 	m.previewSets[key] = set
 	return reserved, nil

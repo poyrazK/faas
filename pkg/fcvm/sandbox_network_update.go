@@ -298,6 +298,18 @@ func (m *Manager) SandboxCredentialUpdates(instance string) bool {
 	return false
 }
 
+// SandboxIPv6 reports whether the sandbox session on instance was given
+// IPv6 egress: its namespace has an IPv6 route out and nothing revoked it
+// (ADR-20261213134629 §7). A cold-booted guest confirms its link from the
+// console after it is published (§8), so the booted frame cannot wait for
+// that confirmation.
+func (m *Manager) SandboxIPv6(instance string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst := m.live[instance]
+	return inst != nil && inst.Net.IPv6 && !inst.ipv6Revoked
+}
+
 // UpdateSandboxNetwork applies u to the running sandbox session on
 // instance. Any error leaves the VM in an unknown state between the old
 // policy and the new one, so the caller ends the session (fails closed),
@@ -403,8 +415,24 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 	// reconnects at once must not reach the old one, which still swaps in
 	// the old values.
 	if credsChanged && registered {
+		if broker != nil {
+			// The record stops saying adoptable before the gateway holds the
+			// broker: a successor after a crash in between would register
+			// the session without it.
+			m.mu.Lock()
+			inst.agentEgressSecretHeld = true
+			m.mu.Unlock()
+			if err := m.recordSandboxNetworkUpdate(instance, inst); err != nil {
+				return err
+			}
+		}
 		if err := m.registerAgentEgress(ctx, addr, instance, reg.accountID, reg.sandboxID, reg.upstream, broker); err != nil {
 			return fmt.Errorf("%w: register the new broker: %w", ErrCredentialBrokerUnsupported, err)
+		}
+		if broker == nil {
+			m.mu.Lock()
+			inst.agentEgressSecretHeld = false
+			m.mu.Unlock()
 		}
 	}
 
