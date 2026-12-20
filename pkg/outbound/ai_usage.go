@@ -79,6 +79,8 @@ const (
 // AIUsageRecord is one settled AI call. Caller is the verified app ID, or
 // AIUsageCallerRuns for a stateless Run.
 type AIUsageRecord struct {
+	rollout       *rolloutCharge
+	task          *taskCall
 	IntegrationID string
 	Caller        string
 	Outcome       AIUsageOutcome

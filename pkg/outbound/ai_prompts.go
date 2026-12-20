@@ -85,6 +85,9 @@ func (h *Handler) servePrompt(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if rc, yes := r.Context().Value(rolloutKey{}).(*rolloutCall); yes && !h.pinnedRoute(w, r, &call, rc.dispatch) {
+		return
+	}
 	h.Metrics.ObserveAIPromptCall(call.pick)
 	w.Header().Set(api.OutboundAIPromptVersionHeader, strconv.Itoa(call.version.Version))
 	attempt := r.Clone(withPromptCall(r.Context(), promptCall{promptID: call.prompt.ID, version: call.version.Version}))
