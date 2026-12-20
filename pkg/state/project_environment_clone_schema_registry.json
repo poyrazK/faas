@@ -12325,6 +12325,19 @@
     "kind": "operational"
   },
   {
+    "table": "managed_postgres_history_limit_notices",
+    "columns": [
+      "included_byte_seconds",
+      "limit_byte_seconds",
+      "mail_intent_id",
+      "period_start",
+      "reached_at",
+      "subject_id",
+      "used_byte_seconds"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "managed_postgres_live_keys",
     "columns": [
       "account_id",
