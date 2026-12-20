@@ -1,6 +1,6 @@
 import pytest
 
-from faas_sdk.preview.models import ObsRuntimeBuilds, ObsRuntimeCommandCronHealth
+from gregale.preview.models import ObsRuntimeBuilds, ObsRuntimeCommandCronHealth
 
 
 CLASSES = ("due", "overlap_due", "replacement_wait", "deployment_missing", "exclusive_due",

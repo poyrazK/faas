@@ -27,6 +27,24 @@ func (c *Client) UpdateSandbox(ctx context.Context, id string, req UpdateSandbox
 	return out, c.do(ctx, http.MethodPatch, "/v1/sandboxes/"+url.PathEscape(id), req, &out)
 }
 
+// SandboxUsage reads a session's measured usage and its unbilled estimate
+// (ADR-20261214155209 §1).
+func (c *Client) SandboxUsage(ctx context.Context, id string) (SandboxUsage, error) {
+	var out SandboxUsage
+	return out, c.do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(id)+"/usage", nil, &out)
+}
+
+// SandboxStats reads a running session's live CPU, memory, network and disk
+// with its session token (ADR-20261214155209 §2).
+func (c *Client) SandboxStats(ctx context.Context, id, token string) (SandboxStats, error) {
+	var out SandboxStats
+	raw, err := c.SandboxData(ctx, id, token, http.MethodGet, "/stats", nil, nil)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(raw, &out)
+}
+
 // ExposeSandboxPort gives a guest port a preview URL; a private port's
 // answer carries its preview token.
 func (c *Client) ExposeSandboxPort(ctx context.Context, id string, req ExposeSandboxPortRequest) (SandboxPort, error) {
@@ -40,6 +58,13 @@ func (c *Client) ListSandboxPorts(ctx context.Context, id string) (SandboxPortLi
 	return out, c.do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(id)+"/ports", nil, &out)
 }
 
+// GetSandboxPort reads one exposed port; a private port's answer carries a
+// fresh preview token.
+func (c *Client) GetSandboxPort(ctx context.Context, id string, port int) (SandboxPort, error) {
+	var out SandboxPort
+	return out, c.do(ctx, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(id)+"/ports/"+strconv.Itoa(port), nil, &out)
+}
+
 // CloseSandboxPort stops a port's preview URL answering.
 func (c *Client) CloseSandboxPort(ctx context.Context, id string, port int) error {
 	return c.do(ctx, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(id)+"/ports/"+strconv.Itoa(port), nil, nil)
@@ -47,14 +72,16 @@ func (c *Client) CloseSandboxPort(ctx context.Context, id string, port int) erro
 
 // SandboxForegroundExecResult answers a foreground sandbox command.
 type SandboxForegroundExecResult struct {
-	Stdout          string  `json:"stdout"`
-	Stderr          string  `json:"stderr"`
-	ExitCode        int     `json:"exit_code"`
-	Signal          int     `json:"signal,omitempty"`
-	TimedOut        bool    `json:"timed_out,omitempty"`
-	Killed          bool    `json:"killed,omitempty"`
-	OutputTruncated bool    `json:"output_truncated,omitempty"`
-	WallTimeSeconds float64 `json:"wall_time_s"`
+	SandboxCommandTermination
+	Stdout          string               `json:"stdout"`
+	Stderr          string               `json:"stderr"`
+	ExitCode        int                  `json:"exit_code"`
+	Signal          int                  `json:"signal,omitempty"`
+	TimedOut        bool                 `json:"timed_out,omitempty"`
+	Killed          bool                 `json:"killed,omitempty"`
+	OutputTruncated bool                 `json:"output_truncated,omitempty"`
+	WallTimeSeconds float64              `json:"wall_time_s"`
+	Usage           *SandboxCommandUsage `json:"usage,omitempty"`
 }
 
 // SandboxData makes one JSON data-plane call on a session with its session

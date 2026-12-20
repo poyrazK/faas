@@ -170,7 +170,35 @@ func UnitImaged() daemonunit.Unit {
 		PrivateTmp:            daemonunit.BoolPtr(true),
 		ProtectKernelTunables: true,
 		ProtectKernelModules:  true,
+		ProtectKernelLogs:     true,
+		SystemCallLog:         syscallLogOutsideServiceSet(),
 		ProtectControlGroups:  true,
+		// Two directives of the standard set are left out on purpose:
+		//
+		//   - RestrictSUIDSGID: staging a runtime base restores the setuid
+		//     bit on files the base image ships that way
+		//     (pkg/rootfs/base_setuid.go). The directive would fail every
+		//     base build.
+		//   - PrivateDevices: it replaces /dev with a private mount, and
+		//     imaged reads the overlay vmmd mounts for it under
+		//     /dev/shm/faas-base-staging. Whether that mount still reaches
+		//     a private /dev has not been tested on a host.
+		//
+		// ProtectClock still closes the device policy (it implies
+		// DeviceAllow=char-rtc), so imaged cannot open a host disk even
+		// with CAP_DAC_OVERRIDE. Its helpers (mkfs.ext4, debugfs, e2fsck,
+		// grype, syft, cosign) work on regular files only.
+		SystemCallArchitectures: "native",
+		LockPersonality:         true,
+		RestrictNamespaces:      true,
+		RestrictRealtime:        true,
+		// AF_NETLINK stays allowed for the third-party scanners: a failed
+		// Grype run writes the fail-closed sidecar and vmmd then refuses
+		// to boot the artifact.
+		RestrictAddressFamilies: []string{"AF_UNIX", "AF_INET", "AF_INET6", "AF_NETLINK"},
+		ProtectHostname:         true,
+		ProtectClock:            true,
+		ProtectProc:             "invisible",
 
 		ReadOnlyPaths: []string{"/etc/faas"},
 		ReadWritePaths: []string{

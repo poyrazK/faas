@@ -36,15 +36,18 @@ The consumer domain lives on the control plane only: secretd holds
 `/etc/faas/secrets/domains/consumer.age` (0400, systemd credential), apid
 holds `consumer.age.pub`. No compute node gets it.
 
-Create and stage once per environment:
+Create and stage once per environment. With the key escrow
+(`SEAL_DOMAIN_KEY_SOURCE=escrow`): Actions → Seal-domain key escrow, mode
+`init`, domain `consumer`, then set `SEAL_DOMAIN_CONSUMER_AGE_RECIPIENT` to
+the printed recipient (see [seal-domain-key-escrow](seal-domain-key-escrow.md),
+step 4). An environment that still uses GitHub secrets generates the pair
+locally and stores both `SEAL_DOMAIN_CONSUMER_AGE_KEY` and the recipient:
 
 ```
 gregalectl seal-domain init --domain consumer --dir ~/gregale-seal/<environment>   # consumer.age + consumer.age.pub
 ```
 
-Store `SEAL_DOMAIN_CONSUMER_AGE_RECIPIENT` (and the identity in the key escrow,
-or `SEAL_DOMAIN_CONSUMER_AGE_KEY` while the environment still uses GitHub
-secrets; see [seal-domain-key-escrow](seal-domain-key-escrow.md)). CD's
+Then roll out the control plane. CD's
 `scripts/ci/seal_domain_vars.sh` stages both on control-plane hosts; the
 `seal_domains` role installs them and apid's drop-in
 (`FAAS_SEAL_DOMAIN_CONSUMER_RECIPIENT_PATH`), and `secretd_service` adds
@@ -58,9 +61,21 @@ needing a credential fail closed (503). Values already stored stay sealed.
 one as `consumer.age`, and update `SEAL_DOMAIN_CONSUMER_AGE_RECIPIENT`. CD
 stages both; secretd loads the previous one beside the new
 (`faas_seal_domain_consumer_previous`) and opens values sealed to either, and
-apid seals new values to the new recipient. There is no re-seal pass for
-consumer values yet, so keep the previous identity staged until every value
-sealed to it was replaced or deleted (`consumer_credentials.key_id`).
+apid seals new values to the new recipient. Once every secretd reports
+`faas_seal_domain_loaded{domain="consumer"} 1` after that converge, re-seal
+the stored values on a control-plane node that holds both identities:
+
+```
+gregalectl seal-domain verify --domain consumer --publish
+gregalectl seal-domain migrate --domain consumer --readers-verified
+gregalectl seal-domain migrate --domain consumer --check   # fails while consumer.age.previous still opens a value
+```
+
+The pass compares each envelope before it writes, so a value a consumer
+replaces meanwhile wins and is counted as changed; run it again until the
+check passes, then remove `consumer.age.previous` from the escrow and
+converge. A value counted as failed opens with neither identity: its
+consumer must set it again.
 
 ## Symptoms
 

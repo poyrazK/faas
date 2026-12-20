@@ -109,8 +109,13 @@ func writeActivity(w http.ResponseWriter, r *http.Request, store state.Store, ke
 		api.WriteProblem(w, p)
 		return
 	}
+	run, p := activityRun(r)
+	if p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
 	since := time.Now().Add(-api.AgentActivityRetention)
-	rows, err := activity.ListAgentActivity(r.Context(), keyID, since, cursor, limit+1)
+	rows, err := activity.ListAgentActivity(r.Context(), keyID, since, cursor, limit+1, run)
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not load the agent's activity"))
 		return
@@ -125,9 +130,37 @@ func writeActivity(w http.ResponseWriter, r *http.Request, store state.Store, ke
 		out.Activity = append(out.Activity, api.AgentActivityEntry{
 			ID: row.ID, Method: row.Method, Path: row.Path, Status: row.Status,
 			ApprovalID: row.ApprovalID, Reason: row.Reason, CreatedAt: row.CreatedAt.UTC().Format(time.RFC3339),
+			Run: activityRunEntry(row.Run),
 		})
 	}
 	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// activityRun reads ?run, a GitHub Actions run ID (ADR-20261211105719
+// amendment 2); 0 when absent.
+func activityRun(r *http.Request) (int64, *api.Problem) {
+	raw := r.URL.Query().Get("run")
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 1 {
+		return 0, api.NewProblem(http.StatusBadRequest, api.CodeBadRequest, "Invalid run",
+			"run must be a GitHub Actions run ID, the number in the run's URL")
+	}
+	return n, nil
+}
+
+// activityRunEntry is the run an entry names, with its link; nil for none.
+func activityRunEntry(run *state.AgentRunIdentity) *api.AgentActivityRun {
+	if run == nil {
+		return nil
+	}
+	return &api.AgentActivityRun{
+		Repository: run.Repository, WorkflowRef: run.WorkflowRef, Ref: run.Ref, SHA: run.SHA,
+		RunID: run.RunID, RunAttempt: run.RunAttempt,
+		URL: api.GitHubActionsRunURL(run.Repository, run.RunID, run.RunAttempt),
+	}
 }
 
 // activityPage reads ?limit and the ?before cursor.

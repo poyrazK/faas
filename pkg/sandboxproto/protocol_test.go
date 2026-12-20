@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
@@ -28,6 +29,10 @@ func TestRequestValidate(t *testing.T) {
 		{Op: sandboxproto.OpExecOutput, Handle: "c0123456789abcdef"},
 		{Op: sandboxproto.OpExecKill, Handle: "c0123456789abcdef", Signal: "TERM"},
 		{Op: sandboxproto.OpFileRead, Path: "/workspace/a.txt"},
+		{Op: sandboxproto.OpFileRange, Path: "log", Offset: 1 << 33, MaxBytes: 65536},
+		{Op: sandboxproto.OpFileRange, Path: "log", Tail: true, MaxBytes: 1},
+		{Op: sandboxproto.OpFileSearch, Search: &api.SandboxFileSearchRequest{NameGlob: "*.go"}},
+		{Op: sandboxproto.OpFileSearch, Search: &api.SandboxFileSearchRequest{Text: "a.b", IgnoreCase: true, Limit: 100, MaxDepth: 16}},
 		{Op: sandboxproto.OpFileWrite, Path: "a.txt", Mode: 0o600},
 		{Op: sandboxproto.OpFileList, Path: ".", Depth: 3},
 		{Op: sandboxproto.OpFileRename, Path: "a", To: "b"},
@@ -57,6 +62,22 @@ func TestRequestValidate(t *testing.T) {
 	noTimeout.TimeoutMillis = 0
 	for name, r := range map[string]sandboxproto.Request{
 		"an unknown op":           {Op: "shell"},
+		"missing search":          {Op: sandboxproto.OpFileSearch},
+		"two search paths":        {Op: sandboxproto.OpFileSearch, Path: "src", Search: &api.SandboxFileSearchRequest{Text: "a"}},
+		"search on wrong op":      {Op: sandboxproto.OpFileList, Search: &api.SandboxFileSearchRequest{Text: "x"}},
+		"empty search":            {Op: sandboxproto.OpFileSearch, Search: &api.SandboxFileSearchRequest{}},
+		"search over limit":       {Op: sandboxproto.OpFileSearch, Search: &api.SandboxFileSearchRequest{Text: "find", Limit: 101}},
+		"search too deep":         {Op: sandboxproto.OpFileSearch, Search: &api.SandboxFileSearchRequest{NameGlob: "*", MaxDepth: 17}},
+		"invalid glob":            {Op: sandboxproto.OpFileSearch, Search: &api.SandboxFileSearchRequest{NameGlob: "["}},
+		"invalid search path":     {Op: sandboxproto.OpFileSearch, Search: &api.SandboxFileSearchRequest{Text: "a", Path: "a\x00b"}},
+		"multiline query":         {Op: sandboxproto.OpFileSearch, Search: &api.SandboxFileSearchRequest{Text: "foo\nbar"}},
+		"query too long":          {Op: sandboxproto.OpFileSearch, Search: &api.SandboxFileSearchRequest{Text: strings.Repeat("a", 129)}},
+		"range without a path":    {Op: sandboxproto.OpFileRange, MaxBytes: 1},
+		"range without a limit":   {Op: sandboxproto.OpFileRange, Path: "a"},
+		"range over limit":        {Op: sandboxproto.OpFileRange, Path: "a", MaxBytes: 65537},
+		"negative file offset":    {Op: sandboxproto.OpFileRange, Path: "a", Offset: -1, MaxBytes: 1},
+		"two range anchors":       {Op: sandboxproto.OpFileRange, Path: "a", Offset: 2, Tail: true, MaxBytes: 1},
+		"offset on whole file":    {Op: sandboxproto.OpFileRead, Path: "a", Offset: 1},
 		"no argv":                 exec(),
 		"an empty command":        exec(""),
 		"NUL in argv":             exec("sh", "a\x00b"),

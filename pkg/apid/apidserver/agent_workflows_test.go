@@ -99,3 +99,63 @@ func TestExtendedMCPBrowserCodesKeepScopeHashBinding(t *testing.T) {
 		t.Fatal("legacy consent silently gained scopes")
 	}
 }
+
+// ADR-20261208082038 amendment 2: sandboxes:write is bit 8, so its codes use
+// the three-digit MC3 form, bound to their scopes like the shorter forms.
+func TestSandboxMCPBrowserCodesUseThreeDigitScopes(t *testing.T) {
+	code, hash, err := apidserver.MintMCPAuthCodeForTest(api.CliAuthCodeRequest{Purpose: api.CliAuthPurposeMCP, Scopes: []string{api.ScopeUsageRead, api.ScopeSandboxesWrite}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(code, "MC3120-") {
+		t.Fatalf("prefix: %s", code[:7])
+	}
+	normalized, ok := apidserver.NormalizeCliAuthCodeForTest(code)
+	if !ok || !bytes.Equal(hash, normalized) {
+		t.Fatal("MC3 code does not normalize to its minted hash")
+	}
+	if other, ok := apidserver.NormalizeCliAuthCodeForTest(strings.Replace(code, "MC3120-", "MC3121-", 1)); !ok || bytes.Equal(hash, other) {
+		t.Fatal("scope alteration did not change the code binding")
+	}
+	got := apidserver.MCPCodeScopesForTest(code)
+	if !slices.Equal(got, []string{api.ScopeAppsRead, api.ScopeUsageRead, api.ScopeSandboxesWrite}) {
+		t.Fatalf("scopes = %v", got)
+	}
+	// Beyond the known bits, and a three-digit code with no bit 8, are not codes.
+	for _, bad := range []string{"MC3E00-", "MC30FF-"} {
+		if _, ok := apidserver.NormalizeCliAuthCodeForTest(bad + strings.Repeat("ab", 32)); ok {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+}
+
+func TestLogsOnlyCredentialMintAndHandshake(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	app := apidserver.MustSeedApp(t, e, "support-app")
+	created := e.Do(t, http.MethodPost, "/v1/apps/support-app/deploy-tokens", api.CreateDeployTokenRequest{Agent: true, Scopes: []string{api.ScopeLogsRead}}, nil)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("mint status=%d", created.Code)
+	}
+	var token api.DeployTokenResponse
+	if err := json.Unmarshal(created.Body.Bytes(), &token); err != nil || !api.IsAppLogsOnlyScope(token.Scopes) || !api.ValidDeployTokenFormat(token.Plaintext) {
+		t.Fatalf("mint did not produce an app-bound and solely scoped credential: %v", err)
+	}
+	read := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Authorization", "Bearer "+token.Plaintext)
+		out := httptest.NewRecorder()
+		(*e.H()).ServeHTTP(out, r)
+		return out
+	}
+	result := read("/v1/account")
+	var account api.AccountResponse
+	if err := json.Unmarshal(result.Body.Bytes(), &account); result.Code != http.StatusOK || err != nil ||
+		account.KeyApp == nil || account.KeyApp.ID != app || account.KeyApp.Slug != "support-app" ||
+		!api.IsAppLogsOnlyScope(account.KeyScopes) || account.Email != "" || account.Plan != "" {
+		t.Fatalf("handshake returned a missing or expanded principal: status=%d err=%v", result.Code, err)
+	}
+	if w := read("/v1/apps/support-app"); w.Code != http.StatusForbidden {
+		t.Fatalf("logs-only holder cannot read app metadata: status=%d", w.Code)
+	}
+}

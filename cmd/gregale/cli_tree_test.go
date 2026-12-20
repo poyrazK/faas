@@ -30,8 +30,10 @@ var cliTreeVerbs = []string{
 	"unprotect", "qualify", "reconcile", "reconnect", "refresh", "rehearse", "reopen", "require",
 	"resize", "resync", "retire", "revoke", "review", "scan", "split", "start", "stop", "subscribe",
 	"unsubscribe", "suggest", "suspend", "test", "track", "use", "validate", "override", "advise",
-	"reset", "pull", "push", "signal", "generate", "void", "draft", "handoff", "end",
+	"reset", "pull", "push", "signal", "generate", "extract", "void", "draft", "handoff", "end",
 	"open", "fail", "move", "repair", "rebuild", "follow", "checkout", "request",
+	// `mcp server credentials declare` declares a credential consumers supply.
+	"declare",
 	// `bucket sign` mints a signed URL (ADR-20261106114500).
 	"sign",
 	// `org convert` turns an organization into its owner's personal account
@@ -55,16 +57,19 @@ var cliTreeVerbs = []string{
 
 // A path may end with a noun it lists or shows (`app instances`).
 var cliTreeReadNouns = []string{
+	// `mcp connection limits` and `mcp server uptime` (ADR-20261213183141,
+	// ADR-20261209184217) show an agent's limits and a sold server's uptime.
+	"limits", "uptime",
 	"instances", "requests", "tools", "prompts", "resources", "plan", "invoices", "spend-cap", "budget",
 	"streaming-cap", "wake-timeline", "trace", "runtime", "chaos", "items", "history", "health",
 	"policy", "actions", "activity", "alerts", "artifacts", "attempts", "backlog", "bundle",
 	"capabilities", "captures", "catalog", "channels", "codeowners", "completeness", "connections",
-	"controls", "costs", "coverage", "credits", "daily", "declarations", "deliveries",
+	"controls", "costs", "coverage", "credits", "customers", "daily", "declarations", "deliveries",
 	"dependencies", "deployments", "diagnostics", "events", "evidence", "feedback", "forecast",
-	"guardrails", "impact", "inbox", "incidents", "insights", "issues", "keys", "links", "me", "metrics",
+	"guardrails", "impact", "inbox", "incidents", "insights", "issues", "keys", "limits", "links", "me", "metrics", "network",
 	"occurrences", "outcomes", "overview", "parts", "pending", "policies", "prices", "priority",
 	"profiles", "progress", "provenance", "readiness", "receipt", "records", "releases", "report",
-	"results", "retention", "routes", "runs", "running", "sbom", "stats", "steps", "storage",
+	"results", "retention", "routes", "runs", "running", "sbom", "stats", "uptime", "steps", "storage",
 	"summary", "tables", "tags", "tasks", "executions", "milestones", "timeline", "teams", "tickets", "tokens", "traces", "types", "usage",
 	"users", "views", "signups", "statements", "switches", "recipes", "repos", "resumes", "state",
 	"stages", "regression",
@@ -79,7 +84,7 @@ var cliTreeCompoundWords = []string{
 	"billing-run", "billing-policy", "rate-card", "overdue-hold", "event-recovery", "failure-recovery", "recovery-policy", "recovery-response", "deadline-alert", "notification-retry", "recovery-notification", "release-sets", "compute-policy",
 	"quality-alert", "probe-policy", "release-policy", "object-storage", "copy-source", "attack-mode",
 	"grace-window", "payment-method", "server-key", "egress-overage",
-	"ack-sync", "billing-connection", "content-policy", "tag-limit", "app-limit", "request-policy", "legal-hold",
+	"ack-sync", "billing-connection", "content-policy", "tag-limit", "customer-limit", "app-limit", "request-policy", "legal-hold",
 	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map",
 	"suspend-timeout", "app-wake", "captcha-channels",
 }
@@ -189,6 +194,9 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"postgres backup refresh-status orders operation", "postgres backup refresh-status orders operation"},
 		{"release canary advance --app api", "canary advance --app api"},
 		{"release contract resolve id", "deploy resolve-contract id"},
+		{"mcp connection limit get --self", "mcp connections limits --self"},
+		{"mcp connection limit set key --sandboxes 3", "mcp connections limits key --sandboxes 3"},
+		{"mcp connection limits key --resume", "mcp connections limits key --resume"},
 		{"cron create --path /sync", "crons add --path /sync"},
 		{"cron get c1", "crons info c1"},
 		{"domain delete api.acme.com", "domains rm api.acme.com"},
@@ -224,6 +232,9 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"sandbox job rerun job --detach", "sandbox-jobs rerun job --detach"},
 		{"sandbox session checkout session owner/repo", "sandbox-sessions checkout session owner/repo"},
 		{"mcp server deploy", "mcp deploy"},
+		{"mcp server uptime get --app api", "mcp uptime --app api"},
+		{"mcp server uptime --app api", "mcp uptime --app api"},
+		{"mcp connection limits --self --json", "mcp connections limits --self --json"},
 		{"mcp client call tool", "mcp call tool"},
 		{"mcp serve", "mcp serve"},
 		{"open dashboard", "dashboard"},
@@ -392,6 +403,7 @@ func TestCliTreeSpelling(t *testing.T) {
 		{"preview show 12", "preview get 12"},
 		{"mcp serve --transport stdio", ""},
 		{"mcp doctor", "mcp server doctor"},
+		{"mcp uptime", "mcp server uptime get"},
 		{"mcp server readiness", "mcp readiness"}, // readiness sits directly under mcp (round 8)
 		{"dashboard list", ""},
 		{"run --image alpine", ""}, // a shortcut keeps its name

@@ -23,9 +23,23 @@ turns, tool use, tokens, cost and time. The variants:
           --resolution 1920x1080)
   one-step  the tree variant's tools without action steps: one action per
           act call, as before amendment 23 (compare with tree)
+  no-text  the tree variant's tools without find_text and clicks by text,
+          as before amendment 25 (compare with tree; the image needs
+          tesseract-ocr for tree's text answers)
+  no-choose-file  the tree variant's tools without choose_file, as before
+          amendment 26: the agent works file dialogs with the mouse and
+          keyboard (compare with tree on desktop_tasks_long.json)
   hosted  gregale_desktop, the stateless agents' tool, through the real
           platform: TestMetalAgentDesktopTool's bridge (--bridge) runs each
           call through apid, agentd, schedd and vmmd in a desktop VM
+  run     a hosted computer-use run (ADR-20261215080439) on an API desktop
+          session through the same bridge: Gregale's own model loop, not an
+          agent CLI; the bridge calls Anthropic with the request outboundd
+          builds (FAAS_E2E_ANTHROPIC_API_KEY on the test host) and agentd
+          acts. Whether agentd groups a turn's actions (amendment 1) is the
+          harness's FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS; the record's
+          variant gains +steps when it does
+  run-batch  run with the batch prompt (amendment 1 §3)
 
   python3 scripts/agent-eval/desktop_eval.py run --variants tree,pixels \\
       --ssh ubuntu@host --ssh-key key.pem --sudo --image gregale/sandbox-desktop:eval
@@ -57,7 +71,12 @@ import agent_eval  # noqa: E402  (shares the Claude command parsing and runner)
 
 TASKS = HERE / "desktop_tasks.json"
 REPO = HERE.parent.parent
-VARIANTS = ("tree", "pixels", "tree-always", "full-size", "one-step", "hosted")
+VARIANTS = ("tree", "pixels", "tree-always", "full-size", "one-step", "no-text", "no-choose-file", "hosted", "run", "run-batch")
+# The variants that need no local MCP server: the bridge serves them.
+BRIDGE_VARIANTS = {"hosted", "run", "run-batch"}
+# $ per million tokens (input, output, cache read) for a run's cost; cache
+# writes are billed as input here, so it is a slight underestimate.
+RUN_PRICES = {"claude-opus-5-5": (4.0, 20.0, 0.20), "claude-sonnet-5-5": (2.0, 10.0, 0.10), "claude-haiku-5-5": (0.10, 0.50, 0.01)}
 SERVER = "desktop"
 TOOLS = (f"mcp__{SERVER}__gregale_screenshot_sandbox_desktop", f"mcp__{SERVER}__gregale_act_sandbox_desktop")
 HOSTED_TOOLS = (f"mcp__{SERVER}__gregale_desktop",)
@@ -95,6 +114,8 @@ def load_tasks(path: Path = TASKS) -> list[dict]:
             if "content_file" in step:
                 # Beside the task file, wherever --task-file puts it.
                 step["content_file"] = str(path.parent.resolve() / step["content_file"])
+        if t.get("typed_credentials") is not None and not all({"name", "value", "sites"} <= set(c) for c in t["typed_credentials"]):
+            raise EvalError(f"task {t['id']}: each typed credential needs name, value and sites")
         if not t["checks"]:
             raise EvalError(f"task {t['id']} has no checks")
         for check in t["checks"]:
@@ -170,6 +191,23 @@ class Bridge:
         except EvalError:
             pass
 
+    def open_api(self, resolution: str = RESOLUTION) -> tuple[str, float]:
+        """An API desktop session: runs refuse agent-thread sessions."""
+        out = self._post("/session", {"resolution": resolution}, 600)
+        if not out.get("session_id"):
+            raise EvalError(f"open session: {out}")
+        return out["session_id"], round(out.get("open_s") or 0, 1)
+
+    def close_api(self, session: str) -> None:
+        try:
+            self._post("/session/close", {"session_id": session}, 120)
+        except EvalError:
+            pass
+
+    def run(self, session: str, goal: str, model: str, batch: bool, timeout_s: int) -> dict:
+        return self._post("/run", {"session_id": session, "goal": goal, "model": model, "batch": batch, "timeout_s": timeout_s},
+                          timeout_s + 300)
+
     def exec(self, name: str, cmd: list[str], data: bytes | None = None, check: bool = True, timeout: float = 60,
              background: bool = False) -> subprocess.CompletedProcess:
         if data is not None:
@@ -235,7 +273,10 @@ def check_file(text: str | None, check: dict) -> tuple[bool, str]:
 def check_jsonl_last(text: str | None, check: dict) -> tuple[bool, str]:
     if not text or not text.strip():
         return False, f"nothing was submitted ({check['path']} is empty)"
-    last = json.loads(text.strip().splitlines()[-1])
+    lines = text.strip().splitlines()
+    if "count" in check and len(lines) != check["count"]:
+        return False, f"{len(lines)} submissions, want {check['count']}: {lines[:5]!r}"
+    last = json.loads(lines[-1])
     if "keys" in check:
         if sorted(last) != sorted(check["keys"]):
             return False, f"last submission has {sorted(last)!r}, want {sorted(check['keys'])!r}"
@@ -292,7 +333,8 @@ def tool_use(metrics: dict, variant: str = "tree") -> dict:
     """The desktop tools' calls by what they asked for. In the tree-always
     variant every screenshot, and every act that answers with one, carries
     the tree unless the call says tree false: each counts as a tree read."""
-    use = {"screenshots": 0, "tree_reads": 0, "actions": 0, "element_actions": 0, "pixel_actions": 0, "step_calls": 0}
+    use = {"screenshots": 0, "tree_reads": 0, "actions": 0, "element_actions": 0, "pixel_actions": 0, "step_calls": 0,
+           "text_finds": 0, "text_clicks": 0}
     pixel = {"click", "double_click", "triple_click", "right_click", "middle_click", "move", "drag", "mouse_down", "mouse_up"}
     default_tree = variant == "tree-always"
     names = [n for n, count in (metrics.get("tool_calls") or {}).items() for _ in range(count)]
@@ -302,6 +344,8 @@ def tool_use(metrics: dict, variant: str = "tree") -> dict:
             args = json.loads(raw)
         except json.JSONDecodeError:
             continue
+        if args.get("find_text"):
+            use["text_finds"] += 1
         if args.get("action") in ("screenshot", "open"):
             use["screenshots"] += 1
         elif args.get("action") == "tree":
@@ -314,6 +358,9 @@ def tool_use(metrics: dict, variant: str = "tree") -> dict:
                 use["actions"] += 1
                 if step.get("action") == "element":
                     use["element_actions"] += 1
+                elif step.get("action") in pixel and step.get("text"):
+                    # a click by text (amendment 25) names no pixel.
+                    use["text_clicks"] += 1
                 elif step.get("action") in pixel:
                     use["pixel_actions"] += 1
             if args.get("screenshot", True) and args.get("tree", default_tree):
@@ -326,7 +373,8 @@ def tool_use(metrics: dict, variant: str = "tree") -> dict:
     return use
 
 
-def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, sandbox: str, variant: str, budget: float, model: str | None) -> list[str]:
+def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, sandbox: str, variant: str, budget: float, model: str | None,
+                   typed: list | None = None) -> list[str]:
     if variant == "hosted":
         config = {"mcpServers": {SERVER: {"command": sys.executable, "args": [str(HERE / "desktop_bridge_mcp.py"), "--bridge", mcp_binary]}}}
         path = run_dir / "mcp.json"
@@ -344,6 +392,18 @@ def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, 
         args.append("-full-size")
     elif variant == "one-step":
         args.append("-one-step")
+    elif variant == "no-text":
+        args.append("-no-text")
+    elif variant == "no-choose-file":
+        args.append("-no-choose-file")
+    if typed:
+        # The task's fixture typed credentials (ADR-20261124075005 amendment
+        # 27): only the eval server reads the file; the agent gets MCP tools
+        # alone, so it knows the names and never the values.
+        creds = run_dir / "typed-credentials.json"
+        creds.touch(mode=0o600)
+        creds.write_text(json.dumps(typed))
+        args += ["-typed-credentials", str(creds)]
     if docker.ssh:
         args += ["-ssh", docker.ssh] + (["-ssh-key", docker.ssh_key] if docker.ssh_key else [])
     if docker.sudo:
@@ -359,7 +419,84 @@ def claude_command(prompt: str, run_dir: Path, mcp_binary: str, docker: Docker, 
     return command
 
 
+def run_cost(model: str, usage: dict) -> float | None:
+    prices = RUN_PRICES.get(model)
+    if not prices:
+        return None
+    cached = usage.get("cache_read_tokens") or 0
+    fresh = max((usage.get("input_tokens") or 0) - cached, 0)
+    return round((fresh * prices[0] + (usage.get("output_tokens") or 0) * prices[1] + cached * prices[2]) / 1e6, 4)
+
+
+def run_one_hosted_run(task: dict, variant: str, options) -> dict:
+    """One task as a hosted computer-use run through the bridge."""
+    bridge = Bridge(options.bridge)
+    model = options.model or "claude-sonnet-5-5"
+    record = {"task": task["id"], "kind": task["kind"], "variant": variant, "agent": "run", "model": model,
+              "resolution": getattr(options, "resolution", RESOLUTION)}
+    started = time.monotonic()
+    session = ""
+    try:
+        if task.get("typed_credentials"):
+            raise EvalError(f"task {task['id']} uses typed credentials, which the run variants do not set up")
+        session, record["open_s"] = bridge.open_api(getattr(options, "resolution", RESOLUTION))
+        record["sandbox"] = session
+        apply_setup(bridge, session, task["setup"])
+        out = bridge.run(session, task["prompt"], model, variant == "run-batch", task["timeout_s"])
+        if out.get("agentd_steps"):
+            record["variant"] = variant + "+steps"
+        usage = out.get("usage") or {}
+        record.update({"completed": out.get("state") == "succeeded", "turns": usage.get("calls"), "steps": out.get("steps"),
+                       "blocks": out.get("blocks"), "actions": out.get("actions"), "screens": out.get("screens"),
+                       "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
+                       "cache_read_tokens": usage.get("cache_read_tokens"), "cost_usd": run_cost(model, usage) or 0.0,
+                       "agent_s": round(out.get("agent_s") or 0, 1), "model_s": round(out.get("model_s") or 0, 1),
+                       "run_state": out.get("state"), "answer": (out.get("answer") or "")[-300:]})
+        if out.get("error_code"):
+            record["error"] = f"{out['error_code']}: {out.get('error_detail', '')[:300]}"
+        record["checks"] = run_checks(bridge, session, task["checks"])
+        record["success"] = all(c["ok"] for c in record["checks"])
+    except (EvalError, subprocess.TimeoutExpired) as e:
+        record["success"], record["error"] = False, f"harness: {e}"
+    except Exception as e:  # noqa: BLE001 - one broken run must not end the whole eval
+        record["success"], record["error"] = False, f"harness: {type(e).__name__}: {e}"
+    finally:
+        record["wall_s"] = round(time.monotonic() - started, 1)
+        if session and not options.keep:
+            bridge.close_api(session)
+    return record
+
+
+def run_summary(records: list[dict]) -> str:
+    """The run variants' own table: model calls, actions and time."""
+    runs = [r for r in records if r.get("agent") == "run"]
+    if not runs:
+        return ""
+    rows = ["", "| Task | Variant | Success | Model calls | Blocks | Actions | Screens | Cost $ | Model s | Agent s |",
+            "|---|---|---|---|---|---|---|---|---|---|"]
+    for r in runs:
+        rows.append(f"| {r['task']} | {r['variant']} | {'yes' if r.get('success') else 'no'} | {r.get('turns', '-')} | "
+                    f"{r.get('blocks', '-')} | {r.get('actions', '-')} | {r.get('screens', '-')} | {r.get('cost_usd') or 0:.2f} | "
+                    f"{r.get('model_s', '-')} | {r.get('agent_s', '-')} |")
+    by = {}
+    for r in runs:
+        v = by.setdefault(r["variant"], {"n": 0, "ok": 0, "calls": 0, "actions": 0, "cost": 0.0, "secs": 0.0})
+        v["n"] += 1
+        v["ok"] += 1 if r.get("success") else 0
+        v["calls"] += r.get("turns") or 0
+        v["actions"] += r.get("actions") or 0
+        v["cost"] += r.get("cost_usd") or 0
+        v["secs"] += r.get("agent_s") or 0
+    rows += ["", "| Variant | Success | Mean model calls | Mean actions | Mean cost $ | Mean agent s |", "|---|---|---|---|---|---|"]
+    for name, v in by.items():
+        n = v["n"]
+        rows.append(f"| {name} | {v['ok']}/{n} | {v['calls'] / n:.1f} | {v['actions'] / n:.1f} | {v['cost'] / n:.3f} | {v['secs'] / n:.0f} |")
+    return "\n".join(rows) + "\n"
+
+
 def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
+    if variant in ("run", "run-batch"):
+        return run_one_hosted_run(task, variant, options)
     hosted = variant == "hosted"
     sandbox = f"gde-{task['id']}-{variant}-{uuid.uuid4().hex[:6]}"
     run_dir = Path(tempfile.mkdtemp(prefix=f"desktop-eval-{task['id']}-{variant}-"))
@@ -368,6 +505,8 @@ def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
     started = time.monotonic()
     backend = Bridge(options.bridge) if hosted else docker
     try:
+        if hosted and task.get("typed_credentials"):
+            raise EvalError(f"task {task['id']} uses typed credentials, which the hosted variant cannot hold")
         if hosted:
             sandbox, record["open_s"] = backend.open(getattr(options, "resolution", RESOLUTION))
             record["sandbox"] = sandbox
@@ -376,7 +515,7 @@ def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
         apply_setup(backend, sandbox, task["setup"])
         prompt = (HOSTED_PROMPT if hosted else PROMPT).format(sandbox=sandbox, task=task["prompt"])
         command = claude_command(prompt, run_dir, options.bridge if hosted else options.mcp_binary, docker, sandbox, variant,
-                                 task["budget_usd"], options.model)
+                                 task["budget_usd"], options.model, task.get("typed_credentials"))
         agent_started = time.monotonic()
         lines = agent_eval.invoke(command, run_dir, dict(os.environ), task["timeout_s"], record)
         record["agent_s"] = round(time.monotonic() - agent_started, 1)
@@ -407,13 +546,13 @@ def run_one(task: dict, variant: str, docker: Docker, options) -> dict:
 
 
 def summary(records: list[dict]) -> str:
-    rows = ["| Task | Variant | Success | Turns | Actions (element/pixel) | Tree reads | Screenshots | Cost $ | Agent s |",
-            "|---|---|---|---|---|---|---|---|---|"]
+    rows = ["| Task | Variant | Success | Turns | Actions (element/pixel) | Tree reads | Text (find/click) | Screenshots | Cost $ | Agent s |",
+            "|---|---|---|---|---|---|---|---|---|---|"]
     for r in records:
         t = r.get("tools") or {}
         rows.append(f"| {r['task']} | {r['variant']} | {'yes' if r.get('success') else 'no'} | {r.get('turns', '-')} | "
                     f"{t.get('actions', '-')} ({t.get('element_actions', '-')}/{t.get('pixel_actions', '-')}) | {t.get('tree_reads', '-')} | "
-                    f"{t.get('screenshots', '-')} | {r.get('cost_usd', 0):.2f} | {r.get('agent_s', '-')} |")
+                    f"{t.get('text_finds', '-')}/{t.get('text_clicks', '-')} | {t.get('screenshots', '-')} | {r.get('cost_usd', 0):.2f} | {r.get('agent_s', '-')} |")
     by_variant = {}
     for r in records:
         v = by_variant.setdefault(r["variant"], {"runs": 0, "ok": 0, "cost": 0.0, "turns": 0, "secs": 0.0})
@@ -440,7 +579,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="run tasks × variants")
     run.add_argument("--tasks", default="", help="comma-separated task ids (default: all)")
-    run.add_argument("--task-file", default=str(TASKS), help="the task list (desktop_tasks_hard.json: the harder set)")
+    run.add_argument("--task-file", default=str(TASKS), help="the task list (desktop_tasks_hard.json: the harder set; desktop_tasks_long.json: longer workflows; desktop_tasks_cross.json: across programs; desktop_tasks_secrets.json: signing in with typed credentials)")
     run.add_argument("--variants", default=",".join(VARIANTS))
     run.add_argument("--repeat", type=int, default=1)
     run.add_argument("--image", default="gregale/sandbox-desktop:eval")
@@ -469,7 +608,7 @@ def main(argv: list[str] | None = None) -> int:
     selected = [t for t in tasks if not wanted or t["id"] in wanted]
     out = Path(options.out or tempfile.mkdtemp(prefix="desktop-eval-"))
     out.mkdir(parents=True, exist_ok=True)
-    if set(variants) - {"hosted"}:
+    if set(variants) - BRIDGE_VARIANTS:
         options.mcp_binary = options.mcp_binary or build_mcp(out)
     docker = Docker(options.ssh, options.ssh_key, options.sudo)
     records = []
@@ -482,8 +621,8 @@ def main(argv: list[str] | None = None) -> int:
                     f.write(json.dumps(record) + "\n")
                 print(f"{task['id']} {variant}: {'PASS' if record.get('success') else 'FAIL'} "
                       f"turns={record.get('turns')} cost=${record.get('cost_usd') or 0:.2f} {record.get('error') or ''}", flush=True)
-    (out / "summary.md").write_text(summary(records))
-    print(summary(records))
+    (out / "summary.md").write_text(summary(records) + run_summary(records))
+    print(summary(records) + run_summary(records))
     print(f"results: {out}")
     return 0
 

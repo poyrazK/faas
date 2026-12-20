@@ -25,6 +25,23 @@ type EnvironmentChangeKind string
 // once approved.
 const EnvironmentChangeDeploy EnvironmentChangeKind = "deploy"
 
+// EnvironmentChangeRollback is a rollback to an earlier release that runs
+// once approved, while the release it replaces still serves.
+const EnvironmentChangeRollback EnvironmentChangeKind = "rollback"
+
+// Held requests (amendment 6): a configuration, scaling or routing request
+// that applies when its requester repeats it once approved.
+const (
+	EnvironmentChangeConfig  EnvironmentChangeKind = "config"
+	EnvironmentChangeScaling EnvironmentChangeKind = "scaling"
+	EnvironmentChangeRouting EnvironmentChangeKind = "routing"
+)
+
+// IsRequest reports whether k is a held request's kind.
+func (k EnvironmentChangeKind) IsRequest() bool {
+	return k == EnvironmentChangeConfig || k == EnvironmentChangeScaling || k == EnvironmentChangeRouting
+}
+
 // EnvironmentChangeState is a held change's stored state. A pending change
 // past its expiry is expired; nothing rewrites the row.
 type EnvironmentChangeState string
@@ -48,6 +65,14 @@ type EnvironmentChange struct {
 	Kind          EnvironmentChangeKind
 	AppID         string
 	DeploymentID  string
+	// RollbackDeploymentID is a held rollback's target release. It is not
+	// DeploymentID, so a held deploy's lookup never finds a rollback.
+	RollbackDeploymentID string
+	// RequestFingerprint identifies a held request: its method, path, query
+	// and body digest. The body itself is never kept.
+	RequestFingerprint string
+	// AppliedAt is when the requester repeated an approved request.
+	AppliedAt *time.Time
 	// Summary is what the approver is shown: for a deploy, the release's
 	// source and commit. It never holds a secret value.
 	Summary              json.RawMessage
@@ -60,6 +85,15 @@ type EnvironmentChange struct {
 	ExpiresAt            time.Time
 	CreatedAt            time.Time
 	DecidedAt            *time.Time
+}
+
+// Release is the release a change is about: a held deploy's staged
+// release, a held rollback's target.
+func (c EnvironmentChange) Release() string {
+	if c.DeploymentID != "" {
+		return c.DeploymentID
+	}
+	return c.RollbackDeploymentID
 }
 
 // Status is the change's state at now: a pending change past its expiry
@@ -102,6 +136,136 @@ type EnvironmentChangeStore interface {
 	// EnvironmentChangeForDeployment returns the latest change recorded for
 	// a staged release, in any state, or ErrNotFound.
 	EnvironmentChangeForDeployment(ctx context.Context, deploymentID string) (EnvironmentChange, error)
+	// HoldRollback records a pending rollback, superseding the app's older
+	// pending rollback in the same environment. The caller fills every field
+	// but ID, Kind, DeploymentID, State and the decision.
+	HoldRollback(ctx context.Context, change EnvironmentChange) (DeploymentHoldResult, error)
+	// ApprovedRollback returns the latest approved rollback of an app in an
+	// environment to one release, or ErrNotFound.
+	ApprovedRollback(ctx context.Context, appID, environmentID, targetDeploymentID string) (EnvironmentChange, error)
+	// HoldRequest records a pending held request. The caller fills every
+	// field but ID, DeploymentID, RollbackDeploymentID, State and the
+	// decision; Kind must be a request kind.
+	HoldRequest(ctx context.Context, change EnvironmentChange) (EnvironmentChange, error)
+	// LatestRequestChange returns the latest held request a requester made
+	// with fingerprint in an environment, or ErrNotFound.
+	LatestRequestChange(ctx context.Context, environmentID, requesterAccountID, fingerprint string) (EnvironmentChange, error)
+	// UseApprovedChange marks an approved held request or rollback used; it
+	// returns ErrEnvironmentChangeNotPending when it was not approved or was
+	// used.
+	UseApprovedChange(ctx context.Context, id string, now time.Time) (EnvironmentChange, error)
+	// ReleaseApprovedChange gives back a use made at appliedAt whose change
+	// did not apply, so the approval can be used again.
+	ReleaseApprovedChange(ctx context.Context, id string, appliedAt time.Time) error
+	// EnvironmentChangePolicy returns an environment's own expiry and
+	// channels for held changes; the zero policy when it set none.
+	EnvironmentChangePolicy(ctx context.Context, environmentID string) (EnvironmentChangePolicy, error)
+	// SetEnvironmentChangePolicy replaces an environment's policy; ErrNotFound
+	// when the account has no such environment.
+	SetEnvironmentChangePolicy(ctx context.Context, accountID, projectID, slug string, p EnvironmentChangePolicy) (EnvironmentChangePolicy, error)
+	// ClaimExpiredEnvironmentChanges claims up to limit pending changes that
+	// expired within api.ProtectedChangeExpiryNoticeWindow of now and whose
+	// expiry was not announced, oldest first; each is claimed once.
+	ClaimExpiredEnvironmentChanges(ctx context.Context, now time.Time, limit int) ([]EnvironmentChange, error)
+}
+
+// EnvironmentChangePolicy is a protected environment's own expiry for held
+// changes and the channels told about them.
+type EnvironmentChangePolicy struct {
+	// TTL is 0 for api.ProtectedChangeTTLDefault.
+	TTL              time.Duration
+	NotifyChannelIDs []string
+}
+
+// TTLOrDefault is how long a change held under p stays pending.
+func (p EnvironmentChangePolicy) TTLOrDefault() time.Duration {
+	if p.TTL <= 0 {
+		return api.ProtectedChangeTTLDefault
+	}
+	return p.TTL
+}
+
+func validateEnvironmentChangePolicy(p EnvironmentChangePolicy) error {
+	if p.TTL != 0 && (p.TTL < api.ProtectedChangeTTLMin || p.TTL > api.ProtectedChangeTTLMax || p.TTL%time.Second != 0) {
+		return ErrInvalidArgument
+	}
+	if len(p.NotifyChannelIDs) > api.ReleaseApprovalNotifyChannelsMax {
+		return ErrInvalidArgument
+	}
+	for _, id := range p.NotifyChannelIDs {
+		if _, err := uuid.Parse(id); err != nil {
+			return ErrInvalidArgument
+		}
+	}
+	return nil
+}
+
+func environmentChangePolicyFromRow(ttl pgtype.Int4, channels []pgtype.UUID) EnvironmentChangePolicy {
+	p := EnvironmentChangePolicy{NotifyChannelIDs: []string{}}
+	if ttl.Valid {
+		p.TTL = time.Duration(ttl.Int32) * time.Second
+	}
+	for _, id := range channels {
+		p.NotifyChannelIDs = append(p.NotifyChannelIDs, pgUUIDString(id))
+	}
+	return p
+}
+
+// EnvironmentChangePolicy returns an environment's policy for held changes.
+func (s *PgStore) EnvironmentChangePolicy(ctx context.Context, environmentID string) (EnvironmentChangePolicy, error) {
+	if _, err := uuid.Parse(environmentID); err != nil {
+		return EnvironmentChangePolicy{}, ErrNotFound
+	}
+	row, err := envsql.New().ChangePolicy(ctx, s.pool, mustPgUUID(environmentID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EnvironmentChangePolicy{}, ErrNotFound
+	}
+	if err != nil {
+		return EnvironmentChangePolicy{}, fmt.Errorf("state: read held change policy: %w", err)
+	}
+	return environmentChangePolicyFromRow(row.ChangeTtlSeconds, row.ChangeNotifyChannelIds), nil
+}
+
+// SetEnvironmentChangePolicy replaces an environment's policy.
+func (s *PgStore) SetEnvironmentChangePolicy(ctx context.Context, accountID, projectID, slug string, p EnvironmentChangePolicy) (EnvironmentChangePolicy, error) {
+	if err := validateEnvironmentChangePolicy(p); err != nil {
+		return EnvironmentChangePolicy{}, err
+	}
+	for _, id := range []string{accountID, projectID} {
+		if _, err := uuid.Parse(id); err != nil {
+			return EnvironmentChangePolicy{}, ErrNotFound
+		}
+	}
+	ttl := pgtype.Int4{}
+	if p.TTL > 0 {
+		ttl = pgtype.Int4{Int32: int32(p.TTL / time.Second), Valid: true} //nolint:gosec // validated to at most 14 days
+	}
+	row, err := envsql.New().SetChangePolicy(ctx, s.pool, envsql.SetChangePolicyParams{
+		TtlSeconds: ttl, ChannelIds: pgUUIDList(p.NotifyChannelIDs),
+		AccountID: mustPgUUID(accountID), ProjectID: mustPgUUID(projectID), Slug: slug,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EnvironmentChangePolicy{}, ErrNotFound
+	}
+	if err != nil {
+		return EnvironmentChangePolicy{}, fmt.Errorf("state: set held change policy: %w", err)
+	}
+	return environmentChangePolicyFromRow(row.ChangeTtlSeconds, row.ChangeNotifyChannelIds), nil
+}
+
+// ClaimExpiredEnvironmentChanges claims expired, unannounced changes.
+func (s *PgStore) ClaimExpiredEnvironmentChanges(ctx context.Context, now time.Time, limit int) ([]EnvironmentChange, error) {
+	rows, err := envsql.New().ClaimExpiredChanges(ctx, s.pool, envsql.ClaimExpiredChangesParams{
+		Now: pgTime(now.UTC()), NotBefore: pgTime(now.UTC().Add(-api.ProtectedChangeExpiryNoticeWindow)), RowLimit: int32(clampEnvironmentChangeLimit(limit)), //nolint:gosec // clamped to EnvironmentChangeListMax
+	})
+	if err != nil {
+		return nil, fmt.Errorf("state: claim expired held changes: %w", err)
+	}
+	out := make([]EnvironmentChange, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, environmentChangeFromRow(r))
+	}
+	return out, nil
 }
 
 var (
@@ -149,7 +313,11 @@ func deploymentHoldForCreate(ctx context.Context, d Deployment) (deploymentHoldI
 }
 
 func validateEnvironmentChange(c EnvironmentChange) error {
-	for _, id := range []string{c.AccountID, c.ProjectID, c.EnvironmentID, c.AppID} {
+	ids := []string{c.AccountID, c.ProjectID, c.EnvironmentID}
+	if c.AppID != "" || !c.Kind.IsRequest() {
+		ids = append(ids, c.AppID)
+	}
+	for _, id := range ids {
 		if _, err := uuid.Parse(id); err != nil {
 			return ErrInvalidArgument
 		}
@@ -230,7 +398,9 @@ func environmentChangeFromRow(r envsql.EnvironmentChange) EnvironmentChange {
 	return EnvironmentChange{
 		ID: pgUUIDString(r.ID), AccountID: pgUUIDString(r.AccountID), ProjectID: pgUUIDString(r.ProjectID),
 		EnvironmentID: pgUUIDString(r.EnvironmentID), Kind: EnvironmentChangeKind(r.Kind),
-		AppID: pgUUIDString(r.AppID), DeploymentID: pgUUIDString(r.DeploymentID), Summary: json.RawMessage(r.Summary),
+		AppID: pgUUIDString(r.AppID), DeploymentID: pgUUIDString(r.DeploymentID),
+		RollbackDeploymentID: pgUUIDString(r.RollbackDeploymentID), RequestFingerprint: r.RequestFingerprint,
+		AppliedAt: pgTimeUTCPtr(r.AppliedAt), Summary: json.RawMessage(r.Summary),
 		RequestedByAccountID: pgUUIDString(r.RequestedByAccountID), RequestedByPrincipal: r.RequestedByPrincipal,
 		State: EnvironmentChangeState(r.State), DecidedByAccountID: pgUUIDString(r.DecidedByAccountID),
 		DecidedByPrincipal: r.DecidedByPrincipal, DecisionComment: r.DecisionComment,

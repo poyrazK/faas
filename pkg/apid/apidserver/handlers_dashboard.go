@@ -960,7 +960,7 @@ func (s *server) renderAppDetail(w http.ResponseWriter, r *http.Request, log *sl
 	}
 	page := dashboard.Page{Title: app.Slug, Body: "app_detail", Account: dashboardAccountView(view, appCount), Data: dashboard.AppDetailData{
 		AnnouncedCaptures:  s.announcedProfileCaptures(ctx, log, acct, app),
-		ProductControlURL:  s.productControlConsoleURL(app.Slug),
+		ProductControlURL:  s.productControlConsoleURL(app),
 		ProfilingAvailable: s.profileBackend != nil && api.MustLimitsFor(acct.Plan).Profiling.Enabled,
 		ApplicationAuth:    s.applicationAuthEnabled(appFlagSubject(acct, app)),
 		Operational:        &operational,
@@ -1639,6 +1639,12 @@ func (s *server) renderBilling(w http.ResponseWriter, r *http.Request, log *slog
 			log.Warn("dashboard renderBilling: managed postgres charge", "account_id", acct.ID, "err", err)
 		} else {
 			overageCents = saturatingAddCents(overageCents, databaseCents)
+		}
+		// And paused sandbox storage (ADR-20261122132055 §8 amendment 2).
+		if sandboxCents, err := meter.SpendCapSandboxStorageCents(ctx, s.store, acct.ID, time.Now()); err != nil {
+			log.Warn("dashboard renderBilling: sandbox storage charge", "account_id", acct.ID, "err", err)
+		} else {
+			overageCents = saturatingAddCents(overageCents, sandboxCents)
 		}
 	}
 	var overageRatio float64

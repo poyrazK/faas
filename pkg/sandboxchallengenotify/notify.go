@@ -132,6 +132,9 @@ func (n *Notifier) deliver(ctx context.Context, c agentstore.BrowserChallenge) s
 		return n.finish(ctx, c, agentstore.BrowserChallengeSkipped, "no verified email")
 	}
 	subject, body := Message(c)
+	if c.Kind == agentstore.ChallengeKindDesktopHelp {
+		subject, body = DesktopHelpMessage(c)
+	}
 	if err := n.Mail.SendEmail(ctx, acct.Email, subject, body, "sandbox-browser-challenge-"+c.ID); err != nil {
 		if toldByChannel && c.Attempts+1 >= maxAttempts {
 			// Out of email attempts, but a channel told a person.
@@ -176,7 +179,11 @@ func (n *Notifier) notifyChannels(ctx context.Context, c agentstore.BrowserChall
 	if len(chans) == 0 {
 		return false, nil
 	}
-	attempted, delivered := n.Channels.SendToChannels(ctx, chans, ChannelMessage(c), time.Now())
+	msg := ChannelMessage(c)
+	if c.Kind == agentstore.ChallengeKindDesktopHelp {
+		msg = DesktopHelpChannelMessage(c)
+	}
+	attempted, delivered := n.Channels.SendToChannels(ctx, chans, msg, time.Now())
 	if attempted == 0 {
 		return false, nil
 	}
@@ -218,6 +225,42 @@ func Message(c agentstore.BrowserChallenge) (string, string) {
 	fmt.Fprintf(&b, "Or open it from the API (POST /v1/sandboxes/%s/live) or an SDK.\n\n", c.SandboxID)
 	fmt.Fprintf(&b, "You get at most one of these per session every %d minutes.\n", api.SandboxBrowserChallengeNotifyIntervalSec/60)
 	return "A browser in your sandbox is waiting on a CAPTCHA", b.String()
+}
+
+// DesktopHelpMessage is the email for a desktop agent's help request
+// (ADR-20261124075005 amendment 27 §1): which session, what it needs (a
+// fixed phrase for its reason word, never the model's text), which site,
+// and how to open the interactive live view. It never carries a token.
+func DesktopHelpMessage(c agentstore.BrowserChallenge) (string, string) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "The agent on your Gregale sandbox desktop %s asked a person for help with %s%s at %s.\n\n", c.SandboxID,
+		api.SandboxDesktopHelpReasonText(c.Reason), helpSite(c.PageOrigin), c.CreatedAt.UTC().Format("2006-01-02 15:04 MST"))
+	b.WriteString("Open the desktop's interactive live view, do what it needs, and leave the view: the agent's mouse and keyboard ")
+	b.WriteString("wait while you are in it, and it carries on once you leave.\n\n")
+	fmt.Fprintf(&b, "  gregale sandbox session watch %s\n\n", c.SandboxID)
+	fmt.Fprintf(&b, "Or open it from an SDK (desktop.stream.getUrl()) or the API (GET /v1/sandboxes/%s/ports/6080).\n\n", c.SandboxID)
+	fmt.Fprintf(&b, "You get at most one of these per session every %d minutes.\n", api.SandboxBrowserChallengeNotifyIntervalSec/60)
+	return "The agent on your sandbox desktop is asking for help", b.String()
+}
+
+// DesktopHelpChannelMessage is the help request for channels: the same
+// facts as the email.
+func DesktopHelpChannelMessage(c agentstore.BrowserChallenge) alertchannels.Message {
+	return alertchannels.Message{
+		Event: alertchannels.EventFire, RuleName: "Sandbox desktop agent asking for help", Severity: "warning",
+		Summary: fmt.Sprintf("The agent on sandbox desktop %s asked a person for help with %s%s. Open its live view with "+
+			"`gregale sandbox session watch %s`, do what it needs and leave the view.", c.SandboxID,
+			api.SandboxDesktopHelpReasonText(c.Reason), helpSite(c.PageOrigin), c.SandboxID),
+		OccurredAt: c.CreatedAt, DedupKey: "sandbox-browser-challenge-" + c.ID, IdempotencyKey: "sandbox-browser-challenge-channel-" + c.ID,
+		Footer: "You receive this because this channel gets CAPTCHA and help alerts from your Gregale sandboxes. Change it with `gregale sandbox browser captcha-channels`.",
+	}
+}
+
+func helpSite(origin string) string {
+	if origin == "" {
+		return ""
+	}
+	return " on " + origin
 }
 
 func (n *Notifier) finish(ctx context.Context, c agentstore.BrowserChallenge, outcome, reason string) string {

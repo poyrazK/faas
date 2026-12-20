@@ -1,0 +1,297 @@
+package outbound
+
+// Hosted computer-use runs on a sandbox desktop (ADR-20261215080439 §3):
+// the worker claims a run that waits for the model, asks the caller's model
+// what to do next through the account's own Anthropic integration with the
+// computer toolset, and stores the turn for agentd to act on, or ends the
+// run with its answer. The calls go through the handler in process with the
+// internal principal (ADR-1340), so the integration's budgets, guardrails
+// and content policy apply; they settle under the "sandbox_desktop_run"
+// caller.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/desktoprun"
+	"github.com/onebox-faas/faas/pkg/sandboxextract"
+)
+
+// AIUsageCallerSandboxDesktopRun aggregates desktop runs' model calls
+// (ADR-20261215080439 §3).
+const AIUsageCallerSandboxDesktopRun = "sandbox_desktop_run"
+
+// SandboxDesktopRunJob is one claimed run and its steps so far.
+type SandboxDesktopRunJob struct {
+	ID            string
+	SessionID     string
+	AccountID     string
+	Goal          string
+	IntegrationID string
+	Model         string
+	Schema        json.RawMessage
+	MaxSteps      int
+	Typed         []desktoprun.TypedCredential
+	Steps         []desktoprun.Step
+	// Claim is the store's own token for the claim; the worker hands it
+	// back unchanged.
+	Claim any
+}
+
+// SandboxDesktopRunTurn is a model turn the worker stores.
+type SandboxDesktopRunTurn struct {
+	Content     json.RawMessage
+	Note        string
+	AIRequestID string
+	Usage       api.SandboxDesktopRunUsage
+}
+
+// SandboxDesktopRunOutcome ends a run: an answer (text or data) or an error.
+type SandboxDesktopRunOutcome struct {
+	Answer      *string
+	Data        json.RawMessage
+	ErrorCode   string
+	ErrorDetail string
+	Usage       api.SandboxDesktopRunUsage
+}
+
+// SandboxDesktopRunStore hands runs to the worker and keeps their turns.
+type SandboxDesktopRunStore interface {
+	ClaimSandboxDesktopRun(ctx context.Context) (SandboxDesktopRunJob, bool, error)
+	RecordSandboxDesktopRunTurn(ctx context.Context, job SandboxDesktopRunJob, turn SandboxDesktopRunTurn) (bool, error)
+	FinishSandboxDesktopRun(ctx context.Context, job SandboxDesktopRunJob, outcome SandboxDesktopRunOutcome) (bool, error)
+	// SweepSandboxDesktopRuns fails the runs of ended sessions and clears
+	// ended runs' screenshots.
+	SweepSandboxDesktopRuns(ctx context.Context) error
+}
+
+// SandboxDesktopRunWorker runs claimed runs' model calls through Handler.
+type SandboxDesktopRunWorker struct {
+	Store   SandboxDesktopRunStore
+	Handler *Handler
+	// Wake, when set, signals a run that waits for the model; the worker
+	// polls every Interval regardless.
+	Wake     <-chan struct{}
+	Interval time.Duration
+	// Workers is how many model calls run at a time;
+	// api.SandboxExtractWorkersPerNode when zero.
+	Workers int
+	Log     *slog.Logger
+	// Batch is FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS: the run prompt asks
+	// for a turn's actions together (ADR-20261215080439 amendment 1 §3).
+	Batch bool
+}
+
+// Run processes runs with Workers loops, and sweeps once a minute, until
+// ctx ends.
+func (w *SandboxDesktopRunWorker) Run(ctx context.Context) {
+	workers := w.Workers
+	if workers <= 0 {
+		workers = api.SandboxExtractWorkersPerNode
+	}
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() { w.loop(ctx) })
+	}
+	wg.Go(func() { w.sweep(ctx) })
+	wg.Wait()
+}
+
+func (w *SandboxDesktopRunWorker) loop(ctx context.Context) {
+	interval := w.Interval
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
+	for {
+		processed, err := w.ProcessOne(ctx)
+		if err != nil && ctx.Err() == nil && w.Log != nil {
+			w.Log.Warn("outboundd: sandbox desktop run", "err", err)
+		}
+		if processed && err == nil {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-w.Wake:
+		case <-time.After(interval):
+		}
+	}
+}
+
+func (w *SandboxDesktopRunWorker) sweep(ctx context.Context) {
+	for {
+		if err := w.Store.SweepSandboxDesktopRuns(ctx); err != nil && ctx.Err() == nil && w.Log != nil {
+			w.Log.Warn("outboundd: sweep sandbox desktop runs", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
+// ProcessOne runs at most one model call and reports whether it claimed a
+// run.
+func (w *SandboxDesktopRunWorker) ProcessOne(ctx context.Context) (bool, error) {
+	job, ok, err := w.Store.ClaimSandboxDesktopRun(ctx)
+	if err != nil || !ok {
+		return false, err
+	}
+	turn, outcome := w.think(ctx, job)
+	keep := context.WithoutCancel(ctx)
+	if outcome != nil {
+		if _, err := w.Store.FinishSandboxDesktopRun(keep, job, *outcome); err != nil {
+			return true, fmt.Errorf("finish sandbox desktop run %s: %w", job.ID, err)
+		}
+		return true, nil
+	}
+	if _, err := w.Store.RecordSandboxDesktopRunTurn(keep, job, *turn); err != nil {
+		return true, fmt.Errorf("record sandbox desktop run %s's turn: %w", job.ID, err)
+	}
+	return true, nil
+}
+
+func runFailure(code, detail string, usage api.SandboxDesktopRunUsage) *SandboxDesktopRunOutcome {
+	return &SandboxDesktopRunOutcome{ErrorCode: code, ErrorDetail: sandboxextract.Cut(detail, api.SandboxBrowserExtractErrorDetailMaxBytes),
+		Usage: usage}
+}
+
+// think asks the model for the run's next turn: tool calls to act on, or
+// the run's end. A schema answer that does not match is sent back once.
+func (w *SandboxDesktopRunWorker) think(ctx context.Context, job SandboxDesktopRunJob) (*SandboxDesktopRunTurn, *SandboxDesktopRunOutcome) {
+	var usage api.SandboxDesktopRunUsage
+	if len(job.Steps) >= job.MaxSteps {
+		return nil, runFailure(api.CodeSandboxDesktopRunStepLimit,
+			fmt.Sprintf("the run took its %d steps without finishing; start a new run with a higher max_steps or a narrower goal", job.MaxSteps), usage)
+	}
+	integration, p := w.integration(ctx, job)
+	if p != nil {
+		return nil, p
+	}
+	principal := internalPrincipal{accountID: job.AccountID, caller: AIUsageCallerSandboxDesktopRun}
+	var schema *sandboxextract.Schema
+	if len(job.Schema) > 0 {
+		var err error
+		if schema, err = sandboxextract.CompileSchema(job.Schema); err != nil {
+			return nil, runFailure(api.CodeSandboxDesktopRunFailed, "schema "+err.Error(), usage)
+		}
+	}
+	in := desktoprun.Input{Model: job.Model, Goal: job.Goal, Schema: job.Schema, Typed: job.Typed, Steps: job.Steps, Batch: w.Batch}
+	var requestID string
+	for attempt := range 2 {
+		body, err := desktoprun.Request(in)
+		if err != nil {
+			return nil, runFailure(api.CodeSandboxDesktopRunFailed, "the model request could not be built", usage)
+		}
+		call := w.Handler.internalCall(ctx, principal, integration.ID, replayAttempt{path: "/v1/messages", body: body, model: job.Model},
+			time.Duration(api.SandboxDesktopRunCallTimeoutSec)*time.Second)
+		usage.Calls++
+		if call.callID != "" {
+			requestID = call.callID
+		}
+		if failed := runCallFailure(call, usage); failed != nil {
+			return nil, failed
+		}
+		turn, err := desktoprun.ParseResponse(call.body)
+		if err != nil {
+			return nil, runFailure(api.CodeSandboxDesktopRunFailed, err.Error(), usage)
+		}
+		usage.InputTokens += turn.Usage.InputTokens
+		usage.OutputTokens += turn.Usage.OutputTokens
+		usage.CacheReadTokens += turn.Usage.CacheReadTokens
+		switch {
+		case turn.StopReason == "refusal":
+			detail := "the model declined to continue"
+			if turn.RefusalCategory != "" {
+				detail += " (" + turn.RefusalCategory + ")"
+			}
+			return nil, runFailure(api.CodeSandboxDesktopRunRefused, detail, usage)
+		case len(turn.ToolUses) > 0:
+			return &SandboxDesktopRunTurn{Content: turn.Content, Note: turn.Note, AIRequestID: requestID, Usage: usage}, nil
+		case turn.StopReason == "max_tokens":
+			return nil, runFailure(api.CodeSandboxDesktopRunFailed, "the model's answer was cut off at its output limit", usage)
+		}
+		if schema == nil {
+			answer := sandboxextract.Cut(turn.Text, api.SandboxDesktopRunAnswerMaxBytes)
+			if strings.TrimSpace(answer) == "" {
+				return nil, runFailure(api.CodeSandboxDesktopRunFailed, "the model ended the run without an answer", usage)
+			}
+			return nil, &SandboxDesktopRunOutcome{Answer: &answer, Usage: usage}
+		}
+		data, problem := sandboxextract.Check(turn.Text, schema)
+		if problem == "" {
+			return nil, &SandboxDesktopRunOutcome{Data: data, Usage: usage}
+		}
+		if attempt == 0 {
+			in.Retry = &desktoprun.Retry{Content: turn.Content, Problem: problem}
+			continue
+		}
+		return nil, runFailure(api.CodeSandboxDesktopRunInvalidOutput, "the model's answer does not match the schema ("+
+			sandboxextract.Cut(problem, 500)+"); its answer: "+sandboxextract.Cut(turn.Text, api.SandboxBrowserExtractInvalidAnswerMaxBytes), usage)
+	}
+	return nil, runFailure(api.CodeSandboxDesktopRunFailed, "the model did not answer", usage)
+}
+
+// integration is the run's integration when it is one of the account's
+// own Anthropic integrations (§3), or the run's failure.
+func (w *SandboxDesktopRunWorker) integration(ctx context.Context, job SandboxDesktopRunJob) (Integration, *SandboxDesktopRunOutcome) {
+	var usage api.SandboxDesktopRunUsage
+	integration, err := w.Handler.Resolver.Integration(ctx, job.IntegrationID)
+	principal := internalPrincipal{accountID: job.AccountID, caller: AIUsageCallerSandboxDesktopRun}
+	switch {
+	case err != nil && !errors.Is(err, ErrIntegrationNotFound):
+		return Integration{}, runFailure(api.CodeSandboxDesktopRunFailed, "the AI integration could not be read", usage)
+	case err != nil || !internalAllowed(integration, principal):
+		return Integration{}, runFailure(api.CodeSandboxDesktopRunIntegration,
+			"the AI integration "+job.IntegrationID+" is not one of this account's AI gateway integrations", usage)
+	case integration.AIProvider != api.OutboundAIProviderAnthropic:
+		return Integration{}, runFailure(api.CodeSandboxDesktopRunIntegration,
+			"the AI integration "+job.IntegrationID+" is a "+integration.AIProvider+" integration; desktop runs use Anthropic's computer use", usage)
+	}
+	return integration, nil
+}
+
+// runCallFailure is a failed call's outcome: the gateway's own
+// outbound_ai_* refusal code, or sandbox_desktop_run_failed with the
+// status. It is nil for a call that succeeded.
+func runCallFailure(call internalCallResult, usage api.SandboxDesktopRunUsage) *SandboxDesktopRunOutcome {
+	switch {
+	case call.succeeded():
+		return nil
+	case call.aborted || call.status == 0:
+		return runFailure(api.CodeSandboxDesktopRunFailed, "the model's response broke off", usage)
+	}
+	code := problemCode(call.body, call.contentType)
+	if strings.HasPrefix(code, "outbound_") && sandboxExtractCode.MatchString(code) {
+		var problem struct {
+			Detail string `json:"detail"`
+			Title  string `json:"title"`
+		}
+		_ = json.Unmarshal(call.body, &problem)
+		detail := problem.Detail
+		if detail == "" {
+			detail = problem.Title
+		}
+		return runFailure(code, detail, usage)
+	}
+	detail := fmt.Sprintf("the model's provider answered %d %s", call.status, http.StatusText(call.status))
+	var providerErr struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(call.body, &providerErr) == nil && providerErr.Error.Message != "" {
+		detail += ": " + sandboxextract.Cut(providerErr.Error.Message, 1000)
+	}
+	return runFailure(api.CodeSandboxDesktopRunFailed, detail, usage)
+}

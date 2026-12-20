@@ -84,6 +84,10 @@ type cliAuthHandlers struct {
 func (h *cliAuthHandlers) mintCliAuthCode(w http.ResponseWriter, r *http.Request) {
 	_, deviceCodes := h.srv.store.(state.CliAuthDeviceCodeStore)
 	code, hash, device, loopbackPort, challenge, err := mintBrowserAuthCode(r, deviceCodes)
+	if errors.Is(err, errBrowserAuthScopes) {
+		api.WriteProblem(w, api.NewProblem(400, api.CodeValidation, "Invalid authorization", browserAuthScopesDetail))
+		return
+	}
 	if errors.Is(err, errBrowserAuthInput) {
 		api.WriteProblem(w, api.NewProblem(400, api.CodeValidation, "Invalid authorization",
 			"purpose must be empty, mcp-read, or mcp-write; code_challenge needs device and 64 hex characters"))
@@ -725,8 +729,11 @@ func normalizeCliAuthCode(raw string) ([]byte, bool) {
 	normalized := strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(raw), "-", ""))
 	if isMCPAuthCode(normalized) {
 		prefixLen := 4
-		if strings.HasPrefix(normalized, "MC2") {
+		switch {
+		case strings.HasPrefix(normalized, "MC2"):
 			prefixLen = 5
+		case strings.HasPrefix(normalized, "MC3"):
+			prefixLen = 6
 		}
 		decoded, err := hex.DecodeString(normalized[prefixLen:])
 		if err != nil || len(decoded) != 32 {

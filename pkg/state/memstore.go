@@ -157,10 +157,15 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
-	previewReviewLinks   map[string]PreviewReviewLink
-	previewFixTracks     map[previewFixTrackKey]PRPreviewFixTrack
-	previewBrowserGrants map[string]PreviewBrowserGrant
-	previewFeedback      map[string]map[string]memPreviewFeedback
+	// consumerQuotaMu serializes CreateAPIConsumerUnderQuota's count and
+	// insert.
+	consumerQuotaMu sync.Mutex
+	// customerEmailBindings are keyless email bindings (created lazily).
+	customerEmailBindings map[memCustomerEmailBindingKey]time.Time
+	previewReviewLinks    map[string]PreviewReviewLink
+	previewFixTracks      map[previewFixTrackKey]PRPreviewFixTrack
+	previewBrowserGrants  map[string]PreviewBrowserGrant
+	previewFeedback       map[string]map[string]memPreviewFeedback
 	// deploymentLayerUploads holds developer layers handed off before their
 	// upload (ADR-20261204195146), keyed by deployment id.
 	deploymentLayerUploads         map[string]DeploymentLayerUpload
@@ -195,6 +200,16 @@ type MemStore struct {
 	toolGrants                     map[string]api.ToolGrantRecord
 	toolOAuthConnections           map[string]ToolOAuthConnection
 	cacheSavedChecks               map[string][]memCacheSavedCheck
+	postgresDatabaseTasks          map[string]PostgresDatabaseTask
+	// postgresDatabaseTaskLogins are the tasks' sealed console logins by
+	// task id, dropped when the login is turned off.
+	postgresDatabaseTaskLogins map[string][]byte
+	// postgresDatabaseTaskLoginLocks are AcquirePostgresDatabaseTaskLoginLock's
+	// locks by database id.
+	postgresDatabaseTaskLoginLocks sync.Map
+	// postgresDatabaseTaskClock is the last time given to a database task,
+	// so tasks order as the PG store's clock_timestamp() orders them.
+	postgresDatabaseTaskClock time.Time
 	// ownerReleaseRequests are app_owner_release_requests by app id
 	// (ADR-20261110210000 §4); allocated on first use under mu.
 	ownerReleaseRequests map[string]AppOwnerReleaseRequest
@@ -293,8 +308,12 @@ type MemStore struct {
 	invocationAttemptHistory             map[int64]retainedInvocationAttempt
 	nextInvocationAttemptID              int64
 	checkedRollbacks                     map[string]api.RollbackOperation
+	rollbackHealthDue                    map[string]time.Time
+	rollbackHealthProbeLeases            map[string]string
+	appRollbackHealthDeliveries          map[string]AppRollbackHealthDelivery
 	projectRollbackOperations            map[string]ProjectRollbackRecord
 	projectRollbackProtections           map[projectRollbackProtectionKey]projectRollbackProtectionRecord
+	appRollbackProtections               map[string]appRollbackRecord
 	projectRollbackUndoArtifactHolds     map[string]map[string]projectRollbackUndoArtifactHold
 	checkedRollbackReleaseReviews        map[string][]ReleaseRun
 	plainRollbackReleaseReviews          map[string][]ReleaseRun
@@ -487,6 +506,11 @@ type MemStore struct {
 	orgResourceMoves []OrgResourceMove
 	// environmentChanges mirrors environment_changes (ADR-20261205155648).
 	environmentChanges map[string]EnvironmentChange
+	// environmentChangePolicies and environmentChangesExpiryNotified mirror
+	// project_environments' change_* columns and
+	// environment_changes.expiry_notified_at.
+	environmentChangePolicies        map[string]EnvironmentChangePolicy
+	environmentChangesExpiryNotified map[string]bool
 	// releaseGates mirrors app_release_gates (ADR-20261019071734).
 	releaseGates map[string]ReleaseGate
 	// releaseGateProbes mirrors release_gate_probe_results
@@ -502,7 +526,8 @@ type MemStore struct {
 	scheduledReleases map[string]ScheduledRelease
 	// databaseSwitches mirrors release_database_switches
 	// (ADR-20261023181931).
-	databaseSwitches map[string]DatabaseSwitch
+	databaseSwitches            map[string]DatabaseSwitch
+	databaseSwitchVerifications map[string]DatabaseSwitchVerificationReceipts
 	// Snapshot restore leases are separate from mu: wake placement reads and
 	// writes them on every snapshot restore (ADR 20261103195512).
 	snapshotRestoreLeaseMu sync.Mutex
@@ -605,6 +630,8 @@ type MemStore struct {
 	outboundAIPromptVersions      map[string][]OutboundAIPromptVersion
 	outboundAIPromptEvaluations   map[string]OutboundAIPromptEvaluation
 	outboundAIUserUsage           map[string][]OutboundAIUserUsageItem
+	outboundAICustomerUsage       map[string][]OutboundAICustomerUsageItem
+	outboundAICustomerLimits      map[string]map[string]api.OutboundAICustomerLimit
 	outboundAITagUsage            map[string][]OutboundAITagUsageItem
 	outboundAITagLimits           map[string][]api.OutboundAITagLimit
 	outboundAITraces              map[string][]OutboundAITrace
@@ -649,6 +676,10 @@ type MemStore struct {
 	scenarioPlatformCalls     []memScenarioCapturedPlatformCall
 	scenarioTestChaosPlans    map[string]chaos.Lease
 	scenarioTestChaosMatches  map[string]map[string]int64
+
+	firstGitPreviewRepositories map[firstGitPreviewRepositoryKey]FirstGitPreviewRepository
+	firstGitPreviewReviews      map[string][]FirstGitReviewRecord
+
 	previewSets               map[string]PRPreviewSet
 	privateNetworkAttachments map[string]AppPrivateNetworkAttachment
 
@@ -675,31 +706,50 @@ type MemStore struct {
 	consumerKeys map[string]ConsumerKey
 	// apiConsumers is keyed by APIConsumer.ID. A separate map keeps the
 	// stable customer identity independent from rotatable credentials.
-	apiConsumers                         map[string]APIConsumer
-	apiConsumerStripeLinks               map[string]map[stripeConsumerScope]string
-	apiConsumerTrials                    map[string]APIConsumerTrial                   // ADR-1314
-	apiConsumerSignupSettings            map[string]APIConsumerSignupSettings          // ADR-20261021143000, by app ID
-	apiConsumerIdentities                map[string]APIConsumerIdentity                // ADR-20261124094745, by identity ID
-	consumerCredentialFields             map[string]map[string]ConsumerCredentialField // ADR-20261206150000, by app ID then name
-	consumerCredentials                  map[string]map[string]ConsumerCredential      // ADR-20261206150000, by consumer ID then name
-	apiConsumerSignups                   map[string]APIConsumerSignup                  // ADR-20261021143000
-	apiConsumerMeterUsage                map[string]APIConsumerMeterUsageBucket        // ADR-1318
-	platformTenantMeterUsage             map[string]PlatformTenantMeterUsageBucket     // ADR-1319
-	platformTenantTrials                 map[string]PlatformTenantTrial                // ADR-1322, by tenant
-	platformTenantBillingPolicies        map[string]PlatformTenantBillingPolicy        // ADR-1324, by account
-	platformTenantOverdueHolds           map[string]PlatformTenantOverdueHold          // ADR-1324, by tenant
-	apiConsumerBillingPolicies           map[string]APIConsumerBillingPolicy           // ADR-1315, by app
-	apiConsumerOverdueHolds              map[string]APIConsumerOverdueHold             // ADR-1315, by consumer
-	platformTenants                      map[string]PlatformTenant
-	flagEvents                           *memFlagEvents                      // ADR 20261115163113, lazily made
-	savedInsights                        map[string]*memSavedInsightRow      // ADR-20261122190000, by ID, lazily made
-	flagNotificationSettings             map[string]FlagNotificationSettings // ADR-20261125085913, by environment ID, lazily made
-	flagNotifications                    []FlagNotification                  // ADR-20261125085913
-	flagNotificationKeys                 map[string]flagNotificationKey      // ADR-20261125085913
-	routeSplits                          map[string]RouteSplit               // ADR-20261121170000 amendment 2, by ID, lazily made
-	mcpListings                          map[string]MCPListing               // ADR-20261126175800, by app ID, lazily made
-	mcpContractChecks                    map[string]MCPContractCheck         // ADR-20261127191645, by deployment ID, lazily made
-	mcpContractOverrides                 map[string]MCPContractOverride      // ADR-20261127191645, by ID, lazily made
+	apiConsumers                  map[string]APIConsumer
+	apiConsumerStripeLinks        map[string]map[stripeConsumerScope]string
+	apiConsumerTrials             map[string]APIConsumerTrial                             // ADR-1314
+	apiConsumerSignupSettings     map[string]APIConsumerSignupSettings                    // ADR-20261021143000, by app ID
+	apiConsumerIdentities         map[string]APIConsumerIdentity                          // ADR-20261124094745, by identity ID
+	apiConsumerEmail              map[string]bool                                         // ADR-20261209184217, by app ID
+	apiConsumerEmailOptOuts       map[apiConsumerEmailOptOutKey]time.Time                 // ADR-20261209184217
+	apiConsumerEmailSince         map[string]time.Time                                    // ADR-20261209184217, by app ID
+	apiConsumerEmailNotices       map[string]APIConsumerEmailNotice                       // ADR-20261209184217, by notice ID
+	apiConsumerEmailQueued        map[string]bool                                         // ADR-20261209184217, contract checks by deployment ID
+	apiConsumerEmailClaims        map[string]time.Time                                    // ADR-20261209184217, claim deadline by notice ID
+	apiConsumerMembers            map[string]memAPIConsumerMember                         // ADR-20261209184216, by member ID
+	apiConsumerPlanMaxMembers     map[string]int                                          // ADR-20261209184216, by plan ID; absent = 1
+	consumerKeyMembers            map[string]string                                       // ADR-20261209184216, member ID by key ID
+	apiConsumerMemberUsage        map[apiConsumerMemberUsageKey]APIConsumerMemberUsageDay // ADR-20261209184216
+	consumerCredentialFields      map[string]map[string]ConsumerCredentialField           // ADR-20261206150000, by app ID then name
+	consumerCredentials           map[string]map[string]ConsumerCredential                // ADR-20261206150000, by consumer ID then name
+	apiStatusHours                map[apiStatusKey]APIStatusHour                          // ADR-20261209184217
+	apiConsumerSignups            map[string]APIConsumerSignup                            // ADR-20261021143000
+	apiConsumerMeterUsage         map[string]APIConsumerMeterUsageBucket                  // ADR-1318
+	platformTenantMeterUsage      map[string]PlatformTenantMeterUsageBucket               // ADR-1319
+	platformTenantTrials          map[string]PlatformTenantTrial                          // ADR-1322, by tenant
+	platformTenantBillingPolicies map[string]PlatformTenantBillingPolicy                  // ADR-1324, by account
+	platformTenantOverdueHolds    map[string]PlatformTenantOverdueHold                    // ADR-1324, by tenant
+	apiConsumerBillingPolicies    map[string]APIConsumerBillingPolicy                     // ADR-1315, by app
+	apiConsumerOverdueHolds       map[string]APIConsumerOverdueHold                       // ADR-1315, by consumer
+	platformTenants               map[string]PlatformTenant
+	flagEvents                    *memFlagEvents                      // ADR 20261115163113, lazily made
+	savedInsights                 map[string]*memSavedInsightRow      // ADR-20261122190000, by ID, lazily made
+	flagNotificationSettings      map[string]FlagNotificationSettings // ADR-20261125085913, by environment ID, lazily made
+	flagNotifications             []FlagNotification                  // ADR-20261125085913
+	flagNotificationKeys          map[string]flagNotificationKey      // ADR-20261125085913
+	routeSplits                   map[string]RouteSplit               // ADR-20261121170000 amendment 2, by ID, lazily made
+	mcpListings                   map[string]MCPListing               // ADR-20261126175800, by app ID, lazily made
+	mcpContractChecks             map[string]MCPContractCheck         // ADR-20261127191645, by deployment ID, lazily made
+	mcpContractOverrides          map[string]MCPContractOverride      // ADR-20261127191645, by ID, lazily made
+
+	savedFunnelAlerts    map[string][]savedFunnelAlertRecord          // by saved insight ID
+	savedRetentionAlerts map[string]map[string]savedRetentionAlertRow // by saved insight and alert ID
+	analyticsDashboards  map[string]AnalyticsDashboard
+
+	funnelReleaseReviews                 map[string]map[string]memFunnelReleaseReview // by environment and review ID
+	funnelReleaseMonitors                map[string]*memFunnelReleaseMonitor
+	funnelReleaseMonitorChecks           map[string]map[string]memFunnelReleaseMonitorCheck
 	platformTenantReconciliationReceipts map[string]api.PlatformTenantReconciliationReceiptResponse
 	platformTenantOffboardingReceipts    map[string]api.PlatformTenantOffboardingReceiptResponse
 	platformTenantAccessTokens           map[string]PlatformTenantAccessToken
@@ -752,6 +802,7 @@ type MemStore struct {
 	// the in-memory implementation of the I1 cooldown gate.
 	deployFailedEmailAt          map[string]time.Time
 	deployments                  map[string]Deployment
+	deploymentSequence           uint64
 	previewReusedHeads           map[string]map[string]struct{}
 	deploymentSubmissionReceipts map[string]api.DeploymentSubmissionReceipt
 	environmentRollbackReceipts  map[string]api.EnvironmentRollbackReceipt
@@ -872,6 +923,7 @@ type MemStore struct {
 	jobs                     map[string]Job
 	jobRuns                  map[string]JobRun
 	jobTasks                 map[string]map[int]JobTask // run_id → task_index → task
+	jobPrefix                *memJobPrefixState         // ADR-20261211103408, lazily created
 	jobTaskAttempts          map[string]map[int]map[int]JobTaskAttempt
 	scheduleOccurrences      map[string]ScheduleOccurrence
 	jobMaterializationClaims map[string]jobMaterializationClaim
@@ -963,6 +1015,7 @@ type MemStore struct {
 	readinessAttention            map[string]readinessAttentionRecord
 	readinessAttentionActions     map[string]readinessAttentionActionRecord
 	alertRules                    map[string]AlertRule
+	customerMarginChecks          map[string]customerMarginRecord // apid's margin checks by account (ADR-20261209093623 am. 1)
 	alertDeliveries               map[string]AlertDelivery
 	// appWebhooks + appWebhookDeliveries back the issue #476
 	// outbound webhook subscription + ledger surface. Keyed by
@@ -1165,6 +1218,8 @@ type MemStore struct {
 	// store MAY garbage-collect expired rows on every read; the pg
 	// contract is "WHERE expires_at > NOW()".
 	oidcExchangedTokens map[string]OIDCExchangedToken
+	// agentGitHubActionsTrusts: keyless CI trusts by key id (ADR-20261211105719).
+	agentGitHubActionsTrusts map[string]AgentGitHubActionsTrust
 	// tenantSurfaces is keyed by TenantSurface.ID (uuid); the
 	// account-keyed lookup GetTenantSurfaceByName and the host-keyed
 	// TenantSurfaceByHostname linear-scan on demand. MemStore holds
@@ -1402,6 +1457,9 @@ type MemStore struct {
 	// routePriorities holds ADR-978 saved route priorities keyed by app ID.
 	routePriorities     map[string]memRoutePriorities
 	platformTenantUsage map[string]APIConsumerUsageBucket
+	// platformTenantAIUsage stands in for outboundd's tenant AI rollup
+	// (ADR-20261212122309); tests seed it with SeedPlatformTenantAIUsage.
+	platformTenantAIUsage []memPlatformTenantAIUsage
 	// platformTenantSourceRouteUsage counts surface and JWT-rule requests per
 	// route (ADR-1310).
 	platformTenantSourceRouteUsage map[string]PlatformTenantSourceRouteUsageBucket
@@ -1416,6 +1474,7 @@ type MemStore struct {
 	cloneConsumerKeySources        map[string]string
 	apiConsumerPlanAdmissions      map[string]planAdmissionCounter
 	apiConsumerPlanRouteAdmissions map[string]planAdmissionCounter // consumerID + "\x00" + route
+	apiConsumerMemberAdmissions    map[string]planAdmissionCounter // by member ID (ADR-20261209184216)
 	// apiConsumerTelemetryHours is seeded by tests; the in-memory store keeps
 	// no request telemetry of its own (ADR-954).
 	apiConsumerTelemetryHours map[string]APIConsumerTelemetryHour
@@ -1457,6 +1516,9 @@ type MemStore struct {
 	// tenant plans (ADR-1307).
 	platformTenantPlans           map[string]PlatformTenantPlan
 	platformTenantPlanAssignments []PlatformTenantPlanAssignment
+	// platformTenantPlanChanges logs tenants' own plan changes
+	// (ADR-20261219084814).
+	platformTenantPlanChanges []PlatformTenantPlanChange
 	// apiConsumerUsageStatements is keyed by statement ID. statement keys
 	// enforce one immutable snapshot per (app, consumer, period).
 	apiConsumerUsageStatements map[string]APIConsumerUsageStatement
@@ -1496,7 +1558,8 @@ type MemStore struct {
 	objectStorageBillingDeliveries map[string]ObjectStorageBillingDelivery
 	// objectStorageBillingProgress is the object-storage charge delivered
 	// so far per provider, account, month and mode (ADR-20261027093220).
-	objectStorageBillingProgress map[string]ObjectStorageBillingProgress
+	objectStorageBillingProgress  map[string]ObjectStorageBillingProgress
+	sandboxStorageBillingProgress map[string]SandboxStorageBillingProgress
 	// accountCredits is the in-memory mirror of the `account_credits`
 	// table (migration 00049, issue #279). Keyed by credit id. The
 	// handler is the only writer in production; meterd never reads
@@ -1614,6 +1677,9 @@ type MemStore struct {
 	agentApprovalChannelBindings []memApprovalChannelBinding
 	// ADR-20261107220000: agent keys' write requests.
 	agentActivity []AgentActivity
+	// agentGuardrails holds ADR-20261213183141 overrides, pauses and
+	// pause notifications (created lazily).
+	agentGuardrails *memAgentGuardrails
 	// ADR-20261111114059: agent keys' budgets and monthly spend.
 	agentKeyBudgets  map[string]AgentKeyBudget
 	agentBudgetSpend map[agentBudgetSpendKey]int64
@@ -1694,6 +1760,7 @@ type MemStore struct {
 	secretGroups                         map[string]SecretGroup
 	secretGroupValues                    map[string]SecretGroupValue
 	secretRotationPolicies               map[string]SecretRotationPolicy
+	secretRotationDigestClaims           map[string]time.Time
 	secretGroupVersions                  map[string][]SecretGroupValueVersion
 	secretGroupLinks                     map[string]SecretGroupLink
 	secretGroupPresenceChangedAt         map[SecretGroupLinkTarget]time.Time
@@ -2604,6 +2671,21 @@ func (m *MemStore) AuthenticateOIDCBearer(_ context.Context, hash []byte) (Accou
 		delete(m.oidcExchangedTokens, rowKey)
 		return Account{}, APIKey{}, ErrNotFound
 	}
+	if row.AgentKeyID != "" {
+		// A keyless CI run token authenticates as its agent key
+		// (ADR-20261211105719).
+		k, ok := m.keys[row.AgentKeyID]
+		if !ok {
+			return Account{}, APIKey{}, ErrNotFound
+		}
+		acct, k, err := m.authenticateStoredKeyLocked(k)
+		if err != nil {
+			return acct, k, err
+		}
+		k.AgentRunTokenID = row.ID
+		k.Scopes = api.NarrowAgentRunScopes(slices.Clone(k.Scopes), row.AgentScopes)
+		return acct, k, nil
+	}
 	return acct, row.ToAPIKey(), nil
 }
 
@@ -2797,6 +2879,11 @@ func (m *MemStore) InsertOIDCExchangedToken(_ context.Context, t *OIDCExchangedT
 	if len(row.Scopes) == 0 {
 		row.Scopes = []string{api.ScopeDeployWrite}
 	}
+	row.AgentScopes = slices.Clone(t.AgentScopes)
+	if t.AgentRun != nil {
+		run := *t.AgentRun
+		row.AgentRun = &run
+	}
 	row.TokenHash = storedCredential(credTagOIDCToken, t.TokenHash)
 	m.oidcExchangedTokens[hex.EncodeToString(row.TokenHash)] = row
 	return t.ID, nil
@@ -2843,6 +2930,12 @@ func (m *MemStore) AuthenticateKey(_ context.Context, hash []byte) (Account, API
 	if !ok {
 		return Account{}, APIKey{}, ErrNotFound
 	}
+	return m.authenticateStoredKeyLocked(k)
+}
+
+// authenticateStoredKeyLocked is AuthenticateKey's account read and IAM-5
+// gate for a key already found.
+func (m *MemStore) authenticateStoredKeyLocked(k APIKey) (Account, APIKey, error) {
 	acct, ok := m.accounts[k.AccountID]
 	if !ok {
 		return Account{}, APIKey{}, ErrNotFound
@@ -4433,6 +4526,9 @@ func (m *MemStore) deleteProjectLocked(projectID string) error {
 			m.deleteEnvironmentWorkloadSpecsLocked(environmentID)
 			m.deleteRuntimeScalingEnvironmentLocked(environmentID)
 			delete(m.featureFlagVersions, environmentID)
+			delete(m.funnelReleaseReviews, environmentID)
+			delete(m.funnelReleaseMonitors, environmentID)
+			delete(m.funnelReleaseMonitorChecks, environmentID)
 			m.deleteEnvironmentSecretRefsLocked("", environmentID)
 			m.deleteEnvironmentWorkloadIntentsLocked("", environmentID)
 			m.deleteEnvironmentBudgetConfigsLocked(environmentID)
@@ -4742,6 +4838,9 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 	}
 	m.deleteRuntimeScalingEnvironmentLocked(environmentID)
 	delete(m.featureFlagVersions, environmentID)
+	delete(m.funnelReleaseReviews, environmentID)
+	delete(m.funnelReleaseMonitors, environmentID)
+	delete(m.funnelReleaseMonitorChecks, environmentID)
 	m.deleteEnvironmentWorkloadSpecsLocked(environmentID)
 	m.deleteEnvironmentSecretRefsLocked("", environmentID)
 	m.deleteEnvironmentWorkloadIntentsLocked("", environmentID)
@@ -5608,6 +5707,9 @@ func (m *MemStore) CreateApp(ctx context.Context, app App) (App, error) {
 	app.ScalingPolicyRevision = 1
 	app.ScalingRevision = 1
 	app.Visibility = api.NormalizeAppVisibility(app.Visibility)
+	if app.PreviewPrivate {
+		app.Visibility = api.AppVisibilityInternal
+	}
 	if app.CPUMillicores == 0 {
 		app.CPUMillicores = api.DefaultAppCPUMillicores
 	}
@@ -5852,6 +5954,17 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 	if m.slugHeldLocked(app.Slug, app.AccountID) {
 		return App{}, ErrConflict
 	}
+	// An Auth app past the exempt allowance is created as a plain app
+	// (ADR-20261206194000), as PgStore does.
+	if app.ManagedKind == AppManagedKindAuth {
+		_, personal, err := m.resolveAppQuotaLocked(&app, limits)
+		if err != nil {
+			return App{}, err
+		}
+		if countAppQuotaIn(app, personal, QuotaErrorKindAuthApps, apps) >= api.ExemptAuthAppsPerAccount {
+			app.ManagedKind = ""
+		}
+	}
 	// 2. Authoritative count under the same lock.
 	if err := m.checkAppQuotaDeltaInLocked(app, limits, 1, apps); err != nil {
 		return App{}, err
@@ -5876,6 +5989,9 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 	app.ScalingPolicyRevision = 1
 	app.ScalingRevision = 1
 	app.Visibility = api.NormalizeAppVisibility(app.Visibility)
+	if app.PreviewPrivate {
+		app.Visibility = api.AppVisibilityInternal
+	}
 	if app.CPUMillicores == 0 {
 		app.CPUMillicores = api.DefaultAppCPUMillicores
 	}
@@ -6104,13 +6220,16 @@ func (m *MemStore) SetPreviewPrState(_ context.Context, appID, prState string) (
 		return App{}, ErrNotFound
 	}
 	a.PreviewPrState = prState
+	if prState == PreviewPrStateClosed && a.PreviewPrNumber > 0 {
+		a.PreviewCloseRevision++
+	}
 	m.apps[appID] = a
 	return a, nil
 }
 
 // ClosePRPreview atomically starts the post-close grace period. Duplicate
-// close deliveries preserve the first deadline, and stale/torn-down rows
-// cannot be revived by delayed webhook events.
+// close deliveries preserve the first deadline. Each processed close advances
+// the revision used to fence preview renewal.
 func (m *MemStore) ClosePRPreview(_ context.Context, appID string, expiresAt time.Time) (App, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -6124,6 +6243,7 @@ func (m *MemStore) ClosePRPreview(_ context.Context, appID string, expiresAt tim
 		a.PreviewExpiresAt = &expiry
 	}
 	a.PreviewPrState = PreviewPrStateClosed
+	a.PreviewCloseRevision++
 	m.apps[appID] = a
 	return a, nil
 }
@@ -6828,6 +6948,17 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 			return Deployment{}, promotionAttemptError(prior, *promotionReceipt)
 		}
 	}
+	var firstActivation FirstGitActivation
+	if target, ok := ctx.Value(firstGitActivationKey{}).(FirstGitActivationTarget); ok {
+		firstActivation, err = m.acceptFirstGitActivationLocked(target, d)
+		if err != nil {
+			return Deployment{}, err
+		}
+		if err := stampFirstGitActivation(&d, firstActivation); err != nil {
+			return Deployment{}, err
+		}
+	}
+
 	automation := releaseAutomationFenceFrom(ctx)
 	if automation != nil {
 		review, err := m.releaseReviewLocked(d.AppID, api.DefaultEnvScope)
@@ -7023,6 +7154,15 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 	if err != nil {
 		return Deployment{}, err
 	}
+	if firstActivation.Status != "" {
+		app := m.apps[d.AppID]
+		app.Visibility = api.AppVisibilityPublic
+		if err := m.validateMemAppTrafficChangeLocked(ctx, app); err != nil {
+			return Deployment{}, err
+		}
+		m.apps[app.ID] = app
+	}
+
 	m.putDeploymentLocked(id, d)
 	for i, sibling := range siblings {
 		other := m.deployments[sibling.ID]
@@ -8851,6 +8991,7 @@ func (m *MemStore) UpsertGithubInstallBinding(_ context.Context, b GitHubBinding
 	// Mirrors PgStore: a re-bind keeps the app's GitHub policy.
 	b.ProductionTrigger = m.githubBindings[b.AppID].ProductionTrigger
 	b.PreviewsOff = m.githubBindings[b.AppID].PreviewsOff
+	b.NativePreviewRequired = m.githubBindings[b.AppID].NativePreviewRequired
 	m.githubBindings[b.AppID] = b
 	return nil
 }
@@ -8882,6 +9023,9 @@ func (m *MemStore) UpdateGitHubAppPolicy(_ context.Context, appID, accountID str
 	}
 	if patch.CIGate != nil {
 		b.CIGate = *patch.CIGate
+	}
+	if patch.NativePreviewRequired != nil {
+		b.NativePreviewRequired = *patch.NativePreviewRequired
 	}
 	m.githubBindings[appID] = b
 	return nil
@@ -9291,6 +9435,10 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 		if err := checkReleaseReview(*d.ExpectedReview, review); err != nil {
 			return Deployment{}, 0, err
 		}
+		if review.LatestDeploymentID != "" && d.firstGitProductionStage() &&
+			!CanRestageFirstGitProduction(app, m.deployments[review.LatestDeploymentID]) {
+			return Deployment{}, 0, ErrReleaseReviewChanged
+		}
 		if err := validateReviewedRebuild(d, m.deploymentCheckPolicyLocked(d.AppID)); err != nil {
 			return Deployment{}, 0, err
 		}
@@ -9554,6 +9702,20 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 		d.projectDeployProjectID = app.ProjectID
 		proposed[d.ID] = d
 	}
+	var reopenedPreview App
+	if reviewedPreview, ok := ctx.Value(reviewedPRPreviewKey{}).(reviewedPRPreview); ok {
+		now := time.Now().UTC()
+		renew, err := reviewedPreview.needsRenewal(d, app, now)
+		if err != nil {
+			return Deployment{}, 0, err
+		}
+		if renew {
+			reopenedPreview, err = m.preparePRPreviewReopenLocked(app, now.Add(reviewedPreview.renewFor), reviewedPreview.limits)
+			if err != nil {
+				return Deployment{}, 0, err
+			}
+		}
+	}
 	m.recordRecoveryPredecessorLocked(d)
 	if reviewedSpec.ID != "" {
 		m.projectEnvironmentWorkloadSpecs[reviewedSpec.ID] = reviewedSpec
@@ -9639,6 +9801,9 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 	}
 	d.StageState = m.deployments[d.ID].StageState
 	m.pinPRPreviewFixTracksLocked(d)
+	if reopenedPreview.ID != "" {
+		m.apps[app.ID] = reopenedPreview
+	}
 	return d, outboxID, nil
 }
 
@@ -10627,61 +10792,6 @@ func (m *MemStore) ListDeploymentsForApp(_ context.Context, appID string, limit,
 	return all, nil
 }
 
-// ListDeploymentsForAppBefore is the cursor-shaped counterpart to
-// ListDeploymentsForApp. It keeps the in-memory backend's ordering and
-// before semantics aligned with PgStore for handler and conformance tests.
-func (m *MemStore) ListDeploymentsForAppBefore(_ context.Context, appID string, before time.Time, limit int) ([]Deployment, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var all []Deployment
-	for _, d := range m.deployments {
-		if d.AppID != appID || (!before.IsZero() && !d.CreatedAt.Before(before)) {
-			continue
-		}
-		all = append(all, d)
-	}
-	sort.Slice(all, func(i, j int) bool { return all[i].CreatedAt.After(all[j].CreatedAt) })
-	if limit > 0 && limit < len(all) {
-		all = all[:limit]
-	}
-	return all, nil
-}
-
-// ListDeploymentsForAccount walks every app the account owns, collects
-// its deployments, and returns them sorted DESC by created_at with
-// before acting as the inclusive upper bound. Cursor pagination
-// (before→NextBefore) lets the dashboard page backwards without an
-// offset scan.
-func (m *MemStore) ListDeploymentsForAccount(_ context.Context, accountID string, before time.Time, limit int) ([]Deployment, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	owned := make(map[string]struct{})
-	for _, a := range m.apps {
-		if a.AccountID == accountID && a.Status != AppDeleted {
-			owned[a.ID] = struct{}{}
-		}
-	}
-	var all []Deployment
-	for _, d := range m.deployments {
-		if _, ok := owned[d.AppID]; !ok {
-			continue
-		}
-		// First page (before.IsZero()): include everything created at
-		// or before "before". Subsequent pages skip rows whose
-		// CreatedAt >= since the caller passed the previous
-		// response's last-seen CreatedAt as the "before" cursor.
-		if !before.IsZero() && !d.CreatedAt.Before(before) {
-			continue
-		}
-		all = append(all, d)
-	}
-	sort.Slice(all, func(i, j int) bool { return all[i].CreatedAt.After(all[j].CreatedAt) })
-	if limit > 0 && limit < len(all) {
-		all = all[:limit]
-	}
-	return all, nil
-}
-
 // ListDeploymentsForOperator mirrors PgStore.ListDeploymentsForOperator while
 // keeping the same account/app ownership and soft-delete filters in memory.
 func (m *MemStore) ListDeploymentsForOperator(_ context.Context, filter OperatorDeploymentFilter) ([]Deployment, error) {
@@ -11350,6 +11460,7 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 		m.reactivateCronsForAppLocked(d.AppID)
 		d.MCPTaskMigrationOverride = false
 		m.putDeploymentLocked(id, d)
+		m.recordDatabaseSwitchPromotionLocked(ctx, m.deployments[id])
 		return nil
 	}
 
@@ -11613,6 +11724,9 @@ func (m *MemStore) ClearDeployment(_ context.Context, id, principal string) erro
 		return ErrClearInFlightForbidden
 	}
 	now := time.Now().UTC()
+	if m.appRollbackProtections[id].protected(now) {
+		return ErrConflict
+	}
 	d.DeletedAt = &now
 	d.DeletedByPrincipal = principal
 	m.putDeploymentLocked(id, d)
@@ -11677,7 +11791,7 @@ func (m *MemStore) ClearObsoleteDeployments(ctx context.Context, appID string, o
 		if d.AppID != appID {
 			continue
 		}
-		if skippable[id] || inRollbackWindow[id] {
+		if skippable[id] || inRollbackWindow[id] || m.appRollbackProtections[id].protected(now) {
 			continue
 		}
 		if m.buildArtifactOriginPinnedLocked(id) || m.recoveryProtectedDeploymentLocked(id) {
@@ -13406,16 +13520,18 @@ func (m *MemStore) CreateBuild(_ context.Context, deploymentID string, kind Depl
 	return b, nil
 }
 
-func (m *MemStore) CreateBuildWithID(_ context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string) (Build, error) {
-	build, _, err := m.createBuildWithID(id, deploymentID, kind, sourceBytes, logPath, nil, nil)
+func (m *MemStore) CreateBuildWithID(ctx context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string) (Build, error) {
+	build, _, err := m.createBuildWithID(ctx, id, deploymentID, kind, sourceBytes, logPath, nil, nil)
 	return build, err
 }
 
-func (m *MemStore) CreateBuildWithIDAndActivity(_ context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, activity OrgActivity) (Build, int64, error) {
-	return m.createBuildWithID(id, deploymentID, kind, sourceBytes, logPath, &activity, nil)
+func (m *MemStore) CreateBuildWithIDAndActivity(ctx context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, activity OrgActivity) (Build, int64, error) {
+	return m.createBuildWithID(ctx, id, deploymentID, kind, sourceBytes, logPath, &activity, nil)
 }
 
-func (m *MemStore) createBuildWithID(id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, activity *OrgActivity, notBefore *time.Time) (Build, int64, error) {
+func (m *MemStore) createBuildWithID(ctx context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, activity *OrgActivity, notBefore *time.Time) (Build, int64, error) {
+	var access *buildManifestAccessChange
+	defer func() { access.report(ctx) }()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.deployments[deploymentID]; !ok {
@@ -13432,6 +13548,11 @@ func (m *MemStore) createBuildWithID(id, deploymentID string, kind DeploymentKin
 	}
 	if _, exists := m.builds[id]; exists {
 		return Build{}, 0, ErrConflict
+	}
+	if preview, ok := ctx.Value(reviewedPRPreviewKey{}).(reviewedPRPreview); ok {
+		if err := preview.checkBuildLease(dep, m.apps[dep.AppID], time.Now()); err != nil {
+			return Build{}, 0, err
+		}
 	}
 	var normalized OrgActivity
 	if activity != nil {
@@ -13456,6 +13577,7 @@ func (m *MemStore) createBuildWithID(id, deploymentID string, kind DeploymentKin
 	if activity != nil {
 		outboxID = m.enqueueOrgActivityOutboxLocked(normalized)
 	}
+	access = m.applyBuildManifestAccessLocked(ctx, dep.AppID)
 	return b, outboxID, nil
 }
 
@@ -19562,6 +19684,10 @@ func (m *MemStore) upsertComputeNodeLocked(node ComputeNode, preserveTargetURLOn
 		}
 		if preserveTargetURLOnConflict && existing.GatewayTargetURL != nil && n.GatewayTargetURL == nil {
 			n.GatewayTargetURL = existing.GatewayTargetURL
+		}
+		if !preserveTargetURLOnConflict {
+			// Only vmmd's registration writes forward_target_url.
+			n.ForwardTargetURL = existing.ForwardTargetURL
 		}
 	} else if n.ID == "" {
 		n.ID = uuid.NewString()
@@ -30009,6 +30135,7 @@ func (m *MemStore) ConsumerKeyByAppAndPrefix(ctx context.Context, accountID, app
 					return ConsumerKey{}, ErrNotFound
 				}
 			}
+			k.MemberID = m.keyMemberLocked(k)
 			return k, nil
 		}
 	}

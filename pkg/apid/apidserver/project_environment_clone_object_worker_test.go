@@ -303,3 +303,28 @@ func capturedCloneObjectWorkerSourceCredentials(t *testing.T, srv *server, store
 	}
 	return result
 }
+
+// capturedCloneKeylessSourceBinding binds bucket to app keyless in
+// production, with the AWS SDK defaults, as `add bucket --keyless` does
+// (ADR-20261208152756): the row keeps a key that is never delivered.
+func capturedCloneKeylessSourceBinding(t *testing.T, srv *server, store cloneObjectWorkerTestStore, account state.Account, app state.App, bucket state.ObjectBucket) state.ObjectS3Credential {
+	t.Helper()
+	key, _, err := api.GenerateObjectS3Credential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential := state.ObjectS3Credential{ID: uuid.NewString(), AccountID: account.ID, BucketID: bucket.ID, AccessKeyID: key,
+		SecretSealed: []byte("never-delivered"), KID: "production-kid", Label: "compute", Permission: "read_write", Status: "active",
+		ManagedAppID: app.ID, ManagedScope: "production", ManagedPrefix: "FILES", Keyless: true}
+	values := srv.object.KeylessBindingValuesAt(srv.objectStorage.PublicEndpoint, "FILES", bucket.Name, true)
+	secrets, problem := srv.object.SealObjectStorageBindingValues(account, app, credential.ID, "production", values, api.MustLimitsFor(account.Plan))
+	if problem != nil {
+		t.Fatal(problem)
+	}
+	credential, err = store.CreateObjectS3ComputeBinding(context.Background(), state.ObjectS3ComputeBindingCreateRequest{Credential: credential, Secrets: secrets,
+		MaxCredentialsPerBucket: api.MaxObjectS3CredentialsPerBucket, MaxSecretsPerApp: api.MustLimitsFor(account.Plan).SecretCountMax})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return credential
+}

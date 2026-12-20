@@ -752,5 +752,5 @@
       "fingerprint": "c805c00813d8a388892342fb684d45db784e6d93f582ef15715ede171c8afcaf"
     }
   ],
-  "goBuildToolchain": "1.26.11"
+  "goBuildToolchain": "1.26.12"
 }

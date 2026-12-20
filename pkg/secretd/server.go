@@ -204,6 +204,9 @@ type Server struct {
 	// storage signs shared-store object grants (ADR-20261117190000); nil
 	// refuses GrantStorageObjects.
 	storage *storageGrants
+	// sandboxRecipient is the fleet recipient sandbox credentials are sealed
+	// to (ADR-20261208174206 §4); nil refuses SealSandboxCredential.
+	sandboxRecipient *age.X25519Recipient
 	// consumerIdentities open the consumer seal domain (ADR-20261206150000).
 	// Empty refuses OpenConsumerCredential.
 	consumerIdentities []*age.X25519Identity
@@ -285,7 +288,8 @@ func (s *Server) caller(ctx context.Context, rpc string) (string, string, error)
 	}
 	// These identities are purpose-bound even if their name is registered as
 	// a node.
-	if name == pki.ApidPostgresVerifierClient || name == pki.ApidDeveloperExecClient || name == pki.ApidRegistryCheckClient {
+	if name == pki.ApidPostgresVerifierClient || name == pki.ApidDeveloperExecClient || name == pki.ApidRegistryCheckClient ||
+		name == pki.ApidSandboxCredentialsClient {
 		s.metrics.refuse(rpc, ReasonNotAuthorized)
 		return "", "", rpcErr(codes.PermissionDenied, "secretd refused: this identity is purpose-bound")
 	}

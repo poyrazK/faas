@@ -139,10 +139,11 @@ func executionFromSQL(row sqlc.Execution) Execution {
 			CPUTimeMS:    row.CpuTimeMs,
 			PeakMemoryMB: int(row.PeakMemoryMb),
 		},
-		StartedAt:  timestamptzToTimePtr(row.StartedAt),
-		FinishedAt: timestamptzToTimePtr(row.FinishedAt),
-		CreatedAt:  timestamptzToTime(row.CreatedAt),
-		UpdatedAt:  timestamptzToTime(row.UpdatedAt),
+		StartedAt:       timestamptzToTimePtr(row.StartedAt),
+		FinishedAt:      timestamptzToTimePtr(row.FinishedAt),
+		OutputExpiredAt: timestamptzToTimePtr(row.OutputExpiredAt),
+		CreatedAt:       timestamptzToTime(row.CreatedAt),
+		UpdatedAt:       timestamptzToTime(row.UpdatedAt),
 	}
 }
 
@@ -157,6 +158,13 @@ func executionRowsFromSQL(rows []sqlc.Execution) []Execution {
 func recordExecutionUsage(ctx context.Context, q *sqlc.Queries, db sqlc.DBTX, executionID pgtype.UUID) error {
 	if err := q.ExecutionUsageRecord(ctx, db, executionID); err != nil {
 		return fmt.Errorf("record execution usage: %w", err)
+	}
+	// ADR-171 amendment 1: the billed minute row, in the same transaction as
+	// the ledger row, at the per-VM rate apps and job tasks bill.
+	if err := q.ExecutionUsageMinuteRecord(ctx, db, sqlc.ExecutionUsageMinuteRecordParams{
+		OverheadMb: api.PerVMOverheadMB, ExecutionID: executionID,
+	}); err != nil {
+		return fmt.Errorf("record execution billed usage: %w", err)
 	}
 	return nil
 }

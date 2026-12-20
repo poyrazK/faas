@@ -114,3 +114,37 @@ source resource and point.
 - **Deleting clone databases through the customer delete path.** Unpublished
   clone databases are invisible to customers by design; widening customer
   visibility to reach them would expose half-built stages.
+
+## Amendment 2026-12-16: restore refusals are named
+
+A restore the account or provider refuses outright already ends the clone at
+once instead of retrying to the deadline. It now names which refusal it was,
+in place of `target_database_failed`:
+
+- `managed_postgres_quota_exceeded`: the account's database cap (which counts
+  databases still deleting and the clone's own reservations) or a provider
+  quota;
+- `managed_postgres_provisioning_closed`: managed PostgreSQL provisioning is
+  closed for the account or the fleet;
+- `managed_postgres_restore_unsupported`: the source's backend cannot restore
+  this database.
+
+All three are direct failures, so compensation removes the target as before.
+Because release N runs beside N-1, this lands in two steps. The first release
+recognises the three codes as direct failures everywhere, but still records
+`target_database_failed` and logs the refusal's name. The release after it
+records the named code, once no apid that would not compensate it remains.
+`target_database_failed` remains for a restore that started and failed.
+Prod, 2026-12-16: a full clone of a project at its 10-database cap reported
+only `target_database_failed`, which hid that deleting one database (or
+waiting for a deletion to finish) was the fix.
+
+Step two (2026-12-17): the coordinator now records the named code. It ships
+only in a release after one containing step one (#8914), so every apid
+beside it already compensates clones that carry these codes.
+The clone's status adds `error_detail` for the three codes: a message, the
+docs link and, for `managed_postgres_quota_exceeded`, the account's current
+database limit as `limit` and `observed` (the clone stopped because the
+databases counting toward it had reached it). `gregale env clone-status`
+prints it. Verification: `TestPGDatabaseCloneAtQuotaNamesTheLimit`,
+`TestCloneStatusPrintsErrorDetail`.

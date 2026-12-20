@@ -45,6 +45,9 @@ type StatementInvoiceLine struct {
 	// Label names the units of a line without a rate card, such as a
 	// Product Control feature's successful runs (ADR-20261018212918).
 	Label string
+	// AI marks AI gateway tokens billed at cost plus the tenant card's
+	// markup (ADR-20261212122309): the amount is not units × price.
+	AI bool
 }
 
 // StatementInvoice is a statement converted to invoice items. RoundingMinor
@@ -81,6 +84,7 @@ type invoiceLineKey struct {
 	rateCardID, tenantCardID string
 	price                    int64
 	fee, unit, label         string
+	ai                       bool
 }
 
 func (inv *StatementInvoice) add(key invoiceLineKey, units int64, lines map[invoiceLineKey]*StatementInvoiceLine) error {
@@ -102,6 +106,23 @@ func (inv *StatementInvoice) add(key invoiceLineKey, units int64, lines map[invo
 	}
 	line.Units += units
 	line.AmountMillicents += amount
+	return nil
+}
+
+// addAIInvoiceLine adds a tenant statement's AI line to its card's AI item:
+// tokens and the marked-up amount, which no unit price reproduces.
+func addAIInvoiceLine(line state.PlatformTenantStatementLine, lines map[invoiceLineKey]*StatementInvoiceLine) error {
+	key := invoiceLineKey{tenantCardID: line.PlatformTenantRateCardID, ai: true}
+	item := lines[key]
+	if item == nil {
+		item = &StatementInvoiceLine{PlatformTenantRateCardID: line.PlatformTenantRateCardID, AI: true}
+		lines[key] = item
+	}
+	if !addsWithinInt64(item.Units, line.BillableUnits) || !addsWithinInt64(item.AmountMillicents, line.AmountMillicents) {
+		return fmt.Errorf("billing: statement invoice line overflow")
+	}
+	item.Units += line.BillableUnits
+	item.AmountMillicents += line.AmountMillicents
 	return nil
 }
 
@@ -205,6 +226,12 @@ func TenantStatementInvoice(statement state.PlatformTenantStatement, cards ...st
 		if line.RateCardID == "" && line.PlatformTenantRateCardID == "" {
 			return inv, fmt.Errorf("%w: unpriced units", ErrStatementNotInvoiceable)
 		}
+		if line.AIIntegrationID != "" {
+			if err := addAIInvoiceLine(line, lines); err != nil {
+				return inv, err
+			}
+			continue
+		}
 		key := invoiceLineKey{rateCardID: line.RateCardID, tenantCardID: line.PlatformTenantRateCardID, price: line.PriceMillicentsPerUnit,
 			unit: units[line.PlatformTenantRateCardID]}
 		if err := inv.add(key, line.BillableUnits, lines); err != nil {
@@ -228,7 +255,8 @@ func TenantStatementInvoice(statement state.PlatformTenantStatement, cards ...st
 // waived, failed, cancelled and unresolved runs are never invoiced. Runs
 // admitted at price 0, such as included starts, keep a line of their own,
 // the month's plan fee is its own base fee item, and a statement that
-// charges nothing is not invoiced (ADR-20261021154511).
+// charges nothing is not invoiced (ADR-20261021154511). A usage-priced
+// line's units are items of their own (ADR-20261216100339).
 func ProductControlStatementInvoice(doc api.ProductBillingDocument) (StatementInvoice, error) {
 	inv := StatementInvoice{Currency: doc.Currency}
 	if doc.Kind != "statement" || doc.Snapshot == nil {
@@ -241,6 +269,9 @@ func ProductControlStatementInvoice(doc api.ProductBillingDocument) (StatementIn
 	for _, line := range doc.Snapshot.Lines {
 		key := invoiceLineKey{price: line.UnitPriceMillicents, label: fmt.Sprintf("successful %s runs on plan %s", line.Feature, line.Plan)}
 		if err := inv.add(key, line.Succeeded, lines); err != nil {
+			return inv, err
+		}
+		if err := addProductUnitLines(&inv, line, lines); err != nil {
 			return inv, err
 		}
 	}
@@ -260,6 +291,24 @@ func ProductControlStatementInvoice(doc api.ProductBillingDocument) (StatementIn
 		lines[key] = &StatementInvoiceLine{Fee: state.StatementFeeBase, Label: label, AmountMillicents: fee.AmountMillicents}
 	}
 	return finishStatementInvoice(inv, lines, doc.AmountMillicents)
+}
+
+// addProductUnitLines invoices a usage-priced line's units
+// (ADR-20261216100339): those beyond the included ones at the admitted
+// usage price, and the included ones on a zero-price item of their own.
+func addProductUnitLines(inv *StatementInvoice, line api.ProductBillingLine, lines map[invoiceLineKey]*StatementInvoiceLine) error {
+	if line.Unit == "" {
+		return nil
+	}
+	if line.IncludedUnits < 0 || line.IncludedUnits > line.Units {
+		return fmt.Errorf("%w: %d included of %d units", ErrStatementNotInvoiceable, line.IncludedUnits, line.Units)
+	}
+	billed := invoiceLineKey{price: line.UsagePriceMillicents, label: fmt.Sprintf("%s units of %s on plan %s", line.Unit, line.Feature, line.Plan)}
+	if err := inv.add(billed, line.Units-line.IncludedUnits, lines); err != nil {
+		return err
+	}
+	included := invoiceLineKey{label: fmt.Sprintf("included %s units of %s on plan %s", line.Unit, line.Feature, line.Plan)}
+	return inv.add(included, line.IncludedUnits, lines)
 }
 
 func finishStatementInvoice(inv StatementInvoice, lines map[invoiceLineKey]*StatementInvoiceLine, total int64) (StatementInvoice, error) {
@@ -293,6 +342,9 @@ func finishStatementInvoice(inv StatementInvoice, lines map[invoiceLineKey]*Stat
 		}
 		if a.Fee != b.Fee {
 			return a.Fee < b.Fee
+		}
+		if a.AI != b.AI {
+			return b.AI
 		}
 		return a.PriceMillicentsPerUnit < b.PriceMillicentsPerUnit
 	})

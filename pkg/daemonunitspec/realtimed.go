@@ -44,6 +44,8 @@ func UnitRealtimed() daemonunit.Unit {
 			{Key: "FAAS_REALTIME_OUTBOUND_BUDGET_ENABLED", Value: "1"},
 		},
 
+		CapabilityBoundingSet:   []string{},
+		AmbientCapabilities:     []string{""},
 		NoNewPrivileges:         true,
 		ProtectSystem:           "strict",
 		ProtectHome:             true,
@@ -51,6 +53,8 @@ func UnitRealtimed() daemonunit.Unit {
 		PrivateDevices:          true,
 		ProtectKernelTunables:   true,
 		ProtectKernelModules:    true,
+		ProtectKernelLogs:       true,
+		SystemCallLog:           syscallLogOutsideServiceSet(),
 		ProtectControlGroups:    true,
 		SystemCallArchitectures: "native",
 		LockPersonality:         true,

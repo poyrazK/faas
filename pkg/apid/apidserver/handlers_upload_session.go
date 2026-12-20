@@ -821,7 +821,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 	// applying an empty manifest that would re-lock the app.
 	var manifestProblem *api.Problem
 	if !imageArchive {
-		stagedManifest, manifestProblem = s.stageSourceDeploymentManifest(r, acct, app, manifest, rollout, !opts.NoTriggers)
+		stagedManifest, manifestProblem = s.stageSourceDeploymentManifest(sched.stageRequest(r), acct, app, manifest, rollout, !opts.NoTriggers)
 	}
 	if stagedManifest.cronIntent != nil {
 		r = r.WithContext(state.ContextWithDeploymentSubmission(r.Context(), stagedManifest.cronIntent.SessionID))
@@ -859,7 +859,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 	if !ok {
 		return
 	}
-	res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
+	res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
 		PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
 		OperationDefinitions:      sourceOperationSpecs(manifest),
 		OperationAdmissionEnabled: s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rolloutReq.Scope, sourceOperationSpecs(manifest)),

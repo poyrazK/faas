@@ -74,10 +74,21 @@ func candidateObjectStorageProbeMode(required, permission string) string {
 	return "read"
 }
 
+// qualificationCheckKeyless reports a check on a keyless binding: only those
+// deliver the prefixed credentials URI.
+func qualificationCheckKeyless(c EnvironmentQualificationObjectStorageCheck) bool {
+	for _, s := range c.Secrets {
+		if s.Key == c.Prefix+api.ObjectStorageKeylessCredentialsURISuffix {
+			return true
+		}
+	}
+	return false
+}
+
 func validObjectStorageQualificationCheck(c EnvironmentQualificationObjectStorageCheck) bool {
 	_, requestErr := uuid.Parse(c.RequestID)
 	_, credentialErr := uuid.Parse(c.CredentialID)
-	if requestErr != nil || credentialErr != nil || c.Attempt < 1 || c.Prefix == "" || len(c.Secrets) != 6 ||
+	if requestErr != nil || credentialErr != nil || c.Attempt < 1 || c.Prefix == "" || !cloneObjectBindingSecretCount(ObjectS3Credential{Keyless: qualificationCheckKeyless(c)}, len(c.Secrets)) ||
 		!objectStorageModeCovers(c.Permission, c.Mode) || c.Mode != "read" && c.Mode != "write" && c.Mode != "read_write" {
 		return false
 	}

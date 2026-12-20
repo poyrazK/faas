@@ -1,0 +1,118 @@
+[
+ {
+  "id": "canvas-tile",
+  "kind": "text: labels drawn on a canvas",
+  "prompt": "In the Chromium web browser, open http://127.0.0.1:8010/ and pick the star labelled Orion-71 on the star map.",
+  "setup": [
+   {
+    "kind": "write",
+    "path": "/tmp/tiles/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/tiles/server.py",
+     "tiles",
+     "8010",
+     "/tmp/tiles"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8010/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/tiles/submissions.jsonl",
+    "count": 1,
+    "fields": {
+     "tile": "Orion-71"
+    }
+   }
+  ],
+  "budget_usd": 3.0,
+  "timeout_s": 900
+ },
+ {
+  "id": "roster-approve",
+  "kind": "text: small type far down a long page",
+  "prompt": "In the Chromium web browser, open http://127.0.0.1:8011/ and approve the access request from Ingrid Vasquez-Tolle. Approve nothing else.",
+  "setup": [
+   {
+    "kind": "write",
+    "path": "/tmp/roster/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/roster/server.py",
+     "roster",
+     "8011",
+     "/tmp/roster"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8011/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/roster/submissions.jsonl",
+    "count": 1,
+    "fields": {
+     "id": "AR-1213",
+     "name": "Ingrid Vasquez-Tolle"
+    }
+   }
+  ],
+  "budget_usd": 3.0,
+  "timeout_s": 900
+ },
+ {
+  "id": "prefs-long",
+  "kind": "text: small checkboxes on a long page",
+  "prompt": "In the Chromium web browser, open http://127.0.0.1:8012/. Turn off the weekly digest email, turn on sign-in alerts from new devices, change nothing else, and save the preferences.",
+  "setup": [
+   {
+    "kind": "write",
+    "path": "/tmp/prefs/server.py",
+    "content_file": "desktop_apps_server.py"
+   },
+   {
+    "kind": "start",
+    "cmd": [
+     "python3",
+     "/tmp/prefs/server.py",
+     "prefs",
+     "8012",
+     "/tmp/prefs"
+    ]
+   },
+   {
+    "kind": "wait_http",
+    "url": "http://127.0.0.1:8012/"
+   }
+  ],
+  "checks": [
+   {
+    "kind": "jsonl_last",
+    "path": "/tmp/prefs/submissions.jsonl",
+    "fields": {
+     "digest": "off",
+     "signin": "on",
+     "others_changed": 0
+    }
+   }
+  ],
+  "budget_usd": 3.0,
+  "timeout_s": 900
+ }
+]

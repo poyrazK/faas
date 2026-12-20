@@ -100,3 +100,41 @@ func TestDeployBuildFailureShowsCauseAndBuildLog(t *testing.T) {
 		t.Fatalf("stderr kept the bare failure instead of the dep_install_failed copy:\n%s", stderr)
 	}
 }
+
+// A deployment whose row carries the failed step's output prints it instead
+// of re-reading the build log, whose first "ERROR:" line comes after a cause
+// such as a missing secret mount.
+func TestDeployBuildFailurePrefersRelevantLogs(t *testing.T) {
+	logReads := 0
+	failed := api.DeploymentResponse{ID: "dep-1", Status: main.DeploymentStatusFailed, ErrorCode: api.CodeBuildFailed,
+		Error:             `build exited 1: step "[build 3/4] RUN cat /run/secrets/token" failed: cat: /run/secrets/token: No such file or directory`,
+		ErrorRelevantLogs: []api.LogExcerpt{{Level: "error", Source: "build", Message: "cat: /run/secrets/token: No such file or directory"}}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/deployments/dep-1":
+			_ = json.NewEncoder(w).Encode(failed)
+		case "/v1/deployments/dep-1/logs":
+			logReads++
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "test-token")
+	client, err := main.AuthedClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, readStderr, restore := main.SwapIO(t)
+	main.TerminalExitForDeploymentWithFailureContext(context.Background(), client, failed, "my-app", nil)
+	stderr := readStderr()
+	restore()
+	if !strings.Contains(stderr, "build output:\n    cat: /run/secrets/token: No such file or directory") {
+		t.Fatalf("stderr lacks the relevant logs:\n%s", stderr)
+	}
+	if logReads != 0 {
+		t.Fatalf("read the build log %d times; the relevant logs already answer", logReads)
+	}
+}

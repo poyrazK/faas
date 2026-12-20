@@ -480,6 +480,42 @@ func sandboxDockerBoot(docker, commands, mirror bool) (string, error) {
 	return string(b), err
 }
 
+// sandboxEgressTrustBootPath is sandbox-egress-trust.json in the optimized
+// layout, beside sandbox.json (ADR-20261208174206 §5): a cold boot's
+// template commands run before vmmd's egress_trust, so guest-init installs
+// the CA and placeholders from it first. A file of its own, as
+// sandbox-docker.json is; a guest-init that ignores it refuses egress_trust
+// after the boot, which ends the session.
+const sandboxEgressTrustBootPath = "upper/etc/faas/sandbox-egress-trust.json"
+
+// sandboxEgressTrustBootFile is the CA certificate and the placeholders,
+// never a value.
+type sandboxEgressTrustBootFile struct {
+	EgressCA string            `json:"egress_ca"`
+	Env      map[string]string `json:"env,omitempty"`
+}
+
+// sandboxEgressTrustBoot encodes sandbox-egress-trust.json for a brokered
+// session that boots with template commands; "" when there are none.
+func sandboxEgressTrustBoot(creds *sandboxCredentials, commands bool) (string, error) {
+	if creds == nil || !commands {
+		return "", nil
+	}
+	b, err := json.Marshal(sandboxEgressTrustBootFile{EgressCA: creds.caPEM, Env: creds.env})
+	return string(b), err
+}
+
+// stageSandboxEgressTrustBootForOwner writes sandbox-egress-trust.json
+// beside the session's sandbox.json on its private drive1.
+func (v *JailerVMM) stageSandboxEgressTrustBootForOwner(ctx context.Context, owner nativeLaunchRecord, instance string, body []byte) error {
+	if v.chrootBase == "" {
+		return fmt.Errorf("vmm: stageSandboxEgressTrustBoot: chrootBase not configured")
+	}
+	drive1Img := filepath.Join(v.chrootRoot(instance), layerImageName)
+	return v.stageDriveFile(ctx, owner, instance, drive1Img, driveFile{what: "vmm: stageSandboxEgressTrustBoot", path: sandboxEgressTrustBootPath,
+		want: body, mode: 0o644})
+}
+
 // stageSandboxDockerBootForOwner writes sandbox-docker.json beside the
 // session's sandbox.json on its private drive1.
 func (v *JailerVMM) stageSandboxDockerBootForOwner(ctx context.Context, owner nativeLaunchRecord, instance string, body []byte) error {

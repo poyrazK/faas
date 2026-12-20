@@ -1,6 +1,7 @@
 package journeys
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -167,7 +168,7 @@ func (j *dataAPIAgentsSearchJourney) needsAI(fn func(t *testing.T)) func(t *test
 func (j *dataAPIAgentsSearchJourney) createDatabase(t *testing.T) {
 	region := os.Getenv("GREGALE_E2E_POSTGRES_REGION")
 	if region == "" {
-		region = "us-east-2"
+		region = "us-east-1"
 	}
 	j.tg.ok(t, 5*time.Minute, "postgres", "create", j.database, "--region", region, "--class", "development", "--scale-to-zero")
 	eventually(t, "database "+j.database+" ready", 15*time.Minute, 15*time.Second, func() (bool, string) {
@@ -407,7 +408,9 @@ func (j *dataAPIAgentsSearchJourney) deletedSessionHistory(t *testing.T) {
 // 1): a dry run changes nothing, --yes brings both sessions back, and the
 // restore is itself recorded.
 func (j *dataAPIAgentsSearchJourney) undoCleanupRun(t *testing.T) {
-	dry := string(j.tg.ok(t, time.Minute, "data-api", "history", "restore", j.app, "--job", "cleanup").stdout)
+	// The harness sets FAAS_JSON=1; these checks read the text output.
+	text := []string{"FAAS_JSON=0"}
+	dry := string(j.tg.runWithEnvOK(t, text, time.Minute, "data-api", "history", "restore", j.app, "--job", "cleanup").stdout)
 	if !strings.Contains(dry, "Dry run") || !strings.Contains(dry, `id = "old-1": insert the row again`) {
 		t.Fatalf("the dry run should show the sessions coming back: %s", tail(dry, 600))
 	}
@@ -417,14 +420,14 @@ func (j *dataAPIAgentsSearchJourney) undoCleanupRun(t *testing.T) {
 	if rows := sessions(); strings.Contains(rows, "old-1") {
 		t.Fatalf("a dry run restored rows: %s", tail(rows, 400))
 	}
-	done := string(j.tg.ok(t, time.Minute, "data-api", "history", "restore", j.app, "--job", "cleanup", "--yes").stdout)
+	done := string(j.tg.runWithEnvOK(t, text, time.Minute, "data-api", "history", "restore", j.app, "--job", "cleanup", "--yes").stdout)
 	if !strings.Contains(done, "Restored") {
 		t.Fatalf("restore did not apply: %s", tail(done, 600))
 	}
 	if rows := sessions(); !strings.Contains(rows, "old-1") || !strings.Contains(rows, "old-2") {
 		t.Fatalf("undoing the cleanup run should bring both sessions back: %s", tail(rows, 400))
 	}
-	shown := string(j.tg.ok(t, time.Minute, "data-api", "history", "show", j.app, "api.journey_sessions", "id=old-1").stdout)
+	shown := string(j.tg.runWithEnvOK(t, text, time.Minute, "data-api", "history", "show", j.app, "api.journey_sessions", "id=old-1").stdout)
 	if !strings.Contains(shown, "insert by server") || !strings.Contains(shown, "restoring #") {
 		t.Fatalf("history show does not record the restore: %s", tail(shown, 600))
 	}
@@ -436,7 +439,13 @@ func (j *dataAPIAgentsSearchJourney) undoCleanupRun(t *testing.T) {
 func (j *dataAPIAgentsSearchJourney) queryInsights(t *testing.T) {
 	var report string
 	eventually(t, "insights to rank the journey_docs reads", 2*time.Minute, 5*time.Second, func() (bool, string) {
-		report = string(j.tg.ok(t, time.Minute, "--json", "data-api", "insights", j.app, "--since", "1h", "--min-ms", "0").stdout)
+		out := j.tg.ok(t, time.Minute, "--json", "data-api", "insights", j.app, "--since", "1h", "--min-ms", "0").stdout
+		// The CLI indents its JSON; compact it so the key check holds.
+		var buf bytes.Buffer
+		if err := json.Compact(&buf, out); err != nil {
+			return false, "insights output is not JSON: " + tail(string(out), 600)
+		}
+		report = buf.String()
 		return strings.Contains(report, ".journey_docs") && strings.Contains(report, `"indexes":"live"`), tail(report, 600)
 	})
 	tool := j.mcp.callTool(t, "gregale_get_data_insights", map[string]any{"app": j.app, "since": "1h"})
@@ -453,7 +462,11 @@ func (j *dataAPIAgentsSearchJourney) signedFileLink(t *testing.T) {
 	// Registered before enable: a bucket left behind makes the app
 	// undeletable, so cleanup must run whichever check below fails.
 	bucket := j.tg.slug("files")
-	t.Cleanup(func() { j.removeStorage(t, bucket) })
+	// The platform bucket's name: bucket below becomes the Data API's
+	// storage name (e2ej_..._files), which bucket purge/delete do not know,
+	// so cleanup left the bucket and the app could not be deleted.
+	platformBucket := bucket
+	t.Cleanup(func() { j.removeStorage(t, platformBucket) })
 	enabled := object(t, j.tg.ok(t, 5*time.Minute, "data-api", "storage", "enable", j.app, "--bucket", bucket).stdout)
 	buckets := asList(field(enabled, "buckets"))
 	if len(buckets) == 1 && str(buckets[0], "name") != "" {

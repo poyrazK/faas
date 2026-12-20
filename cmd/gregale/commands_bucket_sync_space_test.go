@@ -22,6 +22,7 @@ import (
 
 type bucketSyncSpaceTestClient struct {
 	bucketTransferClient
+	bucket  string
 	checked []string
 	objects map[string]bucketSyncRemoteObject
 }
@@ -33,7 +34,12 @@ func bucketSyncTestVolumeProbe(probe bucketSyncSpaceProbe) bucketSyncPreflightSp
 	}
 }
 
-func (client *bucketSyncSpaceTestClient) BatchBucketObjectSyncHead(_ context.Context, _, _ string, request api.ObjectSyncHeadBatchRequest) (api.ObjectSyncHeadBatch, error) {
+func (client *bucketSyncSpaceTestClient) ListObjectBuckets(context.Context, string) (api.ObjectBucketList, error) {
+	return api.ObjectBucketList{Items: []api.ObjectBucket{{ID: client.bucket, VerifiedDownloadSHA256: true}}}, nil
+}
+
+func (client *bucketSyncSpaceTestClient) BatchBucketObjectSyncHead(_ context.Context, _, bucket string, request api.ObjectSyncHeadBatchRequest) (api.ObjectSyncHeadBatch, error) {
+	client.bucket = bucket
 	response := api.ObjectSyncHeadBatch{}
 	for _, target := range request.Entries {
 		client.checked = append(client.checked, target.Key)
@@ -539,6 +545,10 @@ func TestBucketSyncPreflightCreditsRejectedMultipartStage(t *testing.T) {
 				}
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Path == "/v1/apps/demo/buckets" {
+					writeBucketSyncVerifiedCatalog(w, plan.Bucket)
+					return
+				}
 				if r.Method == http.MethodPost && filepath.Base(r.URL.Path) == "sync-head" && tc.free != 0 {
 					var request api.ObjectSyncHeadBatchRequest
 					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
@@ -826,6 +836,10 @@ func TestBucketSyncPreflightCheckSpaceCLI(t *testing.T) {
 	size := int64(0)
 	bucket := uuid.NewString()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/apps/demo/buckets" {
+			writeBucketSyncVerifiedCatalog(w, bucket)
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/apps/demo/buckets/"+bucket+"/objects/sync-head" {
 			t.Errorf("unexpected API request %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)

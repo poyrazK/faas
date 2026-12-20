@@ -16,6 +16,12 @@ import (
 
 func sourceScheduledJobFixture(t *testing.T, basic gitOpsTestStore, provider, kind string, mapped ...bool) (state.EnvironmentGitOpsLease, environmentsync.DesiredState, state.EnvironmentWorkloadIntent, environmentsync.Plan) {
 	t.Helper()
+	return sourceScheduledJobFixtureWith(t, basic, provider, kind, len(mapped) != 0 && mapped[0], &api.EnvironmentJobSchedule{Cron: "15 * * * *", Timezone: "UTC"})
+}
+
+func sourceScheduledJobFixtureWith(t *testing.T, basic gitOpsTestStore, provider, kind string, mappedApp bool, schedule *api.EnvironmentJobSchedule) (state.EnvironmentGitOpsLease, environmentsync.DesiredState, state.EnvironmentWorkloadIntent, environmentsync.Plan) {
+	t.Helper()
+	mapped := []bool{mappedApp}
 	ctx := t.Context()
 	account, err := basic.CreateAccount(ctx, "source-schedule@example.test", api.PlanPro)
 	if err != nil {
@@ -46,7 +52,7 @@ func sourceScheduledJobFixture(t *testing.T, basic gitOpsTestStore, provider, ki
 		appSlug = app.Slug
 	}
 	desired, err := environmentsync.Compile(api.EnvironmentDefinition{APIVersion: environmentsync.APIVersion, Project: project.Slug, Environment: "production", Workloads: map[string]api.EnvironmentWorkload{
-		"report": {App: appSlug, Source: &api.EnvironmentWorkloadSource{Kind: kind, Directory: "jobs/report"}, Runtime: json.RawMessage(`{"execution_mode":"job","entrypoint":["/usr/local/bin/node","/app/report.js"]}`), JobSmoke: &api.EnvironmentJobSmoke{Command: []string{"/bin/true"}, TimeoutSeconds: 30}, Schedule: &api.EnvironmentJobSchedule{Cron: "15 * * * *", Timezone: "UTC"}},
+		"report": {App: appSlug, Source: &api.EnvironmentWorkloadSource{Kind: kind, Directory: "jobs/report"}, Runtime: json.RawMessage(`{"execution_mode":"job","entrypoint":["/usr/local/bin/node","/app/report.js"]}`), JobSmoke: &api.EnvironmentJobSmoke{Command: []string{"/bin/true"}, TimeoutSeconds: 30}, Schedule: schedule},
 	}})
 	if err != nil {
 		t.Fatal(err)

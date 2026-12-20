@@ -2554,7 +2554,7 @@ export class StorageService {
   }
   /**
    * Read object metadata for restore preflight
-   * Reads the current object or exact immutable version for each selector in order. Requires the bucket read grant. Each provider HEAD is metered. Branch overlay buckets use the signed gateway HEAD path.
+   * Reads the current object or exact immutable version for each selector in order. Requires the bucket read grant. Each provider HEAD and optional tag lookup is metered. Branch overlay buckets use the signed gateway HEAD path.
    * @returns ObjectSyncHeadBatch Ordered revision metadata and per-object outcomes
    * @returns Problem The batch was invalid, unavailable, or denied
    * @throws ApiError
@@ -2563,6 +2563,7 @@ export class StorageService {
     slug,
     bucket,
     requestBody,
+    tagScope,
   }: {
     /**
      * App authorizing the restore metadata checks.
@@ -2573,6 +2574,10 @@ export class StorageService {
      */
     bucket: string,
     requestBody: ObjectSyncHeadBatchRequest,
+    /**
+     * Request observed object tags on a compatible backend. Versioned scope reads only immutable revisions. Current scope also reads mutable objects.
+     */
+    tagScope?: 'versioned' | 'current',
   }): CancelablePromise<ObjectSyncHeadBatch | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
@@ -2580,6 +2585,9 @@ export class StorageService {
       path: {
         'slug': slug,
         'bucket': bucket,
+      },
+      query: {
+        'tag_scope': tagScope,
       },
       body: requestBody,
       mediaType: 'application/json',

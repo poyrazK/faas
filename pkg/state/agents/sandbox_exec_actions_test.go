@@ -49,7 +49,7 @@ func TestExecSessions(t *testing.T) {
 	if ok, err := s.StartSandboxAction(ctx, next[0].ID, "tok"); err != nil || !ok {
 		t.Fatalf("start = %v, %v", ok, err)
 	}
-	if err := s.FinishSandboxAction(ctx, next[0].ID, "tok", &code, []byte(`{"entries":[]}`), agents.SandboxScreenshot{}); err != nil {
+	if err := s.FinishSandboxAction(ctx, next[0].ID, "tok", &code, []byte(`{"entries":[]}`), agents.SandboxActionKept{}); err != nil {
 		t.Fatal(err)
 	}
 	for i, step := range []struct {
@@ -72,7 +72,7 @@ func TestExecSessions(t *testing.T) {
 		if ok, err := s.StartSandboxAction(ctx, next[0].ID, "tok"); err != nil || !ok {
 			t.Fatalf("step %d start = %v, %v", i, ok, err)
 		}
-		if err := s.FinishSandboxAction(ctx, next[0].ID, "tok", &code, []byte(`{}`), agents.SandboxScreenshot{}); err != nil {
+		if err := s.FinishSandboxAction(ctx, next[0].ID, "tok", &code, []byte(`{}`), agents.SandboxActionKept{}); err != nil {
 			t.Fatal(err)
 		}
 		// An exec action's env values leave the row as it ends.

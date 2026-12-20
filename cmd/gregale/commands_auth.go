@@ -91,6 +91,9 @@ type authCreateOptions struct {
 	emailProvider, emailFrom, emailAPIKey string
 	redirectURLs                          []string
 	autoconfirm, noSignup, workflows      bool
+	// projectSlug and projectID place a new Auth app in a project
+	// (`--project`), so the project's full clones copy it.
+	projectSlug, projectID string
 }
 
 func cmdAuthCreate(args []string) int {
@@ -103,21 +106,22 @@ func cmdAuthCreate(args []string) int {
 	noSignup := fs.Bool("disable-signup", false, "allow only invited or administrator-created users")
 	resume := fs.Bool("resume", false, "resume configuration and deployment of an existing app")
 	authzFile := fs.String("authz", "", "JSON file declaring custom roles and policies (applied on deploy)")
-	emailProvider := fs.String("email-provider", "", "HTTPS email provider: resend or postmark")
+	emailProvider := fs.String("email-provider", "", "email provider: resend, postmark, or gregale (Gregale's own email, no API key)")
 	emailFrom := fs.String("email-from", "", "sender address, or a display name with the address in angle brackets")
 	emailKeyStdin := fs.Bool("email-api-key-stdin", false, "read the email provider API key from stdin (prompted on a terminal)")
 	workflows := fs.Bool("workflows", false, "let authorized users start workflows (mints an events:publish key sealed in the app)")
+	project := fs.String("project", "", "create the app in this project, so the project's environment clones copy it")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
-	opts := authCreateOptions{database: *database, scope: *scope, siteURL: *siteURL, autoconfirm: *autoconfirm, noSignup: *noSignup, workflows: *workflows}
+	opts := authCreateOptions{database: *database, scope: *scope, siteURL: *siteURL, autoconfirm: *autoconfirm, noSignup: *noSignup, workflows: *workflows, projectSlug: *project}
 	for _, value := range strings.Split(*redirects, ",") {
 		if value = strings.TrimSpace(value); value != "" {
 			opts.redirectURLs = append(opts.redirectURLs, value)
 		}
 	}
 	if fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) || opts.database == "" || api.ValidateScope(opts.scope) != nil || !authRedirectURL(opts.siteURL) {
-		PrintUsage(os.Stderr, "usage: gregale auth create NAME --database DATABASE --site-url URL [--redirect-urls URLS] [--env SCOPE] [--autoconfirm] [--disable-signup] [--resume]", "auth")
+		PrintUsage(os.Stderr, "usage: gregale auth create NAME --database DATABASE --site-url URL [--project PROJECT] [--redirect-urls URLS] [--env SCOPE] [--autoconfirm] [--disable-signup] [--resume]", "auth")
 		return 1
 	}
 	if *emailProvider != "" || *emailFrom != "" || *emailKeyStdin {
@@ -145,6 +149,9 @@ func cmdAuthCreate(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
+	if opts.projectID, err = createProjectID(ctx, client, opts.projectSlug); err != nil {
+		return printErr("Could not resolve the project", err)
+	}
 	db, err := resolveManagedPostgresDatabase(ctx, client, opts.database)
 	if err != nil {
 		return printErr("Could not resolve PostgreSQL database", err)
@@ -173,9 +180,14 @@ func deployAuthApp(ctx context.Context, client *api.Client, slug, database strin
 	var err error
 	if resume {
 		app, err = client.GetApp(ctx, slug)
+		if err == nil {
+			err = resumedAppInProject(app, opts.projectSlug, opts.projectID)
+		}
 	} else {
 		requireAuthn := false
-		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: slug, Type: "app", RequireAuthn: &requireAuthn})
+		// managed_kind runs one Auth app per account outside the plan's
+		// deployed apps (ADR-20261206194000).
+		app, err = client.CreateApp(ctx, api.CreateAppRequest{Slug: slug, Type: "app", RequireAuthn: &requireAuthn, ManagedKind: "auth", ProjectID: opts.projectID})
 	}
 	if err != nil {
 		return "", printErr("Could not create Auth app", err)
@@ -295,17 +307,42 @@ func configureAuth(ctx context.Context, client *api.Client, app api.AppResponse,
 			return err
 		}
 	}
+	if opts.emailProvider == authsettings.EmailProviderGregale {
+		return bindAuthEmail(ctx, client, app.Slug, opts.scope)
+	}
+	return nil
+}
+
+// bindAuthEmail lets the Auth app send Gregale email with its workload
+// identity in the environment of scope (ADR-20261209094951 §6). The template
+// reaches the API at GREGALE_API_URL, so no variable is set.
+func bindAuthEmail(ctx context.Context, client *api.Client, app, scope string) error {
+	environment := scope
+	if environment == "" || environment == api.DefaultEnvScope {
+		environment = "production"
+	}
+	if _, err := client.BindEmail(ctx, app, environment); err != nil {
+		return fmt.Errorf("bind Gregale email to %s: %w", app, err)
+	}
 	return nil
 }
 
 // authEmailSettings validates the HTTPS email provider. The API key comes
-// only from stdin or a terminal prompt, never from an argument.
+// only from stdin or a terminal prompt, never from an argument. The gregale
+// provider takes none.
 func authEmailSettings(opts *authCreateOptions, provider, from string, keyFromStdin bool) error {
 	if !slices.Contains(authsettings.EmailProviders, provider) {
-		return errors.New("--email-provider must be resend or postmark")
+		return errors.New("--email-provider must be resend, postmark or gregale")
 	}
 	if !authsettings.EmailFrom(from) {
 		return errors.New(`--email-from must be an address or "Name <address>"`)
+	}
+	if provider == authsettings.EmailProviderGregale {
+		if keyFromStdin {
+			return errors.New("--email-provider gregale takes no API key: the Auth app sends with its workload identity")
+		}
+		opts.emailProvider, opts.emailFrom, opts.emailAPIKey = provider, from, ""
+		return nil
 	}
 	// On a terminal the key is prompted for without echo even with
 	// --email-api-key-stdin, rather than read silently until end of input.
@@ -453,6 +490,9 @@ type authStatus struct {
 	// Warnings come from the running app's settings: an issuer that is not
 	// the app's URL, and security settings to review.
 	Warnings []string `json:"warnings,omitempty"`
+	// Customers says whether organizations become platform tenants
+	// (ADR-20261209093623); absent when the account's plan has none.
+	Customers *api.AuthCustomersResponse `json:"customers,omitempty"`
 }
 
 func cmdAuthStatus(args []string) int {
@@ -492,6 +532,13 @@ func cmdAuthStatus(args []string) int {
 		}
 	}
 	status.Issuer, status.JWKSURL = issuer, issuer+"/.well-known/jwks.json"
+	var customers string
+	if c, err := client.GetAuthCustomers(ctx, app.Slug); err == nil {
+		status.Customers = &c
+		var warnings []string
+		customers, warnings = authCustomersSummary(c)
+		status.Warnings = append(status.Warnings, warnings...)
+	}
 	if jsonOutput {
 		return jsonOut(writeJSON(status))
 	}
@@ -501,6 +548,9 @@ func cmdAuthStatus(args []string) int {
 	}
 	PrintOK(osStdout, "Auth for %s is %s", status.App, state)
 	_, _ = fmt.Fprintf(osStdout, "  issuer:   %s\n  jwks:     %s\n  audience: %s\n", status.Issuer, status.JWKSURL, status.Audience)
+	if customers != "" {
+		_, _ = fmt.Fprintf(osStdout, "  customers: %s\n", customers)
+	}
 	for _, warning := range status.Warnings {
 		PrintWarn(osStderr, "%s", warning)
 	}

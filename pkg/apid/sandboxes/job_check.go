@@ -19,6 +19,10 @@ func (h *Handler) CheckJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 	if !httpkit.DecodeJSONLimit(w, r, &check, requestMaxBytes) {
 		return
 	}
+	h.checkResolvedJob(w, r, acct, check, nil)
+}
+
+func (h *Handler) checkResolvedJob(w http.ResponseWriter, r *http.Request, acct state.Account, check api.SandboxJobCheckRequest, definition *api.SandboxJobDefinitionRef) {
 	if prob := check.Validate(); prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -31,8 +35,8 @@ func (h *Handler) CheckJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 		id, _ := uuid.Parse(check.SnapshotID)
 		check.SnapshotID = id.String()
 	}
-	req := agentstore.SandboxJobInput{CreateSandboxJobRequest: check.CreateSandboxJobRequest}
-	admission, timeout, err := h.prepareJob(r, acct, &req, check.LocalSourceBytes)
+	req := agentstore.SandboxJobInput{CreateSandboxJobRequest: check.CreateSandboxJobRequest, Definition: definition}
+	admission, timeout, err := h.prepareJob(r, acct, &req, check.LocalSourceBytes, true)
 	if err != nil {
 		api.WriteProblem(w, h.sandboxJobProblem(acct, err))
 		return
@@ -42,6 +46,8 @@ func (h *Handler) CheckJob(w http.ResponseWriter, r *http.Request, acct state.Ac
 		return
 	}
 	out := api.SandboxJobCheck{
+		Definition: definition, OutputFile: req.OutputFile, JUnitFile: req.JUnitFile, TestGate: req.TestGate, Assertions: req.Assertions,
+		Steps:  (agentstore.SandboxJob{State: api.SandboxJobQueued, Request: req}).StepResults(),
 		Preset: admission.Preset, Template: req.Template, Network: *req.EffectiveNetwork,
 		Secrets: req.Secrets, RAMMB: admission.RAMMB, TimeoutSeconds: timeout,
 		MaxTimeoutSeconds: api.SandboxExecTimeoutMaxSec[acct.Plan.PlanIndex()],

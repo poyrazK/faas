@@ -58,5 +58,9 @@ func checkDatabaseSwitchLeaseTx(ctx context.Context, tx pgx.Tx, d Deployment) er
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrDatabaseSwitchLeaseLost
 	}
+	if err != nil || !expected.promotes(d) {
+		return err
+	}
+	_, err = tx.Exec(ctx, "SELECT set_config('faas.database_switch_publisher', $1, true)", expected.LeaseToken)
 	return err
 }

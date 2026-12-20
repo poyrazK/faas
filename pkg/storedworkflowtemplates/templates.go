@@ -11,10 +11,11 @@ import (
 
 //go:embed webhook-enrichment scheduled-report contact-sync approval-flow
 //go:embed deploy-failed-slack deploy-failed-github-issue alert-incident-io budget-stop-incident-io customer-lifecycle-slack
+//go:embed issue-resolved-notify-customers
 var assets embed.FS
 
 var Names = []string{"webhook-enrichment", "scheduled-report", "contact-sync", "approval-flow",
-	"deploy-failed-slack", "deploy-failed-github-issue", "alert-incident-io", "budget-stop-incident-io", "customer-lifecycle-slack"}
+	"deploy-failed-slack", "deploy-failed-github-issue", "alert-incident-io", "budget-stop-incident-io", "customer-lifecycle-slack", "issue-resolved-notify-customers"}
 
 // Trigger summarizes how a starter's run begins, for listings: "manual",
 // "schedule <cron>" or "event <source>/<event_type>". Starters triggered by a

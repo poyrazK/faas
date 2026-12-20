@@ -1,6 +1,7 @@
 package fcvm
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -41,5 +42,28 @@ func TestSandboxDockerBoot(t *testing.T) {
 		if err != nil || got != tc.want {
 			t.Errorf("sandboxDockerBoot(%v, %v, %v) = %q, %v; want %q", tc.docker, tc.commands, tc.mirror, got, err, tc.want)
 		}
+	}
+}
+
+// adr: 20261208174206 §5 — a brokered session that cold-boots with
+// template commands stages the CA and placeholders for guest-init to
+// install before them, and never a value.
+func TestSandboxEgressTrustBoot(t *testing.T) {
+	creds := &sandboxCredentials{caPEM: "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n",
+		env: map[string]string{"GH_TOKEN": "gregale_ph_abcdefghijklmnopqrstuvwxyz234567"}}
+	for _, tc := range []struct {
+		creds    *sandboxCredentials
+		commands bool
+		empty    bool
+	}{{nil, true, true}, {creds, false, true}, {creds, true, false}} {
+		got, err := sandboxEgressTrustBoot(tc.creds, tc.commands)
+		if err != nil || (got == "") != tc.empty {
+			t.Errorf("sandboxEgressTrustBoot(%v, %v) = %q, %v", tc.creds != nil, tc.commands, got, err)
+		}
+	}
+	creds.broker = nil
+	got, _ := sandboxEgressTrustBoot(creds, true)
+	if !strings.Contains(got, `"egress_ca":`) || !strings.Contains(got, `"GH_TOKEN":"gregale_ph_`) {
+		t.Fatalf("trust boot = %s", got)
 	}
 }

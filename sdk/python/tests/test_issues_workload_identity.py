@@ -4,7 +4,7 @@ from urllib.error import HTTPError
 
 import pytest
 
-from faas_sdk.preview.issues import IssueReporter
+from gregale.preview.issues import IssueReporter
 
 
 class _Response:

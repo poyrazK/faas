@@ -115,3 +115,36 @@ func TestRefreshRuntimeConfigForEnvironmentRejectsInvalidScope(t *testing.T) {
 		}
 	}
 }
+
+// apid claims the whole app (active → evicted_cold) when it queues a scoped
+// refresh. If the scope's last instance stops before schedd handles it, the
+// refresh finds nothing of the scope resident; it must hand the app back to
+// active while another environment still serves, or the reaper parks
+// production.
+func TestScopedRefreshWithNothingResidentReleasesTheClaim(t *testing.T) {
+	store := state.NewMemStore()
+	_, app, _ := sched.SeedApp(t, store, api.PlanPro, 256, 5)
+	production := runtimeEnvironmentDeployment(t, store, app.ID, "production")
+	runtimeEnvironmentDeployment(t, store, app.ID, "staging")
+	vmm := &sched.FakeVMM{}
+	engine := sched.XNewEngine(t, store, vmm, &sched.FakeNotifier{}, "1.10.0")
+	serving, err := engine.Wake(t.Context(), app.ID, production.ID, "production", sched.TriggerAppWake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed := state.AppEvictedCold
+	if _, err := store.UpdateApp(t.Context(), app.ID, state.UpdateAppParams{Status: &claimed}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.RefreshRuntimeConfigForEnvironment(t.Context(), app.ID, uuid.NewString(), "staging"); err != nil {
+		t.Fatal(err)
+	}
+	current, err := store.AppByID(t.Context(), app.ID)
+	if err != nil || current.Status != state.AppActive {
+		t.Fatalf("app after an empty staging refresh = %+v %v, want active", current, err)
+	}
+	instance, err := store.InstanceByID(t.Context(), serving.InstanceID)
+	if err != nil || instance.State != string(state.StateRunning) {
+		t.Fatalf("production instance = %+v %v, want running", instance, err)
+	}
+}

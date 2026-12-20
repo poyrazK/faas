@@ -7,7 +7,7 @@ import os
 import re
 
 import psycopg
-from faas_sdk import JobContext, LocalJobStore, run_job_task
+from gregale import JobContext, LocalJobStore, run_job_task
 from generated import Input, Output, contract
 
 
@@ -39,7 +39,7 @@ async def handler(input: Input, context: JobContext) -> Output:
 async def main():
     file_client = None
     if "GREGALE_FILE_BUCKET" in os.environ:
-        from faas_sdk.preview import FaaSClient, FileOptions
+        from gregale.preview import FaaSClient, FileOptions
 
         file_client = FaaSClient(
             base_url=os.environ["FAAS_API"],

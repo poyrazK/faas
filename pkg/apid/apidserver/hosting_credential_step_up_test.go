@@ -94,7 +94,7 @@ func TestHostingCredentialWritesRequireFreshStepUp(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			apidserver.AssertProblem(t, env.Do(t, tc.method, tc.path, tc.body, nil), http.StatusForbidden, api.CodeStepUpRequired)
-			apidserver.AssertProblem(t, send(tc.method, tc.path, tc.body, cookieAt(time.Now().Add(-10*time.Minute)), nil), http.StatusForbidden, api.CodeStepUpRequired)
+			apidserver.AssertProblem(t, send(tc.method, tc.path, tc.body, cookieAt(time.Now().Add(-3*time.Hour)), nil), http.StatusForbidden, api.CodeStepUpRequired)
 			apidserver.AssertProblem(t, send(tc.method, tc.path, tc.body, cookieAt(time.Now()), crossSite), http.StatusForbidden, api.CodeForbidden)
 			if fresh := send(tc.method, tc.path, tc.body, cookieAt(time.Now()), nil); fresh.Code != tc.want {
 				t.Fatalf("fresh step-up = %d, want %d: %s", fresh.Code, tc.want, fresh.Body)

@@ -8,8 +8,18 @@ and tells you when a fixed issue comes back.
 Issues is available on Hobby, Pro and Scale. For company-owned apps, Issues uses
 the company's current plan and status.
 
-This page covers the everyday tasks. Every option, API field and integration is
-in the [Issues reference](issues-reference.md).
+This page covers the everyday tasks. Step-by-step guides:
+
+- [Report exceptions](issues-report-exceptions.md) from Node, Python, Go, the
+  REST API or OpenTelemetry.
+- [Show original source in Node stack traces](issues-source-maps.md) with
+  source maps.
+- [Control how errors group](issues-grouping.md), and merge or split issues.
+- [Get alerted on new issues, regressions and spikes](issues-alerts.md).
+- [Route issues to owners and share triage views](issues-ownership.md).
+
+Every option, API field and integration is in the
+[Issues reference](issues-reference.md).
 
 ## What Issues records
 
@@ -21,6 +31,9 @@ Issues has three sources:
   OpenTelemetry SDK.
 - **HTTP 5xx responses from your app**, recorded automatically by Gregale with no
   code changes. See [Automatic HTTP errors](#automatic-http-errors).
+- **Runtime failures**: your app ran out of memory, failed to boot, stopped
+  answering or was stopped after restarting in a loop. Gregale records these
+  without any SDK. See [Runtime failures](#runtime-failures).
 
 Every occurrence is filed under the deployment that served it, so each issue
 knows its first and latest release.
@@ -32,40 +45,8 @@ the instance's own identity, which names the deployment it runs. Events are
 filed under the right release after every deploy and rollback, and there is
 nothing to store, rotate or renew.
 
-Node:
-
-```ts
-import { createIssueReporter } from '@gregale/sdk-node/preview';
-
-const issues = createIssueReporter({
-  baseURL: process.env.GREGALE_API_URL!,
-  app: 'exports',
-});
-try {
-  await generateExport();
-} catch (error) {
-  issues.captureException(error, { request_id: requestID, trace_id: traceID });
-  throw error;
-}
-// During graceful shutdown:
-await issues.close();
-```
-
-Python:
-
-```python
-from faas_sdk.preview import IssueReporter
-
-issues = IssueReporter(api_url, "exports")
-try:
-    generate_export()
-except Exception as error:
-    issues.capture_exception(error, request_id=request_id, trace_id=trace_id)
-    raise
-issues.close()
-```
-
-Go:
+Go (`go get github.com/gregale-dev/gregale-go@v0.1.1` or later; the reporter is in
+package `github.com/gregale-dev/gregale-go/preview`):
 
 ```go
 issues, err := preview.NewIssueReporter(preview.IssueReporterOptions{
@@ -89,6 +70,39 @@ if err := generateExport(); err != nil {
 
 For Go worker panics, `defer issues.RecoverAndRepanic(preview.IssueContext{SourceKind: "worker", InvocationID: invocationID})`
 records the panic and re-panics with the original value.
+
+Node (`npm install @gregale/sdk-node`, 0.1.2 or later):
+
+```ts
+import { createIssueReporter } from '@gregale/sdk-node/preview';
+
+const issues = createIssueReporter({
+  baseURL: process.env.GREGALE_API_URL!,
+  app: 'exports',
+});
+try {
+  await generateExport();
+} catch (error) {
+  issues.captureException(error, { request_id: requestID, trace_id: traceID });
+  throw error;
+}
+// During graceful shutdown:
+await issues.close();
+```
+
+Python (`pip install gregale-sdk`, 0.1.2 or later):
+
+```python
+from gregale.preview import IssueReporter
+
+issues = IssueReporter(api_url, "exports")
+try:
+    generate_export()
+except Exception as error:
+    issues.capture_exception(error, request_id=request_id, trace_id=trace_id)
+    raise
+issues.close()
+```
 
 Pass the request ID (and trace ID, if you have one) with each capture. It links
 the occurrence to the request in `gregale debug request`, lets Gregale count the
@@ -122,7 +136,7 @@ event ID with a different payload returns 409. See the
 [reference](issues-reference.md#connect-exception-reporting) and the OpenAPI
 description for every field.
 
-## Send exceptions with OpenTelemetry
+## Report exceptions over OTLP
 
 Point an OTLP/HTTP exporter at
 `https://api.gregale.dev/v1/apps/{slug}/issue-events/otlp/traces` (or
@@ -167,6 +181,44 @@ seconds for the SDK report, which the reporters send immediately.
 
 Counts are exact even under heavy traffic: repeated failures are stored as one
 record carrying the number of failures it represents.
+
+## Runtime failures
+
+> **Rolling out.** Runtime failure issues are being turned on account by
+> account. Until they reach yours, these failures appear only in
+> `gregale debug status` and the app's logs.
+
+Gregale opens an issue when your app fails while it runs, with no SDK or code
+change. There is one issue per app for each kind of failure, across releases, so
+a failure that returns after you fixed it shows as a regression:
+
+| What happened | Issue title |
+|---|---|
+| The app used more memory than its plan allows and was stopped | `Out of memory: the app used 530 MB of its 512 MB plan` |
+| A release failed to boot | `The release failed to boot` |
+| The app stopped answering health checks and was restarted | `The app stopped answering and was restarted` |
+| The app restarted three times in five minutes and Gregale stopped it | `The app restarted 3 times in 5 minutes and was stopped` |
+
+A server process that crashes shows up as the app no longer answering. The
+occurrence is filed under the release and instance that failed.
+
+Gregale leaves out failures caused by the platform: a boot or health-check
+failure counts only when the same server ran other apps normally around that
+time. An out-of-memory kill always counts.
+
+Each occurrence shows the instance's last 20 log lines from the five minutes
+before the failure, redacted like exception messages. Lines arrive a few
+minutes after the failure, once they are archived; if none were archived
+within 15 minutes, the occurrence says so. Log lines appear only in the
+dashboard, the API and the CLI, never in webhooks, Slack, email or tracker
+tickets:
+
+```sh
+gregale debug issue get ISSUE_ID --app exports
+```
+
+Runtime failures count toward the events-per-minute limit like any other
+occurrence. They are available on Hobby, Pro and Scale.
 
 ## How issues are grouped
 
@@ -250,7 +302,7 @@ gregale debug issue ownership-rule set --app exports --rules-file issue-routing.
 The first matching rule assigns each new issue; existing and manually assigned
 issues are left alone. Create teams with `gregale debug issue teams save`, or
 import a `CODEOWNERS` file with `gregale debug issue codeowners apply`. See
-[Teams and CODEOWNERS](issues-reference.md#teams-and-codeowners).
+[Route issues to owners](issues-ownership.md).
 
 ### Merge and split issues
 
@@ -264,7 +316,7 @@ Merges keep every original issue's history and can be undone with
 `gregale debug issue split`. To pull part of an issue out, such as one route of
 an HTTP issue, use **Preview splitting matching occurrences** in the dashboard
 and then **Apply split rule**; future matching occurrences follow the new issue.
-See [Reversible manual grouping](issues-reference.md#reversible-manual-grouping).
+See [Merge and split issues](issues-grouping.md#merge-issues-that-are-one-failure).
 
 ### Compare two releases
 
@@ -290,9 +342,16 @@ thresholds never fire. Use event-count alerts instead.
 Counts cover the occurrences Gregale received and still retains. Failures your
 code never reported, or that have expired, are not counted.
 
+When a JWT edge rule verifies a customer, impact also reports
+`identified_users`: the distinct end users (the token's `sub`) behind those
+occurrences. Gregale never stores a `sub`, only a digest private to your
+account. A user is counted when the occurrence's request was kept by exact
+request collection or as an exact debugger sample of its trace; requests
+folded into a telemetry summary name no user, so the number is a lower bound.
+
 ## Alerts
 
-Every alert can go to an app webhook, and most can also go to Slack.
+Every alert can go to an app webhook. Slack delivery is a preview (see below).
 
 | Alert | Fires when | Set up with |
 |---|---|---|
@@ -319,13 +378,18 @@ gregale debug issue frequency set --app exports --rules-file frequency.json
 Webhook deliveries are signed and retried at least once; deduplicate them by
 delivery ID.
 
-**Slack.** Choose **Connect Slack** on the Issues page, pick a channel per team,
+**Slack (preview).** Slack alerts are a preview (`issue-slack`) and
+appear only for accounts in it. Choose **Connect Slack** on the Issues page, pick a channel per team,
 and select which alerts to send. Slack messages carry the alert and a link to
 the issue, never stack traces or titles. Responders can acknowledge or snooze an
 issue from Slack; unacknowledged issues can send reminders and escalate to a
 backup team. See [Slack alerts](issues-reference.md#slack-alerts).
 
 ## GitHub and Linear
+
+> **Preview.** The GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
 
 Link an issue to an existing GitHub or Linear ticket, create one from Gregale,
 and optionally keep their open/resolved state in sync:
@@ -370,11 +434,14 @@ Reporters never capture local variables, request bodies, headers, cookies or
 environment variables. Gregale redacts known secret patterns (API keys, tokens,
 passwords in URLs) before storing an event and records which redactions it
 applied, but pattern matching cannot catch everything: keep secrets and personal
-data out of exception messages. Slack messages and tracker tickets contain IDs
+data out of exception messages and log lines. Slack messages and tracker tickets contain IDs
 and counts only unless you add text yourself.
 
 ## Next steps
 
+- [Report exceptions](issues-report-exceptions.md), [source maps](issues-source-maps.md),
+  [grouping](issues-grouping.md), [alerts](issues-alerts.md) and
+  [owners and views](issues-ownership.md): step-by-step guides.
 - [Issues reference](issues-reference.md): every option, endpoint and integration.
 - `gregale debug request REQUEST_ID`: inspect the request behind an occurrence.
 - [Alerts](alerts.md): app-wide alerting beyond Issues.

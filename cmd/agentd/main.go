@@ -84,6 +84,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 				return fmt.Errorf("agentd: artifact store for sandbox workspaces: %w", err)
 			}
 		}
+		store.WithSandboxEphemeralDetach(scfg.EphemeralDetach)
 		sandboxes := replica.NewSandboxes(store, scheddpb.NewScheddClient(conn), scfg)
 		go func() {
 			if err := sandboxes.Run(ctx); err != nil {
@@ -91,7 +92,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 			}
 		}()
 		log.Info("agentd: running sandbox sessions", "owner", cfg.Owner, "workspaces", scfg.Workspaces != nil,
-			"concurrency", scfg.Concurrency)
+			"concurrency", scfg.Concurrency, "ephemeral_detach", scfg.EphemeralDetach, "desktop_runs", scfg.DesktopRuns)
 	}
 	log.Info("agentd: running agent runs", "owner", cfg.Owner, "schedd", target, "concurrency", cfg.Concurrency)
 	return replica.Run(ctx)
@@ -209,6 +210,13 @@ func sandboxConfigFromEnv(getenv func(string) string) (agentd.SandboxConfig, err
 		}
 		scfg.Concurrency = n
 	}
+	// ADR-20261122132055 amendment "adoption across a vmmd restart", step 3:
+	// ephemeral sessions survive a lost stream, off unless asked.
+	scfg.EphemeralDetach = strings.TrimSpace(getenv("FAAS_SANDBOX_EPHEMERAL_DETACH")) == "1"
+	// ADR-20261215080439: hosted computer-use runs, off unless their switch is on.
+	scfg.DesktopRuns = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUNS")) == "1"
+	// Amendment 1: a turn's actions in one call, and the screen after it.
+	scfg.DesktopRunSteps = strings.TrimSpace(getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS")) == "1"
 	return scfg, nil
 }
 

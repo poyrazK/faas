@@ -8,24 +8,13 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-type clonePrimeNotifier struct {
-	capturingNotifier
-	fail bool
-}
-
-func (n *clonePrimeNotifier) Notify(ctx context.Context, channel, payload string) error {
-	if n.fail {
-		n.fail = false
-		return errors.New("outbox unavailable")
-	}
-	return n.capturingNotifier.Notify(ctx, channel, payload)
-}
-
-func TestProjectEnvironmentCloneDeploymentPreparationResumesAfterHandoffFailure(t *testing.T) {
+// A clone's copied deployment goes live dark when it is prepared, without a
+// snapshot prime: imaged activates only deployments it is snapshotting
+// (ADR-590 amendment 2026-12-09).
+func TestProjectEnvironmentCloneDeploymentPreparationActivatesDarkWithoutPrime(t *testing.T) {
 	srv, store, acct, project, app := newProjectLifecycleFixture(t)
 	ctx := context.Background()
 	source, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: "production", Kind: state.DeploymentKindImage, ImageDigest: "sha256:captured"})
@@ -62,40 +51,38 @@ func TestProjectEnvironmentCloneDeploymentPreparationResumesAfterHandoffFailure(
 		CloneOperationID: op.ID, CloneOperationRevision: op.Revision}, api.MustLimitsFor(acct.Plan)); err != nil {
 		t.Fatal(err)
 	}
-	notifier := &clonePrimeNotifier{fail: true}
+	notifier := &capturingNotifier{}
 	srv.notif = notifier
-	if _, _, err := srv.prepareProjectEnvironmentCloneDeployments(ctx, op); err == nil {
-		t.Fatal("missing outbox failure")
+	updated, ready, err := srv.prepareProjectEnvironmentCloneDeployments(ctx, op)
+	if err != nil || !ready || updated[1].TargetID == "" || updated[1].Status != "ready" {
+		t.Fatalf("prepare = %+v, %v, %v", updated, ready, err)
+	}
+	if len(notifier.emitted) != 0 {
+		t.Fatalf("clone deployment was handed to a prime: %+v", notifier.emitted)
 	}
 	checkpoint, err := store.ProjectEnvironmentCloneWorkloads(ctx, acct.ID, project.ID, op.ID)
-	if err != nil || len(checkpoint) != 1 || checkpoint[0].TargetDeploymentID == "" {
+	if err != nil || len(checkpoint) != 1 || checkpoint[0].TargetDeploymentID != updated[1].TargetID {
 		t.Fatalf("lost prepared target = %+v, %v", checkpoint, err)
+	}
+	target, err := store.DeploymentByID(ctx, checkpoint[0].TargetDeploymentID)
+	if err != nil || target.Status != state.DeployLive || target.RootfsKey != "layers/captured.ext4" || target.Scope != "stage" ||
+		target.TrafficPercent != 0 || !target.TrafficPercentExplicit {
+		t.Fatalf("target = %+v, %v", target, err)
 	}
 	// A source artifact write after the capture cannot replace the retry input.
 	if err := store.SetDeploymentRootfs(ctx, source.ID, "/newer.ext4", "layers/newer.ext4", 4096); err != nil {
 		t.Fatal(err)
 	}
-	updated, ready, err := srv.prepareProjectEnvironmentCloneDeployments(ctx, op)
-	if err != nil || ready || updated[1].TargetID != checkpoint[0].TargetDeploymentID || updated[1].Status != "verifying" {
+	updated, ready, err = srv.prepareProjectEnvironmentCloneDeployments(ctx, op)
+	if err != nil || !ready || updated[1].TargetID != target.ID || updated[1].Status != "ready" || len(notifier.emitted) != 0 {
 		t.Fatalf("retry = %+v, %v, %v", updated, ready, err)
-	}
-	if len(notifier.emitted) != 1 || notifier.emitted[0].Channel != db.NotifySnapshotPrime || !strings.Contains(notifier.emitted[0].Payload, checkpoint[0].TargetDeploymentID) {
-		t.Fatalf("wrong handoff: %+v", notifier.emitted)
-	}
-	target, err := store.DeploymentByID(ctx, checkpoint[0].TargetDeploymentID)
-	if err != nil || target.RootfsKey != "layers/captured.ext4" || target.Scope != "stage" || target.TrafficPercent != 0 {
-		t.Fatalf("target = %+v, %v", target, err)
 	}
 	deployments, err := store.ListDeploymentsForApp(ctx, app.ID, 0, 0)
 	if err != nil || len(deployments) != 2 {
 		t.Fatalf("retry created duplicate deployment: %+v, %v", deployments, err)
 	}
-	if err := store.MarkDeploymentLiveDark(ctx, target.ID); err != nil {
-		t.Fatal(err)
-	}
-	updated, ready, err = srv.prepareProjectEnvironmentCloneDeployments(ctx, op)
-	if err != nil || !ready || updated[1].Status != "ready" || len(notifier.emitted) != 1 {
-		t.Fatalf("ready retry = %+v, %v, %v", updated, ready, err)
+	if again, err := store.DeploymentByID(ctx, target.ID); err != nil || again.RootfsKey != "layers/captured.ext4" {
+		t.Fatalf("retry changed the target artifact: %+v, %v", again, err)
 	}
 	bad := op
 	bad.Resources = append([]state.ProjectEnvironmentCloneResource(nil), op.Resources...)

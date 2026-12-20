@@ -18,17 +18,17 @@ on:
         type: choice
         options: [production, production-us]
       mode:
-        description: "status lists the escrow; put escrows every set secret; rotate/retire act on one domain"
+        description: "status lists the escrow; put escrows every set secret; init creates a new domain's first identity; rotate/retire act on one domain"
         required: true
         type: choice
         default: status
-        options: [status, put, rotate, retire]
+        options: [status, put, init, rotate, retire]
       domain:
-        description: "rotate/retire only: the seal domain"
+        description: "init/rotate/retire only: the seal domain"
         required: false
         type: choice
         default: none
-        options: [none, outbound, source, alerting, storage, control, delivery, account, runtime, build, edge, edge_tls]
+        options: [none, outbound, source, alerting, storage, control, delivery, account, runtime, build, edge, edge_tls, neon, consumer]
 
 permissions:
   contents: read
@@ -70,6 +70,8 @@ jobs:
           SEAL_DOMAIN_BUILD_AGE_KEY: ${{ inputs.mode == 'put' && secrets.SEAL_DOMAIN_BUILD_AGE_KEY || '' }}
           SEAL_DOMAIN_EDGE_AGE_KEY: ${{ inputs.mode == 'put' && secrets.SEAL_DOMAIN_EDGE_AGE_KEY || '' }}
           SEAL_DOMAIN_EDGE_TLS_AGE_KEY: ${{ inputs.mode == 'put' && secrets.SEAL_DOMAIN_EDGE_TLS_AGE_KEY || '' }}
+          SEAL_DOMAIN_NEON_AGE_KEY: ${{ inputs.mode == 'put' && secrets.SEAL_DOMAIN_NEON_AGE_KEY || '' }}
+          SEAL_DOMAIN_CONSUMER_AGE_KEY: ${{ inputs.mode == 'put' && secrets.SEAL_DOMAIN_CONSUMER_AGE_KEY || '' }}
         run: |
           set -euo pipefail
           for name in CP_HOST CP_SSH_KEY COMPUTE_KNOWN_HOSTS; do
@@ -93,16 +95,17 @@ jobs:
           done <<<"$scanned"
           [[ -s "$work/known_hosts" ]] || { echo "::error::$CP_HOST presented no host key listed in COMPUTE_KNOWN_HOSTS" >&2; exit 1; }
           export KEY_ESCROW_HOST="$CP_HOST" KEY_ESCROW_SSH_KEY="$work/key" KEY_ESCROW_KNOWN_HOSTS="$work/known_hosts"
-          names=(fleet outbound source alerting storage control delivery account runtime build edge edge_tls)
+          names=(fleet outbound source alerting storage control delivery account runtime build edge edge_tls neon consumer)
           case "$MODE" in
             put)
               scripts/ci/key_escrow.sh put "${names[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
               ;;
-            rotate | retire)
+            init | rotate | retire)
               [[ "$DOMAIN" != none ]] || { echo "::error::mode $MODE needs a domain" >&2; exit 1; }
-              # rotate prints only the new public recipient. Set it as the
-              # SEAL_DOMAIN_<DOMAIN>_AGE_RECIPIENT secret, roll out, re-seal,
-              # then retire (docs/runbooks/seal-domain-key-escrow.md).
+              # init and rotate print only the new public recipient. Set it
+              # as the SEAL_DOMAIN_<DOMAIN>_AGE_RECIPIENT secret and roll out;
+              # after a rotation re-seal, then retire
+              # (docs/runbooks/seal-domain-key-escrow.md).
               scripts/ci/key_escrow.sh "$MODE" "$DOMAIN" | tee -a "$GITHUB_STEP_SUMMARY"
               ;;
           esac

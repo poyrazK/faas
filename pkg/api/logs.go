@@ -46,6 +46,8 @@ type LogFilter struct {
 	Grep string
 	// Since is an RFC3339 timestamp lower-bound on the line timestamp.
 	Since string
+	// Until is an exclusive RFC3339 upper bound for a non-follow snapshot.
+	Until string
 	// Level is a severity floor on the structured `level` field
 	// (info, warn, error). Empty = no level filter. The CLI and the
 	// apid handler both call IsValidLogLevel before forwarding so an
@@ -76,6 +78,9 @@ type LogFilter struct {
 type ArchiveLogSelector struct {
 	InstanceID string
 	Date       string
+	// Optional inclusive start and exclusive end within the selected UTC day.
+	Since string
+	Until string
 }
 
 // validLogLevels is the canonical set the CLI (cmd/faas/commands2.go)
@@ -139,7 +144,16 @@ func (c *Client) StreamAppLogs(ctx context.Context, slug, deploymentID string, f
 	if opts.Level != "" {
 		q.Set("level", opts.Level)
 	}
+	if opts.Until != "" {
+		q.Set("until", opts.Until)
+	}
 	return c.stream(ctx, "/v1/apps/"+url.PathEscape(slug)+"/logs?"+q.Encode())
+}
+
+// StreamAppLatestArchivedLogs opens the server-selected latest per-app
+// archive day for a logs-only app token. It cannot name an instance or date.
+func (c *Client) StreamAppLatestArchivedLogs(ctx context.Context, slug string) (io.ReadCloser, error) {
+	return c.stream(ctx, "/v1/apps/"+url.PathEscape(slug)+"/logs?archive=latest")
 }
 
 // StreamAppArchivedLogs opens the durable log archive for one instance and UTC
@@ -150,6 +164,12 @@ func (c *Client) StreamAppArchivedLogs(ctx context.Context, slug string, selecto
 	q.Set("archive", "1")
 	q.Set("date", selector.Date)
 	q.Set("instance", selector.InstanceID)
+	if selector.Since != "" {
+		q.Set("since", selector.Since)
+	}
+	if selector.Until != "" {
+		q.Set("until", selector.Until)
+	}
 	return c.stream(ctx, "/v1/apps/"+url.PathEscape(slug)+"/logs?"+q.Encode())
 }
 

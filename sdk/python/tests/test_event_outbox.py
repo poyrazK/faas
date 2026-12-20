@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from faas_sdk.preview import (
+from gregale.preview import (
     EventContract,
     EventOutbox,
     EventOutboxError,
@@ -15,8 +15,8 @@ from faas_sdk.preview import (
     PipelineScope,
     with_event_outbox_transaction,
 )
-from faas_sdk.preview._event_outbox_protocol import EVENT_OUTBOX_SCHEMA, SQL
-from faas_sdk.preview.event_outbox_state import (
+from gregale.preview._event_outbox_protocol import EVENT_OUTBOX_SCHEMA, SQL
+from gregale.preview.event_outbox_state import (
     EventOutboxRetryPolicy,
     EventOutboxStatus,
     _hash,

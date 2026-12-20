@@ -35,6 +35,9 @@ func TestCmdPlatformTenantPlans(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(api.PlatformTenantPlanAssignmentResponse{ID: "a1", TenantID: "t1", PlanID: "p1", PlanName: "growth",
 				RateCardID: "c1", EffectiveFrom: time.Date(2026, 10, 14, 9, 0, 0, 0, time.UTC)})
+		case "POST /v1/account/platform-tenants/t1/upgrade-link":
+			expires := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+			_ = json.NewEncoder(w).Encode(api.PlatformTenantUpgradeLinkResponse{URL: "https://gregale.example/v1/platform-tenant-upgrade?token=tup1.x", ExpiresAt: &expires})
 		default:
 			t.Errorf("unexpected route %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
@@ -54,6 +57,21 @@ func TestCmdPlatformTenantPlans(t *testing.T) {
 	if updated.PriceMillicentsPerUnit != 30 || updated.RouteWeights["POST /generate"] != 5 || updated.RequestBudget == nil {
 		t.Fatalf("updated = %+v, want the price changed and the rest kept", updated)
 	}
+	// adr: 20261218203421 — AI terms: plan-update keeps the plan's, "none" clears one.
+	tokens, markup := int64(50000), int64(2000)
+	existing.AICustomerDailyTokenLimit, existing.AIMarkupBasisPoints = &tokens, &markup
+	updated = api.PlatformTenantPlanRequest{}
+	if code := main.CmdPlatformTenants([]string{"plan-update", "--plan", "growth", "--ai-daily-tokens", "none",
+		"--ai-daily-cost-millicents", "900000"}); code != 0 {
+		t.Fatalf("plan-update ai exit %d", code)
+	}
+	if updated.AICustomerDailyTokenLimit != nil || updated.AICustomerDailyCostLimitMillicents == nil ||
+		*updated.AICustomerDailyCostLimitMillicents != 900000 || updated.AIMarkupBasisPoints == nil || *updated.AIMarkupBasisPoints != 2000 {
+		t.Fatalf("updated = %+v, want tokens cleared, cost set, markup kept", updated)
+	}
+	if code := main.CmdPlatformTenants([]string{"plan-update", "--plan", "growth", "--ai-daily-tokens", "lots"}); code == 0 {
+		t.Fatal("plan-update with a non-numeric AI limit succeeded")
+	}
 	if code := main.CmdPlatformTenants([]string{"set-plan", "--id", "t1", "--plan", "growth"}); code != 0 {
 		t.Fatalf("set-plan exit %d", code)
 	}
@@ -62,5 +80,30 @@ func TestCmdPlatformTenantPlans(t *testing.T) {
 	}
 	if code := main.CmdPlatformTenants([]string{"plan-create", "--name", "x", "--max-requests-per-minute", "5"}); code == 0 {
 		t.Fatal("plan-create with half a budget succeeded")
+	}
+	// adr: 20261219084814 — a self-serve rank is kept by plan-update, set by
+	// a number and cleared by none.
+	rank := 2
+	existing.SelfServeRank = &rank
+	updated = api.PlatformTenantPlanRequest{}
+	if code := main.CmdPlatformTenants([]string{"plan-update", "--plan", "growth", "--price-millicents", "40"}); code != 0 {
+		t.Fatalf("plan-update exit %d", code)
+	}
+	if updated.SelfServeRank == nil || *updated.SelfServeRank != 2 {
+		t.Fatalf("updated = %+v, want the rank kept", updated)
+	}
+	if code := main.CmdPlatformTenants([]string{"plan-update", "--plan", "growth", "--self-serve-rank", "none"}); code != 0 || updated.SelfServeRank != nil {
+		t.Fatalf("plan-update none exit %d, rank %v", code, updated.SelfServeRank)
+	}
+	if code := main.CmdPlatformTenants([]string{"plan-create", "--name", "top", "--self-serve-rank", "5"}); code != 0 ||
+		created.SelfServeRank == nil || *created.SelfServeRank != 5 {
+		t.Fatalf("plan-create rank exit %d, rank %v", code, created.SelfServeRank)
+	}
+	if code := main.CmdPlatformTenants([]string{"plan-update", "--plan", "growth", "--self-serve-rank", "21"}); code == 0 {
+		t.Fatal("plan-update with a rank over 20 succeeded")
+	}
+	if code := main.CmdPlatformTenants([]string{"upgrade-link", "--id", "t1"}); code != 0 ||
+		!strings.Contains(stdout.String(), "platform-tenant-upgrade?token=tup1.x") {
+		t.Fatalf("upgrade-link exit %d, out = %s", code, stdout)
 	}
 }

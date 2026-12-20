@@ -328,7 +328,7 @@ func buildSecretConfigurationReport(app, scope string, required []string, metada
 		secret, present := rows[key]
 		row := secretConfigurationRow{Key: key, Required: needed[key], Present: present, Delivery: "unknown", Application: "unconfirmed"}
 		if present {
-			row.Delivery = secretDeliveryState(secret.DeliveryStatus, secret.DeliveryVersion, secret.DeliveredVersion)
+			row.Delivery = secretDeliveryState(secretClassDeliveryStatus(secret.SecretClass, secret.DeliveryStatus), secret.DeliveryVersion, secret.DeliveredVersion)
 			for _, target := range secret.RuntimeReloadObservations {
 				if secret.DeliveryVersion > 0 && target.ApplicationAckVersion == secret.DeliveryVersion && target.ApplicationAck == "failed" {
 					row.Application = "failed"

@@ -98,6 +98,8 @@ func TestBatchCreateRefusals(t *testing.T) {
 		"an unknown preset":           {`{"count":2,"preset":"nope"}`, http.StatusBadRequest, api.CodeValidation},
 		"an unknown field":            {`{"count":2,"preset":"codex","bogus":1}`, http.StatusBadRequest, api.CodeValidation},
 		"a field sessions take later": {`{"count":2,"preset":"codex","env":{"A":"b"}}`, http.StatusUnprocessableEntity, api.CodeSandboxUnsupported},
+		// ADR-20261209094558 §1.4: N sessions from a checkpoint is a start.
+		"a checkpoint": {`{"count":2,"checkpoint":"warm"}`, http.StatusBadRequest, api.CodeValidation},
 	} {
 		var p api.Problem
 		if code := f.call(t, f.h.BatchCreate, pro(), http.MethodPost, "/v1/sandboxes:batch_create", tc.body, "", &p); code != tc.status || p.Code != tc.code {

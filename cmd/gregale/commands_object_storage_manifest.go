@@ -241,7 +241,7 @@ func deployManifestObjectStorageBindings(ctx context.Context, client manifestObj
 			}
 			if existing.Keyless != plan.dependency.Keyless {
 				if plan.dependency.Keyless {
-					return fmt.Errorf("bucket dependency %d (%q): existing binding %q has a stored key, manifest requests keyless; switch it with `gregale app binding object-storage keyless %s %s %s`", i+1, plan.dependency.Bucket, existing.ID, slug, plan.bucket.Name, existing.ID)
+					return fmt.Errorf("bucket dependency %d (%q): existing binding %q has a stored key, manifest requests keyless; switch it with `gregale app binding object-storage convert %s %s %s`", i+1, plan.dependency.Bucket, existing.ID, slug, plan.bucket.Name, existing.ID)
 				}
 				return fmt.Errorf("bucket dependency %d (%q): existing binding %q is keyless, manifest requests a stored key; add `keyless: true` to the bucket's entry in gregale.yaml, or delete the binding and redeploy to bind it with a key", i+1, plan.dependency.Bucket, existing.ID)
 			}

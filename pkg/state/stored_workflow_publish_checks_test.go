@@ -127,3 +127,28 @@ func TestStoredWorkflowReceiptExpiry(t *testing.T) {
 		t.Fatalf("expired receipt: %v", err)
 	}
 }
+
+// adr: 20261104120000
+// A stage's publish is exempt from the app's (production's) publish policy:
+// publish checks run only against production's draft, so a stage could
+// never earn a receipt.
+func TestStageWorkflowPublishSkipsProductionPolicy(t *testing.T) {
+	raw, _ := json.Marshal(api.WorkflowSpec{Name: "check", Steps: []api.WorkflowStepSpec{}})
+	previous := &state.StoredWorkflow{Version: 1, Draft: raw}
+	for _, tc := range []struct {
+		name, mode, environment string
+		want                    error
+	}{
+		{"production under scenarios", "scenarios", "", state.ErrStoredWorkflowPublishCheckRequired},
+		{"production under coverage", "coverage", "", state.ErrStoredWorkflowPublishCheckRequired},
+		{"production under optional", "optional", "", nil},
+		{"stage under scenarios", "scenarios", "env-stage", nil},
+		{"stage under coverage", "coverage", "env-stage", nil},
+	} {
+		mutation := state.StoredWorkflowMutation{Action: "publish", ActorAccountID: "actor", EnvironmentID: tc.environment}
+		err := state.ValidatePublicationReceipt(api.StoredWorkflowPublishPolicy{Mode: tc.mode, Version: 1}, state.StoredWorkflowPublishReceipt{}, "app", "check", &mutation, previous)
+		if !errors.Is(err, tc.want) || (tc.want == nil && err != nil) {
+			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}

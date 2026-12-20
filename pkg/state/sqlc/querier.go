@@ -63,7 +63,13 @@ type Querier interface {
 	AccountIDByGitHubOIDCRepositoryIdentity(ctx context.Context, db DBTX, arg AccountIDByGitHubOIDCRepositoryIdentityParams) (pgtype.UUID, error)
 	AccountOAuthProviderUnlinked(ctx context.Context, db DBTX, arg AccountOAuthProviderUnlinkedParams) (bool, error)
 	AccountPendingDeletionEmail(ctx context.Context, db DBTX, accountID pgtype.UUID) (string, error)
+	// Platform tenant end users as digests (ADR-20261209093623 slice 3).
+	// Creates the account's digest key once; a concurrent insert keeps the first.
+	AccountSubjectKeyEnsure(ctx context.Context, db DBTX, arg AccountSubjectKeyEnsureParams) error
+	AccountSubjectKeyGet(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]byte, error)
 	AccountsByIDs(ctx context.Context, db DBTX, dollar_1 []pgtype.UUID) ([]AccountsByIDsRow, error)
+	AckAgentPoolDelivery(ctx context.Context, db DBTX, claimID pgtype.UUID) error
+	AckAgentQueueWaiter(ctx context.Context, db DBTX, id pgtype.UUID) error
 	AcknowledgeEnvironmentGitOpsEffect(ctx context.Context, db DBTX, arg AcknowledgeEnvironmentGitOpsEffectParams) (int64, error)
 	AcknowledgeEnvironmentWorkloadRetirementGateway(ctx context.Context, db DBTX, arg AcknowledgeEnvironmentWorkloadRetirementGatewayParams) (int64, error)
 	AcknowledgeEnvironmentWorkloadServingRoute(ctx context.Context, db DBTX, arg AcknowledgeEnvironmentWorkloadServingRouteParams) error
@@ -119,11 +125,19 @@ type Querier interface {
 	AddInstanceRouteMinutes(ctx context.Context, db DBTX, arg AddInstanceRouteMinutesParams) error
 	// ADR-20261103113952 amendment 2: the same flush folded to UTC hours, in
 	// the same shape as AddRequestAnalyticsMinutes.
+	// A purged app's late flush is skipped: its rows would outlive the purge.
+	// KEY SHARE waits out a purge in progress (it holds the app row FOR UPDATE
+	// before deleting rollups), then drops the gone app, before this flush
+	// locks any of its rollup rows: no orphan rows and no lock cycle.
 	AddRequestAnalyticsHours(ctx context.Context, db DBTX, arg AddRequestAnalyticsHoursParams) error
 	// ADR-20261103113952: add one apid flush of per-minute rollups. Row i of
 	// the parallel arrays takes latency_hist from latency_hists[i*45+1 : i*45+45];
 	// the CHECK on latency_hist rejects a flattened array of another width. The
 	// update is additive, so apid replicas flushing the same key add up.
+	// A purged app's late flush is skipped: its rows would outlive the purge.
+	// KEY SHARE waits out a purge in progress (it holds the app row FOR UPDATE
+	// before deleting rollups), then drops the gone app, before this flush
+	// locks any of its rollup rows: no orphan rows and no lock cycle.
 	AddRequestAnalyticsMinutes(ctx context.Context, db DBTX, arg AddRequestAnalyticsMinutesParams) error
 	// A signed change: a change that lowers cost gives budget back, never below
 	// zero.
@@ -168,37 +182,117 @@ type Querier interface {
 	// used within the window, newest use first. A windowed rule lets it cover
 	// the same request again until the window closes.
 	AgentApprovalUsedWithin(ctx context.Context, db DBTX, arg AgentApprovalUsedWithinParams) (pgtype.UUID, error)
+	// ADR-20261215085200. Apply producer authority before the cursor and LIMIT.
+	AgentFailedWork(ctx context.Context, db DBTX, arg AgentFailedWorkParams) ([]AgentFailedWorkRow, error)
+	AgentInboxCall(ctx context.Context, db DBTX, arg AgentInboxCallParams) (AgentInboxCall, error)
+	// Ordinary IDs have an indexed exact lookup. The digest form of a long
+	// or non-identifier call ID also needs to check aliases on the same thread.
+	AgentInboxQueueOwners(ctx context.Context, db DBTX, arg AgentInboxQueueOwnersParams) ([]AgentInboxQueueOwnersRow, error)
+	AgentInboxReplyExists(ctx context.Context, db DBTX, arg AgentInboxReplyExistsParams) (bool, error)
+	// Older replicas didn't reserve IDs before dispatch. Legacy one-shot sleeps
+	// have only wire metadata and a deterministic schedule ID, not a call link.
+	AgentPendingReplies(ctx context.Context, db DBTX, arg AgentPendingRepliesParams) ([]AgentPendingRepliesRow, error)
+	AgentPoolCallByKey(ctx context.Context, db DBTX, arg AgentPoolCallByKeyParams) (AgentWorkerPoolCall, error)
+	AgentPoolProgress(ctx context.Context, db DBTX, poolID pgtype.UUID) (AgentPoolProgressRow, error)
+	AgentPoolUsage(ctx context.Context, db DBTX, accountID pgtype.UUID) (AgentPoolUsageRow, error)
+	// ADR-20261215074800. Administrative calls and assignments take the same
+	// account admission lock as ordinary pull claims.
+	AgentPoolWorkerRoute(ctx context.Context, db DBTX, arg AgentPoolWorkerRouteParams) (pgtype.UUID, error)
+	AgentQueueCallByKey(ctx context.Context, db DBTX, arg AgentQueueCallByKeyParams) (AgentQueueCall, error)
+	AgentQueueClaimByID(ctx context.Context, db DBTX, arg AgentQueueClaimByIDParams) (AgentQueueCall, error)
+	AgentQueueDailyCalls(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error)
+	AgentQueueDepth(ctx context.Context, db DBTX, arg AgentQueueDepthParams) (AgentQueueDepthRow, error)
+	// ADR-20261214193800. Validate the live production endpoint and callback
+	// cutoff for both synchronous calls and resumed waiters.
+	// Replay a committed mutation against its original binding even after
+	// name reuse. The store still checks the full request hash and issuer.
+	// A positive wait can finish immediately. Only next_attempt_at marks
+	// a parked call. Resumes and new calls resolve the requested name.
+	AgentQueueRoute(ctx context.Context, db DBTX, arg AgentQueueRouteParams) (AgentQueueRouteRow, error)
+	// Retried deliveries keep their slot until acknowledged, even across the daily cutoff.
+	AgentQueueWaiters(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error)
+	AgentResultCallByKey(ctx context.Context, db DBTX, arg AgentResultCallByKeyParams) (AgentResultCall, error)
+	AgentSharedWorkOutputs(ctx context.Context, db DBTX, arg AgentSharedWorkOutputsParams) ([]AgentSharedWorkOutputsRow, error)
+	// Check all receipts before dispatch, even when the new tool isn't a queue
+	// tool. Batch enqueue and pool writes have normalized operation names.
+	AgentWaitOwner(ctx context.Context, db DBTX, arg AgentWaitOwnerParams) (string, error)
+	AgentWorkArtifactLineage(ctx context.Context, db DBTX, arg AgentWorkArtifactLineageParams) ([]AgentWorkArtifactLineageRow, error)
+	AgentWorkArtifactOwned(ctx context.Context, db DBTX, arg AgentWorkArtifactOwnedParams) (bool, error)
+	AgentWorkFailureHistory(ctx context.Context, db DBTX, arg AgentWorkFailureHistoryParams) ([]AgentWorkFailure, error)
+	AgentWorkProducer(ctx context.Context, db DBTX, messageID pgtype.UUID) (AgentWorkProducerRow, error)
+	AgentWorkRows(ctx context.Context, db DBTX, arg AgentWorkRowsParams) ([]AgentWorkRowsRow, error)
 	// A new fire can supersede ordinary stand-downs. On entering Observe only,
 	// the old episode's terminal notice must go out before the channel opens another.
 	AlertChannelStandDownPending(ctx context.Context, db DBTX, arg AlertChannelStandDownPendingParams) (bool, error)
 	AlertDeferredFireRecipients(ctx context.Context, db DBTX, arg AlertDeferredFireRecipientsParams) ([]AlertDeferredFireRecipientsRow, error)
 	AlertRuleEpisodeOpen(ctx context.Context, db DBTX, ruleID pgtype.UUID) (bool, error)
+	// Keep the full timestamp and ID in the cursor so events at the same instant paginate in order.
+	AnalyticsAccountActivityPage(ctx context.Context, db DBTX, arg AnalyticsAccountActivityPageParams) ([]AnalyticsAccountActivityPageRow, error)
+	// Analytics cold tier (ADR 20261208165344): raw events older than the hot
+	// window move to the archive bucket one (environment, UTC day) at a time.
+	// (account, environment, UTC day) pairs with raw events in [from_at,
+	// until_at), a window the caller keeps to a day or so, for accounts on a
+	// plan with a cold tier and no pending deletion, oldest first. Done days
+	// whose rows are still being deleted come back once their grace has passed
+	// (archived before grace_before), so the archiver finishes deleting them.
+	AnalyticsArchiveCandidates(ctx context.Context, db DBTX, arg AnalyticsArchiveCandidatesParams) ([]AnalyticsArchiveCandidatesRow, error)
 	// Customers with at least min_count matching events since since_at, in
 	// customer order, at most max_rows (ADR 20261119102741 §3).
 	AnalyticsCohortDid(ctx context.Context, db DBTX, arg AnalyticsCohortDidParams) ([]pgtype.UUID, error)
 	// Customers with any event since active_since that sent no matching event
 	// since since_at, in customer order, at most max_rows.
 	AnalyticsCohortDidNot(ctx context.Context, db DBTX, arg AnalyticsCohortDidNotParams) ([]pgtype.UUID, error)
+	AnalyticsCohortMemberIDs(ctx context.Context, db DBTX, cohortID pgtype.UUID) ([]pgtype.UUID, error)
+	// The keys of the cohorts of an app's project environment ("" or "default"
+	// reads production) that contain the customer. Edge-routed flags decide
+	// before a deployment is chosen (ADR 20261119102741 amendment 1).
+	AnalyticsCohortsForAppEnvironmentCustomer(ctx context.Context, db DBTX, arg AnalyticsCohortsForAppEnvironmentCustomerParams) ([]string, error)
 	// The keys of the cohorts of a deployment's project environment (scope ""
 	// or "default" reads production) that contain the customer.
 	AnalyticsCohortsForDeploymentCustomer(ctx context.Context, db DBTX, arg AnalyticsCohortsForDeploymentCustomerParams) ([]string, error)
 	// Each listed customer's matching events in [from, until): how many and
 	// the sum of their values (CUPED pre-period, ADR 20261119102741 §2).
 	AnalyticsCustomerTotals(ctx context.Context, db DBTX, arg AnalyticsCustomerTotalsParams) ([]AnalyticsCustomerTotalsRow, error)
+	// One event's day summaries in [from_day, until_day).
+	AnalyticsDailySeries(ctx context.Context, db DBTX, arg AnalyticsDailySeriesParams) ([]AnalyticsDailySeriesRow, error)
 	// Each customer's first matching event in the range.
 	AnalyticsEntriesByCustomer(ctx context.Context, db DBTX, arg AnalyticsEntriesByCustomerParams) ([]AnalyticsEntriesByCustomerRow, error)
 	// Each subject's first matching event in the range.
 	AnalyticsEntriesBySubject(ctx context.Context, db DBTX, arg AnalyticsEntriesBySubjectParams) ([]AnalyticsEntriesBySubjectRow, error)
+	// Read both sides from one snapshot. The row limit applies independently to each cohort.
+	AnalyticsEntriesFromLiveCohorts(ctx context.Context, db DBTX, arg AnalyticsEntriesFromLiveCohortsParams) ([]AnalyticsEntriesFromLiveCohortsRow, error)
+	// A NULL entry distinguishes an existing cohort with no matches from a
+	// missing or out-of-scope cohort, which returns no rows.
+	AnalyticsEntriesFromSavedCohort(ctx context.Context, db DBTX, arg AnalyticsEntriesFromSavedCohortParams) ([]AnalyticsEntriesFromSavedCohortRow, error)
 	AnalyticsEnvironmentSettings(ctx context.Context, db DBTX, environmentID pgtype.UUID) (AnalyticsEnvironmentSetting, error)
+	// Distinct accounts that sent the event in the range. With property_key, only
+	// events whose value for it is one of property_values count, as in a property
+	// series.
+	AnalyticsEventAccountCount(ctx context.Context, db DBTX, arg AnalyticsEventAccountCountParams) (int64, error)
+	// Count accounts and events before applying the cursor. The totals row
+	// survives an empty page so a cursor never changes the reported totals.
+	AnalyticsEventAccountsPage(ctx context.Context, db DBTX, arg AnalyticsEventAccountsPageParams) ([]AnalyticsEventAccountsPageRow, error)
+	// Product analytics (ADR 20261117084505).
+	// One backward index lookup per registered name. Request events bypass name registration.
+	AnalyticsEventCatalog(ctx context.Context, db DBTX, arg AnalyticsEventCatalogParams) ([]AnalyticsEventCatalogRow, error)
+	// Anchor each customer once. Group full paths for the report, or page the
+	// account matches for a literal prefix using the same observed population.
+	AnalyticsEventPaths(ctx context.Context, db DBTX, arg AnalyticsEventPathsParams) ([]AnalyticsEventPathsRow, error)
+	AnalyticsEventPropertyKeys(ctx context.Context, db DBTX, arg AnalyticsEventPropertyKeysParams) ([]string, error)
+	// Keep selected values first, then the most frequent values. Count all units
+	// per bucket independently, including events with missing values.
+	AnalyticsEventPropertySeries(ctx context.Context, db DBTX, arg AnalyticsEventPropertySeriesParams) ([]AnalyticsEventPropertySeriesRow, error)
 	// Events, units and value per time bucket and breakdown value. by_kind is
 	// property, flag or empty; a series breaks down by the event's own value.
 	AnalyticsEventSeries(ctx context.Context, db DBTX, arg AnalyticsEventSeriesParams) ([]AnalyticsEventSeriesRow, error)
+	// At most one event per account. The arrays pair account IDs with their
+	// completed funnel step timestamps.
+	AnalyticsFirstCustomerEventsAfter(ctx context.Context, db DBTX, arg AnalyticsFirstCustomerEventsAfterParams) ([]AnalyticsFirstCustomerEventsAfterRow, error)
 	AnalyticsIngestKeyByHash(ctx context.Context, db DBTX, keyHash []byte) (AnalyticsIngestKeyByHashRow, error)
 	// Each customer's first matching event after its previous step and by its
 	// deadline. The arrays are parallel.
 	AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg AnalyticsNextStepCustomersParams) ([]AnalyticsNextStepCustomersRow, error)
 	AnalyticsNextStepSubjects(ctx context.Context, db DBTX, arg AnalyticsNextStepSubjectsParams) ([]AnalyticsNextStepSubjectsRow, error)
-	// Product analytics (ADR 20261117084505).
 	AnalyticsPropertyKeysKnown(ctx context.Context, db DBTX, arg AnalyticsPropertyKeysKnownParams) ([]string, error)
 	AnalyticsRequestEventEnvironments(ctx context.Context, db DBTX) ([]AnalyticsRequestEventEnvironmentsRow, error)
 	// Requests, server errors and latency histogram buckets (5% log buckets,
@@ -213,6 +307,13 @@ type Querier interface {
 	// carries it.
 	AnalyticsUnitFlagCustomers(ctx context.Context, db DBTX, arg AnalyticsUnitFlagCustomersParams) ([]AnalyticsUnitFlagCustomersRow, error)
 	AnalyticsUnitFlagSubjects(ctx context.Context, db DBTX, arg AnalyticsUnitFlagSubjectsParams) ([]AnalyticsUnitFlagSubjectsRow, error)
+	// A publication and its terminal receipt commit together. Acknowledging a
+	// transport retry must still work after the realtime history has been pruned.
+	AnswerAgentInboxCall(ctx context.Context, db DBTX, arg AnswerAgentInboxCallParams) error
+	// Record delivery in the same transaction as the inbox append. Only the
+	// owner selected under the reply lock can finish the delivery. The pool id
+	// alone is not unique across calls, so include its entire receipt key.
+	AnswerAgentQueueDelivery(ctx context.Context, db DBTX, arg AnswerAgentQueueDeliveryParams) (bool, error)
 	AppBasicAuthVerifier(ctx context.Context, db DBTX, sealedSha256 []byte) (string, error)
 	AppBindingRefreshInventory(ctx context.Context, db DBTX, arg AppBindingRefreshInventoryParams) ([]AppBindingRefreshInventoryRow, error)
 	AppBindingRuntimeInventory(ctx context.Context, db DBTX, arg AppBindingRuntimeInventoryParams) ([]AppBindingRuntimeInventoryRow, error)
@@ -360,6 +461,29 @@ type Querier interface {
 	// jsonb's canonical text, so the digest does not depend on how a row was
 	// written.
 	AuditLogWindowPage(ctx context.Context, db DBTX, arg AuditLogWindowPageParams) ([]AuditLogWindowPageRow, error)
+	AuthCustomerLinkDelete(ctx context.Context, db DBTX, arg AuthCustomerLinkDeleteParams) (int64, error)
+	AuthCustomerLinkGet(ctx context.Context, db DBTX, arg AuthCustomerLinkGetParams) (AuthCustomerLink, error)
+	// Auth organizations as platform tenants (ADR-20261209093623 slice 2).
+	// apid is the only writer of both tables.
+	// Links an app the account owns; linking again changes nothing.
+	AuthCustomerLinkInsert(ctx context.Context, db DBTX, arg AuthCustomerLinkInsertParams) (int64, error)
+	// Taken inside the transaction that applies an organization change, so an
+	// unlink waits for it and the change never lands on a removed link.
+	AuthCustomerLinkLock(ctx context.Context, db DBTX, arg AuthCustomerLinkLockParams) (pgtype.UUID, error)
+	AuthCustomerOrgCounts(ctx context.Context, db DBTX, arg AuthCustomerOrgCountsParams) ([]AuthCustomerOrgCountsRow, error)
+	AuthCustomerOrgDelete(ctx context.Context, db DBTX, arg AuthCustomerOrgDeleteParams) error
+	AuthCustomerOrgGet(ctx context.Context, db DBTX, arg AuthCustomerOrgGetParams) (AuthCustomerOrg, error)
+	// The organizations that could not link come first: they need the owner.
+	AuthCustomerOrgList(ctx context.Context, db DBTX, arg AuthCustomerOrgListParams) ([]AuthCustomerOrg, error)
+	AuthCustomerOrgUpsert(ctx context.Context, db DBTX, arg AuthCustomerOrgUpsertParams) (AuthCustomerOrg, error)
+	// A tenant that already uses the organization's ID as its external ref.
+	AuthCustomerTenantByRef(ctx context.Context, db DBTX, arg AuthCustomerTenantByRefParams) (PlatformTenant, error)
+	AuthCustomerTenantCount(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
+	AuthCustomerTenantCreate(ctx context.Context, db DBTX, arg AuthCustomerTenantCreateParams) (PlatformTenant, error)
+	// The tenant a linked organization follows.
+	AuthCustomerTenantGet(ctx context.Context, db DBTX, arg AuthCustomerTenantGetParams) (PlatformTenant, error)
+	// Suspends the tenant; no row when it is already suspended.
+	AuthCustomerTenantSuspend(ctx context.Context, db DBTX, arg AuthCustomerTenantSuspendParams) (PlatformTenant, error)
 	AuthorizeBaseImageProducerInsert(ctx context.Context, db DBTX, id string) error
 	AuthorizeBaseImageScanInsert(ctx context.Context, db DBTX, id pgtype.UUID) error
 	AuthorizeBindingReleaseDeactivation(ctx context.Context, db DBTX, arg AuthorizeBindingReleaseDeactivationParams) (bool, error)
@@ -444,6 +568,7 @@ type Querier interface {
 	// operator cold boot, which advances the generation with an UPDATE, before
 	// or after the admission; no row means the binding is refused.
 	BindAdmittedInstanceSnapshotRecovery(ctx context.Context, db DBTX, arg BindAdmittedInstanceSnapshotRecoveryParams) (int64, error)
+	BindAgentWorkInputs(ctx context.Context, db DBTX, arg BindAgentWorkInputsParams) ([]pgtype.UUID, error)
 	BindDeploymentRuntimeRelease(ctx context.Context, db DBTX, arg BindDeploymentRuntimeReleaseParams) (string, error)
 	BindEnvironmentGitOpsQueue(ctx context.Context, db DBTX, arg BindEnvironmentGitOpsQueueParams) (int64, error)
 	BindEnvironmentGitOpsResource(ctx context.Context, db DBTX, arg BindEnvironmentGitOpsResourceParams) (int64, error)
@@ -461,6 +586,9 @@ type Querier interface {
 	BootstrapObjectStorageTimeline(ctx context.Context, db DBTX) error
 	BuildByDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (BuildByDeploymentRow, error)
 	BuildByID(ctx context.Context, db DBTX, id pgtype.UUID) (BuildByIDRow, error)
+	// Whether a pending or building deployment's build gate pins the deployment's
+	// kept image.
+	BuildImagePinned(ctx context.Context, db DBTX, deploymentID string) (bool, error)
 	// ADR-20261118154632: elastic builder slots.
 	// How many times borrowed slots gave this build back to the queue.
 	BuildPreemptions(ctx context.Context, db DBTX, buildID pgtype.UUID) (int32, error)
@@ -483,7 +611,13 @@ type Querier interface {
 	// missing (pgx.ErrNoRows maps to state.ErrNotFound in pgstore).
 	BumpInstanceTailCount(ctx context.Context, db DBTX, arg BumpInstanceTailCountParams) (int32, error)
 	BumpReleaseHistoryAdmission(ctx context.Context, db DBTX, appID pgtype.UUID) error
+	// Preview the same output target as FinishAgentWork without writing a result.
+	// Sharing also needs the live producer checked by AgentWorkProducer.
+	CanFinishAgentWork(ctx context.Context, db DBTX, arg CanFinishAgentWorkParams) (bool, error)
 	CanaryEventLossPendingReceipts(ctx context.Context, db DBTX, arg CanaryEventLossPendingReceiptsParams) ([]CanaryEventLossPendingReceiptsRow, error)
+	// Retain prerequisite_ids for history. Remove only the cancelled child's
+	// outstanding links, leaving jobs which depend on it blocked.
+	CancelAgentWork(ctx context.Context, db DBTX, arg CancelAgentWorkParams) ([]pgtype.UUID, error)
 	// A queued fork has no instance yet and is cancelled directly. A restoring or
 	// running fork only records the request; schedd destroys the instance and
 	// writes the terminal status under its lease.
@@ -568,6 +702,22 @@ type Querier interface {
 	ClaimAPISandboxSuiteRun(ctx context.Context, db DBTX, arg ClaimAPISandboxSuiteRunParams) (ApiSandboxSuiteRun, error)
 	// meterd leases due notifications; a lapsed lease makes a row due again.
 	ClaimAgentApprovalNotifications(ctx context.Context, db DBTX, arg ClaimAgentApprovalNotificationsParams) ([]ClaimAgentApprovalNotificationsRow, error)
+	// Hold no connection during external work. Compare the exact deadline on
+	// release so a late handler cannot release a later attempt's lease.
+	ClaimAgentInboxDispatch(ctx context.Context, db DBTX, arg ClaimAgentInboxDispatchParams) (pgtype.Timestamptz, error)
+	// §4: meterd leases due notifications; a lapsed lease makes a row due again.
+	ClaimAgentPauseNotifications(ctx context.Context, db DBTX, arg ClaimAgentPauseNotificationsParams) ([]ClaimAgentPauseNotificationsRow, error)
+	ClaimAgentPoolDeliveries(ctx context.Context, db DBTX, batchSize int32) ([]ClaimAgentPoolDeliveriesRow, error)
+	ClaimAgentQueueWaiters(ctx context.Context, db DBTX, batchSize int32) ([]ClaimAgentQueueWaitersRow, error)
+	// Claims a day for one archiver: a new claim, or a claim older than
+	// stale_before that its holder abandoned. A done day or a live claim is not
+	// taken.
+	ClaimAnalyticsArchiveDay(ctx context.Context, db DBTX, arg ClaimAnalyticsArchiveDayParams) (int64, error)
+	// Claims cohorts whose refresh was requested or whose last refresh is older
+	// than stale_before and that no replica holds: requested and new cohorts
+	// first, then the stalest. A claim lasts until claimed_until; finishing or
+	// failing the refresh clears it.
+	ClaimAnalyticsCohorts(ctx context.Context, db DBTX, arg ClaimAnalyticsCohortsParams) ([]ClaimAnalyticsCohortsRow, error)
 	// Leases due destinations to one meterd for lease_seconds.
 	ClaimAnalyticsExportDestinations(ctx context.Context, db DBTX, arg ClaimAnalyticsExportDestinationsParams) ([]ClaimAnalyticsExportDestinationsRow, error)
 	// Lock order matches ApplyProjectPlan (resource namespace, then its apps).
@@ -633,6 +783,7 @@ type Querier interface {
 	// clocks do not matter.
 	ClaimDatabaseVMUpgrade(ctx context.Context, db DBTX, arg ClaimDatabaseVMUpgradeParams) (pgtype.Timestamptz, error)
 	ClaimDeploymentRebuild(ctx context.Context, db DBTX, arg ClaimDeploymentRebuildParams) (int64, error)
+	ClaimDueAgentPools(ctx context.Context, db DBTX, batchSize int32) ([]AgentWorkerPool, error)
 	// Leases pending notifications whose next attempt is due, oldest first,
 	// counting the attempt, with the account's plan.
 	ClaimDueFlagNotifications(ctx context.Context, db DBTX, arg ClaimDueFlagNotificationsParams) ([]ClaimDueFlagNotificationsRow, error)
@@ -664,6 +815,9 @@ type Querier interface {
 	// bound to this deployment first, else the oldest unbound one.
 	ClaimMCPContractOverride(ctx context.Context, db DBTX, arg ClaimMCPContractOverrideParams) (McpContractOverride, error)
 	ClaimMCPRouteEvent(ctx context.Context, db DBTX, arg ClaimMCPRouteEventParams) error
+	// Claims one unmailed notice for a direct send (ADR-20261125231222
+	// amendment 2026-12-10); zero rows when it was already mailed.
+	ClaimManagedPostgresAwakeNoticeMail(ctx context.Context, db DBTX, arg ClaimManagedPostgresAwakeNoticeMailParams) (int64, error)
 	ClaimManagedPostgresBindingRetirement(ctx context.Context, db DBTX, arg ClaimManagedPostgresBindingRetirementParams) (ClaimManagedPostgresBindingRetirementRow, error)
 	ClaimManagedPostgresComputeHold(ctx context.Context, db DBTX, arg ClaimManagedPostgresComputeHoldParams) (ManagedPostgresDatabase, error)
 	ClaimManagedPostgresConnectionCapacity(ctx context.Context, db DBTX, arg ClaimManagedPostgresConnectionCapacityParams) (int64, error)
@@ -769,6 +923,9 @@ type Querier interface {
 	ClaimScheduledCacheCandidateStart(ctx context.Context, db DBTX, arg ClaimScheduledCacheCandidateStartParams) (int64, error)
 	ClaimScheduledCachePreparation(ctx context.Context, db DBTX, arg ClaimScheduledCachePreparationParams) (int64, error)
 	ClaimScheduledCachePrestage(ctx context.Context, db DBTX, arg ClaimScheduledCachePrestageParams) (int64, error)
+	// Claims one weekly digest for a direct send (ADR-20261205144951 amendment
+	// 2026-12-10); zero rows when this owner, recipient and week was mailed.
+	ClaimSecretRotationDigestNotice(ctx context.Context, db DBTX, arg ClaimSecretRotationDigestNoticeParams) (int64, error)
 	ClaimServiceRecovery(ctx context.Context, db DBTX, arg ClaimServiceRecoveryParams) (ServiceRecovery, error)
 	ClaimSpendCapNotice(ctx context.Context, db DBTX, arg ClaimSpendCapNoticeParams) (SpendCapNoticeOutbox, error)
 	// Persist ownership before returning. SKIP LOCKED alone would release the
@@ -802,6 +959,14 @@ type Querier interface {
 	// memory, so it is emptied once the fork has been over for the retention
 	// window (api.AppForkExecOutputRetention). The command record stays.
 	ClearExpiredAppForkExecOutput(ctx context.Context, db DBTX, arg ClearExpiredAppForkExecOutputParams) (int64, error)
+	// ADR-171 amendment 1: clears the result, stdout, stderr and inline artifacts
+	// of finished code runs older than their account plan's log archive window,
+	// the same window as job logs, and deletes their stdout/stderr replay events.
+	// The run, its status, failure, usage and ledger row stay; output_expired_at
+	// marks it so an empty output reads as "no longer retained". plans and
+	// plan_days pair each plan with its window; an unlisted plan gets floor_days.
+	// executions_output_retention_idx holds only finished runs not yet cleared.
+	ClearExpiredExecutionOutput(ctx context.Context, db DBTX, arg ClearExpiredExecutionOutputParams) (ClearExpiredExecutionOutputRow, error)
 	// ADR-20261102183152: clears the stored stdout/stderr of finished job runs
 	// whose finish is older than their account plan's log retention. Runs, tasks
 	// and attempts stay; only log_content is emptied, with log_truncated set so
@@ -904,6 +1069,11 @@ type Querier interface {
 	CommitSourceForManagedAdmission(ctx context.Context, db DBTX, arg CommitSourceForManagedAdmissionParams) (CommitSourceForManagedAdmissionRow, error)
 	CommitSourceIdentity(ctx context.Context, db DBTX, arg CommitSourceIdentityParams) (CommitSourceIdentityRow, error)
 	CommitTenantAppScope(ctx context.Context, db DBTX, arg CommitTenantAppScopeParams) (string, error)
+	// Read both cohorts and their events in one statement. Overlapping members
+	// contribute independently to each cohort's series.
+	CompareAnalyticsTrendCohorts(ctx context.Context, db DBTX, arg CompareAnalyticsTrendCohortsParams) ([]CompareAnalyticsTrendCohortsRow, error)
+	// A shared scan aligns both event counts and their distinct accounts.
+	CompareAnalyticsTrendEvents(ctx context.Context, db DBTX, arg CompareAnalyticsTrendEventsParams) ([]CompareAnalyticsTrendEventsRow, error)
 	CompareAndSetTrafficAppStatus(ctx context.Context, db DBTX, arg CompareAndSetTrafficAppStatusParams) (int64, error)
 	CompareAndSwapAppSecretEnvelope(ctx context.Context, db DBTX, arg CompareAndSwapAppSecretEnvelopeParams) (int64, error)
 	CompareAndSwapProjectSecretEnvelope(ctx context.Context, db DBTX, arg CompareAndSwapProjectSecretEnvelopeParams) (int64, error)
@@ -916,6 +1086,13 @@ type Querier interface {
 	CompensateCloneCheckpointObjectFence(ctx context.Context, db DBTX, arg CompensateCloneCheckpointObjectFenceParams) (int64, error)
 	CompensateCloneCheckpointPostgresFence(ctx context.Context, db DBTX, arg CompensateCloneCheckpointPostgresFenceParams) (int64, error)
 	CompleteAPISandboxPartnerStep(ctx context.Context, db DBTX, arg CompleteAPISandboxPartnerStepParams) (bool, error)
+	// Marks a claimed day done, if the claim is still the caller's and the
+	// account is not waiting for deletion.
+	CompleteAnalyticsArchiveDay(ctx context.Context, db DBTX, arg CompleteAnalyticsArchiveDayParams) (int64, error)
+	// ADR-343. The caller holds the app, transition and running instance locks.
+	// A wake completes even when no webhook matches. Only a new outbox row
+	// needs an immediate relay after commit.
+	CompleteAppWakeAndQueueWebhook(ctx context.Context, db DBTX, arg CompleteAppWakeAndQueueWebhookParams) (CompleteAppWakeAndQueueWebhookRow, error)
 	CompleteAutomaticRouteCheck(ctx context.Context, db DBTX, arg CompleteAutomaticRouteCheckParams) (int64, error)
 	CompleteCloneCheckpointUnusedObjectReservation(ctx context.Context, db DBTX, arg CompleteCloneCheckpointUnusedObjectReservationParams) (int64, error)
 	CompleteCloneTerminalCompensation(ctx context.Context, db DBTX, arg CompleteCloneTerminalCompensationParams) (int64, error)
@@ -996,6 +1173,8 @@ type Querier interface {
 	CopyDeploymentPublicBuildURLs(ctx context.Context, db DBTX, arg CopyDeploymentPublicBuildURLsParams) error
 	CopyDeploymentRuntimeUpgradeBaseline(ctx context.Context, db DBTX, arg CopyDeploymentRuntimeUpgradeBaselineParams) error
 	CopyDeploymentRuntimeUpgradeTarget(ctx context.Context, db DBTX, arg CopyDeploymentRuntimeUpgradeTargetParams) error
+	CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironment(ctx context.Context, db DBTX, arg CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironmentParams) error
+	CopyProjectEnvironmentCloneMCPAgentScopesFromProduction(ctx context.Context, db DBTX, arg CopyProjectEnvironmentCloneMCPAgentScopesFromProductionParams) error
 	// A clone without a checkpoint links the stage to its source's groups, as it
 	// copies the source's shared secrets.
 	CopyProjectEnvironmentSecretGroupLinks(ctx context.Context, db DBTX, arg CopyProjectEnvironmentSecretGroupLinksParams) (int64, error)
@@ -1067,7 +1246,8 @@ type Querier interface {
 	CountExclusiveWorkPending(ctx context.Context, db DBTX, accountID string) (int64, error)
 	// A failed_invocations rule narrowed to one cron (ADR-045 amendment 1):
 	// that cron's failed and dead-lettered invocations in production, or in the
-	// rule's stage when environment_id is set.
+	// rule's stage when environment_id is set. A replay of a cron run keeps
+	// its cron_id and counts (ADR-20261026201726 amendment 2026-12-10).
 	CountFailedCronInvocations(ctx context.Context, db DBTX, arg CountFailedCronInvocationsParams) (int64, error)
 	// One stage's failed invocations of one app, for the stage's alert rules.
 	CountFailedInvocationsInEnvironmentSince(ctx context.Context, db DBTX, arg CountFailedInvocationsInEnvironmentSinceParams) (int64, error)
@@ -1176,6 +1356,7 @@ type Querier interface {
 	CountRecentUnclaimedAccountsFromNetwork(ctx context.Context, db DBTX, arg CountRecentUnclaimedAccountsFromNetworkParams) (CountRecentUnclaimedAccountsFromNetworkRow, error)
 	CountReleaseEventRoutingHandlerRetryProtectedItems(ctx context.Context, db DBTX, arg CountReleaseEventRoutingHandlerRetryProtectedItemsParams) (int32, error)
 	CountReservedAPIConsumerCreditGrants(ctx context.Context, db DBTX, buyerID pgtype.UUID) (int64, error)
+	CountSavedRetentionFollowUpReturns(ctx context.Context, db DBTX, arg CountSavedRetentionFollowUpReturnsParams) (CountSavedRetentionFollowUpReturnsRow, error)
 	// A link to a deleted app reaches nothing: it neither blocks deleting the
 	// group nor uses up the link limit, and purging the app removes it.
 	CountSecretGroupLinks(ctx context.Context, db DBTX, groupID pgtype.UUID) (int64, error)
@@ -1220,6 +1401,7 @@ type Querier interface {
 	// Analytics cohorts (ADR 20261119102741 §3–4).
 	// Creates a cohort while the environment holds fewer than max_cohorts.
 	CreateAnalyticsCohort(ctx context.Context, db DBTX, arg CreateAnalyticsCohortParams) (AnalyticsCohort, error)
+	CreateAnalyticsDashboard(ctx context.Context, db DBTX, arg CreateAnalyticsDashboardParams) (AnalyticsDashboard, error)
 	CreateAnalyticsExportDestination(ctx context.Context, db DBTX, arg CreateAnalyticsExportDestinationParams) (CreateAnalyticsExportDestinationRow, error)
 	// ADR 20261205221000: analytics event sources and export.
 	// Inserts the key unless the environment already holds max_keys active keys;
@@ -1293,6 +1475,7 @@ type Querier interface {
 	// One automatic freeze per rolled-back deployment; a retried rollback reuses it.
 	CreateRollbackReleaseFreeze(ctx context.Context, db DBTX, arg CreateRollbackReleaseFreezeParams) (int64, error)
 	CreateRoutePolicyRule(ctx context.Context, db DBTX, arg CreateRoutePolicyRuleParams) error
+	CreateSavedAccountCohort(ctx context.Context, db DBTX, arg CreateSavedAccountCohortParams) (SavedAccountCohort, error)
 	// Saved insights (ADR-20261122190000).
 	// Creates a saved insight while the environment holds fewer than max_insights.
 	CreateSavedInsight(ctx context.Context, db DBTX, arg CreateSavedInsightParams) (SavedInsight, error)
@@ -1344,6 +1527,54 @@ type Querier interface {
 	// Run after locking the claim: an allowlist writer may have committed while
 	// that lock was being acquired, so this read needs its own fresh snapshot.
 	CustomDomainTLSAdmissionAllowed(ctx context.Context, db DBTX, arg CustomDomainTLSAdmissionAllowedParams) (bool, error)
+	// Every tenant's AI gateway tokens and cost over the window, for the
+	// ranked list.
+	Customer360AccountAIUsage(ctx context.Context, db DBTX, arg Customer360AccountAIUsageParams) ([]Customer360AccountAIUsageRow, error)
+	// How many distinct canonical issues reached each tenant in the window,
+	// and how many of them are still open.
+	Customer360AccountIssueCounts(ctx context.Context, db DBTX, arg Customer360AccountIssueCountsParams) ([]Customer360AccountIssueCountsRow, error)
+	// The current revision of each tenant's statement for exactly one period,
+	// summed per tenant and currency.
+	Customer360AccountRevenue(ctx context.Context, db DBTX, arg Customer360AccountRevenueParams) ([]Customer360AccountRevenueRow, error)
+	// Every tenant's usage per app over the window, for the ranked list.
+	Customer360AccountUsage(ctx context.Context, db DBTX, arg Customer360AccountUsageParams) ([]Customer360AccountUsageRow, error)
+	// The tenant's platform_tenant.* and product.customer.* audit records in a
+	// window, newest first (slice 1c). Only the kind, time and the IDs and plan
+	// or status the record names are read, never its actor.
+	Customer360ActivityEvents(ctx context.Context, db DBTX, arg Customer360ActivityEventsParams) ([]Customer360ActivityEventsRow, error)
+	// Customer 360 reads (ADR-20261209093623). Read-only; every query is
+	// scoped to one account and a bounded time window.
+	// Each app's total requests, errors and request time over the window, from
+	// every caller: the denominator that shares the app's cost across its
+	// customers and the baseline a customer's health is compared with. Route
+	// rows cover every request once. The hour tier is written with every flush
+	// (the minute tier is kept only 48 hours), so it covers a whole month.
+	Customer360AppTraffic(ctx context.Context, db DBTX, arg Customer360AppTrafficParams) ([]Customer360AppTrafficRow, error)
+	// Issues whose verified customer includes the tenant in the window, by
+	// canonical issue, and issues the owner linked to the tenant (slice 4)
+	// that were open at some time in the window: first seen before its end and
+	// not resolved before its start. Most recent first; a linked issue with no
+	// events of the tenant sorts by its last occurrence.
+	Customer360Issues(ctx context.Context, db DBTX, arg Customer360IssuesParams) ([]Customer360IssuesRow, error)
+	// SLO burn alert episodes of the given apps that opened or resolved in a
+	// window, most recent change first (slice 1c).
+	Customer360SLOEpisodes(ctx context.Context, db DBTX, arg Customer360SLOEpisodesParams) ([]Customer360SLOEpisodesRow, error)
+	// The tenant's AI gateway usage per integration and calling app over the
+	// window (ADR-20261212122309); an external caller has no app.
+	Customer360TenantAIUsage(ctx context.Context, db DBTX, arg Customer360TenantAIUsageParams) ([]Customer360TenantAIUsageRow, error)
+	// The tenant's usage per app over the window.
+	// compute_ms counts unbilled requests' execution time too
+	// (ADR-20261209093623 amendment 1); billing reads compute_ms alone.
+	Customer360TenantUsage(ctx context.Context, db DBTX, arg Customer360TenantUsageParams) ([]Customer360TenantUsageRow, error)
+	// Each app's distinct users of the tenant over the window, and how many of
+	// them had at least one failed request.
+	Customer360TenantUsers(ctx context.Context, db DBTX, arg Customer360TenantUsersParams) ([]Customer360TenantUsersRow, error)
+	// One user's requests per app for the tenant over the window.
+	Customer360UserActivity(ctx context.Context, db DBTX, arg Customer360UserActivityParams) ([]Customer360UserActivityRow, error)
+	CustomerEmailBindingExists(ctx context.Context, db DBTX, arg CustomerEmailBindingExistsParams) (bool, error)
+	// Accounts with an enabled negative_margin_customers rule
+	// (ADR-20261209093623 amendment 1), after the given account, in order.
+	CustomerMarginRuleAccounts(ctx context.Context, db DBTX, arg CustomerMarginRuleAccountsParams) ([]pgtype.UUID, error)
 	CustomerOperationAccountPlan(ctx context.Context, db DBTX, accountID pgtype.UUID) (string, error)
 	// ADR-20261016123221: fleet-wide pending Operations by state and wait kind, read
 	// through the partial index of pending Operations.
@@ -1396,10 +1627,10 @@ type Querier interface {
 	// ADR-20261031101000: replay resets attempts, so a keyed row whose pending
 	// deadline has passed would only expire again.
 	DeadLetterInvocationWorkExpired(ctx context.Context, db DBTX, invocationID pgtype.UUID) (bool, error)
-	// event_route entries cannot be replayed (DeadLetterReplayable), so they never
-	// take a page from replay-all. Neither does keyed work whose pending deadline
-	// has passed (ADR-20261031101000); replaying one entry by id still reaches it,
-	// so the refusal names the deadline.
+	// Keep failure history, but exclude unreplayable entries before paging.
+	// Skip cancelled and pruned invocations. A running invocation can have a
+	// failure writer in flight, so keep it for the source locks and recheck.
+	// Direct replay still reports the specific refusal for an expired keyed job.
 	DeadLetterReplayCandidateIDs(ctx context.Context, db DBTX, arg DeadLetterReplayCandidateIDsParams) ([]string, error)
 	// A person approves or denies a request that is still pending and unexpired;
 	// a denial may carry a note for the agent (ADR-20261107140000 §6). It returns
@@ -1466,6 +1697,8 @@ type Querier interface {
 	DeleteAgentActivityBefore(ctx context.Context, db DBTX, arg DeleteAgentActivityBeforeParams) (int64, error)
 	// ADR-20261107140000 §3: clear one scope's bindings before setting them.
 	DeleteAgentApprovalChannelBindings(ctx context.Context, db DBTX, arg DeleteAgentApprovalChannelBindingsParams) error
+	// §5: every cap back to the plan default.
+	DeleteAgentConnectionLimits(ctx context.Context, db DBTX, keyID pgtype.UUID) error
 	DeleteAgentKeyBudget(ctx context.Context, db DBTX, keyID pgtype.UUID) error
 	DeleteAgentUndoRecordsBefore(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error)
 	DeleteAlertChannelResolveRetry(ctx context.Context, db DBTX, arg DeleteAlertChannelResolveRetryParams) error
@@ -1473,8 +1706,13 @@ type Querier interface {
 	// ADR-749 slice 2: alert rule -> notification channel bindings.
 	DeleteAlertRuleChannels(ctx context.Context, db DBTX, ruleID pgtype.UUID) error
 	DeleteAlertWebhookStandDown(ctx context.Context, db DBTX, id pgtype.UUID) error
+	DeleteAnalyticsArchiveDay(ctx context.Context, db DBTX, arg DeleteAnalyticsArchiveDayParams) error
 	DeleteAnalyticsCohort(ctx context.Context, db DBTX, arg DeleteAnalyticsCohortParams) (int64, error)
 	DeleteAnalyticsCohortMembers(ctx context.Context, db DBTX, cohortID pgtype.UUID) error
+	DeleteAnalyticsDailyOfDay(ctx context.Context, db DBTX, arg DeleteAnalyticsDailyOfDayParams) error
+	DeleteAnalyticsDashboard(ctx context.Context, db DBTX, arg DeleteAnalyticsDashboardParams) (int64, error)
+	// Deletes up to max_rows raw events of one environment's archived day.
+	DeleteAnalyticsEventsOfDay(ctx context.Context, db DBTX, arg DeleteAnalyticsEventsOfDayParams) (int64, error)
 	// Deletes up to max_rows events of accounts on a plan without analytics
 	// retention in known_plans.
 	DeleteAnalyticsEventsOutsidePlans(ctx context.Context, db DBTX, arg DeleteAnalyticsEventsOutsidePlansParams) (int64, error)
@@ -1516,6 +1754,8 @@ type Querier interface {
 	DeleteCustomMetric(ctx context.Context, db DBTX, arg DeleteCustomMetricParams) error
 	DeleteCustomerAlertObservationChecks(ctx context.Context, db DBTX, id pgtype.UUID) error
 	DeleteCustomerAppSecret(ctx context.Context, db DBTX, arg DeleteCustomerAppSecretParams) (int64, error)
+	DeleteCustomerEmailBinding(ctx context.Context, db DBTX, arg DeleteCustomerEmailBindingParams) (int64, error)
+	DeleteCustomerMarginNegatives(ctx context.Context, db DBTX, accountID pgtype.UUID) error
 	DeleteCustomerOperationDefinitionsForOwner(ctx context.Context, db DBTX, arg DeleteCustomerOperationDefinitionsForOwnerParams) error
 	DeleteCustomerOperationExecutionsForOwner(ctx context.Context, db DBTX, arg DeleteCustomerOperationExecutionsForOwnerParams) error
 	DeleteCustomerOperationReceiptsForOwner(ctx context.Context, db DBTX, arg DeleteCustomerOperationReceiptsForOwnerParams) error
@@ -1535,6 +1775,9 @@ type Querier interface {
 	DeleteDeploymentAlias(ctx context.Context, db DBTX, arg DeleteDeploymentAliasParams) (int64, error)
 	DeleteDeploymentHTTPcrons(ctx context.Context, db DBTX, arg DeleteDeploymentHTTPcronsParams) error
 	DeleteDevWatchSetting(ctx context.Context, db DBTX, appID pgtype.UUID) error
+	// Remove only the provisional receipt. The poll may also have exhausted
+	// earlier messages or expired a work lane. Those changes must commit.
+	DeleteEmptyAgentPoolClaim(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error)
 	DeleteEnvBatchVariable(ctx context.Context, db DBTX, arg DeleteEnvBatchVariableParams) error
 	DeleteEnvironmentExternalFieldOwner(ctx context.Context, db DBTX, arg DeleteEnvironmentExternalFieldOwnerParams) (int64, error)
 	DeleteEnvironmentGitOpsOverride(ctx context.Context, db DBTX, arg DeleteEnvironmentGitOpsOverrideParams) (int64, error)
@@ -1590,6 +1833,7 @@ type Querier interface {
 	DeleteOperationApprovalForm(ctx context.Context, db DBTX, arg DeleteOperationApprovalFormParams) (int64, error)
 	DeleteOperationConcurrencyPolicy(ctx context.Context, db DBTX, arg DeleteOperationConcurrencyPolicyParams) (int64, error)
 	DeleteOperationWebhookBinding(ctx context.Context, db DBTX, arg DeleteOperationWebhookBindingParams) (int64, error)
+	DeleteOutboundAICustomerLimit(ctx context.Context, db DBTX, arg DeleteOutboundAICustomerLimitParams) (int64, error)
 	DeleteOutboundBindingProbePolicy(ctx context.Context, db DBTX, arg DeleteOutboundBindingProbePolicyParams) (int64, error)
 	DeleteOwnedProject(ctx context.Context, db DBTX, arg DeleteOwnedProjectParams) (int64, error)
 	DeletePostgresPromotionCapturePolicy(ctx context.Context, db DBTX, arg DeletePostgresPromotionCapturePolicyParams) error
@@ -1614,6 +1858,8 @@ type Querier interface {
 	DeleteQuietPausesBefore(ctx context.Context, db DBTX, arg DeleteQuietPausesBeforeParams) (int64, error)
 	DeleteReadinessSubscription(ctx context.Context, db DBTX, arg DeleteReadinessSubscriptionParams) (int64, error)
 	DeleteRoutePriorities(ctx context.Context, db DBTX, arg DeleteRoutePrioritiesParams) error
+	// Members, closeouts, captures and queued notifications cascade.
+	DeleteSavedAccountCohort(ctx context.Context, db DBTX, arg DeleteSavedAccountCohortParams) (int64, error)
 	DeleteSavedInsight(ctx context.Context, db DBTX, arg DeleteSavedInsightParams) (int64, error)
 	DeleteSecretGroup(ctx context.Context, db DBTX, arg DeleteSecretGroupParams) (int64, error)
 	DeleteSecretGroupLink(ctx context.Context, db DBTX, arg DeleteSecretGroupLinkParams) (int64, error)
@@ -1703,9 +1949,6 @@ type Querier interface {
 	DueAlertChannelResolveRetries(ctx context.Context, db DBTX, arg DueAlertChannelResolveRetriesParams) ([]DueAlertChannelResolveRetriesRow, error)
 	DueAlertChannelStandDowns(ctx context.Context, db DBTX, arg DueAlertChannelStandDownsParams) ([]DueAlertChannelStandDownsRow, error)
 	DueAlertWebhookStandDowns(ctx context.Context, db DBTX, arg DueAlertWebhookStandDownsParams) ([]DueAlertWebhookStandDownsRow, error)
-	// Cohorts whose refresh was requested or whose last refresh is older than
-	// stale_before, oldest request first, with the account's plan.
-	DueAnalyticsCohorts(ctx context.Context, db DBTX, arg DueAnalyticsCohortsParams) ([]DueAnalyticsCohortsRow, error)
 	DueDeferredAlertFires(ctx context.Context, db DBTX, arg DueDeferredAlertFiresParams) ([]DueDeferredAlertFiresRow, error)
 	DueManagedPostgresBindingTimeoutPolicies(ctx context.Context, db DBTX, batchSize int32) ([]ManagedPostgresBinding, error)
 	DueManagedPostgresCutoverSourceFences(ctx context.Context, db DBTX, arg DueManagedPostgresCutoverSourceFencesParams) ([]ManagedPostgresCutover, error)
@@ -1724,6 +1967,7 @@ type Querier interface {
 	// the link verifies only from a browser signed in to that account
 	// (ADR 20261109120000).
 	EmailVerificationTokenAccount(ctx context.Context, db DBTX, tokenHash []byte) (pgtype.UUID, error)
+	EnableFirstGitPreviewRepository(ctx context.Context, db DBTX, arg EnableFirstGitPreviewRepositoryParams) (int64, error)
 	// Managed PostgreSQL databases that start when a bound app wakes (gregale
 	// postgres app-wake, ADR-20261125105038). No row is off. apid checks the
 	// caller owns the database before writing.
@@ -1735,6 +1979,8 @@ type Querier interface {
 	// sign-in codes approved but not yet exchanged for a key.
 	EndAccountPendingEmailChanges(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	EndAccountPendingInvitations(ctx context.Context, db DBTX, invitedByAccountID pgtype.UUID) (int64, error)
+	// §5: a person ends a pause early; the row stays for the notify cooldown.
+	EndAgentConnectionPause(ctx context.Context, db DBTX, keyID pgtype.UUID) (int64, error)
 	// Never earlier than just after creation (the table's CHECK).
 	EndUnclaimedAccountWindow(ctx context.Context, db DBTX, arg EndUnclaimedAccountWindowParams) (int64, error)
 	EnqueueAPISandboxOperation(ctx context.Context, db DBTX, arg EnqueueAPISandboxOperationParams) error
@@ -1754,6 +2000,10 @@ type Querier interface {
 	EnqueueFlagNotification(ctx context.Context, db DBTX, arg EnqueueFlagNotificationParams) (int64, error)
 	// Managed-work capture takes this action-run lock in its trigger; acquire it before replay-parent row locks.
 	EnqueueInvocationRow(ctx context.Context, db DBTX, arg EnqueueInvocationRowParams) (Invocation, error)
+	// ADR-20261215205834 slice 2: a recorded runtime occurrence waits for its
+	// instance's archived log lines. Only an occurrence that was stored is
+	// queued, and a retry or a second apid queues nothing more.
+	EnqueueIssueRuntimeLogEvidence(ctx context.Context, db DBTX, arg EnqueueIssueRuntimeLogEvidenceParams) (int64, error)
 	EnqueueOperatorColdBootOutcome(ctx context.Context, db DBTX, arg EnqueueOperatorColdBootOutcomeParams) (int64, error)
 	EnqueueOperatorNodeOutcome(ctx context.Context, db DBTX, arg EnqueueOperatorNodeOutcomeParams) (int64, error)
 	EnqueueOperatorParkOutcome(ctx context.Context, db DBTX, arg EnqueueOperatorParkOutcomeParams) (int64, error)
@@ -1798,6 +2048,12 @@ type Querier interface {
 	EnvironmentGitOpsUnqualifiedWorkloads(ctx context.Context, db DBTX, sourceID pgtype.UUID) ([]EnvironmentGitOpsUnqualifiedWorkloadsRow, error)
 	EnvironmentGitSourceHealth(ctx context.Context, db DBTX, arg EnvironmentGitSourceHealthParams) (EnvironmentGitSourceHealthRow, error)
 	EnvironmentJobIsReleased(ctx context.Context, db DBTX, jobID pgtype.UUID) (bool, error)
+	// The live bucket a GitOps schedule's input_prefix names
+	// (ADR-20261211103408 amendment 1).
+	EnvironmentJobPrefixBucket(ctx context.Context, db DBTX, arg EnvironmentJobPrefixBucketParams) (EnvironmentJobPrefixBucketRow, error)
+	// A managed Job's stored prefix and the bucket it names, for the GitOps
+	// readiness check (ADR-20261211103408 amendment 1).
+	EnvironmentJobPrefixStored(ctx context.Context, db DBTX, jobID pgtype.UUID) (EnvironmentJobPrefixStoredRow, error)
 	// A stage-owned head without any production admission is not a production
 	// removal candidate. Keep legacy project members under the existing policy.
 	EnvironmentOnlyProjectAppIDs(ctx context.Context, db DBTX, arg EnvironmentOnlyProjectAppIDsParams) ([]string, error)
@@ -2314,6 +2570,14 @@ type Querier interface {
 	ExecutionRequestCancel(ctx context.Context, db DBTX, arg ExecutionRequestCancelParams) (Execution, error)
 	ExecutionRequeueExpiredRestores(ctx context.Context, db DBTX, arg ExecutionRequeueExpiredRestoresParams) ([]Execution, error)
 	ExecutionUsageByAccount(ctx context.Context, db DBTX, arg ExecutionUsageByAccountParams) (ExecutionUsageByAccountRow, error)
+	// ADR-171 amendment 1: a run bills (memory_mb + 8) MB per running second,
+	// whole seconds rounded up, like app instances and job tasks. A run that never
+	// reached a VM (no started_at) costs nothing. The run is its own instance
+	// identity and its finishing minute the row's minute, so a retry or recovery
+	// of the terminal write is a no-op. Written in the transaction that records
+	// the ledger row; the usage_minutes triggers keep financial evidence and the
+	// month totals in step.
+	ExecutionUsageMinuteRecord(ctx context.Context, db DBTX, arg ExecutionUsageMinuteRecordParams) error
 	// The execution ID is the idempotency key. Recording from the terminal
 	// execution row keeps usage and the lifecycle projection in lockstep and
 	// makes retries/recovery harmless.
@@ -2329,6 +2593,7 @@ type Querier interface {
 	ExpireAPIConsumerCreditPurchase(ctx context.Context, db DBTX, arg ExpireAPIConsumerCreditPurchaseParams) error
 	// imaged, after deleting every object: the sealed key goes with them.
 	ExpireCrashCapture(ctx context.Context, db DBTX, arg ExpireCrashCaptureParams) (CrashCapture, error)
+	ExpireHeldAgentWork(ctx context.Context, db DBTX) error
 	// Start the next item's admission window when the previous refresh finishes.
 	ExpireNativePostgresBackupRefreshBatchAdmission(ctx context.Context, db DBTX, arg ExpireNativePostgresBackupRefreshBatchAdmissionParams) (int64, error)
 	ExpireNativePostgresErrorEvents(ctx context.Context, db DBTX) error
@@ -2376,6 +2641,8 @@ type Querier interface {
 	// for now; future multi-replica deployment needs SELECT ... FOR
 	// UPDATE SKIP LOCKED).
 	ExpireUploadSession(ctx context.Context, db DBTX, id string) error
+	// Archived or claimed days before cutoff_day of accounts on plan.
+	ExpiredAnalyticsArchiveDaysForPlan(ctx context.Context, db DBTX, arg ExpiredAnalyticsArchiveDaysForPlanParams) ([]AnalyticsArchiveDay, error)
 	// ADR-20261101093812: pull leases that lapsed, with what their attempt budget
 	// comes from. A lease on the message's last attempt dead-letters when it
 	// lapses instead of waiting, pending, for a lease call that may never come.
@@ -2422,6 +2689,9 @@ type Querier interface {
 	// standby VM ran (now promoted), else parked with its promotion pending.
 	FailoverDatabaseVM(ctx context.Context, db DBTX, databaseID pgtype.UUID) (int64, error)
 	FeatureFlagCustomerOwned(ctx context.Context, db DBTX, arg FeatureFlagCustomerOwnedParams) (bool, error)
+	// Each project environment's latest published flag configuration for the
+	// account, most recently published first (ADR-20261217171317 §1, §3).
+	FeatureFlagLatestConfigsForAccount(ctx context.Context, db DBTX, arg FeatureFlagLatestConfigsForAccountParams) ([]FeatureFlagLatestConfigsForAccountRow, error)
 	// Keep a sentinel row so the API can report when a busy flag has more than
 	// the bounded response can display. Most flags have at most 16 live variants.
 	FeatureFlagRequestOutcomes(ctx context.Context, db DBTX, arg FeatureFlagRequestOutcomesParams) ([]FeatureFlagRequestOutcomesRow, error)
@@ -2441,6 +2711,10 @@ type Querier interface {
 	// Create a row version so repeatable-read writers waiting on admission locks
 	// cannot commit promotion/retirement decisions from an older snapshot.
 	FenceStoredWorkflowLiveBaselineMutation(ctx context.Context, db DBTX, arg FenceStoredWorkflowLiveBaselineMutationParams) error
+	// Sets the CUPED covariate of up to max_rows units without one: the
+	// customer's AI cost in millicents from the project's apps in
+	// [pre_from, pre_until), 0 when it had none (ADR-20261215190241 §4).
+	FillFlagExperimentAICostPreValues(ctx context.Context, db DBTX, arg FillFlagExperimentAICostPreValuesParams) (int64, error)
 	FinalizeRetainedServiceRolloutAbortTarget(ctx context.Context, db DBTX, arg FinalizeRetainedServiceRolloutAbortTargetParams) (string, error)
 	FinancialAdjustmentInsert(ctx context.Context, db DBTX, arg FinancialAdjustmentInsertParams) error
 	// ADR-566. Policy mutations serialize per account and publish an atomic audit.
@@ -2656,6 +2930,11 @@ type Querier interface {
 	FindTenantHostnameWildcardOverlap(ctx context.Context, db DBTX, names []string) (string, error)
 	FinishAPISandboxRun(ctx context.Context, db DBTX, arg FinishAPISandboxRunParams) (bool, error)
 	FinishAgentApprovalNotifications(ctx context.Context, db DBTX, arg FinishAgentApprovalNotificationsParams) error
+	// §4: records a notification's outcome; pending with a later available_at
+	// retries it.
+	FinishAgentPauseNotification(ctx context.Context, db DBTX, arg FinishAgentPauseNotificationParams) error
+	FinishAgentPoolWorker(ctx context.Context, db DBTX, arg FinishAgentPoolWorkerParams) error
+	FinishAgentWork(ctx context.Context, db DBTX, arg FinishAgentWorkParams) (int64, error)
 	FinishAlertChannelResolveRetry(ctx context.Context, db DBTX, arg FinishAlertChannelResolveRetryParams) error
 	FinishAlertChannelStandDown(ctx context.Context, db DBTX, arg FinishAlertChannelStandDownParams) error
 	FinishAlertWebhookStandDown(ctx context.Context, db DBTX, arg FinishAlertWebhookStandDownParams) error
@@ -2751,6 +3030,13 @@ type Querier interface {
 	// Accounts holding conversion rows older than cutoff, for the retention sweep.
 	FlagConversionAccounts(ctx context.Context, db DBTX, arg FlagConversionAccountsParams) ([]FlagConversionAccountsRow, error)
 	FlagEventNamesKnown(ctx context.Context, db DBTX, arg FlagEventNamesKnownParams) ([]string, error)
+	// Per-variant count, count with AI use, sum and sum of squares of the
+	// units' folded AI cost in millicents, clamped to the 1st and 99th
+	// percentile once there are min_units units (ADR-20261215190241 §4).
+	FlagExperimentAICostArms(ctx context.Context, db DBTX, arg FlagExperimentAICostArmsParams) ([]FlagExperimentAICostArmsRow, error)
+	// FlagExperimentAICostArms' winsorized unit costs with each unit's
+	// pre-period cost, summed per variant for CUPED.
+	FlagExperimentAICostCupedArms(ctx context.Context, db DBTX, arg FlagExperimentAICostCupedArmsParams) ([]FlagExperimentAICostCupedArmsRow, error)
 	FlagExperimentArms(ctx context.Context, db DBTX, experimentID pgtype.UUID) ([]FlagExperimentArmsRow, error)
 	// Per-variant CUPED sums of a binary metric (Y is converted) over counted
 	// units, and how many counted units still lack a pre-period value. A
@@ -2785,6 +3071,10 @@ type Querier interface {
 	// FlagExperimentMeanArms' winsorized unit values with each unit's
 	// pre-period value, summed per variant for CUPED.
 	FlagExperimentMeanCupedArms(ctx context.Context, db DBTX, arg FlagExperimentMeanCupedArmsParams) ([]FlagExperimentMeanCupedArmsRow, error)
+	// Exposed and converted counted units by variant and whether the unit's
+	// customer is now on the named plan (ADR-20261217171317 §4); plan "-"
+	// means customers without a plan in effect.
+	FlagExperimentPlanSegmentArms(ctx context.Context, db DBTX, arg FlagExperimentPlanSegmentArmsParams) ([]FlagExperimentPlanSegmentArmsRow, error)
 	// Per-variant sums a ratio metric's delta method needs: the numerator and
 	// denominator value of each unit (folded plus open days), with their
 	// squares and cross products (ADR 20261119173702 §3).
@@ -2793,6 +3083,9 @@ type Querier interface {
 	// (the unit's customer is a current member). A horizon of 0 counts every
 	// unit; otherwise units whose deadline is at or before until.
 	FlagExperimentSegmentArms(ctx context.Context, db DBTX, arg FlagExperimentSegmentArmsParams) ([]FlagExperimentSegmentArmsRow, error)
+	// Per variant: exposed customer units (crossed ones left out) and their
+	// folded AI use and issue events (ADR-20261215190241 §3).
+	FlagExperimentSpendArms(ctx context.Context, db DBTX, experimentID pgtype.UUID) ([]FlagExperimentSpendArmsRow, error)
 	// Each unit's metric value (folded plus open days) for a percentile
 	// metric, at most max_rows per variant.
 	FlagExperimentUnitValues(ctx context.Context, db DBTX, arg FlagExperimentUnitValuesParams) ([]FlagExperimentUnitValuesRow, error)
@@ -2800,8 +3093,22 @@ type Querier interface {
 	// The account's notification channels among ids; a deleted channel is
 	// skipped.
 	FlagNotificationChannels(ctx context.Context, db DBTX, arg FlagNotificationChannelsParams) ([]NotificationChannel, error)
+	// The name of the customer's tenant plan in effect: the plan of its latest
+	// assignment that has taken effect (ADR-20261217171317 §1). No row: none.
+	FlagTenantPlanForCustomer(ctx context.Context, db DBTX, customerID pgtype.UUID) ([]string, error)
+	// Adds the AI gateway use of minutes in [window_from, window_until) to each
+	// customer unit: calls from the experiment's project's apps, from the
+	// minute of first exposure on (ADR-20261215190241 §1). Calls from outside
+	// Gregale have no app and are left out.
+	FoldFlagExperimentAISpend(ctx context.Context, db DBTX, arg FoldFlagExperimentAISpendParams) (int64, error)
 	// A ratio metric's denominator: like FoldFlagExperimentValues into den_sum.
 	FoldFlagExperimentDenominators(ctx context.Context, db DBTX, arg FoldFlagExperimentDenominatorsParams) (int64, error)
+	// Adds the issue events received in [window_from, window_until) to each
+	// customer unit: events of the customer from the experiment environment's
+	// deployments, from first exposure on. An issue-day counts at the
+	// customer's first event of that issue in that UTC day, so it is counted
+	// once however the windows split the day (ADR-20261215190241 §2).
+	FoldFlagExperimentIssueSpend(ctx context.Context, db DBTX, arg FoldFlagExperimentIssueSpendParams) (int64, error)
 	// Adds the metric event's values of closed days (from_day..through_day) to
 	// each unit, counting a day when it ends at or after the unit's first
 	// exposure.
@@ -2842,10 +3149,22 @@ type Querier interface {
 	// Cost-control review 2026-11-19 (N10): the always-on cost the key's changes
 	// keep running. It never resets.
 	GetAgentBudgetStanding(ctx context.Context, db DBTX, keyID pgtype.UUID) (int64, error)
+	// ADR-20261213183141 §5: the caps a person set for one agent connection.
+	GetAgentConnectionLimits(ctx context.Context, db DBTX, keyID pgtype.UUID) (AgentConnectionLimit, error)
+	// §4: the connection's pause, if it has not ended.
+	GetAgentConnectionPause(ctx context.Context, db DBTX, keyID pgtype.UUID) (GetAgentConnectionPauseRow, error)
+	// ADR-20261211105719: the trust the OIDC exchange verifies a run against, and
+	// its key's scopes, which a run may narrow (amendment 1).
+	GetAgentGitHubActionsTrust(ctx context.Context, db DBTX, keyID pgtype.UUID) (GetAgentGitHubActionsTrustRow, error)
 	// ADR-20261111114059: the key's own budget; no row means the plan default.
 	GetAgentKeyBudget(ctx context.Context, db DBTX, keyID pgtype.UUID) (pgtype.Int8, error)
+	// ADR-20261209153953 §3: the key's measured sandbox use in month, counted
+	// with its standing cost against its monthly budget.
+	GetAgentSandboxSpend(ctx context.Context, db DBTX, arg GetAgentSandboxSpendParams) (int64, error)
 	GetAlertRollback(ctx context.Context, db DBTX, arg GetAlertRollbackParams) ([]byte, error)
+	GetAnalyticsArchiveDay(ctx context.Context, db DBTX, arg GetAnalyticsArchiveDayParams) (AnalyticsArchiveDay, error)
 	GetAnalyticsCohort(ctx context.Context, db DBTX, arg GetAnalyticsCohortParams) (AnalyticsCohort, error)
+	GetAnalyticsDashboard(ctx context.Context, db DBTX, arg GetAnalyticsDashboardParams) (AnalyticsDashboard, error)
 	GetAppConfigGuard(ctx context.Context, db DBTX, id pgtype.UUID) (AppConfigGuard, error)
 	GetAppConfigRevision(ctx context.Context, db DBTX, arg GetAppConfigRevisionParams) (GetAppConfigRevisionRow, error)
 	GetAppEgressCircuits(ctx context.Context, db DBTX, appID pgtype.UUID) (GetAppEgressCircuitsRow, error)
@@ -2902,6 +3221,7 @@ type Querier interface {
 	GetCurrentDeploymentRuntimeScan(ctx context.Context, db DBTX, arg GetCurrentDeploymentRuntimeScanParams) (DeploymentRuntimeScan, error)
 	GetCurrentSourceBuildRootfs(ctx context.Context, db DBTX, arg GetCurrentSourceBuildRootfsParams) (SourceBuildRootf, error)
 	GetCustomerAppSecretForDeletion(ctx context.Context, db DBTX, arg GetCustomerAppSecretForDeletionParams) (GetCustomerAppSecretForDeletionRow, error)
+	GetCustomerMarginCheck(ctx context.Context, db DBTX, accountID pgtype.UUID) (CustomerMarginCheck, error)
 	GetCustomerOperation(ctx context.Context, db DBTX, arg GetCustomerOperationParams) ([]byte, error)
 	GetCustomerOperationCompensationSource(ctx context.Context, db DBTX, arg GetCustomerOperationCompensationSourceParams) ([]byte, error)
 	GetCustomerOperationDefinition(ctx context.Context, db DBTX, arg GetCustomerOperationDefinitionParams) (GetCustomerOperationDefinitionRow, error)
@@ -2979,6 +3299,7 @@ type Querier interface {
 	GetFunctionMigrationDestinationIdentity(ctx context.Context, db DBTX, arg GetFunctionMigrationDestinationIdentityParams) (GetFunctionMigrationDestinationIdentityRow, error)
 	GetFunctionMigrationSource(ctx context.Context, db DBTX, arg GetFunctionMigrationSourceParams) (FunctionMigrationSource, error)
 	GetFunctionMigrationSourceByInstance(ctx context.Context, db DBTX, instanceID pgtype.UUID) (FunctionMigrationSource, error)
+	GetFunnelReleaseReview(ctx context.Context, db DBTX, arg GetFunnelReleaseReviewParams) ([]byte, error)
 	GetGitLabOAuthConnection(ctx context.Context, db DBTX, accountID pgtype.UUID) (GitlabOauthConnection, error)
 	// Returns the bytea secret for the given installation_id. The
 	// daemon-side resolver treats pgx.ErrNoRows as fail-closed (the
@@ -3046,6 +3367,9 @@ type Querier interface {
 	// Bearer hot-path lookup. Filters past-TTL rows out at the SQL
 	// layer so the pg contract is "WHERE expires_at > NOW()". The
 	// MemStore mirror in pkg/state/memstore.go lazy-deletes instead.
+	// A keyless CI run token (ADR-20261211105719) also returns its agent key's
+	// stored hash, which the store authenticates the key by, and the scopes the run
+	// narrowed itself to (amendment 1; NULL for all of the key's).
 	GetOIDCExchangedTokenByHash(ctx context.Context, db DBTX, tokenHash []byte) (GetOIDCExchangedTokenByHashRow, error)
 	// ─── OIDC / keyless deploy auth (ADR-101, issue #270) ───────────────────
 	//
@@ -3129,7 +3453,10 @@ type Querier interface {
 	GetRuntimeUpgradeOperation(ctx context.Context, db DBTX, id pgtype.UUID) (RuntimeUpgradeOperation, error)
 	GetRuntimeUpgradeOperationForDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (RuntimeUpgradeOperation, error)
 	GetRuntimeUpgradeVerification(ctx context.Context, db DBTX, arg GetRuntimeUpgradeVerificationParams) (RuntimeUpgradeVerification, error)
+	GetSavedAccountCohort(ctx context.Context, db DBTX, arg GetSavedAccountCohortParams) (SavedAccountCohort, error)
+	GetSavedFunnelAlert(ctx context.Context, db DBTX, arg GetSavedFunnelAlertParams) ([]byte, error)
 	GetSavedInsight(ctx context.Context, db DBTX, arg GetSavedInsightParams) (SavedInsight, error)
+	GetSavedRetentionAlert(ctx context.Context, db DBTX, arg GetSavedRetentionAlertParams) ([]byte, error)
 	GetScheduledRelease(ctx context.Context, db DBTX, id pgtype.UUID) (GetScheduledReleaseRow, error)
 	GetScopedDeploymentRegistryVerificationByID(ctx context.Context, db DBTX, arg GetScopedDeploymentRegistryVerificationByIDParams) (DeploymentRegistryVerification, error)
 	GetSecretGroup(ctx context.Context, db DBTX, arg GetSecretGroupParams) (GetSecretGroupRow, error)
@@ -3218,6 +3545,8 @@ type Querier interface {
 	// Repeatable-read callers only: a workflow admission committed after the
 	// snapshot raises a serialization failure. Read-committed callers return.
 	GuardWorkflowAdmissionSnapshot(ctx context.Context, db DBTX, appID string) error
+	// ADR-20261215160800. Immutable requirements follow the producer receipt.
+	HasAgentWorkContract(ctx context.Context, db DBTX, messageID pgtype.UUID) (bool, error)
 	HasApplicationStandardActiveOperation(ctx context.Context, db DBTX, assignmentID pgtype.UUID) (bool, error)
 	HasApplicationStandardLocalIntentOperation(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error)
 	HasApplicationStandardQueuedTarget(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error)
@@ -3243,6 +3572,8 @@ type Querier interface {
 	HasStagedDeploymentCheckGrant(ctx context.Context, db DBTX, arg HasStagedDeploymentCheckGrantParams) (bool, error)
 	HeartbeatRuntimeUpgradeGateway(ctx context.Context, db DBTX, arg HeartbeatRuntimeUpgradeGatewayParams) (int64, error)
 	HeldProjectReleaseWorkers(ctx context.Context, db DBTX, appID string) ([]string, error)
+	// A distant due time also keeps the job out of due indexes on older hosts.
+	HoldAgentWork(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error)
 	HoldProjectEnvironmentCloneConfiguration(ctx context.Context, db DBTX, arg HoldProjectEnvironmentCloneConfigurationParams) (ProjectEnvironmentCloneConfigurationGuard, error)
 	HostingAccountLock(ctx context.Context, db DBTX, accountID pgtype.UUID) (pgtype.UUID, error)
 	HostingAccountUsage(ctx context.Context, db DBTX, arg HostingAccountUsageParams) (HostingAccountUsageRow, error)
@@ -3377,6 +3708,8 @@ type Querier interface {
 	InsertActivatedManagedPostgresBinding(ctx context.Context, db DBTX, arg InsertActivatedManagedPostgresBindingParams) error
 	InsertActivatedManagedPostgresSecret(ctx context.Context, db DBTX, arg InsertActivatedManagedPostgresSecretParams) error
 	// ADR-20261107220000: one write request of an agent key.
+	// run_token_id names the keyless CI run token the request came through
+	// (ADR-20261211105719 amendment 2).
 	InsertAgentActivity(ctx context.Context, db DBTX, arg InsertAgentActivityParams) error
 	InsertAgentApproval(ctx context.Context, db DBTX, arg InsertAgentApprovalParams) error
 	// The channel must be the account's own.
@@ -3389,8 +3722,27 @@ type Querier interface {
 	// dispatcher signs, sends and retries it. source_event_id is unique per
 	// receiver, so each event of a request is enqueued once.
 	InsertAgentApprovalWebhookDeliveries(ctx context.Context, db DBTX, arg InsertAgentApprovalWebhookDeliveriesParams) (int64, error)
+	InsertAgentInboxCall(ctx context.Context, db DBTX, arg InsertAgentInboxCallParams) error
+	// §4: one email about one pause; meterd sends it.
+	InsertAgentPauseNotification(ctx context.Context, db DBTX, arg InsertAgentPauseNotificationParams) error
+	// §4: one agent.connection.paused delivery per enabled account receiver
+	// subscribed to it; the ADR-076 dispatcher signs, sends and retries it.
+	InsertAgentPauseWebhookDeliveries(ctx context.Context, db DBTX, arg InsertAgentPauseWebhookDeliveriesParams) (int64, error)
+	InsertAgentPoolCall(ctx context.Context, db DBTX, arg InsertAgentPoolCallParams) error
+	InsertAgentPoolWorker(ctx context.Context, db DBTX, arg InsertAgentPoolWorkerParams) error
+	InsertAgentQueueCall(ctx context.Context, db DBTX, arg InsertAgentQueueCallParams) (AgentQueueCall, error)
+	InsertAgentResultCall(ctx context.Context, db DBTX, arg InsertAgentResultCallParams) (AgentResultCall, error)
 	// ADR-20261112080601: written next to the agent's activity row.
 	InsertAgentUndoRecord(ctx context.Context, db DBTX, arg InsertAgentUndoRecordParams) error
+	InsertAgentWorkContract(ctx context.Context, db DBTX, arg InsertAgentWorkContractParams) error
+	InsertAgentWorkDependencies(ctx context.Context, db DBTX, arg InsertAgentWorkDependenciesParams) error
+	// ADR-20261215071800. Attachments and reader changes run inside the
+	// corresponding enqueue, claim or completion transaction.
+	InsertAgentWorkFile(ctx context.Context, db DBTX, arg InsertAgentWorkFileParams) error
+	// ADR-20261214201500. Agent producers retain only an ordered index into
+	// the native queue and the explicit output submitted with a successful ack.
+	InsertAgentWorkItem(ctx context.Context, db DBTX, arg InsertAgentWorkItemParams) error
+	InsertAgentWorkerPool(ctx context.Context, db DBTX, arg InsertAgentWorkerPoolParams) (AgentWorkerPool, error)
 	InsertAlertRollback(ctx context.Context, db DBTX, arg InsertAlertRollbackParams) error
 	// Only channels owned by the rule's account are bound.
 	InsertAlertRuleChannels(ctx context.Context, db DBTX, arg InsertAlertRuleChannelsParams) error
@@ -3494,6 +3846,10 @@ type Querier interface {
 	// caller-supplied timestamps for deterministic gap classification).
 	InsertComputeNodeHeartbeat(ctx context.Context, db DBTX, arg InsertComputeNodeHeartbeatParams) error
 	InsertCustomerAlertRule(ctx context.Context, db DBTX, arg InsertCustomerAlertRuleParams) (AlertRule, error)
+	// Keyless email bindings (ADR-20261209094951 §6, amendment 1). apid is the
+	// only writer.
+	InsertCustomerEmailBinding(ctx context.Context, db DBTX, arg InsertCustomerEmailBindingParams) (int64, error)
+	InsertCustomerMarginNegative(ctx context.Context, db DBTX, arg InsertCustomerMarginNegativeParams) error
 	InsertCustomerOperation(ctx context.Context, db DBTX, arg InsertCustomerOperationParams) error
 	InsertCustomerOperationBlob(ctx context.Context, db DBTX, arg InsertCustomerOperationBlobParams) error
 	InsertCustomerOperationCompletionDelivery(ctx context.Context, db DBTX, arg InsertCustomerOperationCompletionDeliveryParams) error
@@ -3603,6 +3959,8 @@ type Querier interface {
 	InsertFeatureFlagVersion(ctx context.Context, db DBTX, arg InsertFeatureFlagVersionParams) (FeatureFlagVersion, error)
 	InsertFreeSharedOrg(ctx context.Context, db DBTX, arg InsertFreeSharedOrgParams) (InsertFreeSharedOrgRow, error)
 	InsertFunctionMigrationDestination(ctx context.Context, db DBTX, arg InsertFunctionMigrationDestinationParams) error
+	InsertFunnelReleaseComparisonReview(ctx context.Context, db DBTX, arg InsertFunnelReleaseComparisonReviewParams) error
+	InsertFunnelReleaseReview(ctx context.Context, db DBTX, arg InsertFunnelReleaseReviewParams) error
 	InsertGitHubWebhookDelivery(ctx context.Context, db DBTX, arg InsertGitHubWebhookDeliveryParams) (int64, error)
 	InsertInstanceApplicationStandardBoot(ctx context.Context, db DBTX, arg InsertInstanceApplicationStandardBootParams) error
 	InsertInstanceApplicationStandardPromotion(ctx context.Context, db DBTX, arg InsertInstanceApplicationStandardPromotionParams) error
@@ -3699,11 +4057,18 @@ type Querier interface {
 	InsertProjectEnvironmentCloneConsumerPlan(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneConsumerPlanParams) error
 	// A copied cron starts disabled; clone_paused marks one the source ran.
 	InsertProjectEnvironmentCloneCron(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneCronParams) error
+	// ADR-581 amendment 2026-12-17: a new clone reservation has begun no
+	// provider I/O and records no obligation yet; adopting a restore that may
+	// already exist upstream records one. Callers state which.
 	InsertProjectEnvironmentCloneDatabase(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneDatabaseParams) (ManagedPostgresDatabase, error)
 	// A copied subscription starts disabled; clone_paused marks one the source
 	// ran. The scope guard resolves the stage's environment ID.
 	InsertProjectEnvironmentCloneEventSubscription(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneEventSubscriptionParams) error
 	InsertProjectEnvironmentCloneLayerPin(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneLayerPinParams) error
+	InsertProjectEnvironmentCloneMCPKeyFromEnvironment(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneMCPKeyFromEnvironmentParams) (int64, error)
+	// ADR-590 amendment 2026-12-18: the stage's own MCP key, acting as the
+	// production key's subject and modes. Zero rows: the source key is gone.
+	InsertProjectEnvironmentCloneMCPKeyFromProduction(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneMCPKeyFromProductionParams) (int64, error)
 	InsertProjectEnvironmentCloneMaterialization(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneMaterializationParams) error
 	InsertProjectEnvironmentCloneObjectCredentialPreparation(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneObjectCredentialPreparationParams) error
 	InsertProjectEnvironmentCloneObjectManifestEntries(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneObjectManifestEntriesParams) (int64, error)
@@ -3739,6 +4104,9 @@ type Querier interface {
 	InsertProjectEnvironmentCloneSharedSecret(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSharedSecretParams) error
 	InsertProjectEnvironmentCloneSidecarLayer(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSidecarLayerParams) error
 	InsertProjectEnvironmentCloneSidecarSignal(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSidecarSignalParams) error
+	// ADR-590 amendment 2026-12-18: written once, by the materialization
+	// transaction that changed the app's stage values.
+	InsertProjectEnvironmentCloneValueTransform(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneValueTransformParams) error
 	InsertProjectEnvironmentCloneWorkload(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneWorkloadParams) error
 	InsertProjectEnvironmentQueueConsumer(ctx context.Context, db DBTX, arg InsertProjectEnvironmentQueueConsumerParams) error
 	InsertProjectEnvironmentQueueRuntimeSet(ctx context.Context, db DBTX, arg InsertProjectEnvironmentQueueRuntimeSetParams) error
@@ -3827,6 +4195,10 @@ type Querier interface {
 	InsertRuntimeUpgradePublicEdgeRoster(ctx context.Context, db DBTX, arg InsertRuntimeUpgradePublicEdgeRosterParams) (RuntimeUpgradePublicEdgeRoster, error)
 	// Private immutable reviewed participants and durable verification (ADR-694).
 	InsertRuntimeUpgradeVerification(ctx context.Context, db DBTX, arg InsertRuntimeUpgradeVerificationParams) (RuntimeUpgradeVerification, error)
+	InsertSavedAccountCohortMembers(ctx context.Context, db DBTX, arg InsertSavedAccountCohortMembersParams) (int64, error)
+	InsertSavedFunnelAlert(ctx context.Context, db DBTX, arg InsertSavedFunnelAlertParams) error
+	InsertSavedRetentionAlert(ctx context.Context, db DBTX, arg InsertSavedRetentionAlertParams) error
+	InsertSavedRetentionMissedAccounts(ctx context.Context, db DBTX, arg InsertSavedRetentionMissedAccountsParams) error
 	InsertScenarioActionPolicy(ctx context.Context, db DBTX, arg InsertScenarioActionPolicyParams) error
 	InsertScenarioCapturedEvent(ctx context.Context, db DBTX, arg InsertScenarioCapturedEventParams) error
 	InsertScenarioCapturedPlatformCall(ctx context.Context, db DBTX, arg InsertScenarioCapturedPlatformCallParams) (string, error)
@@ -4019,6 +4391,24 @@ type Querier interface {
 	IssueCreateSplitGroup(ctx context.Context, db DBTX, arg IssueCreateSplitGroupParams) (AppIssue, error)
 	IssueCreateSplitRule(ctx context.Context, db DBTX, arg IssueCreateSplitRuleParams) (IssueSplitRule, error)
 	IssueCreateTrackerLink(ctx context.Context, db DBTX, arg IssueCreateTrackerLinkParams) (IssueTrackerLink, error)
+	// Verified customers the issue (and the issues merged into it) hurt that
+	// are not linked yet, most events first.
+	IssueCustomerAffectedTenants(ctx context.Context, db DBTX, arg IssueCustomerAffectedTenantsParams) ([]IssueCustomerAffectedTenantsRow, error)
+	IssueCustomerLinkCount(ctx context.Context, db DBTX, issueID pgtype.UUID) (int64, error)
+	IssueCustomerLinkDelete(ctx context.Context, db DBTX, arg IssueCustomerLinkDeleteParams) (int64, error)
+	// Links made together keep the order given (most events first for
+	// --affected): each row is a microsecond after the one before it, so lists
+	// and the issue.resolved event, which order by created_at, follow it.
+	// clock_timestamp, not now(), so manual links made first in the same
+	// transaction stay ahead of the affected ones.
+	IssueCustomerLinkInsert(ctx context.Context, db DBTX, arg IssueCustomerLinkInsertParams) (int64, error)
+	// The named tenants that belong to the account, and whether each is
+	// linked already. Unknown IDs are absent, so the caller can tell them apart.
+	IssueCustomerLinkKnownTenants(ctx context.Context, db DBTX, arg IssueCustomerLinkKnownTenantsParams) ([]IssueCustomerLinkKnownTenantsRow, error)
+	// ADR-20261209093623 slice 4: customers (platform tenants) linked to a
+	// canonical issue. apid is the only writer; callers lock the app first
+	// (IssueLockApp), which serializes the cap check against concurrent links.
+	IssueCustomerLinkList(ctx context.Context, db DBTX, arg IssueCustomerLinkListParams) ([]IssueCustomerLinkListRow, error)
 	// Both correlation hints must agree with any retained request evidence.
 	IssueDebugRequest(ctx context.Context, db DBTX, arg IssueDebugRequestParams) ([]pgtype.UUID, error)
 	IssueDeleteImpactAlertPolicy(ctx context.Context, db DBTX, appID pgtype.UUID) error
@@ -4115,6 +4505,10 @@ type Querier interface {
 	IssueReopenGroup(ctx context.Context, db DBTX, id pgtype.UUID) error
 	IssueReparentGroup(ctx context.Context, db DBTX, arg IssueReparentGroupParams) error
 	IssueRequestAttribution(ctx context.Context, db DBTX, arg IssueRequestAttributionParams) ([]IssueRequestAttributionRow, error)
+	// The end user behind an issue's request (ADR-20261209093623 slice 3b): every
+	// audit row of the request, with or without a digest, so the caller can tell
+	// a request that names no user from one that has no audit row.
+	IssueRequestSubjectDigest(ctx context.Context, db DBTX, arg IssueRequestSubjectDigestParams) ([]IssueRequestSubjectDigestRow, error)
 	IssueRequestTraceJournal(ctx context.Context, db DBTX, arg IssueRequestTraceJournalParams) ([]pgtype.Text, error)
 	IssueRetireSourceMaps(ctx context.Context, db DBTX, arg IssueRetireSourceMapsParams) (IssueSourceMapArtifact, error)
 	IssueRevokeToken(ctx context.Context, db DBTX, arg IssueRevokeTokenParams) (int64, error)
@@ -4201,6 +4595,10 @@ type Querier interface {
 	IssueTeamMembers(ctx context.Context, db DBTX, teamID pgtype.UUID) ([]pgtype.UUID, error)
 	IssueTeamReferenced(ctx context.Context, db DBTX, teamID pgtype.UUID) (bool, error)
 	IssueTokenStillValid(ctx context.Context, db DBTX, arg IssueTokenStillValidParams) (bool, error)
+	// The end user behind an issue's trace (ADR-20261209093623 slice 3c): every
+	// telemetry row of the trace, so the caller uses one only when it is the
+	// trace's sole row, records a single request and names the same tenant.
+	IssueTraceSubjectDigest(ctx context.Context, db DBTX, arg IssueTraceSubjectDigestParams) ([]IssueTraceSubjectDigestRow, error)
 	IssueTrackerAutoReopenComplete(ctx context.Context, db DBTX, arg IssueTrackerAutoReopenCompleteParams) (IssueTrackerAutoSync, error)
 	IssueTrackerAutoSyncClaim(ctx context.Context, db DBTX, arg IssueTrackerAutoSyncClaimParams) (IssueTrackerAutoSync, error)
 	IssueTrackerAutoSyncDisable(ctx context.Context, db DBTX, linkID pgtype.UUID) (IssueTrackerAutoSync, error)
@@ -4278,15 +4676,68 @@ type Querier interface {
 	// either still materializing (a worker may be writing an unpublished
 	// attempt) or publishes exactly this key.
 	JobArtifactReferenced(ctx context.Context, db DBTX, arg JobArtifactReferencedParams) (bool, error)
+	JobInputPrefixDelete(ctx context.Context, db DBTX, arg JobInputPrefixDeleteParams) (int64, error)
+	JobInputPrefixGet(ctx context.Context, db DBTX, arg JobInputPrefixGetParams) (JobInputPrefixGetRow, error)
+	JobInputPrefixResetCheckpoint(ctx context.Context, db DBTX, arg JobInputPrefixResetCheckpointParams) (int64, error)
+	// Jobs over a bucket prefix (ADR-20261211103408).
+	JobInputPrefixUpsert(ctx context.Context, db DBTX, arg JobInputPrefixUpsertParams) error
 	JobInstancesInBillingWindow(ctx context.Context, db DBTX, arg JobInstancesInBillingWindowParams) ([]JobInstancesInBillingWindowRow, error)
+	// The checkpoint of an incremental job: the newest listing of its stored
+	// prefix (the same spec) that ended with nothing to do, or whose run
+	// succeeded, after the last reset. Runs over other prefixes do not count.
+	JobPrefixCheckpoint(ctx context.Context, db DBTX, jobID pgtype.UUID) (pgtype.Timestamptz, error)
+	JobPrefixListingCancel(ctx context.Context, db DBTX, arg JobPrefixListingCancelParams) (int64, error)
+	// Lease the oldest due listing. A lapsed lease is reclaimed.
+	JobPrefixListingClaim(ctx context.Context, db DBTX, arg JobPrefixListingClaimParams) (JobPrefixListingClaimRow, error)
+	JobPrefixListingFail(ctx context.Context, db DBTX, arg JobPrefixListingFailParams) (int64, error)
+	JobPrefixListingFinish(ctx context.Context, db DBTX, arg JobPrefixListingFinishParams) (int64, error)
+	// What schedd adds to a prefix run's task environment, and whether the
+	// listing finished: tasks of a run still listing wait.
+	JobPrefixListingForDispatch(ctx context.Context, db DBTX, runID pgtype.UUID) (JobPrefixListingForDispatchRow, error)
+	JobPrefixListingGet(ctx context.Context, db DBTX, arg JobPrefixListingGetParams) (JobPrefixListingGetRow, error)
+	JobPrefixListingInsert(ctx context.Context, db DBTX, arg JobPrefixListingInsertParams) error
+	// The listing's outcome, written before the run is created, so a crash
+	// between the two resumes with the same objects and counts.
+	JobPrefixListingRecordResult(ctx context.Context, db DBTX, arg JobPrefixListingRecordResultParams) (int64, error)
+	// Extends a held lease; no row when the lease moved on or the listing ended.
+	JobPrefixListingRenew(ctx context.Context, db DBTX, arg JobPrefixListingRenewParams) (bool, error)
+	// A replay's listing (ADR-20261211103408 amendment 2): the source's spec,
+	// bucket and listing time, finished as listed. Keeping the source's
+	// listed_at makes the checkpoint a succeeded replay sets the one the
+	// source would have set.
+	JobPrefixListingReplayCopy(ctx context.Context, db DBTX, arg JobPrefixListingReplayCopyParams) (int64, error)
+	JobPrefixListingRetry(ctx context.Context, db DBTX, arg JobPrefixListingRetryParams) (int64, error)
+	// A replayed run's listing, held while its replay copies it
+	// (ADR-20261211103408 amendment 2).
+	JobPrefixListingStatusForReplay(ctx context.Context, db DBTX, runID pgtype.UUID) (string, error)
+	JobPrefixListingsForJob(ctx context.Context, db DBTX, arg JobPrefixListingsForJobParams) ([]JobPrefixListingsForJobRow, error)
+	// A scheduled listing's occurrence (ADR-20261211103408 amendment 1), linked
+	// to its run when there is one; the job_runs trigger then moves it with the
+	// run. A linked occurrence starts at the run's current status, because a run
+	// cancelled before the link never changes status again. A retried listing
+	// finds the occurrence already recorded.
+	JobPrefixOccurrenceRecord(ctx context.Context, db DBTX, arg JobPrefixOccurrenceRecordParams) error
 	// ADR-1330: an interactive image run's session, read by schedd at dispatch.
 	JobRunAttachSession(ctx context.Context, db DBTX, runID pgtype.UUID) (JobRunAttachSessionRow, error)
+	// Clears a listing's objects while lease holds it; held is false (and
+	// nothing is deleted) once the lease moved on. The row lock keeps a claim
+	// from taking the listing mid-statement.
+	JobRunObjectsDelete(ctx context.Context, db DBTX, arg JobRunObjectsDeleteParams) (bool, error)
+	JobRunObjectsForTask(ctx context.Context, db DBTX, arg JobRunObjectsForTaskParams) ([]JobRunObjectsForTaskRow, error)
+	// One page of a run's selection as a JSON array, written only while lease
+	// holds the listing; the lister writes at most 1,000 per call.
+	JobRunObjectsInsertBatch(ctx context.Context, db DBTX, arg JobRunObjectsInsertBatchParams) (bool, error)
+	// A replay's objects: those of the source's replayed tasks, the task at
+	// source_task_indexes[i] (1-based) becoming the replay's task i-1.
+	JobRunObjectsReplayCopy(ctx context.Context, db DBTX, arg JobRunObjectsReplayCopyParams) (int64, error)
 	// ADR-1330: the interactive job task an attach reaches, scoped to the account
 	// and job name, with the state and node of its current instance (if any).
 	JobTaskAttachTarget(ctx context.Context, db DBTX, arg JobTaskAttachTargetParams) (JobTaskAttachTargetRow, error)
 	// ADR-1163: the job task a live log stream follows, scoped to the account
 	// and job name, with the node of its current instance (if any).
 	JobTaskLogTarget(ctx context.Context, db DBTX, arg JobTaskLogTargetParams) (JobTaskLogTargetRow, error)
+	// The live attempt a runtime call presents a capability for.
+	JobTaskRuntimeAuthority(ctx context.Context, db DBTX, arg JobTaskRuntimeAuthorityParams) (JobTaskRuntimeAuthorityRow, error)
 	KeyedReplayAdvanceLane(ctx context.Context, db DBTX, arg KeyedReplayAdvanceLaneParams) error
 	KeyedReplayChild(ctx context.Context, db DBTX, id pgtype.UUID) (Invocation, error)
 	KeyedReplayChildID(ctx context.Context, db DBTX, parentInvocationID pgtype.UUID) (pgtype.UUID, error)
@@ -4313,6 +4764,9 @@ type Querier interface {
 	LatestAppConfigRevision(ctx context.Context, db DBTX, arg LatestAppConfigRevisionParams) (AppConfigRevision, error)
 	// ADR-20261026163015: the newest anchor, or no row before the first.
 	LatestAuditLogAnchor(ctx context.Context, db DBTX) ([]AuditLogAnchor, error)
+	// The newest build-only deployment of an app in a scope
+	// (ADR-20261209221722 amendment 2).
+	LatestBuiltDeploymentForScope(ctx context.Context, db DBTX, arg LatestBuiltDeploymentForScopeParams) (string, error)
 	LatestComparisonRepairPromotionAttempt(ctx context.Context, db DBTX, arg LatestComparisonRepairPromotionAttemptParams) (string, error)
 	LatestDefaultDeploymentPromotionAttempt(ctx context.Context, db DBTX, arg LatestDefaultDeploymentPromotionAttemptParams) (string, error)
 	LatestDeployment(ctx context.Context, db DBTX, appID pgtype.UUID) (LatestDeploymentRow, error)
@@ -4367,6 +4821,18 @@ type Querier interface {
 	LinearOAuthRefreshClaim(ctx context.Context, db DBTX, arg LinearOAuthRefreshClaimParams) (IssueTrackerLinearConnection, error)
 	LinearOAuthRefreshFinish(ctx context.Context, db DBTX, arg LinearOAuthRefreshFinishParams) (IssueTrackerLinearConnection, error)
 	LinearOAuthSetStatus(ctx context.Context, db DBTX, arg LinearOAuthSetStatusParams) (IssueTrackerLinearConnection, error)
+	// Direct platform-mailer sends (ADR-20261025094915 amendment 2026-12-15):
+	// apid mails a notice through the platform mailer first and then records
+	// the send by storing the send's id in mail_intent_id, which the outbox
+	// fills with its intent id. A row already linked is left alone.
+	LinkManagedPostgresCapEventMail(ctx context.Context, db DBTX, arg LinkManagedPostgresCapEventMailParams) (int64, error)
+	LinkManagedPostgresEgressHoldNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresEgressHoldNoticeMailParams) (int64, error)
+	LinkManagedPostgresHistoryLimitNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresHistoryLimitNoticeMailParams) (int64, error)
+	// delete_at is the deletion date the sent email named (ADR-20261110184700):
+	// the database is deleted only on a date its owner was mailed.
+	LinkManagedPostgresPlanExcessNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresPlanExcessNoticeMailParams) (int64, error)
+	LinkManagedPostgresPlanExcessReminderMail(ctx context.Context, db DBTX, arg LinkManagedPostgresPlanExcessReminderMailParams) (int64, error)
+	LinkManagedPostgresRestoreSlotNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresRestoreSlotNoticeMailParams) (int64, error)
 	LinkProjectBindingVerificationMember(ctx context.Context, db DBTX, arg LinkProjectBindingVerificationMemberParams) (int64, error)
 	LinkReleaseEventRoutingHandlerFollowupReplay(ctx context.Context, db DBTX, arg LinkReleaseEventRoutingHandlerFollowupReplayParams) (int64, error)
 	LinkReleaseEventRoutingRetryBatchHandlerReplay(ctx context.Context, db DBTX, arg LinkReleaseEventRoutingRetryBatchHandlerReplayParams) (int64, error)
@@ -4422,11 +4888,18 @@ type Querier interface {
 	// Read only after the node's epoch moves, so a scan of the live set is fine.
 	ListAdoptionReportInstancesOnNode(ctx context.Context, db DBTX, arg ListAdoptionReportInstancesOnNodeParams) ([]ListAdoptionReportInstancesOnNodeRow, error)
 	// A key's rows since the retention cutoff, newest first, strictly before the
-	// (created_at, id) cursor.
-	ListAgentActivity(ctx context.Context, db DBTX, arg ListAgentActivityParams) ([]AgentActivity, error)
+	// (created_at, id) cursor, with the keyless CI run each was made by
+	// (ADR-20261211105719 amendment 2). A run_id other than 0 keeps only that
+	// GitHub Actions run's rows, every attempt and token included.
+	ListAgentActivity(ctx context.Context, db DBTX, arg ListAgentActivityParams) ([]ListAgentActivityRow, error)
 	// One scope's bound channels, by name.
 	ListAgentApprovalChannelBindings(ctx context.Context, db DBTX, arg ListAgentApprovalChannelBindingsParams) ([]NotificationChannel, error)
 	ListAgentApprovalsForKey(ctx context.Context, db DBTX, arg ListAgentApprovalsForKeyParams) ([]AgentApprovalRequest, error)
+	ListAgentDependencyArtifacts(ctx context.Context, db DBTX, arg ListAgentDependencyArtifactsParams) ([]ListAgentDependencyArtifactsRow, error)
+	// §2: every run token of the keyless CI run this token belongs to: same
+	// agent key, same GitHub Actions run (ADR-20261211105719 amendment 2). A
+	// token with no recorded run is its own run.
+	ListAgentRunTokenIDs(ctx context.Context, db DBTX, tokenID pgtype.UUID) ([]string, error)
 	// A key's records since a time, newest first.
 	ListAgentUndoRecords(ctx context.Context, db DBTX, arg ListAgentUndoRecordsParams) ([]AgentUndoRecord, error)
 	ListAlertRollbacks(ctx context.Context, db DBTX, arg ListAlertRollbacksParams) ([][]byte, error)
@@ -4455,7 +4928,11 @@ type Querier interface {
 	// the handler so the handler can pass an empty string for "no
 	// subject filter" without a NULL literal.
 	ListAllEventsPaged(ctx context.Context, db DBTX, arg ListAllEventsPagedParams) ([]ListAllEventsPagedRow, error)
+	// An environment's days in [from_day, until_day) done before
+	// archived_before, oldest first.
+	ListAnalyticsArchiveDays(ctx context.Context, db DBTX, arg ListAnalyticsArchiveDaysParams) ([]AnalyticsArchiveDay, error)
 	ListAnalyticsCohorts(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]AnalyticsCohort, error)
+	ListAnalyticsDashboards(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]AnalyticsDashboard, error)
 	ListAnalyticsExportDestinations(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]ListAnalyticsExportDestinationsRow, error)
 	ListAnalyticsIngestKeys(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]ListAnalyticsIngestKeysRow, error)
 	// The newest failed boots a firing boot_failures rule counted, for the
@@ -4626,6 +5103,9 @@ type Querier interface {
 	ListCustomerAlertObservationCoverage(ctx context.Context, db DBTX, arg ListCustomerAlertObservationCoverageParams) ([]ListCustomerAlertObservationCoverageRow, error)
 	ListCustomerAlertRulesByPreset(ctx context.Context, db DBTX, arg ListCustomerAlertRulesByPresetParams) ([]AlertRule, error)
 	ListCustomerAlertRulesForAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]AlertRule, error)
+	ListCustomerEmailBindings(ctx context.Context, db DBTX, appID pgtype.UUID) ([]ListCustomerEmailBindingsRow, error)
+	// The most negative first, with each customer's name and reference.
+	ListCustomerMarginNegatives(ctx context.Context, db DBTX, arg ListCustomerMarginNegativesParams) ([]ListCustomerMarginNegativesRow, error)
 	ListCustomerOperationDefinitionsForDeployment(ctx context.Context, db DBTX, arg ListCustomerOperationDefinitionsForDeploymentParams) ([]ListCustomerOperationDefinitionsForDeploymentRow, error)
 	ListCustomerOperationJobExecutions(ctx context.Context, db DBTX, arg ListCustomerOperationJobExecutionsParams) ([][]byte, error)
 	ListCustomerOperationRetainedMilestonePrerequisites(ctx context.Context, db DBTX, arg ListCustomerOperationRetainedMilestonePrerequisitesParams) ([]ListCustomerOperationRetainedMilestonePrerequisitesRow, error)
@@ -4684,6 +5164,9 @@ type Querier interface {
 	// revision while retaining aliases whose targets later become superseded;
 	// the alias continues to identify the same immutable row.
 	ListDeploymentAliases(ctx context.Context, db DBTX, appID pgtype.UUID) ([]ListDeploymentAliasesRow, error)
+	// The liveness failures behind a restart-loop park (ADR-20261215205834): the
+	// deployment's failures in the park's window, oldest first.
+	ListDeploymentLivenessFailures(ctx context.Context, db DBTX, arg ListDeploymentLivenessFailuresParams) ([]ListDeploymentLivenessFailuresRow, error)
 	ListDeploymentProjectActivations(ctx context.Context, db DBTX, arg ListDeploymentProjectActivationsParams) ([]ListDeploymentProjectActivationsRow, error)
 	ListDeploymentReleaseApprovals(ctx context.Context, db DBTX, deploymentID pgtype.UUID) ([]DeploymentReleaseApproval, error)
 	ListDeploymentsForApp(ctx context.Context, db DBTX, arg ListDeploymentsForAppParams) ([]ListDeploymentsForAppRow, error)
@@ -4727,6 +5210,8 @@ type Querier interface {
 	ListDueExternalTriggerReplays(ctx context.Context, db DBTX, arg ListDueExternalTriggerReplaysParams) ([]TriggerRecord, error)
 	ListDueInvocationRows(ctx context.Context, db DBTX, arg ListDueInvocationRowsParams) ([]Invocation, error)
 	ListDueInvocationRowsAfter(ctx context.Context, db DBTX, arg ListDueInvocationRowsAfterParams) ([]Invocation, error)
+	// The pending evidence due for an archive read, soonest first.
+	ListDueIssueRuntimeLogEvidence(ctx context.Context, db DBTX, arg ListDueIssueRuntimeLogEvidenceParams) ([]ListDueIssueRuntimeLogEvidenceRow, error)
 	ListDueMCPCatalogOAuthRevocations(ctx context.Context, db DBTX, batchLimit int32) ([]ListDueMCPCatalogOAuthRevocationsRow, error)
 	ListDueMCPCatalogObservers(ctx context.Context, db DBTX, batchLimit int32) ([]ListDueMCPCatalogObserversRow, error)
 	ListDueMCPOAuthRetirements(ctx context.Context, db DBTX, batchLimit int32) ([]ListDueMCPOAuthRetirementsRow, error)
@@ -4875,6 +5360,10 @@ type Querier interface {
 	ListFeatureFlagVersions(ctx context.Context, db DBTX, arg ListFeatureFlagVersionsParams) ([]FeatureFlagVersion, error)
 	// ADR-20261016110803: the finished step attempts an Operation's execution budget counts.
 	ListFinishedWorkflowRunAttempts(ctx context.Context, db DBTX, runID pgtype.UUID) ([]ListFinishedWorkflowRunAttemptsRow, error)
+	ListFirstGitPreviewRepositories(ctx context.Context, db DBTX, arg ListFirstGitPreviewRepositoriesParams) ([]FirstGitPreviewRepository, error)
+	// The newest unsubmitted and newest submitted reviews are capped separately,
+	// so neither kind can push the other out of discovery.
+	ListFirstGitReviews(ctx context.Context, db DBTX, arg ListFirstGitReviewsParams) ([]string, error)
 	// Operator beta funnel: one bounded aggregate read replaces an N+1
 	// ListInstancesForAccount loop. last_request_at is stamped only after a
 	// successful public request and terminal instances remain for 30 days, which
@@ -4883,6 +5372,7 @@ type Querier interface {
 	ListFlagExperiments(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]FlagExperiment, error)
 	ListFreshCustomMetrics(ctx context.Context, db DBTX, arg ListFreshCustomMetricsParams) ([]ListFreshCustomMetricsRow, error)
 	ListFunctionMigrationSourceInstances(ctx context.Context, db DBTX, appID pgtype.UUID) ([]pgtype.UUID, error)
+	ListFunnelReleaseReviews(ctx context.Context, db DBTX, arg ListFunnelReleaseReviewsParams) ([]ListFunnelReleaseReviewsRow, error)
 	ListGitHubCIReleaseHandoffs(ctx context.Context, db DBTX, arg ListGitHubCIReleaseHandoffsParams) ([]ListGitHubCIReleaseHandoffsRow, error)
 	ListGitHubPushReleaseDeliveries(ctx context.Context, db DBTX, arg ListGitHubPushReleaseDeliveriesParams) ([]ListGitHubPushReleaseDeliveriesRow, error)
 	ListGitHubPushReleaseDeployments(ctx context.Context, db DBTX, arg ListGitHubPushReleaseDeploymentsParams) ([]ListGitHubPushReleaseDeploymentsRow, error)
@@ -4900,6 +5390,8 @@ type Querier interface {
 	// inbound webhooks and event deliveries waiting beside queue messages.
 	ListInvocationBacklogPendingBySource(ctx context.Context, db DBTX, appID pgtype.UUID) ([]ListInvocationBacklogPendingBySourceRow, error)
 	ListInvoiceSnapshots(ctx context.Context, db DBTX, arg ListInvoiceSnapshotsParams) ([]ListInvoiceSnapshotsRow, error)
+	// The log evidence of the occurrences an issue detail page shows.
+	ListIssueRuntimeLogEvidence(ctx context.Context, db DBTX, arg ListIssueRuntimeLogEvidenceParams) ([]ListIssueRuntimeLogEvidenceRow, error)
 	ListLatestDeploymentPerApp(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]Deployment, error)
 	// ADR-733 encryption at rest. imaged owns plaintext_state, sealed_key and
 	// encrypted_at. A fork is active while queued, restoring or running; only
@@ -5020,6 +5512,8 @@ type Querier interface {
 	ListOrgsForAccount(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListOrgsForAccountRow, error)
 	// ADR-421: keyset paging advances even when a candidate cannot fit.
 	ListOrphanedAppsPage(ctx context.Context, db DBTX, arg ListOrphanedAppsPageParams) ([]ListOrphanedAppsPageRow, error)
+	// An integration's per-customer limits by tenant name.
+	ListOutboundAICustomerLimits(ctx context.Context, db DBTX, arg ListOutboundAICustomerLimitsParams) ([]ListOutboundAICustomerLimitsRow, error)
 	ListOutboundBindingProbeSnapshots(ctx context.Context, db DBTX, arg ListOutboundBindingProbeSnapshotsParams) ([]ListOutboundBindingProbeSnapshotsRow, error)
 	// Called with the channel locked, serializing it against new fire claims.
 	ListPagerDutyChannelIncidents(ctx context.Context, db DBTX, arg ListPagerDutyChannelIncidentsParams) ([]ListPagerDutyChannelIncidentsRow, error)
@@ -5140,6 +5634,7 @@ type Querier interface {
 	// requests, including rows with missing spans so coverage remains visible.
 	// At minute boundaries, retain single-request rows with span evidence.
 	ListReleaseCompareTraceSamples(ctx context.Context, db DBTX, arg ListReleaseCompareTraceSamplesParams) ([]ListReleaseCompareTraceSamplesRow, error)
+	ListReleaseDatabaseSwitchVerifications(ctx context.Context, db DBTX, arg ListReleaseDatabaseSwitchVerificationsParams) ([]ListReleaseDatabaseSwitchVerificationsRow, error)
 	ListReleaseDatabaseSwitches(ctx context.Context, db DBTX, arg ListReleaseDatabaseSwitchesParams) ([]ReleaseDatabaseSwitch, error)
 	ListReleaseEventRoutingIncidents(ctx context.Context, db DBTX, arg ListReleaseEventRoutingIncidentsParams) ([]ReleaseEventRoutingIncident, error)
 	ListReleaseEventRoutingReceiptWatches(ctx context.Context, db DBTX, arg ListReleaseEventRoutingReceiptWatchesParams) ([]ReleaseEventRoutingReceiptWatch, error)
@@ -5153,6 +5648,9 @@ type Querier interface {
 	// The edge's read: a bucket's rules with its account's plan, which decides
 	// whether they may render (a downgrade stops renders at once).
 	ListRenderableObjectDeriveRules(ctx context.Context, db DBTX, arg ListRenderableObjectDeriveRulesParams) ([]ListRenderableObjectDeriveRulesRow, error)
+	// Build-only deployments a newer deployment of their app and scope replaced
+	// before replaced_before, that no unfinished build still reads.
+	ListReplacedBuiltDeployments(ctx context.Context, db DBTX, arg ListReplacedBuiltDeploymentsParams) ([]ListReplacedBuiltDeploymentsRow, error)
 	// Account-wide `gregale trace` lookup: the newest retained row per app for
 	// one public trace id, in a single read through request_telemetry_trace_idx.
 	// The caller validates the id as 32 lowercase hex characters, so the row-UUID
@@ -5216,6 +5714,14 @@ type Querier interface {
 	// (ADR-20261116120000 §3).
 	ListRunnableSyntheticChecks(ctx context.Context, db DBTX) ([]ListRunnableSyntheticChecksRow, error)
 	ListRunningFlagExperiments(ctx context.Context, db DBTX, arg ListRunningFlagExperimentsParams) ([]ListRunningFlagExperimentsRow, error)
+	// ADR-20261215205834: the runtime failures that may open Issues, in commit
+	// order after the projector's (at, id) cursor. Only the typed rows schedd
+	// emits through pkg/events carry app_id; its untyped audit twins (app,
+	// deployment) are left out so one failure is read once. A failed boot is
+	// read only when the VM failed to start and it was not a mirror-mode
+	// candidate boot, as the boot_failures metric counts it. events_kind_at_idx
+	// serves each kind's range.
+	ListRuntimeFailureEventsAfter(ctx context.Context, db DBTX, arg ListRuntimeFailureEventsAfterParams) ([]ListRuntimeFailureEventsAfterRow, error)
 	// ADR-20261114182830: every runtime release, and whether a compute node must
 	// keep its base cached: a deployment that is not failed or cancelled is
 	// bound to it, or a runtime upgrade targets it.
@@ -5224,7 +5730,10 @@ type Querier interface {
 	ListRuntimeUpgradeGatewayDrainRepairApps(ctx context.Context, db DBTX, arg ListRuntimeUpgradeGatewayDrainRepairAppsParams) ([]string, error)
 	ListRuntimeUpgradeGatewayRepairApps(ctx context.Context, db DBTX, arg ListRuntimeUpgradeGatewayRepairAppsParams) ([]string, error)
 	ListSLOHourStarts(ctx context.Context, db DBTX, arg ListSLOHourStartsParams) ([]pgtype.Timestamptz, error)
+	ListSavedAccountCohorts(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]SavedAccountCohort, error)
+	ListSavedFunnelAlerts(ctx context.Context, db DBTX, arg ListSavedFunnelAlertsParams) ([]ListSavedFunnelAlertsRow, error)
 	ListSavedInsights(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]SavedInsight, error)
+	ListSavedRetentionMissedAccounts(ctx context.Context, db DBTX, arg ListSavedRetentionMissedAccountsParams) ([]ListSavedRetentionMissedAccountsRow, error)
 	ListScheduledCacheCandidateStarts(ctx context.Context, db DBTX, arg ListScheduledCacheCandidateStartsParams) ([]ListScheduledCacheCandidateStartsRow, error)
 	ListScheduledCachePrestages(ctx context.Context, db DBTX, arg ListScheduledCachePrestagesParams) ([]ListScheduledCachePrestagesRow, error)
 	// Pending schedules first, soonest first; then the rest, newest first.
@@ -5403,6 +5912,29 @@ type Querier interface {
 	// per-account advisory lock so the active-fork limits hold under concurrent
 	// requests; expired-but-unswept rows do not count against the limits.
 	LockAccountAppForks(ctx context.Context, db DBTX, accountID pgtype.UUID) error
+	// Use the parent completion trigger's lock order, child links before
+	// invocations. The caller has already verified the producer's selection.
+	LockAgentCancellationHolds(ctx context.Context, db DBTX, arg LockAgentCancellationHoldsParams) error
+	// An operator can hold the ledger row before locking an unkeyed job.
+	// Refuse that race instead of waiting for a lock held in reverse order.
+	LockAgentFailureEvent(ctx context.Context, db DBTX, arg LockAgentFailureEventParams) (DeadLetterEvent, error)
+	// A callback and the first admission of a wait serialize on the actual
+	// realtime idempotency key. Read ownership in a separate statement so its
+	// READ COMMITTED snapshot includes the previous lock holder's commit.
+	LockAgentInboxReply(ctx context.Context, db DBTX, arg LockAgentInboxReplyParams) error
+	LockAgentPool(ctx context.Context, db DBTX, id pgtype.UUID) (AgentWorkerPool, error)
+	// ADR-20261215125900. Serialize dependency registration with native acks.
+	// A later statement sees any completion that raced the lock acquisition.
+	// Older writers may have left links on cancelled jobs. Only a child
+	// still waiting for this parent consumes a fan-out slot.
+	LockAgentPrerequisites(ctx context.Context, db DBTX, arg LockAgentPrerequisitesParams) ([]LockAgentPrerequisitesRow, error)
+	LockAgentQueueCalls(ctx context.Context, db DBTX, accountID string) error
+	// ADR-20261215113800. The caller locked and verified the worker's claim
+	// and native invocation. Retain the producer row through the checkpoint write.
+	LockAgentWorkCheckpoint(ctx context.Context, db DBTX, arg LockAgentWorkCheckpointParams) (LockAgentWorkCheckpointRow, error)
+	// The caller has verified the matching claim and locked the invocation.
+	// Never treat an expired or revoked contract as unconstrained work.
+	LockAgentWorkContract(ctx context.Context, db DBTX, messageID pgtype.UUID) (LockAgentWorkContractRow, error)
 	LockAlertFireApp(ctx context.Context, db DBTX, ruleID pgtype.UUID) (string, error)
 	LockAlertRollback(ctx context.Context, db DBTX, fireID pgtype.UUID) ([]byte, error)
 	LockAlertRollbackFireApp(ctx context.Context, db DBTX, ruleID pgtype.UUID) ([]pgtype.UUID, error)
@@ -5410,6 +5942,11 @@ type Querier interface {
 	LockAlertRuleObservationMode(ctx context.Context, db DBTX, id pgtype.UUID) (LockAlertRuleObservationModeRow, error)
 	// Serialize receipt consumption with fire acknowledgments and rule deletion.
 	LockAlertWebhookStandDownRule(ctx context.Context, db DBTX, id pgtype.UUID) error
+	// A refresh's view of the cohort's events setting and baseline, locked for
+	// the refresh transaction. Cohorts computed before members_computed existed
+	// count as computed when they hold members or their last refresh succeeded,
+	// so turning events on takes their current members as the baseline.
+	LockAnalyticsCohortEvents(ctx context.Context, db DBTX, id pgtype.UUID) (LockAnalyticsCohortEventsRow, error)
 	LockAnomalyAlertEnvironment(ctx context.Context, db DBTX, arg LockAnomalyAlertEnvironmentParams) (pgtype.UUID, error)
 	// App UPDATE triggers lock their parent account. Acquire it before the app
 	// row so account/app foreign-key writers cannot form a reverse lock cycle.
@@ -5615,6 +6152,7 @@ type Querier interface {
 	LockExpiredRevisionPinApps(ctx context.Context, db DBTX, pageLimit int32) ([]pgtype.UUID, error)
 	LockFeatureFlagEnvironment(ctx context.Context, db DBTX, arg LockFeatureFlagEnvironmentParams) (pgtype.UUID, error)
 	LockFeatureFlagProject(ctx context.Context, db DBTX, arg LockFeatureFlagProjectParams) (pgtype.UUID, error)
+	LockFirstGitReviewAccount(ctx context.Context, db DBTX, id pgtype.UUID) error
 	LockFlagEventUsage(ctx context.Context, db DBTX, arg LockFlagEventUsageParams) (LockFlagEventUsageRow, error)
 	// ADR-20261018030614: lock current native inputs/instance first, then the parent lease and source.
 	LockFunctionMigrationAdmissionLease(ctx context.Context, db DBTX, arg LockFunctionMigrationAdmissionLeaseParams) (MigrationLease, error)
@@ -5730,6 +6268,9 @@ type Querier interface {
 	LockOrgInvitationTarget(ctx context.Context, db DBTX, id pgtype.UUID) (LockOrgInvitationTargetRow, error)
 	// Pin the incoming plan while deciding whether a transfer consumes a Free slot.
 	LockOrgOwnershipTransferTarget(ctx context.Context, db DBTX, id pgtype.UUID) (LockOrgOwnershipTransferTargetRow, error)
+	// Locks a managed AI integration of the account while one customer's
+	// limits change, so the per-integration cap holds.
+	LockOutboundAICustomerLimitIntegration(ctx context.Context, db DBTX, arg LockOutboundAICustomerLimitIntegrationParams) (bool, error)
 	LockOwnedActiveOperationJobTasksForPurge(ctx context.Context, db DBTX, arg LockOwnedActiveOperationJobTasksForPurgeParams) ([]LockOwnedActiveOperationJobTasksForPurgeRow, error)
 	LockOwnedInvoiceSnapshot(ctx context.Context, db DBTX, arg LockOwnedInvoiceSnapshotParams) (LockOwnedInvoiceSnapshotRow, error)
 	// Lifecycle writers take incompatible locks, held until the transfer commits.
@@ -5911,6 +6452,7 @@ type Querier interface {
 	LockSafeProjectReleaseCandidate(ctx context.Context, db DBTX, deploymentID string) (LockSafeProjectReleaseCandidateRow, error)
 	LockSafeProjectReleaseProject(ctx context.Context, db DBTX, arg LockSafeProjectReleaseProjectParams) error
 	LockSafeProjectSubmission(ctx context.Context, db DBTX, arg LockSafeProjectSubmissionParams) (LockSafeProjectSubmissionRow, error)
+	LockSavedAccountCohortCreation(ctx context.Context, db DBTX, environmentID pgtype.UUID) error
 	// Serializes creates in one environment so the cap holds under concurrency.
 	LockSavedInsightEnvironment(ctx context.Context, db DBTX, environmentID pgtype.UUID) error
 	LockScenarioActionApp(ctx context.Context, db DBTX, arg LockScenarioActionAppParams) (pgtype.Bool, error)
@@ -6043,6 +6585,7 @@ type Querier interface {
 	// count; the spend breaker sums the month through the usage primary key, one
 	// index range per database, so the ledger's growth never forces a full scan.
 	ManagedPostgresFleetTotals(ctx context.Context, db DBTX, arg ManagedPostgresFleetTotalsParams) (ManagedPostgresFleetTotalsRow, error)
+	ManagedPostgresHistoryLimitNotice(ctx context.Context, db DBTX, arg ManagedPostgresHistoryLimitNoticeParams) (ManagedPostgresHistoryLimitNoticeRow, error)
 	// Billing review 2026-11-13 (R7-1): the subject's live managed PostgreSQL
 	// overage charge for the month, which the spend cap counts like compute,
 	// egress and object storage: delivered, and reserved in steps not yet
@@ -6611,6 +7154,8 @@ type Querier interface {
 	// Batched read counts (ADR-20261030075301); a deleted bucket is skipped.
 	ObjectReadUsageRecordMetrics(ctx context.Context, db DBTX, arg ObjectReadUsageRecordMetricsParams) error
 	ObjectReadUsageSubjects(ctx context.Context, db DBTX, arg ObjectReadUsageSubjectsParams) ([]ObjectReadUsageSubjectsRow, error)
+	ObjectReplicaRecoveryReadHead(ctx context.Context, db DBTX, arg ObjectReplicaRecoveryReadHeadParams) (bool, error)
+	ObjectReplicationDeleteWorkState(ctx context.Context, db DBTX, arg ObjectReplicationDeleteWorkStateParams) (string, error)
 	ObjectRouteWriteSettle(ctx context.Context, db DBTX, arg ObjectRouteWriteSettleParams) (int64, error)
 	ObjectS3BindingDeleteSecretKeys(ctx context.Context, db DBTX, arg ObjectS3BindingDeleteSecretKeysParams) (int64, error)
 	ObjectS3BindingDeleteSecrets(ctx context.Context, db DBTX, managedObjectStorageCredentialID pgtype.UUID) (int64, error)
@@ -6777,10 +7322,13 @@ type Querier interface {
 	// owner rule object_storage_credential_live applies to compute keys. A grant
 	// that uses: drops is revoked by deleting the row (ObjectWorkloadCredentialDelete);
 	// one whose access or prefix changed is rescoped (ObjectWorkloadCredentialRegrant).
+	// A job task's credential has no caller app; it resolves while its attempt
+	// holds the lease, and carries a separate write prefix (ADR-20261211103408).
 	// A credential issued from a keyless binding (ADR-20261208152756) resolves
 	// only while that binding is active and keyless, with the binding's current
 	// permission and key prefix, so revoking or narrowing it applies at once.
 	ObjectWorkloadCredentialResolve(ctx context.Context, db DBTX, accessKeyID string) (ObjectWorkloadCredentialResolveRow, error)
+	ObjectWorkloadJobCredentialInsert(ctx context.Context, db DBTX, arg ObjectWorkloadJobCredentialInsertParams) error
 	ObjectWriteInsert(ctx context.Context, db DBTX, arg ObjectWriteInsertParams) error
 	ObjectWriteKeyFenced(ctx context.Context, db DBTX, arg ObjectWriteKeyFencedParams) (bool, error)
 	ObjectWriteProtectionBucketLock(ctx context.Context, db DBTX, id pgtype.UUID) error
@@ -6800,6 +7348,8 @@ type Querier interface {
 	// app served at or after since, so saving a route guard or monitor can warn
 	// about selectors no request matched.
 	ObservedRouteLabels(ctx context.Context, db DBTX, arg ObservedRouteLabelsParams) ([]string, error)
+	// The oldest raw event before before, through the at index.
+	OldestAnalyticsEventBefore(ctx context.Context, db DBTX, before pgtype.Timestamptz) (pgtype.Timestamptz, error)
 	OpenAPISandboxPartnerRun(ctx context.Context, db DBTX, arg OpenAPISandboxPartnerRunParams) (int64, error)
 	OpenAppConfigGuardWindow(ctx context.Context, db DBTX, arg OpenAppConfigGuardWindowParams) (int64, error)
 	// Starts a rate interval unless one is open for the meter.
@@ -6919,11 +7469,13 @@ type Querier interface {
 	OperatorObjectMultipartRetry(ctx context.Context, db DBTX, arg OperatorObjectMultipartRetryParams) (OperatorObjectMultipartRetryRow, error)
 	OperatorOverviewActivity(ctx context.Context, db DBTX, auditSince pgtype.Timestamptz) (OperatorOverviewActivityRow, error)
 	// Deploys and new accounts by the coding agent the Gregale CLI reported
-	// (ADR-20261112223000 amendment 1: audit_log.data->>'actor_agent'). Deploys
-	// read the audit window through audit_log_received_at_idx; new accounts start
-	// from the beta funnel cohort and reach their audit rows through
-	// audit_log_account_idx, so neither scans the whole log. A deployment emits
-	// one of these kinds; DISTINCT deployment_id keeps a repeat from counting twice.
+	// (ADR-20261112223000 amendment 1: data->>'actor_agent' on the deploy audit
+	// rows). pkg/audit writes those rows to events, with the account as subject;
+	// audit_log holds operator actions only, so reading it here counted nothing.
+	// Deploys read the window through events_kind_at_idx; new accounts start from
+	// the beta funnel cohort and reach their rows through events_subject_at_id_idx,
+	// so neither scans the whole table. A deployment emits several of these kinds;
+	// DISTINCT deployment_id keeps a repeat from counting twice.
 	OperatorOverviewCodingAgents(ctx context.Context, db DBTX, arg OperatorOverviewCodingAgentsParams) ([]OperatorOverviewCodingAgentsRow, error)
 	OperatorOverviewFailures(ctx context.Context, db DBTX, arg OperatorOverviewFailuresParams) ([]OperatorOverviewFailuresRow, error)
 	// last_request_at retains successful-request evidence, including terminal
@@ -6969,6 +7521,22 @@ type Querier interface {
 	OrgQueueUsage(ctx context.Context, db DBTX, orgID pgtype.UUID) (OrgQueueUsageRow, error)
 	// Organization security policy (ADR 20261114170352).
 	OrgSecurityPolicy(ctx context.Context, db DBTX, orgID pgtype.UUID) (OrgSecurityPolicy, error)
+	// Archived or claimed days of environments that no longer exist or of
+	// accounts on a plan without a cold tier.
+	OrphanAnalyticsArchiveDays(ctx context.Context, db DBTX, arg OrphanAnalyticsArchiveDaysParams) ([]AnalyticsArchiveDay, error)
+	// A managed AI integration of the account and its per-customer defaults.
+	OutboundAICustomerLimitDefaults(ctx context.Context, db DBTX, arg OutboundAICustomerLimitDefaultsParams) (OutboundAICustomerLimitDefaultsRow, error)
+	// The account's tenant a customer value names: its UUID or external ref.
+	OutboundAICustomerLimitTenant(ctx context.Context, db DBTX, arg OutboundAICustomerLimitTenantParams) (OutboundAICustomerLimitTenantRow, error)
+	// One UTC day's customers, most expensive first. A non-empty tenant_id or
+	// external_ref reads that customer only; a tenant deleted since has no ref
+	// or name.
+	OutboundAICustomerUsage(ctx context.Context, db DBTX, arg OutboundAICustomerUsageParams) ([]OutboundAICustomerUsageRow, error)
+	// AI spend per customer reads (ADR-20261212122309). outboundd writes the
+	// rollups; apid only reads them, scoped to one account's integration.
+	// Whether the integration is one of the account's managed AI integrations,
+	// and how many customers have usage on the day.
+	OutboundAICustomerUsageTracked(ctx context.Context, db DBTX, arg OutboundAICustomerUsageTrackedParams) (OutboundAICustomerUsageTrackedRow, error)
 	OwnEnvironmentGitOpsField(ctx context.Context, db DBTX, arg OwnEnvironmentGitOpsFieldParams) (int64, error)
 	OwnsPrivateNetworkService(ctx context.Context, db DBTX, arg OwnsPrivateNetworkServiceParams) (bool, error)
 	ParkAPISandboxWebhookPartnerRun(ctx context.Context, db DBTX, arg ParkAPISandboxWebhookPartnerRunParams) (int64, error)
@@ -7065,6 +7633,7 @@ type Querier interface {
 	PlainReplayParent(ctx context.Context, db DBTX, arg PlainReplayParentParams) (Invocation, error)
 	PlainReplayRecordChild(ctx context.Context, db DBTX, arg PlainReplayRecordChildParams) error
 	PlatformTenantIDsByExternalRef(ctx context.Context, db DBTX, arg PlatformTenantIDsByExternalRefParams) ([]PlatformTenantIDsByExternalRefRow, error)
+	PlatformTenantUserMinuteAdd(ctx context.Context, db DBTX, arg PlatformTenantUserMinuteAddParams) error
 	// Records an attempt that waited on a lock too long. The item keeps its state,
 	// wait reason and capacity wait, so a capacity wait stays on the slot-release
 	// wake path; only when it is next tried changes. A recorded event wake moves
@@ -7088,6 +7657,8 @@ type Querier interface {
 	ProductBillingDocument(ctx context.Context, db DBTX, arg ProductBillingDocumentParams) (ProductControlBillingDocument, error)
 	ProductBillingDocuments(ctx context.Context, db DBTX, arg ProductBillingDocumentsParams) ([]ProductControlBillingDocument, error)
 	ProductBillingExportInvoice(ctx context.Context, db DBTX, arg ProductBillingExportInvoiceParams) (string, error)
+	// ADR-20261215162338 amendment 1: what a statement's plan fee was already credited.
+	ProductBillingFeeCredited(ctx context.Context, db DBTX, statementID pgtype.UUID) (int64, error)
 	ProductBillingGetHandoff(ctx context.Context, db DBTX, arg ProductBillingGetHandoffParams) (ProductBillingGetHandoffRow, error)
 	ProductBillingInsertDocument(ctx context.Context, db DBTX, arg ProductBillingInsertDocumentParams) error
 	ProductBillingInsertHandoff(ctx context.Context, db DBTX, arg ProductBillingInsertHandoffParams) error
@@ -7125,8 +7696,12 @@ type Querier interface {
 	ProductControlMonthPlans(ctx context.Context, db DBTX, arg ProductControlMonthPlansParams) ([]ProductControlMonthPlansRow, error)
 	ProductControlOwnedApp(ctx context.Context, db DBTX, arg ProductControlOwnedAppParams) (pgtype.UUID, error)
 	ProductControlPutRevision(ctx context.Context, db DBTX, arg ProductControlPutRevisionParams) error
+	// ADR-20261217075549: the first refusal of a month by a plan or key cap;
+	// the insert's trigger publishes product.cap_reached.
+	ProductControlRecordCapNotice(ctx context.Context, db DBTX, arg ProductControlRecordCapNoticeParams) error
 	// Marks a customer's ended trial resolved, moving them to fallback_plan when
-	// given (ADR-20261022180921).
+	// given (ADR-20261022180921), and records the outcome the inbox reports
+	// (amendment 1).
 	ProductControlResolveTrial(ctx context.Context, db DBTX, arg ProductControlResolveTrialParams) error
 	// A change of revision or plan is appended to the plan history in the same
 	// statement, so every writer records it (ADR-20261021154511). A customer
@@ -7143,16 +7718,39 @@ type Querier interface {
 	ProductControlSetTrialEnd(ctx context.Context, db DBTX, arg ProductControlSetTrialEndParams) error
 	ProductControlSettleReceipt(ctx context.Context, db DBTX, arg ProductControlSettleReceiptParams) error
 	ProductControlTrialStartsByFeature(ctx context.Context, db DBTX, arg ProductControlTrialStartsByFeatureParams) ([]ProductControlTrialStartsByFeatureRow, error)
+	ProductControlUnitsByFeature(ctx context.Context, db DBTX, arg ProductControlUnitsByFeatureParams) ([]ProductControlUnitsByFeatureRow, error)
+	// ADR-20261216100339: a usage feature's month at admission. Unsettled runs
+	// hold their maximum and included allocation; succeeded runs what they
+	// billed; failed, cancelled and waived runs nothing.
+	ProductControlUnitsInUse(ctx context.Context, db DBTX, arg ProductControlUnitsInUseParams) (ProductControlUnitsInUseRow, error)
 	// Ended trials not resolved yet, oldest first, each with what its plan
 	// requires in the customer's own revision and whether the customer was
 	// assigned another plan after the trial ended (ADR-20261022180921). The
 	// customers are locked; a concurrent step skips them.
 	ProductControlUnresolvedTrials(ctx context.Context, db DBTX, arg ProductControlUnresolvedTrialsParams) ([]ProductControlUnresolvedTrialsRow, error)
 	ProductControlUsage(ctx context.Context, db DBTX, arg ProductControlUsageParams) ([]ProductControlUsageRow, error)
+	// Removes an attempt Stripe refused, so no credit note exists for it.
+	ProductCreditNoteExportAbandon(ctx context.Context, db DBTX, arg ProductCreditNoteExportAbandonParams) (int64, error)
+	ProductCreditNoteExportComplete(ctx context.Context, db DBTX, arg ProductCreditNoteExportCompleteParams) (ProductControlCreditNoteExport, error)
+	ProductCreditNoteExportGet(ctx context.Context, db DBTX, arg ProductCreditNoteExportGetParams) (ProductControlCreditNoteExport, error)
+	// ADR-20261215162338: Product Control credit notes issued in the owner's Stripe.
+	// Inserts only for a document of the same account; the conflict branch
+	// returns the existing row, which the store checks belongs to it too.
+	ProductCreditNoteExportStart(ctx context.Context, db DBTX, arg ProductCreditNoteExportStartParams) (ProductControlCreditNoteExport, error)
 	// One statement observes all sources with one PostgreSQL snapshot. No customer
 	// Operations or Auth journals are read; no signed reviews, inputs or result payloads are returned.
 	// Source IDs identify retained receipts; kind disambiguates their milestones.
 	ProductCustomerActivity(ctx context.Context, db DBTX, arg ProductCustomerActivityParams) ([]ProductCustomerActivityRow, error)
+	ProductCustomerKeyByPrefix(ctx context.Context, db DBTX, prefix string) (ProductControlCustomerKey, error)
+	ProductCustomerKeyCountLive(ctx context.Context, db DBTX, arg ProductCustomerKeyCountLiveParams) (int64, error)
+	ProductCustomerKeyGet(ctx context.Context, db DBTX, arg ProductCustomerKeyGetParams) (ProductControlCustomerKey, error)
+	ProductCustomerKeyInsert(ctx context.Context, db DBTX, arg ProductCustomerKeyInsertParams) error
+	ProductCustomerKeyList(ctx context.Context, db DBTX, arg ProductCustomerKeyListParams) ([]ProductControlCustomerKey, error)
+	ProductCustomerKeyRevoke(ctx context.Context, db DBTX, arg ProductCustomerKeyRevokeParams) (int64, error)
+	ProductCustomerKeyTouch(ctx context.Context, db DBTX, arg ProductCustomerKeyTouchParams) error
+	// A key's month at admission, counted like the plan's caps: every start, and
+	// units as ProductControlUnitsInUse holds them (ADR-20261216185411).
+	ProductCustomerKeyUsage(ctx context.Context, db DBTX, arg ProductCustomerKeyUsageParams) (ProductCustomerKeyUsageRow, error)
 	ProductCustomerWorkSummary(ctx context.Context, db DBTX, arg ProductCustomerWorkSummaryParams) (ProductCustomerWorkSummaryRow, error)
 	ProductHelpCount(ctx context.Context, db DBTX, arg ProductHelpCountParams) (ProductHelpCountRow, error)
 	ProductHelpGet(ctx context.Context, db DBTX, arg ProductHelpGetParams) (ProductControlHelpRequest, error)
@@ -7399,6 +7997,12 @@ type Querier interface {
 	PruneWorkflowScheduleCursors(ctx context.Context, db DBTX, arg PruneWorkflowScheduleCursorsParams) error
 	PruneWorkflowScheduleOccurrences(ctx context.Context, db DBTX, arg PruneWorkflowScheduleOccurrencesParams) (int64, error)
 	PublicPatchTrigger(ctx context.Context, db DBTX, arg PublicPatchTriggerParams) (Trigger, error)
+	PublishAgentWorkArtifacts(ctx context.Context, db DBTX, arg PublishAgentWorkArtifactsParams) (bool, error)
+	// Publishes a refresh's gregale.analytics events (ADR-20261218100941 §4).
+	// events is a JSON array of {"type", "data"} objects, published in order.
+	// A production cohort's events carry no environment, as production's other
+	// platform events do (ADR-20261207230000 §5).
+	PublishAnalyticsCohortEvents(ctx context.Context, db DBTX, arg PublishAnalyticsCohortEventsParams) error
 	PublishDatabaseRolePoolRevision(ctx context.Context, db DBTX, arg PublishDatabaseRolePoolRevisionParams) (int64, error)
 	PublishDeploymentArtifactMainScan(ctx context.Context, db DBTX, arg PublishDeploymentArtifactMainScanParams) (int64, error)
 	PublishDeploymentRegistryMainRootfs(ctx context.Context, db DBTX, arg PublishDeploymentRegistryMainRootfsParams) (int64, error)
@@ -7438,6 +8042,9 @@ type Querier interface {
 	// An environment's teardown takes its apps' retained sealed values with it
 	// (ADR-20261128195037 §2.5): removal must not keep leaked values.
 	PurgeEnvironmentAppSecretVersions(ctx context.Context, db DBTX, arg PurgeEnvironmentAppSecretVersionsParams) error
+	// One shared key's retained earlier values (ADR-20261128195037 amendment
+	// 2026-12-15); the live value in project_environment_secrets stays.
+	PurgeProjectEnvironmentSecretKeyVersions(ctx context.Context, db DBTX, arg PurgeProjectEnvironmentSecretKeyVersionsParams) (int64, error)
 	PurgeProjectEnvironmentSecretVersions(ctx context.Context, db DBTX, arg PurgeProjectEnvironmentSecretVersionsParams) error
 	PurgeSLOHoursBefore(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error)
 	PurgeSecretGroupValueVersions(ctx context.Context, db DBTX, arg PurgeSecretGroupValueVersionsParams) (int64, error)
@@ -7446,6 +8053,13 @@ type Querier interface {
 	PutAPISandboxLibraryScenario(ctx context.Context, db DBTX, arg PutAPISandboxLibraryScenarioParams) (AppApiSandboxScenario, error)
 	PutAPISandboxScenario(ctx context.Context, db DBTX, arg PutAPISandboxScenarioParams) (PutAPISandboxScenarioRow, error)
 	PutAPISandboxSuite(ctx context.Context, db DBTX, arg PutAPISandboxSuiteParams) error
+	// ADR-20261211105719: attaches (or replaces) the GitHub Actions trust of one
+	// of the account's active keys. No row when the key is not the account's or
+	// is no longer active.
+	PutAgentGitHubActionsTrust(ctx context.Context, db DBTX, arg PutAgentGitHubActionsTrustParams) (AgentGithubActionsTrust, error)
+	// A clear leaves a higher version but no bytes. The invocation lock
+	// blocks redelivery and settlement. Recheck wall time after taking locks.
+	PutAgentWorkCheckpoint(ctx context.Context, db DBTX, arg PutAgentWorkCheckpointParams) (PutAgentWorkCheckpointRow, error)
 	// ADR-20261110210000 slice 3h: verify-only basic auth, keyed by the SHA-256
 	// of the sealed credential in apps.public_auth_basic.
 	// A key names one sealed blob, so its verifier never changes: a repeat
@@ -7567,13 +8181,10 @@ type Querier interface {
 	// state: a receipt for one of its messages settles under its current name
 	// even when the message was sent under the name it had before a rename.
 	QueueLeaseBindingForQueue(ctx context.Context, db DBTX, arg QueueLeaseBindingForQueueParams) (pgtype.UUID, error)
-	// The binding's own messages and legacy messages under its name, each read in
-	// due order from its own index (invocations_queue_lease_binding_idx and
-	// _name_idx), so a lease reads about candidate_limit rows whatever the
-	// backlog, its own or another app's (ADR-20261022105723 amendment
-	// 2026-10-24). The due bound uses statement_timestamp(): it is stable, so it
-	// bounds the index range, where volatile clock_timestamp() left only a filter
-	// and the planner walked the global due index instead.
+	// Keep the hosted predicate explicit in each branch. Even a generic plan
+	// can then use the partial index for that address form. A boolean OR with
+	// a parameter would make the planner scan the native backlog instead.
+	// statement_timestamp() is stable and bounds the due index range.
 	QueueLeaseCandidates(ctx context.Context, db DBTX, arg QueueLeaseCandidatesParams) ([]QueueLeaseCandidatesRow, error)
 	QueueLeaseClaimInvocation(ctx context.Context, db DBTX, arg QueueLeaseClaimInvocationParams) (Invocation, error)
 	QueueLeaseClock(ctx context.Context, db DBTX) (pgtype.Timestamptz, error)
@@ -7598,6 +8209,7 @@ type Querier interface {
 	QueueProjectBackupScheduleFirstRunOverdueWebhook(ctx context.Context, db DBTX, arg QueueProjectBackupScheduleFirstRunOverdueWebhookParams) error
 	QueueProjectBackupScheduleFirstRunWebhook(ctx context.Context, db DBTX, arg QueueProjectBackupScheduleFirstRunWebhookParams) error
 	QueueProjectBackupScheduleRecoveryWebhook(ctx context.Context, db DBTX, arg QueueProjectBackupScheduleRecoveryWebhookParams) error
+	QueueReleaseDatabaseSwitchVerification(ctx context.Context, db DBTX, arg QueueReleaseDatabaseSwitchVerificationParams) (ReleaseDatabaseSwitch, error)
 	// A claim the poller hands back undelivered returns the attempt the claim
 	// took (ADR-20261112200000): a message bumped out of a full batch must not
 	// lose budget, and a canary is claimable only at attempt 0.
@@ -7625,6 +8237,7 @@ type Querier interface {
 	ReadAccountEdgeRulePolicyPosition(ctx context.Context, db DBTX, accountID pgtype.UUID) (ReadAccountEdgeRulePolicyPositionRow, error)
 	ReadActiveReleaseEnvironmentForApp(ctx context.Context, db DBTX, arg ReadActiveReleaseEnvironmentForAppParams) ([]byte, error)
 	ReadActiveRouteMonitorIncident(ctx context.Context, db DBTX, arg ReadActiveRouteMonitorIncidentParams) ([]byte, error)
+	ReadAgentInboxPayload(ctx context.Context, db DBTX, arg ReadAgentInboxPayloadParams) ([]byte, error)
 	ReadAlertRollback(ctx context.Context, db DBTX, fireID pgtype.UUID) ([]byte, error)
 	ReadAlertRollbackFireFacts(ctx context.Context, db DBTX, ruleID pgtype.UUID) ([]byte, error)
 	ReadAppConfigSecretFingerprints(ctx context.Context, db DBTX, arg ReadAppConfigSecretFingerprintsParams) ([]ReadAppConfigSecretFingerprintsRow, error)
@@ -7638,6 +8251,9 @@ type Querier interface {
 	ReadAppScalingWorkload(ctx context.Context, db DBTX, arg ReadAppScalingWorkloadParams) (ReadAppScalingWorkloadRow, error)
 	// Discover ownership before coordinating; repeat it under the app row lock.
 	ReadAppTrafficAccount(ctx context.Context, db DBTX, appID pgtype.UUID) (pgtype.UUID, error)
+	// The scheduler needs a fresh snapshot after boot. Keep missing owners
+	// distinguishable from missing apps, and leave ownership policy to Go.
+	ReadAppWakeLifecycle(ctx context.Context, db DBTX, id pgtype.UUID) (ReadAppWakeLifecycleRow, error)
 	ReadApplicationStandardException(ctx context.Context, db DBTX, arg ReadApplicationStandardExceptionParams) ([]byte, error)
 	ReadApplicationStandardLocalIntentAuthority(ctx context.Context, db DBTX, arg ReadApplicationStandardLocalIntentAuthorityParams) (ReadApplicationStandardLocalIntentAuthorityRow, error)
 	ReadApplicationStandardObservationLogging(ctx context.Context, db DBTX, arg ReadApplicationStandardObservationLoggingParams) (ReadApplicationStandardObservationLoggingRow, error)
@@ -7899,6 +8515,7 @@ type Querier interface {
 	ReadManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg ReadManagedPostgresRestoreDrillScheduleParams) (ManagedPostgresRestoreDrillSchedule, error)
 	ReadManagedPostgresRestoreDrillSummaries(ctx context.Context, db DBTX, arg ReadManagedPostgresRestoreDrillSummariesParams) ([]ReadManagedPostgresRestoreDrillSummariesRow, error)
 	ReadManagedPostgresRestoreVerification(ctx context.Context, db DBTX, arg ReadManagedPostgresRestoreVerificationParams) (ManagedPostgresRestoreVerification, error)
+	ReadManagedPostgresScheduledRestoreDrillSummary(ctx context.Context, db DBTX, arg ReadManagedPostgresScheduledRestoreDrillSummaryParams) ([]ReadManagedPostgresScheduledRestoreDrillSummaryRow, error)
 	ReadManagedWorkflowRunForUpdate(ctx context.Context, db DBTX, runID string) (ReadManagedWorkflowRunForUpdateRow, error)
 	ReadManagedWorkflowStepForUpdate(ctx context.Context, db DBTX, arg ReadManagedWorkflowStepForUpdateParams) (ReadManagedWorkflowStepForUpdateRow, error)
 	ReadMigrationAdmission(ctx context.Context, db DBTX, id pgtype.UUID) (MigrationAdmission, error)
@@ -7916,6 +8533,7 @@ type Querier interface {
 	// Measure from the due time through automatic verification and cleanup.
 	ReadNativePostgresScheduledBackupTimings(ctx context.Context, db DBTX, arg ReadNativePostgresScheduledBackupTimingsParams) ([]ReadNativePostgresScheduledBackupTimingsRow, error)
 	ReadNodeLifecycleCompletion(ctx context.Context, db DBTX, arg ReadNodeLifecycleCompletionParams) (NodeLifecycleCompletion, error)
+	ReadObjectMultipartRepairGuard(ctx context.Context, db DBTX, arg ReadObjectMultipartRepairGuardParams) (ReadObjectMultipartRepairGuardRow, error)
 	// The imports of the app's billing subject (ADR-202610171904): its
 	// organization's once the organization adopted billing, else its creator's.
 	ReadOpenAPIImportQuota(ctx context.Context, db DBTX, arg ReadOpenAPIImportQuotaParams) (ReadOpenAPIImportQuotaRow, error)
@@ -8083,6 +8701,7 @@ type Querier interface {
 	ReadProjectEnvironmentCloneTargetRetirement(ctx context.Context, db DBTX, operationID pgtype.UUID) (ReadProjectEnvironmentCloneTargetRetirementRow, error)
 	ReadProjectEnvironmentCloneTargetSettings(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneTargetSettingsParams) (ReadProjectEnvironmentCloneTargetSettingsRow, error)
 	ReadProjectEnvironmentCloneValueQuota(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneValueQuotaParams) ([]ReadProjectEnvironmentCloneValueQuotaRow, error)
+	ReadProjectEnvironmentCloneValueTransforms(ctx context.Context, db DBTX, operationID pgtype.UUID) ([]ReadProjectEnvironmentCloneValueTransformsRow, error)
 	ReadProjectEnvironmentCloneVariables(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneVariablesParams) ([]ReadProjectEnvironmentCloneVariablesRow, error)
 	ReadProjectEnvironmentCloneWorkerOperation(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneWorkerOperationParams) (ReadProjectEnvironmentCloneWorkerOperationRow, error)
 	ReadProjectEnvironmentCloneWorkloads(ctx context.Context, db DBTX, arg ReadProjectEnvironmentCloneWorkloadsParams) ([]ReadProjectEnvironmentCloneWorkloadsRow, error)
@@ -8505,6 +9124,7 @@ type Querier interface {
 	RecordAPISandboxReleaseAdmission(ctx context.Context, db DBTX, arg RecordAPISandboxReleaseAdmissionParams) error
 	RecordAPISandboxWebhookPartnerOutcome(ctx context.Context, db DBTX, arg RecordAPISandboxWebhookPartnerOutcomeParams) (int64, error)
 	RecordAgentApprovalEmailSent(ctx context.Context, db DBTX, arg RecordAgentApprovalEmailSentParams) error
+	RecordAgentWorkValidation(ctx context.Context, db DBTX, arg RecordAgentWorkValidationParams) (int64, error)
 	// A failed recovery notice for one channel (ADR-20261031144636). The first
 	// failure keeps the observation and time it reports; each later one counts
 	// an attempt and moves the next try.
@@ -8528,6 +9148,9 @@ type Querier interface {
 	RecordApplicationStandardLogInventory(ctx context.Context, db DBTX, arg RecordApplicationStandardLogInventoryParams) ([]byte, error)
 	RecordApplicationStandardSnapshotCapture(ctx context.Context, db DBTX, arg RecordApplicationStandardSnapshotCaptureParams) (int64, error)
 	RecordBindingVerificationRunStep(ctx context.Context, db DBTX, arg RecordBindingVerificationRunStepParams) error
+	// A build-only deployment ends here as built (ADR-20261209221722 amendment
+	// 2): nothing lists it for imaging and it never takes traffic.
+	RecordBuildDeploymentArtifact(ctx context.Context, db DBTX, arg RecordBuildDeploymentArtifactParams) error
 	RecordCheckedProjectDeactivation(ctx context.Context, db DBTX, arg RecordCheckedProjectDeactivationParams) error
 	RecordCloneCheckpointMigrationAdoption(ctx context.Context, db DBTX, arg RecordCloneCheckpointMigrationAdoptionParams) error
 	RecordCloneCheckpointMigrationResume(ctx context.Context, db DBTX, arg RecordCloneCheckpointMigrationResumeParams) error
@@ -8564,6 +9187,7 @@ type Querier interface {
 	RecordEnvironmentQualificationSnapshot(ctx context.Context, db DBTX, arg RecordEnvironmentQualificationSnapshotParams) error
 	RecordEventExecutionLineageCase(ctx context.Context, db DBTX, arg RecordEventExecutionLineageCaseParams) (int64, error)
 	RecordEventExecutionLineageRetryControlReceipt(ctx context.Context, db DBTX, arg RecordEventExecutionLineageRetryControlReceiptParams) error
+	RecordFirstGitProductionVerification(ctx context.Context, db DBTX, arg RecordFirstGitProductionVerificationParams) ([]byte, error)
 	// adr: 20261018030615
 	RecordFunctionMigrationCapture(ctx context.Context, db DBTX, arg RecordFunctionMigrationCaptureParams) (int64, error)
 	RecordGitHubCIReleaseHandoff(ctx context.Context, db DBTX, arg RecordGitHubCIReleaseHandoffParams) (int64, error)
@@ -8635,6 +9259,9 @@ type Querier interface {
 	// ADR-20261110160000 amendment 2026-11-13: the first sweep to hold a database
 	// for its own egress allowance in a month records it; later sweeps leave it.
 	RecordManagedPostgresEgressHoldNotice(ctx context.Context, db DBTX, arg RecordManagedPostgresEgressHoldNoticeParams) (bool, error)
+	// ADR-20261123062111 D2: the first sweep in a month to shorten one of the
+	// subject's restore windows records it; later sweeps leave it.
+	RecordManagedPostgresHistoryLimitNotice(ctx context.Context, db DBTX, arg RecordManagedPostgresHistoryLimitNoticeParams) (bool, error)
 	RecordManagedPostgresLifecycleResource(ctx context.Context, db DBTX, arg RecordManagedPostgresLifecycleResourceParams) (int64, error)
 	// Advances the cumulative charge only from the row as read (previous_millicents
 	// and previous_live; zero: no row yet), so a replica that lost the race records
@@ -8644,6 +9271,7 @@ type Querier interface {
 	// One notice per suspension; later sweeps leave it alone.
 	RecordManagedPostgresPlanExcessNotice(ctx context.Context, db DBTX, arg RecordManagedPostgresPlanExcessNoticeParams) (int64, error)
 	RecordManagedPostgresProviderResource(ctx context.Context, db DBTX, arg RecordManagedPostgresProviderResourceParams) (int64, error)
+	RecordManagedPostgresRestoreDrillScheduleRunNow(ctx context.Context, db DBTX, arg RecordManagedPostgresRestoreDrillScheduleRunNowParams) (int64, error)
 	// ADR-20261031123259: one notice per copy and kind; the first sweep to reach
 	// it records it and later sweeps leave it alone.
 	RecordManagedPostgresRestoreSlotNotice(ctx context.Context, db DBTX, arg RecordManagedPostgresRestoreSlotNoticeParams) (int64, error)
@@ -8703,6 +9331,7 @@ type Querier interface {
 	// Adds one round's probe counts for a gate and revision.
 	RecordReleaseGateProbeResult(ctx context.Context, db DBTX, arg RecordReleaseGateProbeResultParams) error
 	RecordReleaseTaskPostgresBindings(ctx context.Context, db DBTX, arg RecordReleaseTaskPostgresBindingsParams) error
+	RecordRepositoryPreviewVerification(ctx context.Context, db DBTX, arg RecordRepositoryPreviewVerificationParams) (int64, error)
 	RecordRequestAnalyticsCoverage(ctx context.Context, db DBTX, arg RecordRequestAnalyticsCoverageParams) error
 	// The first flush that holds an app's rows records its minute, for both
 	// tiers. A later, earlier minute (a replica's late flush) moves either back;
@@ -8769,6 +9398,10 @@ type Querier interface {
 	// waited older_than restart their retention wait. due_at moves to now: the
 	// row stays due, and its state does not change, so no notification fires.
 	RefreshHeldQueueMessages(ctx context.Context, db DBTX, arg RefreshHeldQueueMessagesParams) (int64, error)
+	// Before publishing the receipt, make its subscription visible in the
+	// same transaction. Re-running this for a previous answer also repairs
+	// registrations interrupted on a host that used a second transaction.
+	RegisterAgentInboxReceipt(ctx context.Context, db DBTX, arg RegisterAgentInboxReceiptParams) error
 	RegisterApplicationStandardLogConsumer(ctx context.Context, db DBTX, arg RegisterApplicationStandardLogConsumerParams) ([]byte, error)
 	RegisterComputeNodeRuntimeIdentity(ctx context.Context, db DBTX, arg RegisterComputeNodeRuntimeIdentityParams) (int64, error)
 	// ADR-20261018030613: schedd fences rollback before vmmd can reopen a function source.
@@ -8780,6 +9413,7 @@ type Querier interface {
 	RegisterPromotionMigrationRuntime(ctx context.Context, db DBTX, arg RegisterPromotionMigrationRuntimeParams) (int64, error)
 	ReleaseActivatedManagedPostgresCutoverAdmission(ctx context.Context, db DBTX, arg ReleaseActivatedManagedPostgresCutoverAdmissionParams) (int64, error)
 	ReleaseAdmissionTime(ctx context.Context, db DBTX) (pgtype.Timestamptz, error)
+	ReleaseAgentInboxDispatch(ctx context.Context, db DBTX, arg ReleaseAgentInboxDispatchParams) error
 	ReleaseApplicationStandardEnrollmentWorker(ctx context.Context, db DBTX, arg ReleaseApplicationStandardEnrollmentWorkerParams) (int64, error)
 	ReleaseApplicationStandardOperationWorker(ctx context.Context, db DBTX, arg ReleaseApplicationStandardOperationWorkerParams) (int64, error)
 	ReleaseAutomationRollbackPending(ctx context.Context, db DBTX, appID pgtype.UUID) (bool, error)
@@ -8850,6 +9484,8 @@ type Querier interface {
 	// messages are not returned.
 	ReleaseGateNewErrorGroups(ctx context.Context, db DBTX, arg ReleaseGateNewErrorGroupsParams) ([]ReleaseGateNewErrorGroupsRow, error)
 	ReleaseGateProbeTotals(ctx context.Context, db DBTX, arg ReleaseGateProbeTotalsParams) (ReleaseGateProbeTotalsRow, error)
+	// Gives a claim back after its send failed, so the next pass retries it.
+	ReleaseManagedPostgresAwakeNoticeMail(ctx context.Context, db DBTX, arg ReleaseManagedPostgresAwakeNoticeMailParams) (int64, error)
 	ReleaseManagedPostgresComputeHold(ctx context.Context, db DBTX, arg ReleaseManagedPostgresComputeHoldParams) (int64, error)
 	ReleaseManagedPostgresCutover(ctx context.Context, db DBTX, arg ReleaseManagedPostgresCutoverParams) (int64, error)
 	ReleaseManagedPostgresDrainHostPorts(ctx context.Context, db DBTX, arg ReleaseManagedPostgresDrainHostPortsParams) error
@@ -8890,8 +9526,10 @@ type Querier interface {
 	// served. Any started task counts: a failed migration may still have
 	// committed changes.
 	ReleaseRunsCrossedBy(ctx context.Context, db DBTX, arg ReleaseRunsCrossedByParams) ([]ReleaseRunsCrossedByRow, error)
-	ReleaseSavedInsightLease(ctx context.Context, db DBTX, id pgtype.UUID) error
+	ReleaseSavedInsightLease(ctx context.Context, db DBTX, arg ReleaseSavedInsightLeaseParams) error
 	ReleaseScheduledCachePreparationClaim(ctx context.Context, db DBTX, arg ReleaseScheduledCachePreparationClaimParams) error
+	// Gives a claim back after its send failed, so the next pass retries it.
+	ReleaseSecretRotationDigestNotice(ctx context.Context, db DBTX, arg ReleaseSecretRotationDigestNoticeParams) (int64, error)
 	ReleaseUnownedNotification(ctx context.Context, db DBTX, arg ReleaseUnownedNotificationParams) (int64, error)
 	ReleaseWorkerCandidateOwner(ctx context.Context, db DBTX, arg ReleaseWorkerCandidateOwnerParams) (ReleaseWorkerCandidateOwnerRow, error)
 	RememberDetachedEnvironmentJobOwners(ctx context.Context, db DBTX, sourceID pgtype.UUID) error
@@ -8919,6 +9557,7 @@ type Querier interface {
 	// evaluated before waiting for a row lock must not resurrect an expired lease.
 	RenewNotificationClaim(ctx context.Context, db DBTX, arg RenewNotificationClaimParams) (int64, error)
 	RenewProjectEnvironmentCloneWorkerLease(ctx context.Context, db DBTX, arg RenewProjectEnvironmentCloneWorkerLeaseParams) (RenewProjectEnvironmentCloneWorkerLeaseRow, error)
+	RenewReleaseDatabaseSwitchCheckLease(ctx context.Context, db DBTX, arg RenewReleaseDatabaseSwitchCheckLeaseParams) (int64, error)
 	// Keeps the claims of a batch whose dispatch is still running. A claim lasts
 	// ten minutes, but a long-timeout app's batch may wait 16.5; an expired claim
 	// could be taken and run again, and its outcome could not be recorded. Only
@@ -9185,6 +9824,7 @@ type Querier interface {
 	// Cost-control review 2026-11-19 (N9): adds millicents only while the total
 	// stays within limit, in one statement, so two concurrent requests cannot
 	// both pass a check of the same total. No row returned means over budget.
+	// The total includes this UTC month's sandbox spend (ADR-20261209153953 §3).
 	ReserveAgentBudgetStanding(ctx context.Context, db DBTX, arg ReserveAgentBudgetStandingParams) ([]int64, error)
 	ReserveBillingUsageIntent(ctx context.Context, db DBTX, arg ReserveBillingUsageIntentParams) (int64, error)
 	ReserveEnvironmentQualificationRestore(ctx context.Context, db DBTX, arg ReserveEnvironmentQualificationRestoreParams) error
@@ -9228,6 +9868,7 @@ type Querier interface {
 	ResolveEnvironmentFieldOwnershipScope(ctx context.Context, db DBTX, arg ResolveEnvironmentFieldOwnershipScopeParams) (ResolveEnvironmentFieldOwnershipScopeRow, error)
 	ResolveExclusiveWebhookEffectTarget(ctx context.Context, db DBTX, arg ResolveExclusiveWebhookEffectTargetParams) (string, error)
 	ResolveManagedPostgresRecoveryAlerts(ctx context.Context, db DBTX, arg ResolveManagedPostgresRecoveryAlertsParams) error
+	ResolveObsoleteManagedPostgresScheduledAlerts(ctx context.Context, db DBTX, arg ResolveObsoleteManagedPostgresScheduledAlertsParams) error
 	// Public release selectors retain their configured access window. Private
 	// execution retention is resolved only through an owned operation/workload.
 	ResolvePublicProjectRelease(ctx context.Context, db DBTX, arg ResolvePublicProjectReleaseParams) (ResolvePublicProjectReleaseRow, error)
@@ -9299,6 +9940,7 @@ type Querier interface {
 	RetireAbortedPromotionCandidates(ctx context.Context, db DBTX, promotionID string) error
 	RetireAppTaskNetwork(ctx context.Context, db DBTX, taskID string) error
 	RetireAutoRollbackDeploymentSiblings(ctx context.Context, db DBTX, arg RetireAutoRollbackDeploymentSiblingsParams) error
+	RetireBuiltDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (int64, error)
 	RetireCheckedRollbackSiblings(ctx context.Context, db DBTX, arg RetireCheckedRollbackSiblingsParams) error
 	RetireCloneCheckpointCaptureSnapshot(ctx context.Context, db DBTX, arg RetireCloneCheckpointCaptureSnapshotParams) (int64, error)
 	RetireCloneCheckpointPgCopyDatabase(ctx context.Context, db DBTX, arg RetireCloneCheckpointPgCopyDatabaseParams) (int64, error)
@@ -9432,7 +10074,8 @@ type Querier interface {
 	// closed windows as aggregate health. Rank before bounding output and sorting
 	// weighted latency. Request-time attribution never follows today's tenant link.
 	// Like the guard, skip platform refusals and requests that named their
-	// deployment, and rank only warm, bounded latency.
+	// deployment, and rank only warm, bounded latency. Users count distinct
+	// subject digests on exact candidate rows only, so they are a lower bound.
 	RouteCustomerHealthObservation(ctx context.Context, db DBTX, arg RouteCustomerHealthObservationParams) ([]byte, error)
 	// Live advisory reads only. Each code has its own weighted numerator and the
 	// entire deployment/route/window request count as denominator. No request expansion.
@@ -9579,6 +10222,13 @@ type Querier interface {
 	RunningTrafficPlacements(ctx context.Context, db DBTX, arg RunningTrafficPlacementsParams) ([]RunningTrafficPlacementsRow, error)
 	RuntimeConfigInputsFresh(ctx context.Context, db DBTX, arg RuntimeConfigInputsFreshParams) (bool, error)
 	RuntimeConfigReceiptRequired(ctx context.Context, db DBTX, arg RuntimeConfigReceiptRequiredParams) (bool, error)
+	// ADR-20261215205834 (the ADR-605 amendment 2 rule): a failed boot or a
+	// liveness failure is the app's own only when the same node completed a boot
+	// of another deployment in the window, so a node fault never reads as the
+	// app failing. A boot failure names its node; a liveness failure names its
+	// instance, whose row keeps the node after it stops. The window is 20
+	// minutes, which bounds the events_kind_at_idx scan.
+	RuntimeFailureNodeServedOtherDeployment(ctx context.Context, db DBTX, arg RuntimeFailureNodeServedOtherDeploymentParams) (bool, error)
 	RuntimeSnapshotByCatalogKey(ctx context.Context, db DBTX, catalogKey string) (RuntimeSnapshot, error)
 	// Runtime snapshot catalog (ADR-171 follow-up / durable publication boundary).
 	// Publication is insert-only; retirement is the sole mutable transition.
@@ -9590,6 +10240,9 @@ type Querier interface {
 	RuntimeUpgradePublicEdgeSessionWithdrawn(ctx context.Context, db DBTX, publicSessionID pgtype.UUID) (bool, error)
 	SafeReleaseWorkerLeaseReady(ctx context.Context, db DBTX) (bool, error)
 	SaveAPISandboxOperation(ctx context.Context, db DBTX, arg SaveAPISandboxOperationParams) (int64, error)
+	SaveAgentInboxPayload(ctx context.Context, db DBTX, arg SaveAgentInboxPayloadParams) (pgtype.UUID, error)
+	SaveAgentQueueResult(ctx context.Context, db DBTX, arg SaveAgentQueueResultParams) error
+	SaveAgentResultCall(ctx context.Context, db DBTX, arg SaveAgentResultCallParams) error
 	SaveAlertRollback(ctx context.Context, db DBTX, arg SaveAlertRollbackParams) error
 	SaveApplicationStandardControlBackup(ctx context.Context, db DBTX, arg SaveApplicationStandardControlBackupParams) error
 	SaveApplicationStandardLocalIntent(ctx context.Context, db DBTX, arg SaveApplicationStandardLocalIntentParams) (int64, error)
@@ -9607,6 +10260,7 @@ type Querier interface {
 	SaveExclusiveWorkKey(ctx context.Context, db DBTX, arg SaveExclusiveWorkKeyParams) error
 	SaveExclusiveWorkOperation(ctx context.Context, db DBTX, arg SaveExclusiveWorkOperationParams) error
 	SaveExclusiveWorkPolicy(ctx context.Context, db DBTX, arg SaveExclusiveWorkPolicyParams) (ExclusiveWorkPolicy, error)
+	SaveFirstGitReview(ctx context.Context, db DBTX, arg SaveFirstGitReviewParams) error
 	SaveMCPAttentionSnapshot(ctx context.Context, db DBTX, arg SaveMCPAttentionSnapshotParams) error
 	SaveMCPDestinationEvent(ctx context.Context, db DBTX, arg SaveMCPDestinationEventParams) error
 	SaveMCPFallbackPolicy(ctx context.Context, db DBTX, arg SaveMCPFallbackPolicyParams) error
@@ -9652,11 +10306,16 @@ type Querier interface {
 	// cancellable phase: the drain's advance to switching is not saved and the
 	// switch is due at once, so the next step aborts it.
 	SaveReleaseDatabaseSwitch(ctx context.Context, db DBTX, arg SaveReleaseDatabaseSwitchParams) (ReleaseDatabaseSwitch, error)
+	SaveReleaseDatabaseSwitchVerification(ctx context.Context, db DBTX, arg SaveReleaseDatabaseSwitchVerificationParams) (ReleaseDatabaseSwitch, error)
 	SaveReleaseEventExecutionWatch(ctx context.Context, db DBTX, arg SaveReleaseEventExecutionWatchParams) error
 	SaveReleaseEventHandlerCheck(ctx context.Context, db DBTX, arg SaveReleaseEventHandlerCheckParams) (ReleaseEventHandlerCheck, error)
 	SaveReleaseEventHandlerSubscriber(ctx context.Context, db DBTX, arg SaveReleaseEventHandlerSubscriberParams) (pgtype.UUID, error)
 	SaveReleaseEventLossWatch(ctx context.Context, db DBTX, arg SaveReleaseEventLossWatchParams) error
 	SaveReleaseEventRoutingWatch(ctx context.Context, db DBTX, arg SaveReleaseEventRoutingWatchParams) error
+	// Each attempt updates the latest slot and, when passing, the last-pass slot
+	// in one statement. A delayed older attempt can fill the pass slot without
+	// replacing a newer outcome.
+	SaveRestoreSwitchVerificationReceipt(ctx context.Context, db DBTX, arg SaveRestoreSwitchVerificationReceiptParams) (bool, error)
 	// Saves the config proof a publication commits with. A wake's bookkeeping
 	// rides in the same statement, so it costs no round trip: the transition
 	// event and the instance_changed notification (pg_notify delivers at
@@ -9822,6 +10481,8 @@ type Querier interface {
 	// A password change also ends the account's legacy MFA-disable email
 	// requests, which carry no revision (bug hunt 2026-10-28 H98).
 	SetAccountPassword(ctx context.Context, db DBTX, arg SetAccountPasswordParams) (int64, error)
+	// Turns a cohort's membership events on or off (ADR-20261218100941 §2).
+	SetAnalyticsCohortEvents(ctx context.Context, db DBTX, arg SetAnalyticsCohortEventsParams) (AnalyticsCohort, error)
 	// Turning request events on starts the fold cursor now: no backfill.
 	SetAnalyticsRequestEvents(ctx context.Context, db DBTX, arg SetAnalyticsRequestEventsParams) (AnalyticsEnvironmentSetting, error)
 	SetAppManifest(ctx context.Context, db DBTX, arg SetAppManifestParams) error
@@ -9894,6 +10555,9 @@ type Querier interface {
 	SetFlagExperimentLatencyThreshold(ctx context.Context, db DBTX, arg SetFlagExperimentLatencyThresholdParams) error
 	// The arrays are parallel.
 	SetFlagExperimentPreValues(ctx context.Context, db DBTX, arg SetFlagExperimentPreValuesParams) (int64, error)
+	// Advances the fold cursor only from the value the fold started at, so two
+	// reconcilers never fold one window twice.
+	SetFlagExperimentSpendThrough(ctx context.Context, db DBTX, arg SetFlagExperimentSpendThroughParams) (int64, error)
 	SetFlagExperimentValueThrough(ctx context.Context, db DBTX, arg SetFlagExperimentValueThroughParams) error
 	SetFunctionMigrationCapturePermission(ctx context.Context, db DBTX, arg SetFunctionMigrationCapturePermissionParams) (int64, error)
 	SetFunctionMigrationDestination(ctx context.Context, db DBTX, arg SetFunctionMigrationDestinationParams) (int64, error)
@@ -9919,7 +10583,7 @@ type Querier interface {
 	SetManagedPostgresPreviewOwner(ctx context.Context, db DBTX, arg SetManagedPostgresPreviewOwnerParams) (ManagedPostgresDatabase, error)
 	SetManagedPostgresRecoveryAlertPolicy(ctx context.Context, db DBTX, arg SetManagedPostgresRecoveryAlertPolicyParams) error
 	SetManagedPostgresRecoveryRegion(ctx context.Context, db DBTX, arg SetManagedPostgresRecoveryRegionParams) (int64, error)
-	SetManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg SetManagedPostgresRestoreDrillScheduleParams) (bool, error)
+	SetManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg SetManagedPostgresRestoreDrillScheduleParams) (string, error)
 	// Customer-chosen scale-to-zero suspend timeouts (gregale postgres
 	// suspend-timeout). No row is the platform default. apid checks the caller owns
 	// the database before writing.
@@ -9983,6 +10647,8 @@ type Querier interface {
 	// claimed_attempts settles: a row reclaimed after its lease ran out is not
 	// settled by the older claim.
 	SettleFlagNotification(ctx context.Context, db DBTX, arg SettleFlagNotificationParams) (int64, error)
+	// Attach the lines, record that none were archived, or schedule another read.
+	SettleIssueRuntimeLogEvidence(ctx context.Context, db DBTX, arg SettleIssueRuntimeLogEvidenceParams) (int64, error)
 	SettleManagedPostgresRecoveryAlertDelivery(ctx context.Context, db DBTX, arg SettleManagedPostgresRecoveryAlertDeliveryParams) error
 	SettleProjectBackupScheduleFirstRunNotification(ctx context.Context, db DBTX, arg SettleProjectBackupScheduleFirstRunNotificationParams) error
 	// Records a run's outcome and releases the lease. A definition changed
@@ -10020,12 +10686,19 @@ type Querier interface {
 	// the failure was recorded.
 	SnapshotsMissingFromOrigin(ctx context.Context, db DBTX, arg SnapshotsMissingFromOriginParams) ([]string, error)
 	SoftDeleteOrg(ctx context.Context, db DBTX, id pgtype.UUID) error
+	StageAgentWorkArtifact(ctx context.Context, db DBTX, arg StageAgentWorkArtifactParams) (pgtype.UUID, error)
 	StageDeploymentHTTPcrons(ctx context.Context, db DBTX, arg StageDeploymentHTTPcronsParams) (int64, error)
 	StageEnvironmentHTTPcrons(ctx context.Context, db DBTX, arg StageEnvironmentHTTPcronsParams) (int64, error)
+	// Ordinary pull retries already enter the dead-letter ledger. A terminal
+	// failed job must enter it before the native generation-fenced transition.
+	StageFailedAgentWork(ctx context.Context, db DBTX, arg StageFailedAgentWorkParams) (int64, error)
 	StageMigrationContract(ctx context.Context, db DBTX, arg StageMigrationContractParams) (int64, error)
 	StageProjectReleaseCommand(ctx context.Context, db DBTX, arg StageProjectReleaseCommandParams) error
 	StageProjectReleaseConfiguration(ctx context.Context, db DBTX, arg StageProjectReleaseConfigurationParams) error
 	StageReleaseEventRoutingFailureItem(ctx context.Context, db DBTX, arg StageReleaseEventRoutingFailureItemParams) (int64, error)
+	// ADR-20261215140800. The caller holds the native lease lock. Only a
+	// successful completion by this exact claim can expose a publication.
+	StagedAgentWorkArtifacts(ctx context.Context, db DBTX, arg StagedAgentWorkArtifactsParams) ([]StagedAgentWorkArtifactsRow, error)
 	StaleEdgeListenerNodes(ctx context.Context, db DBTX, staleAfter pgtype.Interval) ([]string, error)
 	StampComparisonCanaryAttempt(ctx context.Context, db DBTX, arg StampComparisonCanaryAttemptParams) error
 	StampConfigRestoreRuntimeChange(ctx context.Context, db DBTX, appID pgtype.UUID) error
@@ -10080,6 +10753,7 @@ type Querier interface {
 	StartReleaseEventRoutingRetryBatchDelivery(ctx context.Context, db DBTX, arg StartReleaseEventRoutingRetryBatchDeliveryParams) error
 	StartScenarioRecorder(ctx context.Context, db DBTX, arg StartScenarioRecorderParams) error
 	StaticEgressAddressNodeIDs(ctx context.Context, db DBTX, arg StaticEgressAddressNodeIDsParams) ([]string, error)
+	StopAgentPoolChecks(ctx context.Context, db DBTX, id pgtype.UUID) error
 	StopEnvironmentQualificationInstance(ctx context.Context, db DBTX, instanceID pgtype.UUID) (Instance, error)
 	StopFlagExperiment(ctx context.Context, db DBTX, arg StopFlagExperimentParams) (FlagExperiment, error)
 	StopManagedPostgresDrainInstance(ctx context.Context, db DBTX, arg StopManagedPostgresDrainInstanceParams) (int64, error)
@@ -10097,6 +10771,7 @@ type Querier interface {
 	StoredWorkflowLiveRunState(ctx context.Context, db DBTX, id pgtype.UUID) (StoredWorkflowLiveRunStateRow, error)
 	StoredWorkflowLiveStep(ctx context.Context, db DBTX, arg StoredWorkflowLiveStepParams) ([]StoredWorkflowLiveStepRow, error)
 	StoredWorkflowManifest(ctx context.Context, db DBTX, appID pgtype.UUID) (StoredWorkflowManifestRow, error)
+	SubmitFirstGitReview(ctx context.Context, db DBTX, arg SubmitFirstGitReviewParams) error
 	SubscribeAppWebhookToRolloutOutcomes(ctx context.Context, db DBTX, arg SubscribeAppWebhookToRolloutOutcomesParams) (string, error)
 	// ADR-20261022105723 (amended 2026-11-13): the account's pending queue,
 	// async and delayed-task payload bytes, one pool against
@@ -10139,6 +10814,12 @@ type Querier interface {
 	// consumer group redelivers under a new item identifier (ADR-1322).
 	SupersedeTriggerRecordItems(ctx context.Context, db DBTX, arg SupersedeTriggerRecordItemsParams) (int64, error)
 	SuppressMCPReminder(ctx context.Context, db DBTX, arg SuppressMCPReminderParams) error
+	// Keep authority for as long as a delivery worker can still see a callback.
+	// Protect a freshly delivered result through its 48-hour resolution window.
+	SweepAgentInboxCalls(ctx context.Context, db DBTX) error
+	SweepAgentInboxPayloads(ctx context.Context, db DBTX) error
+	SweepAgentQueueCalls(ctx context.Context, db DBTX, cutoff pgtype.Timestamptz) error
+	SweepAgentWorkerPools(ctx context.Context, db DBTX, cutoff pgtype.Timestamptz) error
 	SweepAppSecretVersions(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error)
 	SweepCountedMirrorResults(ctx context.Context, db DBTX, cutoff pgtype.Timestamptz) (int64, error)
 	// Deletes weekly digest keys queued before cutoff, at most max_rows: a past
@@ -10302,6 +10983,9 @@ type Querier interface {
 	// (ADR-20261018101500 amendment 2026-10-31). Reads
 	// invocations_queue_completed_payload_idx in completion order.
 	TrimCompletedQueuePayloads(ctx context.Context, db DBTX, arg TrimCompletedQueuePayloadsParams) (int64, error)
+	// Only unsubmitted reviews count toward the per-account cap: a review with a
+	// deployment behind it stays listed until it expires.
+	TrimFirstGitReviews(ctx context.Context, db DBTX, arg TrimFirstGitReviewsParams) error
 	// Keep only the newest max_active remembered browsers per account.
 	TrimMFATrustedBrowsers(ctx context.Context, db DBTX, arg TrimMFATrustedBrowsersParams) (int64, error)
 	TrimNativePostgresErrorEvents(ctx context.Context, db DBTX, arg TrimNativePostgresErrorEventsParams) error
@@ -10339,6 +11023,8 @@ type Querier interface {
 	UnpinManagedPostgresCutoverDatabases(ctx context.Context, db DBTX, id string) error
 	UpdateAccountPlan(ctx context.Context, db DBTX, arg UpdateAccountPlanParams) error
 	UpdateAccountStatus(ctx context.Context, db DBTX, arg UpdateAccountStatusParams) error
+	UpdateAgentPool(ctx context.Context, db DBTX, arg UpdateAgentPoolParams) (AgentWorkerPool, error)
+	UpdateAnalyticsDashboard(ctx context.Context, db DBTX, arg UpdateAnalyticsDashboardParams) (AnalyticsDashboard, error)
 	UpdateApp(ctx context.Context, db DBTX, arg UpdateAppParams) (UpdateAppRow, error)
 	UpdateApplicationStandardApprovedAssignment(ctx context.Context, db DBTX, arg UpdateApplicationStandardApprovedAssignmentParams) (int64, error)
 	UpdateBindingReleasePolicy(ctx context.Context, db DBTX, arg UpdateBindingReleasePolicyParams) ([]byte, error)
@@ -10365,6 +11051,7 @@ type Querier interface {
 	UpdateEventExecutionLineageCaseRetry(ctx context.Context, db DBTX, arg UpdateEventExecutionLineageCaseRetryParams) (EventExecutionLineageCase, error)
 	UpdateInstanceState(ctx context.Context, db DBTX, arg UpdateInstanceStateParams) error
 	UpdateInstanceStateIf(ctx context.Context, db DBTX, arg UpdateInstanceStateIfParams) (int64, error)
+	UpdateManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg UpdateManagedPostgresRestoreDrillScheduleParams) (ManagedPostgresRestoreDrillSchedule, error)
 	// Renames a channel or replaces its sealed destination (ADR-20261104142830).
 	// A new destination clears the last error, which was the old one's.
 	UpdateNotificationChannel(ctx context.Context, db DBTX, arg UpdateNotificationChannelParams) (NotificationChannel, error)
@@ -10444,12 +11131,21 @@ type Querier interface {
 	// own categories after it was minted.
 	UpsertAPIKeyApprovalCategories(ctx context.Context, db DBTX, arg UpsertAPIKeyApprovalCategoriesParams) error
 	UpsertAccountAgentApprovalDefault(ctx context.Context, db DBTX, arg UpsertAccountAgentApprovalDefaultParams) error
+	// §5: replaces a connection's caps; NULL keeps the plan default.
+	UpsertAgentConnectionLimits(ctx context.Context, db DBTX, arg UpsertAgentConnectionLimitsParams) error
+	// §4: pauses a connection, or extends its pause. notified_at survives a new
+	// pause, so the notification cooldown spans pauses; the query reports
+	// whether this pause should notify, and stamps it.
+	UpsertAgentConnectionPause(ctx context.Context, db DBTX, arg UpsertAgentConnectionPauseParams) (bool, error)
 	UpsertAgentKeyBudget(ctx context.Context, db DBTX, arg UpsertAgentKeyBudgetParams) error
+	// Summarizes one environment's raw events of one UTC day per event name.
+	UpsertAnalyticsDailyForDay(ctx context.Context, db DBTX, arg UpsertAnalyticsDailyForDayParams) error
 	// ADR-20261020085706: release approvals.
 	UpsertAppReleaseApprovalPolicy(ctx context.Context, db DBTX, arg UpsertAppReleaseApprovalPolicyParams) (AppReleaseApprovalPolicy, error)
 	// Hold the matching claim through the observation write, so a replacement
 	// cannot be installed between the ownership check and the upsert.
 	UpsertCustomDomainProbeObservation(ctx context.Context, db DBTX, arg UpsertCustomDomainProbeObservationParams) (int64, error)
+	UpsertCustomerMarginCheck(ctx context.Context, db DBTX, arg UpsertCustomerMarginCheckParams) error
 	UpsertCustomerOperationWorkflowState(ctx context.Context, db DBTX, arg UpsertCustomerOperationWorkflowStateParams) error
 	// Database VMs (ADR-1027). database_nodes is inventory; database_vms is
 	// written only by schedd's database scheduler (pkg/dbsched).
@@ -10500,6 +11196,9 @@ type Querier interface {
 	// under the rule's name, so purge does not depend on the ID.)
 	UpsertObjectDeriveRule(ctx context.Context, db DBTX, arg UpsertObjectDeriveRuleParams) error
 	UpsertOrgAgentPolicy(ctx context.Context, db DBTX, arg UpsertOrgAgentPolicyParams) (OrgAgentPolicy, error)
+	// Sets one customer's limits while the integration has fewer than the cap,
+	// or the customer already has a row. No row back means the cap is full.
+	UpsertOutboundAICustomerLimit(ctx context.Context, db DBTX, arg UpsertOutboundAICustomerLimitParams) (pgtype.Timestamptz, error)
 	// ADR-20261019120004 amendment 2: the Compose datastore services a project's
 	// last non-atomic deploy declared.
 	UpsertProjectComposeDatastores(ctx context.Context, db DBTX, arg UpsertProjectComposeDatastoresParams) (int64, error)
@@ -10557,6 +11256,7 @@ type Querier interface {
 	// Checks after all triggers and writes, so a slow statement cannot commit a
 	// checkpoint after its authoritative lease or positive evidence has expired.
 	VerifyAutomaticApplicationStandardObservation(ctx context.Context, db DBTX, arg VerifyAutomaticApplicationStandardObservationParams) (bool, error)
+	VerifyObjectMultipartRepairGuard(ctx context.Context, db DBTX, arg VerifyObjectMultipartRepairGuardParams) (int64, error)
 	VerifyProductStripeInvoiceSend(ctx context.Context, db DBTX, arg VerifyProductStripeInvoiceSendParams) (int64, error)
 	// Preserve an arrival in the wait-registration/park window without releasing
 	// coordinator custody. Legacy running runs retain their existing wake policy.

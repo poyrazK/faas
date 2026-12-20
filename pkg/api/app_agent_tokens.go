@@ -8,6 +8,12 @@ import (
 // App-agent tokens use the existing app-bound deploy-token principal. They
 // cannot acquire account administration or a global resource-management scope.
 func NormalizeAppAgentScopes(requested []string) ([]string, error) {
+	if slices.Contains(requested, ScopeLogsRead) {
+		if !IsAppLogsOnlyScope(requested) {
+			return nil, fmt.Errorf("%s must be the only app token scope", ScopeLogsRead)
+		}
+		return []string{ScopeLogsRead}, nil
+	}
 	if len(requested) == 0 {
 		requested = []string{ScopeAgent, ScopeAppsRead, ScopeDeployWrite}
 	}
@@ -30,7 +36,16 @@ func NormalizeAppAgentScopes(requested []string) ([]string, error) {
 	return scopes, ValidateDeployTokenScopes(scopes)
 }
 
+// IsAppLogsOnlyScope reports whether a credential has exactly the dedicated
+// runtime logs permission, not a combination with metadata or writes.
+func IsAppLogsOnlyScope(scopes []string) bool {
+	return len(scopes) == 1 && scopes[0] == ScopeLogsRead
+}
+
 func ValidateDeployTokenScopes(scopes []string) error {
+	if IsAppLogsOnlyScope(scopes) {
+		return nil
+	}
 	agent := slices.Contains(scopes, ScopeAgent)
 	for _, scope := range scopes {
 		if scope == ScopeDeployWrite {

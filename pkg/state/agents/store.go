@@ -20,11 +20,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agentpayload"
+	"github.com/onebox-faas/faas/pkg/agentsearch"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
 var (
+	// ErrSearchIntegration deliberately does not distinguish other accounts from missing integrations.
+	ErrSearchIntegration = errors.New("agents: invalid web search integration")
 	// ErrNotFound means the account has no such agent, version or run.
 	ErrNotFound = errors.New("agents: not found")
 	// ErrTenantNotFound means the account has no such platform tenant.
@@ -258,17 +262,36 @@ type WorkflowLink struct {
 
 // RunFilter narrows a run listing. Before pages backwards from a run.
 type RunFilter struct {
-	Agent    string
-	State    string
-	TenantID string
-	Before   *Run
-	Limit    int
+	AwaitingApproval bool
+	Agent            string
+	State            string
+	TenantID         string
+	Before           *Run
+	Limit            int
 }
 
 // Store reads and writes agents, agent_versions and agent_runs.
 type Store struct {
-	pool *pgxpool.Pool
-	q    *sqlc.Queries
+	payloads agentpayload.Keys
+	pool     *pgxpool.Pool
+	q        *sqlc.Queries
+	// ephemeralDetach: see WithSandboxEphemeralDetach.
+	ephemeralDetach bool
+}
+
+// WithAgentPayloadKeys configures hosted tool payload encryption at startup.
+func (s *Store) WithAgentPayloadKeys(keys agentpayload.Keys) *Store {
+	s.payloads = keys
+	return s
+}
+
+// WithSandboxEphemeralDetach lets an ephemeral session without a task wait
+// for a reattach after its replica's stream ends, as a persistent one does
+// (ADR-20261122132055 amendment "adoption across a vmmd restart", step 3;
+// FAAS_SANDBOX_EPHEMERAL_DETACH). Startup only.
+func (s *Store) WithSandboxEphemeralDetach(on bool) *Store {
+	s.ephemeralDetach = on
+	return s
 }
 
 // New returns a store over pool.
@@ -326,6 +349,11 @@ func (s *Store) addVersion(ctx context.Context, tx pgx.Tx, accountID string, age
 	models, err := json.Marshal(nonNilModels(spec.Harness.Models))
 	if err != nil {
 		return Agent{}, Version{}, fmt.Errorf("encode harness models: %w", err)
+	}
+	if spec.CapabilityPolicy.Lists(api.AgentCapabilityWebSearch) {
+		if err := s.checkSearch(ctx, tx, accountID, spec.CapabilityPolicy.Web); err != nil {
+			return Agent{}, Version{}, err
+		}
 	}
 	if err := s.checkIntegrations(ctx, tx, accountID, spec.Integrations); err != nil {
 		return Agent{}, Version{}, err
@@ -385,6 +413,26 @@ func (s *Store) resolveDeliveryBuckets(ctx context.Context, tx pgx.Tx, accountID
 			return fmt.Errorf("resolve delivery bucket: %w", err)
 		}
 		deliveries[i].App = app
+	}
+	return nil
+}
+
+func (s *Store) checkSearch(ctx context.Context, tx pgx.Tx, accountID string, raw json.RawMessage) error {
+	p, err := agentsearch.Parse(raw)
+	if err != nil {
+		return ErrSearchIntegration
+	}
+	for _, b := range p.Bindings() {
+		row, err := s.q.AgentSearchIntegration(ctx, tx, sqlc.AgentSearchIntegrationParams{ID: b.IntegrationID, AccountID: accountID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrSearchIntegration
+		}
+		if err != nil {
+			return fmt.Errorf("read search integration: %w", err)
+		}
+		if !b.Match(row.Name, row.Origin, row.AllowedMethods, row.AllowedPathPrefixes) || row.CredentialUpdatedAt.Valid == b.Anonymous {
+			return ErrSearchIntegration
+		}
 	}
 	return nil
 }
@@ -663,7 +711,8 @@ func (s *Store) Run(ctx context.Context, accountID, id string) (Run, error) {
 
 // Runs lists runs newest first.
 func (s *Store) Runs(ctx context.Context, accountID string, f RunFilter) ([]Run, error) {
-	params := sqlc.ListAgentRunsParams{AccountID: accountID, State: optText(f.State), TenantID: optText(f.TenantID), MaxRows: int32(f.Limit)}
+	params := sqlc.ListAgentRunsParams{AccountID: accountID, State: optText(f.State), TenantID: optText(f.TenantID),
+		AwaitingApproval: f.AwaitingApproval, MaxRows: int32(f.Limit)}
 	if f.Agent != "" {
 		agent, err := s.activeAgent(ctx, s.pool, accountID, f.Agent)
 		if errors.Is(err, ErrNotFound) {

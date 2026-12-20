@@ -112,6 +112,20 @@ func bindingUnauthorized(detail string) *api.Problem {
 		"a live gregale:bindings workload token from a production instance is required: "+detail)
 }
 
+// workloadStoreFailed reports a store read that failed, as opposed to one
+// that found nothing: the caller is not refused for an outage
+// (ADR-20261210085843 amendment 1).
+func workloadStoreFailed(err error) bool {
+	return err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict)
+}
+
+// workloadCallerUnavailable answers a caller check the store could not
+// complete; guest-init holds it a few seconds.
+func workloadCallerUnavailable() *api.Problem {
+	return api.NewProblem(http.StatusServiceUnavailable, "workload_caller_unavailable", "Workload caller check unavailable",
+		"could not verify the workload token's instance; retry shortly")
+}
+
 // bindingCallerRefused answers a correctly signed token whose caller may not
 // use bindings (a stage instance, a stopped one, a deleted app). It is 403,
 // not 401: these callers retry on every SDK credential refresh, and a 401
@@ -214,31 +228,49 @@ func stageBindingRefused() *api.Problem {
 // instance runs, which the token's environment claim must name: keyless
 // bucket bindings (ADR-20261208152756) issue in that environment only.
 func (s *server) verifyWorkloadCaller(r *http.Request) (state.App, string, state.Account, string, *api.Problem) {
+	return s.verifyWorkloadToken(r, workloadidentity.BindingsAudience, bindingUnauthorized, bindingCallerRefused)
+}
+
+// verifyWorkloadToken verifies a workload token for audience from a live
+// instance in any environment; unauthorized and refused word its refusals.
+func (s *server) verifyWorkloadToken(r *http.Request, audience string, unauthorized, refused func(string) *api.Problem) (state.App, string, state.Account, string, *api.Problem) {
 	verifier := s.workloadTrust()
 	if verifier == nil {
 		return state.App{}, "", state.Account{}, "", bindingRoutesDisabled()
 	}
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	claims, err := verifier.Verify(token, workloadidentity.BindingsAudience, time.Now())
+	claims, err := verifier.Verify(token, audience, time.Now())
 	if err != nil {
-		return state.App{}, "", state.Account{}, "", bindingUnauthorized("the token is invalid or expired")
+		return state.App{}, "", state.Account{}, "", unauthorized("the token is invalid or expired")
 	}
 	ctx := r.Context()
 	caller, err := s.store.AppByID(ctx, claims.AppID)
+	if workloadStoreFailed(err) {
+		return state.App{}, "", state.Account{}, "", workloadCallerUnavailable()
+	}
 	if err != nil || caller.AccountID != claims.AccountID || caller.Status == state.AppDeleted {
-		return state.App{}, "", state.Account{}, "", bindingCallerRefused("the token's app does not exist")
+		return state.App{}, "", state.Account{}, "", refused("the token's app does not exist")
 	}
 	instance, err := s.store.InstanceByID(ctx, claims.InstanceID)
+	if workloadStoreFailed(err) {
+		return state.App{}, "", state.Account{}, "", workloadCallerUnavailable()
+	}
 	if err != nil || instance.AppID != caller.ID || !state.State(instance.State).CountsForConcurrency() {
-		return state.App{}, "", state.Account{}, "", bindingCallerRefused("the token's instance is not live")
+		return state.App{}, "", state.Account{}, "", refused("the token's instance is not live")
 	}
 	deployment, err := s.store.DeploymentByID(ctx, instance.DeploymentID)
+	if workloadStoreFailed(err) {
+		return state.App{}, "", state.Account{}, "", workloadCallerUnavailable()
+	}
 	if err != nil || deployment.AppID != caller.ID || !object.SameDeploymentScope(deployment.Scope, claims.Environment) {
-		return state.App{}, "", state.Account{}, "", bindingCallerRefused("the token's environment does not match its instance's deployment")
+		return state.App{}, "", state.Account{}, "", refused("the token's environment does not match its instance's deployment")
 	}
 	callerAcct, err := state.AppResourceAccount(ctx, s.store, caller)
+	if workloadStoreFailed(err) {
+		return state.App{}, "", state.Account{}, "", workloadCallerUnavailable()
+	}
 	if err != nil || !callerAcct.Active() {
-		return state.App{}, "", state.Account{}, "", bindingCallerRefused("the caller's account is not active")
+		return state.App{}, "", state.Account{}, "", refused("the caller's account is not active")
 	}
 	return caller, instance.ID, callerAcct, deployment.Scope, nil
 }

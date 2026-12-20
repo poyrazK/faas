@@ -18,6 +18,9 @@ import (
 // (ADR-20261030133644) to apid's key revocation and audit.
 func (s *server) agentConnectionDeps() agentconnections.Deps {
 	d := s.agentConnectionBaseDeps()
+	if s.agentGuard != nil {
+		d.ForgetGuard = s.agentGuard.Forget
+	}
 	if s.agentUndo != nil {
 		d.Undo = s.agentUndo
 	}

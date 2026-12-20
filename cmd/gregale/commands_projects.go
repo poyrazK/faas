@@ -21,7 +21,7 @@ import (
 
 func cmdProjects(args []string) int {
 	if len(args) == 0 {
-		PrintUsage(os.Stderr, "usage: gregale projects <list|info|update|environments|rm|rollback|preview-secrets|import|export|move>", "projects")
+		PrintUsage(os.Stderr, "usage: gregale projects <list|info|update|environments|rm|rollback|preview-secrets|import|export|move|add-app>", "projects")
 		return 1
 	}
 	switch args[0] {
@@ -47,6 +47,8 @@ func cmdProjects(args []string) int {
 		return cmdProjectsExport(args[1:])
 	case "move":
 		return cmdProjectsMove(args[1:])
+	case "add-app":
+		return cmdProjectsAddApp(args[1:])
 	case subHealth, "wake", subRestart:
 		// `project health|wake|restart <project>` is `app <verb> --project`.
 		if len(args) < 2 || strings.HasPrefix(args[1], "-") {
@@ -70,7 +72,7 @@ func cmdProjectsEnvironments(args []string) int {
 		PrintUsage(os.Stderr, "usage: gregale projects environments <list|create|delete|protect|unprotect|change|backup-policy|backup-check|backup-alerts|backup-coverage|backup-refresh|inspect|release-sets|releases|qualify|preflight|history|config|secrets|routes|policies|queues|diff|preview|writer-evidence|promote|status|rollback|abort|recover|recover-migration>", "projects environments")
 		return 1
 	}
-	// Environment branches are dark (envbranch.go); hidden, the verb is unknown.
+	// FAAS_ENVIRONMENT_BRANCHES_ENABLED=0 hides branches (envbranch.go); hidden, the verb is unknown.
 	if args[0] == "branch" && environmentBranchCLI() {
 		return cmdProjectsEnvironmentBranch(args[1:])
 	}
@@ -1297,23 +1299,64 @@ func cmdProjectsEnvironmentDelete(args []string) int {
 }
 
 func cmdProjectsEnvironmentProtection(args []string, protected bool) int {
-	if len(args) != 2 || !api.ValidProjectSlug(args[0]) || !api.ValidProjectEnvironmentSlug(args[1]) {
-		verb := "unprotect"
-		if protected {
-			verb = "protect"
-		}
-		PrintUsage(os.Stderr, "usage: gregale projects environments "+verb+" <project-slug> <environment-slug>", "projects environments")
+	verb, usage := "unprotect", "usage: gregale environment unprotect <project-slug> <environment-slug>"
+	if protected {
+		verb, usage = "protect", "usage: gregale environment protect <project-slug> <environment-slug> [--expires-in D] [--notify CHANNEL,...]"
+	}
+	flags, positional := splitArgsForFlags(args)
+	fs := newFlagSet("projects-environments-"+verb, flag.ContinueOnError)
+	req := api.UpdateProjectEnvironmentRequest{Protected: &protected}
+	if protected {
+		fs.Func("expires-in", "how long a held change waits for a decision, 1h to 336h; default restores 72h", func(v string) error {
+			minutes, err := parseChangeExpiry(v)
+			req.ChangeExpiryMinutes = &minutes
+			return err
+		})
+		fs.Func("notify", "Slack or email channels told when a change is held, decided or expires; \"\" tells none", func(v string) error {
+			channels := splitCommaList(v)
+			req.NotifyChannels = &channels
+			return nil
+		})
+	}
+	if err := fs.Parse(flags); err != nil || len(positional) != 2 || !api.ValidProjectSlug(positional[0]) || !api.ValidProjectEnvironmentSlug(positional[1]) {
+		PrintUsage(os.Stderr, usage, "projects environments")
 		return 1
+	}
+	if err := req.ValidateChangePolicy(); err != nil {
+		return printErr("Invalid flags", err)
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	environment, err := client.UpdateProjectEnvironment(context.Background(), args[0], args[1], api.UpdateProjectEnvironmentRequest{Protected: &protected})
+	environment, err := client.UpdateProjectEnvironment(context.Background(), positional[0], positional[1], req)
 	if err != nil {
 		return printErr("Could not update environment protection", err)
 	}
 	return renderProjectEnvironment(environment)
+}
+
+// parseChangeExpiry reads --expires-in as whole minutes; "default" is 0.
+func parseChangeExpiry(v string) (int, error) {
+	if strings.TrimSpace(v) == "default" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d%time.Minute != 0 {
+		return 0, fmt.Errorf("--expires-in takes a duration in whole minutes, such as 6h or 90m, or \"default\"")
+	}
+	return int(d / time.Minute), nil
+}
+
+// splitCommaList splits a comma list, dropping blanks.
+func splitCommaList(v string) []string {
+	out := []string{}
+	for _, part := range strings.Split(v, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func renderProjectEnvironment(environment api.ProjectEnvironmentResponse) int {
@@ -1321,6 +1364,12 @@ func renderProjectEnvironment(environment api.ProjectEnvironmentResponse) int {
 		return jsonOut(writeJSON(environment))
 	}
 	_, _ = fmt.Fprintf(osStdout, "%s\n  protected: %t\n  updated: %s\n", environment.Slug, environment.Protected, environment.UpdatedAt)
+	if environment.ChangeExpiryMinutes > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  held changes expire after: %s\n", time.Duration(environment.ChangeExpiryMinutes)*time.Minute)
+	}
+	if len(environment.NotifyChannels) > 0 {
+		_, _ = fmt.Fprintf(osStdout, "  notify: %s\n", strings.Join(environment.NotifyChannels, ", "))
+	}
 	if environment.Clone != nil {
 		_, _ = fmt.Fprintf(osStdout, "  cloned from: %s\n  copied: config=%t variables=%d secrets=%d secret references=%d workloads=%d bindings=%d routes=%d policies=%d\n  shared: %s\n",
 			environment.ClonedFrom, environment.Clone.ConfigurationCopied, environment.Clone.VariablesCopied,

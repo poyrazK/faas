@@ -4,6 +4,7 @@
 package apidserver_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -126,15 +127,15 @@ func TestPGDatalessFullCloneAdmitsCopiesAndPublishes(t *testing.T) {
 	}
 
 	current := d.step(op.OperationID)
-	if current.Status != state.CloneOperationCopying {
-		t.Fatalf("capture and copy: %+v", current)
-	}
+	// Preparation makes each copied workload live dark itself; nothing waits
+	// on a snapshot prime (ADR-590 amendment 2026-12-09).
 	for _, view := range d.targets(op.OperationID) {
 		if view.TargetDeploymentID == "" {
 			t.Fatalf("workload %s has no target deployment", view.WorkloadSlug)
 		}
-		if err := store.MarkDeploymentLiveDark(ctx, view.TargetDeploymentID); err != nil {
-			t.Fatal(err)
+		target, err := store.DeploymentByID(ctx, view.TargetDeploymentID)
+		if err != nil || target.Status != state.DeployLive || target.TrafficPercent != 0 || !target.TrafficPercentExplicit {
+			t.Fatalf("workload %s is not live dark: %+v, %v", view.WorkloadSlug, target, err)
 		}
 	}
 	for range 3 {
@@ -195,17 +196,33 @@ func TestPGDatalessFullCloneRefusesUncopyableSource(t *testing.T) {
 
 // A target deployment that fails ends the clone: its deployments are
 // cancelled, the target environment is removed and the slug is free again.
+// The stage's activation is refused first, so its target stays pending.
 func TestPGDatalessFullCloneCompensatesFailedTarget(t *testing.T) {
 	d := newFullCloneFixture(t, false)
 	ctx := t.Context()
 	store := *d.f.Store()
+	d.refuseStageActivation()
 	d.open(runtimeconfig.KeyFullEnvironmentClones, fullCloneAdmissionKey)
 	op := d.admitted("stage", "failing")
 	if current := d.step(op.OperationID); current.Status != state.CloneOperationCopying {
 		t.Fatalf("capture and copy: %+v", current)
 	}
-	views := d.targets(op.OperationID)
-	if err := store.UpdateDeploymentStatus(ctx, views[0].TargetDeploymentID, state.DeployFailed, "prime failed"); err != nil {
+	// The refused activation stops the pass at the first workload, which keeps
+	// its attached, still-pending target.
+	var attached string
+	for _, view := range d.targets(op.OperationID) {
+		if view.TargetDeploymentID == "" {
+			continue
+		}
+		if target, err := store.DeploymentByID(ctx, view.TargetDeploymentID); err != nil || target.Status != state.DeployPending {
+			t.Fatalf("refused activation changed the target: %+v, %v", target, err)
+		}
+		attached = view.TargetDeploymentID
+	}
+	if attached == "" {
+		t.Fatal("no target deployment was attached")
+	}
+	if err := store.UpdateDeploymentStatus(ctx, attached, state.DeployFailed, "target failed"); err != nil {
 		t.Fatal(err)
 	}
 	current := d.step(op.OperationID)
@@ -218,7 +235,13 @@ func TestPGDatalessFullCloneCompensatesFailedTarget(t *testing.T) {
 	if _, err := store.ProjectEnvironmentBySlug(ctx, d.acct.ID, d.project.ID, "stage"); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("the failed target environment remains: %v", err)
 	}
-	for _, view := range views {
+	if target, err := store.DeploymentByID(ctx, attached); err != nil || target.Status != state.DeployFailed && target.Status != state.DeployCancelled {
+		t.Fatalf("failed target deployment still runnable: %+v, %v", target, err)
+	}
+	for _, view := range d.targets(op.OperationID) {
+		if view.TargetDeploymentID == "" {
+			continue
+		}
 		target, err := store.DeploymentByID(ctx, view.TargetDeploymentID)
 		if err != nil || (target.Status != state.DeployFailed && target.Status != state.DeployCancelled) {
 			t.Fatalf("target deployment still runnable: %+v, %v", target, err)
@@ -227,4 +250,63 @@ func TestPGDatalessFullCloneCompensatesFailedTarget(t *testing.T) {
 	if again := d.admitted("stage", "retry"); again.OperationID == op.OperationID {
 		t.Fatal("a retry replayed the compensated clone")
 	}
+}
+
+// Most apps never opt into revision pins. Their clone still publishes: the
+// stage's first release is recorded unpinned (ADR-590 amendment 2026-12-14).
+func TestPGDatalessFullClonePublishesWithoutRevisionPins(t *testing.T) {
+	d := newFullCloneFixture(t, false)
+	ctx := t.Context()
+	store := *d.f.Store()
+	if _, err := (*d.f.Pool()).Exec(ctx, `update apps set manifest = manifest - 'revision_pin_ttl_seconds' where project_id = $1`, d.project.ID); err != nil {
+		t.Fatal(err)
+	}
+	d.open(runtimeconfig.KeyFullEnvironmentClones, fullCloneAdmissionKey)
+	op := d.admitted("stage", "unpinned")
+	current := d.step(op.OperationID)
+	for range 3 {
+		if current.Status == state.CloneOperationReady {
+			break
+		}
+		current = d.step(op.OperationID)
+	}
+	if current.Status != state.CloneOperationReady || current.TargetReleaseSetID == "" || current.ErrorCode != "" {
+		t.Fatalf("an unpinned clone must publish: %+v", current)
+	}
+	var ttl int
+	if err := (*d.f.Pool()).QueryRow(ctx, `select ttl_seconds from project_release_sets where id = $1`, current.TargetReleaseSetID).Scan(&ttl); err != nil {
+		t.Fatal(err)
+	}
+	if ttl != state.UnpinnedCloneReleaseTTLSeconds {
+		t.Fatalf("unpinned clone release ttl = %d, want %d", ttl, state.UnpinnedCloneReleaseTTLSeconds)
+	}
+	if _, err := store.ProjectEnvironmentBySlug(ctx, d.acct.ID, d.project.ID, "stage"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// refuseStageActivation keeps the stage's target deployments pending: copied
+// workloads go live dark in the pass that prepares them (ADR-590 amendment
+// 2026-12-09), so a test that fails a target must stop that activation.
+func (d fullCloneFixture) refuseStageActivation() {
+	d.t.Helper()
+	ctx := d.t.Context()
+	pool := *d.f.Pool()
+	t := d.t
+	if _, err := pool.Exec(ctx, `
+		CREATE FUNCTION clone_test_refuse_stage_activation() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.scope = 'stage' AND OLD.status = 'pending' AND NEW.status = 'live' THEN
+				RAISE EXCEPTION 'stage activation refused by test';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER clone_test_refuse_stage_activation BEFORE UPDATE OF status ON deployments
+			FOR EACH ROW EXECUTE FUNCTION clone_test_refuse_stage_activation();`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.WithoutCancel(ctx), `DROP TRIGGER IF EXISTS clone_test_refuse_stage_activation ON deployments;
+			DROP FUNCTION IF EXISTS clone_test_refuse_stage_activation();`)
+	})
 }

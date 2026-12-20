@@ -2719,6 +2719,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 							log.Info("schedd: workflow integration steps enabled", "minter", map[bool]string{true: "secretd", false: "local"}[mintViaSecretd])
 						}
 					}
+					// Pipeline handoffs use the agents store. apid owns job admission.
+					if os.Getenv("FAAS_SANDBOX_JOB_PIPELINES") == "1" {
+						orchestrator.WithSandboxJobs(agentstore.New(pool))
+					}
 					// ADR-20261027090010 §9: automation agent steps admit agent runs
 					// and wait for them; agentd runs them.
 					if os.Getenv("FAAS_SCHEDD_AGENT_STEPS") == "1" {
@@ -2808,7 +2812,14 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if err != nil {
 			return err
 		}
-		if err := startExecutionTemplates(ctx, log, store, templateReader, vmmRouter, executionNodeID, sched.ExecutionRuntimeArtifactsFunc(deps.executionArtifacts)); err != nil {
+		// ADR-171 amendment 1: with the release kernel digest set, standard
+		// runtimes resolve from the base producer catalog; per-runtime pins win.
+		artifactCatalog, err := newExecutionArtifactCatalog(store, fcVersion, os.Getenv, deps.executionArtifacts)
+		if err != nil {
+			return err
+		}
+		executionArtifacts := sched.ExecutionRuntimeArtifactsFunc(artifactCatalog.resolve)
+		if err := startExecutionTemplates(ctx, log, store, templateReader, vmmRouter, executionNodeID, executionArtifacts, ops); err != nil {
 			return err
 		}
 		catalogVerifier := sched.NewStorageRuntimeSnapshotVerifier(templateReader)
@@ -2816,7 +2827,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		resolver := sched.NewExecutionClaimResolver(
 			store,
 			catalog,
-			sched.ExecutionRuntimeArtifactsFunc(deps.executionArtifacts),
+			executionArtifacts,
 			executionNodeID,
 		)
 		decoder, ok := deps.executionPayloadDecoder.(sched.ExecutionPayloadDecoderV2)

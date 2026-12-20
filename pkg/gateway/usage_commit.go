@@ -20,6 +20,12 @@ import (
 // tenant surface or a JWT rule. Malformed context stamps are dropped.
 type usageAttribution struct {
 	ConsumerID, PlatformTenantID, PlatformTenantSurfaceID, PlatformTenantJWTAuthorizationRuleID string
+	// SubjectHash is the tenant's end user (hex SHA-256 of a verified sub),
+	// set only with a tenant (ADR-20261209093623).
+	SubjectHash string
+	// MemberID is the consumer's team member (ADR-20261209184216 §5), set
+	// only with a consumer.
+	MemberID string
 }
 
 // financial reports whether usage is billed to a customer.
@@ -44,6 +50,9 @@ func requestUsageAttribution(r *http.Request) usageAttribution {
 	// column rather than turning telemetry into a request failure.
 	if parsed, err := uuid.Parse(consumerID); err == nil {
 		a.ConsumerID = parsed.String()
+		if member, err := uuid.Parse(auth.ConsumerMemberID); err == nil && consumerID == auth.ConsumerID {
+			a.MemberID = member.String()
+		}
 	}
 	if parsed, err := uuid.Parse(auth.PlatformTenantID); err == nil &&
 		(a.ConsumerID != "" || auth.PlatformTenantSurfaceID != "" || auth.PlatformTenantJWTAuthorizationRuleID != "") {
@@ -55,6 +64,9 @@ func requestUsageAttribution(r *http.Request) usageAttribution {
 	if parsed, err := uuid.Parse(auth.PlatformTenantJWTAuthorizationRuleID); err == nil &&
 		a.ConsumerID == "" && a.PlatformTenantSurfaceID == "" && a.PlatformTenantID != "" {
 		a.PlatformTenantJWTAuthorizationRuleID = parsed.String()
+	}
+	if a.PlatformTenantID != "" && api.ValidSubjectHash(auth.SubjectHash) {
+		a.SubjectHash = auth.SubjectHash
 	}
 	return a
 }
@@ -94,7 +106,9 @@ func (h *Handler) usageEvent(r *http.Request, in usageEventInput) usageoutbox.Ev
 		PlatformTenantJWTAuthorizationRuleID: in.attr.PlatformTenantJWTAuthorizationRuleID,
 		WindowStart:                          in.at.UTC().Truncate(time.Minute),
 		RequestCount:                         1, ErrorCount: errorCount, BillableUnits: billableUnits,
+		SubjectHash: in.attr.SubjectHash, MemberID: in.attr.MemberID,
 	}
+	event.StatusOutcome, event.LatencyMS = callStatusOutcome(r, in.status, in.latencyMS)
 	// Consumers and tenant surfaces and JWT rules are billed subjects whose
 	// routes and resources rate cards can price (ADR-952, ADR-1308,
 	// ADR-1310).
@@ -105,6 +119,10 @@ func (h *Handler) usageEvent(r *http.Request, in usageEventInput) usageoutbox.Ev
 			if len(in.meterUnits) > 0 {
 				event.MeterUnits = in.meterUnits
 			}
+		} else if event.PlatformTenantID != "" {
+			// Not billed, but the customer's share of the app's cost still
+			// counts it (ADR-20261209093623 amendment 1).
+			event.UnbilledComputeMS = max(in.computeMS, 0)
 		}
 	}
 	if (h.requestAuditEnabled || h.apiDiscoveryEnabled) && api.RouteDiscoverableStatus(in.status) {

@@ -5,7 +5,8 @@ start with [Gregale Issues](issues.md).
 
 Gregale Issues groups related failures across deployments and connects ownership,
 resolution, release history, and retained request or worker evidence. It is a
-preview feature on Hobby, Pro, and Scale.
+beta feature on Hobby, Pro, and Scale; the Slack, GitHub and Linear
+integrations are a preview.
 For company-owned apps, Issue integrations use the company's current plan and
 status. Before a company adopts resource ownership, its apps use the creator's
 plan together with the company's status.
@@ -58,7 +59,7 @@ await issues.close();
 Python:
 
 ```python
-from faas_sdk.preview import IssueReporter
+from gregale.preview import IssueReporter
 
 issues = IssueReporter(api_url, "exports")  # token optional on Gregale
 try:
@@ -685,6 +686,41 @@ saved fingerprint under the saved grouping version. Unsupported versions or
 mismatches show an unavailable notice; expired occurrences have no explanation.
 This describes group identity, without establishing an incident's root cause.
 
+### Runtime failure occurrences
+
+Runtime failures arrive with `source_kind: "runtime"` and
+`grouping_strategy: "runtime-v1"` (grouping version 5). The `exception_type`
+is the failure kind, and it alone is the group identity within an app:
+
+| `exception_type` | Failure | `error_code` |
+|---|---|---|
+| `RuntimeOutOfMemory` | the workload cgroup killed the app; `message` names peak and plan MB | none |
+| `RuntimeBootFailed` | a release's VM failed to start | none |
+| `RuntimeLivenessFailed` | the health probe failed and the instance was restarted | probe reason, such as `liveness_timeout` |
+| `RuntimeRestartLoop` | three restarts in 300 s stopped the deployment | `liveness_exhausted` |
+
+`tags.instance_id` names the failed instance. The grouping explanation reports
+`strategy: "runtime-v1"` and `basis: "runtime-kind"`. Failed boots and
+liveness failures on a server that ran no other deployment within ten minutes
+are treated as platform faults and open nothing; `liveness_conn_err` never
+counts.
+
+In issue detail, each runtime occurrence that names an instance carries
+`events[].runtime_logs`:
+
+```json
+{"status": "attached", "lines": [
+  {"at": "2026-12-16T10:04:59.120Z", "stream": "stderr", "line": "FATAL: heap out of memory"}
+]}
+```
+
+`status` is `pending` until the instance's archive is read (from about six
+minutes after the failure), `attached` with up to 20 lines from the five
+minutes before the failure (oldest first, each redacted and capped at 1 KiB),
+or `none` when nothing was archived within 15 minutes. Restart-loop
+occurrences carry no lines. Lines expire with their occurrence and are never
+sent in webhooks, Slack, email or tracker tickets.
+
 ### Reversible manual grouping
 
 Open **Merge or split issue groups** in the dashboard to combine fingerprint
@@ -1299,6 +1335,10 @@ Preview is offline and emits the ordered routing policy plus original line numbe
 
 ## Slack alerts
 
+> **Preview.** The webhook bridge below works on every Issues plan. The Slack
+> workspace installation and native Slack alerts in the subsections that follow
+> are a preview (`issue-slack`) and appear only for accounts in it.
+
 The Node SDK exposes `issueSlackMessageFromWebhook` for signature verification,
 app/team/event filtering, and Slack plain-text alert formatting. The runnable
 [Issues Slack bridge](../examples/issues-slack/README.md) connects existing
@@ -1441,6 +1481,10 @@ native escalation and Slack handling actions are described below; workspace OAut
 
 ## GitHub and Linear tracker links
 
+> **Preview.** The GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
+
 Issue detail pages can link an existing GitHub or Linear issue, update its optional title, or remove the reference. Gregale stores the destination and actor history; it does not contact the provider, create a ticket, or synchronize status.
 
 ```sh
@@ -1456,6 +1500,10 @@ Only public `https://github.com/OWNER/REPO/issues/NUMBER` and `https://linear.ap
 A group can acquire 20 references directly. Merges preserve all existing references, even above that cap, and lists paginate at 50. Each reference retains `original_issue_id`: merged groups show their members' references, and splitting restores the original membership. Separately linked references to the same external issue remain independently removable after a merge. New links through an alias belong to its current canonical group. Tracker metadata is excluded from workload clones. Reads require app access; writes require deploy-write and session MFA, with CSRF protection on dashboard forms.
 
 ## Create a GitHub or Linear ticket
+
+> **Preview.** The GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
 
 The CLI can create a provider ticket and attach its canonical URL to a Gregale issue. This is an explicit operation using a credential environment variable on the machine running the CLI. It does not configure an organization OAuth connection or synchronize status. Use a GitHub token with Issues write permission for the selected repository, or a Linear personal API key with issue creation permission. The defaults are `GREGALE_GITHUB_TOKEN` and `GREGALE_LINEAR_TOKEN`; `--token-env NAME` selects a different variable without putting the credential on the command line.
 
@@ -1474,6 +1522,10 @@ If a timeout, server error or crash leaves creation uncertain, the CLI stops rat
 
 ## Synchronize tracker status
 
+> **Preview.** The GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
+
 Preview or apply lifecycle synchronization for one stored tracker reference:
 
 ```sh
@@ -1489,6 +1541,10 @@ Linear push requires `--linear-state WORKFLOW_STATE_UUID` when changing status. 
 The CLI finds the link through paginated issue-group references, checks exact provider identity, and rechecks group membership and both lifecycle snapshots before applying. JSON output includes the observed states, `desired_state`, `would_change`, `applied`, `needs_deployment` and `needs_linear_state`. Equal states are a no-op. After a timeout or uncertain update response, preview again before applying: a confirmed desired state needs no repeated action. Provider and Gregale reads and writes are separate operations, so concurrent changes can still race after the final check. This is explicit CLI sync; native organization connections, OAuth setup, provider callbacks and continuous reconciliation remain separate work.
 
 ## Use the native GitHub connection
+
+> **Preview.** The GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
 
 App owners can use the existing connected GitHub App installation for status synchronization without a local GitHub token:
 
@@ -1506,6 +1562,10 @@ Native mode cannot be combined with `--token-env`; `--linear-state` applies only
 
 ## Native GitHub ticket creation
 
+> **Preview.** The GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
+
 After connecting the app owner's GitHub installation and binding the app repository as described above, create a ticket using the server connection:
 
 ```sh
@@ -1522,9 +1582,13 @@ A `created` result means GitHub accepted the ticket but Gregale attachment needs
 
 After an app rename, new receipts continue to match the stable app ID. For an older receipt, provide `--original-app-slug OLD_SLUG` (or `original_app_slug` in the API) and preserve the original description. For a confirmed `created` receipt, manually attaching its exact ticket URL also reconciles it when the original connection is unavailable. Unconfirmed dispatches still require provider verification.
 
-The API is `POST /v1/apps/{slug}/issues/{issue_id}/native-tickets` with `request_id`, `repository`, `title`, optional `description`, `recovery_url` and `original_app_slug`. Go exposes `CreateNativeIssueTicket`, Node `AppsService.createNativeIssueTicket`, and Python `faas_sdk.api.apps.create_native_issue_ticket`. Native Linear ticket creation is described below; automatic GitHub push is described below.
+The API is `POST /v1/apps/{slug}/issues/{issue_id}/native-tickets` with `request_id`, `repository`, `title`, optional `description`, `recovery_url` and `original_app_slug`. Go exposes `CreateNativeIssueTicket`, Node `AppsService.createNativeIssueTicket`, and Python `gregale.api.apps.create_native_issue_ticket`. Native Linear ticket creation is described below; automatic GitHub push is described below.
 
 ## Automatic native GitHub lifecycle sync
+
+> **Preview.** The GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
 
 Enable automatic pushes for one stored GitHub reference after its lifecycle is aligned with Gregale:
 
@@ -1546,9 +1610,13 @@ Unexpected provider edits, a changed source group or connection, ignored/unsuppo
 
 Disabling remains available when repository access is revoked and invalidates the worker claim. A GitHub write already dispatched during disable cannot be recalled. The provider and Gregale do not share an atomic transaction, so a concurrent edit on either side can race an automatic push.
 
-The API is GET/PUT `/v1/apps/{slug}/issues/{issue_id}/tracker-links/{link_id}/auto-sync`. PUT always supplies `enabled` and `expected_revision`; enabling also supplies `expected_status` from the native status read and `expected_issue_state`. Go exposes `GetIssueTrackerAutoSync`/`UpdateIssueTrackerAutoSync`, Node uses `AppsService.getIssueTrackerAutoSync`/`updateIssueTrackerAutoSync`, and Python exposes the corresponding `faas_sdk.api.apps` operations. Native Linear lifecycle sync is described below; provider callbacks and automatic inbound resolution remain separate work.
+The API is GET/PUT `/v1/apps/{slug}/issues/{issue_id}/tracker-links/{link_id}/auto-sync`. PUT always supplies `enabled` and `expected_revision`; enabling also supplies `expected_status` from the native status read and `expected_issue_state`. Go exposes `GetIssueTrackerAutoSync`/`UpdateIssueTrackerAutoSync`, Node uses `AppsService.getIssueTrackerAutoSync`/`updateIssueTrackerAutoSync`, and Python exposes the corresponding `gregale.api.apps` operations. Native Linear lifecycle sync is described below; provider callbacks and automatic inbound resolution remain separate work.
 
 ## Connect a Linear team
+
+> **Preview.** The GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
 
 Store a verified Linear personal API key for the app owner:
 
@@ -1571,10 +1639,14 @@ GET/PUT `/v1/apps/{slug}/issue-tracker-linear-connection` exposes this owner-onl
 configuration. PUT supplies `connected` and `expected_revision`; connecting also
 requires `team_id` and `api_key`, while disconnect must omit both. Go exposes
 `GetIssueTrackerLinearConnection`/`UpdateIssueTrackerLinearConnection`, Node uses
-matching `AppsService` operations, and Python exposes matching `faas_sdk.api.apps`
+matching `AppsService` operations, and Python exposes matching `gregale.api.apps`
 operations. Native Linear creation and lifecycle sync are described below; OAuth remains separate work. Existing explicit CLI Linear operations still use a local key.
 
 ## Native Linear ticket creation
+
+> **Preview.** The GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
 
 After connecting the app's Linear team, create a ticket without a local provider key:
 
@@ -1609,10 +1681,14 @@ recalled by disconnect or a concurrent edit.
 POST `/v1/apps/{slug}/issues/{issue_id}/native-linear-tickets` accepts `request_id`,
 `team_id`, `title`, optional `description`, `recover`, `recovery_url` and `original_app_slug`. Go exposes
 `CreateNativeLinearIssueTicket`, Node uses `AppsService.createNativeLinearIssueTicket`,
-and Python exposes `faas_sdk.api.apps.create_native_linear_issue_ticket`. This uses
+and Python exposes `gregale.api.apps.create_native_linear_issue_ticket`. This uses
 the stored personal API key; Native Linear lifecycle sync is described below; OAuth remains separate work.
 
 ## Native Linear lifecycle sync
+
+> **Preview.** The GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
 
 Use the connected owner's Linear team for a stored Linear reference:
 
@@ -1649,12 +1725,16 @@ returns `NativeLinearIssueTrackerStatus`. POST supplies `desired_state`, `expect
 `expected_connection_revision`, `expected_group_fingerprint` and, when changing
 lifecycle, `linear_state_id`. Go exposes `GetNativeLinearIssueTrackerStatus` and
 `UpdateNativeLinearIssueTrackerStatus`; Node exposes matching `AppsService` methods,
-and Python exposes matching `faas_sdk.api.apps` operations. A provider write already
+and Python exposes matching `gregale.api.apps` operations. A provider write already
 dispatched cannot be recalled by disconnect or another edit; preview again after
 an unconfirmed outcome. OAuth and provider callbacks remain separate work. Automatic outbound Linear
 sync is described below.
 
 ## Automatic native Linear lifecycle sync
+
+> **Preview.** The GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
 
 Connect a Linear team and store a Linear reference first. Align the ticket with
 Gregale using explicit native sync, then select the open and completed workflows:
@@ -1700,6 +1780,10 @@ needs only `enabled: false` and the current `expected_revision`.
 
 ## Manage tracker sync in the dashboard
 
+> **Preview.** The GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
+
 Open an issue and use **Linked tracker issues** to inspect each stored automatic
 policy: enabled/disabled status, latest outcome, confirmed lifecycles, pending
 write, last check and next check. Viewing the page does not contact a provider.
@@ -1737,6 +1821,10 @@ and pagination cursors to 512 bytes. CLI sync and delegation still accept explic
 workflow UUIDs.
 
 ## Provider callbacks for prompt tracker refresh
+
+> **Preview.** The GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
 
 Callbacks advance an active policy's next check; the worker then reads the live
 provider. Manual ticket edits appear as conflicts and are not overwritten.

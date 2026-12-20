@@ -41,7 +41,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		CREATE TABLE orgs (id uuid PRIMARY KEY, plan text NOT NULL DEFAULT 'pro', personal_org boolean NOT NULL DEFAULT false,
 			personal_owner_account_id uuid, deleted_pending boolean NOT NULL DEFAULT false);
 		CREATE TABLE api_keys (id uuid PRIMARY KEY, account_id uuid NOT NULL, org_id uuid NOT NULL,
-			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz);
+			scopes text[] NOT NULL, status text NOT NULL DEFAULT 'active', expires_at timestamptz, label text);
 		CREATE TABLE runtime_config_entries (config_key text NOT NULL, scope text NOT NULL, scope_id text NOT NULL,
 			effective_value jsonb, PRIMARY KEY (config_key,scope,scope_id));
 		CREATE TABLE resource_namespaces (id uuid PRIMARY KEY);
@@ -57,14 +57,23 @@ func open(t *testing.T) *pgxpool.Pool {
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
-		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL);
-		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL);
-		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);
+		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, app_id uuid, resume_count integer NOT NULL DEFAULT 0, platform_tenant_id uuid, status text NOT NULL,
+			workflow_name text NOT NULL DEFAULT '', definition_snapshot jsonb NOT NULL DEFAULT '{}', finished_at timestamptz,
+			scheduled_for timestamptz NOT NULL DEFAULT now());
+		ALTER TABLE workflow_runs ADD COLUMN operation_id uuid, ADD COLUMN cancelled_at timestamptz, ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now(), ADD COLUMN last_error text;
+		CREATE TABLE workflow_steps (run_id uuid NOT NULL, step_name text NOT NULL, status text NOT NULL, input jsonb, output jsonb, error text,
+			started_at timestamptz, finished_at timestamptz, next_retry_at timestamptz);
+		CREATE TABLE workflow_event_receipts (run_id uuid, outbox_id bigint NOT NULL);
+		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL,
+			payload jsonb NOT NULL DEFAULT '{}', received_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY, account_id uuid, app_id uuid, enabled boolean DEFAULT true);
+		CREATE TABLE scenario_test_action_policies (app_id uuid);
+		CREATE TABLE events (actor text, kind text, subject uuid, data jsonb);
 		CREATE TABLE notification_channels (id uuid PRIMARY KEY, account_id uuid NOT NULL);
 		CREATE TABLE jobs (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, status text NOT NULL DEFAULT 'active',
 			image_ref text, image_storage_key text, image_materialization_status text NOT NULL DEFAULT 'pending', image_materialization_error text);
 		CREATE TABLE apps (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), account_id uuid NOT NULL, slug text NOT NULL,
-			status text NOT NULL DEFAULT 'active', org_id uuid, sandbox_template boolean NOT NULL DEFAULT false);
+			status text NOT NULL DEFAULT 'active', org_id uuid, preview_of_slug text, sandbox_template boolean NOT NULL DEFAULT false);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
 			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());`); err != nil {
@@ -103,7 +112,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261130084554300_sandbox_actions_api.sql", "20261130084554400_sandbox_actions_api_idx.sql",
 		"20261130084554500_sandbox_actions_api_validate.sql", "20261130084554600_sandbox_browser_profiles_validate.sql",
 		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261130084554800_sandbox_storage_hours_browser_profiles_validate.sql",
-		"20261201164451100_sandbox_browser_recordings.sql", "20261201164451200_sandbox_storage_hours_browser_recordings.sql",
+		"20261201164451100_sandbox_browser_recordings.sql", "20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql", "20261214180902100_sandbox_storage_billing_progress.sql",
 		"20261201164451300_sandbox_storage_hours_browser_recordings_validate.sql",
 		"20261202085353100_sandbox_sessions_desktop.sql",
 		"20261202085353200_sandbox_actions_desktop.sql", "20261202085353300_sandbox_actions_desktop_validate.sql",
@@ -136,7 +145,59 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261124075005 amendment 23: desktop_steps (kind CHECK v8).
 		"20261208100512100_sandbox_desktop_steps.sql", "20261208100512200_sandbox_desktop_steps_validate.sql",
 		// ADR-20261207161113 §1: docker on sandbox sessions.
-		"20261208163339100_sandbox_docker.sql"} {
+		"20261208163339100_sandbox_docker.sql",
+		// ADR-20261124075005 amendment 25: desktop_find_text (kind CHECK v9).
+		"20261209161822100_sandbox_desktop_find_text.sql", "20261209161822200_sandbox_desktop_find_text_validate.sql",
+		// ADR-20261208072512: pdf kind (kind CHECK v10) and kept PDFs.
+		"20261209180000100_sandbox_browser_pdf.sql", "20261209180000200_sandbox_browser_pdf_validate.sql",
+		// ADR-20261208174206: brokered credentials on sandbox sessions.
+		"20261209235620100_sandbox_credentials.sql", "20261209235620200_sandbox_credentials_validate.sql",
+		// ADR-20261122132055 memory delta amendment: capture delta bases.
+		"20261210095318100_sandbox_capture_delta_base.sql",
+		// ADR-20261209153953: creator key, budget charges.
+		"20261210135403100_sandbox_session_creator_key.sql", "20261210135403200_sandbox_session_creator_key_index.sql",
+		// ADR-20261209153953 amendment 1: close reasons.
+		"20261210204129100_sandbox_session_close_reason.sql", "20261210204129200_sandbox_session_close_reason_validate.sql",
+		// ADR-20261209094558 §1: checkpoints.
+		"20261211072955100_sandbox_checkpoints.sql", "20261211072955200_sandbox_checkpoints_validate.sql",
+		// ADR-20261209094558 §2: named volumes.
+		"20261211072955300_sandbox_named_volumes.sql",
+		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
+		"20261215075646100_sandbox_volume_resume_accept.sql",
+		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).
+		"20261210152323100_sandbox_desktop_choose_file.sql", "20261210152323200_sandbox_desktop_choose_file_validate.sql",
+		// ADR-20261210094342: live network revisions.
+		"20261211091145100_sandbox_network_revision.sql", "20261211091145200_sandbox_network_revision_validate.sql",
+		// ADR-20261210083758: extract kind and sandbox_extractions.
+		"20261211163609100_sandbox_browser_extract.sql", "20261211163609200_sandbox_browser_extract_validate.sql",
+		// Kind CHECK v12: both kinds the two v11 migrations added.
+		"20261211191342100_sandbox_actions_kind_v12.sql", "20261211191342200_sandbox_actions_kind_v12_validate.sql",
+		// ADR-20261124075005 amendment 27: desktop_request_help, desktop_type_secret (kind CHECK v13).
+		"20261211195818100_sandbox_desktop_help_type_secret.sql", "20261211195818200_sandbox_desktop_help_type_secret_validate.sql",
+		// ADR-20261211201414: drag and check (kind CHECK v14).
+		"20261213211424100_sandbox_browser_form_actions.sql", "20261213211424200_sandbox_browser_form_actions_validate.sql",
+		// ADR-20261214102716: browser request rules (kind CHECK v15).
+		"20261215162504100_sandbox_browser_request_rules.sql", "20261215162504200_sandbox_browser_request_rules_validate.sql",
+		// ADR-20261213183141: the run token creating a session.
+		"20261216064421100_agent_runaway_guardrails.sql",
+		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
+		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
+		// ADR-20261213134629 §7: whether a session VM has IPv6 egress.
+		"20261219140324100_sandbox_network_ipv6.sql",
+		"20261219195938010_sandbox_job_cache_entries.sql",
+		"20261219195938020_sandbox_job_definitions.sql",
+		"20261219195938030_sandbox_job_waiters.sql",
+		"20261219195938040_sandbox_workflow_stages.sql",
+		"20261219195938050_sandbox_pipeline_plans.sql",
+		"20261219195938060_sandbox_pipeline_attempts.sql",
+		"20261219195938070_sandbox_pipeline_reuse.sql",
+		"20261219195938080_sandbox_pipeline_dispatch.sql",
+		"20261219195938110_sandbox_pipeline_capacity.sql",
+		"20261219195938120_sandbox_pipeline_daily_usage.sql",
+		"20261219195938130_sandbox_cache_policies.sql",
+		"20261219195938140_sandbox_job_definition_drafts.sql",
+		"20261219195938150_sandbox_job_definition_protection.sql",
+		"20261219195938160_sandbox_job_definition_publications.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -175,7 +236,10 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261117084816832_sandbox_action_screenshots.sql",
 	"20261117164722100_sandbox_egress_policies.sql", "20261117164722200_sandbox_session_domains.sql",
 	"20261119101645200_sandbox_sessions_placed_node.sql", "20261119124526531_agent_capability_policy.sql",
-	"20261119171603970_agent_run_approvals.sql", "20261120021243382_agent_run_approval_deadline_credit.sql"}
+	"20261119171603970_agent_run_approvals.sql", "20261120021243382_agent_run_approval_deadline_credit.sql",
+	"20261217122042010_agent_event_subscriptions.sql", "20261217122042020_agent_platform_events.sql",
+	"20261217122042030_capture_agent_platform_events.sql", "20261217122042040_agent_handoffs.sql",
+	"20261217122042050_agent_human_inputs.sql", "20261217122042060_agent_resource_locks.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}

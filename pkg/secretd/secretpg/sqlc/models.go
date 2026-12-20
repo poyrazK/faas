@@ -183,6 +183,16 @@ type ProjectRegistryCredential struct {
 	PasswordEncrypted []byte
 }
 
+type SandboxCredentialSealAudit struct {
+	ID            int64
+	AccountID     pgtype.UUID
+	GroupID       pgtype.UUID
+	Key           string
+	CredentialSet pgtype.UUID
+	CreatedBy     string
+	SealedAt      pgtype.Timestamptz
+}
+
 type SandboxSession struct {
 	ID                      pgtype.UUID
 	AccountID               pgtype.UUID
@@ -219,6 +229,19 @@ type SecretGrant struct {
 	GrantedByNodeID pgtype.UUID
 	GrantedAt       pgtype.Timestamptz
 	ExpiresAt       pgtype.Timestamptz
+}
+
+type SecretGroup struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+}
+
+type SecretGroupValue struct {
+	GroupID    pgtype.UUID
+	AccountID  pgtype.UUID
+	Key        string
+	Ciphertext []byte
 }
 
 type SecretOpenAudit struct {

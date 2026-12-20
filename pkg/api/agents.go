@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -32,7 +33,7 @@ const (
 	CodeAgentRunNotFound = "agent_run_not_found"
 	CodeAgentRunFinished = "agent_run_finished"
 	// CodeAgentRunApprovalNotFound: the run has no such approval;
-	// CodeAgentRunApprovalClosed: it already has a decision or expired
+	// CodeAgentRunApprovalClosed: the tool request is no longer pending
 	// (ADR-20261027090016 amendment 2).
 	CodeAgentRunApprovalNotFound = "agent_run_approval_not_found"
 	CodeAgentRunApprovalClosed   = "agent_run_approval_closed"
@@ -46,6 +47,12 @@ const (
 	// CodeAgentCallbackRateLimited: a thread got more callbacks in a minute
 	// than AgentCallbacksPerMinutePerThread.
 	CodeAgentCallbackRateLimited = "agent_callback_rate_limited"
+	// CodeAgentWriteRateLimited: an agent connection wrote faster than its
+	// writes-per-minute (ADR-20261213183141 §3).
+	CodeAgentWriteRateLimited = "agent_write_rate_limited"
+	// CodeAgentPaused: the connection's failure breaker paused its writes
+	// (ADR-20261213183141 §4).
+	CodeAgentPaused = "agent_paused"
 	// CodeAgentIntegrationInvalid: a version names an integration that is
 	// not an enabled customer AI integration of the account for that provider.
 	CodeAgentIntegrationInvalid = "agent_integration_invalid"
@@ -187,6 +194,9 @@ const (
 // (ADR-20261027090018 tier 1).
 const AgentCapabilityWebFetch = "web_fetch"
 
+// AgentCapabilityWebSearch is opt-in on both apid and outboundd.
+const AgentCapabilityWebSearch = "web_search"
+
 // AgentCapabilityMCPPath is the capability gateway's MCP endpoint under
 // GREGALE_OUTBOUND_URL, and AgentCapabilityMCPURLEnv the variable that gives
 // a run its full URL when its version allows a tool.
@@ -201,7 +211,7 @@ const (
 var AgentCapabilityTools = []string{AgentCapabilityWebFetch}
 
 // AgentCapabilityPolicy is a version's capability policy (ADR-20261027090016
-// §3, amendment 1). Sensitive, TaintMode, Web and Data are refused until
+// §3, amendment 1). Sensitive, TaintMode and Data are refused until
 // their rollout steps ship, so a seller never believes a rule is enforced
 // that is not.
 type AgentCapabilityPolicy struct {
@@ -255,6 +265,7 @@ const (
 	AgentRunApprovalApproved = "approved"
 	AgentRunApprovalDenied   = "denied"
 	AgentRunApprovalExpired  = "expired"
+	AgentRunApprovalClosed   = "closed"
 
 	AgentRunApprovalDecisionApprove = "approve"
 	AgentRunApprovalDecisionDeny    = "deny"
@@ -440,6 +451,51 @@ func ErrAgentLimit(plan Plan, limit string, max, observed int) *Problem {
 		WithDocs(docsBase + "/plans")
 }
 
+// ErrAgentSandboxCap refuses a session past an agent connection's own cap,
+// or its keyless CI run's (ADR-20261213183141 §1, §2): a 429 that clears as
+// its sessions end.
+func ErrAgentSandboxCap(limit string, max, observed int) *Problem {
+	who := "This agent connection"
+	if limit == "KeylessRunSandboxes" {
+		who = "This keyless CI run"
+	}
+	return NewProblem(http.StatusTooManyRequests, CodeAgentLimit, "Agent sandbox limit reached",
+		fmt.Sprintf("%s may hold %d open sandboxes (%s); this request needs %d. Close one first, or a person raises the cap with gregale mcp connection limits.", who, max, limit, observed)).
+		WithLimit(int64(max), int64(observed)).
+		WithDocs(AgentGuardrailsDocsURL)
+}
+
+// ErrAgentWriteRateLimited refuses an agent connection's write beyond its
+// per-minute rate (ADR-20261213183141 §3).
+func ErrAgentWriteRateLimited(perMinute int, retryAfter time.Duration) *Problem {
+	secs := int64((retryAfter + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return NewProblem(http.StatusTooManyRequests, CodeAgentWriteRateLimited, "Agent write rate reached",
+		fmt.Sprintf("This agent connection may make %d writes a minute; retry after %d s. Reads are not limited. A person can raise the rate with gregale mcp connection limits.", perMinute, secs)).
+		WithLimit(int64(perMinute), int64(perMinute)+1).
+		WithHeader("Retry-After", strconv.FormatInt(secs, 10)).
+		WithDocs(AgentGuardrailsDocsURL)
+}
+
+// ErrAgentPaused refuses a write while the connection's failure breaker
+// holds it paused (ADR-20261213183141 §4).
+func ErrAgentPaused(failures int, until, now time.Time) *Problem {
+	secs := int64(until.Sub(now).Round(time.Second) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return NewProblem(http.StatusTooManyRequests, CodeAgentPaused, "Agent connection paused",
+		fmt.Sprintf("%d writes in a row failed, so this agent connection's writes are paused until %s. Reads still work: look at what failed (gregale mcp connection activity). A person can resume it with gregale mcp connection limits --resume.", failures, until.UTC().Format(time.RFC3339))).
+		WithLimit(int64(AgentFailureBreakerThreshold), int64(failures)).
+		WithHeader("Retry-After", strconv.FormatInt(secs, 10)).
+		WithDocs(AgentGuardrailsDocsURL)
+}
+
+// AgentGuardrailsDocsURL explains an agent connection's runaway guardrails.
+const AgentGuardrailsDocsURL = docsBase + "/agent-guardrails"
+
 // ErrAgentCallbackRateLimited refuses a callback beyond the thread's limit.
 func ErrAgentCallbackRateLimited(limit, observed int) *Problem {
 	return NewProblem(http.StatusTooManyRequests, CodeAgentCallbackRateLimited, "Callback rate limit reached",
@@ -451,6 +507,9 @@ func ErrAgentCallbackRateLimited(limit, observed int) *Problem {
 // AgentInboxChannel is the realtime channel of a stateless agent app's inbox
 // (ADR-20261030125501 §2). Its consumer group orders messages by thread_id.
 const AgentInboxChannel = "agent-inbox"
+
+// AgentSchedulePrefix names recurring inbox events from gregale_create_schedule.
+const AgentSchedulePrefix = "agent-sched-"
 
 // Agent callback message kinds (ADR-20261030125501 §3).
 const (

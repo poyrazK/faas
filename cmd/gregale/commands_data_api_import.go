@@ -6,7 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"regexp"
@@ -17,6 +17,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/dataimport"
+	"github.com/onebox-faas/faas/pkg/pgtunnel"
 )
 
 // `gregale data-api import NAME TABLE FILE` (ADR-20261208120000). The owner
@@ -226,7 +227,11 @@ func importDataAPIAsSubject(ctx context.Context, client *api.Client, opts dataAP
 }
 
 // openDataAPIMigrationConn connects to the API's database with the
-// migration binding, over an app-task tunnel like `postgres connect`.
+// migration binding over a migration tunnel (ADR-20261201151132 amendment
+// 1): a schema task whose VM holds the credential and authenticates for us,
+// so the credential never reaches this machine. Only release and schema
+// tasks receive migration credentials (ADR-1448), so reading the binding
+// from an ordinary task VM cannot work.
 func openDataAPIMigrationConn(ctx context.Context, client *api.Client, opts dataAPIImportOptions) (*pgx.Conn, func(), error) {
 	slug := opts.migrationApp
 	if slug == "" {
@@ -245,55 +250,51 @@ func openDataAPIMigrationConn(ctx context.Context, client *api.Client, opts data
 	if key == "" {
 		return nil, nil, fmt.Errorf("%s has no ready migration binding in scope %s; pass --migration-app with the app that runs your migrations, or import under RLS with --as", slug, opts.scope)
 	}
-	PrintProgress(osStderr, "Connecting with %s's %s binding", slug, key)
-	dsn, err := readAppTaskEnv(ctx, client, slug, key, opts.waitTimeout)
+	PrintProgress(osStderr, "Opening a migration tunnel with %s's %s binding", slug, key)
+	request := api.CreateAppTaskRequest{Command: api.AppTaskPgTunnelCommandFor(key), Interactive: true, TimeoutSeconds: api.PostgresMigrationTunnelMaxTimeoutSeconds}
+	session, closeSession, err := openAppTaskStreamSessionRequest(ctx, client, slug, request, opts.waitTimeout)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read the binding from %s: %w", slug, err)
+		return nil, nil, migrationTunnelError(err)
 	}
-	target, err := parsePostgresConnectTarget(dsn)
-	if err != nil {
-		return nil, nil, err
-	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, nil, err
-	}
-	session, closeSession, err := openAppTaskStreamSession(ctx, client, slug, []string{api.AppTaskPortForwardCommand, target.hostPort}, opts.waitTimeout)
-	if err != nil {
-		_ = ln.Close()
-		return nil, nil, fmt.Errorf("start the tunnel: %w", err)
-	}
-	forwardCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = forwardAppTaskSession(forwardCtx, ln, session, session.stdout, closeSession)
-	}()
+	tunnelCtx, cancel := context.WithCancel(ctx)
+	stopSession := context.AfterFunc(tunnelCtx, closeSession)
+	tunnel := pgtunnel.NewClient(tunnelCtx, session, session.stdout)
 	stopTunnel := func() {
 		cancel()
-		_ = ln.Close()
+		stopSession()
 		_ = session.CloseStdin()
 		closeSession()
-		<-done
+		_ = tunnel.Close()
 	}
-	// The tunnel ends at 127.0.0.1; TLS still verifies the binding's host.
-	cfg, err := pgx.ParseConfig(dsn)
+	// The tunnel authenticates upstream; this side's user, database and
+	// password are ignored, and TLS runs from the task VM to the database.
+	cfg, err := pgx.ParseConfig("postgres://gregale@pgtunnel/postgres?sslmode=disable")
 	if err != nil {
 		stopTunnel()
-		return nil, nil, errors.New("the binding is not a usable PostgreSQL URL")
+		return nil, nil, err
 	}
-	_, port := tunnelEndpoint(ln.Addr())
-	cfg.Host, cfg.Port, cfg.Fallbacks = "127.0.0.1", uint16(port), nil
+	cfg.DialFunc = tunnel.Dial
+	cfg.LookupFunc = func(context.Context, string) ([]string, error) { return []string{"127.0.0.1"}, nil }
 	cfg.RuntimeParams["application_name"] = "gregale-data-api-import"
 	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
 		stopTunnel()
-		return nil, nil, fmt.Errorf("connect through the tunnel: %w", err)
+		return nil, nil, fmt.Errorf("connect through the migration tunnel: %w", err)
 	}
 	return conn, func() {
 		_ = conn.Close(context.WithoutCancel(ctx))
 		stopTunnel()
 	}, nil
+}
+
+// migrationTunnelError explains a refused tunnel: a control plane without
+// migration tunnels for the account refuses the built-in as an invalid task.
+func migrationTunnelError(err error) error {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) && apiErr.Problem.Status == http.StatusBadRequest {
+		return fmt.Errorf("migration tunnels are not available to this account yet (%w); import under RLS with --as instead, or ask support to enable postgres_migration_tunnels", err)
+	}
+	return fmt.Errorf("start the migration tunnel: %w", err)
 }
 
 func printDataAPIImport(r dataAPIImportReceipt) int {

@@ -59,7 +59,10 @@ func desktopSteps(d *vmmdpb.RunSandboxDesktopAction) ([]desktopStep, string) {
 		if problem != "" {
 			return nil, fmt.Sprintf("step %d: %s", i+1, problem)
 		}
-		typed += utf8.RuneCountInString(st.GetText())
+		if st.GetKind() != "desktop_click" {
+			// A click's text is what it looks for (amendment 25).
+			typed += utf8.RuneCountInString(st.GetText())
+		}
 		move := desktopPointerMove(&vmmdpb.RunSandboxAction{Kind: st.GetKind(), Desktop: sd})
 		out = append(out, desktopStep{move: move, inner: inner})
 	}

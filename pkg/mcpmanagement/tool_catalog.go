@@ -3,7 +3,6 @@ package mcpmanagement
 import (
 	"context"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +40,9 @@ type queuedTool struct {
 type toolCatalog struct {
 	mu      sync.Mutex
 	pending []queuedTool
+	// Published definitions for connection-specific documentation. After
+	// startup, capability refreshes hold mu while registering tools.
+	references map[string]*mcp.Tool
 	// Above the limit, each session lists pinned tools, discovery, and its
 	// own search results. Keep the pinned set fixed across searches.
 	deferring bool
@@ -48,6 +50,9 @@ type toolCatalog struct {
 	pinned    map[string]bool
 	// findable are the registered unpinned tools a session lists once found.
 	findable map[string]queuedTool
+	// Keep ranking independent of the session's past discoveries. Hidden
+	// capabilities are filtered under mu at search time, including on refresh.
+	index []discoveryEntry
 	// found lists discoveries oldest first. The nil key is for this
 	// server's OAuth grant, whose HTTP requests use temporary SDK sessions.
 	found map[*mcp.ServerSession][]string
@@ -126,7 +131,21 @@ func (m *management) unavailableCapabilities(ctx context.Context) (map[string]bo
 			out[capability.Key] = true
 		}
 	}
+	// A sub-capability is off with its parent; an apid that predates the
+	// sub-capability does not list it at all.
+	for child, parent := range capabilityParent {
+		if out[parent] {
+			out[child] = true
+		}
+	}
 	return out, true
+}
+
+// capabilityParent names the parent of a capability tools are gated on,
+// where the parent gates them too (pkg/productcap's parent field).
+var capabilityParent = map[string]string{
+	"sandbox-checkpoints":   sandboxCapability,
+	"sandbox-named-volumes": sandboxCapability,
 }
 
 // publishCatalog registers the queued tools and, above the cap, lists only
@@ -140,6 +159,7 @@ func (m *management) publishCatalog(s *mcp.Server) {
 	c.mu.Lock()
 	pending := c.pending
 	c.pending = nil
+	c.references = make(map[string]*mcp.Tool, len(pending))
 	c.gated, c.hidden, c.found, c.refreshEvery = map[string]queuedTool{}, map[string]bool{}, map[*mcp.ServerSession][]string{}, capabilityRefresh
 	if m.opts.HideUnavailableCapabilities {
 		for _, t := range pending {
@@ -165,6 +185,10 @@ func (m *management) publishCatalog(s *mcp.Server) {
 	c.limit, c.findable = limit, map[string]queuedTool{}
 	if c.deferring {
 		c.pinned = pinnedCatalogTools(pending, limit)
+		c.index = make([]discoveryEntry, 0, len(pending))
+		for _, t := range pending {
+			c.index = append(c.index, indexTool(t))
+		}
 	}
 	for _, t := range pending {
 		if c.hidden[t.name] {
@@ -179,7 +203,8 @@ func (m *management) publishCatalog(s *mcp.Server) {
 		m.toolNames[findToolsName] = true
 		m.toolWrites[findToolsName] = false
 		destructive := false
-		mcp.AddTool(s, &mcp.Tool{Name: findToolsName, Title: toolTitle(findToolsName), Description: "Find tools available to this connection by task or name, for example release recovery, postgres schema, or budget. Refresh tools/list to see the matching schemas, then call the returned tools.", OutputSchema: registeredToolOutputSchema(findToolsName), Annotations: &mcp.ToolAnnotations{Title: toolTitle(findToolsName), ReadOnlyHint: true, DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: toolOpenWorld(findToolsName)}},
+		c.references[findToolsName] = &mcp.Tool{Name: findToolsName, Title: toolTitle(findToolsName), Description: "Find Gregale tools by task or exact name. Preview without changing tools. Refresh tools/list only when added is positive.", InputSchema: toolInputSchema[findToolsArgs](), OutputSchema: registeredToolOutputSchema(findToolsName), Annotations: &mcp.ToolAnnotations{Title: toolTitle(findToolsName), ReadOnlyHint: true, DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: toolOpenWorld(findToolsName)}}
+		mcp.AddTool(s, c.references[findToolsName],
 			toolHandler(m, findToolsName, true, func(ctx context.Context, a findToolsArgs) (any, error) { return m.findTools(ctx, s, a) }))
 	}
 	if c.deferring || len(c.gated) > 0 {
@@ -194,7 +219,7 @@ func pinnedCatalogTools(tools []queuedTool, limit int) map[string]bool {
 	reserved := min(maxFoundTools, max(1, limit/8))
 	budget := max(0, limit-discoverySlots-reserved)
 	priority := []string{
-		openReleaseTool, continueFirstDeployTool, "gregale_context",
+		openReleaseTool, continueFirstDeployTool, listFirstGitPreviewsTool, planFirstGitPreviewTool, continueFirstGitPreviewTool, firstGitProductionTrackingTool, "gregale_context",
 		previewReviewTool, getDeploymentRebuildTool, getReleaseBuildLogsTool,
 		previewInspectionTool, "gregale_verify_preview", "gregale_verify_application_response",
 		productionPromotionVerifyTool, incidentRepairStatusTool, "gregale_get_deployment",
@@ -243,7 +268,7 @@ func (m *management) catalogMiddleware(s *mcp.Server) mcp.Middleware {
 			filtered := *page
 			filtered.Tools = make([]*mcp.Tool, 0, len(page.Tools))
 			for _, tool := range page.Tools {
-				if tool.Name == findToolsName || (!c.hidden[tool.Name] && (c.pinned[tool.Name] || slices.Contains(found, tool.Name))) {
+				if c.visibleLocked(tool.Name, found) {
 					filtered.Tools = append(filtered.Tools, tool)
 				}
 			}
@@ -251,6 +276,28 @@ func (m *management) catalogMiddleware(s *mcp.Server) mcp.Middleware {
 			return &filtered, nil
 		}
 	}
+}
+
+func (c *toolCatalog) visibleLocked(name string, found []string) bool {
+	return !c.hidden[name] && (!c.deferring || name == findToolsName || c.pinned[name] || slices.Contains(found, name))
+}
+
+// Match tools/list without changing discovery state. Agent keys select a
+// catalog per request, and separate SDK sessions can discover different tools.
+func (m *management) visibleTool(ctx context.Context, name string) *mcp.Tool {
+	if !m.toolListedForContext(ctx, name) {
+		return nil
+	}
+	session := toolCatalogSession(ctx)
+	c := &m.catalog
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	tool := c.references[name]
+	if tool == nil || !c.visibleLocked(name, c.found[session]) {
+		return nil
+	}
+	snapshot := *tool
+	return &snapshot
 }
 
 // refreshCapabilities re-reads capabilities once per refresh interval and
@@ -313,81 +360,105 @@ func catalogSession(ctx context.Context, session *mcp.ServerSession) *mcp.Server
 	return session
 }
 
+func toolCatalogSession(ctx context.Context) *mcp.ServerSession {
+	if req, ok := ctx.Value(toolRequestKey{}).(*mcp.CallToolRequest); ok {
+		return catalogSession(ctx, req.Session)
+	}
+	return nil
+}
+
 type findToolsArgs struct {
-	Query string `json:"query" jsonschema:"Words describing the task or part of a tool name"`
-	Limit int    `json:"limit,omitempty" jsonschema:"Most tools to add; default 8, at most 20"`
+	Query   string `json:"query"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"Default up to 3, max 20"`
+	Preview bool   `json:"preview,omitempty"`
 }
 
 type foundTool struct {
 	Name        string `json:"name"`
 	Toolset     string `json:"toolset,omitempty"`
 	Description string `json:"description"`
+	ReadOnly    bool   `json:"read_only"`
+	Listed      bool   `json:"listed"`
 }
 
 type findToolsResult struct {
 	Tools     []foundTool `json:"tools"`
+	Added     int         `json:"added"`
 	Removed   []string    `json:"removed,omitempty"`
 	Remaining int         `json:"remaining_unlisted"`
 	Note      string      `json:"note"`
 }
 
 func (m *management) findTools(ctx context.Context, s *mcp.Server, a findToolsArgs) (any, error) {
-	words := strings.Fields(strings.ToLower(a.Query))
-	if len(words) == 0 || len(a.Query) > 200 {
+	if strings.TrimSpace(a.Query) == "" || len(a.Query) > 200 {
 		return nil, invalid("invalid_query", "query must name the task in at most 200 characters")
 	}
-	limit := a.Limit
-	if limit <= 0 {
-		limit = 8
-	}
-	var session *mcp.ServerSession
-	if req, ok := ctx.Value(toolRequestKey{}).(*mcp.CallToolRequest); ok {
-		session = catalogSession(ctx, req.Session)
-	}
+	query := parseDiscoveryQuery(a.Query)
+	session := toolCatalogSession(ctx)
 	c := &m.catalog
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	m.pruneClosedSessionsLocked(s)
 	found := c.found[session]
-	slots := c.limit - len(c.pinned) - 1 // Keep discovery listed.
-	limit = min(limit, maxFoundTools, max(1, slots))
-	candidates := map[string]queuedTool{}
-	for name, t := range c.findable {
-		if !slices.Contains(found, name) {
-			candidates[name] = t
-		}
+	slots := c.limit - len(c.pinned) - 1
+	limit := a.Limit
+	if limit <= 0 {
+		limit = 3
 	}
-	matches := matchTools(candidates, words, limit)
-	var removed []string
-	if slots > 0 {
-		for len(found)+len(matches) > slots {
-			removed = append(removed, found[0])
-			found = found[1:]
-		}
+	limit = min(limit, maxFoundTools)
+	if !a.Preview {
+		limit = min(limit, max(1, slots))
+	}
+	matches := m.matchToolsLocked(query, limit, a.Limit <= 0)
+	out := findToolsResult{Tools: []foundTool{}}
+	if !a.Preview && slots > 0 {
+		// Retain existing matches in their original positions. Evict only
+		// older unrelated entries, even if the oldest also matches this query.
+		var add []string
 		for _, t := range matches {
-			found = append(found, t.name)
+			if !c.visibleLocked(t.name, found) {
+				add = append(add, t.name)
+			}
 		}
-		c.found[session] = found
-		if session != nil && len(matches) > 0 {
-			// Re-adding one registered tool unchanged sends
-			// notifications/tools/list_changed for the updated listing.
-			matches[0].add()
+		if len(add) > 0 {
+			remove := len(found) + len(add) - slots
+			if remove > 0 {
+				found = slices.DeleteFunc(found, func(name string) bool {
+					if len(out.Removed) == remove || slices.ContainsFunc(matches, func(t discoveryEntry) bool { return t.name == name }) {
+						return false
+					}
+					out.Removed = append(out.Removed, name)
+					return true
+				})
+			}
+			found = append(found, add...)
+			c.found[session] = found
+			out.Added = len(add)
+			if session != nil {
+				// Re-register one unchanged tool to send tools/list_changed.
+				c.findable[add[0]].add()
+			}
 		}
 	}
-	out := findToolsResult{Tools: []foundTool{}, Removed: removed, Remaining: len(c.findable) - len(found)}
-	c.mu.Unlock()
+	out.Remaining = len(c.findable) - len(found)
 	for _, t := range matches {
 		set, _ := ToolsetOf(t.name)
-		out.Tools = append(out.Tools, foundTool{Name: t.name, Toolset: set, Description: firstSentence(t.description)})
+		out.Tools = append(out.Tools, foundTool{Name: t.name, Toolset: set, Description: t.description,
+			Listed: c.visibleLocked(t.name, found), ReadOnly: !m.toolWrites[t.name]})
 	}
 	switch {
 	case len(out.Tools) == 0:
-		out.Note = "No unlisted tool matches; listed tools already cover it, or try other words."
+		out.Note = "No unlisted tool matches. Try another task or tool name."
 	case slots == 0:
-		out.Note = "Call the matching tool by name. This connection has one list slot and uses it for discovery."
+		out.Note = "Call by name. This connection has only one list slot, used for discovery."
+	case a.Preview:
+		out.Note = "Preview only. Search again by exact name to add an unlisted tool."
+	case out.Added == 0:
+		out.Note = "Already listed. Use the existing schemas."
 	case session == nil:
-		out.Note = "Added to this connection's tool list. Refresh tools/list to see their schemas, or call them by name."
+		out.Note = "Added to this connection. Refresh tools/list for schemas or call by name."
 	default:
-		out.Note = "Added to this session's tool list (notifications/tools/list_changed). If your client does not refresh, call the tools by name or reconnect with --tools " + toolsetsOf(out.Tools) + "."
+		out.Note = "Refresh tools/list for schemas or call by name. To reconnect use --tools " + toolsetsOf(out.Tools) + "."
 	}
 	return out, nil
 }
@@ -404,47 +475,6 @@ func (m *management) pruneClosedSessionsLocked(s *mcp.Server) {
 			delete(m.catalog.found, session)
 		}
 	}
-}
-
-// matchTools ranks unlisted tools: an exact name first, then name words, then
-// description words.
-func matchTools(candidates map[string]queuedTool, words []string, limit int) []queuedTool {
-	type scored struct {
-		t     queuedTool
-		score int
-	}
-	var ranked []scored
-	for name, t := range candidates {
-		score := 0
-		description := strings.ToLower(t.description)
-		for _, w := range words {
-			switch {
-			case w == name:
-				score += 100
-			case strings.Contains(name, w):
-				score += 5
-			case strings.Contains(description, w):
-				score++
-			}
-		}
-		if score > 0 {
-			ranked = append(ranked, scored{t, score})
-		}
-	}
-	sort.Slice(ranked, func(i, j int) bool {
-		if ranked[i].score != ranked[j].score {
-			return ranked[i].score > ranked[j].score
-		}
-		return ranked[i].t.name < ranked[j].t.name
-	})
-	out := []queuedTool{}
-	for _, r := range ranked {
-		if len(out) == limit {
-			break
-		}
-		out = append(out, r.t)
-	}
-	return out
 }
 
 func firstSentence(description string) string {

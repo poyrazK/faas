@@ -157,6 +157,7 @@ var toolsetOf = map[string]string{
 	planDeploymentRebuildTool:                   ToolsetRelease,
 	applyDeploymentRebuildTool:                  ToolsetRelease,
 	getGitHubPushReleaseTool:                    ToolsetCore,
+	verifyGitHubPushReleaseTool:                 ToolsetRelease,
 	getReleaseBuildLogsTool:                     ToolsetCore,
 	openReleaseTool:                             ToolsetCore,
 	getDeploymentRebuildTool:                    ToolsetCore,
@@ -166,6 +167,7 @@ var toolsetOf = map[string]string{
 	"gregale_retry_preview_configuration":       ToolsetRelease,
 	trackPreviewFixTool:                         ToolsetRelease,
 	preparePreviewFixSubmissionTool:             ToolsetRelease,
+	listProjectServicesTool:                     ToolsetDiagnose,
 	"gregale_get_logs":                          ToolsetCore,
 	"gregale_get_metrics":                       ToolsetCore,
 	"gregale_get_health":                        ToolsetCore,
@@ -191,6 +193,10 @@ var toolsetOf = map[string]string{
 	"gregale_plan_upload_deploy":   ToolsetCore,
 	"gregale_apply_upload_deploy":  ToolsetCore,
 	continueFirstDeployTool:        ToolsetCore,
+	listFirstGitPreviewsTool:       ToolsetCore,
+	planFirstGitPreviewTool:        ToolsetCore,
+	continueFirstGitPreviewTool:    ToolsetCore,
+	firstGitProductionTrackingTool: ToolsetCore,
 	incidentRepairStatusTool:       ToolsetCore,
 
 	"gregale_list_deployments":            ToolsetRelease,
@@ -273,6 +279,7 @@ var toolsetOf = map[string]string{
 	subscribeRolloutOutcomesTool:               ToolsetDiagnose,
 	verifyComparisonPreviewTool:                ToolsetDiagnose,
 	"gregale_get_scoped_incident_bundle":       ToolsetDiagnose,
+	scanIncidentSignalsTool:                    ToolsetDiagnose,
 	releaseDiffTool:                            ToolsetDiagnose,
 	"gregale_verify_incident_recovery":         ToolsetDiagnose,
 	"gregale_get_running_causes":               ToolsetDiagnose,
@@ -321,9 +328,15 @@ var toolsetOf = map[string]string{
 	getPostgresBackupRefreshTool:               ToolsetOperate,
 	postgresBackupCheckTool:                    ToolsetDiagnose,
 	postgresRestoreDrillScheduleTool:           ToolsetDiagnose,
+	postgresRestoreDrillSchedulePlanTool:       ToolsetDiagnose,
 	postgresRecoveryStatusTool:                 ToolsetDiagnose,
 	listPostgresRecoveryTool:                   ToolsetDiagnose,
 	postgresRestoreDrillPlanTool:               ToolsetDiagnose,
+	postgresAppRehearsalCheckTool:              ToolsetDiagnose,
+	postgresAppRehearsalStatusTool:             ToolsetDiagnose,
+	postgresAppRehearsalPlanTool:               ToolsetDiagnose,
+	postgresRestoreSwitchPreviewTool:           ToolsetDiagnose,
+	postgresRestoreSwitchStatusTool:            ToolsetDiagnose,
 	postgresCapacityTool:                       ToolsetDiagnose,
 	getPostgresMigrationStatusTool:             ToolsetDiagnose,
 	getManagedPostgresMigrationRunTool:         ToolsetDiagnose,
@@ -346,6 +359,7 @@ var toolsetOf = map[string]string{
 	"gregale_plan_event_change":                ToolsetOperate,
 	"gregale_list_api_consumers":               ToolsetOperate,
 	"gregale_get_mcp_seller_stats":             ToolsetOperate,
+	"gregale_get_mcp_server_status":            ToolsetOperate,
 	"gregale_get_api_consumer":                 ToolsetOperate,
 	"gregale_plan_api_consumer_change":         ToolsetOperate,
 	"gregale_get_spend_forecast":               ToolsetOperate,
@@ -407,7 +421,7 @@ func toolsetIncludes(name, selected string) bool {
 		return selected == ToolsetCore || selected == ToolsetRelease || selected == ToolsetProvision
 	case "gregale_get_restart", previewReviewTool:
 		return selected == ToolsetCore
-	case "gregale_get_request_evidence", "gregale_get_health", "gregale_get_rollback":
+	case "gregale_get_request_evidence", "gregale_get_health", "gregale_get_rollback", "gregale_get_logs":
 		return selected == ToolsetDiagnose
 	case "gregale_apply_operation":
 		return selected == ToolsetProvision
@@ -539,7 +553,7 @@ func (m *management) toolListed(name string) bool {
 		// App-bound native credentials deliberately cannot enumerate global
 		// inventory or operate on project/environment registries.
 		switch name {
-		case postgresWriterEvidenceTool, environmentBackupCheckTool, environmentBackupAlertsTool, environmentBackupCoverageTool, environmentBackupSchedulePreviewTool, projectBackupScheduleImpactTool, projectBackupScheduleRecommendationsTool, projectBackupScheduleChangePlanTool, projectBackupScheduleHistoryTool, projectBackupScheduleIssuesTool, projectBackupScheduleFirstRunTool, projectBackupScheduleRecoveryTool, projectBackupScheduleRecoveryStatusTool, "gregale_list_deployments", "gregale_list_environments", "gregale_get_environment", "gregale_get_release_review", "gregale_plan_environment_promotion", "gregale_apply_environment_promotion", "gregale_get_environment_promotion", "gregale_plan_environment_rollback", "gregale_apply_environment_rollback", "gregale_plan_domain", "gregale_check_domain", "gregale_plan_cron", "gregale_plan_cron_change", "gregale_plan_domain_removal":
+		case listProjectServicesTool, postgresWriterEvidenceTool, environmentBackupCheckTool, environmentBackupAlertsTool, environmentBackupCoverageTool, environmentBackupSchedulePreviewTool, projectBackupScheduleImpactTool, projectBackupScheduleRecommendationsTool, projectBackupScheduleChangePlanTool, projectBackupScheduleHistoryTool, projectBackupScheduleIssuesTool, projectBackupScheduleFirstRunTool, projectBackupScheduleRecoveryTool, projectBackupScheduleRecoveryStatusTool, "gregale_list_deployments", "gregale_list_environments", "gregale_get_environment", "gregale_get_release_review", "gregale_plan_environment_promotion", "gregale_apply_environment_promotion", "gregale_get_environment_promotion", "gregale_plan_environment_rollback", "gregale_apply_environment_rollback", "gregale_plan_domain", "gregale_check_domain", "gregale_plan_cron", "gregale_plan_cron_change", "gregale_plan_domain_removal":
 			return false
 		}
 	}

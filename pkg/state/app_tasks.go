@@ -318,12 +318,12 @@ func resolveCreateAppTask(params CreateAppTaskParams) (CreateAppTaskParams, erro
 	if api.IsPostgresTaskSQLCommand(params.Command) {
 		return CreateAppTaskParams{}, fmt.Errorf("%w: the database task SQL built-in never runs as an app task", ErrAppTaskInvalid)
 	}
-	// ADR-20261201151132: a schema task runs only the SQL built-in, without a
-	// tty, and the SQL built-in runs only as a schema task, because the task
-	// receives a migration credential.
-	if (params.Kind == AppTaskKindSchema) != api.IsAppTaskSQLCommand(params.Command) ||
-		params.Kind == AppTaskKindSchema && (params.Interactive == nil || !api.ValidAppTaskSQLCommand(params.Command, params.CommandShell, true, params.Interactive.TTY)) {
-		return CreateAppTaskParams{}, fmt.Errorf("%w: schema tasks run only the interactive SQL built-in", ErrAppTaskInvalid)
+	// ADR-20261201151132: a schema task runs only the SQL built-in or the
+	// migration tunnel (amendment 1), without a tty, and those built-ins run
+	// only as a schema task, because the task receives a migration credential.
+	if (params.Kind == AppTaskKindSchema) != api.IsAppTaskSchemaCommand(params.Command) ||
+		params.Kind == AppTaskKindSchema && (params.Interactive == nil || !api.ValidAppTaskSchemaCommand(params.Command, params.CommandShell, true, params.Interactive.TTY)) {
+		return CreateAppTaskParams{}, fmt.Errorf("%w: schema tasks run only the interactive SQL or tunnel built-in", ErrAppTaskInvalid)
 	}
 	if params.CommandShell && len(params.Command) != 1 {
 		return CreateAppTaskParams{}, fmt.Errorf("%w: shell commands must be stored as one command string", ErrAppTaskInvalid)

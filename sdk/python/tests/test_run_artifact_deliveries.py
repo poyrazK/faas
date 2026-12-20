@@ -3,9 +3,9 @@ from uuid import UUID
 
 import httpx
 
-from faas_sdk.preview.api.runs import deliver_run_artifact, get_run_artifact_delivery, sign_run_artifact_delivery
-from faas_sdk.preview.client import AuthenticatedClient
-from faas_sdk.preview.models.deliver_run_artifact_request import DeliverRunArtifactRequest
+from gregale.preview.api.runs import deliver_run_artifact, get_run_artifact_delivery, sign_run_artifact_delivery
+from gregale.preview.client import AuthenticatedClient
+from gregale.preview.models.deliver_run_artifact_request import DeliverRunArtifactRequest
 
 
 def test_artifact_delivery_replays_storage_identity_and_reads_destination_receipt():

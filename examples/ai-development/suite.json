@@ -1,0 +1,25 @@
+{
+  "name": "extraction",
+  "version": 1,
+  "source": "synthetic",
+  "cases": [
+    {
+      "id": "total",
+      "input": "Return the total as a JSON number in the field total.",
+      "recorded_result": "The test shopping cart has two items priced at 21 each.",
+      "baseline": "{\"total\":42}",
+      "cost_millicents": 80,
+      "expected_fields": {
+        "total": 42
+      }
+    },
+    {
+      "id": "empty",
+      "input": "Return the word empty when the cart has no items.",
+      "recorded_result": "No items.",
+      "baseline": "empty",
+      "cost_millicents": 40,
+      "expected_text": "empty"
+    }
+  ]
+}

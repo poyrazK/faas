@@ -97,6 +97,21 @@ SELECT EXISTS (
        AND p.updated_at > sqlc.arg(since)::timestamptz
 ) AS preparing;
 
+-- name: NodePreparesAccountImage :one
+-- An unfinished image preparation held by the node of a deployment of any
+-- app in the app's account: imaged reuses a layer across the account's apps
+-- and copies the source build's SBOM (ADR-20261117190000 amendment 2).
+SELECT EXISTS (
+    SELECT 1 FROM deployment_image_preparations p
+      JOIN deployments d ON d.id = p.deployment_id
+      JOIN apps a ON a.id = d.app_id
+      JOIN apps src ON src.account_id = a.account_id
+     WHERE src.id = sqlc.arg(app_id)::uuid
+       AND p.node_name = sqlc.arg(node_name)::text
+       AND p.phase <> 'handed_off'
+       AND p.updated_at > sqlc.arg(since)::timestamptz
+) AS preparing;
+
 -- name: JobRegistryCredentialSealed :one
 -- The job's own credential for one registry host (slice 3j-2b).
 SELECT username, password_encrypted FROM job_registry_credentials
@@ -263,3 +278,13 @@ VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(scope)::tex
 -- A person's env exec opens since a time, for the hourly limit.
 SELECT count(*)::integer AS opens FROM secret_developer_open_audit
  WHERE user_id = sqlc.arg(user_id)::uuid AND opened_at >= sqlc.arg(since)::timestamptz;
+
+-- name: SecretGroupValueSealed :one
+-- A secret group value of the account's own group (ADR-20261208174206 §4).
+SELECT g.id AS group_id, v.ciphertext FROM secret_groups g
+  JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = g.account_id
+ WHERE g.account_id = sqlc.arg(account_id)::uuid AND g.name = sqlc.arg(name)::text AND v.key = sqlc.arg(key)::text;
+
+-- name: InsertSandboxCredentialSealAudit :exec
+INSERT INTO sandbox_credential_seal_audit (account_id, group_id, key, credential_set, created_by)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(group_id)::uuid, sqlc.arg(key)::text, sqlc.arg(credential_set)::uuid, sqlc.arg(created_by)::text);

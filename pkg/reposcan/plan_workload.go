@@ -32,6 +32,7 @@ func PlanWorkload(w Workload) api.PlanWorkload {
 		Hostname:            w.Hostname,
 		ExtraHosts:          api.CloneHostEntries(w.ExtraHosts),
 		Ulimits:             api.CloneUlimits(w.Ulimits),
+		ContainerOptions:    w.ContainerOptions.Clone(),
 		Resources:           w.Resources.Clone(),
 		Command:             w.Command,
 		DependsOn:           w.DependsOn,

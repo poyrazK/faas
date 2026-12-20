@@ -307,8 +307,10 @@ func cmdEdgeRulesCreate(args []string) int {
 	var jwtClaims multiFlag
 	fs.Var(&jwtClaims, "jwt-required-claim", "kind=jwt: required claim (Name=Value; repeat)")
 	jwtTenantExternalRefClaim := fs.String("jwt-platform-tenant-external-ref-claim", "", "kind=jwt: verified custom claim containing the platform tenant external_ref")
+	jwtTenantUnresolved := fs.String("jwt-platform-tenant-unresolved", "", "kind=jwt: reject (default) or pass a verified token whose customer claim is absent or names no tenant; pass lets it through unattributed")
 	jwtRequireExp := fs.Bool("jwt-require-exp", true, "kind=jwt: reject tokens without an exp claim (default true; =false accepts them)")
 	jwtAuth := unreleasedStringFlag(fs, "jwt-auth", "kind=jwt: Auth app whose tokens to require (sets issuer, JWKS URL, audience, ES256 and exp)")
+	customers := unreleasedStringFlag(fs, "customers", "with --jwt-auth: auth-orgs attributes requests to the active organization's platform tenant; tokens with no linked organization pass unattributed")
 
 	// ip
 	var ipAllow, ipDeny multiFlag
@@ -481,6 +483,9 @@ func cmdEdgeRulesCreate(args []string) int {
 			jwtAlgorithms = multiFlag{"ES256"}
 		}
 	}
+	if err := applyEdgeRuleCustomers(*customers, *jwtAuth, jwtTenantExternalRefClaim, jwtTenantUnresolved); err != nil {
+		return printErr("Invalid flags", err)
+	}
 	actionBytes, err := buildEdgeRuleAction(*kind, edgeRuleActionInputs{
 		RouteTarget:                       *routeTarget,
 		RewriteFrom:                       *rewriteFrom,
@@ -507,6 +512,7 @@ func cmdEdgeRulesCreate(args []string) int {
 		JWTAlgorithms:                     jwtAlgorithms,
 		JWTClaims:                         jwtClaims,
 		JWTPlatformTenantExternalRefClaim: *jwtTenantExternalRefClaim,
+		JWTPlatformTenantUnresolved:       *jwtTenantUnresolved,
 		JWTRequireExp:                     *jwtRequireExp,
 		IPAllow:                           ipAllow,
 		IPDeny:                            ipDeny,
@@ -843,6 +849,7 @@ func cmdEdgeRulesUpdate(args []string) int {
 	var jwtClaims multiFlag
 	fs.Var(&jwtClaims, "jwt-required-claim", "kind=jwt: required claim")
 	jwtTenantExternalRefClaim := fs.String("jwt-platform-tenant-external-ref-claim", "", "kind=jwt: verified custom claim containing the platform tenant external_ref")
+	jwtTenantUnresolved := fs.String("jwt-platform-tenant-unresolved", "", "kind=jwt: reject (default) or pass a verified token whose customer claim is absent or names no tenant; pass lets it through unattributed")
 	jwtRequireExp := fs.Bool("jwt-require-exp", true, "kind=jwt: reject tokens without an exp claim (default true; =false accepts them)")
 	var ipAllow, ipDeny multiFlag
 	fs.Var(&ipAllow, "ip-allow", "kind=ip: allow CIDR")
@@ -1088,6 +1095,7 @@ func cmdEdgeRulesUpdate(args []string) int {
 			JWTAlgorithms:                     jwtAlgorithms,
 			JWTClaims:                         jwtClaims,
 			JWTPlatformTenantExternalRefClaim: *jwtTenantExternalRefClaim,
+			JWTPlatformTenantUnresolved:       *jwtTenantUnresolved,
 			JWTRequireExp:                     *jwtRequireExp,
 			IPAllow:                           ipAllow,
 			IPDeny:                            ipDeny,
@@ -1362,6 +1370,7 @@ type edgeRuleActionInputs struct {
 	JWTAudience, JWTAlgorithms        []string
 	JWTClaims                         []string
 	JWTPlatformTenantExternalRefClaim string
+	JWTPlatformTenantUnresolved       string
 	JWTRequireExp                     bool
 	// ip
 	IPAllow, IPDeny []string
@@ -1530,6 +1539,7 @@ func buildEdgeRuleAction(kind string, in edgeRuleActionInputs) (json.RawMessage,
 			Algorithms:                     in.JWTAlgorithms,
 			RequiredClaims:                 claims,
 			PlatformTenantExternalRefClaim: in.JWTPlatformTenantExternalRefClaim,
+			PlatformTenantUnresolved:       in.JWTPlatformTenantUnresolved,
 			RequireExp:                     &in.JWTRequireExp,
 		}
 		if err := a.Validate(); err != nil {
@@ -2074,7 +2084,7 @@ func anyKindFlagVisited(visited map[string]bool) bool {
 		"headers-response-add", "headers-response-set", "headers-response-remove",
 		"cors-allow-origin", "cors-allow-method", "cors-allow-header", "cors-expose-header",
 		"cors-allow-credentials", "cors-max-age-seconds",
-		"jwt-issuer", "jwt-jwks-url", "jwt-audience", "jwt-algorithm", "jwt-required-claim", "jwt-platform-tenant-external-ref-claim", "jwt-require-exp",
+		"jwt-issuer", "jwt-jwks-url", "jwt-audience", "jwt-algorithm", "jwt-required-claim", "jwt-platform-tenant-external-ref-claim", "jwt-platform-tenant-unresolved", "jwt-require-exp",
 		"ip-allow", "ip-deny",
 		"limit-max-body-bytes", "limit-max-body-bytes-streaming",
 		"throttle-requests-per-second", "throttle-burst",

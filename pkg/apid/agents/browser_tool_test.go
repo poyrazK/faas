@@ -145,11 +145,11 @@ func TestBrowserRefusalsAreToolResults(t *testing.T) {
 		{"a private url", map[string]any{"action": "open", "url": "http://169.254.169.254/"}, "gregale_browser: url must be"},
 		{"no session", map[string]any{"action": "snapshot"}, "gregale_browser: snapshot needs the session_id"},
 		{"a proxy after open", map[string]any{"action": "navigate", "session_id": "sbx-1", "url": "https://e.com", "egress_proxy": "office"},
-			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, capture_bodies and dialogs are open's"},
+			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, capture_bodies, dialogs, request_rules and block_resource_types are open's"},
 		{"a cap after open", map[string]any{"action": "snapshot", "session_id": "sbx-1", "max_actions": 5},
-			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, capture_bodies and dialogs are open's"},
+			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, capture_bodies, dialogs, request_rules and block_resource_types are open's"},
 		{"a device after open", map[string]any{"action": "snapshot", "session_id": "sbx-1", "device": "iphone-15"},
-			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, capture_bodies and dialogs are open's"},
+			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, capture_bodies, dialogs, request_rules and block_resource_types are open's"},
 		{"a click without ref", map[string]any{"action": "click", "session_id": "sbx-1"}, "gregale_browser: click needs the ref"},
 		{"a type without text", map[string]any{"action": "type", "session_id": "sbx-1", "ref": 2}, "gregale_browser: type needs"},
 		{"a key it does not take", map[string]any{"action": "press", "session_id": "sbx-1", "key": "F12"}, "gregale_browser: key must be"},
@@ -172,7 +172,7 @@ func TestBrowserRefusalsAreToolResults(t *testing.T) {
 		{"a private tab", map[string]any{"action": "tab_open", "session_id": "sbx-1", "url": "http://10.0.0.1/"}, "gregale_browser: url must be"},
 		// ADR-20261206152828 §2, §3.
 		{"a dialog policy after open", map[string]any{"action": "snapshot", "session_id": "sbx-1", "dialogs": "accept"},
-			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, capture_bodies and dialogs are open's"},
+			"gregale_browser: egress_proxy, lifetime_s, max_actions, locale, timezone, geolocation, device, viewport, user_agent, capture_bodies, dialogs, request_rules and block_resource_types are open's"},
 		{"a dialog answer on a read", map[string]any{"action": "network", "session_id": "sbx-1", "dialog": map[string]any{"accept": true}},
 			"gregale_browser: network takes no dialog answer"},
 		{"a dialog answer on open", map[string]any{"action": "open", "url": "https://e.com", "dialog": map[string]any{"accept": true}},
@@ -185,6 +185,9 @@ func TestBrowserRefusalsAreToolResults(t *testing.T) {
 		{"a body without its entry", map[string]any{"action": "network_body", "session_id": "sbx-1"}, "gregale_browser: network_body needs the entry"},
 		{"a console level it does not take", map[string]any{"action": "console", "session_id": "sbx-1", "level": "loud"}, "gregale_browser: level must be"},
 		{"a har", map[string]any{"action": "har", "session_id": "sbx-1"}, "gregale_browser: action must be"},
+		// ADR-20261208072512 §4: the tool's PDFs go to pdf_url, not a workspace path.
+		{"a pdf path", map[string]any{"action": "pdf", "session_id": "sbx-1", "pdf": map[string]any{"path": "/workspace/x.pdf"}},
+			"gregale_browser: pdf takes no path"},
 	} {
 		code := f.invokeAs(t, browserInvocation(token, "t-1", fmt.Sprintf("c%d", i), tc.args), &caller)
 		if code != http.StatusOK || len(f.inbox.messages) != i+1 || !strings.HasPrefix(resultText(t, f.inbox.messages[i]), tc.want) {

@@ -77,6 +77,9 @@ func withApprovalWait(c *api.Client) *api.Client {
 	}
 	return c.WaitForApproval(func(p api.AgentApprovalPendingInfo) {
 		_, _ = fmt.Fprintf(osStderr, "Waiting for approval (%s) until %s. Review: %s\n", p.Category, p.ExpiresAt, p.ReviewURL)
+	}).WaitForEnvironmentChange(func(c api.EnvironmentChange) {
+		_, _ = fmt.Fprintf(osStderr, "Waiting for an owner or admin to approve change %s in the protected %s environment (until %s). Review: %s\n",
+			c.ID, c.Environment, c.ExpiresAt.Local().Format(time.DateTime), c.URL)
 	})
 }
 

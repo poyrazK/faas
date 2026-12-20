@@ -153,6 +153,10 @@ func (s *server) upsertExclusiveTriggerBinding(w http.ResponseWriter, r *http.Re
 	if !decodeJSONLimit(w, r, &req, 4096) {
 		return
 	}
+	if r.PathValue("source") == "job_schedule" && s.jobHasStoredPrefix(r.Context(), acct.ID, r.PathValue("id")) {
+		api.WriteProblem(w, errJobPrefixExclusive())
+		return
+	}
 	binding, err := store.UpsertExclusiveTriggerBinding(r.Context(), state.ExclusiveTriggerBinding{
 		Source: r.PathValue("source"), TriggerID: r.PathValue("id"), AccountID: acct.ID,
 		PolicyName: req.Policy, PlatformTenantID: req.PlatformTenantID, Key: req.Key,

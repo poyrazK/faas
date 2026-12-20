@@ -228,7 +228,7 @@ func parseReleaseRebuildLink(raw, selected, host string) (state.ReleaseRebuildSe
 		return q, "", "", bad
 	}
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || host == "" || u.Scheme != "https" || !strings.EqualFold(u.Host, host) ||
+	if err != nil || u.Scheme != "https" || !isDashboardLinkHost(u.Host, host) ||
 		u.User != nil || u.RawPath != "" || u.RawFragment != "" || u.ForceQuery {
 		return q, "", "", bad
 	}
@@ -267,6 +267,6 @@ func parseReleaseRebuildLink(raw, selected, host string) (state.ReleaseRebuildSe
 	}
 	q.DeploymentID = id.String()
 	parts[len(parts)-1] = q.DeploymentID
-	canonical := url.URL{Scheme: "https", Host: host, Path: "/" + strings.Join(parts, "/"), RawQuery: params.Encode(), Fragment: u.Fragment}
+	canonical := url.URL{Scheme: "https", Host: strings.ToLower(u.Host), Path: "/" + strings.Join(parts, "/"), RawQuery: params.Encode(), Fragment: u.Fragment}
 	return q, slug, canonical.String(), nil
 }

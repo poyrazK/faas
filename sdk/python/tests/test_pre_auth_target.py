@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from faas_sdk import PRE_AUTH_TARGET_HEADER, pre_auth_target_digest
+from gregale import PRE_AUTH_TARGET_HEADER, pre_auth_target_digest
 
 
 def test_target_digest_matches_gateway_format_and_node_vectors():
@@ -39,7 +39,7 @@ def test_regen_preserves_pre_auth_target_wrapper(monkeypatch, tmp_path):
     spec.loader.exec_module(module)
 
     sdk_root = tmp_path / "sdk" / "python"
-    package = sdk_root / "faas_sdk"
+    package = sdk_root / "gregale"
     package.mkdir(parents=True)
     helper = package / "pre_auth_target.py"
     helper.write_text("sentinel = 'hand-written helper'\n")
@@ -54,7 +54,7 @@ def test_regen_preserves_pre_auth_target_wrapper(monkeypatch, tmp_path):
     source_spec = tmp_path / "openapi.yaml"
     source_spec.write_text("openapi: 3.1.0\n")
     config = tmp_path / "config.yaml"
-    config.write_text("project_name_override: faas_sdk\n")
+    config.write_text("project_name_override: gregale\n")
     normalized = tmp_path / "normalized.json"
     normalized.write_text("{}")
 
@@ -74,7 +74,7 @@ def test_regen_preserves_pre_auth_target_wrapper(monkeypatch, tmp_path):
     def generate(command, **kwargs):
         if "openapi_python_client" in command:
             # The package root, then the preview tree into a scratch output.
-            generated = Path(command[command.index("--output-path") + 1]) / "faas_sdk"
+            generated = Path(command[command.index("--output-path") + 1]) / "gregale"
             generated.mkdir(parents=True, exist_ok=True)
             (generated / "__init__.py").write_text("# generated\n")
             (generated / "api").mkdir()

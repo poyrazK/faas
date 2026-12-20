@@ -224,6 +224,10 @@ type Manifest struct {
 	// OutboundRelay turns on the ADR-989 app outbound relay
 	// (outbound_relay.go). Absent keeps GREGALE_OUTBOUND_URL closed in apps.
 	OutboundRelay OutboundRelay `yaml:"outbound_relay,omitempty"`
+
+	// AIGateway holds the AI gateway's deployment switches (ai_gateway.go).
+	// Absent keeps the AI access-token host closed.
+	AIGateway AIGateway `yaml:"ai_gateway,omitempty"`
 }
 
 // ObjectStorage is the s3-gatewayd deployment contract for the control plane.
@@ -380,6 +384,13 @@ type Egress struct {
 	// dedicated gateway later is a manifest change: declare AgentGateway
 	// and turn on its vmmd switch, which takes precedence, then drop this.
 	SandboxNodeEgress bool `yaml:"sandbox_node_egress,omitempty"`
+
+	// TenantIPv6 (ADR-20261213134629) gives VMs that leave from their
+	// compute node IPv6 egress: vmmd FAAS_TENANT_IPV6, host IPv6
+	// forwarding, and the fd64:fa00::/96 masquerade out the uplink. A node
+	// whose uplink lacks a global IPv6 address or default route keeps
+	// IPv6 off. Fleets routing tenant egress through a gateway stay IPv4.
+	TenantIPv6 bool `yaml:"tenant_ipv6,omitempty"`
 }
 
 // TenantEgressGateway describes the operator-provisioned egress gateway.
@@ -499,6 +510,7 @@ func TenantTunnelAddress(tunnelCIDR, nodeName string) (netip.Prefix, error) {
 func (e *Egress) validate(overlayCIDR string) Errors {
 	errs := e.TenantGateway.validate(overlayCIDR)
 	errs = append(errs, e.AgentGateway.validate(overlayCIDR, e.TenantGateway)...)
+	errs = append(errs, e.AgentGateway.validateIPv6(e.TenantIPv6, e.TenantGateway)...)
 	if !e.DangerAcceptRFC1918LateralMovement && len(e.OverlayExceptions) == 0 {
 		// Quiet default — no flag, no exceptions. Nothing to do.
 		return errs
@@ -1409,6 +1421,23 @@ type Release struct {
 	// BuilderBaseDigest is the builder base image digest. The doctor
 	// asserts `FAAS_BUILDER_BASE_REF` resolves to this digest.
 	BuilderBaseDigest string `yaml:"builder_base_digest"`
+	// AgentBaseDigest is the linux/amd64 agent-base image digest the release
+	// was built with (ADR-20261027090010 §2). Optional: when set, compute
+	// join stages ghcr.io/poyrazk/agent-base@sha256:<digest> on every compute
+	// node instead of group_vars' imaged_agent_base_ref. A release must carry
+	// this key before any release writes it (docs/release-compatibility.md):
+	// an older gregalectl rejects a key it does not know.
+	AgentBaseDigest string `yaml:"agent_base_digest,omitempty"`
+	// SandboxCodeInterpreterDigest, SandboxUbuntuDigest and
+	// SandboxDesktopDigest are the linux/amd64 digests of the sandbox preset
+	// images the release was built with (ghcr.io/poyrazk/sandbox-<name>).
+	// Optional like AgentBaseDigest: when set, control-plane convergence
+	// renders the code-interpreter and ubuntu images into apid and compute
+	// join stages the desktop base, instead of group_vars' pins. A release
+	// must carry these keys before any release writes them.
+	SandboxCodeInterpreterDigest string `yaml:"sandbox_code_interpreter_digest,omitempty"`
+	SandboxUbuntuDigest          string `yaml:"sandbox_ubuntu_digest,omitempty"`
+	SandboxDesktopDigest         string `yaml:"sandbox_desktop_digest,omitempty"`
 	// RuntimeBaseDigest is the runtime base image digest. The doctor
 	// asserts the runtime layer's root digest matches.
 	RuntimeBaseDigest string `yaml:"runtime_base_digest"`
@@ -1607,6 +1636,7 @@ func (m *Manifest) Validate() Errors {
 	errs = append(errs, m.ServingProbes.validate()...)
 	errs = append(errs, m.ArtifactSigner.validate()...)
 	errs = append(errs, m.WorkloadIdentity.validate()...)
+	errs = append(errs, m.AIGateway.validate(m.DNS)...)
 	if len(errs) > 0 {
 		return errs
 	}
@@ -2258,6 +2288,17 @@ func (r *Release) validate() Errors {
 			continue
 		}
 		if !validSHA256(x.val) {
+			errs = append(errs, Error{x.path,
+				fmt.Sprintf("%q must be a 64-char sha256 digest", x.val)})
+		}
+	}
+	for _, x := range []struct{ path, val string }{
+		{"release.agent_base_digest", r.AgentBaseDigest},
+		{"release.sandbox_code_interpreter_digest", r.SandboxCodeInterpreterDigest},
+		{"release.sandbox_ubuntu_digest", r.SandboxUbuntuDigest},
+		{"release.sandbox_desktop_digest", r.SandboxDesktopDigest},
+	} {
+		if x.val != "" && !validSHA256(x.val) {
 			errs = append(errs, Error{x.path,
 				fmt.Sprintf("%q must be a 64-char sha256 digest", x.val)})
 		}

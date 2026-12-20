@@ -51,7 +51,7 @@ func (s *MemoryStore) ReserveCutover(_ context.Context, r PrepareCutoverRequest,
 	if !sourceOK || !targetOK || source.AccountID != r.AccountID || target.AccountID != r.AccountID {
 		return Cutover{}, false, ErrNotFound
 	}
-	if !target.RestoreSlotUntil.IsZero() {
+	if !target.RestoreSlotUntil.IsZero() || s.reservedForOtherSwitch(target.ID, r.ID) {
 		return Cutover{}, false, ErrConflict
 	}
 	for _, c := range s.cutovers {
@@ -66,6 +66,7 @@ func (s *MemoryStore) ReserveCutover(_ context.Context, r PrepareCutoverRequest,
 		return Cutover{}, false, ErrConflict
 	}
 	c := Cutover{ID: r.ID, AccountID: r.AccountID, AppID: r.AppID, Scope: r.Scope, Source: source, Target: target, State: CutoverPreparing, RetryAt: now, CreatedAt: now, UpdatedAt: now}
+	var members []Binding
 	for _, b := range s.bindings {
 		if b.DatabaseID == target.ID && b.State != BindingStateDeleted {
 			return Cutover{}, false, ErrConflict
@@ -76,7 +77,11 @@ func (s *MemoryStore) ReserveCutover(_ context.Context, r PrepareCutoverRequest,
 		if b.AccountID != r.AccountID || b.State != BindingStateReady || b.RotationPreviousGeneration != 0 || b.LeaseToken != "" || s.bindingCutoverPinned(b.ID) {
 			return Cutover{}, false, ErrConflict
 		}
+		members = append(members, b)
 		c.Credentials = append(c.Credentials, CutoverCredential{ID: uuid.NewString(), SourceBindingID: b.ID, SourceCredentialGeneration: b.CredentialGeneration, EnvironmentKey: b.EnvironmentKey, Access: b.Access, State: "pending"})
+	}
+	if r.ExpectedSourceHash != "" && RestoreSwitchSourceHash(source, members) != r.ExpectedSourceHash {
+		return Cutover{}, false, ErrRestoreSwitchPlanChanged
 	}
 	if len(c.Credentials) == 0 {
 		return Cutover{}, false, ErrConflict

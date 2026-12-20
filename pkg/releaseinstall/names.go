@@ -38,6 +38,9 @@ var supportBinaryNames = []string{
 	// ADR-20261117185346 amendment 2026-12-06: a compute host that places
 	// the agent gateway on itself runs agentproxyd from the active release.
 	"agentproxyd",
+	// Connection-survival ADR P2: forwardd, started by the forwardd_service
+	// role from the active release.
+	"forwardd",
 	"schedd-brokerq-apply",
 	"s3-gatewayd",
 	"vmmd-jail-helper",
@@ -59,6 +62,10 @@ var supportBinaryNames = []string{
 	// digest list without an attestation (ADR-20261029155852).
 	"sigstore-trusted-root.json",
 	"base-provenance-legacy.txt",
+	// sandbox-sdk.tar carries the sandbox SDK package files apid serves to
+	// beta accounts (ADR-20261027090013 §12, amendment 2026-12-17); releases
+	// whose SDK pack failed simply lack it.
+	"sandbox-sdk.tar",
 }
 
 // legacyUnhashedSupportBinaryNames contains support files that appeared in

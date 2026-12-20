@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -101,6 +102,13 @@ type Config struct {
 	// this process (docs/adr/20261018-runtime-admission-rebind.md). Off,
 	// they are refused and re-admitted. Requires adopt_running_vms.
 	AdoptAdmittedRuntimes bool `toml:"adopt_admitted_runtimes"`
+	// AdoptSandboxSessions records adoptable sandbox sessions, hands them
+	// to the successor at a stop and adopts them at startup
+	// (ADR-20261122132055 amendment "adoption across a vmmd restart").
+	// Off, a stop evacuates every session. A release without the step 1
+	// reader cannot open a journal it wrote, so turn it on only once every
+	// rollback target reads kind sandbox. Requires adopt_running_vms.
+	AdoptSandboxSessions bool `toml:"adopt_sandbox_sessions"`
 	// AdoptionDriveBase writes each guest's drive layer key into its
 	// adoption block, so an adopted guest's park uploads a drive delta
 	// (ADR-20261115213230 amendment 1). Older vmmd binaries fail to open a
@@ -148,6 +156,12 @@ type Config struct {
 	// Off by default (built dark); FAAS_SANDBOX_DIFF_SNAPSHOTS=1 overrides
 	// TOML.
 	SandboxDiffSnapshots bool `toml:"sandbox_diff_snapshots"`
+	// SandboxCaptureDeltas uploads a restored session's Diff pause capture
+	// memory as a delta against its previous capture (ADR-20261122132055
+	// memory delta amendment). Off by default (built dark); turn it on only
+	// once every agent-pool node runs a reader. FAAS_SANDBOX_CAPTURE_DELTAS=1
+	// overrides TOML.
+	SandboxCaptureDeltas bool `toml:"sandbox_capture_deltas"`
 	// SandboxFreezeReclaim squeezes an idle sandbox session's balloon before
 	// its freeze and compresses the paused guest into memory-only swap
 	// (ADR-20261205174347 §5). Off by default (built dark);
@@ -530,6 +544,13 @@ type ComputeNodeConfig struct {
 	// Single-host dev keeps the default; multi-host deployments
 	// override per-host via env-overlay or TOML.
 	HostBridgeCIDR string `toml:"host_bridge_cidr"`
+	// ForwardTargetURL is this node's forwardd overlay target
+	// (tcp://host:port), written to compute_nodes.forward_target_url at
+	// registration. Empty clears the column, so callers forward through
+	// vmmd (connection-survival ADR §1, slice 6). FAAS_FORWARD_TARGET_URL
+	// overrides it; the forwardd_service role sets that drop-in only on
+	// nodes whose forwardd listens on the overlay.
+	ForwardTargetURL string `toml:"forward_target_url"`
 	// PublicIface is the host's outward-facing NIC used by the runtime
 	// nftables renderer. The deployment sets FAAS_PUBLIC_IFACE from the same
 	// Ansible fact/host variable that renders /etc/nftables.conf, so wake-time
@@ -540,6 +561,10 @@ type ComputeNodeConfig struct {
 	// FAAS_TENANT_EGRESS_IFACE from the same host variable that renders
 	// /etc/nftables.conf, so runtime policy rebuilds keep the tunnel path.
 	TenantEgressIface string `toml:"tenant_egress_iface"`
+	// TenantIPv6 (ADR-20261213134629 §6) gives VMs leaving from the node
+	// IPv6 egress; the runtime host policy then masquerades
+	// netns.TenantIPv6Prefix out PublicIface, as Ansible renders it.
+	TenantIPv6 bool `toml:"tenant_ipv6"`
 	// AgentGatewayUplinkIface and AgentGatewayUplinkCIDR are a node-placed
 	// agent gateway's uplink (ADR-20261117185346 amendment 2026-12-06):
 	// the host end of the veth out of its namespace and the link's prefix.
@@ -547,6 +572,10 @@ type ComputeNodeConfig struct {
 	// that runs it, so runtime policy rebuilds keep its way out.
 	AgentGatewayUplinkIface string `toml:"agent_gateway_uplink_iface"`
 	AgentGatewayUplinkCIDR  string `toml:"agent_gateway_uplink_cidr"`
+	// AgentGatewayUplinkCIDR6 is the uplink's IPv6 link when the gateway
+	// carries IPv6 (FAAS_AGENT_GATEWAY_UPLINK_CIDR6, ADR-20261213134629
+	// amendment 2026-12-18); the host forwards and masquerades it too.
+	AgentGatewayUplinkCIDR6 string `toml:"agent_gateway_uplink_cidr6"`
 	// PrivateIngressCIDRs and PrivateIngressTCPPorts preserve the
 	// deployment-owned control-plane ingress rules across runtime nftables
 	// rebuilds. Both are supplied by the vmmd systemd egress drop-in.
@@ -562,6 +591,13 @@ type ComputeNodeConfig struct {
 	// wakes), as the boot policy's compute-peer rule does.
 	PrivatePeerIngressCIDRs    []string `toml:"private_peer_ingress_cidrs"`
 	PrivatePeerIngressTCPPorts []int    `toml:"private_peer_ingress_tcp_ports"`
+	// TangIngressCIDRs and TangIngressTCPPorts admit the fleet to this
+	// node's Tang key server (ADR-20261109120000), as the boot policy's
+	// faas_tang_allowed_cidrs rule does. Without them the first runtime
+	// rebuild drops that rule, and a host whose encrypted data volume is
+	// bound to this node's Tang cannot unlock at its next boot.
+	TangIngressCIDRs    []string `toml:"tang_ingress_cidrs"`
+	TangIngressTCPPorts []int    `toml:"tang_ingress_tcp_ports"`
 	// PublicIngressCIDRs, when set, restricts the public 80/443 accept to
 	// these sources, as the nftables role does for
 	// faas_cloudflare_origin_only. The vmmd egress drop-in supplies
@@ -885,6 +921,7 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 		{"FAAS_VMMD_ADOPTION_RECORD", &c.AdoptionRecord},
 		{"FAAS_VMMD_ADOPT_RUNNING_VMS", &c.AdoptRunningVMs},
 		{"FAAS_VMMD_ADOPT_ADMITTED_RUNTIMES", &c.AdoptAdmittedRuntimes},
+		{"FAAS_VMMD_ADOPT_SANDBOX_SESSIONS", &c.AdoptSandboxSessions},
 		{"FAAS_VMMD_ADOPTION_DRIVE_BASE", &c.AdoptionDriveBase},
 		{"FAAS_VMMD_FLAT_TENANT_CGROUPS", &c.FlatTenantCgroups},
 	} {
@@ -899,6 +936,11 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	if v := strings.TrimSpace(os.Getenv("FAAS_VMMD_KERNEL_DIGEST")); v != "" {
 		c.KernelDigest = v
 	}
+	// ADR-171 amendment 2: code-run templates need the private native tree;
+	// the compute role sets it per node without editing vmmd.toml.
+	if v := strings.TrimSpace(os.Getenv("FAAS_VMMD_NATIVE_RUNTIME_SNAPSHOT_ROOT")); v != "" {
+		c.NativeRuntimeSnapshotRoot = v
+	}
 	if c.KernelDigest != "" && storagekey.KernelForDigest("v", c.KernelDigest) == "" {
 		return nil, fmt.Errorf("vmmd: kernel_digest must be 64 hexadecimal characters (got %q)", c.KernelDigest)
 	}
@@ -909,6 +951,9 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	}
 	if c.AdoptAdmittedRuntimes && !c.AdoptRunningVMs {
 		return nil, errors.New("vmmd: adopt_admitted_runtimes requires adopt_running_vms = true")
+	}
+	if c.AdoptSandboxSessions && !c.AdoptRunningVMs {
+		return nil, errors.New("vmmd: adopt_sandbox_sessions requires adopt_running_vms = true")
 	}
 	if c.FlatTenantCgroups && c.NativeProcessRecovery {
 		return nil, errors.New("vmmd: flat_tenant_cgroups is not supported with native_process_recovery")
@@ -983,6 +1028,9 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	if v := os.Getenv("FAAS_VMMD_TARGET_URL"); v != "" {
 		c.ComputeNode.TargetURL = v
 	}
+	if v := os.Getenv("FAAS_FORWARD_TARGET_URL"); v != "" {
+		c.ComputeNode.ForwardTargetURL = v
+	}
 	// Mega-PR-B (issue #911 / ADR-110 Tier-1 BLOCKING Commit 1):
 	// env-var overlay for [compute_node].host_bridge_cidr so the
 	// per-host bridge CIDR is configurable without a TOML edit
@@ -999,11 +1047,17 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 	if v := os.Getenv("FAAS_TENANT_EGRESS_IFACE"); v != "" {
 		c.ComputeNode.TenantEgressIface = v
 	}
+	if strings.TrimSpace(os.Getenv("FAAS_TENANT_IPV6")) == "1" {
+		c.ComputeNode.TenantIPv6 = true
+	}
 	if v := os.Getenv("FAAS_AGENT_GATEWAY_UPLINK_IFACE"); v != "" {
 		c.ComputeNode.AgentGatewayUplinkIface = v
 	}
 	if v := os.Getenv("FAAS_AGENT_GATEWAY_UPLINK_CIDR"); v != "" {
 		c.ComputeNode.AgentGatewayUplinkCIDR = v
+	}
+	if v := os.Getenv("FAAS_AGENT_GATEWAY_UPLINK_CIDR6"); v != "" {
+		c.ComputeNode.AgentGatewayUplinkCIDR6 = v
 	}
 	if v := os.Getenv("FAAS_PRIVATE_INGRESS_CIDRS"); v != "" {
 		c.ComputeNode.PrivateIngressCIDRs = splitNonEmpty(v)
@@ -1023,6 +1077,16 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: FAAS_PRIVATE_PEER_INGRESS_TCP_PORTS %q invalid: %w", v, perr)
 		}
 		c.ComputeNode.PrivatePeerIngressTCPPorts = ports
+	}
+	if v := os.Getenv("FAAS_TANG_INGRESS_CIDRS"); v != "" {
+		c.ComputeNode.TangIngressCIDRs = splitNonEmpty(v)
+	}
+	if v := os.Getenv("FAAS_TANG_INGRESS_TCP_PORTS"); v != "" {
+		ports, perr := parseTCPPorts(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_TANG_INGRESS_TCP_PORTS %q invalid: %w", v, perr)
+		}
+		c.ComputeNode.TangIngressTCPPorts = ports
 	}
 	if v := os.Getenv("FAAS_PUBLIC_ENTRY_ADDRS"); v != "" {
 		c.ComputeNode.PublicEntryAddrs = splitNonEmpty(v)
@@ -1313,6 +1377,13 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 		}
 		c.SandboxDiffSnapshots = enabled
 	}
+	if v := os.Getenv("FAAS_SANDBOX_CAPTURE_DELTAS"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_CAPTURE_DELTAS must be a boolean (got %q)", v)
+		}
+		c.SandboxCaptureDeltas = enabled
+	}
 	if v := os.Getenv("FAAS_SANDBOX_FREEZE_RECLAIM"); v != "" {
 		enabled, perr := strconv.ParseBool(v)
 		if perr != nil {
@@ -1409,6 +1480,11 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 				raw)
 		}
 	}
+	if raw := strings.TrimSpace(c.ComputeNode.ForwardTargetURL); raw != "" {
+		if err := validateForwardTargetURL(raw); err != nil {
+			return nil, fmt.Errorf("vmmd: [compute_node].forward_target_url %q invalid: %w", raw, err)
+		}
+	}
 	// Mega-PR-B review M3: validate [compute_node].overlay_cidr
 	// against the §11 deny set at config-load time, BEFORE vmmd
 	// accepts any traffic or registers with schedd. The render-time
@@ -1447,6 +1523,9 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: [compute_node].tenant_egress_iface %q invalid: %w", iface, err)
 		}
 		c.ComputeNode.TenantEgressIface = iface
+	}
+	if err := validateAgentGatewayUplink6(c.ComputeNode.AgentGatewayUplinkIface, c.ComputeNode.AgentGatewayUplinkCIDR6); err != nil {
+		return nil, err
 	}
 	if err := validateAgentGatewayUplink(c.ComputeNode.AgentGatewayUplinkIface, c.ComputeNode.AgentGatewayUplinkCIDR); err != nil {
 		return nil, err
@@ -1661,6 +1740,23 @@ func validateAgentGatewayUplink(iface, cidr string) error {
 	return nil
 }
 
+// validateAgentGatewayUplink6 checks the uplink's IPv6 link: it needs the
+// uplink interface, and is a ULA prefix (agentproxy.UplinkIPv6Prefix).
+func validateAgentGatewayUplink6(iface, cidr string) error {
+	cidr = strings.TrimSpace(cidr)
+	if cidr == "" {
+		return nil
+	}
+	if strings.TrimSpace(iface) == "" {
+		return errors.New("vmmd: FAAS_AGENT_GATEWAY_UPLINK_CIDR6 needs FAAS_AGENT_GATEWAY_UPLINK_IFACE")
+	}
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil || !prefix.Addr().Is6() || prefix.Addr().Is4In6() || !prefix.Addr().IsPrivate() {
+		return fmt.Errorf("vmmd: FAAS_AGENT_GATEWAY_UPLINK_CIDR6 %q must be a unique-local IPv6 prefix", cidr)
+	}
+	return nil
+}
+
 // runtimeHostPolicy seeds the policy vmmd re-renders after every VM cache
 // mutation. serviceHTTPS mirrors whether the private service HTTPS listener
 // is staged on this node (ADR-576 keeps service-address :443 off otherwise).
@@ -1671,9 +1767,15 @@ func runtimeHostPolicy(cfg ComputeNodeConfig, bridge netip.Prefix, serviceHTTPS 
 	}
 	policy.TenantEgressIface = strings.TrimSpace(cfg.TenantEgressIface)
 	policy.MasqueradeCIDR = bridge.Masked().String()
+	if cfg.TenantIPv6 {
+		policy.MasqueradeCIDR6 = netns.TenantIPv6Prefix.String()
+	}
 	if iface := strings.TrimSpace(cfg.AgentGatewayUplinkIface); iface != "" {
 		if prefix, err := netip.ParsePrefix(strings.TrimSpace(cfg.AgentGatewayUplinkCIDR)); err == nil {
 			policy.AgentGatewayUplink = &netns.LocalUplink{Iface: iface, Prefix: prefix.Masked()}
+			if p6, err := netip.ParsePrefix(strings.TrimSpace(cfg.AgentGatewayUplinkCIDR6)); err == nil && p6.Addr().Is6() {
+				policy.AgentGatewayUplink.Prefix6 = p6.Masked()
+			}
 		}
 	}
 	controlSources := cfg.PrivateIngressCIDRs
@@ -1682,6 +1784,7 @@ func runtimeHostPolicy(cfg ComputeNodeConfig, bridge netip.Prefix, serviceHTTPS 
 	}
 	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, controlSources, cfg.PrivateIngressTCPPorts)
 	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, cfg.PrivatePeerIngressCIDRs, cfg.PrivatePeerIngressTCPPorts)
+	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, cfg.TangIngressCIDRs, cfg.TangIngressTCPPorts)
 	for _, raw := range cfg.PublicIngressCIDRs {
 		if prefix, err := netip.ParsePrefix(raw); err == nil {
 			policy.PublicInputSourceCIDRs = append(policy.PublicInputSourceCIDRs, prefix.Masked())
@@ -1843,4 +1946,25 @@ func parseIdleLadderMode(v string) (string, error) {
 	default:
 		return "", fmt.Errorf("vmmd: idle_ladder (FAAS_IDLE_LADDER) must be off, observe or on (got %q)", v)
 	}
+}
+
+// forwardTargetURLPattern mirrors compute_nodes_forward_target_url_chk
+// (migration 20261211060345100), so a bad value fails at LoadConfig
+// rather than at the registration upsert.
+var forwardTargetURLPattern = regexp.MustCompile(`^tcp://[^/\s]+:[0-9]{1,5}$`)
+
+// validateForwardTargetURL accepts a routable tcp://host:port dial
+// target for forwardd's overlay listener.
+func validateForwardTargetURL(raw string) error {
+	if !forwardTargetURLPattern.MatchString(raw) {
+		return errors.New("want tcp://host:port")
+	}
+	wildcard, err := targetURLIsWildcardDial(raw)
+	if err != nil {
+		return err
+	}
+	if wildcard {
+		return errors.New("a bind form (0.0.0.0 / ::) is not a routable dial target")
+	}
+	return nil
 }

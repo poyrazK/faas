@@ -43,6 +43,17 @@ func (f *fakeCredentialRoles) RestrictInherited(context.Context, managedpostgres
 	f.restrictions++
 	return f.err
 }
+func (f *fakeCredentialRoles) IssueConsole(context.Context, managedpostgres.CredentialMaterial, credentialRole) (string, error) {
+	f.ensures++
+	if f.err != nil {
+		return "", f.err
+	}
+	return "Ga!console", nil
+}
+func (f *fakeCredentialRoles) DisableConsole(context.Context, managedpostgres.CredentialMaterial, credentialRole) error {
+	f.revokes++
+	return f.err
+}
 
 type credentialFixture struct {
 	admin                        *pgx.Conn

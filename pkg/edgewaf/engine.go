@@ -47,6 +47,9 @@ type Result struct {
 	Detected   bool
 	RuleIDs    []int
 	Categories []string
+	// Locations name where the scoring rules matched (ADR-831 amendment
+	// 27), sorted; never the matched value.
+	Locations []string
 	// CookiesOnly is true when every scoring match was in a request cookie's
 	// name or value: a page on another host of a shared apps domain can plant
 	// such a cookie in a visitor's browser (ADR-831 amendment 18).
@@ -299,6 +302,7 @@ func score(matched []types.MatchedRule, exclude []int) Result {
 		res.Score += points
 		res.CookiesOnly = res.CookiesOnly && matchedOnlyInCookies(m)
 		res.RuleIDs = append(res.RuleIDs, id)
+		res.Locations = addMatchLocations(res.Locations, m.MatchedDatas())
 		for _, c := range categories(rule.Tags()) {
 			if !slices.Contains(res.Categories, c) {
 				res.Categories = append(res.Categories, c)
@@ -308,6 +312,7 @@ func score(matched []types.MatchedRule, exclude []int) Result {
 	slices.Sort(res.RuleIDs)
 	res.RuleIDs = slices.Compact(res.RuleIDs)
 	slices.Sort(res.Categories)
+	res.Locations = sortedLocations(res.Locations)
 	res.CookiesOnly = res.CookiesOnly && res.Score > 0
 	return res
 }

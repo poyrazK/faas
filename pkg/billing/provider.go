@@ -849,6 +849,11 @@ const (
 	// CapManagedPostgresUsage means the provider has a separately configured,
 	// live managed PostgreSQL overage charge meter (ADR-20261031110037).
 	CapManagedPostgresUsage
+
+	// CapSandboxStorageUsage means the provider has a separately configured,
+	// live paused sandbox storage charge meter and implements
+	// SandboxStorageLineItemSink (ADR-20261122132055 §8 amendment 2).
+	CapSandboxStorageUsage
 )
 
 // CapabilitySet is the bitmask of capabilities a Provider exposes.
@@ -884,6 +889,7 @@ func (s CapabilitySet) String() string {
 		{CapEgressUsage, "egress_usage"},
 		{CapObjectStorageUsage, "object_storage_usage"},
 		{CapManagedPostgresUsage, "managed_postgres_usage"},
+		{CapSandboxStorageUsage, "sandbox_storage_usage"},
 	} {
 		if s.Has(c.cap) {
 			parts = append(parts, c.name)

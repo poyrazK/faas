@@ -166,11 +166,15 @@ func ValidateWorkflowTrigger(trigger *WorkflowTriggerSpec) error {
 
 // WorkflowSpec defines the declarative structure of a workflow.
 type WorkflowSpec struct {
-	Name                 string               `json:"name" yaml:"name" toml:"name"`
-	Trigger              *WorkflowTriggerSpec `json:"trigger,omitempty" yaml:"trigger,omitempty" toml:"trigger,omitempty"`
-	MaxConcurrentRuns    int                  `json:"max_concurrent_runs,omitempty" yaml:"max_concurrent_runs,omitempty" toml:"max_concurrent_runs,omitempty"`
-	MaxConcurrentActions int                  `json:"max_concurrent_actions,omitempty" yaml:"max_concurrent_actions,omitempty" toml:"max_concurrent_actions,omitempty"`
-	Steps                []WorkflowStepSpec   `json:"steps" yaml:"steps" toml:"steps"`
+	UsagePolicy          *SandboxPipelineUsagePolicy    `json:"usage_policy,omitempty" yaml:"usage_policy,omitempty" toml:"usage_policy,omitempty"`
+	RegressionGate       *SandboxPipelineRegressionGate `json:"regression_gate,omitempty" yaml:"regression_gate,omitempty" toml:"regression_gate,omitempty"`
+	Supersession         *SandboxPipelineSupersession   `json:"supersession,omitempty" yaml:"supersession,omitempty" toml:"supersession,omitempty"`
+	Name                 string                         `json:"name" yaml:"name" toml:"name"`
+	Budget               *SandboxPipelineBudget         `json:"budget,omitempty" yaml:"budget,omitempty" toml:"budget,omitempty"`
+	Trigger              *WorkflowTriggerSpec           `json:"trigger,omitempty" yaml:"trigger,omitempty" toml:"trigger,omitempty"`
+	MaxConcurrentRuns    int                            `json:"max_concurrent_runs,omitempty" yaml:"max_concurrent_runs,omitempty" toml:"max_concurrent_runs,omitempty"`
+	MaxConcurrentActions int                            `json:"max_concurrent_actions,omitempty" yaml:"max_concurrent_actions,omitempty" toml:"max_concurrent_actions,omitempty"`
+	Steps                []WorkflowStepSpec             `json:"steps" yaml:"steps" toml:"steps"`
 	// Code makes this a code-first workflow (ADR-20261021204307): one entry
 	// handler replays the run's journal instead of a declared step graph.
 	Code *WorkflowCodeSpec `json:"code,omitempty" yaml:"code,omitempty" toml:"code,omitempty"`
@@ -215,6 +219,10 @@ type WorkflowStepSpec struct {
 	// rendered like any step input, is the run request, and the step waits
 	// for the run to end. Agent steps are a preview behind the agents capability.
 	Agent string `json:"agent,omitempty" yaml:"agent,omitempty" toml:"agent,omitempty"`
+	// Sandbox selects an app-bound saved job in a sequential preview workflow.
+	Sandbox *WorkflowSandboxStep  `json:"sandbox,omitempty" yaml:"sandbox,omitempty" toml:"sandbox,omitempty"`
+	Changes *SandboxChanges       `json:"changes,omitempty" yaml:"changes,omitempty" toml:"changes,omitempty"`
+	Reuse   *SandboxPipelineReuse `json:"reuse,omitempty" yaml:"reuse,omitempty" toml:"reuse,omitempty"`
 }
 
 // ManagedWorkflowStepOperationID is stable across handler retries and scoped
@@ -317,7 +325,7 @@ func (s *WorkflowStepSpec) UnmarshalJSON(data []byte) error {
 		"name": {}, "run": {}, "input": {}, "path": {}, "method": {},
 		"managed_operation": {},
 		"depends_on":        {}, "wait_for_event": {}, "wait_for_callback": {}, "wait_for_duration": {}, "wait_for_condition": {}, "timeout": {},
-		"on_timeout": {}, "on_failure": {}, "retry": {}, "outbound": {}, "when": {}, "join": {}, "for_each": {}, "agent": {},
+		"on_timeout": {}, "on_failure": {}, "retry": {}, "outbound": {}, "when": {}, "join": {}, "for_each": {}, "agent": {}, "sandbox": {}, "changes": {}, "reuse": {},
 	}
 	for key := range fields {
 		if _, ok := allowed[key]; !ok {
@@ -346,6 +354,9 @@ func (s *WorkflowStepSpec) UnmarshalJSON(data []byte) error {
 		OnFailure        string                 `json:"on_failure"`
 		Retry            *WorkflowRetrySpec     `json:"retry"`
 		Agent            string                 `json:"agent"`
+		Sandbox          *WorkflowSandboxStep   `json:"sandbox"`
+		Changes          *SandboxChanges        `json:"changes"`
+		Reuse            *SandboxPipelineReuse  `json:"reuse"`
 	}
 	var w wire
 	if err := json.Unmarshal(data, &w); err != nil {
@@ -366,7 +377,7 @@ func (s *WorkflowStepSpec) UnmarshalJSON(data []byte) error {
 		WaitForDuration:  waitForDuration,
 		WaitForCondition: w.WaitForCondition,
 		Timeout:          timeout, OnTimeout: w.OnTimeout, OnFailure: w.OnFailure,
-		Retry: w.Retry, Agent: w.Agent,
+		Retry: w.Retry, Agent: w.Agent, Sandbox: w.Sandbox, Changes: w.Changes, Reuse: w.Reuse,
 	}
 	return nil
 }
@@ -403,12 +414,15 @@ func (s WorkflowStepSpec) MarshalJSON() ([]byte, error) {
 		OnFailure        string                 `json:"on_failure,omitempty"`
 		Retry            *WorkflowRetrySpec     `json:"retry,omitempty"`
 		Agent            string                 `json:"agent,omitempty"`
+		Sandbox          *WorkflowSandboxStep   `json:"sandbox,omitempty"`
+		Changes          *SandboxChanges        `json:"changes,omitempty"`
+		Reuse            *SandboxPipelineReuse  `json:"reuse,omitempty"`
 	}{
 		Name: s.Name, Run: s.Run, ManagedOperation: s.ManagedOperation, Input: s.Input, Path: s.Path, Method: s.Method, Outbound: s.Outbound,
 		ForEach: s.ForEach, Join: s.Join, When: s.When, DependsOn: s.DependsOn, WaitForEvent: s.WaitForEvent,
 		WaitForCallback: s.WaitForCallback,
 		WaitForDuration: waitForDuration, WaitForCondition: s.WaitForCondition, Timeout: timeout,
-		OnTimeout: s.OnTimeout, OnFailure: s.OnFailure, Retry: s.Retry, Agent: s.Agent,
+		OnTimeout: s.OnTimeout, OnFailure: s.OnFailure, Retry: s.Retry, Agent: s.Agent, Sandbox: s.Sandbox, Changes: s.Changes, Reuse: s.Reuse,
 	})
 }
 
@@ -426,7 +440,7 @@ func (s *WorkflowStepSpec) UnmarshalYAML(node *yaml.Node) error {
 		"name": {}, "run": {}, "input": {}, "path": {}, "method": {},
 		"managed_operation": {},
 		"depends_on":        {}, "wait_for_event": {}, "wait_for_callback": {}, "wait_for_duration": {}, "wait_for_condition": {}, "timeout": {},
-		"on_timeout": {}, "on_failure": {}, "retry": {}, "outbound": {}, "when": {}, "join": {}, "for_each": {}, "agent": {},
+		"on_timeout": {}, "on_failure": {}, "retry": {}, "outbound": {}, "when": {}, "join": {}, "for_each": {}, "agent": {}, "sandbox": {}, "changes": {}, "reuse": {},
 	}
 	for key := range fields {
 		if _, ok := allowed[key]; !ok {
@@ -496,6 +510,9 @@ func cloneRawJSON(raw json.RawMessage) json.RawMessage {
 // policy, and cycles using Kahn's algorithm for topological sorting. Returns
 // the deterministic sorted step execution order if valid.
 func ValidateWorkflowDAG(spec WorkflowSpec, plan Plan) ([]string, error) {
+	if err := ValidateSandboxPipeline(spec); err != nil {
+		return nil, err
+	}
 	if !plan.WorkflowsAllowed() {
 		return nil, fmt.Errorf("%w: %q", ErrWorkflowPlanNotAllowed, plan)
 	}
@@ -547,8 +564,11 @@ func ValidateWorkflowDAG(spec WorkflowSpec, plan Plan) ([]string, error) {
 		hasTimer := step.WaitForDuration != 0
 		hasCondition := step.WaitForCondition != nil
 		hasAgent := step.Agent != ""
-		if boolCount(hasRun, hasPath, hasEvent, step.WaitForCallback, hasTimer, hasCondition, step.Outbound != nil, step.Join != nil, step.ForEach != nil, hasAgent) != 1 {
+		if boolCount(hasRun, hasPath, hasEvent, step.WaitForCallback, hasTimer, hasCondition, step.Outbound != nil, step.Join != nil, step.ForEach != nil, hasAgent, step.Sandbox != nil) != 1 {
 			return nil, fmt.Errorf("%w in step %q", ErrWorkflowInvalidStepTarget, step.Name)
+		}
+		if step.Sandbox != nil && (WorkflowSandboxTimeout(step) < time.Minute || WorkflowSandboxTimeout(step) > min(maxWaitDuration, WorkflowAgentStepMaxTimeout)) {
+			return nil, fmt.Errorf("%w in sandbox step %q", ErrWorkflowWaitTimeoutInvalid, step.Name)
 		}
 		if hasAgent {
 			if err := validateWorkflowAgentStep(step, maxWaitDuration); err != nil {
@@ -619,7 +639,7 @@ func ValidateWorkflowDAG(spec WorkflowSpec, plan Plan) ([]string, error) {
 			if step.Timeout < time.Second || step.Timeout > conditionMaxWaitDuration {
 				return nil, fmt.Errorf("%w in step %q", ErrWorkflowConditionTimeoutInvalid, step.Name)
 			}
-		} else if step.Timeout > 0 && !hasAgent && (maxTimeout <= 0 || step.Timeout > maxTimeout) {
+		} else if step.Timeout > 0 && !hasAgent && step.Sandbox == nil && (maxTimeout <= 0 || step.Timeout > maxTimeout) {
 			return nil, fmt.Errorf("%w in step %q: %v > %v", ErrWorkflowTimeoutExceeded, step.Name, step.Timeout, maxTimeout)
 		}
 	}
@@ -817,10 +837,10 @@ func IsWorkflowCallbackEventName(eventName string) bool {
 }
 
 // IsWorkflowReservedEventName reports names only the platform delivers: a
-// callback completion or an agent step's run result. Customers cannot wait
+// callback completion or an agent or sandbox step's result. Customers cannot wait
 // for or inject them.
 func IsWorkflowReservedEventName(eventName string) bool {
-	return IsWorkflowCallbackEventName(eventName) || strings.HasPrefix(eventName, workflowAgentEventPrefix)
+	return IsWorkflowCallbackEventName(eventName) || strings.HasPrefix(eventName, workflowAgentEventPrefix) || strings.HasPrefix(eventName, workflowSandboxPrefix)
 }
 
 func boolCount(values ...bool) int {

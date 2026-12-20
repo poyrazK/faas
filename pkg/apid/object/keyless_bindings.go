@@ -71,6 +71,13 @@ func (s *Service) keylessAWSDefaultsAt(endpoint, bucketName string) []struct{ ke
 	}
 }
 
+// KeylessBindingValuesAt are a keyless binding's variables on bucketName at
+// endpoint, with the AWS SDK defaults when withDefaults: a captured clone's
+// copy sets exactly what its source binding set.
+func (s *Service) KeylessBindingValuesAt(endpoint, prefix, bucketName string, withDefaults bool) []struct{ key, value string } {
+	return s.keylessValuesAt(endpoint, prefix, bucketName, withDefaults)
+}
+
 // CloneBindingSecretValues are the variables an environment clone gives
 // its copy of source, a binding in source.ManagedScope, on bucketName at
 // endpoint. A keyless source copies as keyless, with the AWS SDK defaults

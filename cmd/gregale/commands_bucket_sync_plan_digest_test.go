@@ -23,6 +23,10 @@ func TestBucketSyncApplyGuardsReviewedPlanDigest(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/apps/demo/buckets" {
+			writeBucketSyncVerifiedCatalog(w, bucket)
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/apps/demo/buckets/"+bucket+"/objects/sync-head" {
 			t.Errorf("unexpected API request %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)

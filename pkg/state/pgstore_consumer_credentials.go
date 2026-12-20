@@ -227,3 +227,59 @@ func (s *PgStore) ConsumerCredentialSealed(ctx context.Context, accountID, appID
 	}
 	return sealed, nil
 }
+
+// ConsumerSealedCredential is one stored consumer credential, listed for
+// the consumer seal-domain re-seal after a key rotation
+// (ADR-20261206150000 §2).
+type ConsumerSealedCredential struct {
+	AccountID  string
+	ConsumerID string
+	Name       string
+	Sealed     []byte
+	KeyID      string
+}
+
+// ListConsumerSealedCredentials pages through every stored consumer
+// credential in (consumer_id, name) order after the given key.
+func (s *PgStore) ListConsumerSealedCredentials(ctx context.Context, afterConsumerID, afterName string, limit int) ([]ConsumerSealedCredential, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 1000
+	}
+	if afterConsumerID == "" {
+		afterConsumerID = "00000000-0000-0000-0000-000000000000"
+	}
+	rows, err := s.pool.Query(ctx, `select account_id::text, consumer_id::text, name, sealed_value, key_id
+		from consumer_credentials
+		where (consumer_id, name) > ($1::uuid, $2::text)
+		order by consumer_id, name limit $3`, afterConsumerID, afterName, limit)
+	if err != nil {
+		return nil, fmt.Errorf("state: list consumer sealed credentials: %w", err)
+	}
+	defer rows.Close()
+	var out []ConsumerSealedCredential
+	for rows.Next() {
+		var c ConsumerSealedCredential
+		if err := rows.Scan(&c.AccountID, &c.ConsumerID, &c.Name, &c.Sealed, &c.KeyID); err != nil {
+			return nil, fmt.Errorf("state: scan consumer sealed credential: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// ResealConsumerCredential replaces a stored value's envelope and key id
+// for the consumer seal-domain re-seal, only while it still holds c.Sealed:
+// a consumer who replaces or removes the value meanwhile wins. The
+// plaintext is unchanged, so gatewayd is not notified.
+func (s *PgStore) ResealConsumerCredential(ctx context.Context, c ConsumerSealedCredential, sealed []byte, kid string) (bool, error) {
+	if len(c.Sealed) == 0 || len(sealed) == 0 || kid == "" {
+		return false, errors.New("state: reseal consumer credential needs the old and new ciphertext and a key id")
+	}
+	tag, err := s.pool.Exec(ctx, `update consumer_credentials set sealed_value = $3, key_id = $4
+		where consumer_id = $1::uuid and name = $2 and sealed_value = $5`,
+		c.ConsumerID, c.Name, sealed, kid, c.Sealed)
+	if err != nil {
+		return false, fmt.Errorf("state: reseal consumer credential: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}

@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-from faas_sdk.preview import (
+from gregale.preview import (
     FaaSClient,
     FileError,
     FileOptions,
@@ -27,7 +27,7 @@ from faas_sdk.preview import (
     ToolkitMount,
     read_pinned_pipeline_source,
 )
-from faas_sdk.preview.pipeline_tool_state import identity as tool_identity
+from gregale.preview.pipeline_tool_state import identity as tool_identity
 
 
 def csv_clarification(query, import_id, review_base_url, *, version=1, starts="default"):

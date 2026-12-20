@@ -32,16 +32,22 @@
 //                     gateway journey: a fixed answer and usage (12 prompt, 30
 //                     completion tokens), the output ceiling it was sent and
 //                     the SHA-256 of the Authorization it received
+//                     (a json_schema response_format answers the prompt's
+//                     page title, first heading and first line of page
+//                     text as JSON instead; a model comparison's judge prompt
+//                     is answered {"winner":"tie"})
 //   POST /v1/embeddings  OpenAI-compatible embeddings stand-in for the Data
 //                     API search journey: each input's vector (of the
 //                     requested dimensions, default 1536) counts its
 //                     lower-case words hashed into buckets, so texts sharing
 //                     words are near and a query equal to a row's text is
 //                     nearest
-//   GET  /ai?max_tokens=N  calls the AI gateway the way the OpenAI SDK does,
-//                     at OPENAI_BASE_URL with OPENAI_API_KEY (set by
-//                     gregale add ai), on a fixed request, and reports the
-//                     status, the answer and the gateway's headers
+//   GET  /ai?max_tokens=N&customer=C  calls the AI gateway the way the
+//                     OpenAI SDK does, at OPENAI_BASE_URL with OPENAI_API_KEY
+//                     (set by gregale add ai), on a fixed request, and
+//                     reports the status, the answer and the gateway's
+//                     headers; customer names the platform tenant the call
+//                     serves in X-Gregale-AI-Customer
 //   GET  /grow?mb=N   retains N more MB (1-128, at most 384 in all) and
 //                     reports it with the VM's memory, so a route split
 //                     journey sees which app, sized how, served it
@@ -268,6 +274,27 @@ function fakeEmbeddings(req, res) {
   });
 }
 
+// chatContent is the stand-in's answer: "pong", or for a json_schema
+// response_format (sandbox browser extract, ADR-20261210083758) the page
+// title, first heading and first line of page text read from the prompt, so
+// a journey sees the page reached the model.
+function chatContent(body) {
+  // A model comparison's judge sees both answers between these markers;
+  // the stand-in calls every pair a tie, so a comparison of it passes.
+  const judged = (body.messages || []).some((m) => typeof m.content === "string" && m.content.includes("<<<ANSWER A>>>"));
+  if (judged) return JSON.stringify({ winner: "tie", reason: "e2e stand-in" });
+  if (!body.response_format || body.response_format.type !== "json_schema") return "pong";
+  const user = [...(body.messages || [])]
+    .reverse()
+    .find((m) => m.role === "user" && typeof m.content === "string" && m.content.includes("<page>"));
+  const text = user ? user.content : "";
+  const title = (text.match(/^Page title: (.*)$/m) || [])[1] || "";
+  const block = text.slice(text.lastIndexOf("<page>") + "<page>".length, text.lastIndexOf("</page>"));
+  const heading = (block.match(/^#+ (.*)$/m) || [])[1] || "";
+  const first = block.split("\n").map((l) => l.trim()).find((l) => l) || "";
+  return JSON.stringify({ title, heading, text: first });
+}
+
 function fakeChatCompletion(req, res) {
   let raw = "";
   let truncated = false;
@@ -294,7 +321,7 @@ function fakeChatCompletion(req, res) {
       id: "chatcmpl-e2e",
       object: "chat.completion",
       model: "gpt-e2e-probe",
-      choices: [{ index: 0, message: { role: "assistant", content: "pong" }, finish_reason: "stop" }],
+      choices: [{ index: 0, message: { role: "assistant", content: chatContent(body) }, finish_reason: "stop" }],
       usage: { prompt_tokens: 12, completion_tokens: 30, total_tokens: 42 },
       e2e: {
         output_ceiling: ceiling,
@@ -306,17 +333,19 @@ function fakeChatCompletion(req, res) {
 
 // callAI calls the AI gateway as the OpenAI SDK would, on a fixed request
 // (never a caller-chosen target); maxTokens is a number or null.
-async function callAI(maxTokens) {
+async function callAI(maxTokens, customer) {
   const base = process.env.OPENAI_BASE_URL || "";
   if (!base) {
     return { configured: false };
   }
   const request = { model: "gpt-e2e-probe", messages: [{ role: "user", content: "ping" }] };
   if (maxTokens !== null) request.max_tokens = maxTokens;
+  const headers = { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY || ""}` };
+  if (customer) headers["x-gregale-ai-customer"] = customer;
   try {
     const r = await fetch(`${base.replace(/\/+$/, "")}/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${process.env.OPENAI_API_KEY || ""}` },
+      headers,
       body: JSON.stringify(request),
       signal: AbortSignal.timeout(30000),
     });
@@ -486,7 +515,8 @@ const server = http.createServer((req, res) => {
       if (maxTokens !== null && !(Number.isInteger(maxTokens) && maxTokens > 0 && maxTokens <= 1000000)) {
         return json(res, 400, { error: "max_tokens must be a positive integer" });
       }
-      callAI(maxTokens).then((out) => json(res, 200, out));
+      const customer = url.searchParams.get("customer");
+      callAI(maxTokens, customer).then((out) => json(res, 200, out));
       return;
     }
     case "/entropy":

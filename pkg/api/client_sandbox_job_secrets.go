@@ -44,6 +44,26 @@ func (p SandboxJobSecretPath) apiPath() string {
 type SandboxJobSecretRef struct {
 	Env       string `json:"env" jsonschema:"Environment variable for the job command"`
 	Reference string `json:"reference" jsonschema:"Provisioned sandbox job secret as PROJECT/ENVIRONMENT/KEY"`
+	// Broker makes the secret a brokered credential of the job's session
+	// (ADR-20261208174206 §8): the command sees a placeholder in Env, and
+	// the egress gateway swaps the value in only on HTTPS requests to Hosts.
+	Broker *SandboxJobSecretBroker `json:"broker,omitempty" jsonschema:"Keep the value out of the sandbox: the command sees a placeholder, swapped for the value only on HTTPS requests to these hosts"`
+}
+
+// SandboxJobSecretBroker is where a brokered job secret may go.
+type SandboxJobSecretBroker struct {
+	Hosts   []string `json:"hosts" jsonschema:"Hosts the value may go to, e.g. api.github.com or *.example.com"`
+	Headers []string `json:"headers,omitempty" jsonschema:"Request headers the placeholder is swapped in besides Authorization"`
+	Query   []string `json:"query,omitempty" jsonschema:"Query parameters the placeholder is swapped in"`
+}
+
+// SandboxCredential is the brokered credential a job secret becomes, with
+// value; nil when the secret is not brokered.
+func (r SandboxJobSecretRef) SandboxCredential(value string) *SandboxCredential {
+	if r.Broker == nil {
+		return nil
+	}
+	return &SandboxCredential{Env: r.Env, Hosts: r.Broker.Hosts, Headers: r.Broker.Headers, Query: r.Broker.Query, Value: value}
 }
 
 // SandboxJobSecretBinding identifies the granted credential. Version is set

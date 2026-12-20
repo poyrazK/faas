@@ -150,17 +150,12 @@ func (m *Middleware) recordAgentActivity(r *http.Request, acct state.Account, ke
 		// answers through its own (RequireLimited).
 		return
 	}
-	path := r.URL.Path
-	if len(path) > maxAgentActivityPath {
-		path = path[:maxAgentActivityPath]
-	}
-	// Postgres refuses invalid UTF-8, which a cut can leave mid-rune.
-	// Postgres text also refuses NUL.
-	path = strings.ReplaceAll(strings.ToValidUTF8(path, ""), "\x00", "")
+	path := agentActivityPath(r)
 	row := state.AgentActivity{
 		ID: note.id, KeyID: key.ID, AccountID: acct.ID, OrgID: key.OrgID, Method: r.Method, Path: path,
 		Status: status, ApprovalID: note.approvalID, CreatedAt: time.Now().UTC(),
-		Reason: api.SanitizeAgentReason(r.Header.Get(api.AgentReasonHeader)),
+		Reason:     api.SanitizeAgentReason(r.Header.Get(api.AgentReasonHeader)),
+		RunTokenID: key.AgentRunTokenID, // the keyless CI run, if one made it (ADR-20261211105719 am. 2)
 	}
 	//nolint:contextcheck // detached-context is load-bearing, as for TouchKeyLastUsed.
 	go func() {
@@ -170,4 +165,15 @@ func (m *Middleware) recordAgentActivity(r *http.Request, acct state.Account, ke
 			m.Log.Warn("agent_activity.record_failed", "key_id", row.KeyID, "error", err.Error())
 		}
 	}()
+}
+
+// agentActivityPath is the request path as an activity row stores it.
+func agentActivityPath(r *http.Request) string {
+	path := r.URL.Path
+	if len(path) > maxAgentActivityPath {
+		path = path[:maxAgentActivityPath]
+	}
+	// Postgres refuses invalid UTF-8, which a cut can leave mid-rune.
+	// Postgres text also refuses NUL.
+	return strings.ReplaceAll(strings.ToValidUTF8(path, ""), "\x00", "")
 }

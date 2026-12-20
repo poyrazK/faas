@@ -43,18 +43,18 @@ const (
 )
 
 func registerDocs(s *mcp.Server, m *management) {
-	register(s, m, "gregale_search_docs", "Search published Gregale docs. Open a result with gregale_get_docs_page.", m.searchDocs)
-	register(s, m, "gregale_get_docs_page", "Read Gregale docs as Markdown using page and section from gregale_search_docs.", m.getDocsPage)
+	register(s, m, "gregale_search_docs", "Find a docs topic or exact listed tool name. Read via gregale_get_docs_page.", m.searchDocs)
+	register(s, m, "gregale_get_docs_page", "Read Markdown by gregale_search_docs slug or gregale.dev/docs URL. Omit section for the whole page.", m.getDocsPage)
 }
 
 type docsSearchArgs struct {
-	Query string `json:"query" jsonschema:"What to look up, e.g. canary rollout or cron limits"`
-	Limit int    `json:"limit,omitempty" jsonschema:"Results from 1 to 10; default 5"`
+	Query string `json:"query"`
+	Limit int    `json:"limit,omitempty" jsonschema:"1–10 (default 5)"`
 }
 
 type docsPageArgs struct {
-	Page    string `json:"page" jsonschema:"Page slug from gregale_search_docs, or a gregale.dev/docs URL"`
-	Section string `json:"section,omitempty" jsonschema:"Section anchor or heading; omit for the whole page"`
+	Page    string `json:"page"`
+	Section string `json:"section,omitempty" jsonschema:"Anchor or heading"`
 }
 
 type docsHit struct {
@@ -110,6 +110,12 @@ func (m *management) searchDocs(ctx context.Context, args docsSearchArgs) (any, 
 	if limit < 1 || limit > docsMaxResults {
 		return nil, invalid("invalid_argument", fmt.Sprintf("limit must be from 1 to %d", docsMaxResults))
 	}
+	if tool := m.visibleTool(ctx, strings.ToLower(query)); tool != nil {
+		snippet, _ := truncateDocsMarkdown(tool.Name+" — "+tool.Description, docsSnippetBytes)
+		return docsSearchView{Query: query, RetrievedAt: time.Now().UTC(),
+			Results: []docsHit{{Page: toolDocsPrefix + tool.Name, Title: tool.Title, Snippet: snippet}},
+			Next:    "Read the tool definition with gregale_get_docs_page using its page."}, nil
+	}
 	corpus, err := m.opts.docs.load(ctx)
 	if err != nil {
 		return nil, err
@@ -133,6 +139,9 @@ func (m *management) getDocsPage(ctx context.Context, args docsPageArgs) (any, e
 	}
 	if len(section) > docsPageArgMax {
 		return nil, invalid("invalid_argument", "section is too long")
+	}
+	if name, ok := strings.CutPrefix(slug, toolDocsPrefix); ok {
+		return m.toolDocsPage(ctx, name, section)
 	}
 	corpus, err := m.opts.docs.load(ctx)
 	if err != nil {
@@ -430,6 +439,11 @@ func parseDocsPages(site, index, full string) ([]*docsPage, error) {
 	return c.pages, nil
 }
 
+// docsReferencePageWeight scales a "-reference" page's scores (publishing
+// data-api-reference otherwise took first place for edge caching, crons and
+// uploads in the search evaluation).
+const docsReferencePageWeight = 0.7
+
 // buildDocsCorpus indexes pages for search. A slug seen twice keeps its
 // first page.
 func buildDocsCorpus(site string, pages []*docsPage, fetchedAt time.Time) *docsCorpus {
@@ -442,6 +456,12 @@ func buildDocsCorpus(site string, pages []*docsPage, fetchedAt time.Time) *docsC
 	}
 	total := 0
 	for _, page := range c.pages {
+		if page.weight == 0 && strings.HasSuffix(page.slug, "-reference") {
+			// A product reference lists every command, setting and route, so
+			// it matches general questions better than the task page that
+			// answers them; it still answers exact lookups.
+			page.weight = docsReferencePageWeight
+		}
 		page.titleTerms = docsTermSet(page.title)
 		page.sections = splitDocsSections(page)
 		for _, s := range page.sections {
@@ -692,6 +712,10 @@ func (c *docsCorpus) search(query string, limit int, visible func(*docsPage) boo
 		if len(words) > 1 && (strings.Contains(s.lower, phrase) || strings.Contains(strings.ToLower(s.heading), phrase)) {
 			score *= 1.5
 		}
+		if strings.HasPrefix(phrase, "gregale_") && codes[phrase] && strings.Contains(s.lower, phrase) {
+			// An exact MCP name should outrank independent matches on its words.
+			score *= docsCodeMatchBoost
+		}
 		if s.page.slug == docsCodeReference {
 			if codes[s.anchor] {
 				score *= docsCodeMatchBoost
@@ -718,7 +742,11 @@ func (c *docsCorpus) search(query string, limit int, visible func(*docsPage) boo
 			continue
 		}
 		perPage[s.page.slug]++
-		hits = append(hits, docsHit{Page: s.page.slug, Title: s.page.title, Section: s.anchor, Heading: s.heading, URL: c.pageURL(s.page, s.anchor), Preview: len(s.page.capabilities) > 0, Snippet: c.snippet(s, terms)})
+		snippetTerms := terms
+		if strings.HasPrefix(phrase, "gregale_") && codes[phrase] && strings.Contains(s.lower, phrase) {
+			snippetTerms = []string{phrase}
+		}
+		hits = append(hits, docsHit{Page: s.page.slug, Title: s.page.title, Section: s.anchor, Heading: s.heading, URL: c.pageURL(s.page, s.anchor), Preview: len(s.page.capabilities) > 0, Snippet: c.snippet(s, snippetTerms)})
 	}
 	return hits
 }

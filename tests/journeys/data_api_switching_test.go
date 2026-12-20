@@ -36,6 +36,9 @@ type dataAPISwitchingJourney struct {
 	source string // postgres:// URL of the throwaway old host
 	state  string // the move's state file
 	key    string // the API's publishable key
+	// outer is the journey's own test: the old host must outlive the
+	// step that starts it, so its directory and stop hook belong here.
+	outer *testing.T
 }
 
 // TestDataAPISwitching moves a database from another Postgres host into a new
@@ -51,7 +54,7 @@ func TestDataAPISwitching(t *testing.T) {
 		t.Skip(err.Error())
 	}
 	t.Parallel()
-	j := &dataAPISwitchingJourney{bin: bin, api: &dataAPIJourney{tg: tg, note: "hello from run " + tg.runID}}
+	j := &dataAPISwitchingJourney{bin: bin, outer: t, api: &dataAPIJourney{tg: tg, note: "hello from run " + tg.runID}}
 	j.api.app = tg.app(t, "data-switch")
 	j.api.database = tg.slug("switch-db")
 	j.state = filepath.Join(t.TempDir(), "move.json")
@@ -92,14 +95,15 @@ func switchingPGBin() (string, error) {
 }
 
 // startSource initialises a PostgreSQL cluster in a temp dir, listening only
-// on loopback, and seeds it.
+// on loopback, and seeds it. The cluster lives until the journey ends, not
+// the step: a step's cleanups run when the step returns.
 func (j *dataAPISwitchingJourney) startSource(t *testing.T) {
-	data := filepath.Join(t.TempDir(), "pg")
+	data := filepath.Join(j.outer.TempDir(), "pg")
 	pgRun(t, filepath.Join(j.bin, "initdb"), "-D", data, "-U", "postgres", "--auth=trust", "-E", "UTF8", "--no-instructions")
 	port := freePort(t)
 	pgRun(t, filepath.Join(j.bin, "pg_ctl"), "-D", data, "-l", filepath.Join(data, "log"), "-w", "-o",
 		fmt.Sprintf("-p %d -c listen_addresses=127.0.0.1 -c unix_socket_directories=''", port), "start")
-	t.Cleanup(func() {
+	j.outer.Cleanup(func() {
 		_ = exec.Command(filepath.Join(j.bin, "pg_ctl"), "-D", data, "-m", "immediate", "stop").Run()
 	})
 	j.source = fmt.Sprintf("postgres://postgres@127.0.0.1:%d/postgres", port)
@@ -129,6 +133,13 @@ func (j *dataAPISwitchingJourney) move(t *testing.T) {
 	if str(doc, "mode") != "copy" || str(doc, "rows") != "3" || str(doc, "policies") != "1" {
 		t.Fatalf("move receipt = %s, want 3 rows and 1 policy", compact(doc))
 	}
+	// The API already allows anonymous reads of api.journey_notes, and the
+	// stored list cannot be read back, so the move keeps it and names the
+	// anon-readable table to add (ADR-20261208120000 amendment 2).
+	if !strings.Contains(compact(field(doc, "problems")), "public-read allowlist") || !strings.Contains(compact(field(doc, "problems")), "api.switch_items") {
+		t.Fatalf("the move should list api.switch_items for the public-read allowlist: %s", compact(doc))
+	}
+	j.api.tg.ok(t, 10*time.Minute, "data-api", "configure", j.api.app, "--public-read", "api.journey_notes,api.switch_items")
 }
 
 func (j *dataAPISwitchingJourney) verify(t *testing.T) {

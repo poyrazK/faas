@@ -138,3 +138,24 @@ SDKs advertise `cohort-targeting-v1`.
 - Members are customer IDs held by apid for as long as the cohort exists;
   account deletion cascades.
 - Old SDKs ignore the header, so cohort rules never match for them.
+
+## Amendment 1 (2026-12-18): cohort capability gate and edge-routed flags
+
+Two gaps in §4, found while adding `gregale.tenant_plan`
+(ADR-20261217171317):
+
+- An SDK that predates `gregale.cohort` refuses a bundle whose rule names
+  an unknown attribute, so the whole environment fell back. The runtime
+  endpoint now answers `426 flags_sdk_capability_required` to an SDK
+  without `cohort-targeting-v1` while an enabled flag has a
+  `gregale.cohort` condition, as it does for attribute targeting. SDKs have
+  advertised the capability since §4 shipped, so current SDKs are
+  unaffected.
+- Edge-routed flags (ADR-20261124212701) decide before a deployment is
+  chosen, so they never saw cohorts and a cohort rule there never matched.
+  The gateway now looks a verified customer's cohorts up by app and
+  environment for edge decisions, with the same cache, budget, retry and
+  `analytics_cohorts_changed` invalidation as the per-deployment lookup.
+
+This corrects the last consequence above: old SDKs did not ignore cohort
+rules, they refused the bundle.

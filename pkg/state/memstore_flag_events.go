@@ -23,12 +23,17 @@ type memFlagEvents struct {
 	analyticsSeq int64
 	propertyKeys map[string]map[string]bool
 	// cohorts by ID and their members (ADR 20261119102741 §3).
-	cohorts       map[string]*AnalyticsCohort
-	cohortMembers map[string][]string
+	cohorts             map[string]*AnalyticsCohort
+	cohortMembers       map[string][]string
+	savedAccountCohorts map[string]memSavedAccountCohort
+	recoveryCloseouts   map[recoveryCloseoutKey]*memReleaseRecoveryCloseout
+	retentionCaptures   map[releaseRetentionCaptureKey]*memReleaseRetentionCapture
 	// rolloutArms are test-set metric-driven rollout arms by flag NUL rule.
 	rolloutArms map[string][2]flags.Arm
 	// Event sources and export (ADR 20261205221000).
 	sources *memAnalyticsSources
+	// archive is the analytics cold tier (ADR 20261208165344).
+	archive *memAnalyticsArchive
 }
 
 type flagConversionKeyMem struct {

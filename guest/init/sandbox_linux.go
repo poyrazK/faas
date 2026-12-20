@@ -13,8 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
@@ -47,6 +45,12 @@ func runSandboxGuest(log *slog.Logger) error {
 		log.Error("sandbox: prepare workspace", "err", err)
 		return err
 	}
+	// Named volumes mount before any command runs; one that does not mount
+	// fails the boot (ADR-20261209094558 §2.4).
+	if err := mountNamedVolumes(log); err != nil {
+		log.Error("sandbox: named volumes", "err", err)
+		return err
+	}
 	archiveExclude, err := readWorkspaceArchiveExclude()
 	if err != nil {
 		log.Error("sandbox: workspace archive exclusion", "err", err)
@@ -63,11 +67,12 @@ func runSandboxGuest(log *slog.Logger) error {
 		}
 		cancel()
 	}
-	runner := execRunner{uid: sandboxUID, openPTY: openSandboxPTY, setSize: setAppTaskPTYSize}
+	runner := execRunner{uid: sandboxUID, openPTY: openSandboxPTY, setSize: setAppTaskPTYSize, startLimited: startLimitedSandboxCommand}
 	if os.Getpid() == 1 {
 		runner.reap = startSandboxReaper().wait
 	}
 	srv := newSandboxServer(sandboxWorkspace, sandboxHome, sandboxUID, runner, log)
+	defer srv.commands.closeServiceRestarts()
 	srv.workspaceArchiveExclude = archiveExclude
 	srv.docker.onVolume = volume
 	// A template's ready command gates the listener, so vmmd's wait for the
@@ -119,6 +124,18 @@ func startSandboxTemplate(srv *sandboxServer, runner sandboxRunner, log *slog.Lo
 	if err != nil || m.StartCmd == "" && m.ReadyCmd == "" {
 		return false, err
 	}
+	// A brokered session trusts its CA and holds its placeholders before
+	// Docker or the commands start; vmmd's egress_trust after the boot finds
+	// them installed (ADR-20261208174206 §5).
+	trust, brokered, err := readSandboxEgressTrustBoot("/")
+	if err != nil {
+		return false, err
+	}
+	if brokered {
+		if _, err := srv.egressTrust(sandboxproto.Request{EgressCA: trust.EgressCA, Env: trust.Env}); err != nil {
+			return false, err
+		}
+	}
 	boot, docker, err := readSandboxDockerBoot("/")
 	if err != nil {
 		return false, err
@@ -131,7 +148,7 @@ func startSandboxTemplate(srv *sandboxServer, runner sandboxRunner, log *slog.Lo
 	if err != nil {
 		return false, err
 	}
-	return true, runSandboxStartup(context.Background(), runner, m, sandboxWorkspace, sandboxHome, out, log)
+	return true, runSandboxStartup(context.Background(), runner, m, sandboxWorkspace, sandboxHome, srv.commandEnv(nil), out, log)
 }
 
 // prepareSandboxDirs makes the workspace and the user's home, both owned by
@@ -179,8 +196,9 @@ func startSandboxReaper() *sandboxReaper {
 
 func (r *sandboxReaper) loop() {
 	for {
-		var status unix.WaitStatus
-		pid, err := unix.Wait4(-1, &status, 0, nil)
+		var status syscall.WaitStatus
+		var usage syscall.Rusage
+		pid, err := syscall.Wait4(-1, &status, 0, &usage)
 		if errors.Is(err, syscall.EINTR) {
 			continue
 		}
@@ -192,7 +210,7 @@ func (r *sandboxReaper) loop() {
 		if err != nil || pid <= 0 {
 			continue
 		}
-		r.deliver(pid, exitFromStatus(syscall.WaitStatus(status)))
+		r.deliver(pid, exitFromStatus(status, &usage))
 	}
 }
 

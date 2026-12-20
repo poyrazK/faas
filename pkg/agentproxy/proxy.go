@@ -2,6 +2,7 @@ package agentproxy
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"io"
 	"log/slog"
@@ -26,6 +27,10 @@ type Proxy struct {
 	// Addresses are the agent public addresses; a VM always leaves from
 	// the same one.
 	Addresses []netip.Addr
+	// Addresses6 are the IPv6 addresses agent traffic to IPv6 destinations
+	// leaves from. Empty, IPv6 destinations are refused
+	// (ADR-20261213134629 amendment 2026-12-18, G3).
+	Addresses6 []netip.Addr
 	// OriginalDestination is where a redirected connection was going.
 	OriginalDestination func(net.Conn) (netip.AddrPort, error)
 	// Dial connects to dst from local.
@@ -34,6 +39,9 @@ type Proxy struct {
 	// system resolver (ADR-20261202083459 §1).
 	Resolve     func(ctx context.Context, host string) ([]netip.Addr, error)
 	PeekTimeout time.Duration
+	// UpstreamRoots verify brokered hosts' certificates; nil is the
+	// system roots (ADR-20261208174206 §3).
+	UpstreamRoots *x509.CertPool
 	// ConnLog receives one line per connection, accepted or refused
 	// (ADR-20261117185346 §5).
 	ConnLog *slog.Logger
@@ -94,7 +102,9 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 	if !rec.Source.IsValid() {
 		return OutcomeUnregistered
 	}
-	reg, ok := p.Registry.Lookup(rec.Source.Addr())
+	// An IPv6 source stands for the IPv4 tunnel address it embeds, so one
+	// registration covers both families.
+	reg, ok := p.Registry.Lookup(TunnelIPv4(rec.Source.Addr()))
 	if !ok {
 		return OutcomeUnregistered
 	}
@@ -103,8 +113,9 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 	if err != nil {
 		return OutcomeBadDestination
 	}
+	dst = netip.AddrPortFrom(dst.Addr().Unmap(), dst.Port())
 	rec.Dest = dst
-	if !publicV4(dst.Addr()) || (dst.Port() != 80 && dst.Port() != 443) {
+	if !p.publicDestination(dst.Addr()) || (dst.Port() != 80 && dst.Port() != 443) {
 		return OutcomeBadDestination
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(p.PeekTimeout))
@@ -123,10 +134,7 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 	if err != nil || !validHostname(host) {
 		return OutcomeNoSNI
 	}
-	domain, err := publicsuffix.EffectiveTLDPlusOne(host)
-	if err != nil {
-		return OutcomeNoSNI
-	}
+	domain := capDomain(host)
 	if p.Blocklist.Blocks(host) {
 		return OutcomeBlocklist
 	}
@@ -135,7 +143,15 @@ func (p *Proxy) serve(ctx context.Context, conn net.Conn, rec *ConnRecord) strin
 		return refused
 	}
 	defer release()
-	rec.Egress = p.addressFor(reg.Addr)
+	rec.Egress = p.egressFor(reg.Addr, dst.Addr())
+	if reg.Upstream != nil {
+		// A customer's proxy is reached over IPv4 whatever family the
+		// agent used (upstreamAddr).
+		rec.Egress = p.addressFor(reg.Addr)
+	}
+	if dst.Port() == 443 && reg.Broker.Brokers(host) {
+		return p.serveBrokered(ctx, conn, prefix, host, dst, reg, rec)
+	}
 	var upstream net.Conn
 	if reg.Upstream != nil {
 		// The customer's proxy carries it (ADR-20261202083459 §1).
@@ -226,6 +242,16 @@ var deniedV4 = []netip.Prefix{
 	netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("224.0.0.0/3"),
+}
+
+// capDomain is the registrable domain the per-domain caps count against.
+// A name that is itself on the public suffix list (httpbin.org,
+// postman-echo.com, s3.amazonaws.com) has no eTLD+1 and counts as itself.
+func capDomain(host string) string {
+	if domain, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
+		return domain
+	}
+	return host
 }
 
 // validHostname is a lowercase DNS name of at least two labels, not an

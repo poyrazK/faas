@@ -59,6 +59,16 @@
 //                                            browser downloaded since the
 //                                            last report (ADR-20261201180101)
 //
+//   gregale-browser act <kind> ... --selector-b64 B64
+//                                            name an element action's
+//                                            element by CSS selector, not
+//                                            --ref; click takes --button
+//                                            left|middle|right and --clicks
+//                                            1-3; drag takes --to-ref or
+//                                            --to-selector-b64; check takes
+//                                            --checked true|false; wait
+//                                            --for selector|network_idle
+//                                            (ADR-20261211201414)
 //   gregale-browser act <kind> ... [--dialog accept|dismiss]
 //                       [--dialog-text-b64 B64]
 //                                            answer the tab's open dialog,
@@ -76,10 +86,27 @@
 //                                            HAR (ADR-20261206083500 §4)
 //
 //   gregale-browser act storage_state_import --path P [--remove]
+//   gregale-browser act request_rules --get | --revision N --rules-b64 B [--resync]
 //   gregale-browser act storage_state_export [--path P]
 //                                            load a Playwright storageState
 //                                            file into the default context,
 //                                            or write one (ADR-20261206194509)
+//
+//   gregale-browser act pdf [--path P] [-- options-json]
+//                                            print the active tab to a PDF
+//                                            in /workspace with Playwright's
+//                                            page.pdf() options in snake
+//                                            case (ADR-20261208072512 §2)
+//   gregale-browser act extract [--selector-b64 B64]
+//                                            print the active tab, or the
+//                                            elements a selector matches, as
+//                                            {url, title, text, truncated}
+//                                            in compact Markdown for an
+//                                            extraction (ADR-20261210083758
+//                                            §2); no model is called here
+//   gregale-browser act <kind> ... --screenshot PATH --full-page
+//                                            the screenshot is the whole
+//                                            page (ADR-20261208072512 §1)
 //
 // start saves downloads into /workspace/downloads, each at most
 // GREGALE_BROWSER_DOWNLOAD_MAX_MB (vmmd sets the plan's; 0 denies them).
@@ -92,6 +119,8 @@
 // (ADR-20261206083500 §3). GREGALE_BROWSER_DIALOGS (accept, dismiss or
 // leave; auto when unset) is how start answers the pages' JavaScript
 // dialogs (ADR-20261206152828 §2).
+// GREGALE_BROWSER_REQUEST_RULES_B64 (a JSON list, base64) is the session's
+// request rules from its first page (ADR-20261214102716 §3).
 //
 // Only Node built-ins: it runs from the read-only agent-base drive0.
 import { execFileSync, spawn } from 'node:child_process';
@@ -248,6 +277,23 @@ function chromiumUserAgent(path) {
   return userAgent;
 }
 
+// EGRESS_CA_SPKI is where guest-init's egress_trust writes the session's
+// broker CA key hash (ADR-20261208174206 §5).
+export const EGRESS_CA_SPKI = '/etc/gregale/egress-ca.spki';
+
+// egressTrustArgs trusts the session's broker CA, so the agent egress
+// gateway can terminate TLS for the session's brokered hosts. Without
+// brokered credentials there is no file and no flag.
+export function egressTrustArgs(path = EGRESS_CA_SPKI) {
+  let hash = '';
+  try {
+    hash = readFileSync(path, 'utf8').trim();
+  } catch {
+    return [];
+  }
+  return /^[A-Za-z0-9+/]{43}=$/.test(hash) ? [`--ignore-certificate-errors-spki-list=${hash}`] : [];
+}
+
 // launch starts Chromium with CDP on CDP_PORT.
 function launch(profile, extra, settings = localeSettings()) {
   mkdirSync(profile, { recursive: true });
@@ -258,7 +304,7 @@ function launch(profile, extra, settings = localeSettings()) {
     '--no-default-browser-check', windowSizeArg(settings), '--disable-background-networking', '--disable-component-update', '--disable-sync',
     '--disable-domain-reliability', '--metrics-recording-only', '--no-pings', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${CDP_PORT}`,
     '--remote-allow-origins=*', `--user-data-dir=${profile}`, ...browserIdentityArgs(chromiumUserAgent(chromiumPath())),
-    ...localeArgs(settings), ...extra, 'about:blank'];
+    ...localeArgs(settings), ...egressTrustArgs(), ...extra, 'about:blank'];
   const env = { ...process.env, ...localeEnv(settings) };
   return spawn(chromiumPath(), args, { stdio: ['ignore', 'inherit', 'inherit'], env });
 }
@@ -369,6 +415,61 @@ export function screenshotParams(view) {
   return params;
 }
 
+// writeScreenshot writes a Page.captureScreenshot answer's JPEG to path and
+// answers the snapshot's screenshot fields.
+function writeScreenshot(path, shot) {
+  const image = Buffer.from(shot.data, 'base64');
+  writeFileSync(path, image, { mode: 0o600 });
+  return { screenshot_bytes: image.length };
+}
+
+// The full-page screenshot's bounds (ADR-20261208072512 §1), as
+// api.SandboxScreenshotFullPageMaxPx and api.SandboxScreenshotMaxBytes: a
+// side is at most FULL_PAGE_MAX_PX CSS pixels, and the JPEG is captured at
+// each of FULL_PAGE_QUALITIES in turn until it is within
+// SCREENSHOT_MAX_BYTES.
+export const FULL_PAGE_MAX_PX = 16_384;
+export const SCREENSHOT_MAX_BYTES = 1 << 20;
+export const FULL_PAGE_QUALITIES = [70, 55, 40];
+
+// fullPageParams are Page.captureScreenshot's for the whole of a page whose
+// content is size CSS pixels, at quality, one image pixel per CSS pixel as
+// screenshotParams; clipped says whether a side was cut. Chromium renders
+// the clip at device pixels before scaling it down, so a side is at most
+// max device pixels: max / dpr CSS pixels on a high-DPR device.
+export function fullPageParams(size, dpr, quality, max = FULL_PAGE_MAX_PX) {
+  const scale = dpr > 1 ? dpr : 1;
+  const cap = Math.max(1, Math.floor(max / scale));
+  const side = (v) => Math.max(1, Math.min(Math.ceil(Number(v) || 0), cap));
+  const width = side(size && size.width);
+  const height = side(size && size.height);
+  return {
+    params: { format: 'jpeg', quality, captureBeyondViewport: true,
+      clip: { x: 0, y: 0, width, height, scale: 1 / scale } },
+    clipped: !!size && (size.width > cap || size.height > cap),
+  };
+}
+
+// fullPageScreenshot captures the whole page on cdp into path, lowering the
+// JPEG quality until it fits, and answers the snapshot's screenshot fields:
+// screenshot_too_large (and no file) when it never does.
+async function fullPageScreenshot(cdp, view, path) {
+  const metrics = await cdp.send('Page.getLayoutMetrics');
+  const size = metrics.cssContentSize || metrics.contentSize;
+  const out = {};
+  for (const quality of FULL_PAGE_QUALITIES) {
+    const { params, clipped } = fullPageParams(size, view ? view.dpr : 1, quality);
+    if (clipped) {
+      out.screenshot_clipped = true;
+    }
+    const shot = await cdp.send('Page.captureScreenshot', params);
+    if (Buffer.byteLength(shot.data, 'base64') <= SCREENSHOT_MAX_BYTES) {
+      return { ...out, ...writeScreenshot(path, shot) };
+    }
+  }
+  return { ...out, screenshot_too_large: true };
+}
+
 // userAgentPlatform is navigator.platform for a user agent's device, or ''
 // to keep Chromium's.
 export function userAgentPlatform(ua) {
@@ -473,7 +574,7 @@ const localeWatch = {
 // granted to every origin: the page still asks for it. It also feeds every
 // page's network and console events, in every context, into capture
 // (ADR-20261206083500 §1), with a page's iframes and dedicated workers.
-async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore(), dialogs = dialogStore()) {
+async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture = captureStore(), dialogs = dialogStore(), rules = requestRuleStore()) {
   const desktopUA = settings.userAgent ? chromiumUserAgent(chromiumPath()) : '';
   const ua = settings.userAgent ? deviceUserAgent(settings.userAgent, desktopUA) : '';
   const commands = localePageCommands({ ...settings, userAgent: ua, userAgentMetadata: ua ? userAgentMetadata(ua, desktopUA) : null });
@@ -490,7 +591,9 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
       const clientPage = new Map();
       const roots = new Set();
       dialogs.reset();
+      rules.reset();
       watchCapture(cdp, tabOf, capture);
+      watchRequestRules(cdp, rules, capture);
       watchDialogs(cdp, tabOf, dialogs, (s) => clientPage.get(s) || false);
       cdp.on('Page.frameNavigated', ({ frame }, s) => {
         if (s && !clientPage.get(s) && frame && !frame.parentId) {
@@ -513,7 +616,8 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
             run();
             return;
           }
-          const child = capturePageCommands(type, capture.bodies, capture.bodiesMax);
+          const child = [...capturePageCommands(type, capture.bodies, capture.bodiesMax), ...rules.pageCommands()];
+          rules.attach(sessionId, (m, p, s) => cdp.send(m, p, s));
           withinMs(apply(type === 'iframe' ? [...child, DIALOG_PAGE_COMMAND] : child, sessionId), 5_000).finally(run);
           return;
         }
@@ -523,6 +627,7 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
         }
         tabOf.set(sessionId, targetInfo.targetId);
         roots.add(sessionId);
+        rules.attach(sessionId, (m, p, s) => cdp.send(m, p, s));
         // Target.getBrowserContexts lists the contexts clients created, not
         // the default one.
         const own = cdp.send('Target.getBrowserContexts')
@@ -535,7 +640,7 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
         // The page runs once its overrides, capture and dialog watch are
         // applied, or after 5 s if one never answers, so no page stays
         // paused for good.
-        withinMs(own.then((list) => apply([...capturePageCommands(type, capture.bodies, capture.bodiesMax), DIALOG_PAGE_COMMAND, ...list],
+        withinMs(own.then((list) => apply([...capturePageCommands(type, capture.bodies, capture.bodiesMax), ...rules.pageCommands(), DIALOG_PAGE_COMMAND, ...list],
           sessionId)), 5_000).finally(run);
       });
       cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
@@ -544,6 +649,7 @@ async function watchLocale(port = CDP_PORT, settings = localeSettings(), capture
         }
         tabOf.delete(sessionId);
         clientPage.delete(sessionId);
+        rules.detach(sessionId);
       });
       if (settings.geo) {
         await cdp.send('Browser.grantPermissions', { permissions: ['geolocation'] });
@@ -635,8 +741,10 @@ async function start(extra, live = { viewers: 5, fps: 10 }) {
       capture.console(e.tab, { time: Date.now(), level: 'info', source: 'dialog', text: dialogText(e), url: e.url, line: 0 });
       recordEvent('dialog', { type: e.type, answer: e.answer, by: e.by });
     } });
-  captureServer(capture, captureSocket(), undefined, dialogs);
-  watchLocale(CDP_PORT, localeSettings(), capture, dialogs).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
+  const rules = requestRuleStore({ ...requestRulesFromEnv(), dir: stateDir(),
+    warn: (text) => capture.console('', { time: Date.now(), level: 'warning', source: 'request_rule', text, url: '', line: 0 }) });
+  captureServer(capture, captureSocket(), undefined, dialogs, rules);
+  watchLocale(CDP_PORT, localeSettings(), capture, dialogs, rules).catch((err) => console.error(`gregale-browser: locale: ${err.message}`));
   // The relay is what the ready check polls: a session is ready once its
   // pages get its location.
   await withinMs(localeWatch.attached(), 10_000);
@@ -902,14 +1010,25 @@ async function fetchMain(argv) {
 // ACT_KINDS are the actions act takes (ADR-20261117065818 §1); ACT_KEYS the
 // keys press may press, with their CDP key event fields.
 export const ACT_KINDS = ['navigate', 'click', 'type', 'press', 'scroll', 'back', 'snapshot',
-  'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close', 'mcp'];
+  'select', 'hover', 'wait', 'upload', 'tab_open', 'tab_switch', 'tab_close', 'mcp', 'drag', 'check'];
 // MCP_TOOLS are the Playwright MCP tools act mcp calls (ADR-20261202083459
 // §4), as api.SandboxBrowserMCPTools lists them; vmmd checked their
 // arguments.
 export const MCP_TOOLS = ['browser_navigate', 'browser_snapshot', 'browser_click', 'browser_type', 'browser_press_key',
-  'browser_select_option', 'browser_hover', 'browser_wait_for', 'browser_take_screenshot', 'browser_tabs', 'browser_file_upload'];
+  'browser_select_option', 'browser_hover', 'browser_wait_for', 'browser_take_screenshot', 'browser_tabs', 'browser_file_upload',
+  'browser_drag'];
 // WAIT_FOR are the conditions wait takes (ADR-20261128180713 §3).
-export const WAIT_FOR = ['text', 'ref_gone', 'url_contains', 'load', 'ms'];
+export const WAIT_FOR = ['text', 'ref_gone', 'url_contains', 'load', 'ms', 'selector', 'network_idle'];
+// ADR-20261211201414: a selector is at most SELECTOR_MAX_CHARS characters
+// (api.SandboxBrowserSelectorMaxChars), a click clicks at most CLICKS_MAX
+// times (api.SandboxBrowserClickCountMax), a drag moves in DRAG_STEPS steps
+// (api.SandboxBrowserDragSteps) and network_idle waits for NETWORK_IDLE_MS
+// with no request in flight (api.SandboxBrowserNetworkIdleMS).
+export const SELECTOR_MAX_CHARS = 500;
+export const CLICKS_MAX = 3;
+export const DRAG_STEPS = 10;
+export const NETWORK_IDLE_MS = 500;
+export const BUTTONS = ['left', 'middle', 'right'];
 // TABS_MAX is the most tabs a session keeps; a page's popups past it are
 // closed.
 export const TABS_MAX = 10;
@@ -948,6 +1067,11 @@ export function actArgs(argv) {
     const flag = flags[i];
     if (flag === '--submit') {
       out.submit = true;
+      continue;
+    }
+    if (flag === '--full-page') {
+      // ADR-20261208072512 §1: the screenshot is the whole page.
+      out.fullPage = true;
       continue;
     }
     const raw = flags[++i];
@@ -1005,6 +1129,30 @@ export function actArgs(argv) {
       }
       continue;
     }
+    if (flag === '--selector-b64' || flag === '--to-selector-b64') {
+      // ADR-20261211201414 §1, §3: a CSS selector, base64 so it never reads
+      // as a flag.
+      const v = /^[A-Za-z0-9+/]*={0,2}$/.test(raw || '') ? Buffer.from(raw, 'base64').toString('utf8') : '';
+      if (v === '' || [...v].length > SELECTOR_MAX_CHARS || /[\u0000-\u001f\u007f]/.test(v)) {
+        throw new Error(`gregale-browser act: ${flag} is a selector of 1 to ${SELECTOR_MAX_CHARS} printable characters, base64`);
+      }
+      out[flag === '--selector-b64' ? 'selector' : 'toSelector'] = v;
+      continue;
+    }
+    if (flag === '--button') {
+      if (!BUTTONS.includes(raw)) {
+        throw new Error(`gregale-browser act: --button must be one of ${BUTTONS.join(', ')}`);
+      }
+      out.button = raw;
+      continue;
+    }
+    if (flag === '--checked') {
+      if (raw !== 'true' && raw !== 'false') {
+        throw new Error('gregale-browser act: --checked must be true or false');
+      }
+      out.checked = raw === 'true';
+      continue;
+    }
     if (flag === '--action-id') {
       // The action's ID, for the session recording's timeline only.
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw)) {
@@ -1027,21 +1175,33 @@ export function actArgs(argv) {
       out.ms = value;
     } else if (flag === '--tab') {
       out.tab = value;
+    } else if (flag === '--clicks') {
+      if (value > CLICKS_MAX) {
+        throw new Error(`gregale-browser act: --clicks is 1 to ${CLICKS_MAX}`);
+      }
+      out.clicks = value;
+    } else if (flag === '--to-ref') {
+      out.toRef = value;
     } else {
       throw new Error(`gregale-browser act: unknown flag ${flag}`);
     }
   }
   const url = () => out.value && /^https?:\/\//i.test(out.value);
+  // target: the element is a snapshot ref or a selector, never both
+  // (ADR-20261211201414 §1).
+  const target = () => !!(out.ref || out.selector) && !(out.ref && out.selector);
   const need = {
     navigate: url,
-    click: () => out.ref,
-    type: () => out.ref && out.value !== undefined,
+    click: target,
+    type: () => target() && out.value !== undefined,
     press: () => out.key,
     scroll: () => out.direction,
     back: () => true,
     snapshot: () => true,
-    select: () => out.ref && out.values.length > 0,
-    hover: () => out.ref,
+    select: () => target() && out.values.length > 0,
+    hover: target,
+    drag: () => target() && !!(out.toRef || out.toSelector) && !(out.toRef && out.toSelector),
+    check: () => target() && out.checked !== undefined,
     wait: () => {
       switch (out.waitFor) {
         case 'text':
@@ -1052,12 +1212,15 @@ export function actArgs(argv) {
         case 'ms':
           return out.ms && out.ms <= out.timeout * 1000;
         case 'load':
+        case 'network_idle':
           return true;
+        case 'selector':
+          return !!out.selector;
         default:
           return false;
       }
     },
-    upload: () => out.ref && out.values.length > 0 && out.values.every(uploadPath),
+    upload: () => target() && out.values.length > 0 && out.values.every(uploadPath),
     tab_open: url,
     tab_switch: () => out.tab,
     tab_close: () => out.tab,
@@ -1080,12 +1243,29 @@ export function actArgs(argv) {
     out.dialog.text = out.dialogText;
   }
   delete out.dialogText;
+  if (out.fullPage && (!out.screenshot || kind === 'mcp')) {
+    throw new Error('gregale-browser act: --full-page goes with --screenshot, on a kind other than mcp');
+  }
+  if ((out.button || out.clicks) && kind !== 'click') {
+    throw new Error('gregale-browser act: --button and --clicks go with click');
+  }
+  if ((out.toRef || out.toSelector) && kind !== 'drag') {
+    throw new Error('gregale-browser act: --to-ref and --to-selector-b64 go with drag');
+  }
+  if (out.checked !== undefined && kind !== 'check') {
+    throw new Error('gregale-browser act: --checked goes with check');
+  }
+  if (out.selector && !['click', 'hover', 'type', 'select', 'upload', 'drag', 'check'].includes(kind) &&
+    !(kind === 'wait' && out.waitFor === 'selector')) {
+    throw new Error('gregale-browser act: --selector-b64 goes with an element action or a wait for selector');
+  }
   if (out.dialog && kind === 'mcp') {
     throw new Error("gregale-browser act mcp: takes no --dialog; the session's dialog policy answers its dialogs");
   }
   if (!need[kind]()) {
-    throw new Error(`gregale-browser act ${kind}: missing its argument (navigate, tab_open: -- <url>; click, hover: --ref; ` +
-      'type: --ref and -- <text>; select: --ref and -- <values>; upload: --ref and -- <paths under /workspace>; press: --key; ' +
+    throw new Error(`gregale-browser act ${kind}: missing its argument (navigate, tab_open: -- <url>; click, hover: --ref or ` +
+      '--selector-b64; type: a target and -- <text>; select: a target and -- <values>; upload: a target and -- <paths under ' +
+      '/workspace>; drag: a target and --to-ref or --to-selector-b64; check: a target and --checked; press: --key; ' +
       'scroll: --direction; wait: --for and its value; tab_switch, tab_close: --tab; mcp: --tool and -- <JSON object>)');
   }
   return out;
@@ -1149,11 +1329,22 @@ export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX) {
 })()`;
 }
 
+// refQuery is the CSS query for a ref's element.
+export function refQuery(ref) {
+  return `[data-gregale-ref="${Number(ref)}"]`;
+}
+
 // refScript finds a ref's element, scrolls it into view and returns its
 // centre, or null when the ref is not on the page.
 export function refScript(ref) {
+  return pointScript(refQuery(ref));
+}
+
+// pointScript is refScript for a query act built: a ref's, or the
+// attribute it marked a selector's element with (ADR-20261211201414 §1).
+export function pointScript(query) {
   return `(() => {
-  const el = document.querySelector('[data-gregale-ref="${Number(ref)}"]');
+  const el = document.querySelector('${query}');
   if (!el) return null;
   el.scrollIntoView({ block: 'center', inline: 'center' });
   const box = el.getBoundingClientRect();
@@ -1161,11 +1352,11 @@ export function refScript(ref) {
 })()`;
 }
 
-// clearScript focuses a ref's element and clears what it holds, so type
-// replaces it.
-function clearScript(ref) {
+// clearScript focuses the element of a query act built and clears what it
+// holds, so type replaces it.
+function clearScript(query) {
   return `(() => {
-  const el = document.querySelector('[data-gregale-ref="${Number(ref)}"]');
+  const el = document.querySelector('${query}');
   if (!el) return false;
   el.focus();
   if ('value' in el && typeof el.select === 'function') { el.select(); }
@@ -1322,6 +1513,62 @@ const SELECT_FN = `function (values) {
   return '';
 }`;
 
+// TARGET_FN marks the first element matching a CSS selector with attr, for
+// an action to act on (ADR-20261211201414 §1): one that is rendered, or any
+// with any (an upload's file input and a check's input often hide behind a
+// styled label). It answers ok, invalid, none or hidden. The selector is a
+// call argument: data, never script.
+const TARGET_FN = `function (sel, attr, any) {
+  for (const old of this.querySelectorAll('[' + attr + ']')) old.removeAttribute(attr);
+  let list;
+  try { list = this.querySelectorAll(sel); } catch (e) { return 'invalid'; }
+  for (const el of list) {
+    const box = el.getBoundingClientRect();
+    if (any || (box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== 'hidden')) {
+      el.setAttribute(attr, '');
+      return 'ok';
+    }
+  }
+  return list.length ? 'hidden' : 'none';
+}`;
+
+// RENDERED_FN reports whether an element matching a selector is rendered,
+// for a selector wait; VALID_SELECTOR_FN whether the page parses it.
+const RENDERED_FN = `function (sel) {
+  for (const el of this.querySelectorAll(sel)) {
+    const box = el.getBoundingClientRect();
+    if (box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== 'hidden') return true;
+  }
+  return false;
+}`;
+const VALID_SELECTOR_FN = `function (sel) { try { this.querySelector(sel); return true; } catch (e) { return false; } }`;
+
+// CHECK_FN reads whether an element is a checkbox, radio button or switch,
+// and its state (ADR-20261211201414 §4): an input of type checkbox or radio,
+// or an element whose role is one and that has aria-checked. It marks what
+// a click toggles it through with attr: the element, or the label of an
+// input with no box.
+const CHECK_FN = `function (attr) {
+  for (const old of document.querySelectorAll('[' + attr + ']')) old.removeAttribute(attr);
+  let kind = '';
+  let checked = false;
+  if (this instanceof HTMLInputElement && (this.type === 'checkbox' || this.type === 'radio')) {
+    kind = this.type;
+    checked = this.checked;
+  } else {
+    const role = (this.getAttribute('role') || '').toLowerCase();
+    const aria = this.getAttribute('aria-checked');
+    if (aria !== null && ['checkbox', 'switch', 'menuitemcheckbox'].includes(role)) kind = 'checkbox';
+    if (aria !== null && ['radio', 'menuitemradio'].includes(role)) kind = 'radio';
+    checked = aria === 'true';
+  }
+  if (!kind) return { kind: '', checked: false };
+  const box = this.getBoundingClientRect();
+  const via = (box.width === 0 || box.height === 0) && this.labels && this.labels.length ? this.labels[0] : this;
+  via.setAttribute(attr, '');
+  return { kind, checked };
+}`;
+
 const FILE_INPUT_FN = `function () { return this instanceof HTMLInputElement && this.type === 'file' ? (this.multiple ? 'multiple' : 'single') : ''; }`;
 const HAS_TEXT_FN = `function (t) { return (this.body ? this.body.innerText : '').includes(t); }`;
 const URL_HAS_FN = `function (t) { return this.location.href.includes(t); }`;
@@ -1382,7 +1629,20 @@ export async function actOn(port, args, dialogs = null) {
     let loading = false;
     let loaded;
     let load = new Promise((r) => (loaded = r));
+    // net is the tab's requests in flight since the action began, for a
+    // network_idle wait (ADR-20261211201414 §5).
+    const net = { inflight: new Set(), last: Date.now() };
     const listen = (c) => {
+      c.on('Network.requestWillBeSent', (p) => {
+        net.inflight.add(p.requestId);
+        net.last = Date.now();
+      });
+      for (const done of ['Network.loadingFinished', 'Network.loadingFailed']) {
+        c.on(done, (p) => {
+          net.inflight.delete(p.requestId);
+          net.last = Date.now();
+        });
+      }
       c.on('Page.frameStartedLoading', () => {
         loading = true;
       });
@@ -1447,9 +1707,16 @@ export async function actOn(port, args, dialogs = null) {
       }
       return result.value;
     };
-    const refError = () => new Error(`ref ${args.ref} is not on the page; take a snapshot and use one of its refs`);
-    const point = async () => {
-      const at = await evaluate(refScript(args.ref));
+    // query finds the action's element: its ref's, or the attribute act
+    // marks a selector's element with (ADR-20261211201414 §1), so a
+    // selector never renumbers the snapshot's refs.
+    let query = refQuery(args.ref);
+    const what = () => (args.selector ? `the element of selector ${JSON.stringify(args.selector)}` : `ref ${args.ref}`);
+    const refError = () => args.selector ?
+      new Error(`${what()} left the page; try the action again`) :
+      new Error(`ref ${args.ref} is not on the page; take a snapshot and use one of its refs`);
+    const point = async (q = query) => {
+      const at = await evaluate(pointScript(q));
       if (!at) {
         throw refError();
       }
@@ -1468,7 +1735,23 @@ export async function actOn(port, args, dialogs = null) {
       }
       return { objectId: result.objectId, value: r.result.value };
     };
-    const refObject = `document.querySelector('[data-gregale-ref="${Number(args.ref)}"]')`;
+    const refObject = () => `document.querySelector('${query}')`;
+    // mark marks the element a selector names with attr and answers its
+    // query, or fails saying why no element was marked.
+    const mark = async (sel, attr, any) => {
+      const r = await callOn('document', TARGET_FN, [sel, attr, any]);
+      switch (r && r.value) {
+        case 'ok':
+          return `[${attr}]`;
+        case 'invalid':
+          throw new Error(`selector ${JSON.stringify(sel)} is not a CSS selector the page parses`);
+        case 'hidden':
+          throw new Error(`no element matching selector ${JSON.stringify(sel)} is rendered`);
+        default:
+          throw new Error(`no element matches selector ${JSON.stringify(sel)}`);
+      }
+    };
+    const mouse = (type, at, extra = {}) => cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, ...extra });
     const key = async (name) => {
       const k = ACT_KEYS[name];
       await cdp.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...k });
@@ -1479,6 +1762,9 @@ export async function actOn(port, args, dialogs = null) {
       // so it runs in the race with the blocked-tab check.
       await enable(cdp);
       let waitMet;
+      if (args.selector && args.kind !== 'wait') {
+        query = await mark(args.selector, 'data-gregale-target', args.kind === 'upload' || args.kind === 'check');
+      }
       switch (args.kind) {
         case 'navigate':
         case 'tab_open': {
@@ -1498,11 +1784,86 @@ export async function actOn(port, args, dialogs = null) {
           break;
         }
         case 'click': {
+          // ADR-20261211201414 §2: a double click is two press and release
+          // pairs with click counts 1 then 2, as a person's is.
           const at = await point();
-          for (const type of ['mousePressed', 'mouseReleased']) {
-            await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+          for (let n = 1; n <= (args.clicks || 1); n++) {
+            for (const type of ['mousePressed', 'mouseReleased']) {
+              await mouse(type, at, { button: args.button || 'left', clickCount: n });
+            }
           }
           await settle(500);
+          break;
+        }
+        case 'drag': {
+          // ADR-20261211201414 §3: press on the source, move in steps to the
+          // target and release. A native HTML5 drag does not start from
+          // synthetic mouse events, so it is intercepted and replayed at
+          // the target with Input.dispatchDragEvent.
+          const from = await point();
+          const toQuery = args.toSelector ? await mark(args.toSelector, 'data-gregale-drop', false) : refQuery(args.toRef);
+          let dragData = null;
+          let dragging = true;
+          cdp.on('Input.dragIntercepted', (p) => {
+            if (dragging) {
+              dragData = p.data;
+            }
+          });
+          await cdp.send('Input.setInterceptDrags', { enabled: true });
+          try {
+            await mouse('mouseMoved', from);
+            await mouse('mousePressed', from, { button: 'left', buttons: 1, clickCount: 1 });
+            await mouse('mouseMoved', { x: from.x + 4, y: from.y + 4 }, { button: 'left', buttons: 1 });
+            const to = await evaluate(pointScript(toQuery));
+            if (!to) {
+              throw new Error(args.toSelector ? 'the drop target left the page' :
+                `ref ${args.toRef} is not on the page; take a snapshot and use one of its refs`);
+            }
+            for (let i = 1; i <= DRAG_STEPS; i++) {
+              await mouse('mouseMoved', { x: from.x + ((to.x - from.x) * i) / DRAG_STEPS, y: from.y + ((to.y - from.y) * i) / DRAG_STEPS },
+                { button: 'left', buttons: 1 });
+            }
+            if (dragData) {
+              for (const type of ['dragEnter', 'dragOver', 'drop']) {
+                await cdp.send('Input.dispatchDragEvent', { type, x: to.x, y: to.y, data: dragData });
+              }
+            }
+            await mouse('mouseReleased', to, { button: 'left', buttons: 0, clickCount: 1 });
+          } finally {
+            dragging = false;
+            await cdp.send('Input.setInterceptDrags', { enabled: false }).catch(() => {});
+          }
+          await settle(300);
+          break;
+        }
+        case 'check': {
+          // ADR-20261211201414 §4: read the state, click only when it
+          // differs, and read it again.
+          const read = async () => {
+            const r = await callOn(refObject(), CHECK_FN, ['data-gregale-toggle']);
+            if (!r) {
+              throw refError();
+            }
+            return r.value;
+          };
+          const before = await read();
+          if (!before.kind) {
+            throw new Error(`${what()} is not a checkbox, radio button or switch`);
+          }
+          if (before.checked === args.checked) {
+            break;
+          }
+          if (before.kind === 'radio' && !args.checked) {
+            throw new Error('a radio button is unticked by choosing another of its options');
+          }
+          const at = await point('[data-gregale-toggle]');
+          for (const type of ['mousePressed', 'mouseReleased']) {
+            await mouse(type, at, { button: 'left', clickCount: 1 });
+          }
+          await settle(300);
+          if ((await read()).checked !== args.checked) {
+            throw new Error(`clicking ${what()} did not ${args.checked ? 'tick' : 'untick'} it`);
+          }
           break;
         }
         case 'hover': {
@@ -1513,7 +1874,7 @@ export async function actOn(port, args, dialogs = null) {
         }
         case 'type': {
           await point();
-          if (!(await evaluate(clearScript(args.ref)))) {
+          if (!(await evaluate(clearScript(query)))) {
             throw refError();
           }
           await cdp.send('Input.insertText', { text: args.value });
@@ -1525,7 +1886,7 @@ export async function actOn(port, args, dialogs = null) {
         }
         case 'select': {
           await point();
-          const r = await callOn(refObject, SELECT_FN, [args.values]);
+          const r = await callOn(refObject(), SELECT_FN, [args.values]);
           if (!r) {
             throw refError();
           }
@@ -1537,15 +1898,15 @@ export async function actOn(port, args, dialogs = null) {
         }
         case 'upload': {
           await point();
-          const r = await callOn(refObject, FILE_INPUT_FN);
+          const r = await callOn(refObject(), FILE_INPUT_FN);
           if (!r) {
             throw refError();
           }
           if (!r.value) {
-            throw new Error(`ref ${args.ref} is not a file input`);
+            throw new Error(`${what()} is not a file input`);
           }
           if (r.value === 'single' && args.values.length > 1) {
-            throw new Error(`ref ${args.ref} takes one file`);
+            throw new Error(`${what()} takes one file`);
           }
           for (const p of args.values) {
             if (!existsSync(p)) {
@@ -1565,13 +1926,20 @@ export async function actOn(port, args, dialogs = null) {
               case 'url_contains':
                 return !!(await callOn('window', URL_HAS_FN, [args.value]))?.value;
               case 'ref_gone':
-                return !(await evaluate(`!!${refObject}`));
+                return !(await evaluate(`!!${refObject()}`));
               case 'load':
                 return !loading && (await evaluate('document.readyState')) === 'complete';
+              case 'selector':
+                return !!(await callOn('document', RENDERED_FN, [args.selector]))?.value;
+              case 'network_idle':
+                return !loading && net.inflight.size === 0 && Date.now() - net.last >= NETWORK_IDLE_MS;
               default:
                 return false;
             }
           };
+          if (args.waitFor === 'selector' && !(await callOn('document', VALID_SELECTOR_FN, [args.selector]))?.value) {
+            throw new Error(`selector ${JSON.stringify(args.selector)} is not a CSS selector the page parses`);
+          }
           waitMet = args.waitFor === 'ms';
           while (Date.now() < until) {
             if (args.waitFor !== 'ms' && (await met().catch(() => false))) {
@@ -1643,10 +2011,8 @@ export async function actOn(port, args, dialogs = null) {
       }
       if (args.screenshot) {
         const view = await evaluate('({x: scrollX, y: scrollY, width: innerWidth, height: innerHeight, dpr: devicePixelRatio})').catch(() => null);
-        const shot = await cdp.send('Page.captureScreenshot', screenshotParams(view));
-        const image = Buffer.from(shot.data, 'base64');
-        writeFileSync(args.screenshot, image, { mode: 0o600 });
-        page.screenshot_bytes = image.length;
+        Object.assign(page, args.fullPage ? await fullPageScreenshot(cdp, view, args.screenshot)
+          : writeScreenshot(args.screenshot, await cdp.send('Page.captureScreenshot', screenshotParams(view))));
       }
       return page;
     })();
@@ -1902,7 +2268,8 @@ function clearMCPOutput(dir = stateDir()) {
 export async function mcpAct(port, args, deadline) {
   const started = await ensureMCPServer(port, deadline);
   const screenshot = args.tool === 'browser_take_screenshot';
-  const callArgs = screenshot ? { type: 'jpeg' } : args.arguments;
+  // ADR-20261208072512 §1: browser_take_screenshot's fullPage, nothing else.
+  const callArgs = screenshot ? { type: 'jpeg', ...(args.arguments?.fullPage === true ? { fullPage: true } : {}) } : args.arguments;
   let result;
   try {
     result = await mcpCallTool(args.tool, callArgs, deadline);
@@ -3294,6 +3661,9 @@ export async function actionDownloads(deadline, dir = stateDir(), now = Date.now
 
 // CAPTURE_KINDS are act's capture reads, as api.SandboxBrowserCaptureKinds.
 export const CAPTURE_KINDS = ['network', 'console', 'network_body', 'har'];
+// CAPTURE_EARLY_HANDLED_MAX bounds request rule marks waiting for their
+// request to be logged (ADR-20261214102716 §5).
+export const CAPTURE_EARLY_HANDLED_MAX = 256;
 // The bounds as pkg/api/limits.go has them.
 export const CAPTURE_REQUESTS_MAX = 1000;
 export const CAPTURE_CONSOLE_MAX = 1000;
@@ -3464,6 +3834,8 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
   // opened, least recent first, for a storage state export
   // (ADR-20261206194509 §4).
   const visited = new Set();
+  // early: request rules' marks for requests not logged yet.
+  const early = new Map();
   let heldBytes = 0;
 
   const dropBody = (e) => {
@@ -3516,6 +3888,12 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
       } else if (req.hasPostData) {
         e.requestBodyBytes = -1;
       }
+      const mark = early.get(key);
+      if (mark) {
+        early.delete(key);
+        e.rule = mark.rule;
+        e.handled = mark.how;
+      }
       requests.push(e);
       live.set(key, e);
       while (requests.length > requestsMax) {
@@ -3532,6 +3910,22 @@ export function captureStore({ requestsMax = CAPTURE_REQUESTS_MAX, consoleMax = 
       const e = live.get(key);
       if (e && p.response) {
         respond(e, p.response, p.type);
+      }
+    },
+    // handled marks the request a request rule handled
+    // (ADR-20261214102716 §5).
+    handled(key, rule, how) {
+      const e = live.get(key);
+      if (e) {
+        e.rule = rule;
+        e.handled = how;
+        e.version = ++version;
+        return;
+      }
+      // Paused before its request was logged: marked when it is.
+      early.set(key, { rule, how });
+      if (early.size > CAPTURE_EARLY_HANDLED_MAX) {
+        early.delete(early.keys().next().value);
       }
     },
     servedFromCache(key) {
@@ -3707,6 +4101,10 @@ function networkView(e) {
   }
   if (e.fromCache) {
     v.from_cache = true;
+  }
+  if (e.rule) {
+    v.rule = e.rule;
+    v.handled = e.handled;
   }
   v.request_headers = e.requestHeaders;
   if (e.responseHeaders) {
@@ -4096,14 +4494,17 @@ export function captureQuery(params) {
 // captureServer serves store, and dialogs' routes (ADR-20261206152828 §3),
 // on a unix socket only start's user reaches. A socket it cannot serve
 // leaves the browser running without capture reads.
-export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null) {
-  const server = http.createServer((req, res) => {
+export function captureServer(store, path = captureSocket(), log = (m) => process.stderr.write(m), dialogs = null, rules = null) {
+  const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://capture');
     const q = captureQuery(u.searchParams);
     let status = 200;
     let out;
     try {
       out = dialogs && u.pathname.startsWith('/dialog') ? dialogRoute(dialogs, u.pathname, u.searchParams) : undefined;
+      if (out === undefined && rules && u.pathname === '/request-rules') {
+        out = await requestRulesRoute(rules, req.method, u.pathname, req.method === 'POST' ? await readRequestBody(req) : '');
+      }
       switch (out === undefined ? u.pathname : '') {
         case '':
           break;
@@ -4330,6 +4731,413 @@ async function captureActMain(argv) {
     recordEvent('action_end', { action_id: args.actionId, exit_code: code });
   }
   process.exit(code);
+}
+
+// ---- Request control (ADR-20261214102716) ----------------------------------
+//
+// start applies the session's request rules to every page, iframe and
+// worker: when there are rules it turns on Fetch (request stage, every URL)
+// and answers each paused request by the first rule that matches it:
+// block fails it, modify continues it with header changes or another URL,
+// mock fulfils it in the browser after the session's resolver allowed the
+// host (§2). Without rules Fetch stays off. The list comes from
+// GREGALE_BROWSER_REQUEST_RULES_B64 at boot and from the request_rules
+// action over the capture socket, and is kept in the state directory.
+
+export const REQUEST_RULES_ENV = 'GREGALE_BROWSER_REQUEST_RULES_B64';
+export const REQUEST_RULE_MOCK_FILE_MAX = 5 << 20;
+export const REQUEST_RULE_RESOLVE_CACHE_MS = 30_000;
+export const REQUEST_RULE_ANSWER_MS = 5_000;
+// FETCH_PATTERNS pauses every request at the request stage.
+export const FETCH_PATTERNS = [{ urlPattern: '*', requestStage: 'Request' }];
+
+// ruleGlob compiles a rule's URL glob as Playwright's route globs: ** is
+// any run of characters, * any run without a /, everything else literal
+// (? included); it matches the whole URL.
+export function ruleGlob(glob) {
+  if (!glob) {
+    return null;
+  }
+  const esc = (t) => t.replace(/[\\^$.|?+()[\]{}]/g, '\\$&');
+  const src = glob.split('**').map((part) => part.split('*').map(esc).join('[^/]*')).join('.*');
+  return new RegExp(`^${src}$`, 's');
+}
+
+// requestResourceType is Chromium's resource type as a rule names it.
+export function requestResourceType(t) {
+  const n = String(t || '').toLowerCase();
+  return ['document', 'stylesheet', 'image', 'media', 'font', 'script', 'xhr', 'fetch', 'websocket', 'manifest'].includes(n) ? n : 'other';
+}
+
+// compileRules readies a rule list for matching. A mock's body_path is read
+// when the mock first answers, not here: rules set at create reach the
+// browser before the session's files do. Until the file can be read the mock
+// answers with an empty body (warn says why, once) and tries again on the
+// next request; once read, the body is kept.
+export function compileRules(rules, { read = readFileSync, warn = () => {} } = {}) {
+  return (Array.isArray(rules) ? rules : []).map((r) => {
+    const c = { ...r, re: ruleGlob(r.url), types: r.resource_types?.length ? new Set(r.resource_types) : null,
+      methods: r.methods?.length ? new Set(r.methods) : null };
+    if (r.action !== 'mock') {
+      return c;
+    }
+    if (r.body_base64 || r.body || !r.body_path) {
+      const body = r.body_base64 ? Buffer.from(r.body_base64, 'base64') : Buffer.from(r.body || '', 'utf8');
+      c.mockBody = body.toString('base64');
+      return c;
+    }
+    let kept = null;
+    let warned = '';
+    Object.defineProperty(c, 'mockBody', { enumerable: true, get() {
+      if (kept !== null) {
+        return kept;
+      }
+      try {
+        if (!uploadPath(r.body_path)) {
+          throw new Error('body_path is not under /workspace');
+        }
+        const body = read(r.body_path);
+        if (body.length > REQUEST_RULE_MOCK_FILE_MAX) {
+          throw new Error(`body_path is larger than ${REQUEST_RULE_MOCK_FILE_MAX} bytes`);
+        }
+        kept = body.toString('base64');
+        return kept;
+      } catch (err) {
+        if (err.message !== warned) {
+          warned = err.message;
+          warn(`request rule ${r.id}: ${err.message}; it answers with an empty body until body_path can be read`);
+        }
+        return '';
+      }
+    } });
+    return c;
+  });
+}
+
+// matchRule is the first rule that handles a request, or null.
+export function matchRule(compiled, { url, resourceType, method }) {
+  const type = requestResourceType(resourceType);
+  for (const r of compiled) {
+    if ((r.re === null || r.re.test(url)) && (r.types === null || r.types.has(type)) && (r.methods === null || r.methods.has(method))) {
+      return r;
+    }
+  }
+  return null;
+}
+
+// modifiedHeaders is a request's headers after a modify rule, as
+// Fetch.continueRequest takes them.
+export function modifiedHeaders(headers, rule) {
+  const out = new Map();
+  for (const [k, v] of Object.entries(headers || {})) {
+    out.set(k.toLowerCase(), { name: k, value: String(v) });
+  }
+  for (const k of rule.remove_headers || []) {
+    out.delete(k.toLowerCase());
+  }
+  for (const [k, v] of Object.entries(rule.set_headers || {})) {
+    out.set(k.toLowerCase(), { name: k, value: v });
+  }
+  return [...out.values()];
+}
+
+// loopbackHost reports whether a URL's host is the session's own loopback.
+export function loopbackHost(host) {
+  const h = String(host || '').replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h);
+}
+
+// mockAllowed reports whether egress would let a request to url out, so a
+// mock may answer it (§2): the loopback always, an address never, a name
+// when the session's resolver resolves it. Answers are cached per name.
+export function mockGate({ lookup = (h) => import('node:dns').then((d) => d.promises.lookup(h)), now = Date.now,
+  ttl = REQUEST_RULE_RESOLVE_CACHE_MS } = {}) {
+  const cache = new Map();
+  return async (url) => {
+    let host;
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      return false;
+    }
+    if (loopbackHost(host)) {
+      return true;
+    }
+    if (net.isIP(host.replace(/^\[|\]$/g, ''))) {
+      return false;
+    }
+    const hit = cache.get(host);
+    if (hit && now() - hit.at < ttl) {
+      return hit.ok;
+    }
+    const ok = await lookup(host).then(() => true, () => false);
+    cache.set(host, { ok, at: now() });
+    if (cache.size > 1000) {
+      cache.delete(cache.keys().next().value);
+    }
+    return ok;
+  };
+}
+
+function rulesFile(dir = stateDir()) {
+  return join(dir, 'request-rules.json');
+}
+
+// requestRulesFromEnv is the create-time rule list, revision 0.
+// requestRulesFromEnv reads {revision, rules} from the environment; the
+// browser starts at that revision, so an older live change cannot replace
+// the rules it started with.
+export function requestRulesFromEnv(env = process.env) {
+  const raw = env[REQUEST_RULES_ENV];
+  if (!raw) {
+    return { rules: [], revision: 0 };
+  }
+  try {
+    const v = JSON.parse(Buffer.from(raw, 'base64').toString('utf8'));
+    if (v && Array.isArray(v.rules) && Number.isInteger(v.revision) && v.revision >= 0) {
+      return { rules: v.rules, revision: v.revision };
+    }
+  } catch {
+    // Reported below.
+  }
+  console.error(`gregale-browser: ${REQUEST_RULES_ENV} is not {revision, rules}; the session runs without request rules`);
+  return { rules: [], revision: 0 };
+}
+
+// requestRuleStore holds the session's rules, their hits and the CDP
+// sessions Fetch is turned on for.
+export function requestRuleStore({ rules = [], revision = 0, dir = null, gate = mockGate(), warn = () => {},
+  compile = compileRules } = {}) {
+  let list = rules;
+  let rev = revision;
+  let compiled = compile(list, { warn });
+  const hits = new Map();
+  const sessions = new Map(); // CDP session id -> send
+  if (dir) {
+    try {
+      const kept = JSON.parse(readFileSync(rulesFile(dir), 'utf8'));
+      if (Number.isInteger(kept.revision) && kept.revision >= rev && Array.isArray(kept.rules)) {
+        list = kept.rules;
+        rev = kept.revision;
+        compiled = compile(list, { warn });
+      }
+    } catch {
+      // No rules kept yet.
+    }
+  }
+  const fetchCommand = () => (compiled.length > 0 ? ['Fetch.enable', { patterns: FETCH_PATTERNS }] : ['Fetch.disable', {}]);
+  const store = {
+    get active() {
+      return compiled.length > 0;
+    },
+    get revision() {
+      return rev;
+    },
+    // pageCommands are what a newly attached page, iframe or worker runs.
+    pageCommands() {
+      return compiled.length > 0 ? [fetchCommand()] : [];
+    },
+    attach(sessionId, send) {
+      sessions.set(sessionId, send);
+    },
+    // reset forgets a closed browser connection's sessions.
+    reset() {
+      sessions.clear();
+    },
+    detach(sessionId) {
+      sessions.delete(sessionId);
+    },
+    view() {
+      return { revision: rev, rules: list, hits: list.map((r) => ({ id: r.id, hits: hits.get(r.id) || 0 })) };
+    },
+    // set replaces the list unless revision is older than the one held. A
+    // resync (a session restored from a capture) replaces it whatever
+    // revision the restored browser held.
+    async set(rules, revision, { resync = false } = {}) {
+      if (!Number.isInteger(revision) || (revision < rev && !resync)) {
+        return store.view();
+      }
+      const next = compile(rules, { warn });
+      list = rules;
+      rev = revision;
+      compiled = next;
+      if (dir) {
+        writeFileSync(rulesFile(dir), JSON.stringify({ revision: rev, rules: list }), { mode: 0o600 });
+      }
+      const [m, p] = fetchCommand();
+      await Promise.all([...sessions].map(([s, send]) => withinMs(send(m, p, s).catch(() => {}), REQUEST_RULE_ANSWER_MS)));
+      return store.view();
+    },
+    // decide is what start does with a paused request: [command, params,
+    // rule id, handled], handled being blocked, modified, mocked,
+    // mock_refused or '' when no rule matched.
+    async decide(p) {
+      const req = p.request || {};
+      const url = `${req.url || ''}${req.urlFragment || ''}`;
+      const rule = matchRule(compiled, { url, resourceType: p.resourceType, method: req.method || 'GET' });
+      if (!rule) {
+        return ['Fetch.continueRequest', { requestId: p.requestId }, '', ''];
+      }
+      hits.set(rule.id, (hits.get(rule.id) || 0) + 1);
+      switch (rule.action) {
+        case 'block':
+          return ['Fetch.failRequest', { requestId: p.requestId, errorReason: 'BlockedByClient' }, rule.id, 'blocked'];
+        case 'modify': {
+          const params = { requestId: p.requestId, headers: modifiedHeaders(req.headers, rule) };
+          if (rule.redirect_url) {
+            params.url = rule.redirect_url;
+          }
+          return ['Fetch.continueRequest', params, rule.id, 'modified'];
+        }
+        default:
+          if (!(await gate(url))) {
+            return ['Fetch.failRequest', { requestId: p.requestId, errorReason: 'NameNotResolved' }, rule.id, 'mock_refused'];
+          }
+          return ['Fetch.fulfillRequest', { requestId: p.requestId, responseCode: rule.status || 200,
+            responseHeaders: Object.entries(rule.headers || {}).map(([name, value]) => ({ name, value })), body: rule.mockBody }, rule.id, 'mocked'];
+      }
+    },
+  };
+  return store;
+}
+
+// watchRequestRules answers every paused request on a browser connection
+// by rules. A request not answered within REQUEST_RULE_ANSWER_MS is let go
+// untouched (§4); capture learns which rule handled a request.
+export function watchRequestRules(cdp, rules, capture) {
+  cdp.on('Fetch.requestPaused', (p, s) => {
+    const answer = rules.decide(p).catch(() => ['Fetch.continueRequest', { requestId: p.requestId }, '', '']);
+    const answered = answer.then(([m, params, id, handled]) => {
+      if (handled && p.networkId) {
+        capture?.handled?.(`${s || ''}:${p.networkId}`, id, handled);
+      }
+      return cdp.send(m, params, s).then(() => true);
+    });
+    // Not answered in time, or the answer was refused: let it go untouched
+    // (a second answer to one Chromium already took is refused, harmlessly).
+    withinMs(answered, REQUEST_RULE_ANSWER_MS).then((ok) => ok === true, () => false).then((ok) => {
+      if (!ok) {
+        cdp.send('Fetch.continueRequest', { requestId: p.requestId }, s).catch(() => {});
+      }
+    });
+  });
+}
+
+// requestRulesRoute answers the capture socket's rules requests: GET
+// /request-rules, and POST /request-rules with {revision, rules, resync}.
+export async function requestRulesRoute(rules, method, path, body) {
+  if (path !== '/request-rules') {
+    return undefined;
+  }
+  if (method !== 'POST') {
+    return rules.view();
+  }
+  const v = JSON.parse(body || '{}');
+  if (!Array.isArray(v.rules) || !Number.isInteger(v.revision)) {
+    throw new Error('request rules are {revision, rules}');
+  }
+  return rules.set(v.rules, v.revision, { resync: v.resync === true });
+}
+
+// readRequestBody reads a capture socket request's body, at most 1 MiB.
+function readRequestBody(req, max = 1 << 20) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let n = 0;
+    req.on('data', (c) => {
+      n += c.length;
+      if (n > max) {
+        reject(new Error('the request body is too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+// captureWrite POSTs a JSON body to the capture socket.
+export function captureWrite(path, body, socket = captureSocket()) {
+  return new Promise((resolve, reject) => {
+    const data = Buffer.from(JSON.stringify(body));
+    const req = http.request({ socketPath: socket, path, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': data.length } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        let out;
+        try {
+          out = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        } catch {
+          reject(new Error('the capture answered with something that is not JSON'));
+          return;
+        }
+        if (res.statusCode !== 200) {
+          reject(new Error(out.error || `the capture answered ${res.statusCode}`));
+          return;
+        }
+        resolve(out);
+      });
+    });
+    req.on('error', (err) => reject(err));
+    req.end(data);
+  });
+}
+
+// requestRulesArgs reads act request_rules' flags: --get, or --revision N
+// and --rules-b64 (the list as base64 JSON).
+export function requestRulesArgs(argv) {
+  if (argv[0] !== 'request_rules') {
+    throw new Error('gregale-browser act: kind must be request_rules');
+  }
+  const out = { get: false, revision: undefined, rules: undefined, resync: false };
+  for (let i = 1; i < argv.length; i++) {
+    switch (argv[i]) {
+      case '--get':
+        out.get = true;
+        break;
+      case '--resync':
+        out.resync = true;
+        break;
+      case '--revision':
+        out.revision = Number(argv[++i]);
+        break;
+      case '--rules-b64': {
+        const v = JSON.parse(Buffer.from(argv[++i] || '', 'base64').toString('utf8'));
+        if (!Array.isArray(v)) {
+          throw new Error('gregale-browser act request_rules: --rules-b64 is a JSON list');
+        }
+        out.rules = v;
+        break;
+      }
+      case '--action-id':
+      case '--timeout':
+      case '--max-chars':
+        i++;
+        break;
+      default:
+        throw new Error(`gregale-browser act request_rules: unknown flag ${argv[i]}`);
+    }
+  }
+  if (!out.get && (!Number.isInteger(out.revision) || out.revision < 1 || out.rules === undefined)) {
+    throw new Error('gregale-browser act request_rules: --get, or --revision N and --rules-b64');
+  }
+  return out;
+}
+
+async function requestRulesMain(argv) {
+  try {
+    const args = requestRulesArgs(argv);
+    const out = args.get ? await captureRead('/request-rules')
+      : await captureWrite('/request-rules', { revision: args.revision, rules: args.rules, resync: args.resync });
+    process.stdout.write(JSON.stringify(out) + '\n');
+    process.exit(0);
+  } catch (err) {
+    console.log(/ENOENT|ECONNREFUSED|no such capture read/.test(err.message)
+      ? "this session's browser predates request rules; create a new session" : err.message);
+    process.exit(err.message.includes('no such capture read') ? 3 : 1);
+  }
 }
 
 // ---- Storage state: import and export logins (ADR-20261206194509) ----------
@@ -4761,6 +5569,525 @@ async function storageStateActMain(argv) {
   process.exit(code);
 }
 
+// --- PDFs (ADR-20261208072512 §2) -------------------------------------------
+//
+// act pdf prints the active tab with Page.printToPDF, Playwright's
+// page.pdf(), into a /workspace file; vmmd keeps a copy of it.
+
+// PDF_MAX_BYTES is api.SandboxBrowserPDFMaxBytes; PDF_TEMPLATE_MAX_CHARS
+// api.SandboxBrowserPDFTemplateMaxChars.
+export const PDF_MAX_BYTES = 25 << 20;
+export const PDF_TEMPLATE_MAX_CHARS = 16_384;
+// PDF_FORMATS are Playwright's paper formats, width x height in inches.
+export const PDF_FORMATS = {
+  Letter: [8.5, 11], Legal: [8.5, 14], Tabloid: [11, 17], Ledger: [17, 11],
+  A0: [33.1, 46.8], A1: [23.4, 33.1], A2: [16.54, 23.4], A3: [11.7, 16.54], A4: [8.27, 11.7], A5: [5.83, 8.27], A6: [4.13, 5.83],
+};
+const PDF_LENGTH = /^(\d{1,4}(\.\d{1,4})?|\.\d{1,4})(px|in|cm|mm)?$/;
+const PDF_PAGE_RANGES = /^\s*\d{1,5}\s*(-\s*\d{0,5}\s*)?(,\s*\d{1,5}\s*(-\s*\d{0,5}\s*)?)*$/;
+
+// pdfPageRanges says whether s is page_ranges Chromium prints, as
+// api.ValidateSandboxBrowserPDF: the syntax, pages from 1, and no range
+// that ends before it starts.
+export function pdfPageRanges(s) {
+  if (typeof s !== 'string' || s.length > 200 || !PDF_PAGE_RANGES.test(s)) {
+    return false;
+  }
+  return s.split(',').every((part) => {
+    const [from, to] = part.split('-').map((v) => v.trim());
+    const first = Number(from);
+    return first >= 1 && (to === undefined || to === '' || Number(to) >= first);
+  });
+}
+
+// pdfInches is a CSS length as Page.printToPDF takes it, in inches; a bare
+// number is pixels, as Playwright reads it.
+export function pdfInches(v) {
+  const m = PDF_LENGTH.exec(String(v));
+  if (!m) {
+    throw new Error(`gregale-browser act pdf: ${JSON.stringify(v)} is not a length such as 1cm, 0.5in, 10mm or 20px`);
+  }
+  const n = Number(m[1]);
+  switch (m[3]) {
+    case 'in':
+      return n;
+    case 'cm':
+      return n / 2.54;
+    case 'mm':
+      return n / 25.4;
+    default:
+      return n / 96;
+  }
+}
+
+// pdfArgs reads act pdf's flags: --path, --timeout, --action-id, and the
+// print options as one JSON object after --.
+export function pdfArgs(argv) {
+  if (argv[0] !== 'pdf') {
+    throw new Error('gregale-browser act: kind must be pdf');
+  }
+  const rest = argv.slice(1);
+  const dash = rest.indexOf('--');
+  const flags = dash >= 0 ? rest.slice(0, dash) : rest;
+  const out = { kind: 'pdf', timeout: 30, path: PDF_DEFAULT_PATH, options: {} };
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    const raw = flags[++i];
+    switch (flag) {
+      case '--path':
+        if (!uploadPath(raw) || raw.startsWith('/workspace/.gregale-')) {
+          throw new Error('gregale-browser act: --path must be a clean path of a file under /workspace');
+        }
+        out.path = raw;
+        break;
+      case '--timeout': {
+        const v = Number(raw);
+        if (!Number.isInteger(v) || v < 1) {
+          throw new Error('gregale-browser act: --timeout needs a positive integer');
+        }
+        out.timeout = v;
+        break;
+      }
+      case '--action-id':
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw || '')) {
+          throw new Error('gregale-browser act: --action-id must be a UUID');
+        }
+        out.actionId = raw;
+        break;
+      case '--max-chars':
+        break;
+      default:
+        throw new Error(`gregale-browser act: unknown flag ${flag}`);
+    }
+  }
+  if (dash >= 0) {
+    let opts;
+    try {
+      opts = JSON.parse(rest[dash + 1] ?? '{}');
+    } catch {
+      throw new Error('gregale-browser act pdf: the options are not JSON');
+    }
+    if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+      throw new Error('gregale-browser act pdf: the options must be a JSON object');
+    }
+    out.options = opts;
+  }
+  out.params = pdfParams(out.options);
+  return out;
+}
+
+// PDF_DEFAULT_PATH is api.SandboxBrowserPDFDefaultPath.
+export const PDF_DEFAULT_PATH = '/workspace/page.pdf';
+
+// pdfParams are Page.printToPDF's for Playwright-style options in snake
+// case, checked as api.ValidateSandboxBrowserPDF checks them.
+export function pdfParams(o) {
+  const params = { landscape: o.landscape === true, displayHeaderFooter: o.display_header_footer === true,
+    printBackground: o.print_background === true, scale: 1, paperWidth: 8.5, paperHeight: 11,
+    marginTop: 0, marginRight: 0, marginBottom: 0, marginLeft: 0, pageRanges: '', headerTemplate: '', footerTemplate: '',
+    preferCSSPageSize: o.prefer_css_page_size === true, generateTaggedPDF: o.tagged === true,
+    generateDocumentOutline: o.outline === true, transferMode: 'ReturnAsStream' };
+  if (o.format !== undefined) {
+    if (!Object.hasOwn(PDF_FORMATS, o.format)) {
+      throw new Error(`gregale-browser act pdf: format must be one of ${Object.keys(PDF_FORMATS).join(', ')}`);
+    }
+    [params.paperWidth, params.paperHeight] = PDF_FORMATS[o.format];
+  }
+  if ((o.width === undefined) !== (o.height === undefined)) {
+    throw new Error('gregale-browser act pdf: width and height go together');
+  }
+  if (o.width !== undefined) {
+    params.paperWidth = pdfInches(o.width);
+    params.paperHeight = pdfInches(o.height);
+    if (!(params.paperWidth > 0 && params.paperHeight > 0)) {
+      throw new Error('gregale-browser act pdf: width and height must be more than 0');
+    }
+  }
+  if (o.scale !== undefined) {
+    if (typeof o.scale !== 'number' || o.scale < 0.1 || o.scale > 2) {
+      throw new Error('gregale-browser act pdf: scale must be 0.1 to 2');
+    }
+    params.scale = o.scale;
+  }
+  if (o.page_ranges !== undefined) {
+    if (!pdfPageRanges(o.page_ranges)) {
+      throw new Error('gregale-browser act pdf: page_ranges is page numbers and ranges such as 1-5, 8, 11-13');
+    }
+    params.pageRanges = o.page_ranges.replace(/\s+/g, '');
+  }
+  const m = o.margin || {};
+  for (const [side, key] of [['top', 'marginTop'], ['right', 'marginRight'], ['bottom', 'marginBottom'], ['left', 'marginLeft']]) {
+    if (m[side] !== undefined && m[side] !== '') {
+      params[key] = pdfInches(m[side]);
+    }
+  }
+  for (const [name, key] of [['header_template', 'headerTemplate'], ['footer_template', 'footerTemplate']]) {
+    if (o[name] !== undefined) {
+      if (typeof o[name] !== 'string' || [...o[name]].length > PDF_TEMPLATE_MAX_CHARS) {
+        throw new Error(`gregale-browser act pdf: ${name} is at most ${PDF_TEMPLATE_MAX_CHARS} characters`);
+      }
+      params[key] = o[name];
+    }
+  }
+  return params;
+}
+
+// readPDFStream reads a printToPDF stream, at most max bytes in all; it
+// closes the stream either way.
+export async function readPDFStream(cdp, handle, max = PDF_MAX_BYTES) {
+  const chunks = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const r = await cdp.send('IO.read', { handle, size: 1 << 20 });
+      const chunk = Buffer.from(r.data || '', r.base64Encoded ? 'base64' : 'utf8');
+      bytes += chunk.length;
+      if (bytes > max) {
+        throw new Error(`the PDF is over ${max >> 20} MiB; print fewer pages (page_ranges) or at a smaller scale`);
+      }
+      chunks.push(chunk);
+      if (r.eof) {
+        return Buffer.concat(chunks);
+      }
+    }
+  } finally {
+    await cdp.send('IO.close', { handle }).catch(() => {});
+  }
+}
+
+// writePDF writes pdf to path, mode 0600, replacing a file there and
+// leaving none when it fails.
+export function writePDF(path, pdf) {
+  mkdirSync(path.slice(0, path.lastIndexOf('/')), { recursive: true });
+  const tmp = `${path}.tmp-${process.pid}`;
+  try {
+    writeFileSync(tmp, pdf, { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw new Error(`the PDF was not written: ${err.message}`);
+  }
+}
+
+// printPDF prints the session's active tab to args.path.
+async function printPDF(port, args, dialogs) {
+  const { state, pages } = await syncTabs(port);
+  const target = pages.find((p) => p.id === state.active);
+  if (!target) {
+    throw new Error('the session has no open tab to print');
+  }
+  if (dialogs && (await dialogs.open(target.id).catch(() => null))) {
+    throw new Error("the tab has a JavaScript dialog open; answer it with a page action's dialog first");
+  }
+  const ws = await connect(target);
+  const cdp = cdpSession(ws);
+  try {
+    const { stream } = await cdp.send('Page.printToPDF', args.params);
+    const pdf = await readPDFStream(cdp, stream);
+    writePDF(args.path, pdf);
+    return { path: args.path, bytes: pdf.length };
+  } finally {
+    ws.close();
+  }
+}
+
+// pdfActMain is act pdf.
+async function pdfActMain(argv) {
+  let code = 0;
+  let began = false;
+  let args;
+  let timer;
+  try {
+    args = pdfArgs(argv);
+    if (!(await waitFor(CDP_PORT, 2))) {
+      throw new Error('the session browser is not running');
+    }
+    if (heldControl()) {
+      console.log('a person is controlling this browser in its live view; try again after they hand back');
+      process.exit(ACT_HUMAN_CONTROL);
+    }
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`gregale-browser act pdf: no answer within ${args.timeout} s`)), args.timeout * 1000);
+    });
+    recordEvent('action', { action_id: args.actionId, kind: 'pdf' });
+    began = true;
+    const dialogs = dialogClient();
+    const since = await dialogs.last().catch(() => null);
+    const out = await Promise.race([printPDF(CDP_PORT, args, since === null ? null : dialogs), late]);
+    process.stdout.write(JSON.stringify(out) + '\n');
+  } catch (err) {
+    console.log(err.message);
+    code = 1;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (began) {
+    recordEvent('action_end', { action_id: args.actionId, exit_code: code });
+  }
+  process.exit(code);
+}
+
+// --- Extraction (ADR-20261210083758 §2) -------------------------------------
+
+// act extract reads the active tab, or every element a selector
+// matches, as compact Markdown for the model call outboundd makes; no model
+// is called here.
+
+// EXTRACT_MAX_CHARS is api.SandboxBrowserExtractPageMaxChars,
+// EXTRACT_MAX_BYTES api.SandboxBrowserExtractPageMaxBytes and
+// EXTRACT_SELECTOR_MAX_CHARS api.SandboxBrowserExtractSelectorMaxChars.
+export const EXTRACT_MAX_CHARS = 100_000;
+export const EXTRACT_MAX_BYTES = 192 << 10;
+export const EXTRACT_SELECTOR_MAX_CHARS = 500;
+// EXTRACT_SELECTOR_NO_MATCH is api.CodeSandboxExtractSelectorNoMatch.
+export const EXTRACT_SELECTOR_NO_MATCH = 'sandbox_extract_selector_no_match';
+
+// extractArgs reads act extract's flags: --selector-b64, --timeout and
+// --action-id.
+export function extractArgs(argv) {
+  if (argv[0] !== 'extract') {
+    throw new Error('gregale-browser act: kind must be extract');
+  }
+  const out = { kind: 'extract', timeout: 30, selector: '' };
+  const flags = argv.slice(1);
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    const raw = flags[++i];
+    switch (flag) {
+      case '--selector-b64': {
+        const v = Buffer.from(raw || '', 'base64').toString('utf8');
+        if (v === '' || [...v].length > EXTRACT_SELECTOR_MAX_CHARS || /[\u0000-\u001f\u007f]/.test(v)) {
+          throw new Error(`gregale-browser act extract: the selector is 1 to ${EXTRACT_SELECTOR_MAX_CHARS} printable characters`);
+        }
+        out.selector = v;
+        break;
+      }
+      case '--timeout': {
+        const v = Number(raw);
+        if (!Number.isInteger(v) || v < 1) {
+          throw new Error('gregale-browser act: --timeout needs a positive integer');
+        }
+        out.timeout = v;
+        break;
+      }
+      case '--action-id':
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(raw || '')) {
+          throw new Error('gregale-browser act: --action-id must be a UUID');
+        }
+        out.actionId = raw;
+        break;
+      case '--max-chars':
+        break;
+      default:
+        throw new Error(`gregale-browser act: unknown flag ${flag}`);
+    }
+  }
+  return out;
+}
+
+// extractScript is the page script that reads the page as Markdown. The
+// selector reaches it as a JSON string literal, never as code; maxChars is
+// a number act checked. It answers {url, title, text, truncated}, or
+// {no_match: true} when the selector matches nothing.
+export function extractScript(selector, maxChars = EXTRACT_MAX_CHARS) {
+  return `(() => {
+  const selector = ${JSON.stringify(String(selector || ''))}, maxChars = ${Number(maxChars)};
+  let roots = [document.body || document.documentElement];
+  if (selector) {
+    let found = [];
+    try { found = Array.from(document.querySelectorAll(selector)); } catch (e) { return { bad_selector: String(e && e.message || e) }; }
+    // A match inside another match is read with it, not twice.
+    found = found.filter((el) => !found.some((other) => other !== el && other.contains(el)));
+    if (!found.length) return { no_match: true };
+    roots = found;
+  }
+  const out = [];
+  let size = 0, truncated = false;
+  const push = (s) => {
+    if (truncated || !s) return;
+    if (size + s.length > maxChars) { out.push(s.slice(0, maxChars - size)); size = maxChars; truncated = true; return; }
+    out.push(s); size += s.length;
+  };
+  const clean = (v) => String(v || '').replace(/\\u0000/g, '').replace(/\\s+/g, ' ').trim();
+  const abs = (href) => { try { return new URL(href, document.baseURI).href; } catch (e) { return ''; } };
+  const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'CANVAS', 'IFRAME', 'OBJECT', 'EMBED', 'HEAD', 'META', 'LINK']);
+  const block = new Set(['P', 'DIV', 'SECTION', 'ARTICLE', 'MAIN', 'HEADER', 'FOOTER', 'NAV', 'ASIDE', 'UL', 'OL', 'TABLE',
+    'FORM', 'FIELDSET', 'BLOCKQUOTE', 'PRE', 'FIGURE', 'DL', 'DT', 'DD', 'ADDRESS', 'DETAILS', 'SUMMARY']);
+  const hidden = (el) => {
+    if (el.hidden || el.getAttribute('aria-hidden') === 'true') return true;
+    if (typeof el.checkVisibility === 'function') return !el.checkVisibility({ checkOpacity: false, checkVisibilityCSS: true });
+    const cs = getComputedStyle(el);
+    return cs.display === 'none' || cs.visibility === 'hidden';
+  };
+  const labelOf = (el) => {
+    if (el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) return clean(l.innerText); }
+    const p = el.closest('label'); if (p) return clean(p.innerText);
+    return clean(el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || '');
+  };
+  const inline = (node) => {
+    let s = '';
+    for (const c of node.childNodes) {
+      if (c.nodeType === 3) { s += c.nodeValue; continue; }
+      if (c.nodeType !== 1 || skip.has(c.tagName) || hidden(c)) continue;
+      if (c.tagName === 'BR') { s += '\\n'; continue; }
+      if (c.tagName === 'A' && c.getAttribute('href')) {
+        const t = clean(inline(c)); const h = abs(c.getAttribute('href'));
+        s += t && h && !h.startsWith('javascript:') ? ' [' + t + '](' + h + ') ' : ' ' + t + ' ';
+        continue;
+      }
+      if (c.tagName === 'IMG') { const a = clean(c.getAttribute('alt')); if (a) s += ' ![' + a + '] '; continue; }
+      if (c.tagName === 'INPUT' || c.tagName === 'TEXTAREA' || c.tagName === 'SELECT') { s += ' ' + control(c) + ' '; continue; }
+      s += inline(c);
+    }
+    return s;
+  };
+  const control = (el) => {
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    if (type === 'hidden' || type === 'password') return '';
+    let v = el.tagName === 'SELECT' ? Array.from(el.selectedOptions || []).map((o) => clean(o.textContent)).join(', ')
+      : (type === 'checkbox' || type === 'radio') ? (el.checked ? 'checked' : 'unchecked') : String(el.value || '');
+    return '[' + (labelOf(el) || type || el.tagName.toLowerCase()) + ': ' + clean(v).slice(0, 200) + ']';
+  };
+  const walk = (el, depth) => {
+    if (truncated || depth > 200) return;
+    for (const c of el.childNodes) {
+      if (truncated) return;
+      if (c.nodeType === 3) { const t = clean(c.nodeValue); if (t) push(t + ' '); continue; }
+      if (c.nodeType !== 1 || skip.has(c.tagName) || hidden(c)) continue;
+      const tag = c.tagName;
+      if (/^H[1-6]$/.test(tag)) { push('\\n\\n' + '#'.repeat(Number(tag[1])) + ' ' + clean(inline(c)) + '\\n\\n'); continue; }
+      if (tag === 'LI') { push('\\n- ' + clean(inline(c))); continue; }
+      if (tag === 'TR') {
+        const cells = Array.from(c.children).filter((x) => x.tagName === 'TD' || x.tagName === 'TH').map((x) => clean(inline(x)).replace(/\\|/g, '/'));
+        if (cells.length) push('\\n| ' + cells.join(' | ') + ' |');
+        continue;
+      }
+      if (tag === 'P' || tag === 'BLOCKQUOTE' || tag === 'PRE' || tag === 'DT' || tag === 'DD' || tag === 'SUMMARY' || tag === 'FIGCAPTION') {
+        push('\\n\\n' + clean(inline(c)) + '\\n'); continue;
+      }
+      if (tag === 'A' || tag === 'IMG' || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'LABEL' ||
+        tag === 'SPAN' || tag === 'STRONG' || tag === 'EM' || tag === 'B' || tag === 'I' || tag === 'CODE' || tag === 'SMALL' || tag === 'TIME') {
+        const t = clean(inline({ childNodes: [c] })); if (t) push(t + ' '); continue;
+      }
+      if (block.has(tag)) push('\\n');
+      walk(c, depth + 1);
+      if (block.has(tag)) push('\\n');
+    }
+  };
+  if (selector) {
+    // Each match is read with its own element (a matched heading keeps its
+    // #), the matches apart.
+    roots.forEach((r, i) => { if (i) push('\\n\\n'); walk({ childNodes: [r] }, 0); });
+  } else {
+    walk(roots[0], 0);
+  }
+  // Postgres keeps no NUL in text.
+  const text = out.join('').replace(/\\u0000/g, '').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+  return { url: String(location.href).slice(0, 8192), title: clean(document.title).slice(0, 1000), text, truncated };
+})()`;
+}
+
+// fitExtractBytes cuts text to at most max UTF-8 bytes on a character
+// boundary; truncated is set when it cut.
+export function fitExtractBytes(page, max = EXTRACT_MAX_BYTES) {
+  if (Buffer.byteLength(page.text, 'utf8') <= max) {
+    return page;
+  }
+  let text = Buffer.from(page.text, 'utf8').subarray(0, max).toString('utf8');
+  if (text.endsWith('�')) {
+    text = text.slice(0, -1);
+  }
+  return { ...page, text, truncated: true };
+}
+
+// EXTRACT_OUTPUT_MAX is how large act extract's JSON may be: under
+// api.SandboxTaskOutputMaxBytes, the action output vmmd relays.
+export const EXTRACT_OUTPUT_MAX = 240 << 10;
+
+// fitExtractOutput cuts the page text until the page's JSON, escapes and
+// all, is at most max bytes.
+export function fitExtractOutput(page, max = EXTRACT_OUTPUT_MAX) {
+  let p = fitExtractBytes(page);
+  for (let size = Buffer.byteLength(JSON.stringify(p)); size > max; size = Buffer.byteLength(JSON.stringify(p))) {
+    // Escapes grow text in JSON; cut in proportion, a little under.
+    const raw = Buffer.byteLength(p.text, 'utf8');
+    p = fitExtractBytes(p, Math.max(0, Math.min(raw - 1, Math.floor((raw * max) / size) - 64)));
+  }
+  return p;
+}
+
+// readExtractPage reads the session's active tab for act extract.
+async function readExtractPage(port, args, dialogs) {
+  const { state, pages } = await syncTabs(port);
+  const target = pages.find((p) => p.id === state.active);
+  if (!target) {
+    throw new Error('the session has no open tab to read');
+  }
+  if (dialogs && (await dialogs.open(target.id).catch(() => null))) {
+    throw new Error("the tab has a JavaScript dialog open; answer it with a page action's dialog first");
+  }
+  const ws = await connect(target);
+  const cdp = cdpSession(ws);
+  try {
+    const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression: extractScript(args.selector), returnByValue: true });
+    if (exceptionDetails || !result || typeof result.value !== 'object' || result.value === null) {
+      throw new Error('the page refused the extraction script');
+    }
+    const v = result.value;
+    if (v.bad_selector !== undefined) {
+      throw new Error(`the selector is not valid CSS: ${String(v.bad_selector).slice(0, 200)}`);
+    }
+    if (v.no_match) {
+      return { no_match: true };
+    }
+    return fitExtractOutput({ url: String(v.url || ''), title: String(v.title || ''), text: String(v.text || ''), truncated: v.truncated === true });
+  } finally {
+    ws.close();
+  }
+}
+
+// extractActMain is act extract. It prints the page as JSON; a selector
+// that matches nothing prints {code, detail} and exits 1.
+async function extractActMain(argv) {
+  let code = 0;
+  let began = false;
+  let args;
+  let timer;
+  try {
+    args = extractArgs(argv);
+    if (!(await waitFor(CDP_PORT, 2))) {
+      throw new Error('the session browser is not running');
+    }
+    if (heldControl()) {
+      console.log('a person is controlling this browser in its live view; try again after they hand back');
+      process.exit(ACT_HUMAN_CONTROL);
+    }
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`gregale-browser act extract: no answer within ${args.timeout} s`)), args.timeout * 1000);
+    });
+    recordEvent('action', { action_id: args.actionId, kind: 'extract' });
+    began = true;
+    const dialogs = dialogClient();
+    const since = await dialogs.last().catch(() => null);
+    const out = await Promise.race([readExtractPage(CDP_PORT, args, since === null ? null : dialogs), late]);
+    if (out.no_match) {
+      process.stdout.write(JSON.stringify({ code: EXTRACT_SELECTOR_NO_MATCH, detail: `the selector ${JSON.stringify(args.selector)} matched nothing on the page` }) + '\n');
+      code = 1;
+    } else {
+      process.stdout.write(JSON.stringify(out) + '\n');
+    }
+  } catch (err) {
+    console.log(err.message);
+    code = 1;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (began) {
+    recordEvent('action_end', { action_id: args.actionId, exit_code: code });
+  }
+  process.exit(code);
+}
+
 async function main(argv) {
   if (argv[0] === 'act' && CAPTURE_KINDS.includes(argv[1])) {
     await captureActMain(argv.slice(1));
@@ -4768,6 +6095,18 @@ async function main(argv) {
   }
   if (argv[0] === 'act' && STORAGE_STATE_KINDS.includes(argv[1])) {
     await storageStateActMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'act' && argv[1] === 'pdf') {
+    await pdfActMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'act' && argv[1] === 'request_rules') {
+    await requestRulesMain(argv.slice(1));
+    return;
+  }
+  if (argv[0] === 'act' && argv[1] === 'extract') {
+    await extractActMain(argv.slice(1));
     return;
   }
   if (argv[0] === 'act') {

@@ -21,6 +21,18 @@ const (
 var SandboxBrowserCaptureKinds = []string{SandboxBrowserActionNetwork, SandboxBrowserActionConsole,
 	SandboxBrowserActionNetworkBody, SandboxBrowserActionHAR}
 
+// SandboxBrowserReadBudgetKinds are the action kinds that count against
+// SandboxBrowserCaptureReadsMax rather than the session's action cap: the
+// capture reads, and request_rules (ADR-20261214102716 §3), which reads or
+// replaces the rules without acting on a page.
+var SandboxBrowserReadBudgetKinds = append(slices.Clone(SandboxBrowserCaptureKinds), SandboxBrowserActionRequestRules)
+
+// IsSandboxBrowserReadBudgetKind reports whether kind counts against
+// SandboxBrowserCaptureReadsMax.
+func IsSandboxBrowserReadBudgetKind(kind string) bool {
+	return slices.Contains(SandboxBrowserReadBudgetKinds, kind)
+}
+
 // IsSandboxBrowserCaptureKind reports whether kind reads the capture.
 func IsSandboxBrowserCaptureKind(kind string) bool {
 	return slices.Contains(SandboxBrowserCaptureKinds, kind)

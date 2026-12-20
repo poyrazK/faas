@@ -127,9 +127,10 @@ func (s *PgStore) CreateCapturedProjectEnvironmentCloneOperation(ctx context.Con
 		return ProjectEnvironmentCloneOperation{}, &ProjectEnvironmentCloneInventoryError{Blockers: []ProjectEnvironmentCloneCoverageBlocker{
 			{Table: "managed_postgres_bindings", Code: CloneBlockerPointInTimeRestoreUnavailable}}}
 	}
-	if request.RequireCompleteInventory && errors.Is(err, ErrProjectEnvironmentCloneKeylessBinding) {
+	var access *ProjectEnvironmentCloneBindingAccessError
+	if request.RequireCompleteInventory && errors.As(err, &access) {
 		return ProjectEnvironmentCloneOperation{}, &ProjectEnvironmentCloneInventoryError{Blockers: []ProjectEnvironmentCloneCoverageBlocker{
-			{Table: "object_storage_s3_credentials", Code: CloneBlockerKeylessBucketBinding}}}
+			{Table: "managed_postgres_bindings", Resource: access.EnvironmentKey, Code: CloneBlockerPostgresAccessUnsupported}}}
 	}
 	if err != nil {
 		return ProjectEnvironmentCloneOperation{}, mapProjectCloneSnapshotErr(err)

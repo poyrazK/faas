@@ -1,6 +1,7 @@
 package apidserver_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -72,6 +73,41 @@ func TestFlagExperimentFunnelAndRetentionMetrics(t *testing.T) {
 	}
 }
 
+// A new cohort fills as soon as it is created, not on the next 5-minute
+// experiment pass: creating it wakes the cohort refresher (ADR 20261119102741
+// §3). On prod the wait was up to 5 minutes before a cohort rule matched.
+func TestInsightCohortFillsWithoutWaitingForAPass(t *testing.T) {
+	e, token, customer := flagEventsRuntime(t, api.PlanPro)
+	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
+	ingest := e.Do(t, http.MethodPost, "/v1/runtime/flags/events", api.FlagEventsRequest{Events: []api.FlagEvent{
+		{Name: "signup", CustomerID: customer, At: time.Now().UTC().Add(-time.Hour)},
+	}}, map[string]string{"Authorization": "Bearer " + token})
+	if ingest.Code != http.StatusOK {
+		t.Fatalf("ingest = %d %s", ingest.Code, ingest.Body.String())
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	apidserver.StartCohortRefresher(ctx, *e.S())
+
+	base := "/v1/projects/flags-events/environments/production/cohorts"
+	create := api.InsightCohortRequest{Key: "signed-up", Kind: "did", Event: "signup", WithinDays: 7}
+	if res := e.Do(t, http.MethodPost, base, create, nil); res.Code != http.StatusCreated {
+		t.Fatalf("create = %d %s", res.Code, res.Body.String())
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		res := e.Do(t, http.MethodGet, base+"/signed-up", nil, nil)
+		var c api.InsightCohort
+		if err := json.Unmarshal(res.Body.Bytes(), &c); err == nil && c.Members == 1 && c.RefreshedAt != nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cohort not filled within 5s of create: %d %s", res.Code, res.Body.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 // ADR 20261119102741 §3, §5: cohorts need product analytics, are validated
 // and bounded, and the reconciler computes their members.
 func TestInsightCohortsLifecycle(t *testing.T) {
@@ -121,6 +157,23 @@ func TestInsightCohortsLifecycle(t *testing.T) {
 	}
 	if res := e.Do(t, http.MethodGet, base, nil, nil); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"key":"signed-up"`) {
 		t.Fatalf("list = %d %s", res.Code, res.Body.String())
+	}
+	// ADR-20261218100941 §2: membership events are opt-in per cohort.
+	if c.Events {
+		t.Fatal("events on by default")
+	}
+	if res := e.Do(t, http.MethodPatch, base+"/signed-up", map[string]any{}, nil); res.Code != http.StatusBadRequest {
+		t.Fatalf("patch without events = %d %s; want 400", res.Code, res.Body.String())
+	}
+	if res := e.Do(t, http.MethodPatch, base+"/missing", map[string]any{"events": true}, nil); res.Code != http.StatusNotFound {
+		t.Fatalf("patch missing cohort = %d %s; want 404", res.Code, res.Body.String())
+	}
+	res = e.Do(t, http.MethodPatch, base+"/signed-up", map[string]any{"events": true}, nil)
+	if err := json.Unmarshal(res.Body.Bytes(), &c); res.Code != http.StatusOK || err != nil || !c.Events || c.Members != 1 {
+		t.Fatalf("events on = %d %s", res.Code, res.Body.String())
+	}
+	if res := e.Do(t, http.MethodGet, base+"/signed-up", nil, nil); !strings.Contains(res.Body.String(), `"events":true`) {
+		t.Fatalf("get after events on = %s", res.Body.String())
 	}
 	if res := e.Do(t, http.MethodPost, base+"/signed-up/refresh", nil, nil); res.Code != http.StatusAccepted {
 		t.Fatalf("refresh = %d %s", res.Code, res.Body.String())

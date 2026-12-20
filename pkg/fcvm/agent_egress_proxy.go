@@ -11,11 +11,13 @@ import (
 	"net/netip"
 	"slices"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/agentproxy"
 )
 
 // AgentEgressProxy is the proxy's registration API (agentproxy.Client).
 type AgentEgressProxy interface {
-	Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string) error
+	Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *agentproxy.BrokerSpec) error
 	Unregister(ctx context.Context, addr netip.Addr) error
 }
 
@@ -29,14 +31,19 @@ type agentEgressRegistration struct {
 	accountID string
 	sandboxID string
 	upstream  string // the customer proxy URL, with credentials
+	// broker is the session's opened credential broker
+	// (ADR-20261208174206 §6), resent with every renewal: a registration
+	// replaces the last one whole.
+	broker *agentproxy.BrokerSpec
 }
 
 // registerAgentEgress registers addr for a booting VM. Without a proxy it
 // does nothing.
-func (m *Manager) registerAgentEgress(ctx context.Context, addr netip.Addr, instance, accountID, sandboxID, upstream string) error {
+func (m *Manager) registerAgentEgress(ctx context.Context, addr netip.Addr, instance, accountID, sandboxID, upstream string,
+	broker *agentproxy.BrokerSpec) error {
 	s := &m.agentEgress
 	if s.cfg == nil || s.cfg.Proxy == nil {
-		if upstream != "" {
+		if upstream != "" || broker != nil {
 			return ErrEgressProxyUnavailable
 		}
 		return nil
@@ -44,14 +51,15 @@ func (m *Manager) registerAgentEgress(ctx context.Context, addr netip.Addr, inst
 	s.regMu.Lock()
 	defer s.regMu.Unlock()
 	callCtx, cancel := context.WithTimeout(ctx, agentEgressProxyTimeout)
-	err := s.cfg.Proxy.Register(callCtx, addr, accountID, sandboxID, upstream)
+	err := s.cfg.Proxy.Register(callCtx, addr, accountID, sandboxID, upstream, broker)
 	cancel()
 	if err != nil {
 		return err
 	}
 	m.mu.Lock()
 	if s.addrs[addr] == instance {
-		s.registered[addr] = agentEgressRegistration{instance: instance, accountID: accountID, sandboxID: sandboxID, upstream: upstream}
+		s.registered[addr] = agentEgressRegistration{instance: instance, accountID: accountID, sandboxID: sandboxID, upstream: upstream,
+			broker: broker}
 	}
 	m.mu.Unlock()
 	return nil
@@ -128,7 +136,7 @@ func (m *Manager) renewOneAgentEgress(ctx context.Context, addr netip.Addr) {
 		return
 	}
 	callCtx, cancel := context.WithTimeout(ctx, agentEgressProxyTimeout)
-	err := s.cfg.Proxy.Register(callCtx, addr, reg.accountID, reg.sandboxID, reg.upstream)
+	err := s.cfg.Proxy.Register(callCtx, addr, reg.accountID, reg.sandboxID, reg.upstream, reg.broker)
 	cancel()
 	if err != nil && m.log != nil {
 		m.log.Warn("fcvm: agent egress registration renewal failed", "addr", addr.String(),

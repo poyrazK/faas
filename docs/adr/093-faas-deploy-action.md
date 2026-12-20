@@ -3,6 +3,7 @@
 - **Status:** accepted
 - **Amended:** 2026-09-12 (public beta uses the maintained `v0` Action ref)
 - **Amended:** 2026-10-19 (the vendored CLI is committed gzip-compressed)
+- **Amended:** 2026-12-17 (GitHub Marketplace copy at `gregale-dev/deploy-gregale@v1`)
 - **Date:** 2026-08-11
 - **Issue:** #270 (`SDK: Publish an official GitHub deploy action`)
 - **Labels:** `tier-2-public-launch`, `customer-facing`, `dx`
@@ -169,6 +170,25 @@ deployment row and the audit row distinguishes them by
   documentation break for those customers. Plan R8 identified
   this risk; the tradeoff is "one big PR now" vs "two-PR cluster
   forever."
+
+## Amendment 2026-12-17 · GitHub Marketplace copy
+
+GitHub Marketplace lists only Actions with an `action.yml` at the root of a
+public repository, so this Action cannot be listed from `poyrazK/faas`. It is
+published as [Deploy to Gregale](https://github.com/marketplace/actions/deploy-to-gregale)
+from `gregale-dev/deploy-gregale`, a copy of `.github/actions/deploy` whose
+scripts are refreshed from a release tag with that repository's
+`scripts/sync-upstream.sh`. The CLI installer has a Marketplace Action of its
+own, `gregale-dev/setup-gregale`.
+
+- `.github/actions/deploy` stays the source; nothing moves out of this repo,
+  and `poyrazK/faas/.github/actions/deploy@v0` keeps its meaning.
+- Hand-written workflow examples in the customer docs use
+  `gregale-dev/deploy-gregale@v1`.
+- `gregale deploy --github` and `gregale github setup` still write the in-repo
+  Action pinned to a SHA; changing that is a separate decision.
+- The copy changes only when someone syncs and tags it, so a fix here reaches
+  Marketplace users after that sync, not at the release that ships it.
 
 ## Rollback
 

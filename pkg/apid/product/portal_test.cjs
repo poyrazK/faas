@@ -46,7 +46,7 @@ function browser(custom = async () => undefined, storage = new Map(), url = 'htt
   const context = vm.createContext({ document, fetch, crypto: { subtle: webcrypto.subtle, randomUUID }, TextEncoder, URL: BrowserURL, URLSearchParams, AbortController,
     location: { href: url, assign: target => navigations.push(target) }, history: { replaceState: (state, title, target) => replaced.push(target) }, navigator: { locks }, localStorage: { get length() { return storage.size; }, key: index => [...storage.keys()][index] ?? null, getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) },
     setTimeout: (task, ms) => { timers.push({ task, ms }); return timers.length; }, clearTimeout() {}, window: { confirm: text => { confirms.push(text); return true; } } });
-  for (const name of ['portal-core.js', 'portal-plans.js', 'portal-team.js', 'portal-guidance.js', 'portal-help.js', 'portal-notifications.js', 'portal-activity.js', 'portal-run.js', 'portal-history.js', 'portal-email.js', 'portal-signup.js', 'portal.js']) vm.runInContext(fs.readFileSync(`${__dirname}/${name}`, 'utf8'), context);
+  for (const name of ['portal-core.js', 'portal-plans.js', 'portal-team.js', 'portal-guidance.js', 'portal-help.js', 'portal-notifications.js', 'portal-activity.js', 'portal-run.js', 'portal-history.js', 'portal-email.js', 'portal-keys.js', 'portal-signup.js', 'portal.js']) vm.runInContext(fs.readFileSync(`${__dirname}/${name}`, 'utf8'), context);
   const signIn = async () => { get('app').value = 'exports'; get('email').value = 'alice@example.com'; get('password').value = 'private-password'; await get('connect').onsubmit({ preventDefault() {} }); await settle(); };
   const form = () => get('features').children[0].children.find(el => el.tag === 'form');
   const submit = async count => { const f = form(); f.children[0].children[0].value = String(count); await f.onsubmit({ preventDefault() {} }); await settle(); };
@@ -1078,7 +1078,7 @@ test('personal email preferences save only categories and version and show truth
   let prefs = { work_outcomes: false, help_replies: false, version: 0, mode: 'local', available: true, delivery_page_size: 25 };
   const b = browser((path, options) => {
     if (path.endsWith('/email-preferences')) {
-      if (options.method === 'PUT') { const body = JSON.parse(options.body); assert.deepEqual(Object.keys(body).sort(), ['expected_version', 'help_replies', 'work_outcomes']); prefs = { ...prefs, ...body, version: prefs.version + 1 }; }
+      if (options.method === 'PUT') { const body = JSON.parse(options.body); assert.deepEqual(Object.keys(body).sort(), ['billing_notices', 'expected_version', 'help_replies', 'work_outcomes']); prefs = { ...prefs, ...body, version: prefs.version + 1 }; }
       return { ok: true, status: 200, json: async () => prefs };
     }
     if (path.endsWith('/email-deliveries')) return { ok: true, status: 200, json: async () => ({ deliveries: [{ notification_id: `work/${ids.op}`, status: 'captured', attempts: 1, updated_at: new Date().toISOString() }] }) };
@@ -1086,7 +1086,7 @@ test('personal email preferences save only categories and version and show truth
   await b.signIn(); assert.equal(b.get('email-section').hidden, false); assert.equal(b.get('email-work').checked, false); assert.equal(b.get('email-help').checked, false);
   assert.match(b.get('email-mode').textContent, /No email is sent/); assert.match(textTree(b.get('email-deliveries')), /Captured locally/);
   b.get('email-help').checked = true; await b.get('email-preferences-form').onsubmit({ preventDefault() {} });
-  assert.equal(prefs.help_replies, true); assert.equal(prefs.work_outcomes, false); assert.equal(prefs.expected_version, 0);
+  assert.equal(prefs.help_replies, true); assert.equal(prefs.work_outcomes, false); assert.equal(prefs.billing_notices, false); assert.equal(prefs.expected_version, 0);
   assert.equal(b.calls.filter(c => c.path.endsWith('/email-preferences') && c.options.method === 'PUT').length, 1);
   assert.equal(b.calls.filter(c => c.path.endsWith('/notifications/read')).length, 0); assert.equal(b.storage.size, 0);
 });

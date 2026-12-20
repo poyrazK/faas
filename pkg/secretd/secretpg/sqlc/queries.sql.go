@@ -272,6 +272,30 @@ func (q *Queries) InsertJobSecretOpenAudit(ctx context.Context, db DBTX, arg Ins
 	return err
 }
 
+const insertSandboxCredentialSealAudit = `-- name: InsertSandboxCredentialSealAudit :exec
+INSERT INTO sandbox_credential_seal_audit (account_id, group_id, key, credential_set, created_by)
+VALUES ($1::uuid, $2::uuid, $3::text, $4::uuid, $5::text)
+`
+
+type InsertSandboxCredentialSealAuditParams struct {
+	AccountID     pgtype.UUID
+	GroupID       pgtype.UUID
+	Key           string
+	CredentialSet pgtype.UUID
+	CreatedBy     string
+}
+
+func (q *Queries) InsertSandboxCredentialSealAudit(ctx context.Context, db DBTX, arg InsertSandboxCredentialSealAuditParams) error {
+	_, err := db.Exec(ctx, insertSandboxCredentialSealAudit,
+		arg.AccountID,
+		arg.GroupID,
+		arg.Key,
+		arg.CredentialSet,
+		arg.CreatedBy,
+	)
+	return err
+}
+
 const insertSecretOpenAudit = `-- name: InsertSecretOpenAudit :exec
 INSERT INTO secret_open_audit (node_id, app_id, via, entries)
 VALUES ($1::uuid, $2::uuid, $3::text, $4::integer)
@@ -411,6 +435,35 @@ func (q *Queries) NodeBuildsDeployment(ctx context.Context, db DBTX, arg NodeBui
 	var builds bool
 	err := row.Scan(&builds)
 	return builds, err
+}
+
+const nodePreparesAccountImage = `-- name: NodePreparesAccountImage :one
+SELECT EXISTS (
+    SELECT 1 FROM deployment_image_preparations p
+      JOIN deployments d ON d.id = p.deployment_id
+      JOIN apps a ON a.id = d.app_id
+      JOIN apps src ON src.account_id = a.account_id
+     WHERE src.id = $1::uuid
+       AND p.node_name = $2::text
+       AND p.phase <> 'handed_off'
+       AND p.updated_at > $3::timestamptz
+) AS preparing
+`
+
+type NodePreparesAccountImageParams struct {
+	AppID    pgtype.UUID
+	NodeName string
+	Since    pgtype.Timestamptz
+}
+
+// An unfinished image preparation held by the node of a deployment of any
+// app in the app's account: imaged reuses a layer across the account's apps
+// and copies the source build's SBOM (ADR-20261117190000 amendment 2).
+func (q *Queries) NodePreparesAccountImage(ctx context.Context, db DBTX, arg NodePreparesAccountImageParams) (bool, error) {
+	row := db.QueryRow(ctx, nodePreparesAccountImage, arg.AppID, arg.NodeName, arg.Since)
+	var preparing bool
+	err := row.Scan(&preparing)
+	return preparing, err
 }
 
 const nodePreparesAppImage = `-- name: NodePreparesAppImage :one
@@ -722,6 +775,31 @@ func (q *Queries) SecretGrantValid(ctx context.Context, db DBTX, arg SecretGrant
 	var valid bool
 	err := row.Scan(&valid)
 	return valid, err
+}
+
+const secretGroupValueSealed = `-- name: SecretGroupValueSealed :one
+SELECT g.id AS group_id, v.ciphertext FROM secret_groups g
+  JOIN secret_group_values v ON v.group_id = g.id AND v.account_id = g.account_id
+ WHERE g.account_id = $1::uuid AND g.name = $2::text AND v.key = $3::text
+`
+
+type SecretGroupValueSealedParams struct {
+	AccountID pgtype.UUID
+	Name      string
+	Key       string
+}
+
+type SecretGroupValueSealedRow struct {
+	GroupID    pgtype.UUID
+	Ciphertext []byte
+}
+
+// A secret group value of the account's own group (ADR-20261208174206 §4).
+func (q *Queries) SecretGroupValueSealed(ctx context.Context, db DBTX, arg SecretGroupValueSealedParams) (SecretGroupValueSealedRow, error) {
+	row := db.QueryRow(ctx, secretGroupValueSealed, arg.AccountID, arg.Name, arg.Key)
+	var i SecretGroupValueSealedRow
+	err := row.Scan(&i.GroupID, &i.Ciphertext)
+	return i, err
 }
 
 const snapshotSealedKey = `-- name: SnapshotSealedKey :one

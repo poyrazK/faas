@@ -22,6 +22,10 @@ faas_env_exec_enabled: false
 # deploy resolves its registry images through secretd before it changes
 # anything. false skips the check (the pull reports a refused image).
 faas_registry_check_enabled: true
+# ADR-20261208174206 §4: true gives apid its sandbox-credentials leaf, so a
+# sandbox session can use secret group values as brokered credentials.
+# Sessions also need FAAS_SANDBOX_CREDENTIALS=1 on apid.
+faas_sandbox_group_credentials_enabled: false
 # ADR-20261110210000 slice 3j-4: how a build's registry pulls are held to the
 # repositories its deployment's Dockerfiles name
 # (deployments.build_registry_scope). observe counts

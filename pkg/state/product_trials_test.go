@@ -117,10 +117,10 @@ func productTrialsContract(t *testing.T, s productBillingRunTestStore, seedPlan 
 	admit := func(key string, customer api.ProductCustomer, paid int64) (Operation, error) {
 		op, _, err := s.AdmitOperation(ctx, OperationAdmission{AccountID: account.ID, PlatformTenantID: customer.TenantID, DefinitionID: def.ID, ProductFeature: "export",
 			ProductControlEnabled: true, RequireProductQuote: true, Input: json.RawMessage(`{}`), IdempotencyKey: key,
-			ExpectedProductQuote: productcontrol.Quote(account.ID, app.ID, customer.TenantID, "export", catalog, customer, period, paid, time.Now())})
+			ExpectedProductQuote: productcontrol.Quote(account.ID, app.ID, customer.TenantID, "export", catalog, customer, period, paid, 0, time.Now())})
 		return op, err
 	}
-	duringQuote := productcontrol.Quote(account.ID, app.ID, trialing, "export", catalog, joined, period, 0, time.Now())
+	duringQuote := productcontrol.Quote(account.ID, app.ID, trialing, "export", catalog, joined, period, 0, 0, time.Now())
 	for i, key := range []string{"trial-1", "trial-2", "trial-3"} {
 		op, err := admit(key, joined, 0)
 		if err != nil || op.ProductControl.UnitPriceMillicents != 0 || !op.ProductControl.Admission.Trial || op.ProductControl.Admission.StartsBefore != int64(i) {

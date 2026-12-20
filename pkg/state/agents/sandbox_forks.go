@@ -29,7 +29,13 @@ var ErrSandboxNotForkable = errors.New("sandbox session cannot be forked")
 // PersistentMax are the plan's, checked under the account's agent lock for
 // the whole request.
 type SandboxForkAdmission struct {
-	AccountID     string
+	AccountID string
+	// CreatedByKeyID is the API key forking, recorded on each fork as its
+	// creator (ADR-20261209153953 §1).
+	CreatedByKeyID string
+	// Caps bounds the connection's and keyless run's open sessions
+	// (ADR-20261213183141).
+	Caps          CreatorCaps
 	SourceID      string
 	Count         int
 	Kind          string
@@ -80,6 +86,10 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 	if !forkable(src) {
 		return nil, ErrSandboxNotForkable
 	}
+	carried, err := s.carriedVolumes(ctx, tx, a.SourceID)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.checkForkLimits(ctx, tx, a); err != nil {
 		return nil, err
 	}
@@ -98,9 +108,16 @@ func (s *Store) insertForks(ctx context.Context, tx pgx.Tx, a SandboxForkAdmissi
 	for range a.Count {
 		id, err := s.q.InsertSandboxFork(ctx, tx, sqlc.InsertSandboxForkParams{Kind: a.Kind,
 			ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels, ForkCaptureID: capture,
-			SourceID: a.SourceID, AccountID: a.AccountID})
+			SourceID: a.SourceID, AccountID: a.AccountID, CreatedByKeyID: optText(a.CreatedByKeyID),
+			CreatedByRunTokenID: optText(a.Caps.RunTokenID)})
 		if err != nil {
 			return nil, fmt.Errorf("insert fork: %w", err)
+		}
+		if carried {
+			if _, err := s.q.CopySandboxSessionVolumeAttachments(ctx, tx, sqlc.CopySandboxSessionVolumeAttachmentsParams{
+				ToSessionID: id, FromSessionID: a.SourceID}); err != nil {
+				return nil, fmt.Errorf("attach fork volumes: %w", err)
+			}
 		}
 		ids = append(ids, id)
 	}
@@ -125,6 +142,9 @@ func forkable(src sqlc.GetSandboxForkSourceRow) bool {
 // checkForkLimits applies the plan's queued and persistent caps to the
 // whole request.
 func (s *Store) checkForkLimits(ctx context.Context, tx pgx.Tx, a SandboxForkAdmission) error {
+	if err := s.checkCreatorCaps(ctx, tx, a.CreatedByKeyID, a.Caps, a.Count); err != nil {
+		return err
+	}
 	runs, err := s.q.CountQueuedAgentRuns(ctx, tx, a.AccountID)
 	if err != nil {
 		return fmt.Errorf("count queued runs: %w", err)
@@ -173,7 +193,7 @@ func (s *Store) UnuploadedSandboxForkCaptures(ctx context.Context, limit int) ([
 	for _, r := range rows {
 		out = append(out, SandboxCapture{ID: r.ID, SessionID: r.SessionID, AccountID: r.AccountID, StorageKey: r.StorageKey,
 			VMStateStorageKey: r.VmstateStorageKey, HasBacking: r.HasBacking, VolumeBackupID: r.VolumeBackupID,
-			HasVolume: r.VolumeBackupID != ""})
+			HasVolume: r.VolumeBackupID != "", DeltaChainKeys: r.DeltaChainKeys})
 	}
 	return out, nil
 }

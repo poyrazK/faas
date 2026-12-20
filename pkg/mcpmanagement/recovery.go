@@ -42,7 +42,7 @@ func recoveryForError(p ToolError) Recovery {
 	case p.Code == "writes_disabled" || p.Code == "tool_build_access_denied" || p.Code == "job_access_denied" || p.Code == "capability_required" || p.Code == "approval_required" || p.Code == "account_changed" ||
 		p.Code == "app_access_denied" || p.Code == "environment_access_denied" || p.Code == "request_access_denied":
 		action = "request_access"
-	case p.Code == api.CodeEnvBatchRevisionConflict || p.Code == "plan_stale" || p.Code == "plan_expired" ||
+	case p.Code == api.CodeEnvBatchRevisionConflict || p.Code == "plan_stale" || p.Code == "preflight_changed" || p.Code == "plan_expired" ||
 		p.Code == "invalid_plan" || p.Code == api.CodePromotionPostgresSchemaNeedsReview:
 		action = "replan"
 	}
@@ -50,7 +50,7 @@ func recoveryForError(p ToolError) Recovery {
 }
 
 func (m *management) recoveryTool(r Recovery, tool string, args map[string]any) Recovery {
-	if (strings.HasPrefix(tool, "gregale_apply_") || tool == "gregale_promote_deployment" || tool == "gregale_start_job" || tool == "gregale_cancel_job_run") && !m.opts.AllowWrites {
+	if (strings.HasPrefix(tool, "gregale_apply_") || tool == "gregale_promote_deployment" || tool == "gregale_start_job" || tool == "gregale_cancel_job_run" || tool == "gregale_verify_application_response") && !m.opts.AllowWrites {
 		return Recovery{Action: "request_access"}
 	}
 	capability := ""
@@ -220,6 +220,14 @@ func (m *management) toolErrorForCall(name string, args any, err error) *mcp.Cal
 	if p.Approval != nil {
 		// A person decides; the plan and its retry advice wait for them.
 		return result
+	}
+	if name == planFirstGitPreviewTool {
+		if candidates := m.firstGitWorkloadCandidates(err); len(candidates) != 0 {
+			p.WorkloadCandidates = candidates
+			p.Outcome = "refused"
+			p.Recovery = m.recoveryTool(Recovery{Action: "replan", ReuseInputs: true}, planFirstGitPreviewTool, nil)
+			return errorResult(p)
+		}
 	}
 	if name == "gregale_verify_application_response" {
 		var target applicationResponseArgs

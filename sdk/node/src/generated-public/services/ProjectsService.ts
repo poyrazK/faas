@@ -2,8 +2,10 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AddProjectAppRequest } from '../models/AddProjectAppRequest.js';
 import type { ApplyCachedProjectPlanRequest } from '../models/ApplyCachedProjectPlanRequest.js';
 import type { ApplyResponse } from '../models/ApplyResponse.js';
+import type { AppResponse } from '../models/AppResponse.js';
 import type { PlanResponse } from '../models/PlanResponse.js';
 import type { ProjectApplyRequest } from '../models/ProjectApplyRequest.js';
 import type { ProjectDeletePreviewResponse } from '../models/ProjectDeletePreviewResponse.js';
@@ -32,6 +34,7 @@ import type { ProjectSourceRefScanRequest } from '../models/ProjectSourceRefScan
 import type { ProjectSubmissionReceipt } from '../models/ProjectSubmissionReceipt.js';
 import type { ProjectSummaryResponse } from '../models/ProjectSummaryResponse.js';
 import type { ProtectProjectRollbackDeployRequest } from '../models/ProtectProjectRollbackDeployRequest.js';
+import type { SecretHistoryPurgeResponse } from '../models/SecretHistoryPurgeResponse.js';
 import type { SetProjectEnvironmentSharedSecretRequest } from '../models/SetProjectEnvironmentSharedSecretRequest.js';
 import type { UpdateProjectEnvironmentConfigRequest } from '../models/UpdateProjectEnvironmentConfigRequest.js';
 import type { UpdateProjectRequest } from '../models/UpdateProjectRequest.js';
@@ -787,6 +790,57 @@ export class ProjectsService {
         401: `code: unauthorized`,
         404: `code: not_found`,
         409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Move a standalone app into a project.
+   * The app keeps its slug, URL, domains, secrets and deployments, and its
+   * production deployment becomes the project's production lane, so the
+   * project's full environment clones copy it. The move is refused with
+   * 409 when the app is already in a project
+   * (project_app_already_in_project), has deployments outside production
+   * (project_app_has_scoped_deployments), its name is taken in the project
+   * (project_workload_name_taken), the project is linked to a repository
+   * or has published a release (project_app_managed), or the app and the
+   * project have different owners (project_app_owner_mismatch). Previews,
+   * sandboxes, developer copies and functions are refused with 422
+   * (project_app_not_movable). A move cannot be undone yet.
+   *
+   * @returns AppResponse The moved app.
+   * @throws ApiError
+   */
+  public static addAppToProject({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * Project slug the app joins.
+     */
+    slug: string,
+    requestBody: AddProjectAppRequest,
+  }): CancelablePromise<AppResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/projects/{slug}/apps',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -1575,6 +1629,62 @@ export class ProjectsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Destroy a shared project secret's retained earlier values.
+   * Deletes every retained earlier value of a secret shared by a project
+   * environment and keeps its current value, so a leaked value can be
+   * destroyed after a rotation without removing the key the
+   * environment's services still read. A key already removed still has
+   * its retained values purged. Services are not restarted and no
+   * configuration changes. A key with no earlier values purges nothing.
+   *
+   * @returns SecretHistoryPurgeResponse How many earlier values of the shared secret were destroyed.
+   * @throws ApiError
+   */
+  public static purgeProjectEnvironmentSecretHistory({
+    slug,
+    environment,
+    key,
+  }: {
+    /**
+     * Project slug whose environment keeps the purged history.
+     */
+    slug: string,
+    /**
+     * Environment whose shared secret's history is purged.
+     */
+    environment: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+  }): CancelablePromise<SecretHistoryPurgeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/projects/{slug}/environments/{environment}/secrets/{key}/versions',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });

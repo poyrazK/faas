@@ -32,6 +32,9 @@ type SandboxVolumeBackup struct {
 	// Uploading: the upload continues after the report (a pause's), so the
 	// backup is stored only once the shared store holds its manifest.
 	Uploading bool
+	// Abandoned: an abandoned capture's backup, which never becomes the
+	// session's newest; the sweep deletes it.
+	Abandoned bool
 }
 
 // SandboxVolumeRef names a volume or one of its backups for the sweep.
@@ -40,6 +43,9 @@ type SandboxVolumeRef struct {
 	AccountID string
 	NodeID    string
 	BackupID  string
+	// Held: an ended volume a live capture holds a backup of; its row
+	// stays.
+	Held bool
 }
 
 // MarkSandboxVolumeNode records that the session's VM booted on nodeID with
@@ -70,7 +76,7 @@ func (s *Store) RecordSandboxVolumeBackup(ctx context.Context, id, token string,
 	}
 	n, err := s.q.RecordSandboxVolumeBackup(ctx, s.pool, sqlc.RecordSandboxVolumeBackupParams{SessionID: id, LeaseToken: token,
 		BackupID: b.ID, NodeID: b.NodeID, Reason: b.Reason, State: state, SizeBytes: b.SizeBytes,
-		DataChunks: int32(b.DataChunks), UploadedBytes: b.UploadedBytes}) //nolint:gosec // G115: a volume's chunk count.
+		DataChunks: int32(b.DataChunks), UploadedBytes: b.UploadedBytes, Newest: !b.Abandoned}) //nolint:gosec // G115: a volume's chunk count.
 	if err != nil {
 		return false, fmt.Errorf("record session volume backup: %w", err)
 	}
@@ -110,12 +116,22 @@ func (s *Store) EndedSandboxVolumes(ctx context.Context, limit int) ([]SandboxVo
 	}
 	out := make([]SandboxVolumeRef, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, SandboxVolumeRef{SessionID: r.SessionID, AccountID: r.AccountID, NodeID: r.NodeID})
+		out = append(out, SandboxVolumeRef{SessionID: r.SessionID, AccountID: r.AccountID, NodeID: r.NodeID, Held: r.Held})
 	}
 	return out, nil
 }
 
-// SandboxVolumeBackupIDs lists a session's backups not yet deleted.
+// MarkSandboxVolumeNodeCopyDeleted records that a held ended volume's node
+// copy is gone.
+func (s *Store) MarkSandboxVolumeNodeCopyDeleted(ctx context.Context, sessionID string) error {
+	if err := s.q.MarkSandboxVolumeNodeCopyDeleted(ctx, s.pool, sessionID); err != nil {
+		return fmt.Errorf("mark volume node copy deleted: %w", err)
+	}
+	return nil
+}
+
+// SandboxVolumeBackupIDs lists a session's backups not yet deleted that no
+// live capture holds.
 func (s *Store) SandboxVolumeBackupIDs(ctx context.Context, sessionID string) ([]string, error) {
 	ids, err := s.q.ListSandboxVolumeBackupIDs(ctx, s.pool, sessionID)
 	if err != nil {

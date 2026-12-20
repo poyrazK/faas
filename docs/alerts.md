@@ -18,6 +18,16 @@ when the window holds at least 10 requests: one failed wake out of three
 requests is not a 33% error rate worth a page. With fewer, the rule is
 `unknown` for that read.
 
+## Guides
+
+- [Turn on an alert with a preset](alerts-presets.md)
+- [Send alerts to Slack, PagerDuty or email](alerts-channels.md)
+- [Verify and handle alert webhooks](alerts-webhooks.md)
+- [Get alerted when your app runs out of memory](alerts-out-of-memory.md)
+- [Get alerted when your app fails to start](alerts-boot-failures.md)
+- [Get alerted when a job or cron fails](alerts-job-cron-failures.md)
+- [Get alerted when an AI budget is nearly spent](alerts-ai-budget.md)
+
 ## Configure an alert
 
 ```bash
@@ -108,11 +118,31 @@ or call `GET /v1/apps/{slug}/edge-protection?range=24h`.
 Because outside traffic drives these signals, these alerts can never run a
 deployment action such as rollback; the API and the database both reject one.
 
-Each webhook delivery is a JSON body with `event` (`alert.fired`), the rule, metric, threshold and observed value. `X-Faas-Alert-Signature` is `sha256=` followed by the hex HMAC-SHA256 of `<X-Faas-Alert-Timestamp>.<X-Faas-Alert-Id>.<body>`, keyed with the rule's webhook secret. Verify it before processing, deduplicate by `X-Faas-Alert-Id`, and return a 2xx quickly. A 5xx, 408, 429 or network error is retried with backoff for up to 30 seconds; any other status is final. Every fire and its outcome is listed by `gregale alert deliveries`. A failing endpoint is not paused: each new fire is attempted again.
+A direct alert webhook sends a JSON envelope. The delivery ID and original event time are at the top level; rule-specific data is under `payload`. For example, a log-error fire includes these fields (other fields omitted):
+
+```json
+{
+  "id": "example-delivery-id",
+  "occurred_at": "2026-12-05T16:12:00Z",
+  "rule": "Report errors",
+  "rule_name": "Report errors",
+  "payload": {
+    "event": "alert.fired",
+    "rule_id": "example-rule-id",
+    "metric": "log_error_lines",
+    "comparison": "gte",
+    "threshold": 3,
+    "observed": 4,
+    "window": "5m"
+  }
+}
+```
+
+`X-Faas-Alert-Signature` is `sha256=` followed by the hex HMAC-SHA256 of `<X-Faas-Alert-Timestamp>.<X-Faas-Alert-Id>.<body>`, keyed with the rule's webhook secret. Verify it against the full raw request body before parsing JSON. The outer `id` matches `X-Faas-Alert-Id`. Deduplicate by that ID; retries keep the original event timestamp (Unix seconds in the header) and delivery ID. Return a 2xx quickly. A 5xx, 408, 429 or network error is retried with backoff for up to 30 seconds; any other status is final. Every fire and its outcome is listed by `gregale alert deliveries`. A failing endpoint is not paused: each new fire is attempted again.
 
 A rule's cool-down (15 minutes by default) limits repeat notices for one incident: while the metric stays in breach, the rule fires again only after the cool-down. Once the rule recovers and its resolve goes out, the next breach is a new incident and fires at once, even inside the old cool-down, so every resolve follows a fire you received.
 
-Add `--notify-resolved` (`notify_resolved` in the API) to also receive a signed `alert.resolved` event, with the same headers, when the rule recovers. Webhook recovery is opt-in. Turn it on once your receiver checks `event`. Notification channels receive resolves without this setting. When a firing rule stops being evaluated because you disable it, its plan or account loses access, or you delete its app, the webhook recovery includes a `reason` of `disabled`, `not_released`, or `app_deleted` and a null `observed`. An already queued anomaly recovery can still reach its webhook after rule deletion, including when the original fire is acknowledged during deletion.
+Add `--notify-resolved` (`notify_resolved` in the API) to also receive a signed `alert.resolved` event, with the same headers, when the rule recovers. Webhook recovery is opt-in. Turn it on once your receiver checks `payload.event`. Notification channels receive resolves without this setting. When a firing rule stops being evaluated because you disable it, its plan or account loses access, or you delete its app, the webhook recovery includes a `payload.reason` of `disabled`, `not_released`, or `app_deleted` and a null `payload.observed`. An already queued anomaly recovery can still reach its webhook after rule deletion, including when the original fire is acknowledged during deletion.
 
 For dashboards and SLOs, use the app metrics endpoint and correlate alert event ids with deployment ids. Never put credentials in an alert URL.
 
@@ -607,6 +637,29 @@ budget, how much of it was used and, for a per end user or per tag budget,
 whose. The rule is notification-only and accepts windows `5m`, `15m`, `1h`,
 `6h` and `24h`. The preset "AI budget threshold" creates it with `gt 0` over
 15 minutes. It needs the AI gateway enabled for the account.
+
+## Negative margin alerts
+
+`negative_margin_customers` counts your platform tenants (customers) whose
+margin for the current month is below zero: what they paid you in USD minus
+their estimated cost, as the [customer ranking](platform-tenants.md) computes
+it. Customers billed in another currency have no margin and never count.
+Gregale ranks the month once an hour for accounts with a rule on the metric,
+so use windows `1h`, `6h` or `24h`. Customers belong to the account, so a
+rule on any app counts them all.
+
+```bash
+gregale alert create --app shop --name "Customer margin" \
+  --metric negative_margin_customers --comparison gt --threshold 0 --window-spec 1h \
+  --channel OPS_EMAIL_ID
+```
+
+A firing notification lists up to five customers, most negative first, with
+their margin, cost and revenue. If the hourly ranking could not read every
+part (usage, cost, AI spend or statements) or there are more customers than
+it ranks, it records nothing; a check older than two hours reads as no data,
+so the rule is degraded rather than quiet. The preset "Customer margin
+negative" creates the rule with `gt 0` over an hour and a daily cooldown.
 
 ## SLO alerts
 

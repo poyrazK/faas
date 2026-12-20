@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from faas_sdk.preview import (
+from gregale.preview import (
     ApplicationToolkit,
     PipelineTaskCaller,
     PipelineTaskRecoveryPolicy,

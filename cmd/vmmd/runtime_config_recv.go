@@ -475,6 +475,7 @@ func selectRuntimeSecretRowsForWorkload(ctx context.Context, store runtimeSecret
 			requested[row.Key] = api.SecretRefPrefix + row.Key
 		}
 	}
+	buildOnly := state.BuildOnlySecretKeys(rows)
 	rows, err = state.SelectAppSecretsForDelivery(rows, requested, false)
 	if err != nil {
 		return runtimeSecretSelection{}, err
@@ -508,7 +509,8 @@ func selectRuntimeSecretRowsForWorkload(ctx context.Context, store runtimeSecret
 	if allowedKeys != nil {
 		var missing []string
 		for key := range allowedKeys {
-			if _, ok := foundKeys[key]; !ok {
+			// A granted build-only secret is withheld, not missing.
+			if _, ok := foundKeys[key]; !ok && !buildOnly[key] {
 				missing = append(missing, key)
 			}
 		}

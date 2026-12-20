@@ -180,18 +180,31 @@ browser on another computer, run `gregale login --device` and type the code it
 shows into the page. Existing `--token` calls continue to work.
 
 GitHub Actions already has a first-class path that needs no install — the
-action vendors the binary. A direct action reference follows the latest
-public-beta release:
+action vendors the binary. It is on GitHub Marketplace as
+[Deploy to Gregale](https://github.com/marketplace/actions/deploy-to-gregale):
 
 ```yaml
-- uses: poyrazK/faas/.github/actions/deploy@v0
+- uses: gregale-dev/deploy-gregale@v1
   with:
     app: my-app
 ```
 
-CLI-generated workflows use an immutable Action SHA by default and add a
-`# v0` comment so Dependabot can update the pin. Elsewhere, pin an exact CLI
-version so a new release cannot change your build:
+The Marketplace Action is published from the Action in this repository,
+`poyrazK/faas/.github/actions/deploy@v0`. CLI-generated workflows use that
+in-repo Action at an immutable SHA and add a `# v0` comment so Dependabot can
+update the pin.
+
+For a job that runs other `gregale` commands,
+[Setup Gregale CLI](https://github.com/marketplace/actions/setup-gregale-cli)
+installs the CLI on the runner:
+
+```yaml
+- uses: gregale-dev/setup-gregale@v1
+  with:
+    version: v0.1.18
+```
+
+Elsewhere, pin an exact CLI version so a new release cannot change your build:
 
 ```bash
 curl -fsSL https://get.gregale.dev | sh -s -- --version v0.1.18 --dir /usr/local/bin

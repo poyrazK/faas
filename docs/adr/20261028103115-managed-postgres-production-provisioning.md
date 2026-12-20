@@ -98,3 +98,32 @@ The staging design also does not fit production operations:
   configuration drift would go unreviewed indefinitely.
 - **Plan limits only.** Worst-case provider spend would be every plan ceiling
   times the number of released accounts.
+
+## Amendment 1 (2026-12-11): new databases in us-east-1
+
+Production stays single-region: one default backend, one approval. New
+databases move from Neon us-east-2 (Ohio) to us-east-1 (N. Virginia), which
+is closer to the compute nodes in OVH Beauharnois. IPv4 TCP connects measured
+2026-12-11 from bhs-2 and bhs-3 took 15.6 and 16.2 ms to us-east-1 and 22.8 ms
+to us-east-2. Guests have no IPv6 egress, so they already connect over IPv4.
+A Data API request makes about 4.5 database round trips and holds its
+engine connection for them. The move therefore cuts about 30% of the
+database time per request, and each instance serves about 30% more requests
+from the same pool and RAM (ADR-20261021180534 amendment 1).
+
+- The new backend `neon-production-use1` uses the same driver, organization
+  and settings, except `region_id: aws-us-east-1`. It is the only default,
+  so its fingerprint is the one the production approval pins.
+- `neon-production-canary` (us-east-2) leaves `defaults` but stays in
+  `backends`, unchanged. Databases resolve their backend by the ID and
+  fingerprint they were created with, so existing databases keep working
+  where they are. Nothing moves customer data.
+- Compute nodes count us-east-1's regional host as internal egress, as they
+  already do for us-east-2's.
+- The DPA and the sub-processor list name both regions. Neon stays the same
+  sub-processor in the same country.
+
+Changing the default closes production provisioning until an operator
+approves the new backend's fingerprint (the procedure above). Before that
+approval, the provider contract and lifecycle checks run against disposable
+us-east-1 projects; the evidence is kept in `docs/ops/evidence/`.

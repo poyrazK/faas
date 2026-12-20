@@ -91,7 +91,7 @@ func TestDesktopEvalServerToolsAndSchemas(t *testing.T) {
 		pixels   bool
 		hasTree  bool
 		describe string
-	}{{false, true, desktopActDescription}, {true, false, desktopActPixelsDescription}} {
+	}{{false, true, strings.Replace(desktopActDescription, desktopActHelpNote, "", 1)}, {true, false, desktopActPixelsDescription}} {
 		cs, _ := connectDesktopEval(t, tc.pixels)
 		list, err := cs.ListTools(t.Context(), nil)
 		if err != nil {
