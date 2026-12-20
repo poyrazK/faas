@@ -88,7 +88,9 @@ type planTokenWire struct {
 	// local Docker (ADR-20261130140000).
 	LocalImages []string `json:"local_images,omitempty"`
 	Migration   bool     `json:"migration,omitempty"`
-	Hash        string   `json:"hash"`
+	// Adopt is `deploy --project --adopt` (ADR-20261219113705 slice 3).
+	Adopt bool   `json:"adopt,omitempty"`
+	Hash  string `json:"hash"`
 	AccountID   string   `json:"account_id"`
 	// OrgID binds a company-project scan to its organization, so a plan
 	// reviewed in one context never applies in another (ADR-20261113090000).
@@ -130,6 +132,10 @@ type scanPlanRequest struct {
 	// project. Never logged.
 	RegistryCredentials []api.PutAppRegistryCredentialRequest
 	Migration           bool
+	// Adopt is `deploy --project --adopt`: a new service whose name one of
+	// the caller's standalone apps holds moves that app into the project
+	// (ADR-20261219113705 slice 3).
+	Adopt bool
 	SourcePath          string // spool path after validateAndSpool + extractTarGzToDir
 	SourceSHA256        string // hex digest of the original compressed bytes
 	// ScanDir is the extracted source tree. Cleaned up by scanService's
@@ -1780,10 +1786,12 @@ func (s *server) scanService(
 		if req.AppSlugs == nil {
 			req.AppSlugs = maps.Clone(pt.AppSlugs)
 		}
+		// The CLI sends adopt on the scan; the token carries it to apply.
+		req.Adopt = req.Adopt || pt.Adopt
 		if pt.Slug != req.ProjectSlug || pt.RepoFullName != req.RepoFullName ||
 			pt.ProductionBranch != req.ProdBranch || pt.InstallID != req.InstallID ||
 			pt.NoTriggers != req.NoTriggers || pt.Environment != req.Environment ||
-			pt.Migration != req.Migration || !maps.Equal(pt.AppSlugs, req.AppSlugs) ||
+			pt.Migration != req.Migration || pt.Adopt != req.Adopt || !maps.Equal(pt.AppSlugs, req.AppSlugs) ||
 			!slices.Equal(pt.LocalImages, localImageNames(req.LocalImages)) ||
 			pt.ConfigHash != environmentConfigHash || !samePlatformTenantPolicy(pt.PlatformTenantRequired, req.PlatformTenantRequired) {
 			return nil, state.Project{}, nil, nil, nil, nil, api.NewProblem(http.StatusConflict,
@@ -1864,6 +1872,11 @@ func (s *server) scanService(
 	appSlugs, slugProblem := projectsetup.AppSlugs(result.Workloads, acctApps, projectID, req.ProjectSlug, req.AppSlugs, req.Migration)
 	if slugProblem != nil {
 		return nil, state.Project{}, nil, nil, nil, nil, slugProblem
+	}
+	projectsetup.SetAppSlugs(result.Workloads, appSlugs)
+	adoptions, adoptProblem := resolveProjectAdoptions(req, result.Workloads, acctApps, acct.ID, projectaccess.OrganizationID(r.Context()), appSlugs)
+	if adoptProblem != nil {
+		return nil, state.Project{}, nil, nil, nil, nil, adoptProblem
 	}
 	projectsetup.SetAppSlugs(result.Workloads, appSlugs)
 	allocated, allocErr := reconcile.AllocateAppSlugs(r.Context(), s.store.AppBySlugIncludingDeleted, result.Workloads, acctApps, acct.ID, projectID, req.ProjectSlug)
@@ -2223,6 +2236,9 @@ func (s *server) scanService(
 	}
 	prePartition := computeAffectedPartition(onlyFilteredW, result.Workloads, acctApps, nil, projectID)
 	partition := computeAffectedPartition(filteredW, result.Workloads, acctApps, req.Exclude, projectID)
+	markAdoptedPartition(&prePartition, adoptions)
+	markAdoptedPartition(&partition, adoptions)
+	admissionApps := withoutAdoptedApps(acctApps, adoptions)
 	if !reconcileProductionEnvironment(req.Environment) {
 		prePartition.Removed, partition.Removed = nil, nil
 	} else {
@@ -2291,21 +2307,21 @@ func (s *server) scanService(
 		return nil, state.Project{}, nil, nil, nil, nil, customerInternalProblem(s.log, "check project app name availability",
 			"Gregale could not check app name availability.", "Retry the scan before deploying.", holderErr)
 	}
-	preAdmissionReasons := reconcile.WorkloadAdmissionReasonsWithManaged(result.Workloads, result.Managed, acctApps, projectID)
+	preAdmissionReasons := reconcile.WorkloadAdmissionReasonsWithManaged(result.Workloads, result.Managed, admissionApps, projectID)
 	preAdmissionReasons = append(preAdmissionReasons, reconcile.ProjectImageLifecycleAdmissionReasons(acct.Plan, result.Workloads)...)
 	preAdmissionReasons = append(preAdmissionReasons, reconcile.SlugHolderReasons(acct.ID, projectID, result.Workloads, slugHolders)...)
 	appNameBlocklist := s.runtimeConfig.appNameBlocklist()
-	preAdmissionReasons = append(preAdmissionReasons, reconcile.BlockedAppNameReasons(result.Workloads, acctApps, projectID, appNameBlocklist)...)
+	preAdmissionReasons = append(preAdmissionReasons, reconcile.BlockedAppNameReasons(withoutAdoptedWorkloads(result.Workloads, adoptions), acctApps, projectID, appNameBlocklist)...)
 	var admissionReasons []string
 	if len(filteredW) > 0 || len(result.Workloads) == 0 {
 		// An actually empty scan is unsafe and must carry the reconcile
 		// package's stable empty-plan reason. A non-empty scan that the
 		// operator deliberately reduced to zero with --exclude is an
 		// applicable no-op; the skipped partition records that intent.
-		admissionReasons = reconcile.WorkloadAdmissionReasonsWithManaged(filteredW, filteredMc, acctApps, projectID, dependencyReferences)
+		admissionReasons = reconcile.WorkloadAdmissionReasonsWithManaged(filteredW, filteredMc, admissionApps, projectID, dependencyReferences)
 		admissionReasons = append(admissionReasons, reconcile.ProjectImageLifecycleAdmissionReasons(acct.Plan, filteredW)...)
 		admissionReasons = append(admissionReasons, reconcile.SlugHolderReasons(acct.ID, projectID, filteredW, slugHolders)...)
-		admissionReasons = append(admissionReasons, reconcile.BlockedAppNameReasons(filteredW, acctApps, projectID, appNameBlocklist)...)
+		admissionReasons = append(admissionReasons, reconcile.BlockedAppNameReasons(withoutAdoptedWorkloads(filteredW, adoptions), acctApps, projectID, appNameBlocklist)...)
 	}
 	if !reconcileProductionEnvironment(req.Environment) {
 		stageReasons := reconcile.EnvironmentWorkloadAdmissionReasons(filteredW, projectApps)
@@ -2672,7 +2688,7 @@ func (s *server) scanService(
 				reviewedSlugs[workload.Name] = workload.AppSlug
 			}
 		}
-		names := planNameOptions{AppSlugs: reviewedSlugs, LocalImages: localImageNames(req.LocalImages), Migration: req.Migration, SafeReleaseID: safeProjectReleaseID(req.SafeRelease), Selection: selection,
+		names := planNameOptions{AppSlugs: reviewedSlugs, LocalImages: localImageNames(req.LocalImages), Migration: req.Migration, Adopt: req.Adopt, SafeReleaseID: safeProjectReleaseID(req.SafeRelease), Selection: selection,
 			OrgID: projectaccess.OrganizationID(r.Context())}
 		if req.Migration {
 			names.PublicAppsDomain = s.domain
@@ -2918,6 +2934,14 @@ func (s *server) scanService(
 		return resp, state.Project{}, nil, nil, nil, nil, problem
 	}
 
+	// ADR-20261219113705 slice 3: adopted apps join the project before
+	// reconcile, which then treats them as its members.
+	adopted, problem := s.adoptProjectApps(r, acct, project, adoptions)
+	if problem != nil {
+		capturedProb = problem
+		return resp, state.Project{}, nil, nil, nil, nil, problem
+	}
+
 	// Build the cron name list (handler uses index parity to look up
 	// the AppID post-reconcile). Order is the same as the scan order
 	// (reposcan sorts by Name), and reconcile's workloadToDraftApp
@@ -3149,6 +3173,9 @@ func (s *server) scanService(
 		}
 		buildChanged = append(append([]state.App(nil), buildChanged...), firstBuilds...)
 	}
+	// An adopted app already serves its own production deployment, so
+	// productionAppsWithoutRelease skips it; the deploy still builds it.
+	buildChanged = appendUnbuiltApps(buildChanged, rec.Added, adopted)
 	if len(req.Secrets) > 0 {
 		selectedApps := selectedProjectManifestApps(filteredW, currentProjectApps)
 		// Declarations come from every scanned service, not the --only
@@ -3305,6 +3332,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		appSlugPrefix          string
 		appSlugsSet            bool
 		migration              bool
+		adopt                  bool
 		sourcePath             string
 		onlySet                = map[string]bool{}
 		excludeSet             = map[string]bool{}
@@ -3355,6 +3383,13 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 			if readErr != nil || len(body) > api.ProjectAppSlugsMaxBytes || json.Unmarshal(body, &appSlugs) != nil {
 				return nil, api.ErrValidation("app_slugs must be a bounded object of repository service names and Gregale app names")
 			}
+		case "adopt":
+			body, readErr := io.ReadAll(io.LimitReader(part, 8))
+			value, parseErr := strconv.ParseBool(string(body))
+			if readErr != nil || parseErr != nil {
+				return nil, api.ErrValidation("adopt must be true or false")
+			}
+			adopt = value
 		case "migration":
 			body, readErr := io.ReadAll(io.LimitReader(part, 8))
 			value, parseErr := strconv.ParseBool(string(body))
@@ -3591,6 +3626,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		ImagePins:              imagePins,
 		RegistryCredentials:    registryCredentials,
 		Migration:              migration,
+		Adopt:                  adopt,
 		SourcePath:             sourcePath,
 		SourceSHA256:           hash,
 		ScanDir:                scanDir,
@@ -3637,6 +3673,7 @@ type planNameOptions struct {
 	PublicAppsDomain string
 	AppSlugs         map[string]string
 	Migration        bool
+	Adopt            bool
 	// SafeReleaseID binds an atomic project release's baseline and policy.
 	SafeReleaseID string
 	// OrgID is the organization of a company-project scan.
@@ -3665,6 +3702,7 @@ func mintPlanToken(accountID, slug, repoFullName, productionBranch string, insta
 		pt.AppSlugs = names[0].AppSlugs
 		pt.LocalImages = names[0].LocalImages
 		pt.Migration = names[0].Migration
+		pt.Adopt = names[0].Adopt
 		pt.PublicAppsDomain = names[0].PublicAppsDomain
 		pt.SafeReleaseID = names[0].SafeReleaseID
 		pt.OrgID = names[0].OrgID

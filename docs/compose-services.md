@@ -30,7 +30,7 @@ Dockerfile at the root keeps the repository as one app.
 
 A service keeps its name inside the project. Its app slug is the same name,
 or `<project>-<name>` when the name is reserved (`api`, `admin` and others) or
-already used by another app. In a project called `shop`, a service named `api`
+already used by another account's app or another project's app. In a project called `shop`, a service named `api`
 becomes the app `shop-api`.
 
 To give every new app a common prefix, set it at the top of the Compose file:
@@ -41,6 +41,24 @@ x-gregale-slug-prefix: shop-    # new apps are shop-ui, shop-cart, ...
 
 `gregale deploy --project --prefix shop-` does the same and wins over the
 file. Apps that already exist keep their names.
+
+### Bring a standalone app into the project
+
+If you already run a standalone app with the same name as a new service, the
+deploy stops with `project_app_adoption_required` instead of giving the
+service another name. Add `--adopt` to move that app into the project:
+
+```sh
+gregale deploy --project --adopt
+```
+
+The plan lists the app under "Moves into the project". It keeps its URL,
+custom domains, secrets, variables, crons and deployment history, and this
+deploy builds it from the Compose service. A moved app cannot leave the
+project yet. An app with deployments in other environments (`--env staging`)
+must stop them first with `gregale release stop APP --env staging`.
+`--adopt` works on a production deploy without `--atomic`; to move one app
+without deploying, run `gregale project add-app PROJECT APP`.
 
 ## Which files a change redeploys
 

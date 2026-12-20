@@ -2434,6 +2434,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	projectDeploy := fs.Bool("project", false, "deploy all detected workloads as one project (slug defaults from --name or source)")
 	projectSlug := fs.String("project-slug", "", "kebab slug for the project (triggers one-key provision)")
 	appSlugPrefix := fs.String("prefix", "", "name the project's new apps <prefix><service>, e.g. --prefix shop- (overrides x-gregale-slug-prefix)")
+	adoptApps := fs.Bool("adopt", false, "move your standalone apps named like new services into the project instead of failing")
 	// --environment targets a registered project environment. The server
 	// resolves the name to the deployment scope after checking the app's
 	// project registry; omitted preserves the legacy default scope.
@@ -2765,6 +2766,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			return printErr("Invalid --prefix", err)
 		}
 		ctx = api.ContextWithProjectAppSlugPrefix(ctx, *appSlugPrefix)
+	}
+	if *adoptApps {
+		ctx = api.ContextWithProjectAdopt(ctx)
 	}
 	selectedSourceMode, sourceModeErr := resolveDeploySourceMode(*sourceMode, explicit["source"], *worktree,
 		*image != "" || *tarball != "" || *repo != "" || *templateName != "" || *githubSnippet, *createOnly)
@@ -3748,6 +3752,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 	}
 	if *appSlugPrefix != "" && !projectRequested {
 		return printErr("Invalid --prefix", errors.New("--prefix names a project's new apps; use it with --project"))
+	}
+	if *adoptApps && !projectRequested {
+		return printErr("Invalid --adopt", errors.New("--adopt moves standalone apps into a project; use it with --project"))
 	}
 	var explicitHeadProv *zeroConfigProvenance
 	if selectedSourceMode == deploySourceHEAD {

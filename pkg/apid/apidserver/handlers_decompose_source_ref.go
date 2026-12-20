@@ -190,6 +190,7 @@ func writeProjectSourceRefFields(writer *multipart.Writer, req api.ProjectSource
 	fields := map[string]string{
 		"app_slugs":         string(slugs),
 		"migration":         strconv.FormatBool(req.Migration),
+		"adopt":             strconv.FormatBool(req.Adopt),
 		"project_slug":      req.ProjectSlug,
 		"repo_full_name":    req.RepoFullName,
 		"production_branch": req.ProductionBranch,
