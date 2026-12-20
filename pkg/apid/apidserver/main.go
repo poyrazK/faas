@@ -1119,6 +1119,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 			srv.analyticsArchive = archiveClient
 		}
 		reportLogArchiveEnabled(srv, archiveClient != nil)
+		// After the archive client is set: the attacher reads it once.
+		startRuntimeIssueEvidence(ctx, srv, log)
 		startFeatureFlagAutoAdvancer(ctx, srv, log)
 		startFeatureFlagLifecycleReconciler(ctx, srv, log)
 		startFlagExperimentReconciler(ctx, srv, log) // ADR 20261115163113
