@@ -75,15 +75,28 @@ func (s *server) firstGitPreviewCaller(r *http.Request, acct state.Account) bool
 	return allowed
 }
 
-// Recovery offers resume_activation for any recorded activation; only a
-// pending one is unfinished.
+// Recovery offers resume_activation for any recorded activation and
+// resume_stage for any recorded stage. Only a pending activation, or a stage
+// still live at 0% and never promoted, is unfinished.
 func (s *server) firstGitActivationSettled(ctx context.Context, row api.FirstGitPreview) bool {
-	if len(row.NextActions) == 0 || row.NextActions[0].ID != "resume_activation" {
+	if len(row.NextActions) == 0 {
 		return false
 	}
-	dep, err := s.store.DeploymentByID(ctx, row.NextActions[0].DeploymentID)
+	step := row.NextActions[0]
+	if step.ID != "resume_activation" && step.ID != "resume_stage" {
+		return false
+	}
+	dep, err := s.store.DeploymentByID(ctx, step.DeploymentID)
+	if errors.Is(err, state.ErrNotFound) {
+		return true
+	}
 	if err != nil {
 		return false
+	}
+	if step.ID == "resume_stage" {
+		staged := dep.DeletedAt == nil && dep.PromotedAt == nil && dep.ServingEndedAt == nil &&
+			!dep.Status.IsTerminal() && (dep.Status != state.DeployLive || dep.TrafficPercentExplicit && dep.TrafficPercent == 0)
+		return !staged
 	}
 	a, err := dep.FirstGitActivation()
 	return err == nil && a.Status != "" && a.Status != api.FirstGitActivationPending
@@ -115,13 +128,23 @@ func (s *server) unfinishedReleases(r *http.Request, acct state.Account, now tim
 	for _, a := range apps {
 		slugs[a.ID] = a.Slug
 	}
+	// The newest release serving each app's default scope: an older stage
+	// or split behind it is history.
+	serving := map[string]time.Time{}
+	for _, d := range rows {
+		if d.Status == state.DeployLive && d.DeletedAt == nil && d.ServingEndedAt == nil &&
+			(d.Scope == "" || d.Scope == api.DefaultEnvScope) && (!d.TrafficPercentExplicit || d.TrafficPercent == 100) &&
+			d.CreatedAt.After(serving[d.AppID]) {
+			serving[d.AppID] = d.CreatedAt
+		}
+	}
 	var items []api.UnfinishedItem
 	for _, d := range rows {
 		slug, visible := slugs[d.AppID]
 		if !visible {
 			continue
 		}
-		if item, ok := unfinished.Release(d, slug, now); ok {
+		if item, ok := unfinished.Release(d, slug, now); ok && !unfinished.SupersededStage(item, d, serving[d.AppID]) {
 			items = append(items, item)
 		}
 	}

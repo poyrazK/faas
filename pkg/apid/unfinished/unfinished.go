@@ -51,6 +51,11 @@ func FirstGitPreview(row api.FirstGitPreview, updated time.Time) (api.Unfinished
 	if !ok || row.Verified && action == api.UnfinishedActionReview {
 		return api.UnfinishedItem{}, false
 	}
+	// A withdrawn or superseded activation is over: another release
+	// serves, and inspecting it is not a step left over from this flow.
+	if step.ID == "inspect_release" && row.Activation != nil {
+		return api.UnfinishedItem{}, false
+	}
 	deployment := row.DeploymentID
 	if step.DeploymentID != "" {
 		deployment = step.DeploymentID
@@ -82,8 +87,11 @@ func FirstGitPreview(row api.FirstGitPreview, updated time.Time) (api.Unfinished
 // that is staged, split or rolling out and was never promoted. ok is false
 // for every other deployment, and for a held candidate: it waits for its
 // environment review, which is its own flow.
+//
+// Only the default scope is listed: every continue command and tool targets
+// it, and named environments have their own promotion flow.
 func Release(d state.Deployment, app string, now time.Time) (api.UnfinishedItem, bool) {
-	if d.DeletedAt != nil || d.EnvironmentWorkloadHeld() {
+	if d.DeletedAt != nil || d.EnvironmentWorkloadHeld() || d.Scope != "" && d.Scope != api.DefaultEnvScope {
 		return api.UnfinishedItem{}, false
 	}
 	switch d.Status {
@@ -145,7 +153,7 @@ func liveRelease(d state.Deployment, app string) (api.UnfinishedItem, bool) {
 // Assemble orders items newest first and caps the list at limit. It drops
 // a release a first Git preview item already covers (the preview's own
 // deployment, or a production stage of the app it is staging), and every
-// split of an app but the newest: in a split the older side serves too.
+// split or stage of an app but the newest.
 func Assemble(items []api.UnfinishedItem, limit int) api.UnfinishedWork {
 	covered, staging := map[string]bool{}, map[string]bool{}
 	for _, item := range items {
@@ -169,11 +177,13 @@ func Assemble(items []api.UnfinishedItem, limit int) api.UnfinishedWork {
 	for _, item := range sorted {
 		if item.Kind == api.UnfinishedKindRelease {
 			live := item.Status == "staged" || item.Status == "split" || item.Status == "rolling_out"
-			if covered[item.DeploymentID] || live && staging[item.App] || item.Status == "split" && split[item.App] {
+			// Only the newest stage or split of an app is listed: an older
+			// one is history, and promoting it would roll production back.
+			if covered[item.DeploymentID] || live && staging[item.App] || (item.Status == "split" || item.Status == "staged") && split[item.App+"/"+item.Status] {
 				continue
 			}
-			if item.Status == "split" {
-				split[item.App] = true
+			if item.Status == "split" || item.Status == "staged" {
+				split[item.App+"/"+item.Status] = true
 			}
 		}
 		out.Items = append(out.Items, item)
@@ -207,4 +217,11 @@ func lowerFirst(s string) string {
 		return s
 	}
 	return string(s[0]+'a'-'A') + s[1:]
+}
+
+// SupersededStage reports a staged or split release that a newer release
+// already replaced as the one serving the app: promoting it would roll
+// production back, so it is not unfinished.
+func SupersededStage(item api.UnfinishedItem, d state.Deployment, newestServing time.Time) bool {
+	return (item.Status == "staged" || item.Status == "split") && !newestServing.IsZero() && d.CreatedAt.Before(newestServing)
 }

@@ -18,8 +18,10 @@ func TestCompactContextListsUnfinishedWork(t *testing.T) {
 	now := time.Now().UTC()
 	work := api.UnfinishedWork{Items: []api.UnfinishedItem{
 		{Kind: api.UnfinishedKindFirstGitPreview, OperationID: "op.sig", App: "git-preview-abc", Status: "pending", UpdatedAt: now, Summary: "First Git deploy: verify\x00",
-			Next: api.UnfinishedNext{Action: api.UnfinishedActionVerify, Arguments: map[string]bool{"stage_production": true}}},
+			Next: api.UnfinishedNext{Action: api.UnfinishedActionVerify, Arguments: map[string]bool{"stage_production": true, "apply": true}}},
 		{Kind: api.UnfinishedKindRelease, App: "web", DeploymentID: "dep-staged", Status: "staged", UpdatedAt: now, Summary: "staged",
+			Next: api.UnfinishedNext{Action: api.UnfinishedActionPromote}},
+		{Kind: api.UnfinishedKindRelease, App: "web", DeploymentID: "dep-split", Status: "split", UpdatedAt: now, Summary: "split",
 			Next: api.UnfinishedNext{Action: api.UnfinishedActionPromote}},
 		{Kind: api.UnfinishedKindRelease, App: "web", DeploymentID: "dep-building", Status: "building", UpdatedAt: now, Summary: "building",
 			Next: api.UnfinishedNext{Action: api.UnfinishedActionWait}},
@@ -49,12 +51,18 @@ func TestCompactContextListsUnfinishedWork(t *testing.T) {
 	if len(items) != contextUnfinishedLimit || string(compact["unfinished_truncated"]) != "true" {
 		t.Fatalf("unfinished = %d items, truncated %s", len(items), compact["unfinished_truncated"])
 	}
-	preview, staged, building, future := items[0], items[1], items[2], items[3]
+	preview, staged, split, building, future := items[0], items[1], items[2], items[3], items[4]
+	if _, applies := preview.Next.Arguments["apply"]; applies {
+		t.Fatalf("recovery must never approve: %+v", preview.Next.Arguments)
+	}
+	if split.Next.Tool != "gregale_get_deployment" || split.Next.Action != api.UnfinishedActionInspect || split.Next.Arguments["deployment_id"] != "dep-split" {
+		t.Fatalf("split = %+v", split)
+	}
 	if preview.Next.Tool != continueFirstGitPreviewTool || preview.Next.Arguments["operation_id"] != "op.sig" ||
 		preview.Next.Arguments["stage_production"] != true || !strings.HasPrefix(preview.Summary, "First Git deploy: verify") || strings.ContainsRune(preview.Summary, 0) {
 		t.Fatalf("preview = %+v", preview)
 	}
-	if staged.Next.Action != api.UnfinishedActionPromote || staged.Next.Tool != "gregale_plan_promotion" || staged.Next.Arguments["app"] != "web" {
+	if staged.Next.Action != api.UnfinishedActionPromote || staged.Next.Tool != "gregale_plan_promotion" || staged.Next.Arguments["app"] != "web" || staged.Next.Arguments["deployment_id"] != "dep-staged" {
 		t.Fatalf("staged = %+v", staged)
 	}
 	if building.Next.Tool != "gregale_wait_deployment" || building.Next.Arguments["deployment_id"] != "dep-building" {

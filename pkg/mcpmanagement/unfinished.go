@@ -74,9 +74,11 @@ func (m *management) unfinishedRecovery(item api.UnfinishedItem) Recovery {
 	r := Recovery{Action: item.Next.Action}
 	switch {
 	case item.Kind == api.UnfinishedKindFirstGitPreview && item.OperationID != "":
+		// Never apply: the continue tool shows the review first, and the
+		// owner approves with apply (and, for activation, its review token).
 		args := map[string]any{"operation_id": item.OperationID}
 		for flag, on := range item.Next.Arguments {
-			if on {
+			if on && flag != "apply" {
 				args[flag] = true
 			}
 		}
@@ -86,7 +88,12 @@ func (m *management) unfinishedRecovery(item api.UnfinishedItem) Recovery {
 		case api.UnfinishedActionWait:
 			return m.recoveryTool(r, "gregale_wait_deployment", map[string]any{"app": item.App, "deployment_id": item.DeploymentID})
 		case api.UnfinishedActionPromote:
-			return m.recoveryTool(r, "gregale_plan_promotion", map[string]any{"app": item.App})
+			// gregale_plan_promotion reviews a 0% stage only; a split is
+			// finished or rolled back from the deployment itself.
+			if item.Status == "staged" {
+				return m.recoveryTool(r, "gregale_plan_promotion", map[string]any{"app": item.App, "deployment_id": item.DeploymentID})
+			}
+			return m.recoveryTool(Recovery{Action: api.UnfinishedActionInspect}, "gregale_get_deployment", map[string]any{"app": item.App, "deployment_id": item.DeploymentID})
 		default:
 			return m.recoveryTool(r, "gregale_get_deployment", map[string]any{"app": item.App, "deployment_id": item.DeploymentID})
 		}

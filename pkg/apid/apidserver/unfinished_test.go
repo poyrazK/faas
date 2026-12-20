@@ -26,7 +26,11 @@ func TestUnfinishedListsReleasesInFlight(t *testing.T) {
 		{ID: strings.Repeat("c", 32), Status: state.DeployLive, CreatedAt: now},
 		{ID: strings.Repeat("d", 32), Status: state.DeployFailed, CreatedAt: now},
 		{ID: strings.Repeat("e", 32), Status: state.DeployBuilding, CreatedAt: now, DeletedAt: &gone},
-		{ID: strings.Repeat("1", 32), Status: state.DeployLive, TrafficPercentExplicit: true, CreatedAt: now.Add(-2 * time.Minute)},
+		{ID: strings.Repeat("1", 32), Status: state.DeployLive, TrafficPercentExplicit: true, CreatedAt: now.Add(time.Minute)},
+		// Staged before the release now serving: history, never promoted back.
+		{ID: strings.Repeat("2", 32), Status: state.DeployLive, TrafficPercentExplicit: true, CreatedAt: now.Add(-10 * time.Minute)},
+		// A named environment has its own promotion flow.
+		{ID: strings.Repeat("3", 32), Status: state.DeployBuilding, Scope: "staging", CreatedAt: now},
 	} {
 		d.AppID, d.Kind, d.ImageDigest = app, state.DeploymentKindImage, "sha256:"+strings.Repeat("f", 64)
 		if _, err := (*e.Store()).CreateDeployment(t.Context(), d); err != nil {
@@ -44,7 +48,7 @@ func TestUnfinishedListsReleasesInFlight(t *testing.T) {
 	if len(out.Items) != 3 || out.Truncated {
 		t.Fatalf("items = %+v", out)
 	}
-	building, staged, stuck := out.Items[0], out.Items[1], out.Items[2]
+	staged, building, stuck := out.Items[0], out.Items[1], out.Items[2]
 	if staged.DeploymentID != strings.Repeat("1", 32) || staged.Status != "staged" || staged.Next.Action != api.UnfinishedActionPromote || !staged.Next.RequiresApproval {
 		t.Fatalf("staged = %+v", staged)
 	}

@@ -98,7 +98,16 @@ func cmdResumeUnfinished() (code int) {
 		_, _ = fmt.Fprintf(osStdout, "\nNext: %s\n", terminalSafe(chosen.Command))
 		return 0
 	}
-	return run(resumeArgs(chosen))
+	// run() resets the connection flags before it parses; carry the ones
+	// this list was read with so the step acts on the same account and API.
+	var connection []string
+	if profileOverride != "" {
+		connection = append(connection, "--profile", profileOverride)
+	}
+	if projectOrganization != "" {
+		connection = append(connection, "--org", projectOrganization)
+	}
+	return run(append(connection, resumeArgs(chosen)...))
 }
 
 func resumeLabel(item resumeItem) string {
