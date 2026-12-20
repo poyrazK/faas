@@ -44,13 +44,29 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 
 	const probe = `cut -d' ' -f1 /proc/uptime`
 	// Each round boots once per variant, in alternating order, so the host's
-	// load of the moment falls on both. A variant is extra kernel arguments
-	// (FAAS_TEST_SANDBOX_BENCH_ARGS, default "max_loop=0").
+	// load of the moment falls on all of them. A variant is extra kernel
+	// arguments (FAAS_TEST_SANDBOX_BENCH_ARGS, default "max_loop=0"), a
+	// shorter wait for the listener (each dial's ack timeout and the pause
+	// between dials), or both.
 	extra := "max_loop=0"
 	if v := os.Getenv("FAAS_TEST_SANDBOX_BENCH_ARGS"); v != "" {
 		extra = v
 	}
-	variants := []string{"", extra}
+	type variant struct {
+		name        string
+		args        string
+		dialTimeout time.Duration
+		step        time.Duration
+	}
+	baseTimeout, baseStep := sandboxListenDialTimeout, sandboxListenStep
+	defer func() { sandboxListenDialTimeout, sandboxListenStep = baseTimeout, baseStep }()
+	const fastTimeout, fastStep = 25 * time.Millisecond, 5 * time.Millisecond
+	variants := []variant{
+		{"baseline", "", baseTimeout, baseStep},
+		{extra, extra, baseTimeout, baseStep},
+		{"listen 25ms/5ms", "", fastTimeout, fastStep},
+		{extra + " + listen", extra, fastTimeout, fastStep},
+	}
 	wakeMS := map[string][]int64{}
 	guestUpMS := map[string][]int64{}
 	initMS := map[string][]int64{}
@@ -82,28 +98,31 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 	for i := range n {
 		for j := range variants {
 			v := variants[(i+j)%len(variants)]
+			sandboxListenDialTimeout, sandboxListenStep = v.dialTimeout, v.step
 			id := fmt.Sprintf("sandbox-boot-%d-%d", i, (i+j)%len(variants))
-			woke, guestUp, req := boot(id, v)
-			wakeMS[v] = append(wakeMS[v], woke.Milliseconds())
-			guestUpMS[v] = append(guestUpMS[v], guestUp)
-			// When the kernel started guest-init, from its own log.
-			if out, _ := rootExec(t, m, id, req.SandboxID, `dmesg | sed -n 's/^\[ *\([0-9.]*\)\] Run \/sbin\/init.*/\1/p'`); out != "" {
+			woke, guestUp, req := boot(id, v.args)
+			wakeMS[v.name] = append(wakeMS[v.name], woke.Milliseconds())
+			guestUpMS[v.name] = append(guestUpMS[v.name], guestUp)
+			// When the kernel started guest-init and when guest-init was
+			// ready, from the kernel's own log.
+			if out, _ := rootExec(t, m, id, req.SandboxID, `dmesg | sed -n 's/^\[ *\([0-9.]*\)\] guest-init: stage sandbox-ready.*/\1/p'`); out != "" {
 				if sec, err := strconv.ParseFloat(strings.TrimSpace(out), 64); err == nil {
-					initMS[v] = append(initMS[v], int64(sec*1000))
+					initMS[v.name] = append(initMS[v.name], int64(sec*1000))
 				}
 			}
-			if v == "" && kernelLog == "" {
-				kernelLog, _ = rootExec(t, m, id, req.SandboxID, "dmesg | grep -E 'guest-init:|EXT4-fs|Run /sbin/init|Freeing unused kernel image \\(initmem|clk: Disabling|virtio_blk.*blocks|Linux version'")
+			if v.name == "baseline" && kernelLog == "" {
+				kernelLog, _ = rootExec(t, m, id, req.SandboxID, "dmesg | grep -E 'guest-init:|EXT4-fs|Run /sbin/init|Freeing unused kernel image \\(initmem|clk: Disabling|virtio_blk.*blocks|Linux version|vsock'")
 			}
-			if v != "" && loopCheck == "" {
+			if v.args != "" && loopCheck == "" {
 				// Loop devices must still come on demand.
-				loopCheck, _ = rootExec(t, m, id, req.SandboxID, `echo "cmdline: $(cat /proc/cmdline)"; echo "loop devices at boot: $(ls /dev/loop[0-9]* 2>/dev/null | wc -l)"; ls -l /dev/loop-control; truncate -s 8M /tmp/l.img; dev=$(losetup -f --show /tmp/l.img) && echo "losetup gave $dev" && losetup -d "$dev" && echo detached; echo "exit $?"`)
+				loopCheck, _ = rootExec(t, m, id, req.SandboxID, `echo "loop devices at boot: $(ls /dev/loop[0-9]* 2>/dev/null | wc -l)"; ls -l /dev/loop-control; truncate -s 8M /tmp/l.img; dev=$(losetup -f) && losetup "$dev" /tmp/l.img && echo "attached $dev: $(losetup -a)" && losetup -d "$dev" && echo detached; echo "exit $?"`)
 			}
 			if err := m.Destroy(ctx, id); err != nil {
 				t.Errorf("destroy: %v", err)
 			}
 		}
 	}
+	sandboxListenDialTimeout, sandboxListenStep = baseTimeout, baseStep
 	// One more boot with the kernel timing its own initcalls: the ones that
 	// took 1 ms or more, slowest first, and their sum.
 	_, _, req := boot("sandbox-boot-initcalls", "initcall_debug log_buf_len=4M")
@@ -119,11 +138,7 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 	}
 	t.Logf("cold sandbox start, %d boots per variant, median (min–max) ms:", n)
 	for _, v := range variants {
-		name := v
-		if name == "" {
-			name = "baseline"
-		}
-		t.Logf("  %-12s WakeSandbox on the host %s | guest uptime when it returned %s | kernel up to guest-init %s", name, col(wakeMS[v]), col(guestUpMS[v]), col(initMS[v]))
+		t.Logf("  %-22s WakeSandbox on the host %s | guest uptime when it returned %s | guest uptime at sandbox-ready %s", v.name, col(wakeMS[v.name]), col(guestUpMS[v.name]), col(initMS[v.name]))
 	}
 	t.Logf("guest kernel log (first baseline boot):\n%s", kernelLog)
 	t.Logf("loop devices with %q:\n%s", extra, loopCheck)
