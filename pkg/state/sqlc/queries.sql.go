@@ -32166,6 +32166,36 @@ func (q *Queries) GetRuntimeUpgradeVerification(ctx context.Context, db DBTX, ar
 	return i, err
 }
 
+const getSandboxDedicatedEgressBillingPeriod = `-- name: GetSandboxDedicatedEgressBillingPeriod :one
+SELECT address_days, cents_per_month, amount_cents, finalized_at
+FROM sandbox_dedicated_egress_billing_periods
+WHERE account_id = $1::uuid AND period_start = $2::timestamptz
+`
+
+type GetSandboxDedicatedEgressBillingPeriodParams struct {
+	AccountID   pgtype.UUID
+	PeriodStart pgtype.Timestamptz
+}
+
+type GetSandboxDedicatedEgressBillingPeriodRow struct {
+	AddressDays   int32
+	CentsPerMonth int64
+	AmountCents   int64
+	FinalizedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) GetSandboxDedicatedEgressBillingPeriod(ctx context.Context, db DBTX, arg GetSandboxDedicatedEgressBillingPeriodParams) (GetSandboxDedicatedEgressBillingPeriodRow, error) {
+	row := db.QueryRow(ctx, getSandboxDedicatedEgressBillingPeriod, arg.AccountID, arg.PeriodStart)
+	var i GetSandboxDedicatedEgressBillingPeriodRow
+	err := row.Scan(
+		&i.AddressDays,
+		&i.CentsPerMonth,
+		&i.AmountCents,
+		&i.FinalizedAt,
+	)
+	return i, err
+}
+
 const getScopedDeploymentRegistryVerificationByID = `-- name: GetScopedDeploymentRegistryVerificationByID :one
 SELECT v.id, v.deployment_id, v.app_id, v.account_id, v.workload_name, v.input_snapshot, v.input_hash, v.payload, v.signature, v.verified_at, v.expires_at FROM deployment_registry_verifications v
 JOIN deployments d ON d.id=v.deployment_id AND d.app_id=v.app_id
@@ -32302,7 +32332,7 @@ func (q *Queries) GetStageWorkflowScheduleCursor(ctx context.Context, db DBTX, a
 }
 
 const getStaticEgressAddress = `-- name: GetStaticEgressAddress :one
-SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.kind, a.created_at, a.updated_at,
        coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
 FROM static_egress_addresses a
 JOIN compute_nodes n ON n.id = a.node_id
@@ -32315,6 +32345,7 @@ type GetStaticEgressAddressRow struct {
 	NodeName    string
 	AccountID   pgtype.UUID
 	Note        string
+	Kind        string
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
 	PinnedAppID string
@@ -32329,6 +32360,7 @@ func (q *Queries) GetStaticEgressAddress(ctx context.Context, db DBTX, ip netip.
 		&i.NodeName,
 		&i.AccountID,
 		&i.Note,
+		&i.Kind,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PinnedAppID,
@@ -41880,6 +41912,36 @@ func (q *Queries) InsertRuntimeUpgradeVerification(ctx context.Context, db DBTX,
 	return i, err
 }
 
+const insertSandboxDedicatedEgressBillingPeriod = `-- name: InsertSandboxDedicatedEgressBillingPeriod :exec
+INSERT INTO sandbox_dedicated_egress_billing_periods
+    (account_id, period_start, period_end, address_days, cents_per_month, amount_cents)
+VALUES ($1::uuid, $2::timestamptz, $3::timestamptz,
+        $4::integer, $5::bigint, $6::bigint)
+ON CONFLICT (account_id, period_start) DO NOTHING
+`
+
+type InsertSandboxDedicatedEgressBillingPeriodParams struct {
+	AccountID     pgtype.UUID
+	PeriodStart   pgtype.Timestamptz
+	PeriodEnd     pgtype.Timestamptz
+	AddressDays   int32
+	CentsPerMonth int64
+	AmountCents   int64
+}
+
+// A month another apid replica already closed is kept as it is.
+func (q *Queries) InsertSandboxDedicatedEgressBillingPeriod(ctx context.Context, db DBTX, arg InsertSandboxDedicatedEgressBillingPeriodParams) error {
+	_, err := db.Exec(ctx, insertSandboxDedicatedEgressBillingPeriod,
+		arg.AccountID,
+		arg.PeriodStart,
+		arg.PeriodEnd,
+		arg.AddressDays,
+		arg.CentsPerMonth,
+		arg.AmountCents,
+	)
+	return err
+}
+
 const insertScheduledWorkflowRun = `-- name: InsertScheduledWorkflowRun :one
 INSERT INTO workflow_runs (id, app_id, deployment_id, workflow_name, status, input, definition_snapshot, scheduled_for)
 VALUES ($1, $2, $3, $4, 'pending', $5, $6, $7)
@@ -41985,8 +42047,8 @@ func (q *Queries) InsertSourceBuildRootfs(ctx context.Context, db DBTX, arg Inse
 }
 
 const insertStaticEgressAddress = `-- name: InsertStaticEgressAddress :exec
-INSERT INTO static_egress_addresses (ip, node_id, account_id, note)
-VALUES ($1::inet, $2::uuid, $3::uuid, $4::text)
+INSERT INTO static_egress_addresses (ip, node_id, account_id, note, kind)
+VALUES ($1::inet, $2::uuid, $3::uuid, $4::text, $5::text)
 `
 
 type InsertStaticEgressAddressParams struct {
@@ -41994,6 +42056,7 @@ type InsertStaticEgressAddressParams struct {
 	NodeID    pgtype.UUID
 	AccountID pgtype.UUID
 	Note      string
+	Kind      string
 }
 
 func (q *Queries) InsertStaticEgressAddress(ctx context.Context, db DBTX, arg InsertStaticEgressAddressParams) error {
@@ -42002,6 +42065,7 @@ func (q *Queries) InsertStaticEgressAddress(ctx context.Context, db DBTX, arg In
 		arg.NodeID,
 		arg.AccountID,
 		arg.Note,
+		arg.Kind,
 	)
 	return err
 }
@@ -50229,7 +50293,7 @@ func (q *Queries) ListAppsWithRecentTelemetry(ctx context.Context, db DBTX, doll
 const listAssignedStaticEgressAddressesForNode = `-- name: ListAssignedStaticEgressAddressesForNode :many
 SELECT ip, account_id::text AS account_id
 FROM static_egress_addresses
-WHERE node_id = $1::uuid AND account_id IS NOT NULL
+WHERE node_id = $1::uuid AND account_id IS NOT NULL AND kind = 'app'
 ORDER BY ip
 `
 
@@ -61532,6 +61596,87 @@ func (q *Queries) ListSLOHourStarts(ctx context.Context, db DBTX, arg ListSLOHou
 	return items, nil
 }
 
+const listSandboxDedicatedEgressAssignments = `-- name: ListSandboxDedicatedEgressAssignments :many
+SELECT ip, account_id::text AS account_id, assigned_at, released_at
+FROM sandbox_dedicated_egress_assignments
+WHERE assigned_at < $1::timestamptz
+  AND (released_at IS NULL OR released_at > $2::timestamptz)
+ORDER BY account_id, ip, assigned_at
+`
+
+type ListSandboxDedicatedEgressAssignmentsParams struct {
+	PeriodEnd   pgtype.Timestamptz
+	PeriodStart pgtype.Timestamptz
+}
+
+type ListSandboxDedicatedEgressAssignmentsRow struct {
+	Ip         netip.Addr
+	AccountID  string
+	AssignedAt pgtype.Timestamptz
+	ReleasedAt pgtype.Timestamptz
+}
+
+// ADR-20261220090000 §6: the dedicated sandbox egress assignments that
+// overlap [period_start, period_end).
+func (q *Queries) ListSandboxDedicatedEgressAssignments(ctx context.Context, db DBTX, arg ListSandboxDedicatedEgressAssignmentsParams) ([]ListSandboxDedicatedEgressAssignmentsRow, error) {
+	rows, err := db.Query(ctx, listSandboxDedicatedEgressAssignments, arg.PeriodEnd, arg.PeriodStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxDedicatedEgressAssignmentsRow{}
+	for rows.Next() {
+		var i ListSandboxDedicatedEgressAssignmentsRow
+		if err := rows.Scan(
+			&i.Ip,
+			&i.AccountID,
+			&i.AssignedAt,
+			&i.ReleasedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxStaticEgressAddresses = `-- name: ListSandboxStaticEgressAddresses :many
+SELECT ip, node_id::text AS node_id, kind FROM static_egress_addresses
+WHERE kind = 'sandbox_pool' OR (kind = 'sandbox_dedicated' AND account_id = $1::uuid)
+ORDER BY ip
+`
+
+type ListSandboxStaticEgressAddressesRow struct {
+	Ip     netip.Addr
+	NodeID string
+	Kind   string
+}
+
+// ADR-20261220090000 §2: the published sandbox pool and the account's own
+// sandbox addresses.
+func (q *Queries) ListSandboxStaticEgressAddresses(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListSandboxStaticEgressAddressesRow, error) {
+	rows, err := db.Query(ctx, listSandboxStaticEgressAddresses, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxStaticEgressAddressesRow{}
+	for rows.Next() {
+		var i ListSandboxStaticEgressAddressesRow
+		if err := rows.Scan(&i.Ip, &i.NodeID, &i.Kind); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listServiceRecoveryApps = `-- name: ListServiceRecoveryApps :many
 SELECT a.id FROM apps a JOIN app_resource_accounts ac ON ac.app_id = a.id
 LEFT JOIN service_recovery r ON r.app_id = a.id
@@ -61963,7 +62108,7 @@ func (q *Queries) ListStageWorkflowScheduleCandidates(ctx context.Context, db DB
 }
 
 const listStaticEgressAddresses = `-- name: ListStaticEgressAddresses :many
-SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.kind, a.created_at, a.updated_at,
        coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
 FROM static_egress_addresses a
 JOIN compute_nodes n ON n.id = a.node_id
@@ -61976,6 +62121,7 @@ type ListStaticEgressAddressesRow struct {
 	NodeName    string
 	AccountID   pgtype.UUID
 	Note        string
+	Kind        string
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
 	PinnedAppID string
@@ -61996,6 +62142,7 @@ func (q *Queries) ListStaticEgressAddresses(ctx context.Context, db DBTX) ([]Lis
 			&i.NodeName,
 			&i.AccountID,
 			&i.Note,
+			&i.Kind,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.PinnedAppID,
@@ -62012,7 +62159,7 @@ func (q *Queries) ListStaticEgressAddresses(ctx context.Context, db DBTX) ([]Lis
 
 const listStaticEgressAddressesForAccount = `-- name: ListStaticEgressAddressesForAccount :many
 SELECT ip FROM static_egress_addresses
-WHERE account_id = $1::uuid
+WHERE account_id = $1::uuid AND kind = 'app'
 ORDER BY ip
 `
 
@@ -84457,6 +84604,18 @@ func (q *Queries) ObserveTrafficRetryOriginal(ctx context.Context, db DBTX, arg 
 	return err
 }
 
+const oldestSandboxDedicatedEgressAssignment = `-- name: OldestSandboxDedicatedEgressAssignment :one
+SELECT assigned_at FROM sandbox_dedicated_egress_assignments
+ORDER BY assigned_at LIMIT 1
+`
+
+func (q *Queries) OldestSandboxDedicatedEgressAssignment(ctx context.Context, db DBTX) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, oldestSandboxDedicatedEgressAssignment)
+	var assigned_at pgtype.Timestamptz
+	err := row.Scan(&assigned_at)
+	return assigned_at, err
+}
+
 const openDatabaseUsage = `-- name: OpenDatabaseUsage :exec
 INSERT INTO database_usage (database_id, meter, started_at, rate)
 VALUES ($1, $2, $3, $4)
@@ -86953,6 +87112,7 @@ SELECT EXISTS (
     UNION ALL
     SELECT 1 FROM static_egress_addresses AS inventory
     WHERE inventory.account_id = $1::uuid AND inventory.ip = $2::inet
+      AND inventory.kind = 'app'
 )
 `
 
@@ -121085,7 +121245,7 @@ func (q *Queries) StartPostgresBackupURLUpload(ctx context.Context, db DBTX, arg
 
 const staticEgressAddressNodeIDs = `-- name: StaticEgressAddressNodeIDs :many
 SELECT node_id::text AS node_id FROM static_egress_addresses
-WHERE ip = $1::inet AND account_id = $2::uuid
+WHERE ip = $1::inet AND account_id = $2::uuid AND kind = 'app'
 `
 
 type StaticEgressAddressNodeIDsParams struct {
@@ -124805,14 +124965,16 @@ UPDATE static_egress_addresses
 SET node_id = $1::uuid,
     account_id = $2::uuid,
     note = $3::text,
+    kind = $4::text,
     updated_at = now()
-WHERE ip = $4::inet
+WHERE ip = $5::inet
 `
 
 type UpdateStaticEgressAddressParams struct {
 	NodeID    pgtype.UUID
 	AccountID pgtype.UUID
 	Note      string
+	Kind      string
 	Ip        netip.Addr
 }
 
@@ -124821,6 +124983,7 @@ func (q *Queries) UpdateStaticEgressAddress(ctx context.Context, db DBTX, arg Up
 		arg.NodeID,
 		arg.AccountID,
 		arg.Note,
+		arg.Kind,
 		arg.Ip,
 	)
 	if err != nil {
