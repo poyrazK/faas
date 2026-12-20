@@ -1092,12 +1092,14 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	}
 	h.updateBuildProvenanceSBOM(ctx, dep.ID, result.SBOMKey)
 	if runtime != "" {
-		// The caller's own staging pass reads the deployment from before
-		// this stamp and stages minimal. runtime_base_ms is now only the
-		// wait left after the layer build.
+		// runtime_base_ms is only the wait left after the layer build. An
+		// image preparation attempt's scan step reloads the deployment,
+		// sees this stamp, and skips staging the same base again
+		// (runtimeBaseStagedThisAttempt).
 		if err := waitRuntimeBase(); err != nil {
 			return err
 		}
+		noteStagedRuntimeBase(ctx, runtime)
 		markLayerPhase(ctx, "runtime_base")
 	}
 	if source == nil && runtime != "" {
