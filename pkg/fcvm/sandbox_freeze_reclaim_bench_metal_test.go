@@ -29,9 +29,6 @@ import (
 
 // freezeBenchRun is one session's freeze and thaw.
 type freezeBenchRun struct {
-	// prefetchMS and prefetchMB are the read-back of swapped memory at the
-	// thaw, in the modes that do one.
-	prefetchMS, prefetchMB         int64
 	freezeMS, squeezeMS, reclaimMS int64
 	// hostCPUms is the CPU the freeze cost outside the guest: the test
 	// process's own, which is where memory.reclaim's work is charged.
@@ -92,28 +89,24 @@ node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))
 	// session's drives, was measured here on 2026-12-20 and was no faster:
 	// 986 ms (714–3115) at 1 GB, 2653 ms (2000–3055) at 2 GB.
 	//
-	// The last two are production's freeze with the swapped memory read back
-	// at the thaw: all of it before the guest resumes (the most a prefetch
-	// can give, at the price of a later thaw), and in the background from
-	// the moment it resumes.
+	// Reading the swapped memory back at the thaw (through /proc/pid/mem,
+	// before the guest resumes or behind it) was measured here on 2026-12-20
+	// and made the first call slower, 171–204 ms against 113 ms, so the
+	// wait after a thaw is not the host's swap-in. A larger squeeze headroom
+	// (FAAS_TEST_SANDBOX_BENCH_HEADROOMS) did not shorten it either: 121,
+	// 114 and 105 ms at 64, 128 and 256 MiB.
 	const (
 		modePause = iota
 		modeReclaim
 		modeLater
-		modePrefetchFirst
-		modePrefetchBehind
 	)
-	modeNames := []string{"pause only", "squeeze+reclaim", "pause, compress later", "reclaim, prefetch, thaw", "reclaim, thaw+prefetch"}
-	// FAAS_TEST_SANDBOX_BENCH_MODES picks modes by number ("1,3,4").
+	modeNames := []string{"pause only", "squeeze+reclaim", "pause, compress later"}
+	// FAAS_TEST_SANDBOX_BENCH_MODES picks modes by number ("0,1").
 	picked := map[int]bool{}
 	for _, f := range strings.Split(os.Getenv("FAAS_TEST_SANDBOX_BENCH_MODES"), ",") {
 		if v, err := strconv.Atoi(strings.TrimSpace(f)); err == nil {
 			picked[v] = true
 		}
-	}
-	prefetchWorkers := 4
-	if v, err := strconv.Atoi(os.Getenv("FAAS_TEST_SANDBOX_BENCH_PREFETCH_WORKERS")); err == nil && v > 0 {
-		prefetchWorkers = v
 	}
 	run := func(ramMB int, mode int) (r freezeBenchRun) {
 		t.Helper()
@@ -142,7 +135,7 @@ node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))
 		r.beforeMB = sandboxChargeMB(t, scope)
 		vmCPU, hostCPU := cgroupCPUms(t, scope), processCPUms(t)
 		started := time.Now()
-		reclaim := mode == modeReclaim || mode == modePrefetchFirst || mode == modePrefetchBehind
+		reclaim := mode == modeReclaim
 		rep, err := m.Freeze(ctx, id, FreezeOptions{Squeeze: reclaim, Reclaim: reclaim})
 		if err != nil {
 			t.Fatalf("freeze: %v", err)
@@ -165,29 +158,8 @@ node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))
 		r.afterMB = sandboxChargeMB(t, scope)
 		vmCPU = cgroupCPUms(t, scope)
 		started = time.Now()
-		if mode == modePrefetchFirst {
-			pre, err := prefetchSwappedMemory(ctx, scope, prefetchWorkers)
-			if err != nil {
-				t.Fatalf("prefetch: %v", err)
-			}
-			r.prefetchMS, r.prefetchMB = pre.Took.Milliseconds(), pre.Bytes>>20
-		}
 		if err := m.Thaw(ctx, id); err != nil {
 			t.Fatalf("thaw: %v", err)
-		}
-		if mode == modePrefetchBehind {
-			done := make(chan PrefetchReport, 1)
-			go func() {
-				pre, err := prefetchSwappedMemory(ctx, scope, prefetchWorkers)
-				if err != nil {
-					t.Errorf("prefetch: %v", err)
-				}
-				done <- pre
-			}()
-			defer func() {
-				pre := <-done
-				r.prefetchMS, r.prefetchMB = pre.Took.Milliseconds(), pre.Bytes>>20
-			}()
 		}
 		timed := func(script string) int64 {
 			began := time.Now()
@@ -254,11 +226,10 @@ node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))
 				name, col(func(r freezeBenchRun) int64 { return r.freezeMS }), col(func(r freezeBenchRun) int64 { return r.squeezeMS }),
 				col(func(r freezeBenchRun) int64 { return r.reclaimMS }), col(func(r freezeBenchRun) int64 { return r.hostCPUms }),
 				col(func(r freezeBenchRun) int64 { return r.vmFreezeCPUms }))
-			t.Logf("  %-22s charge_mb before %s after %s | first_ms %s | node_ms %s | reread_ms %s | vm_cpu_thaw_ms %s | prefetch_ms %s mb %s",
+			t.Logf("  %-22s charge_mb before %s after %s | first_ms %s | node_ms %s | reread_ms %s | vm_cpu_thaw_ms %s",
 				name, col(func(r freezeBenchRun) int64 { return r.beforeMB }), col(func(r freezeBenchRun) int64 { return r.afterMB }),
 				col(func(r freezeBenchRun) int64 { return r.firstMS }), col(func(r freezeBenchRun) int64 { return r.nodeMS }),
-				col(func(r freezeBenchRun) int64 { return r.rereadMS }), col(func(r freezeBenchRun) int64 { return r.vmThawCPUms }),
-				col(func(r freezeBenchRun) int64 { return r.prefetchMS }), col(func(r freezeBenchRun) int64 { return r.prefetchMB }))
+				col(func(r freezeBenchRun) int64 { return r.rereadMS }), col(func(r freezeBenchRun) int64 { return r.vmThawCPUms }))
 		}
 	}
 }
