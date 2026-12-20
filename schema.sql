@@ -60114,6 +60114,33 @@ CREATE TABLE public.managed_postgres_health (
 
 
 --
+-- Name: managed_postgres_history_limit_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_history_limit_notices (
+    subject_id uuid NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    reached_at timestamp with time zone NOT NULL,
+    used_byte_seconds bigint NOT NULL,
+    included_byte_seconds bigint NOT NULL,
+    limit_byte_seconds bigint NOT NULL,
+    mail_intent_id uuid,
+    CONSTRAINT managed_postgres_history_limit_noti_included_byte_seconds_check CHECK ((included_byte_seconds > 0)),
+    CONSTRAINT managed_postgres_history_limit_notices_check CHECK ((isfinite(reached_at) AND (reached_at >= period_start))),
+    CONSTRAINT managed_postgres_history_limit_notices_check1 CHECK ((limit_byte_seconds >= included_byte_seconds)),
+    CONSTRAINT managed_postgres_history_limit_notices_period_start_check CHECK ((period_start = (date_trunc('month'::text, (period_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
+    CONSTRAINT managed_postgres_history_limit_notices_used_byte_seconds_check CHECK ((used_byte_seconds >= 0))
+);
+
+
+--
+-- Name: TABLE managed_postgres_history_limit_notices; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.managed_postgres_history_limit_notices IS 'Managed PostgreSQL subjects whose restore window the history limit shortened, one row per subject and UTC month; written only by apid (ADR-20261123062111 D2).';
+
+
+--
 -- Name: managed_postgres_live_keys; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -67676,7 +67703,7 @@ CREATE TABLE public.platform_tenant_access_tokens (
     CONSTRAINT platform_tenant_access_tokens_credhash_chk CHECK ((octet_length(token_hash) = ANY (ARRAY[32, 33]))),
     CONSTRAINT platform_tenant_access_tokens_name_check CHECK (((length(name) >= 1) AND (length(name) <= 64))),
     CONSTRAINT platform_tenant_access_tokens_prefix_check CHECK ((prefix ~ '^fp_tenant_[0-9a-f]{8}$'::text)),
-    CONSTRAINT platform_tenant_access_tokens_scopes_check CHECK (((cardinality(scopes) > 0) AND (scopes <@ ARRAY['platform_tenant:usage:read'::text, 'platform_tenant:statements:read'::text, 'platform_tenant:activation:read'::text, 'platform_tenant:hostnames:manage'::text, 'platform_tenant:credentials:read'::text, 'platform_tenant:credentials:manage'::text, 'platform_tenant:consumers:manage'::text, 'platform_tenant:invocations:read'::text, 'platform_tenant:invocations:manage'::text, 'platform_tenant:operations:read'::text, 'platform_tenant:operations:manage'::text])))
+    CONSTRAINT platform_tenant_access_tokens_scopes_v2_chk CHECK (((cardinality(scopes) > 0) AND (scopes <@ ARRAY['platform_tenant:usage:read'::text, 'platform_tenant:statements:read'::text, 'platform_tenant:activation:read'::text, 'platform_tenant:hostnames:manage'::text, 'platform_tenant:credentials:read'::text, 'platform_tenant:credentials:manage'::text, 'platform_tenant:consumers:manage'::text, 'platform_tenant:invocations:read'::text, 'platform_tenant:invocations:manage'::text, 'platform_tenant:operations:read'::text, 'platform_tenant:operations:manage'::text, 'platform_tenant:events:read'::text, 'platform_tenant:events:manage'::text, 'platform_tenant:stored_workflows:read'::text, 'platform_tenant:stored_workflows:manage'::text, 'platform_tenant:plan:read'::text, 'platform_tenant:plan:manage'::text])))
 );
 
 
@@ -67900,7 +67927,32 @@ CREATE TABLE public.platform_tenant_plan_assignments (
     plan_id uuid NOT NULL,
     rate_card_id uuid NOT NULL,
     effective_from timestamp with time zone NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    source text DEFAULT 'owner'::text NOT NULL,
+    CONSTRAINT platform_tenant_plan_assignments_source_chk CHECK ((source = ANY (ARRAY['owner'::text, 'self_serve'::text, 'scheduled'::text])))
+);
+
+
+--
+-- Name: platform_tenant_plan_changes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_plan_changes (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    plan_id uuid NOT NULL,
+    kind text NOT NULL,
+    via text NOT NULL,
+    status text NOT NULL,
+    effective_at timestamp with time zone NOT NULL,
+    claimed_at timestamp with time zone,
+    resolved_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT platform_tenant_plan_changes_kind_chk CHECK ((kind = ANY (ARRAY['upgrade'::text, 'downgrade'::text, 'cancel'::text]))),
+    CONSTRAINT platform_tenant_plan_changes_pending_chk CHECK (((status = 'pending'::text) = (resolved_at IS NULL))),
+    CONSTRAINT platform_tenant_plan_changes_status_chk CHECK ((status = ANY (ARRAY['pending'::text, 'applied'::text, 'cancelled'::text]))),
+    CONSTRAINT platform_tenant_plan_changes_via_chk CHECK ((via = ANY (ARRAY['api'::text, 'link'::text])))
 );
 
 
@@ -67929,6 +67981,7 @@ CREATE TABLE public.platform_tenant_plans (
     ai_customer_daily_token_limit bigint,
     ai_customer_daily_cost_limit_millicents bigint,
     ai_markup_basis_points bigint,
+    self_serve_rank integer,
     CONSTRAINT platform_tenant_plans_ai_chk CHECK ((((ai_customer_daily_token_limit IS NULL) OR ((ai_customer_daily_token_limit >= 1) AND (ai_customer_daily_token_limit <= '100000000000'::bigint))) AND ((ai_customer_daily_cost_limit_millicents IS NULL) OR ((ai_customer_daily_cost_limit_millicents >= 1) AND (ai_customer_daily_cost_limit_millicents <= '1000000000000'::bigint))) AND ((ai_markup_basis_points IS NULL) OR ((ai_markup_basis_points >= 0) AND (ai_markup_basis_points <= 100000))))),
     CONSTRAINT platform_tenant_plans_budget_chk CHECK ((((max_requests_per_minute IS NULL) = (max_requests_per_day IS NULL)) AND ((max_requests_per_minute IS NULL) OR ((max_requests_per_minute >= 0) AND (max_requests_per_day >= 0))))),
     CONSTRAINT platform_tenant_plans_currency_chk CHECK ((currency ~ '^[A-Z]{3}$'::text)),
@@ -67936,6 +67989,7 @@ CREATE TABLE public.platform_tenant_plans (
     CONSTRAINT platform_tenant_plans_name_chk CHECK ((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text)),
     CONSTRAINT platform_tenant_plans_price_chk CHECK (((price_millicents_per_unit >= 0) AND (included_units_per_month >= 0))),
     CONSTRAINT platform_tenant_plans_route_weights_chk CHECK ((jsonb_typeof(route_weights) = 'object'::text)),
+    CONSTRAINT platform_tenant_plans_self_serve_rank_chk CHECK (((self_serve_rank IS NULL) OR ((self_serve_rank >= 1) AND (self_serve_rank <= 20)))),
     CONSTRAINT platform_tenant_plans_tier_mode_chk CHECK (((tier_mode = 'graduated'::text) OR ((tier_mode = 'volume'::text) AND (jsonb_array_length(tiers) > 0)))),
     CONSTRAINT platform_tenant_plans_tiers_chk CHECK (((jsonb_typeof(tiers) = 'array'::text) AND (jsonb_array_length(tiers) <= 10) AND ((jsonb_array_length(tiers) = 0) OR (included_units_per_month = 0)))),
     CONSTRAINT platform_tenant_plans_unit_chk CHECK (((unit = ANY (ARRAY['request'::text, 'compute_second'::text, 'response_megabyte'::text])) OR (unit ~ '^app:[a-z][a-z0-9_]{0,31}$'::text)))
@@ -91238,6 +91292,14 @@ ALTER TABLE ONLY public.managed_postgres_health
 
 
 --
+-- Name: managed_postgres_history_limit_notices managed_postgres_history_limit_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_history_limit_notices
+    ADD CONSTRAINT managed_postgres_history_limit_notices_pkey PRIMARY KEY (subject_id, period_start);
+
+
+--
 -- Name: managed_postgres_live_keys managed_postgres_live_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -94611,6 +94673,14 @@ ALTER TABLE ONLY public.platform_tenant_overdue_holds
 
 ALTER TABLE ONLY public.platform_tenant_plan_assignments
     ADD CONSTRAINT platform_tenant_plan_assignments_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: platform_tenant_plan_changes platform_tenant_plan_changes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_plan_changes
+    ADD CONSTRAINT platform_tenant_plan_changes_pkey PRIMARY KEY (id);
 
 
 --
@@ -111698,6 +111768,34 @@ CREATE INDEX platform_tenant_overdue_holds_account_idx ON public.platform_tenant
 --
 
 CREATE INDEX platform_tenant_plan_assignments_tenant_idx ON public.platform_tenant_plan_assignments USING btree (tenant_id, effective_from DESC);
+
+
+--
+-- Name: platform_tenant_plan_changes_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_plan_changes_due_idx ON public.platform_tenant_plan_changes USING btree (effective_at) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: platform_tenant_plan_changes_pending_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX platform_tenant_plan_changes_pending_uniq ON public.platform_tenant_plan_changes USING btree (tenant_id) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: platform_tenant_plan_changes_tenant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_plan_changes_tenant_idx ON public.platform_tenant_plan_changes USING btree (tenant_id, created_at DESC);
+
+
+--
+-- Name: platform_tenant_plans_self_serve_rank_uniq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX platform_tenant_plans_self_serve_rank_uniq ON public.platform_tenant_plans USING btree (account_id, self_serve_rank) WHERE (self_serve_rank IS NOT NULL);
 
 
 --
@@ -136990,6 +137088,14 @@ ALTER TABLE ONLY public.managed_postgres_health
 
 
 --
+-- Name: managed_postgres_history_limit_notices managed_postgres_history_limit_notices_subject_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_history_limit_notices
+    ADD CONSTRAINT managed_postgres_history_limit_notices_subject_id_fkey FOREIGN KEY (subject_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
 -- Name: managed_postgres_live_keys managed_postgres_live_keys_database_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -140363,6 +140469,30 @@ ALTER TABLE ONLY public.platform_tenant_plan_assignments
 
 ALTER TABLE ONLY public.platform_tenant_plan_assignments
     ADD CONSTRAINT platform_tenant_plan_assignments_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_plan_changes platform_tenant_plan_changes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_plan_changes
+    ADD CONSTRAINT platform_tenant_plan_changes_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_plan_changes platform_tenant_plan_changes_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_plan_changes
+    ADD CONSTRAINT platform_tenant_plan_changes_plan_id_fkey FOREIGN KEY (plan_id) REFERENCES public.platform_tenant_plans(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_plan_changes platform_tenant_plan_changes_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_plan_changes
+    ADD CONSTRAINT platform_tenant_plan_changes_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
 
 
 --

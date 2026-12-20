@@ -40,7 +40,10 @@ customers per integration have their own. A call for a customer that
 reached a limit is refused before the provider with `429
 outbound_ai_customer_limit`, whose body carries `limit`, `observed` (the
 customer's settled use today) and `docs_url`; `Retry-After` points at the next
-UTC midnight. A call too large for what is left answers
+UTC midnight. When the limit came from the customer's tenant plan and a bigger
+[self-serve plan](platform-tenants.md#let-downstream-customers-change-their-own-plan)
+exists, the body also carries `upgrade_url`, a link where the customer picks
+one. A call too large for what is left answers
 `outbound_ai_reservation_exceeds_budget` instead: set a smaller `max_tokens`.
 While the customer's calls in flight hold the rest of a limit, a call answers
 `429 outbound_ai_customer_limit_held` with a short `Retry-After`: the limit is
