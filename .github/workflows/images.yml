@@ -824,7 +824,9 @@ jobs:
         run: |
           pin_pattern='^(FROM |ARG NPM_(VERSION|SHA256)=)'
           lfs_pin_pattern='^ARG GIT_LFS_[A-Z0-9_]+='
-          agent_pins=$(grep -E "$pin_pattern" images/agent-base.Dockerfile)
+          # agent-base's runc-build stage compiles runc for its Docker engine;
+          # the templates install no Docker, so they match only the base image.
+          agent_pins=$(grep -E "$pin_pattern" images/agent-base.Dockerfile | grep -v ' AS runc-build$')
           agent_lfs_pins=$(grep -E "$lfs_pin_pattern" images/agent-base.Dockerfile)
           locked_dockerfiles=$(jq -er '.pinned[].dockerfile' images/Dockerfile.lock)
           for template in sandbox-dev sandbox-services; do
