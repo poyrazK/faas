@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -59,5 +60,13 @@ func TestOrdinaryMCPNamedTaskKeepsEndpointScopedReceipt(t *testing.T) {
 	feed.link.Callback.Operation = ""
 	if row, p := f.h.TaskReceipt(t.Context(), caller, id); p != nil || row.ID != id {
 		t.Fatalf("legacy ordinary receipt was treated as MCP: %s, %v", row.ID, p)
+	}
+	// Without the MCP catalog, or without the version, it is still an
+	// ordinary task rather than a missing receipt.
+	for label, catalog := range map[string]agents.MCPConnectionCatalog{"no catalog": nil, "no version": mcpCatalog{}} {
+		f.h.MCPConnections = catalog
+		if row, p := f.h.TaskReceipt(t.Context(), caller, id); p != nil || row.ID != id {
+			t.Fatalf("%s: legacy ordinary receipt was refused: %s, %v", label, row.ID, p)
+		}
 	}
 }

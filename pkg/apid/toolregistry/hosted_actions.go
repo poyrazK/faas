@@ -296,6 +296,10 @@ func (h *HostedMCP) decide(ctx context.Context, account, id, digest, decision st
 		h.audit(ctx, row, decision)
 		return nil
 	}
+	// The claim is committed: the owner closing the page must not cancel a
+	// call that may already have reached the provider and leave it unknown.
+	// The dispatch window still bounds the work.
+	ctx = context.WithoutCancel(ctx)
 	deadline, cancelDeadline, err := h.dispatchContext(ctx, row.AccountID, row.ID, false)
 	if err != nil {
 		// Nothing reached the provider. Settle as failed so the agent may

@@ -1,9 +1,11 @@
 package outbound
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -707,8 +709,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		upstreamReq.Body = http.NoBody
 	}
 	var runMCP bool
+	var runMCPID json.RawMessage
 	if isExecution && integration.AIProvider == "" {
-		runMCP, err = prepareRunMCP(upstreamReq)
+		runMCPID, runMCP, err = prepareRunMCP(upstreamReq)
 		if err != nil {
 			writeProblem(w, http.StatusBadRequest, "outbound_request_invalid", "Run request body could not be read", "")
 			return
@@ -985,6 +988,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if resp.Header.Get("Mcp-Session-Id") != "" {
 			writeProblem(w, http.StatusBadGateway, "outbound_mcp_session", "MCP connections require a stateless server", "")
 			return
+		}
+		if mediaType(resp.Header.Get("Content-Type")) == "text/event-stream" {
+			stream, err := readMCPEventStream(resp.Body, runMCPID, api.MCPProbeMaxResponseBytes)
+			if err != nil {
+				writeProblem(w, http.StatusBadGateway, "outbound_response_too_large", "Outbound response is incomplete or exceeds the limit", "")
+				return
+			}
+			_ = resp.Body.Close()
+			resp.Body = io.NopCloser(bytes.NewReader(stream))
 		}
 		writeBoundedOutboundResponse(w, resp, managedAuthorization, r.Header.Get(ExecutionIdentityHeader), api.MCPProbeMaxResponseBytes)
 		return

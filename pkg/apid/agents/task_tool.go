@@ -255,10 +255,16 @@ func (h *Handler) isMCPTaskReceipt(ctx context.Context, link state.ExecutionTask
 	}
 	// Generic Run admissions can reference an MCP adapter. Check the
 	// immutable definition before granting endpoint-scoped receipt access.
+	// Without the catalog no MCP adapter can exist, and versions are never
+	// deleted, so a missing catalog or version means an ordinary task that
+	// happens to share the prefix.
 	if h.MCPConnections == nil {
-		return false, state.ErrNotFound
+		return false, nil
 	}
 	version, err := h.MCPConnections.ExecutionTaskVersionByName(ctx, link.AccountID, link.Ref.Name, link.Ref.Version)
+	if errors.Is(err, state.ErrNotFound) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}

@@ -93,7 +93,10 @@ SELECT EXISTS (
 WITH locked AS MATERIALIZED (
     SELECT id, key_id, expires_at FROM agent_approval_requests
     WHERE id=sqlc.arg(approval_id)::uuid AND status='approved'
-    FOR UPDATE SKIP LOCKED
+    -- Wait, don't skip: a brief lock elsewhere (decision page, sweep) must
+    -- not report a live approval as missing. A racing consume commits
+    -- first, and the recheck then sees it consumed.
+    FOR UPDATE
 )
 UPDATE agent_approval_requests a
 SET status='consumed', consumed_at=clock_timestamp()

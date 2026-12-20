@@ -131,7 +131,7 @@ func TestRunMCPLeavesOtherRequestsAlone(t *testing.T) {
 	for _, raw := range []string{`{"text":"gregale-agent-mcp"}`, `{"jsonrpc":"2.0","method":"tools/call","params":{"name":"x","_meta":{}}}`} {
 		req := httptest.NewRequest("POST", "/i/id/mcp", strings.NewReader(raw))
 		req.Header.Set("Content-Type", "application/json")
-		ok, err := prepareRunMCP(req)
+		_, ok, err := prepareRunMCP(req)
 		body, readErr := io.ReadAll(req.Body)
 		if ok || err != nil || readErr != nil || string(body) != raw || len(req.Header) != 1 || req.GetBody != nil {
 			t.Fatal("changed ordinary Run request")
