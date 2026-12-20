@@ -3180,6 +3180,83 @@ paths:
         '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
         '404': {$ref: '#/components/responses/NotFound'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/ai-access-tokens:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app the tokens act as.
+        schema: {type: string}
+    get:
+      tags: [outbound]
+      operationId: listOutboundAIAccessTokens
+      summary: List an app's AI gateway access tokens.
+      description: Requires MFA and read scope. Newest first, without their secrets.
+      responses:
+        '200':
+          description: The app's tokens.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAIAccessTokenList'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [outbound]
+      operationId: createOutboundAIAccessToken
+      summary: Issue an AI gateway access token for an app.
+      description: >-
+        Requires MFA and deploy-write scope. A caller outside Gregale, such as local development, CI or a notebook, sets its SDK's base URL to the AI gateway's public host and puts the token where the SDK puts its API key (Authorization Bearer, x-api-key, x-goog-api-key or api-key). Its calls are the app's: the app's bindings, guardrails, caps and content policy apply. The secret is returned only in this response. An app holds at most 20 live tokens.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateOutboundAIAccessTokenRequest'}
+      responses:
+        '201':
+          description: The token and its secret.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreatedOutboundAIAccessToken'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The app already has a live token with this name, or holds its most live tokens.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/ai-access-tokens/{token}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app the token acts as.
+        schema: {type: string}
+      - name: token
+        in: path
+        required: true
+        description: UUID of the access token.
+        schema: {type: string, format: uuid}
+    delete:
+      tags: [outbound]
+      operationId: revokeOutboundAIAccessToken
+      summary: Revoke an AI gateway access token.
+      description: Requires MFA and deploy-write scope. The outbound gateway may accept the token for up to 30 seconds more.
+      responses:
+        '204': {description: Access token revoked.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/apps/{slug}/outbound-bindings:
     get:
       tags: [outbound]
@@ -3490,6 +3567,206 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /v1/consumer-team/{slug}/members:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose team members your consumer key lists or invites to.
+        schema: {type: string}
+    get:
+      tags: [consumers]
+      operationId: listConsumerTeamMembers
+      summary: List your team's members and seats, with your consumer key.
+      description: |
+        For an app's customers. A key issued before
+        teams belongs to the owner. Owner and admins also get page_url, a
+        one-hour signed link to the hosted team page.
+      security:
+        - consumerKey: []
+      parameters:
+        - name: all
+          in: query
+          description: true lists removed members too.
+          schema: {type: boolean}
+      responses:
+        '200':
+          description: The team.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConsumerTeamResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429':
+          description: Too many team calls with this consumer key (`consumer_team_rate_limited`).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    post:
+      tags: [consumers]
+      operationId: inviteConsumerTeamMember
+      summary: Invite an address to your team, with your consumer key.
+      description: |
+        Owner and admins only. Active members and unexpired invites count
+        against the plan's seats. The join URL is returned only here; the
+        invite expires after 7 days.
+      security:
+        - consumerKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InviteConsumerTeamMemberRequest'}
+      responses:
+        '201':
+          description: The invite and its join URL.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/InviteConsumerTeamMemberResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: Your role cannot invite (`consumer_team_forbidden`), or the API takes no new members (`consumer_teams_not_released`).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '409':
+          description: Every seat is taken (`consumer_team_member_cap`, with limit and observed), or the address is already on the team.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429':
+          description: More than 20 invites this hour (`consumer_team_invite_rate_limited`) or too many calls (`consumer_team_rate_limited`).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/consumer-team/{slug}/members/{member_id}:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose team member your consumer key changes or removes.
+        schema: {type: string}
+      - name: member_id
+        in: path
+        required: true
+        description: The member to change or remove.
+        schema: {type: string}
+    patch:
+      tags: [consumers]
+      operationId: updateConsumerTeamMember
+      summary: Change a member's role or monthly unit cap, with your consumer key.
+      description: Owner and admins only. The owner changes only by transfer.
+      security:
+        - consumerKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateConsumerTeamMemberRequest'}
+      responses:
+        '200':
+          description: The member.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConsumerTeamMember'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: Your role cannot change members, or the target is the owner (`consumer_team_forbidden`).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The member was removed.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    delete:
+      tags: [consumers]
+      operationId: removeConsumerTeamMember
+      summary: Remove a member or cancel an invite, with your consumer key.
+      description: |
+        Owner and admins remove anyone but the owner; a member may remove
+        themselves. The member's keys are revoked in the same step.
+      security:
+        - consumerKey: []
+      responses:
+        '200':
+          description: The removed member and how many keys were revoked.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RemoveConsumerTeamMemberResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: Your role cannot remove this member (`consumer_team_forbidden`).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /v1/consumer-team/{slug}/transfer:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose team ownership your consumer key transfers.
+        schema: {type: string}
+    post:
+      tags: [consumers]
+      operationId: transferConsumerTeam
+      summary: Make another active member the owner, with your consumer key.
+      description: Owner only. The old owner becomes an admin.
+      security:
+        - consumerKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TransferConsumerTeamRequest'}
+      responses:
+        '204': {description: Ownership moved.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403':
+          description: Only the owner transfers (`consumer_team_forbidden`).
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The member is not active.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/consumer-team/{slug}/usage:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: The app whose team usage your consumer key reads.
+        schema: {type: string}
+    get:
+      tags: [consumers]
+      operationId: getConsumerTeamUsage
+      summary: Read each member's share of the team's usage, with your consumer key.
+      description: |
+        Sums whole UTC months, the current one included. Owner and admins
+        see every member; a member sees only their own row.
+      security:
+        - consumerKey: []
+      parameters:
+        - name: months
+          in: query
+          description: Months to sum, 1 (default) to 12.
+          schema: {type: integer, minimum: 1, maximum: 12}
+      responses:
+        '200':
+          description: Per-member usage.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ConsumerTeamUsageResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
   /v1/status/incidents/{public_id}:
     get:
       tags: [status]
@@ -4271,6 +4548,10 @@ paths:
       tags: [managed_postgres]
       parameters:
         - $ref: '#/components/parameters/RestoreDrillMaxAge'
+        - name: require_scheduled_checks
+          in: query
+          description: Require passing row checks recorded for the active schedule revision and current source data.
+          schema: {type: boolean}
       responses:
         '200':
           description: Freshness verdict with relevant drill evidence
@@ -4293,6 +4574,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/RestoreDrillPlanPoint'
         - $ref: '#/components/parameters/RestoreDrillPlanTable'
+        - $ref: '#/components/parameters/RestoreDrillPlanAppRehearsal'
       responses:
         '200':
           description: Personal database drill plan and its suggested next action
@@ -4389,8 +4671,17 @@ paths:
     get:
       operationId: getManagedPostgresRestoreDrillSchedule
       summary: Read the restore drill schedule for a personal database
-      description: Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database.
+      description: Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database. Supply every_seconds or clear_checks to preview a partial update.
       tags: [managed_postgres]
+      parameters:
+        - name: every_seconds
+          in: query
+          description: Preview a cadence edit with this interval in seconds.
+          schema: {type: integer, minimum: 3600, maximum: 2592000}
+        - name: clear_checks
+          in: query
+          description: Preview clearing the saved row checks when true.
+          schema: {type: boolean}
       responses:
         '200':
           description: Schedule state and latest passing evidence
@@ -4405,7 +4696,7 @@ paths:
     put:
       operationId: setManagedPostgresRestoreDrillSchedule
       summary: Enable or update the restore drill schedule for a personal database
-      description: Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating the same cadence and table preserves the existing due time.
+      description: Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating identical settings preserves the existing due time.
       tags: [managed_postgres]
       requestBody:
         required: true
@@ -4423,6 +4714,32 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+    patch:
+      operationId: updateManagedPostgresRestoreDrillSchedule
+      summary: Apply a partial update to the reviewed restore drill schedule
+      description: Requires managed PostgreSQL manage permission and a regular credential. The active revision must match schedule_revision. Saved row checks are preserved unless clear_checks is true or replacement checks are supplied with the review_digest from a preview.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateManagedPostgresRestoreDrillScheduleRequest'}
+      responses:
+        '200':
+          description: Active schedule configuration after the update
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule'}
+        '409':
+          description: The schedule revision or reviewed configuration changed, or the schedule was disabled
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        default:
+          description: The personal database schedule update failed admission or input validation.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
     delete:
       operationId: disableManagedPostgresRestoreDrillSchedule
       summary: Disable the restore drill schedule for a personal database
@@ -4436,6 +4753,59 @@ paths:
               schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule'}
         default:
           description: "Database access, plan admission, lookup or validation failed (restore drill runs schedule disable)."
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/postgres/databases/{id}/restore-drill-runs/schedule/preview-update:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    post:
+      operationId: previewManagedPostgresRestoreDrillScheduleUpdate
+      summary: Preview replacement restore drill checks for a personal database
+      description: Requires managed PostgreSQL read permission. Compares the proposed checks with the active schedule without changing it. Returns only check names, the reviewed revision and the digest of the proposed replacement.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PreviewManagedPostgresRestoreDrillScheduleUpdateRequest'}
+      responses:
+        '200':
+          description: Active schedule and redacted replacement preview
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule'}
+        default:
+          description: Database access, lookup or validation failed
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/postgres/databases/{id}/restore-drill-runs/schedule/run-now:
+    parameters:
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    post:
+      operationId: runManagedPostgresRestoreDrillSchedule
+      summary: Run the active restore drill schedule for a personal database
+      description: Starts a private restore with the active schedule's checks and preserves the next recurring slot. Requires a regular credential with managed PostgreSQL manage permission. Reuse the request ID to recover an existing run.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RunManagedPostgresRestoreDrillScheduleRequest'}
+      responses:
+        '202':
+          description: The scheduled run was accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillRun'}
+        '200':
+          description: The run already admitted for this request ID.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillRun'}
+        default:
+          description: Authorization, readiness, schedule revision, or capacity prevented a start.
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
@@ -4706,6 +5076,235 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+    get:
+      operationId: getAppEnvironmentDataAPIMCP
+      summary: Read whether MCP data tools are on in a stage
+      description: In the stage, whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: In the stage, MCP data tool settings without the key
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPSettingsResponse'}
+        default:
+          description: In the stage, app lookup or settings storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    put:
+      operationId: enableAppEnvironmentDataAPIMCP
+      summary: Turn MCP data tools on in a stage
+      description: |
+        In the stage, hands Gregale the Data API server key stored in the app's slot m, which
+        Gregale seals and sends MCP data tool requests with. `gregale data-api
+        configure NAME --mcp on` makes the key, stores its hash in the app's
+        settings and calls this route. An agent key needs a person's approval
+        (credentials).
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPSettingsRequest'}
+      responses:
+        '200':
+          description: In the stage, MCP data tools are on
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPSettingsResponse'}
+        default:
+          description: In the stage, validation, app lookup, sealing or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    delete:
+      operationId: disableAppEnvironmentDataAPIMCP
+      summary: Turn MCP data tools off in a stage
+      description: In the stage, forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the slot m hash from the app's settings.
+      tags: [managed_postgres]
+      responses:
+        '204':
+          description: In the stage, MCP data tools are off
+        default:
+          description: In the stage, app lookup or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp/read:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+    post:
+      operationId: readAppEnvironmentDataAPIMCP
+      summary: Read data through MCP data tools in a stage
+      description: In the stage, sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPRequest'}
+      responses:
+        '200':
+          description: In the stage, the Data API's answer
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPResponse'}
+        default:
+          description: In the stage, validation, disabled tools, unreachable Data API or an answer above 1 MiB
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp/write:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+    post:
+      operationId: writeAppEnvironmentDataAPIMCP
+      summary: Write data through MCP data tools in a stage
+      description: In the stage, sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and data:read, because the answer carries the written rows.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPRequest'}
+      responses:
+        '200':
+          description: In the stage, the Data API's answer to the write
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPResponse'}
+        default:
+          description: In the stage, validation, approval, read-only, disabled tools or unreachable Data API
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp/delete:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+    post:
+      operationId: deleteAppEnvironmentDataAPIMCP
+      summary: Delete rows through MCP data tools in a stage
+      description: In the stage, deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required. An API key needs both deploy:write and data:read, because the answer carries the deleted rows.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPRequest'}
+      responses:
+        '200':
+          description: In the stage, the Data API's answer to the delete
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPResponse'}
+        default:
+          description: In the stage, validation, approval, read-only, disabled tools or unreachable Data API for a delete
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+    get:
+      operationId: listAppEnvironmentDataAPIMCPAgents
+      summary: List per-agent MCP data scopes in a stage
+      description: In the stage, the agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: In the stage, the agents mode and scopes
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPAgentsResponse'}
+        default:
+          description: In the stage, app lookup, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+      - name: name
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
+        description: The agent's name on the stage's Data API.
+    put:
+      operationId: putAppEnvironmentDataAPIMCPAgent
+      summary: Give an agent connection its own MCP data scope in a stage
+      description: |
+        In the stage, adds or replaces the scope named name for one agent connection (the id
+        `gregale mcp connection list` shows; hosted OAuth connections keep it).
+        With neither tables nor functions the agent reaches everything; once
+        either is given both are allowlists. The agent acts as subject and every
+        request carries X-Gregale-Agent, the runtime's gregale_agent claim.
+        Needs deploy:write and MFA; agent credentials are refused with
+        data_api_mcp_agent_credential. At most 20 scopes per Data API.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPAgentScopeRequest'}
+      responses:
+        '200':
+          description: In the stage, the stored scope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPAgentScope'}
+        default:
+          description: In the stage, validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    delete:
+      operationId: deleteAppEnvironmentDataAPIMCPAgent
+      summary: Remove an agent's MCP data scope in a stage
+      description: In the stage, the connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
+      tags: [managed_postgres]
+      responses:
+        '204':
+          description: In the stage, the scope is gone
+        default:
+          description: In the stage, unknown agent, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents-mode:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
+    put:
+      operationId: setAppEnvironmentDataAPIMCPAgentsMode
+      summary: Let unlisted agents use MCP data tools, or refuse them in a stage
+      description: In the stage, all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPAgentsModeRequest'}
+      responses:
+        '200':
+          description: In the stage, the new agents mode and the scopes it applies to
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPAgentsResponse'}
+        default:
+          description: In the stage, validation, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /v1/apps/{slug}/data-api/connection-budget:
     parameters:
       - name: slug
@@ -4728,6 +5327,239 @@ paths:
               schema: {$ref: '#/components/schemas/DataAPIConnectionBudgets'}
         default:
           description: Data API app lookup, permission or budget inventory failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/postgres/app-recovery-rehearsals/check:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: getPostgresAppRehearsalCheck
+      summary: Check current app recovery rehearsal evidence.
+      description: Reads the latest attempt and last completed passing receipt for one bound database and environment lifetime. Requires app and PostgreSQL read access.
+      tags: [managed_postgres]
+      security: [{bearerAuth: []}]
+      x-internal: true
+      parameters:
+        - name: database_id
+          in: query
+          required: true
+          description: Source database bound to the selected app and scope.
+          schema: {type: string, format: uuid}
+        - name: scope
+          in: query
+          description: Named source environment. Omit for the default scope.
+          schema: {type: string}
+        - name: max_age
+          in: query
+          required: true
+          description: Maximum age of the passing HTTP check such as 24h or 7d.
+          schema: {type: string}
+      responses:
+        '200':
+          description: Freshness verdict and scoped rehearsal evidence.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PostgresAppRehearsalCheck'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503':
+          description: The current scoped target could not be verified.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/postgres/app-recovery-rehearsals/preflight:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: checkPostgresAppRehearsalAdmission
+      summary: Check hosted admission for a reviewed Postgres app recovery rehearsal.
+      description: Reads the hosted runner, app release, binding and developer environment capacity without reservations. Use with the restore drill plan to check the restore point and branch capacity. Named scopes require the reviewed project and environment IDs.
+      tags: [managed_postgres]
+      security: [{bearerAuth: []}]
+      x-internal: true
+      parameters:
+        - name: app_id
+          in: query
+          required: true
+          description: Reviewed app ID.
+          schema: {type: string, format: uuid}
+        - name: deployment_id
+          in: query
+          required: true
+          description: Reviewed serving deployment ID.
+          schema: {type: string}
+        - name: configuration_hash
+          in: query
+          required: true
+          description: Reviewed workload configuration hash.
+          schema: {type: string}
+        - name: source_database_id
+          in: query
+          required: true
+          description: Reviewed source database ID.
+          schema: {type: string, format: uuid}
+        - name: source_binding_id
+          in: query
+          required: true
+          description: Reviewed runtime PostgreSQL binding ID.
+          schema: {type: string, format: uuid}
+        - name: environment_key
+          in: query
+          required: true
+          description: Environment variable name used by the reviewed binding.
+          schema: {type: string}
+        - name: point_in_time
+          in: query
+          required: true
+          description: Exact restore point reviewed by the restore drill plan.
+          schema: {type: string, format: date-time}
+        - name: scope
+          in: query
+          description: Source environment for the rehearsal preflight. Omit to check the default binding.
+          schema: {type: string}
+        - name: project_id
+          in: query
+          description: Reviewed project ID for a named scope.
+          schema: {type: string, format: uuid}
+        - name: environment_id
+          in: query
+          description: Reviewed environment ID for a named scope.
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Hosted admission and observed developer environment capacity.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PostgresAppRehearsalAdmission'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}/probe:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: run
+        in: path
+        required: true
+        description: ID of the completed passing rehearsal whose HTTP probe will be reused.
+        schema: {type: string, format: uuid}
+    get:
+      operationId: getPostgresAppRehearsalProbe
+      summary: Read a reusable app recovery rehearsal probe.
+      description: Reads the saved path and expected body hash from a passing rehearsal with completed cleanup for the same bound database and exact app environment.
+      tags: [managed_postgres]
+      security: [{bearerAuth: []}]
+      x-internal: true
+      parameters:
+        - name: database_id
+          in: query
+          required: true
+          description: Source database currently bound to the selected app and scope.
+          schema: {type: string, format: uuid}
+        - name: scope
+          in: query
+          description: Source environment whose live deployment should receive the reviewed probe.
+          schema: {type: string}
+        - name: project_id
+          in: query
+          description: Project UUID pinned by the saved rehearsal when it uses a named environment.
+          schema: {type: string, format: uuid}
+        - name: environment_id
+          in: query
+          description: Environment UUID pinned by the saved rehearsal for this probe.
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Saved HTTP expectation and its scoped rehearsal identity.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PostgresAppRehearsalProbe'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The rehearsal lacks a passing HTTP check or completed cleanup.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503':
+          description: The scoped rehearsal or its cleanup cannot currently be verified.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: run
+        in: path
+        required: true
+        description: Caller-selected rehearsal UUID. Reuse it with the original reviewed inputs to retry.
+        schema: {type: string, format: uuid}
+    put:
+      operationId: startPostgresAppRehearsal
+      summary: Start an approved Postgres app recovery rehearsal.
+      description: Requires a personal workspace with hosted rehearsals enabled, deployment write and PostgreSQL management scopes, and verified email.
+      tags: [managed_postgres]
+      security: [{bearerAuth: []}]
+      x-internal: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/StartPostgresAppRehearsalRequest'}
+      responses:
+        '200':
+          description: Existing rehearsal receipt.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PostgresAppRehearsal'}
+        '202':
+          description: Temporary rehearsal reserved.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PostgresAppRehearsal'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: Reviewed inputs, restore eligibility, or rehearsal identity changed.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503':
+          description: Hosted rehearsal service unavailable.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    get:
+      operationId: getPostgresAppRehearsal
+      summary: Read the app recovery verdict and cleanup status.
+      description: Requires deployment and PostgreSQL read scopes for the parent app.
+      tags: [managed_postgres]
+      security: [{bearerAuth: []}]
+      x-internal: true
+      responses:
+        '200':
+          description: Rehearsal receipt.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PostgresAppRehearsal'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503':
+          description: Rehearsal receipt unavailable.
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
@@ -5693,8 +6525,13 @@ paths:
       - {name: bucket, description: Bucket containing the objects., in: path, required: true, schema: {type: string, format: uuid}}
     post:
       operationId: batchBucketObjectSyncHead
+      parameters:
+        - name: tag_scope
+          in: query
+          description: Request observed object tags on a compatible backend. Versioned scope reads only immutable revisions. Current scope also reads mutable objects.
+          schema: {type: string, enum: [versioned, current]}
       summary: Read object metadata for restore preflight
-      description: Reads the current object or exact immutable version for each selector in order. Requires the bucket read grant. Each provider HEAD is metered. Branch overlay buckets use the signed gateway HEAD path.
+      description: Reads the current object or exact immutable version for each selector in order. Requires the bucket read grant. Each provider HEAD and optional tag lookup is metered. Branch overlay buckets use the signed gateway HEAD path.
       tags: [storage]
       x-internal: true
       requestBody:
@@ -9038,6 +9875,22 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/first-git-previews:
+    get:
+      tags: [previews]
+      operationId: listFirstGitPreviews
+      summary: Find recent private Git previews to resume from another client.
+      description: Requires personal workspace deploy access. Returns up to 20 recent reviews with any accepted deployment identity. Refresh the selected review before applying. This read never starts a build or wakes a preview.
+      responses:
+        '200':
+          description: Retained preview reviews, newest first.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FirstGitPreviewList'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/first-git-previews/plan:
     post:
       tags: [previews]
@@ -13666,20 +14519,51 @@ paths:
       operationId: listAppDeployments
       summary: List deployments for an app.
       description: |
-        Paged backwards (newest first) for the app identified by `slug`.
-        `next_before` is an opaque RFC3339Nano cursor from the last row in
-        the page; pass it as `before` to fetch older deployments. Unknown or
+        Newest first for the app identified by `slug`, ordered by creation
+        time and then deployment ID, both descending. Pass `next_cursor` as
+        `before` to include ties. A legacy timestamp excludes the entire
+        timestamp from the next page. Unknown or
         cross-account app slugs return the same IDOR-safe 404 surface as the
         other app-scoped endpoints.
+        Cleared deployments are omitted; their audit records are kept.
+        Filters combine with AND before pagination. Specify each at most
+        once and repeat the same selection with every snapshot. Status is
+        evaluated on each read. Time bounds are inclusive and since must
+        be at or before until. Time-filtered results preserve fractional
+        seconds in created_at.
       parameters:
         - name: limit
           in: query
           schema: {type: integer, minimum: 1, maximum: 200, default: 50}
           description: Page size for this app (1–200; default 50).
-        - name: before
+        - name: commit_sha
+          in: query
+          schema: {type: string, pattern: '^[0-9a-f]{40}$'}
+          description: Match one full lowercase Git SHA before applying the page limit. Repeat the same value with each snapshot continuation.
+        - name: status
+          in: query
+          schema: {type: string, enum: [pending, building, imaging, snapshotting, live, failed, superseded, cancelled, built]}
+          description: Current deployment status.
+        - name: environment
+          in: query
+          schema: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'}
+          description: Exact deployment scope. The legacy default scope and named production environment are distinct.
+        - name: since
           in: query
           schema: {type: string, format: date-time}
-          description: RFC3339Nano cursor from a previous response's next_before.
+          description: Created at or after this RFC3339 timestamp with up to nine fractional digits.
+        - name: until
+          in: query
+          schema: {type: string, format: date-time}
+          description: Created at or before this RFC3339 timestamp with up to nine fractional digits.
+        - name: before
+          in: query
+          schema: {type: string, maxLength: 256}
+          description: Opaque next_cursor or a legacy RFC3339Nano timestamp.
+        - name: snapshot
+          in: query
+          schema: {type: string, maxLength: 4096}
+          description: Send start to exclude later inserts, then echo the returned snapshot on this endpoint with each next_cursor.
         - name: include_production_graph
           in: query
           schema: {type: boolean}
@@ -13692,6 +14576,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/DeploymentListResponse'
                 example: {"items": [], "next_before": null}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
@@ -14944,6 +15829,51 @@ paths:
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/database-switches/restore-preview:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: previewDatabaseRestoreSwitch
+      summary: Preview a point-in-time restore and app switch.
+      description: Read the serving release, affected bindings, restore evidence and admission blockers. Needs apps:read and postgres:read. The preview leaves traffic and the database unchanged.
+      parameters:
+        - name: database_id
+          description: UUID of the PostgreSQL database bound to the app and selected as the restore source.
+          in: query
+          required: true
+          schema: {type: string, format: uuid}
+        - name: name
+          in: query
+          required: true
+          schema: {type: string}
+          description: New name for the restored copy.
+        - name: point_in_time
+          description: UTC recovery time to review for the proposed restore switch.
+          in: query
+          required: true
+          schema: {type: string, format: date-time}
+        - name: scope
+          in: query
+          schema: {type: string}
+          description: Environment whose bindings would move. Omit for the default scope.
+        - name: rehearsal_run_id
+          in: query
+          schema: {type: string, format: uuid}
+          description: Optional completed app recovery rehearsal to review for the same release, binding and restore point.
+      responses:
+        '200':
+          description: The proposed restore switch or its current blocker.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DatabaseRestoreSwitchPreview'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/apps/{slug}/database-switches/rollback-preview:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -15044,6 +15974,63 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DatabaseSwitch'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/database-switches/{id}/restore/verification:
+    get:
+      tags: [deployments]
+      operationId: getPostgresRestoreSwitchStatus
+      summary: Read a restore switch and its recorded application verification.
+      description: Reads the latest verification attempt and last pass for the switch. With max_age, also evaluates the recorded evidence using the control-plane clock. With require_current and max_age, also confirms the serving release and restored database binding. Requires app read access and postgres:read.
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - name: id
+          in: path
+          required: true
+          description: Restore switch UUID.
+          schema: {type: string, format: uuid}
+        - name: max_age
+          in: query
+          description: Positive probe age limit, such as 30m or 1d. Omit for receipt status alone.
+          schema: {type: string}
+        - name: require_current
+          in: query
+          description: With max_age, require the verified environment, serving release and restored database binding to still match.
+          schema: {type: boolean}
+      responses:
+        '200':
+          description: Current switch state, recorded verification receipts and optional freshness gate.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PostgresRestoreSwitchStatus'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    post:
+      tags: [deployments]
+      operationId: verifyPostgresRestoreSwitch
+      summary: Verify a rehearsal-backed PostgreSQL restore switch.
+      description: Checks the serving release and restored binding before and after one owner-authorized GET using the rehearsal probe. Requires deploy access and postgres:read.
+      parameters:
+        - $ref: '#/components/parameters/Slug'
+        - name: id
+          in: path
+          required: true
+          description: UUID of the completed restore switch whose application response should be verified.
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Switch phase and a separate application verification outcome.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PostgresRestoreSwitchVerification'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -17386,7 +18373,7 @@ paths:
               schema: {$ref: '#/components/schemas/Problem'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409':
-          description: Scaling revision changed, request ID reused, or environment protected.
+          description: Scaling revision or serving deployment changed, request ID reused, or environment protected.
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
@@ -17761,9 +18748,10 @@ paths:
       operationId: listDeployments
       summary: List deployments across all apps on the account.
       description: |
-        Paged backwards (newest first). `next_before` is an opaque cursor
-        (RFC3339Nano of the `created_at`); pass it on the next request to
-        page backwards. Empty `next_before` means end of list.
+        Newest first, ordered by creation time and then deployment ID, both
+        descending. Pass `next_cursor` as `before` to include ties. A legacy
+        timestamp excludes the entire timestamp from the next page.
+        Cleared deployments are omitted; their audit records are kept.
       parameters:
         - name: limit
           in: query
@@ -17771,8 +18759,12 @@ paths:
           description: Page size (1–200, default 50).
         - name: before
           in: query
-          schema: {type: string, format: date-time}
-          description: RFC3339Nano cursor from a previous response's `next_before`.
+          schema: {type: string, maxLength: 256}
+          description: Pass next_cursor from the previous account page to include tied deployments, or a legacy RFC3339Nano timestamp to exclude ties.
+        - name: snapshot
+          in: query
+          schema: {type: string, maxLength: 4096}
+          description: Send start on the first account page, then reuse its snapshot to exclude later inserts. App visibility is checked on every page.
       responses:
         '200':
           description: A paginated list of deployments.
@@ -23415,6 +24407,46 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/projects/{slug}/apps:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Project slug the app joins.
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$'}
+    post:
+      tags: [projects]
+      operationId: addAppToProject
+      summary: Move a standalone app into a project.
+      description: |
+        The app keeps its slug, URL, domains, secrets and deployments, and its
+        production deployment becomes the project's production lane, so the
+        project's full environment clones copy it. The move is refused with
+        409 when the app is already in a project
+        (project_app_already_in_project), has deployments outside production
+        (project_app_has_scoped_deployments), its name is taken in the project
+        (project_workload_name_taken), the project is linked to a repository
+        or has published a release (project_app_managed), or the app and the
+        project have different owners (project_app_owner_mismatch). Previews,
+        sandboxes, developer copies and functions are refused with 422
+        (project_app_not_movable). A move cannot be undone yet.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AddProjectAppRequest'}
+      responses:
+        '200':
+          description: The moved app.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/projects/{slug}/rollbacks/preview:
     parameters:
@@ -37825,6 +38857,10 @@ paths:
       tags: [managed_postgres]
       parameters:
         - $ref: '#/components/parameters/RestoreDrillMaxAge'
+        - name: require_scheduled_checks
+          in: query
+          description: Require passing row checks for the organization's current source and active schedule revision.
+          schema: {type: boolean}
       responses:
         '200':
           description: Organization database verdict evaluated against the requested age limit
@@ -37852,6 +38888,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/RestoreDrillPlanPoint'
         - $ref: '#/components/parameters/RestoreDrillPlanTable'
+        - $ref: '#/components/parameters/RestoreDrillPlanAppRehearsal'
       responses:
         '200':
           description: Organization database drill plan with its proposed restore point and capacity evidence
@@ -37959,8 +38996,17 @@ paths:
     get:
       operationId: getOrgManagedPostgresRestoreDrillSchedule
       summary: Read the restore drill schedule for an organization database
-      description: "Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database (organization restore drill runs schedule read)."
+      description: "Requires managed PostgreSQL read permission. Returns recorded scheduling and drill evidence without contacting the database. Supply every_seconds or clear_checks to preview a partial update (organization restore drill runs schedule read)."
       tags: [managed_postgres]
+      parameters:
+        - name: every_seconds
+          in: query
+          description: Proposed interval in seconds for an organization database's cadence preview.
+          schema: {type: integer, minimum: 3600, maximum: 2592000}
+        - name: clear_checks
+          in: query
+          description: Preview removing saved checks from this organization database's schedule.
+          schema: {type: boolean}
       responses:
         '200':
           description: "Schedule state and latest passing evidence (organization restore drill runs schedule read)."
@@ -37975,7 +39021,7 @@ paths:
     put:
       operationId: setOrgManagedPostgresRestoreDrillSchedule
       summary: Enable or update the restore drill schedule for an organization database
-      description: "Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating the same cadence and table preserves the existing due time (organization restore drill runs schedule update)."
+      description: "Requires managed PostgreSQL manage permission and a regular credential that can authorize recurring branch usage. Repeating identical settings preserves the existing due time (organization restore drill runs schedule update)."
       tags: [managed_postgres]
       requestBody:
         required: true
@@ -37993,6 +39039,32 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+    patch:
+      operationId: updateOrgManagedPostgresRestoreDrillSchedule
+      summary: Apply a reviewed organization restore drill schedule update
+      description: Requires a regular organization credential with managed PostgreSQL manage permission. Submit the active schedule revision. Preserve saved checks by omitting check changes or provide reviewed replacements and their digest. Use clear_checks to remove the checks.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateManagedPostgresRestoreDrillScheduleRequest'}
+      responses:
+        '200':
+          description: The organization database's active schedule after the reviewed update.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule'}
+        '409':
+          description: The reviewed organization schedule is disabled or its configuration or revision has changed.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        default:
+          description: Organization access or validation prevented the reviewed schedule update.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
     delete:
       operationId: disableOrgManagedPostgresRestoreDrillSchedule
       summary: Disable the restore drill schedule for an organization database
@@ -38006,6 +39078,69 @@ paths:
               schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule'}
         default:
           description: "Database access, plan admission, lookup or validation failed (organization restore drill runs schedule disable)."
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule/preview-update:
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: Organization whose proposed restore drill check changes should be reviewed.
+        schema: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$'}
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    post:
+      operationId: previewOrgManagedPostgresRestoreDrillScheduleUpdate
+      summary: Preview replacement restore drill checks for an organization database
+      description: Compares replacement checks against the organization's active schedule without changing it. Requires managed PostgreSQL read permission and returns only the check names, reviewed revision and proposed replacement digest.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PreviewManagedPostgresRestoreDrillScheduleUpdateRequest'}
+      responses:
+        '200':
+          description: Current organization schedule with a preview that omits row-check values.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillSchedule'}
+        default:
+          description: The organization database schedule or its proposed replacement inputs could not be read.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/orgs/{organization}/postgres/databases/{id}/restore-drill-runs/schedule/run-now:
+    parameters:
+      - name: organization
+        in: path
+        required: true
+        description: Organization whose restore drill schedule should run on demand.
+        schema: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9][a-z0-9-]*$'}
+      - $ref: '#/components/parameters/ManagedPostgresID'
+    post:
+      operationId: runOrgManagedPostgresRestoreDrillSchedule
+      summary: Run the active restore drill schedule for an organization database
+      description: Admits a private drill with the organization's active row checks and leaves the recurring slot in place. Requires a regular credential with managed PostgreSQL manage permission. Replay the same request ID to retrieve the admitted drill.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RunManagedPostgresRestoreDrillScheduleRequest'}
+      responses:
+        '202':
+          description: The organization database's scheduled drill was accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillRun'}
+        '200':
+          description: The existing organization drill for the submitted request ID.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillRun'}
+        default:
+          description: The organization's run-now request was blocked by access, readiness, revision or capacity.
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
@@ -38843,6 +39978,12 @@ components:
       required: true
       schema: {type: integer, minimum: 0}
       description: Byte offset of this chunk in the staged image archive; it must equal the server's current offset.
+    DataAPIMCPEnvironment:
+      name: environment
+      in: path
+      required: true
+      description: A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+      schema: {type: string, maxLength: 40}
     StoredWorkflowEnvironment:
       name: environment
       in: query
@@ -39088,6 +40229,11 @@ components:
       in: query
       description: Optional unquoted schema.table name for the future SQL check.
       schema: {type: string, pattern: '^[a-z_][a-z_0-9]{0,62}\.[a-z_][a-z_0-9]{0,62}$'}
+    RestoreDrillPlanAppRehearsal:
+      name: app_rehearsal
+      in: query
+      description: Preview a native app recovery rehearsal restore. Omit expect_table in this mode. When available history is unconfirmed, the plan can propose a point within the configured retention window.
+      schema: {type: boolean, default: false}
     RestoreDrillMaxAge:
       name: max_age
       in: query
@@ -42931,6 +44077,7 @@ components:
         id: {type: string, format: uuid}
         key: {type: string, minLength: 1, maxLength: 1024}
         version_id: {type: string, pattern: '^(null|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$', description: Omit for ordinary deletion; use null or an owned public version UUID for permanent deletion.}
+        expected_current_version_id: {type: string, pattern: '^(absent|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$', description: For marker creation on an enabled S3 bucket. Require this exact current public version or use absent to require that the key has no current version (no history or a latest delete marker). Omit version_id when using this precondition.}
     ObjectDeletion:
       type: object
       description: Durable deletion receipt; uncertain attempts retain their bucket fence.
@@ -42943,7 +44090,7 @@ components:
         state: {type: string, enum: [prepared, dispatched, completed, failed]}
         version_id: {type: string, description: Selected public version UUID or new public marker UUID or null when acknowledged; private provider IDs are never exposed.}
         delete_marker: {type: boolean}
-        last_error_code: {type: string, enum: [provider_uncertain, configuration, preparation_failed, preparation_expired, provider_rejected, object_protected], description: object_protected defers a lifecycle target under retention or a hold until a later scan.}
+        last_error_code: {type: string, enum: [provider_uncertain, configuration, preparation_failed, preparation_expired, provider_rejected, object_protected, precondition_failed], description: object_protected defers a lifecycle target under retention or a hold until a later scan. precondition_failed means expected_current_version_id did not match the current version.}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
     ObjectTaggingRequest:
@@ -45368,6 +46515,35 @@ components:
         items:
           type: array
           items: {$ref: '#/components/schemas/OutboundAIEvaluation'}
+    CreateOutboundAIAccessTokenRequest:
+      type: object
+      description: >-
+        Issue an access token for an app. expires_in_hours defaults to 168 (7 days). integration_ids narrows the token to listed AI integrations bound to the app; empty allows every AI integration bound to the app and the account's routes.
+      required: [name]
+      properties:
+        name: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+        expires_in_hours: {type: integer, minimum: 1, maximum: 2160}
+        integration_ids:
+          type: array
+          maxItems: 32
+          uniqueItems: true
+          items: {type: string, format: uuid}
+    OutboundAIAccessToken:
+      type: object
+      description: An issued access token. prefix is the token's first 12 characters, to recognise it.
+      required: [id, name, app_id, prefix, integration_ids, expires_at, created_at, last_used_at, revoked_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        app_id: {type: string, format: uuid}
+        prefix: {type: string}
+        integration_ids:
+          type: array
+          items: {type: string, format: uuid}
+        expires_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        last_used_at: {type: [string, 'null'], format: date-time}
+        revoked_at: {type: [string, 'null'], format: date-time}
     AIDeploymentUsage:
       type: object
       description: One deployment's AI gateway calls over the last 14 days.
@@ -45395,6 +46571,21 @@ components:
           type: array
           maxItems: 50
           items: {$ref: '#/components/schemas/AIDeploymentUsage'}
+    OutboundAIAccessTokenList:
+      type: object
+      description: An app's access tokens, newest first.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAIAccessToken'}
+    CreatedOutboundAIAccessToken:
+      type: object
+      description: A new token with its secret, which is shown only once.
+      required: [access_token, token]
+      properties:
+        access_token: {$ref: '#/components/schemas/OutboundAIAccessToken'}
+        token: {type: string, pattern: '^ggai_[A-Za-z0-9_-]{43}$'}
     OutboundAIRouteList:
       type: object
       description: The account's AI routes.
@@ -46292,6 +47483,30 @@ components:
         run_id: {type: string, format: uuid, description: Caller-supplied ID to reuse when retrying.}
         point_in_time: {type: string, format: date-time, description: Point inside the source database's restore window.}
         expect_table: {type: string, pattern: '^[a-z_][a-z_0-9]{0,62}\.[a-z_][a-z_0-9]{0,62}$', description: Optional unquoted schema.table name to check on the copy.}
+        checks:
+          type: array
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/ManagedPostgresRestoreDrillRowCheck'
+    ManagedPostgresRestoreDrillRowCheck:
+      type: object
+      additionalProperties: false
+      description: Named test of one exact column value in a local table on the drill copy.
+      required: [name, kind, table, key_column, key_value]
+      properties:
+        name: {type: string, pattern: '^[a-z][a-z0-9_-]{0,62}$', description: Unique name within the drill.}
+        kind: {type: string, enum: [row_exists, row_absent]}
+        table: {type: string, pattern: '^[a-z_][a-z_0-9]{0,62}\.[a-z_][a-z_0-9]{0,62}$'}
+        key_column: {type: string, pattern: '^[a-z_][a-z_0-9]{0,62}$'}
+        key_value: {type: string, minLength: 1, maxLength: 256, description: PostgreSQL text representation of the key with a limit of 256 UTF-8 bytes.}
+    ManagedPostgresRestoreDrillRowCheckResult:
+      type: object
+      description: Recorded verdict of a named row check.
+      required: [name, status, code]
+      properties:
+        name: {type: string}
+        status: {type: string, enum: [pending, passed, failed, error, not_run]}
+        code: {type: string, description: Stable outcome code for this check.}
     ManagedPostgresRestoreDrillRun:
       description: Recorded progress and outcome of one restore drill.
       type: object
@@ -46310,6 +47525,13 @@ components:
         cleaned_at: {type: string, format: date-time, description: When cleanup was confirmed.}
         time_to_check_ms: {type: integer, format: int64, minimum: 0, description: Elapsed time from admission to a successful SQL check.}
         matches_current_source: {type: boolean, description: "On history lists, true when the run used the current source data identity."}
+        check_results:
+          type: array
+          maxItems: 4
+          description: Named verdicts in request order.
+          items:
+            $ref: '#/components/schemas/ManagedPostgresRestoreDrillRowCheckResult'
+        schedule_revision: {type: string, format: uuid, description: Schedule revision that admitted this run.}
     ManagedPostgresRestoreDrillCheck:
       description: Freshness verdict for the latest attempt on the current source data identity.
       type: object
@@ -46322,10 +47544,16 @@ components:
         detail: {type: string, description: Explanation of the freshness verdict.}
         evaluated_at: {type: string, format: date-time, description: Server time used to evaluate the check age.}
         max_age_seconds: {type: number, exclusiveMinimum: 0, description: Requested upper bound on the age of a successful SQL check.}
+        require_scheduled_checks: {type: boolean, description: Whether this verdict requires row evidence from the current schedule.}
+        schedule_revision: {type: string, format: uuid, description: Active revision with named row checks when evaluating scheduled evidence.}
         check_age_seconds: {type: number, minimum: 0, description: Age of the successful SQL check on the latest attempt when available.}
         last_success_age_seconds: {type: number, minimum: 0, description: Age of the most recent successful check for the current source data.}
         latest_attempt: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillRun'}
         last_success: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillRun'}
+        run_now_command_args:
+          type: array
+          description: Revision-pinned CLI command for starting the current schedule when scheduled row evidence is missing.
+          items: {type: string}
     ManagedPostgresRestoreDrillBranchCapacity:
       description: Observed usage of the owner's short-lived branch allowance.
       type: object
@@ -46335,13 +47563,14 @@ components:
         used: {type: integer, format: int64, minimum: 0}
         available: {type: integer, format: int64, minimum: 0}
     ManagedPostgresRecoveryAlertPolicy:
-      description: "Freshness, schedule-blocker and portable backup thresholds for recovery alerts."
+      description: "Evidence requirements, freshness, schedule-blocker and portable backup thresholds for recovery alerts."
       type: object
       required: [max_age_seconds, blocked_after_seconds]
       properties:
         max_age_seconds: {type: integer, minimum: 300, maximum: 2592000}
         blocked_after_seconds: {type: integer, minimum: 60, maximum: 86400}
         backup_grace_seconds: {type: integer, minimum: 0, maximum: 86400, description: Set 60 to 86400 seconds to opt in to portable backup alerts. Set 0 to disable or omit to preserve the setting.}
+        require_scheduled_checks: {type: boolean, description: Require passing row checks from the current drill schedule. Omit to preserve the setting. Set false to use general drill evidence.}
     ManagedPostgresRecoveryAlert:
       description: "A recorded recovery alert with its evidence, notification state and follow-up."
       type: object
@@ -46353,7 +47582,14 @@ components:
         next_action: {type: string}
         run_id: {type: string, format: uuid}
         archive_id: {type: string, format: uuid, description: Archive associated with a portable backup alert.}
+        scheduled_checks: {type: boolean, description: Indicates that this alert uses scheduled row-check evidence.}
+        schedule_revision: {type: string, format: uuid, description: Schedule revision evaluated for this alert.}
+        failed_check_names: {type: array, maxItems: 4, items: {type: string}, description: Names of failed row checks recorded for the drill.}
         action: {$ref: '#/components/schemas/ManagedPostgresRecoveryAction'}
+        scheduled_action:
+          allOf:
+            - $ref: '#/components/schemas/ManagedPostgresRecoveryAction'
+          description: CLI follow-up for a scheduled row-check alert. Starting a drill requires manage access.
         last_success_at: {type: string, format: date-time}
         opened_at: {type: string, format: date-time}
         resolved_at: {type: string, format: date-time}
@@ -46393,7 +47629,7 @@ components:
         action: {$ref: '#/components/schemas/ManagedPostgresRecoveryAction'}
     ManagedPostgresRecoveryAction:
       type: object
-      description: Read-only CLI follow-up scoped to the database and organization.
+      description: CLI follow-up scoped to the database and organization.
       required: [code, database_id, command_args]
       properties:
         code: {type: string}
@@ -46434,6 +47670,14 @@ components:
         next_action: {type: string}
         evidence:
           $ref: '#/components/schemas/ManagedPostgresRestoreDrillCheck'
+        scheduled_evidence:
+          allOf:
+            - $ref: '#/components/schemas/ManagedPostgresRestoreDrillCheck'
+          description: Current scheduled row-check evidence used for the verdict when required by the alert policy. Its age limit is the smaller of the requested age and the policy limit.
+        scheduled_grace_until:
+          type: string
+          format: date-time
+          description: End of the grace period for an active schedule revision awaiting its first result.
         portable_backup:
           $ref: '#/components/schemas/ManagedPostgresRecoveryBackup'
         schedule:
@@ -46457,8 +47701,67 @@ components:
           description: Databases needing attention first, then sorted by name and ID within each group.
           items:
             $ref: '#/components/schemas/ManagedPostgresRecoveryItem'
+    UpdateManagedPostgresRestoreDrillScheduleRequest:
+      description: Edits an active restore drill schedule. Supply a cadence, replacement checks with a review digest, or clear_checks true.
+      type: object
+      required: [schedule_revision]
+      properties:
+        schedule_revision: {type: string, format: uuid, description: The active schedule revision reviewed in the preview.}
+        every_seconds: {type: integer, minimum: 3600, maximum: 2592000, description: New cadence in seconds. Omit to preserve the current cadence.}
+        clear_checks: {type: boolean, description: Remove saved row checks when true.}
+        checks:
+          type: array
+          minItems: 1
+          maxItems: 4
+          description: Replacement named row checks. Omit clear_checks when replacing checks.
+          items:
+            $ref: '#/components/schemas/ManagedPostgresRestoreDrillRowCheck'
+        review_digest: {type: string, pattern: '^[0-9a-f]{64}$', description: Required when replacing checks. Use the digest from the matching preview.}
+    PreviewManagedPostgresRestoreDrillScheduleUpdateRequest:
+      description: Proposes replacement checks without changing the active schedule.
+      type: object
+      required: [checks]
+      properties:
+        every_seconds: {type: integer, minimum: 3600, maximum: 2592000, description: Proposed cadence in seconds. Omit to preserve the current cadence.}
+        checks:
+          type: array
+          minItems: 1
+          maxItems: 4
+          items:
+            $ref: '#/components/schemas/ManagedPostgresRestoreDrillRowCheck'
+    ManagedPostgresRestoreDrillCheckChanges:
+      description: Check names and relative order changes, without input key values.
+      type: object
+      required: [added, removed, modified, order_changed]
+      properties:
+        added: {type: array, items: {type: string}}
+        removed: {type: array, items: {type: string}}
+        modified: {type: array, items: {type: string}}
+        order_changed: {type: boolean, description: The relative order of retained checks changed.}
+    ManagedPostgresRestoreDrillScheduleVerification:
+      description: Follow-up commands after changing a schedule with replacement checks.
+      type: object
+      required: [run_now_command_args, strict_check_command_args_template]
+      properties:
+        run_now_command_args: {type: array, items: {type: string}, description: Runs the revision created by the update.}
+        strict_check_command_args_template: {type: array, items: {type: string}, description: Replace the MAX_AGE placeholder with the freshness limit.}
+        pinned_check_command_args_template: {type: array, items: {type: string}, description: Checks the revision created by the update. Replace the MAX_AGE placeholder with the freshness limit.}
+    ManagedPostgresRestoreDrillScheduleUpdatePreview:
+      description: Proposed configuration and exact CLI arguments for applying a partial schedule update.
+      type: object
+      required: [every_seconds, next_due_at, check_names, changes_revision, strict_evidence, apply_command_args]
+      properties:
+        every_seconds: {type: integer, minimum: 3600, maximum: 2592000}
+        next_due_at: {type: string, format: date-time, description: Projected next slot if applied at preview time.}
+        check_names: {type: array, items: {type: string}, description: Names of the row checks that would remain.}
+        changes_revision: {type: boolean}
+        strict_evidence: {type: string, enum: [unchanged, fresh_run_required, checks_required]}
+        apply_command_args: {type: array, items: {type: string}, description: CLI arguments that apply the edit to the revision shown by the schedule.}
+        review_digest: {type: string, pattern: '^[0-9a-f]{64}$', description: Digest of the proposed checks and cadence against the reviewed revision.}
+        check_changes:
+          $ref: '#/components/schemas/ManagedPostgresRestoreDrillCheckChanges'
     SetManagedPostgresRestoreDrillScheduleRequest:
-      description: "The requested restore drill cadence and optional table to check on each copy."
+      description: "The requested restore drill cadence and checks to run on each copy."
       type: object
       required: [every_seconds]
       properties:
@@ -46470,6 +47773,23 @@ components:
         expect_table:
           type: string
           description: Optional unquoted schema.table to verify in the private restore copy.
+        create_only:
+          type: boolean
+          description: Return a conflict if a schedule already exists.
+        checks:
+          type: array
+          maxItems: 4
+          description: Named row checks for each drill. Omit to configure a schedule without row checks.
+          items:
+            $ref: '#/components/schemas/ManagedPostgresRestoreDrillRowCheck'
+    RunManagedPostgresRestoreDrillScheduleRequest:
+      description: Request for one immediate run of the active restore drill schedule.
+      type: object
+      additionalProperties: false
+      required: [request_id]
+      properties:
+        request_id: {type: string, format: uuid, description: Stable request ID for retrying the same start.}
+        schedule_revision: {type: string, format: uuid, description: Active schedule revision required for a new run.}
     ManagedPostgresRestoreDrillSchedule:
       description: "The recurring drill configuration, next slot and latest successful check."
       type: object
@@ -46490,6 +47810,20 @@ components:
           description: Latest passing SQL check for the current source data identity from either a manual or a scheduled drill.
           allOf:
             - $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun'
+        schedule_revision: {type: string, format: uuid, description: Current configuration revision of the enabled schedule.}
+        check_names:
+          type: array
+          maxItems: 4
+          items: {type: string}
+          description: Names of the configured row checks in request order.
+        last_scheduled_attempt:
+          description: Latest attempt for the active revision with row checks and the current source data.
+          allOf:
+            - $ref: '#/components/schemas/ManagedPostgresRestoreDrillRun'
+        update_preview:
+          $ref: '#/components/schemas/ManagedPostgresRestoreDrillScheduleUpdatePreview'
+        update_verification:
+          $ref: '#/components/schemas/ManagedPostgresRestoreDrillScheduleVerification'
     ManagedPostgresRestoreDrillPlan:
       description: Read-only assessment of a possible managed PostgreSQL restore drill.
       type: object
@@ -46501,7 +47835,7 @@ components:
         detail: {type: string, description: Explanation of the plan result.}
         evaluated_at: {type: string, format: date-time}
         restore_readiness: {$ref: '#/components/schemas/ManagedPostgresRestoreReadiness'}
-        point_in_time: {type: string, format: date-time, description: Proposed point inside the reported bounds when confirmed.}
+        point_in_time: {type: string, format: date-time, description: Proposed point inside the reported bounds or the retention policy. An unknown verdict means the point still requires verification.}
         expect_table: {type: string, description: Table check to request when the drill starts.}
         branch_capacity: {$ref: '#/components/schemas/ManagedPostgresRestoreDrillBranchCapacity'}
         copy_ttl_seconds: {type: integer, format: int64, minimum: 1, description: Expiry interval of the drill copy.}
@@ -46510,6 +47844,10 @@ components:
         command_args:
           type: array
           description: CLI argument vector including the executable and a reusable run ID. Present for a ready plan.
+          items: {type: string}
+        verification_command_args:
+          type: array
+          description: Optional CLI argument vector for explicitly testing an unconfirmed restore point within the retention policy. Starting the drill uses a short-lived branch slot and standard branch billing.
           items: {type: string}
     ManagedPostgresRestoreDrillList:
       description: A page of restore drill attempts ordered by creation time and run ID descending.
@@ -47053,6 +48391,7 @@ components:
       required: [app, enabled]
       properties:
         app: {type: string}
+        environment: {type: string, description: The stage environment the settings belong to; absent for production.}
         enabled: {type: boolean}
         subject: {type: string, maxLength: 255, description: JWT subject MCP data tools act as; absent for none.}
         read_only: {type: boolean}
@@ -47532,7 +48871,7 @@ components:
         key: {type: string, minLength: 1, maxLength: 1024}
         version_id: {type: string, format: uuid, description: GET/HEAD only. Exact owned immutable public version UUID. Mutable null and native provider selectors are rejected. Omit for the current object.}
         part_number: {type: integer, minimum: 1, maximum: 10000, description: GET only. One completed part of a multipart object. Use a strong quoted if_match ETag on owned storage or an immutable version_id on an enrolled versioned S3 backend. The whole-object resume_range field cannot be combined with part_number.}
-        if_match: {type: string, minLength: 1, maxLength: 256, description: 'For GET with checksum_mode or part_number, one strong quoted ETag pins the current object. For PUT, mutually exclusive with if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content generation; a concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the signed capability.'}
+        if_match: {type: string, minLength: 1, maxLength: 256, description: 'For GET, one strong quoted ETag pins the current object. Without checksum_mode or part_number, GET returns the stored bytes. For PUT, mutually exclusive with if_none_match. GCS accepts one strong quoted XML ETag or * and binds the observed content generation; a concurrent replacement is rejected even if it has the same ETag. Conditions are fixed in the signed capability.'}
         if_none_match: {type: string, enum: ['*'], description: PUT only. Create only if no live object exists. Mutually exclusive with if_match.}
         expires_in: {type: integer, minimum: 0, maximum: 900, default: 300}
         size_bytes: {type: integer, format: int64, minimum: 0, description: Required for PUT; forbidden for GET.}
@@ -47663,6 +49002,10 @@ components:
           minItems: 1
           maxItems: 50
           items: {$ref: '#/components/schemas/ObjectSyncHeadResult'}
+        http_metadata_supported: {type: boolean, description: The API can return stored HTTP metadata for observed revisions.}
+        user_metadata_supported: {type: boolean, description: The API can return stored user metadata for observed revisions.}
+        encoding_and_language_supported: {type: boolean, description: The API can verify stored Content-Encoding and Content-Language for observed revisions.}
+        tags_supported: {type: boolean, description: The backend can read tags for the selected revision.}
     ObjectSyncHeadResult:
       description: Outcome of inspecting a single planned restore source.
       type: object
@@ -47673,6 +49016,18 @@ components:
         status: {type: string, enum: [observed, missing, unverified]}
         etag: {type: string, description: Strong quoted ETag for an observed revision.}
         size_bytes: {type: integer, format: int64, minimum: 0, description: Object size for an observed revision.}
+        http_metadata: {$ref: '#/components/schemas/ObjectHTTPMetadata'}
+        user_metadata: {type: object, additionalProperties: {type: string}, description: Stored user metadata with lowercase keys. An empty map means the object has no user metadata. Omitted when unavailable.}
+        tags: {type: object, additionalProperties: {type: string}, description: Observed tag set. An empty map confirms no tags. Omitted when tags were not read.}
+    ObjectHTTPMetadata:
+      description: Stored HTTP metadata of the selected revision. Missing fields have no stored value.
+      type: object
+      properties:
+        content_type: {type: string, maxLength: 255}
+        cache_control: {type: string, maxLength: 255}
+        content_disposition: {type: string, maxLength: 255}
+        content_encoding: {type: string, maxLength: 255}
+        content_language: {type: string, maxLength: 255}
     ObjectDownloadPlan:
       description: Verified multipart layout and expiring proofs for the selected object revision.
       type: object
@@ -47854,6 +49209,12 @@ components:
         part_size_bytes: {type: integer, format: int64, minimum: 1, maximum: 5368709120}
         part_count: {type: integer, minimum: 1, maximum: 10000}
         content_type: {type: string, maxLength: 255}
+        cache_control: {type: string, maxLength: 255}
+        content_disposition: {type: string, maxLength: 255}
+        content_encoding: {type: string, maxLength: 255}
+        content_language: {type: string, maxLength: 255}
+        metadata: {type: object, additionalProperties: {type: string}, description: User metadata bound at initiation with lowercase keys.}
+        tags: {type: object, additionalProperties: {type: string}, description: Object tags bound at initiation.}
         resume_fingerprint: {type: string, pattern: '^[0-9a-f]{64}$', description: File fingerprint bound at session creation.}
         checksum_algorithm: {type: string, description: Checksum algorithm bound when the upload was created.}
         checksum_sha256: {type: string, maxLength: 50, description: Provider-verified composite SHA-256 for a completed upload.}
@@ -47884,6 +49245,12 @@ components:
         key: {type: string, minLength: 1, maxLength: 1024}
         size_bytes: {type: integer, format: int64, minimum: 1, maximum: 5497558138880}
         content_type: {type: string, maxLength: 255}
+        cache_control: {type: string, maxLength: 255}
+        content_disposition: {type: string, maxLength: 255}
+        content_encoding: {type: string, maxLength: 255}
+        content_language: {type: string, maxLength: 255}
+        metadata: {type: object, additionalProperties: {type: string}, description: User metadata to store with the completed object. Supply keys without the x-amz-meta- prefix.}
+        tags: {type: object, additionalProperties: {type: string}, description: Object tags to store when the upload completes.}
         resume_fingerprint: {type: string, pattern: '^[0-9a-f]{64}$', description: Optional client file fingerprint. Retries must supply the same fingerprint to reuse an active upload.}
         checksum_algorithm: {type: string, enum: [SHA256], description: Require SHA-256 for every part on a supported bucket.}
         if_match: {type: string, maxLength: 256, description: A single strong quoted ETag. The provider must match it at completion. Mutually exclusive with if_none_match.}
@@ -49350,7 +50717,7 @@ components:
         pending_reason:
           type: string
           description: What still holds the app while purged is false; the grace sweep retries.
-          enum: [environment_clone, exclusive_work, foreign_key, managed_postgres_binding, multipart_write, object_bucket, retained_resources, retry_pending]
+          enum: [environment_clone, exclusive_work, foreign_key, managed_postgres_binding, multipart_write, object_bucket, restore_switch_rehearsal, retained_resources, retry_pending]
     AppScalingSettings:
       description: Stored RAM, CPU, concurrency and instance-floor settings.
       type: object
@@ -49384,6 +50751,7 @@ components:
         cpu_millicores: {type: integer, minimum: 1}
         max_concurrency: {type: integer, minimum: 1}
         min_instances: {type: integer, minimum: 0}
+        expected_current_deployment_id: {type: string, format: uuid, description: Require this deployment to serve all traffic in the selected scope at commit time.}
     AppScalingReceipt:
       description: Original atomic scaling configuration commit; does not establish runtime readiness.
       allOf:
@@ -50673,6 +52041,14 @@ components:
         path: {type: string, maxLength: 2048, description: App-relative GET path.}
         parent_app: {type: string, description: Optional expected parent app slug.}
         deployment_id: {type: string, description: Optional exact deployment UUID. A replacement for the same head returns 409.}
+    FirstGitPreviewList:
+      type: object
+      description: Recent Git preview reviews visible to this account.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/FirstGitPreview'}
     FirstGitPreviewPlanRequest:
       type: object
       description: Provide exactly one GitHub source selector.
@@ -50709,6 +52085,14 @@ components:
         enabled_at: {type: string, format: date-time}
         release: {$ref: '#/components/schemas/GitHubPushRelease'}
         public_proof: {$ref: '#/components/schemas/PromotionServingVerification'}
+    FirstGitWorkloadCandidate:
+      description: One deployable app directory found in a repository, with its inferred framework and start command.
+      type: object
+      required: [source_root, framework]
+      properties:
+        source_root: {type: string}
+        framework: {type: string}
+        start_command: {type: string}
     FirstGitPreviewOperation:
       description: An exact Git preview operation that a developer or assistant can resume.
       type: object
@@ -50716,6 +52100,7 @@ components:
       properties:
         operation_id: {type: string}
         repository_scope: {type: boolean, description: Opt in to automatic private previews for eligible pull requests on the reviewed base branch. Only accepted when enabling previews.}
+        fresh_probe: {type: boolean, description: Request a new GET on preview verify even if a saved proof exists.}
         stage_production: {type: boolean, description: Stage or recover a first production build at zero traffic from this verified repository preview.}
         activate_production: {type: boolean, description: Review or recover first public activation of the verified production stage.}
         activation_review: {type: string, description: Signed review token required on apply after explicit approval of the public release.}
@@ -50727,6 +52112,22 @@ components:
         key: {type: string}
         scope: {type: string, enum: [pr-preview, default]}
         entry_url: {type: string, format: uri}
+        expires_at: {type: string, format: date-time}
+    FirstGitNextAction:
+      description: Use the parent operation_id with the indicated tool and flags. For approved activation also pass activation.review_token as activation_review. Actions confer no permissions.
+      type: object
+      required: [id, label, actor, requires_approval, traffic_effect]
+      properties:
+        id: {type: string}
+        label: {type: string}
+        actor: {type: string}
+        tool: {type: string}
+        arguments:
+          type: object
+          additionalProperties: {type: boolean}
+        requires_approval: {type: boolean}
+        traffic_effect: {type: string}
+        deployment_id: {type: string}
         expires_at: {type: string, format: date-time}
     FirstGitPreview:
       description: The current first Git preview state, with its exact deployment and recorded response evidence.
@@ -50768,6 +52169,9 @@ components:
         verified: {type: boolean}
         automatic_previews: {type: boolean}
         repository_previews: {type: boolean}
+        next_actions:
+          type: array
+          items: {$ref: '#/components/schemas/FirstGitNextAction'}
     FirstGitProductionStage:
       description: The production candidate built from the verified first Git preview.
       type: object
@@ -53521,6 +54925,116 @@ components:
         project_id: {type: string, format: uuid, description: Original project identity; present for named scopes.}
         environment_id: {type: string, format: uuid, description: Original environment identity; present for named scopes.}
         accepted_at: {type: string, format: date-time}
+    PostgresAppRehearsalCheck:
+      description: Freshness and outcome of the latest rehearsal for the app's selected database binding.
+      type: object
+      required: [app, app_id, scope, source_database_id, passed, status, code, detail, next_action, evaluated_at, max_age_seconds]
+      properties:
+        app: {type: string}
+        app_id: {type: string, format: uuid}
+        scope: {type: string}
+        project_id: {type: string, format: uuid}
+        environment_id: {type: string, format: uuid}
+        source_database_id: {type: string, format: uuid}
+        passed: {type: boolean}
+        status: {type: string, enum: [passed, missing, pending, failed, stale, unknown]}
+        code: {type: string}
+        detail: {type: string}
+        next_action: {type: string}
+        evaluated_at: {type: string, format: date-time}
+        max_age_seconds: {type: number, format: double}
+        evidence_run_id: {type: string, format: uuid, description: Qualifying run ID when the check passes.}
+        evidence_age_seconds: {type: number, format: double, description: Age of the latest completed HTTP evidence when known.}
+        latest_attempt:
+          $ref: '#/components/schemas/PostgresAppRehearsal'
+        last_success:
+          $ref: '#/components/schemas/PostgresAppRehearsal'
+    PostgresAppRehearsalProbe:
+      description: Live response check made from the HTTP probe saved by an app recovery rehearsal.
+      type: object
+      required: [run_id, app, app_id, scope, source_database_id, probe_path, expected_body_sha256]
+      properties:
+        run_id: {type: string, format: uuid}
+        app: {type: string}
+        app_id: {type: string, format: uuid}
+        scope: {type: string}
+        project_id: {type: string, format: uuid}
+        environment_id: {type: string, format: uuid}
+        source_database_id: {type: string, format: uuid}
+        probe_path: {type: string}
+        expected_body_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+    PostgresAppRehearsalAppCapacity:
+      description: Used and available app capacity when computing rehearsal admission for the restored copy.
+      type: object
+      required: [limit, used, available]
+      properties:
+        limit: {type: integer, minimum: 0}
+        used: {type: integer, minimum: 0}
+        available: {type: integer, minimum: 0}
+    PostgresAppRehearsalAdmission:
+      description: Readiness verdict for starting a PostgreSQL recovery rehearsal with an isolated app.
+      type: object
+      required: [status, code, detail, next_action, checked_at]
+      properties:
+        status: {type: string, enum: [requires_approval, blocked, unknown]}
+        code: {type: string}
+        detail: {type: string}
+        next_action: {type: string}
+        checked_at: {type: string, format: date-time}
+        app_capacity:
+          $ref: '#/components/schemas/PostgresAppRehearsalAppCapacity'
+        runtime_config_fingerprint:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Fingerprint of the serving deployment's effective runtime configuration. Present when the rehearsal is ready for approval.
+    StartPostgresAppRehearsalRequest:
+      description: Reviewed source scope and HTTP probe for admitting a PostgreSQL app recovery rehearsal.
+      type: object
+      required: [approved, app_id, deployment_id, configuration_hash, source_database_id, source_binding_id, environment_key, point_in_time, probe_path, expected_body_sha256]
+      properties:
+        approved: {type: boolean, enum: [true]}
+        scope: {type: string, description: Named environment selected for the new rehearsal. Omit to use the default binding.}
+        project_id: {type: string, format: uuid, description: Project UUID reviewed before admitting a rehearsal for a named environment.}
+        environment_id: {type: string, format: uuid, description: Environment UUID reviewed before admitting this rehearsal.}
+        app_id: {type: string, format: uuid}
+        deployment_id: {type: string}
+        configuration_hash: {type: string, pattern: '^[0-9a-f]{64}$'}
+        runtime_config_fingerprint:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Runtime configuration fingerprint from the reviewed admission verdict. Required to submit a new rehearsal.
+        source_database_id: {type: string, format: uuid}
+        source_binding_id: {type: string, format: uuid}
+        environment_key: {type: string}
+        point_in_time: {type: string, format: date-time}
+        probe_path: {type: string}
+        expected_body_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+    PostgresAppRehearsal:
+      description: Lifecycle and evidence receipt for an isolated PostgreSQL app recovery rehearsal.
+      type: object
+      required: [id, app, source_database_id, deployment_id, point_in_time, status, phase, cleanup, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        app: {type: string}
+        scope: {type: string, description: Named source environment recorded for the admitted rehearsal.}
+        project_id: {type: string, format: uuid, description: Project UUID recorded on the rehearsal receipt for a named scope.}
+        environment_id: {type: string, format: uuid, description: Environment UUID retained on this rehearsal receipt.}
+        source_status: {type: string, description: 'Current source review for a named scope. Values are current, changed, and unavailable.'}
+        source_code: {type: string, description: Reason the named source was changed or could not be verified.}
+        source_database_id: {type: string, format: uuid}
+        deployment_id: {type: string}
+        point_in_time: {type: string, format: date-time}
+        status: {type: string}
+        phase: {type: string}
+        failure_code: {type: string}
+        failure_phase: {type: string}
+        next_action: {type: string}
+        http_status: {type: integer}
+        body_matched: {type: boolean}
+        cleanup: {type: string, enum: [pending, complete]}
+        created_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        elapsed_ms: {type: integer, format: int64}
     ProductionReplayRequest:
       description: "Select a recorded production request to replay on an exact release."
       type: object
@@ -55495,7 +57009,12 @@ components:
           items:
             $ref: '#/components/schemas/BindingCheckReport'
     DeploymentListResponse:
-      description: "Paginated deployment list with a `next_before` cursor for backward pagination."
+      description: |
+        Pass next_cursor unchanged as before on the same endpoint. Use
+        next_before only for older servers that omit next_cursor. If both
+        are absent, the page is terminal. A full final page can be followed
+        by an empty page. A snapshot pins insertion membership only.
+        Visibility and deployment state are evaluated on each page.
       type: object
       required: [items]
       properties:
@@ -55511,6 +57030,17 @@ components:
           type: string
           format: uuid
           description: The app's deployment in the Production canary graph while it is receiving traffic.
+        next_cursor:
+          type: string
+          maxLength: 256
+          description: Opaque boundary including the last visible deployment's creation time and ID.
+        snapshot:
+          type: string
+          maxLength: 4096
+          description: Opaque insertion snapshot bound to the account, app and filters. Omitted for live history.
+        filters_applied:
+          type: boolean
+          description: True when the app history API applies a status, environment, since or until filter. Omitted for unfiltered and commit-only requests.
     LatestDeploymentsByAppResponse:
       description: "At most one newest deployment for each non-deleted app owned by the authenticated account."
       type: object
@@ -58111,6 +59641,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        agent_session:
+          type: boolean
+          description: Advertise this code workflow in the agent playground.
         run:
           type: string
           description: "Handler name; the entry path is /<run>."
@@ -63417,13 +64950,16 @@ components:
         environment: {type: string}
         kind:
           type: string
-          enum: [deploy]
-          description: deploy is a release staged with no traffic that starts once approved.
+          enum: [deploy, rollback, config, scaling, routing]
+          description: deploy is a release staged with no traffic that starts once approved; rollback is a rollback to an earlier release that applies when the requester repeats it once approved, while the release it replaces still serves; config, scaling and routing are held requests (env/secrets/flags, scale, routes) that apply when the developer repeats them once approved.
         state: {type: string, enum: [pending, approved, rejected, superseded, expired]}
         app: {type: string}
         deployment:
           type: string
           description: The staged release a held deploy starts.
+        rollback_to:
+          type: string
+          description: The earlier release a held rollback restores.
         summary:
           type: object
           additionalProperties: true
@@ -63801,6 +65337,12 @@ components:
         routing_committed_at: {type: string, format: date-time}
         gateways_applied_at: {type: string, format: date-time}
         first_success_at: {type: string, format: date-time}
+    AddProjectAppRequest:
+      description: Names the standalone app to move into the project.
+      type: object
+      required: [app]
+      properties:
+        app: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$', description: Slug of the standalone app.}
     UpdateProjectRequest:
       description: Patch for the customer-managed repository binding and production branch.
       type: object
@@ -69877,6 +71419,141 @@ components:
         name: {type: string, minLength: 1, maxLength: 63, description: "Name of the restored copy; it becomes the app's database."}
         point_in_time: {type: string, format: date-time, description: "A time inside the database's restore range. Writes after it stay only in the source database."}
         scope: {type: string, description: "The environment whose bindings move; empty is the default scope."}
+        expected_plan_hash: {type: string, description: Optional expiring hash returned by a restore switch preview. A stale review returns a conflict.}
+        rehearsal_run_id: {type: string, format: uuid, description: App recovery rehearsal from the reviewed preview. Requires expected_plan_hash.}
+        expected_rehearsal_target: {$ref: '#/components/schemas/DatabaseRestoreSwitchTarget'}
+    DatabaseRestoreSwitchTarget:
+      type: object
+      additionalProperties: false
+      description: Identities from the saved rehearsal-backed review. Requires expected_plan_hash and rehearsal_run_id on the switch request.
+      required: [app_id, deployment_id]
+      properties:
+        app_id: {type: string, format: uuid}
+        deployment_id: {type: string, format: uuid, description: Serving deployment recorded in the rehearsal.}
+        project_id: {type: string, format: uuid, description: Required with environment_id for a named environment.}
+        environment_id: {type: string, format: uuid, description: Required with project_id for a named environment.}
+    PostgresRestoreSwitchCheck:
+      type: object
+      description: Freshness verdict for the latest recorded application verification probe.
+      required: [passed, status, code, detail, next_action, evaluated_at, max_age_seconds]
+      properties:
+        passed: {type: boolean}
+        status: {type: string, enum: [passed, missing, pending, failed, stale, unavailable]}
+        code: {type: string}
+        detail: {type: string}
+        next_action: {type: string}
+        evaluated_at: {type: string, format: date-time}
+        max_age_seconds: {type: number, format: double}
+        evidence_attempt_id: {type: string, format: uuid}
+        evidence_age_seconds: {type: number, format: double}
+        require_current: {type: boolean, description: Included when the request requires a current target.}
+        current_target:
+          type: string
+          enum: [matched, changed, unavailable, not_checked]
+          description: Current target observation. not_checked means the recorded evidence blocked the gate first.
+    PostgresRestoreSwitchStatus:
+      type: object
+      description: Current switch state and its last recorded verification outcomes.
+      required: [app, switch]
+      properties:
+        app: {type: string}
+        switch: {$ref: '#/components/schemas/DatabaseSwitch'}
+        latest_attempt: {$ref: '#/components/schemas/PostgresRestoreSwitchVerification'}
+        last_pass: {$ref: '#/components/schemas/PostgresRestoreSwitchVerification'}
+        check: {$ref: '#/components/schemas/PostgresRestoreSwitchCheck'}
+    PostgresRestoreSwitchVerification:
+      type: object
+      description: The restore switch phase and independent live application verification.
+      required: [switch_id, switch_phase, app, app_id, scope, deployment_id, verification]
+      properties:
+        switch_id: {type: string, format: uuid}
+        switch_phase: {type: string}
+        app: {type: string}
+        app_id: {type: string, format: uuid}
+        scope: {type: string}
+        deployment_id: {type: string, format: uuid}
+        target_database_id: {type: string, format: uuid}
+        rehearsal_run_id: {type: string, format: uuid}
+        attempt_id: {type: string, format: uuid, description: Stable ID of the recorded verification attempt.}
+        attempted_at: {type: string, format: date-time, description: Time the verification attempt started.}
+        verification: {$ref: '#/components/schemas/PostgresRestoreSwitchProbe'}
+    PostgresRestoreSwitchProbe:
+      type: object
+      description: Result of verifying the restored binding and rehearsed HTTP response.
+      required: [status, code, detail]
+      properties:
+        status: {type: string, enum: [passed, failed, pending, stale, unavailable]}
+        code: {type: string, description: Machine-readable reason for the restore switch probe outcome.}
+        detail: {type: string}
+        next_action: {type: string, description: Stable follow-up action when verification cannot pass.}
+        environment_key: {type: string}
+        checked_at: {type: string, format: date-time}
+        http_status: {type: integer}
+        content_check: {type: string, description: Exact response digest comparison result.}
+        target_fingerprint: {type: string, description: Opaque fingerprint of the configuration and restored binding observed by the probe.}
+    DatabaseRestoreSwitchPreview:
+      description: Proposed PostgreSQL restore and app switch based on current metadata. No resources are reserved.
+      type: object
+      required: [app, app_id, scope, source_database, target_name, point_in_time, status, code, detail, bindings, other_app_count, other_scope_binding_count, downtime, post_restore_writes]
+      properties:
+        app: {type: string}
+        app_id: {type: string, format: uuid}
+        scope: {type: string}
+        serving_deployment_id: {type: string, format: uuid}
+        source_database: {$ref: '#/components/schemas/ReleaseDatabaseRef'}
+        target_name: {type: string}
+        point_in_time: {type: string, format: date-time}
+        status: {type: string, enum: [ready, blocked, unknown]}
+        code: {type: string}
+        detail: {type: string}
+        restore_readiness: {$ref: '#/components/schemas/ManagedPostgresRestoreReadiness'}
+        bindings:
+          type: array
+          items: {$ref: '#/components/schemas/DatabaseRestoreSwitchBinding'}
+        other_app_count: {type: integer, minimum: 0, description: Other apps with bindings that stay on the source.}
+        other_app_names:
+          type: array
+          description: Names of other apps the caller can read.
+          items: {type: string}
+        other_scope_binding_count: {type: integer, minimum: 0, description: Bindings of the selected app in other scopes that stay on the source.}
+        downtime: {type: string}
+        post_restore_writes: {type: string}
+        database_capacity: {$ref: '#/components/schemas/DatabaseRestoreSwitchCapacity'}
+        plan_hash: {type: string, description: Review hash to pass back when applying the same switch.}
+        plan_expires_at: {type: string, format: date-time}
+        next_action: {type: string}
+        rehearsal: {$ref: '#/components/schemas/DatabaseRestoreSwitchRehearsal'}
+    DatabaseRestoreSwitchRehearsal:
+      description: Completed app rehearsal evidence attached to a reviewed PostgreSQL restore switch.
+      type: object
+      required: [run_id, status, code, detail]
+      properties:
+        run_id: {type: string, format: uuid}
+        status: {type: string, enum: [matched, blocked]}
+        code: {type: string}
+        detail: {type: string}
+        next_action: {type: string}
+        run_status: {type: string}
+        http_status: {type: integer}
+        body_matched: {type: boolean}
+        cleanup: {type: string, enum: [pending, complete]}
+        finished_at: {type: string, format: date-time}
+    DatabaseRestoreSwitchBinding:
+      description: A database binding reviewed for the release environment that will receive the restored copy.
+      type: object
+      required: [id, environment_key, access, state]
+      properties:
+        id: {type: string, format: uuid}
+        environment_key: {type: string}
+        access: {type: string}
+        state: {type: string}
+    DatabaseRestoreSwitchCapacity:
+      description: Database capacity observation associated with a PostgreSQL restore switch preview.
+      type: object
+      required: [used, limit]
+      properties:
+        used: {type: integer, minimum: 0}
+        limit: {type: integer, minimum: 0}
     DatabaseSwitchDrain:
       description: "A fenced app's instances by outcome: retired with a native receipt, parked (no process; snapshot invalidated), still pending, or blocking the switch."
       type: object
@@ -74574,6 +76251,30 @@ components:
             (jsonb decode failed). Mirrors `ScanResult.error`.
             Empty on the success path — `status` carries the
             closed-set signal there.
+    SandboxJobRevisionSummary:
+      type: object
+      description: Retained execution counts and measurements for a single sandbox job revision.
+      required: [definition, ram_mb, timeout_seconds, docker, jobs, cancelled, successes, retried_jobs, timed_jobs, compute_jobs]
+      properties:
+        definition:
+          type: object
+          required: [name, revision]
+          properties:
+            name: {type: string}
+            revision: {type: integer, minimum: 1}
+        ram_mb: {type: integer}
+        timeout_seconds: {type: integer}
+        docker: {type: boolean}
+        jobs: {type: integer}
+        cancelled: {type: integer}
+        successes: {type: integer}
+        retried_jobs: {type: integer}
+        timed_jobs: {type: integer}
+        compute_jobs: {type: integer}
+        success_rate: {type: number}
+        retry_rate: {type: number}
+        median_command_ms: {type: number}
+        mean_compute_mb_seconds: {type: number}
     Problem:
       type: object
       required: [title, status, code]
@@ -74607,6 +76308,49 @@ components:
         docs_url: "https://gregale.dev/docs/errors/validation_failed"
       properties:
         configuration_preflight: {$ref: '#/components/schemas/SourceConfigurationPreflight'}
+        sandbox_job_definition_gate:
+          type: object
+          description: Evidence for a sandbox_job_promotion_blocked conflict. The active revision remains unchanged.
+          required: [current, baseline, mode, comparison_mode, min_runs, window, comparable_pairs, outcome, reason, checks]
+          properties:
+            current: {$ref: '#/components/schemas/SandboxJobRevisionSummary'}
+            baseline: {$ref: '#/components/schemas/SandboxJobRevisionSummary'}
+            mode: {type: string, enum: [fail]}
+            comparison_mode: {type: string, enum: [strict, matched]}
+            matching:
+              type: object
+              description: In matched mode the baseline summary includes only paired jobs. Any unmatched current job prevents evaluation.
+              required: [pairs]
+              properties:
+                pairs:
+                  type: array
+                  items:
+                    type: object
+                    required: [current_job_id, baseline_job_id]
+                    properties:
+                      current_job_id: {type: string}
+                      baseline_job_id: {type: string}
+                unmatched_current: {type: array, items: {type: string}}
+                excluded_baseline: {type: array, items: {type: string}}
+                cancelled_current: {type: array, items: {type: string}}
+                cancelled_baseline: {type: array, items: {type: string}}
+            min_runs: {type: integer}
+            window: {type: integer}
+            comparable_pairs: {type: integer}
+            outcome: {type: string, enum: [failed, not_evaluated]}
+            reason: {type: string}
+            checks:
+              type: array
+              items:
+                type: object
+                required: [metric, unit, limit, outcome, reason]
+                properties:
+                  metric: {type: string}
+                  unit: {type: string, enum: [percent, percentage_points]}
+                  limit: {type: integer}
+                  observed: {type: number}
+                  outcome: {type: string, enum: [passed, exceeded, not_evaluated]}
+                  reason: {type: string}
         promotion_schema_check: {$ref: '#/components/schemas/ProjectPromotionPostgresSchemaObservation'}
         event_loss_promotion:
           $ref: '#/components/schemas/EventLossPromotionReport'
@@ -74615,6 +76359,10 @@ components:
           type: string
           format: uuid
           description: The running project rollback identified by a project rollback start conflict.
+        workload_candidates:
+          type: array
+          description: Deployable roots found by a first Git deploy plan that needs a source_root. Re-plan with one.
+          items: {$ref: '#/components/schemas/FirstGitWorkloadCandidate'}
         run_budget:
           $ref: '#/components/schemas/RunBudgetRefusal'
         current_sequence: {type: integer, format: int64, minimum: 0, description: 'Observed channel head on realtime_sequence_conflict.'}
@@ -74647,6 +76395,11 @@ components:
           description: "release_frozen: the freezes refusing the release."
         release_approval:
           $ref: '#/components/schemas/ReleaseApprovalStatus'
+        environment_change:
+          $ref: '#/components/schemas/EnvironmentChange'
+        environment_change_path:
+          type: string
+          description: With environment_change_approval_required, the path to poll for the held change's state; repeat the request once it is approved.
         type: {type: string, format: uri-reference, example: "https://gregale.dev/docs/errors/validation_failed"}
         title: {type: string, example: "Validation failed"}
         status: {type: integer, example: 422}
@@ -75867,6 +77620,88 @@ components:
           type: string
           maxLength: 4096
           description: The credential value; sealed at rest and never returned.
+    ConsumerTeamMember:
+      type: object
+      description: One member of a consumer team.
+      required: [id, role, status, monthly_unit_cap, created_at]
+      properties:
+        id: {type: string}
+        role: {type: string, enum: [owner, admin, member]}
+        status: {type: string, enum: [invited, active, removed]}
+        email: {type: string}
+        monthly_unit_cap: {type: integer, format: int64, description: The member's own cap inside the shared pool; 0 is none.}
+        invite_expires_at: {type: string, format: date-time}
+        created_at: {type: string, format: date-time}
+        joined_at: {type: string, format: date-time}
+        removed_at: {type: string, format: date-time}
+    ConsumerTeamResponse:
+      type: object
+      description: A consumer team, its seats, and the caller's own member.
+      required: [members, seats, seats_used, you, your_role]
+      properties:
+        members:
+          type: array
+          items: {$ref: '#/components/schemas/ConsumerTeamMember'}
+        seats: {type: integer, description: Seats the current plan allows.}
+        seats_used: {type: integer, description: Active members plus unexpired invites.}
+        you: {type: string, description: The caller's member ID.}
+        your_role: {type: string, enum: [owner, admin, member]}
+        page_url: {type: string, format: uri, description: A one-hour signed link to the hosted team page; owner and admins only.}
+    InviteConsumerTeamMemberRequest:
+      type: object
+      description: Invites one address to the team.
+      required: [email]
+      properties:
+        email: {type: string, format: email, maxLength: 320}
+        role: {type: string, enum: [admin, member], description: Defaults to member.}
+    InviteConsumerTeamMemberResponse:
+      type: object
+      description: The new invite and its join URL, shown only here.
+      required: [member, join_url, emailed]
+      properties:
+        member: {$ref: '#/components/schemas/ConsumerTeamMember'}
+        join_url: {type: string, format: uri}
+        emailed: {type: boolean, description: "Whether Gregale emailed the invite; true only when consumer email is on for the server and the send succeeded. Otherwise share join_url yourself."}
+    UpdateConsumerTeamMemberRequest:
+      type: object
+      description: Changes a member below owner; omitted fields stay.
+      properties:
+        role: {type: string, enum: [admin, member]}
+        monthly_unit_cap: {type: integer, format: int64, minimum: 0}
+    RemoveConsumerTeamMemberResponse:
+      type: object
+      description: The removed member and how many of their keys were revoked.
+      required: [member, keys_revoked]
+      properties:
+        member: {$ref: '#/components/schemas/ConsumerTeamMember'}
+        keys_revoked: {type: integer}
+    TransferConsumerTeamRequest:
+      type: object
+      description: Hands ownership to an active member.
+      required: [member_id]
+      properties:
+        member_id: {type: string}
+    ConsumerTeamUsageMember:
+      type: object
+      description: One member's share of the team's usage.
+      required: [member_id, role, requests, errors, billable_units]
+      properties:
+        member_id: {type: string}
+        email: {type: string}
+        role: {type: string, enum: [owner, admin, member]}
+        requests: {type: integer, format: int64}
+        errors: {type: integer, format: int64}
+        billable_units: {type: integer, format: int64}
+    ConsumerTeamUsageResponse:
+      type: object
+      description: Per-member usage over whole UTC months.
+      required: [from, to, members]
+      properties:
+        from: {type: string, format: date-time}
+        to: {type: string, format: date-time}
+        members:
+          type: array
+          items: {$ref: '#/components/schemas/ConsumerTeamUsageMember'}
     ConsumerIdentity:
       description: "An OAuth sign-in of an app's MCP server and the consumer it bills to."
       type: object
@@ -75887,6 +77722,18 @@ components:
         identities:
           type: array
           items: {$ref: '#/components/schemas/ConsumerIdentity'}
+    APIConsumerMemberWebhookPayload:
+      type: object
+      description: Data delivered with consumer.member_joined when an invited person joins a consumer's team, and with consumer.member_removed when a joined member is removed. Withdrawn invites send nothing.
+      required: [app_id, consumer_id, external_ref, member_id, email, role, occurred_at]
+      properties:
+        app_id: {type: string, format: uuid}
+        consumer_id: {type: string, format: uuid}
+        external_ref: {type: string}
+        member_id: {type: string, format: uuid}
+        email: {type: string, format: email}
+        role: {type: string, enum: [owner, admin, member]}
+        occurred_at: {type: string, format: date-time}
     PlatformTenantHostnameVerifiedWebhookPayload:
       type: object
       description: DNS ownership verification for a hostname on a surface explicitly linked to this tenant. It does not imply certificate issuance or routing, and never contains the DNS challenge token.
@@ -76799,7 +78646,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"]}
+          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"]}
         retry_policy: {type: string, enum: [default, aggressive, none], default: default}
         delivery_format: {type: string, enum: [json, cloudevents], default: json}
         enabled: {type: boolean, default: true}
@@ -76948,7 +78795,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"]}
+          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"]}
         retry_policy: {type: string, enum: [default, aggressive, none]}
         delivery_format: {type: string, enum: [json, cloudevents]}
         enabled: {type: boolean}

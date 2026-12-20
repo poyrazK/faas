@@ -2,41 +2,68 @@ package mcpmanagement
 
 import (
 	"context"
+	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/safetext"
 )
 
+const listFirstGitPreviewsTool = "gregale_list_first_git_previews"
 const planFirstGitPreviewTool = "gregale_plan_first_git_preview"
 const continueFirstGitPreviewTool = "gregale_continue_first_git_preview"
 const firstGitProductionTrackingTool = "gregale_track_first_git_production"
 
 type firstGitProductionTrackingArgs struct {
-	OperationID  string `json:"operation_id" jsonschema:"Verified activation operation ID"`
-	Apply        bool   `json:"apply,omitempty" jsonschema:"Enable future production pushes after owner approval"`
-	ReviewToken  string `json:"review_token,omitempty" jsonschema:"Tracking review token required with apply"`
-	CommitSHA    string `json:"commit_sha,omitempty" jsonschema:"Full SHA of a tracked push"`
-	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"Pin a deployment from this push"`
+	OperationID  string `json:"operation_id"`
+	Apply        bool   `json:"apply,omitempty"`
+	ReviewToken  string `json:"review_token,omitempty"`
+	CommitSHA    string `json:"commit_sha,omitempty"`
+	DeploymentID string `json:"deployment_id,omitempty"`
 }
 
 type continueFirstGitPreviewArgs struct {
-	ActivateProduction       bool   `json:"activate_production,omitempty" jsonschema:"Review or resume the verified public activation"`
-	ActivationReview         string `json:"activation_review,omitempty" jsonschema:"Use activation.review_token with activate_production and apply after owner approval"`
-	StageProduction          bool   `json:"stage_production,omitempty" jsonschema:"Review or resume a zero-traffic production build"`
-	OperationID              string `json:"operation_id" jsonschema:"Operation ID returned by the first preview plan"`
-	EnableRepositoryPreviews bool   `json:"enable_repository_previews,omitempty" jsonschema:"After separate owner approval, enable private previews for eligible same-repository PRs into the reviewed branch"`
-	EnablePreviews           bool   `json:"enable_previews,omitempty" jsonschema:"Enable this PR's private previews after owner approval and verification"`
-	Apply                    bool   `json:"apply,omitempty" jsonschema:"Apply the reviewed plan after explicit owner approval"`
+	FreshProbe               bool   `json:"fresh_probe,omitempty"`
+	ActivateProduction       bool   `json:"activate_production,omitempty"`
+	ActivationReview         string `json:"activation_review,omitempty"`
+	StageProduction          bool   `json:"stage_production,omitempty"`
+	OperationID              string `json:"operation_id"`
+	EnableRepositoryPreviews bool   `json:"enable_repository_previews,omitempty"`
+	EnablePreviews           bool   `json:"enable_previews,omitempty"`
+	Apply                    bool   `json:"apply,omitempty"`
 }
 
 func registerFirstGitPreview(s *mcp.Server, m *management) {
 	if !m.opts.AllowWrites || m.opts.AllowedApps != nil || m.opts.Org != "" {
 		return
 	}
-	register(s, m, planFirstGitPreviewTool, "Review a private GitHub preview by repository or PR URL. The review pins the commit, configuration and workspace quota.", m.planFirstGitPreview)
-	registerTool(s, m, continueFirstGitPreviewTool, "Resume by operation_id. Retry interrupted submissions with the same ID and apply enabled. Report quota blockers and share owner-only secret_entry links. With no action flags, verify the private release. Review and obtain separate owner approval for automatic PR previews, repository-wide previews, zero-traffic staging, and public activation. Before activating, show the exact deployment, commit, hostname and 100% traffic. Apply with activation.review_token. Resume activation to verify the response before offering production tracking. Verification GETs may wake the app.", false, m.continueFirstGitPreview)
-	registerTool(s, m, firstGitProductionTrackingTool, "Review the repository, branch, tip and activation with the owner. GitHub management permission and explicit approval are required before enabling future production push deploys. Apply with review_token or follow a push by commit SHA.", false, m.firstGitProductionTracking)
+	register(s, m, listFirstGitPreviewsTool, "Find saved reviews by source; ask if ambiguous.", m.listFirstGitPreviews)
+	register(s, m, planFirstGitPreviewTool, "Pin a private preview's commit, config and quota from one connected GitHub PR or repository URL (default branch).", m.planFirstGitPreview)
+	registerTool(s, m, continueFirstGitPreviewTool, "Resume by operation_id; no flags verifies privately (may wake app); retry apply with it. Report quota; secret_entry is owner-only. Apply, previews, 0% stage and activation each need owner approval. Before activation show deployment, commit, host, 100% traffic; activation_review = activation.review_token.", false, m.continueFirstGitPreview)
+	registerTool(s, m, firstGitProductionTrackingTool, "Review the verified activation, repo, branch and tip. Push deploys need GitHub management and owner approval. Apply with review_token or track by full SHA.", false, m.firstGitProductionTracking)
+}
+
+type listFirstGitPreviewsArgs struct {
+	Source string `json:"source,omitempty"`
+}
+
+func (m *management) listFirstGitPreviews(ctx context.Context, args listFirstGitPreviewsArgs) (any, error) {
+	if err := m.defaultAccess(true); err != nil {
+		return nil, err
+	}
+	var source api.FirstGitPreviewPlanRequest
+	if args.Source != "" {
+		var err error
+		source, err = api.FirstGitPreviewSource(args.Source)
+		if err != nil {
+			return nil, invalid("invalid_argument", err.Error())
+		}
+	}
+	list, err := m.client.ListFirstGitPreviews(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return list.ForSource(source), nil
 }
 
 func (m *management) planFirstGitPreview(ctx context.Context, args api.FirstGitPreviewPlanRequest) (any, error) {
@@ -49,6 +76,9 @@ func (m *management) planFirstGitPreview(ctx context.Context, args api.FirstGitP
 func (m *management) continueFirstGitPreview(ctx context.Context, args continueFirstGitPreviewArgs) (any, error) {
 	if err := m.defaultAccess(true); err != nil {
 		return nil, err
+	}
+	if args.FreshProbe && (args.Apply || args.StageProduction || args.ActivateProduction || args.EnablePreviews || args.EnableRepositoryPreviews) {
+		return nil, invalid("invalid_argument", "fresh_probe is for private verification only")
 	}
 	if (args.Apply || args.StageProduction || args.ActivateProduction) && (args.EnablePreviews || args.EnableRepositoryPreviews) || args.EnablePreviews && args.EnableRepositoryPreviews {
 		return nil, invalid("invalid_argument", "select one of apply, enable_previews, or enable_repository_previews")
@@ -71,6 +101,8 @@ func (m *management) continueFirstGitPreview(ctx context.Context, args continueF
 	var out api.FirstGitPreview
 	var err error
 	switch {
+	case args.FreshProbe:
+		out, err = m.client.ProbeFirstGitPreview(ctx, args.OperationID)
 	case args.StageProduction:
 		out, err = m.client.ContinueFirstGitProduction(ctx, args.OperationID)
 	case args.EnableRepositoryPreviews:
@@ -101,4 +133,23 @@ func (m *management) firstGitProductionTracking(ctx context.Context, args firstG
 	return m.client.FirstGitProductionTracking(ctx, api.FirstGitTrackingRequest{
 		OperationID: args.OperationID, ReviewToken: args.ReviewToken, CommitSHA: args.CommitSHA, DeploymentID: args.DeploymentID,
 	})
+}
+
+// firstGitWorkloadCandidates copies the app directories a first Git plan
+// refused to choose between, cleaned like every other diagnostic: they come
+// from repository content.
+func (m *management) firstGitWorkloadCandidates(err error) []api.FirstGitWorkloadCandidate {
+	var apiErr *api.APIError
+	if !errors.As(err, &apiErr) || len(apiErr.Problem.WorkloadCandidates) == 0 {
+		return nil
+	}
+	out := make([]api.FirstGitWorkloadCandidate, 0, len(apiErr.Problem.WorkloadCandidates))
+	for _, c := range apiErr.Problem.WorkloadCandidates {
+		out = append(out, api.FirstGitWorkloadCandidate{
+			SourceRoot:   safetext.Truncate(m.clean(c.SourceRoot), maxDiagnosticBytes),
+			Framework:    safetext.Truncate(m.clean(c.Framework), maxDiagnosticBytes),
+			StartCommand: safetext.Truncate(m.clean(c.StartCommand), maxDiagnosticBytes),
+		})
+	}
+	return out
 }

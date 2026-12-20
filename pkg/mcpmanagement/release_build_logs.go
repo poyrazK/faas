@@ -10,9 +10,9 @@ import (
 const getReleaseBuildLogsTool = "gregale_get_release_build_logs"
 
 type releaseBuildLogsArgs struct {
-	App          string `json:"app" jsonschema:"Production app slug"`
-	DeploymentID string `json:"deployment_id" jsonschema:"Exact production deployment ID from the release snapshot"`
-	BuildID      string `json:"build_id" jsonschema:"Exact build ID from the same release snapshot"`
+	App          string `json:"app"`
+	DeploymentID string `json:"deployment_id"`
+	BuildID      string `json:"build_id"`
 }
 
 type releaseBuildLogs struct {

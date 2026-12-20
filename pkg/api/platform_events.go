@@ -23,6 +23,13 @@ const (
 	EmailEventSource    = "gregale.email"
 	// AIEventSource carries AI gateway events (ADR-20261212122309).
 	AIEventSource = "gregale.ai"
+	// AnalyticsEventSource carries cohort membership changes
+	// (ADR-20261218100941).
+	AnalyticsEventSource = "gregale.analytics"
+
+	AnalyticsEventCohortEntered = "cohort.entered"
+	AnalyticsEventCohortLeft    = "cohort.left"
+	AnalyticsEventCohortChanged = "cohort.changed"
 
 	ProductEventCustomerCreated              = "product.customer.created"
 	ProductEventCustomerPlanChanged          = "product.customer.plan_changed"
@@ -61,13 +68,17 @@ const (
 	DomainEventCertificateFailed = "domain.certificate_failed"
 
 	// Sandbox events (ADR-20261210083328). Account webhooks may name them too.
-	SandboxEventReady             = "sandbox.ready"
-	SandboxEventPaused            = "sandbox.paused"
-	SandboxEventResumed           = "sandbox.resumed"
-	SandboxEventEnded             = "sandbox.ended"
-	SandboxEventJobFinished       = "sandbox.job.finished"
-	SandboxEventActionFinished    = "sandbox.action.finished"
-	SandboxEventRecordingFinished = "sandbox.recording.finished"
+	SandboxEventReady                  = "sandbox.ready"
+	SandboxEventPaused                 = "sandbox.paused"
+	SandboxEventResumed                = "sandbox.resumed"
+	SandboxEventEnded                  = "sandbox.ended"
+	SandboxEventJobFinished            = "sandbox.job.finished"
+	SandboxEventActionFinished         = "sandbox.action.finished"
+	SandboxEventRecordingFinished      = "sandbox.recording.finished"
+	SandboxEventPipelineFinished       = "sandbox.pipeline.finished"
+	SandboxEventPipelineSuperseded     = "sandbox.pipeline.superseded"
+	SandboxEventStageRetryScheduled    = "sandbox.stage.retry_scheduled"
+	SandboxEventPipelineBudgetExceeded = "sandbox.pipeline.budget_exceeded"
 	// Customer email recipient events (ADR-20261209094951 §8), published by
 	// a trigger on internal_mail_events for customer namespaces only.
 	EmailEventDelivered  = "email.delivered"
@@ -92,10 +103,30 @@ func PlatformEventDropsUnreceived(source string) bool {
 	switch source {
 	case ObjectEventSource, DeploymentEventSource, ProductEventSource, IssueEventSource,
 		JobEventSource, BuildEventSource, AppEventSource, AlertEventSource, BudgetEventSource,
-		PostgresEventSource, DomainEventSource, SandboxEventSource, EmailEventSource, AIEventSource:
+		PostgresEventSource, DomainEventSource, SandboxEventSource, EmailEventSource, AIEventSource,
+		AnalyticsEventSource:
 		return true
 	}
 	return false
+}
+
+// CohortMemberEvent is the data of cohort.entered and cohort.left: the
+// customer is a platform tenant (ADR-20261218100941 §1).
+type CohortMemberEvent struct {
+	CohortID string `json:"cohort_id"`
+	Cohort   string `json:"cohort"`
+	TenantID string `json:"tenant_id"`
+}
+
+// CohortChangedEvent is the data of cohort.changed, published when a refresh
+// changes more members than AnalyticsCohortEventsPerRefresh.
+type CohortChangedEvent struct {
+	CohortID  string `json:"cohort_id"`
+	Cohort    string `json:"cohort"`
+	Entered   int    `json:"entered"`
+	Left      int    `json:"left"`
+	Published int    `json:"published"`
+	Truncated bool   `json:"truncated"`
 }
 
 // DeploymentPlatformEvent is the data of a gregale.deployments event.

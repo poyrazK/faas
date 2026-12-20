@@ -12,6 +12,10 @@ export type FirstGitPreviewOperation = {
    */
   repository_scope?: boolean;
   /**
+   * Request a new GET on preview verify even if a saved proof exists.
+   */
+  fresh_probe?: boolean;
+  /**
    * Stage or recover a first production build at zero traffic from this verified repository preview.
    */
   stage_production?: boolean;

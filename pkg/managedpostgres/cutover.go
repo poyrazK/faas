@@ -92,7 +92,10 @@ func (c Cutover) VerificationFresh(now time.Time) bool {
 	return true
 }
 
-type PrepareCutoverRequest struct{ ID, AccountID, AppID, Scope, SourceDatabaseID, TargetDatabaseID string }
+type PrepareCutoverRequest struct {
+	ID, AccountID, AppID, Scope, SourceDatabaseID, TargetDatabaseID string
+	ExpectedSourceHash                                              string
+}
 
 type CutoverStore interface {
 	ReserveCutover(context.Context, PrepareCutoverRequest, time.Time) (Cutover, bool, error)

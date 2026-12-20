@@ -40,11 +40,11 @@ func TestTenantIPv6For(t *testing.T) {
 		{"rehearsal", WakeRequest{AppID: "a", RehearsalRunID: "r"}, false},
 		{"contained environment branch", WakeRequest{AppID: "a", environmentBranch: &environmentBranchContainment{}}, false},
 	} {
-		if got := m.tenantIPv6For(tc.req); got != tc.want {
+		if got := m.tenantIPv6For(t.Context(), tc.req); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	if newTestManager(&fakeRunner{}, &fakeVMM{}).tenantIPv6For(WakeRequest{AppID: "a"}) {
+	if newTestManager(&fakeRunner{}, &fakeVMM{}).tenantIPv6For(t.Context(), WakeRequest{AppID: "a"}) {
 		t.Error("IPv6 without the node switch")
 	}
 }
@@ -237,6 +237,28 @@ func TestServiceCallerIPv6ForSandboxSessions(t *testing.T) {
 	m.live["s-1"] = inst
 	if id, ok := m.ResolveServiceCaller(inst.Lease.HostIP); !ok || !id.IPv6 {
 		t.Fatalf("sandbox session identity: %+v %v", id, ok)
+	}
+}
+
+// adr: 20261213134629 §7 — a session's booted frame reports whether its VM
+// was given IPv6 egress; a revoke takes it back.
+func TestSandboxIPv6(t *testing.T) {
+	m := newTestManager(&fakeRunner{}, &fakeVMM{})
+	if m.SandboxIPv6("s-1") {
+		t.Fatal("an unknown instance has IPv6")
+	}
+	inst := &Instance{Lease: Lease{Instance: "s-1"}, ExecutionOnly: true, SandboxID: "sb"}
+	m.live["s-1"] = inst
+	if m.SandboxIPv6("s-1") {
+		t.Fatal("an IPv4-only session has IPv6")
+	}
+	inst.Net.IPv6 = true
+	if !m.SandboxIPv6("s-1") {
+		t.Fatal("a session given IPv6 reports none")
+	}
+	inst.ipv6Revoked = true
+	if m.SandboxIPv6("s-1") {
+		t.Fatal("a revoked session still has IPv6")
 	}
 }
 

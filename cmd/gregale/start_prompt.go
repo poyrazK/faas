@@ -52,8 +52,13 @@ func (p *startPrompt) choose(ctx context.Context, label string, choices []string
 	for i, choice := range choices {
 		_, _ = fmt.Fprintf(p.writer, "  %d. %s\n", i+1, choice)
 	}
+	// A negative fallback requires a deliberate selection.
+	defaultChoice := ""
+	if fallback >= 0 {
+		defaultChoice = strconv.Itoa(fallback + 1)
+	}
 	for {
-		value, err := p.text(ctx, "Choose", strconv.Itoa(fallback+1))
+		value, err := p.text(ctx, "Choose", defaultChoice)
 		if err != nil {
 			return 0, err
 		}

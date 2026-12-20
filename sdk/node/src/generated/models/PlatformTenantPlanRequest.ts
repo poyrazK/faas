@@ -35,5 +35,17 @@ export type PlatformTenantPlanRequest = {
    * How the plan's ladder prices a tenant's month; volume needs tiers.
    */
   tier_mode?: 'graduated' | 'volume';
+  /**
+   * AI tokens each customer on the plan may use per UTC day in every AI integration of the account. Applies at once to customers on the plan; a customer's own limit on an integration wins. On update, null clears it and a missing key keeps it.
+   */
+  ai_customer_daily_token_limit?: number | null;
+  /**
+   * AI cost in USD millicents each customer on the plan may use per UTC day in every AI integration of the account. Same rules as ai_customer_daily_token_limit.
+   */
+  ai_customer_daily_cost_limit_millicents?: number | null;
+  /**
+   * AI gateway markup the rate card an assignment creates bills (USD request plans only). On update, null clears it and a missing key keeps it.
+   */
+  ai_markup_basis_points?: number | null;
 };
 

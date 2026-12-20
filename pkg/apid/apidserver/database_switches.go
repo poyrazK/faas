@@ -210,6 +210,12 @@ func (s *server) startDatabaseSwitch(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, problem)
 		return
 	}
+	// A rollback that restores databases cannot be held yet: in a protected
+	// environment it needs an owner or admin (ADR-20261205155648).
+	if p := s.rollbackRefusalFor(ctx, app, plan.target, plan.current.ID, "a rollback that restores databases"); p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
 	if split, ok := s.trafficSplitEarlierRelease(ctx, app.ID, plan.target.Scope); ok {
 		api.WriteProblem(w, rollbackDuringTrafficSplitProblem(app.Slug, split))
 		return
@@ -446,6 +452,10 @@ func (s *server) databaseSwitchRoom(ctx context.Context, acct state.Account) *ap
 	case used < int64(limit):
 		return nil
 	}
+	return databaseSwitchQuotaProblem(used, limit)
+}
+
+func databaseSwitchQuotaProblem(used int64, limit int) *api.Problem {
 	return api.NewProblem(http.StatusForbidden, "managed_postgres_quota_exceeded", "Managed PostgreSQL quota exceeded",
 		fmt.Sprintf("A database switch needs room for the restored copy, which becomes the app's database and so cannot use the restore slot; the account has %d of %d databases.", used, limit)).
 		WithLimit(int64(limit), used).

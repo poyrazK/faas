@@ -35,11 +35,12 @@ import (
 const jobID = "00000000-0000-4000-8000-000000000eec"
 
 type sandboxJobFixtureStore struct {
-	mu       sync.Mutex
-	sessions *fakeStore
-	key      string
-	job      agentstore.SandboxJob
-	history  []sandboxJobFixtureEntry
+	mu        sync.Mutex
+	lastDelay time.Duration
+	sessions  *fakeStore
+	key       string
+	job       agentstore.SandboxJob
+	history   []sandboxJobFixtureEntry
 }
 
 type sandboxJobFixtureEntry struct {
@@ -136,13 +137,14 @@ func (s *sandboxJobFixtureStore) RenewSandboxJobLease(_ context.Context, id, tok
 	return nil
 }
 
-func (s *sandboxJobFixtureStore) SaveSandboxJob(_ context.Context, job agentstore.SandboxJob, _ time.Duration, release bool) error {
+func (s *sandboxJobFixtureStore) SaveSandboxJob(_ context.Context, job agentstore.SandboxJob, delay time.Duration, release bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if job.Lease != s.job.Lease || job.CancelRequested != s.job.CancelRequested {
 		return agentstore.ErrSandboxJobLeaseLost
 	}
 	if release {
+		s.lastDelay = delay
 		job.Lease = ""
 	}
 	s.job = job
@@ -211,6 +213,7 @@ func TestSandboxJobReconnectsDownloadsAndRerunsPinnedCommit(t *testing.T) {
 	}
 	const junit = `<testsuite tests="1" failures="1"><testcase name="fixture"><failure>intentional</failure></testcase></testsuite>`
 	request := api.CreateSandboxJobRequest{
+		WorkflowRunID:          uuid.NewString(),
 		SandboxCheckoutRequest: api.SandboxCheckoutRequest{Repository: "octocat/private", Ref: "main"},
 		Command:                []string{"sh", "-c", "mkdir -p test-results/reports && printf '%s\\n' '" + junit + "' > test-results/reports/junit.xml && echo covered > test-results/reports/coverage.txt && echo ran && exit 7"},
 		Artifact:               "test-results",
@@ -319,7 +322,7 @@ func TestSandboxJobReconnectsDownloadsAndRerunsPinnedCommit(t *testing.T) {
 	submission, disconnect := context.WithCancel(t.Context())
 	job, err := client.CreateSandboxJob(submission, "recoverable-run", request)
 	disconnect()
-	if err != nil || job.State != api.SandboxJobQueued {
+	if err != nil || job.State != api.SandboxJobQueued || job.WorkflowRunID != request.WorkflowRunID {
 		t.Fatalf("queued job %+v, %v", job, err)
 	}
 	f.store.sessions[0].State = agentstore.SandboxReady
@@ -390,7 +393,7 @@ func TestSandboxJobReconnectsDownloadsAndRerunsPinnedCommit(t *testing.T) {
 		t.Fatal("rerun accepted the original submission key")
 	}
 	child, err := client.RerunSandboxJob(t.Context(), job.ID, "rerun-at-original")
-	if err != nil || child.ID == job.ID || child.SandboxID == job.SandboxID || child.RerunOf != job.ID {
+	if err != nil || child.ID == job.ID || child.SandboxID == job.SandboxID || child.RerunOf != job.ID || child.WorkflowRunID != "" {
 		t.Fatalf("rerun = %+v, %v", child, err)
 	}
 	retried, err := client.RerunSandboxJob(t.Context(), job.ID, "rerun-at-original")

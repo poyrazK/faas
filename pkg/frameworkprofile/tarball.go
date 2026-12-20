@@ -56,48 +56,81 @@ func AnalyzeTarballAtRoot(archivePath, sourceRoot string) (Profile, error) {
 // DiscoverFastAPIInTarball finds one FastAPI workload using only the
 // shape-validated archive. A monorepo with several candidates must name a root.
 func DiscoverFastAPIInTarball(archivePath string) (string, Profile, error) {
-	logicalRoot, err := tarball.ResolveSourceRoot(archivePath, "")
+	workloads, err := DiscoverWorkloadsInTarball(archivePath, IsFastAPI)
 	if err != nil {
 		return "", Profile{}, err
+	}
+	switch len(workloads) {
+	case 0:
+		return "", Profile{}, errors.New("the repository does not identify a complete FastAPI workload")
+	case 1:
+		return workloads[0].Root, workloads[0].Profile, nil
+	default:
+		return "", Profile{}, errors.New("select a source root because the repository contains multiple FastAPI workloads")
+	}
+}
+
+// Workload is one HTTP server found at Root in a source archive.
+type Workload struct {
+	Root    string
+	Profile Profile
+}
+
+// DiscoverWorkloadsInTarball returns every workload in the shape-validated
+// archive whose framework accept allows and whose start command was inferred
+// rather than guessed (see ConfidentWorkload), sorted by root. A large
+// archive, or one with many candidate roots, must name a root instead.
+func DiscoverWorkloadsInTarball(archivePath string, accept func(framework string) bool) ([]Workload, error) {
+	logicalRoot, err := tarball.ResolveSourceRoot(archivePath, "")
+	if err != nil {
+		return nil, err
 	}
 	files, truncated, err := readProfileFiles(archivePath, logicalRoot)
 	if err != nil {
-		return "", Profile{}, err
+		return nil, err
 	}
 	if truncated {
-		return "", Profile{}, errors.New("specify a source root for this large repository")
+		return nil, errors.New("specify a source root for this large repository")
 	}
 	candidates := map[string]bool{".": true}
 	for name := range files {
+		if vendoredProfilePath(name) {
+			continue
+		}
 		switch path.Base(name) {
-		case "requirements.txt", "pyproject.toml", "Pipfile", "setup.py":
+		case "requirements.txt", "pyproject.toml", "Pipfile", "setup.py", "package.json", "go.mod":
 			candidates[path.Dir(name)] = true
 		}
 	}
 	if len(candidates) > 32 {
-		return "", Profile{}, errors.New("specify a source root for this repository with many workloads")
+		return nil, errors.New("specify a source root for this repository with many workloads")
 	}
-	var root string
-	var found Profile
+	var workloads []Workload
 	for candidate := range candidates {
 		tree, err := fs.Sub(files, candidate)
 		if err != nil {
-			return "", Profile{}, err
+			return nil, err
 		}
 		profile, err := Analyze(tree)
-		if err != nil || profile.Framework != "fastapi" || profile.StartCommand == "" ||
-			slices.ContainsFunc(profile.Warnings, func(w Warning) bool { return w.Code == "entrypoint_guess" }) {
+		if err != nil || !ConfidentWorkload(profile, accept) {
 			continue
 		}
-		if root != "" {
-			return "", Profile{}, errors.New("select a source root because the repository contains multiple FastAPI workloads")
+		workloads = append(workloads, Workload{Root: candidate, Profile: profile})
+	}
+	slices.SortFunc(workloads, func(a, b Workload) int { return strings.Compare(a.Root, b.Root) })
+	return workloads, nil
+}
+
+// vendoredProfilePath skips dependency and VCS trees: a package.json under
+// node_modules is a dependency, not a workload.
+func vendoredProfilePath(name string) bool {
+	for _, part := range strings.Split(name, "/") {
+		switch part {
+		case "node_modules", "vendor", ".git", ".venv", "venv", "site-packages":
+			return true
 		}
-		root, found = candidate, profile
 	}
-	if root == "" {
-		return "", Profile{}, errors.New("the repository does not identify a complete FastAPI workload")
-	}
-	return root, found, nil
+	return false
 }
 
 // readProfileFiles copies regular files below logicalRoot into a bounded

@@ -269,7 +269,7 @@ func mcpCLICommand() cliCommand {
 		}, Flags: []cliFlag{
 			{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
 			{Name: "days", Short: "UTC days to read, 1-90 (default 7)", Value: "N"},
-		}, Examples: []string{"gregale mcp server uptime --app my-mcp", "gregale mcp server uptime --app my-mcp --days 30 --json"}},
+		}, Examples: []string{"gregale mcp server uptime get --app my-mcp", "gregale mcp server uptime get --app my-mcp --days 30 --json"}},
 		{Name: "email", Short: "Turn Gregale's email to a sold server's consumers on or off", Notes: []string{
 			"When on, consumers get one email when a production deploy breaks or removes tools, at most one a day each.",
 			"Only addresses the consumer's OAuth issuer verified are mailed; every email has an unsubscribe link. Webhooks still fire.",
@@ -306,7 +306,7 @@ func mcpCLICommand() cliCommand {
 				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
 			}},
 		}},
-		{Name: "credentials", Short: "Ask each consumer for their own upstream API key, sealed and sent per call", Notes: []string{
+		{Name: "credentials", Short: "Ask each consumer for their own upstream API key, sealed per call", Notes: []string{
 			"A declared credential reaches the app as the Gregale-Credential-<name> request header (or a fetch ticket with --delivery fetch). Neither you nor the gateway can read a value.",
 			"A call missing a required credential is refused before the app wakes, unbilled, with a link where the consumer sets it.",
 			"Consumers run set, unset and status with their consumer key in GREGALE_CONSUMER_KEY; set reads the value from stdin or a prompt.",
@@ -338,6 +338,30 @@ func mcpCLICommand() cliCommand {
 			}},
 			{Name: "status", Short: "Show which credentials you set, and the page link", Flags: []cliFlag{
 				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}},
+		}},
+		{Name: "team", Short: "Share one subscription with your team", Notes: []string{
+			"Members share the plan's usage; the plan sets how many seats a team has. Owner and admins invite, remove and cap members; a member may leave.",
+			"Removing a member revokes their keys at once. list prints a one-hour link to the hosted team page for owner and admins.",
+		}, Subcommands: []cliSub{
+			{Name: "list", Short: "List members and seats", Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "all", Short: "include removed members"},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}},
+			{Name: "invite", Short: "Invite an address; prints the join link", Positionals: []string{"<email>"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "role", Short: "admin or member (default member)", Value: "ROLE", ClosedSet: []string{"admin", "member"}},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}, Examples: []string{"GREGALE_CONSUMER_KEY=ck_... gregale mcp server team invite --app my-mcp ada@example.com --role admin"}},
+			{Name: "remove", Short: "Remove a member or cancel an invite; revokes their keys", Positionals: []string{"<member-id>"}, Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}, {Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"}}},
+			{Name: "role", Short: "Make a member an admin or a member", Positionals: []string{"<member-id>", "<admin|member>"}, Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}, {Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"}}},
+			{Name: "cap", Short: "Cap a member's units per month inside the shared pool (0 for none)", Positionals: []string{"<member-id>", "<units>"}, Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}, {Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"}}},
+			{Name: "transfer", Short: "Make another active member the owner (owner only)", Positionals: []string{"<member-id>"}, Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}, {Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"}}},
+			{Name: "usage", Short: "Show each member's share of the pool", Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "months", Short: "whole UTC months, the current one included (default 1, max 12)", Value: "N"},
 				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
 			}},
 		}},

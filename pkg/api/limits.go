@@ -555,6 +555,12 @@ const CLILoginKeysMax = 5
 // sessions sign in again first.
 const RecentSignInWindow = 15 * time.Minute
 
+// AgentSessionsLivePerApp caps an app's unexpired workflow agent sessions
+// (all workflows together). A session row lives up to 7 days, then 7 more
+// until cleanup, so an uncapped create loop would grow the table without
+// bound. Closed sessions count until they expire.
+const AgentSessionsLivePerApp = 1000
+
 // DashboardSessionIdleTimeout ends a dashboard session after this long
 // without a request, within its 7-day maximum lifetime (ADR 20261110120000).
 // Activity is sessions.last_seen_at, touched at most every 5 minutes.
@@ -794,6 +800,11 @@ const MCPBrowserAuthorizationTTL = time.Hour
 // CLILoginKeyLabel marks the key `gregale login` mints: a sign-in, which a
 // sandbox session never records as its creator (ADR-20261209153953 §1).
 const CLILoginKeyLabel = "cli-login"
+
+// SignInKeyLabel marks the key a password sign-in (`gregale signup`, the
+// JSON login) mints, which the CLI saves as its credential like the key
+// `gregale login` mints.
+const SignInKeyLabel = "signup"
 
 const (
 	MCPLoginKeyLabel  = "mcp-login"
@@ -2371,6 +2382,18 @@ const (
 	ConsumerEmailNoticeToolsMaxBytes = 12 * 1024
 )
 
+// Consumer teams (ADR-20261209184216). A consumer plan allows 1 to
+// ConsumerTeamMembersMax seats (api_consumer_plans.max_members); active and
+// invited members count against them. An invite is valid for
+// ConsumerTeamInviteTTL; a team sends at most ConsumerTeamInvitesPerHour.
+// Member usage rows are kept ConsumerTeamUsageRetention.
+const (
+	ConsumerTeamMembersMax     = 100
+	ConsumerTeamInviteTTL      = 7 * 24 * time.Hour
+	ConsumerTeamInvitesPerHour = 20
+	ConsumerTeamUsageRetention = 400 * 24 * time.Hour
+)
+
 // Call outcomes a consumer usage event reports for the app's status
 // (ADR-20261209184217 §1).
 const (
@@ -3776,6 +3799,10 @@ const (
 	AnalyticsCohortMaxMinCount = 1000
 	// AnalyticsCohortRefreshInterval is how often a cohort is recomputed.
 	AnalyticsCohortRefreshInterval = time.Hour
+	// AnalyticsCohortEventsPerRefresh bounds the per-customer cohort.entered
+	// and cohort.left events one refresh publishes; a refresh that changes
+	// more members adds one cohort.changed summary (ADR-20261218100941 §5).
+	AnalyticsCohortEventsPerRefresh = 1000
 )
 
 // Saved insights (ADR-20261122190000).
@@ -3955,6 +3982,9 @@ const (
 	PlatformFlagsMinRampIntervalSeconds = 300
 	PlatformFlagsMaxRampIntervalSeconds = 7 * 24 * 3600
 )
+
+// MaxOutboundCredentialRequestBytes bounds the entire JSON credential request.
+const MaxOutboundCredentialRequestBytes = 10 << 10
 
 // MaxOutboundRequestsPerDay is the structural upper bound for a
 // customer-configured daily request budget on one integration. Plan ceilings
@@ -4896,6 +4926,8 @@ const (
 	MaxObjectSignedURLTTL                            = 15 * time.Minute
 	MaxObjectURLCapabilitiesPerBucket                = 1024
 	MaxObjectURLRequestBytes                         = 32 << 10
+	MaxObjectControlRequestBytes                     = 16 << 10
+	MaxObjectMultipartMetadataRequestBytes           = 2 << 20
 	ObjectUploadRecoveryBatch                        = 10
 	ObjectUploadPreparationTimeout                   = time.Minute
 	ObjectUploadRecoveryRetry                        = 30 * time.Second
@@ -10391,6 +10423,19 @@ const (
 	// keep waiting for build disk before it fails with the disk-full error
 	// instead of being requeued (H83).
 	BuildDiskCapacityMaxWait = 15 * time.Minute
+	// BuildVMMInterruptionRetryDelay is how long builderd waits, after vmmd
+	// went away under a build (a release restart or a crash), before it
+	// stops any leftover builder VM and returns the build to the queue. It
+	// gives a restarting vmmd time to accept builds again, so the retry does
+	// not fail at spawn.
+	BuildVMMInterruptionRetryDelay = 30 * time.Second
+	// BuildVMMInterruptionMaxWait is how long after vmmd first went away
+	// under a build that build is still returned to the queue when vmmd goes
+	// away again. Time queued before the first interruption does not count.
+	// Past it the build fails as a build infrastructure failure, so a vmmd
+	// that stays down, or a build that keeps taking vmmd down, cannot hold
+	// its deployment in "building".
+	BuildVMMInterruptionMaxWait = 15 * time.Minute
 	// SnapshotPrimeCapacityMaxWait is how long after its snapshot_prepare
 	// stage started a built deployment keeps waiting for a compute node with
 	// room for its first boot. Inside the window a node-budget refusal
@@ -13704,6 +13749,60 @@ var (
 )
 
 const (
+	// Sandbox job steps share one session, command time budget and output cap.
+	SandboxJobStepsMax             = 16
+	SandboxJobPipelineStagesMax    = 16
+	SandboxJobPipelineClaimSeconds = 30
+	// Reservations are stored in signed MB-ms at millisecond precision.
+	SandboxPipelineDailyComputeMaxMBSeconds = (1<<63 - 1) / 1000
+	SandboxPipelineCapacityBaseSeconds      = 3
+	SandboxPipelineCapacityMaxSeconds       = 30
+	SandboxPipelineCapacitySampleSize       = 20
+	SandboxPipelineCapacityMinSamples       = 3
+	SandboxPipelineGrowthPercentMax         = 10000
+	SandboxPipelineDebounceMaxSeconds       = 300
+	SandboxPipelineInfrastructureRetriesMax = 2
+	SandboxPipelineRetryBaseSeconds         = 5
+	SandboxJobMemoryPressurePercent         = 95
+	SandboxJobDiagnosticLogBytes            = 4096
+	SandboxPipelineReuseDefaultTTL          = time.Hour
+	SandboxPipelineReuseMaxTTL              = 24 * time.Hour
+	SandboxJobRecommendationMinRuns         = 5
+	SandboxJobRecommendationMarginPercent   = 25
+	SandboxJobRecommendationTimeoutFloorSec = 10
+	SandboxJobStepNameMaxBytes              = 64
+	SandboxJobArtifactsMax                  = 4
+	SandboxJobStepRetriesMax                = 2
+	SandboxJobGroupMaxBytes                 = 128
+	SandboxJobQueueTimeoutDefaultSec        = 300
+	SandboxJobQueueTimeoutMaxSec            = 3600
+	SandboxJobAssertionsMax                 = 32
+	SandboxJobHistoryWindow                 = 20
+	// Bound the case inventory saved with each job and the public ranking.
+	SandboxJobJUnitCasesMax            = 512
+	SandboxJobQuarantineMax            = 16
+	SandboxJobQuarantineReasonMaxBytes = 256
+	SandboxJobJUnitSummaryMaxBytes     = 64 << 10
+	SandboxJobFlakyTestsMax            = 50
+	SandboxJobFailureGroupsMax         = 50
+	SandboxJobRegressionMinSamples     = 3
+	SandboxJobRegressionPercent        = 20
+	SandboxJobRegressionTimeFloorMS    = 1000
+	SandboxJobRegressionMemoryFloorMB  = 32
+	SandboxJobCachePathsMax            = 4
+	SandboxJobCacheKeyMaxBytes         = 256
+	SandboxJobCacheFileMaxBytes        = 2 << 20
+	SandboxJobCacheArchiveMaxBytes     = 128 << 20
+	SandboxJobCacheEntriesMax          = 32 // Per account, within the existing snapshot byte quota.
+	SandboxJobCacheOperationSec        = 30
+	SandboxJobGroupWaitSec             = 12
+	SandboxJobDefinitionNamesMax       = 128
+	SandboxJobDefinitionRevisionsMax   = 256
+	SandboxJobOutputFileMaxBytes       = 16 << 10
+	SandboxJobOutputFieldsMax          = 64
+	SandboxJobOutputNumberMaxBytes     = 1024
+	SandboxJobOutputReadSec            = 5
+
 	// SandboxJobPatch limits bound two source archives, retained text, and
 	// the result returned to CLI and MCP clients.
 	SandboxJobPatchArchiveMaxBytes     = 64 << 20
@@ -13867,9 +13966,23 @@ const (
 	// AgentWebFetchMaxBytes of one response within AgentWebFetchTimeoutSec,
 	// following at most AgentWebFetchRedirectsMax redirects.
 	AgentCapabilityPolicyToolsMax = 64
-	AgentWebFetchMaxBytes         = 1 << 20
-	AgentWebFetchTimeoutSec       = 20
-	AgentWebFetchRedirectsMax     = 5
+	// Agent web search bounds both the provider request and the content sent to a model.
+	AgentSearchMaxResults          = 10
+	AgentSearchDefaultResults      = 5
+	AgentSearchMaxQueryChars       = 512
+	AgentSearchTavilyMaxQueryChars = 400
+	AgentSearchBraveMaxWords       = 75
+	AgentSearchCleanupMillis       = 500
+	AgentSearchMaxResponseBytes    = 1 << 20
+	AgentSearchMaxSnippetBytes     = 768
+	AgentSearchMaxTitleBytes       = 256
+	AgentSearchMaxURLBytes         = 2048
+	AgentSearchMaxDomains          = 32
+	AgentSearchTimeoutSec          = 10
+	AgentSearchDefaultDailyLimit   = 500
+	AgentWebFetchMaxBytes          = 1 << 20
+	AgentWebFetchTimeoutSec        = 20
+	AgentWebFetchRedirectsMax      = 5
 	// Run approvals (ADR-20261027090016 amendment 2). An approval expires
 	// after AgentRunApprovalTimeoutSec, and never later than the run's
 	// deadline less AgentRunApprovalDeadlineMarginSec. A run holds at most
@@ -18774,6 +18887,10 @@ const (
 	ObjectDeletionLease            = 2 * time.Minute
 	ObjectDeletionOperationTimeout = time.Minute
 	ObjectDeletionRetry            = 30 * time.Second
+	// ObjectDeletionPreparationRetryWindow bounds how long recovery re-runs
+	// a guarded deletion's preparation after a transient head-check error.
+	// Older prepared journals fail as preparation_expired.
+	ObjectDeletionPreparationRetryWindow = 10 * time.Minute
 	// A bucket admits one deletion per key at a time (ADR-547,
 	// ADR-20261025115958). A deletion refused only because other work on its
 	// key, or an inventory scan, is settling waits up to
@@ -23430,6 +23547,55 @@ const (
 // PostgresDatabaseTaskDocsURL documents database tasks and their limits.
 const PostgresDatabaseTaskDocsURL = "https://gregale.dev/docs/postgres"
 
+// SandboxFileRangeMaxBytes caps one workspace range read before base64 encoding.
+const SandboxFileRangeMaxBytes = 64 << 10
+
+// Readiness waits consume a guest connection only while a caller is waiting.
+const (
+	SandboxReadyDefaultTimeoutMillis = 30_000
+	SandboxReadyMaxTimeoutMillis     = 60_000
+	SandboxReadyMaxConcurrent        = 4
+	SandboxDockerMirrorGuestPort     = 15100
+)
+
+// An edit bounds both the original and resulting file, including when
+// one replacement expands many occurrences.
+const (
+	SandboxFileEditMaxBytes     = 1 << 20
+	SandboxFileEditMaxTextBytes = 64 << 10
+	SandboxFileEditMaxMatches   = 1000
+)
+
+// Workspace comparisons must scan the complete selected tree. Retained
+// text and encoded diff pages have separate budgets.
+const (
+	SandboxWorkspaceMaxEntries       = 4096
+	SandboxWorkspaceMaxDepth         = 32
+	SandboxWorkspaceMaxPathBytes     = 1 << 20
+	SandboxWorkspaceMaxScanBytes     = 16 << 20
+	SandboxWorkspaceMaxTextBytes     = 32 << 10
+	SandboxWorkspaceMaxRetainedBytes = 1 << 20
+	SandboxWorkspaceMaxChanges       = 100
+	SandboxWorkspaceMaxResponseBytes = 96 << 10
+	SandboxWorkspaceTimeoutSec       = 5
+)
+
+// Workspace searches use a single guest call and a bounded JSON result.
+const (
+	SandboxFilePathMaxBytes           = 4096
+	SandboxFileSearchMaxQueryBytes    = 128
+	SandboxFileSearchDefaultLimit     = 50
+	SandboxFileSearchMaxResults       = 100
+	SandboxFileSearchMaxDepth         = 16
+	SandboxFileSearchMaxEntries       = 4096
+	SandboxFileSearchMaxFileBytes     = 1 << 20
+	SandboxFileSearchMaxScanBytes     = 8 << 20
+	SandboxFileSearchMaxPreviewBytes  = 256
+	SandboxFileSearchMaxResponseBytes = 96 << 10
+	SandboxFileSearchMaxConcurrent    = 2
+	SandboxFileSearchTimeoutSec       = 5
+)
+
 // Sandbox MCP tool limits are constants so the tools compare them with
 // any integer type.
 const (
@@ -23450,7 +23616,7 @@ const (
 	SandboxMCPBackgroundMaxSec   = 3600
 	SandboxMCPOutputMaxBytes     = 96 << 10
 	SandboxMCPStreamMaxBytes     = 48 << 10
-	SandboxMCPReadMaxBytes       = 64 << 10
+	SandboxMCPReadMaxBytes       = SandboxFileRangeMaxBytes
 	SandboxMCPWriteMaxBytes      = 256 << 10
 	SandboxMCPListEntriesMax     = 500
 	SandboxMCPCodeMaxBytes       = 64 << 10

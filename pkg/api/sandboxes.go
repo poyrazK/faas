@@ -230,6 +230,7 @@ const (
 	// command.
 	CodeSandboxEntryNotFound     = "sandbox_entry_not_found"
 	CodeSandboxPathExists        = "sandbox_path_exists"
+	CodeSandboxFileConflict      = "sandbox_file_conflict"
 	CodeSandboxOutsideWorkspace  = "sandbox_path_outside_workspace"
 	CodeSandboxNotADirectory     = "sandbox_not_a_directory"
 	CodeSandboxIsADirectory      = "sandbox_is_a_directory"
@@ -239,6 +240,9 @@ const (
 	// background commands as it can.
 	CodeSandboxBusy               = "sandbox_busy"
 	CodeSandboxCommandStartFailed = "sandbox_command_start_failed"
+	// CodeSandboxCommandConflict means a retained command already used the
+	// supplied idempotency key for different start parameters.
+	CodeSandboxCommandConflict = "sandbox_command_conflict"
 	// CodeSandboxCommandEnded: input for a background command that has
 	// exited, or whose input was already ended.
 	CodeSandboxCommandEnded = "sandbox_command_ended"
@@ -791,9 +795,12 @@ type SandboxEgress struct {
 	// Revision is the session's network policy revision, which each PATCH
 	// /v1/sandboxes/{id}/network bumps; AppliedRevision is the one its VM
 	// runs (ADR-20261210094342 §6).
-	Revision        int64                 `json:"revision"`
-	AppliedRevision int64                 `json:"applied_revision"`
-	Domains         []SandboxEgressDomain `json:"domains"`
+	Revision        int64 `json:"revision"`
+	AppliedRevision int64 `json:"applied_revision"`
+	// IPv6 says the running VM has IPv6 egress (ADR-20261213134629); false
+	// when it is not running or its node gives it IPv4 only.
+	IPv6    bool                  `json:"ipv6"`
+	Domains []SandboxEgressDomain `json:"domains"`
 }
 
 // SandboxEgressDomain is one entry of a session's domain log. A grant names
@@ -891,6 +898,24 @@ type SandboxStorageHour struct {
 // window and their total in GB-hours (GiB stored for an hour). Storage above
 // free_gb is billed at millicents_per_gib_month once billable is true
 // (ADR-20261122132055 §8 amendment 2).
+// SandboxSDK is GET /v1/sandbox-sdk: the sandbox SDK package files this
+// control plane serves while the packages are on no public registry
+// (ADR-20261027090013 §12, amendment 2026-12-17).
+type SandboxSDK struct {
+	// Version is every package's version, npm form (0.1.0-beta.1); the
+	// wheels carry its PEP 440 form.
+	Version string           `json:"version"`
+	Files   []SandboxSDKFile `json:"files"`
+}
+
+// SandboxSDKFile is one package file: GET /v1/sandbox-sdk/{name}.
+type SandboxSDKFile struct {
+	Name      string `json:"name"`
+	Kind      string `json:"kind"` // npm | python
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256"`
+}
+
 type SandboxStorageUsage struct {
 	From     time.Time            `json:"from"`
 	To       time.Time            `json:"to"`
@@ -1227,7 +1252,7 @@ func IsSandboxDataPath(p string) bool {
 	resource, _, _ := strings.Cut(tail, "/")
 	resource, _, _ = strings.Cut(resource, ":")
 	switch resource {
-	case "exec", "files", "stdin", "env", "code", "workspace", "tcp", "stats":
+	case "exec", "services", "stack", "events", "files", "stdin", "env", "code", "workspace", "tcp", "stats":
 		return true
 	}
 	return false

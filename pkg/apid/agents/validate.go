@@ -58,7 +58,7 @@ func validDescription(d string) *api.Problem {
 }
 
 // versionSpec validates a version against the account's plan.
-func versionSpec(in api.AgentVersionSpec, plan api.Plan) (agentstore.VersionSpec, *api.Problem) {
+func (h *Handler) versionSpec(in api.AgentVersionSpec, plan api.Plan) (agentstore.VersionSpec, *api.Problem) {
 	harness, prob := validHarness(in.Harness)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
@@ -98,7 +98,7 @@ func versionSpec(in api.AgentVersionSpec, plan api.Plan) (agentstore.VersionSpec
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}
-	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan)
+	policy, prob := validCapabilityPolicy(in.CapabilityPolicy, plan, h.WebSearchEnabled)
 	if prob != nil {
 		return agentstore.VersionSpec{}, prob
 	}

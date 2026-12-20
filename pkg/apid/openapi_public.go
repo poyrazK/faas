@@ -21,6 +21,10 @@ import (
 // gatewayd-public's trace ring answers only the operator's observer token
 // (X-Faas-Trace-Auth); customers read traces through /v1/account/traces.
 var publicHiddenPathPrefixes = []string{
+	// The account console uses the full contract. Hosted runs remain internal.
+	"/v1/agent-runs",
+	"/v1/apps/{slug}/workflows/{name}/agent-sessions",
+	"/v1/apps/{slug}/session-agents",
 	// The website collects organic conversions. SDK clients cannot report them.
 	"/v1/analytics/organic",
 	"/v1/apps/{slug}/entities",

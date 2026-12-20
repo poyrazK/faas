@@ -1,0 +1,92 @@
+package state_test
+
+// adr: 20261219113705
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+func TestMemAddAppToProject(t *testing.T) { addAppToProject(t, state.NewMemStore()) }
+
+// addAppToProject moves standalone apps into a project and checks every
+// refusal the store owns (ADR-20261219113705, slice 1).
+func addAppToProject(t *testing.T, store state.Store) {
+	t.Helper()
+	ctx := t.Context()
+	adder, ok := store.(state.ProjectAppAdder)
+	if !ok {
+		t.Fatal("store does not move apps into projects")
+	}
+	owner, err := store.CreateAccountWithPersonalOrg(ctx, state.CreateAccountWithPersonalOrgParams{Email: "add-app@example.com", Plan: api.PlanPro})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acct, org := owner.Account, owner.PersonalOrg
+	project, err := store.CreateProject(ctx, state.Project{AccountID: acct.ID, OrgID: org.ID, Slug: "add-app-shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	standalone := func(slug string, scopes ...string) state.App {
+		t.Helper()
+		app, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, Slug: slug, RAMMB: 256})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, scope := range scopes {
+			if _, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: scope, Kind: state.DeploymentKindImage, ImageDigest: "sha256:" + strings.Repeat("a", 64)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return app
+	}
+	add := func(app state.App) (state.App, error) {
+		return adder.AddAppToProject(ctx, state.ProjectAppAddition{AccountID: acct.ID, OrgID: org.ID, ProjectID: project.ID, AppID: app.ID})
+	}
+
+	web := standalone("add-app-web", "production")
+	moved, err := add(web)
+	if err != nil {
+		t.Fatalf("move a production-only app: %v", err)
+	}
+	if moved.ID != web.ID || moved.Slug != web.Slug || moved.ProjectID != project.ID || moved.WorkloadName != web.Slug {
+		t.Fatalf("moved app = id %s slug %s project %s workload %s", moved.ID, moved.Slug, moved.ProjectID, moved.WorkloadName)
+	}
+	members, err := store.AppsForProject(ctx, acct.ID, project.ID)
+	if err != nil || !slices.ContainsFunc(members, func(a state.App) bool { return a.ID == web.ID }) {
+		t.Fatalf("project members after the move: %v %v", members, err)
+	}
+	if _, err := add(web); !errors.Is(err, state.ErrProjectAppAlreadyInProject) {
+		t.Fatalf("second move = %v, want ErrProjectAppAlreadyInProject", err)
+	}
+
+	scoped := standalone("add-app-scoped", "production", "staging", "qa")
+	var scopedErr *state.ProjectAppScopedError
+	if _, err := add(scoped); !errors.As(err, &scopedErr) || !slices.Equal(scopedErr.Scopes, []string{"qa", "staging"}) {
+		t.Fatalf("move with staging deployments = %v, want ProjectAppScopedError [qa staging]", err)
+	}
+
+	if _, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, ProjectID: project.ID, Slug: "add-app-other", WorkloadName: "add-app-taken", RAMMB: 256}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add(standalone("add-app-taken")); !errors.Is(err, state.ErrProjectWorkloadNameTaken) {
+		t.Fatalf("move onto a taken workload name = %v, want ErrProjectWorkloadNameTaken", err)
+	}
+
+	stranger, err := store.CreateAccountWithPersonalOrg(ctx, state.CreateAccountWithPersonalOrgParams{Email: "add-app-stranger@example.com", Plan: api.PlanPro})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := store.CreateApp(ctx, state.App{AccountID: stranger.Account.ID, OrgID: stranger.PersonalOrg.ID, Slug: "add-app-foreign", RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add(foreign); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("move another owner's app = %v, want ErrNotFound", err)
+	}
+}

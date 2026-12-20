@@ -1,6 +1,9 @@
 package journeys
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +17,10 @@ import (
 // the owner's approval starts it. The owner deploys there directly from the
 // CLI login (amendment 3). The developer is the second account
 // (GREGALE_E2E_OTHER_TOKEN): a change requested with a key the owner minted
-// would be the owner's own, which the owner may not approve. Skips while
+// would be the owner's own, which the owner may not approve. Minting it is an
+// organization route, so that token must be the second account's sign-in key
+// (`gregale login`), not a key it minted (ADR-20261129100000 amendment 1).
+// Skips while
 // protected_environment_approvals is off for the account (the change routes
 // answer 404).
 func TestProtectedEnvironmentApprovals(t *testing.T) {
@@ -108,6 +114,12 @@ func TestProtectedEnvironmentApprovals(t *testing.T) {
 
 	s.step("developer_key", func(t *testing.T) {
 		res := tg.runAs(t, tg.otherToken, time.Minute, "org", "keys", "add", "--org", org, "--label", tg.slug("apr-dev"), "--role", "developer")
+		if res.exit != 0 && strings.Contains(res.problem(), "bound to another application or organization") {
+			// Only a sign-in key acts as the person in a company
+			// organization (ADR-20261129100000 amendment 1).
+			s.blocked = "developer_key"
+			t.Skip("GREGALE_E2E_OTHER_TOKEN must be the second account's sign-in key: run `gregale login --insecure-storage` as that account with a private HOME and use the token file it writes")
+		}
 		if res.exit != 0 {
 			t.Fatalf("developer could not mint an org key (exit %d): %s", res.exit, tg.redact(res.problem()))
 		}
@@ -153,6 +165,42 @@ func TestProtectedEnvironmentApprovals(t *testing.T) {
 		doc := object(t, tg.ok(t, time.Minute, "--org", org, "environment", "change", "get", project, "production", changeID).stdout)
 		if st := str(doc, "state"); st == "pending" || st == "rejected" {
 			t.Fatalf("change after approval = %s", compact(doc))
+		}
+	})
+
+	// Slice 2: the developer's rollback waits too, and approving it runs it.
+	var rollbackID string
+	s.step("developer_rollback_is_held", func(t *testing.T) {
+		eventually(t, "the developer's rollback is held", 5*time.Minute, 10*time.Second, func() (bool, string) {
+			res := tg.runAs(t, key, time.Minute, "rollback", web)
+			if res.exit == 0 || res.problemCode() != "environment_change_approval_required" {
+				return false, fmt.Sprintf("exit %d: %s", res.exit, tg.redact(res.problem()))
+			}
+			var p struct {
+				EnvironmentChange struct{ ID, Kind, State string } `json:"environment_change"`
+			}
+			if json.Unmarshal(bytes.TrimSpace(res.stderr), &p) != nil || p.EnvironmentChange.Kind != "rollback" || p.EnvironmentChange.State != "pending" {
+				return false, tg.redact(tail(string(res.stderr), 1500))
+			}
+			rollbackID = p.EnvironmentChange.ID
+			return rollbackID != "", ""
+		})
+	})
+
+	s.step("developer_repeats_approved_rollback", func(t *testing.T) {
+		out := object(t, tg.ok(t, 3*time.Minute, "--org", org, "environment", "change", "approve", project, "production", rollbackID, "--comment", "journey").stdout)
+		if out["started"] == true {
+			t.Fatalf("approving the rollback ran it; the requester repeats it: %s", compact(out))
+		}
+		if res := tg.runAs(t, key, 3*time.Minute, "rollback", web); res.exit != 0 {
+			t.Fatalf("the developer's approved rollback did not run: %s", tg.redact(res.problem()))
+		}
+		eventually(t, "production serves after the rollback", 3*time.Minute, 3*time.Second, func() (bool, string) {
+			r := get(production + "/")
+			return r.status == 200 && strings.Contains(string(r.body), `"service":"web"`), r.String()
+		})
+		if res := tg.runAs(t, key, time.Minute, "rollback", web); res.exit == 0 {
+			t.Fatal("a second rollback ran without a new approval")
 		}
 	})
 }

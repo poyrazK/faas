@@ -169,6 +169,9 @@ func (m *management) captureScopedReleaseDiff(ctx context.Context, out *scopedIn
 		return result, api.ReleaseDiff{}
 	}
 	result.Status, result.Summary = "available", releaseDiffSummary(diff)
+	// Both latency and 5xx comparisons retain this fact when the full diff is
+	// omitted in compact mode. No configuration names or values are needed.
+	out.Route.VariablesChanged = diff.Config.Known && len(diff.Config.Variables) > 0
 	result.ConfigKnown, result.PackagesKnown, result.PackagesTruncated = diff.Config.Known, diff.Dependencies.Known, diff.Dependencies.Truncated
 	if !diff.Config.Known || !diff.Dependencies.Known || diff.Dependencies.Truncated {
 		result.Status = "partial"

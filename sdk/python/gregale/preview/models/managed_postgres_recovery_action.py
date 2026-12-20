@@ -14,7 +14,7 @@ T = TypeVar("T", bound="ManagedPostgresRecoveryAction")
 
 @_attrs_define
 class ManagedPostgresRecoveryAction:
-    """Read-only CLI follow-up scoped to the database and organization."""
+    """CLI follow-up scoped to the database and organization."""
 
     code: str
     database_id: UUID

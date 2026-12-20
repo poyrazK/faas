@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentproxy"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/netns"
 )
@@ -41,6 +42,13 @@ type AgentEgressConfig struct {
 	// ProxyRenewEvery is how often live registrations are renewed; it must
 	// be well under the proxy's registration TTL.
 	ProxyRenewEvery time.Duration
+	// IPv6 carries agent VMs' IPv6 through the tunnel too
+	// (FAAS_AGENT_EGRESS_IPV6, ADR-20261213134629 amendment 2026-12-18).
+	// Every agent VM's IPv6 is then marked, kept to the tunnel and
+	// source-NATed to its mapped tunnel address; a VM gets IPv6 only while
+	// the node has tenant IPv6 and the agent table has an IPv6 default
+	// route.
+	IPv6 bool
 }
 
 // The agent rules sit ahead of the static-egress exception (100) and the
@@ -72,6 +80,11 @@ type agentEgressState struct {
 	unregister func(netip.Addr)
 	// now is the clock the handshake age is read against; nil is time.Now.
 	now func() time.Time
+	// ipv6Route caches whether the agent table had an IPv6 default route
+	// when last read, and when.
+	ipv6Mu        sync.Mutex
+	ipv6Route     bool
+	ipv6RouteSeen time.Time
 }
 
 func (s *agentEgressState) clock() time.Time {
@@ -143,14 +156,13 @@ func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, l
 	if err := m.agentEgressHandshakeFresh(ctx, cfg); err != nil {
 		return nil, fmt.Errorf("%w: %w", errAgentEgressUnavailable, err)
 	}
-	if err := m.ensureAgentEgressRouting(ctx, policy.BridgeName, cfg.Table); err != nil {
+	if err := m.ensureAgentEgressRouting(ctx, policy.BridgeName, cfg.Table, cfg.IPv6); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
 	addr, ok := m.agentEgress.allocateLocked(req.Instance)
 	if ok {
-		m.agentEgress.starting[req.Instance] = netns.AgentEgressRule{PerVMHostIP: lease.HostIP, AgentIP: addr,
-			AccountID: req.AccountID, SandboxID: req.sandboxID}
+		m.agentEgress.starting[req.Instance] = agentEgressRule(cfg, lease.HostIP, addr, req.AccountID, req.sandboxID)
 	}
 	m.mu.Unlock()
 	if !ok {
@@ -202,8 +214,7 @@ func (m *Manager) agentEgressRulesLocked() []netns.AgentEgressRule {
 	var rules []netns.AgentEgressRule
 	for _, inst := range m.live {
 		if inst.agentEgressIP.IsValid() && inst.Lease.HostIP.Is4() {
-			rules = append(rules, netns.AgentEgressRule{PerVMHostIP: inst.Lease.HostIP, AgentIP: inst.agentEgressIP,
-				AccountID: inst.AccountID, SandboxID: inst.SandboxID})
+			rules = append(rules, agentEgressRule(m.agentEgress.cfg, inst.Lease.HostIP, inst.agentEgressIP, inst.AccountID, inst.SandboxID))
 		}
 	}
 	for id, r := range m.agentEgress.starting {
@@ -213,6 +224,66 @@ func (m *Manager) agentEgressRulesLocked() []netns.AgentEgressRule {
 	}
 	slices.SortFunc(rules, func(a, b netns.AgentEgressRule) int { return a.PerVMHostIP.Compare(b.PerVMHostIP) })
 	return rules
+}
+
+// agentEgressRule is one agent VM's host rule. With the tunnel's IPv6 on it
+// carries the VM's per-VM IPv6 host address and its mapped tunnel address
+// whether or not this VM got IPv6, so IPv6 from that address can only ever
+// take the tunnel (ADR-20261213134629 amendment 2026-12-18, G2).
+func agentEgressRule(cfg *AgentEgressConfig, hostIP, agentIP netip.Addr, accountID, sandboxID string) netns.AgentEgressRule {
+	r := netns.AgentEgressRule{PerVMHostIP: hostIP, AgentIP: agentIP, AccountID: accountID, SandboxID: sandboxID}
+	if cfg != nil && cfg.IPv6 {
+		r.PerVMHostIP6 = netns.TenantIPv6Addr(hostIP)
+		r.AgentIP6 = agentproxy.MapIPv4(agentproxy.TunnelIPv6Prefix, agentIP)
+	}
+	return r
+}
+
+// agentEgressIPv6RouteRecheck is how long the agent table's IPv6 route is
+// trusted before a wake reads it again.
+const agentEgressIPv6RouteRecheck = 10 * time.Second
+
+// agentEgressIPv6Ready is whether a session leaving through the agent
+// tunnel gets IPv6 now: the tunnel carries it and the agent table holds an
+// IPv6 default route (the agent_egress_client role's PostUp). Without the
+// route a session keeps IPv4, and its IPv6 hits the unreachable rule.
+func (m *Manager) agentEgressIPv6Ready(ctx context.Context) bool {
+	cfg := m.agentEgress.cfg
+	if cfg == nil || !cfg.IPv6 || m.captureRunner == nil {
+		return false
+	}
+	s := &m.agentEgress
+	s.ipv6Mu.Lock()
+	defer s.ipv6Mu.Unlock()
+	now := s.clock()
+	if !s.ipv6RouteSeen.IsZero() && now.Sub(s.ipv6RouteSeen) < agentEgressIPv6RouteRecheck {
+		return s.ipv6Route
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	raw, err := m.captureRunner.RunCapture(ctx, []string{"ip", "-6", "route", "show", "table", strconv.Itoa(cfg.Table)})
+	ok := err == nil && hasDefaultRouteVia(string(raw), cfg.Iface)
+	if !ok && (s.ipv6RouteSeen.IsZero() || s.ipv6Route) {
+		m.log.Warn("fcvm: agent table has no IPv6 default route; sessions through the agent gateway get IPv4 only",
+			"event", "agent_egress_ipv6_unavailable", "table", cfg.Table, "err", err)
+	}
+	s.ipv6Route, s.ipv6RouteSeen = ok, now
+	return ok
+}
+
+// hasDefaultRouteVia reports whether `ip route show table N` output holds a
+// default route out iface.
+func hasDefaultRouteVia(out, iface string) bool {
+	for line := range strings.SplitSeq(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 3 && fields[0] == "default" && slices.Contains(fields, "dev") {
+			i := slices.Index(fields, "dev")
+			if i+1 < len(fields) && fields[i+1] == iface {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // allocateLocked gives instance the lowest free address of the slice: not
@@ -303,11 +374,24 @@ func latestHandshake(out string) (time.Time, error) {
 // ensureAgentEgressRouting installs the two policy rules for marked traffic:
 // look up the agent table, and if it has no route, drop rather than fall
 // through to the tenant tunnel or the main table.
-func (m *Manager) ensureAgentEgressRouting(ctx context.Context, bridge string, table int) error {
+func (m *Manager) ensureAgentEgressRouting(ctx context.Context, bridge string, table int, ipv6 bool) error {
 	if m.captureRunner == nil {
 		return errors.New("agent egress routing requires a host rule probe")
 	}
-	raw, err := m.captureRunner.RunCapture(ctx, []string{"ip", "-4", "rule", "show"})
+	if err := m.ensureAgentEgressRoutingFamily(ctx, "-4", bridge, table); err != nil {
+		return err
+	}
+	if ipv6 {
+		// The tunnel's IPv6 takes the same two rules (ADR-20261213134629
+		// amendment 2026-12-18, G2).
+		return m.ensureAgentEgressRoutingFamily(ctx, "-6", bridge, table)
+	}
+	return nil
+}
+
+// ensureAgentEgressRoutingFamily installs the two rules in one family.
+func (m *Manager) ensureAgentEgressRoutingFamily(ctx context.Context, family, bridge string, table int) error {
+	raw, err := m.captureRunner.RunCapture(ctx, []string{"ip", family, "rule", "show"})
 	if err != nil {
 		return fmt.Errorf("inspect agent egress routing: %w", err)
 	}
@@ -333,13 +417,13 @@ func (m *Manager) ensureAgentEgressRouting(ctx context.Context, bridge string, t
 		}
 	}
 	if !have["lookup"] {
-		if err := m.run.Run(ctx, []string{"ip", "-4", "rule", "add", "priority", agentEgressLookupPriority,
+		if err := m.run.Run(ctx, []string{"ip", family, "rule", "add", "priority", agentEgressLookupPriority,
 			"iif", bridge, "fwmark", mark, "lookup", strconv.Itoa(table)}); err != nil {
 			return fmt.Errorf("install agent egress routing: %w", err)
 		}
 	}
 	if !have["unreachable"] {
-		if err := m.run.Run(ctx, []string{"ip", "-4", "rule", "add", "priority", agentEgressUnreachablePriority,
+		if err := m.run.Run(ctx, []string{"ip", family, "rule", "add", "priority", agentEgressUnreachablePriority,
 			"iif", bridge, "fwmark", mark, "unreachable"}); err != nil {
 			return fmt.Errorf("install agent egress fail-closed rule: %w", err)
 		}

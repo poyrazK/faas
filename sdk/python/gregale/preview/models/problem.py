@@ -12,10 +12,13 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.agent_approval_pending_info import AgentApprovalPendingInfo
     from ..models.binding_check_report import BindingCheckReport
+    from ..models.environment_change import EnvironmentChange
     from ..models.event_loss_promotion_report import EventLossPromotionReport
     from ..models.field_error import FieldError
+    from ..models.first_git_workload_candidate import FirstGitWorkloadCandidate
     from ..models.log_excerpt import LogExcerpt
     from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+    from ..models.problem_sandbox_job_definition_gate import ProblemSandboxJobDefinitionGate
     from ..models.project_promotion_backup_gate import ProjectPromotionBackupGate
     from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
     from ..models.release_approval_status import ReleaseApprovalStatus
@@ -66,12 +69,16 @@ class Problem:
     """Metadata-only configuration checks for the exact production source and app."""
     promotion_backup_gate: ProjectPromotionBackupGate | Unset = UNSET
     """Refused promotion admission with optional authorized database details."""
+    sandbox_job_definition_gate: ProblemSandboxJobDefinitionGate | Unset = UNSET
+    """Evidence for a sandbox_job_promotion_blocked conflict. The active revision remains unchanged."""
     promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset = UNSET
     """PostgreSQL schema verdict and observation time for one promotion check."""
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
     """Retained-event evidence and the gate decision for a production promotion."""
     active_operation_id: UUID | Unset = UNSET
     """The running project rollback identified by a project rollback start conflict."""
+    workload_candidates: list[FirstGitWorkloadCandidate] | Unset = UNSET
+    """Deployable roots found by a first Git deploy plan that needs a source_root. Re-plan with one."""
     run_budget: RunBudgetRefusal | Unset = UNSET
     """Budget limit that prevented admission and the current usage against it."""
     current_sequence: int | Unset = UNSET
@@ -103,6 +110,11 @@ class Problem:
     """release_frozen: the freezes refusing the release."""
     release_approval: ReleaseApprovalStatus | Unset = UNSET
     """A release's approval state."""
+    environment_change: EnvironmentChange | Unset = UNSET
+    """A change held in a protected project environment until an owner or admin of the organization decides it."""
+    environment_change_path: str | Unset = UNSET
+    """With environment_change_approval_required, the path to poll for the held change's state; repeat the request
+    once it is approved."""
     type_: str | Unset = UNSET
     instance: str | Unset = UNSET
     """URI reference identifying this problem occurrence when supplied by the caller."""
@@ -237,6 +249,10 @@ class Problem:
         if not isinstance(self.promotion_backup_gate, Unset):
             promotion_backup_gate = self.promotion_backup_gate.to_dict()
 
+        sandbox_job_definition_gate: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.sandbox_job_definition_gate, Unset):
+            sandbox_job_definition_gate = self.sandbox_job_definition_gate.to_dict()
+
         promotion_schema_check: dict[str, Any] | Unset = UNSET
         if not isinstance(self.promotion_schema_check, Unset):
             promotion_schema_check = self.promotion_schema_check.to_dict()
@@ -248,6 +264,13 @@ class Problem:
         active_operation_id: str | Unset = UNSET
         if not isinstance(self.active_operation_id, Unset):
             active_operation_id = str(self.active_operation_id)
+
+        workload_candidates: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.workload_candidates, Unset):
+            workload_candidates = []
+            for workload_candidates_item_data in self.workload_candidates:
+                workload_candidates_item = workload_candidates_item_data.to_dict()
+                workload_candidates.append(workload_candidates_item)
 
         run_budget: dict[str, Any] | Unset = UNSET
         if not isinstance(self.run_budget, Unset):
@@ -307,6 +330,12 @@ class Problem:
         release_approval: dict[str, Any] | Unset = UNSET
         if not isinstance(self.release_approval, Unset):
             release_approval = self.release_approval.to_dict()
+
+        environment_change: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.environment_change, Unset):
+            environment_change = self.environment_change.to_dict()
+
+        environment_change_path = self.environment_change_path
 
         type_ = self.type_
 
@@ -413,12 +442,16 @@ class Problem:
             field_dict["configuration_preflight"] = configuration_preflight
         if promotion_backup_gate is not UNSET:
             field_dict["promotion_backup_gate"] = promotion_backup_gate
+        if sandbox_job_definition_gate is not UNSET:
+            field_dict["sandbox_job_definition_gate"] = sandbox_job_definition_gate
         if promotion_schema_check is not UNSET:
             field_dict["promotion_schema_check"] = promotion_schema_check
         if event_loss_promotion is not UNSET:
             field_dict["event_loss_promotion"] = event_loss_promotion
         if active_operation_id is not UNSET:
             field_dict["active_operation_id"] = active_operation_id
+        if workload_candidates is not UNSET:
+            field_dict["workload_candidates"] = workload_candidates
         if run_budget is not UNSET:
             field_dict["run_budget"] = run_budget
         if current_sequence is not UNSET:
@@ -455,6 +488,10 @@ class Problem:
             field_dict["freezes"] = freezes
         if release_approval is not UNSET:
             field_dict["release_approval"] = release_approval
+        if environment_change is not UNSET:
+            field_dict["environment_change"] = environment_change
+        if environment_change_path is not UNSET:
+            field_dict["environment_change_path"] = environment_change_path
         if type_ is not UNSET:
             field_dict["type"] = type_
         if instance is not UNSET:
@@ -516,10 +553,13 @@ class Problem:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.agent_approval_pending_info import AgentApprovalPendingInfo
         from ..models.binding_check_report import BindingCheckReport
+        from ..models.environment_change import EnvironmentChange
         from ..models.event_loss_promotion_report import EventLossPromotionReport
         from ..models.field_error import FieldError
+        from ..models.first_git_workload_candidate import FirstGitWorkloadCandidate
         from ..models.log_excerpt import LogExcerpt
         from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+        from ..models.problem_sandbox_job_definition_gate import ProblemSandboxJobDefinitionGate
         from ..models.project_promotion_backup_gate import ProjectPromotionBackupGate
         from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
         from ..models.release_approval_status import ReleaseApprovalStatus
@@ -551,6 +591,13 @@ class Problem:
         else:
             promotion_backup_gate = ProjectPromotionBackupGate.from_dict(_promotion_backup_gate)
 
+        _sandbox_job_definition_gate = d.pop("sandbox_job_definition_gate", UNSET)
+        sandbox_job_definition_gate: ProblemSandboxJobDefinitionGate | Unset
+        if isinstance(_sandbox_job_definition_gate, Unset):
+            sandbox_job_definition_gate = UNSET
+        else:
+            sandbox_job_definition_gate = ProblemSandboxJobDefinitionGate.from_dict(_sandbox_job_definition_gate)
+
         _promotion_schema_check = d.pop("promotion_schema_check", UNSET)
         promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset
         if isinstance(_promotion_schema_check, Unset):
@@ -571,6 +618,15 @@ class Problem:
             active_operation_id = UNSET
         else:
             active_operation_id = UUID(_active_operation_id)
+
+        _workload_candidates = d.pop("workload_candidates", UNSET)
+        workload_candidates: list[FirstGitWorkloadCandidate] | Unset = UNSET
+        if _workload_candidates is not UNSET:
+            workload_candidates = []
+            for workload_candidates_item_data in _workload_candidates:
+                workload_candidates_item = FirstGitWorkloadCandidate.from_dict(workload_candidates_item_data)
+
+                workload_candidates.append(workload_candidates_item)
 
         _run_budget = d.pop("run_budget", UNSET)
         run_budget: RunBudgetRefusal | Unset
@@ -648,6 +704,15 @@ class Problem:
             release_approval = UNSET
         else:
             release_approval = ReleaseApprovalStatus.from_dict(_release_approval)
+
+        _environment_change = d.pop("environment_change", UNSET)
+        environment_change: EnvironmentChange | Unset
+        if isinstance(_environment_change, Unset):
+            environment_change = UNSET
+        else:
+            environment_change = EnvironmentChange.from_dict(_environment_change)
+
+        environment_change_path = d.pop("environment_change_path", UNSET)
 
         type_ = d.pop("type", UNSET)
 
@@ -765,9 +830,11 @@ class Problem:
             code=code,
             configuration_preflight=configuration_preflight,
             promotion_backup_gate=promotion_backup_gate,
+            sandbox_job_definition_gate=sandbox_job_definition_gate,
             promotion_schema_check=promotion_schema_check,
             event_loss_promotion=event_loss_promotion,
             active_operation_id=active_operation_id,
+            workload_candidates=workload_candidates,
             run_budget=run_budget,
             current_sequence=current_sequence,
             agent_approval=agent_approval,
@@ -786,6 +853,8 @@ class Problem:
             restore_plan_hash=restore_plan_hash,
             freezes=freezes,
             release_approval=release_approval,
+            environment_change=environment_change,
+            environment_change_path=environment_change_path,
             type_=type_,
             instance=instance,
             detail=detail,

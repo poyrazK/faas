@@ -91,6 +91,8 @@ func AsProblem(err error) *Problem {
 // §Conventions, UX spec §7). Every limit error carries the limit, the observed
 // value, and a docs URL so the surface never has to invent copy.
 type Problem struct {
+	SandboxJobDefinitionGate *SandboxJobDefinitionGateResult `json:"sandbox_job_definition_gate,omitempty"`
+
 	ConfigurationPreflight *SourceConfigurationPreflight              `json:"configuration_preflight,omitempty"`
 	EventLossPromotion     *EventLossPromotionReport                  `json:"event_loss_promotion,omitempty"`
 	RunBudget              *RunBudgetRefusal                          `json:"run_budget,omitempty"`
@@ -112,11 +114,19 @@ type Problem struct {
 	CrossedReleases []RollbackCrossedRelease `json:"crossed_releases,omitempty"`
 	RestorePoints   []ReleaseRestorePoint    `json:"restore_points,omitempty"`
 	RestorePlanHash string                   `json:"restore_plan_hash,omitempty"`
+	// WorkloadCandidates lists the deployable roots when a first Git deploy
+	// plan finds several and needs a source_root (ADR-20261218222848).
+	WorkloadCandidates []FirstGitWorkloadCandidate `json:"workload_candidates,omitempty"`
 	// ActiveOperationID identifies the running project rollback behind a conflict.
 	ActiveOperationID string `json:"active_operation_id,omitempty"`
 	// AgentApproval is the request behind approval_required: the link a
 	// person opens to approve it (ADR-20261104140058).
 	AgentApproval *AgentApprovalPendingInfo `json:"agent_approval,omitempty"`
+	// EnvironmentChange is the held change behind
+	// environment_change_approval_required, and EnvironmentChangePath the
+	// path its status is read from (ADR-20261205155648 amendment 6).
+	EnvironmentChange     *EnvironmentChange `json:"environment_change,omitempty"`
+	EnvironmentChangePath string             `json:"environment_change_path,omitempty"`
 	// Freezes lists the active freezes behind release_frozen
 	// (ADR-20261019071733).
 	Freezes []ReleaseFreeze `json:"freezes,omitempty"`
