@@ -559,7 +559,9 @@ fs.writeFileSync(resultPath, encoded, { encoding: "utf8", mode: 0o600 });
 // interpreter; prod 2026-12-20). Three things keep that invisible to a Run:
 // a deferred import resolves against the interpreter's own path with the
 // Run's modules set aside (_stdlib), so a bundle file named like a standard
-// module cannot replace it or anything it imports; urllib.error, urllib.parse and urllib.request stay reachable as
+// module cannot replace it or anything it imports, and a standard module
+// loaded that way keeps its name in sys.modules because asyncio imports from
+// its own package again while it runs; urllib.error, urllib.parse and urllib.request stay reachable as
 // attributes after a bare "import urllib", as when the wrapper imported them
 // up front; and the awaitable test is inspect.isawaitable written out.
 const pythonWrapper = `
@@ -574,7 +576,7 @@ def _stdlib(name):
     try: return importlib.import_module(name)
     finally:
         sys.path[:] = saved
-        sys.modules.update(held)
+        for key, module in held.items(): sys.modules.setdefault(key, module)
 def _urllib_submodule(name):
     if name in ("error", "parse", "request"): return _stdlib("urllib." + name)
     raise AttributeError("module 'urllib' has no attribute '" + name + "'")
