@@ -428,3 +428,121 @@ GROUP BY res.root_version;
 
 -- name: RollBackCanary :execrows
 UPDATE agent_context_canaries SET state = 'rolled_back', reason = @reason, decided_at = now() WHERE id = @id AND state = 'active';
+
+-- ADR-20261027090019 §1–2: agent contexts.
+
+-- name: CountContexts :one
+SELECT count(*)::int FROM agent_contexts WHERE account_id = @account_id AND deleted_at IS NULL;
+
+-- name: InsertContext :one
+INSERT INTO agent_contexts (account_id, name, description, sources, permissions, refresh)
+VALUES (@account_id, @name, @description, @sources, @permissions, @refresh)
+RETURNING *;
+
+-- name: GetContext :one
+SELECT * FROM agent_contexts WHERE account_id = @account_id AND name = @name AND deleted_at IS NULL;
+
+-- name: GetContextByID :one
+SELECT * FROM agent_contexts WHERE id = @id AND deleted_at IS NULL;
+
+-- name: ListContexts :many
+SELECT * FROM agent_contexts WHERE account_id = @account_id AND deleted_at IS NULL ORDER BY name;
+
+-- name: UpdateContext :one
+UPDATE agent_contexts SET description = @description, sources = @sources, permissions = @permissions,
+  refresh = @refresh, updated_at = now()
+WHERE id = @id AND deleted_at IS NULL
+RETURNING *;
+
+-- name: DeleteContext :execrows
+-- A deleted context frees its name at once; its versions stay until
+-- retention (rollout step 8) removes their images.
+UPDATE agent_contexts SET deleted_at = now(), updated_at = now() WHERE id = @id AND deleted_at IS NULL;
+
+-- name: CancelOpenBuilds :exec
+UPDATE agent_context_builds SET state = 'failed', error_code = 'agent_context_deleted', error = 'the context was deleted',
+  lease_until = NULL, finished_at = now()
+WHERE context_id = @context_id AND state IN ('pending', 'resolving');
+
+-- name: InsertBuild :one
+-- At most one open build per context: a request while one is open returns
+-- no row and the caller reads the open one.
+INSERT INTO agent_context_builds (context_id, account_id, reason)
+VALUES (@context_id, @account_id, @reason)
+ON CONFLICT (context_id) WHERE state IN ('pending', 'resolving') DO NOTHING
+RETURNING *;
+
+-- name: OpenBuild :one
+SELECT * FROM agent_context_builds WHERE context_id = @context_id AND state IN ('pending', 'resolving');
+
+-- name: LatestBuild :one
+SELECT * FROM agent_context_builds WHERE context_id = @context_id ORDER BY requested_at DESC, id LIMIT 1;
+
+-- name: ListBuilds :many
+SELECT * FROM agent_context_builds WHERE context_id = @context_id ORDER BY requested_at DESC, id LIMIT @lim;
+
+-- name: ListContextVersions :many
+SELECT * FROM agent_context_versions WHERE context_id = @context_id ORDER BY version DESC;
+
+-- name: LatestContextVersion :one
+SELECT * FROM agent_context_versions WHERE context_id = @context_id ORDER BY version DESC LIMIT 1;
+
+-- name: ContextVersionByID :one
+SELECT * FROM agent_context_versions WHERE id = @id;
+
+-- name: ClaimBuild :one
+-- agentd claims the oldest pending build, or one whose resolve lease lapsed.
+UPDATE agent_context_builds b SET state = 'resolving', owner = @owner,
+  lease_until = now() + make_interval(secs => @lease_seconds::int)
+WHERE b.id = (
+  SELECT q.id FROM agent_context_builds q JOIN agent_contexts c ON c.id = q.context_id
+  WHERE (q.state = 'pending' OR (q.state = 'resolving' AND q.lease_until < now())) AND c.deleted_at IS NULL
+  ORDER BY q.requested_at
+  FOR UPDATE OF q SKIP LOCKED
+  LIMIT 1)
+RETURNING b.*;
+
+-- name: FailBuild :execrows
+UPDATE agent_context_builds SET state = 'failed', error_code = @error_code, error = @error, lease_until = NULL, finished_at = now()
+WHERE id = @id AND owner = @owner AND state = 'resolving';
+
+-- name: ResolveBuild :execrows
+UPDATE agent_context_builds SET state = 'resolved', version_id = @version_id, reused = @reused, lease_until = NULL, finished_at = now()
+WHERE id = @id AND owner = @owner AND state = 'resolving';
+
+-- name: ContextVersionByDigest :one
+SELECT * FROM agent_context_versions WHERE context_id = @context_id AND digest = @digest;
+
+-- name: NextContextVersion :one
+SELECT (coalesce(max(version), 0) + 1)::int FROM agent_context_versions WHERE context_id = @context_id;
+
+-- name: InsertContextVersion :one
+INSERT INTO agent_context_versions (context_id, account_id, version, digest, base_image, revisions)
+VALUES (@context_id, @account_id, @version, @digest, @base_image, @revisions)
+ON CONFLICT (context_id, digest) DO NOTHING
+RETURNING *;
+
+-- name: ContextInstallation :one
+-- The account's named GitHub installation, or its most recent one.
+SELECT installation_id FROM github_installations
+WHERE account_id = @account_id
+  AND (sqlc.narg(installation_id)::bigint IS NULL OR installation_id = sqlc.narg(installation_id)::bigint)
+ORDER BY sealed_at DESC LIMIT 1;
+
+-- name: PackageLiveVersion :one
+SELECT live_version FROM agent_context_packages WHERE account_id = @account_id AND name = @name;
+
+-- name: PackageHasVersion :one
+SELECT EXISTS (
+  SELECT 1 FROM agent_context_package_versions v JOIN agent_context_packages p ON p.id = v.package_id
+  WHERE p.account_id = @account_id AND p.name = @name AND v.version = @version)::bool;
+
+-- name: ExpireBuilds :execrows
+-- A build no agentd resolved within the expiry fails, so a context never
+-- waits forever on a replica that is not running.
+UPDATE agent_context_builds SET state = 'failed', error_code = 'agent_context_build_expired',
+  error = 'no agentd replica resolved the build in time', lease_until = NULL, finished_at = now()
+WHERE state IN ('pending', 'resolving') AND requested_at < @before::timestamptz;
+
+-- name: SweepBuilds :execrows
+DELETE FROM agent_context_builds WHERE finished_at < @before::timestamptz;

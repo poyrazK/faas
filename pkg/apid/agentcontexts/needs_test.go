@@ -12,7 +12,7 @@ import (
 func TestHandlerNeedsAndProposals(t *testing.T) {
 	st := openStore(t)
 	srv := server(t, &agentcontexts.Handler{Store: st})
-	base := srv.URL + "/v1/agent-contexts"
+	base := srv.URL + "/v1/agent-context-packages"
 	needs := srv.URL + "/v1/agent-context-needs"
 	if resp, body := do(t, "POST", base+"/support/versions", tgz(t, map[string]string{"knowledge/refunds.md": "Refund policy: 30 days.\n"}), nil); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("push: %d %s", resp.StatusCode, body)

@@ -11,7 +11,7 @@ import (
 
 // Agent context packages (ADR-20261218233807 §1–§2).
 
-const agentContextsPath = "/v1/agent-contexts"
+const agentContextsPath = "/v1/agent-context-packages"
 
 func agentContextPath(name string, rest ...string) string {
 	p := agentContextsPath + "/" + url.PathEscape(name)

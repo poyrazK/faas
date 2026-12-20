@@ -15,7 +15,7 @@ import (
 func TestHandlerEvaluationsAndCanary(t *testing.T) {
 	st, pool := openStoreWithPool(t)
 	srv := server(t, &agentcontexts.Handler{Store: st})
-	base := srv.URL + "/v1/agent-contexts/support"
+	base := srv.URL + "/v1/agent-context-packages/support"
 	for i, body := range []string{"Be formal.\n", "Be friendly.\n"} {
 		url := base + "/versions"
 		if i == 0 {

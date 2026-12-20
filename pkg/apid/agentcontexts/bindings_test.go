@@ -37,7 +37,7 @@ func TestHandlerContextBindings(t *testing.T) {
 		return state.App{ID: appID, Slug: "web"}, true
 	}}
 	srv := server(t, h)
-	if resp, body := do(t, "POST", srv.URL+"/v1/agent-contexts/frontend/versions", tgz(t, map[string]string{"instructions/ui.md": "Use Dialog.\n"}), nil); resp.StatusCode != http.StatusCreated {
+	if resp, body := do(t, "POST", srv.URL+"/v1/agent-context-packages/frontend/versions", tgz(t, map[string]string{"instructions/ui.md": "Use Dialog.\n"}), nil); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("push: %d %s", resp.StatusCode, body)
 	}
 	base := srv.URL + "/v1/agent-context-bindings"

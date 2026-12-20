@@ -370,6 +370,15 @@ Slice 5 (replay evaluations and package canaries) is on `feat/agent-context-pack
 - **CLI.** `gregale agent context evaluate <name> (--version N | --proposal ID) --judge ID --judge-model M` (waits for the result unless `--no-wait`), `evaluations list|show`, and `canary set|show|stop`.
 - **MCP.** No new tools in this slice.
 
+## Amendment 6 (2026-12-20): packages move under the context umbrella
+
+Owner decision, 2026-12-20. ADR-20261027090019 names a different object an "agent context": a versioned code-and-dependencies drive that an agent run mounts. Both features shipping as `gregale agent context` would give one noun two meanings. The drive object takes the name, and the text bundles of this ADR become its packages:
+
+- **Routes.** Package routes move from `/v1/agent-contexts` to `/v1/agent-context-packages` (versions, files, index, search, promote, rollback, proposals, evaluations, canary). `/v1/agent-contexts/{name}` is left for the drive contexts of ADR-20261027090019. Runs, bindings, resolutions and needs keep their own prefixes (`/v1/agent-context-runs`, `…-bindings`, `…-resolutions`, `…-needs`), because they belong to the umbrella and not to one package.
+- **CLI.** The package lifecycle moves one level down: `gregale agent context package push|list|get|diff|resolve|render|read|search|promote|rollback|rm|propose|proposals|evaluate|evaluations|canary`. `gregale agent context runs|bind|unbind|bindings|needs` stay where they are. `gregale agent context create|list|get|rm|build|versions` will manage drive contexts.
+- **Unchanged.** The capability `agent-contexts`, its flag, the MCP tool names (`gregale_context_index`, `…_read`, `…_search`, `…_need`, `gregale_get_context_run`), the tables, the `X-Gregale-Context` and `X-Gregale-Context-Run` headers and the `name@version` reference syntax. Nothing had been released, so there is no compatibility alias.
+- **Earlier amendments.** Routes and commands in amendments 1–5 read with this mapping applied.
+
 ## Resolved questions
 
 Owner, 2026-12-18:

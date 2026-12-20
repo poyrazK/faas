@@ -14,7 +14,7 @@ import (
 func TestHandlerContextRuns(t *testing.T) {
 	st := openStore(t)
 	srv := server(t, &agentcontexts.Handler{Store: st})
-	base := srv.URL + "/v1/agent-contexts"
+	base := srv.URL + "/v1/agent-context-packages"
 	runs := srv.URL + "/v1/agent-context-runs"
 	if resp, body := do(t, "POST", base+"/docs/versions", tgz(t, map[string]string{
 		"instructions/style.md": "# Style\nShort sentences.\n", "knowledge/go.md": "Use errors.Is.\n"}), nil); resp.StatusCode != http.StatusCreated {

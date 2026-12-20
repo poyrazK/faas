@@ -18,8 +18,8 @@ import (
 const (
 	agentContextNeedsUsage     = "usage: gregale agent context needs <list|answer|dismiss> [args]"
 	agentContextAnswerUsage    = "usage: gregale agent context needs answer <topic> --context NAME --path PATH (--answer TEXT | --answer-file FILE)"
-	agentContextProposeUsage   = "usage: gregale agent context propose <name> (--correction TEXT | --correction-file FILE) [--run KEY] [--path PATH] [--draft-with INTEGRATION_ID --model MODEL [--no-wait]]"
-	agentContextProposalsUsage = "usage: gregale agent context proposals <list|show|promote|discard> <name> [<id>]"
+	agentContextProposeUsage   = "usage: gregale agent context package propose <name> (--correction TEXT | --correction-file FILE) [--run KEY] [--path PATH] [--draft-with INTEGRATION_ID --model MODEL [--no-wait]]"
+	agentContextProposalsUsage = "usage: gregale agent context package proposals <list|show|promote|discard> <name> [<id>]"
 )
 
 func cmdAgentContextNeeds(args []string) int {
@@ -126,7 +126,7 @@ func cmdAgentContextNeedsAnswer(args []string) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(out))
 	}
-	PrintOK(osStdout, "Answered %d needs in %s version %d (not live); promote with: gregale agent context promote %s %d",
+	PrintOK(osStdout, "Answered %d needs in %s version %d (not live); promote with: gregale agent context package promote %s %d",
 		out.Answered, *pkg, out.Version.Version, *pkg, out.Version.Version)
 	return 0
 }
@@ -187,7 +187,7 @@ func cmdAgentContextPropose(args []string) int {
 		deadline := time.Now().Add(api.AgentContextDraftCallTimeoutSeconds*time.Second + time.Minute)
 		for p.Status == api.AgentContextProposalDrafting {
 			if time.Now().After(deadline) {
-				return printErr("Draft still running", fmt.Errorf("check later with gregale agent context proposals show %s %s", name, p.ID))
+				return printErr("Draft still running", fmt.Errorf("check later with gregale agent context package proposals show %s %s", name, p.ID))
 			}
 			time.Sleep(2 * time.Second)
 			if p, err = client.GetAgentContextProposal(context.Background(), name, p.ID); err != nil {
@@ -214,8 +214,8 @@ func printAgentContextProposal(p api.AgentContextProposal) int {
 		_, _ = fmt.Fprintf(osStdout, "  %d runs used the base version, e.g. %s\n", p.BaseRuns, strings.Join(p.BaseRunKeys, ", "))
 	}
 	if p.Status == api.AgentContextProposalReady {
-		_, _ = fmt.Fprintf(osStdout, "  compare: gregale agent context diff %s --from %d --to %d\n", p.Package, p.BaseVersion, *p.Version)
-		_, _ = fmt.Fprintf(osStdout, "  promote: gregale agent context proposals promote %s %s\n", p.Package, p.ID)
+		_, _ = fmt.Fprintf(osStdout, "  compare: gregale agent context package diff %s --from %d --to %d\n", p.Package, p.BaseVersion, *p.Version)
+		_, _ = fmt.Fprintf(osStdout, "  promote: gregale agent context package proposals promote %s %s\n", p.Package, p.ID)
 	}
 	if p.Status == api.AgentContextProposalFailed {
 		return 1
@@ -253,7 +253,7 @@ func cmdAgentContextProposals(args []string) int {
 			return jsonOut(writeJSON(out))
 		}
 		if len(out.Proposals) == 0 {
-			printEmptyResult("proposals", "", "gregale agent context propose "+rest[0]+" --correction '...'")
+			printEmptyResult("proposals", "", "gregale agent context package propose "+rest[0]+" --correction '...'")
 			return 0
 		}
 		for _, p := range out.Proposals {

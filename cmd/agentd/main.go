@@ -94,6 +94,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 		log.Info("agentd: running sandbox sessions", "owner", cfg.Owner, "workspaces", scfg.Workspaces != nil,
 			"concurrency", scfg.Concurrency, "ephemeral_detach", scfg.EphemeralDetach, "desktop_runs", scfg.DesktopRuns)
 	}
+	closeContexts, err := startContextBuilds(ctx, os.Getenv, pool, cfg.Owner, log)
+	if err != nil {
+		return err
+	}
+	defer closeContexts()
 	log.Info("agentd: running agent runs", "owner", cfg.Owner, "schedd", target, "concurrency", cfg.Concurrency)
 	return replica.Run(ctx)
 }

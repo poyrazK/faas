@@ -35,7 +35,7 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 		f.calls = append(f.calls, key)
 		live := 1
 		switch key {
-		case "POST /v1/agent-contexts/frontend/versions":
+		case "POST /v1/agent-context-packages/frontend/versions":
 			f.query = r.URL.RawQuery
 			zr, err := gzip.NewReader(r.Body)
 			if err != nil {
@@ -57,15 +57,15 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(api.AgentContextPushResult{Created: true, Version: api.AgentContextVersion{
 				Package: "frontend", Version: 2, FileCount: 2, TotalTokens: 12, Warnings: []string{"a.md:1 may hold a secret"}}})
-		case "GET /v1/agent-contexts":
+		case "GET /v1/agent-context-packages":
 			_ = json.NewEncoder(w).Encode(api.AgentContextList{Packages: []api.AgentContextPackage{{Name: "frontend", LiveVersion: &live, LatestVersion: 2}}})
-		case "GET /v1/agent-contexts/frontend/versions/live/files/instructions/ui.md":
+		case "GET /v1/agent-context-packages/frontend/versions/live/files/instructions/ui.md":
 			_, _ = w.Write([]byte("Use the Dialog component.\n"))
-		case "POST /v1/agent-contexts/frontend/versions/3/search":
+		case "POST /v1/agent-context-packages/frontend/versions/3/search":
 			var req api.AgentContextSearchRequest
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			_ = json.NewEncoder(w).Encode(api.AgentContextSearchResult{Hits: []api.AgentContextSearchHit{{Path: "k.md", Line: 4, Text: req.Query}}})
-		case "PUT /v1/agent-contexts/frontend/live":
+		case "PUT /v1/agent-context-packages/frontend/live":
 			v := 2
 			_ = json.NewEncoder(w).Encode(api.AgentContextPackage{Name: "frontend", LiveVersion: &v, PreviousLiveVersion: &live})
 		case "GET /v1/agent-context-runs":
@@ -105,19 +105,19 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(api.AgentContextNeedAnswerResult{Answered: 3, Version: api.AgentContextVersion{Package: req.Context, Version: 4}})
 		case "POST /v1/agent-context-needs/dismiss":
 			_ = json.NewEncoder(w).Encode(api.AgentContextNeedDismissResult{Dismissed: 1})
-		case "POST /v1/agent-contexts/frontend/proposals":
+		case "POST /v1/agent-context-packages/frontend/proposals":
 			var req api.AgentContextProposalRequest
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			f.query = req.Run + "|" + req.Correction + "|" + req.DraftWith + "|" + req.Model
 			v := 5
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(api.AgentContextProposal{ID: "p-1", Package: "frontend", BaseVersion: 4, Version: &v, Status: "ready"})
-		case "GET /v1/agent-contexts/frontend/proposals":
+		case "GET /v1/agent-context-packages/frontend/proposals":
 			_ = json.NewEncoder(w).Encode(api.AgentContextProposalList{Proposals: []api.AgentContextProposal{{ID: "p-1", Status: "ready", BaseVersion: 4, Correction: "Never use alert()."}}})
-		case "POST /v1/agent-contexts/frontend/proposals/p-1/promote":
+		case "POST /v1/agent-context-packages/frontend/proposals/p-1/promote":
 			v := 5
 			_ = json.NewEncoder(w).Encode(api.AgentContextProposal{ID: "p-1", Package: "frontend", BaseVersion: 4, Version: &v, Status: "promoted"})
-		case "POST /v1/agent-contexts/frontend/evaluations":
+		case "POST /v1/agent-context-packages/frontend/evaluations":
 			var req api.AgentContextEvaluationRequest
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			f.query = req.JudgeIntegration + "|" + req.JudgeModel
@@ -126,11 +126,11 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 			}
 			w.WriteHeader(http.StatusAccepted)
 			_ = json.NewEncoder(w).Encode(api.AgentContextEvaluation{ID: "e-1", Package: "frontend", BaseVersion: 4, CandidateVersion: req.Version, State: "pending"})
-		case "GET /v1/agent-contexts/frontend/evaluations/e-1":
+		case "GET /v1/agent-context-packages/frontend/evaluations/e-1":
 			pass := true
 			_ = json.NewEncoder(w).Encode(api.AgentContextEvaluation{ID: "e-1", Package: "frontend", BaseVersion: 4, CandidateVersion: 5, State: "done",
 				Pass: &pass, Wins: 3, Ties: 1, MaxLossRate: 20, Items: []api.AgentContextEvaluationItem{{RunKey: "task-1", Turn: 2, Verdict: "win"}}})
-		case "PUT /v1/agent-contexts/frontend/canary":
+		case "PUT /v1/agent-context-packages/frontend/canary":
 			var req api.PutAgentContextCanaryRequest
 			_ = json.NewDecoder(r.Body).Decode(&req)
 			drop := -1
@@ -139,7 +139,7 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 			}
 			f.query = string(rune('0'+req.Version)) + "|" + string(rune('0'+req.Percent/10)) + "|" + string(rune('0'+drop))
 			_ = json.NewEncoder(w).Encode(api.AgentContextCanary{Package: "frontend", BaseVersion: 4, Version: req.Version, Percent: req.Percent, State: "active", OutcomesMissing: true, MinRunsWithOutcome: 20})
-		case "GET /v1/agent-contexts/frontend/canary":
+		case "GET /v1/agent-context-packages/frontend/canary":
 			rate := 0.5
 			tokens, cost := int64(1200), int64(40)
 			_ = json.NewEncoder(w).Encode(api.AgentContextCanary{Package: "frontend", BaseVersion: 4, Version: 5, Percent: 10, State: "rolled_back", Reason: "tokens",
@@ -185,7 +185,7 @@ func TestAgentContextPushPacksTheDirectory(t *testing.T) {
 		}
 	}
 	f := &fakeAgentContextAPI{}
-	code, out := runAgentContextCLI(t, f.serve(t), "agent", "context", "push", dir, "--note", "dialog rule", "--live")
+	code, out := runAgentContextCLI(t, f.serve(t), "agent", "context", "package", "push", dir, "--note", "dialog rule", "--live")
 	if code != 0 {
 		t.Fatalf("push: code %d, out %q, calls %v", code, out, f.calls)
 	}
@@ -204,19 +204,19 @@ func TestAgentContextPushPacksTheDirectory(t *testing.T) {
 func TestAgentContextReadListSearchPromote(t *testing.T) {
 	f := &fakeAgentContextAPI{}
 	srv := f.serve(t)
-	if code, out := runAgentContextCLI(t, srv, "agent", "context", "read", "frontend", "instructions/ui.md"); code != 0 || out != "Use the Dialog component.\n" {
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "read", "frontend", "instructions/ui.md"); code != 0 || out != "Use the Dialog component.\n" {
 		t.Fatalf("read: %d %q", code, out)
 	}
-	if code, out := runAgentContextCLI(t, srv, "agent", "context", "list"); code != 0 || !strings.Contains(out, "frontend") {
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "list"); code != 0 || !strings.Contains(out, "frontend") {
 		t.Fatalf("list: %d %q", code, out)
 	}
-	if code, out := runAgentContextCLI(t, srv, "agent", "context", "search", "frontend", "mobile", "nav", "--version", "3"); code != 0 || !strings.Contains(out, "k.md:4: mobile nav") {
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "search", "frontend", "mobile", "nav", "--version", "3"); code != 0 || !strings.Contains(out, "k.md:4: mobile nav") {
 		t.Fatalf("search: %d %q", code, out)
 	}
-	if code, out := runAgentContextCLI(t, srv, "agent", "context", "promote", "frontend", "2"); code != 0 || !strings.Contains(out, "live at version 2 (previous: 1)") {
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "promote", "frontend", "2"); code != 0 || !strings.Contains(out, "live at version 2 (previous: 1)") {
 		t.Fatalf("promote: %d %q", code, out)
 	}
-	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "search", "frontend", "x", "--version", "zero"); code != 1 {
+	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "package", "search", "frontend", "x", "--version", "zero"); code != 1 {
 		t.Fatalf("bad --version accepted: %d", code)
 	}
 }
@@ -286,20 +286,20 @@ func TestAgentContextNeedsAndProposals(t *testing.T) {
 	if code, out := runAgentContextCLI(t, srv, "agent", "context", "needs", "dismiss", "warranty"); code != 0 || !strings.Contains(out, "Dismissed 1") {
 		t.Fatalf("needs dismiss: %d %q", code, out)
 	}
-	if code, out := runAgentContextCLI(t, srv, "agent", "context", "propose", "frontend", "--run", "task-1", "--correction", "Never use alert()."); code != 0 ||
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "propose", "frontend", "--run", "task-1", "--correction", "Never use alert()."); code != 0 ||
 		f.query != "task-1|Never use alert().||" || !strings.Contains(out, "draft frontend@5") {
 		t.Fatalf("propose: %d %q (%q)", code, out, f.query)
 	}
-	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "propose", "frontend", "--correction", "x", "--draft-with", "int-1"); code != 1 {
+	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "package", "propose", "frontend", "--correction", "x", "--draft-with", "int-1"); code != 1 {
 		t.Fatalf("draft-with without model = %d", code)
 	}
-	if code, out := runAgentContextCLI(t, srv, "agent", "context", "proposals", "list", "frontend"); code != 0 || !strings.Contains(out, "p-1") {
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "proposals", "list", "frontend"); code != 0 || !strings.Contains(out, "p-1") {
 		t.Fatalf("proposals list: %d %q", code, out)
 	}
-	if code, out := runAgentContextCLI(t, srv, "agent", "context", "proposals", "promote", "frontend", "p-1"); code != 0 || !strings.Contains(out, "promoted") {
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "proposals", "promote", "frontend", "p-1"); code != 0 || !strings.Contains(out, "promoted") {
 		t.Fatalf("proposals promote: %d %q", code, out)
 	}
-	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "proposals", "bogus", "frontend", "p-1"); code != 1 {
+	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "package", "proposals", "bogus", "frontend", "p-1"); code != 1 {
 		t.Fatalf("unknown proposals action = %d", code)
 	}
 }
@@ -307,7 +307,7 @@ func TestAgentContextNeedsAndProposals(t *testing.T) {
 func TestAgentContextEvaluateAndCanary(t *testing.T) {
 	f := &fakeAgentContextAPI{}
 	srv := f.serve(t)
-	if code, out := runAgentContextCLI(t, srv, "agent", "context", "evaluate", "frontend", "--version", "5", "--judge", "int-1", "--judge-model", "gpt-4o-mini", "--sample-size", "5"); code != 0 ||
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "evaluate", "frontend", "--version", "5", "--judge", "int-1", "--judge-model", "gpt-4o-mini", "--sample-size", "5"); code != 0 ||
 		f.query != "int-1|gpt-4o-mini|5" || !strings.Contains(out, "PASS  wins 3") || !strings.Contains(out, "canary set frontend --version 5") {
 		t.Fatalf("evaluate: %d %q (%q)", code, out, f.query)
 	}
@@ -319,15 +319,15 @@ func TestAgentContextEvaluateAndCanary(t *testing.T) {
 		{"canary", "show", "frontend", "extra"},
 		{"canary", "bogus", "frontend"},
 	} {
-		if code, _ := runAgentContextCLI(t, srv, append([]string{"agent", "context"}, args...)...); code != 1 {
+		if code, _ := runAgentContextCLI(t, srv, append([]string{"agent", "context", "package"}, args...)...); code != 1 {
 			t.Errorf("%v = %d; want 1", args, code)
 		}
 	}
-	if code, out := runAgentContextCLI(t, srv, "agent", "context", "canary", "set", "frontend", "--version", "5", "--percent", "10", "--max-success-rate-drop", "5"); code != 0 ||
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "canary", "set", "frontend", "--version", "5", "--percent", "10", "--max-success-rate-drop", "5"); code != 0 ||
 		f.query != "5|1|5" || !strings.Contains(out, "10% of new runs") || !strings.Contains(out, "needs 20 runs with an outcome") {
 		t.Fatalf("canary set: %d %q (%q)", code, out, f.query)
 	}
-	if code, out := runAgentContextCLI(t, srv, "agent", "context", "canary", "show", "frontend"); code != 0 ||
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "canary", "show", "frontend"); code != 0 ||
 		!strings.Contains(out, "rolled back: tokens") || !strings.Contains(out, "success 50.0%") || !strings.Contains(out, "tokens/run 1200") {
 		t.Fatalf("canary show: %d %q", code, out)
 	}

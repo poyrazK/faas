@@ -436,6 +436,20 @@ type AgentConnectionPause struct {
 	NotifiedAt  pgtype.Timestamptz
 }
 
+// ADR-20261027090019 §1 declared agent contexts (sources, permissions, refresh); apid only.
+type AgentContext struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Name        string
+	Description string
+	Sources     []byte
+	Permissions []byte
+	Refresh     string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	DeletedAt   pgtype.Timestamptz
+}
+
 // ADR-20261218233807 §3 the context an AI binding injects (version 0 is live); apid writes, outboundd reads.
 type AgentContextBinding struct {
 	AppID         pgtype.UUID
@@ -455,6 +469,23 @@ type AgentContextBlob struct {
 	Body      []byte
 	Size      int32
 	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261027090019 §2 build requests: apid inserts, agentd claims and resolves.
+type AgentContextBuild struct {
+	ID          pgtype.UUID
+	ContextID   pgtype.UUID
+	AccountID   pgtype.UUID
+	Reason      string
+	State       string
+	Owner       string
+	LeaseUntil  pgtype.Timestamptz
+	VersionID   pgtype.UUID
+	Reused      bool
+	ErrorCode   string
+	Error       string
+	RequestedAt pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
 }
 
 // ADR-20261218233807 §7.2 package canaries over new context runs; apid writes and judges, outboundd reads.
@@ -647,6 +678,25 @@ type AgentContextTurn struct {
 	CostMillicents    int64
 	ContentKept       bool
 	Segments          []byte
+}
+
+// ADR-20261027090019 §2 immutable context versions keyed by digest; agentd only.
+type AgentContextVersion struct {
+	ID           pgtype.UUID
+	ContextID    pgtype.UUID
+	AccountID    pgtype.UUID
+	Version      int32
+	Digest       string
+	BaseImage    string
+	Revisions    []byte
+	Status       string
+	SrcImageKey  string
+	DepsImageKey string
+	SrcBytes     int64
+	DepsBytes    int64
+	ErrorCode    string
+	CreatedAt    pgtype.Timestamptz
+	ReadyAt      pgtype.Timestamptz
 }
 
 type AgentContextVersionFile struct {

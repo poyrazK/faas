@@ -70,7 +70,7 @@ func (h *Handler) failEvaluation(w http.ResponseWriter, r *http.Request, operati
 	return true
 }
 
-// CreateEvaluation answers POST /v1/agent-contexts/{name}/evaluations.
+// CreateEvaluation answers POST /v1/agent-context-packages/{name}/evaluations.
 func (h *Handler) CreateEvaluation(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	name, ok := pathName(w, r)
 	if !ok {
@@ -93,7 +93,7 @@ func (h *Handler) CreateEvaluation(w http.ResponseWriter, r *http.Request, acct 
 	httpkit.WriteJSON(w, http.StatusAccepted, e)
 }
 
-// ListEvaluations answers GET /v1/agent-contexts/{name}/evaluations.
+// ListEvaluations answers GET /v1/agent-context-packages/{name}/evaluations.
 func (h *Handler) ListEvaluations(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	name, ok := pathName(w, r)
 	if !ok {
@@ -110,7 +110,7 @@ func (h *Handler) ListEvaluations(w http.ResponseWriter, r *http.Request, acct s
 	httpkit.WriteJSON(w, http.StatusOK, api.AgentContextEvaluationList{Evaluations: list})
 }
 
-// Evaluation answers GET /v1/agent-contexts/{name}/evaluations/{id}.
+// Evaluation answers GET /v1/agent-context-packages/{name}/evaluations/{id}.
 func (h *Handler) Evaluation(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	name, ok := pathName(w, r)
 	if !ok {
@@ -127,7 +127,7 @@ func (h *Handler) Evaluation(w http.ResponseWriter, r *http.Request, acct state.
 	httpkit.WriteJSON(w, http.StatusOK, e)
 }
 
-// PutCanary answers PUT /v1/agent-contexts/{name}/canary.
+// PutCanary answers PUT /v1/agent-context-packages/{name}/canary.
 func (h *Handler) PutCanary(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	name, ok := pathName(w, r)
 	if !ok {
@@ -149,12 +149,12 @@ func (h *Handler) PutCanary(w http.ResponseWriter, r *http.Request, acct state.A
 	httpkit.WriteJSON(w, http.StatusOK, c)
 }
 
-// Canary answers GET /v1/agent-contexts/{name}/canary.
+// Canary answers GET /v1/agent-context-packages/{name}/canary.
 func (h *Handler) Canary(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	h.canary(w, r, acct, false)
 }
 
-// StopCanary answers DELETE /v1/agent-contexts/{name}/canary.
+// StopCanary answers DELETE /v1/agent-context-packages/{name}/canary.
 func (h *Handler) StopCanary(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	h.canary(w, r, acct, true)
 }

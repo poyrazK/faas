@@ -3,7 +3,7 @@ package api
 import "time"
 
 // Agent context packages (ADR-20261218233807 §1–§2). The wire types of
-// /v1/agent-contexts. pkg/agentcontext aliases the leaf types, so the
+// /v1/agent-context-packages. pkg/agentcontext aliases the leaf types, so the
 // archive rules and the API share one shape.
 
 // AgentContextManifest is a package's context.yaml.
@@ -84,12 +84,12 @@ type AgentContextLiveRequest struct {
 	Version int `json:"version"`
 }
 
-// AgentContextList answers GET /v1/agent-contexts.
+// AgentContextList answers GET /v1/agent-context-packages.
 type AgentContextList struct {
 	Packages []AgentContextPackage `json:"packages"`
 }
 
-// AgentContextVersionList answers GET /v1/agent-contexts/{name}/versions.
+// AgentContextVersionList answers GET /v1/agent-context-packages/{name}/versions.
 type AgentContextVersionList struct {
 	Versions []AgentContextVersion `json:"versions"`
 }

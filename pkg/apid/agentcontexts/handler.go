@@ -1,4 +1,4 @@
-// Package agentcontexts serves /v1/agent-contexts and
+// Package agentcontexts serves /v1/agent-context-packages and
 // /v1/agent-context-resolutions (ADR-20261218233807 §1–§2): pushing package
 // versions as tar archives, version pointers, diffs, resolutions, and the
 // pull API agents read (index, files, search).
@@ -130,7 +130,7 @@ func pathVersion(w http.ResponseWriter, r *http.Request) (int, bool) {
 	return v, ok
 }
 
-// List answers GET /v1/agent-contexts.
+// List answers GET /v1/agent-context-packages.
 func (h *Handler) List(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	s, ok := h.store(w)
 	if !ok {
@@ -143,7 +143,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	httpkit.WriteJSON(w, http.StatusOK, api.AgentContextList{Packages: pkgs})
 }
 
-// Get answers GET /v1/agent-contexts/{name}.
+// Get answers GET /v1/agent-context-packages/{name}.
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	name, ok := pathName(w, r)
 	if !ok {
@@ -160,7 +160,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request, acct state.Account
 	httpkit.WriteJSON(w, http.StatusOK, pkg)
 }
 
-// Delete answers DELETE /v1/agent-contexts/{name}.
+// Delete answers DELETE /v1/agent-context-packages/{name}.
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	name, ok := pathName(w, r)
 	if !ok {
@@ -176,7 +176,7 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request, acct state.Acco
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Push answers POST /v1/agent-contexts/{name}/versions. The body is a tar
+// Push answers POST /v1/agent-context-packages/{name}/versions. The body is a tar
 // archive, gzip-compressed or not; ?live=true makes the version live and
 // ?note= records a note. 201 for a new version, 200 for an identical push.
 func (h *Handler) Push(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -225,7 +225,7 @@ func (h *Handler) Push(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	httpkit.WriteJSON(w, status, res)
 }
 
-// Versions answers GET /v1/agent-contexts/{name}/versions.
+// Versions answers GET /v1/agent-context-packages/{name}/versions.
 func (h *Handler) Versions(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	name, ok := pathName(w, r)
 	if !ok {
@@ -242,7 +242,7 @@ func (h *Handler) Versions(w http.ResponseWriter, r *http.Request, acct state.Ac
 	httpkit.WriteJSON(w, http.StatusOK, api.AgentContextVersionList{Versions: vs})
 }
 
-// Version answers GET /v1/agent-contexts/{name}/versions/{version}.
+// Version answers GET /v1/agent-context-packages/{name}/versions/{version}.
 func (h *Handler) Version(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	name, ok := pathName(w, r)
 	if !ok {
@@ -263,7 +263,7 @@ func (h *Handler) Version(w http.ResponseWriter, r *http.Request, acct state.Acc
 	httpkit.WriteJSON(w, http.StatusOK, v)
 }
 
-// SetLive answers PUT /v1/agent-contexts/{name}/live.
+// SetLive answers PUT /v1/agent-context-packages/{name}/live.
 func (h *Handler) SetLive(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	name, ok := pathName(w, r)
 	if !ok {
@@ -285,7 +285,7 @@ func (h *Handler) SetLive(w http.ResponseWriter, r *http.Request, acct state.Acc
 	httpkit.WriteJSON(w, http.StatusOK, pkg)
 }
 
-// Rollback answers POST /v1/agent-contexts/{name}/rollback.
+// Rollback answers POST /v1/agent-context-packages/{name}/rollback.
 func (h *Handler) Rollback(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	name, ok := pathName(w, r)
 	if !ok {
@@ -302,7 +302,7 @@ func (h *Handler) Rollback(w http.ResponseWriter, r *http.Request, acct state.Ac
 	httpkit.WriteJSON(w, http.StatusOK, pkg)
 }
 
-// Diff answers GET /v1/agent-contexts/{name}/diff?from=N&to=M (to defaults
+// Diff answers GET /v1/agent-context-packages/{name}/diff?from=N&to=M (to defaults
 // to live).
 func (h *Handler) Diff(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	name, ok := pathName(w, r)
@@ -363,7 +363,7 @@ func (h *Handler) resolution(w http.ResponseWriter, r *http.Request, acct state.
 	return s, res, !h.fail(w, r, "resolve agent context", err)
 }
 
-// Resolve answers POST /v1/agent-contexts/{name}/versions/{version}/resolve
+// Resolve answers POST /v1/agent-context-packages/{name}/versions/{version}/resolve
 // and GET /v1/agent-context-resolutions/{id}.
 func (h *Handler) Resolve(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	if _, res, ok := h.resolution(w, r, acct); ok {

@@ -5,7 +5,9 @@
 -- account's content-addressed file bytes (deduplicated across versions and
 -- packages), and resolutions pinned to exact versions; then context runs
 -- (§4–5, below), the context an AI binding injects (§3), needs and
--- proposals (§6, §8), and replay evaluations and canaries (§7). New tables
+-- proposals (§6, §8), and replay evaluations and canaries (§7); then the
+-- agent contexts of ADR-20261027090019 (declarations, build requests and
+-- versions, which agentd writes). New tables
 -- only, so older binaries keep working while this lands.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
@@ -290,12 +292,80 @@ CREATE INDEX IF NOT EXISTS agent_context_runs_created_idx ON agent_context_runs 
 COMMENT ON TABLE agent_context_evaluations IS 'ADR-20261218233807 §7.1 replay evaluations of a candidate version against live; apid creates, outboundd runs.';
 COMMENT ON TABLE agent_context_canaries IS 'ADR-20261218233807 §7.2 package canaries over new context runs; apid writes and judges, outboundd reads.';
 
+-- ADR-20261027090019 §1–2 (rollout step 2): agent contexts, the declared code
+-- and dependency drives a run mounts. apid writes the declaration and build
+-- requests; agentd claims requests, resolves refs and writes versions.
+CREATE TABLE IF NOT EXISTS agent_contexts (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id  uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name        text NOT NULL CHECK (name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+    description text NOT NULL DEFAULT '' CHECK (octet_length(description) <= 280),
+    sources     jsonb NOT NULL CHECK (jsonb_typeof(sources) = 'array'),
+    permissions jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(permissions) = 'object'),
+    refresh     text NOT NULL DEFAULT 'push' CHECK (refresh IN ('push', 'manual')),
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    deleted_at  timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS agent_contexts_name_key ON agent_contexts (account_id, name) WHERE deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS agent_context_versions (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    context_id   uuid NOT NULL REFERENCES agent_contexts(id) ON DELETE CASCADE,
+    account_id   uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    version      integer NOT NULL CHECK (version >= 1),
+    digest       text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+    base_image   text NOT NULL CHECK (base_image <> ''),
+    revisions    jsonb NOT NULL CHECK (jsonb_typeof(revisions) = 'array'),
+    status       text NOT NULL DEFAULT 'building' CHECK (status IN ('building', 'ready', 'failed', 'retired')),
+    src_image_key  text NOT NULL DEFAULT '',
+    deps_image_key text NOT NULL DEFAULT '',
+    src_bytes    bigint NOT NULL DEFAULT 0 CHECK (src_bytes >= 0),
+    deps_bytes   bigint NOT NULL DEFAULT 0 CHECK (deps_bytes >= 0),
+    error_code   text NOT NULL DEFAULT '',
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    ready_at     timestamptz,
+    CONSTRAINT agent_context_versions_number_key UNIQUE (context_id, version),
+    CONSTRAINT agent_context_versions_digest_key UNIQUE (context_id, digest),
+    CHECK ((status = 'ready') = (ready_at IS NOT NULL)),
+    CHECK ((status = 'failed') = (error_code <> ''))
+);
+
+CREATE TABLE IF NOT EXISTS agent_context_builds (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    context_id   uuid NOT NULL REFERENCES agent_contexts(id) ON DELETE CASCADE,
+    account_id   uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    reason       text NOT NULL CHECK (reason IN ('create', 'update', 'manual', 'push')),
+    state        text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'resolving', 'resolved', 'failed')),
+    owner        text NOT NULL DEFAULT '',
+    lease_until  timestamptz,
+    version_id   uuid REFERENCES agent_context_versions(id) ON DELETE SET NULL,
+    reused       boolean NOT NULL DEFAULT false,
+    error_code   text NOT NULL DEFAULT '',
+    error        text NOT NULL DEFAULT '' CHECK (octet_length(error) <= 1024),
+    requested_at timestamptz NOT NULL DEFAULT now(),
+    finished_at  timestamptz,
+    CHECK ((state IN ('resolved', 'failed')) = (finished_at IS NOT NULL)),
+    CHECK ((state = 'failed') = (error_code <> '')),
+    CHECK ((state = 'resolving') = (lease_until IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS agent_context_builds_open_key ON agent_context_builds (context_id) WHERE state IN ('pending', 'resolving');
+CREATE INDEX IF NOT EXISTS agent_context_builds_context_idx ON agent_context_builds (context_id, requested_at DESC);
+CREATE INDEX IF NOT EXISTS agent_context_builds_queue_idx ON agent_context_builds (requested_at) WHERE state IN ('pending', 'resolving');
+CREATE INDEX IF NOT EXISTS agent_context_builds_sweep_idx ON agent_context_builds (finished_at) WHERE finished_at IS NOT NULL;
+COMMENT ON TABLE agent_contexts IS 'ADR-20261027090019 §1 declared agent contexts (sources, permissions, refresh); apid only.';
+COMMENT ON TABLE agent_context_versions IS 'ADR-20261027090019 §2 immutable context versions keyed by digest; agentd only.';
+COMMENT ON TABLE agent_context_builds IS 'ADR-20261027090019 §2 build requests: apid inserts, agentd claims and resolves.';
+
 COMMENT ON TABLE agent_context_turns IS 'ADR-20261218233807 §5 one model call of a context run: sizes, token shares and keyed digests, never text; outboundd only.';
 COMMENT ON TABLE agent_context_digest_keys IS 'ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.';
 -- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
+DROP TABLE IF EXISTS agent_context_builds;
+DROP TABLE IF EXISTS agent_context_versions;
+DROP TABLE IF EXISTS agent_contexts;
 DROP TABLE IF EXISTS agent_context_canaries;
 DROP TABLE IF EXISTS agent_context_evaluation_items;
 DROP TABLE IF EXISTS agent_context_evaluations;

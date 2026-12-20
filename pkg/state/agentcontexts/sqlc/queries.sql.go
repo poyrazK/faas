@@ -204,6 +204,135 @@ func (q *Queries) CanaryArms(ctx context.Context, db DBTX, arg CanaryArmsParams)
 	return items, nil
 }
 
+const cancelOpenBuilds = `-- name: CancelOpenBuilds :exec
+UPDATE agent_context_builds SET state = 'failed', error_code = 'agent_context_deleted', error = 'the context was deleted',
+  lease_until = NULL, finished_at = now()
+WHERE context_id = $1 AND state IN ('pending', 'resolving')
+`
+
+func (q *Queries) CancelOpenBuilds(ctx context.Context, db DBTX, contextID pgtype.UUID) error {
+	_, err := db.Exec(ctx, cancelOpenBuilds, contextID)
+	return err
+}
+
+const claimBuild = `-- name: ClaimBuild :one
+UPDATE agent_context_builds b SET state = 'resolving', owner = $1,
+  lease_until = now() + make_interval(secs => $2::int)
+WHERE b.id = (
+  SELECT q.id FROM agent_context_builds q JOIN agent_contexts c ON c.id = q.context_id
+  WHERE (q.state = 'pending' OR (q.state = 'resolving' AND q.lease_until < now())) AND c.deleted_at IS NULL
+  ORDER BY q.requested_at
+  FOR UPDATE OF q SKIP LOCKED
+  LIMIT 1)
+RETURNING b.id, b.context_id, b.account_id, b.reason, b.state, b.owner, b.lease_until, b.version_id, b.reused, b.error_code, b.error, b.requested_at, b.finished_at
+`
+
+type ClaimBuildParams struct {
+	Owner        string
+	LeaseSeconds int32
+}
+
+// agentd claims the oldest pending build, or one whose resolve lease lapsed.
+func (q *Queries) ClaimBuild(ctx context.Context, db DBTX, arg ClaimBuildParams) (AgentContextBuild, error) {
+	row := db.QueryRow(ctx, claimBuild, arg.Owner, arg.LeaseSeconds)
+	var i AgentContextBuild
+	err := row.Scan(
+		&i.ID,
+		&i.ContextID,
+		&i.AccountID,
+		&i.Reason,
+		&i.State,
+		&i.Owner,
+		&i.LeaseUntil,
+		&i.VersionID,
+		&i.Reused,
+		&i.ErrorCode,
+		&i.Error,
+		&i.RequestedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const contextInstallation = `-- name: ContextInstallation :one
+SELECT installation_id FROM github_installations
+WHERE account_id = $1
+  AND ($2::bigint IS NULL OR installation_id = $2::bigint)
+ORDER BY sealed_at DESC LIMIT 1
+`
+
+type ContextInstallationParams struct {
+	AccountID      pgtype.UUID
+	InstallationID pgtype.Int8
+}
+
+// The account's named GitHub installation, or its most recent one.
+func (q *Queries) ContextInstallation(ctx context.Context, db DBTX, arg ContextInstallationParams) (int64, error) {
+	row := db.QueryRow(ctx, contextInstallation, arg.AccountID, arg.InstallationID)
+	var installation_id int64
+	err := row.Scan(&installation_id)
+	return installation_id, err
+}
+
+const contextVersionByDigest = `-- name: ContextVersionByDigest :one
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 AND digest = $2
+`
+
+type ContextVersionByDigestParams struct {
+	ContextID pgtype.UUID
+	Digest    string
+}
+
+func (q *Queries) ContextVersionByDigest(ctx context.Context, db DBTX, arg ContextVersionByDigestParams) (AgentContextVersion, error) {
+	row := db.QueryRow(ctx, contextVersionByDigest, arg.ContextID, arg.Digest)
+	var i AgentContextVersion
+	err := row.Scan(
+		&i.ID,
+		&i.ContextID,
+		&i.AccountID,
+		&i.Version,
+		&i.Digest,
+		&i.BaseImage,
+		&i.Revisions,
+		&i.Status,
+		&i.SrcImageKey,
+		&i.DepsImageKey,
+		&i.SrcBytes,
+		&i.DepsBytes,
+		&i.ErrorCode,
+		&i.CreatedAt,
+		&i.ReadyAt,
+	)
+	return i, err
+}
+
+const contextVersionByID = `-- name: ContextVersionByID :one
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, created_at, ready_at FROM agent_context_versions WHERE id = $1
+`
+
+func (q *Queries) ContextVersionByID(ctx context.Context, db DBTX, id pgtype.UUID) (AgentContextVersion, error) {
+	row := db.QueryRow(ctx, contextVersionByID, id)
+	var i AgentContextVersion
+	err := row.Scan(
+		&i.ID,
+		&i.ContextID,
+		&i.AccountID,
+		&i.Version,
+		&i.Digest,
+		&i.BaseImage,
+		&i.Revisions,
+		&i.Status,
+		&i.SrcImageKey,
+		&i.DepsImageKey,
+		&i.SrcBytes,
+		&i.DepsBytes,
+		&i.ErrorCode,
+		&i.CreatedAt,
+		&i.ReadyAt,
+	)
+	return i, err
+}
+
 const countContextChange = `-- name: CountContextChange :exec
 UPDATE agent_context_runs SET context_changes = context_changes + 1 WHERE id = $1
 `
@@ -211,6 +340,19 @@ UPDATE agent_context_runs SET context_changes = context_changes + 1 WHERE id = $
 func (q *Queries) CountContextChange(ctx context.Context, db DBTX, id pgtype.UUID) error {
 	_, err := db.Exec(ctx, countContextChange, id)
 	return err
+}
+
+const countContexts = `-- name: CountContexts :one
+
+SELECT count(*)::int FROM agent_contexts WHERE account_id = $1 AND deleted_at IS NULL
+`
+
+// ADR-20261027090019 §1–2: agent contexts.
+func (q *Queries) CountContexts(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error) {
+	row := db.QueryRow(ctx, countContexts, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const countEvaluationsSince = `-- name: CountEvaluationsSince :one
@@ -309,6 +451,20 @@ type DeleteBindingsForPackageParams struct {
 func (q *Queries) DeleteBindingsForPackage(ctx context.Context, db DBTX, arg DeleteBindingsForPackageParams) error {
 	_, err := db.Exec(ctx, deleteBindingsForPackage, arg.AccountID, arg.Package)
 	return err
+}
+
+const deleteContext = `-- name: DeleteContext :execrows
+UPDATE agent_contexts SET deleted_at = now(), updated_at = now() WHERE id = $1 AND deleted_at IS NULL
+`
+
+// A deleted context frees its name at once; its versions stay until
+// retention (rollout step 8) removes their images.
+func (q *Queries) DeleteContext(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error) {
+	result, err := db.Exec(ctx, deleteContext, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deletePackage = `-- name: DeletePackage :exec
@@ -534,6 +690,47 @@ func (q *Queries) ExistingBlobs(ctx context.Context, db DBTX, arg ExistingBlobsP
 	return items, nil
 }
 
+const expireBuilds = `-- name: ExpireBuilds :execrows
+UPDATE agent_context_builds SET state = 'failed', error_code = 'agent_context_build_expired',
+  error = 'no agentd replica resolved the build in time', lease_until = NULL, finished_at = now()
+WHERE state IN ('pending', 'resolving') AND requested_at < $1::timestamptz
+`
+
+// A build no agentd resolved within the expiry fails, so a context never
+// waits forever on a replica that is not running.
+func (q *Queries) ExpireBuilds(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error) {
+	result, err := db.Exec(ctx, expireBuilds, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const failBuild = `-- name: FailBuild :execrows
+UPDATE agent_context_builds SET state = 'failed', error_code = $1, error = $2, lease_until = NULL, finished_at = now()
+WHERE id = $3 AND owner = $4 AND state = 'resolving'
+`
+
+type FailBuildParams struct {
+	ErrorCode string
+	Error     string
+	ID        pgtype.UUID
+	Owner     string
+}
+
+func (q *Queries) FailBuild(ctx context.Context, db DBTX, arg FailBuildParams) (int64, error) {
+	result, err := db.Exec(ctx, failBuild,
+		arg.ErrorCode,
+		arg.Error,
+		arg.ID,
+		arg.Owner,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishDraft = `-- name: FinishDraft :exec
 UPDATE agent_context_proposals
 SET status = $1, version = $2, error_code = $3, draft_diff = '', updated_at = now()
@@ -606,6 +803,55 @@ func (q *Queries) GetBlobs(ctx context.Context, db DBTX, arg GetBlobsParams) ([]
 		return nil, err
 	}
 	return items, nil
+}
+
+const getContext = `-- name: GetContext :one
+SELECT id, account_id, name, description, sources, permissions, refresh, created_at, updated_at, deleted_at FROM agent_contexts WHERE account_id = $1 AND name = $2 AND deleted_at IS NULL
+`
+
+type GetContextParams struct {
+	AccountID pgtype.UUID
+	Name      string
+}
+
+func (q *Queries) GetContext(ctx context.Context, db DBTX, arg GetContextParams) (AgentContext, error) {
+	row := db.QueryRow(ctx, getContext, arg.AccountID, arg.Name)
+	var i AgentContext
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Name,
+		&i.Description,
+		&i.Sources,
+		&i.Permissions,
+		&i.Refresh,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const getContextByID = `-- name: GetContextByID :one
+SELECT id, account_id, name, description, sources, permissions, refresh, created_at, updated_at, deleted_at FROM agent_contexts WHERE id = $1 AND deleted_at IS NULL
+`
+
+func (q *Queries) GetContextByID(ctx context.Context, db DBTX, id pgtype.UUID) (AgentContext, error) {
+	row := db.QueryRow(ctx, getContextByID, id)
+	var i AgentContext
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Name,
+		&i.Description,
+		&i.Sources,
+		&i.Permissions,
+		&i.Refresh,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
 }
 
 const getEvaluation = `-- name: GetEvaluation :one
@@ -815,6 +1061,42 @@ func (q *Queries) InsertBlob(ctx context.Context, db DBTX, arg InsertBlobParams)
 	return err
 }
 
+const insertBuild = `-- name: InsertBuild :one
+INSERT INTO agent_context_builds (context_id, account_id, reason)
+VALUES ($1, $2, $3)
+ON CONFLICT (context_id) WHERE state IN ('pending', 'resolving') DO NOTHING
+RETURNING id, context_id, account_id, reason, state, owner, lease_until, version_id, reused, error_code, error, requested_at, finished_at
+`
+
+type InsertBuildParams struct {
+	ContextID pgtype.UUID
+	AccountID pgtype.UUID
+	Reason    string
+}
+
+// At most one open build per context: a request while one is open returns
+// no row and the caller reads the open one.
+func (q *Queries) InsertBuild(ctx context.Context, db DBTX, arg InsertBuildParams) (AgentContextBuild, error) {
+	row := db.QueryRow(ctx, insertBuild, arg.ContextID, arg.AccountID, arg.Reason)
+	var i AgentContextBuild
+	err := row.Scan(
+		&i.ID,
+		&i.ContextID,
+		&i.AccountID,
+		&i.Reason,
+		&i.State,
+		&i.Owner,
+		&i.LeaseUntil,
+		&i.VersionID,
+		&i.Reused,
+		&i.ErrorCode,
+		&i.Error,
+		&i.RequestedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const insertCanary = `-- name: InsertCanary :one
 INSERT INTO agent_context_canaries (account_id, package_id, base_version, version, percent, max_success_rate_drop,
   max_tokens_increase_percent, max_cost_increase_percent, min_runs, min_runs_with_outcome)
@@ -866,6 +1148,92 @@ func (q *Queries) InsertCanary(ctx context.Context, db DBTX, arg InsertCanaryPar
 		&i.Reason,
 		&i.StartedAt,
 		&i.DecidedAt,
+	)
+	return i, err
+}
+
+const insertContext = `-- name: InsertContext :one
+INSERT INTO agent_contexts (account_id, name, description, sources, permissions, refresh)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, account_id, name, description, sources, permissions, refresh, created_at, updated_at, deleted_at
+`
+
+type InsertContextParams struct {
+	AccountID   pgtype.UUID
+	Name        string
+	Description string
+	Sources     []byte
+	Permissions []byte
+	Refresh     string
+}
+
+func (q *Queries) InsertContext(ctx context.Context, db DBTX, arg InsertContextParams) (AgentContext, error) {
+	row := db.QueryRow(ctx, insertContext,
+		arg.AccountID,
+		arg.Name,
+		arg.Description,
+		arg.Sources,
+		arg.Permissions,
+		arg.Refresh,
+	)
+	var i AgentContext
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Name,
+		&i.Description,
+		&i.Sources,
+		&i.Permissions,
+		&i.Refresh,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const insertContextVersion = `-- name: InsertContextVersion :one
+INSERT INTO agent_context_versions (context_id, account_id, version, digest, base_image, revisions)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (context_id, digest) DO NOTHING
+RETURNING id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, created_at, ready_at
+`
+
+type InsertContextVersionParams struct {
+	ContextID pgtype.UUID
+	AccountID pgtype.UUID
+	Version   int32
+	Digest    string
+	BaseImage string
+	Revisions []byte
+}
+
+func (q *Queries) InsertContextVersion(ctx context.Context, db DBTX, arg InsertContextVersionParams) (AgentContextVersion, error) {
+	row := db.QueryRow(ctx, insertContextVersion,
+		arg.ContextID,
+		arg.AccountID,
+		arg.Version,
+		arg.Digest,
+		arg.BaseImage,
+		arg.Revisions,
+	)
+	var i AgentContextVersion
+	err := row.Scan(
+		&i.ID,
+		&i.ContextID,
+		&i.AccountID,
+		&i.Version,
+		&i.Digest,
+		&i.BaseImage,
+		&i.Revisions,
+		&i.Status,
+		&i.SrcImageKey,
+		&i.DepsImageKey,
+		&i.SrcBytes,
+		&i.DepsBytes,
+		&i.ErrorCode,
+		&i.CreatedAt,
+		&i.ReadyAt,
 	)
 	return i, err
 }
@@ -1192,6 +1560,31 @@ func (q *Queries) LastTurn(ctx context.Context, db DBTX, runID pgtype.UUID) (Age
 	return i, err
 }
 
+const latestBuild = `-- name: LatestBuild :one
+SELECT id, context_id, account_id, reason, state, owner, lease_until, version_id, reused, error_code, error, requested_at, finished_at FROM agent_context_builds WHERE context_id = $1 ORDER BY requested_at DESC, id LIMIT 1
+`
+
+func (q *Queries) LatestBuild(ctx context.Context, db DBTX, contextID pgtype.UUID) (AgentContextBuild, error) {
+	row := db.QueryRow(ctx, latestBuild, contextID)
+	var i AgentContextBuild
+	err := row.Scan(
+		&i.ID,
+		&i.ContextID,
+		&i.AccountID,
+		&i.Reason,
+		&i.State,
+		&i.Owner,
+		&i.LeaseUntil,
+		&i.VersionID,
+		&i.Reused,
+		&i.ErrorCode,
+		&i.Error,
+		&i.RequestedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const latestCanary = `-- name: LatestCanary :one
 SELECT id, account_id, package_id, base_version, version, percent, max_success_rate_drop, max_tokens_increase_percent, max_cost_increase_percent, min_runs, min_runs_with_outcome, state, reason, started_at, decided_at FROM agent_context_canaries WHERE package_id = $1 ORDER BY started_at DESC, id LIMIT 1
 `
@@ -1215,6 +1608,33 @@ func (q *Queries) LatestCanary(ctx context.Context, db DBTX, packageID pgtype.UU
 		&i.Reason,
 		&i.StartedAt,
 		&i.DecidedAt,
+	)
+	return i, err
+}
+
+const latestContextVersion = `-- name: LatestContextVersion :one
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 ORDER BY version DESC LIMIT 1
+`
+
+func (q *Queries) LatestContextVersion(ctx context.Context, db DBTX, contextID pgtype.UUID) (AgentContextVersion, error) {
+	row := db.QueryRow(ctx, latestContextVersion, contextID)
+	var i AgentContextVersion
+	err := row.Scan(
+		&i.ID,
+		&i.ContextID,
+		&i.AccountID,
+		&i.Version,
+		&i.Digest,
+		&i.BaseImage,
+		&i.Revisions,
+		&i.Status,
+		&i.SrcImageKey,
+		&i.DepsImageKey,
+		&i.SrcBytes,
+		&i.DepsBytes,
+		&i.ErrorCode,
+		&i.CreatedAt,
+		&i.ReadyAt,
 	)
 	return i, err
 }
@@ -1279,6 +1699,124 @@ func (q *Queries) ListBindings(ctx context.Context, db DBTX, accountID pgtype.UU
 			&i.Version,
 			&i.Inject,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBuilds = `-- name: ListBuilds :many
+SELECT id, context_id, account_id, reason, state, owner, lease_until, version_id, reused, error_code, error, requested_at, finished_at FROM agent_context_builds WHERE context_id = $1 ORDER BY requested_at DESC, id LIMIT $2
+`
+
+type ListBuildsParams struct {
+	ContextID pgtype.UUID
+	Lim       int32
+}
+
+func (q *Queries) ListBuilds(ctx context.Context, db DBTX, arg ListBuildsParams) ([]AgentContextBuild, error) {
+	rows, err := db.Query(ctx, listBuilds, arg.ContextID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextBuild{}
+	for rows.Next() {
+		var i AgentContextBuild
+		if err := rows.Scan(
+			&i.ID,
+			&i.ContextID,
+			&i.AccountID,
+			&i.Reason,
+			&i.State,
+			&i.Owner,
+			&i.LeaseUntil,
+			&i.VersionID,
+			&i.Reused,
+			&i.ErrorCode,
+			&i.Error,
+			&i.RequestedAt,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listContextVersions = `-- name: ListContextVersions :many
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 ORDER BY version DESC
+`
+
+func (q *Queries) ListContextVersions(ctx context.Context, db DBTX, contextID pgtype.UUID) ([]AgentContextVersion, error) {
+	rows, err := db.Query(ctx, listContextVersions, contextID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextVersion{}
+	for rows.Next() {
+		var i AgentContextVersion
+		if err := rows.Scan(
+			&i.ID,
+			&i.ContextID,
+			&i.AccountID,
+			&i.Version,
+			&i.Digest,
+			&i.BaseImage,
+			&i.Revisions,
+			&i.Status,
+			&i.SrcImageKey,
+			&i.DepsImageKey,
+			&i.SrcBytes,
+			&i.DepsBytes,
+			&i.ErrorCode,
+			&i.CreatedAt,
+			&i.ReadyAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listContexts = `-- name: ListContexts :many
+SELECT id, account_id, name, description, sources, permissions, refresh, created_at, updated_at, deleted_at FROM agent_contexts WHERE account_id = $1 AND deleted_at IS NULL ORDER BY name
+`
+
+func (q *Queries) ListContexts(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]AgentContext, error) {
+	rows, err := db.Query(ctx, listContexts, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContext{}
+	for rows.Next() {
+		var i AgentContext
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.Name,
+			&i.Description,
+			&i.Sources,
+			&i.Permissions,
+			&i.Refresh,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1684,6 +2222,17 @@ func (q *Queries) NeedGroups(ctx context.Context, db DBTX, arg NeedGroupsParams)
 	return items, nil
 }
 
+const nextContextVersion = `-- name: NextContextVersion :one
+SELECT (coalesce(max(version), 0) + 1)::int FROM agent_context_versions WHERE context_id = $1
+`
+
+func (q *Queries) NextContextVersion(ctx context.Context, db DBTX, contextID pgtype.UUID) (int32, error) {
+	row := db.QueryRow(ctx, nextContextVersion, contextID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const nextEventSeq = `-- name: NextEventSeq :one
 UPDATE agent_context_runs SET event_count = event_count + 1, last_at = now()
 WHERE id = $1 AND event_count < $2::int
@@ -1700,6 +2249,31 @@ func (q *Queries) NextEventSeq(ctx context.Context, db DBTX, arg NextEventSeqPar
 	var event_count int32
 	err := row.Scan(&event_count)
 	return event_count, err
+}
+
+const openBuild = `-- name: OpenBuild :one
+SELECT id, context_id, account_id, reason, state, owner, lease_until, version_id, reused, error_code, error, requested_at, finished_at FROM agent_context_builds WHERE context_id = $1 AND state IN ('pending', 'resolving')
+`
+
+func (q *Queries) OpenBuild(ctx context.Context, db DBTX, contextID pgtype.UUID) (AgentContextBuild, error) {
+	row := db.QueryRow(ctx, openBuild, contextID)
+	var i AgentContextBuild
+	err := row.Scan(
+		&i.ID,
+		&i.ContextID,
+		&i.AccountID,
+		&i.Reason,
+		&i.State,
+		&i.Owner,
+		&i.LeaseUntil,
+		&i.VersionID,
+		&i.Reused,
+		&i.ErrorCode,
+		&i.Error,
+		&i.RequestedAt,
+		&i.FinishedAt,
+	)
+	return i, err
 }
 
 const packageByID = `-- name: PackageByID :one
@@ -1752,6 +2326,41 @@ func (q *Queries) PackageByName(ctx context.Context, db DBTX, arg PackageByNameP
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const packageHasVersion = `-- name: PackageHasVersion :one
+SELECT EXISTS (
+  SELECT 1 FROM agent_context_package_versions v JOIN agent_context_packages p ON p.id = v.package_id
+  WHERE p.account_id = $1 AND p.name = $2 AND v.version = $3)::bool
+`
+
+type PackageHasVersionParams struct {
+	AccountID pgtype.UUID
+	Name      string
+	Version   int32
+}
+
+func (q *Queries) PackageHasVersion(ctx context.Context, db DBTX, arg PackageHasVersionParams) (bool, error) {
+	row := db.QueryRow(ctx, packageHasVersion, arg.AccountID, arg.Name, arg.Version)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const packageLiveVersion = `-- name: PackageLiveVersion :one
+SELECT live_version FROM agent_context_packages WHERE account_id = $1 AND name = $2
+`
+
+type PackageLiveVersionParams struct {
+	AccountID pgtype.UUID
+	Name      string
+}
+
+func (q *Queries) PackageLiveVersion(ctx context.Context, db DBTX, arg PackageLiveVersionParams) (pgtype.Int4, error) {
+	row := db.QueryRow(ctx, packageLiveVersion, arg.AccountID, arg.Name)
+	var live_version pgtype.Int4
+	err := row.Scan(&live_version)
+	return live_version, err
 }
 
 const packageShas = `-- name: PackageShas :many
@@ -1944,6 +2553,31 @@ func (q *Queries) RecordTurn(ctx context.Context, db DBTX, arg RecordTurnParams)
 	var i RecordTurnRow
 	err := row.Scan(&i.TurnCount, &i.Stored)
 	return i, err
+}
+
+const resolveBuild = `-- name: ResolveBuild :execrows
+UPDATE agent_context_builds SET state = 'resolved', version_id = $1, reused = $2, lease_until = NULL, finished_at = now()
+WHERE id = $3 AND owner = $4 AND state = 'resolving'
+`
+
+type ResolveBuildParams struct {
+	VersionID pgtype.UUID
+	Reused    bool
+	ID        pgtype.UUID
+	Owner     string
+}
+
+func (q *Queries) ResolveBuild(ctx context.Context, db DBTX, arg ResolveBuildParams) (int64, error) {
+	result, err := db.Exec(ctx, resolveBuild,
+		arg.VersionID,
+		arg.Reused,
+		arg.ID,
+		arg.Owner,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const rollBackCanary = `-- name: RollBackCanary :execrows
@@ -2145,6 +2779,18 @@ func (q *Queries) StoredBytes(ctx context.Context, db DBTX, accountID pgtype.UUI
 	return column_1, err
 }
 
+const sweepBuilds = `-- name: SweepBuilds :execrows
+DELETE FROM agent_context_builds WHERE finished_at < $1::timestamptz
+`
+
+func (q *Queries) SweepBuilds(ctx context.Context, db DBTX, before pgtype.Timestamptz) (int64, error) {
+	result, err := db.Exec(ctx, sweepBuilds, before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const sweepEvaluations = `-- name: SweepEvaluations :execrows
 DELETE FROM agent_context_evaluations WHERE id IN (
   SELECT e.id FROM agent_context_evaluations e
@@ -2232,6 +2878,45 @@ func (q *Queries) TouchRun(ctx context.Context, db DBTX, arg TouchRunParams) (To
 	row := db.QueryRow(ctx, touchRun, arg.AccountID, arg.RunKey, arg.Source)
 	var i TouchRunRow
 	err := row.Scan(&i.ID, &i.ResolutionID)
+	return i, err
+}
+
+const updateContext = `-- name: UpdateContext :one
+UPDATE agent_contexts SET description = $1, sources = $2, permissions = $3,
+  refresh = $4, updated_at = now()
+WHERE id = $5 AND deleted_at IS NULL
+RETURNING id, account_id, name, description, sources, permissions, refresh, created_at, updated_at, deleted_at
+`
+
+type UpdateContextParams struct {
+	Description string
+	Sources     []byte
+	Permissions []byte
+	Refresh     string
+	ID          pgtype.UUID
+}
+
+func (q *Queries) UpdateContext(ctx context.Context, db DBTX, arg UpdateContextParams) (AgentContext, error) {
+	row := db.QueryRow(ctx, updateContext,
+		arg.Description,
+		arg.Sources,
+		arg.Permissions,
+		arg.Refresh,
+		arg.ID,
+	)
+	var i AgentContext
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Name,
+		&i.Description,
+		&i.Sources,
+		&i.Permissions,
+		&i.Refresh,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
 	return i, err
 }
 

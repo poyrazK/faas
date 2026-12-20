@@ -39145,6 +39145,40 @@ COMMENT ON TABLE public.agent_context_blobs IS 'ADR-20261218233807 §1 content-a
 
 
 --
+-- Name: agent_context_builds; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_builds (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    context_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    reason text NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    owner text DEFAULT ''::text NOT NULL,
+    lease_until timestamp with time zone,
+    version_id uuid,
+    reused boolean DEFAULT false NOT NULL,
+    error_code text DEFAULT ''::text NOT NULL,
+    error text DEFAULT ''::text NOT NULL,
+    requested_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_context_builds_check CHECK (((state = ANY (ARRAY['resolved'::text, 'failed'::text])) = (finished_at IS NOT NULL))),
+    CONSTRAINT agent_context_builds_check1 CHECK (((state = 'failed'::text) = (error_code <> ''::text))),
+    CONSTRAINT agent_context_builds_check2 CHECK (((state = 'resolving'::text) = (lease_until IS NOT NULL))),
+    CONSTRAINT agent_context_builds_error_check CHECK ((octet_length(error) <= 1024)),
+    CONSTRAINT agent_context_builds_reason_check CHECK ((reason = ANY (ARRAY['create'::text, 'update'::text, 'manual'::text, 'push'::text]))),
+    CONSTRAINT agent_context_builds_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'resolving'::text, 'resolved'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: TABLE agent_context_builds; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_builds IS 'ADR-20261027090019 §2 build requests: apid inserts, agentd claims and resolves.';
+
+
+--
 -- Name: agent_context_canaries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -39562,6 +39596,75 @@ CREATE TABLE public.agent_context_version_files (
     CONSTRAINT agent_context_version_files_title_check CHECK ((octet_length(title) <= 512)),
     CONSTRAINT agent_context_version_files_tokens_check CHECK ((tokens >= 0))
 );
+
+
+--
+-- Name: agent_context_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_versions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    context_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    version integer NOT NULL,
+    digest text NOT NULL,
+    base_image text NOT NULL,
+    revisions jsonb NOT NULL,
+    status text DEFAULT 'building'::text NOT NULL,
+    src_image_key text DEFAULT ''::text NOT NULL,
+    deps_image_key text DEFAULT ''::text NOT NULL,
+    src_bytes bigint DEFAULT 0 NOT NULL,
+    deps_bytes bigint DEFAULT 0 NOT NULL,
+    error_code text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    ready_at timestamp with time zone,
+    CONSTRAINT agent_context_versions_base_image_check CHECK ((base_image <> ''::text)),
+    CONSTRAINT agent_context_versions_check CHECK (((status = 'ready'::text) = (ready_at IS NOT NULL))),
+    CONSTRAINT agent_context_versions_check1 CHECK (((status = 'failed'::text) = (error_code <> ''::text))),
+    CONSTRAINT agent_context_versions_deps_bytes_check CHECK ((deps_bytes >= 0)),
+    CONSTRAINT agent_context_versions_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_context_versions_revisions_check CHECK ((jsonb_typeof(revisions) = 'array'::text)),
+    CONSTRAINT agent_context_versions_src_bytes_check CHECK ((src_bytes >= 0)),
+    CONSTRAINT agent_context_versions_status_check CHECK ((status = ANY (ARRAY['building'::text, 'ready'::text, 'failed'::text, 'retired'::text]))),
+    CONSTRAINT agent_context_versions_version_check CHECK ((version >= 1))
+);
+
+
+--
+-- Name: TABLE agent_context_versions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_versions IS 'ADR-20261027090019 §2 immutable context versions keyed by digest; agentd only.';
+
+
+--
+-- Name: agent_contexts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_contexts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    sources jsonb NOT NULL,
+    permissions jsonb DEFAULT '{}'::jsonb NOT NULL,
+    refresh text DEFAULT 'push'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
+    CONSTRAINT agent_contexts_description_check CHECK ((octet_length(description) <= 280)),
+    CONSTRAINT agent_contexts_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT agent_contexts_permissions_check CHECK ((jsonb_typeof(permissions) = 'object'::text)),
+    CONSTRAINT agent_contexts_refresh_check CHECK ((refresh = ANY (ARRAY['push'::text, 'manual'::text]))),
+    CONSTRAINT agent_contexts_sources_check CHECK ((jsonb_typeof(sources) = 'array'::text))
+);
+
+
+--
+-- Name: TABLE agent_contexts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_contexts IS 'ADR-20261027090019 §1 declared agent contexts (sources, permissions, refresh); apid only.';
 
 
 --
@@ -80603,6 +80706,14 @@ ALTER TABLE ONLY public.agent_context_blobs
 
 
 --
+-- Name: agent_context_builds agent_context_builds_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_builds
+    ADD CONSTRAINT agent_context_builds_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_context_canaries agent_context_canaries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -80736,6 +80847,38 @@ ALTER TABLE ONLY public.agent_context_turns
 
 ALTER TABLE ONLY public.agent_context_version_files
     ADD CONSTRAINT agent_context_version_files_pkey PRIMARY KEY (package_id, version, path);
+
+
+--
+-- Name: agent_context_versions agent_context_versions_digest_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_versions
+    ADD CONSTRAINT agent_context_versions_digest_key UNIQUE (context_id, digest);
+
+
+--
+-- Name: agent_context_versions agent_context_versions_number_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_versions
+    ADD CONSTRAINT agent_context_versions_number_key UNIQUE (context_id, version);
+
+
+--
+-- Name: agent_context_versions agent_context_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_versions
+    ADD CONSTRAINT agent_context_versions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_contexts agent_contexts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_contexts
+    ADD CONSTRAINT agent_contexts_pkey PRIMARY KEY (id);
 
 
 --
@@ -98824,6 +98967,34 @@ CREATE INDEX agent_context_bindings_account_idx ON public.agent_context_bindings
 
 
 --
+-- Name: agent_context_builds_context_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_builds_context_idx ON public.agent_context_builds USING btree (context_id, requested_at DESC);
+
+
+--
+-- Name: agent_context_builds_open_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_context_builds_open_key ON public.agent_context_builds USING btree (context_id) WHERE (state = ANY (ARRAY['pending'::text, 'resolving'::text]));
+
+
+--
+-- Name: agent_context_builds_queue_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_builds_queue_idx ON public.agent_context_builds USING btree (requested_at) WHERE (state = ANY (ARRAY['pending'::text, 'resolving'::text]));
+
+
+--
+-- Name: agent_context_builds_sweep_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_builds_sweep_idx ON public.agent_context_builds USING btree (finished_at) WHERE (finished_at IS NOT NULL);
+
+
+--
 -- Name: agent_context_canaries_active_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -98940,6 +99111,13 @@ CREATE INDEX agent_context_runs_sweep_idx ON public.agent_context_runs USING btr
 --
 
 CREATE INDEX agent_context_version_files_blob_idx ON public.agent_context_version_files USING btree (account_id, sha256);
+
+
+--
+-- Name: agent_contexts_name_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX agent_contexts_name_key ON public.agent_contexts USING btree (account_id, name) WHERE (deleted_at IS NULL);
 
 
 --
@@ -123471,6 +123649,30 @@ ALTER TABLE ONLY public.agent_context_blobs
 
 
 --
+-- Name: agent_context_builds agent_context_builds_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_builds
+    ADD CONSTRAINT agent_context_builds_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_builds agent_context_builds_context_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_builds
+    ADD CONSTRAINT agent_context_builds_context_id_fkey FOREIGN KEY (context_id) REFERENCES public.agent_contexts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_builds agent_context_builds_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_builds
+    ADD CONSTRAINT agent_context_builds_version_id_fkey FOREIGN KEY (version_id) REFERENCES public.agent_context_versions(id) ON DELETE SET NULL;
+
+
+--
 -- Name: agent_context_canaries agent_context_canaries_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -123652,6 +123854,30 @@ ALTER TABLE ONLY public.agent_context_version_files
 
 ALTER TABLE ONLY public.agent_context_version_files
     ADD CONSTRAINT agent_context_version_files_package_id_version_fkey FOREIGN KEY (package_id, version) REFERENCES public.agent_context_package_versions(package_id, version) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_versions agent_context_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_versions
+    ADD CONSTRAINT agent_context_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_versions agent_context_versions_context_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_versions
+    ADD CONSTRAINT agent_context_versions_context_id_fkey FOREIGN KEY (context_id) REFERENCES public.agent_contexts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_contexts agent_contexts_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_contexts
+    ADD CONSTRAINT agent_contexts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

@@ -13,6 +13,19 @@ type Account struct {
 	Plan string
 }
 
+type AgentContext struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	Name        string
+	Description string
+	Sources     []byte
+	Permissions []byte
+	Refresh     string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	DeletedAt   pgtype.Timestamptz
+}
+
 type AgentContextBinding struct {
 	AppID         pgtype.UUID
 	IntegrationID pgtype.UUID
@@ -30,6 +43,22 @@ type AgentContextBlob struct {
 	Body      []byte
 	Size      int32
 	CreatedAt pgtype.Timestamptz
+}
+
+type AgentContextBuild struct {
+	ID          pgtype.UUID
+	ContextID   pgtype.UUID
+	AccountID   pgtype.UUID
+	Reason      string
+	State       string
+	Owner       string
+	LeaseUntil  pgtype.Timestamptz
+	VersionID   pgtype.UUID
+	Reused      bool
+	ErrorCode   string
+	Error       string
+	RequestedAt pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
 }
 
 type AgentContextCanary struct {
@@ -217,6 +246,24 @@ type AgentContextTurn struct {
 	Segments          []byte
 }
 
+type AgentContextVersion struct {
+	ID           pgtype.UUID
+	ContextID    pgtype.UUID
+	AccountID    pgtype.UUID
+	Version      int32
+	Digest       string
+	BaseImage    string
+	Revisions    []byte
+	Status       string
+	SrcImageKey  string
+	DepsImageKey string
+	SrcBytes     int64
+	DepsBytes    int64
+	ErrorCode    string
+	CreatedAt    pgtype.Timestamptz
+	ReadyAt      pgtype.Timestamptz
+}
+
 type AgentContextVersionFile struct {
 	PackageID   pgtype.UUID
 	Version     int32
@@ -234,6 +281,12 @@ type App struct {
 	AccountID pgtype.UUID
 	Slug      string
 	Status    string
+}
+
+type GithubInstallation struct {
+	AccountID      pgtype.UUID
+	InstallationID int64
+	SealedAt       pgtype.Timestamptz
 }
 
 type OutboundAppBinding struct {

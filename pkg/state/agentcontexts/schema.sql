@@ -265,3 +265,70 @@ CREATE TABLE agent_context_canaries (
 );
 CREATE UNIQUE INDEX agent_context_canaries_active_key ON agent_context_canaries (package_id) WHERE state = 'active';
 CREATE INDEX agent_context_canaries_package_idx ON agent_context_canaries (package_id, started_at DESC);
+
+-- ADR-20261027090019 §1–2: agent contexts, their build requests and
+-- versions. apid writes contexts and inserts builds; agentd claims builds and
+-- writes versions.
+CREATE TABLE github_installations (
+ account_id uuid NOT NULL,
+ installation_id bigint NOT NULL,
+ sealed_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE agent_contexts (
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id  uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name        text NOT NULL CHECK (name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+    description text NOT NULL DEFAULT '' CHECK (octet_length(description) <= 280),
+    sources     jsonb NOT NULL CHECK (jsonb_typeof(sources) = 'array'),
+    permissions jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(permissions) = 'object'),
+    refresh     text NOT NULL DEFAULT 'push' CHECK (refresh IN ('push', 'manual')),
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    deleted_at  timestamptz
+);
+CREATE UNIQUE INDEX agent_contexts_name_key ON agent_contexts (account_id, name) WHERE deleted_at IS NULL;
+
+CREATE TABLE agent_context_versions (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    context_id   uuid NOT NULL REFERENCES agent_contexts(id) ON DELETE CASCADE,
+    account_id   uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    version      integer NOT NULL CHECK (version >= 1),
+    digest       text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+    base_image   text NOT NULL CHECK (base_image <> ''),
+    revisions    jsonb NOT NULL CHECK (jsonb_typeof(revisions) = 'array'),
+    status       text NOT NULL DEFAULT 'building' CHECK (status IN ('building', 'ready', 'failed', 'retired')),
+    src_image_key  text NOT NULL DEFAULT '',
+    deps_image_key text NOT NULL DEFAULT '',
+    src_bytes    bigint NOT NULL DEFAULT 0 CHECK (src_bytes >= 0),
+    deps_bytes   bigint NOT NULL DEFAULT 0 CHECK (deps_bytes >= 0),
+    error_code   text NOT NULL DEFAULT '',
+    created_at   timestamptz NOT NULL DEFAULT now(),
+    ready_at     timestamptz,
+    CONSTRAINT agent_context_versions_number_key UNIQUE (context_id, version),
+    CONSTRAINT agent_context_versions_digest_key UNIQUE (context_id, digest),
+    CHECK ((status = 'ready') = (ready_at IS NOT NULL)),
+    CHECK ((status = 'failed') = (error_code <> ''))
+);
+
+CREATE TABLE agent_context_builds (
+    id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    context_id   uuid NOT NULL REFERENCES agent_contexts(id) ON DELETE CASCADE,
+    account_id   uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    reason       text NOT NULL CHECK (reason IN ('create', 'update', 'manual', 'push')),
+    state        text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'resolving', 'resolved', 'failed')),
+    owner        text NOT NULL DEFAULT '',
+    lease_until  timestamptz,
+    version_id   uuid REFERENCES agent_context_versions(id) ON DELETE SET NULL,
+    reused       boolean NOT NULL DEFAULT false,
+    error_code   text NOT NULL DEFAULT '',
+    error        text NOT NULL DEFAULT '' CHECK (octet_length(error) <= 1024),
+    requested_at timestamptz NOT NULL DEFAULT now(),
+    finished_at  timestamptz,
+    CHECK ((state IN ('resolved', 'failed')) = (finished_at IS NOT NULL)),
+    CHECK ((state = 'failed') = (error_code <> '')),
+    CHECK ((state = 'resolving') = (lease_until IS NOT NULL))
+);
+CREATE UNIQUE INDEX agent_context_builds_open_key ON agent_context_builds (context_id) WHERE state IN ('pending', 'resolving');
+CREATE INDEX agent_context_builds_context_idx ON agent_context_builds (context_id, requested_at DESC);
+CREATE INDEX agent_context_builds_queue_idx ON agent_context_builds (requested_at) WHERE state IN ('pending', 'resolving');
+CREATE INDEX agent_context_builds_sweep_idx ON agent_context_builds (finished_at) WHERE finished_at IS NOT NULL;

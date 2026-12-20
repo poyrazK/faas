@@ -31,19 +31,19 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route := func(pattern string, fn func(http.ResponseWriter, *http.Request, state.Account)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) { fn(w, r, acct) })
 	}
-	route("GET /v1/agent-contexts", h.List)
-	route("GET /v1/agent-contexts/{name}", h.Get)
-	route("DELETE /v1/agent-contexts/{name}", h.Delete)
-	route("POST /v1/agent-contexts/{name}/versions", h.Push)
-	route("GET /v1/agent-contexts/{name}/versions", h.Versions)
-	route("GET /v1/agent-contexts/{name}/versions/{version}", h.Version)
-	route("PUT /v1/agent-contexts/{name}/live", h.SetLive)
-	route("POST /v1/agent-contexts/{name}/rollback", h.Rollback)
-	route("GET /v1/agent-contexts/{name}/diff", h.Diff)
-	route("POST /v1/agent-contexts/{name}/versions/{version}/resolve", h.Resolve)
-	route("GET /v1/agent-contexts/{name}/versions/{version}/index", h.Index)
-	route("GET /v1/agent-contexts/{name}/versions/{version}/files/{path...}", h.File)
-	route("POST /v1/agent-contexts/{name}/versions/{version}/search", h.Search)
+	route("GET /v1/agent-context-packages", h.List)
+	route("GET /v1/agent-context-packages/{name}", h.Get)
+	route("DELETE /v1/agent-context-packages/{name}", h.Delete)
+	route("POST /v1/agent-context-packages/{name}/versions", h.Push)
+	route("GET /v1/agent-context-packages/{name}/versions", h.Versions)
+	route("GET /v1/agent-context-packages/{name}/versions/{version}", h.Version)
+	route("PUT /v1/agent-context-packages/{name}/live", h.SetLive)
+	route("POST /v1/agent-context-packages/{name}/rollback", h.Rollback)
+	route("GET /v1/agent-context-packages/{name}/diff", h.Diff)
+	route("POST /v1/agent-context-packages/{name}/versions/{version}/resolve", h.Resolve)
+	route("GET /v1/agent-context-packages/{name}/versions/{version}/index", h.Index)
+	route("GET /v1/agent-context-packages/{name}/versions/{version}/files/{path...}", h.File)
+	route("POST /v1/agent-context-packages/{name}/versions/{version}/search", h.Search)
 	route("GET /v1/agent-context-resolutions/{id}", h.Resolve)
 	route("GET /v1/agent-context-resolutions/{id}/index", h.Index)
 	route("GET /v1/agent-context-resolutions/{id}/files/{path...}", h.File)
@@ -60,17 +60,25 @@ func server(t *testing.T, h *agentcontexts.Handler) *httptest.Server {
 	route("GET /v1/agent-context-needs", h.ListNeeds)
 	route("POST /v1/agent-context-needs/answer", h.AnswerNeeds)
 	route("POST /v1/agent-context-needs/dismiss", h.DismissNeeds)
-	route("POST /v1/agent-contexts/{name}/proposals", h.Propose)
-	route("GET /v1/agent-contexts/{name}/proposals", h.ListProposals)
-	route("GET /v1/agent-contexts/{name}/proposals/{id}", h.Proposal)
-	route("POST /v1/agent-contexts/{name}/proposals/{id}/promote", h.PromoteProposal)
-	route("POST /v1/agent-contexts/{name}/proposals/{id}/discard", h.DiscardProposal)
-	route("POST /v1/agent-contexts/{name}/evaluations", h.CreateEvaluation)
-	route("GET /v1/agent-contexts/{name}/evaluations", h.ListEvaluations)
-	route("GET /v1/agent-contexts/{name}/evaluations/{id}", h.Evaluation)
-	route("PUT /v1/agent-contexts/{name}/canary", h.PutCanary)
-	route("GET /v1/agent-contexts/{name}/canary", h.Canary)
-	route("DELETE /v1/agent-contexts/{name}/canary", h.StopCanary)
+	route("POST /v1/agent-context-packages/{name}/proposals", h.Propose)
+	route("GET /v1/agent-context-packages/{name}/proposals", h.ListProposals)
+	route("GET /v1/agent-context-packages/{name}/proposals/{id}", h.Proposal)
+	route("POST /v1/agent-context-packages/{name}/proposals/{id}/promote", h.PromoteProposal)
+	route("POST /v1/agent-context-packages/{name}/proposals/{id}/discard", h.DiscardProposal)
+	route("POST /v1/agent-context-packages/{name}/evaluations", h.CreateEvaluation)
+	route("GET /v1/agent-context-packages/{name}/evaluations", h.ListEvaluations)
+	route("GET /v1/agent-context-packages/{name}/evaluations/{id}", h.Evaluation)
+	route("PUT /v1/agent-context-packages/{name}/canary", h.PutCanary)
+	route("GET /v1/agent-context-packages/{name}/canary", h.Canary)
+	route("DELETE /v1/agent-context-packages/{name}/canary", h.StopCanary)
+	route("POST /v1/agent-contexts", h.CreateContext)
+	route("GET /v1/agent-contexts", h.ListContexts)
+	route("GET /v1/agent-contexts/{name}", h.GetContext)
+	route("PATCH /v1/agent-contexts/{name}", h.PatchContext)
+	route("DELETE /v1/agent-contexts/{name}", h.DeleteContext)
+	route("POST /v1/agent-contexts/{name}/builds", h.RequestBuild)
+	route("GET /v1/agent-contexts/{name}/builds", h.ListBuilds)
+	route("GET /v1/agent-contexts/{name}/versions", h.ListContextVersions)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv
@@ -91,7 +99,8 @@ func openStoreWithPool(t *testing.T) (*store.Store, *pgxpool.Pool) {
 		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'running');
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid, name text NOT NULL, ai_provider text);
 		CREATE TABLE outbound_app_bindings (account_id uuid NOT NULL, app_id uuid NOT NULL, integration_id uuid NOT NULL,
-			PRIMARY KEY (app_id, integration_id));`); err != nil {
+			PRIMARY KEY (app_id, integration_id));
+		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL, sealed_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := migrations.FS.ReadFile("20261218210122914_agent_context_packages.sql")
@@ -147,7 +156,7 @@ func doRun(t *testing.T, method, url, run string, body io.Reader, out any) (*htt
 
 func TestHandlerLifecycle(t *testing.T) {
 	srv := server(t, &agentcontexts.Handler{Store: openStore(t)})
-	base := srv.URL + "/v1/agent-contexts"
+	base := srv.URL + "/v1/agent-context-packages"
 
 	var push api.AgentContextPushResult
 	resp, body := do(t, "POST", base+"/base/versions?note=first", tgz(t, map[string]string{
@@ -255,7 +264,7 @@ func TestHandlerLifecycle(t *testing.T) {
 
 func TestHandlerWithoutStore(t *testing.T) {
 	srv := server(t, &agentcontexts.Handler{})
-	resp, body := do(t, "GET", srv.URL+"/v1/agent-contexts", nil, nil)
+	resp, body := do(t, "GET", srv.URL+"/v1/agent-context-packages", nil, nil)
 	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "agent_contexts_unavailable") {
 		t.Fatalf("%d %s", resp.StatusCode, body)
 	}

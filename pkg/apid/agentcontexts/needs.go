@@ -146,7 +146,7 @@ func (h *Handler) DismissNeeds(w http.ResponseWriter, r *http.Request, acct stat
 	httpkit.WriteJSON(w, http.StatusOK, api.AgentContextNeedDismissResult{Dismissed: n})
 }
 
-// Propose answers POST /v1/agent-contexts/{name}/proposals.
+// Propose answers POST /v1/agent-context-packages/{name}/proposals.
 func (h *Handler) Propose(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	name, ok := pathName(w, r)
 	if !ok {
@@ -172,7 +172,7 @@ func (h *Handler) Propose(w http.ResponseWriter, r *http.Request, acct state.Acc
 	httpkit.WriteJSON(w, status, p)
 }
 
-// ListProposals answers GET /v1/agent-contexts/{name}/proposals.
+// ListProposals answers GET /v1/agent-context-packages/{name}/proposals.
 func (h *Handler) ListProposals(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	name, ok := pathName(w, r)
 	if !ok {
@@ -207,7 +207,7 @@ func (h *Handler) proposalAction(w http.ResponseWriter, r *http.Request, acct st
 	httpkit.WriteJSON(w, http.StatusOK, p)
 }
 
-// Proposal answers GET /v1/agent-contexts/{name}/proposals/{id}.
+// Proposal answers GET /v1/agent-context-packages/{name}/proposals/{id}.
 func (h *Handler) Proposal(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	h.proposalAction(w, r, acct, "get context proposal", NeedStore.Proposal)
 }

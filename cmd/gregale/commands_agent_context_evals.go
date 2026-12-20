@@ -1,6 +1,6 @@
 package main
 
-// `gregale agent context evaluate|evaluations|canary` (ADR-20261218233807
+// `gregale agent context package evaluate|evaluations|canary` (ADR-20261218233807
 // §7.1–7.2): replay a candidate version on real injected turns, and send a
 // share of new runs to it with automatic rollback.
 
@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	agentContextEvaluateUsage    = "usage: gregale agent context evaluate <name> (--version N | --proposal ID) --judge INTEGRATION_ID --judge-model MODEL [--sample-size N] [--max-loss-rate PCT] [--no-wait]"
-	agentContextEvaluationsUsage = "usage: gregale agent context evaluations <list|show> <name> [<id>]"
-	agentContextCanaryUsage      = "usage: gregale agent context canary <set|show|stop> <name> [--version N --percent PCT ...]"
+	agentContextEvaluateUsage    = "usage: gregale agent context package evaluate <name> (--version N | --proposal ID) --judge INTEGRATION_ID --judge-model MODEL [--sample-size N] [--max-loss-rate PCT] [--no-wait]"
+	agentContextEvaluationsUsage = "usage: gregale agent context package evaluations <list|show> <name> [<id>]"
+	agentContextCanaryUsage      = "usage: gregale agent context package canary <set|show|stop> <name> [--version N --percent PCT ...]"
 )
 
 func cmdAgentContextEvaluate(args []string) int {
@@ -57,7 +57,7 @@ func cmdAgentContextEvaluate(args []string) int {
 		deadline := time.Now().Add(time.Duration(api.AgentContextEvaluationInterruptedMin) * time.Minute)
 		for e.State == api.AgentContextEvaluationPending || e.State == api.AgentContextEvaluationRunning {
 			if time.Now().After(deadline) {
-				return printErr("Evaluation still running", fmt.Errorf("check later with gregale agent context evaluations show %s %s", name, e.ID))
+				return printErr("Evaluation still running", fmt.Errorf("check later with gregale agent context package evaluations show %s %s", name, e.ID))
 			}
 			time.Sleep(3 * time.Second)
 			if e, err = client.GetAgentContextEvaluation(context.Background(), name, e.ID); err != nil {
@@ -89,7 +89,7 @@ func printAgentContextEvaluation(e api.AgentContextEvaluation) int {
 				it.BaseCostMillicents, it.CandidateCostMillicents)
 		}
 		if e.Pass != nil && *e.Pass {
-			_, _ = fmt.Fprintf(osStdout, "  canary: gregale agent context canary set %s --version %d --percent 10\n", e.Package, e.CandidateVersion)
+			_, _ = fmt.Fprintf(osStdout, "  canary: gregale agent context package canary set %s --version %d --percent 10\n", e.Package, e.CandidateVersion)
 		}
 	}
 	return 0

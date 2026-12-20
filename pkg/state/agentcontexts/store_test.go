@@ -35,7 +35,8 @@ func open(t *testing.T) (*agentcontexts.Store, *pgxpool.Pool) {
 		CREATE TABLE apps (id uuid PRIMARY KEY, account_id uuid NOT NULL, slug text NOT NULL, status text NOT NULL DEFAULT 'running');
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid, name text NOT NULL, ai_provider text);
 		CREATE TABLE outbound_app_bindings (account_id uuid NOT NULL, app_id uuid NOT NULL, integration_id uuid NOT NULL,
-			PRIMARY KEY (app_id, integration_id));`); err != nil {
+			PRIMARY KEY (app_id, integration_id));
+		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL, sealed_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := migrations.FS.ReadFile("20261218210122914_agent_context_packages.sql")
