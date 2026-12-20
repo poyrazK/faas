@@ -73768,16 +73768,20 @@ func (q *Queries) ObjectBucketAllVersionStartUsage(ctx context.Context, db DBTX,
 
 const objectBucketAllVersionStartVersioning = `-- name: ObjectBucketAllVersionStartVersioning :exec
 INSERT INTO object_bucket_versioning(bucket_id,desired_status,observed_status,state,revision,versions_required,propagation_until,capacity_job_id)
-VALUES($1,'Suspended','Suspended','ready',1,true,now(),$2)
+VALUES($1,$2::text,$2::text,'ready',1,true,now(),$3)
 `
 
 type ObjectBucketAllVersionStartVersioningParams struct {
 	BucketID      pgtype.UUID
+	Status        string
 	CapacityJobID pgtype.UUID
 }
 
+// status is the provider's observed versioning: Suspended for a GCS
+// never-versioned bucket (ADR-20261107214517), Enabled for a bucket on an
+// always-versioned backend (ADR-20261220081023).
 func (q *Queries) ObjectBucketAllVersionStartVersioning(ctx context.Context, db DBTX, arg ObjectBucketAllVersionStartVersioningParams) error {
-	_, err := db.Exec(ctx, objectBucketAllVersionStartVersioning, arg.BucketID, arg.CapacityJobID)
+	_, err := db.Exec(ctx, objectBucketAllVersionStartVersioning, arg.BucketID, arg.Status, arg.CapacityJobID)
 	return err
 }
 

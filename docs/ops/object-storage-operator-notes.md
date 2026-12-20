@@ -964,6 +964,43 @@ The backends also need their usual endpoint, S3 region and key settings.
 The [FaasObjectStorage runbook](../runbooks/FaasObjectStorage.md) adds a
 project when a region nears its capacity.
 
+### Versioned storage
+
+A backend whose provider sends version IDs even for unversioned buckets
+(OVH) declares `"versioning": "unsupported"` and never versions a bucket. To
+offer versioning in such a region, add a second backend that versions every
+bucket it holds, and list it in `versioned_pools`
+([ADR-20261220081023](../adr/20261220081023-always-versioned-object-storage-backend.md)):
+
+```json
+"defaults": {"us-east-1": "ovh-us-1"},
+"versioned_pools": {"us-east-1": ["ovh-us-1-versioned"]},
+"backends": [
+  {"id": "ovh-us-1", "driver": "s3", "region": "us-east-1", "namespace": "<project>", "versioning": "unsupported", "max_buckets": 750},
+  {"id": "ovh-us-1-versioned", "driver": "s3", "region": "us-east-1", "namespace": "<project>", "versioning": "always",
+   "object_lock": {"enabled": true, "creation_only": true}, "max_buckets": 200}
+]
+```
+
+- Only buckets created with `versioning: true`, or with `object_lock: true`
+  when the versioned backends offer Object Lock, go there. Every other bucket
+  is placed as before.
+- A `"versioning": "always"` backend may not be a default or in `pools`, and
+  a versioned pool holds only such backends. Its region needs a default.
+- Two backends may share one provider project when only their versioning
+  differs; their `max_buckets` together stay below the project's quota.
+  `"always"` is part of the backend's placement fingerprint, so changing a
+  backend's versioning later fences its buckets instead of rereading them.
+- Provisioning enables versioning and confirms it before the bucket is
+  ready. A bucket stuck in provisioning with `last_error_code` `temporary`
+  is waiting for the provider to report versioning `Enabled`.
+- Releases older than ADR-20261220081023 reject a registry with
+  `versioned_pools` or `"always"`: every daemon that loads the registry
+  (apid, `s3-gatewayd`, `gatewayd-public` on every node, `gregalectl`) must
+  run a release that has it before the registry gains either. The
+  [versioned backend runbook](../runbooks/ObjectStorageVersionedBackend.md)
+  has the production steps.
+
 ## Accounting and safety budgets
 
 The `accounting` object in the same provider-registry JSON sets uniform

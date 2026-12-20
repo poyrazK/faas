@@ -44,6 +44,7 @@
 package apidserver
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -153,16 +154,8 @@ func (s *server) createOrgAPIKey(w http.ResponseWriter, r *http.Request, acct st
 			"Invalid role", "role must be admin, developer, viewer or billing"))
 		return
 	}
-	// Cap check (account-wide, PR 6 quota). The org binding does
-	// not change the per-account limit; a developer with keys
-	// minted against two orgs still counts against the single
-	// Plan.KeysMax bucket.
-	limits := api.MustLimitsFor(acct.Plan)
-	if cur, cerr := s.store.CountAPIKeys(r.Context(), acct.ID); cerr == nil && cur >= limits.KeysMax {
-		api.WriteProblem(w, api.ErrAPIKeyLimitExceeded(limits, cur))
-		return
-	} else if cerr != nil {
-		api.WriteProblem(w, api.ErrCapacity("could not count keys"))
+	if p := s.orgKeyCapProblem(r.Context(), acct, mem.OrgID); p != nil {
+		api.WriteProblem(w, p)
 		return
 	}
 	if p := authz.AuthorizeOrgAction(r.Context(), authz.OrgActionCreateApiKey, s.authzAuditForCurrentRequest()); p != nil {
@@ -305,6 +298,11 @@ func (s *server) revokeOrgAPIKey(w http.ResponseWriter, r *http.Request, acct st
 	id := r.PathValue("id")
 	activity := newOrgAPIKeyActivity(r, acct, mem.OrgID, "api_key.revoked", map[string]any{"reason": "manual"})
 	updated, err := s.revokeOrgAPIKeyWithActivity(r.Context(), mem.OrgID, id, activity)
+	if errors.Is(err, state.ErrNotFound) {
+		// Unknown, malformed or another organization's key id, as on rotate.
+		s.notFound(w, "no such key")
+		return
+	}
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not revoke key"))
 		return
@@ -523,4 +521,43 @@ func (s *server) ownOrgAPIKey(w http.ResponseWriter, r *http.Request, acct state
 		return state.APIKey{}, false
 	}
 	return k, true
+}
+
+// orgKeyCapProblem caps a new organization key. An organization that owns
+// its resources pays for them on its own plan, so its plan caps its keys,
+// counted across every minter: the minter's personal plan and personal keys
+// neither block a paying organization nor stretch a small one (org review
+// 2026-12-19). Otherwise the key counts against the minter's account-wide
+// Plan.KeysMax bucket (PR 6 quota), as before.
+func (s *server) orgKeyCapProblem(ctx context.Context, acct state.Account, orgID string) *api.Problem {
+	org, err := s.store.OrgByID(ctx, orgID)
+	if err != nil {
+		return api.ErrCapacity("could not load the organization")
+	}
+	if org.Personal || !org.ResourceOwnershipEnabled {
+		limits := api.MustLimitsFor(acct.Plan)
+		cur, err := s.store.CountAPIKeys(ctx, acct.ID)
+		if err != nil {
+			return api.ErrCapacity("could not count keys")
+		}
+		if cur >= limits.KeysMax {
+			return api.ErrAPIKeyLimitExceeded(limits, cur)
+		}
+		return nil
+	}
+	keys, err := s.store.ListOrgAPIKeys(ctx, orgID)
+	if err != nil {
+		return api.ErrCapacity("could not count keys")
+	}
+	now, cur := time.Now(), 0
+	for _, k := range keys {
+		if k.RevokedAt == nil && (k.ExpiresAt == nil || k.ExpiresAt.After(now)) {
+			cur++
+		}
+	}
+	limits := api.MustLimitsFor(org.Plan)
+	if cur >= limits.KeysMax {
+		return api.ErrOrgAPIKeyLimitExceeded(limits, cur)
+	}
+	return nil
 }
