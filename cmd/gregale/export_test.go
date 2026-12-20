@@ -1112,6 +1112,7 @@ var CmdPreviewDestroy = cmdPreviewDestroy
 var CmdPreviewReport = cmdPreviewReport
 var CmdProfile = cmdProfile
 var CmdProjects = cmdProjects
+var CmdReleaseStop = cmdReleaseStop
 var CmdProjectsEnvironmentConfig = cmdProjectsEnvironmentConfig
 var CmdProjectsEnvironmentConfigDiff = cmdProjectsEnvironmentConfigDiff
 var CmdProjectsEnvironmentCreate = cmdProjectsEnvironmentCreate

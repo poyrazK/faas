@@ -128,7 +128,7 @@ def build_fixture(bundle, go, env, output):
     ):
         build_env = {**env, "CGO_ENABLED": cgo}
         require(run([go, *args], output / f"build-{name}.log", build_env, timeout=timeout) == 0, f"{name} build failed")
-    kernel = Path(env.get("FAAS_TEST_KERNEL", "/srv/fc/base/vmlinux-6.18.54"))
+    kernel = Path(env.get("FAAS_TEST_KERNEL", "/srv/fc/base/vmlinux-6.18.69"))
     shutil.copyfile(kernel, bundle / "kernel")
     busybox = Path(env.get("FAAS_METAL_BUSYBOX", "/bin/busybox"))
     kind = subprocess.check_output(["file", str(busybox)], text=True)

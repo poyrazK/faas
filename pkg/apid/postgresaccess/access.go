@@ -133,7 +133,10 @@ func authorize(r *http.Request, store Store, audit authz.AuditEmitter, actor sta
 		return zero, member, fence, api.ErrCapacity("database access requires an authenticated principal")
 	}
 	org := g.Org
-	if org.DeletedPending || org.Status == state.OrgStatusDeletedPending || key != nil && (key.AppID != "" || key.OrgID != "" && key.OrgID != org.ID) {
+	// The key `gregale login` saves acts as the person on company
+	// organizations, as on every other org route (#8983).
+	foreignKey := key != nil && key.OrgID != "" && key.OrgID != org.ID && !authmw.LoginKeyActsAsPerson(r.Context(), store, key, actor.ID)
+	if org.DeletedPending || org.Status == state.OrgStatusDeletedPending || key != nil && key.AppID != "" || foreignKey {
 		return zero, member, fence, lookupProblem(state.ErrNotFound)
 	}
 	member, err := store.OrgMemberByAccount(r.Context(), org.ID, actor.ID)
@@ -259,7 +262,7 @@ func DeleteOrganization(ctx context.Context, store interface {
 	}
 	if err := store.SoftDeleteOrg(ctx, org.ID); err != nil {
 		if errors.Is(err, state.ErrConflict) {
-			return api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization has data resources", "delete the organization's object buckets and managed databases before deleting the organization")
+			return api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization has data resources", "delete the organization's apps, object buckets and managed databases before deleting the organization")
 		}
 		return api.ErrCapacity("could not delete organization")
 	}

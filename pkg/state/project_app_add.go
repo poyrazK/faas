@@ -1,4 +1,4 @@
-// adr: 20261219113705 — adopt standalone apps into projects, slice 1.
+// adr: 20261219113705 — adopt standalone apps into projects, slice 1 and amendment 1.
 package state
 
 import (
@@ -25,6 +25,11 @@ type ProjectAppAddition struct {
 	OrgID     string
 	ProjectID string
 	AppID     string
+	// StopScopes ends the app's non-production scopes in the same
+	// transaction instead of refusing (amendment 1); Principal is recorded
+	// on the cancelled rows.
+	StopScopes bool
+	Principal  string
 }
 
 var (
@@ -49,8 +54,9 @@ func (e *ProjectAppScopedError) Error() string {
 	return "app has deployments outside production in scopes: " + strings.Join(e.Scopes, ", ")
 }
 
-// projectAppActiveDeploymentStates are deployment states that serve or will
-// serve traffic.
+// projectAppActiveDeploymentStates are deployment states that serve, will
+// serve, or (built, a build-only Compose service) other builds of the scope
+// read. Stopping the scope ends or hides each of them.
 var projectAppActiveDeploymentStates = []string{
 	string(DeployPending), string(DeployBuilding), string(DeployImaging),
 	string(DeploySnapshotting), string(DeployBuilt), string(DeployLive),
@@ -72,11 +78,26 @@ func movableIntoProject(app App) error {
 // secrets and deployments; its production deployment becomes the project's
 // production lane.
 func (s *PgStore) AddAppToProject(ctx context.Context, add ProjectAppAddition) (App, error) {
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if !add.StopScopes {
+		return s.addAppToProjectOnce(ctx, add)
+	}
+	return retryTrafficSerialization(ctx, func() (App, error) { return s.addAppToProjectOnce(ctx, add) })
+}
+
+func (s *PgStore) addAppToProjectOnce(ctx context.Context, add ProjectAppAddition) (App, error) {
+	var tx pgx.Tx
+	var err error
+	if add.StopScopes {
+		// Stopping scopes changes deployment traffic: the transaction a
+		// project environment delete opens (see StopAppScope).
+		tx, err = s.beginAccountAppTrafficMutation(ctx, add.AccountID, "")
+	} else {
+		tx, err = s.pool.BeginTx(ctx, pgx.TxOptions{})
+	}
 	if err != nil {
 		return App{}, fmt.Errorf("state: begin project app addition: %w", err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	if err := validateProjectAppCreateTx(ctx, tx, App{ProjectID: add.ProjectID, AccountID: add.AccountID, OrgID: add.OrgID}); err != nil {
 		return App{}, err
 	}
@@ -94,11 +115,11 @@ func (s *PgStore) AddAppToProject(ctx context.Context, add ProjectAppAddition) (
 	}
 	var scopes []string
 	if err := tx.QueryRow(ctx, `select coalesce(array_agg(distinct scope order by scope), '{}')
-		from deployments where app_id = $1 and status = any($2)
+		from deployments where app_id = $1 and status = any($2) and deleted_at is null
 		and scope not in ('', 'default', 'production')`, add.AppID, projectAppActiveDeploymentStates).Scan(&scopes); err != nil {
 		return App{}, fmt.Errorf("state: read app deployment scopes: %w", err)
 	}
-	if len(scopes) > 0 {
+	if len(scopes) > 0 && !add.StopScopes {
 		return App{}, &ProjectAppScopedError{Scopes: scopes}
 	}
 	var taken bool
@@ -108,6 +129,11 @@ func (s *PgStore) AddAppToProject(ctx context.Context, add ProjectAppAddition) (
 	}
 	if taken {
 		return App{}, ErrProjectWorkloadNameTaken
+	}
+	for _, scope := range scopes {
+		if _, err := stopAppScopeDeploymentsTx(ctx, tx, add.AppID, scope, add.Principal); err != nil {
+			return App{}, err
+		}
 	}
 	if _, err := tx.Exec(ctx, `update apps set project_id = $2, workload_name = slug where id = $1`, add.AppID, add.ProjectID); err != nil {
 		return App{}, fmt.Errorf("state: move app into project: %w", mapErr(err))
@@ -143,12 +169,12 @@ func (m *MemStore) AddAppToProject(_ context.Context, add ProjectAppAddition) (A
 	}
 	var scopes []string
 	for _, d := range m.deployments {
-		if d.AppID == app.ID && slices.Contains(projectAppActiveDeploymentStates, string(d.Status)) &&
+		if d.AppID == app.ID && d.DeletedAt == nil && slices.Contains(projectAppActiveDeploymentStates, string(d.Status)) &&
 			!IsProductionScope(d.Scope) && !slices.Contains(scopes, d.Scope) {
 			scopes = append(scopes, d.Scope)
 		}
 	}
-	if len(scopes) > 0 {
+	if len(scopes) > 0 && !add.StopScopes {
 		slices.Sort(scopes)
 		return App{}, &ProjectAppScopedError{Scopes: scopes}
 	}
@@ -156,6 +182,9 @@ func (m *MemStore) AddAppToProject(_ context.Context, add ProjectAppAddition) (A
 		if other.ProjectID == add.ProjectID && other.WorkloadName == app.Slug && other.PreviewOfSlug == "" {
 			return App{}, ErrProjectWorkloadNameTaken
 		}
+	}
+	for _, scope := range scopes {
+		m.stopAppScopeLocked(app.ID, scope)
 	}
 	app.ProjectID, app.WorkloadName = add.ProjectID, app.Slug
 	m.apps[app.ID] = app

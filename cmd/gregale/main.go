@@ -648,6 +648,8 @@ func run(args []string) (status int) {
 		return cmdGitHubPushFollow(args[1:])
 	case "release-open":
 		return cmdReleaseOpen(args[1:])
+	case "release-stop":
+		return cmdReleaseStop(args[1:])
 	case "release-rebuild":
 		return cmdDeploymentRebuild(args[1:])
 	case "release-checks":

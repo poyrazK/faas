@@ -20,12 +20,12 @@
 # static BusyBox (root:root 0555) with applet links, at /usr/lib/gregale/debug.
 # guest-init mounts it only into a debug session's private mount namespace; it
 # is not on any PATH. Every runtime base carries the same BusyBox.
-FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS gregale-debug-tools
+FROM mirror.gcr.io/library/busybox:1.37.0-musl@sha256:ab3c17bffe320906cb217e1ef8d840a2c188a4a133b53216f6f10acb6360981d AS gregale-debug-tools
 RUN set -eu; mkdir -p /out/bin; cp /bin/busybox /out/busybox; \
     for applet in $(/bin/busybox --list); do ln -s ../busybox "/out/bin/$applet"; done; \
     chmod 0555 /out/busybox
 
-FROM cgr.dev/chainguard/bash:latest@sha256:e5528d697cd5fef7f52837bdc573fd4469782064fe19327bd9e83402eb0d7b0d
+FROM cgr.dev/chainguard/bash:latest@sha256:dba9a320d730c0f71d2827ed1c4540ff91261dff520f51880eb6c4bf6dc602db
 # Issue #197 B3.6 (extension): mutable tag pinned via images/Dockerfile.lock.
 
 # Guest runtime user (uid 1000, spec §4.8). Copying the shared skeleton also

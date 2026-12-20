@@ -166,14 +166,20 @@ func (m *MemStore) orgResourceMoveSourceActiveLocked(orgID string) bool {
 	return ok && owner.Status == AccountActive
 }
 
-// orgResourceMoveActorAdministersLocked mirrors checkOrgResourceMoveActorTx.
+// orgResourceMoveActorAdministersLocked mirrors checkOrgResourceMoveActorTx:
+// the actor administers both the source and the target.
 func (m *MemStore) orgResourceMoveActorAdministersLocked(req OrgResourceMoveRequest) bool {
-	from := m.orgs[req.FromOrgID]
-	if from.Personal {
-		return from.PersonalOwnerAccountID != nil && *from.PersonalOwnerAccountID == req.ActorAccountID
+	return m.orgResourceMoveActorAdministersOrgLocked(req.ActorAccountID, req.FromOrgID) &&
+		m.orgResourceMoveActorAdministersOrgLocked(req.ActorAccountID, req.ToOrgID)
+}
+
+func (m *MemStore) orgResourceMoveActorAdministersOrgLocked(actorID, orgID string) bool {
+	org := m.orgs[orgID]
+	if org.Personal {
+		return org.PersonalOwnerAccountID != nil && *org.PersonalOwnerAccountID == actorID
 	}
 	for _, mem := range m.memberships {
-		if mem.OrgID == req.FromOrgID && mem.AccountID == req.ActorAccountID && mem.RemovedAt == nil {
+		if mem.OrgID == orgID && mem.AccountID == actorID && mem.RemovedAt == nil {
 			return mem.Role == OrgRoleOwner || mem.Role == OrgRoleAdmin
 		}
 	}
