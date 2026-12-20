@@ -21,7 +21,7 @@ import (
 
 const (
 	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|doctor|attach|import|export|list|get|usage|stats|pause|resume|fork|network|port-forward|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--docker [--registry-credentials PROJECT=REGISTRIES]] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
 	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--accept-older-volume-versions] [--no-wait] [--wait-timeout D]"
@@ -116,6 +116,7 @@ func cmdSandboxSessionCreate(args []string) int {
 	requestRules := fs.String("request-rules", "", "the browser's request rules from its first page: a JSON file (see sandbox browser rules)")
 	blockTypes := fs.String("block", "", "the browser blocks these resource types from its first page, comma-separated (e.g. image,media,font)")
 	docker := fs.Bool("docker", false, "start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset)")
+	registryCredentials := fs.String("registry-credentials", "", "with --docker: docker pull with the project's stored registry credentials, brokered: PROJECT=REGISTRY[,REGISTRY]")
 	storageState := fs.String("storage-state", "", "load these logins (a Playwright storageState file) into the browser once it runs")
 	checkpoint := fs.String("checkpoint", "", "start from this checkpoint's memory and disk; it fixes the session's shape")
 	var volumeArgs multiFlag
@@ -184,10 +185,15 @@ func cmdSandboxSessionCreate(args []string) int {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
+	registryCreds, err := sandboxRegistryCredentialsFlag(*registryCredentials)
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
 	req := api.CreateSandboxRequest{Preset: *preset, Template: *template, Kind: *kind, CLIApp: *cliApp, RAMMB: *ramMB, Labels: labels,
 		Browser: *browser, Record: *record, MaxActions: *maxActions, LifetimeS: int((*lifetime + time.Second - 1) / time.Second),
 		Locale: *locale, Timezone: *timezone, Geolocation: geo, Device: *device, Viewport: vp, UserAgent: *userAgent,
-		CaptureBodies: *captureBodies, Dialogs: *dialogs, Credentials: creds, Docker: *docker,
+		CaptureBodies: *captureBodies, Dialogs: *dialogs, Credentials: creds, Docker: *docker, RegistryCredentials: registryCreds,
 		RequestRules: rules.RequestRules, BlockResourceTypes: rules.BlockResourceTypes}
 	if *profile != "" {
 		req.BrowserProfile = &api.SandboxBrowserProfileRef{Name: *profile, Mode: *profileMode, Org: *profileOrg}

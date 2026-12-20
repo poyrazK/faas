@@ -493,6 +493,11 @@ type CreateSandboxRequest struct {
 	// (ADR-20261207161113 §1): images and containers live on the
 	// session's own disk, and the session needs SandboxDockerRAMMBMin.
 	Docker bool `json:"docker,omitempty"`
+	// RegistryCredentials brokers a project's stored private-registry
+	// credentials to the session's Docker Engine (ADR-20261207161113 §12):
+	// docker pull authenticates with placeholders the egress proxy swaps.
+	// Needs Docker.
+	RegistryCredentials *SandboxRegistryCredentials `json:"registry_credentials,omitempty"`
 }
 
 // SandboxImageSource is a seller image to cache for a session: the image,
@@ -1224,6 +1229,14 @@ type SandboxOutcome struct {
 type SandboxList struct {
 	Items      []Sandbox `json:"items"`
 	NextBefore string    `json:"next_before,omitempty"`
+}
+
+// ErrSandboxRegistryCredentialNotFound refuses a Docker session's registry
+// its project stores no credential for (ADR-20261207161113 §12).
+func ErrSandboxRegistryCredentialNotFound(registry string) *Problem {
+	return NewProblem(http.StatusBadRequest, CodeRegistryCredentialNotFound, "Registry credential not found",
+		fmt.Sprintf("the project stores no credential for registry %s; add one with gregale registry set --project <slug> --registry https://%s", registry, registry)).
+		WithDocs(SandboxCredentialsDocsURL)
 }
 
 // ErrSandboxUnsupported refuses a request field sessions do not offer yet.

@@ -49,7 +49,42 @@ reaches Docker Hub, GHCR, Quay, Google (`gcr.io`, `pkg.dev`), Microsoft
 that calls other sites needs `--network web`. Docker Hub pulls go through the
 node's pull-through cache, so they do not count against Docker Hub's per-IP
 limit and a second pull of the same image is fast. Private images work after
-`docker login` inside the session and are never cached.
+`docker login` inside the session and are never cached; to keep the
+password out of the session, use the project's stored credentials instead
+(next section).
+
+## Pull private images with a project's credentials
+
+Store the registry login on a project once, then name the project and the
+registries when you create a Docker session:
+
+```sh
+gregale registry set --project shop --registry https://ghcr.io --user octo --password-stdin < token.txt
+gregale sandbox session create --preset ubuntu --docker --registry-credentials shop=ghcr.io
+gregale sandbox session exec <id> -- docker pull ghcr.io/octo/private-api:1.4
+```
+
+The session never holds the password. Its Docker config has a placeholder,
+and the egress proxy swaps in the stored password only on requests to that
+registry's hosts. `docker info`, `cat ~/.docker/config.json` or a leaked
+environment show only the placeholder, which is worth nothing outside the
+session.
+
+- **Names.** Give each registry as the project stores it, without
+  `https://`, comma-separated (at most 5): `shop=ghcr.io,quay.io`. Docker
+  Hub is `docker.io`, whichever of its names it was stored under. A name the
+  project has no credential for is refused with
+  `registry_credential_not_found` before the session starts.
+- **Who may.** The key needs `sandboxes:write` and `registry_credentials:read`
+  (or `admin`), and must reach the project. An app key cannot use them.
+- **Network.** In the default `registries` mode only the registries listed
+  above can carry a credential; a private registry on another host needs
+  `--network web`.
+- **From code.** `"registry_credentials": {"project": "shop", "registries":
+  ["ghcr.io"]}` next to `"docker": true` on `POST /v1/sandboxes`, and the
+  same object on the MCP tool `gregale_create_sandbox`. The session's
+  `credentials` list each registry with its placeholder and the source
+  `project:shop`, never the password.
 
 ## Reach a container's port
 
@@ -122,5 +157,6 @@ Docker, whether the engine answers, and the end of
 | The session ends `failed` with `sandbox_docker_unavailable` | The image or template has no `dockerd`. Build it `FROM` a Gregale base, or install docker-ce |
 | `docker: true` is refused with `validation` | The session is a desktop or code-interpreter session, or `--ram-mb` is below 1024 |
 | `docker pull` times out | The registry is not in `registries` mode's list. Use `--network web` |
+| `docker pull` of a private image says `unauthorized` | The session was created without `--registry-credentials` for that registry, or the stored login is wrong: check it with `gregale registry list --project <slug>` |
 | `no space left on device` | The session's disk is full. Remove images with `docker system prune`, use a bigger plan, or use a persistent session with a larger volume |
 | `Cannot connect to the Docker daemon` | dockerd stopped. It is restarted at most 5 times in 5 minutes; after that it stays down until the session restarts, and `dockerd.log` ends with why |
