@@ -93,9 +93,16 @@ func TestDataAPILatencyProbe(t *testing.T) {
 	})
 	s.check("runtime_request_log", func(t *testing.T) {
 		// The runtime logs each request's total and PostgREST's phases.
-		res := tg.run(t, 2*time.Minute, "logs", j.api.app, "--grep", "database_timings", "--since", "20m", "--limit", "200")
+		// Only requests that reach PostgREST carry database_timings: the
+		// reads and the writes, in equal numbers. The limit covers them all,
+		// so the summary is of both kinds together and is recorded as such.
+		res := tg.run(t, 2*time.Minute, "logs", j.api.app, "--grep", "database_timings", "--since", "20m", "--limit", strconv.Itoa(4*dataAPIProbeRounds))
+		if res.exit != 0 {
+			t.Fatalf("logs (exit %d): %s", res.exit, res.problem())
+		}
 		total, transaction := probeLogDurations(string(res.stdout))
-		evidence["runtime_log"] = map[string]any{"lines": len(total), "runtime_total_ms": probeSummary(total), "postgrest_transaction_ms": probeSummary(transaction)}
+		evidence["runtime_log"] = map[string]any{"lines": len(total), "covers": "reads and writes together",
+			"runtime_total_ms": probeSummary(total), "postgrest_transaction_ms": probeSummary(transaction)}
 		if len(transaction) == 0 {
 			t.Errorf("no request log line carried database_timings; output: %.2000s", string(res.stdout))
 		}

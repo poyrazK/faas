@@ -116,6 +116,11 @@ type dataAPILoadUsage struct {
 	Rejected  int64 `json:"rejected_requests"`
 	Errors    int64 `json:"error_requests"`
 	Transport int64 `json:"transport_errors,omitempty"` // no HTTP status: not countable
+	// AdmittedFailed counts failed answers that did not come from the
+	// runtime's own refusal before admission (rate limit, overload). The
+	// runtime counts such a request under its access kind as well as under
+	// rejected or error, and the client cannot tell which kind it was given.
+	AdmittedFailed int64 `json:"admitted_failed,omitempty"`
 }
 
 type dataAPILoadPhase struct {
@@ -195,7 +200,7 @@ func TestDataAPILoad(t *testing.T) {
 	j.api.app = tg.app(t, "dload")
 	j.api.database = tg.slug("dload-db")
 	j.result = dataAPILoadResult{API: tg.api, Started: time.Now().UTC(), Phases: map[string]dataAPILoadPhase{},
-		Settings: map[string]int{"rate_per_second": dataAPILoadRate, "burst": dataAPILoadBurst, "pool": 2}}
+		Settings: map[string]int{"rate_per_second": dataAPILoadRate, "burst": dataAPILoadBurst}}
 	t.Cleanup(func() { j.api.cleanupDatabase(t) })
 	t.Cleanup(func() { j.api.cleanupAPI(t) })
 	// Registered last, so it runs first: a failed phase still leaves evidence.
@@ -263,7 +268,20 @@ func (j *dataAPILoadJourney) healthy(t *testing.T) string {
 	var doc map[string]any
 	eventually(t, "Data API "+j.api.app+" healthy", 5*time.Minute, 10*time.Second, func() (bool, string) {
 		res := j.api.tg.run(t, time.Minute, "data-api", "health", j.api.app, "--since", "1m")
+		// A failed call prints a problem and no report: wait and ask again.
+		if len(strings.TrimSpace(string(res.stdout))) == 0 {
+			return false, fmt.Sprintf("exit %d: %s", res.exit, res.problem())
+		}
 		doc = object(t, res.stdout)
+		// The engine pool the run measured is the one the runtime reports
+		// (two, or four from 448 MiB, unless configured).
+		if readiness, _ := field(doc, "readiness").(map[string]any); readiness != nil {
+			if pool, _ := readiness["pool"].(map[string]any); pool != nil {
+				if n, err := strconv.Atoi(str(pool, "capacity")); err == nil && n > 0 {
+					j.result.Settings["pool"] = n
+				}
+			}
+		}
 		// An unknown connection budget alone (no capacity observer) is not
 		// ill health (owner decision 2026-12-09); the report still lists it.
 		ready := str(doc, "status") == "healthy" || (str(doc, "status") == "degraded" && (compact(field(doc, "current_findings")) == "[]" || compact(field(doc, "current_findings")) == "null") && compact(field(doc, "partial_reasons")) == `["connection_budget_unknown"]`)
@@ -313,10 +331,15 @@ func (j *dataAPILoadJourney) do(c dataAPILoadCall, tally *dataAPILoadTally, subj
 	switch {
 	case status == 0:
 		j.expected.Transport++
-	case status >= 500:
-		j.expected.Errors++
 	case status >= 400:
-		j.expected.Rejected++
+		if status >= 500 {
+			j.expected.Errors++
+		} else {
+			j.expected.Rejected++
+		}
+		if code != "data_api_rate_limited" && code != "data_api_overloaded" {
+			j.expected.AdmittedFailed++
+		}
 	default:
 		switch c.access {
 		case "user":
@@ -406,14 +429,20 @@ func paced(rate int, d time.Duration, next func(i int)) {
 func (j *dataAPILoadJourney) finish(t *testing.T, name string, tally *dataAPILoadTally) dataAPILoadPhase {
 	t.Helper()
 	tally.mu.Lock()
-	defer tally.mu.Unlock()
 	phase := dataAPILoadPhase{Seconds: time.Since(tally.started).Seconds(), Statuses: tally.statuses, Codes: tally.codes, NoRetryAfter: tally.noRetry,
 		P50Ms: percentile(tally.latencies, 50).Milliseconds(), P95Ms: percentile(tally.latencies, 95).Milliseconds(), P99Ms: percentile(tally.latencies, 99).Milliseconds()}
 	for _, n := range tally.statuses {
 		phase.Requests += n
 	}
-	phase.LiveInstances = liveInstances(t, j.api.tg, j.api.app)
+	tally.mu.Unlock()
+	// Stored first: a failed instance count must not lose the measurements.
 	j.result.Phases[name] = phase
+	if res := j.api.tg.run(t, time.Minute, "app", "instances", j.api.app); res.exit == 0 {
+		phase.LiveInstances = countLiveInstances(t, res.stdout)
+		j.result.Phases[name] = phase
+	} else {
+		t.Logf("%s: live instances not counted (exit %d): %s", name, res.exit, res.problem())
+	}
 	t.Logf("%s: %d requests in %.0fs, statuses %v, codes %v, p50 %dms p95 %dms p99 %dms, %d live instance(s)",
 		name, phase.Requests, phase.Seconds, phase.Statuses, phase.Codes, phase.P50Ms, phase.P95Ms, phase.P99Ms, phase.LiveInstances)
 	return phase
@@ -434,6 +463,14 @@ func failedStatuses(phase dataAPILoadPhase, bad func(status int) bool) int {
 // quarter of them writes) and anonymous readers at 8 a second for two
 // minutes: all under the 10/s limit, so nothing may fail.
 func (j *dataAPILoadJourney) sustained(t *testing.T) {
+	// The health check does not block the run and a parked API wakes on its
+	// first request, so wait for one served read before offering load: the
+	// phase must measure the API, not the gateway's wake queue. Each attempt
+	// is a request the usage report counts, so it goes through do.
+	eventually(t, "Data API "+j.api.app+" serving before the load", 5*time.Minute, 2*time.Second, func() (bool, string) {
+		r := j.do(dataAPILoadCall{method: http.MethodGet, url: j.rest("load_public?select=id&limit=1"), access: "anonymous"}, nil, "")
+		return r.status == http.StatusOK, r.String()
+	})
 	tally := newDataAPILoadTally()
 	var wg sync.WaitGroup
 	for u := range dataAPILoadUsers {
@@ -525,7 +562,7 @@ func (j *dataAPILoadJourney) overRateLimit(t *testing.T) {
 }
 
 // poolSaturation keeps 24 users calling a function that holds an engine
-// connection for three seconds. The pool of two plus the queue overflows,
+// connection for three seconds. The engine pool plus the queue overflows,
 // so the API answers 503 data_api_overloaded with Retry-After; once the
 // pressure stops, an ordinary read is served again within 30 seconds.
 func (j *dataAPILoadJourney) poolSaturation(t *testing.T) {
@@ -541,14 +578,35 @@ func (j *dataAPILoadJourney) poolSaturation(t *testing.T) {
 			defer wg.Done()
 			for ctx.Err() == nil {
 				r := j.do(j.userCall(token, http.MethodPost, "rpc/load_pause", []byte(`{}`)), tally, subject)
-				if r.status == 0 {
-					time.Sleep(time.Second)
+				// A refused caller waits as it is told to before it calls
+				// again, so the pressure stays at 24 callers.
+				if r.status == 0 || r.status == http.StatusServiceUnavailable || r.status == http.StatusTooManyRequests {
+					wait := time.Second
+					if n, err := strconv.Atoi(r.header.Get("Retry-After")); err == nil && n > 1 {
+						wait = time.Duration(min(n, 5)) * time.Second
+					}
+					select {
+					case <-ctx.Done():
+					case <-time.After(wait):
+					}
 				}
 			}
 		}()
 	}
 	wg.Wait()
+	// Recovery is timed straight away, before the phase's own CLI call.
 	stopped := time.Now()
+	recoveryToken := j.issuer.signWith(t, j.issuer.signer, "load-recovery")
+	recovered, last := false, httpResult{}
+	for !recovered && time.Since(stopped) <= dataAPILoadRecovery {
+		last = j.do(j.userCall(recoveryToken, http.MethodGet, "load_public?select=id&limit=1", nil), nil, "load-recovery")
+		if recovered = last.status == http.StatusOK; recovered {
+			j.result.RecoverySeconds = time.Since(stopped).Seconds()
+			t.Logf("served again %.1fs after the pressure stopped", j.result.RecoverySeconds)
+		} else {
+			time.Sleep(time.Second)
+		}
+	}
 	phase := j.finish(t, "pool_saturation", tally)
 	if phase.Codes["data_api_overloaded"] == 0 {
 		t.Errorf("no 503 data_api_overloaded under pool pressure: %v %v", phase.Statuses, phase.Codes)
@@ -562,18 +620,8 @@ func (j *dataAPILoadJourney) poolSaturation(t *testing.T) {
 	if phase.NoRetryAfter > 0 {
 		t.Errorf("%d refusals had no Retry-After", phase.NoRetryAfter)
 	}
-	token := j.issuer.signWith(t, j.issuer.signer, "load-recovery")
-	for {
-		r := j.do(j.userCall(token, http.MethodGet, "load_public?select=id&limit=1", nil), nil, "load-recovery")
-		if r.status == http.StatusOK {
-			j.result.RecoverySeconds = time.Since(stopped).Seconds()
-			t.Logf("served again %.1fs after the pressure stopped", j.result.RecoverySeconds)
-			break
-		}
-		if time.Since(stopped) > dataAPILoadRecovery {
-			t.Fatalf("not serving %s after the pressure stopped: %s", dataAPILoadRecovery, r)
-		}
-		time.Sleep(time.Second)
+	if !recovered {
+		t.Fatalf("not serving %s after the pressure stopped: %s", dataAPILoadRecovery, last)
 	}
 }
 
@@ -636,7 +684,13 @@ func (j *dataAPILoadJourney) usageMatches(t *testing.T) {
 		for key, n := range map[string]int64{"user_requests": want.User, "anonymous_requests": want.Anonymous, "server_requests": want.Server,
 			"rejected_requests": want.Rejected, "error_requests": want.Errors} {
 			got, _ := strconv.ParseInt(str(totals, key), 10, 64)
-			if diff := got - n; diff < -want.Transport || diff > want.Transport {
+			// An admitted request that failed is also counted under its
+			// access kind, so those counters may run higher by that many.
+			over := want.Transport
+			if key != "rejected_requests" && key != "error_requests" {
+				over += want.AdmittedFailed
+			}
+			if diff := got - n; diff < -want.Transport || diff > over {
 				ok = false
 			}
 		}
