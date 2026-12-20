@@ -1362,7 +1362,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// the uplink holds a global IPv6 address and the IPv6 default route.
 	// Decided before adoption, which takes IPv6 from survivors when it is off.
 	if cfg.ComputeNode.TenantIPv6 {
-		uplink, err := fcvm.TenantIPv6Uplink()
+		uplink, err := fcvm.TenantIPv6Uplink(ctx)
 		if err == nil && uplink != hostPolicy.PublicIface {
 			// The host masquerades the tenant prefix and forwards br-tenants
 			// only out the public interface; IPv6 routed elsewhere is dropped.
