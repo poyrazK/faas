@@ -1891,14 +1891,17 @@ func (s *PgStore) TouchKeyLastUsed(ctx context.Context, keyID string) error {
 // (status IN ('active','grace')) so the query is O(1) per account
 // in the common case. Used by create + rotate handlers to enforce
 // limits.KeysMax BEFORE minting a new key. Returns 0 for a fresh
-// account.
+// account. Keys bound to an organization that owns its resources are
+// left out: that organization's plan caps them (orgKeyCapProblem).
 //
 // Issue #189 / IAM-5.
 func (s *PgStore) CountAPIKeys(ctx context.Context, accountID string) (int, error) {
 	var n int
 	err := s.pool.QueryRow(ctx,
-		`select count(*) from api_keys
-		 where account_id = $1 and status in ('active','grace')`,
+		`select count(*) from api_keys k
+		 where k.account_id = $1 and k.status in ('active','grace')
+		   and not exists (select 1 from orgs o where o.id = k.org_id
+		     and not o.personal_org and o.resource_ownership_enabled)`,
 		accountID).Scan(&n)
 	if err != nil {
 		return 0, err

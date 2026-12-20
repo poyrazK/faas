@@ -44,4 +44,23 @@ func TestPgOrgDeleteGuardsApps(t *testing.T) {
 	if err := store.SoftDeleteOrg(ctx, empty.ID); err != nil {
 		t.Fatalf("repeating the soft delete: %v", err)
 	}
+	// Restoring a deleted app is the same as creating one: a deleted
+	// organization refuses it.
+	closing, err := store.CreateOrg(ctx, state.Org{Slug: "delete-guard-restore", Name: "Restore", Plan: api.PlanPro})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone, err := store.CreateApp(ctx, state.App{AccountID: owner.Account.ID, OrgID: closing.ID, Slug: "delete-guard-gone", RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteApp(ctx, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SoftDeleteOrg(ctx, closing.ID); err != nil {
+		t.Fatalf("deleting an organization whose only app is deleted: %v", err)
+	}
+	if _, err := store.RestoreApp(ctx, gone.ID, api.MustLimitsFor(api.PlanPro)); err == nil {
+		t.Fatal("a deleted app was restored into a deleted organization")
+	}
 }

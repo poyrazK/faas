@@ -5,11 +5,12 @@
 -- 2026-12-19). apid checked apps only before the soft delete, outside its
 -- transaction, so an app created meanwhile was left in a deleted
 -- organization. Both sides now serialize on the organization row: an app
--- insert (or a move into the organization) holds it FOR SHARE and refuses a
--- deleted organization; the soft delete waits for that insert and its guard
+-- insert (or a move into the organization, or restoring a deleted app) holds
+-- it FOR SHARE and refuses a deleted organization; the soft delete waits for that insert and its guard
 -- then sees the committed app. Sandbox templates are left out, as apid's
 -- check leaves them out. Only the transition to deleted is guarded, so
--- organizations already deleted with apps left in them keep updating.
+-- organizations already deleted with apps left in them keep updating, and an
+-- app update that neither moves nor restores the app takes no lock.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
@@ -39,7 +40,8 @@ AS $$
 DECLARE closed boolean;
 BEGIN
     IF NEW.org_id IS NULL OR NEW.status = 'deleted'
-       OR (TG_OP = 'UPDATE' AND NEW.org_id IS NOT DISTINCT FROM OLD.org_id) THEN
+       OR (TG_OP = 'UPDATE' AND NEW.org_id IS NOT DISTINCT FROM OLD.org_id
+           AND OLD.status <> 'deleted') THEN
         RETURN NEW;
     END IF;
     SELECT o.deleted_pending OR o.status = 'deleted_pending' INTO closed
@@ -60,7 +62,7 @@ CREATE TRIGGER org_apps_guard
 -- Named to fire after app_quota_owner_insert, which fills a missing org_id.
 DROP TRIGGER IF EXISTS app_quota_owner_open_org ON apps;
 CREATE TRIGGER app_quota_owner_open_org
-    BEFORE INSERT OR UPDATE OF org_id ON apps
+    BEFORE INSERT OR UPDATE OF org_id, status ON apps
     FOR EACH ROW EXECUTE FUNCTION refuse_app_in_deleted_org();
 
 -- +goose Down
