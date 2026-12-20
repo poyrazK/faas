@@ -107,11 +107,11 @@ func (s *server) ensureEnvironmentBranchBucket(ctx context.Context, acct state.A
 		return state.ObjectBucket{}, errEnvironmentBranchBucketLimit
 	}
 	id := uuid.NewString()
-	bucket, err := s.object.ReserveRegionBucket(ctx, buckets, state.ObjectBucket{
+	bucket, err := s.object.ReserveBranchBucket(ctx, buckets, state.ObjectBucket{
 		ID: id, AccountID: acct.ID, AppID: source.AppID, Name: name, Scope: branch.Slug, Region: source.Region,
 		PhysicalName:                   objectstorage.PhysicalBucketPrefix + strings.ReplaceAll(id, "-", ""),
 		EnvironmentCloneSourceBucketID: source.ID,
-	})
+	}, source)
 	if err != nil {
 		return state.ObjectBucket{}, err
 	}
