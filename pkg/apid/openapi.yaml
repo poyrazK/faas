@@ -29491,6 +29491,23 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/unfinished:
+    get:
+      tags: [deployments]
+      operationId: listUnfinished
+      summary: List deploy work left in progress, with the step that continues each item.
+      description: Requires read access. Lists first Git previews (only to a caller with personal workspace deploy access), releases that have not gone live, and live releases staged at 0%, split or rolling out that were never promoted, newest first, at most 50. Each item names its next step as an action, never a client command. This read never wakes an app, probes a deployment or contacts GitHub.
+      responses:
+        '200':
+          description: Unfinished deploy work, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UnfinishedWork' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/first-git-previews:
     get:
       tags: [previews]
@@ -132895,6 +132912,52 @@ components:
         parent_app: { type: string, description: Optional expected parent app slug. }
         deployment_id: { type: string, description: Optional exact deployment UUID. A replacement for the same head returns 409. }
 
+    UnfinishedWork:
+      type: object
+      description: Deploy flows left in progress.
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: { $ref: '#/components/schemas/UnfinishedItem' }
+        truncated:
+          type: boolean
+          description: More unfinished work exists than the list shows.
+    UnfinishedItem:
+      type: object
+      description: One flow in progress and the step that continues it.
+      required: [kind, status, updated_at, summary, next]
+      properties:
+        kind:
+          type: string
+          enum: [first_git_preview, release]
+          description: The flow. New kinds may be added; skip unknown ones.
+        operation_id:
+          type: string
+          description: First Git preview operation to continue.
+        deployment_id: {type: string}
+        app: {type: string, description: Slug of the app the flow deploys.}
+        status: {type: string, description: The flow's own status.}
+        updated_at: {type: string, format: date-time}
+        summary: {type: string, description: One line for people.}
+        next: { $ref: '#/components/schemas/UnfinishedNext' }
+    UnfinishedNext:
+      type: object
+      description: The step that continues an unfinished item.
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect]
+          description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect.
+        label: {type: string}
+        arguments:
+          type: object
+          additionalProperties: {type: boolean}
+          description: Flags the step passes back, for a first Git preview the continue flags.
+        requires_approval: {type: boolean}
+        expires_at: {type: string, format: date-time}
     FirstGitPreviewList:
       type: object
       description: Recent Git preview reviews visible to this account.
