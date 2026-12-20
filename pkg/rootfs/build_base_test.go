@@ -612,3 +612,52 @@ func (r *retryBaseMkfsRunner) Run(_ context.Context, argv []string) error {
 	}
 	return errors.New("mkfs output argument missing")
 }
+
+// BeforePublish runs after mkfs and before the Put; its error leaves the
+// stored base untouched (imaged withdraws the base's scan sidecar there).
+func TestBuildBase_BeforePublishRunsAfterMkfsAndGatesThePut(t *testing.T) {
+	t.Setenv("FAAS_BASE_STAGING_ROOT", t.TempDir())
+	t.Setenv("FAAS_BASE_TMP_ROOT", t.TempDir())
+	be := newTestStorage(t)
+	run := &mkfsFakeRunner{fill: []byte("NEW-BASE-EXT4")}
+	b := NewBuilder(run)
+	layers := func() []io.Reader { return []io.Reader{gzLayer(t, []entry{{name: "etc/faas", body: "v1"}})} }
+
+	refused := errors.New("scan sidecar not withdrawn")
+	_, err := b.BuildBase(context.Background(), BaseBuildInput{Layers: layers(), Storage: be, StorageKey: "base/runtime.ext4",
+		BeforePublish: func(context.Context) error {
+			if len(run.argv) == 0 {
+				t.Error("BeforePublish ran before mkfs")
+			}
+			return refused
+		}})
+	if !errors.Is(err, refused) {
+		t.Fatalf("BuildBase error = %v, want the BeforePublish error", err)
+	}
+	if _, err := be.Get(context.Background(), "base/runtime.ext4"); err == nil {
+		t.Fatal("base published although BeforePublish failed")
+	}
+
+	calls := 0
+	if _, err := b.BuildBase(context.Background(), BaseBuildInput{Layers: layers(), Storage: be, StorageKey: "base/runtime.ext4",
+		BeforePublish: func(ctx context.Context) error {
+			calls++
+			if _, err := be.Get(ctx, "base/runtime.ext4"); err == nil {
+				t.Error("BeforePublish ran after the Put")
+			}
+			return nil
+		}}); err != nil {
+		t.Fatalf("BuildBase: %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("BeforePublish calls = %d, want 1", calls)
+	}
+	rc, err := be.Get(context.Background(), "base/runtime.ext4")
+	if err != nil {
+		t.Fatalf("storage Get: %v", err)
+	}
+	defer rc.Close()
+	if got, _ := io.ReadAll(rc); !bytes.Equal(got, run.fill) {
+		t.Fatalf("published %q, want %q", got, run.fill)
+	}
+}
