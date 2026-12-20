@@ -1,9 +1,11 @@
 from typing import Literal
 
-SecretSyncTargetKind = Literal["app"]
+SecretSyncTargetKind = Literal["app", "project_environment", "secret_group"]
 
 SECRET_SYNC_TARGET_KIND_VALUES: set[SecretSyncTargetKind] = {
     "app",
+    "project_environment",
+    "secret_group",
 }
 
 

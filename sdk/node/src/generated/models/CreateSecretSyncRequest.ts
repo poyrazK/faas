@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { SecretSyncTarget } from './SecretSyncTarget.js';
 /**
- * Creates a sync from a provider source into an app.
+ * Creates a sync from a provider source into an app scope, a project environment or a secret group.
  */
 export type CreateSecretSyncRequest = {
   /**
@@ -29,7 +29,7 @@ export type CreateSecretSyncRequest = {
    */
   adopt?: boolean;
   /**
-   * Request a scoped fresh restart when a run changes a value.
+   * Request a scoped fresh restart when a run changes a value (a group restarts its linked apps). Refused for a project environment.
    */
   restart_on_change?: boolean;
   /**

@@ -17,12 +17,13 @@ T = TypeVar("T", bound="CreateSecretSyncRequest")
 
 @_attrs_define
 class CreateSecretSyncRequest:
-    """Creates a sync from a provider source into an app."""
+    """Creates a sync from a provider source into an app scope, a project environment or a secret group."""
 
     source: str
     """doppler:<project>/<config>"""
     target: SecretSyncTarget
-    """Where a sync writes. Only app targets are offered so far."""
+    """Where a sync writes. An app scope (app, scope), a project environment (project, environment) or a personal
+    secret group (group)."""
     token: str
     """A Doppler service token for that config. Sealed at once and never returned."""
     only: list[str] | Unset = UNSET
@@ -32,7 +33,8 @@ class CreateSecretSyncRequest:
     adopt: bool | Unset = UNSET
     """Take over existing keys of the same name instead of skipping them."""
     restart_on_change: bool | Unset = UNSET
-    """Request a scoped fresh restart when a run changes a value."""
+    """Request a scoped fresh restart when a run changes a value (a group restarts its linked apps). Refused for a
+    project environment."""
     dry_run: bool | Unset = UNSET
     """Return the plan and save nothing."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

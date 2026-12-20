@@ -97,7 +97,8 @@ def sync_detailed(
     existing key is skipped and named unless adopt is set.
 
     Args:
-        body (CreateSecretSyncRequest): Creates a sync from a provider source into an app.
+        body (CreateSecretSyncRequest): Creates a sync from a provider source into an app scope, a
+            project environment or a secret group.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -130,7 +131,8 @@ def sync(
     existing key is skipped and named unless adopt is set.
 
     Args:
-        body (CreateSecretSyncRequest): Creates a sync from a provider source into an app.
+        body (CreateSecretSyncRequest): Creates a sync from a provider source into an app scope, a
+            project environment or a secret group.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -158,7 +160,8 @@ async def asyncio_detailed(
     existing key is skipped and named unless adopt is set.
 
     Args:
-        body (CreateSecretSyncRequest): Creates a sync from a provider source into an app.
+        body (CreateSecretSyncRequest): Creates a sync from a provider source into an app scope, a
+            project environment or a secret group.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -189,7 +192,8 @@ async def asyncio(
     existing key is skipped and named unless adopt is set.
 
     Args:
-        body (CreateSecretSyncRequest): Creates a sync from a provider source into an app.
+        body (CreateSecretSyncRequest): Creates a sync from a provider source into an app scope, a
+            project environment or a secret group.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

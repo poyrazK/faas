@@ -28,7 +28,8 @@ class SecretSync:
     provider: SecretSyncProvider
     source: str
     target: SecretSyncTarget
-    """Where a sync writes. Only app targets are offered so far."""
+    """Where a sync writes. An app scope (app, scope), a project environment (project, environment) or a personal
+    secret group (group)."""
     only: list[str]
     restart_on_change: bool
     interval_seconds: int

@@ -3,10 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * Where a sync writes. Only app targets are offered so far.
+ * Where a sync writes. An app scope (app, scope), a project environment (project, environment) or a personal secret group (group).
  */
 export type SecretSyncTarget = {
-  kind: 'app';
+  kind: 'app' | 'project_environment' | 'secret_group';
   /**
    * Slug of the app the sync writes to.
    */
@@ -15,5 +15,17 @@ export type SecretSyncTarget = {
    * The secret scope; default when omitted.
    */
   scope?: string;
+  /**
+   * Slug of the project whose environment the sync writes to.
+   */
+  project?: string;
+  /**
+   * The project environment the sync writes to.
+   */
+  environment?: string;
+  /**
+   * Name of the secret group the sync writes to.
+   */
+  group?: string;
 };
 

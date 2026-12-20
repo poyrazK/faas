@@ -14,13 +14,22 @@ T = TypeVar("T", bound="SecretSyncTarget")
 
 @_attrs_define
 class SecretSyncTarget:
-    """Where a sync writes. Only app targets are offered so far."""
+    """Where a sync writes. An app scope (app, scope), a project environment (project, environment) or a personal secret
+    group (group).
+
+    """
 
     kind: SecretSyncTargetKind
     app: str | Unset = UNSET
     """Slug of the app the sync writes to."""
     scope: str | Unset = UNSET
     """The secret scope; default when omitted."""
+    project: str | Unset = UNSET
+    """Slug of the project whose environment the sync writes to."""
+    environment: str | Unset = UNSET
+    """The project environment the sync writes to."""
+    group: str | Unset = UNSET
+    """Name of the secret group the sync writes to."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -29,6 +38,12 @@ class SecretSyncTarget:
         app = self.app
 
         scope = self.scope
+
+        project = self.project
+
+        environment = self.environment
+
+        group = self.group
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -41,6 +56,12 @@ class SecretSyncTarget:
             field_dict["app"] = app
         if scope is not UNSET:
             field_dict["scope"] = scope
+        if project is not UNSET:
+            field_dict["project"] = project
+        if environment is not UNSET:
+            field_dict["environment"] = environment
+        if group is not UNSET:
+            field_dict["group"] = group
 
         return field_dict
 
@@ -53,10 +74,19 @@ class SecretSyncTarget:
 
         scope = d.pop("scope", UNSET)
 
+        project = d.pop("project", UNSET)
+
+        environment = d.pop("environment", UNSET)
+
+        group = d.pop("group", UNSET)
+
         secret_sync_target = cls(
             kind=kind,
             app=app,
             scope=scope,
+            project=project,
+            environment=environment,
+            group=group,
         )
 
         secret_sync_target.additional_properties = d
