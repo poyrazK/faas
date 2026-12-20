@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar
+from uuid import UUID
 
 from attrs import define as _attrs_define
 
@@ -35,6 +36,12 @@ class InsightRetentionRequest:
     unit: InsightRetentionRequestUnit | Unset = "customer"
     by: str | Unset = UNSET
     """Split cohorts by flag:KEY or property:KEY."""
+    cohort_id: UUID | Unset = UNSET
+    """Restrict account retention to a saved cohort in this environment."""
+    cohort: str | Unset = UNSET
+    """Environment live cohort key for account retention without a saved cohort or breakdown."""
+    comparison_cohort: str | Unset = UNSET
+    """A distinct live cohort evaluated with the same events and completed-period cutoff."""
 
     def to_dict(self) -> dict[str, Any]:
         start = self.start.to_dict()
@@ -61,6 +68,14 @@ class InsightRetentionRequest:
 
         by = self.by
 
+        cohort_id: str | Unset = UNSET
+        if not isinstance(self.cohort_id, Unset):
+            cohort_id = str(self.cohort_id)
+
+        cohort = self.cohort
+
+        comparison_cohort = self.comparison_cohort
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -81,6 +96,12 @@ class InsightRetentionRequest:
             field_dict["unit"] = unit
         if by is not UNSET:
             field_dict["by"] = by
+        if cohort_id is not UNSET:
+            field_dict["cohort_id"] = cohort_id
+        if cohort is not UNSET:
+            field_dict["cohort"] = cohort
+        if comparison_cohort is not UNSET:
+            field_dict["comparison_cohort"] = comparison_cohort
 
         return field_dict
 
@@ -125,6 +146,17 @@ class InsightRetentionRequest:
 
         by = d.pop("by", UNSET)
 
+        _cohort_id = d.pop("cohort_id", UNSET)
+        cohort_id: UUID | Unset
+        if isinstance(_cohort_id, Unset):
+            cohort_id = UNSET
+        else:
+            cohort_id = UUID(_cohort_id)
+
+        cohort = d.pop("cohort", UNSET)
+
+        comparison_cohort = d.pop("comparison_cohort", UNSET)
+
         insight_retention_request = cls(
             start=start,
             return_=return_,
@@ -134,6 +166,9 @@ class InsightRetentionRequest:
             periods=periods,
             unit=unit,
             by=by,
+            cohort_id=cohort_id,
+            cohort=cohort,
+            comparison_cohort=comparison_cohort,
         )
 
         return insight_retention_request

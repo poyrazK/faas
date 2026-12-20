@@ -22,6 +22,12 @@ func sandboxDesktopRunEnabled(getenv func(string) string) bool {
 	return getenv("FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS") == "1"
 }
 
+// sandboxDesktopRunBatch is the run prompt's ask for a turn's actions
+// together (ADR-20261215080439 amendment 1 §3).
+func sandboxDesktopRunBatch(getenv func(string) string) bool {
+	return getenv("FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS") == "1"
+}
+
 // sandboxDesktopRunClaimStale is how long a claim lasts before another
 // worker may take the run over: two model calls (a schema retry) and
 // slack, so a live call is never taken over.
@@ -86,7 +92,7 @@ func (s sandboxDesktopRunStore) SweepSandboxDesktopRuns(ctx context.Context) err
 
 // startSandboxDesktopRunWorker runs the desktop run worker, woken by
 // sandbox_desktop_run_changed and polling as a fallback.
-func startSandboxDesktopRunWorker(ctx context.Context, pool *pgxpool.Pool, handler *outbound.Handler, log *slog.Logger) {
+func startSandboxDesktopRunWorker(ctx context.Context, pool *pgxpool.Pool, handler *outbound.Handler, batch bool, log *slog.Logger) {
 	wake := make(chan struct{}, 1)
 	if notes, err := db.SubscribeWithReconnect(ctx, pool, []string{db.NotifySandboxDesktopRunChanged}, log); err != nil {
 		log.Warn("outboundd: sandbox desktop runs are picked up by polling only", "err", err)
@@ -100,6 +106,6 @@ func startSandboxDesktopRunWorker(ctx context.Context, pool *pgxpool.Pool, handl
 			}
 		}()
 	}
-	worker := &outbound.SandboxDesktopRunWorker{Store: sandboxDesktopRunStore{store: agentstore.New(pool)}, Handler: handler, Wake: wake, Log: log}
+	worker := &outbound.SandboxDesktopRunWorker{Store: sandboxDesktopRunStore{store: agentstore.New(pool)}, Handler: handler, Wake: wake, Log: log, Batch: batch}
 	go worker.Run(ctx)
 }

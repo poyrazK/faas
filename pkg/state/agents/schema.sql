@@ -242,14 +242,21 @@ CREATE TABLE platform_mail_agent_run_observations (
 );
 CREATE TABLE workflow_runs (
  id uuid PRIMARY KEY,
- status text NOT NULL,
- app_id uuid NOT NULL,
- platform_tenant_id uuid,
- definition_snapshot jsonb NOT NULL,
- scheduled_for timestamptz NOT NULL,
+ operation_id uuid,
+ cancelled_at timestamptz,
  updated_at timestamptz NOT NULL,
- cancelled_at timestamptz
+ last_error text,
+ app_id uuid NOT NULL,
+ workflow_name text NOT NULL DEFAULT '',
+ definition_snapshot jsonb NOT NULL DEFAULT '{}',
+ scheduled_for timestamptz NOT NULL,
+ finished_at timestamptz,
+ resume_count integer NOT NULL DEFAULT 0,
+ platform_tenant_id uuid,
+ status text NOT NULL
 );
+CREATE TABLE workflow_steps (run_id uuid NOT NULL, step_name text NOT NULL, status text NOT NULL, output jsonb, error text, finished_at timestamptz, next_retry_at timestamptz);
+CREATE TABLE workflow_event_receipts (run_id uuid, outbox_id bigint NOT NULL);
 CREATE TABLE workflow_events (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  run_id uuid NOT NULL,
@@ -893,6 +900,64 @@ CREATE TABLE sandbox_job_secrets (
  UNIQUE (environment_id, key)
 );
 
+CREATE TABLE sandbox_job_cache_entries (
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    cache_key text NOT NULL CHECK (cache_key ~ '^[0-9a-f]{64}$'),
+    snapshot_id uuid NOT NULL UNIQUE REFERENCES sandbox_workspace_snapshots(id) ON DELETE CASCADE,
+    last_used_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, cache_key)
+);
+
+ALTER TABLE sandbox_job_cache_entries ADD COLUMN restore_until timestamptz;
+
+CREATE TABLE sandbox_cache_policies (
+    account_id uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    policy jsonb NOT NULL CHECK (jsonb_typeof(policy) = 'object'),
+    next_check_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX sandbox_cache_policies_due_idx ON sandbox_cache_policies (next_check_at, account_id);
+
+CREATE TABLE sandbox_job_definitions (
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name text NOT NULL CHECK (name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+    revision integer NOT NULL CHECK (revision > 0),
+    spec jsonb NOT NULL CHECK (jsonb_typeof(spec) = 'object'),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    protection_version uuid,
+    PRIMARY KEY (account_id, name, revision)
+);
+
+CREATE TABLE sandbox_job_definition_protections (
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name text NOT NULL,
+    version uuid NOT NULL DEFAULT gen_random_uuid(),
+    policy jsonb NOT NULL CHECK (jsonb_typeof(policy) = 'object' AND policy @> '{"require_draft":true}'),
+    PRIMARY KEY (account_id, name)
+);
+
+CREATE TABLE sandbox_job_definition_publications (
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    revision integer NOT NULL,
+    method text NOT NULL CHECK (method IN ('save','promotion','rollback')),
+    published_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    published_by text NOT NULL CHECK (published_by <> ''),
+    protection jsonb NOT NULL CHECK (jsonb_typeof(protection) = 'object'),
+    gate jsonb CHECK (gate IS NULL OR (method = 'promotion' AND jsonb_typeof(gate) = 'object' AND gate @> '{"outcome":"passed"}')),
+    PRIMARY KEY (account_id, name, revision),
+    FOREIGN KEY (account_id, name, revision)
+        REFERENCES sandbox_job_definitions (account_id, name, revision) ON DELETE CASCADE
+);
+
+CREATE TABLE sandbox_job_definition_drafts (
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    name text NOT NULL CHECK (name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+    revision integer NOT NULL CHECK (revision > 1),
+    spec jsonb NOT NULL CHECK (jsonb_typeof(spec) = 'object'),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, name, revision)
+);
+
 CREATE TABLE sandbox_jobs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -917,6 +982,133 @@ CREATE INDEX sandbox_jobs_runnable_idx ON sandbox_jobs (next_at, id)
     WHERE state NOT IN ('succeeded', 'failed', 'cancelled');
 CREATE INDEX sandbox_jobs_expiry_idx ON sandbox_jobs (expires_at)
     WHERE state IN ('succeeded', 'failed', 'cancelled');
+
+CREATE TABLE sandbox_workflow_stages (
+    event_name text PRIMARY KEY,
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    app_id uuid NOT NULL,
+    step_name text NOT NULL,
+    generation integer NOT NULL CHECK (generation >= 0),
+    definition text NOT NULL,
+    revision integer NOT NULL CHECK (revision >= 0),
+    previous_job_id uuid,
+    next_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (run_id, generation, step_name)
+);
+CREATE INDEX sandbox_workflow_stages_due_idx ON sandbox_workflow_stages (next_at, event_name);
+
+CREATE TABLE sandbox_dispatch_turns (
+    account_id uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    stage_at timestamptz,
+    session_at timestamptz
+);
+ALTER TABLE sandbox_workflow_stages
+    ADD COLUMN capacity_since timestamptz,
+    ADD COLUMN capacity_rechecks integer NOT NULL DEFAULT 0,
+    ADD COLUMN capacity_reason text;
+
+CREATE TABLE sandbox_pipeline_plans (
+    run_id uuid PRIMARY KEY REFERENCES workflow_runs(id) ON DELETE CASCADE,
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    workflow_name text NOT NULL,
+    plan jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX sandbox_pipeline_plans_history_idx ON sandbox_pipeline_plans (account_id, app_id, workflow_name, created_at DESC);
+
+CREATE TABLE sandbox_pipeline_dispatch (
+    run_id uuid PRIMARY KEY REFERENCES sandbox_pipeline_plans(run_id) ON DELETE CASCADE,
+    branch_key text NOT NULL CHECK (length(branch_key) = 64),
+    event_order bigint NOT NULL,
+    cancel_in_progress boolean NOT NULL,
+    ready_at timestamptz NOT NULL,
+    superseded_by uuid
+);
+CREATE INDEX sandbox_pipeline_dispatch_order_idx ON sandbox_pipeline_dispatch
+    (branch_key, event_order DESC) WHERE superseded_by IS NULL;
+
+CREATE TABLE sandbox_pipeline_retries (
+    event_name text NOT NULL,
+    attempt integer NOT NULL CHECK (attempt BETWEEN 1 AND 2),
+    run_id uuid NOT NULL REFERENCES sandbox_pipeline_plans(run_id) ON DELETE CASCADE,
+    generation integer NOT NULL CHECK (generation >= 0),
+    step_name text NOT NULL,
+    job_id uuid NOT NULL,
+    reason text NOT NULL,
+    retry_at timestamptz NOT NULL,
+    usage jsonb,
+    PRIMARY KEY (event_name, attempt)
+);
+CREATE INDEX sandbox_pipeline_retries_run_idx ON sandbox_pipeline_retries (run_id, generation, step_name);
+
+CREATE TABLE sandbox_pipeline_reuse (
+    event_name text PRIMARY KEY,
+    receipt_id uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+    run_id uuid NOT NULL REFERENCES sandbox_pipeline_plans(run_id) ON DELETE CASCADE,
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    step_name text NOT NULL,
+    generation integer NOT NULL CHECK (generation >= 0),
+    job_id uuid NOT NULL,
+    mode text NOT NULL CHECK (mode IN ('executed','joined','reused')),
+    fingerprint text NOT NULL CHECK (length(fingerprint) = 64),
+    ttl_seconds integer NOT NULL CHECK (ttl_seconds BETWEEN 1 AND 86400),
+    decision jsonb NOT NULL,
+    delivered boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (run_id, generation, step_name)
+);
+CREATE INDEX sandbox_pipeline_reuse_lookup_idx ON sandbox_pipeline_reuse
+    (account_id,app_id,fingerprint,created_at DESC) WHERE mode='executed';
+CREATE INDEX sandbox_pipeline_reuse_followers_idx ON sandbox_pipeline_reuse
+    (account_id,job_id) WHERE mode='joined' AND NOT delivered;
+
+CREATE TABLE sandbox_pipeline_attempts (
+    run_id uuid NOT NULL REFERENCES sandbox_pipeline_plans(run_id) ON DELETE CASCADE,
+    generation integer NOT NULL CHECK (generation >= 0),
+    step_name text NOT NULL,
+    job_id uuid NOT NULL UNIQUE,
+    usage jsonb,
+    PRIMARY KEY (run_id, generation, step_name)
+);
+
+ALTER TABLE sandbox_pipeline_plans ADD COLUMN last_admitted_on date;
+ALTER TABLE sandbox_pipeline_attempts ADD COLUMN admitted_on date,
+    ADD COLUMN reserved_mb_ms bigint;
+
+-- Totals survive individual run deletion. Only the admission UTC day is
+-- live. Grouping by workflow keeps application reads independent of run count.
+CREATE TABLE sandbox_pipeline_daily_usage (
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    usage_day date NOT NULL,
+    workflow_name text NOT NULL,
+    runs bigint NOT NULL CHECK (runs >= 0),
+    reserved_mb_ms bigint NOT NULL CHECK (reserved_mb_ms >= 0),
+    used_mb_ms bigint NOT NULL DEFAULT 0 CHECK (used_mb_ms >= 0),
+    PRIMARY KEY (account_id, app_id, usage_day, workflow_name)
+);
+CREATE INDEX sandbox_pipeline_daily_usage_day_idx ON sandbox_pipeline_daily_usage (usage_day);
+
+CREATE TABLE sandbox_pipeline_app_policies (
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    policy jsonb NOT NULL,
+    PRIMARY KEY (account_id, app_id)
+);
+
+CREATE TABLE sandbox_job_waiters (
+    job_id uuid PRIMARY KEY REFERENCES sandbox_jobs(id) ON DELETE CASCADE,
+    sandbox_id uuid NOT NULL UNIQUE REFERENCES sandbox_sessions(id) ON DELETE CASCADE,
+    account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    group_name text NOT NULL,
+    ticket bigint GENERATED ALWAYS AS IDENTITY,
+    deadline timestamptz NOT NULL,
+    UNIQUE (account_id, group_name, ticket)
+);
+CREATE INDEX sandbox_job_waiters_deadline_idx ON sandbox_job_waiters (deadline);
 
 CREATE TABLE sandbox_cli_apps (
  sandbox_id uuid PRIMARY KEY,

@@ -92,9 +92,21 @@ See [Alerts](alerts.md).
 
 HTTP 503 Service Unavailable · Analytics archive unavailable
 
+### `analytics_cohort_changed`
+
+HTTP 409 Conflict · Saved cohort membership changed; Cohort membership changed
+
 ### `analytics_cohort_limit`
 
-HTTP 409 Conflict · Cohort limit reached
+HTTP 409 Conflict · Saved cohort limit reached; Cohort limit reached
+
+### `analytics_dashboard_changed`
+
+HTTP 409 Conflict · Dashboard changed
+
+### `analytics_dashboard_limit`
+
+HTTP 409 Conflict · Dashboard limit reached
 
 ### `analytics_export_destination_limit`
 
@@ -132,7 +144,7 @@ See [Authentication](auth.md#expiry-and-rotation).
 
 ### `api_rate_limited`
 
-HTTP 429 Too Many Requests · API rate limit reached; Too many event batches
+HTTP 429 Too Many Requests · API rate limit reached; Too many event batches; Too many requests
 
 See [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
@@ -2616,6 +2628,18 @@ The customer's AI calls in flight hold the rest of its daily limit on this integ
 
 HTTP 409 Conflict · Too many customer limits
 
+### `outbound_ai_development_budget`
+
+Development allowance exhausted
+
+### `outbound_ai_development_scope`
+
+Development access is unavailable; Development credential is no longer active; This token requires an allowed text model and explicit output limit
+
+### `outbound_ai_development_unavailable`
+
+Development ledger unavailable
+
 ### `outbound_ai_endpoint_unmetered`
 
 HTTP 403 Forbidden · The gateway cannot meter this AI call against the integration's caps; set allow_unmetered in the AI policy to let such calls through
@@ -2737,6 +2761,10 @@ The response's `title` and `detail` describe the failure.
 ### `outbound_ai_response_unchecked`
 
 The gateway could not check the AI response against the content policy
+
+### `outbound_ai_rollout_unavailable`
+
+Task, pinned revision or outcome unavailable
 
 ### `outbound_ai_route_limit`
 
@@ -2955,6 +2983,10 @@ Outbound integrations serve production deployments; a stage calls the provider w
 ### `outbound_target_invalid`
 
 Outbound integration target is invalid
+
+### `outbound_trial_unavailable`
+
+Model trial unavailable
 
 ### `outbound_unauthorized`
 
@@ -3864,6 +3896,26 @@ HTTP 409 Conflict · Replay repair unavailable
 
 HTTP 409 Conflict · Production replay unavailable
 
+### `project_app_already_in_project`
+
+HTTP 409 Conflict · App is already in a project
+
+### `project_app_has_scoped_deployments`
+
+HTTP 409 Conflict · App has deployments outside production
+
+### `project_app_managed`
+
+HTTP 409 Conflict · Project manages its apps
+
+### `project_app_not_movable`
+
+HTTP 422 Unprocessable Entity · App cannot join a project
+
+### `project_app_owner_mismatch`
+
+HTTP 409 Conflict · App and project have different owners
+
 ### `project_apply_stale`
 
 HTTP 409 Conflict · Project changed during apply
@@ -4029,6 +4081,10 @@ HTTP 409 Conflict · Project submission already registered
 ### `project_submission_mismatch`
 
 HTTP 409 Conflict · Project submission intent changed
+
+### `project_workload_name_taken`
+
+HTTP 409 Conflict · Workload name taken
 
 ### `promotion_backup_evidence_unavailable`
 
@@ -4446,6 +4502,38 @@ HTTP 422 Unprocessable Entity · Release commands unavailable
 
 See [Application scenario tests](scenario-tests.md).
 
+### `release_recovery_fix_changed`
+
+HTTP 409 Conflict · Recovery fix changed
+
+### `release_recovery_membership_changed`
+
+HTTP 409 Conflict · Drop-off path changed
+
+### `release_recovery_retention_changed`
+
+HTTP 409 Conflict · Retention comparison changed
+
+### `release_recovery_retention_snapshot_not_found`
+
+HTTP 404 Not Found · Saved comparison unavailable
+
+### `release_recovery_target_locked`
+
+HTTP 409 Conflict · Success target locked
+
+### `release_recovery_validation_accounts_changed`
+
+HTTP 409 Conflict · Account list unavailable
+
+### `release_recovery_validation_segment_not_found`
+
+HTTP 404 Not Found · Saved segment unavailable
+
+### `release_recovery_window_locked`
+
+HTTP 409 Conflict · Validation window locked
+
 ### `release_scheduled`
 
 HTTP 409 Conflict · Release is scheduled
@@ -4857,6 +4945,10 @@ See [Run Docker in a sandbox](sandbox-docker.md).
 HTTP 503 Service Unavailable · Sandbox previews are off
 
 See [Run Docker in a sandbox](sandbox-docker.md).
+
+### `saved_insight_changed`
+
+HTTP 409 Conflict · Saved report changed
 
 ### `saved_insight_limit`
 

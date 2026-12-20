@@ -153,3 +153,23 @@ func (c OAuthConsumers) AccountTool(ctx context.Context, accountID, appID, consu
 	}
 	return nil, fmt.Errorf("apidgrpc: ConsumerAccountTool: %w", err)
 }
+
+// TenantUpgradeLinks asks apid for platform tenants' plan page links
+// (ADR-20261219084814 §5).
+type TenantUpgradeLinks struct {
+	Auth *AuthClientImpl
+}
+
+// TenantUpgradeLink returns the tenant's plan page link and when it
+// expires, or "" when it has no bigger plan (or apid predates the RPC).
+// Any error means apid could not answer.
+func (c TenantUpgradeLinks) TenantUpgradeLink(ctx context.Context, accountID, tenantID string) (string, time.Time, error) {
+	resp, err := c.Auth.cli.PlatformTenantUpgradeLink(ctx, &apidpb.PlatformTenantUpgradeLinkRequest{AccountId: accountID, TenantId: tenantID})
+	switch status.Code(err) {
+	case codes.OK:
+		return resp.GetUrl(), time.UnixMilli(resp.GetExpiresAtUnixMs()), nil
+	case codes.Unimplemented, codes.NotFound:
+		return "", time.Time{}, nil
+	}
+	return "", time.Time{}, fmt.Errorf("apidgrpc: PlatformTenantUpgradeLink: %w", err)
+}

@@ -35,6 +35,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agenttrial"
+	"github.com/onebox-faas/faas/pkg/aidev"
+	"github.com/onebox-faas/faas/pkg/aitasks"
 	"github.com/onebox-faas/faas/pkg/apid/background"
 	"github.com/onebox-faas/faas/pkg/apid/certexpiry"
 	"github.com/onebox-faas/faas/pkg/apid/consumersignup"
@@ -1116,12 +1119,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 			srv.analyticsArchive = archiveClient
 		}
 		reportLogArchiveEnabled(srv, archiveClient != nil)
+		// After the archive client is set: the attacher reads it once.
+		startRuntimeIssueEvidence(ctx, srv, log)
 		startFeatureFlagAutoAdvancer(ctx, srv, log)
 		startFeatureFlagLifecycleReconciler(ctx, srv, log)
 		startFlagExperimentReconciler(ctx, srv, log) // ADR 20261115163113
 		startCohortRefresher(ctx, srv, log)          // ADR 20261119102741
 		startAnalyticsArchiver(ctx, srv)             // ADR 20261208165344
 		startPlatformFlagRamps(ctx, srv, log)        // ADR 20261021080640
+		startTenantPlanChangeWorker(ctx, srv, log)   // ADR 20261219084814
 		srv.startIssuesMaintenance(ctx)
 		srv.startIssueTrackerAutoSync(ctx)
 		srv.startIssueTrackerReminders(ctx)
@@ -1960,6 +1966,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return fmt.Errorf("apid live queries configuration: %w", err)
 	}
 	srv.configureAgents(deps.pool)
+	if deps.pool != nil {
+		srv.outboundAI.Development = aidev.New(deps.pool)
+		srv.outboundAI.Tasks = aitasks.New(deps.pool)
+		srv.outboundAI.Trials = agenttrial.Store{Pool: deps.pool}
+		srv.outboundAI.Rollouts = aitasks.NewRollouts(deps.pool, deps.getenv("FAAS_AI_AGENT_CHECK_POLICIES"))
+	}
 	srv.agentAPI.WebSearchEnabled = strings.TrimSpace(deps.getenv("FAAS_AGENT_WEB_SEARCH")) == "1"
 	if err := srv.configureSandboxes(deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid sandbox sessions: %w", err)
@@ -2919,7 +2931,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	tracing := receivers.TracingReleased(srv.tracingReleased)
 	spans := spansIngest{limiter: spansLimiter, tracing: tracing, sessions: sessions, agents: srv.agentRequestsForGateways(),
 		consumers: srv.oauthConsumersForGateways(), upgrades: &srv.consumerSignup, credentialLinks: &srv.consumerCreds, links: &srv.consumerSignup,
-		accountTools: &srv.consumerSignup, sandboxResumer: srv.sandboxResumerForGateways()}
+		accountTools: &srv.consumerSignup, sandboxResumer: srv.sandboxResumerForGateways(), tenantUpgrades: &srv.tenantPlans}
 	// ADR-958: one in-guest span ingester shared by both SpansWriter listeners.
 	// Its flush loop writes back through WriteSpansSummary so guest spans share
 	// that path's validation, rate cap and outcome metrics.
@@ -3831,6 +3843,9 @@ type spansIngest struct {
 	// upgrades mints consumers' upgrade links for gateways' plan-limit
 	// refusals (ADR-20261124094745).
 	upgrades receivers.UpgradeLinks
+	// tenantUpgrades mints platform tenants' plan page links
+	// (ADR-20261219084814 §5).
+	tenantUpgrades receivers.TenantUpgradeLinks
 	// credentialLinks mints consumer credential page links (ADR-20261206150000).
 	credentialLinks receivers.CredentialLinks
 	// links links gateways' OAuth callers to key consumers

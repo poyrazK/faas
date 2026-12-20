@@ -46,6 +46,7 @@ from .activity_actor_response import ActivityActorResponse
 from .activity_actor_response_type import ActivityActorResponseType
 from .activity_resource_response import ActivityResourceResponse
 from .add_org_owner_request import AddOrgOwnerRequest
+from .add_project_app_request import AddProjectAppRequest
 from .admit_data_api_shared_budget_body import AdmitDataAPISharedBudgetBody
 from .admit_data_api_shared_budget_body_version import AdmitDataAPISharedBudgetBodyVersion
 from .admit_data_api_shared_budget_response_200 import AdmitDataAPISharedBudgetResponse200
@@ -3058,6 +3059,15 @@ from .prewarm_intent_response_status import PrewarmIntentResponseStatus
 from .prewarm_intent_response_trigger import PrewarmIntentResponseTrigger
 from .prewarm_request import PrewarmRequest
 from .problem import Problem
+from .problem_sandbox_job_definition_gate import ProblemSandboxJobDefinitionGate
+from .problem_sandbox_job_definition_gate_checks_item import ProblemSandboxJobDefinitionGateChecksItem
+from .problem_sandbox_job_definition_gate_checks_item_outcome import ProblemSandboxJobDefinitionGateChecksItemOutcome
+from .problem_sandbox_job_definition_gate_checks_item_unit import ProblemSandboxJobDefinitionGateChecksItemUnit
+from .problem_sandbox_job_definition_gate_comparison_mode import ProblemSandboxJobDefinitionGateComparisonMode
+from .problem_sandbox_job_definition_gate_matching import ProblemSandboxJobDefinitionGateMatching
+from .problem_sandbox_job_definition_gate_matching_pairs_item import ProblemSandboxJobDefinitionGateMatchingPairsItem
+from .problem_sandbox_job_definition_gate_mode import ProblemSandboxJobDefinitionGateMode
+from .problem_sandbox_job_definition_gate_outcome import ProblemSandboxJobDefinitionGateOutcome
 from .production_repair_verification_target import ProductionRepairVerificationTarget
 from .production_repair_verification_target_rollout import ProductionRepairVerificationTargetRollout
 from .production_replay import ProductionReplay
@@ -3775,6 +3785,8 @@ from .safe_apply_project_project_progressive import SafeApplyProjectProjectProgr
 from .safe_apply_project_project_release_mode import SafeApplyProjectProjectReleaseMode
 from .safe_apply_project_project_stabilization import SafeApplyProjectProjectStabilization
 from .safe_apply_project_project_worker_health import SafeApplyProjectProjectWorkerHealth
+from .sandbox_job_revision_summary import SandboxJobRevisionSummary
+from .sandbox_job_revision_summary_definition import SandboxJobRevisionSummaryDefinition
 from .sandbox_usage_summary_response import SandboxUsageSummaryResponse
 from .sandbox_usage_summary_response_billing_mode import SandboxUsageSummaryResponseBillingMode
 from .save_release_performance_snapshot_request import SaveReleasePerformanceSnapshotRequest
@@ -4621,6 +4633,7 @@ __all__ = (
     "ActivityActorResponseType",
     "ActivityResourceResponse",
     "AddOrgOwnerRequest",
+    "AddProjectAppRequest",
     "AdmitDataAPISharedBudgetBody",
     "AdmitDataAPISharedBudgetBodyVersion",
     "AdmitDataAPISharedBudgetResponse200",
@@ -7455,6 +7468,15 @@ __all__ = (
     "PrewarmIntentResponseTrigger",
     "PrewarmRequest",
     "Problem",
+    "ProblemSandboxJobDefinitionGate",
+    "ProblemSandboxJobDefinitionGateChecksItem",
+    "ProblemSandboxJobDefinitionGateChecksItemOutcome",
+    "ProblemSandboxJobDefinitionGateChecksItemUnit",
+    "ProblemSandboxJobDefinitionGateComparisonMode",
+    "ProblemSandboxJobDefinitionGateMatching",
+    "ProblemSandboxJobDefinitionGateMatchingPairsItem",
+    "ProblemSandboxJobDefinitionGateMode",
+    "ProblemSandboxJobDefinitionGateOutcome",
     "ProductionRepairVerificationTarget",
     "ProductionRepairVerificationTargetRollout",
     "ProductionReplay",
@@ -8132,6 +8154,8 @@ __all__ = (
     "SafeApplyProjectProjectReleaseMode",
     "SafeApplyProjectProjectStabilization",
     "SafeApplyProjectProjectWorkerHealth",
+    "SandboxJobRevisionSummary",
+    "SandboxJobRevisionSummaryDefinition",
     "SandboxUsageSummaryResponse",
     "SandboxUsageSummaryResponseBillingMode",
     "SavedPreviewRollout",

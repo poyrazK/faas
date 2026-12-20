@@ -223,14 +223,23 @@ func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.
 			if !ok {
 				continue
 			}
+			// The list read no locks and may be stale: under the account's
+			// lock, read its current head and start that one.
+			head, err := s.q.ReadClaimableSandboxHead(ctx, tx, c.AccountID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("read account head: %w", err)
+			}
 			n, err := s.q.StartSandboxSession(ctx, tx, sqlc.StartSandboxSessionParams{LeaseToken: token, LeaseOwner: owner,
-				TtlSeconds: ttl.Seconds(), SessionID: c.ID})
+				TtlSeconds: ttl.Seconds(), SessionID: head.ID})
 			if err != nil {
 				return fmt.Errorf("start session: %w", err)
 			}
 			if n == 1 {
-				id = c.ID
-				return nil
+				id = head.ID
+				return s.q.RecordSandboxSessionTurn(ctx, tx, c.AccountID)
 			}
 		}
 		return nil

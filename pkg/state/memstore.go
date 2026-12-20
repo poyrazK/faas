@@ -706,42 +706,50 @@ type MemStore struct {
 	consumerKeys map[string]ConsumerKey
 	// apiConsumers is keyed by APIConsumer.ID. A separate map keeps the
 	// stable customer identity independent from rotatable credentials.
-	apiConsumers                         map[string]APIConsumer
-	apiConsumerStripeLinks               map[string]map[stripeConsumerScope]string
-	apiConsumerTrials                    map[string]APIConsumerTrial                             // ADR-1314
-	apiConsumerSignupSettings            map[string]APIConsumerSignupSettings                    // ADR-20261021143000, by app ID
-	apiConsumerIdentities                map[string]APIConsumerIdentity                          // ADR-20261124094745, by identity ID
-	apiConsumerEmail                     map[string]bool                                         // ADR-20261209184217, by app ID
-	apiConsumerEmailOptOuts              map[apiConsumerEmailOptOutKey]time.Time                 // ADR-20261209184217
-	apiConsumerEmailSince                map[string]time.Time                                    // ADR-20261209184217, by app ID
-	apiConsumerEmailNotices              map[string]APIConsumerEmailNotice                       // ADR-20261209184217, by notice ID
-	apiConsumerEmailQueued               map[string]bool                                         // ADR-20261209184217, contract checks by deployment ID
-	apiConsumerEmailClaims               map[string]time.Time                                    // ADR-20261209184217, claim deadline by notice ID
-	apiConsumerMembers                   map[string]memAPIConsumerMember                         // ADR-20261209184216, by member ID
-	apiConsumerPlanMaxMembers            map[string]int                                          // ADR-20261209184216, by plan ID; absent = 1
-	consumerKeyMembers                   map[string]string                                       // ADR-20261209184216, member ID by key ID
-	apiConsumerMemberUsage               map[apiConsumerMemberUsageKey]APIConsumerMemberUsageDay // ADR-20261209184216
-	consumerCredentialFields             map[string]map[string]ConsumerCredentialField           // ADR-20261206150000, by app ID then name
-	consumerCredentials                  map[string]map[string]ConsumerCredential                // ADR-20261206150000, by consumer ID then name
-	apiStatusHours                       map[apiStatusKey]APIStatusHour                          // ADR-20261209184217
-	apiConsumerSignups                   map[string]APIConsumerSignup                            // ADR-20261021143000
-	apiConsumerMeterUsage                map[string]APIConsumerMeterUsageBucket                  // ADR-1318
-	platformTenantMeterUsage             map[string]PlatformTenantMeterUsageBucket               // ADR-1319
-	platformTenantTrials                 map[string]PlatformTenantTrial                          // ADR-1322, by tenant
-	platformTenantBillingPolicies        map[string]PlatformTenantBillingPolicy                  // ADR-1324, by account
-	platformTenantOverdueHolds           map[string]PlatformTenantOverdueHold                    // ADR-1324, by tenant
-	apiConsumerBillingPolicies           map[string]APIConsumerBillingPolicy                     // ADR-1315, by app
-	apiConsumerOverdueHolds              map[string]APIConsumerOverdueHold                       // ADR-1315, by consumer
-	platformTenants                      map[string]PlatformTenant
-	flagEvents                           *memFlagEvents                      // ADR 20261115163113, lazily made
-	savedInsights                        map[string]*memSavedInsightRow      // ADR-20261122190000, by ID, lazily made
-	flagNotificationSettings             map[string]FlagNotificationSettings // ADR-20261125085913, by environment ID, lazily made
-	flagNotifications                    []FlagNotification                  // ADR-20261125085913
-	flagNotificationKeys                 map[string]flagNotificationKey      // ADR-20261125085913
-	routeSplits                          map[string]RouteSplit               // ADR-20261121170000 amendment 2, by ID, lazily made
-	mcpListings                          map[string]MCPListing               // ADR-20261126175800, by app ID, lazily made
-	mcpContractChecks                    map[string]MCPContractCheck         // ADR-20261127191645, by deployment ID, lazily made
-	mcpContractOverrides                 map[string]MCPContractOverride      // ADR-20261127191645, by ID, lazily made
+	apiConsumers                  map[string]APIConsumer
+	apiConsumerStripeLinks        map[string]map[stripeConsumerScope]string
+	apiConsumerTrials             map[string]APIConsumerTrial                             // ADR-1314
+	apiConsumerSignupSettings     map[string]APIConsumerSignupSettings                    // ADR-20261021143000, by app ID
+	apiConsumerIdentities         map[string]APIConsumerIdentity                          // ADR-20261124094745, by identity ID
+	apiConsumerEmail              map[string]bool                                         // ADR-20261209184217, by app ID
+	apiConsumerEmailOptOuts       map[apiConsumerEmailOptOutKey]time.Time                 // ADR-20261209184217
+	apiConsumerEmailSince         map[string]time.Time                                    // ADR-20261209184217, by app ID
+	apiConsumerEmailNotices       map[string]APIConsumerEmailNotice                       // ADR-20261209184217, by notice ID
+	apiConsumerEmailQueued        map[string]bool                                         // ADR-20261209184217, contract checks by deployment ID
+	apiConsumerEmailClaims        map[string]time.Time                                    // ADR-20261209184217, claim deadline by notice ID
+	apiConsumerMembers            map[string]memAPIConsumerMember                         // ADR-20261209184216, by member ID
+	apiConsumerPlanMaxMembers     map[string]int                                          // ADR-20261209184216, by plan ID; absent = 1
+	consumerKeyMembers            map[string]string                                       // ADR-20261209184216, member ID by key ID
+	apiConsumerMemberUsage        map[apiConsumerMemberUsageKey]APIConsumerMemberUsageDay // ADR-20261209184216
+	consumerCredentialFields      map[string]map[string]ConsumerCredentialField           // ADR-20261206150000, by app ID then name
+	consumerCredentials           map[string]map[string]ConsumerCredential                // ADR-20261206150000, by consumer ID then name
+	apiStatusHours                map[apiStatusKey]APIStatusHour                          // ADR-20261209184217
+	apiConsumerSignups            map[string]APIConsumerSignup                            // ADR-20261021143000
+	apiConsumerMeterUsage         map[string]APIConsumerMeterUsageBucket                  // ADR-1318
+	platformTenantMeterUsage      map[string]PlatformTenantMeterUsageBucket               // ADR-1319
+	platformTenantTrials          map[string]PlatformTenantTrial                          // ADR-1322, by tenant
+	platformTenantBillingPolicies map[string]PlatformTenantBillingPolicy                  // ADR-1324, by account
+	platformTenantOverdueHolds    map[string]PlatformTenantOverdueHold                    // ADR-1324, by tenant
+	apiConsumerBillingPolicies    map[string]APIConsumerBillingPolicy                     // ADR-1315, by app
+	apiConsumerOverdueHolds       map[string]APIConsumerOverdueHold                       // ADR-1315, by consumer
+	platformTenants               map[string]PlatformTenant
+	flagEvents                    *memFlagEvents                      // ADR 20261115163113, lazily made
+	savedInsights                 map[string]*memSavedInsightRow      // ADR-20261122190000, by ID, lazily made
+	flagNotificationSettings      map[string]FlagNotificationSettings // ADR-20261125085913, by environment ID, lazily made
+	flagNotifications             []FlagNotification                  // ADR-20261125085913
+	flagNotificationKeys          map[string]flagNotificationKey      // ADR-20261125085913
+	routeSplits                   map[string]RouteSplit               // ADR-20261121170000 amendment 2, by ID, lazily made
+	mcpListings                   map[string]MCPListing               // ADR-20261126175800, by app ID, lazily made
+	mcpContractChecks             map[string]MCPContractCheck         // ADR-20261127191645, by deployment ID, lazily made
+	mcpContractOverrides          map[string]MCPContractOverride      // ADR-20261127191645, by ID, lazily made
+
+	savedFunnelAlerts    map[string][]savedFunnelAlertRecord          // by saved insight ID
+	savedRetentionAlerts map[string]map[string]savedRetentionAlertRow // by saved insight and alert ID
+	analyticsDashboards  map[string]AnalyticsDashboard
+
+	funnelReleaseReviews                 map[string]map[string]memFunnelReleaseReview // by environment and review ID
+	funnelReleaseMonitors                map[string]*memFunnelReleaseMonitor
+	funnelReleaseMonitorChecks           map[string]map[string]memFunnelReleaseMonitorCheck
 	platformTenantReconciliationReceipts map[string]api.PlatformTenantReconciliationReceiptResponse
 	platformTenantOffboardingReceipts    map[string]api.PlatformTenantOffboardingReceiptResponse
 	platformTenantAccessTokens           map[string]PlatformTenantAccessToken
@@ -1512,6 +1520,9 @@ type MemStore struct {
 	// tenant plans (ADR-1307).
 	platformTenantPlans           map[string]PlatformTenantPlan
 	platformTenantPlanAssignments []PlatformTenantPlanAssignment
+	// platformTenantPlanChanges logs tenants' own plan changes
+	// (ADR-20261219084814).
+	platformTenantPlanChanges []PlatformTenantPlanChange
 	// apiConsumerUsageStatements is keyed by statement ID. statement keys
 	// enforce one immutable snapshot per (app, consumer, period).
 	apiConsumerUsageStatements map[string]APIConsumerUsageStatement
@@ -4519,6 +4530,9 @@ func (m *MemStore) deleteProjectLocked(projectID string) error {
 			m.deleteEnvironmentWorkloadSpecsLocked(environmentID)
 			m.deleteRuntimeScalingEnvironmentLocked(environmentID)
 			delete(m.featureFlagVersions, environmentID)
+			delete(m.funnelReleaseReviews, environmentID)
+			delete(m.funnelReleaseMonitors, environmentID)
+			delete(m.funnelReleaseMonitorChecks, environmentID)
 			m.deleteEnvironmentSecretRefsLocked("", environmentID)
 			m.deleteEnvironmentWorkloadIntentsLocked("", environmentID)
 			m.deleteEnvironmentBudgetConfigsLocked(environmentID)
@@ -4828,6 +4842,9 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 	}
 	m.deleteRuntimeScalingEnvironmentLocked(environmentID)
 	delete(m.featureFlagVersions, environmentID)
+	delete(m.funnelReleaseReviews, environmentID)
+	delete(m.funnelReleaseMonitors, environmentID)
+	delete(m.funnelReleaseMonitorChecks, environmentID)
 	m.deleteEnvironmentWorkloadSpecsLocked(environmentID)
 	m.deleteEnvironmentSecretRefsLocked("", environmentID)
 	m.deleteEnvironmentWorkloadIntentsLocked("", environmentID)

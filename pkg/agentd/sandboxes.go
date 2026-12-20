@@ -160,6 +160,11 @@ type SandboxConfig struct {
 	// the desktop sessions it holds (ADR-20261215080439;
 	// FAAS_AGENTD_SANDBOX_DESKTOP_RUNS).
 	DesktopRuns bool
+	// DesktopRunSteps runs a run turn's consecutive screen-changing actions
+	// as one desktop_steps action and answers the turn's last action with
+	// the screen (ADR-20261215080439 amendment 1;
+	// FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS).
+	DesktopRunSteps bool
 }
 
 func (c SandboxConfig) withDefaults() SandboxConfig {
