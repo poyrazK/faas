@@ -48,10 +48,6 @@ func (s *Service) PutObjectBucketVersioning(w http.ResponseWriter, r *http.Reque
 	if !decodeBucketRequest(w, r, &in) {
 		return
 	}
-	if in.Status == "Suspended" && s.alwaysVersioned(b) {
-		BucketProblem(w, objectstorage.ErrVersioningPermanent)
-		return
-	}
 	j, err := svc.Request(r.Context(), b, in.Status)
 	if err != nil {
 		BucketProblem(w, err)

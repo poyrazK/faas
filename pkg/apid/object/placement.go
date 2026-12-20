@@ -33,15 +33,29 @@ func (s *Service) reservePlacedBucket(ctx context.Context, st state.ObjectBucket
 // placed on (ADR-20261220081023): a bucket created with versioning, or with
 // Object Lock when the region's versioned backends offer it. It returns none
 // for every other bucket, and refuses versioning in a region without them.
+//
+// Object Lock counts only when the versioned backends can create a locked
+// bucket. A request for both versioning and Object Lock that they cannot
+// create is refused as unsupported rather than placed without the lock.
 func (s *Service) versionedPlacement(req CreateBucketRequest) ([]objectstorage.Backend, error) {
 	if !req.Versioning && !req.ObjectLock {
 		return nil, nil
 	}
-	backends := s.Host.ObjectStorage().VersionedPlacements(req.Region)
-	switch {
-	case len(backends) == 0 && req.Versioning:
-		return nil, objectstorage.ErrVersioningUnavailable
-	case len(backends) == 0, !req.Versioning && !backends[0].ObjectLock.Enabled:
+	region := req.Region
+	if region == "" {
+		region = s.Host.ObjectStorage().DefaultRegion
+	}
+	backends := s.Host.ObjectStorage().VersionedPlacements(region)
+	if len(backends) == 0 {
+		if req.Versioning {
+			return nil, objectstorage.ErrVersioningUnavailable
+		}
+		return nil, nil
+	}
+	if req.ObjectLock && !backends[0].ObjectLock.CreationCapable(backends[0].Provider) {
+		if req.Versioning {
+			return nil, objectstorage.ErrUnsupported
+		}
 		return nil, nil
 	}
 	return backends, nil
@@ -51,8 +65,16 @@ func (s *Service) versionedPlacement(req CreateBucketRequest) ([]objectstorage.B
 // always-versioned backends, under the same per-backend ceilings as any
 // placement.
 func (s *Service) reserveVersionedBucket(ctx context.Context, st state.ObjectBucketStore, want state.ObjectBucket, backends []objectstorage.Backend) (state.ObjectBucket, error) {
-	if !s.Host.ObjectStorage().CanProvisionAllRegions() {
+	if !s.Host.ObjectStorage().CanProvisionAllRegions() || !s.Host.ObjectStorage().CanProvisionVersioned(want.Region) {
 		return state.ObjectBucket{}, state.ErrObjectUsageStale
+	}
+	ids := make([]string, len(backends))
+	for i, b := range backends {
+		ids[i] = b.ID
+	}
+	// The create path checked only the ordinary pool's credentials.
+	if s.health.anyFailing(ids, time.Now()) {
+		return state.ObjectBucket{}, ErrObjectStorageProviderRefused
 	}
 	placer, ok := st.(state.ObjectBucketPlacementStore)
 	if !ok {

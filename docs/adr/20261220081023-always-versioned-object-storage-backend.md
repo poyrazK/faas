@@ -121,6 +121,17 @@ versions, which decides whether a deletion is safe, ambiguous.
      between the two backends is still refused because the copy path checks
      both.
 
+7. **The registry gains the backend only after every daemon that loads it
+   runs a release with this decision.** apid, `s3-gatewayd`,
+   `gatewayd-public` and `gregalectl` all load one registry file, and an
+   earlier release refuses `versioned_pools` and `"versioning": "always"` as
+   invalid, so it would not start. This is the release N beside N-1 rule
+   (docs/release-compatibility.md) applied to operator configuration: the
+   code ships first and stays dark, and the configuration follows once N is
+   everywhere. Rolling a daemon back below N needs the backend removed from
+   the registry first, which is only possible while it holds no buckets.
+   `docs/runbooks/ObjectStorageVersionedBackend.md` checks it.
+
 This also amends ADR-20261121150000: its claim that OVH cannot version
 buckets is withdrawn, and `"unsupported"` stays correct for the backend
 that holds unversioned buckets.

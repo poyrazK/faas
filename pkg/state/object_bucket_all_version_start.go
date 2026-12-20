@@ -27,7 +27,9 @@ type ObjectBucketAllVersionStartStore interface {
 // with versioning Enabled desired and observed, the way
 // ObjectBucketAllVersionStartStore starts a GCS bucket at Suspended. The
 // provider must already report Enabled. It reports false and changes nothing
-// under the same conditions.
+// under the same conditions, except that it reports true for a provisioning
+// bucket it already started at Enabled, so a retried provisioning that
+// crashed before the bucket became ready goes on.
 type ObjectBucketVersionedStartStore interface {
 	StartObjectBucketVersionedAccounting(ctx context.Context, account, bucket string) (bool, error)
 }
@@ -66,8 +68,18 @@ func (s *PgStore) startObjectBucketAccounting(ctx context.Context, account, buck
 		return false, err
 	}
 	startable, err := q.ObjectBucketAllVersionStartable(ctx, tx, sqlc.ObjectBucketAllVersionStartableParams{BucketID: mustPgUUID(bucket), AccountID: mustPgUUID(account)})
-	if err != nil || !startable {
+	if err != nil {
 		return false, err
+	}
+	if !startable {
+		if status != "Enabled" {
+			return false, nil
+		}
+		v, err := readObjectVersioning(ctx, tx, bucket)
+		if errors.Is(err, ErrNotFound) {
+			return false, nil
+		}
+		return err == nil && startedAtEnabled(v), err
 	}
 	job := mustPgUUID(uuid.NewString())
 	if err = q.ObjectBucketAllVersionStartInventory(ctx, tx, sqlc.ObjectBucketAllVersionStartInventoryParams{ID: job, BucketID: mustPgUUID(bucket)}); err != nil {
@@ -99,6 +111,9 @@ func (m *MemStore) startObjectBucketAccounting(ctx context.Context, account, buc
 	b, ok := m.objectBuckets[bucket]
 	if !ok || b.AccountID != account || b.State != "provisioning" {
 		return false, nil
+	}
+	if v, ok := m.objectBucketVersioning[bucket]; ok && status == "Enabled" {
+		return startedAtEnabled(v), nil
 	}
 	if _, ok := m.objectUsage[bucket]; ok {
 		return false, nil
@@ -135,4 +150,10 @@ func (m *MemStore) startObjectBucketAccounting(ctx context.Context, account, buc
 	}
 	m.objectUsage[bucket] = ObjectBucketUsage{Bucket: b, ObservedAt: now, AttemptAt: now, InventoryScope: ObjectInventoryAllVersions}
 	return true, nil
+}
+
+// startedAtEnabled reports a versioning row an always-versioned start wrote:
+// Enabled desired and observed, every version accounted, nothing changing.
+func startedAtEnabled(v ObjectBucketVersioning) bool {
+	return v.State == "ready" && v.DesiredStatus == "Enabled" && v.ObservedStatus == "Enabled" && v.VersionsRequired && v.CapacityJobID != ""
 }

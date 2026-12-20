@@ -518,6 +518,23 @@ func (r *Registry) CanProvision(region string) bool {
 	if err != nil {
 		return false
 	}
+	return r.accounted(backends)
+}
+
+// CanProvisionVersioned is CanProvision for region's versioned pool
+// (ADR-20261220081023): its backends need usage accounting like any other.
+// It is false for a region without a versioned pool.
+func (r *Registry) CanProvisionVersioned(region string) bool {
+	if !r.CanProvision(region) {
+		return false
+	}
+	backends := r.VersionedPlacements(region)
+	return len(backends) > 0 && r.accounted(backends)
+}
+
+// accounted reports whether every backend's usage is accounted for: by the
+// gateway's safety accounting, or by the backend's own usage reports.
+func (r *Registry) accounted(backends []Backend) bool {
 	for _, backend := range backends {
 		if !r.Accounting.GatewaySafety() && backend.UsageReportsPath == "" {
 			return false

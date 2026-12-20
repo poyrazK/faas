@@ -90,8 +90,9 @@ func objectBucketVersionedStart(t *testing.T, st accountingStore) {
 	if ok, err := start.StartObjectBucketVersionedAccounting(ctx, b.AccountID, b.ID); err != nil || !ok {
 		t.Fatal("provisioning bucket did not start", ok, err)
 	}
-	if ok, err := start.StartObjectBucketVersionedAccounting(ctx, b.AccountID, b.ID); err != nil || ok {
-		t.Fatal("a started bucket started twice", ok, err)
+	// A retried provisioning finds its own start and goes on.
+	if ok, err := start.StartObjectBucketVersionedAccounting(ctx, b.AccountID, b.ID); err != nil || !ok {
+		t.Fatal("a bucket already started at Enabled did not report started", ok, err)
 	}
 	if err := st.FinishObjectBucket(ctx, b.ID, "create", "ready"); err != nil {
 		t.Fatal(err)

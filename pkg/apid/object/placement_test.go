@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -211,4 +213,85 @@ func TestCreateVersionedBucketPlacesOnVersionedPool(t *testing.T) {
 	if json.Unmarshal(w.Body.Bytes(), &problem) != nil || w.Code != 409 || problem.Code != "object_storage_versioning_permanent" {
 		t.Fatalf("problem = %d %s", w.Code, w.Body.String())
 	}
+}
+
+// Object Lock is judged on the backend the bucket would land on, and a
+// request for versioning and Object Lock is refused, not placed without the
+// lock, when the versioned backends cannot create a locked bucket.
+//
+// adr: 20261220081023
+func TestVersionedPlacementObjectLock(t *testing.T) {
+	st := state.NewMemStore()
+	lockless := Service{Host: receiptRecoveryHost{store: st, registry: versionedRegistry(t, true)}}
+	if _, err := lockless.versionedPlacement(CreateBucketRequest{Versioning: true, ObjectLock: true}); !errors.Is(err, objectstorage.ErrUnsupported) {
+		t.Fatalf("versioning and Object Lock on lockless versioned storage = %v", err)
+	}
+	if lockless.objectLockCreationCapable(CreateBucketRequest{Versioning: true, ObjectLock: true}) {
+		t.Fatal("Object Lock is creation-capable where the bucket cannot get it")
+	}
+	if got, err := lockless.versionedPlacement(CreateBucketRequest{ObjectLock: true}); err != nil || got != nil {
+		t.Fatalf("Object Lock alone on lockless versioned storage = %v, %v; want the ordinary pool", got, err)
+	}
+	locking := Service{Host: receiptRecoveryHost{store: st, registry: lockingVersionedRegistry(t)}}
+	got, err := locking.versionedPlacement(CreateBucketRequest{ObjectLock: true})
+	if err != nil || len(got) != 1 || got[0].ID != "ovh-versioned" {
+		t.Fatalf("Object Lock with locking versioned storage = %v, %v", got, err)
+	}
+	if !locking.objectLockCreationCapable(CreateBucketRequest{ObjectLock: true}) {
+		t.Fatal("Object Lock is refused although the versioned backend can create it")
+	}
+}
+
+// A branch copy of a versioned bucket keeps its versioning: it is placed on
+// the region's versioned pool.
+//
+// adr: 20261220081023
+func TestBranchCopyOfVersionedBucketStaysVersioned(t *testing.T) {
+	st := state.NewMemStore()
+	ctx := t.Context()
+	acct, err := st.CreateAccount(ctx, "branch-"+uuid.NewString()+"@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := st.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "branch", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5, IdleTimeoutS: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := Service{Host: receiptRecoveryHost{store: st, registry: versionedRegistry(t, true)}}
+	for _, tc := range []struct {
+		versioning bool
+		want       string
+	}{{true, "ovh-versioned"}, {false, "ovh"}} {
+		source, err := svc.reserveBucket(ctx, st, acct.ID, app.ID, CreateBucketRequest{Name: "source-" + strconv.FormatBool(tc.versioning), Scope: api.DefaultEnvScope, Versioning: tc.versioning})
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := uuid.NewString()
+		branchCopy, err := svc.ReserveBranchBucket(ctx, st, state.ObjectBucket{ID: id, AccountID: acct.ID, AppID: app.ID, Name: "copy-" + strconv.FormatBool(tc.versioning), Scope: "branch", Region: source.Region,
+			PhysicalName: objectstorage.PhysicalBucketPrefix + strings.ReplaceAll(id, "-", ""), EnvironmentCloneSourceBucketID: source.ID}, source)
+		if err != nil || branchCopy.BackendID != tc.want {
+			t.Fatalf("branch copy of a source on %s placed on %q (%v); want %q", source.BackendID, branchCopy.BackendID, err, tc.want)
+		}
+	}
+}
+
+func lockingVersionedRegistry(t *testing.T) *objectstorage.Registry {
+	t.Helper()
+	since := time.Now().UTC().Add(-time.Hour)
+	policy := api.ObjectStoragePolicy{AccountingMode: api.ObjectStorageGatewaySafetyV1, GatewayMeteringSince: &since, MaxAccountBytes: 100, MaxBucketBytes: 100, MaxAccountKeys: 10, MaxMonthlyRequests: 100, MaxMonthlyEgressBytes: 100, MaxMonthlyAuthorizations: 100, MaxReportAgeSeconds: 60}
+	backend := func(id, versioning string) objectstorage.BackendConfig {
+		return objectstorage.BackendConfig{ID: id, Driver: "s3", Region: "us-east-1", Namespace: "project", Endpoint: "https://s3.example.test", S3Region: "us-east-1", AccessKeyEnv: "KEY", SecretKeyEnv: "SECRET", Versioning: versioning}
+	}
+	versioned := backend("ovh-versioned", objectstorage.BackendVersioningAlways)
+	versioned.ObjectLock = objectstorage.ObjectLockConfig{Enabled: true, CreationOnly: true}
+	registry, err := objectstorage.NewRegistry(objectstorage.Config{
+		Accounting: &policy, PublicEndpoint: "https://s3.gregale.dev", Transfer: objectstorage.ObjectTransferConfig{Profile: "proxied"},
+		DefaultRegion: "us-east-1", Defaults: map[string]string{"us-east-1": "ovh"},
+		VersionedPools: map[string][]string{"us-east-1": {"ovh-versioned"}},
+		Backends:       []objectstorage.BackendConfig{backend("ovh", objectstorage.BackendVersioningUnsupported), versioned},
+	}, func(string) string { return "value" }, map[string]objectstorage.Factory{"s3": objectstorage.NewS3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return registry
 }

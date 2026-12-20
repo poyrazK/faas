@@ -3,10 +3,12 @@ package objectstorage
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func poolBackend(id string, ceiling int64) BackendConfig {
@@ -172,5 +174,53 @@ func TestRunbookVersionedBackendRegistryLoads(t *testing.T) {
 		if plain.Fingerprint != hex.EncodeToString(sum[:]) || versioned[0].Fingerprint == plain.Fingerprint {
 			t.Fatal("the existing backend's fingerprint changed, or the versioned backend shares it")
 		}
+	}
+}
+
+// A bucket of an always-versioned backend never has its versioning
+// suspended, whichever caller asks: the shared service refuses before any
+// intent is recorded, and the adapter refuses the provider call.
+//
+// adr: 20261220081023
+func TestAlwaysVersionedBackendRefusesSuspension(t *testing.T) {
+	c := testBackend()
+	c.Versioning = BackendVersioningAlways
+	p, err := NewS3(c, testCredentials)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !VersioningPermanent(p) {
+		t.Fatal("an always-versioned S3 backend does not report permanent versioning")
+	}
+	if err := p.(*S3).PutBucketVersioning(t.Context(), "bucket", "Suspended"); !errors.Is(err, ErrVersioningPermanent) {
+		t.Fatalf("PutBucketVersioning Suspended = %v", err)
+	}
+	svc := BucketVersioningService{Provider: p.(*S3)}
+	if _, err := svc.Request(t.Context(), state.ObjectBucket{ID: "bucket"}, "Suspended"); !errors.Is(err, ErrVersioningPermanent) {
+		t.Fatalf("Request Suspended = %v", err)
+	}
+	plain, err := NewS3(testBackend(), testCredentials)
+	if err != nil || VersioningPermanent(plain) {
+		t.Fatal("an ordinary S3 backend reports permanent versioning", err)
+	}
+}
+
+// adr: 20261220081023
+func TestCanProvisionVersionedNeedsAccountedBackends(t *testing.T) {
+	plain := poolBackend("ovh", 0)
+	plain.UsageReportsPath = "/var/lib/faas/usage/ovh"
+	versioned := poolBackend("ovh-versioned", 0)
+	versioned.Versioning = BackendVersioningAlways
+	c := Config{DefaultRegion: "us-east-1", Defaults: map[string]string{"us-east-1": "ovh"}, VersionedPools: map[string][]string{"us-east-1": {"ovh-versioned"}}, Backends: []BackendConfig{plain, versioned},
+		Accounting: &api.ObjectStoragePolicy{MaxMonthlyCostMillicents: 1, MaxAccountBytes: 1, MaxBucketBytes: 1, MaxAccountKeys: 1, MaxMonthlyRequests: 1, MaxMonthlyEgressBytes: 1, MaxMonthlyAuthorizations: 1, MaxReportAgeSeconds: 60}}
+	r, err := NewRegistry(c, testCredentials, map[string]Factory{"s3": NewS3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Accounting.Valid() || r.Accounting.GatewaySafety() {
+		t.Fatal("the fixture is not a valid provider-report policy")
+	}
+	if !r.CanProvision("us-east-1") || r.CanProvisionVersioned("us-east-1") {
+		t.Fatal("a versioned backend without usage reports may receive buckets")
 	}
 }

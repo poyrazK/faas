@@ -451,7 +451,7 @@ func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct stat
 		BucketProblem(w, ErrObjectStorageProviderRefused)
 		return
 	}
-	if req.ObjectLock && !s.objectLockCreationCapable(req.Region) {
+	if req.ObjectLock && !s.objectLockCreationCapable(req) {
 		BucketProblem(w, objectstorage.ErrUnsupported)
 		return
 	}
@@ -580,6 +580,22 @@ func (s *Service) ReserveRegionBucket(ctx context.Context, st state.ObjectBucket
 		return b, state.ErrConflict
 	}
 	return b, err
+}
+
+// ReserveBranchBucket reserves an environment branch's copy of source
+// (ADR-20261031193635). A copy of a bucket on an always-versioned backend
+// goes on its region's versioned pool, so the branch keeps the versioning
+// its source can never lose (ADR-20261220081023); any other copy is
+// reserved like a new bucket.
+func (s *Service) ReserveBranchBucket(ctx context.Context, st state.ObjectBucketStore, want, source state.ObjectBucket) (state.ObjectBucket, error) {
+	if !s.alwaysVersioned(source) {
+		return s.ReserveRegionBucket(ctx, st, want)
+	}
+	backends := s.Host.ObjectStorage().VersionedPlacements(want.Region)
+	if len(backends) == 0 {
+		return state.ObjectBucket{}, objectstorage.ErrVersioningUnavailable
+	}
+	return s.reserveVersionedBucket(ctx, st, want, backends)
 }
 
 func (s *Service) ProvisionBucket(ctx context.Context, st state.ObjectBucketStore, b state.ObjectBucket) (state.ObjectBucket, error) {
