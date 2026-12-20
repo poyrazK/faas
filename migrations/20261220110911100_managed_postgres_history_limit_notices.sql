@@ -1,4 +1,4 @@
--- filename: 20261219204318100_managed_postgres_history_limit_notices.sql
+-- filename: 20261220110911100_managed_postgres_history_limit_notices.sql
 -- migration-compat: expand
 --
 -- ADR-20261123062111 D2: once a subject with overage off passes twice its
