@@ -16,6 +16,7 @@ import (
 )
 
 type ProjectReleaseActivationEventStore interface {
+	ProjectReleaseActivationByID(ctx context.Context, accountID, projectID, environment, activationID string) (api.ProjectReleaseActivation, error)
 	ProjectReleaseActivationMembers(ctx context.Context, accountID, projectID, environment, activationID string) (map[string]string, error)
 	ListProjectReleaseActivationEvents(ctx context.Context, accountID, projectID, environment string, before cursor.Key, limit int) ([]api.ProjectReleaseActivation, error)
 	ProjectReleaseActivationDiff(ctx context.Context, accountID, projectID, environment, activationID string) (api.ProjectReleaseActivationDiff, error)
@@ -143,6 +144,11 @@ func (s *PgStore) ProjectReleaseActivationDiff(ctx context.Context, accountID, p
 		return api.ProjectReleaseActivationDiff{}, err
 	}
 	return projectActivationComparison(event, receipts), nil
+}
+
+func (s *PgStore) ProjectReleaseActivationByID(ctx context.Context, accountID, projectID, environment, activationID string) (api.ProjectReleaseActivation, error) {
+	event, err := s.readProjectActivationEvent(ctx, accountID, projectID, environment, activationID)
+	return event.ProjectReleaseActivation, err
 }
 
 func (s *PgStore) readProjectActivationEvent(ctx context.Context, accountID, projectID, environment, activationID string) (projectReleaseActivationEvent, error) {
@@ -290,6 +296,17 @@ func (m *MemStore) ProjectReleaseActivationDiff(_ context.Context, accountID, pr
 		return api.ProjectReleaseActivationDiff{}, err
 	}
 	return projectActivationComparison(event, receipts), nil
+}
+
+func (m *MemStore) ProjectReleaseActivationByID(_ context.Context, accountID, projectID, environment, activationID string) (api.ProjectReleaseActivation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	env, ok := m.projectReleaseActivationEnvironmentLocked(accountID, projectID, environment)
+	if !ok {
+		return api.ProjectReleaseActivation{}, ErrNotFound
+	}
+	event, _, err := m.projectActivationEventLocked(env, activationID)
+	return event.ProjectReleaseActivation, err
 }
 
 func (m *MemStore) projectActivationEventLocked(env ProjectEnvironment, activationID string) (projectReleaseActivationEvent, map[string]api.ProjectReleaseActivationChange, error) {

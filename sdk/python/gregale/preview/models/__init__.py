@@ -210,6 +210,17 @@ from .alert_rule_response_failure_source import AlertRuleResponseFailureSource
 from .alert_rule_response_metric import AlertRuleResponseMetric
 from .alert_rule_response_state import AlertRuleResponseState
 from .alert_rule_response_window_spec import AlertRuleResponseWindowSpec
+from .analytics_dashboard import AnalyticsDashboard
+from .analytics_dashboard_card_type_0 import AnalyticsDashboardCardType0
+from .analytics_dashboard_card_type_1 import AnalyticsDashboardCardType1
+from .analytics_dashboard_card_type_2 import AnalyticsDashboardCardType2
+from .analytics_dashboard_card_type_3 import AnalyticsDashboardCardType3
+from .analytics_dashboard_create_request import AnalyticsDashboardCreateRequest
+from .analytics_dashboard_fix_retention import AnalyticsDashboardFixRetention
+from .analytics_dashboard_fix_retention_follow_up_days import AnalyticsDashboardFixRetentionFollowUpDays
+from .analytics_dashboard_list import AnalyticsDashboardList
+from .analytics_dashboard_retention_follow_up import AnalyticsDashboardRetentionFollowUp
+from .analytics_dashboard_retention_recovery_trend import AnalyticsDashboardRetentionRecoveryTrend
 from .analytics_export_destination import AnalyticsExportDestination
 from .analytics_export_destination_config import AnalyticsExportDestinationConfig
 from .analytics_export_destination_kind import AnalyticsExportDestinationKind
@@ -221,6 +232,12 @@ from .analytics_export_event_source import AnalyticsExportEventSource
 from .analytics_ingest_key import AnalyticsIngestKey
 from .analytics_ingest_key_kind import AnalyticsIngestKeyKind
 from .analytics_ingest_key_list import AnalyticsIngestKeyList
+from .analytics_release_review import AnalyticsReleaseReview
+from .analytics_release_review_list import AnalyticsReleaseReviewList
+from .analytics_release_review_request import AnalyticsReleaseReviewRequest
+from .analytics_release_review_request_kind import AnalyticsReleaseReviewRequestKind
+from .analytics_release_review_summary import AnalyticsReleaseReviewSummary
+from .analytics_release_review_summary_kind import AnalyticsReleaseReviewSummaryKind
 from .analytics_settings import AnalyticsSettings
 from .anonymous_session_request import AnonymousSessionRequest
 from .anonymous_session_response import AnonymousSessionResponse
@@ -1038,6 +1055,9 @@ from .commit_source_response import CommitSourceResponse
 from .commit_source_response_contract_version import CommitSourceResponseContractVersion
 from .commit_source_response_destination import CommitSourceResponseDestination
 from .compare_platform_tenant_self_workflow_readiness_body import ComparePlatformTenantSelfWorkflowReadinessBody
+from .compare_release_recovery_validation_retention_follow_up_days import (
+    CompareReleaseRecoveryValidationRetentionFollowUpDays,
+)
 from .comparison_approval_execution import ComparisonApprovalExecution
 from .comparison_approval_execution_status import ComparisonApprovalExecutionStatus
 from .comparison_canary_abort_guard import ComparisonCanaryAbortGuard
@@ -1406,6 +1426,9 @@ from .create_release_gate_request import CreateReleaseGateRequest
 from .create_release_gate_request_comparison import CreateReleaseGateRequestComparison
 from .create_release_gate_request_kind import CreateReleaseGateRequestKind
 from .create_release_gate_request_labels import CreateReleaseGateRequestLabels
+from .create_release_recovery_request import CreateReleaseRecoveryRequest
+from .create_release_recovery_validation_cohort_request import CreateReleaseRecoveryValidationCohortRequest
+from .create_release_recovery_validation_request import CreateReleaseRecoveryValidationRequest
 from .create_route_split_request import CreateRouteSplitRequest
 from .create_route_split_request_kind import CreateRouteSplitRequestKind
 from .create_scenario_objects_request import CreateScenarioObjectsRequest
@@ -2974,6 +2997,17 @@ from .flag_variant import FlagVariant
 from .flags_bundle import FlagsBundle
 from .flags_config import FlagsConfig
 from .flags_config_groups import FlagsConfigGroups
+from .funnel_alert_history_entry import FunnelAlertHistoryEntry
+from .funnel_alert_history_entry_transition import FunnelAlertHistoryEntryTransition
+from .funnel_alert_history_page import FunnelAlertHistoryPage
+from .funnel_alert_release_timeline import FunnelAlertReleaseTimeline
+from .funnel_alert_snapshot import FunnelAlertSnapshot
+from .funnel_release_comparison_evidence import FunnelReleaseComparisonEvidence
+from .funnel_release_comparison_pending import FunnelReleaseComparisonPending
+from .funnel_release_comparison_preview import FunnelReleaseComparisonPreview
+from .funnel_release_monitor import FunnelReleaseMonitor
+from .funnel_release_monitor_response import FunnelReleaseMonitorResponse
+from .funnel_release_monitor_settings import FunnelReleaseMonitorSettings
 from .gdpr_audit_export_response import GdprAuditExportResponse
 from .gdpr_audit_export_response_action import GdprAuditExportResponseAction
 from .gdpr_audit_export_response_data import GdprAuditExportResponseData
@@ -3046,8 +3080,14 @@ from .get_org_managed_postgres_table_health_sort import GetOrgManagedPostgresTab
 from .get_org_secret_rotation_report_status import GetOrgSecretRotationReportStatus
 from .get_outbound_ai_price_catalog_provider import GetOutboundAIPriceCatalogProvider
 from .get_profile_capture_view_kind import GetProfileCaptureViewKind
+from .get_project_insight_event_catalog_response_200 import GetProjectInsightEventCatalogResponse200
+from .get_project_insight_event_catalog_response_200_events_item import (
+    GetProjectInsightEventCatalogResponse200EventsItem,
+)
+from .get_project_insight_events_align import GetProjectInsightEventsAlign
 from .get_project_insight_events_interval import GetProjectInsightEventsInterval
 from .get_project_insight_events_unit import GetProjectInsightEventsUnit
+from .get_release_recovery_retention_snapshot_follow_up_days import GetReleaseRecoveryRetentionSnapshotFollowUpDays
 from .get_route_health_investigation_customer_group_by import GetRouteHealthInvestigationCustomerGroupBy
 from .get_route_health_investigation_method import GetRouteHealthInvestigationMethod
 from .get_route_health_investigation_signal import GetRouteHealthInvestigationSignal
@@ -3200,13 +3240,28 @@ from .inject_scenario_test_chaos_response import InjectScenarioTestChaosResponse
 from .inject_workflow_event_request import InjectWorkflowEventRequest
 from .inject_workflow_event_response import InjectWorkflowEventResponse
 from .inject_workflow_event_response_status import InjectWorkflowEventResponseStatus
+from .insight_account_activity_event import InsightAccountActivityEvent
+from .insight_account_activity_event_properties import InsightAccountActivityEventProperties
+from .insight_account_activity_page import InsightAccountActivityPage
 from .insight_cohort import InsightCohort
 from .insight_cohort_list import InsightCohortList
 from .insight_cohort_request import InsightCohortRequest
 from .insight_cohort_request_kind import InsightCohortRequestKind
 from .insight_cohort_request_where import InsightCohortRequestWhere
 from .insight_cohort_update import InsightCohortUpdate
+from .insight_drop_off_cohort_source import InsightDropOffCohortSource
+from .insight_event_account import InsightEventAccount
+from .insight_event_accounts_page import InsightEventAccountsPage
+from .insight_event_accounts_request import InsightEventAccountsRequest
+from .insight_event_accounts_request_where import InsightEventAccountsRequestWhere
+from .insight_event_path_account import InsightEventPathAccount
+from .insight_event_path_accounts_page import InsightEventPathAccountsPage
+from .insight_event_path_accounts_request import InsightEventPathAccountsRequest
+from .insight_event_path_branch import InsightEventPathBranch
+from .insight_event_paths import InsightEventPaths
+from .insight_event_paths_request import InsightEventPathsRequest
 from .insight_event_point import InsightEventPoint
+from .insight_event_property_series import InsightEventPropertySeries
 from .insight_event_series import InsightEventSeries
 from .insight_event_series_interval import InsightEventSeriesInterval
 from .insight_event_series_unit import InsightEventSeriesUnit
@@ -3215,23 +3270,78 @@ from .insight_events_query_interval import InsightEventsQueryInterval
 from .insight_events_query_measure import InsightEventsQueryMeasure
 from .insight_events_query_unit import InsightEventsQueryUnit
 from .insight_events_query_where import InsightEventsQueryWhere
+from .insight_fix_validation_cohort_source import InsightFixValidationCohortSource
 from .insight_funnel import InsightFunnel
+from .insight_funnel_account import InsightFunnelAccount
+from .insight_funnel_account_event import InsightFunnelAccountEvent
+from .insight_funnel_accounts_page import InsightFunnelAccountsPage
+from .insight_funnel_accounts_request import InsightFunnelAccountsRequest
+from .insight_funnel_accounts_request_outcome import InsightFunnelAccountsRequestOutcome
+from .insight_funnel_accounts_request_sort import InsightFunnelAccountsRequestSort
 from .insight_funnel_breakdown import InsightFunnelBreakdown
+from .insight_funnel_cohort_comparison import InsightFunnelCohortComparison
+from .insight_funnel_drop_off_path import InsightFunnelDropOffPath
+from .insight_funnel_drop_off_request import InsightFunnelDropOffRequest
+from .insight_funnel_drop_off_result import InsightFunnelDropOffResult
+from .insight_funnel_following_event import InsightFunnelFollowingEvent
+from .insight_funnel_period_comparison import InsightFunnelPeriodComparison
+from .insight_funnel_period_request import InsightFunnelPeriodRequest
+from .insight_funnel_period_segment import InsightFunnelPeriodSegment
+from .insight_funnel_period_segment_counts import InsightFunnelPeriodSegmentCounts
+from .insight_funnel_period_segments import InsightFunnelPeriodSegments
+from .insight_funnel_release_comparison import InsightFunnelReleaseComparison
 from .insight_funnel_request import InsightFunnelRequest
 from .insight_funnel_request_unit import InsightFunnelRequestUnit
+from .insight_funnel_segment_filter import InsightFunnelSegmentFilter
+from .insight_funnel_segment_filter_kind import InsightFunnelSegmentFilterKind
+from .insight_funnel_segment_impact import InsightFunnelSegmentImpact
 from .insight_funnel_step import InsightFunnelStep
+from .insight_funnel_step_timing import InsightFunnelStepTiming
 from .insight_funnel_unit import InsightFunnelUnit
 from .insight_request_variant import InsightRequestVariant
 from .insight_requests import InsightRequests
 from .insight_retention import InsightRetention
+from .insight_retention_account import InsightRetentionAccount
+from .insight_retention_accounts_page import InsightRetentionAccountsPage
+from .insight_retention_accounts_request import InsightRetentionAccountsRequest
+from .insight_retention_accounts_request_outcome import InsightRetentionAccountsRequestOutcome
+from .insight_retention_comparison import InsightRetentionComparison
+from .insight_retention_comparison_period import InsightRetentionComparisonPeriod
+from .insight_retention_comparison_request import InsightRetentionComparisonRequest
+from .insight_retention_follow_up_cohort_source import InsightRetentionFollowUpCohortSource
+from .insight_retention_follow_up_cohort_source_segment_kind import InsightRetentionFollowUpCohortSourceSegmentKind
 from .insight_retention_period import InsightRetentionPeriod
 from .insight_retention_request import InsightRetentionRequest
 from .insight_retention_request_period import InsightRetentionRequestPeriod
 from .insight_retention_request_unit import InsightRetentionRequestUnit
 from .insight_retention_row import InsightRetentionRow
 from .insight_retention_unit import InsightRetentionUnit
+from .insight_saved_account_cohort import InsightSavedAccountCohort
+from .insight_saved_account_cohort_funnel import InsightSavedAccountCohortFunnel
+from .insight_saved_account_cohort_funnel_unit import InsightSavedAccountCohortFunnelUnit
+from .insight_saved_account_cohort_list import InsightSavedAccountCohortList
+from .insight_saved_account_cohort_request import InsightSavedAccountCohortRequest
+from .insight_saved_account_cohort_source import InsightSavedAccountCohortSource
 from .insight_step_request import InsightStepRequest
 from .insight_step_request_where import InsightStepRequestWhere
+from .insight_trend_cohort import InsightTrendCohort
+from .insight_trend_comparison import InsightTrendComparison
+from .insight_trend_comparison_request import InsightTrendComparisonRequest
+from .insight_trend_comparison_request_interval import InsightTrendComparisonRequestInterval
+from .insight_trend_comparison_request_where import InsightTrendComparisonRequestWhere
+from .insight_trend_event_pair_request import InsightTrendEventPairRequest
+from .insight_trend_event_pair_request_interval import InsightTrendEventPairRequestInterval
+from .insight_trend_event_pair_request_where import InsightTrendEventPairRequestWhere
+from .insight_trend_period_comparison import InsightTrendPeriodComparison
+from .insight_trend_period_request import InsightTrendPeriodRequest
+from .insight_trend_period_request_interval import InsightTrendPeriodRequestInterval
+from .insight_trend_period_request_where import InsightTrendPeriodRequestWhere
+from .insight_trend_period_series import InsightTrendPeriodSeries
+from .insight_trend_release_comparison import InsightTrendReleaseComparison
+from .insight_trend_release_request import InsightTrendReleaseRequest
+from .insight_trend_release_request_where import InsightTrendReleaseRequestWhere
+from .insight_trend_settings import InsightTrendSettings
+from .insight_trend_settings_metric import InsightTrendSettingsMetric
 from .inspect_durable_entity_quota_migration_response_200 import InspectDurableEntityQuotaMigrationResponse200
 from .inspect_durable_entity_quota_policy_response_200 import InspectDurableEntityQuotaPolicyResponse200
 from .inspect_durable_entity_registry_cleanup_response_200 import InspectDurableEntityRegistryCleanupResponse200
@@ -3586,6 +3696,7 @@ from .list_release_event_routing_incident_handler_retry_selections_filter import
 )
 from .list_release_freezes_response import ListReleaseFreezesResponse
 from .list_release_gates_response import ListReleaseGatesResponse
+from .list_release_recovery_accounts_outcome import ListReleaseRecoveryAccountsOutcome
 from .list_run_history_status import ListRunHistoryStatus
 from .list_schedule_occurrences_response import ListScheduleOccurrencesResponse
 from .list_secrets_for_account_response import ListSecretsForAccountResponse
@@ -5594,11 +5705,25 @@ from .org_app_summary import OrgAppSummary
 from .org_app_summary_type import OrgAppSummaryType
 from .org_billing_email_request import OrgBillingEmailRequest
 from .org_billing_email_response import OrgBillingEmailResponse
+from .org_compare_release_recovery_validation_retention_follow_up_days import (
+    OrgCompareReleaseRecoveryValidationRetentionFollowUpDays,
+)
 from .org_convert_request import OrgConvertRequest
 from .org_convert_response import OrgConvertResponse
+from .org_get_project_insight_event_catalog_response_200 import OrgGetProjectInsightEventCatalogResponse200
+from .org_get_project_insight_event_catalog_response_200_events_item import (
+    OrgGetProjectInsightEventCatalogResponse200EventsItem,
+)
+from .org_get_project_insight_events_align import OrgGetProjectInsightEventsAlign
+from .org_get_project_insight_events_interval import OrgGetProjectInsightEventsInterval
+from .org_get_project_insight_events_unit import OrgGetProjectInsightEventsUnit
+from .org_get_release_recovery_retention_snapshot_follow_up_days import (
+    OrgGetReleaseRecoveryRetentionSnapshotFollowUpDays,
+)
 from .org_invitation_response import OrgInvitationResponse
 from .org_invitation_response_role import OrgInvitationResponseRole
 from .org_invitation_response_status import OrgInvitationResponseStatus
+from .org_list_release_recovery_accounts_outcome import OrgListReleaseRecoveryAccountsOutcome
 from .org_list_response import OrgListResponse
 from .org_me_response import OrgMeResponse
 from .org_member_response import OrgMemberResponse
@@ -5619,6 +5744,12 @@ from .org_queue_usage_response_plan import OrgQueueUsageResponsePlan
 from .org_response import OrgResponse
 from .org_response_plan import OrgResponsePlan
 from .org_response_status import OrgResponseStatus
+from .org_run_project_saved_insight_format import OrgRunProjectSavedInsightFormat
+from .org_save_release_recovery_retention_snapshot_follow_up_days import (
+    OrgSaveReleaseRecoveryRetentionSnapshotFollowUpDays,
+)
+from .org_schedule_release_recovery_retention_body import OrgScheduleReleaseRecoveryRetentionBody
+from .org_schedule_release_recovery_retention_follow_up_days import OrgScheduleReleaseRecoveryRetentionFollowUpDays
 from .org_security_policy import OrgSecurityPolicy
 from .org_with_role import OrgWithRole
 from .org_with_role_role import OrgWithRoleRole
@@ -7361,6 +7492,10 @@ from .release_freeze_source import ReleaseFreezeSource
 from .release_freeze_status import ReleaseFreezeStatus
 from .release_freeze_weekly import ReleaseFreezeWeekly
 from .release_freeze_weekly_days_item import ReleaseFreezeWeeklyDaysItem
+from .release_funnel_drop_off_accounts_request import ReleaseFunnelDropOffAccountsRequest
+from .release_funnel_drop_off_accounts_request_period import ReleaseFunnelDropOffAccountsRequestPeriod
+from .release_funnel_drop_off_comparison import ReleaseFunnelDropOffComparison
+from .release_funnel_drop_off_request import ReleaseFunnelDropOffRequest
 from .release_gate import ReleaseGate
 from .release_gate_comparison import ReleaseGateComparison
 from .release_gate_kind import ReleaseGateKind
@@ -7396,7 +7531,48 @@ from .release_promotion_evidence import ReleasePromotionEvidence
 from .release_rebuild_choice import ReleaseRebuildChoice
 from .release_rebuild_choice_cache_mode import ReleaseRebuildChoiceCacheMode
 from .release_rebuild_lookup import ReleaseRebuildLookup
+from .release_recovery import ReleaseRecovery
+from .release_recovery_account import ReleaseRecoveryAccount
+from .release_recovery_accounts_page import ReleaseRecoveryAccountsPage
+from .release_recovery_counts import ReleaseRecoveryCounts
+from .release_recovery_detail import ReleaseRecoveryDetail
+from .release_recovery_list import ReleaseRecoveryList
+from .release_recovery_overlap_account import ReleaseRecoveryOverlapAccount
+from .release_recovery_progress import ReleaseRecoveryProgress
+from .release_recovery_progress_status import ReleaseRecoveryProgressStatus
+from .release_recovery_retention_evidence import ReleaseRecoveryRetentionEvidence
+from .release_recovery_retention_evidence_follow_up_days import ReleaseRecoveryRetentionEvidenceFollowUpDays
+from .release_recovery_retention_group import ReleaseRecoveryRetentionGroup
+from .release_recovery_retention_snapshot import ReleaseRecoveryRetentionSnapshot
+from .release_recovery_validation import ReleaseRecoveryValidation
+from .release_recovery_validation_assessment import ReleaseRecoveryValidationAssessment
+from .release_recovery_validation_assessment_status import ReleaseRecoveryValidationAssessmentStatus
+from .release_recovery_validation_history_entry import ReleaseRecoveryValidationHistoryEntry
+from .release_recovery_validation_history_entry_window_days import ReleaseRecoveryValidationHistoryEntryWindowDays
+from .release_recovery_validation_option import ReleaseRecoveryValidationOption
+from .release_recovery_validation_option_days import ReleaseRecoveryValidationOptionDays
+from .release_recovery_validation_period import ReleaseRecoveryValidationPeriod
+from .release_recovery_validation_retention import ReleaseRecoveryValidationRetention
+from .release_recovery_validation_retention_snapshots import ReleaseRecoveryValidationRetentionSnapshots
+from .release_recovery_validation_retention_snapshots_additional_property import (
+    ReleaseRecoveryValidationRetentionSnapshotsAdditionalProperty,
+)
+from .release_recovery_validation_schedule import ReleaseRecoveryValidationSchedule
+from .release_recovery_validation_schedule_status import ReleaseRecoveryValidationScheduleStatus
+from .release_recovery_validation_segment import ReleaseRecoveryValidationSegment
+from .release_recovery_validation_segment_counts import ReleaseRecoveryValidationSegmentCounts
+from .release_recovery_validation_segments import ReleaseRecoveryValidationSegments
+from .release_recovery_validation_setup import ReleaseRecoveryValidationSetup
+from .release_recovery_validation_setup_window_days import ReleaseRecoveryValidationSetupWindowDays
+from .release_recovery_validation_target import ReleaseRecoveryValidationTarget
+from .release_recovery_validation_window_days import ReleaseRecoveryValidationWindowDays
 from .release_restore_point import ReleaseRestorePoint
+from .release_retention_assessment import ReleaseRetentionAssessment
+from .release_retention_assessment_status import ReleaseRetentionAssessmentStatus
+from .release_retention_capture import ReleaseRetentionCapture
+from .release_retention_capture_follow_up_days import ReleaseRetentionCaptureFollowUpDays
+from .release_retention_capture_status import ReleaseRetentionCaptureStatus
+from .release_retention_target import ReleaseRetentionTarget
 from .release_staging_evidence import ReleaseStagingEvidence
 from .release_timeline import ReleaseTimeline
 from .release_timeline_event import ReleaseTimelineEvent
@@ -7477,6 +7653,25 @@ from .resume_environment_automation_response import ResumeEnvironmentAutomationR
 from .resume_project_migration_request import ResumeProjectMigrationRequest
 from .resume_stored_workflow_failure_pause_request import ResumeStoredWorkflowFailurePauseRequest
 from .resume_workflow_run_request import ResumeWorkflowRunRequest
+from .retention_alert_account import RetentionAlertAccount
+from .retention_alert_accounts_page import RetentionAlertAccountsPage
+from .retention_alert_cohort import RetentionAlertCohort
+from .retention_alert_follow_up import RetentionAlertFollowUp
+from .retention_alert_segment import RetentionAlertSegment
+from .retention_alert_segment_counts import RetentionAlertSegmentCounts
+from .retention_alert_segment_kind import RetentionAlertSegmentKind
+from .retention_alert_segments import RetentionAlertSegments
+from .retention_alert_snapshot import RetentionAlertSnapshot
+from .retention_alert_snapshot_period import RetentionAlertSnapshotPeriod
+from .retention_alert_snapshot_transition import RetentionAlertSnapshotTransition
+from .retention_alert_snapshot_unit import RetentionAlertSnapshotUnit
+from .retention_follow_up_baseline import RetentionFollowUpBaseline
+from .retention_follow_up_progress import RetentionFollowUpProgress
+from .retention_follow_up_progress_status import RetentionFollowUpProgressStatus
+from .retention_follow_up_progress_target_verdict import RetentionFollowUpProgressTargetVerdict
+from .retention_release_accounts_request import RetentionReleaseAccountsRequest
+from .retention_release_accounts_request_outcome import RetentionReleaseAccountsRequestOutcome
+from .retention_release_evidence import RetentionReleaseEvidence
 from .retire_stored_workflow_live_baseline_request import RetireStoredWorkflowLiveBaselineRequest
 from .retry_deployment_cache_refresh_request import RetryDeploymentCacheRefreshRequest
 from .retry_deployment_request import RetryDeploymentRequest
@@ -7938,19 +8133,26 @@ from .sandbox_usage_summary_response import SandboxUsageSummaryResponse
 from .sandbox_usage_summary_response_billing_mode import SandboxUsageSummaryResponseBillingMode
 from .save_app_route_release_review_scope import SaveAppRouteReleaseReviewScope
 from .save_app_route_release_verdict_scope import SaveAppRouteReleaseVerdictScope
+from .save_funnel_release_comparison_request import SaveFunnelReleaseComparisonRequest
 from .save_profile_deployment_policy_request import SaveProfileDeploymentPolicyRequest
 from .save_profile_investigation_request import SaveProfileInvestigationRequest
 from .save_release_performance_snapshot_request import SaveReleasePerformanceSnapshotRequest
+from .save_release_recovery_retention_snapshot_follow_up_days import SaveReleaseRecoveryRetentionSnapshotFollowUpDays
+from .save_release_recovery_retention_snapshot_request import SaveReleaseRecoveryRetentionSnapshotRequest
+from .save_retention_follow_up_request import SaveRetentionFollowUpRequest
 from .save_route_release_review_request import SaveRouteReleaseReviewRequest
 from .save_route_release_verdict_request import SaveRouteReleaseVerdictRequest
 from .save_route_requirements_request import SaveRouteRequirementsRequest
 from .save_stored_workflow_draft_request import SaveStoredWorkflowDraftRequest
 from .save_stored_workflow_live_suite_request import SaveStoredWorkflowLiveSuiteRequest
 from .save_stored_workflow_test_suite_request import SaveStoredWorkflowTestSuiteRequest
+from .saved_funnel_release_comparison_preview import SavedFunnelReleaseComparisonPreview
 from .saved_insight import SavedInsight
 from .saved_insight_alert import SavedInsightAlert
 from .saved_insight_alert_comparison import SavedInsightAlertComparison
 from .saved_insight_alert_state import SavedInsightAlertState
+from .saved_insight_channel import SavedInsightChannel
+from .saved_insight_channel_kind import SavedInsightChannelKind
 from .saved_insight_list import SavedInsightList
 from .saved_insight_request import SavedInsightRequest
 from .saved_insight_request_digest import SavedInsightRequestDigest
@@ -8077,6 +8279,8 @@ from .schedule_policy import SchedulePolicy
 from .schedule_policy_missed_runs import SchedulePolicyMissedRuns
 from .schedule_policy_overlap import SchedulePolicyOverlap
 from .schedule_policy_version import SchedulePolicyVersion
+from .schedule_release_recovery_retention_body import ScheduleReleaseRecoveryRetentionBody
+from .schedule_release_recovery_retention_follow_up_days import ScheduleReleaseRecoveryRetentionFollowUpDays
 from .schedule_release_request import ScheduleReleaseRequest
 from .scheduled_cache_preparation import ScheduledCachePreparation
 from .scheduled_cache_preparation_failure_policy import ScheduledCachePreparationFailurePolicy
@@ -8286,6 +8490,8 @@ from .set_release_approval_policy_request import SetReleaseApprovalPolicyRequest
 from .set_release_approval_policy_request_approvers import SetReleaseApprovalPolicyRequestApprovers
 from .set_release_automation_request import SetReleaseAutomationRequest
 from .set_release_automation_request_rollout import SetReleaseAutomationRequestRollout
+from .set_release_recovery_fix_request import SetReleaseRecoveryFixRequest
+from .set_release_recovery_fix_request_validation_window_days import SetReleaseRecoveryFixRequestValidationWindowDays
 from .set_route_health_gate_request import SetRouteHealthGateRequest
 from .set_route_health_gate_request_mode import SetRouteHealthGateRequestMode
 from .set_route_health_gate_request_on_regression import SetRouteHealthGateRequestOnRegression
@@ -9365,6 +9571,17 @@ __all__ = (
     "AlertRuleResponseMetric",
     "AlertRuleResponseState",
     "AlertRuleResponseWindowSpec",
+    "AnalyticsDashboard",
+    "AnalyticsDashboardCardType0",
+    "AnalyticsDashboardCardType1",
+    "AnalyticsDashboardCardType2",
+    "AnalyticsDashboardCardType3",
+    "AnalyticsDashboardCreateRequest",
+    "AnalyticsDashboardFixRetention",
+    "AnalyticsDashboardFixRetentionFollowUpDays",
+    "AnalyticsDashboardList",
+    "AnalyticsDashboardRetentionFollowUp",
+    "AnalyticsDashboardRetentionRecoveryTrend",
     "AnalyticsExportDestination",
     "AnalyticsExportDestinationConfig",
     "AnalyticsExportDestinationKind",
@@ -9376,6 +9593,12 @@ __all__ = (
     "AnalyticsIngestKey",
     "AnalyticsIngestKeyKind",
     "AnalyticsIngestKeyList",
+    "AnalyticsReleaseReview",
+    "AnalyticsReleaseReviewList",
+    "AnalyticsReleaseReviewRequest",
+    "AnalyticsReleaseReviewRequestKind",
+    "AnalyticsReleaseReviewSummary",
+    "AnalyticsReleaseReviewSummaryKind",
     "AnalyticsSettings",
     "AnonymousSessionRequest",
     "AnonymousSessionResponse",
@@ -10181,6 +10404,7 @@ __all__ = (
     "CommitSourceResponseContractVersion",
     "CommitSourceResponseDestination",
     "ComparePlatformTenantSelfWorkflowReadinessBody",
+    "CompareReleaseRecoveryValidationRetentionFollowUpDays",
     "ComparisonApprovalExecution",
     "ComparisonApprovalExecutionStatus",
     "ComparisonCanaryAbortGuard",
@@ -10528,6 +10752,9 @@ __all__ = (
     "CreateReleaseGateRequestComparison",
     "CreateReleaseGateRequestKind",
     "CreateReleaseGateRequestLabels",
+    "CreateReleaseRecoveryRequest",
+    "CreateReleaseRecoveryValidationCohortRequest",
+    "CreateReleaseRecoveryValidationRequest",
     "CreateRouteSplitRequest",
     "CreateRouteSplitRequestKind",
     "CreateScenarioObjectsRequest",
@@ -12045,6 +12272,17 @@ __all__ = (
     "FlagsConfig",
     "FlagsConfigGroups",
     "FlagVariant",
+    "FunnelAlertHistoryEntry",
+    "FunnelAlertHistoryEntryTransition",
+    "FunnelAlertHistoryPage",
+    "FunnelAlertReleaseTimeline",
+    "FunnelAlertSnapshot",
+    "FunnelReleaseComparisonEvidence",
+    "FunnelReleaseComparisonPending",
+    "FunnelReleaseComparisonPreview",
+    "FunnelReleaseMonitor",
+    "FunnelReleaseMonitorResponse",
+    "FunnelReleaseMonitorSettings",
     "GdprAuditExportResponse",
     "GdprAuditExportResponseAction",
     "GdprAuditExportResponseData",
@@ -12115,8 +12353,12 @@ __all__ = (
     "GetOrgSecretRotationReportStatus",
     "GetOutboundAIPriceCatalogProvider",
     "GetProfileCaptureViewKind",
+    "GetProjectInsightEventCatalogResponse200",
+    "GetProjectInsightEventCatalogResponse200EventsItem",
+    "GetProjectInsightEventsAlign",
     "GetProjectInsightEventsInterval",
     "GetProjectInsightEventsUnit",
+    "GetReleaseRecoveryRetentionSnapshotFollowUpDays",
     "GetRouteHealthInvestigationCustomerGroupBy",
     "GetRouteHealthInvestigationMethod",
     "GetRouteHealthInvestigationSignal",
@@ -12267,13 +12509,28 @@ __all__ = (
     "InjectWorkflowEventRequest",
     "InjectWorkflowEventResponse",
     "InjectWorkflowEventResponseStatus",
+    "InsightAccountActivityEvent",
+    "InsightAccountActivityEventProperties",
+    "InsightAccountActivityPage",
     "InsightCohort",
     "InsightCohortList",
     "InsightCohortRequest",
     "InsightCohortRequestKind",
     "InsightCohortRequestWhere",
     "InsightCohortUpdate",
+    "InsightDropOffCohortSource",
+    "InsightEventAccount",
+    "InsightEventAccountsPage",
+    "InsightEventAccountsRequest",
+    "InsightEventAccountsRequestWhere",
+    "InsightEventPathAccount",
+    "InsightEventPathAccountsPage",
+    "InsightEventPathAccountsRequest",
+    "InsightEventPathBranch",
+    "InsightEventPaths",
+    "InsightEventPathsRequest",
     "InsightEventPoint",
+    "InsightEventPropertySeries",
     "InsightEventSeries",
     "InsightEventSeriesInterval",
     "InsightEventSeriesUnit",
@@ -12282,23 +12539,78 @@ __all__ = (
     "InsightEventsQueryMeasure",
     "InsightEventsQueryUnit",
     "InsightEventsQueryWhere",
+    "InsightFixValidationCohortSource",
     "InsightFunnel",
+    "InsightFunnelAccount",
+    "InsightFunnelAccountEvent",
+    "InsightFunnelAccountsPage",
+    "InsightFunnelAccountsRequest",
+    "InsightFunnelAccountsRequestOutcome",
+    "InsightFunnelAccountsRequestSort",
     "InsightFunnelBreakdown",
+    "InsightFunnelCohortComparison",
+    "InsightFunnelDropOffPath",
+    "InsightFunnelDropOffRequest",
+    "InsightFunnelDropOffResult",
+    "InsightFunnelFollowingEvent",
+    "InsightFunnelPeriodComparison",
+    "InsightFunnelPeriodRequest",
+    "InsightFunnelPeriodSegment",
+    "InsightFunnelPeriodSegmentCounts",
+    "InsightFunnelPeriodSegments",
+    "InsightFunnelReleaseComparison",
     "InsightFunnelRequest",
     "InsightFunnelRequestUnit",
+    "InsightFunnelSegmentFilter",
+    "InsightFunnelSegmentFilterKind",
+    "InsightFunnelSegmentImpact",
     "InsightFunnelStep",
+    "InsightFunnelStepTiming",
     "InsightFunnelUnit",
     "InsightRequests",
     "InsightRequestVariant",
     "InsightRetention",
+    "InsightRetentionAccount",
+    "InsightRetentionAccountsPage",
+    "InsightRetentionAccountsRequest",
+    "InsightRetentionAccountsRequestOutcome",
+    "InsightRetentionComparison",
+    "InsightRetentionComparisonPeriod",
+    "InsightRetentionComparisonRequest",
+    "InsightRetentionFollowUpCohortSource",
+    "InsightRetentionFollowUpCohortSourceSegmentKind",
     "InsightRetentionPeriod",
     "InsightRetentionRequest",
     "InsightRetentionRequestPeriod",
     "InsightRetentionRequestUnit",
     "InsightRetentionRow",
     "InsightRetentionUnit",
+    "InsightSavedAccountCohort",
+    "InsightSavedAccountCohortFunnel",
+    "InsightSavedAccountCohortFunnelUnit",
+    "InsightSavedAccountCohortList",
+    "InsightSavedAccountCohortRequest",
+    "InsightSavedAccountCohortSource",
     "InsightStepRequest",
     "InsightStepRequestWhere",
+    "InsightTrendCohort",
+    "InsightTrendComparison",
+    "InsightTrendComparisonRequest",
+    "InsightTrendComparisonRequestInterval",
+    "InsightTrendComparisonRequestWhere",
+    "InsightTrendEventPairRequest",
+    "InsightTrendEventPairRequestInterval",
+    "InsightTrendEventPairRequestWhere",
+    "InsightTrendPeriodComparison",
+    "InsightTrendPeriodRequest",
+    "InsightTrendPeriodRequestInterval",
+    "InsightTrendPeriodRequestWhere",
+    "InsightTrendPeriodSeries",
+    "InsightTrendReleaseComparison",
+    "InsightTrendReleaseRequest",
+    "InsightTrendReleaseRequestWhere",
+    "InsightTrendSettings",
+    "InsightTrendSettingsMetric",
     "InspectDurableEntityQuotaMigrationResponse200",
     "InspectDurableEntityQuotaPolicyResponse200",
     "InspectDurableEntityRegistryCleanupResponse200",
@@ -12611,6 +12923,7 @@ __all__ = (
     "ListReleaseEventRoutingIncidentHandlerRetrySelectionsFilter",
     "ListReleaseFreezesResponse",
     "ListReleaseGatesResponse",
+    "ListReleaseRecoveryAccountsOutcome",
     "ListRunHistoryStatus",
     "ListScheduleOccurrencesResponse",
     "ListSecretsForAccountResponse",
@@ -14484,11 +14797,19 @@ __all__ = (
     "OrgAppSummaryType",
     "OrgBillingEmailRequest",
     "OrgBillingEmailResponse",
+    "OrgCompareReleaseRecoveryValidationRetentionFollowUpDays",
     "OrgConvertRequest",
     "OrgConvertResponse",
+    "OrgGetProjectInsightEventCatalogResponse200",
+    "OrgGetProjectInsightEventCatalogResponse200EventsItem",
+    "OrgGetProjectInsightEventsAlign",
+    "OrgGetProjectInsightEventsInterval",
+    "OrgGetProjectInsightEventsUnit",
+    "OrgGetReleaseRecoveryRetentionSnapshotFollowUpDays",
     "OrgInvitationResponse",
     "OrgInvitationResponseRole",
     "OrgInvitationResponseStatus",
+    "OrgListReleaseRecoveryAccountsOutcome",
     "OrgListResponse",
     "OrgMemberResponse",
     "OrgMemberResponseRole",
@@ -14507,6 +14828,10 @@ __all__ = (
     "OrgResponse",
     "OrgResponsePlan",
     "OrgResponseStatus",
+    "OrgRunProjectSavedInsightFormat",
+    "OrgSaveReleaseRecoveryRetentionSnapshotFollowUpDays",
+    "OrgScheduleReleaseRecoveryRetentionBody",
+    "OrgScheduleReleaseRecoveryRetentionFollowUpDays",
     "OrgSecurityPolicy",
     "OrgWithRole",
     "OrgWithRoleRole",
@@ -16140,6 +16465,10 @@ __all__ = (
     "ReleaseFreezeStatus",
     "ReleaseFreezeWeekly",
     "ReleaseFreezeWeeklyDaysItem",
+    "ReleaseFunnelDropOffAccountsRequest",
+    "ReleaseFunnelDropOffAccountsRequestPeriod",
+    "ReleaseFunnelDropOffComparison",
+    "ReleaseFunnelDropOffRequest",
     "ReleaseGate",
     "ReleaseGateComparison",
     "ReleaseGateKind",
@@ -16175,7 +16504,46 @@ __all__ = (
     "ReleaseRebuildChoice",
     "ReleaseRebuildChoiceCacheMode",
     "ReleaseRebuildLookup",
+    "ReleaseRecovery",
+    "ReleaseRecoveryAccount",
+    "ReleaseRecoveryAccountsPage",
+    "ReleaseRecoveryCounts",
+    "ReleaseRecoveryDetail",
+    "ReleaseRecoveryList",
+    "ReleaseRecoveryOverlapAccount",
+    "ReleaseRecoveryProgress",
+    "ReleaseRecoveryProgressStatus",
+    "ReleaseRecoveryRetentionEvidence",
+    "ReleaseRecoveryRetentionEvidenceFollowUpDays",
+    "ReleaseRecoveryRetentionGroup",
+    "ReleaseRecoveryRetentionSnapshot",
+    "ReleaseRecoveryValidation",
+    "ReleaseRecoveryValidationAssessment",
+    "ReleaseRecoveryValidationAssessmentStatus",
+    "ReleaseRecoveryValidationHistoryEntry",
+    "ReleaseRecoveryValidationHistoryEntryWindowDays",
+    "ReleaseRecoveryValidationOption",
+    "ReleaseRecoveryValidationOptionDays",
+    "ReleaseRecoveryValidationPeriod",
+    "ReleaseRecoveryValidationRetention",
+    "ReleaseRecoveryValidationRetentionSnapshots",
+    "ReleaseRecoveryValidationRetentionSnapshotsAdditionalProperty",
+    "ReleaseRecoveryValidationSchedule",
+    "ReleaseRecoveryValidationScheduleStatus",
+    "ReleaseRecoveryValidationSegment",
+    "ReleaseRecoveryValidationSegmentCounts",
+    "ReleaseRecoveryValidationSegments",
+    "ReleaseRecoveryValidationSetup",
+    "ReleaseRecoveryValidationSetupWindowDays",
+    "ReleaseRecoveryValidationTarget",
+    "ReleaseRecoveryValidationWindowDays",
     "ReleaseRestorePoint",
+    "ReleaseRetentionAssessment",
+    "ReleaseRetentionAssessmentStatus",
+    "ReleaseRetentionCapture",
+    "ReleaseRetentionCaptureFollowUpDays",
+    "ReleaseRetentionCaptureStatus",
+    "ReleaseRetentionTarget",
     "ReleaseStagingEvidence",
     "ReleaseTimeline",
     "ReleaseTimelineEvent",
@@ -16256,6 +16624,25 @@ __all__ = (
     "ResumeProjectMigrationRequest",
     "ResumeStoredWorkflowFailurePauseRequest",
     "ResumeWorkflowRunRequest",
+    "RetentionAlertAccount",
+    "RetentionAlertAccountsPage",
+    "RetentionAlertCohort",
+    "RetentionAlertFollowUp",
+    "RetentionAlertSegment",
+    "RetentionAlertSegmentCounts",
+    "RetentionAlertSegmentKind",
+    "RetentionAlertSegments",
+    "RetentionAlertSnapshot",
+    "RetentionAlertSnapshotPeriod",
+    "RetentionAlertSnapshotTransition",
+    "RetentionAlertSnapshotUnit",
+    "RetentionFollowUpBaseline",
+    "RetentionFollowUpProgress",
+    "RetentionFollowUpProgressStatus",
+    "RetentionFollowUpProgressTargetVerdict",
+    "RetentionReleaseAccountsRequest",
+    "RetentionReleaseAccountsRequestOutcome",
+    "RetentionReleaseEvidence",
     "RetireStoredWorkflowLiveBaselineRequest",
     "RetryDeploymentCacheRefreshRequest",
     "RetryDeploymentRequest",
@@ -16703,10 +17090,13 @@ __all__ = (
     "SandboxUsageSummaryResponseBillingMode",
     "SaveAppRouteReleaseReviewScope",
     "SaveAppRouteReleaseVerdictScope",
+    "SavedFunnelReleaseComparisonPreview",
     "SavedInsight",
     "SavedInsightAlert",
     "SavedInsightAlertComparison",
     "SavedInsightAlertState",
+    "SavedInsightChannel",
+    "SavedInsightChannelKind",
     "SavedInsightList",
     "SavedInsightRequest",
     "SavedInsightRequestDigest",
@@ -16715,9 +17105,13 @@ __all__ = (
     "SavedInsightResultKind",
     "SavedPreviewRollout",
     "SavedRouteRequirements",
+    "SaveFunnelReleaseComparisonRequest",
     "SaveProfileDeploymentPolicyRequest",
     "SaveProfileInvestigationRequest",
     "SaveReleasePerformanceSnapshotRequest",
+    "SaveReleaseRecoveryRetentionSnapshotFollowUpDays",
+    "SaveReleaseRecoveryRetentionSnapshotRequest",
+    "SaveRetentionFollowUpRequest",
     "SaveRouteReleaseReviewRequest",
     "SaveRouteReleaseVerdictRequest",
     "SaveRouteRequirementsRequest",
@@ -16852,6 +17246,8 @@ __all__ = (
     "SchedulePolicyMissedRuns",
     "SchedulePolicyOverlap",
     "SchedulePolicyVersion",
+    "ScheduleReleaseRecoveryRetentionBody",
+    "ScheduleReleaseRecoveryRetentionFollowUpDays",
     "ScheduleReleaseRequest",
     "ScopedAppEnvResponse",
     "ScopedAppSecretResponse",
@@ -17041,6 +17437,8 @@ __all__ = (
     "SetReleaseApprovalPolicyRequestApprovers",
     "SetReleaseAutomationRequest",
     "SetReleaseAutomationRequestRollout",
+    "SetReleaseRecoveryFixRequest",
+    "SetReleaseRecoveryFixRequestValidationWindowDays",
     "SetRouteHealthGateRequest",
     "SetRouteHealthGateRequestMode",
     "SetRouteHealthGateRequestOnRegression",
