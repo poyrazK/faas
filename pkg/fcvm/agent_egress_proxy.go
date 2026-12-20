@@ -192,12 +192,25 @@ func (m *Manager) adoptAgentEgress(ctx context.Context, inst *Instance, raw stri
 		// No host rule can keep a VM without an IPv4 lease on the tunnel.
 		return errors.New("agent egress requires an IPv4 lease")
 	}
-	policy := netns.ActiveHostPolicyForRender()
-	if policy == nil || policy.BridgeName == "" {
-		return errors.New("agent egress requires the host egress policy")
-	}
-	if err := m.ensureAgentEgressRouting(ctx, policy.BridgeName, cfg.Table, cfg.IPv6); err != nil {
+	ctx, cancel, err := m.agentEgressAdoptPassContext(ctx)
+	if err != nil {
 		return err
+	}
+	defer cancel()
+	m.mu.Lock()
+	routed := s.adopt.routed
+	m.mu.Unlock()
+	if !routed {
+		policy := netns.ActiveHostPolicyForRender()
+		if policy == nil || policy.BridgeName == "" {
+			return m.failAgentEgressAdoptPass(errors.New("agent egress requires the host egress policy"))
+		}
+		if err := m.ensureAgentEgressRouting(ctx, policy.BridgeName, cfg.Table, cfg.IPv6); err != nil {
+			return m.failAgentEgressAdoptPass(err)
+		}
+		m.mu.Lock()
+		s.adopt.routed = true
+		m.mu.Unlock()
 	}
 	id := inst.Lease.Instance
 	m.mu.Lock()
@@ -215,7 +228,7 @@ func (m *Manager) adoptAgentEgress(ctx context.Context, inst *Instance, raw stri
 		delete(s.starting, id)
 		s.releaseLocked(id)
 		m.mu.Unlock()
-		return fmt.Errorf("%w: %w", errAgentEgressUnavailable, err)
+		return m.failAgentEgressAdoptPass(fmt.Errorf("%w: %w", errAgentEgressUnavailable, err))
 	}
 	m.mu.Lock()
 	inst.agentEgressIP = addr
@@ -249,4 +262,40 @@ func (m *Manager) releaseAdoptedAgentEgress(inst *Instance) {
 		m.agentEgress.releaseLocked(inst.Lease.Instance)
 		inst.agentEgressIP = netip.Addr{}
 	}
+}
+
+// agentEgressAdoptBudget bounds all of one restart's tunnel adoptions.
+const agentEgressAdoptBudget = 30 * time.Second
+
+// agentEgressAdoptPassContext bounds one tunnel adoption by the restart's
+// shared deadline, set by the first, and refuses it at once after an
+// earlier one could not reach the gateway.
+func (m *Manager) agentEgressAdoptPassContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	s := &m.agentEgress
+	m.mu.Lock()
+	if s.adopt.deadline.IsZero() {
+		s.adopt.deadline = s.clock().Add(agentEgressAdoptBudget)
+	}
+	deadline, failed := s.adopt.deadline, s.adopt.failed
+	m.mu.Unlock()
+	if failed != nil {
+		return nil, nil, fmt.Errorf("an earlier adoption could not restore the agent tunnel: %w", failed)
+	}
+	remaining := deadline.Sub(s.clock())
+	if remaining <= 0 {
+		return nil, nil, m.failAgentEgressAdoptPass(fmt.Errorf("%w: tunnel adoptions took over %s", errAgentEgressUnavailable, agentEgressAdoptBudget))
+	}
+	ctx, cancel := context.WithTimeout(ctx, remaining)
+	return ctx, cancel, nil
+}
+
+// failAgentEgressAdoptPass records the restart's first tunnel adoption
+// failure, which refuses every later one, and returns err.
+func (m *Manager) failAgentEgressAdoptPass(err error) error {
+	m.mu.Lock()
+	if m.agentEgress.adopt.failed == nil {
+		m.agentEgress.adopt.failed = err
+	}
+	m.mu.Unlock()
+	return err
 }

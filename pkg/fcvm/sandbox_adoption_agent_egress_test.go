@@ -247,3 +247,48 @@ func TestAgentEgressSecretHeldIsNotAdoptable(t *testing.T) {
 		t.Fatalf("block kind %q sandbox %s with a broker pending; want an execution", block.Kind, block.Sandbox)
 	}
 }
+
+// One restart's tunnel adoptions share a deadline, and the first that cannot
+// reach the gateway refuses the rest at once: vmmd adopts before it reports
+// ready, and 60 sessions × the registration timeout outlast its start
+// timeout.
+func TestAdoptAgentEgressFailsTheRestartPassFast(t *testing.T) {
+	m, _, _, _, now := agentEgressTestManager(t, "10.78.8.0/22")
+	proxy := &fakeAgentProxy{failRegister: true, unregistered: make(chan netip.Addr, 4)}
+	withAgentProxy(t, m, proxy)
+	first := sandboxAdoptionInstance()
+	if err := m.adoptAgentEgress(t.Context(), first, "10.78.8.2"); err == nil {
+		t.Fatal("adopted a session the proxy could not register")
+	}
+	proxy.mu.Lock()
+	proxy.failRegister = false
+	proxy.mu.Unlock()
+	second := sandboxAdoptionInstance()
+	second.Lease.Instance = "vm-second"
+	if err := m.adoptAgentEgress(t.Context(), second, "10.78.8.3"); err == nil || !strings.Contains(err.Error(), "earlier adoption") {
+		t.Fatalf("second adoption after a gateway failure: %v", err)
+	}
+	if got := proxy.log(); len(got) != 1 {
+		t.Fatalf("proxy calls = %v; want only the first", got)
+	}
+
+	t.Run("budget spent", func(t *testing.T) {
+		m, _, _, _, _ := agentEgressTestManager(t, "10.78.8.0/22")
+		proxy := &fakeAgentProxy{}
+		withAgentProxy(t, m, proxy)
+		clock := now
+		m.agentEgress.now = func() time.Time { return clock }
+		if err := m.adoptAgentEgress(t.Context(), sandboxAdoptionInstance(), "10.78.8.2"); err != nil {
+			t.Fatal(err)
+		}
+		clock = clock.Add(agentEgressAdoptBudget + time.Second)
+		late := sandboxAdoptionInstance()
+		late.Lease.Instance = "vm-late"
+		if err := m.adoptAgentEgress(t.Context(), late, "10.78.8.3"); err == nil {
+			t.Fatal("adopted past the restart's tunnel budget")
+		}
+		if got := proxy.log(); len(got) != 1 {
+			t.Fatalf("proxy calls = %v; want only the first", got)
+		}
+	})
+}

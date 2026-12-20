@@ -85,6 +85,21 @@ type agentEgressState struct {
 	ipv6Mu        sync.Mutex
 	ipv6Route     bool
 	ipv6RouteSeen time.Time
+	// adopt bounds the restart's tunnel session adoptions together
+	// (adoptAgentEgress); guarded by Manager.mu.
+	adopt agentEgressAdoptPass
+}
+
+// agentEgressAdoptPass is one restart's tunnel adoptions: one deadline for
+// all of them, the routing installed once, and the first registration
+// failure failing the rest closed at once. vmmd adopts before it reports
+// ready, so a gateway that is down must not cost every session its own
+// timeout (a node with 60 sessions would outlast the unit's start timeout
+// and restart in a loop).
+type agentEgressAdoptPass struct {
+	deadline time.Time
+	routed   bool
+	failed   error
 }
 
 func (s *agentEgressState) clock() time.Time {
