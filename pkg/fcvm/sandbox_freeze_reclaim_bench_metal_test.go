@@ -81,12 +81,27 @@ node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))
 	// cache and not pages Node filled with one byte, which the host's
 	// compressed swap stores for nothing. A session measured on bhs-3 on
 	// 2026-12-20 that only cached a 100 MB file froze to 150 MB.
-	if os.Getenv("FAAS_TEST_SANDBOX_BENCH_WORK") == "cache-last" {
+	//
+	// "light" only caches a 100 MB file and "none" does nothing: sessions
+	// whose free memory covers the squeeze's whole target, so the balloon
+	// never presses the guest to drop its page cache.
+	switch os.Getenv("FAAS_TEST_SANDBOX_BENCH_WORK") {
+	case "cache-last":
 		work = `set -e
 node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))'
 dd if=/dev/urandom of=/workspace/blob bs=1M count=256 2>/dev/null
 cat /workspace/blob >/dev/null`
+	case "light":
+		work = `set -e
+dd if=/dev/urandom of=/workspace/blob bs=1M count=100 2>/dev/null
+cat /workspace/blob >/dev/null`
+	case "none":
+		work = `touch /workspace/blob`
 	}
+	// FAAS_TEST_SANDBOX_BENCH_DROP_CACHES=1 compares production's freeze
+	// with one that first drops the guest's clean page cache.
+	compareDrop := os.Getenv("FAAS_TEST_SANDBOX_BENCH_DROP_CACHES") == "1"
+	dropCaches := false
 	guestMemoryLogged := false
 
 	seq := 0
@@ -150,6 +165,11 @@ cat /workspace/blob >/dev/null`
 		time.Sleep((sandboxBalloonStatsIntervalS + 3) * time.Second)
 		scope := vmCgroupScope(inst.Lease)
 		r.beforeMB = sandboxChargeMB(t, scope)
+		if dropCaches {
+			if out, code := rootExec(t, m, id, req.SandboxID, "sync && echo 1 > /proc/sys/vm/drop_caches"); code != 0 {
+				t.Fatalf("drop caches exit %d:\n%s", code, out)
+			}
+		}
 		vmCPU, hostCPU := cgroupCPUms(t, scope), processCPUms(t)
 		started := time.Now()
 		reclaim := mode == modeReclaim
@@ -211,10 +231,18 @@ cat /workspace/blob >/dev/null`
 		}
 		defer func(prev int) { squeezeHeadroomMiB = prev }(squeezeHeadroomMiB)
 	}
+	if compareDrop {
+		modeNames = []string{"squeeze+reclaim", "drop caches, same"}
+	}
 	for _, ramMB := range sizes {
 		results := map[int][]freezeBenchRun{}
 		for range n {
 			for mode := range modeNames {
+				if compareDrop {
+					dropCaches = mode == 1
+					results[mode] = append(results[mode], run(ramMB, modeReclaim))
+					continue
+				}
 				if len(headrooms) > 0 {
 					squeezeHeadroomMiB = headrooms[mode]
 					results[mode] = append(results[mode], run(ramMB, modeReclaim))
