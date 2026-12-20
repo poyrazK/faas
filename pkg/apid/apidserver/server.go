@@ -174,11 +174,14 @@ type server struct {
 	// sandboxStorageBilling closes months of paused sandbox storage when
 	// FAAS_SANDBOX_STORAGE_BILLING=record (ADR-20261122132055 §8
 	// amendment 2); nil while off.
-	sandboxStorageBilling    *sandboxes.StorageBilling
-	apiSandboxProbeClient    *http.Client
-	apiSandboxReceiverClient *http.Client
-	privateTools             *toolregistry.PrivateExecutor
-	privateToolsOnce         sync.Once
+	sandboxStorageBilling *sandboxes.StorageBilling
+	// sandboxDedicatedEgressBilling closes months of dedicated sandbox
+	// egress addresses (ADR-20261220090000 §6) when the option is on.
+	sandboxDedicatedEgressBilling *sandboxes.DedicatedEgressBilling
+	apiSandboxProbeClient         *http.Client
+	apiSandboxReceiverClient      *http.Client
+	privateTools                  *toolregistry.PrivateExecutor
+	privateToolsOnce              sync.Once
 	// environmentBranchDataWake wakes the branch data reconciler when a
 	// branch is created with pending data (environment_branch_data.go).
 	environmentBranchDataWake     chan struct{}

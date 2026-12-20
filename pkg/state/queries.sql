@@ -34239,3 +34239,29 @@ INSERT INTO data_api_mcp_environment_agent_scopes (app_id,environment_id,connect
 SELECT s.app_id,sqlc.arg(environment_id)::uuid,s.connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,now(),now()
 FROM data_api_mcp_environment_agent_scopes s
 WHERE s.app_id=sqlc.arg(app_id)::uuid AND s.environment_id=sqlc.arg(source_environment_id)::uuid;
+
+-- name: ListSandboxDedicatedEgressAssignments :many
+-- ADR-20261220090000 §6: the dedicated sandbox egress assignments that
+-- overlap [period_start, period_end).
+SELECT ip, account_id::text AS account_id, assigned_at, released_at
+FROM sandbox_dedicated_egress_assignments
+WHERE assigned_at < sqlc.arg(period_end)::timestamptz
+  AND (released_at IS NULL OR released_at > sqlc.arg(period_start)::timestamptz)
+ORDER BY account_id, ip, assigned_at;
+
+-- name: OldestSandboxDedicatedEgressAssignment :one
+SELECT assigned_at FROM sandbox_dedicated_egress_assignments
+ORDER BY assigned_at LIMIT 1;
+
+-- name: GetSandboxDedicatedEgressBillingPeriod :one
+SELECT address_days, cents_per_month, amount_cents, finalized_at
+FROM sandbox_dedicated_egress_billing_periods
+WHERE account_id = sqlc.arg(account_id)::uuid AND period_start = sqlc.arg(period_start)::timestamptz;
+
+-- name: InsertSandboxDedicatedEgressBillingPeriod :exec
+-- A month another apid replica already closed is kept as it is.
+INSERT INTO sandbox_dedicated_egress_billing_periods
+    (account_id, period_start, period_end, address_days, cents_per_month, amount_cents)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(period_start)::timestamptz, sqlc.arg(period_end)::timestamptz,
+        sqlc.arg(address_days)::integer, sqlc.arg(cents_per_month)::bigint, sqlc.arg(amount_cents)::bigint)
+ON CONFLICT (account_id, period_start) DO NOTHING;

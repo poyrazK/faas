@@ -141,10 +141,23 @@ follow the app SNAT model later.
 
 A reserved dedicated address is billed per day assigned to the account
 (`SandboxDedicatedEgressCentsPerMonth` = 500, $5 a month, in `pkg/api/limits.go`, prorated by
-day, integer cents). The charge is a usage line like other sandbox charges.
-It starts when an operator assigns the address and stops when it is
-removed. The shared pool is included in the plan. While the flag is off no
-address is assigned, so nothing is billed.
+day, integer cents). It starts when an operator assigns the address and
+stops when it is removed or given to another account. The shared pool is
+included in the plan.
+
+The inventory row goes when the address is removed, so a trigger on
+`static_egress_addresses` keeps `sandbox_dedicated_egress_assignments`
+(address, account, assigned_at, released_at) in the same transaction,
+whoever writes the inventory. With `FAAS_SANDBOX_DEDICATED_EGRESS` on,
+apid closes each UTC month an hour after it ends into one immutable
+`sandbox_dedicated_egress_billing_periods` row per account: address-days
+(each UTC day an address was the account's for any part of it, once per
+address and day), the rate copied in, and amount = address-days × rate ÷
+days in the month, rounded down. A month missed while apid was down is
+caught up from the oldest assignment; a closed month is never rewritten.
+It only records, like paused sandbox storage before its delivery policy:
+sending the line to the billing provider is a later step, taken when the
+paid option is offered.
 
 ### 7. Abuse
 
@@ -166,7 +179,8 @@ and `egress_flow_log.source_ip` record the address each flow left from.
    release carrying it (an N-1 vmmd ignores `dedicated_egress_ip`, and an
    N-1 agentproxyd drops `egress`, which vmmd's client refuses). Metal test
    before any address is assigned.
-3. Charge (§6), behind the same flag.
+3. Charge (§6), behind the same flag: months are recorded, not yet
+   delivered to the billing provider.
 
 ## Consequences
 

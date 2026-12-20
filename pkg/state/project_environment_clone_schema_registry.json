@@ -21152,6 +21152,31 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_dedicated_egress_assignments",
+    "columns": [
+      "account_id",
+      "assigned_at",
+      "id",
+      "ip",
+      "released_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_dedicated_egress_billing_periods",
+    "columns": [
+      "account_id",
+      "address_days",
+      "amount_cents",
+      "cents_per_month",
+      "finalized_at",
+      "id",
+      "period_end",
+      "period_start"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_storage_billing_periods",
     "columns": [
       "account_id",

@@ -2099,6 +2099,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		b.Sink, _ = srv.billingProvider.(billing.SandboxStorageLineItemSink)
 		go background.Staggered(ctx, background.StartSpread, func() { b.Run(ctx) })
 	}
+	if b := srv.sandboxDedicatedEgressBilling; b != nil {
+		go background.Staggered(ctx, background.StartSpread, func() { b.Run(ctx) })
+	}
 
 	// Issue #299 / ADR-038 Phase 3: imagd stores CycloneDX JSON under
 	// sboms/<buildID>.cdx.json and records that storage key in provenance.

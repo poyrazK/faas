@@ -33057,6 +33057,32 @@ $$;
 
 
 --
+-- Name: record_sandbox_dedicated_egress_assignment(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_sandbox_dedicated_egress_assignment() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    was_dedicated boolean := TG_OP <> 'INSERT' AND OLD.kind = 'sandbox_dedicated' AND OLD.account_id IS NOT NULL;
+    is_dedicated boolean := TG_OP <> 'DELETE' AND NEW.kind = 'sandbox_dedicated' AND NEW.account_id IS NOT NULL;
+BEGIN
+    IF was_dedicated AND is_dedicated AND OLD.ip = NEW.ip AND OLD.account_id = NEW.account_id THEN
+        RETURN NULL;
+    END IF;
+    IF was_dedicated THEN
+        UPDATE sandbox_dedicated_egress_assignments SET released_at = now()
+         WHERE ip = OLD.ip AND released_at IS NULL;
+    END IF;
+    IF is_dedicated THEN
+        INSERT INTO sandbox_dedicated_egress_assignments (ip, account_id) VALUES (NEW.ip, NEW.account_id);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: record_secret_group_release_presence(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -76482,6 +76508,56 @@ ALTER TABLE public.sandbox_credential_seal_audit ALTER COLUMN id ADD GENERATED A
 
 
 --
+-- Name: sandbox_dedicated_egress_assignments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_dedicated_egress_assignments (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    ip inet NOT NULL,
+    account_id uuid NOT NULL,
+    assigned_at timestamp with time zone DEFAULT now() NOT NULL,
+    released_at timestamp with time zone,
+    CONSTRAINT sandbox_dedicated_egress_assignments_interval_check CHECK (((released_at IS NULL) OR (released_at >= assigned_at))),
+    CONSTRAINT sandbox_dedicated_egress_assignments_ip_check CHECK (((family(ip) = 4) AND (masklen(ip) = 32)))
+);
+
+
+--
+-- Name: TABLE sandbox_dedicated_egress_assignments; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_dedicated_egress_assignments IS 'ADR-20261220090000 §6 when each dedicated sandbox egress address was assigned to an account; kept by a trigger on static_egress_addresses.';
+
+
+--
+-- Name: sandbox_dedicated_egress_billing_periods; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_dedicated_egress_billing_periods (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    period_end timestamp with time zone NOT NULL,
+    address_days integer NOT NULL,
+    cents_per_month bigint NOT NULL,
+    amount_cents bigint NOT NULL,
+    finalized_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_dedicated_egress_billing_periods_address_days_check CHECK ((address_days >= 0)),
+    CONSTRAINT sandbox_dedicated_egress_billing_periods_amount_cents_check CHECK ((amount_cents >= 0)),
+    CONSTRAINT sandbox_dedicated_egress_billing_periods_cents_per_month_check CHECK ((cents_per_month >= 0)),
+    CONSTRAINT sandbox_dedicated_egress_billing_periods_check CHECK ((period_end = (period_start + '1 mon'::interval))),
+    CONSTRAINT sandbox_dedicated_egress_billing_periods_period_start_check CHECK ((period_start = (date_trunc('month'::text, (period_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text)))
+);
+
+
+--
+-- Name: TABLE sandbox_dedicated_egress_billing_periods; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_dedicated_egress_billing_periods IS 'ADR-20261220090000 §6 one closed UTC month of dedicated sandbox egress addresses per account: address-days at the month''s prorated rate, integer cents.';
+
+
+--
 -- Name: sandbox_desktop_run_steps; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -97479,6 +97555,30 @@ ALTER TABLE ONLY public.sandbox_credential_seal_audit
 
 
 --
+-- Name: sandbox_dedicated_egress_assignments sandbox_dedicated_egress_assignments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_dedicated_egress_assignments
+    ADD CONSTRAINT sandbox_dedicated_egress_assignments_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_dedicated_egress_billing_periods sandbox_dedicated_egress_billing_pe_account_id_period_start_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_dedicated_egress_billing_periods
+    ADD CONSTRAINT sandbox_dedicated_egress_billing_pe_account_id_period_start_key UNIQUE (account_id, period_start);
+
+
+--
+-- Name: sandbox_dedicated_egress_billing_periods sandbox_dedicated_egress_billing_periods_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_dedicated_egress_billing_periods
+    ADD CONSTRAINT sandbox_dedicated_egress_billing_periods_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_desktop_run_steps sandbox_desktop_run_steps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -113042,6 +113142,20 @@ CREATE INDEX sandbox_credential_seal_audit_account_idx ON public.sandbox_credent
 
 
 --
+-- Name: sandbox_dedicated_egress_assignments_account; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_dedicated_egress_assignments_account ON public.sandbox_dedicated_egress_assignments USING btree (account_id, assigned_at);
+
+
+--
+-- Name: sandbox_dedicated_egress_assignments_open; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_dedicated_egress_assignments_open ON public.sandbox_dedicated_egress_assignments USING btree (ip) WHERE (released_at IS NULL);
+
+
+--
 -- Name: sandbox_desktop_runs_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -123665,6 +123779,13 @@ CREATE TRIGGER start_release_event_execution_watch AFTER INSERT ON public.releas
 --
 
 CREATE TRIGGER start_release_event_loss_watch AFTER INSERT ON public.release_event_windows FOR EACH ROW EXECUTE FUNCTION public.start_release_event_loss_watch();
+
+
+--
+-- Name: static_egress_addresses static_egress_addresses_dedicated_assignment; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER static_egress_addresses_dedicated_assignment AFTER INSERT OR DELETE OR UPDATE ON public.static_egress_addresses FOR EACH ROW EXECUTE FUNCTION public.record_sandbox_dedicated_egress_assignment();
 
 
 --
@@ -143610,6 +143731,22 @@ ALTER TABLE ONLY public.sandbox_cli_apps
 
 ALTER TABLE ONLY public.sandbox_cli_apps
     ADD CONSTRAINT sandbox_cli_apps_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_dedicated_egress_assignments sandbox_dedicated_egress_assignments_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_dedicated_egress_assignments
+    ADD CONSTRAINT sandbox_dedicated_egress_assignments_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_dedicated_egress_billing_periods sandbox_dedicated_egress_billing_periods_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_dedicated_egress_billing_periods
+    ADD CONSTRAINT sandbox_dedicated_egress_billing_periods_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

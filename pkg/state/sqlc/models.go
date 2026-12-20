@@ -20692,6 +20692,27 @@ type SandboxCredentialSealAudit struct {
 	SealedAt      pgtype.Timestamptz
 }
 
+// ADR-20261220090000 §6 when each dedicated sandbox egress address was assigned to an account; kept by a trigger on static_egress_addresses.
+type SandboxDedicatedEgressAssignment struct {
+	ID         pgtype.UUID
+	Ip         netip.Addr
+	AccountID  pgtype.UUID
+	AssignedAt pgtype.Timestamptz
+	ReleasedAt pgtype.Timestamptz
+}
+
+// ADR-20261220090000 §6 one closed UTC month of dedicated sandbox egress addresses per account: address-days at the month's prorated rate, integer cents.
+type SandboxDedicatedEgressBillingPeriod struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	PeriodStart   pgtype.Timestamptz
+	PeriodEnd     pgtype.Timestamptz
+	AddressDays   int32
+	CentsPerMonth int64
+	AmountCents   int64
+	FinalizedAt   pgtype.Timestamptz
+}
+
 type SandboxDesktopRun struct {
 	ID               pgtype.UUID
 	SessionID        pgtype.UUID

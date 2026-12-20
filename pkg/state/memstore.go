@@ -759,6 +759,10 @@ type MemStore struct {
 	provisionedStaticEgressIPs      map[string]map[string]netip.Addr // accountID → customerIP → Addr
 	// staticEgressAddresses is the operator inventory (ADR-20261128090000).
 	staticEgressAddresses map[netip.Addr]StaticEgressAddress
+	// sandboxDedicatedAssignments and sandboxDedicatedPeriods mirror the
+	// ADR-20261220090000 §6 assignment log and closed months.
+	sandboxDedicatedAssignments []SandboxDedicatedEgressAssignment
+	sandboxDedicatedPeriods     map[sandboxDedicatedPeriodKey]SandboxDedicatedEgressBillingPeriod
 	// githubBindings is keyed by appID. Holds the (install_id,
 	// repo_full_name, production_branch) tuple the /oauth/callback
 	// handler writes after verifying the install against api.github.com

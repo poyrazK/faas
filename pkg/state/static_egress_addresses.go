@@ -402,6 +402,7 @@ func (m *MemStore) AddStaticEgressAddress(ctx context.Context, addr StaticEgress
 	addr.Kind = staticEgressKind(addr)
 	addr.CreatedAt, addr.UpdatedAt, addr.NodeName, addr.PinnedAppID = now, now, "", ""
 	m.staticEgressAddresses[addr.IP] = addr
+	m.recordSandboxDedicatedAssignmentLocked(nil, &addr)
 	return nil
 }
 
@@ -425,8 +426,10 @@ func (m *MemStore) UpdateStaticEgressAddress(ctx context.Context, addr StaticEgr
 	if app, pinned := m.livePinLocked(addr.IP); pinned && app.AccountID != addr.AccountID {
 		return ErrStaticEgressAddressPinned
 	}
+	old := cur
 	cur.NodeID, cur.AccountID, cur.Note, cur.Kind, cur.UpdatedAt = addr.NodeID, addr.AccountID, addr.Note, staticEgressKind(addr), time.Now().UTC()
 	m.staticEgressAddresses[addr.IP] = cur
+	m.recordSandboxDedicatedAssignmentLocked(&old, &cur)
 	return nil
 }
 
@@ -436,7 +439,8 @@ func (m *MemStore) RemoveStaticEgressAddress(ctx context.Context, ip netip.Addr)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.staticEgressAddresses[ip]; !ok {
+	old, ok := m.staticEgressAddresses[ip]
+	if !ok {
 		return ErrNotFound
 	}
 	m.releaseDeletedPinsLocked(ip)
@@ -444,6 +448,7 @@ func (m *MemStore) RemoveStaticEgressAddress(ctx context.Context, ip netip.Addr)
 		return ErrStaticEgressAddressPinned
 	}
 	delete(m.staticEgressAddresses, ip)
+	m.recordSandboxDedicatedAssignmentLocked(&old, nil)
 	return nil
 }
 

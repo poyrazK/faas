@@ -184,6 +184,12 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			h.StaticEgress, _ = s.store.(state.SandboxStaticEgressStore)
 		}
 		h.WorkspaceCaptures, _ = s.store.(sandboxes.WorkspaceCaptureStore)
+		// ADR-20261220090000 §6: dedicated addresses are charged per day
+		// they are assigned; while the option is dark the months are only
+		// recorded.
+		if store, ok := s.store.(state.SandboxDedicatedEgressBillingStore); ok && h.DedicatedEgress {
+			s.sandboxDedicatedEgressBilling = &sandboxes.DedicatedEgressBilling{Store: store, Log: s.log, Now: time.Now}
+		}
 	}
 	domain = strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
 	if domain != "" && domain != domainUnset {

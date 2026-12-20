@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -196,5 +197,96 @@ func testSandboxStaticEgressAddresses(t *testing.T, ctx context.Context, st stat
 	}
 	if nodes, err := inv.StaticEgressAddressNodeIDs(ctx, owner.ID, dedicated); err != nil || len(nodes) != 0 {
 		t.Fatalf("app pin nodes = %v, %v; want none", nodes, err)
+	}
+}
+
+func TestSandboxDedicatedEgressBillingMem(t *testing.T) {
+	m := state.NewMemStore()
+	testSandboxDedicatedEgressBilling(t, context.Background(), m, m, m)
+}
+
+func TestSandboxDedicatedEgressBillingPg(t *testing.T) {
+	s, _, ctx := pgStoreWithPool(t)
+	testSandboxDedicatedEgressBilling(t, ctx, s, s, s)
+}
+
+// testSandboxDedicatedEgressBilling checks the ADR-20261220090000 §6
+// assignment log follows the inventory (a trigger in Postgres) and that a
+// closed month is never rewritten.
+func testSandboxDedicatedEgressBilling(t *testing.T, ctx context.Context, st state.Store, inv state.StaticEgressAddressStore,
+	billing state.SandboxDedicatedEgressBillingStore) {
+	t.Helper()
+	node, err := st.CreateComputeNode(ctx, state.ComputeNode{Name: "sdb-" + uuid.NewString()[:8], TargetURL: "tcp://127.0.0.1:50051",
+		VPCPUs: 1, MemMB: 1024, MaxConcurrency: 10, AdmissionCeilingMB: 512, VCPUBudget: 1, Active: true})
+	if err != nil {
+		t.Fatalf("CreateComputeNode: %v", err)
+	}
+	owner, err := st.CreateAccount(ctx, "sdb-"+uuid.NewString()[:8]+"@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateAccount(ctx, "sdb-"+uuid.NewString()[:8]+"@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().UTC().Add(-time.Minute)
+	ip, pool := netip.MustParseAddr("198.51.100.51"), netip.MustParseAddr("198.51.100.52")
+	if err := inv.AddStaticEgressAddress(ctx, state.StaticEgressAddress{IP: pool, NodeID: node.ID, Kind: state.StaticEgressKindSandboxPool}); err != nil {
+		t.Fatalf("add pool: %v", err)
+	}
+	t.Cleanup(func() { _ = inv.RemoveStaticEgressAddress(context.WithoutCancel(ctx), pool) })
+	addr := state.StaticEgressAddress{IP: ip, NodeID: node.ID, AccountID: owner.ID, Kind: state.StaticEgressKindSandboxDedicated}
+	if err := inv.AddStaticEgressAddress(ctx, addr); err != nil {
+		t.Fatalf("add dedicated: %v", err)
+	}
+	addr.Note = "renamed" // not a new assignment
+	if err := inv.UpdateStaticEgressAddress(ctx, addr); err != nil {
+		t.Fatalf("update note: %v", err)
+	}
+	addr.AccountID = other.ID
+	if err := inv.UpdateStaticEgressAddress(ctx, addr); err != nil {
+		t.Fatalf("reassign: %v", err)
+	}
+	if err := inv.RemoveStaticEgressAddress(ctx, ip); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	after := time.Now().UTC().Add(time.Minute)
+	rows, err := billing.SandboxDedicatedEgressAssignments(ctx, before, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mine []state.SandboxDedicatedEgressAssignment
+	for _, r := range rows {
+		if r.IP == ip && (r.AccountID == owner.ID || r.AccountID == other.ID) {
+			mine = append(mine, r)
+		}
+		if r.IP == pool {
+			t.Fatalf("a pool address was logged: %+v", r)
+		}
+	}
+	if len(mine) != 2 || mine[0].ReleasedAt.IsZero() || mine[1].ReleasedAt.IsZero() {
+		t.Fatalf("assignments = %+v; want two closed spans", mine)
+	}
+	if oldest, ok, err := billing.OldestSandboxDedicatedEgressAssignment(ctx); err != nil || !ok || oldest.After(after) {
+		t.Fatalf("oldest = %v, %v, %v", oldest, ok, err)
+	}
+
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	p := state.SandboxDedicatedEgressBillingPeriod{AccountID: owner.ID, PeriodStart: start, PeriodEnd: start.AddDate(0, 1, 0),
+		AddressDays: 3, CentsPerMonth: 500, AmountCents: 50}
+	if _, ok, err := billing.SandboxDedicatedEgressBillingPeriod(ctx, owner.ID, start); err != nil || ok {
+		t.Fatalf("an unclosed month read back: %v, %v", ok, err)
+	}
+	got, err := billing.RecordSandboxDedicatedEgressBillingPeriod(ctx, p)
+	if err != nil || got.AddressDays != 3 || got.AmountCents != 50 || got.FinalizedAt.IsZero() {
+		t.Fatalf("record = %+v, %v", got, err)
+	}
+	p.AddressDays, p.AmountCents = 30, 500
+	if got, err := billing.RecordSandboxDedicatedEgressBillingPeriod(ctx, p); err != nil || got.AddressDays != 3 || got.AmountCents != 50 {
+		t.Fatalf("re-record = %+v, %v; want the first record kept", got, err)
+	}
+	p.PeriodStart = start.Add(time.Hour)
+	if _, err := billing.RecordSandboxDedicatedEgressBillingPeriod(ctx, p); err == nil {
+		t.Fatal("a period not starting on a month was accepted")
 	}
 }

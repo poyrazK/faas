@@ -32166,6 +32166,36 @@ func (q *Queries) GetRuntimeUpgradeVerification(ctx context.Context, db DBTX, ar
 	return i, err
 }
 
+const getSandboxDedicatedEgressBillingPeriod = `-- name: GetSandboxDedicatedEgressBillingPeriod :one
+SELECT address_days, cents_per_month, amount_cents, finalized_at
+FROM sandbox_dedicated_egress_billing_periods
+WHERE account_id = $1::uuid AND period_start = $2::timestamptz
+`
+
+type GetSandboxDedicatedEgressBillingPeriodParams struct {
+	AccountID   pgtype.UUID
+	PeriodStart pgtype.Timestamptz
+}
+
+type GetSandboxDedicatedEgressBillingPeriodRow struct {
+	AddressDays   int32
+	CentsPerMonth int64
+	AmountCents   int64
+	FinalizedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) GetSandboxDedicatedEgressBillingPeriod(ctx context.Context, db DBTX, arg GetSandboxDedicatedEgressBillingPeriodParams) (GetSandboxDedicatedEgressBillingPeriodRow, error) {
+	row := db.QueryRow(ctx, getSandboxDedicatedEgressBillingPeriod, arg.AccountID, arg.PeriodStart)
+	var i GetSandboxDedicatedEgressBillingPeriodRow
+	err := row.Scan(
+		&i.AddressDays,
+		&i.CentsPerMonth,
+		&i.AmountCents,
+		&i.FinalizedAt,
+	)
+	return i, err
+}
+
 const getScopedDeploymentRegistryVerificationByID = `-- name: GetScopedDeploymentRegistryVerificationByID :one
 SELECT v.id, v.deployment_id, v.app_id, v.account_id, v.workload_name, v.input_snapshot, v.input_hash, v.payload, v.signature, v.verified_at, v.expires_at FROM deployment_registry_verifications v
 JOIN deployments d ON d.id=v.deployment_id AND d.app_id=v.app_id
@@ -41880,6 +41910,36 @@ func (q *Queries) InsertRuntimeUpgradeVerification(ctx context.Context, db DBTX,
 		&i.GatewayRosterRevision,
 	)
 	return i, err
+}
+
+const insertSandboxDedicatedEgressBillingPeriod = `-- name: InsertSandboxDedicatedEgressBillingPeriod :exec
+INSERT INTO sandbox_dedicated_egress_billing_periods
+    (account_id, period_start, period_end, address_days, cents_per_month, amount_cents)
+VALUES ($1::uuid, $2::timestamptz, $3::timestamptz,
+        $4::integer, $5::bigint, $6::bigint)
+ON CONFLICT (account_id, period_start) DO NOTHING
+`
+
+type InsertSandboxDedicatedEgressBillingPeriodParams struct {
+	AccountID     pgtype.UUID
+	PeriodStart   pgtype.Timestamptz
+	PeriodEnd     pgtype.Timestamptz
+	AddressDays   int32
+	CentsPerMonth int64
+	AmountCents   int64
+}
+
+// A month another apid replica already closed is kept as it is.
+func (q *Queries) InsertSandboxDedicatedEgressBillingPeriod(ctx context.Context, db DBTX, arg InsertSandboxDedicatedEgressBillingPeriodParams) error {
+	_, err := db.Exec(ctx, insertSandboxDedicatedEgressBillingPeriod,
+		arg.AccountID,
+		arg.PeriodStart,
+		arg.PeriodEnd,
+		arg.AddressDays,
+		arg.CentsPerMonth,
+		arg.AmountCents,
+	)
+	return err
 }
 
 const insertScheduledWorkflowRun = `-- name: InsertScheduledWorkflowRun :one
@@ -61529,6 +61589,53 @@ func (q *Queries) ListSLOHourStarts(ctx context.Context, db DBTX, arg ListSLOHou
 			return nil, err
 		}
 		items = append(items, hour)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxDedicatedEgressAssignments = `-- name: ListSandboxDedicatedEgressAssignments :many
+SELECT ip, account_id::text AS account_id, assigned_at, released_at
+FROM sandbox_dedicated_egress_assignments
+WHERE assigned_at < $1::timestamptz
+  AND (released_at IS NULL OR released_at > $2::timestamptz)
+ORDER BY account_id, ip, assigned_at
+`
+
+type ListSandboxDedicatedEgressAssignmentsParams struct {
+	PeriodEnd   pgtype.Timestamptz
+	PeriodStart pgtype.Timestamptz
+}
+
+type ListSandboxDedicatedEgressAssignmentsRow struct {
+	Ip         netip.Addr
+	AccountID  string
+	AssignedAt pgtype.Timestamptz
+	ReleasedAt pgtype.Timestamptz
+}
+
+// ADR-20261220090000 §6: the dedicated sandbox egress assignments that
+// overlap [period_start, period_end).
+func (q *Queries) ListSandboxDedicatedEgressAssignments(ctx context.Context, db DBTX, arg ListSandboxDedicatedEgressAssignmentsParams) ([]ListSandboxDedicatedEgressAssignmentsRow, error) {
+	rows, err := db.Query(ctx, listSandboxDedicatedEgressAssignments, arg.PeriodEnd, arg.PeriodStart)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxDedicatedEgressAssignmentsRow{}
+	for rows.Next() {
+		var i ListSandboxDedicatedEgressAssignmentsRow
+		if err := rows.Scan(
+			&i.Ip,
+			&i.AccountID,
+			&i.AssignedAt,
+			&i.ReleasedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -84491,6 +84598,18 @@ type ObserveTrafficRetryOriginalParams struct {
 func (q *Queries) ObserveTrafficRetryOriginal(ctx context.Context, db DBTX, arg ObserveTrafficRetryOriginalParams) error {
 	_, err := db.Exec(ctx, observeTrafficRetryOriginal, arg.AppID, arg.WindowMs)
 	return err
+}
+
+const oldestSandboxDedicatedEgressAssignment = `-- name: OldestSandboxDedicatedEgressAssignment :one
+SELECT assigned_at FROM sandbox_dedicated_egress_assignments
+ORDER BY assigned_at LIMIT 1
+`
+
+func (q *Queries) OldestSandboxDedicatedEgressAssignment(ctx context.Context, db DBTX) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, oldestSandboxDedicatedEgressAssignment)
+	var assigned_at pgtype.Timestamptz
+	err := row.Scan(&assigned_at)
+	return assigned_at, err
 }
 
 const openDatabaseUsage = `-- name: OpenDatabaseUsage :exec
