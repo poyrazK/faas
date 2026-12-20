@@ -41,8 +41,10 @@ COPY --chmod=0644 guest/tracing/python/sitecustomize.py /opt/gregale/tracing/pyt
 # was stale and the read-only base could not rewrite them: Python recompiled
 # the standard library on each start (prod 2026-12-20: 362 ms of imports per
 # code run against 56 ms on python313, whose .pyc files are hash-based).
-# unchecked-hash files stay valid whatever the mtimes become.
-RUN python -m compileall -q -j 0 --invalidation-mode unchecked-hash -x '/(test|tests|idle_test|lib2to3)/' \
+# unchecked-hash files stay valid whatever the mtimes become; -f rewrites the
+# ones that exist, which compileall otherwise keeps as they are. The runtime
+# smoke test asserts the result in the built rootfs.
+RUN python -m compileall -q -f -j 0 --invalidation-mode unchecked-hash -x '/(test|tests|idle_test|lib2to3)/' \
       /usr/local/lib/python3.12 /opt/gregale/profiling/python /opt/gregale/tracing/python
 WORKDIR /app
 

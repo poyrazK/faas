@@ -553,28 +553,38 @@ if (Buffer.byteLength(encoded, "utf8") > Number(maxBytes)) throw new Error("resu
 fs.writeFileSync(resultPath, encoded, { encoding: "utf8", mode: 0o600 });
 `
 
-// pythonWrapper imports asyncio, inspect and urllib only when a Run needs
-// them: on every Run they were most of the billed start (python312 362 ms at
-// one core and 1.3 s at 250 millicores, against 9 ms for a bare interpreter;
-// prod 2026-12-20). asyncio loads for an awaitable result, urllib for a Run
-// with managed outbound integrations.
+// pythonWrapper loads asyncio and urllib's submodules only when a Run needs
+// them: imported on every Run they were most of the billed start (python312
+// 362 ms at one core and 1.3 s at 250 millicores, against 9 ms for a bare
+// interpreter; prod 2026-12-20). Three things keep that invisible to a Run:
+// a deferred import resolves against the interpreter's own path with the
+// Run's modules set aside (_stdlib), so a bundle file named like a standard
+// module cannot replace it or anything it imports; urllib.error, urllib.parse and urllib.request stay reachable as
+// attributes after a bare "import urllib", as when the wrapper imported them
+// up front; and the awaitable test is inspect.isawaitable written out.
 const pythonWrapper = `
-import importlib.util, json, os, sys
+import importlib, importlib.util, json, os, sys, urllib
 source_path, input_path, result_path, execution_id, runtime, max_bytes, output_dir, profile, packages, input_dir, environment_id = sys.argv[1:]
+_stdlib_path, _stdlib_root = list(sys.path), os.path.dirname(os.__file__)
+def _stdlib(name):
+    held = {k: m for k, m in sys.modules.items() if not str(getattr(m, "__file__", None) or _stdlib_root).startswith(_stdlib_root)}
+    for key in held: del sys.modules[key]
+    saved = sys.path[:]
+    sys.path[:] = _stdlib_path
+    try: return importlib.import_module(name)
+    finally:
+        sys.path[:] = saved
+        sys.modules.update(held)
+def _urllib_submodule(name):
+    if name in ("error", "parse", "request"): return _stdlib("urllib." + name)
+    raise AttributeError("module 'urllib' has no attribute '" + name + "'")
+urllib.__getattr__ = _urllib_submodule
 if profile == "python-data-v1":
     import importlib.metadata
     if sys.version_info[:2] != (3, 13): raise RuntimeError("profile interpreter mismatch")
     for package, expected in json.loads(packages).items():
         if importlib.metadata.version(package) != expected: raise RuntimeError("profile package mismatch")
     import numpy, pandas
-sys.path.insert(0, os.path.dirname(source_path))
-if len(sys.argv) > 11 and sys.argv[11]:
-    sys.path.insert(1, "/opt/gregale/environment/python")
-spec = importlib.util.spec_from_file_location("faas_execution", source_path)
-module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(module)
-handler = getattr(module, "main", None)
-if not callable(handler): raise RuntimeError("main must be callable")
 outbound = None
 if os.environ.get("GREGALE_OUTBOUND_URL"):
     import urllib.error, urllib.parse, urllib.request
@@ -597,13 +607,19 @@ if os.environ.get("GREGALE_OUTBOUND_URL"):
                 if value is not None: safe_headers[name.lower()] = value
             return {"status": response.status, "headers": safe_headers, "body": response.read().decode("utf-8", errors="replace")}
     outbound = {"request": _outbound_request}
+sys.path.insert(0, os.path.dirname(source_path))
+if len(sys.argv) > 11 and sys.argv[11]:
+    sys.path.insert(1, "/opt/gregale/environment/python")
+spec = importlib.util.spec_from_file_location("faas_execution", source_path)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+handler = getattr(module, "main", None)
+if not callable(handler): raise RuntimeError("main must be callable")
 with open(input_path, encoding="utf-8") as input_file:
     value = handler(json.load(input_file), {"execution_id": execution_id, "runtime": runtime, "profile": profile, "input_dir": input_dir, "output_dir": output_dir, "outbound": outbound})
-if type(value) not in (dict, list, str, int, float, bool, type(None)):
-    import inspect
-    if inspect.isawaitable(value):
-        import asyncio
-        value = asyncio.run(value)
+_kind = type(value)
+if hasattr(_kind, "__await__") or (_kind.__name__ == "generator" and getattr(getattr(value, "gi_code", None), "co_flags", 0) & 0x100):
+    value = _stdlib("asyncio").run(value)
 encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 encoded_bytes = encoded.encode("utf-8")
 if len(encoded_bytes) > int(max_bytes): raise RuntimeError("result exceeds output budget")
