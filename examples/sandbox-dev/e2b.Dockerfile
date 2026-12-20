@@ -1,5 +1,5 @@
 # Linux/amd64 Node 22 Alpine base used by the shared agent image.
-FROM mirror.gcr.io/library/node:22-alpine@sha256:12f54cafa58d0e96554ae05871e29663ff7241836377dc9a7916449b8adb062c
+FROM mirror.gcr.io/library/node:22-alpine@sha256:b68355f52e69a1401b0dfa53f8655f4fe906cf92729e6a5a4b25966de109c975
 
 ARG PNPM_VERSION=11.29.0
 ARG GH_VERSION=2.106.1
