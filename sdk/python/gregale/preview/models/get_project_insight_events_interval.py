@@ -1,10 +1,11 @@
 from typing import Literal
 
-GetProjectInsightEventsInterval = Literal["day", "hour"]
+GetProjectInsightEventsInterval = Literal["day", "hour", "week"]
 
 GET_PROJECT_INSIGHT_EVENTS_INTERVAL_VALUES: set[GetProjectInsightEventsInterval] = {
     "day",
     "hour",
+    "week",
 }
 
 

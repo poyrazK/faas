@@ -32068,6 +32068,36 @@ $$;
 
 
 --
+-- Name: queue_retention_follow_up_missed_target(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.queue_retention_follow_up_missed_target() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    INSERT INTO saved_retention_follow_up_notifications (cohort_id, channel_id, report_id, next_attempt_at)
+    SELECT c.id, ch.id, s.id, NEW.closed_at
+    FROM saved_account_cohorts c
+    JOIN saved_insights s ON s.environment_id = c.environment_id
+        AND s.key = (c.source #>> '{retention_follow_up,report_key}')
+        AND s.alert_comparison = 'retention_period_drop'
+    JOIN saved_retention_alert_history h ON h.saved_insight_id = s.id AND h.id = NEW.alert_id
+    JOIN notification_channels ch ON ch.account_id = s.account_id AND ch.id = ANY(s.channel_ids)
+    WHERE c.id = NEW.cohort_id
+        AND (c.source #>> '{retention_follow_up,notify_if_target_missed}') = 'true'
+        AND CASE WHEN NEW.result ? 'target_verdict'
+            THEN NEW.result ->> 'target_verdict' = 'target_missed'
+            ELSE (NEW.result ->> 'accounts')::bigint > 0
+                AND (NEW.result ->> 'returned')::bigint * 10000
+                    < (NEW.result ->> 'accounts')::bigint * (c.source #>> '{retention_follow_up,target_return_rate_bps}')::bigint
+        END
+    ON CONFLICT (cohort_id, channel_id) DO NOTHING;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: rearm_queue_replay_receipts(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -36418,6 +36448,76 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: schedule_release_recovery_closeout(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.schedule_release_recovery_closeout() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+DECLARE
+    activation uuid := (NEW.source #>> '{release_recovery,fix,id}')::uuid;
+    recorded_at timestamptz := (NEW.source #>> '{release_recovery,fix,recorded_at}')::timestamptz;
+BEGIN
+    IF OLD.source #>> '{release_recovery,fix,id}' IS NOT DISTINCT FROM activation::text THEN
+        RETURN NEW;
+    END IF;
+
+    DELETE FROM release_recovery_closeouts
+    WHERE cohort_id = NEW.id AND fix_activation_id IS DISTINCT FROM activation AND closed_at IS NULL;
+
+    IF activation IS NOT NULL AND recorded_at IS NOT NULL THEN
+        INSERT INTO release_recovery_closeouts (cohort_id, fix_activation_id, next_check_at)
+        VALUES (NEW.id, activation, recorded_at + interval '169 hours') ON CONFLICT DO NOTHING;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: schedule_release_recovery_validation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.schedule_release_recovery_validation() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'public'
+    AS $$
+BEGIN
+    IF OLD.source #>> '{release_recovery,fix,id}' IS DISTINCT FROM NEW.source #>> '{release_recovery,fix,id}' THEN
+        UPDATE release_recovery_closeouts r
+        SET validation_next_check_at = (NEW.source #>> '{release_recovery,fix,recorded_at}')::timestamptz
+            + interval '24 hours' + COALESCE(NULLIF(NEW.source #>> '{funnel,window}', '')::interval, interval '168 hours')
+        WHERE r.cohort_id = NEW.id AND r.fix_activation_id = (NEW.source #>> '{release_recovery,fix,id}')::uuid
+          AND r.validation_next_check_at IS NULL AND r.validation_unavailable IS NULL
+          AND NEW.source #> ARRAY['release_recovery', 'validations', r.fix_activation_id::text] IS NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: schedule_saved_retention_follow_up_closeout(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.schedule_saved_retention_follow_up_closeout() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    follow_up jsonb := NEW.source -> 'retention_follow_up';
+    ends_at timestamptz := (follow_up ->> 'alert_at')::timestamptz
+        + (follow_up ->> 'follow_up_days')::int * interval '24 hours';
+BEGIN
+    INSERT INTO saved_retention_follow_up_closeouts (cohort_id, alert_id, window_end_at, next_check_at)
+    VALUES (NEW.id, (follow_up ->> 'alert_id')::uuid, ends_at, ends_at)
+    ON CONFLICT (cohort_id) DO NOTHING;
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -41913,6 +42013,22 @@ CREATE TABLE public.analytics_daily (
     subject_events bigint NOT NULL,
     subject_value_sum bigint NOT NULL,
     CONSTRAINT analytics_daily_chk CHECK (((name ~ '^[a-z][a-z0-9_.-]{0,63}$'::text) AND (events >= 0) AND (customers >= 0) AND (subjects >= 0)))
+);
+
+
+--
+-- Name: analytics_dashboards; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.analytics_dashboards (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    environment_id uuid NOT NULL,
+    name text NOT NULL,
+    report_keys text[] DEFAULT '{}'::text[] NOT NULL,
+    revision integer DEFAULT 1 NOT NULL,
+    CONSTRAINT analytics_dashboards_name_check CHECK (((octet_length(name) >= 1) AND (octet_length(name) <= 128))),
+    CONSTRAINT analytics_dashboards_report_keys_check CHECK ((cardinality(report_keys) <= 12)),
+    CONSTRAINT analytics_dashboards_revision_check CHECK ((revision > 0))
 );
 
 
@@ -55245,6 +55361,78 @@ CREATE TABLE public.function_migration_sources (
     CONSTRAINT function_migration_sources_check CHECK (((capture_result IS NULL) OR ((capture_token IS NOT NULL) AND (jsonb_typeof(capture_result) = 'object'::text)))),
     CONSTRAINT function_migration_sources_phase_check CHECK ((phase = ANY (ARRAY['preparing'::text, 'prepared'::text, 'recovering'::text, 'recovered'::text, 'retired'::text]))),
     CONSTRAINT function_migration_sources_source_node_id_check CHECK ((source_node_id <> ''::text))
+);
+
+
+--
+-- Name: funnel_release_comparison_reviews; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.funnel_release_comparison_reviews (
+    id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    release_id uuid NOT NULL,
+    report_name text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    snapshot jsonb NOT NULL,
+    CONSTRAINT funnel_release_comparison_reviews_report_name_check CHECK (((octet_length(report_name) >= 1) AND (octet_length(report_name) <= 128))),
+    CONSTRAINT funnel_release_comparison_reviews_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text))
+);
+
+
+--
+-- Name: funnel_release_monitor_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.funnel_release_monitor_checks (
+    environment_id uuid NOT NULL,
+    activation_id uuid NOT NULL,
+    monitor_revision uuid NOT NULL,
+    checked_at timestamp with time zone NOT NULL,
+    review_id uuid,
+    notify boolean NOT NULL,
+    dispatch_started_at timestamp with time zone,
+    dispatch_attempts integer DEFAULT 0 NOT NULL,
+    dispatch_retry_at timestamp with time zone,
+    CONSTRAINT funnel_release_monitor_checks_dispatch_attempts_chk CHECK ((dispatch_attempts >= 0))
+);
+
+
+--
+-- Name: funnel_release_monitors; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.funnel_release_monitors (
+    environment_id uuid NOT NULL,
+    report_id uuid NOT NULL,
+    revision uuid NOT NULL,
+    channel_id uuid NOT NULL,
+    threshold double precision NOT NULL,
+    min_entrants integer NOT NULL,
+    started_at timestamp with time zone NOT NULL,
+    next_check_at timestamp with time zone NOT NULL,
+    lease_until timestamp with time zone,
+    CONSTRAINT funnel_release_monitors_min_entrants_check CHECK (((min_entrants >= 1) AND (min_entrants <= 200000))),
+    CONSTRAINT funnel_release_monitors_threshold_check CHECK (((threshold > (0)::double precision) AND (threshold <= (1)::double precision)))
+);
+
+
+--
+-- Name: funnel_release_reviews; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.funnel_release_reviews (
+    id uuid NOT NULL,
+    environment_id uuid NOT NULL,
+    config_version bigint NOT NULL,
+    flag text NOT NULL,
+    report_name text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    snapshot jsonb NOT NULL,
+    CONSTRAINT funnel_release_reviews_config_version_check CHECK ((config_version > 0)),
+    CONSTRAINT funnel_release_reviews_flag_check CHECK ((flag ~ '^[a-z][a-z0-9_-]{0,63}$'::text)),
+    CONSTRAINT funnel_release_reviews_report_name_check CHECK (((octet_length(report_name) >= 1) AND (octet_length(report_name) <= 128))),
+    CONSTRAINT funnel_release_reviews_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text))
 );
 
 
@@ -73611,6 +73799,50 @@ CREATE TABLE public.release_performance_snapshots (
 
 
 --
+-- Name: release_recovery_closeouts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_recovery_closeouts (
+    cohort_id uuid NOT NULL,
+    fix_activation_id uuid NOT NULL,
+    next_check_at timestamp with time zone NOT NULL,
+    lease_until timestamp with time zone,
+    closed_at timestamp with time zone,
+    counts jsonb,
+    monitor_revision uuid,
+    dispatch_started_at timestamp with time zone DEFAULT '-infinity'::timestamp with time zone,
+    validation_next_check_at timestamp with time zone,
+    validation_lease_until timestamp with time zone,
+    validation_unavailable text,
+    dispatch_attempts integer DEFAULT 0 NOT NULL,
+    dispatch_retry_at timestamp with time zone,
+    CONSTRAINT release_recovery_closeouts_dispatch_attempts_chk CHECK ((dispatch_attempts >= 0))
+);
+
+
+--
+-- Name: release_recovery_retention_captures; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_recovery_retention_captures (
+    cohort_id uuid NOT NULL,
+    fix_activation_id uuid NOT NULL,
+    segment_index integer NOT NULL,
+    follow_up_days integer NOT NULL,
+    ready_at timestamp with time zone NOT NULL,
+    next_check_at timestamp with time zone,
+    lease_until timestamp with time zone,
+    unavailable_reason text,
+    target jsonb,
+    CONSTRAINT release_recovery_retention_captures_check CHECK (((lease_until IS NULL) OR (next_check_at IS NOT NULL))),
+    CONSTRAINT release_recovery_retention_captures_check1 CHECK (((unavailable_reason IS NULL) OR (next_check_at IS NULL))),
+    CONSTRAINT release_recovery_retention_captures_follow_up_days_check CHECK ((follow_up_days = ANY (ARRAY[1, 3, 7]))),
+    CONSTRAINT release_recovery_retention_captures_segment_index_check CHECK ((segment_index >= 0)),
+    CONSTRAINT release_recovery_retention_captures_target_check CHECK ((jsonb_typeof(target) = 'object'::text))
+);
+
+
+--
 -- Name: release_secret_key_retirement_fence; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -77933,6 +78165,50 @@ COMMENT ON TABLE public.sandbox_workspace_snapshots IS 'ADR-20261027090013 step 
 
 
 --
+-- Name: saved_account_cohort_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.saved_account_cohort_members (
+    cohort_id uuid NOT NULL,
+    customer_id uuid NOT NULL
+);
+
+
+--
+-- Name: saved_account_cohorts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.saved_account_cohorts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    environment_id uuid NOT NULL,
+    name text NOT NULL,
+    source jsonb NOT NULL,
+    captured_at timestamp with time zone NOT NULL,
+    accounts integer NOT NULL,
+    CONSTRAINT saved_account_cohorts_accounts_check CHECK ((accounts > 0)),
+    CONSTRAINT saved_account_cohorts_name_check CHECK (((octet_length(name) >= 1) AND (octet_length(name) <= 128))),
+    CONSTRAINT saved_account_cohorts_source_check CHECK ((jsonb_typeof(source) = 'object'::text))
+);
+
+
+--
+-- Name: saved_funnel_alert_history; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.saved_funnel_alert_history (
+    id uuid NOT NULL,
+    saved_insight_id uuid NOT NULL,
+    occurred_at timestamp with time zone NOT NULL,
+    transition text NOT NULL,
+    drop_fraction double precision NOT NULL,
+    snapshot jsonb NOT NULL,
+    CONSTRAINT saved_funnel_alert_history_drop_fraction_check CHECK (((drop_fraction >= ('-1'::integer)::double precision) AND (drop_fraction <= (1)::double precision))),
+    CONSTRAINT saved_funnel_alert_history_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text)),
+    CONSTRAINT saved_funnel_alert_history_transition_check CHECK ((transition = ANY (ARRAY['fired'::text, 'recovered'::text])))
+);
+
+
+--
 -- Name: saved_insights; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -77959,7 +78235,20 @@ CREATE TABLE public.saved_insights (
     created_by text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT saved_insights_chk CHECK (((key ~ '^[a-z][a-z0-9_-]{0,63}$'::text) AND ((length(name) >= 1) AND (length(name) <= 128)) AND (kind = ANY (ARRAY['events'::text, 'funnel'::text, 'retention'::text])) AND (jsonb_typeof(query) = 'object'::text) AND ((range_days >= 1) AND (range_days <= 400)) AND (digest = ANY (ARRAY[''::text, 'daily'::text, 'weekly'::text])) AND (alert_comparison = ANY (ARRAY[''::text, 'gt'::text, 'gte'::text, 'lt'::text, 'lte'::text])) AND (alert_threshold = alert_threshold) AND (cardinality(channel_ids) <= 5) AND (alert_state = ANY (ARRAY['ok'::text, 'firing'::text])) AND (length(last_error) <= 512) AND ((length(created_by) >= 1) AND (length(created_by) <= 256)) AND (((digest = ''::text) AND (alert_comparison = ''::text)) = (next_check_at IS NULL))))
+    alert_min_entrants integer DEFAULT 0 NOT NULL,
+    alert_segment_property text DEFAULT ''::text NOT NULL,
+    CONSTRAINT saved_insights_alert_segment_chk CHECK (((alert_segment_property = ''::text) OR (alert_segment_property ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
+    CONSTRAINT saved_insights_drop_rules_chk CHECK (
+CASE
+    WHEN (alert_comparison = 'previous_period_drop'::text) THEN ((kind = 'funnel'::text) AND ((alert_min_entrants >= 1) AND (alert_min_entrants <= 200000)) AND (alert_threshold > (0)::double precision) AND (alert_threshold <= (1)::double precision))
+    WHEN (alert_comparison = 'retention_period_drop'::text) THEN ((kind = 'retention'::text) AND ((alert_min_entrants >= 1) AND (alert_min_entrants <= 200000)) AND (alert_threshold > (0)::double precision) AND (alert_threshold <= (1)::double precision))
+    ELSE (alert_min_entrants = 0)
+END),
+    CONSTRAINT saved_insights_retention_alert_chk CHECK (((key ~ '^[a-z][a-z0-9_-]{0,63}$'::text) AND ((length(name) >= 1) AND (length(name) <= 128)) AND (kind = ANY (ARRAY['events'::text, 'funnel'::text, 'retention'::text])) AND (jsonb_typeof(query) = 'object'::text) AND ((range_days >= 1) AND (range_days <= 400)) AND (digest = ANY (ARRAY[''::text, 'daily'::text, 'weekly'::text])) AND (alert_comparison = ANY (ARRAY[''::text, 'gt'::text, 'gte'::text, 'lt'::text, 'lte'::text, 'previous_period_drop'::text, 'retention_period_drop'::text])) AND (alert_threshold = alert_threshold) AND (cardinality(channel_ids) <= 5) AND
+CASE
+    WHEN (alert_comparison = 'retention_period_drop'::text) THEN (alert_state = ANY (ARRAY['retention_ok'::text, 'retention_firing'::text]))
+    ELSE (alert_state = ANY (ARRAY['ok'::text, 'firing'::text]))
+END AND (length(last_error) <= 512) AND ((length(created_by) >= 1) AND (length(created_by) <= 256)) AND (((digest = ''::text) AND (alert_comparison = ''::text)) = (next_check_at IS NULL))))
 );
 
 
@@ -77997,6 +78286,65 @@ CREATE TABLE public.saved_preview_rollout_transitions (
     rollout_state text NOT NULL,
     CONSTRAINT saved_preview_rollout_transitions_finished_at_check CHECK (isfinite(finished_at)),
     CONSTRAINT saved_preview_rollout_transitions_rollout_state_check CHECK ((rollout_state = ANY (ARRAY['complete'::text, 'aborted'::text])))
+);
+
+
+--
+-- Name: saved_retention_alert_history; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.saved_retention_alert_history (
+    saved_insight_id uuid NOT NULL,
+    id uuid NOT NULL,
+    snapshot jsonb NOT NULL,
+    CONSTRAINT saved_retention_alert_history_snapshot_check CHECK ((jsonb_typeof(snapshot) = 'object'::text)),
+    CONSTRAINT saved_retention_alert_segments_chk CHECK (((COALESCE((snapshot #>> '{alert,segment_property}'::text[]), ''::text) = ''::text) OR COALESCE(((jsonb_typeof((snapshot -> 'segments'::text)) = 'object'::text) AND ((snapshot #>> '{segments,property}'::text[]) = (snapshot #>> '{alert,segment_property}'::text[]))), false)))
+);
+
+
+--
+-- Name: saved_retention_alert_missed_accounts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.saved_retention_alert_missed_accounts (
+    saved_insight_id uuid NOT NULL,
+    alert_id uuid NOT NULL,
+    segment_index integer NOT NULL,
+    customer_id uuid NOT NULL,
+    CONSTRAINT saved_retention_alert_missed_accounts_segment_index_check CHECK ((segment_index >= 0))
+);
+
+
+--
+-- Name: saved_retention_follow_up_closeouts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.saved_retention_follow_up_closeouts (
+    cohort_id uuid NOT NULL,
+    alert_id uuid NOT NULL,
+    window_end_at timestamp with time zone NOT NULL,
+    next_check_at timestamp with time zone NOT NULL,
+    lease_until timestamp with time zone,
+    closed_at timestamp with time zone,
+    result jsonb,
+    CONSTRAINT saved_retention_follow_up_result_chk CHECK ((((closed_at IS NULL) AND (result IS NULL)) OR ((closed_at IS NOT NULL) AND (result IS NOT NULL) AND (jsonb_typeof(result) = 'object'::text))))
+);
+
+
+--
+-- Name: saved_retention_follow_up_notifications; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.saved_retention_follow_up_notifications (
+    cohort_id uuid NOT NULL,
+    channel_id uuid NOT NULL,
+    report_id uuid NOT NULL,
+    next_attempt_at timestamp with time zone NOT NULL,
+    lease_until timestamp with time zone,
+    attempts integer DEFAULT 0 NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    CONSTRAINT saved_retention_follow_up_notification_attempts_chk CHECK ((attempts >= 0)),
+    CONSTRAINT saved_retention_follow_up_notification_status_chk CHECK ((status = ANY (ARRAY['pending'::text, 'delivered'::text, 'abandoned'::text])))
 );
 
 
@@ -82365,6 +82713,22 @@ ALTER TABLE ONLY public.analytics_cohorts
 
 ALTER TABLE ONLY public.analytics_daily
     ADD CONSTRAINT analytics_daily_pkey PRIMARY KEY (environment_id, name, day);
+
+
+--
+-- Name: analytics_dashboards analytics_dashboards_environment_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_dashboards
+    ADD CONSTRAINT analytics_dashboards_environment_id_name_key UNIQUE (environment_id, name);
+
+
+--
+-- Name: analytics_dashboards analytics_dashboards_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_dashboards
+    ADD CONSTRAINT analytics_dashboards_pkey PRIMARY KEY (id);
 
 
 --
@@ -88461,6 +88825,38 @@ ALTER TABLE ONLY public.function_migration_sources
 
 ALTER TABLE ONLY public.function_migration_sources
     ADD CONSTRAINT function_migration_sources_pkey PRIMARY KEY (instance_id);
+
+
+--
+-- Name: funnel_release_comparison_reviews funnel_release_comparison_reviews_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.funnel_release_comparison_reviews
+    ADD CONSTRAINT funnel_release_comparison_reviews_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: funnel_release_monitor_checks funnel_release_monitor_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.funnel_release_monitor_checks
+    ADD CONSTRAINT funnel_release_monitor_checks_pkey PRIMARY KEY (environment_id, activation_id);
+
+
+--
+-- Name: funnel_release_monitors funnel_release_monitors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.funnel_release_monitors
+    ADD CONSTRAINT funnel_release_monitors_pkey PRIMARY KEY (environment_id);
+
+
+--
+-- Name: funnel_release_reviews funnel_release_reviews_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.funnel_release_reviews
+    ADD CONSTRAINT funnel_release_reviews_pkey PRIMARY KEY (id);
 
 
 --
@@ -96768,6 +97164,22 @@ ALTER TABLE ONLY public.release_performance_snapshots
 
 
 --
+-- Name: release_recovery_closeouts release_recovery_closeouts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_recovery_closeouts
+    ADD CONSTRAINT release_recovery_closeouts_pkey PRIMARY KEY (cohort_id, fix_activation_id);
+
+
+--
+-- Name: release_recovery_retention_captures release_recovery_retention_captures_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_recovery_retention_captures
+    ADD CONSTRAINT release_recovery_retention_captures_pkey PRIMARY KEY (cohort_id, fix_activation_id, segment_index, follow_up_days);
+
+
+--
 -- Name: release_secret_key_retirement_fence release_secret_key_retirement_fence_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -98440,6 +98852,38 @@ ALTER TABLE ONLY public.sandbox_workspace_snapshots
 
 
 --
+-- Name: saved_account_cohort_members saved_account_cohort_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_account_cohort_members
+    ADD CONSTRAINT saved_account_cohort_members_pkey PRIMARY KEY (cohort_id, customer_id);
+
+
+--
+-- Name: saved_account_cohorts saved_account_cohorts_environment_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_account_cohorts
+    ADD CONSTRAINT saved_account_cohorts_environment_id_name_key UNIQUE (environment_id, name);
+
+
+--
+-- Name: saved_account_cohorts saved_account_cohorts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_account_cohorts
+    ADD CONSTRAINT saved_account_cohorts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: saved_funnel_alert_history saved_funnel_alert_history_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_funnel_alert_history
+    ADD CONSTRAINT saved_funnel_alert_history_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: saved_insights saved_insights_env_key_uniq; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -98469,6 +98913,38 @@ ALTER TABLE ONLY public.saved_preview_rollout_investigations
 
 ALTER TABLE ONLY public.saved_preview_rollout_transitions
     ADD CONSTRAINT saved_preview_rollout_transitions_pkey PRIMARY KEY (app_id, attempt_id);
+
+
+--
+-- Name: saved_retention_alert_history saved_retention_alert_history_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_retention_alert_history
+    ADD CONSTRAINT saved_retention_alert_history_pkey PRIMARY KEY (saved_insight_id, id);
+
+
+--
+-- Name: saved_retention_alert_missed_accounts saved_retention_alert_missed_accounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_retention_alert_missed_accounts
+    ADD CONSTRAINT saved_retention_alert_missed_accounts_pkey PRIMARY KEY (saved_insight_id, alert_id, segment_index, customer_id);
+
+
+--
+-- Name: saved_retention_follow_up_closeouts saved_retention_follow_up_closeouts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_retention_follow_up_closeouts
+    ADD CONSTRAINT saved_retention_follow_up_closeouts_pkey PRIMARY KEY (cohort_id);
+
+
+--
+-- Name: saved_retention_follow_up_notifications saved_retention_follow_up_notifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_retention_follow_up_notifications
+    ADD CONSTRAINT saved_retention_follow_up_notifications_pkey PRIMARY KEY (cohort_id, channel_id);
 
 
 --
@@ -106312,6 +106788,34 @@ CREATE INDEX flag_notifications_settled_idx ON public.flag_notifications USING b
 
 
 --
+-- Name: funnel_release_comparison_reviews_env_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX funnel_release_comparison_reviews_env_created ON public.funnel_release_comparison_reviews USING btree (environment_id, created_at DESC, id DESC);
+
+
+--
+-- Name: funnel_release_monitor_checks_to_send; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX funnel_release_monitor_checks_to_send ON public.funnel_release_monitor_checks USING btree (checked_at, environment_id, activation_id) WHERE (notify AND (dispatch_started_at IS NULL) AND (review_id IS NOT NULL));
+
+
+--
+-- Name: funnel_release_monitors_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX funnel_release_monitors_due ON public.funnel_release_monitors USING btree (next_check_at, environment_id);
+
+
+--
+-- Name: funnel_release_reviews_environment_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX funnel_release_reviews_environment_created ON public.funnel_release_reviews USING btree (environment_id, created_at DESC, id DESC);
+
+
+--
 -- Name: gateway_concurrency_queue_leases_app_expiry_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -112640,6 +113144,41 @@ CREATE UNIQUE INDEX release_performance_snapshots_rollout_stage_idx ON public.re
 
 
 --
+-- Name: release_recovery_closeouts_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_recovery_closeouts_due ON public.release_recovery_closeouts USING btree (next_check_at, cohort_id, fix_activation_id) WHERE (closed_at IS NULL);
+
+
+--
+-- Name: release_recovery_closeouts_to_send; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_recovery_closeouts_to_send ON public.release_recovery_closeouts USING btree (closed_at, cohort_id, fix_activation_id) WHERE ((monitor_revision IS NOT NULL) AND (dispatch_started_at IS NULL));
+
+
+--
+-- Name: release_recovery_closeouts_validation_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_recovery_closeouts_validation_due ON public.release_recovery_closeouts USING btree (validation_next_check_at, cohort_id, fix_activation_id) WHERE (validation_next_check_at IS NOT NULL);
+
+
+--
+-- Name: release_recovery_closeouts_validation_to_send; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_recovery_closeouts_validation_to_send ON public.release_recovery_closeouts USING btree (closed_at, cohort_id, fix_activation_id) WHERE ((monitor_revision IS NOT NULL) AND (dispatch_started_at = '-infinity'::timestamp with time zone));
+
+
+--
+-- Name: release_recovery_retention_captures_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_recovery_retention_captures_due ON public.release_recovery_retention_captures USING btree (next_check_at, cohort_id, fix_activation_id, segment_index, follow_up_days) WHERE (next_check_at IS NOT NULL);
+
+
+--
 -- Name: request_analytics_app_gaps_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -113935,6 +114474,20 @@ CREATE INDEX sandbox_workspace_sources_digest_idx ON public.sandbox_workspace_sn
 
 
 --
+-- Name: saved_account_cohort_members_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX saved_account_cohort_members_customer_idx ON public.saved_account_cohort_members USING btree (customer_id);
+
+
+--
+-- Name: saved_funnel_alert_history_insight_occurred; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX saved_funnel_alert_history_insight_occurred ON public.saved_funnel_alert_history USING btree (saved_insight_id, occurred_at DESC, id DESC);
+
+
+--
 -- Name: saved_insights_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -113953,6 +114506,48 @@ CREATE INDEX saved_preview_rollout_investigations_due ON public.saved_preview_ro
 --
 
 CREATE INDEX saved_preview_rollout_transitions_history_idx ON public.saved_preview_rollout_transitions USING btree (app_id, finished_at DESC, attempt_id DESC);
+
+
+--
+-- Name: saved_retention_follow_up_closeouts_alert; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX saved_retention_follow_up_closeouts_alert ON public.saved_retention_follow_up_closeouts USING btree (alert_id, window_end_at, cohort_id);
+
+
+--
+-- Name: saved_retention_follow_up_closeouts_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX saved_retention_follow_up_closeouts_due ON public.saved_retention_follow_up_closeouts USING btree (next_check_at, cohort_id) WHERE (closed_at IS NULL);
+
+
+--
+-- Name: saved_retention_follow_up_notifications_channel_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX saved_retention_follow_up_notifications_channel_idx ON public.saved_retention_follow_up_notifications USING btree (channel_id);
+
+
+--
+-- Name: saved_retention_follow_up_notifications_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX saved_retention_follow_up_notifications_due_idx ON public.saved_retention_follow_up_notifications USING btree (next_attempt_at, cohort_id, channel_id) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: saved_retention_follow_up_notifications_report_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX saved_retention_follow_up_notifications_report_idx ON public.saved_retention_follow_up_notifications USING btree (report_id);
+
+
+--
+-- Name: saved_retention_missed_accounts_customer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX saved_retention_missed_accounts_customer_idx ON public.saved_retention_alert_missed_accounts USING btree (customer_id);
 
 
 --
@@ -122846,6 +123441,13 @@ CREATE TRIGGER queue_replay_receipt_rearm AFTER UPDATE OF state ON public.invoca
 
 
 --
+-- Name: saved_retention_follow_up_closeouts queue_retention_follow_up_missed_target; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER queue_retention_follow_up_missed_target AFTER UPDATE OF closed_at ON public.saved_retention_follow_up_closeouts FOR EACH ROW WHEN (((old.closed_at IS NULL) AND (new.closed_at IS NOT NULL) AND ((new.result ->> 'status'::text) = 'complete'::text))) EXECUTE FUNCTION public.queue_retention_follow_up_missed_target();
+
+
+--
 -- Name: invocations queue_work_receipt_reconciliation; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -123935,6 +124537,27 @@ CREATE TRIGGER scenario_webhook_delivery_fence BEFORE INSERT OR UPDATE ON public
 --
 
 CREATE TRIGGER scenario_worker_fault_guard BEFORE DELETE OR UPDATE ON public.scenario_worker_faults FOR EACH ROW EXECUTE FUNCTION public.scenario_worker_fault_guard();
+
+
+--
+-- Name: saved_account_cohorts schedule_release_recovery_closeout; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER schedule_release_recovery_closeout AFTER UPDATE OF source ON public.saved_account_cohorts FOR EACH ROW EXECUTE FUNCTION public.schedule_release_recovery_closeout();
+
+
+--
+-- Name: saved_account_cohorts schedule_release_recovery_validation; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER schedule_release_recovery_validation AFTER UPDATE OF source ON public.saved_account_cohorts FOR EACH ROW EXECUTE FUNCTION public.schedule_release_recovery_validation();
+
+
+--
+-- Name: saved_account_cohorts schedule_saved_retention_follow_up_closeout; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER schedule_saved_retention_follow_up_closeout AFTER INSERT ON public.saved_account_cohorts FOR EACH ROW WHEN ((jsonb_typeof((new.source -> 'retention_follow_up'::text)) = 'object'::text)) EXECUTE FUNCTION public.schedule_saved_retention_follow_up_closeout();
 
 
 --
@@ -126069,6 +126692,14 @@ ALTER TABLE ONLY public.analytics_daily
 
 ALTER TABLE ONLY public.analytics_daily
     ADD CONSTRAINT analytics_daily_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: analytics_dashboards analytics_dashboards_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.analytics_dashboards
+    ADD CONSTRAINT analytics_dashboards_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
 
 
 --
@@ -133645,6 +134276,54 @@ ALTER TABLE ONLY public.function_migration_sources
 
 ALTER TABLE ONLY public.function_migration_sources
     ADD CONSTRAINT function_migration_sources_lease_token_fkey FOREIGN KEY (lease_token) REFERENCES public.migration_leases(lease_token) ON DELETE CASCADE;
+
+
+--
+-- Name: funnel_release_comparison_reviews funnel_release_comparison_reviews_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.funnel_release_comparison_reviews
+    ADD CONSTRAINT funnel_release_comparison_reviews_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: funnel_release_monitor_checks funnel_release_monitor_checks_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.funnel_release_monitor_checks
+    ADD CONSTRAINT funnel_release_monitor_checks_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: funnel_release_monitor_checks funnel_release_monitor_checks_review_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.funnel_release_monitor_checks
+    ADD CONSTRAINT funnel_release_monitor_checks_review_id_fkey FOREIGN KEY (review_id) REFERENCES public.funnel_release_comparison_reviews(id) ON DELETE SET NULL;
+
+
+--
+-- Name: funnel_release_monitors funnel_release_monitors_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.funnel_release_monitors
+    ADD CONSTRAINT funnel_release_monitors_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: funnel_release_monitors funnel_release_monitors_report_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.funnel_release_monitors
+    ADD CONSTRAINT funnel_release_monitors_report_id_fkey FOREIGN KEY (report_id) REFERENCES public.saved_insights(id) ON DELETE CASCADE;
+
+
+--
+-- Name: funnel_release_reviews funnel_release_reviews_environment_id_config_version_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.funnel_release_reviews
+    ADD CONSTRAINT funnel_release_reviews_environment_id_config_version_fkey FOREIGN KEY (environment_id, config_version) REFERENCES public.feature_flag_versions(environment_id, version) ON DELETE CASCADE;
 
 
 --
@@ -143056,6 +143735,22 @@ ALTER TABLE ONLY public.release_performance_snapshots
 
 
 --
+-- Name: release_recovery_closeouts release_recovery_closeouts_cohort_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_recovery_closeouts
+    ADD CONSTRAINT release_recovery_closeouts_cohort_id_fkey FOREIGN KEY (cohort_id) REFERENCES public.saved_account_cohorts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_recovery_retention_captures release_recovery_retention_captures_cohort_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_recovery_retention_captures
+    ADD CONSTRAINT release_recovery_retention_captures_cohort_id_fkey FOREIGN KEY (cohort_id) REFERENCES public.saved_account_cohorts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: request_analytics_app_gaps request_analytics_app_gaps_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -144856,6 +145551,38 @@ ALTER TABLE ONLY public.sandbox_workspace_snapshots
 
 
 --
+-- Name: saved_account_cohort_members saved_account_cohort_members_cohort_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_account_cohort_members
+    ADD CONSTRAINT saved_account_cohort_members_cohort_id_fkey FOREIGN KEY (cohort_id) REFERENCES public.saved_account_cohorts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: saved_account_cohort_members saved_account_cohort_members_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_account_cohort_members
+    ADD CONSTRAINT saved_account_cohort_members_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: saved_account_cohorts saved_account_cohorts_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_account_cohorts
+    ADD CONSTRAINT saved_account_cohorts_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: saved_funnel_alert_history saved_funnel_alert_history_saved_insight_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_funnel_alert_history
+    ADD CONSTRAINT saved_funnel_alert_history_saved_insight_id_fkey FOREIGN KEY (saved_insight_id) REFERENCES public.saved_insights(id) ON DELETE CASCADE;
+
+
+--
 -- Name: saved_insights saved_insights_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -144885,6 +145612,62 @@ ALTER TABLE ONLY public.saved_preview_rollout_investigations
 
 ALTER TABLE ONLY public.saved_preview_rollout_transitions
     ADD CONSTRAINT saved_preview_rollout_transitions_app_id_attempt_id_fkey FOREIGN KEY (app_id, attempt_id) REFERENCES public.deployment_promotion_receipts(app_id, attempt_id) ON DELETE CASCADE;
+
+
+--
+-- Name: saved_retention_alert_history saved_retention_alert_history_saved_insight_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_retention_alert_history
+    ADD CONSTRAINT saved_retention_alert_history_saved_insight_id_fkey FOREIGN KEY (saved_insight_id) REFERENCES public.saved_insights(id) ON DELETE CASCADE;
+
+
+--
+-- Name: saved_retention_alert_missed_accounts saved_retention_alert_missed_accounts_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_retention_alert_missed_accounts
+    ADD CONSTRAINT saved_retention_alert_missed_accounts_customer_id_fkey FOREIGN KEY (customer_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: saved_retention_follow_up_closeouts saved_retention_follow_up_closeouts_cohort_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_retention_follow_up_closeouts
+    ADD CONSTRAINT saved_retention_follow_up_closeouts_cohort_id_fkey FOREIGN KEY (cohort_id) REFERENCES public.saved_account_cohorts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: saved_retention_follow_up_notifications saved_retention_follow_up_notifications_channel_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_retention_follow_up_notifications
+    ADD CONSTRAINT saved_retention_follow_up_notifications_channel_id_fkey FOREIGN KEY (channel_id) REFERENCES public.notification_channels(id) ON DELETE CASCADE;
+
+
+--
+-- Name: saved_retention_follow_up_notifications saved_retention_follow_up_notifications_cohort_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_retention_follow_up_notifications
+    ADD CONSTRAINT saved_retention_follow_up_notifications_cohort_id_fkey FOREIGN KEY (cohort_id) REFERENCES public.saved_retention_follow_up_closeouts(cohort_id) ON DELETE CASCADE;
+
+
+--
+-- Name: saved_retention_follow_up_notifications saved_retention_follow_up_notifications_report_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_retention_follow_up_notifications
+    ADD CONSTRAINT saved_retention_follow_up_notifications_report_id_fkey FOREIGN KEY (report_id) REFERENCES public.saved_insights(id) ON DELETE CASCADE;
+
+
+--
+-- Name: saved_retention_alert_missed_accounts saved_retention_missed_accounts_alert_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.saved_retention_alert_missed_accounts
+    ADD CONSTRAINT saved_retention_missed_accounts_alert_fkey FOREIGN KEY (saved_insight_id, alert_id) REFERENCES public.saved_retention_alert_history(saved_insight_id, id) ON DELETE CASCADE;
 
 
 --
