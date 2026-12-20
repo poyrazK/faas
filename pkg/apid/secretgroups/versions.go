@@ -54,6 +54,11 @@ func (s Service) Undo(w http.ResponseWriter, r *http.Request, acct state.Account
 	if !ok {
 		return
 	}
+	// A key a sync owns changes only in the provider, whatever it retains.
+	if problem := s.syncedKeyProblem(r.Context(), owner, name, key); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	current, found, err := currentValue(r, groups, owner, name, key)
 	if err != nil {
 		writeStoreProblem(w, err, name, "")
@@ -67,10 +72,6 @@ func (s Service) Undo(w http.ResponseWriter, r *http.Request, acct state.Account
 	pick, ok := undoTarget(list, current, found)
 	if !ok {
 		api.WriteProblem(w, api.ErrSecretVersionNotRetained(key).WithHint("Set the value again with `gregale secret-group set`."))
-		return
-	}
-	if problem := s.syncedKeyProblem(r.Context(), owner, name, key); problem != nil {
-		api.WriteProblem(w, problem)
 		return
 	}
 	if gate, ok := s.Host.(SealedKeyGate); ok && !found {
