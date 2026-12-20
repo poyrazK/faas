@@ -2950,7 +2950,7 @@ Outbound response contains sensitive authorization data
 
 ### `outbound_response_too_large`
 
-Outbound provider response exceeds the gateway limit; Outbound response is incomplete or exceeds the limit
+Outbound response is incomplete or exceeds the limit; Outbound provider response exceeds the gateway limit
 
 ### `outbound_retry_budget_exhausted`
 
