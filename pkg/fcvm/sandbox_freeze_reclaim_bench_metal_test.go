@@ -206,10 +206,31 @@ node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))
 		return r
 	}
 
+	// FAAS_TEST_SANDBOX_BENCH_HEADROOMS ("64,128,256") runs production's
+	// freeze once per squeeze headroom instead of the modes: how much of its
+	// page cache the guest keeps against what the frozen session weighs.
+	var headrooms []int
+	for _, f := range strings.Split(os.Getenv("FAAS_TEST_SANDBOX_BENCH_HEADROOMS"), ",") {
+		if v, err := strconv.Atoi(strings.TrimSpace(f)); err == nil && v > 0 {
+			headrooms = append(headrooms, v)
+		}
+	}
+	if len(headrooms) > 0 {
+		modeNames = nil
+		for _, h := range headrooms {
+			modeNames = append(modeNames, fmt.Sprintf("headroom %d MiB", h))
+		}
+		defer func(prev int) { squeezeHeadroomMiB = prev }(squeezeHeadroomMiB)
+	}
 	for _, ramMB := range sizes {
 		results := map[int][]freezeBenchRun{}
 		for range n {
 			for mode := range modeNames {
+				if len(headrooms) > 0 {
+					squeezeHeadroomMiB = headrooms[mode]
+					results[mode] = append(results[mode], run(ramMB, modeReclaim))
+					continue
+				}
 				if len(picked) == 0 || picked[mode] {
 					results[mode] = append(results[mode], run(ramMB, mode))
 				}

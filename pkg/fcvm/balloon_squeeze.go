@@ -38,15 +38,16 @@ const (
 	// a few seconds' staleness is harmless; a longer interval wakes the
 	// guest less.
 	sandboxBalloonStatsIntervalS = 5
-	// squeezeHeadroomMiB stays with the guest beyond what it holds now, so
-	// processes left running in the session keep room to allocate while
-	// the balloon is inflated.
-	squeezeHeadroomMiB = 64
 	// squeezeMinMiB is the smallest target worth a squeeze.
 	squeezeMinMiB = 64
 	// squeezeSlackMiB counts a fill as complete within this many MiB.
 	squeezeSlackMiB = 16
 )
+
+// squeezeHeadroomMiB stays with the guest beyond what it holds now, so
+// processes left running in the session keep room to allocate while the
+// balloon is inflated. A variable so the freeze bench can compare values.
+var squeezeHeadroomMiB = 64
 
 // The squeeze's waits; variables so tests can shorten them.
 var (
