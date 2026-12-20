@@ -3908,6 +3908,8 @@ HTTP 409 Conflict · Production replay unavailable
 
 HTTP 409 Conflict · Service names are held by standalone apps
 
+See [How Gregale turns a repository into services](compose-services.md).
+
 ### `project_app_adoption_unsupported`
 
 HTTP 409 Conflict · Apps cannot be adopted in this deploy

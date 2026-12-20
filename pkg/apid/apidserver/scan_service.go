@@ -89,9 +89,9 @@ type planTokenWire struct {
 	LocalImages []string `json:"local_images,omitempty"`
 	Migration   bool     `json:"migration,omitempty"`
 	// Adopt is `deploy --project --adopt` (ADR-20261219113705 slice 3).
-	Adopt bool   `json:"adopt,omitempty"`
-	Hash  string `json:"hash"`
-	AccountID   string   `json:"account_id"`
+	Adopt     bool   `json:"adopt,omitempty"`
+	Hash      string `json:"hash"`
+	AccountID string `json:"account_id"`
 	// OrgID binds a company-project scan to its organization, so a plan
 	// reviewed in one context never applies in another (ADR-20261113090000).
 	OrgID                  string `json:"org_id,omitempty"`
@@ -135,9 +135,9 @@ type scanPlanRequest struct {
 	// Adopt is `deploy --project --adopt`: a new service whose name one of
 	// the caller's standalone apps holds moves that app into the project
 	// (ADR-20261219113705 slice 3).
-	Adopt bool
-	SourcePath          string // spool path after validateAndSpool + extractTarGzToDir
-	SourceSHA256        string // hex digest of the original compressed bytes
+	Adopt        bool
+	SourcePath   string // spool path after validateAndSpool + extractTarGzToDir
+	SourceSHA256 string // hex digest of the original compressed bytes
 	// ScanDir is the extracted source tree. Cleaned up by scanService's
 	// defer (task #19 fix; pre-fix was "cleaned up by caller" but no
 	// caller ever removed it, so every successful scan leaked the dir).
