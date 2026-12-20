@@ -59361,7 +59361,7 @@ CREATE TABLE public.managed_postgres_cap_events (
     CONSTRAINT managed_postgres_cap_events_check CHECK ((isfinite(reached_at) AND (reached_at >= period_start))),
     CONSTRAINT managed_postgres_cap_events_check1 CHECK ((ceiling_unit_seconds >= allowance_unit_seconds)),
     CONSTRAINT managed_postgres_cap_events_period_start_check CHECK ((period_start = (date_trunc('month'::text, (period_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
-    CONSTRAINT managed_postgres_cap_events_threshold_v3_check CHECK ((threshold = ANY (ARRAY['warning'::text, 'allowance'::text, 'ceiling_warning'::text, 'suspended'::text, 'egress_held'::text, 'history_limited'::text]))),
+    CONSTRAINT managed_postgres_cap_events_threshold_v2_check CHECK ((threshold = ANY (ARRAY['warning'::text, 'allowance'::text, 'ceiling_warning'::text, 'suspended'::text, 'egress_held'::text]))),
     CONSTRAINT managed_postgres_cap_events_used_unit_seconds_check CHECK ((used_unit_seconds >= 0))
 );
 
@@ -59923,6 +59923,33 @@ CREATE TABLE public.managed_postgres_health (
     CONSTRAINT managed_postgres_health_provider_resource_id_check CHECK ((length(provider_resource_id) > 0)),
     CONSTRAINT managed_postgres_health_provider_status_check CHECK ((provider_status = ANY (ARRAY['unknown'::text, 'missing'::text, 'pending'::text, 'ready'::text, 'deleting'::text, 'failed'::text])))
 );
+
+
+--
+-- Name: managed_postgres_history_limit_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.managed_postgres_history_limit_notices (
+    subject_id uuid NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    reached_at timestamp with time zone NOT NULL,
+    used_byte_seconds bigint NOT NULL,
+    included_byte_seconds bigint NOT NULL,
+    limit_byte_seconds bigint NOT NULL,
+    mail_intent_id uuid,
+    CONSTRAINT managed_postgres_history_limit_noti_included_byte_seconds_check CHECK ((included_byte_seconds > 0)),
+    CONSTRAINT managed_postgres_history_limit_notices_check CHECK ((isfinite(reached_at) AND (reached_at >= period_start))),
+    CONSTRAINT managed_postgres_history_limit_notices_check1 CHECK ((limit_byte_seconds >= included_byte_seconds)),
+    CONSTRAINT managed_postgres_history_limit_notices_period_start_check CHECK ((period_start = (date_trunc('month'::text, (period_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
+    CONSTRAINT managed_postgres_history_limit_notices_used_byte_seconds_check CHECK ((used_byte_seconds >= 0))
+);
+
+
+--
+-- Name: TABLE managed_postgres_history_limit_notices; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.managed_postgres_history_limit_notices IS 'Managed PostgreSQL subjects whose restore window the history limit shortened, one row per subject and UTC month; written only by apid (ADR-20261123062111 D2).';
 
 
 --
@@ -90605,6 +90632,14 @@ ALTER TABLE ONLY public.managed_postgres_egress_hold_notices
 
 ALTER TABLE ONLY public.managed_postgres_health
     ADD CONSTRAINT managed_postgres_health_pkey PRIMARY KEY (database_id);
+
+
+--
+-- Name: managed_postgres_history_limit_notices managed_postgres_history_limit_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_history_limit_notices
+    ADD CONSTRAINT managed_postgres_history_limit_notices_pkey PRIMARY KEY (subject_id, period_start);
 
 
 --
@@ -135861,6 +135896,14 @@ ALTER TABLE ONLY public.managed_postgres_health
 
 ALTER TABLE ONLY public.managed_postgres_health
     ADD CONSTRAINT managed_postgres_health_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.managed_postgres_databases(id) ON DELETE CASCADE;
+
+
+--
+-- Name: managed_postgres_history_limit_notices managed_postgres_history_limit_notices_subject_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.managed_postgres_history_limit_notices
+    ADD CONSTRAINT managed_postgres_history_limit_notices_subject_id_fkey FOREIGN KEY (subject_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
 
 
 --

@@ -122,39 +122,49 @@ func TestPostgresStoreEgressHoldNotices(t *testing.T) {
 	}
 }
 
-// ADR-20261123062111 D2: the history limit is recorded once per subject and
-// month, read on its own, linked to its email, and never ranks among the
-// compute thresholds, even when it is the month's only event.
-func TestPostgresStoreHistoryLimitedCapEvent(t *testing.T) {
+// ADR-20261123062111 D2: the history limit notice is recorded once per
+// subject and month in its own table, read back, linked to its email, and
+// never shows among the cap events a previous release ranks.
+func TestPostgresStoreHistoryLimitNotices(t *testing.T) {
 	store, _, ctx, accountID := postgresStoreFixture(t)
 	month := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	limited := CapEvent{SubjectID: accountID, PeriodStart: month, Threshold: CapThresholdHistoryLimited,
 		ReachedAt: month.Add(48 * time.Hour), Used: 6 << 40, Allowance: 2 << 40, Ceiling: 4 << 40}
-	if recorded, err := store.RecordCapEvent(ctx, limited); err != nil || !recorded {
+	if notice, err := store.HistoryLimitNotice(ctx, accountID, month); err != nil || notice != nil {
+		t.Fatalf("before any notice: %+v, %v", notice, err)
+	}
+	if recorded, err := store.RecordHistoryLimitNotice(ctx, limited); err != nil || !recorded {
 		t.Fatalf("record: %v, %v", recorded, err)
 	}
-	if recorded, err := store.RecordCapEvent(ctx, limited); err != nil || recorded {
+	repeat := limited
+	repeat.ReachedAt = limited.ReachedAt.Add(time.Hour)
+	if recorded, err := store.RecordHistoryLimitNotice(ctx, repeat); err != nil || recorded {
 		t.Fatalf("repeat record: %v, %v", recorded, err)
 	}
 	if severe, err := store.MostSevereCapEvent(ctx, accountID, month); err != nil || severe != nil {
-		t.Fatalf("most severe with only the history limit %+v, %v; want none", severe, err)
+		t.Fatalf("the notice showed among the cap events: %+v, %v", severe, err)
 	}
-	warning := CapEvent{SubjectID: accountID, PeriodStart: month, Threshold: CapThresholdWarning, ReachedAt: month.Add(time.Hour), Used: 1, Allowance: 2, Ceiling: 2}
-	if _, err := store.RecordCapEvent(ctx, warning); err != nil {
-		t.Fatal(err)
-	}
-	if severe, err := store.MostSevereCapEvent(ctx, accountID, month); err != nil || severe == nil || severe.Threshold != CapThresholdWarning {
-		t.Fatalf("most severe %+v, %v; want the warning", severe, err)
-	}
-	read, err := store.CapEvent(ctx, accountID, month.Add(time.Hour), CapThresholdHistoryLimited)
-	if err != nil || read == nil || read.Used != limited.Used || read.Allowance != limited.Allowance || read.Ceiling != limited.Ceiling ||
-		read.Mailed || !read.ReachedAt.Equal(limited.ReachedAt) {
+	read, err := store.HistoryLimitNotice(ctx, accountID, month.Add(time.Hour))
+	if err != nil || read == nil || read.Threshold != CapThresholdHistoryLimited || read.Used != limited.Used || read.Allowance != limited.Allowance ||
+		read.Ceiling != limited.Ceiling || read.Mailed || !read.ReachedAt.Equal(limited.ReachedAt) || !read.PeriodStart.Equal(month) {
 		t.Fatalf("read %+v, %v", read, err)
 	}
 	if linked, err := store.LinkCapEventMail(ctx, *read, uuid.NewString()); err != nil || !linked {
 		t.Fatalf("link: %v, %v", linked, err)
 	}
-	if read, err := store.CapEvent(ctx, accountID, month, CapThresholdHistoryLimited); err != nil || read == nil || !read.Mailed {
+	if linked, err := store.LinkCapEventMail(ctx, *read, uuid.NewString()); err != nil || linked {
+		t.Fatalf("second link: %v, %v", linked, err)
+	}
+	if read, err := store.HistoryLimitNotice(ctx, accountID, month); err != nil || read == nil || !read.Mailed {
 		t.Fatalf("after link %+v, %v", read, err)
+	}
+	for name, bad := range map[string]CapEvent{
+		"a compute threshold":  {SubjectID: accountID, PeriodStart: month, Threshold: CapThresholdWarning, ReachedAt: month, Allowance: 1, Ceiling: 1},
+		"mid-month period":     {SubjectID: accountID, PeriodStart: month.Add(time.Hour), Threshold: CapThresholdHistoryLimited, ReachedAt: month.Add(2 * time.Hour), Allowance: 1, Ceiling: 1},
+		"limit below included": {SubjectID: accountID, PeriodStart: month, Threshold: CapThresholdHistoryLimited, ReachedAt: month, Allowance: 2, Ceiling: 1},
+	} {
+		if _, err := store.RecordHistoryLimitNotice(ctx, bad); err == nil {
+			t.Errorf("%s accepted", name)
+		}
 	}
 }

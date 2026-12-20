@@ -281,7 +281,8 @@ func TestRestoreRefusesAPointPastTheLimitedWindow(t *testing.T) {
 	}
 }
 
-// historyEventStore adds cap events to historyTestStore.
+// historyEventStore adds cap events and history limit notices to
+// historyTestStore.
 type historyEventStore struct {
 	*historyTestStore
 	events *MemoryStore
@@ -299,14 +300,18 @@ func (s *historyEventStore) MostSevereCapEvent(ctx context.Context, subject stri
 	return s.events.MostSevereCapEvent(ctx, subject, period)
 }
 
-func (s *historyEventStore) CapEvent(ctx context.Context, subject string, period time.Time, threshold string) (*CapEvent, error) {
-	return s.events.CapEvent(ctx, subject, period, threshold)
+func (s *historyEventStore) RecordHistoryLimitNotice(ctx context.Context, event CapEvent) (bool, error) {
+	return s.events.RecordHistoryLimitNotice(ctx, event)
+}
+
+func (s *historyEventStore) HistoryLimitNotice(ctx context.Context, subject string, period time.Time) (*CapEvent, error) {
+	return s.events.HistoryLimitNotice(ctx, subject, period)
 }
 
 // A subject is told once a month that its restore window was shortened
 // (ADR-20261123062111 D2): only in mode on, only once a window really got
 // shorter, again on the next sweep after a failed email, never after one was
-// sent, and never as its most severe compute threshold.
+// sent, and never among the cap events a previous release ranks.
 func TestCapEnforcerHistoryLimitEmail(t *testing.T) {
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	pool := int64(1 << 30)
@@ -354,8 +359,8 @@ func TestCapEnforcerHistoryLimitEmail(t *testing.T) {
 					return *notifyErr
 				}
 				sent = append(sent, event)
-				store.events.markCapEventMailed(event)
-				return nil
+				_, err := store.events.LinkCapEventMail(context.Background(), event, "mail")
+				return err
 			},
 		})
 		if err != nil {
@@ -397,7 +402,10 @@ func TestCapEnforcerHistoryLimitEmail(t *testing.T) {
 			t.Fatalf("a later sweep re-sent: recorded %d, sent %d", summary.EventsRecorded, len(*s.sent))
 		}
 		if severe, err := s.store.MostSevereCapEvent(context.Background(), "acct-o", now); err != nil || severe != nil {
-			t.Fatalf("the history limit ranked as a compute threshold: %+v, %v", severe, err)
+			t.Fatalf("the history limit was recorded as a cap event: %+v, %v", severe, err)
+		}
+		if notice, err := s.store.HistoryLimitNotice(context.Background(), "acct-o", now); err != nil || notice == nil || !notice.Mailed {
+			t.Fatalf("notice %+v, %v; want it recorded and mailed", notice, err)
 		}
 	})
 

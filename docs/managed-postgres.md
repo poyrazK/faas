@@ -1477,15 +1477,14 @@ For a subject with overage off, the cap sweep bounds it instead (D2):
 
 Before `on`: release the `postgres-overage` capability, because turning
 overage on is a limited customer's way back, and read a month of shadow
-logs, and deploy apid everywhere first: an apid from before the email ranks
-a recorded limit as the month's most severe compute threshold and would not
-send that month's compute email.
+logs.
 
 The first sweep in `on` that shortens one of a subject's windows records the
-month's `history_limited` cap event and emails the account once that month,
-through the same path as the compute cap emails: the platform mailer while
-the runtime flag `managed_postgres_notice_email_enabled` is on, retried each
-sweep for a day until sent. It names the time the window was shortened, the
+month's row in `managed_postgres_history_limit_notices` and emails the
+account once that month, through the same path as the compute cap emails:
+the platform mailer while the runtime flag
+`managed_postgres_notice_email_enabled` is on, retried each sweep for a day
+until sent. It names the time the window was shortened, the
 restore points before it that are gone, the 1st on which the window grows
 back, and `gregale postgres overage set on`. A subject whose spec window is
 already 24 hours or less loses nothing and gets no email; an organization

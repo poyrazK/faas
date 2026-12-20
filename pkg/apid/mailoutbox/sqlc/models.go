@@ -302,6 +302,16 @@ type ManagedPostgresEgressHoldNotice struct {
 	MailIntentID   pgtype.UUID
 }
 
+type ManagedPostgresHistoryLimitNotice struct {
+	SubjectID           pgtype.UUID
+	PeriodStart         pgtype.Timestamptz
+	ReachedAt           pgtype.Timestamptz
+	UsedByteSeconds     int64
+	IncludedByteSeconds int64
+	LimitByteSeconds    int64
+	MailIntentID        pgtype.UUID
+}
+
 // Notices for managed PostgreSQL databases suspended past their plan; written only by apid (ADR-20261102125208).
 type ManagedPostgresPlanExcessNotice struct {
 	DatabaseID           pgtype.UUID

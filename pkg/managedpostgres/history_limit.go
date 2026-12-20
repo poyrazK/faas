@@ -178,9 +178,8 @@ func (e *CapEnforcer) enforceHistoryLimit(ctx context.Context, subjectID string,
 // inside the limited one loses nothing). A failed email does not fail the
 // sweep; the next sweep retries it inside the mail window.
 func (e *CapEnforcer) noticeHistoryLimit(ctx context.Context, subjectID string, snapshot UsageSnapshot, limits CapLimits, limit int64, summary *CapSweepSummary) {
-	store, ok := e.store.(CapEventStore)
-	reader, readable := e.store.(CapEventReader)
-	if !ok || !readable {
+	store, ok := e.store.(HistoryLimitNoticeStore)
+	if !ok {
 		return
 	}
 	now := e.now()
@@ -188,7 +187,7 @@ func (e *CapEnforcer) noticeHistoryLimit(ctx context.Context, subjectID string, 
 	event := CapEvent{SubjectID: subjectID, PeriodStart: monthStart(now), Threshold: CapThresholdHistoryLimited, ReachedAt: now,
 		Used: snapshot.historyAndSnapshots(), Allowance: max(included, 1), Ceiling: max(limit, included, 1)}
 	attrs := []any{"subject_id", subjectID}
-	recorded, err := store.RecordCapEvent(ctx, event)
+	recorded, err := store.RecordHistoryLimitNotice(ctx, event)
 	if err != nil {
 		summary.NotifyFailed++
 		e.logger.Warn("managed postgres history limit not recorded", append(attrs, "error", err)...)
@@ -200,7 +199,7 @@ func (e *CapEnforcer) noticeHistoryLimit(ctx context.Context, subjectID string, 
 	if e.notify == nil {
 		return
 	}
-	stored, err := reader.CapEvent(ctx, subjectID, now, CapThresholdHistoryLimited)
+	stored, err := store.HistoryLimitNotice(ctx, subjectID, now)
 	if err == nil && (stored == nil || stored.Mailed || now.Sub(stored.ReachedAt) >= capMailWindow) {
 		return
 	}

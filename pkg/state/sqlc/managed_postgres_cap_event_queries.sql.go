@@ -68,6 +68,26 @@ func (q *Queries) LinkManagedPostgresEgressHoldNoticeMail(ctx context.Context, d
 	return result.RowsAffected(), nil
 }
 
+const linkManagedPostgresHistoryLimitNoticeMail = `-- name: LinkManagedPostgresHistoryLimitNoticeMail :execrows
+UPDATE managed_postgres_history_limit_notices SET mail_intent_id=$1::uuid
+WHERE subject_id=$2::uuid AND period_start=$3::timestamptz
+  AND mail_intent_id IS NULL
+`
+
+type LinkManagedPostgresHistoryLimitNoticeMailParams struct {
+	MailID      pgtype.UUID
+	SubjectID   pgtype.UUID
+	PeriodStart pgtype.Timestamptz
+}
+
+func (q *Queries) LinkManagedPostgresHistoryLimitNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresHistoryLimitNoticeMailParams) (int64, error) {
+	result, err := db.Exec(ctx, linkManagedPostgresHistoryLimitNoticeMail, arg.MailID, arg.SubjectID, arg.PeriodStart)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const linkManagedPostgresPlanExcessNoticeMail = `-- name: LinkManagedPostgresPlanExcessNoticeMail :execrows
 UPDATE managed_postgres_plan_excess_notices SET mail_intent_id=$1::uuid,delete_at=$2::timestamptz
 WHERE database_id=$3::uuid AND mail_intent_id IS NULL
@@ -151,9 +171,8 @@ type ManagedPostgresCapEventRow struct {
 	Mailed               bool
 }
 
-// ADR-20261110160000: one threshold's event of the month; the egress hold and
-// the history limit (ADR-20261123062111 D2) are mailed through it, apart from
-// the compute thresholds ranked above.
+// ADR-20261110160000: one threshold's event of the month; the egress hold is
+// mailed through it, apart from the compute thresholds ranked above.
 func (q *Queries) ManagedPostgresCapEvent(ctx context.Context, db DBTX, arg ManagedPostgresCapEventParams) (ManagedPostgresCapEventRow, error) {
 	row := db.QueryRow(ctx, managedPostgresCapEvent, arg.SubjectID, arg.PeriodStart, arg.Threshold)
 	var i ManagedPostgresCapEventRow
@@ -218,6 +237,39 @@ func (q *Queries) ManagedPostgresEgressHoldNotice(ctx context.Context, db DBTX, 
 		&i.AllowanceBytes,
 		&i.CeilingBytes,
 		&i.OverageBilled,
+		&i.Mailed,
+	)
+	return i, err
+}
+
+const managedPostgresHistoryLimitNotice = `-- name: ManagedPostgresHistoryLimitNotice :one
+SELECT n.reached_at, n.used_byte_seconds, n.included_byte_seconds, n.limit_byte_seconds,
+    (n.mail_intent_id IS NOT NULL)::boolean AS mailed
+FROM managed_postgres_history_limit_notices n
+WHERE n.subject_id = $1::uuid AND n.period_start = $2::timestamptz
+`
+
+type ManagedPostgresHistoryLimitNoticeParams struct {
+	SubjectID   pgtype.UUID
+	PeriodStart pgtype.Timestamptz
+}
+
+type ManagedPostgresHistoryLimitNoticeRow struct {
+	ReachedAt           pgtype.Timestamptz
+	UsedByteSeconds     int64
+	IncludedByteSeconds int64
+	LimitByteSeconds    int64
+	Mailed              bool
+}
+
+func (q *Queries) ManagedPostgresHistoryLimitNotice(ctx context.Context, db DBTX, arg ManagedPostgresHistoryLimitNoticeParams) (ManagedPostgresHistoryLimitNoticeRow, error) {
+	row := db.QueryRow(ctx, managedPostgresHistoryLimitNotice, arg.SubjectID, arg.PeriodStart)
+	var i ManagedPostgresHistoryLimitNoticeRow
+	err := row.Scan(
+		&i.ReachedAt,
+		&i.UsedByteSeconds,
+		&i.IncludedByteSeconds,
+		&i.LimitByteSeconds,
 		&i.Mailed,
 	)
 	return i, err
@@ -337,6 +389,40 @@ func (q *Queries) RecordManagedPostgresEgressHoldNotice(ctx context.Context, db 
 		arg.AllowanceBytes,
 		arg.CeilingBytes,
 		arg.OverageBilled,
+	)
+	var recorded bool
+	err := row.Scan(&recorded)
+	return recorded, err
+}
+
+const recordManagedPostgresHistoryLimitNotice = `-- name: RecordManagedPostgresHistoryLimitNotice :one
+INSERT INTO managed_postgres_history_limit_notices (subject_id, period_start, reached_at,
+    used_byte_seconds, included_byte_seconds, limit_byte_seconds)
+VALUES ($1::uuid, $2::timestamptz, $3::timestamptz,
+    $4::bigint, $5::bigint, $6::bigint)
+ON CONFLICT (subject_id, period_start) DO NOTHING
+RETURNING true AS recorded
+`
+
+type RecordManagedPostgresHistoryLimitNoticeParams struct {
+	SubjectID           pgtype.UUID
+	PeriodStart         pgtype.Timestamptz
+	ReachedAt           pgtype.Timestamptz
+	UsedByteSeconds     int64
+	IncludedByteSeconds int64
+	LimitByteSeconds    int64
+}
+
+// ADR-20261123062111 D2: the first sweep in a month to shorten one of the
+// subject's restore windows records it; later sweeps leave it.
+func (q *Queries) RecordManagedPostgresHistoryLimitNotice(ctx context.Context, db DBTX, arg RecordManagedPostgresHistoryLimitNoticeParams) (bool, error) {
+	row := db.QueryRow(ctx, recordManagedPostgresHistoryLimitNotice,
+		arg.SubjectID,
+		arg.PeriodStart,
+		arg.ReachedAt,
+		arg.UsedByteSeconds,
+		arg.IncludedByteSeconds,
+		arg.LimitByteSeconds,
 	)
 	var recorded bool
 	err := row.Scan(&recorded)
