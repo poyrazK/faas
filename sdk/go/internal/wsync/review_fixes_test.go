@@ -31,7 +31,7 @@ func pullApply(t *testing.T, localDir, remoteDir string, puts []string, deletes 
 		ops = append(ops, Op{Kind: OpPut, Path: p, Entry: remote[p]})
 	}
 	var buf bytes.Buffer
-	if err := WriteStream(&buf, rroot, ops, false); err != nil {
+	if err := WriteStream(&buf, rroot, ops, true); err != nil {
 		t.Fatal(err)
 	}
 	return Apply(context.Background(), lroot, ".", &buf, ApplyOptions{StagingDir: StagingPrefix + "t", MaxEntries: len(puts) + len(deletes),
@@ -43,7 +43,8 @@ func TestApplyDeletesOptionLetsAPullTradeNames(t *testing.T) {
 	localDir, remoteDir := t.TempDir(), t.TempDir()
 	writeTree(t, localDir, map[string]string{"a/b": "b"})
 	writeTree(t, remoteDir, map[string]string{"a": "now a file"})
-	b := scan(t, openRoot(t, localDir), nil, nil)["a/b"].Version()
+	eb := scan(t, openRoot(t, localDir), nil, nil)["a/b"]
+	b := eb.Version()
 	res, err := pullApply(t, localDir, remoteDir, []string{"a"}, []Op{{Kind: OpDelete, Path: "a/b", Base: b}},
 		map[string]string{"a": Absent, "a/b": b})
 	if err != nil || !res.Applied || res.Written != 1 || res.Deleted != 1 {
@@ -56,7 +57,8 @@ func TestApplyDeletesOptionLetsAPullTradeNames(t *testing.T) {
 	// And back: the file a becomes the directory a holding a/e.
 	remoteDir = t.TempDir()
 	writeTree(t, remoteDir, map[string]string{"a/e": "e"})
-	a := scan(t, openRoot(t, localDir), nil, nil)["a"].Version()
+	ea := scan(t, openRoot(t, localDir), nil, nil)["a"]
+	a := ea.Version()
 	res, err = pullApply(t, localDir, remoteDir, []string{"a/e"}, []Op{{Kind: OpDelete, Path: "a", Base: a}},
 		map[string]string{"a/e": Absent, "a": a})
 	if err != nil || !res.Applied || res.Written != 1 || res.Deleted != 1 {
@@ -71,7 +73,8 @@ func TestApplyDeletesOptionChecksBases(t *testing.T) {
 	localDir, remoteDir := t.TempDir(), t.TempDir()
 	writeTree(t, localDir, map[string]string{"gone": "edited locally"})
 	writeTree(t, remoteDir, map[string]string{"new": "n"})
-	res, err := pullApply(t, localDir, remoteDir, []string{"new"}, []Op{{Kind: OpDelete, Path: "gone", Base: e("gone", strings.Repeat("a", 64)).Version()}},
+	stale := e("gone", strings.Repeat("a", 64))
+	res, err := pullApply(t, localDir, remoteDir, []string{"new"}, []Op{{Kind: OpDelete, Path: "gone", Base: stale.Version()}},
 		map[string]string{"new": Absent})
 	if err != nil || res.Applied || len(res.Conflicts) != 1 || res.Conflicts[0].Path != "gone" {
 		t.Fatalf("stale delete = %+v, %v", res, err)

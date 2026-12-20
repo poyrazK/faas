@@ -413,12 +413,12 @@ func TestSandboxSyncChunkStoreState(t *testing.T) {
 }
 
 // TestChunkLeases: the chunk store is shared by every sync of the
-// workspace, so an apply frees a chunk only once no other sync that put it,
-// or was told the store had it, still has to apply.
+// workspace, so an apply frees a chunk only once no other sync that put it
+// still has to apply.
 func TestChunkLeases(t *testing.T) {
 	var l chunkLeases
 	l.add("x") // sync A puts x
-	l.add("x") // sync B is told the store has x
+	l.add("x") // sync B puts x too (found already stored)
 	l.add("y") // only A
 	if free := l.release([]string{"x", "x", "y"}); len(free) != 1 || free[0] != "y" {
 		t.Fatalf("A's apply frees %v, want [y]", free)

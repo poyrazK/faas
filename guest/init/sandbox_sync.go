@@ -154,7 +154,9 @@ func (s *sandboxServer) fileApply(ctx context.Context, req sandboxproto.Request,
 	}
 	if res.Applied {
 		// Only chunks no other sync still expects: one that uploaded the
-		// same chunk, or was told the store had it, applies later.
+		// same chunk applies later. One that was only told the store had a
+		// chunk may lose it here; its apply then fails with missing_chunks
+		// and its client sends the chunk again.
 		store.Remove(s.chunkLeases.release(used))
 	}
 	return res, nil
@@ -165,10 +167,12 @@ func (s *sandboxServer) fileApply(ctx context.Context, req sandboxproto.Request,
 // it again).
 const sandboxChunkLeaseEntries = 100_000
 
-// chunkLeases counts, per stored chunk, the syncs that put it or were told
-// the store holds it and have not applied yet. The store is shared by every
-// sync of the workspace, so an apply removes a chunk only when its count
-// drops to zero; a sync that never applies leaves its chunks to Prune.
+// chunkLeases counts, per stored chunk, the chunks_put calls that sent it
+// (stored, or found already stored) whose sync has not applied yet. The
+// store is shared by every sync of the workspace, so an apply removes a
+// chunk only when its count drops to zero; a sync that never applies leaves
+// its chunks to Prune. chunks_missing takes no lease: a client asks again
+// on every retry, which would keep chunks until Prune.
 type chunkLeases struct {
 	mu sync.Mutex
 	n  map[string]int
@@ -272,12 +276,10 @@ func (s *sandboxServer) chunksMissing(req sandboxproto.Request, call *sandboxpro
 		if !wsync.ValidHash(h) {
 			return nil, sandboxError(sandboxproto.CodeInvalidRequest, "%q is not a chunk hash", h)
 		}
-		if store.Has(h) {
-			s.chunkLeases.add(h) // this sync's apply will use it
-			continue
-		}
-		if _, ok := source(h); !ok {
-			out.Missing = append(out.Missing, h)
+		if !store.Has(h) {
+			if _, ok := source(h); !ok {
+				out.Missing = append(out.Missing, h)
+			}
 		}
 	}
 	return out, nil
