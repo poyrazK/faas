@@ -84,10 +84,7 @@ var routeActions = map[string]authz.OrgAction{
 	"PUT /v1/projects/{slug}/registry-credentials":    authz.OrgActionManageProjectSecrets,
 	"DELETE /v1/projects/{slug}/registry-credentials": authz.OrgActionManageProjectSecrets,
 	"POST /v1/projects":                               authz.OrgActionDeployProject,
-	// Adding an existing app changes what the project is made of, as
-	// adding an environment does (ADR-20261219113705).
-	"POST /v1/projects/{slug}/apps": authz.OrgActionConfigureProject,
-	"POST /v1/projects/scan":        authz.OrgActionDeployProject,
+	"POST /v1/projects/scan":                          authz.OrgActionDeployProject,
 	// Compose local images staged for a project apply (ADR-20261130140000).
 	"POST /v1/projects/_image-uploads":   authz.OrgActionDeployProject,
 	"GET /v1/projects/_image-uploads":    authz.OrgActionDeployProject,
