@@ -185,6 +185,16 @@ cat /workspace/blob >/dev/null`
 			t.Logf("frozen %s: squeeze target %d reached %d MiB | anon %d zswap %d zswapped %d file %d MB | swap.current %s bytes | host pswpout since start %d pages",
 				id, rep.Squeeze.TargetMiB, rep.Squeeze.ReachedMiB, stat["anon"]>>20, stat["zswap"]>>20, stat["zswapped"]>>20, stat["file"]>>20,
 				strings.TrimSpace(string(swap)), hostSwapOuts()-swapOutsAtStart)
+			cur, _ := os.ReadFile(scope + "/memory.current")
+			zcur, _ := os.ReadFile(scope + "/memory.zswap.current")
+			var parts []string
+			for k, v := range stat {
+				if v>>20 > 0 {
+					parts = append(parts, fmt.Sprintf("%s=%d", k, v>>20))
+				}
+			}
+			slices.Sort(parts)
+			t.Logf("frozen %s: memory.current %s zswap.current %s | stat MB: %s", id, strings.TrimSpace(string(cur)), strings.TrimSpace(string(zcur)), strings.Join(parts, " "))
 		}
 		r.freezeMS = time.Since(started).Milliseconds()
 		if mode == modeLater {
