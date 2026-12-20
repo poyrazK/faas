@@ -652,10 +652,14 @@ func awaitSandboxListener(ctx context.Context, dialer SandboxDialer, instance st
 		select {
 		case <-waitCtx.Done():
 			return fmt.Errorf("fcvm: sandbox %s never listened: %w", instance, err)
-		case <-time.After(executionDialStep):
+		case <-time.After(sandboxListenStep):
 		}
 	}
 }
+
+// sandboxListenStep is how long awaitSandboxListener waits between dials. A
+// variable so the boot bench can compare steps.
+var sandboxListenStep = executionDialStep
 
 // networkless reports whether a wake boots without a tenant network: every
 // execution-only VM except a sandbox session in registries or web mode.
