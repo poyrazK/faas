@@ -14143,12 +14143,17 @@ const (
 	AgentContextDescriptionMaxBytes = 280
 	AgentContextBuildsListMax       = 50
 	AgentContextBuildRetentionDays  = 30
-	AgentContextResolveLeaseSeconds = 120
+	AgentContextResolveLeaseSeconds = 300
 	AgentContextBuildExpireMinutes  = 60
 	AgentContextLockfilesMax        = 8
 	AgentContextDeliveriesMax       = 16
 	AgentContextCommandMaxBytes     = 1024
 	AgentContextBuildPollSeconds    = 2
+	// A version's images (rollout step 3): builderd holds a build lease it
+	// renews while working, and a version whose builds keep dying fails
+	// after AgentContextImageBuildAttempts.
+	AgentContextImageLeaseSeconds  = 300
+	AgentContextImageBuildAttempts = 3
 
 	// Hosted pull queue tools (ADR-20261214193800). Bound parked claims,
 	// replay storage and the escaped JSON carried by one RAP result.

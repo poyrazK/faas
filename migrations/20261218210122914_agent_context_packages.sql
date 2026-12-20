@@ -323,12 +323,30 @@ CREATE TABLE IF NOT EXISTS agent_context_versions (
     src_bytes    bigint NOT NULL DEFAULT 0 CHECK (src_bytes >= 0),
     deps_bytes   bigint NOT NULL DEFAULT 0 CHECK (deps_bytes >= 0),
     error_code   text NOT NULL DEFAULT '',
+    build_owner  text NOT NULL DEFAULT '',
+    build_lease_until timestamptz,
+    build_attempts integer NOT NULL DEFAULT 0 CHECK (build_attempts >= 0),
     created_at   timestamptz NOT NULL DEFAULT now(),
     ready_at     timestamptz,
     CONSTRAINT agent_context_versions_number_key UNIQUE (context_id, version),
     CONSTRAINT agent_context_versions_digest_key UNIQUE (context_id, digest),
     CHECK ((status = 'ready') = (ready_at IS NOT NULL)),
     CHECK ((status = 'failed') = (error_code <> ''))
+);
+
+CREATE INDEX IF NOT EXISTS agent_context_versions_building_idx ON agent_context_versions (created_at) WHERE status = 'building';
+
+-- ADR-20261027090019 §2 step 3: images builderd built, per account, keyed by
+-- what made them (an archive and path for source; base, command and lockfile
+-- digests for dependencies), so a later version reuses them.
+CREATE TABLE IF NOT EXISTS agent_context_images (
+    account_id  uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    kind        text NOT NULL CHECK (kind IN ('src', 'deps')),
+    key         text NOT NULL CHECK (key ~ '^[0-9a-f]{64}$'),
+    storage_key text NOT NULL CHECK (storage_key <> ''),
+    bytes       bigint NOT NULL CHECK (bytes > 0),
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, kind, key)
 );
 
 CREATE TABLE IF NOT EXISTS agent_context_builds (
@@ -354,7 +372,8 @@ CREATE INDEX IF NOT EXISTS agent_context_builds_context_idx ON agent_context_bui
 CREATE INDEX IF NOT EXISTS agent_context_builds_queue_idx ON agent_context_builds (requested_at) WHERE state IN ('pending', 'resolving');
 CREATE INDEX IF NOT EXISTS agent_context_builds_sweep_idx ON agent_context_builds (finished_at) WHERE finished_at IS NOT NULL;
 COMMENT ON TABLE agent_contexts IS 'ADR-20261027090019 §1 declared agent contexts (sources, permissions, refresh); apid only.';
-COMMENT ON TABLE agent_context_versions IS 'ADR-20261027090019 §2 immutable context versions keyed by digest; agentd only.';
+COMMENT ON TABLE agent_context_versions IS 'ADR-20261027090019 §2 immutable context versions keyed by digest; agentd inserts, builderd builds their images.';
+COMMENT ON TABLE agent_context_images IS 'ADR-20261027090019 §2 context images builderd published, reused by key; builderd only.';
 COMMENT ON TABLE agent_context_builds IS 'ADR-20261027090019 §2 build requests: apid inserts, agentd claims and resolves.';
 
 COMMENT ON TABLE agent_context_turns IS 'ADR-20261218233807 §5 one model call of a context run: sizes, token shares and keyed digests, never text; outboundd only.';
@@ -364,6 +383,7 @@ COMMENT ON TABLE agent_context_digest_keys IS 'ADR-20261218233807 §5 per-accoun
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
 DROP TABLE IF EXISTS agent_context_builds;
+DROP TABLE IF EXISTS agent_context_images;
 DROP TABLE IF EXISTS agent_context_versions;
 DROP TABLE IF EXISTS agent_contexts;
 DROP TABLE IF EXISTS agent_context_canaries;

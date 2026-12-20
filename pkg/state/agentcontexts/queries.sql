@@ -546,3 +546,47 @@ WHERE state IN ('pending', 'resolving') AND requested_at < @before::timestamptz;
 
 -- name: SweepBuilds :execrows
 DELETE FROM agent_context_builds WHERE finished_at < @before::timestamptz;
+
+-- ADR-20261027090019 §2 step 3: builderd builds a version's images.
+
+-- name: ClaimImageBuild :one
+-- builderd claims the oldest building version of a live context, or one
+-- whose build lease lapsed, at most AgentContextImageBuildAttempts times.
+UPDATE agent_context_versions v SET build_owner = @owner, build_attempts = v.build_attempts + 1,
+  build_lease_until = now() + make_interval(secs => @lease_seconds::int)
+WHERE v.id = (
+  SELECT q.id FROM agent_context_versions q JOIN agent_contexts c ON c.id = q.context_id
+  WHERE q.status = 'building' AND c.deleted_at IS NULL
+    AND (q.build_lease_until IS NULL OR q.build_lease_until < now())
+    AND q.build_attempts < @max_attempts::int
+  ORDER BY q.created_at
+  FOR UPDATE OF q SKIP LOCKED
+  LIMIT 1)
+RETURNING v.*;
+
+-- name: ExtendImageBuild :execrows
+UPDATE agent_context_versions SET build_lease_until = now() + make_interval(secs => @lease_seconds::int)
+WHERE id = @id AND build_owner = @owner AND status = 'building';
+
+-- name: FinishImageBuild :execrows
+UPDATE agent_context_versions SET status = 'ready', src_image_key = @src_image_key, deps_image_key = @deps_image_key,
+  src_bytes = @src_bytes, deps_bytes = @deps_bytes, ready_at = now(), build_lease_until = NULL
+WHERE id = @id AND build_owner = @owner AND status = 'building';
+
+-- name: FailImageBuild :execrows
+UPDATE agent_context_versions SET status = 'failed', error_code = @error_code, build_lease_until = NULL
+WHERE id = @id AND build_owner = @owner AND status = 'building';
+
+-- name: FailExhaustedImageBuilds :execrows
+-- A version whose builds kept dying (the lease lapsed every time) fails.
+UPDATE agent_context_versions SET status = 'failed', error_code = 'agent_context_build_interrupted', build_lease_until = NULL
+WHERE status = 'building' AND build_attempts >= @max_attempts::int
+  AND (build_lease_until IS NULL OR build_lease_until < now());
+
+-- name: ContextImage :one
+SELECT * FROM agent_context_images WHERE account_id = @account_id AND kind = @kind AND key = @key;
+
+-- name: InsertContextImage :exec
+INSERT INTO agent_context_images (account_id, kind, key, storage_key, bytes)
+VALUES (@account_id, @kind, @key, @storage_key, @bytes)
+ON CONFLICT (account_id, kind, key) DO NOTHING;

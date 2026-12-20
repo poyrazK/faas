@@ -241,6 +241,7 @@ type BuildClaim struct {
 	BuildID   string
 	ContextID string
 	AccountID string
+	Plan      api.Plan
 	Name      string
 	Sources   []api.AgentContextSource
 }
@@ -262,8 +263,12 @@ func (s *Store) ClaimBuild(ctx context.Context, owner string) (BuildClaim, bool,
 	if err != nil {
 		return BuildClaim{}, false, err
 	}
+	plan, err := s.q.AccountPlan(ctx, s.pool, b.AccountID)
+	if err != nil {
+		return BuildClaim{}, false, fmt.Errorf("claimed context account: %w", err)
+	}
 	return BuildClaim{BuildID: idString(b.ID), ContextID: idString(b.ContextID), AccountID: idString(b.AccountID),
-		Name: row.Name, Sources: decl.Sources}, true, nil
+		Plan: api.Plan(plan), Name: row.Name, Sources: decl.Sources}, true, nil
 }
 
 // Installation is the account's named GitHub installation, or its most

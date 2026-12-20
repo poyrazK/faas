@@ -39315,6 +39315,31 @@ COMMENT ON TABLE public.agent_context_evaluations IS 'ADR-20261218233807 §7.1 r
 
 
 --
+-- Name: agent_context_images; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_images (
+    account_id uuid NOT NULL,
+    kind text NOT NULL,
+    key text NOT NULL,
+    storage_key text NOT NULL,
+    bytes bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_images_bytes_check CHECK ((bytes > 0)),
+    CONSTRAINT agent_context_images_key_check CHECK ((key ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_context_images_kind_check CHECK ((kind = ANY (ARRAY['src'::text, 'deps'::text]))),
+    CONSTRAINT agent_context_images_storage_key_check CHECK ((storage_key <> ''::text))
+);
+
+
+--
+-- Name: TABLE agent_context_images; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_images IS 'ADR-20261027090019 §2 context images builderd published, reused by key; builderd only.';
+
+
+--
 -- Name: agent_context_needs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -39616,9 +39641,13 @@ CREATE TABLE public.agent_context_versions (
     src_bytes bigint DEFAULT 0 NOT NULL,
     deps_bytes bigint DEFAULT 0 NOT NULL,
     error_code text DEFAULT ''::text NOT NULL,
+    build_owner text DEFAULT ''::text NOT NULL,
+    build_lease_until timestamp with time zone,
+    build_attempts integer DEFAULT 0 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ready_at timestamp with time zone,
     CONSTRAINT agent_context_versions_base_image_check CHECK ((base_image <> ''::text)),
+    CONSTRAINT agent_context_versions_build_attempts_check CHECK ((build_attempts >= 0)),
     CONSTRAINT agent_context_versions_check CHECK (((status = 'ready'::text) = (ready_at IS NOT NULL))),
     CONSTRAINT agent_context_versions_check1 CHECK (((status = 'failed'::text) = (error_code <> ''::text))),
     CONSTRAINT agent_context_versions_deps_bytes_check CHECK ((deps_bytes >= 0)),
@@ -39634,7 +39663,7 @@ CREATE TABLE public.agent_context_versions (
 -- Name: TABLE agent_context_versions; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON TABLE public.agent_context_versions IS 'ADR-20261027090019 §2 immutable context versions keyed by digest; agentd only.';
+COMMENT ON TABLE public.agent_context_versions IS 'ADR-20261027090019 §2 immutable context versions keyed by digest; agentd inserts, builderd builds their images.';
 
 
 --
@@ -80746,6 +80775,14 @@ ALTER TABLE ONLY public.agent_context_evaluations
 
 
 --
+-- Name: agent_context_images agent_context_images_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_images
+    ADD CONSTRAINT agent_context_images_pkey PRIMARY KEY (account_id, kind, key);
+
+
+--
 -- Name: agent_context_needs agent_context_needs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99111,6 +99148,13 @@ CREATE INDEX agent_context_runs_sweep_idx ON public.agent_context_runs USING btr
 --
 
 CREATE INDEX agent_context_version_files_blob_idx ON public.agent_context_version_files USING btree (account_id, sha256);
+
+
+--
+-- Name: agent_context_versions_building_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_versions_building_idx ON public.agent_context_versions USING btree (created_at) WHERE (status = 'building'::text);
 
 
 --
@@ -123718,6 +123762,14 @@ ALTER TABLE ONLY public.agent_context_evaluations
 
 ALTER TABLE ONLY public.agent_context_evaluations
     ADD CONSTRAINT agent_context_evaluations_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_images agent_context_images_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_images
+    ADD CONSTRAINT agent_context_images_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

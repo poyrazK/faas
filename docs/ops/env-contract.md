@@ -160,6 +160,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_BROKER_EGRESS_MBIT` | schedd | `default` |  |  | `` |  |
 | `FAAS_BUILDERD_CONFIG` | builderd, shared | `unit` |  |  | `` |  |
 | `FAAS_BUILDERD_ROLE` | builderd, shared | `dropin` |  |  | `` |  |
+| `FAAS_BUILDER_AGENT_CONTEXTS` | builderd | `default` |  |  | `` | ADR-20261027090019 §2 agent contexts: 1 builds the source and dependency images of context versions agentd recorded, after the app and Run environment queues and in the same builder slots (deps commands run in a builder microVM; the host assembles ext4 with mkfs.ext4 -d); reads archives from and publishes images to the artifact store (FAAS_STORAGE_*); unset leaves versions building until another builderd claims them |
 | `FAAS_BUILDER_BASE_PATH` | imaged, shared | `default` |  |  | `` |  |
 | `FAAS_BUILDER_BASE_REF` | imaged | `dropin` |  |  | `` |  |
 | `FAAS_BUILDER_COMPOSE_BUILD_OPTIONS` | builderd | `default` |  |  | `` | optional boolean switch (ADR-20261208130000): 1 sends the Compose build.cache_from, network, extra_hosts, shm_size, ulimits and labels to the builder guest; off by default so an older builder image (which would refuse to acknowledge them) keeps building with them ignored; with it off, a build that declares build.additional_contexts (ADR-20261209090000) fails with a message instead; turn on once the runtime release has reached every builder image |

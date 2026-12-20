@@ -550,6 +550,16 @@ type AgentContextEvaluationItem struct {
 	CandidateCostMillicents int64
 }
 
+// ADR-20261027090019 §2 context images builderd published, reused by key; builderd only.
+type AgentContextImage struct {
+	AccountID  pgtype.UUID
+	Kind       string
+	Key        string
+	StorageKey string
+	Bytes      int64
+	CreatedAt  pgtype.Timestamptz
+}
+
 // ADR-20261218233807 §6 needs agents record and owners answer into draft versions; apid only.
 type AgentContextNeed struct {
 	ID            pgtype.UUID
@@ -680,23 +690,26 @@ type AgentContextTurn struct {
 	Segments          []byte
 }
 
-// ADR-20261027090019 §2 immutable context versions keyed by digest; agentd only.
+// ADR-20261027090019 §2 immutable context versions keyed by digest; agentd inserts, builderd builds their images.
 type AgentContextVersion struct {
-	ID           pgtype.UUID
-	ContextID    pgtype.UUID
-	AccountID    pgtype.UUID
-	Version      int32
-	Digest       string
-	BaseImage    string
-	Revisions    []byte
-	Status       string
-	SrcImageKey  string
-	DepsImageKey string
-	SrcBytes     int64
-	DepsBytes    int64
-	ErrorCode    string
-	CreatedAt    pgtype.Timestamptz
-	ReadyAt      pgtype.Timestamptz
+	ID              pgtype.UUID
+	ContextID       pgtype.UUID
+	AccountID       pgtype.UUID
+	Version         int32
+	Digest          string
+	BaseImage       string
+	Revisions       []byte
+	Status          string
+	SrcImageKey     string
+	DepsImageKey    string
+	SrcBytes        int64
+	DepsBytes       int64
+	ErrorCode       string
+	BuildOwner      string
+	BuildLeaseUntil pgtype.Timestamptz
+	BuildAttempts   int32
+	CreatedAt       pgtype.Timestamptz
+	ReadyAt         pgtype.Timestamptz
 }
 
 type AgentContextVersionFile struct {

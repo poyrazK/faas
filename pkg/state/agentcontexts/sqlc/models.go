@@ -120,6 +120,15 @@ type AgentContextEvaluationItem struct {
 	CandidateCostMillicents int64
 }
 
+type AgentContextImage struct {
+	AccountID  pgtype.UUID
+	Kind       string
+	Key        string
+	StorageKey string
+	Bytes      int64
+	CreatedAt  pgtype.Timestamptz
+}
+
 type AgentContextNeed struct {
 	ID            pgtype.UUID
 	AccountID     pgtype.UUID
@@ -247,21 +256,24 @@ type AgentContextTurn struct {
 }
 
 type AgentContextVersion struct {
-	ID           pgtype.UUID
-	ContextID    pgtype.UUID
-	AccountID    pgtype.UUID
-	Version      int32
-	Digest       string
-	BaseImage    string
-	Revisions    []byte
-	Status       string
-	SrcImageKey  string
-	DepsImageKey string
-	SrcBytes     int64
-	DepsBytes    int64
-	ErrorCode    string
-	CreatedAt    pgtype.Timestamptz
-	ReadyAt      pgtype.Timestamptz
+	ID              pgtype.UUID
+	ContextID       pgtype.UUID
+	AccountID       pgtype.UUID
+	Version         int32
+	Digest          string
+	BaseImage       string
+	Revisions       []byte
+	Status          string
+	SrcImageKey     string
+	DepsImageKey    string
+	SrcBytes        int64
+	DepsBytes       int64
+	ErrorCode       string
+	BuildOwner      string
+	BuildLeaseUntil pgtype.Timestamptz
+	BuildAttempts   int32
+	CreatedAt       pgtype.Timestamptz
+	ReadyAt         pgtype.Timestamptz
 }
 
 type AgentContextVersionFile struct {

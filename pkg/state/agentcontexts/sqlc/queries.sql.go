@@ -254,6 +254,80 @@ func (q *Queries) ClaimBuild(ctx context.Context, db DBTX, arg ClaimBuildParams)
 	return i, err
 }
 
+const claimImageBuild = `-- name: ClaimImageBuild :one
+
+UPDATE agent_context_versions v SET build_owner = $1, build_attempts = v.build_attempts + 1,
+  build_lease_until = now() + make_interval(secs => $2::int)
+WHERE v.id = (
+  SELECT q.id FROM agent_context_versions q JOIN agent_contexts c ON c.id = q.context_id
+  WHERE q.status = 'building' AND c.deleted_at IS NULL
+    AND (q.build_lease_until IS NULL OR q.build_lease_until < now())
+    AND q.build_attempts < $3::int
+  ORDER BY q.created_at
+  FOR UPDATE OF q SKIP LOCKED
+  LIMIT 1)
+RETURNING v.id, v.context_id, v.account_id, v.version, v.digest, v.base_image, v.revisions, v.status, v.src_image_key, v.deps_image_key, v.src_bytes, v.deps_bytes, v.error_code, v.build_owner, v.build_lease_until, v.build_attempts, v.created_at, v.ready_at
+`
+
+type ClaimImageBuildParams struct {
+	Owner        string
+	LeaseSeconds int32
+	MaxAttempts  int32
+}
+
+// ADR-20261027090019 §2 step 3: builderd builds a version's images.
+// builderd claims the oldest building version of a live context, or one
+// whose build lease lapsed, at most AgentContextImageBuildAttempts times.
+func (q *Queries) ClaimImageBuild(ctx context.Context, db DBTX, arg ClaimImageBuildParams) (AgentContextVersion, error) {
+	row := db.QueryRow(ctx, claimImageBuild, arg.Owner, arg.LeaseSeconds, arg.MaxAttempts)
+	var i AgentContextVersion
+	err := row.Scan(
+		&i.ID,
+		&i.ContextID,
+		&i.AccountID,
+		&i.Version,
+		&i.Digest,
+		&i.BaseImage,
+		&i.Revisions,
+		&i.Status,
+		&i.SrcImageKey,
+		&i.DepsImageKey,
+		&i.SrcBytes,
+		&i.DepsBytes,
+		&i.ErrorCode,
+		&i.BuildOwner,
+		&i.BuildLeaseUntil,
+		&i.BuildAttempts,
+		&i.CreatedAt,
+		&i.ReadyAt,
+	)
+	return i, err
+}
+
+const contextImage = `-- name: ContextImage :one
+SELECT account_id, kind, key, storage_key, bytes, created_at FROM agent_context_images WHERE account_id = $1 AND kind = $2 AND key = $3
+`
+
+type ContextImageParams struct {
+	AccountID pgtype.UUID
+	Kind      string
+	Key       string
+}
+
+func (q *Queries) ContextImage(ctx context.Context, db DBTX, arg ContextImageParams) (AgentContextImage, error) {
+	row := db.QueryRow(ctx, contextImage, arg.AccountID, arg.Kind, arg.Key)
+	var i AgentContextImage
+	err := row.Scan(
+		&i.AccountID,
+		&i.Kind,
+		&i.Key,
+		&i.StorageKey,
+		&i.Bytes,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const contextInstallation = `-- name: ContextInstallation :one
 SELECT installation_id FROM github_installations
 WHERE account_id = $1
@@ -275,7 +349,7 @@ func (q *Queries) ContextInstallation(ctx context.Context, db DBTX, arg ContextI
 }
 
 const contextVersionByDigest = `-- name: ContextVersionByDigest :one
-SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 AND digest = $2
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 AND digest = $2
 `
 
 type ContextVersionByDigestParams struct {
@@ -300,6 +374,9 @@ func (q *Queries) ContextVersionByDigest(ctx context.Context, db DBTX, arg Conte
 		&i.SrcBytes,
 		&i.DepsBytes,
 		&i.ErrorCode,
+		&i.BuildOwner,
+		&i.BuildLeaseUntil,
+		&i.BuildAttempts,
 		&i.CreatedAt,
 		&i.ReadyAt,
 	)
@@ -307,7 +384,7 @@ func (q *Queries) ContextVersionByDigest(ctx context.Context, db DBTX, arg Conte
 }
 
 const contextVersionByID = `-- name: ContextVersionByID :one
-SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, created_at, ready_at FROM agent_context_versions WHERE id = $1
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE id = $1
 `
 
 func (q *Queries) ContextVersionByID(ctx context.Context, db DBTX, id pgtype.UUID) (AgentContextVersion, error) {
@@ -327,6 +404,9 @@ func (q *Queries) ContextVersionByID(ctx context.Context, db DBTX, id pgtype.UUI
 		&i.SrcBytes,
 		&i.DepsBytes,
 		&i.ErrorCode,
+		&i.BuildOwner,
+		&i.BuildLeaseUntil,
+		&i.BuildAttempts,
 		&i.CreatedAt,
 		&i.ReadyAt,
 	)
@@ -706,6 +786,25 @@ func (q *Queries) ExpireBuilds(ctx context.Context, db DBTX, before pgtype.Times
 	return result.RowsAffected(), nil
 }
 
+const extendImageBuild = `-- name: ExtendImageBuild :execrows
+UPDATE agent_context_versions SET build_lease_until = now() + make_interval(secs => $1::int)
+WHERE id = $2 AND build_owner = $3 AND status = 'building'
+`
+
+type ExtendImageBuildParams struct {
+	LeaseSeconds int32
+	ID           pgtype.UUID
+	Owner        string
+}
+
+func (q *Queries) ExtendImageBuild(ctx context.Context, db DBTX, arg ExtendImageBuildParams) (int64, error) {
+	result, err := db.Exec(ctx, extendImageBuild, arg.LeaseSeconds, arg.ID, arg.Owner)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const failBuild = `-- name: FailBuild :execrows
 UPDATE agent_context_builds SET state = 'failed', error_code = $1, error = $2, lease_until = NULL, finished_at = now()
 WHERE id = $3 AND owner = $4 AND state = 'resolving'
@@ -725,6 +824,40 @@ func (q *Queries) FailBuild(ctx context.Context, db DBTX, arg FailBuildParams) (
 		arg.ID,
 		arg.Owner,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const failExhaustedImageBuilds = `-- name: FailExhaustedImageBuilds :execrows
+UPDATE agent_context_versions SET status = 'failed', error_code = 'agent_context_build_interrupted', build_lease_until = NULL
+WHERE status = 'building' AND build_attempts >= $1::int
+  AND (build_lease_until IS NULL OR build_lease_until < now())
+`
+
+// A version whose builds kept dying (the lease lapsed every time) fails.
+func (q *Queries) FailExhaustedImageBuilds(ctx context.Context, db DBTX, maxAttempts int32) (int64, error) {
+	result, err := db.Exec(ctx, failExhaustedImageBuilds, maxAttempts)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const failImageBuild = `-- name: FailImageBuild :execrows
+UPDATE agent_context_versions SET status = 'failed', error_code = $1, build_lease_until = NULL
+WHERE id = $2 AND build_owner = $3 AND status = 'building'
+`
+
+type FailImageBuildParams struct {
+	ErrorCode string
+	ID        pgtype.UUID
+	Owner     string
+}
+
+func (q *Queries) FailImageBuild(ctx context.Context, db DBTX, arg FailImageBuildParams) (int64, error) {
+	result, err := db.Exec(ctx, failImageBuild, arg.ErrorCode, arg.ID, arg.Owner)
 	if err != nil {
 		return 0, err
 	}
@@ -753,6 +886,36 @@ func (q *Queries) FinishDraft(ctx context.Context, db DBTX, arg FinishDraftParam
 		arg.ID,
 	)
 	return err
+}
+
+const finishImageBuild = `-- name: FinishImageBuild :execrows
+UPDATE agent_context_versions SET status = 'ready', src_image_key = $1, deps_image_key = $2,
+  src_bytes = $3, deps_bytes = $4, ready_at = now(), build_lease_until = NULL
+WHERE id = $5 AND build_owner = $6 AND status = 'building'
+`
+
+type FinishImageBuildParams struct {
+	SrcImageKey  string
+	DepsImageKey string
+	SrcBytes     int64
+	DepsBytes    int64
+	ID           pgtype.UUID
+	Owner        string
+}
+
+func (q *Queries) FinishImageBuild(ctx context.Context, db DBTX, arg FinishImageBuildParams) (int64, error) {
+	result, err := db.Exec(ctx, finishImageBuild,
+		arg.SrcImageKey,
+		arg.DepsImageKey,
+		arg.SrcBytes,
+		arg.DepsBytes,
+		arg.ID,
+		arg.Owner,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getBlob = `-- name: GetBlob :one
@@ -1192,11 +1355,36 @@ func (q *Queries) InsertContext(ctx context.Context, db DBTX, arg InsertContextP
 	return i, err
 }
 
+const insertContextImage = `-- name: InsertContextImage :exec
+INSERT INTO agent_context_images (account_id, kind, key, storage_key, bytes)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (account_id, kind, key) DO NOTHING
+`
+
+type InsertContextImageParams struct {
+	AccountID  pgtype.UUID
+	Kind       string
+	Key        string
+	StorageKey string
+	Bytes      int64
+}
+
+func (q *Queries) InsertContextImage(ctx context.Context, db DBTX, arg InsertContextImageParams) error {
+	_, err := db.Exec(ctx, insertContextImage,
+		arg.AccountID,
+		arg.Kind,
+		arg.Key,
+		arg.StorageKey,
+		arg.Bytes,
+	)
+	return err
+}
+
 const insertContextVersion = `-- name: InsertContextVersion :one
 INSERT INTO agent_context_versions (context_id, account_id, version, digest, base_image, revisions)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (context_id, digest) DO NOTHING
-RETURNING id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, created_at, ready_at
+RETURNING id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at
 `
 
 type InsertContextVersionParams struct {
@@ -1232,6 +1420,9 @@ func (q *Queries) InsertContextVersion(ctx context.Context, db DBTX, arg InsertC
 		&i.SrcBytes,
 		&i.DepsBytes,
 		&i.ErrorCode,
+		&i.BuildOwner,
+		&i.BuildLeaseUntil,
+		&i.BuildAttempts,
 		&i.CreatedAt,
 		&i.ReadyAt,
 	)
@@ -1613,7 +1804,7 @@ func (q *Queries) LatestCanary(ctx context.Context, db DBTX, packageID pgtype.UU
 }
 
 const latestContextVersion = `-- name: LatestContextVersion :one
-SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 ORDER BY version DESC LIMIT 1
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 ORDER BY version DESC LIMIT 1
 `
 
 func (q *Queries) LatestContextVersion(ctx context.Context, db DBTX, contextID pgtype.UUID) (AgentContextVersion, error) {
@@ -1633,6 +1824,9 @@ func (q *Queries) LatestContextVersion(ctx context.Context, db DBTX, contextID p
 		&i.SrcBytes,
 		&i.DepsBytes,
 		&i.ErrorCode,
+		&i.BuildOwner,
+		&i.BuildLeaseUntil,
+		&i.BuildAttempts,
 		&i.CreatedAt,
 		&i.ReadyAt,
 	)
@@ -1754,7 +1948,7 @@ func (q *Queries) ListBuilds(ctx context.Context, db DBTX, arg ListBuildsParams)
 }
 
 const listContextVersions = `-- name: ListContextVersions :many
-SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 ORDER BY version DESC
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 ORDER BY version DESC
 `
 
 func (q *Queries) ListContextVersions(ctx context.Context, db DBTX, contextID pgtype.UUID) ([]AgentContextVersion, error) {
@@ -1780,6 +1974,9 @@ func (q *Queries) ListContextVersions(ctx context.Context, db DBTX, contextID pg
 			&i.SrcBytes,
 			&i.DepsBytes,
 			&i.ErrorCode,
+			&i.BuildOwner,
+			&i.BuildLeaseUntil,
+			&i.BuildAttempts,
 			&i.CreatedAt,
 			&i.ReadyAt,
 		); err != nil {

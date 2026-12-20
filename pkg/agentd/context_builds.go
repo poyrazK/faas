@@ -40,6 +40,9 @@ type BranchResolver interface {
 type ContextBuilds struct {
 	Store  ContextBuildStore
 	GitHub BranchResolver
+	// Archives stores each pinned commit's archive for builderd's image
+	// build (rollout step 3); nil skips it.
+	Archives *ContextArchives
 	// BaseImage is the digest-pinned agent base image versions are built
 	// against; it is part of every version's digest.
 	BaseImage string
@@ -62,6 +65,7 @@ const (
 	codeInstallationMissing = "agent_context_installation_missing"
 	codeRefNotFound         = "agent_context_ref_not_found"
 	codePackageNotFound     = "agent_context_package_not_found"
+	codeArchiveTooLarge     = "agent_context_archive_too_large"
 )
 
 // Run resolves builds until ctx ends, sweeping expired and old builds once a
@@ -100,7 +104,7 @@ func (b *ContextBuilds) Once(ctx context.Context) (bool, error) {
 	if err != nil || !ok {
 		return false, err
 	}
-	rctx, cancel := context.WithTimeout(ctx, (api.AgentContextResolveLeaseSeconds/2)*time.Second)
+	rctx, cancel := context.WithTimeout(ctx, (api.AgentContextResolveLeaseSeconds-60)*time.Second)
 	defer cancel()
 	revisions, err := b.pin(rctx, claim)
 	var re *resolveError
@@ -140,6 +144,11 @@ func (b *ContextBuilds) pin(ctx context.Context, claim agentcontexts.BuildClaim)
 			commit, err := b.commit(ctx, claim.AccountID, inst, s)
 			if err != nil {
 				return nil, err
+			}
+			if b.Archives != nil {
+				if err := b.Archives.ensure(ctx, claim, inst, s, commit); err != nil {
+					return nil, err
+				}
 			}
 			r.Repository, r.Ref, r.Commit, r.Path, r.InstallationID = s.Repository, s.Ref, commit, s.Path, inst
 		case api.AgentContextSourceDeps:

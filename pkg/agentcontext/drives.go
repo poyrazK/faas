@@ -242,3 +242,16 @@ func VersionDigest(revisions []api.AgentContextRevision, baseImage string) strin
 	sum := sha256.Sum256(body)
 	return hex.EncodeToString(sum[:])
 }
+
+// ArchiveKey is where agentd stores a pinned commit's archive for builderd:
+// per account, keyed by repository and commit.
+func ArchiveKey(accountID, repository, commit string) string {
+	sum := sha256.Sum256([]byte(repository + "@" + commit))
+	return "agent-contexts/" + accountID + "/archives/" + hex.EncodeToString(sum[:]) + ".tar.gz"
+}
+
+// ImageStorageKey is where builderd publishes an image of kind (src or
+// deps) under its content key.
+func ImageStorageKey(accountID, kind, key string) string {
+	return "agent-contexts/" + accountID + "/images/" + kind + "/" + key + ".ext4"
+}
