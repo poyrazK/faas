@@ -73,6 +73,13 @@ faas_agent_desktop_type_secret: true
 # with help status (agent_base.yml pin, #8920) staged on the agent-run nodes.
 faas_sandbox_desktop_run_workers: true
 faas_sandbox_desktop_runs: true
+# ADR-20261215080439 amendment 1: agentd runs a run turn's consecutive
+# screen-changing actions as one desktop_steps action and answers a turn that
+# ends with an action with the screen after it
+# (FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS). Renders on only while agentd's run
+# workers are on. outboundd's batch prompt (FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS)
+# stays off until a model A/B shows it helps.
+faas_sandbox_desktop_run_steps: true
 
 # Hosted repair (GitHub repair proposals and promotion repair patches on paid
 # accounts), each in a 360 s Ubuntu repair sandbox (pkg/apid/sandboxes/repair.go).

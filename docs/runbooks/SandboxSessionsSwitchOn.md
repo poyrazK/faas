@@ -296,6 +296,27 @@ Verify on the released account, which needs an Anthropic integration:
 Off: `faas_sandbox_desktop_runs: false` closes the routes at the next
 converge; then `faas_sandbox_desktop_run_workers: false` stops the workers.
 
+### Step grouping
+
+`faas_sandbox_desktop_run_steps: true` (ADR-20261215080439 amendment 1)
+renders `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS=1` in `50-faas-agentd.conf`,
+and only while `FAAS_AGENTD_SANDBOX_DESKTOP_RUNS` is on. agentd then runs a
+turn's consecutive clicks, typing and keys as one `desktop_steps` action and
+answers a turn that ends with an action with the screen after it. It needs a
+release with #9034 (runs ask vmmd for their screenshots), so check after the
+converge that:
+
+- agentd's drop-in has the switch on and agentd restarted active.
+- A run whose model types and presses keys in one turn shows one
+  `desktop_steps` action for them (`GET /v1/sandboxes/{id}/actions`) and every
+  block's tool result in the run's step; a turn ending in a click has an image
+  on its last block.
+
+Off: `faas_sandbox_desktop_run_steps: false`; runs go back to one action per
+block at the next converge. outboundd's batch prompt
+(`FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS`) stays off until a model A/B
+shows it helps.
+
 ## 8. Brokered credentials
 
 `faas_sandbox_credentials` in `group_vars/control_plane/sandbox_sessions.yml`
