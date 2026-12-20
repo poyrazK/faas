@@ -8,6 +8,7 @@ import (
 	"time"
 
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialdelivery"
 	"github.com/onebox-faas/faas/pkg/pki"
@@ -64,6 +65,14 @@ func (s *Server) VerifyPostgresCutover(ctx context.Context, req *secretdpb.Verif
 			reason = ReasonNotAuthorized
 		}
 		s.metrics.refuse(rpcVerifyPostgresCutover, reason)
+		// The refusal messages are fixed strings; the IDs locate the cutover.
+		// Without this line a refused migration credential left no trace in
+		// secretd (prod 2026-12-20).
+		if s.log != nil {
+			s.log.Warn("secretd: refused PostgreSQL cutover verification", "code", status.Code(resultErr).String(),
+				"reason", status.Convert(resultErr).Message(), "account_id", logsanitize.Field(req.GetAccountId()),
+				"cutover_id", logsanitize.Field(req.GetCutoverId()), "credential_id", logsanitize.Field(req.GetCredentialId()))
+		}
 	}()
 	name, err := s.peerNode(ctx)
 	if err != nil || name != pki.ApidPostgresVerifierClient {

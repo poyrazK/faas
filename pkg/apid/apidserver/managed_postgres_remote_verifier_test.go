@@ -15,6 +15,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialdelivery"
 	"github.com/onebox-faas/faas/pkg/pki"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type postgresVerificationClient struct {
@@ -81,6 +83,42 @@ func TestCutoverVerifierDelegatesRuntimeKeysAndKeepsFleetCompatibility(t *testin
 			sum := sha256.Sum256(sealed.Ciphertext)
 			if string(client.req.CiphertextSha256) != string(sum[:]) || client.req.LeaseToken != "lease" || client.req.CredentialRef != sealed.Ref {
 				t.Fatal("remote verification lost envelope or lease fence")
+			}
+		})
+	}
+}
+
+// secretd's refusals keep their fixed reason and are told apart from an
+// unavailable verifier; transport errors stay opaque.
+func TestCutoverVerifierClassifiesSecretdRefusals(t *testing.T) {
+	runtime, _ := age.GenerateX25519Identity()
+	key := []byte(strings.Repeat("k", 32))
+	binding := managedpostgres.Binding{ID: "member", AccountID: "account", AppID: "app", DatabaseID: "target", Scope: "default", EnvironmentKey: "MIGRATION_DATABASE_URL", Access: managedpostgres.CredentialMigration, CredentialGeneration: 1}
+	material := managedpostgres.CredentialMaterial{ProviderIdentityID: "role", Username: "role", Password: "synthetic-password", Database: "app", TLSMode: "require", Endpoints: []managedpostgres.Endpoint{{Role: managedpostgres.EndpointDirect, Host: "db.example.test", Port: 5432}}}
+	sealed, err := credentialdelivery.Seal(binding, material, runtime.Recipient(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name             string
+		err              error
+		refused          bool
+		contains, hidden string
+	}{
+		{"sql refusal", status.Error(codes.FailedPrecondition, "staged credential SQL verification failed"), true, "staged credential SQL verification failed", ""},
+		{"not configured", status.Error(codes.Unavailable, "PostgreSQL verifier is not configured"), false, "Unavailable", ""},
+		{"transport", errors.New("dial tcp: do not expose transport detail"), false, "", "transport detail"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := main.NewPostgresCutoverVerifierFixture(nil, key, func(context.Context, string, managedpostgres.CredentialAccess, int) error { return nil }, &postgresVerificationClient{err: tc.err})
+			c := managedpostgres.Cutover{ID: "cutover", AccountID: "account", AppID: "app", Scope: "default", LeaseToken: "lease", Target: managedpostgres.Database{ID: "target", AccountID: "account", Spec: managedpostgres.Spec{PostgresMajor: 17}}}
+			m := managedpostgres.CutoverCredential{ID: "member", EnvironmentKey: "MIGRATION_DATABASE_URL", Access: managedpostgres.CredentialMigration, Sealed: sealed}
+			got := sink.VerifyCutoverCredential(t.Context(), c, m, c.Target)
+			if got == nil || errors.Is(got, managedpostgres.ErrCredentialRefused) != tc.refused || errors.Is(got, managedpostgres.ErrUnavailable) == tc.refused {
+				t.Fatalf("got %v", got)
+			}
+			if !strings.Contains(got.Error(), tc.contains) || (tc.hidden != "" && strings.Contains(got.Error(), tc.hidden)) {
+				t.Fatalf("got %q", got)
 			}
 		})
 	}

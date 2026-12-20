@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/databaseswitch"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -100,6 +102,9 @@ type fakeCutovers struct {
 	fenced       bool
 	resumed      bool
 	calls        []string
+	// refusals, when set, makes Verify leave the cutover verifying with that
+	// many credential_refused attempts on its migration credential.
+	refusals int32
 }
 
 func (f *fakeCutovers) Prepare(_ context.Context, r managedpostgres.PrepareCutoverRequest) (managedpostgres.Cutover, error) {
@@ -120,6 +125,14 @@ func (f *fakeCutovers) Get(context.Context, string, string) (managedpostgres.Cut
 
 func (f *fakeCutovers) Verify(context.Context, string, string) (managedpostgres.Cutover, error) {
 	f.calls = append(f.calls, "verify")
+	if f.refusals > 0 {
+		f.cutover.State, f.cutover.LastErrorCode, f.cutover.AttemptCount = managedpostgres.CutoverVerifying, managedpostgres.CutoverCodeCredentialRefused, f.refusals
+		f.cutover.Credentials = []managedpostgres.CutoverCredential{
+			{ID: uuid.NewString(), EnvironmentKey: "DATABASE_URL", Access: managedpostgres.CredentialReadWrite, State: "sealed", VerifiedAt: f.now()},
+			{ID: uuid.NewString(), EnvironmentKey: "MIGRATION_DATABASE_URL", Access: managedpostgres.CredentialMigration, State: "sealed"},
+		}
+		return f.cutover, nil
+	}
 	at := f.now()
 	f.cutover.State, f.cutover.VerifiedAt = managedpostgres.CutoverVerified, at
 	f.cutover.Credentials = []managedpostgres.CutoverCredential{{ID: uuid.NewString(), State: "sealed", VerifiedAt: at}}
@@ -663,5 +676,28 @@ func TestDatabaseSwitchStepsRunUnderTheAppOwnership(t *testing.T) {
 	h.tick()
 	if h.databases.restores != 1 || h.databases.restoreOrg != org {
 		t.Fatalf("restore ran %d times under %q, want once under the app's organization %q", h.databases.restores, h.databases.restoreOrg, org)
+	}
+}
+
+// A credential the verifier refuses cannot pass on retry: the switch fails
+// after api.DatabaseSwitchCredentialRefusals refusals, naming the credential,
+// instead of waiting out the hour-long phase timeout (prod 2026-12-20).
+func TestDatabaseSwitchFailsFastOnRefusedCredentials(t *testing.T) {
+	h := newHarness(t)
+	h.databases.target.State = managedpostgres.StateReady
+	h.cutovers.refusals = 1
+	h.runUntil(state.DatabaseSwitchVerifying, 12)
+	sw := h.tick()
+	if sw.Phase != state.DatabaseSwitchVerifying || sw.LastErrorCode != managedpostgres.CutoverCodeCredentialRefused {
+		t.Fatalf("one refusal ended the switch: %+v", sw)
+	}
+	h.cutovers.cutover.AttemptCount = api.DatabaseSwitchCredentialRefusals
+	sw = h.runUntil(state.DatabaseSwitchFailed, 4)
+	if sw.FailureCode != "verification_failed" || !strings.Contains(sw.FailureDetail, "MIGRATION_DATABASE_URL") ||
+		!strings.Contains(sw.FailureDetail, "migration access") || !slices.Contains(h.cutovers.calls, "cancel") {
+		t.Fatalf("got %+v calls=%v", sw, h.cutovers.calls)
+	}
+	if h.cutovers.fenced {
+		t.Fatal("a refused verification fenced the app")
 	}
 }

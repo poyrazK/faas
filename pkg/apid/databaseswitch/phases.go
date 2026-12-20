@@ -134,10 +134,26 @@ func (w *Worker) verify(ctx context.Context, sw state.DatabaseSwitch) state.Data
 		return w.beginAbort(sw, codeCutoverCancelled, "The cutover was cancelled.")
 	}
 	sw.LastErrorCode = c.LastErrorCode
+	if c.LastErrorCode == managedpostgres.CutoverCodeCredentialRefused && c.AttemptCount >= api.DatabaseSwitchCredentialRefusals {
+		return w.beginAbort(sw, codeVerificationFailed, refusedCredentialDetail(c))
+	}
 	if w.now().Sub(sw.PhaseStartedAt) > phaseUnfencedTimeoutLimit {
 		return w.beginAbort(sw, codeVerificationFailed, "The copy's credentials could not be verified in time.")
 	}
 	return w.wait(sw)
+}
+
+// refusedCredentialDetail names the staged credential the verifier refused:
+// the first one without verification evidence, as verifyClaim checks them in
+// order. The refusal reason is in apid's "managed postgres cutover released"
+// warning and secretd's refusal log, both keyed by the cutover ID.
+func refusedCredentialDetail(c managedpostgres.Cutover) string {
+	for _, m := range c.Credentials {
+		if m.VerifiedAt.IsZero() {
+			return fmt.Sprintf("The copy's %s credential (%s access) was refused by the credential verifier %d times; the app keeps serving its current database. Cutover %s.", m.EnvironmentKey, m.Access, c.AttemptCount, c.ID)
+		}
+	}
+	return fmt.Sprintf("The copy's credentials were refused by the credential verifier %d times; the app keeps serving its current database. Cutover %s.", c.AttemptCount, c.ID)
 }
 
 // fence installs the app-wide admission fence. From here the app does not
