@@ -12,8 +12,8 @@ import (
 )
 
 type comparisonTestStore struct {
-	*state.MemStore
-	queued []api.AIComparisonJob
+	*state.MemStore // teststorecheck:allow implements the optional state.AIComparisonStore, which a statetest wrapper would hide
+	queued          []api.AIComparisonJob
 }
 type comparisonHost struct {
 	testHost
