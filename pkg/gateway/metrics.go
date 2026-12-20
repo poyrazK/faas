@@ -171,9 +171,17 @@ type Metrics struct {
 	platformWakeLatency prometheus.Histogram
 	// platformWakeExcluded counts admitted wakes kept out of
 	// platformWakeLatency because the app or the deploy pipeline, not the
-	// platform's wake path, set their latency.
-	// reason ∈ {startup_oom, deployment_smoke, snapshot_grace}.
+	// platform's wake path, set their latency, or because the wake has no
+	// first upstream byte to end its interval.
+	// reason ∈ {startup_oom, deployment_smoke, snapshot_grace,
+	// first_byte_unstamped}.
 	platformWakeExcluded *prometheus.CounterVec
+	// platformWakeOverTarget counts, per app, the wakes platformWakeLatency
+	// recorded above the status page's wake p95 target
+	// (api.StatusTargetWakeP95MS). apid degrades App execution on a wake p95
+	// breach only when these came from two or more accounts
+	// (ADR-20261219122834). Series exist only for apps that had such a wake.
+	platformWakeOverTarget *prometheus.CounterVec
 	// drainWaitSeconds (issue #587 / PR-A) is the per-daemon
 	// graceful-shutdown drain histogram (see ObserveDrainWait).
 	drainWaitSeconds *prometheus.HistogramVec
@@ -1424,11 +1432,15 @@ func NewMetrics() *Metrics {
 		}),
 		platformWakeExcluded: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_platform_wake_excluded_total",
-			Help: "Admitted wakes kept out of gateway_platform_wake_latency_seconds because the app or the deploy pipeline set their latency. reason=startup_oom: the kernel killed an app process for memory while the wake booted it (vmmd WakeResponse.startup_oom). reason=deployment_smoke: a deployment smoke verification, which waits for its candidate's first-boot snapshot. reason=snapshot_grace: a cold boot within the first minute after its deployment's snapshot on that node stopped being usable, while the platform makes it again (schedd WakeResponse.snapshot_grace). The app's own wake latency still records the wake.",
+			Help: "Admitted wakes kept out of gateway_platform_wake_latency_seconds because the app or the deploy pipeline set their latency. reason=startup_oom: the kernel killed an app process for memory while the wake booted it (vmmd WakeResponse.startup_oom). reason=deployment_smoke: a deployment smoke verification, which waits for its candidate's first-boot snapshot. reason=snapshot_grace: a cold boot within the first minute after its deployment's snapshot on that node stopped being usable, while the platform makes it again (schedd WakeResponse.snapshot_grace). reason=first_byte_unstamped: the first upstream byte was never stamped (the proxy failed before response headers), so the wake has no platform interval (ADR-20261219122834). The app's own wake latency still records the wake.",
 		}, []string{"reason"}),
+		platformWakeOverTarget: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "gateway_platform_wake_over_target_total",
+			Help: "Wakes gateway_platform_wake_latency_seconds recorded above the status page's wake p95 target (350 ms), per app. The status page degrades App execution on a wake p95 breach only when these came from apps of two or more accounts in its 30-minute window (ADR-20261219122834). Series exist only for apps that had such a wake on this gateway.",
+		}, []string{"app"}),
 		platformWakeLatency: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "gateway_platform_wake_latency_seconds",
-			Help:    "Platform-only wake latency from gateway capacity-admission start to first upstream byte. Excludes pre-admission routing/auth, CDN, Internet, and client latency, wakes whose app ran out of memory while booting, deployment smoke verifications, and cold boots in the first minute after a snapshot stopped being usable (all counted in gateway_platform_wake_excluded_total). Public-beta SSD gate: p95 < 0.35 seconds.",
+			Help:    "Platform-only wake latency from gateway capacity-admission start to first upstream byte. Excludes pre-admission routing/auth, CDN, Internet, and client latency, wakes whose app ran out of memory while booting, deployment smoke verifications, cold boots in the first minute after a snapshot stopped being usable, and wakes whose first upstream byte was never stamped (all counted in gateway_platform_wake_excluded_total). Public-beta SSD gate: p95 < 0.35 seconds.",
 			Buckets: platformWakeLatencyBuckets(),
 		}),
 		// PR #4 / ADR-092 §3.5. Same bucket layout as wakeLatency
@@ -2179,6 +2191,7 @@ func NewMetrics() *Metrics {
 	m.platformWakeExcluded.WithLabelValues(platformWakeExcludedStartupOOM)
 	m.platformWakeExcluded.WithLabelValues(platformWakeExcludedDeploymentSmoke)
 	m.platformWakeExcluded.WithLabelValues(platformWakeExcludedSnapshotGrace)
+	m.platformWakeExcluded.WithLabelValues(platformWakeExcludedFirstByteUnstamped)
 	// ADR-098 C7: pre-instantiate the closed (reason) set on the
 	// leader-bootstrap-aborts counter so the §12 dashboard chip
 	// "leader bootstrap aborts" surfaces every reason from boot.
@@ -2342,7 +2355,7 @@ func NewMetrics() *Metrics {
 		Name: "geoip_db_build_timestamp_seconds",
 		Help: "Unix time the loaded geoip country database was built (its build_epoch); NaN when none is loaded. time() minus it is the database's age (ADR-091 amendment 2026-11-02, later).",
 	}, m.geoipDBBuildTimestamp)
-	reg.MustRegister(m.requests, m.platformErrors, m.capacityRefusals, m.appInflight, m.smokeChallenge, m.smokeValidation, m.versionAffinityKeys, m.notificationPayloadRejected, m.logDrainDropped, m.logDrainDelivered, m.logDrainFailed, m.logDrainActive, m.logDrainQueueDepth, m.logDrainQueueCapacity, m.logDrainPendingRecords, m.logDrainPendingBytes, m.logDrainPendingCapacity, m.logDrainDeadLetters, m.logDrainOldestPending, m.logDrainDeliveryLatency, m.logDrainRetries, m.logDrainStreamReconnects, m.logDrainGaps, m.logDrainLastSuccess, m.logDrainLastFailure, m.requestTelemetryDropped, m.requestTelemetryPlatformDropped, m.serviceRequests, m.requestIDJournalEvicted, m.requestTelemetryShipped, m.requestTelemetryRecorded, m.requestTelemetryUnrecorded, m.requestAnalyticsRollups, m.instanceRouteMinutesDropped, m.requestTelemetryOverwritten, m.requestDuration, m.requestDurationByDeployment, m.wakeLatency, m.wakeRequestLatency, m.platformWakeLatency, m.platformWakeExcluded, m.wakeLatencyByNode, m.appWakeLatency, m.wakeQueueWait, m.wakePhaseDuration, m.queueDepth, m.wakeQueueDepth, m.wakeAdmissionQueueDepth, m.wakeAdmissionTotal, m.wakeAdmissionWait, m.wakeAdmissionPreemptTotal, m.concurrencyThrottled, m.trafficFenceOff, m.trafficRefusals, m.concurrencyQueueDepth, m.concurrencyQueueWait, m.rateLimited, m.rateLimitDegraded, m.rateLimitLocalFallback, m.rateLimitLeaseRequests, m.rateLimitLeaseTokens, m.rateLimitSyncConsults, m.rateLimitShared, m.accountRateLimited, m.coldBoot, m.tlsCertExpiry, m.tlsCertExpiryByHost, m.tlsCertExpiryRefresherWalkComplete, m.tlsOnDemandDenied, m.tenantSurfaceCert, m.wakeLocality, m.wakeSnapshotTier, m.computeNodeChangedSubscriberAlive, m.responseBytes, m.streamFlushes, m.streamActive, m.vmInflightRequests, m.edgeRuleMatch, m.edgeRuleLoadedGeneration, m.edgeRuleConvergingHosts, m.edgeRuleGenerationLag, m.edgeRuleListenerHeartbeat, m.edgeRuleApply, m.publicAuthConfigErrors, m.edgeRuleValidateFailures, m.validateFailures, m.retryAttempts, m.retryExhausted, m.retryBudgetShared, m.retryBudgetBackend, m.circuitTransitions, m.circuitOpenTargets, m.edgeRuleCompileError, m.edgeRuleLoad, m.responseBodyWarnTotal, m.internalAuthMatch, m.appMaintenance, m.requestsByRoute, m.durationByRoute, m.failuresByRoute, m.leaderBootstrapAborts, m.wsUpgradeTotal, m.wsActiveSessions, m.wsSessionDuration, m.wsSessionBytes, m.geoipDBBuildTime, m.routeConsumerThrottleDecisions, m.responseCache, m.responseCacheByApp, m.responseCacheWakesAvoided, m.cacheStaleWhileWaking, m.responseCacheBytes, m.responseCacheEntries, m.edgeAnswered, m.corsPreflightEdge, m.healthEdgeAnswered, m.mirrorDispatched, m.mirrorLatency, m.mirrorBodyDiff, m.serviceCallTotal, m.serviceChaosInjected, m.serviceDependencyCalls, m.serviceWakeLatency)
+	reg.MustRegister(m.requests, m.platformErrors, m.capacityRefusals, m.appInflight, m.smokeChallenge, m.smokeValidation, m.versionAffinityKeys, m.notificationPayloadRejected, m.logDrainDropped, m.logDrainDelivered, m.logDrainFailed, m.logDrainActive, m.logDrainQueueDepth, m.logDrainQueueCapacity, m.logDrainPendingRecords, m.logDrainPendingBytes, m.logDrainPendingCapacity, m.logDrainDeadLetters, m.logDrainOldestPending, m.logDrainDeliveryLatency, m.logDrainRetries, m.logDrainStreamReconnects, m.logDrainGaps, m.logDrainLastSuccess, m.logDrainLastFailure, m.requestTelemetryDropped, m.requestTelemetryPlatformDropped, m.serviceRequests, m.requestIDJournalEvicted, m.requestTelemetryShipped, m.requestTelemetryRecorded, m.requestTelemetryUnrecorded, m.requestAnalyticsRollups, m.instanceRouteMinutesDropped, m.requestTelemetryOverwritten, m.requestDuration, m.requestDurationByDeployment, m.wakeLatency, m.wakeRequestLatency, m.platformWakeLatency, m.platformWakeExcluded, m.platformWakeOverTarget, m.wakeLatencyByNode, m.appWakeLatency, m.wakeQueueWait, m.wakePhaseDuration, m.queueDepth, m.wakeQueueDepth, m.wakeAdmissionQueueDepth, m.wakeAdmissionTotal, m.wakeAdmissionWait, m.wakeAdmissionPreemptTotal, m.concurrencyThrottled, m.trafficFenceOff, m.trafficRefusals, m.concurrencyQueueDepth, m.concurrencyQueueWait, m.rateLimited, m.rateLimitDegraded, m.rateLimitLocalFallback, m.rateLimitLeaseRequests, m.rateLimitLeaseTokens, m.rateLimitSyncConsults, m.rateLimitShared, m.accountRateLimited, m.coldBoot, m.tlsCertExpiry, m.tlsCertExpiryByHost, m.tlsCertExpiryRefresherWalkComplete, m.tlsOnDemandDenied, m.tenantSurfaceCert, m.wakeLocality, m.wakeSnapshotTier, m.computeNodeChangedSubscriberAlive, m.responseBytes, m.streamFlushes, m.streamActive, m.vmInflightRequests, m.edgeRuleMatch, m.edgeRuleLoadedGeneration, m.edgeRuleConvergingHosts, m.edgeRuleGenerationLag, m.edgeRuleListenerHeartbeat, m.edgeRuleApply, m.publicAuthConfigErrors, m.edgeRuleValidateFailures, m.validateFailures, m.retryAttempts, m.retryExhausted, m.retryBudgetShared, m.retryBudgetBackend, m.circuitTransitions, m.circuitOpenTargets, m.edgeRuleCompileError, m.edgeRuleLoad, m.responseBodyWarnTotal, m.internalAuthMatch, m.appMaintenance, m.requestsByRoute, m.durationByRoute, m.failuresByRoute, m.leaderBootstrapAborts, m.wsUpgradeTotal, m.wsActiveSessions, m.wsSessionDuration, m.wsSessionBytes, m.geoipDBBuildTime, m.routeConsumerThrottleDecisions, m.responseCache, m.responseCacheByApp, m.responseCacheWakesAvoided, m.cacheStaleWhileWaking, m.responseCacheBytes, m.responseCacheEntries, m.edgeAnswered, m.corsPreflightEdge, m.healthEdgeAnswered, m.mirrorDispatched, m.mirrorLatency, m.mirrorBodyDiff, m.serviceCallTotal, m.serviceChaosInjected, m.serviceDependencyCalls, m.serviceWakeLatency)
 	reg.MustRegister(m.guestDNSDuration)
 	reg.MustRegister(m.environmentRequests.duration, m.environmentRequests.refusals, m.environmentRequests.coldBoots)
 	reg.MustRegister(m.responseCacheRuleActivity, m.responseCacheRuleActivityCreated, m.cacheActivityDrops.byApp, m.cacheActivityDrops.overflow, m.responseCacheCutover, m.responseCacheLastFreshHit, m.responseCacheRefresh)
@@ -3530,6 +3543,14 @@ const platformWakeExcludedDeploymentSmoke = "deployment_smoke"
 // the platform makes the snapshot again.
 const platformWakeExcludedSnapshotGrace = "snapshot_grace"
 
+// platformWakeExcludedFirstByteUnstamped is the
+// gateway_platform_wake_excluded_total reason for a wake whose first upstream
+// byte was never stamped (the proxy failed before response headers). Spec
+// §6.3 ends the platform interval at that byte, so the wake has none; the
+// fallback full-request duration would add the rest of the application
+// response (ADR-20261219122834).
+const platformWakeExcludedFirstByteUnstamped = "first_byte_unstamped"
+
 // ObservePlatformWakeExcluded counts one admitted wake kept out of the
 // platform wake histogram. Nil-safe.
 func (m *Metrics) ObservePlatformWakeExcluded(reason string) {
@@ -3537,6 +3558,21 @@ func (m *Metrics) ObservePlatformWakeExcluded(reason string) {
 		return
 	}
 	m.platformWakeExcluded.WithLabelValues(reason).Inc()
+}
+
+// ObservePlatformWakeOverTarget counts a platform wake above the status
+// page's wake p95 target for appID, so apid can tell whether a wake p95
+// breach spans more than one account (ADR-20261219122834). Call it with the
+// latency just observed in the platform wake histogram. Nil-safe; a wake at
+// or under the target, or without an app, is not counted.
+func (m *Metrics) ObservePlatformWakeOverTarget(appID string, latency time.Duration) {
+	if m == nil || m.platformWakeOverTarget == nil || appID == "" {
+		return
+	}
+	if latency <= time.Duration(api.StatusTargetWakeP95MS)*time.Millisecond {
+		return
+	}
+	m.platformWakeOverTarget.WithLabelValues(appID).Inc()
 }
 
 // observeWithTraceExemplar keeps the exemplar path optional. Older/custom

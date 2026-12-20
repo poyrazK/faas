@@ -1,7 +1,7 @@
 # One app's slow first reply does not degrade App execution
 
 Date: 2026-12-19
-Status: Proposed
+Status: Accepted (owner 2026-12-19)
 Amends: ADR-20261025131406 (two failing accounts, now also for wake p95);
 ADR-20261123170000 (platform wake exclusions); spec §6.3 (platform wake
 boundary), §12 (public SLOs)
