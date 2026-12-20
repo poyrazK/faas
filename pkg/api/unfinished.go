@@ -17,6 +17,7 @@ const (
 	UnfinishedActionVerify             = "verify"
 	UnfinishedActionStageProduction    = "stage_production"
 	UnfinishedActionActivateProduction = "activate_production"
+	UnfinishedActionPromote            = "promote"
 	UnfinishedActionWait               = "wait"
 	UnfinishedActionInspect            = "inspect"
 

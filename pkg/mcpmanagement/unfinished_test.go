@@ -1,0 +1,88 @@
+package mcpmanagement
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+// adr: 20261219224215 §3 — compact context lists unfinished deploy work with
+// the tool and arguments that continue each item, capped at ten.
+func TestCompactContextListsUnfinishedWork(t *testing.T) {
+	now := time.Now().UTC()
+	work := api.UnfinishedWork{Items: []api.UnfinishedItem{
+		{Kind: api.UnfinishedKindFirstGitPreview, OperationID: "op.sig", App: "git-preview-abc", Status: "pending", UpdatedAt: now, Summary: "First Git deploy: verify\x00",
+			Next: api.UnfinishedNext{Action: api.UnfinishedActionVerify, Arguments: map[string]bool{"stage_production": true}}},
+		{Kind: api.UnfinishedKindRelease, App: "web", DeploymentID: "dep-staged", Status: "staged", UpdatedAt: now, Summary: "staged",
+			Next: api.UnfinishedNext{Action: api.UnfinishedActionPromote}},
+		{Kind: api.UnfinishedKindRelease, App: "web", DeploymentID: "dep-building", Status: "building", UpdatedAt: now, Summary: "building",
+			Next: api.UnfinishedNext{Action: api.UnfinishedActionWait}},
+		{Kind: "future_kind", App: "web", Status: "x", UpdatedAt: now, Summary: "new", Next: api.UnfinishedNext{Action: "later"}},
+	}}
+	for i := range 12 {
+		work.Items = append(work.Items, api.UnfinishedItem{Kind: api.UnfinishedKindRelease, App: "web", DeploymentID: fmt.Sprintf("dep-%d", i),
+			Status: "building", UpdatedAt: now, Summary: "building", Next: api.UnfinishedNext{Action: api.UnfinishedActionWait}})
+	}
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/account":
+			_, _ = w.Write([]byte(`{"id":"account-one","plan":"pro","status":"active"}`))
+		case "/v1/capabilities":
+			_ = json.NewEncoder(w).Encode(api.CapabilitiesResponse{Plan: "pro"})
+		case "/v1/unfinished":
+			_ = json.NewEncoder(w).Encode(work)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer backend.Close()
+	cs, ctx := connectSelectedTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetRelease}}, "2026-07-28")
+	compact := callTool(t, ctx, cs, "gregale_context", contextArgs{Compact: true}, false)
+	items := decodeField[[]unfinishedWork](t, compact, "unfinished")
+	if len(items) != contextUnfinishedLimit || string(compact["unfinished_truncated"]) != "true" {
+		t.Fatalf("unfinished = %d items, truncated %s", len(items), compact["unfinished_truncated"])
+	}
+	preview, staged, building, future := items[0], items[1], items[2], items[3]
+	if preview.Next.Tool != continueFirstGitPreviewTool || preview.Next.Arguments["operation_id"] != "op.sig" ||
+		preview.Next.Arguments["stage_production"] != true || preview.Summary != "First Git deploy: verify" {
+		t.Fatalf("preview = %+v", preview)
+	}
+	if staged.Next.Action != api.UnfinishedActionPromote || staged.Next.Tool != "gregale_plan_promotion" || staged.Next.Arguments["app"] != "web" {
+		t.Fatalf("staged = %+v", staged)
+	}
+	if building.Next.Tool != "gregale_wait_deployment" || building.Next.Arguments["deployment_id"] != "dep-building" {
+		t.Fatalf("building = %+v", building)
+	}
+	if future.Next.Action != api.UnfinishedActionInspect || future.Next.Tool != "" {
+		t.Fatalf("an unknown kind must only be inspected: %+v", future)
+	}
+}
+
+// An older server without the route leaves the context as it was.
+func TestCompactContextWithoutUnfinishedRoute(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/account":
+			_, _ = w.Write([]byte(`{"id":"account-one","plan":"pro","status":"active"}`))
+		case "/v1/capabilities":
+			_ = json.NewEncoder(w).Encode(api.CapabilitiesResponse{Plan: "pro"})
+		default:
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"type":"about:blank","title":"Not found","status":404,"code":"not_found"}`))
+		}
+	}))
+	defer backend.Close()
+	cs, ctx := connectSelectedTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken}, "2026-07-28")
+	compact := callTool(t, ctx, cs, "gregale_context", contextArgs{Compact: true}, false)
+	if compact["unfinished"] != nil || compact["unfinished_unavailable"] != nil {
+		t.Fatalf("older server changed the context: %v", compact)
+	}
+}

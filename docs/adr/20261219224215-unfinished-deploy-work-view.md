@@ -36,7 +36,7 @@ a new deploy beside the one already waiting for it.
    `kind`, its exact identifiers (`operation_id`, `deployment_id`,
    `attempt_id`, `app`), `status`, `updated_at`, a one-line `summary`, and
    `next`: a stable `action` enum (`review`, `apply`, `verify`,
-   `stage_production`, `activate_production`, `wait`, `inspect`) with the
+   `stage_production`, `activate_production`, `promote`, `wait`, `inspect`) with the
    identifiers it needs. The API names actions, never CLI commands or MCP
    tool names: each client maps an action to its own command or tool.
    - Newest first, at most 50 items, `truncated` when there are more.
@@ -74,7 +74,15 @@ a new deploy beside the one already waiting for it.
 
 1. API types, `GET /v1/unfinished` with first Git previews and in-flight
    releases, OpenAPI and SDK.
-2. Deployment promotions and zero-traffic production stages.
+2. Deployment promotions and zero-traffic production stages. A promotion is
+   accepted in one request (its receipt exists only once accepted), so what
+   is unfinished is the release it leaves behind: a live deployment that was
+   never promoted and still serves, staged at an explicit 0% or split below
+   100% (`promote`, approval required), or in a safe-deploy rollout
+   (`rollout_state = rolling_out`, `wait`). The `pending` rollout state is
+   stamped on every deployment and means nothing here. In a split only the
+   newest deployment of an app is listed, and a stage that a first Git
+   preview item is already staging or activating is not listed twice.
 3. `gregale resume` with no arguments (server items plus local runs).
 4. `gregale_context` `unfinished`.
 5. Docs and a journey: interrupt a first Git deploy, reconnect, resume from

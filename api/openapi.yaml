@@ -28895,7 +28895,7 @@ paths:
       tags: [deployments]
       operationId: listUnfinished
       summary: List deploy work left in progress, with the step that continues each item.
-      description: Requires read access. Lists first Git previews (only to a caller with personal workspace deploy access) and releases that have not gone live, newest first, at most 50. Each item names its next step as an action, never a client command. This read never wakes an app, probes a deployment or contacts GitHub.
+      description: Requires read access. Lists first Git previews (only to a caller with personal workspace deploy access), releases that have not gone live, and live releases staged at 0%, split or rolling out that were never promoted, newest first, at most 50. Each item names its next step as an action, never a client command. This read never wakes an app, probes a deployment or contacts GitHub.
       responses:
         '200':
           description: Unfinished deploy work, newest first.
@@ -128306,7 +128306,7 @@ components:
       properties:
         action:
           type: string
-          enum: [review, apply, verify, stage_production, activate_production, wait, inspect]
+          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect]
           description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect.
         label: {type: string}
         arguments:

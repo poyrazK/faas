@@ -78,16 +78,19 @@ func FirstGitPreview(row api.FirstGitPreview, updated time.Time) (api.Unfinished
 	}, true
 }
 
-// Release reports a deployment that has not reached live yet. ok is false
-// for live, terminal, deleted or held deployments: a held candidate waits
-// for its environment review, which is its own flow.
+// Release reports a deployment that has not reached live yet, or a live one
+// that is staged, split or rolling out and was never promoted. ok is false
+// for every other deployment, and for a held candidate: it waits for its
+// environment review, which is its own flow.
 func Release(d state.Deployment, app string, now time.Time) (api.UnfinishedItem, bool) {
-	switch d.Status {
-	case state.DeployPending, state.DeployBuilding, state.DeployImaging, state.DeploySnapshotting:
-	default:
+	if d.DeletedAt != nil || d.EnvironmentWorkloadHeld() {
 		return api.UnfinishedItem{}, false
 	}
-	if d.DeletedAt != nil || d.EnvironmentWorkloadHeld() {
+	switch d.Status {
+	case state.DeployPending, state.DeployBuilding, state.DeployImaging, state.DeploySnapshotting:
+	case state.DeployLive:
+		return liveRelease(d, app)
+	default:
 		return api.UnfinishedItem{}, false
 	}
 	item := api.UnfinishedItem{
@@ -111,28 +114,70 @@ func Release(d state.Deployment, app string, now time.Time) (api.UnfinishedItem,
 	return item, true
 }
 
-// Assemble orders items newest first, drops a release that a first Git
-// preview item already covers, and caps the list at limit.
-func Assemble(items []api.UnfinishedItem, limit int) api.UnfinishedWork {
-	covered := map[string]bool{}
-	for _, item := range items {
-		if item.Kind == api.UnfinishedKindFirstGitPreview && item.DeploymentID != "" {
-			covered[item.DeploymentID] = true
-		}
+// liveRelease reports a live deployment whose release is not finished. A
+// promoted deployment, or one that stopped serving, is done. The default
+// rollout state "pending" is stamped on every deployment, so only
+// "rolling_out" marks a rollout in progress.
+func liveRelease(d state.Deployment, app string) (api.UnfinishedItem, bool) {
+	if d.PromotedAt != nil || d.ServingEndedAt != nil {
+		return api.UnfinishedItem{}, false
 	}
-	out := api.UnfinishedWork{Items: []api.UnfinishedItem{}}
+	item := api.UnfinishedItem{Kind: api.UnfinishedKindRelease, DeploymentID: d.ID, App: app, UpdatedAt: d.CreatedAt.UTC()}
+	switch {
+	case d.RolloutState == "rolling_out":
+		item.Status = "rolling_out"
+		item.Summary = fmt.Sprintf("Release %s of %s is rolling out", shortID(d.ID), app)
+		item.Next = api.UnfinishedNext{Action: api.UnfinishedActionWait, Label: "Wait for the rollout to finish"}
+	case d.TrafficPercentExplicit && d.TrafficPercent == 0:
+		item.Status = "staged"
+		item.Summary = fmt.Sprintf("Release %s of %s is staged at 0%% traffic", shortID(d.ID), app)
+		item.Next = api.UnfinishedNext{Action: api.UnfinishedActionPromote, Label: "Promote the staged release", RequiresApproval: true}
+	case d.TrafficPercentExplicit && d.TrafficPercent < 100:
+		item.Status = "split"
+		item.Summary = fmt.Sprintf("Release %s of %s serves %d%% of traffic", shortID(d.ID), app, d.TrafficPercent)
+		item.Next = api.UnfinishedNext{Action: api.UnfinishedActionPromote, Label: "Promote or roll back the split", RequiresApproval: true}
+	default:
+		return api.UnfinishedItem{}, false
+	}
+	return item, true
+}
+
+// Assemble orders items newest first and caps the list at limit. It drops
+// a release a first Git preview item already covers (the preview's own
+// deployment, or a production stage of the app it is staging), and every
+// split of an app but the newest: in a split the older side serves too.
+func Assemble(items []api.UnfinishedItem, limit int) api.UnfinishedWork {
+	covered, staging := map[string]bool{}, map[string]bool{}
 	for _, item := range items {
-		if item.Kind == api.UnfinishedKindRelease && covered[item.DeploymentID] {
+		if item.Kind != api.UnfinishedKindFirstGitPreview {
 			continue
 		}
-		out.Items = append(out.Items, item)
+		covered[item.DeploymentID] = item.DeploymentID != ""
+		if item.Next.Action == api.UnfinishedActionStageProduction || item.Next.Action == api.UnfinishedActionActivateProduction {
+			staging[item.App] = true
+		}
 	}
-	slices.SortStableFunc(out.Items, func(a, b api.UnfinishedItem) int {
+	sorted := slices.Clone(items)
+	slices.SortStableFunc(sorted, func(a, b api.UnfinishedItem) int {
 		if c := b.UpdatedAt.Compare(a.UpdatedAt); c != 0 {
 			return c
 		}
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.OperationID+a.DeploymentID, b.OperationID+b.DeploymentID))
 	})
+	out := api.UnfinishedWork{Items: []api.UnfinishedItem{}}
+	split := map[string]bool{}
+	for _, item := range sorted {
+		if item.Kind == api.UnfinishedKindRelease {
+			live := item.Status == "staged" || item.Status == "split" || item.Status == "rolling_out"
+			if covered[item.DeploymentID] || live && staging[item.App] || item.Status == "split" && split[item.App] {
+				continue
+			}
+			if item.Status == "split" {
+				split[item.App] = true
+			}
+		}
+		out.Items = append(out.Items, item)
+	}
 	if limit > 0 && len(out.Items) > limit {
 		out.Items, out.Truncated = out.Items[:limit], true
 	}

@@ -1,6 +1,7 @@
 package unfinished_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +68,12 @@ func TestReleaseInFlight(t *testing.T) {
 		{"stuck", state.Deployment{ID: "dep-stuck", Status: state.DeployImaging, CreatedAt: now.Add(-2 * time.Hour)}, api.UnfinishedActionInspect},
 		{"parked", state.Deployment{ID: "dep-parked", Status: state.DeployPending, ParkedReason: "dependency", CreatedAt: now}, api.UnfinishedActionInspect},
 		{"live", state.Deployment{ID: "dep-live", Status: state.DeployLive, CreatedAt: now}, ""},
+		{"default_rollout_state_is_not_a_rollout", state.Deployment{ID: "dep-stamped", Status: state.DeployLive, RolloutState: "pending", CreatedAt: now}, ""},
+		{"rolling_out", state.Deployment{ID: "dep-rolling", Status: state.DeployLive, RolloutState: "rolling_out", CreatedAt: now}, api.UnfinishedActionWait},
+		{"staged_at_zero", state.Deployment{ID: "dep-staged", Status: state.DeployLive, TrafficPercentExplicit: true, CreatedAt: now}, api.UnfinishedActionPromote},
+		{"split", state.Deployment{ID: "dep-split", Status: state.DeployLive, TrafficPercent: 10, TrafficPercentExplicit: true, CreatedAt: now}, api.UnfinishedActionPromote},
+		{"promoted_is_done", state.Deployment{ID: "dep-promoted", Status: state.DeployLive, TrafficPercentExplicit: true, PromotedAt: &gone, CreatedAt: now}, ""},
+		{"stopped_serving_is_done", state.Deployment{ID: "dep-ended", Status: state.DeployLive, TrafficPercentExplicit: true, ServingEndedAt: &gone, CreatedAt: now}, ""},
 		{"failed", state.Deployment{ID: "dep-failed", Status: state.DeployFailed, CreatedAt: now}, ""},
 		{"deleted", state.Deployment{ID: "dep-deleted", Status: state.DeployBuilding, DeletedAt: &gone, CreatedAt: now}, ""},
 	} {
@@ -113,5 +120,24 @@ func TestAssembleOrdersDedupesAndCaps(t *testing.T) {
 	}
 	if empty := unfinished.Assemble(nil, 50); empty.Items == nil {
 		t.Fatal("empty list must encode as []")
+	}
+}
+
+func TestAssembleCoversStagesAndOlderSplits(t *testing.T) {
+	base := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	items := []api.UnfinishedItem{
+		{Kind: api.UnfinishedKindFirstGitPreview, OperationID: "op", App: "git-preview-abc", DeploymentID: "dep-preview", UpdatedAt: base,
+			Next: api.UnfinishedNext{Action: api.UnfinishedActionActivateProduction}},
+		{Kind: api.UnfinishedKindRelease, App: "git-preview-abc", Status: "staged", DeploymentID: "dep-stage", UpdatedAt: base.Add(time.Minute)},
+		{Kind: api.UnfinishedKindRelease, App: "web", Status: "split", DeploymentID: "dep-new", UpdatedAt: base.Add(time.Hour)},
+		{Kind: api.UnfinishedKindRelease, App: "web", Status: "split", DeploymentID: "dep-old", UpdatedAt: base},
+		{Kind: api.UnfinishedKindRelease, App: "git-preview-abc", Status: "building", DeploymentID: "dep-next", UpdatedAt: base},
+	}
+	var got []string
+	for _, item := range unfinished.Assemble(items, 0).Items {
+		got = append(got, item.DeploymentID)
+	}
+	if strings.Join(got, ",") != "dep-new,dep-preview,dep-next" {
+		t.Fatalf("got %v", got)
 	}
 }

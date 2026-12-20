@@ -12,8 +12,9 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// GET /v1/unfinished lists releases that have not gone live, newest first,
-// and leaves out live, failed and deleted ones (ADR-20261219224215).
+// GET /v1/unfinished lists releases that have not gone live and staged ones,
+// newest first, and leaves out serving, failed and deleted ones
+// (ADR-20261219224215).
 func TestUnfinishedListsReleasesInFlight(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)
 	app := apidserver.MustSeedApp(t, e, "unfinished-web")
@@ -25,6 +26,7 @@ func TestUnfinishedListsReleasesInFlight(t *testing.T) {
 		{ID: strings.Repeat("c", 32), Status: state.DeployLive, CreatedAt: now},
 		{ID: strings.Repeat("d", 32), Status: state.DeployFailed, CreatedAt: now},
 		{ID: strings.Repeat("e", 32), Status: state.DeployBuilding, CreatedAt: now, DeletedAt: &gone},
+		{ID: strings.Repeat("1", 32), Status: state.DeployLive, TrafficPercentExplicit: true, CreatedAt: now.Add(-2 * time.Minute)},
 	} {
 		d.AppID, d.Kind, d.ImageDigest = app, state.DeploymentKindImage, "sha256:"+strings.Repeat("f", 64)
 		if _, err := (*e.Store()).CreateDeployment(t.Context(), d); err != nil {
@@ -39,10 +41,13 @@ func TestUnfinishedListsReleasesInFlight(t *testing.T) {
 	if rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("unfinished work must not be cached")
 	}
-	if len(out.Items) != 2 || out.Truncated {
+	if len(out.Items) != 3 || out.Truncated {
 		t.Fatalf("items = %+v", out)
 	}
-	building, stuck := out.Items[0], out.Items[1]
+	building, staged, stuck := out.Items[0], out.Items[1], out.Items[2]
+	if staged.DeploymentID != strings.Repeat("1", 32) || staged.Status != "staged" || staged.Next.Action != api.UnfinishedActionPromote || !staged.Next.RequiresApproval {
+		t.Fatalf("staged = %+v", staged)
+	}
 	if building.DeploymentID != strings.Repeat("a", 32) || building.App != "unfinished-web" || building.Kind != api.UnfinishedKindRelease ||
 		building.Status != "building" || building.Next.Action != api.UnfinishedActionWait {
 		t.Fatalf("building = %+v", building)
