@@ -4827,6 +4827,7 @@ type Querier interface {
 	// fills with its intent id. A row already linked is left alone.
 	LinkManagedPostgresCapEventMail(ctx context.Context, db DBTX, arg LinkManagedPostgresCapEventMailParams) (int64, error)
 	LinkManagedPostgresEgressHoldNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresEgressHoldNoticeMailParams) (int64, error)
+	LinkManagedPostgresHistoryLimitNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresHistoryLimitNoticeMailParams) (int64, error)
 	// delete_at is the deletion date the sent email named (ADR-20261110184700):
 	// the database is deleted only on a date its owner was mailed.
 	LinkManagedPostgresPlanExcessNoticeMail(ctx context.Context, db DBTX, arg LinkManagedPostgresPlanExcessNoticeMailParams) (int64, error)
@@ -6584,6 +6585,7 @@ type Querier interface {
 	// count; the spend breaker sums the month through the usage primary key, one
 	// index range per database, so the ledger's growth never forces a full scan.
 	ManagedPostgresFleetTotals(ctx context.Context, db DBTX, arg ManagedPostgresFleetTotalsParams) (ManagedPostgresFleetTotalsRow, error)
+	ManagedPostgresHistoryLimitNotice(ctx context.Context, db DBTX, arg ManagedPostgresHistoryLimitNoticeParams) (ManagedPostgresHistoryLimitNoticeRow, error)
 	// Billing review 2026-11-13 (R7-1): the subject's live managed PostgreSQL
 	// overage charge for the month, which the spend cap counts like compute,
 	// egress and object storage: delivered, and reserved in steps not yet
@@ -9257,6 +9259,9 @@ type Querier interface {
 	// ADR-20261110160000 amendment 2026-11-13: the first sweep to hold a database
 	// for its own egress allowance in a month records it; later sweeps leave it.
 	RecordManagedPostgresEgressHoldNotice(ctx context.Context, db DBTX, arg RecordManagedPostgresEgressHoldNoticeParams) (bool, error)
+	// ADR-20261123062111 D2: the first sweep in a month to shorten one of the
+	// subject's restore windows records it; later sweeps leave it.
+	RecordManagedPostgresHistoryLimitNotice(ctx context.Context, db DBTX, arg RecordManagedPostgresHistoryLimitNoticeParams) (bool, error)
 	RecordManagedPostgresLifecycleResource(ctx context.Context, db DBTX, arg RecordManagedPostgresLifecycleResourceParams) (int64, error)
 	// Advances the cumulative charge only from the row as read (previous_millicents
 	// and previous_live; zero: no row yet), so a replica that lost the race records
