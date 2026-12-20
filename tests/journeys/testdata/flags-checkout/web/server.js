@@ -11,6 +11,7 @@
 //   POST /hooks/analytics    records an analytics export webhook delivery
 //   GET /hooks/analytics     {"deliveries": [...]}: the recorded deliveries,
 //                            raw body and signature headers, newest last
+//   POST /v1/chat/completions  OpenAI-compatible provider stand-in (42 tokens)
 //   GET /ai                  calls the AI gateway as the OpenAI SDK would, at
 //                            OPENAI_BASE_URL with OPENAI_API_KEY (set by
 //                            gregale add ai), naming the verified customer in
@@ -131,6 +132,22 @@ http
     const customer = req.headers["x-faas-platform-tenant-id"] || "";
     if (url.pathname === "/hooks/analytics") {
       hook(req, res);
+      return;
+    }
+    // An OpenAI-compatible provider stand-in, so the experiment spend step
+    // needs no second app: the AI gateway calls this app back as the
+    // provider (the run's shared probe answers the same way).
+    if (url.pathname === "/v1/chat/completions" && req.method === "POST") {
+      req.resume();
+      req.on("end", () =>
+        send(res, 200, {
+          id: "chatcmpl-e2e",
+          object: "chat.completion",
+          model: "gpt-e2e-probe",
+          choices: [{ index: 0, message: { role: "assistant", content: "pong" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 12, completion_tokens: 30, total_tokens: 42 },
+        }),
+      );
       return;
     }
     if (url.pathname === "/ai") {

@@ -33,7 +33,10 @@ func (j *flagsJourney) variantAISpend(t *testing.T) {
 	if _, ok := object(t, tg.ok(t, time.Minute, "--json", "flag", "experiment", "result", "get", "checkout-exp", "--project", j.project).stdout)["spend"]; !ok {
 		t.Skip("experiment results have no spend: the API predates ADR-20261215190241")
 	}
-	_, provider := tg.sharedProbe(t)
+	// The app is its own provider stand-in: the shared probe would hold a
+	// second app slot for the rest of the run, and with two free slots the
+	// export step's bucket app would then wait for this journey forever.
+	provider := j.base
 	key := "sk-e2e-" + randomHex(t, 24)
 	tg.addSensitive(key)
 	doc := object(t, tg.runWithEnvOK(t, []string{"OPENAI_API_KEY=" + key}, 2*time.Minute,
