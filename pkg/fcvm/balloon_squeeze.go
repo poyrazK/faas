@@ -72,14 +72,23 @@ var ErrSqueezeUnavailable = errors.New("balloon squeeze unavailable")
 var ErrDropCachesUnavailable = errors.New("guest cache drop unavailable")
 
 // dropGuestCachesBudget bounds the guest's cache drop before a freeze.
-// Dropping 150 MB of clean cache took under 100 ms in the bhs-2 runs of
-// 2026-12-20; a guest that takes longer is frozen with its cache.
+// Its sync takes at most two seconds of it; a guest that takes longer is
+// frozen with its cache.
 var dropGuestCachesBudget = 3 * time.Second
 
-// DropGuestCaches drops a sandbox session guest's clean page cache, as root
-// inside the guest. It does not sync first: a sync of a session with much
-// dirty data could outlast the freeze, dirty pages are few after
-// SandboxIdleFreezeSec of idle, and those left are kept.
+// dropGuestCachesScript syncs for at most two seconds and then drops the
+// clean page cache. Only clean pages can be dropped, and a file written
+// shortly before the session went idle is still dirty at the freeze (the
+// guest's flusher writes pages 30 s old, every 5 s): without the sync a
+// session that had written a 100 MB file kept 97 of its 121 MB (EC2 box,
+// 2026-12-20). The sync is bounded because one over much dirty data could
+// outlast the freeze; what it has not written by then stays cached.
+const dropGuestCachesScript = `sync & s=$!; i=0
+while kill -0 $s 2>/dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done
+echo 1 > /proc/sys/vm/drop_caches`
+
+// DropGuestCaches syncs (bounded) and drops a sandbox session guest's clean
+// page cache, as root inside the guest.
 func (v *JailerVMM) DropGuestCaches(ctx context.Context, l Lease) error {
 	if !isSandboxSessionInstance(l.Instance) {
 		return fmt.Errorf("drop caches %s: not a sandbox session: %w", l.Instance, ErrDropCachesUnavailable)
@@ -92,7 +101,7 @@ func (v *JailerVMM) DropGuestCaches(ctx context.Context, l Lease) error {
 	}
 	defer func() { _ = conn.Close() }()
 	var res sandboxproto.ExecResult
-	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{"/bin/sh", "-c", "echo 1 > /proc/sys/vm/drop_caches"},
+	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{"/bin/sh", "-c", dropGuestCachesScript},
 		RunAs: sandboxproto.RunAsRoot, TimeoutMillis: dropGuestCachesBudget.Milliseconds(), MaxOutputBytes: 4096}
 	if err := sandboxproto.Do(ctx, conn, op, func(uint32, []byte) error { return nil }, &res); err != nil {
 		return fmt.Errorf("drop caches %s: %w", l.Instance, err)

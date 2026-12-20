@@ -370,8 +370,8 @@ On the test host the same session froze to 25 MB in place of 129 MB, and its re-
 
 **Decision.** `FAAS_SANDBOX_FREEZE_DROP_CACHES` (vmmd; group_vars `vmmd_sandbox_freeze_drop_caches`, off). With it on, a freeze that squeezes and compresses first writes 1 to the guest's `/proc/sys/vm/drop_caches`, as root over the session's sandbox port (`FreezeOptions.DropCaches`, `JailerVMM.DropGuestCaches`).
 - It runs only on a freeze that reclaims, so with amendment 3's watermark set the cache is dropped only while the node is above it.
-- No `sync` first: a sync of a session with much dirty data could outlast the freeze. Dirty pages are few after `SandboxIdleFreezeSec` of idle, and those left stay cached.
-- The drop has 3 s. A drop that fails or times out is logged and the freeze goes on with the cache kept; a call that arrives meanwhile refuses the freeze, as during the squeeze.
+- A `sync` runs first, for at most 2 s. Only clean pages can be dropped, and a file written shortly before the session went idle is still dirty at the freeze (the guest's flusher writes pages 30 s old, every 5 s): without the sync a session on the test host that had just written a 100 MB file kept 97 of its 121 MB. The sync is bounded because one over much dirty data could outlast the freeze; what it has not written by then stays cached.
+- The sync and the drop together have 3 s. A drop that fails or times out is logged and the freeze goes on with the cache kept; a call that arrives meanwhile refuses the freeze, as during the squeeze.
 - Only sandbox session guests: an app VM has no sandbox port. The running-session squeeze (§5.1) does not drop caches.
 
 **What it costs.** The session's first file reads after a thaw come from its drives again: about 70 ms on a first `node` start and about 30 ms per 100 MB re-read in the table above. Turning it on is the owner's call.
