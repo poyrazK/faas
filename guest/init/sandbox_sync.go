@@ -59,7 +59,7 @@ func (s *sandboxServer) openSyncDir(p string) (*os.Root, string, error) {
 		_ = root.Close()
 		return nil, "", sandboxError(sandboxproto.CodeOutsideWorkspace, "path %q is reserved for template state", p)
 	}
-	if err := refuseArchiveSymlinks(root, rel); err != nil {
+	if err := refuseWorkspaceSymlinks(root, rel, "sync"); err != nil {
 		_ = root.Close()
 		return nil, "", err
 	}

@@ -159,6 +159,7 @@ plain oidc_exchanged_tokens.token_hash
 plain operator_recovery_submissions.response_body
 plain org_invitations.token_hash
 plain outbound_ai_access_tokens.token_hash
+plain outbound_ai_dev_tokens.token_hash
 plain outbound_ai_prompt_prefixes.prefix_hash
 plain outbound_ai_replay_results.response_body
 plain outbound_ai_request_content.request_body

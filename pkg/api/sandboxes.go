@@ -230,6 +230,7 @@ const (
 	// command.
 	CodeSandboxEntryNotFound     = "sandbox_entry_not_found"
 	CodeSandboxPathExists        = "sandbox_path_exists"
+	CodeSandboxFileConflict      = "sandbox_file_conflict"
 	CodeSandboxOutsideWorkspace  = "sandbox_path_outside_workspace"
 	CodeSandboxNotADirectory     = "sandbox_not_a_directory"
 	CodeSandboxIsADirectory      = "sandbox_is_a_directory"
@@ -239,6 +240,9 @@ const (
 	// background commands as it can.
 	CodeSandboxBusy               = "sandbox_busy"
 	CodeSandboxCommandStartFailed = "sandbox_command_start_failed"
+	// CodeSandboxCommandConflict means a retained command already used the
+	// supplied idempotency key for different start parameters.
+	CodeSandboxCommandConflict = "sandbox_command_conflict"
 	// CodeSandboxCommandEnded: input for a background command that has
 	// exited, or whose input was already ended.
 	CodeSandboxCommandEnded = "sandbox_command_ended"
@@ -1300,7 +1304,7 @@ func IsSandboxDataPath(p string) bool {
 	resource, _, _ := strings.Cut(tail, "/")
 	resource, _, _ = strings.Cut(resource, ":")
 	switch resource {
-	case "exec", "files", "stdin", "env", "code", "workspace", "tcp", "stats":
+	case "exec", "services", "stack", "events", "files", "stdin", "env", "code", "workspace", "tcp", "stats":
 		return true
 	}
 	return false
