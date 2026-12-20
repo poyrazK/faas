@@ -12325,6 +12325,19 @@
     "kind": "operational"
   },
   {
+    "table": "managed_postgres_history_limit_notices",
+    "columns": [
+      "included_byte_seconds",
+      "limit_byte_seconds",
+      "mail_intent_id",
+      "period_start",
+      "reached_at",
+      "subject_id",
+      "used_byte_seconds"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "managed_postgres_live_keys",
     "columns": [
       "account_id",
@@ -16434,6 +16447,187 @@
     "kind": "account_identity"
   },
   {
+    "table": "outbound_ai_agent_trials",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "id",
+      "plan",
+      "report",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_comparisons",
+    "columns": [
+      "account_id",
+      "created_at",
+      "id",
+      "request",
+      "result",
+      "route_id",
+      "state",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_dev_calls",
+    "columns": [
+      "cached",
+      "cost_millicents",
+      "created_at",
+      "id",
+      "model",
+      "reserved_millicents",
+      "status",
+      "token_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_dev_suites",
+    "columns": [
+      "account_id",
+      "app_id",
+      "approved_at",
+      "digest",
+      "name",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_dev_tokens",
+    "columns": [
+      "account_id",
+      "app_id",
+      "budget_millicents",
+      "created_at",
+      "environment",
+      "expires_at",
+      "id",
+      "integration_id",
+      "models",
+      "name",
+      "pilot",
+      "preview_revision",
+      "revoked_at",
+      "token_hash"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "outbound_ai_rollout_calls",
+    "columns": [
+      "finished_at",
+      "id",
+      "rollout_id",
+      "started_at",
+      "status",
+      "task_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_rollout_charges",
+    "columns": [
+      "attempts",
+      "call_id",
+      "cost_millicents",
+      "failed",
+      "integration_id",
+      "lease_id",
+      "model",
+      "target_position",
+      "uncertain"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_rollout_tasks",
+    "columns": [
+      "arm",
+      "completed",
+      "event_id",
+      "quality_passed",
+      "reported_at",
+      "rollout_id",
+      "started_at",
+      "task_id",
+      "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_rollouts",
+    "columns": [
+      "account_id",
+      "app_id",
+      "candidate_revision",
+      "closes_at",
+      "config",
+      "control_revision",
+      "decided_at",
+      "enrolled",
+      "id",
+      "prompt_name",
+      "reason",
+      "revision",
+      "starts_at",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_task_studies",
+    "columns": [
+      "account_id",
+      "app_id",
+      "candidate_revision",
+      "candidate_route",
+      "control_revision",
+      "control_route",
+      "created_at",
+      "deadline_minutes",
+      "id",
+      "max_p95_ms",
+      "min_completion_percent",
+      "min_quality_percent",
+      "task_type"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_tasks",
+    "columns": [
+      "app_id",
+      "attempts",
+      "calls",
+      "candidate",
+      "completed",
+      "cost_millicents",
+      "deployment_id",
+      "event_id",
+      "failed_calls",
+      "first_call_at",
+      "model",
+      "off_route",
+      "prompt_id",
+      "prompt_version",
+      "quality_passed",
+      "reported_at",
+      "started_at",
+      "study_id",
+      "task_id",
+      "trace_id",
+      "uncertain"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "outbound_ai_batches",
     "columns": [
       "account_id",
@@ -16769,7 +16963,9 @@
     "table": "outbound_ai_route_canaries",
     "columns": [
       "decided_at",
+      "max_cost_increase_percent",
       "max_error_rate_increase",
+      "max_flagged_rate_increase",
       "max_latency_increase_percent",
       "min_calls",
       "percent",
@@ -16788,6 +16984,7 @@
       "calls",
       "cost_millicents",
       "errors",
+      "flagged_calls",
       "minute",
       "position",
       "route_id",
@@ -16876,7 +17073,9 @@
     "table": "outbound_ai_prompt_canaries",
     "columns": [
       "decided_at",
+      "max_cost_increase_percent",
       "max_error_rate_increase",
+      "max_flagged_rate_increase",
       "max_latency_increase_percent",
       "min_calls",
       "percent",
@@ -16895,6 +17094,7 @@
       "calls",
       "cost_millicents",
       "errors",
+      "flagged_calls",
       "minute",
       "prompt_id",
       "ttfb_calls",
@@ -17612,7 +17812,30 @@
       "id",
       "plan_id",
       "rate_card_id",
+      "source",
       "tenant_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "platform_tenant_plan_changes",
+    "columns": [
+      "account_id",
+      "claimed_at",
+      "created_at",
+      "effective_at",
+      "id",
+      "kind",
+      "plan_id",
+      "resolved_at",
+      "status",
+      "tenant_id",
+      "via"
     ],
     "kind": "configuration",
     "capabilities": [],
@@ -17640,6 +17863,7 @@
       "price_millicents_per_unit",
       "prorate_monthly_fees",
       "route_weights",
+      "self_serve_rank",
       "tier_mode",
       "tiers",
       "unit",
@@ -20840,6 +21064,208 @@
       "sandbox_id",
       "unpaused_private_mb_ms",
       "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_cache_policies",
+    "columns": [
+      "account_id",
+      "next_check_at",
+      "policy"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_dispatch_turns",
+    "columns": [
+      "account_id",
+      "session_at",
+      "stage_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_cache_entries",
+    "columns": [
+      "account_id",
+      "cache_key",
+      "last_used_at",
+      "restore_until",
+      "snapshot_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_definition_drafts",
+    "columns": [
+      "account_id",
+      "created_at",
+      "name",
+      "revision",
+      "spec"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_definition_protections",
+    "columns": [
+      "account_id",
+      "name",
+      "policy",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_definition_publications",
+    "columns": [
+      "account_id",
+      "gate",
+      "method",
+      "name",
+      "protection",
+      "published_at",
+      "published_by",
+      "revision"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_definitions",
+    "columns": [
+      "account_id",
+      "created_at",
+      "name",
+      "protection_version",
+      "revision",
+      "spec"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_waiters",
+    "columns": [
+      "account_id",
+      "deadline",
+      "group_name",
+      "job_id",
+      "sandbox_id",
+      "ticket"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_app_policies",
+    "columns": [
+      "account_id",
+      "app_id",
+      "policy"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_attempts",
+    "columns": [
+      "admitted_on",
+      "generation",
+      "job_id",
+      "reserved_mb_ms",
+      "run_id",
+      "step_name",
+      "usage"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_daily_usage",
+    "columns": [
+      "account_id",
+      "app_id",
+      "reserved_mb_ms",
+      "runs",
+      "usage_day",
+      "used_mb_ms",
+      "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_dispatch",
+    "columns": [
+      "branch_key",
+      "cancel_in_progress",
+      "event_order",
+      "ready_at",
+      "run_id",
+      "superseded_by"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_plans",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "last_admitted_on",
+      "plan",
+      "run_id",
+      "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_retries",
+    "columns": [
+      "attempt",
+      "event_name",
+      "generation",
+      "job_id",
+      "reason",
+      "retry_at",
+      "run_id",
+      "step_name",
+      "usage"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_reuse",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "decision",
+      "delivered",
+      "event_name",
+      "fingerprint",
+      "generation",
+      "job_id",
+      "mode",
+      "receipt_id",
+      "run_id",
+      "step_name",
+      "ttl_seconds"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_workflow_stages",
+    "columns": [
+      "account_id",
+      "app_id",
+      "capacity_reason",
+      "capacity_rechecks",
+      "capacity_since",
+      "definition",
+      "event_name",
+      "generation",
+      "next_at",
+      "previous_job_id",
+      "revision",
+      "run_id",
+      "step_name"
     ],
     "kind": "operational"
   },
@@ -27305,7 +27731,186 @@
       "next_digest_at",
       "query",
       "range_days",
-      "updated_at"
+      "updated_at",
+      "alert_min_entrants",
+      "alert_segment_property"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "analytics_dashboards",
+    "columns": [
+      "environment_id",
+      "id",
+      "name",
+      "report_keys",
+      "revision"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "funnel_release_comparison_reviews",
+    "columns": [
+      "created_at",
+      "environment_id",
+      "id",
+      "release_id",
+      "report_name",
+      "snapshot"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "funnel_release_monitor_checks",
+    "columns": [
+      "activation_id",
+      "checked_at",
+      "dispatch_attempts",
+      "dispatch_retry_at",
+      "dispatch_started_at",
+      "environment_id",
+      "monitor_revision",
+      "notify",
+      "review_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "funnel_release_monitors",
+    "columns": [
+      "channel_id",
+      "environment_id",
+      "lease_until",
+      "min_entrants",
+      "next_check_at",
+      "report_id",
+      "revision",
+      "started_at",
+      "threshold"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "funnel_release_reviews",
+    "columns": [
+      "config_version",
+      "created_at",
+      "environment_id",
+      "flag",
+      "id",
+      "report_name",
+      "snapshot"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_recovery_closeouts",
+    "columns": [
+      "closed_at",
+      "cohort_id",
+      "counts",
+      "dispatch_attempts",
+      "dispatch_retry_at",
+      "dispatch_started_at",
+      "fix_activation_id",
+      "lease_until",
+      "monitor_revision",
+      "next_check_at",
+      "validation_lease_until",
+      "validation_next_check_at",
+      "validation_unavailable"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "release_recovery_retention_captures",
+    "columns": [
+      "cohort_id",
+      "fix_activation_id",
+      "follow_up_days",
+      "lease_until",
+      "next_check_at",
+      "ready_at",
+      "segment_index",
+      "target",
+      "unavailable_reason"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_account_cohort_members",
+    "columns": [
+      "cohort_id",
+      "customer_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_account_cohorts",
+    "columns": [
+      "accounts",
+      "captured_at",
+      "environment_id",
+      "id",
+      "name",
+      "source"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_funnel_alert_history",
+    "columns": [
+      "drop_fraction",
+      "id",
+      "occurred_at",
+      "saved_insight_id",
+      "snapshot",
+      "transition"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_retention_alert_history",
+    "columns": [
+      "id",
+      "saved_insight_id",
+      "snapshot"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_retention_alert_missed_accounts",
+    "columns": [
+      "alert_id",
+      "customer_id",
+      "saved_insight_id",
+      "segment_index"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_retention_follow_up_closeouts",
+    "columns": [
+      "alert_id",
+      "closed_at",
+      "cohort_id",
+      "lease_until",
+      "next_check_at",
+      "result",
+      "window_end_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "saved_retention_follow_up_notifications",
+    "columns": [
+      "attempts",
+      "channel_id",
+      "cohort_id",
+      "lease_until",
+      "next_attempt_at",
+      "report_id",
+      "status"
     ],
     "kind": "operational"
   },

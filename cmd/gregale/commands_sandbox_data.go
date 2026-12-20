@@ -95,9 +95,13 @@ func (t *sandboxSessionConnection) sessionID() string {
 	return t.session.ID
 }
 
-func (t *sandboxSessionConnection) readOutput(ctx context.Context, handle string, stdout, stderr int64) (sandboxproto.ExecOutput, error) {
+func (t *sandboxSessionConnection) readOutput(ctx context.Context, handle string, stdout, stderr int64, wait bool) (sandboxproto.ExecOutput, error) {
 	query := url.Values{"stdout_offset": {strconv.FormatInt(stdout, 10)},
 		"stderr_offset": {strconv.FormatInt(stderr, 10)}, "max_bytes": {strconv.Itoa(sandboxCommandPageBytes)}}
+	if wait {
+		query.Set("wait_for", sandboxproto.ExecWaitOutput)
+		query.Set("wait_ms", "30000")
+	}
 	var out sandboxproto.ExecOutput
 	if err := t.call(ctx, http.MethodGet, "/exec/"+handle, query, nil, &out); err != nil {
 		return out, err

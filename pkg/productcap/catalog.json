@@ -2758,6 +2758,9 @@
         "/v1/projects/{}/environments/{}/experiment-layers",
         "/v1/projects/{}/environments/{}/cohorts",
         "/v1/projects/{}/environments/{}/insights",
+        "/v1/orgs/{}/projects/{}/environments/{}/flags",
+        "/v1/orgs/{}/projects/{}/environments/{}/cohorts",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights",
         "/v1/runtime/flags"
       ],
       "cli": [
@@ -5026,7 +5029,11 @@
         "/v1/projects/{}/environments/{}/insights/events",
         "/v1/projects/{}/environments/{}/insights/funnel",
         "/v1/projects/{}/environments/{}/insights/requests",
-        "/v1/projects/{}/environments/{}/insights/retention"
+        "/v1/projects/{}/environments/{}/insights/retention",
+        "/v1/projects/{}/environments/{}/insights/saved-cohorts",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights/events",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights/saved-cohorts",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights/retention/compare"
       ]
     },
     {
@@ -6126,7 +6133,9 @@
       "routes": [
         "/v1/projects/{}/environments/{}/insights/saved",
         "/v1/projects/{}/environments/{}/insights/saved/{}",
-        "/v1/projects/{}/environments/{}/insights/saved/{}/run"
+        "/v1/projects/{}/environments/{}/insights/saved/{}/run",
+        "/v1/projects/{}/environments/{}/insights/saved/{}/retention-alert-history/{}",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights/saved/{}/retention-alert-history/{}"
       ]
     },
     {

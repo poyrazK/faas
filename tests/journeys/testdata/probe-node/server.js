@@ -34,7 +34,8 @@
 //                     the SHA-256 of the Authorization it received
 //                     (a json_schema response_format answers the prompt's
 //                     page title, first heading and first line of page
-//                     text as JSON instead)
+//                     text as JSON instead; a model comparison's judge prompt
+//                     is answered {"winner":"tie"})
 //   POST /v1/embeddings  OpenAI-compatible embeddings stand-in for the Data
 //                     API search journey: each input's vector (of the
 //                     requested dimensions, default 1536) counts its
@@ -278,6 +279,10 @@ function fakeEmbeddings(req, res) {
 // title, first heading and first line of page text read from the prompt, so
 // a journey sees the page reached the model.
 function chatContent(body) {
+  // A model comparison's judge sees both answers between these markers;
+  // the stand-in calls every pair a tie, so a comparison of it passes.
+  const judged = (body.messages || []).some((m) => typeof m.content === "string" && m.content.includes("<<<ANSWER A>>>"));
+  if (judged) return JSON.stringify({ winner: "tie", reason: "e2e stand-in" });
   if (!body.response_format || body.response_format.type !== "json_schema") return "pong";
   const user = [...(body.messages || [])]
     .reverse()

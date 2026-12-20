@@ -20,8 +20,9 @@ const (
 )
 
 type readSandboxJobArtifactFileArgs struct {
-	JobID string `json:"job_id" jsonschema:"Sandbox job ID"`
-	Path  string `json:"path" jsonschema:"File path relative to the saved artifact directory, such as junit.xml"`
+	Artifact string `json:"artifact,omitempty" jsonschema:"Saved directory from artifacts[].path. Defaults to the first archive."`
+	JobID    string `json:"job_id" jsonschema:"Sandbox job ID"`
+	Path     string `json:"path" jsonschema:"File path relative to the saved artifact directory, such as junit.xml"`
 }
 
 type sandboxJobArtifactFile struct {
@@ -40,7 +41,7 @@ func (m *management) readSandboxJobArtifactFile(ctx context.Context, a readSandb
 		return nil, invalid("invalid_argument", "path must name a file relative to the artifact directory")
 	}
 
-	receipt, err := m.sandboxJobArchiveReceipt(ctx, a.JobID)
+	receipt, err := m.sandboxJobArchiveReceipt(ctx, a.JobID, a.Artifact)
 	if err != nil {
 		return nil, err
 	}

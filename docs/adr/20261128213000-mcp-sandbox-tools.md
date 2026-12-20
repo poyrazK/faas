@@ -36,10 +36,30 @@ The owner chose on 2026-11-28:
 | `gregale_create_sandbox` | `POST /v1/sandboxes`, then waits up to 20 s for ready |
 | `gregale_update_sandbox`, `gregale_close_sandbox` | `PATCH`, `DELETE /v1/sandboxes/{id}` |
 | `gregale_pause_sandbox`, `gregale_resume_sandbox`, `gregale_fork_sandbox` | `POST …/pause`, `…/resume` (waits for ready), `…/fork` |
-| `gregale_run_sandbox_command` | `POST …/exec`; foreground ≤ 60 s or `background: true` |
-| `gregale_list_sandbox_commands`, `gregale_get_sandbox_command`, `gregale_kill_sandbox_command` | `GET …/exec`, `GET …/exec/{handle}` (offset paging, `wait_seconds`), `DELETE …/exec/{handle}` |
+| `gregale_run_sandbox_command` | `POST …/exec` with foreground ≤ 60 s or `background: true`, optional process tree `limits` and optional background `idempotency_key` to recover a retained handle on retry |
+| `gregale_wait_sandbox_service` | `POST …/exec/{handle}/ready` (writes enabled, TCP connect or HTTP GET on guest loopback) |
+| `gregale_list_sandbox_services`, `gregale_get_sandbox_service` | `GET …/services`, `GET …/services/{name}` (read-only) |
+| `gregale_list_sandbox_events` | `GET …/events` (read-only background command and service activity with replay, filters and optional long polling) |
+| `gregale_start_sandbox_service` | `PUT …/services/{name}` with a command, optional process tree `limits`, startup `readiness`, ongoing `health_check`, bounded `restart_policy` and `restart_on_edit` paths |
+| `gregale_stop_sandbox_service`, `gregale_restart_sandbox_service` | `POST …/services/{name}/stop`, `POST …/services/{name}/restart` |
+| `gregale_delete_sandbox_service` | `DELETE …/services/{name}` stops the service and forgets its definition |
+| `gregale_start_sandbox_stack` | `PUT …/stack` validates up to eight named services and their dependencies, then starts the stack in the guest |
+| `gregale_get_sandbox_stack` | `GET …/stack` reads service states, startup times, attempts and unmet dependencies |
+| `gregale_wait_sandbox_stack` | `GET …/stack/wait` waits up to 60 seconds for startup and reports `wait_outcome` (read-only) |
+| `gregale_retry_sandbox_stack` | `POST …/stack/retry` retries a selected branch or all failures with optional `idempotency_key` and `wait_ms` (writes enabled) |
+| `gregale_stop_sandbox_stack` | `DELETE …/stack` cancels pending launches and removes services in reverse dependency order |
+| `gregale_get_sandbox_command_stats` | `GET …/exec/{handle}/stats` (read-only status, final usage, termination reason and available cgroup diagnostics without argv or logs, with optional `live: true` for one sample of the running process group) |
+| `gregale_list_sandbox_commands`, `gregale_get_sandbox_command`, `gregale_kill_sandbox_command` | `GET …/exec`, `GET …/exec/{handle}` (offset paging, `wait_seconds` translated to `wait_ms` with `wait_for` set to `exit` by default or `output`), `DELETE …/exec/{handle}` |
 | `gregale_run_sandbox_code` | `POST …/code` |
-| `gregale_read_sandbox_file`, `gregale_write_sandbox_file`, `gregale_list_sandbox_files`, `gregale_remove_sandbox_file` | `GET`/`PUT …/files`, `GET …/files:list`, `POST …/files:remove` |
+| `gregale_read_sandbox_file`, `gregale_write_sandbox_file`, `gregale_list_sandbox_files`, `gregale_remove_sandbox_file` | `GET`/`PUT …/files`, `GET …/files:range`, `GET …/files:list`, `POST …/files:remove` |
+| `gregale_search_sandbox_files` | `POST …/files:search` (read-only) |
+| `gregale_edit_sandbox_file` | `POST …/files:edit` (writes enabled, including previews) |
+| `gregale_edit_sandbox_files` | `POST …/workspace:apply` previews or applies guarded changes across up to 32 paths and reports rollback outcomes (writes enabled, including previews) |
+| `gregale_create_sandbox_edit_plan` | `POST …/workspace:plan` previews edits and returns a session-scoped plan with hashes for apply (writes enabled) |
+| `gregale_undo_sandbox_workspace_edits` | `POST …/workspace:undo` previews or reverses one complete apply with a retained baseline (writes enabled, including previews) |
+| `gregale_create_sandbox_workspace_baseline` | `POST …/workspace:baseline` (writes enabled) |
+| `gregale_diff_sandbox_workspace` | `POST …/workspace:diff` (read-only) |
+| `gregale_restore_sandbox_workspace_file` | `POST …/workspace:restore` (writes enabled, including previews) |
 | `gregale_list_sandbox_ports`, `gregale_expose_sandbox_port`, `gregale_close_sandbox_port` | `GET`/`POST …/ports`, `DELETE …/ports/{port}` |
 
 Left out on purpose: browser sessions and actions (other work owns them),
@@ -56,6 +76,68 @@ file lists ≤ 500 entries, and code result values over 16 KiB are replaced by
 a note to save them to a file. Foreground commands and code cells run for at
 most 60 s, inside an 80 s tool timeout; the data-plane client allows 90 s
 before giving up on the response. Longer work runs in the background.
+
+With `offset` or `tail: true` the read tool uses the
+[workspace range endpoint](20261027090013-sandbox-sessions.md#reading-part-of-a-file-amendment-2026-12-16).
+Omitting both keeps prefix reads available on older sessions. The
+`next_offset` cursor counts the original bytes returned. When a page
+ends inside a UTF-8 character, the tool leaves that character for the next
+page if the preceding bytes form nonempty text. If even the first
+character does not fit, the page uses base64 and still advances.
+
+The read-only search tool uses the same
+[workspace search limits](20261027090013-sandbox-sessions.md#searching-the-workspace)
+as the gateway. It returns paths and short previews as untrusted data.
+Agents can use a match's byte offset for a follow-up range read.
+
+The [edit tool](20261027090013-sandbox-sessions.md#atomic-file-edits)
+requires writes enabled even for `dry_run`. It returns match count,
+byte sizes, hashes and the path without exposing file contents. Pass
+the preview's `before_sha256` as `expected_sha256` to detect changes.
+
+[Workspace comparisons](20261027090013-sandbox-sessions.md#workspace-change-tracking)
+use a single guest-memory baseline per session. Creating one replaces
+the previous baseline and requires writes enabled. A comparison leaves
+it unchanged. Patches require both `retain_text` on capture and
+`include_patches` on comparison. Treat paths and patch text as untrusted.
+
+[Restoring a file](20261027090013-sandbox-sessions.md#restoring-a-workspace-file)
+requires writes enabled, including for `dry_run`. A restore preview
+shows the change from current to retained text. Replacing an existing
+file requires its current hash. Recreating a missing file requires
+`expected_missing`. The server forwards one operation to the guest.
+
+For a [workspace edit plan](20261027090013-sandbox-sessions.md#workspace-edit-plans),
+send `edits` or `changes` to `gregale_create_sandbox_edit_plan`.
+Use [changes](20261027090013-sandbox-sessions.md#creating-renaming-and-deleting-files)
+to mix create, edit, rename and delete operations. Both rename paths count
+against the limit. Review the preview.
+Pass its `plan` and the same ordered input to `gregale_edit_sandbox_files`
+in the same session within ten minutes. A planned write automatically
+uses the plan ID for retries unless a key is supplied.
+
+For [batch undo](20261027090013-sandbox-sessions.md#undoing-a-workspace-apply),
+capture a baseline with `retain_text` before editing and pass `require_undo`
+when planning or submitting direct edits. Save the complete applied receipt. Pass it
+as `receipt` to `gregale_undo_sandbox_workspace_edits` in the same session.
+Review `dry_run` first. If a file changed, the entire undo is rejected.
+
+For [workspace-triggered service restarts](20261027090013-sandbox-sessions.md#restarting-services-after-workspace-edits),
+set `restart_on_edit` on the service or stack member. A successful apply or
+undo reports `service_restarts`. Keep that field when submitting an undo
+receipt. To [verify replacements](20261027090013-sandbox-sessions.md#verifying-workspace-restarts),
+set `wait_services_ms` on the write (1–60000 ms) and check
+`service_verification.outcome` separately from `state`. A timeout preserves
+the applied files and their receipt. For ordinary verification, retry with the same
+key or plan while the receipt is retained. Inspect `edit_restart_history`
+with `gregale_get_sandbox_service` for the corresponding `restart_id`.
+
+For [automatic rollback](20261027090013-sandbox-sessions.md#automatic-rollback-on-startup-failure),
+capture retained originals and set `rollback_on_failure: true` with
+`wait_services_ms` on `gregale_edit_sandbox_files`. Use `require_undo`
+when planning. A confirmed startup failure can trigger one guarded undo.
+Inspect the original `service_verification` and the separate
+`service_rollback` result. A keyed replay returns the saved decision.
 
 ### 3. Session tokens
 

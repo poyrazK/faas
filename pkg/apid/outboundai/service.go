@@ -30,11 +30,28 @@ type Host interface {
 
 // Service is the AI gateway surface.
 type Service struct {
-	Host Host
+	FallbackAnalysisEnabled func(state.Account) bool
+	Trials                  TrialStore
+	TrialsEnabled           func(state.Account) bool
+	PlanningEnabled         func(state.Account) bool
+	AgentChecksEnabled      func(state.Account) bool
+	QualityCostEnabled      func(state.Account) bool
+	Rollouts                RolloutStore
+	RolloutsEnabled         func(state.Account) bool
+	Tasks                   TaskStore
+	TasksEnabled            func(state.Account) bool
+	Development             DevelopmentStore
+	DevelopmentEnabled      func(state.Account) bool
+	ComparisonsEnabled      func(state.Account) bool
+	Host                    Host
 	// ContentReadable reports whether a reader may read captured answers;
 	// nil means the content route's scopes (ADR 20261027132936
 	// amendment 1). Tests replace it.
 	ContentReadable func(*http.Request) bool
+}
+
+func (s *Service) comparisonsEnabled(acct state.Account) bool {
+	return s.ComparisonsEnabled != nil && s.ComparisonsEnabled(acct)
 }
 
 func problem(w http.ResponseWriter, status int, code, detail string) {
