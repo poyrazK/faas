@@ -421,9 +421,9 @@ tokens reach every project you can see and are refused.
 
 ```
 doppler configs tokens create gregale --project shop --config prd --plain \
-  | gregale env sync create doppler:shop/prd --app api --scope production --dry-run
+  | gregale env sync create doppler:shop/prd --app api --env production --dry-run
 doppler configs tokens create gregale --project shop --config prd --plain \
-  | gregale env sync create doppler:shop/prd --app api --scope production
+  | gregale env sync create doppler:shop/prd --app api --env production
 gregale env sync list
 ```
 
