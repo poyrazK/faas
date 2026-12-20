@@ -43,7 +43,7 @@ func TestOpenSandboxRegistryCredentials(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return SandboxWakeRequest{CredentialsSealed: blob, CredentialsSet: set}
+		return SandboxWakeRequest{CredentialsSealed: blob, CredentialsSet: set, Network: api.SandboxNetworkRegistries}
 	}
 	registry := api.SandboxSealedCredential{Placeholder: regPH, ValueSealed: password, Hosts: []string{"ghcr.io"},
 		DockerRegistry: "ghcr.io", DockerUsername: "octo"}
