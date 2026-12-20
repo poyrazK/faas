@@ -132907,7 +132907,7 @@ components:
 
     UnfinishedWork:
       type: object
-      description: Deploy flows left in progress (ADR-20261219224215).
+      description: Deploy flows left in progress.
       required: [items]
       properties:
         items:

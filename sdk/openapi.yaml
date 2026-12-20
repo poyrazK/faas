@@ -52097,7 +52097,7 @@ components:
         deployment_id: {type: string, description: Optional exact deployment UUID. A replacement for the same head returns 409.}
     UnfinishedWork:
       type: object
-      description: Deploy flows left in progress (ADR-20261219224215).
+      description: Deploy flows left in progress.
       required: [items]
       properties:
         items:
