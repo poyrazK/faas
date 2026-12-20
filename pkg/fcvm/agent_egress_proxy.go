@@ -17,7 +17,8 @@ import (
 
 // AgentEgressProxy is the proxy's registration API (agentproxy.Client).
 type AgentEgressProxy interface {
-	Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *agentproxy.BrokerSpec) error
+	Register(ctx context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *agentproxy.BrokerSpec,
+		egress netip.Addr) error
 	Unregister(ctx context.Context, addr netip.Addr) error
 }
 
@@ -35,14 +36,20 @@ type agentEgressRegistration struct {
 	// (ADR-20261208174206 §6), resent with every renewal: a registration
 	// replaces the last one whole.
 	broker *agentproxy.BrokerSpec
+	// egress is the session's dedicated address (ADR-20261220090000 §5),
+	// resent with every renewal.
+	egress netip.Addr
 }
 
 // registerAgentEgress registers addr for a booting VM. Without a proxy it
 // does nothing.
 func (m *Manager) registerAgentEgress(ctx context.Context, addr netip.Addr, instance, accountID, sandboxID, upstream string,
-	broker *agentproxy.BrokerSpec) error {
+	broker *agentproxy.BrokerSpec, egress netip.Addr) error {
 	s := &m.agentEgress
 	if s.cfg == nil || s.cfg.Proxy == nil {
+		if egress.IsValid() {
+			return ErrDedicatedEgressUnavailable
+		}
 		if upstream != "" || broker != nil {
 			return ErrEgressProxyUnavailable
 		}
@@ -51,7 +58,7 @@ func (m *Manager) registerAgentEgress(ctx context.Context, addr netip.Addr, inst
 	s.regMu.Lock()
 	defer s.regMu.Unlock()
 	callCtx, cancel := context.WithTimeout(ctx, agentEgressProxyTimeout)
-	err := s.cfg.Proxy.Register(callCtx, addr, accountID, sandboxID, upstream, broker)
+	err := s.cfg.Proxy.Register(callCtx, addr, accountID, sandboxID, upstream, broker, egress)
 	cancel()
 	if err != nil {
 		return err
@@ -59,7 +66,7 @@ func (m *Manager) registerAgentEgress(ctx context.Context, addr netip.Addr, inst
 	m.mu.Lock()
 	if s.addrs[addr] == instance {
 		s.registered[addr] = agentEgressRegistration{instance: instance, accountID: accountID, sandboxID: sandboxID, upstream: upstream,
-			broker: broker}
+			broker: broker, egress: egress}
 	}
 	m.mu.Unlock()
 	return nil
@@ -101,6 +108,11 @@ func (m *Manager) RunAgentEgressRenewal(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			// A rebuilt gateway namespace gets its dedicated addresses back
+			// before their registrations are renewed.
+			if err := m.syncAgentDedicatedEgress(ctx); err != nil && m.log != nil {
+				m.log.Warn("fcvm: dedicated egress resync failed", "err", err)
+			}
 			m.renewAgentEgress(ctx)
 		}
 	}
@@ -136,7 +148,7 @@ func (m *Manager) renewOneAgentEgress(ctx context.Context, addr netip.Addr) {
 		return
 	}
 	callCtx, cancel := context.WithTimeout(ctx, agentEgressProxyTimeout)
-	err := s.cfg.Proxy.Register(callCtx, addr, reg.accountID, reg.sandboxID, reg.upstream, reg.broker)
+	err := s.cfg.Proxy.Register(callCtx, addr, reg.accountID, reg.sandboxID, reg.upstream, reg.broker, reg.egress)
 	cancel()
 	if err != nil && m.log != nil {
 		m.log.Warn("fcvm: agent egress registration renewal failed", "addr", addr.String(),

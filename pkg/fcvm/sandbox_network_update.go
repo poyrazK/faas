@@ -415,7 +415,7 @@ func (m *Manager) UpdateSandboxNetwork(ctx context.Context, instance string, u S
 	// reconnects at once must not reach the old one, which still swaps in
 	// the old values.
 	if credsChanged && registered {
-		if err := m.registerAgentEgress(ctx, addr, instance, reg.accountID, reg.sandboxID, reg.upstream, broker); err != nil {
+		if err := m.registerAgentEgress(ctx, addr, instance, reg.accountID, reg.sandboxID, reg.upstream, broker, reg.egress); err != nil {
 			return fmt.Errorf("%w: register the new broker: %w", ErrCredentialBrokerUnsupported, err)
 		}
 	}

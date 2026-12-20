@@ -71,10 +71,11 @@ func errNoStaticEgressNode(kind string) error {
 // address (ADR-20261220090000 §3): the shared pool's nodes, or the account's
 // dedicated address's node. A preferred node outside them (a volume's or a
 // capture's) is dropped; a capture held only on such a node waits for its
-// upload, as it does for a draining node.
-func (r *AgentRunner) placeStaticEgress(ctx context.Context, a *SandboxAdmission, req *Request) error {
+// upload, as it does for a draining node. For a dedicated session it
+// answers each node's address, which vmmd routes (§5).
+func (r *AgentRunner) placeStaticEgress(ctx context.Context, a *SandboxAdmission, req *Request) (map[string]netip.Addr, error) {
 	if a.StaticEgress == "" {
-		return nil
+		return nil, nil
 	}
 	kind := state.StaticEgressKindSandboxPool
 	switch a.StaticEgress {
@@ -82,29 +83,45 @@ func (r *AgentRunner) placeStaticEgress(ctx context.Context, a *SandboxAdmission
 	case api.SandboxStaticEgressDedicatedMode:
 		kind = state.StaticEgressKindSandboxDedicated
 	default:
-		return fmt.Errorf("sched: sandbox static egress %q is not shared or dedicated", a.StaticEgress)
+		return nil, fmt.Errorf("sched: sandbox static egress %q is not shared or dedicated", a.StaticEgress)
 	}
 	inventory, ok := r.engine.store.(state.SandboxStaticEgressStore)
 	if !ok {
-		return errNoStaticEgressNode(a.StaticEgress)
+		return nil, errNoStaticEgressNode(a.StaticEgress)
 	}
 	addrs, err := inventory.SandboxStaticEgressAddresses(ctx, a.AccountID)
 	if err != nil {
-		return fmt.Errorf("sched: sandbox static egress addresses: %w", err)
+		return nil, fmt.Errorf("sched: sandbox static egress addresses: %w", err)
 	}
 	var nodes []string
+	var dedicated map[string]netip.Addr
 	for _, addr := range addrs {
-		if addr.Kind == kind && !slices.Contains(nodes, addr.NodeID) {
-			nodes = append(nodes, addr.NodeID)
+		if addr.Kind != kind || addr.NodeID == "" || slices.Contains(nodes, addr.NodeID) {
+			continue
+		}
+		nodes = append(nodes, addr.NodeID)
+		if kind == state.StaticEgressKindSandboxDedicated {
+			if dedicated == nil {
+				dedicated = map[string]netip.Addr{}
+			}
+			dedicated[addr.NodeID] = addr.IP
 		}
 	}
 	if len(nodes) == 0 {
-		return errNoStaticEgressNode(a.StaticEgress)
+		return nil, errNoStaticEgressNode(a.StaticEgress)
 	}
 	req.StaticEgressPinned, req.StaticEgressNodeIDs = true, nodes
 	req.PreferredNodeIDs = slices.DeleteFunc(slices.Clone(req.PreferredNodeIDs), func(n string) bool { return !slices.Contains(nodes, n) })
 	if a.Resume != nil && a.Resume.RequireNode && a.Resume.NodeID != "" && !slices.Contains(nodes, a.Resume.NodeID) {
-		return errCaptureNodeUnavailable(a.Resume.NodeID)
+		return nil, errCaptureNodeUnavailable(a.Resume.NodeID)
 	}
-	return nil
+	return dedicated, nil
+}
+
+// addrString is addr for a proto field; invalid is empty.
+func addrString(addr netip.Addr) string {
+	if !addr.IsValid() {
+		return ""
+	}
+	return addr.String()
 }

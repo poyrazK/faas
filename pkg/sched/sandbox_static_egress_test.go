@@ -36,7 +36,7 @@ func runStaticEgressSession(t *testing.T, runner *sched.AgentRunner, a sched.San
 }
 
 func TestSandboxStaticEgressPlacement(t *testing.T) {
-	runner, _, _, _, store := sandboxRunnerPoolStoreFixture(t, "base/sandbox-layer-v1-amd64.ext4", "agents-1", "agents-2")
+	runner, router, _, _, store := sandboxRunnerPoolStoreFixture(t, "base/sandbox-layer-v1-amd64.ext4", "agents-1", "agents-2")
 	ctx := context.Background()
 	a := sandboxAdmission()
 	a.StaticEgress = api.SandboxStaticEgressSharedMode
@@ -59,8 +59,26 @@ func TestSandboxStaticEgressPlacement(t *testing.T) {
 			t.Fatalf("placement = %+v, %v; want the pool node %s", placement, err, pool.ID)
 		}
 	}
+	if router.spec.DedicatedEgressIP.IsValid() {
+		t.Fatalf("a shared session carried a dedicated address: %s", router.spec.DedicatedEgressIP)
+	}
 	a.StaticEgress = api.SandboxStaticEgressDedicatedMode
 	if _, err := runStaticEgressSession(t, runner, a); err == nil {
 		t.Fatal("a dedicated session was placed without the account's address")
+	}
+	// adr: 20261220090000 §5 — the account's dedicated address is on
+	// agents-2: the session runs there and vmmd is told the address.
+	other, err := store.ComputeNodeByName(ctx, "agents-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dedicated := netip.MustParseAddr("203.0.113.40")
+	if err := store.AddStaticEgressAddress(ctx, state.StaticEgressAddress{IP: dedicated, NodeID: other.ID, AccountID: "acct",
+		Kind: state.StaticEgressKindSandboxDedicated}); err != nil {
+		t.Fatal(err)
+	}
+	placement, err := runStaticEgressSession(t, runner, a)
+	if err != nil || placement.NodeID != other.ID || router.spec.DedicatedEgressIP != dedicated {
+		t.Fatalf("dedicated placement = %+v, %v, address %s; want %s on %s", placement, err, router.spec.DedicatedEgressIP, dedicated, other.ID)
 	}
 }

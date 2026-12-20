@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -453,6 +454,10 @@ type SandboxSpec struct {
 	// credentials (ADR-20261208174206 §6).
 	CredentialsSealed []byte
 	CredentialsSet    string
+	// DedicatedEgressIP is the account's dedicated egress address on the
+	// session's node (ADR-20261220090000 §5); invalid for every other
+	// session.
+	DedicatedEgressIP netip.Addr
 	// Locale is the browser's locale, timezone and location
 	// (ADR-20261204171327 §3).
 	Locale api.SandboxLocaleSettings
@@ -812,7 +817,8 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		}
 	}
 	r.placeVolume(ctx, &a, &req)
-	if err := r.placeStaticEgress(ctx, &a, &req); err != nil {
+	dedicated, err := r.placeStaticEgress(ctx, &a, &req)
+	if err != nil {
 		return err
 	}
 	placement, release, err := r.admit(ctx, req)
@@ -849,7 +855,8 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, Persistent: r.detachable(a)}
+		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, Persistent: r.detachable(a),
+		DedicatedEgressIP: dedicated[placement.NodeID]}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
@@ -1051,6 +1058,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Recording:      browserRecordingToVMMProto(spec.BrowserRecording),
 		EgressProxyId:  spec.EgressProxyID, EgressProxySealed: spec.EgressProxySealed,
 		CredentialsSealed: spec.CredentialsSealed, CredentialsSet: spec.CredentialsSet,
+		DedicatedEgressIp:    addrString(spec.DedicatedEgressIP),
 		Locale:               sandboxLocaleToVMMProto(spec.Locale),
 		Device:               sandboxDeviceToVMMProto(spec.Device),
 		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,

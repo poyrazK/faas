@@ -91,29 +91,51 @@ leaves from the node's IPv6 address, which the published list also names
 
 ### 5. Data path: dedicated address (behind the flag)
 
-The dedicated address is routed by the provider to one node. On that node:
+The dedicated address A is routed by the provider to one node. schedd
+places the session there (§3) and sends A to vmmd in the run request
+(`RunSandboxStart.dedicated_egress_ip`). vmmd routes A only when its own
+read of the inventory names A as that account's `sandbox_dedicated` address
+on this node; anything else refuses the session.
 
-- **Host.** vmmd routes the address to the gateway namespace (`ip route A/32
-  dev agwup-h`), accepts forwarded traffic from `agwup-h` with source A, and
-  leaves it unmasqueraded; the uplink network's masquerade rule does not
-  match it. Return traffic to A follows the route into the namespace.
-- **Gateway namespace.** vmmd adds A as a /32 on `agwup-g` (nodad), and
-  keeps an nft map `agent_static_egress` (session tunnel address → A). The
-  forwarded-port SNAT rule picks A from the map before falling back to the
-  uplink address.
-- **agentproxyd.** A registration carries the session's egress address.
-  agentproxyd dials that session's proxied 80/443 connections from A (it
-  must be one of `-addresses` or a registered dedicated address); a
-  registration naming an address the namespace lacks is refused, so vmmd
-  fails the boot closed.
+On that node:
+
+- **Host.** vmmd routes A into the gateway namespace (`ip route A/32 via
+  <namespace uplink address> dev agwup-h`) and answers ARP for it on the
+  public interface (`ip neigh proxy`). The host policy forwards traffic from
+  `agwup-h` with source A out the public interface after every deny, and
+  leaves it unmasqueraded: the uplink masquerade matches only the uplink's
+  own prefix. Return traffic follows the route into the namespace.
+- **Gateway namespace.** vmmd adds A as a /32 on `agwup-g` with the label
+  `agwup-g:sd`, and keeps its own table there, `ip faas_agent_dedicated`.
+  Its source NAT runs at `srcnat - 2`, ahead of the gateway's
+  `faas_agent_gw` (`srcnat - 1`), and maps the session's tunnel address to A.
+  A source not in the map falls through to the gateway's own NAT. The table
+  is vmmd's, so a gateway firewall reload never takes it away. vmmd
+  re-applies it, the route, the ARP entry and the address on every
+  registration renewal and on every host policy render.
+- **agentproxyd.** The registration carries `egress: A`. agentproxyd takes
+  it only if A is on one of its namespace's interfaces, and dials that
+  session's proxied 80/443 connections from A. A gateway from before this
+  ADR drops the field and answers without it. vmmd's client then removes
+  the registration and refuses the boot (`ErrEgressIgnored`).
 - **IPv6.** A dedicated session is IPv4-only, as an app with a static
-  address is (ADR-20261213134629 §1).
-- **Adoption** rebuilds the route, the namespace address and the map entry
-  from the session's journaled pin.
+  address is (ADR-20261213134629 §1). vmmd gives it no IPv6, and
+  agentproxyd refuses its IPv6 destinations.
+- **Lifetime.** Sessions of one account share A. A leaves the host and the
+  namespace when its last session ends. Agent-gateway sessions are never
+  adopted across a vmmd restart, so a starting vmmd removes every labeled
+  address the previous one left.
+- **Refusal.** A node that cannot carry A refuses the session with 503
+  `capacity` ("Dedicated egress unavailable"). Such a node has no
+  node-placed agent gateway, no registration proxy, or an inventory that
+  does not match. The session is never sent out from a shared address
+  instead.
 
-A dedicated address is only available on nodes whose sessions leave through
-the agent gateway. A fleet on node egress refuses `"dedicated"` (503
-`static_egress_node`); that path can follow the app SNAT model later.
+A dedicated address is only available on nodes running their own agent
+gateway (`egress.agent_gateway.per_node` or the named `node`), with
+`FAAS_AGENT_GATEWAY_NETNS` and `FAAS_AGENT_GATEWAY_UPLINK_PEER_IFACE` in
+vmmd's egress drop-in. Other fleets refuse `"dedicated"`. That path can
+follow the app SNAT model later.
 
 ### 6. Charge (dedicated, behind the flag)
 
@@ -138,8 +160,13 @@ and `egress_flow_log.source_ip` record the address each flow left from.
    release (an N-1 agentd or schedd drops the field and would place the
    session on any node). With the flag on, the pool is still empty until an
    operator adds pool rows; adding bhs-2 and bhs-3's addresses turns it on.
-2. Dedicated data path and charge: behind `FAAS_SANDBOX_DEDICATED_EGRESS`;
-   metal test before any address is assigned.
+2. Dedicated data path (§5): vmmd, agentproxyd, schedd and the gateway's
+   Ansible role. It stays dark: apid admits `"dedicated"` only with
+   `FAAS_SANDBOX_DEDICATED_EGRESS`, and that is set only after the runtime
+   release carrying it (an N-1 vmmd ignores `dedicated_egress_ip`, and an
+   N-1 agentproxyd drops `egress`, which vmmd's client refuses). Metal test
+   before any address is assigned.
+3. Charge (§6), behind the same flag.
 
 ## Consequences
 

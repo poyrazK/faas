@@ -206,7 +206,8 @@ type fakeAgentProxy struct {
 	unregistered chan netip.Addr
 }
 
-func (p *fakeAgentProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *agentproxy.BrokerSpec) error {
+func (p *fakeAgentProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, broker *agentproxy.BrokerSpec,
+	egress netip.Addr) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	call := "PUT " + addr.String() + " " + accountID + " " + sandboxID
@@ -215,6 +216,9 @@ func (p *fakeAgentProxy) Register(_ context.Context, addr netip.Addr, accountID,
 	}
 	if broker != nil {
 		call += fmt.Sprintf(" brokering %d", len(broker.Credentials))
+	}
+	if egress.IsValid() {
+		call += " from " + egress.String()
 	}
 	p.calls = append(p.calls, call)
 	if p.failRegister {

@@ -1444,6 +1444,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// agent tunnel. The switch with an incomplete tunnel refuses to start
 	// rather than leave sessions on the tenant path.
 	if strings.TrimSpace(os.Getenv("FAAS_AGENT_EGRESS_GATEWAY")) == "1" {
+		node := cfg.ComputeNode
 		cfg, err := agentEgressConfigFromEnv(os.Getenv)
 		if err != nil {
 			return err
@@ -1453,8 +1454,17 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 				"event", "agent_egress_ipv6_unavailable")
 			cfg.IPv6 = false
 		}
+		dedicated, err := agentDedicatedEgressFromEnv(os.Getenv, node.PublicIface, node.AgentGatewayUplinkIface,
+			node.AgentGatewayUplinkCIDR)
+		if err != nil {
+			return err
+		}
+		cfg.Dedicated = dedicated
 		if err := mgr.SetAgentEgress(cfg); err != nil {
 			return fmt.Errorf("vmmd: %w", err)
+		}
+		if err := mgr.CleanupAgentDedicatedEgress(ctx); err != nil {
+			log.Warn("vmmd: could not clear dedicated egress addresses a previous vmmd left", "err", err)
 		}
 		log.Info("vmmd: sandbox sessions leave through the agent egress gateway", "iface", cfg.Iface, "slice", cfg.Slice.String(),
 			"proxy", cfg.Proxy != nil, "ipv6", cfg.IPv6)
@@ -2364,6 +2374,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if store != nil {
 		impl.WithEvents(events.NewPlatform("vmmd", store, log, ops, nil))
 		impl.WithMigrationStore(store)
+		// ADR-20261220090000 §5: a dedicated sandbox egress address is
+		// routed only when the inventory names it the account's on this node.
+		if inventory, ok := store.(state.SandboxStaticEgressStore); ok && nodeID != "" {
+			impl.WithDedicatedEgressCheck(dedicatedEgressCheck(inventory, nodeID))
+		}
 		if parks, ok := store.(state.OperatorParkStore); ok {
 			impl.WithOperatorParkStore(parks, qualificationNodeID)
 		}

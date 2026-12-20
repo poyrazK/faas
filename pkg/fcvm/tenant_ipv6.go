@@ -51,6 +51,10 @@ func (m *Manager) tenantIPv6For(ctx context.Context, req WakeRequest) bool {
 		// A contained environment branch's inet chain drops IPv6 too.
 		return false
 	}
+	if req.sandboxDedicatedEgress.IsValid() {
+		// A dedicated address is IPv4 only (ADR-20261220090000 §5).
+		return false
+	}
 	switch req.sandboxNetwork {
 	case api.SandboxNetworkWeb, api.SandboxNetworkRegistries:
 		if m.agentEgressOn() {

@@ -425,6 +425,10 @@ type Server struct {
 	migrationAdmissionAfter string // owned by LeaseExpiryLoop
 	migrationSources        state.MigrationSourceStore
 	migrationSourceAfter    string // owned by LeaseExpiryLoop
+	// dedicatedEgressCheck confirms a session's dedicated egress address is
+	// its account's on this node (ADR-20261220090000 §5); nil refuses
+	// every dedicated session.
+	dedicatedEgressCheck func(ctx context.Context, accountID string, ip netip.Addr) error
 	// nodeID is this vmmd's registered compute-node identity. Lease
 	// expiry uses it to distinguish a source VM that still belongs
 	// here from a row already committed to a peer; without that
@@ -2693,6 +2697,10 @@ func toProblem(err error) *api.Problem {
 	}
 	if de := (*fcvm.SandboxDockerError)(nil); errors.As(err, &de) {
 		return api.NewProblem(409, api.CodeSandboxDockerUnavailable, "Docker unavailable", de.Detail)
+	}
+	if errors.Is(err, fcvm.ErrDedicatedEgressUnavailable) {
+		return api.NewProblem(503, api.CodeCapacity,
+			"Dedicated egress unavailable", "the node could not send the session from its dedicated egress address")
 	}
 	if errors.Is(err, fcvm.ErrEgressProxyUnavailable) {
 		return api.NewProblem(409, api.CodeSandboxEgressProxyUnavailable,
