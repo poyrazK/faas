@@ -1,3 +1,4 @@
+import datetime
 from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
@@ -9,7 +10,7 @@ from ...client import AuthenticatedClient, Client
 from ...models.problem import Problem
 from ...models.saved_insight import SavedInsight
 from ...models.saved_insight_request import SavedInsightRequest
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
@@ -18,8 +19,18 @@ def _get_kwargs(
     key: str,
     *,
     body: SavedInsightRequest,
+    expected_updated_at: datetime.datetime | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+
+    params: dict[str, Any] = {}
+
+    json_expected_updated_at: str | Unset = UNSET
+    if not isinstance(expected_updated_at, Unset):
+        json_expected_updated_at = expected_updated_at.isoformat()
+    params["expected_updated_at"] = json_expected_updated_at
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "put",
@@ -28,6 +39,7 @@ def _get_kwargs(
             environment=quote(str(environment), safe=""),
             key=quote(str(key), safe=""),
         ),
+        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -58,6 +70,11 @@ def _parse_response(*, client: AuthenticatedClient | Client, response: httpx.Res
         response_404 = Problem.from_dict(response.json())
 
         return response_404
+
+    if response.status_code == 409:
+        response_409 = Problem.from_dict(response.json())
+
+        return response_409
 
     if response.status_code == 422:
         response_422 = Problem.from_dict(response.json())
@@ -98,6 +115,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: SavedInsightRequest,
+    expected_updated_at: datetime.datetime | Unset = UNSET,
 ) -> Response[Problem | SavedInsight]:
     """Replace a saved insight.
 
@@ -107,6 +125,7 @@ def sync_detailed(
         slug (str):
         environment (str):
         key (str):
+        expected_updated_at (datetime.datetime | Unset):
         body (SavedInsightRequest): A saved insight: exactly the query of its kind, without from
             or until, over the last range_days days. A digest or alert needs at least one notification
             channel.
@@ -124,6 +143,7 @@ def sync_detailed(
         environment=environment,
         key=key,
         body=body,
+        expected_updated_at=expected_updated_at,
     )
 
     response = client.get_httpx_client().request(
@@ -140,6 +160,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: SavedInsightRequest,
+    expected_updated_at: datetime.datetime | Unset = UNSET,
 ) -> Problem | SavedInsight | None:
     """Replace a saved insight.
 
@@ -149,6 +170,7 @@ def sync(
         slug (str):
         environment (str):
         key (str):
+        expected_updated_at (datetime.datetime | Unset):
         body (SavedInsightRequest): A saved insight: exactly the query of its kind, without from
             or until, over the last range_days days. A digest or alert needs at least one notification
             channel.
@@ -167,6 +189,7 @@ def sync(
         key=key,
         client=client,
         body=body,
+        expected_updated_at=expected_updated_at,
     ).parsed
 
 
@@ -177,6 +200,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: SavedInsightRequest,
+    expected_updated_at: datetime.datetime | Unset = UNSET,
 ) -> Response[Problem | SavedInsight]:
     """Replace a saved insight.
 
@@ -186,6 +210,7 @@ async def asyncio_detailed(
         slug (str):
         environment (str):
         key (str):
+        expected_updated_at (datetime.datetime | Unset):
         body (SavedInsightRequest): A saved insight: exactly the query of its kind, without from
             or until, over the last range_days days. A digest or alert needs at least one notification
             channel.
@@ -203,6 +228,7 @@ async def asyncio_detailed(
         environment=environment,
         key=key,
         body=body,
+        expected_updated_at=expected_updated_at,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -217,6 +243,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: SavedInsightRequest,
+    expected_updated_at: datetime.datetime | Unset = UNSET,
 ) -> Problem | SavedInsight | None:
     """Replace a saved insight.
 
@@ -226,6 +253,7 @@ async def asyncio(
         slug (str):
         environment (str):
         key (str):
+        expected_updated_at (datetime.datetime | Unset):
         body (SavedInsightRequest): A saved insight: exactly the query of its kind, without from
             or until, over the last range_days days. A digest or alert needs at least one notification
             channel.
@@ -245,5 +273,6 @@ async def asyncio(
             key=key,
             client=client,
             body=body,
+            expected_updated_at=expected_updated_at,
         )
     ).parsed
