@@ -13,10 +13,11 @@ import (
 // `LEFT JOIN outbound_ai_route_canaries canary`; all are NULL without one.
 const outboundAIRouteCanaryColumns = `canary.position, canary.percent, canary.max_error_rate_increase,
        canary.max_latency_increase_percent, canary.min_calls, canary.window_minutes, canary.state,
-       canary.reason, canary.started_at, canary.decided_at`
+       canary.reason, canary.started_at, canary.decided_at,canary.max_cost_increase_percent,canary.max_flagged_rate_increase`
 
 // outboundAIRouteCanaryScan receives outboundAIRouteCanaryColumns.
 type outboundAIRouteCanaryScan struct {
+	cost, flagged                                                                               *int
 	position, percent, maxErrorRateIncrease, maxLatencyIncreasePercent, minCalls, windowMinutes *int
 	state, reason                                                                               *string
 	startedAt, decidedAt                                                                        *time.Time
@@ -24,7 +25,7 @@ type outboundAIRouteCanaryScan struct {
 
 func (c *outboundAIRouteCanaryScan) dest() []any {
 	return []any{&c.position, &c.percent, &c.maxErrorRateIncrease, &c.maxLatencyIncreasePercent, &c.minCalls,
-		&c.windowMinutes, &c.state, &c.reason, &c.startedAt, &c.decidedAt}
+		&c.windowMinutes, &c.state, &c.reason, &c.startedAt, &c.decidedAt, &c.cost, &c.flagged}
 }
 
 func (c *outboundAIRouteCanaryScan) canary() *OutboundAIRouteCanary {
@@ -32,7 +33,7 @@ func (c *outboundAIRouteCanaryScan) canary() *OutboundAIRouteCanary {
 		return nil
 	}
 	canary := &OutboundAIRouteCanary{
-		Position: *c.position, Percent: *c.percent, MaxErrorRateIncrease: *c.maxErrorRateIncrease,
+		MaxCostIncreasePercent: c.cost, MaxFlaggedRateIncrease: c.flagged, Position: *c.position, Percent: *c.percent, MaxErrorRateIncrease: *c.maxErrorRateIncrease,
 		MaxLatencyIncreasePercent: c.maxLatencyIncreasePercent, MinCalls: *c.minCalls, WindowMinutes: *c.windowMinutes,
 		State: *c.state, StartedAt: c.startedAt.UTC(), DecidedAt: c.decidedAt,
 	}
@@ -82,15 +83,21 @@ func (s *PgStore) SetOutboundAIRouteCanary(ctx context.Context, accountID, route
 	if !validOutboundAIRouteCanary(canary, targets) {
 		return OutboundAIRouteCanary{}, ErrInvalidArgument
 	}
+	if canary.ComparisonID != "" {
+		if err := checkComparisonForCanary(ctx, tx, routeID, accountID, canary); err != nil {
+			return OutboundAIRouteCanary{}, err
+		}
+		canary.ComparisonID = ""
+	}
 	if _, err := endOutboundAIRouteCanary(ctx, tx, routeID); err != nil {
 		return OutboundAIRouteCanary{}, err
 	}
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO outbound_ai_route_canaries
-		    (route_id, position, percent, max_error_rate_increase, max_latency_increase_percent, min_calls, window_minutes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		    (route_id, position, percent, max_error_rate_increase, max_latency_increase_percent, min_calls, window_minutes,max_cost_increase_percent,max_flagged_rate_increase)
+		VALUES ($1, $2, $3, $4, $5, $6, $7,$8,$9)
 		RETURNING started_at`, mustPgUUID(routeID), canary.Position, canary.Percent, canary.MaxErrorRateIncrease,
-		canary.MaxLatencyIncreasePercent, canary.MinCalls, canary.WindowMinutes).Scan(&canary.StartedAt); err != nil {
+		canary.MaxLatencyIncreasePercent, canary.MinCalls, canary.WindowMinutes, canary.MaxCostIncreasePercent, canary.MaxFlaggedRateIncrease).Scan(&canary.StartedAt); err != nil {
 		return OutboundAIRouteCanary{}, mapErr(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -210,7 +217,7 @@ func (s *PgStore) OutboundAIRouteCanaryStatus(ctx context.Context, accountID, ro
 		Baseline: OutboundAIRouteTargetStats{Position: 1}, CanaryStats: OutboundAIRouteTargetStats{Position: canary.Position}}
 	rows, err := s.pool.Query(ctx, `
 		SELECT position, sum(calls)::bigint, sum(errors)::bigint, sum(ttfb_calls)::bigint, sum(ttfb_ms_total)::bigint,
-		       sum(cost_millicents)::bigint
+		       sum(cost_millicents)::bigint,sum(flagged_calls)::bigint
 		  FROM outbound_ai_route_target_minutes
 		 WHERE route_id = $1 AND position IN (1, $2) AND minute >= date_trunc('minute', $3::timestamptz)
 		   AND ($4::timestamptz IS NULL OR minute <= date_trunc('minute', $4::timestamptz))
@@ -221,7 +228,7 @@ func (s *PgStore) OutboundAIRouteCanaryStatus(ctx context.Context, accountID, ro
 	defer rows.Close()
 	for rows.Next() {
 		var stats OutboundAIRouteTargetStats
-		if err := rows.Scan(&stats.Position, &stats.Calls, &stats.Errors, &stats.TTFBCalls, &stats.TTFBMSTotal, &stats.CostMillicents); err != nil {
+		if err := rows.Scan(&stats.Position, &stats.Calls, &stats.Errors, &stats.TTFBCalls, &stats.TTFBMSTotal, &stats.CostMillicents, &stats.FlaggedCalls); err != nil {
 			return OutboundAIRouteCanaryStatus{}, mapErr(err)
 		}
 		if stats.Position == 1 {

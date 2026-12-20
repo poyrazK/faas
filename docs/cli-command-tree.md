@@ -649,6 +649,7 @@ touch them. The tables below map each earlier name.
 | `gregale platform-tenants trial-end` | `gregale api tenant trial end` |
 | `gregale platform-tenants trial-set` | `gregale api tenant trial set` |
 | `gregale platform-tenants trial` | `gregale api tenant trial get` |
+| `gregale platform-tenants upgrade-link` | `gregale api tenant plan link` |
 | `gregale postgres app-wake` | `gregale postgres app-wake set` |
 | `gregale postgres backup refresh-status` | `gregale postgres backup get` |
 | `gregale postgres backup-schedule-issues` | `gregale postgres backup schedule issues` |
@@ -760,6 +761,9 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-jobs rerun` | `gregale sandbox job retry` |
 | `gregale sandbox-sessions checkout` | `gregale sandbox session repo import` |
 | `gregale sandbox-sessions network` | `gregale sandbox session network update` |
+| `gregale sandbox-sessions stack down` | `gregale sandbox session stack stop` |
+| `gregale sandbox-sessions stack up` | `gregale sandbox session stack start` |
+| `gregale sandbox-sessions workspace baseline` | `gregale sandbox session workspace capture` |
 | `gregale sandbox-templates build` | `gregale sandbox template publish` |
 | `gregale sandbox-volumes versions` | `gregale sandbox volume version list` |
 | `gregale secret-group purge-history` | `gregale secret-group version purge` |

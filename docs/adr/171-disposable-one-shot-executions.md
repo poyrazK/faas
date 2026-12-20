@@ -1,6 +1,6 @@
 # ADR-171 · Disposable one-shot executions from sanitized runtime snapshots
 
-- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs
+- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime
 - **Date:** 2026-09-09
 - **Decision:** Add a first-class `execution` resource for authenticated, caller-supplied Node.js or Python source. `POST /v1/executions` admits a closed request envelope (`runtime`, single-file `source`, JSON `input`, resource `limits`, and `network.mode=none`), persists encrypted execution intent, and returns a durable execution id. The caller may wait for a terminal response or poll `GET /v1/executions/{id}`; disconnecting does not extend or cancel the admitted deadline. `DELETE /v1/executions/{id}` requests cancellation. The public routes remain disabled until the restore-execute-destroy path and metal isolation suite land.
 - **Language contract:** `node22` and `node24` source is an ES module whose default export is `async function main(input, context)`. `python312` and `python313` source defines `def main(input, context)` (an `async def` is also accepted). `input` may be any JSON value and the return value must be JSON-serializable. The initial contract has no dependency install, tenant secrets, environment injection, or multi-file bundle. Go and other compiled languages require the existing builder isolation boundary and are deferred.
@@ -198,3 +198,29 @@ and 3) remain the gate for turning on native process recovery on compute
 nodes, which needs its own change: dropping running-VM adoption, zero
 prepared networks, the native roots, and remote-backend support in the native
 template producer. Amendment 1's step (4) applies to that profile only.
+
+## Amendment 5 (2026-12-20): default-shape templates in every runtime
+
+A template serves a Run only when runtime, memory and ephemeral disk all
+match. Production started with one shape, node24 at 512 MB / 512 MB, so no
+Run at the default shape (`api.ExecutionMemoryDefaultMB` 128,
+`api.ExecutionEphemeralDiskDefaultMB` 64) restored from a template in any
+runtime: every default Run cold booted. On production a node24 template cut
+the time from admission to result from about 2.9 s to 1.6 s (p50, 512 MB,
+250 millicores, 2026-12-19).
+
+**Decision (owner, 2026-12-20).** Compute nodes capture the default shape for
+node22, node24, python312 and python313, beside the node24 512 MB shape.
+This replaces amendment 4's "templates cover node24 only".
+
+1. **Evidence.** `TestSourceDefaultShapeTemplatesMetal` joins the release-mode
+   `template-clones` cohort: it captures the default shape in every runtime on
+   that runtime's own release base, checks each catalog row is sanitized,
+   payload-free and node-local, and restores two default Runs from each. The
+   cohort verdict requires all of its scenarios whenever it requires the
+   per-runtime cold boots.
+2. **Cost.** Four more node-local templates per compute node, one 128 MB
+   memory file each. Cold boot stays the fallback (ADR-005).
+3. **Not covered.** A template is captured before any interpreter starts, so
+   it does not shorten interpreter startup, which is billed wall time
+   (python312 about 340 ms at 1000 millicores). Other shapes still cold boot.

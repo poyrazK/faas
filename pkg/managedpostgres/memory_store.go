@@ -38,6 +38,7 @@ type MemoryStore struct {
 	capEvents                 map[memoryCapEventKey]CapEvent
 	capEventsMailed           map[memoryCapEventKey]bool
 	egressHolds               map[memoryEgressHoldKey]CapEvent
+	historyLimits             map[memoryHistoryLimitKey]CapEvent
 	restoreSlotNotices        map[memoryRestoreSlotNoticeKey]RestoreSlotNotice
 	restoreSlotNoticesMailed  map[memoryRestoreSlotNoticeKey]bool
 	planExcessNotices         map[string]memoryPlanExcessNotice
@@ -75,6 +76,7 @@ func NewMemoryStore() *MemoryStore {
 		capEvents:                 map[memoryCapEventKey]CapEvent{},
 		capEventsMailed:           map[memoryCapEventKey]bool{},
 		egressHolds:               map[memoryEgressHoldKey]CapEvent{},
+		historyLimits:             map[memoryHistoryLimitKey]CapEvent{},
 		restoreSlotNotices:        map[memoryRestoreSlotNoticeKey]RestoreSlotNotice{},
 		restoreSlotNoticesMailed:  map[memoryRestoreSlotNoticeKey]bool{},
 		planExcessNotices:         map[string]memoryPlanExcessNotice{},
