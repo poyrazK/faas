@@ -140,9 +140,10 @@ func (v *namedService) finishEditProbeLocked(handle, state string) {
 			continue
 		}
 		h.State = state
-		if state == "failed" {
+		switch state {
+		case "failed":
 			h.Reason = "exited"
-		} else if state == "unready" {
+		case "unready":
 			h.Reason = "probe_failed"
 			if r := v.view.Readiness; r != nil && r.Reason == "timeout" {
 				h.Reason = "timeout"

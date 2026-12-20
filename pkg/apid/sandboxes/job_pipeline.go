@@ -201,7 +201,7 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 		if len(spec.Steps) == 0 || spec.Steps[0].Name != stage.StepName {
 			return failedStage("sandbox_plan_unavailable"), nil
 		}
-		candidate, err := h.planPipeline(r, acct, store, stage.AppID, spec)
+		candidate, err := h.planPipeline(r, acct, store, stage.AppID, spec) //nolint:contextcheck // The planner reads ctx from r, which carries the caller's context.
 		if err != nil {
 			if ctx.Err() != nil {
 				return pending, ctx.Err()
@@ -210,7 +210,7 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 				return failedStage("sandbox_pipeline_budget_exceeded"), nil
 			}
 			if api.AsProblem(err) != nil {
-				return failedStage("sandbox_preflight_failed"), nil
+				return failedStage("sandbox_preflight_failed"), nil //nolint:nilerr // A customer preflight problem fails the stage; it is not a worker error.
 			}
 			return pending, err
 		}
@@ -256,7 +256,7 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 	}
 	binding := def.Spec.Workflow
 	if def.SandboxJobDefinitionRef != locked.Definition || binding == nil || binding.AppID != stage.AppID || def.Spec.ValidateDefinition() != nil {
-		return failedStage("sandbox_definition_unavailable"), nil
+		return failedStage("sandbox_definition_unavailable"), nil //nolint:nilerr // An invalid stored definition fails the stage.
 	}
 	source := binding.Source()
 	if binding.Repository != "" {
@@ -266,7 +266,7 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 		}
 		checked, prob := h.CheckJobCheckout(ctx, acct, source.SandboxCheckoutRequest)
 		if prob != nil || checked != source.SandboxCheckoutRequest {
-			return failedStage("sandbox_source_unavailable"), nil
+			return failedStage("sandbox_source_unavailable"), nil //nolint:nilerr // A checkout the account can no longer read fails the stage.
 		}
 	}
 	if binding.SnapshotID != "" && (pin.Snapshot == nil || pin.Snapshot.ID != binding.SnapshotID) {
@@ -287,7 +287,7 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 		link := previous.Request.WorkflowStage
 		prior := workflowJobResult(previous)
 		if err != nil || link == nil || !prior.Success() {
-			return failedStage("sandbox_input_unavailable"), nil
+			return failedStage("sandbox_input_unavailable"), nil //nolint:nilerr // Only ErrNotFound reaches here: a missing previous job fails the stage.
 		}
 		if link.RunID != stage.RunID || link.Generation > stage.Generation || predecessor != "" && link.StepName != predecessor {
 			reuse, ok := store.(pipelineReuseStore)
@@ -322,7 +322,7 @@ func (h *Handler) startWorkflowJob(ctx context.Context, store sandboxWorkflowSto
 	}
 	req, prob := source.Resolve(def.Spec)
 	if prob != nil {
-		return failedStage("sandbox_input_invalid"), nil
+		return failedStage("sandbox_input_invalid"), nil //nolint:nilerr // Inputs that no longer resolve fail the stage.
 	}
 	req.RAMMB, req.TimeoutSeconds = locked.RAMMB, locked.TimeoutSeconds
 	input := agentstore.SandboxJobInput{CreateSandboxJobRequest: req, Definition: &def.SandboxJobDefinitionRef,

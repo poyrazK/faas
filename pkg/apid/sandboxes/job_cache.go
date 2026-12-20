@@ -99,13 +99,13 @@ func (h *Handler) importJobCache(ctx context.Context, job *agentstore.SandboxJob
 	if err != nil {
 		return err
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	tmp, err := os.CreateTemp("", "sandbox-job-cache-*.gz")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
-	defer tmp.Close()
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	defer func() { _ = tmp.Close() }()
 	digest := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, digest), io.LimitReader(body, snap.Bytes+1))
 	if err != nil {

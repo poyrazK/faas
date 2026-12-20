@@ -46,7 +46,7 @@ func TestSandboxFileEditPreviewAndPublish(t *testing.T) {
 	if err := os.Chmod(name, 0o751); err != nil {
 		t.Fatal(err)
 	}
-	fd, err := os.Open(name)
+	fd, err := os.Open(name) //nolint:forbidigo // A test file the test itself created.
 	if err != nil {
 		t.Fatal(err)
 	}

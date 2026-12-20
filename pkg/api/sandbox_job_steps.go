@@ -128,9 +128,9 @@ func (s SandboxJobStep) validateRetries(prefix string) *Problem {
 		if len(s.RetryOnExitCodes) == 0 {
 			return ErrValidation(prefix + "retry_on_exit_codes cannot be empty")
 		}
-		var seen [256]bool
+		seen := make(map[int]bool, len(s.RetryOnExitCodes))
 		for _, code := range s.RetryOnExitCodes {
-			if code < 1 || code >= len(seen) || seen[code] {
+			if code < 1 || code > 255 || seen[code] {
 				return ErrValidation(prefix + "retry_on_exit_codes must contain unique codes from 1 to 255")
 			}
 			seen[code] = true
@@ -171,7 +171,7 @@ func ValidSandboxJobFieldName(name string) bool {
 		return false
 	}
 	for _, c := range name {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
 			return false
 		}
 	}

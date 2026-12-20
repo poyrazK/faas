@@ -168,7 +168,7 @@ func (s *sandboxServer) changeServiceLocked(ctx context.Context, req sandboxprot
 			if v.view.State == "stopping" {
 				v.view.State = view.State
 			}
-			s.startHealthLocked(v, cmd)
+			s.startHealthLocked(v, cmd) //nolint:contextcheck // Health checks and restarts outlive the request; they stop with the service, not the call.
 			return nil, err
 		}
 		view = v.snapshotLocked(c)
@@ -223,7 +223,7 @@ func (s *sandboxServer) launchServiceLocked(ctx context.Context, v *namedService
 	}
 	v.healthRestart = false
 	if v.spec.RestartPolicy != nil || v.spec.HealthCheck != nil {
-		go s.watchServiceExit(v, cmd)
+		go s.watchServiceExit(v, cmd) //nolint:contextcheck // Health checks and restarts outlive the request; they stop with the service, not the call.
 	}
 	if v.spec.Ready != nil {
 		return s.probeServiceLocked(ctx, v, cmd, call)
@@ -259,7 +259,7 @@ func (s *sandboxServer) probeServiceLocked(ctx context.Context, v *namedService,
 		v.finishEditProbeLocked(cmd.handle, v.view.State)
 	}
 	c.stack.notifyLocked()
-	s.startHealthLocked(v, cmd)
+	s.startHealthLocked(v, cmd) //nolint:contextcheck // Health checks and restarts outlive the request; they stop with the service, not the call.
 	if err != nil {
 		return nil, err
 	}

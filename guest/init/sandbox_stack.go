@@ -103,7 +103,7 @@ func (s *sandboxServer) stack(ctx context.Context, req sandboxproto.Request, inb
 	case sandboxproto.OpStackStatus:
 		return c.stackStatusLocked(), nil
 	case sandboxproto.OpStackDown:
-		return s.stopStackLocked()
+		return s.stopStackLocked() //nolint:contextcheck // Stopping the stack must finish even if the caller goes away.
 	case sandboxproto.OpStackRetry:
 		var err error
 		replayed, err = s.retryStackLocked(req)

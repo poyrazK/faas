@@ -216,7 +216,7 @@ func (j SandboxJob) SameRequest(r SandboxJobInput) bool {
 			j.Request.Definition.Name == r.Definition.Name && j.Request.RequestedRevision == r.RequestedRevision &&
 			j.Request.SandboxCheckoutRequest == r.SandboxCheckoutRequest && j.Request.SnapshotID == r.SnapshotID
 	}
-	return j.Request.RerunOf == "" && j.Request.CreateSandboxJobRequest.SamePlan(r.CreateSandboxJobRequest)
+	return j.Request.RerunOf == "" && j.Request.SamePlan(r.CreateSandboxJobRequest)
 }
 
 // nilSecretRefs lets an empty list equal a missing one.

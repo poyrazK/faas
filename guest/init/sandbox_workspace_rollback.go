@@ -115,7 +115,7 @@ func (s *sandboxServer) restoreFailedWorkspace(ctx context.Context, session stri
 		if v.view.State == "restarting" {
 			v.cancelRestartLocked()
 		}
-		r.ServiceRestarts = append(r.ServiceRestarts, s.queueServiceEditLocked(v, "undo", v.matchingEditPaths(b.out.Items), v.view.ExitCode != nil))
+		r.ServiceRestarts = append(r.ServiceRestarts, s.queueServiceEditLocked(v, "undo", v.matchingEditPaths(b.out.Items), v.view.ExitCode != nil)) //nolint:contextcheck // Health checks and restarts outlive the request; they stop with the service, not the call.
 	}
 }
 

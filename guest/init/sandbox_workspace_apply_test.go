@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -216,7 +217,7 @@ func TestSandboxWorkspaceApplyLimitsAndCancel(t *testing.T) {
 	req.Apply.DryRun = false
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := f.srv.runWorkspaceBatch(ctx, req, &sandboxproto.Call{}); err != context.Canceled {
+	if _, err := f.srv.runWorkspaceBatch(ctx, req, &sandboxproto.Call{}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	assertEditedFile(t, filepath.Join(f.workspace, "f1"), line+"old")
@@ -285,7 +286,8 @@ func TestSandboxWorkspaceApplyConcurrentReplay(t *testing.T) {
 	for range 8 {
 		got := <-results
 		if got.err != nil {
-			if err, ok := got.err.(*sandboxproto.GuestError); !ok || err.Code != sandboxproto.CodeFileConflict {
+			var gerr *sandboxproto.GuestError
+			if !errors.As(got.err, &gerr) || gerr.Code != sandboxproto.CodeFileConflict {
 				t.Fatal(got.err)
 			}
 			continue

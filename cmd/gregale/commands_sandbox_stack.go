@@ -31,7 +31,7 @@ func readSandboxDocument(path string, limit int, dst any) error {
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc map[string]any
-	if dec.Decode(&doc) != nil || dec.Decode(new(any)) != io.EOF {
+	if dec.Decode(&doc) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) {
 		return errors.New("expected one YAML or JSON document")
 	}
 	raw, err := json.Marshal(doc)

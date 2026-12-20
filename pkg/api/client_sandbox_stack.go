@@ -220,7 +220,7 @@ func DecodeSandboxStack(raw json.RawMessage) (SandboxStack, error) {
 	default:
 		return SandboxStack{}, invalid
 	}
-	if out.WaitOutcome != "" && out.WaitOutcome != out.WaitResult() && !(out.WaitOutcome == "timeout" && out.State == "starting") {
+	if out.WaitOutcome != "" && out.WaitOutcome != out.WaitResult() && (out.WaitOutcome != "timeout" || out.State != "starting") {
 		return SandboxStack{}, invalid
 	}
 	if out.WaitOutcome != "" && out.State != "stopping" && out.State != "stop_failed" && out.StartupState() != out.State {

@@ -93,7 +93,7 @@ func writeSandboxEvents(page api.SandboxEventPage, follow bool) error {
 		return writeJSON(page)
 	}
 	if page.Dropped > 0 {
-		fmt.Fprintf(osStderr, "Sandbox history lost %d events before filtering.\n", page.Dropped)
+		_, _ = fmt.Fprintf(osStderr, "Sandbox history lost %d events before filtering.\n", page.Dropped)
 	}
 	for _, e := range page.Items {
 		var details string

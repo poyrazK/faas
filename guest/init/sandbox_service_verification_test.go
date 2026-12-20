@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -97,12 +98,12 @@ func TestSandboxWorkspaceVerificationDisconnect(t *testing.T) {
 	c := f.srv.commands
 	inbound := make(chan sandboxproto.Frame)
 	close(inbound)
-	if _, err := c.waitWorkspaceServices(t.Context(), inbound, out.ServiceRestarts, 1000); err != context.Canceled {
+	if _, err := c.waitWorkspaceServices(t.Context(), inbound, out.ServiceRestarts, 1000); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := c.waitWorkspaceServices(ctx, nil, out.ServiceRestarts, 1000); err != context.Canceled {
+	if _, err := c.waitWorkspaceServices(ctx, nil, out.ServiceRestarts, 1000); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	c.mu.Lock()

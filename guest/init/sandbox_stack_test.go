@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -249,7 +250,7 @@ func TestSandboxStackAdmissionAndCanceledBackoff(t *testing.T) {
 	serviceCall(t, f, serviceRequest(sandboxproto.OpServiceDelete, "api"))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := f.srv.stack(ctx, req, nil); err != context.Canceled {
+	if _, err := f.srv.stack(ctx, req, nil); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	stackCall(t, f, req)

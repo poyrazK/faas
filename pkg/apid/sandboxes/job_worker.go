@@ -204,7 +204,7 @@ func (h *Handler) stepJob(ctx context.Context, job *agentstore.SandboxJob) error
 			}
 			if err != nil {
 				h.finishJob(job, api.SandboxJobFailed, api.ErrCapacity("could not prepare sandbox workflow inputs"))
-				return nil
+				return nil //nolint:nilerr // The job is finished as failed; the worker itself succeeded.
 			}
 			job.Progress.InputsPrepared = true
 		}

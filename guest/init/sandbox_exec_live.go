@@ -56,9 +56,9 @@ func sampleProcessGroup(ctx context.Context, root string, leader, limit int) (*a
 		sample.Partial = true
 		return &sample, nil
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	names, err := dir.Readdirnames(limit + 1)
-	sample.Partial = len(names) > limit || (err != nil && err != io.EOF)
+	sample.Partial = len(names) > limit || (err != nil && !errors.Is(err, io.EOF))
 	for _, name := range names[:min(limit, len(names))] {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -84,7 +84,7 @@ func addProcessStat(root string, pid, group int, out *api.SandboxCommandLiveStat
 	if err != nil {
 		return false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	const maxStatBytes = 4096
 	data, err := io.ReadAll(io.LimitReader(f, maxStatBytes+1))
 	if err != nil || len(data) > maxStatBytes {

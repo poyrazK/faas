@@ -18,7 +18,7 @@ func (r SandboxJobTestGateSimulationRequest) Validate(name string) (int, *Proble
 	if prob := ValidateSandboxJobDefinitionRef(name, r.Revision); prob != nil {
 		return 0, prob
 	}
-	if prob := r.SandboxJobTestGate.validate(); prob != nil {
+	if prob := r.validate(); prob != nil {
 		return 0, prob
 	}
 	window := SandboxJobHistoryWindow

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -148,7 +149,7 @@ func TestSandboxWorkspaceUndoReceiptBinding(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := f.srv.runWorkspaceBatch(ctx, req, &sandboxproto.Call{}); err != context.Canceled {
+	if _, err := f.srv.runWorkspaceBatch(ctx, req, &sandboxproto.Call{}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	if out := callUndo(t, f, req); !out.Success() {

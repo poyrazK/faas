@@ -162,7 +162,7 @@ func decodeWorkspaceBatch(raw json.RawMessage, ops []SandboxWorkspaceFileChange,
 		switch item.State {
 		case "preview":
 			if !dryRun || (item.Patch == "") == (item.PatchOmitted == "") ||
-				(item.PatchOmitted != "" && item.PatchOmitted != "file_too_large" && item.PatchOmitted != "patch_too_large" && !(item.PatchOmitted == "empty_file" && (item.Operation == "create" || item.Operation == "delete")) && !(item.PatchOmitted == "rename" && item.Operation == "rename")) {
+				(item.PatchOmitted != "" && item.PatchOmitted != "file_too_large" && item.PatchOmitted != "patch_too_large" && (item.PatchOmitted != "empty_file" || item.Operation != "create" && item.Operation != "delete") && (item.PatchOmitted != "rename" || item.Operation != "rename")) {
 				return SandboxWorkspaceApplyResult{}, invalid
 			}
 		case "applied":

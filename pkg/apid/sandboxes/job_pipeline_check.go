@@ -42,7 +42,7 @@ func (h *Handler) CheckPipeline(w http.ResponseWriter, r *http.Request, acct sta
 	if !h.pipelineAppAvailable(w, r, acct, body.AppID) {
 		return
 	}
-	plan, err := h.planPipeline(r, acct, store, body.AppID, body.Workflow)
+	plan, err := h.planPipeline(r, acct, store, body.AppID, body.Workflow) //nolint:contextcheck // The planner reads ctx from r, which carries the caller's context.
 	if err != nil {
 		if errors.Is(err, agentstore.ErrSandboxPipelineBudget) {
 			api.WriteProblem(w, api.ErrValidation(err.Error()))

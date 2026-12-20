@@ -171,7 +171,7 @@ func workflowResumePlan(run WorkflowRun, steps map[string]WorkflowStep, expected
 			}
 		} else if action.WaitForCondition != nil || action.WaitForCallback || action.WaitForEvent != "" || action.WaitForDuration > 0 || action.Join != nil || (action.Run == "" && action.Path == "" && action.Outbound == nil && action.Sandbox == nil) {
 			return spec, nil, workflowResumeBlocked("failed_control_step", name, ErrWorkflowResumeUnsafe)
-		} else if step.Attempt == 0 && !(action.Sandbox != nil && step.Status == WorkflowStepStatusDead && step.StartedAt != nil) {
+		} else if step.Attempt == 0 && (action.Sandbox == nil || step.Status != WorkflowStepStatusDead || step.StartedAt == nil) {
 			// A sandbox wait that expired before its first receipt still
 			// dispatched work. Its generation fence covers manual resume.
 			return spec, nil, workflowResumeBlocked("failure_before_dispatch", name, ErrWorkflowResumeUnsafe)

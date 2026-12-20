@@ -88,7 +88,7 @@ func (p SandboxJobProtection) permits(name string, revision, expected int, gate 
 		minimum = *policy.MinRuns
 	}
 	if gate.MinRuns < minimum || gate.ComparablePairs < gate.MinRuns ||
-		(gate.ComparisonMode != api.SandboxJobComparisonStrict && !(gate.ComparisonMode == api.SandboxJobComparisonMatched && policy.ComparisonMode == api.SandboxJobComparisonMatched)) {
+		(gate.ComparisonMode != api.SandboxJobComparisonStrict && (gate.ComparisonMode != api.SandboxJobComparisonMatched || policy.ComparisonMode != api.SandboxJobComparisonMatched)) {
 		return false
 	}
 	limits := map[string]*int{

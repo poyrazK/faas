@@ -122,7 +122,7 @@ func (s *sandboxServer) commitWorkspaceBatch(ctx context.Context, req sandboxpro
 			if req.Undo != nil {
 				op = "undo"
 			}
-			b.out.ServiceRestarts = s.scheduleServiceEdits(op, b.out.Items)
+			b.out.ServiceRestarts = s.scheduleServiceEdits(op, b.out.Items) //nolint:contextcheck // Health checks and restarts outlive the request; they stop with the service, not the call.
 			if b.base != nil {
 				b.recordWorkspaceChange()
 			}
@@ -404,7 +404,7 @@ func verifyWorkspaceSibling(dir *os.Root, name string, info fs.FileInfo, digest 
 	if err != nil {
 		return false
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	current, err := file.Stat()
 	return err == nil && sameEditFile(current, info) && verifyFileEdit(dir, name, file, info, digest) == nil
 }

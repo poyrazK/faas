@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -193,7 +194,7 @@ func TestSandboxWorkspacePlanLimitsAndCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := f.srv.planWorkspace(ctx, req.WorkspaceSession, *req.Plan, &sandboxproto.Call{}); err != context.Canceled || len(f.srv.workspacePlans) != 0 {
+	if _, err := f.srv.planWorkspace(ctx, req.WorkspaceSession, *req.Plan, &sandboxproto.Call{}); !errors.Is(err, context.Canceled) || len(f.srv.workspacePlans) != 0 {
 		t.Fatal(err)
 	}
 	out := callWorkspacePlan(t, f, req)
@@ -204,7 +205,7 @@ func TestSandboxWorkspacePlanLimitsAndCancellation(t *testing.T) {
 		t.Fatal(len(raw))
 	}
 	apply := plannedBatch(req, out.Plan)
-	if _, err := f.srv.runWorkspaceBatch(ctx, apply, &sandboxproto.Call{}); err != context.Canceled || len(f.srv.workspacePlans) != 1 {
+	if _, err := f.srv.runWorkspaceBatch(ctx, apply, &sandboxproto.Call{}); !errors.Is(err, context.Canceled) || len(f.srv.workspacePlans) != 1 {
 		t.Fatal(err)
 	}
 	if applied := callBatch(t, f, apply); !applied.Success() {

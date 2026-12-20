@@ -122,7 +122,7 @@ func (s *sandboxServer) retryStackLocked(req sandboxproto.Request) (bool, error)
 				}
 			}
 		}
-		if state != "blocked" && !(direct && (state == "failed" || state == "unready")) {
+		if state != "blocked" && (!direct || state != "failed" && state != "unready") {
 			continue
 		}
 		spec := st.plan.Services[name]
