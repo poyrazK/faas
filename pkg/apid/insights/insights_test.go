@@ -3,6 +3,7 @@ package insights_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -193,6 +194,90 @@ func TestSeriesByPropertyAndValidation(t *testing.T) {
 		if _, err := insights.Series(f.ctx, f.store, q); !errors.Is(err, insights.ErrInvalid) {
 			t.Errorf("Series(%+v) = %v; want ErrInvalid", q, err)
 		}
+	}
+}
+
+func TestSeriesCalendarBucketsCountDistinctAccountsAcrossDays(t *testing.T) {
+	f := newFixture(t)
+	a, b, outside := f.customer(t, "returning"), f.customer(t, "new"), f.customer(t, "outside")
+	monday := time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	from := monday.Add(day + 12*time.Hour)
+	f.track(t,
+		state.FlagConversionEvent{CustomerID: outside, Name: "export_completed", At: from.Add(-time.Hour)},
+		state.FlagConversionEvent{CustomerID: a, Name: "export_completed", At: from.Add(time.Hour)},
+		state.FlagConversionEvent{CustomerID: a, Name: "export_completed", At: from.Add(2 * day)},
+		state.FlagConversionEvent{CustomerID: b, Name: "export_completed", At: from.Add(2*day + time.Hour)},
+		state.FlagConversionEvent{CustomerID: a, Name: "export_completed", At: monday.Add(7 * day)},
+	)
+	query := insights.SeriesQuery{
+		EnvironmentID: f.scope.EnvironmentID, Event: "export_completed",
+		Interval: "week", Align: "calendar", Range: insights.Range{From: from, Until: f.now},
+	}
+	weekly, err := insights.Series(f.ctx, f.store, query)
+	if err != nil || !weekly.From.Equal(from) || len(weekly.Points) != 2 ||
+		!weekly.Points[0].Start.Equal(monday) || weekly.Points[0].Events != 3 || weekly.Points[0].Units != 2 ||
+		!weekly.Points[1].Start.Equal(monday.Add(7*day)) || weekly.Points[1].Units != 1 {
+		t.Fatalf("weekly = %+v, %v", weekly, err)
+	}
+	query.Interval = "day"
+	daily, err := insights.Series(f.ctx, f.store, query)
+	if err != nil || len(daily.Points) != 3 || !daily.Points[0].Start.Equal(monday.Add(day)) ||
+		daily.Points[0].Events != 1 || daily.Points[1].Units != 2 {
+		t.Fatalf("calendar daily = %+v, %v", daily, err)
+	}
+	query.Align = ""
+	rolling, err := insights.Series(f.ctx, f.store, query)
+	if err != nil || len(rolling.Points) == 0 || !rolling.Points[0].Start.Equal(from) {
+		t.Fatalf("default daily = %+v, %v; want buckets aligned to the requested start", rolling, err)
+	}
+}
+
+func TestEventPropertySeriesKeepsLiteralValuesAndDistinctOverall(t *testing.T) {
+	f := newFixture(t)
+	a, b, c := f.customer(t, "a"), f.customer(t, "b"), f.customer(t, "c")
+	at := f.now.Add(-9 * time.Hour)
+	event := func(customer string, properties map[string]string) state.FlagConversionEvent {
+		return state.FlagConversionEvent{CustomerID: customer, Name: "export_completed", At: at, Properties: properties}
+	}
+	f.track(t,
+		event(a, map[string]string{"format": "csv", "plan": "pro"}),
+		event(a, map[string]string{"format": "csv"}),
+		event(a, map[string]string{"format": "pdf"}),
+		event(b, map[string]string{"format": "csv"}),
+		event(b, map[string]string{"format": "(other)"}),
+		event(c, map[string]string{"format": ""}),
+		event(c, nil),
+		state.FlagConversionEvent{CustomerID: a, Name: "another_event", At: at, Properties: map[string]string{"unrelated": "yes"}},
+	)
+	query := insights.SeriesQuery{
+		EnvironmentID: f.scope.EnvironmentID, Event: "export_completed",
+		Interval: "week", Range: f.week(), IncludeProperties: true, Property: "format",
+	}
+	result, err := insights.Series(f.ctx, f.store, query)
+	if err != nil || !slices.Equal(result.PropertyKeys, []string{"format", "plan"}) || len(result.Points) != 1 ||
+		result.Points[0].Events != 7 || result.Points[0].Units != 3 || len(result.PropertySeries) != 4 {
+		t.Fatalf("series with breakdown = %+v, %v", result, err)
+	}
+	for index, want := range []struct {
+		value         string
+		events, units int64
+	}{
+		{value: "csv", events: 3, units: 2},
+		{value: "", events: 1, units: 1},
+		{value: "(other)", events: 1, units: 1},
+		{value: "pdf", events: 1, units: 1},
+	} {
+		got := result.PropertySeries[index]
+		if got.Value != want.value || len(got.Points) != 1 || got.Points[0].Events != want.events ||
+			got.Points[0].Units != want.units || !got.Points[0].Start.Equal(result.Points[0].Start) {
+			t.Fatalf("value %q = %+v, want %+v on the overall bucket", want.value, got, want)
+		}
+	}
+	query.Property = ""
+	overall, err := insights.Series(f.ctx, f.store, query)
+	if err != nil || !slices.Equal(overall.Points, result.Points) || len(overall.PropertySeries) != 0 {
+		t.Fatalf("standalone overall = %+v, %v", overall, err)
 	}
 }
 
