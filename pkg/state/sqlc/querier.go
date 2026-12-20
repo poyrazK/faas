@@ -6825,6 +6825,9 @@ type Querier interface {
 	ObjectBucketAccessGrantUpsert(ctx context.Context, db DBTX, arg ObjectBucketAccessGrantUpsertParams) (int64, error)
 	ObjectBucketAllVersionStartInventory(ctx context.Context, db DBTX, arg ObjectBucketAllVersionStartInventoryParams) error
 	ObjectBucketAllVersionStartUsage(ctx context.Context, db DBTX, bucketID pgtype.UUID) error
+	// status is the provider's observed versioning: Suspended for a GCS
+	// never-versioned bucket (ADR-20261107214517), Enabled for a bucket on an
+	// always-versioned backend (ADR-20261220081023).
 	ObjectBucketAllVersionStartVersioning(ctx context.Context, db DBTX, arg ObjectBucketAllVersionStartVersioningParams) error
 	// ADR-20261107214517: a bucket whose provider reports never-versioned as
 	// Suspended (GCS) starts in all-version accounting while it is still

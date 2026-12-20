@@ -122,3 +122,83 @@ func TestCreateBucketPastAppLimitNamesTheLimit(t *testing.T) {
 		t.Fatalf("problem = %d %s", w.Code, w.Body.String())
 	}
 }
+
+func versionedRegistry(t *testing.T, withPool bool) *objectstorage.Registry {
+	t.Helper()
+	since := time.Now().UTC().Add(-time.Hour)
+	policy := api.ObjectStoragePolicy{AccountingMode: api.ObjectStorageGatewaySafetyV1, GatewayMeteringSince: &since, MaxAccountBytes: 100, MaxBucketBytes: 100, MaxAccountKeys: 10, MaxMonthlyRequests: 100, MaxMonthlyEgressBytes: 100, MaxMonthlyAuthorizations: 100, MaxReportAgeSeconds: 60}
+	backend := func(id, versioning string) objectstorage.BackendConfig {
+		return objectstorage.BackendConfig{ID: id, Driver: "s3", Region: "us-east-1", Namespace: "project", Endpoint: "https://s3.example.test", S3Region: "us-east-1", AccessKeyEnv: "KEY", SecretKeyEnv: "SECRET", Versioning: versioning}
+	}
+	c := objectstorage.Config{
+		Accounting: &policy, PublicEndpoint: "https://s3.gregale.dev", Transfer: objectstorage.ObjectTransferConfig{Profile: "proxied"},
+		DefaultRegion: "us-east-1", Defaults: map[string]string{"us-east-1": "ovh"},
+		Backends: []objectstorage.BackendConfig{backend("ovh", objectstorage.BackendVersioningUnsupported)},
+	}
+	if withPool {
+		c.Backends = append(c.Backends, backend("ovh-versioned", objectstorage.BackendVersioningAlways))
+		c.VersionedPools = map[string][]string{"us-east-1": {"ovh-versioned"}}
+	}
+	registry, err := objectstorage.NewRegistry(c, func(string) string { return "value" }, map[string]objectstorage.Factory{"s3": objectstorage.NewS3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return registry
+}
+
+// adr: 20261220081023
+func TestCreateVersionedBucketPlacesOnVersionedPool(t *testing.T) {
+	st := state.NewMemStore()
+	ctx := t.Context()
+	acct, err := st.CreateAccount(ctx, "versioned-"+uuid.NewString()+"@example.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := st.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "versioned", Type: state.AppTypeApp, RAMMB: 512, MaxConcurrency: 5, IdleTimeoutS: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := Service{Host: receiptRecoveryHost{store: st, registry: versionedRegistry(t, true)}}
+	for _, tc := range []struct {
+		name string
+		req  CreateBucketRequest
+		want string
+	}{
+		{"plain", CreateBucketRequest{Name: "plain"}, "ovh"},
+		{"versioned", CreateBucketRequest{Name: "versioned", Versioning: true}, "ovh-versioned"},
+		// The versioned backend offers no Object Lock, so a locked bucket
+		// keeps today's placement.
+		{"locked", CreateBucketRequest{Name: "locked", ObjectLock: true}, "ovh"},
+	} {
+		tc.req.Scope = api.DefaultEnvScope
+		b, err := svc.reserveBucket(ctx, st, acct.ID, app.ID, tc.req)
+		if err != nil || b.BackendID != tc.want {
+			t.Fatalf("%s placed on %q (%v); want %q", tc.name, b.BackendID, err, tc.want)
+		}
+		if got := svc.alwaysVersioned(b); got != (tc.want == "ovh-versioned") {
+			t.Fatalf("%s alwaysVersioned = %v", tc.name, got)
+		}
+	}
+	if again, err := svc.reserveBucket(ctx, st, acct.ID, app.ID, CreateBucketRequest{Name: "versioned", Scope: api.DefaultEnvScope, Versioning: true}); err != nil || again.BackendID != "ovh-versioned" {
+		t.Fatalf("retried versioned create = %+v, %v", again, err)
+	}
+	if _, err = svc.reserveBucket(ctx, st, acct.ID, app.ID, CreateBucketRequest{Name: "plain", Scope: api.DefaultEnvScope, Versioning: true}); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("a versioned retry of an unversioned bucket = %v; want a conflict", err)
+	}
+	svc = Service{Host: receiptRecoveryHost{store: st, registry: versionedRegistry(t, false)}}
+	_, err = svc.reserveBucket(ctx, st, acct.ID, app.ID, CreateBucketRequest{Name: "nowhere", Scope: api.DefaultEnvScope, Versioning: true})
+	if !errors.Is(err, objectstorage.ErrVersioningUnavailable) {
+		t.Fatalf("versioning without a versioned pool = %v", err)
+	}
+	w := httptest.NewRecorder()
+	BucketProblem(w, err)
+	var problem api.Problem
+	if json.Unmarshal(w.Body.Bytes(), &problem) != nil || w.Code != 409 || problem.Code != "object_storage_versioning_unavailable" {
+		t.Fatalf("problem = %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	BucketProblem(w, objectstorage.ErrVersioningPermanent)
+	if json.Unmarshal(w.Body.Bytes(), &problem) != nil || w.Code != 409 || problem.Code != "object_storage_versioning_permanent" {
+		t.Fatalf("problem = %d %s", w.Code, w.Body.String())
+	}
+}

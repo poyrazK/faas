@@ -75,3 +75,59 @@ func TestRegistryPools(t *testing.T) {
 		t.Fatal("a default naming the pool's first backend was refused", err)
 	}
 }
+
+// adr: 20261220081023
+func TestRegistryVersionedPools(t *testing.T) {
+	plain := poolBackend("ovh", 0)
+	plain.Versioning = BackendVersioningUnsupported
+	versioned := poolBackend("ovh-versioned", 0)
+	versioned.Namespace = plain.Namespace // one provider project
+	versioned.Versioning = BackendVersioningAlways
+	versioned.ObjectLock = ObjectLockConfig{Enabled: true, CreationOnly: true}
+	config := func() Config {
+		return Config{DefaultRegion: "us-east-1", Defaults: map[string]string{"us-east-1": "ovh"}, VersionedPools: map[string][]string{"us-east-1": {"ovh-versioned"}}, Backends: []BackendConfig{plain, versioned}}
+	}
+	r, err := NewRegistry(config(), testCredentials, map[string]Factory{"s3": NewS3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	placements, err := r.Placements("us-east-1")
+	if err != nil || len(placements) != 1 || placements[0].ID != "ovh" || placements[0].AlwaysVersioned() {
+		t.Fatalf("ordinary placements = %+v, %v", placements, err)
+	}
+	got := r.VersionedPlacements("us-east-1")
+	if len(got) != 1 || got[0].ID != "ovh-versioned" || !got[0].AlwaysVersioned() || !got[0].ObjectLock.Enabled {
+		t.Fatalf("versioned placements = %+v", got)
+	}
+	if got[0].Fingerprint == placements[0].Fingerprint {
+		t.Fatal("an always-versioned backend shares its project's unversioned fingerprint")
+	}
+	if len(r.VersionedPlacements("eu-west-1")) != 0 {
+		t.Fatal("a region without a versioned pool has versioned placements")
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Config)
+		want   string
+	}{
+		{"always backend as a default", func(c *Config) { c.Defaults["us-east-1"] = "ovh-versioned" }, "may not be a default"},
+		{"always backend in a pool", func(c *Config) {
+			c.Backends[0].MaxBuckets, c.Backends[1].MaxBuckets = 10, 10
+			c.Backends[1].ObjectLock = ObjectLockConfig{}
+			c.Pools = map[string][]string{"us-east-1": {"ovh", "ovh-versioned"}}
+		}, "may not be a default or in an ordinary pool"},
+		{"ordinary backend in a versioned pool", func(c *Config) { c.Backends[1].Versioning = "" }, `needs versioning "always"`},
+		{"versioned pool without a default", func(c *Config) { c.VersionedPools = map[string][]string{"eu-west-1": {"ovh-versioned"}} }, "has no default backend"},
+		{"unknown backend", func(c *Config) { c.VersionedPools["us-east-1"] = []string{"ovh-other"} }, "missing, repeated or other-region"},
+		{"always on another driver", func(c *Config) { c.Backends[1].Driver = "gcs" }, "requires an S3 backend"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := config()
+			c.Backends = []BackendConfig{plain, versioned}
+			tc.mutate(&c)
+			if _, err := NewRegistry(c, testCredentials, map[string]Factory{"s3": NewS3}); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("registry error = %v; want %q", err, tc.want)
+			}
+		})
+	}
+}

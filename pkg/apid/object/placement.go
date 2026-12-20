@@ -29,6 +29,51 @@ func (s *Service) reservePlacedBucket(ctx context.Context, st state.ObjectBucket
 	return reserved, err
 }
 
+// versionedPlacement returns the always-versioned backends a new bucket is
+// placed on (ADR-20261220081023): a bucket created with versioning, or with
+// Object Lock when the region's versioned backends offer it. It returns none
+// for every other bucket, and refuses versioning in a region without them.
+func (s *Service) versionedPlacement(req CreateBucketRequest) ([]objectstorage.Backend, error) {
+	if !req.Versioning && !req.ObjectLock {
+		return nil, nil
+	}
+	backends := s.Host.ObjectStorage().VersionedPlacements(req.Region)
+	switch {
+	case len(backends) == 0 && req.Versioning:
+		return nil, objectstorage.ErrVersioningUnavailable
+	case len(backends) == 0, !req.Versioning && !backends[0].ObjectLock.Enabled:
+		return nil, nil
+	}
+	return backends, nil
+}
+
+// reserveVersionedBucket reserves want on one of its region's
+// always-versioned backends, under the same per-backend ceilings as any
+// placement.
+func (s *Service) reserveVersionedBucket(ctx context.Context, st state.ObjectBucketStore, want state.ObjectBucket, backends []objectstorage.Backend) (state.ObjectBucket, error) {
+	if !s.Host.ObjectStorage().CanProvisionAllRegions() {
+		return state.ObjectBucket{}, state.ErrObjectUsageStale
+	}
+	placer, ok := st.(state.ObjectBucketPlacementStore)
+	if !ok {
+		return state.ObjectBucket{}, objectstorage.ErrUnavailable
+	}
+	b, _, err := placer.ReserveObjectBucketPlaced(ctx, want, s.Host.ObjectStorage().MaxBucketsPerApp, placementCandidates(backends))
+	if errors.Is(err, state.ErrObjectStorageRegionFull) {
+		s.Host.Logger().Warn("object storage region has no versioned backend with room for a new bucket", "region", want.Region)
+	}
+	if err == nil && b.Region != want.Region {
+		return b, state.ErrConflict
+	}
+	return b, err
+}
+
+// alwaysVersioned reports a bucket placed on an always-versioned backend.
+func (s *Service) alwaysVersioned(b state.ObjectBucket) bool {
+	backend, err := s.Host.ObjectStorage().Resolve(b.BackendID, b.BackendFingerprint)
+	return err == nil && backend.AlwaysVersioned()
+}
+
 func placementCandidates(backends []objectstorage.Backend) []state.ObjectBucketPlacement {
 	out := make([]state.ObjectBucketPlacement, len(backends))
 	for i, b := range backends {

@@ -16709,8 +16709,11 @@ INSERT INTO object_storage_capacity_reconciliations(id,bucket_id,state,deadline_
 VALUES($1,$2,'completed',now(),now(),'all_versions',true);
 
 -- name: ObjectBucketAllVersionStartVersioning :exec
+-- status is the provider's observed versioning: Suspended for a GCS
+-- never-versioned bucket (ADR-20261107214517), Enabled for a bucket on an
+-- always-versioned backend (ADR-20261220081023).
 INSERT INTO object_bucket_versioning(bucket_id,desired_status,observed_status,state,revision,versions_required,propagation_until,capacity_job_id)
-VALUES($1,'Suspended','Suspended','ready',1,true,now(),$2);
+VALUES(sqlc.arg(bucket_id),sqlc.arg(status)::text,sqlc.arg(status)::text,'ready',1,true,now(),sqlc.arg(capacity_job_id));
 
 -- name: ObjectBucketAllVersionStartUsage :exec
 INSERT INTO object_storage_bucket_usage(bucket_id,observed_at,attempt_at,inventory_scope)

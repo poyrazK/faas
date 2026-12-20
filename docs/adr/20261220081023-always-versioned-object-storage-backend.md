@@ -71,29 +71,33 @@ versions, which decides whether a deletion is safe, ambiguous.
    default or appear in `pools`, so plain buckets never land on it.
 
 3. **Placement is opt-in.** A bucket created with `"versioning": true` (a
-   new, optional field of the create request) or with `"object_lock": true`
-   is placed on its region's versioned pool when the region has one.
-   Otherwise placement is unchanged:
+   new, optional field of the create request) is placed on its region's
+   versioned pool. A bucket created with `"object_lock": true` is placed
+   there too when the pool's backends offer Object Lock. Otherwise
+   placement is unchanged:
    - Without a versioned pool, `object_lock` keeps today's behavior.
-   - Without a versioned pool, `versioning` is refused with
-     `object_storage_versioning_unavailable` when the region's default
-     backend is `"unsupported"`. On a backend that supports versioning
-     (MinIO, AWS) it places the bucket as before and records the request.
+   - Without a versioned pool, `versioning` is refused with `409
+     object_storage_versioning_unavailable`. The backend alone says whether
+     a bucket is versioned from creation, so no per-bucket flag is stored;
+     on a backend that supports versioning, a customer still turns it on
+     after creation, as today.
    A retry of a create whose earlier attempt placed the bucket on an
    unversioned backend answers a conflict instead of returning the
    unversioned bucket.
 
 4. **A bucket on an `"always"` backend is versioned before it is ready.**
-   - The reservation transaction writes the bucket's versioning journal with
-     `desired_status = 'Enabled'`, next to the Object Lock journal that
-     `object_lock` already writes.
-   - Provisioning creates the provider bucket with Object Lock when that was
-     requested. Otherwise it creates the bucket and then enables versioning
-     at the provider.
-   - The bucket becomes `ready` only after the provider reports `Enabled`,
-     so no object is ever written to it unversioned. The existing versioning
-     worker then finishes the journal, including its capacity inventory, as
-     for any bucket whose versioning was turned on.
+   - Provisioning creates the provider bucket, with Object Lock when that was
+     requested. When the provider does not yet report versioning `Enabled`,
+     it enables it and reads it back.
+   - It then starts the still-provisioning, provably empty bucket in
+     all-version accounting with versioning `Enabled` desired and observed,
+     the way ADR-20261107214517 starts a GCS bucket at `Suspended`.
+   - Only then does the bucket become `ready`, so no object is ever written
+     to it unversioned or counted without its noncurrent versions. Any step
+     that fails leaves the bucket provisioning and is retried; each step is
+     safe to repeat.
+   - A request to suspend its versioning is refused with `409
+     object_storage_versioning_permanent`.
 
 5. **Existing buckets stay where they are.** Placement is fixed for a
    bucket's lifetime. Nothing moves or copies an existing bucket onto the
@@ -110,9 +114,12 @@ versions, which decides whether a deletion is safe, ambiguous.
      own project when the goal is more buckets than one project's quota. Two
      backends that differ only in how Gregale versions their buckets may
      share a project.
-   - Their fingerprints differ through the backend ID. A server-side copy
-     between them is still refused, because the copy path keys on the
-     backend, not the project.
+   - `"always"` is part of the backend fingerprint, so turning an existing
+     backend into or out of an always-versioned one fences its buckets
+     instead of changing how their version IDs are read. Every bucket lookup
+     pairs the backend ID with the fingerprint, and a server-side copy
+     between the two backends is still refused because the copy path checks
+     both.
 
 This also amends ADR-20261121150000: its claim that OVH cannot version
 buckets is withdrawn, and `"unsupported"` stays correct for the backend
@@ -129,8 +136,8 @@ that holds unversioned buckets.
   bill.
 - Existing buckets cannot gain versioning in place. `gregale bucket
   versioning enable` on a bucket of an `"unsupported"` backend keeps
-  answering that versioning is unavailable, and the error names the create
-  flag.
+  answering that versioning is unsupported. The CLI and docs slice adds a
+  hint naming the create flag.
 - The two backends share one project's quota and one set of credentials.
   A credential rotation or quota change affects both.
 - The regions without a versioned pool behave exactly as before.

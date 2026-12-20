@@ -218,6 +218,10 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		status, code, detail = 503, "object_storage_usage_stale", "Storage accounting is not configured or usage data is stale; new provider requests and transfer authorizations are blocked."
 	case errors.Is(err, objectstorage.ErrObjectLockRequiresNewBucket):
 		status, code, detail = 409, "object_lock_requires_new_bucket", "This bucket's storage accepts Object Lock only when a bucket is created, and this bucket was created without it. Create a new bucket with Object Lock (`object_lock: true`, `gregale add bucket --object-lock`) and move the objects there."
+	case errors.Is(err, objectstorage.ErrVersioningUnavailable):
+		status, code, detail = 409, "object_storage_versioning_unavailable", "This region has no versioned storage, so a bucket cannot be created with versioning here. Create it without `versioning`, or in a region that offers it (`gregale capabilities`)."
+	case errors.Is(err, objectstorage.ErrVersioningPermanent):
+		status, code, detail = 409, "object_storage_versioning_permanent", "This bucket was created versioned, and its versioning cannot be suspended. Delete old versions instead, or move the objects to a bucket created without versioning."
 	case errors.Is(err, objectstorage.ErrObjectLockPlan):
 		status, code, detail = 403, "object_lock_plan_limit", "The bucket owner's plan does not include this much Object Lock protection: Free includes none, Hobby 90 days, Pro 1 year and Scale 7 years of retention. Choose a shorter retention or upgrade the plan."
 	case errors.Is(err, state.ErrObjectBudget):
@@ -393,6 +397,10 @@ type CreateBucketRequest struct {
 	// accept Object Lock only at creation (ADR-20261119065000). The bucket
 	// is permanently versioned.
 	ObjectLock bool `json:"object_lock,omitempty"`
+	// Versioning asks for a bucket on the region's always-versioned backend,
+	// versioned before it is ready and never suspendable
+	// (ADR-20261220081023).
+	Versioning bool `json:"versioning,omitempty"`
 }
 
 func (s *Service) CreateBucket(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -520,6 +528,11 @@ func (s *Service) reserveBucket(ctx context.Context, st state.ObjectBucketStore,
 					return old, errors.Join(state.ErrConflict, err)
 				}
 			}
+			// An earlier attempt that placed the bucket on an unversioned
+			// backend must not answer a versioned create (ADR-20261220081023).
+			if req.Versioning && !s.alwaysVersioned(old) {
+				return old, state.ErrConflict
+			}
 			return old, nil
 		}
 	}
@@ -533,6 +546,12 @@ func (s *Service) reserveBucket(ctx context.Context, st state.ObjectBucketStore,
 	}
 	id := uuid.NewString()
 	want := state.ObjectBucket{ID: id, AccountID: account, AppID: app, Name: req.Name, Scope: req.Scope, Region: req.Region, PhysicalName: objectstorage.PhysicalBucketPrefix + strings.ReplaceAll(id, "-", ""), PublicRead: req.Public, ServeAt: req.ServeAt, ObjectLockAtCreation: req.ObjectLock}
+	if versioned, err := s.versionedPlacement(req); err != nil || versioned != nil {
+		if err != nil {
+			return state.ObjectBucket{}, err
+		}
+		return s.reserveVersionedBucket(ctx, st, want, versioned)
+	}
 	return s.ReserveRegionBucket(ctx, st, want)
 }
 
