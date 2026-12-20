@@ -944,10 +944,10 @@ func (d *VMMDriver) ExportDeferredCache(ctx context.Context, h BuildHandle) (Bui
 	// The drive is guest-written, so builderd never edits it: vmmd stages
 	// this manifest, a fresh entropy seed and the removal of the build's
 	// result in its guest disk sandbox (ADR-20261029171525 amendment 2).
-	manifestData, err := json.Marshal(manifest)
+	manifestData, err := cacheExportManifestData(manifest)
 	if err != nil {
 		d.DiscardDeferredCache(h)
-		return BuildOutcome{}, fmt.Errorf("builderd: marshal cache export manifest: %w", err)
+		return BuildOutcome{}, err
 	}
 	if !d.SupportsCacheExportStaging(ctx) {
 		d.DiscardDeferredCache(h)

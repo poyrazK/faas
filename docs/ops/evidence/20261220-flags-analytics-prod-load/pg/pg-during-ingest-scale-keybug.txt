@@ -1,0 +1,18 @@
+              now              | active | connections | max 
+-------------------------------+--------+-------------+-----
+ 2026-12-20 14:13:12.642691+00 |      1 |         149 | 190
+(1 row)
+
+ xact_commit | xact_rollback | deadlocks | conflicts | temp_bytes  
+-------------+---------------+-----------+-----------+-------------
+   945447750 |      55453838 |        23 |         0 | 18191224272
+(1 row)
+
+     relname      | pg_size_pretty | n_dead_tup 
+------------------+----------------+------------
+ analytics_daily  | 24 kB          |          0
+ analytics_events | 42 MB          |         43
+ flag_event_names | 32 kB          |         37
+ flag_event_usage | 56 kB          |          0
+(4 rows)
+

@@ -52942,6 +52942,42 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/apps/{slug}/environments/{environment}/stop:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Slug of a standalone app.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: The non-production scope to stop, e.g. staging.
+        schema: { type: string }
+    post:
+      tags: [apps]
+      operationId: stopAppScope
+      summary: Stop serving a standalone app's non-production scope.
+      description: |
+        Cancels the scope's in-flight deployments and stops its live ones,
+        so its URL stops answering and its instances drain. The scope's
+        variables, secrets and policies stay; a later deploy to it serves
+        again. Stopping a scope with nothing serving returns zero counts.
+        Production is refused with 422 (app_scope_production), and an app in
+        a project with 409 (app_scope_in_project): its environments are
+        deleted instead.
+      responses:
+        '200':
+          description: The stopped scope.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StopAppScopeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /v1/projects/{slug}/apps:
     parameters:
       - name: slug
@@ -52964,7 +53000,9 @@ paths:
         or has published a release (project_app_managed), or the app and the
         project have different owners (project_app_owner_mismatch). Previews,
         sandboxes, developer copies and functions are refused with 422
-        (project_app_not_movable). A move cannot be undone yet.
+        (project_app_not_movable). A move cannot be undone yet. With
+        stop_scopes the app's non-production scopes stop serving in the same
+        step instead of refusing the move; their settings stay.
       requestBody:
         required: true
         content:
@@ -118962,7 +119000,7 @@ components:
         tasks: { type: integer }
         passed: { type: integer }
         pass_percent: { type: [number, 'null'], description: Quality passes per 100 assigned tasks. }
-        millicents_per_pass: { type: [integer, 'null'], format: int64, description: All measured AI spend divided by quality passes, in whole millicents. }
+        millicents_per_pass: { type: [integer, 'null'], format: int64, description: 'All measured AI spend divided by quality passes, in whole millicents.' }
     AITaskQualityProjection:
       description: 'Projected quality and savings of the candidate against control.'
       type: object
@@ -155629,6 +155667,18 @@ components:
       required: [app]
       properties:
         app: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$', description: Slug of the standalone app. }
+        stop_scopes:
+          type: boolean
+          description: Stop serving the app's non-production scopes in the same step instead of refusing the move. Their settings stay.
+    StopAppScopeResponse:
+      description: A stopped non-production scope of a standalone app. Its settings stay, so a later deploy to it serves again.
+      type: object
+      required: [app, scope, cancelled, superseded]
+      properties:
+        app: { type: string }
+        scope: { type: string }
+        cancelled: { type: integer, description: In-flight deployments cancelled. }
+        superseded: { type: integer, description: Live deployments that stopped serving. }
     UpdateProjectRequest:
       description: Patch for the customer-managed repository binding and production branch.
       type: object
