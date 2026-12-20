@@ -28523,7 +28523,7 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
                             'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai',
-                            'gregale.analytics') $$;
+                            'gregale.analytics', 'gregale.secrets') $$;
 
 
 --
