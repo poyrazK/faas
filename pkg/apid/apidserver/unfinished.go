@@ -53,6 +53,11 @@ func (s *server) unfinishedFirstGitPreviews(r *http.Request, acct state.Account)
 		if s.firstGitActivationSettled(r.Context(), row.receipt) {
 			continue
 		}
+		if row.receipt.DeploymentID == "" {
+			// Discovery derives actions only for accepted deployments; a
+			// review not yet applied takes the same actions status returns.
+			row.receipt.NextActions = firstGitActions(row.receipt)
+		}
 		if item, ok := unfinished.FirstGitPreview(row.receipt, row.updated); ok {
 			items = append(items, item)
 		}
