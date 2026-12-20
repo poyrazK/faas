@@ -165,9 +165,10 @@ func (h *Handler) ensureDeploymentRuntimeBaseForDeployment(ctx context.Context, 
 		if app.Runtime == "" && dep.RuntimeBase != "" {
 			// The layer was built for a shared runner base, which schedd
 			// boots as drive0 (ADR-1500, H10-140).
-			if runtimeBaseStagedThisAttempt(ctx, dep.RuntimeBase) {
-				// This attempt's layer build staged it and joined the
-				// staging before stamping the deployment with it.
+			if h.runtimeBaseStagedThisAttempt(ctx, dep.RuntimeBase) {
+				// This attempt's layer build staged it, joined the staging
+				// before stamping the deployment with it, and no node has
+				// published another producer for it since.
 				return nil
 			}
 			app.Runtime = dep.RuntimeBase
