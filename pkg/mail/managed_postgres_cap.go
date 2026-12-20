@@ -3,6 +3,8 @@ package mail
 import (
 	"fmt"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Managed PostgreSQL compute cap thresholds (ADR-20261025094915).
@@ -15,6 +17,11 @@ const (
 	// allowance (ADR-20261110160000 amendment 2026-11-11). Its amounts are
 	// bytes, not compute-unit seconds.
 	ManagedPostgresCapEgressHeld = "egress_held"
+	// ManagedPostgresCapHistoryLimited: with overage off, the month's restore
+	// history and snapshots passed twice the included history, so the
+	// databases' restore window was shortened (ADR-20261123062111 D2). Its
+	// amounts are byte-seconds.
+	ManagedPostgresCapHistoryLimited = "history_limited"
 )
 
 // ManagedPostgresCapNotice is the frozen snapshot one cap email reports.
@@ -76,6 +83,14 @@ func ManagedPostgresCapBodyV1(email string, n ManagedPostgresCapNotice) (subject
 		}
 		detail = fmt.Sprintf("%s %s sent %s by %s, so it now refuses connections. Your apps and other databases are not affected; any other database that reaches its own limit is paused the same way, with its own email.\nIts data, backups and connection settings are kept. It resumes on %s.%s",
 			limit, which, egressGB(n.UsedSeconds), n.ReachedAt.UTC().Format("2006-01-02 15:04 UTC"), resume, next)
+	case ManagedPostgresCapHistoryLimited:
+		subject = "Your managed PostgreSQL databases now keep 24 hours of restore history"
+		since := n.ReachedAt.UTC()
+		detail = fmt.Sprintf("This month their restore history and snapshots reached %s, twice the %s your plan includes. Overage is off, so instead of billing it, their point-in-time restore window was shortened to 24 hours at %s.\n"+
+			"Restore points older than 24 hours, before %s, were dropped and cannot be restored, even after the window comes back. Writes, reads and data are not affected.\n"+
+			"The full window starts growing back on %s. Turn overage on with gregale postgres overage set on to keep it from the next sweep; history past the included amount is then billed.",
+			gbMonths(n.UsedSeconds), gbMonths(n.Allowance), since.Format("2006-01-02 15:04 UTC"),
+			since.Add(-api.ManagedPostgresHistoryLimitedRestoreWindow).Format("2006-01-02 15:04 UTC"), resume)
 	default:
 		return "", "", false
 	}
@@ -95,6 +110,12 @@ See usage with gregale postgres usage or on the PostgreSQL page of the dashboard
 // and the allowance is set in.
 func egressGB(bytes int64) string {
 	return fmt.Sprintf("%.1f GB", float64(bytes)/1e9)
+}
+
+// gbMonths renders byte-seconds as GB-months (10^9 bytes held for a
+// 744-hour month), the unit Neon prices restore history in.
+func gbMonths(byteSeconds int64) string {
+	return fmt.Sprintf("%.2f GB-months", float64(byteSeconds)/(1e9*744*3600))
 }
 
 func cuHours(seconds int64) string {

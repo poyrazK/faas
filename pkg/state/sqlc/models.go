@@ -11394,6 +11394,17 @@ type ManagedPostgresHealth struct {
 	AttemptCount       int32
 }
 
+// Managed PostgreSQL subjects whose restore window the history limit shortened, one row per subject and UTC month; written only by apid (ADR-20261123062111 D2).
+type ManagedPostgresHistoryLimitNotice struct {
+	SubjectID           pgtype.UUID
+	PeriodStart         pgtype.Timestamptz
+	ReachedAt           pgtype.Timestamptz
+	UsedByteSeconds     int64
+	IncludedByteSeconds int64
+	LimitByteSeconds    int64
+	MailIntentID        pgtype.UUID
+}
+
 // ADR-20261016151947 live-query secrets per managed database, sealed to livequeryd; at most one active and one retiring key.
 type ManagedPostgresLiveKey struct {
 	Kid             string
