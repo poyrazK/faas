@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -290,43 +291,57 @@ func (m *Manager) revokeTenantIPv6(ctx context.Context, inst *Instance) {
 
 // TenantIPv6Uplink reports the interface carrying the node's IPv6 default
 // route when that interface also holds a global address, or why it cannot
-// carry tenant IPv6 egress (§6). It reads /proc, so it answers "no route"
-// off Linux.
+// carry tenant IPv6 egress (§6). /proc/net/ipv6_route lists the default
+// routes of every table, including policy tables such as the agent egress
+// gateway's (51821, a default out wg-agent, which holds no global address),
+// so the first default route whose device holds a usable global address
+// wins. It reads /proc, so it answers "no route" off Linux.
 func TenantIPv6Uplink() (string, error) {
-	iface, err := ipv6DefaultRouteIface("/proc/net/ipv6_route")
-	if err != nil {
-		return "", err
-	}
-	ok, err := ipv6GlobalAddressOn("/proc/net/if_inet6", iface)
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", fmt.Errorf("IPv6 default route on %s, which holds no global IPv6 address", iface)
-	}
-	return iface, nil
+	return tenantIPv6UplinkFrom("/proc/net/ipv6_route", "/proc/net/if_inet6")
 }
 
-// ipv6DefaultRouteIface returns the device of the first ::/0 route in an
-// ipv6_route table.
-func ipv6DefaultRouteIface(path string) (string, error) {
+func tenantIPv6UplinkFrom(routesPath, addrsPath string) (string, error) {
+	ifaces, err := ipv6DefaultRouteIfaces(routesPath)
+	if err != nil {
+		return "", err
+	}
+	for _, iface := range ifaces {
+		ok, err := ipv6GlobalAddressOn(addrsPath, iface)
+		if err != nil {
+			return "", err
+		}
+		if ok {
+			return iface, nil
+		}
+	}
+	return "", fmt.Errorf("IPv6 default route on %s, which holds no global IPv6 address", strings.Join(ifaces, ", "))
+}
+
+// ipv6DefaultRouteIfaces returns the devices of the ::/0 routes in an
+// ipv6_route table, in table order, each once.
+func ipv6DefaultRouteIfaces(path string) ([]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", fmt.Errorf("read IPv6 routes: %w", err)
+		return nil, fmt.Errorf("read IPv6 routes: %w", err)
 	}
 	defer func() { _ = f.Close() }()
+	var ifaces []string
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		// dest dest_len src src_len next_hop metric refcnt use flags dev
 		fields := strings.Fields(sc.Text())
-		if len(fields) == 10 && fields[0] == strings.Repeat("0", 32) && fields[1] == "00" && fields[9] != "lo" {
-			return fields[9], nil
+		if len(fields) == 10 && fields[0] == strings.Repeat("0", 32) && fields[1] == "00" && fields[9] != "lo" &&
+			!slices.Contains(ifaces, fields[9]) {
+			ifaces = append(ifaces, fields[9])
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return "", fmt.Errorf("read IPv6 routes: %w", err)
+		return nil, fmt.Errorf("read IPv6 routes: %w", err)
 	}
-	return "", fmt.Errorf("no IPv6 default route")
+	if len(ifaces) == 0 {
+		return nil, fmt.Errorf("no IPv6 default route")
+	}
+	return ifaces, nil
 }
 
 // if_inet6 address flags (IFA_F_*) that make an address unusable as a
