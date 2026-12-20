@@ -2556,6 +2556,24 @@ gregale release open https://github.com/owner/repo/pull/42
 gregale release open RELEASE_URL --rebuild REBUILD_ID --watch
 ```
 
+### release stop
+
+Stop serving a standalone app&#39;s non-production scope
+
+`gregale release stop --env <SCOPE> [--scope <SCOPE>] [--yes] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | the scope to stop (staging, qa, ...) | required |
+| `--scope <SCOPE>` | alias for --env |  |
+| `--yes` | confirm the stop |  |
+
+Examples:
+
+```sh
+gregale release stop my-api --env staging
+```
+
 ### release rebuild
 
 Review, apply or resume a GitHub rebuild without routing traffic
