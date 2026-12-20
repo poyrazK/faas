@@ -74,6 +74,16 @@ func TestClassifyNode(t *testing.T) {
 			d := p["deploy"].(map[string]any)
 			d["inputs"] = append(d["inputs"].([]any), map[string]any{"step": "packages:mise", "include": []string{"/opt/chrome"}})
 		}), pkg: pkg, wantReason: ReasonExtraDeployInput},
+		// ADR-20261213190000: guest-init moves the mise deploy input to a
+		// deploy-only step; its paths are still toolchain.
+		{name: "deploy-only toolchain step", plan: platformPlan(t, func(p map[string]any) {
+			d := p["deploy"].(map[string]any)
+			d["inputs"] = append(d["inputs"].([]any), map[string]any{"step": ToolchainRuntimeStep, "include": []string{"/mise/shims", "/mise/installs", "/etc/mise/config.toml"}})
+		}), pkg: pkg, wantStart: []string{"/bin/sh", "-c", "exec node worker.js"}},
+		{name: "deploy-only toolchain step reaching outside mise", plan: platformPlan(t, func(p map[string]any) {
+			d := p["deploy"].(map[string]any)
+			d["inputs"] = append(d["inputs"].([]any), map[string]any{"step": ToolchainRuntimeStep, "include": []string{"/opt/chrome"}})
+		}), pkg: pkg, wantReason: ReasonExtraDeployInput},
 		{name: "lifecycle hook", plan: platformPlan(t, nil), pkg: `{"scripts":{"prestart":"node migrate.js","start":"node worker.js"}}`, wantReason: ReasonNPMLifecycleHooks},
 		{name: "missing script", plan: platformPlan(t, nil), pkg: `{"scripts":{}}`, wantReason: ReasonMissingScript},
 		{name: "forwarded npm arguments", plan: platformPlan(t, setStart("npm run start -- --port 3000")), pkg: pkg, wantReason: ReasonNPMArguments},

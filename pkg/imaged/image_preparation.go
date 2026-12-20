@@ -125,6 +125,7 @@ func (h *Handler) settleImagePreparation(ctx context.Context, depID string, errp
 func (h *Handler) resumeImagePreparation(ctx context.Context, images state.DeploymentImagePreparationStore, app state.App, dep state.Deployment, p state.ImagePreparation) (err error) {
 	resumedAt := string(p.Phase)
 	ctx, timing := withPhaseTimer(ctx, preparationTimingKey{})
+	ctx = withStagedRuntimeBase(ctx)
 	defer func() {
 		if err == nil && h.log != nil {
 			h.log.Info("imaged: image preparation timing", append([]any{

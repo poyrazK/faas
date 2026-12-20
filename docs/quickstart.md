@@ -2,7 +2,7 @@
 
 Already connected your FastAPI repository to Gregale? Run
 `gregale start https://github.com/acme/api` to review a private deployment.
-Use `gregale resume` from another terminal to [pick up your preview](pr-preview-create.md#start-or-resume-a-private-fastapi-preview).
+Use `gregale resume` from another terminal to [pick up unfinished deploy work](pr-preview-create.md#pick-up-unfinished-deploy-work).
 In **New app** choose **GitHub** and **Start or resume preview** in your
 personal workspace to continue from the dashboard.
 

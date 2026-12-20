@@ -57,6 +57,74 @@ func TestPythonExecutionSupportsAsyncMain(t *testing.T) {
 	}
 }
 
+// A synchronous Run without managed outbound integrations must not pay for
+// asyncio, inspect or urllib: importing them on every Run was most of the
+// billed start (prod 2026-12-20).
+func TestPythonExecutionLoadsHeavyModulesOnlyWhenNeeded(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	result, err := New().Handle(context.Background(), executionproto.Request{
+		Version: executionproto.Version, ExecutionID: "python-lazy-test", Runtime: api.ExecutionRuntimePython312,
+		Source: "import sys\ndef main(input, context):\n    return {'loaded': sorted(m for m in ('asyncio', 'inspect', 'urllib.parse', 'urllib.request') if m in sys.modules), 'outbound': context['outbound']}\n",
+		Input:  json.RawMessage(`{}`), TimeoutMS: 3000, MaxOutput: 4096,
+		NetworkMode: api.ExecutionNetworkNone,
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if result.Status != api.ExecutionStatusSucceeded || string(result.Result) != `{"loaded":[],"outbound":null}` {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+// The wrapper used to import urllib's submodules before the Run's code, which
+// made them reachable after a bare "import urllib". Deferring them must not
+// take that away on a Run without managed outbound integrations.
+func TestPythonExecutionKeepsUrllibSubmodulesReachable(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	result, err := New().Handle(context.Background(), executionproto.Request{
+		Version: executionproto.Version, ExecutionID: "python-urllib-test", Runtime: api.ExecutionRuntimePython312,
+		Source: "import urllib\ndef main(input, context):\n    return [urllib.parse.quote(input['q']), urllib.request.Request('http://x/').full_url, hasattr(urllib, 'nope')]\n",
+		Input:  json.RawMessage(`{"q":"a b"}`), TimeoutMS: 3000, MaxOutput: 4096,
+		NetworkMode: api.ExecutionNetworkNone,
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if result.Status != api.ExecutionStatusSucceeded || string(result.Result) != `["a%20b","http://x/",false]` {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+// A bundle file named like a standard module must not replace the modules the
+// wrapper loads late, nor the ones those import.
+func TestPythonExecutionDeferredImportsIgnoreBundleShadows(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	result, err := New().Handle(context.Background(), executionproto.Request{
+		Version: executionproto.Version, ExecutionID: "python-shadow-test", Runtime: api.ExecutionRuntimePython312,
+		Entrypoint: "main.py", Files: []api.ExecutionFile{
+			{Path: "main.py", Content: []byte("import asyncio, inspect, selectors, urllib\nasync def main(input, context):\n    return [asyncio.mine, inspect.mine, selectors.mine, urllib.parse.quote('a b')]\n")},
+			{Path: "asyncio.py", Content: []byte("mine = 1\n")},
+			{Path: "inspect.py", Content: []byte("mine = 2\n")},
+			{Path: "selectors.py", Content: []byte("mine = 3\n")},
+			{Path: "email.py", Content: []byte("mine = 4\n")},
+		},
+		Input: json.RawMessage(`{}`), TimeoutMS: 3000, MaxOutput: 4096,
+		NetworkMode: api.ExecutionNetworkNone,
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if result.Status != api.ExecutionStatusSucceeded || string(result.Result) != `[1,2,3,"a%20b"]` {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
 func TestNodeExecutionStagesEphemeralBundle(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node is not installed")

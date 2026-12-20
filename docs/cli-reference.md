@@ -17,7 +17,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | Command | What it does |
 |---|---|
 | [`start`](#start) | Deploy a directory or review a private GitHub preview |
-| [`resume`](#resume) | Recover a GitHub preview, production stage or public activation |
+| [`resume`](#resume) | List unfinished deploy work, or recover a GitHub preview, production stage or public activation |
 | [`promote`](#promote) | Stage and activate a verified GitHub repository preview |
 | [`menu`](#menu) | Choose a common task and open its guided command |
 | [`init`](#init) | Scaffold a project from a built-in template |
@@ -104,14 +104,17 @@ gregale --non-interactive --json start --resume RUN_ID --yes
 
 ## resume
 
-Recover a GitHub preview, production stage or public activation
+List unfinished deploy work, or recover a GitHub preview, production stage or public activation
 
 `gregale resume [GITHUB_URL]`
+
+Without a URL, lists every deploy left in progress (first Git previews, releases still building, staged or rolling out, and first deploys reviewed on this machine) with the command that continues each. In a terminal, pick one to continue; promotions are printed, never run.
 
 Examples:
 
 ```sh
 gregale resume
+gregale --json resume
 gregale resume https://github.com/acme/api
 gregale --json resume https://github.com/acme/api/pull/42
 ```
@@ -2551,6 +2554,24 @@ Examples:
 ```sh
 gregale release open https://github.com/owner/repo/pull/42
 gregale release open RELEASE_URL --rebuild REBUILD_ID --watch
+```
+
+### release stop
+
+Stop serving a standalone app&#39;s non-production scope
+
+`gregale release stop --env <SCOPE> [--scope <SCOPE>] [--yes] <app>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | the scope to stop (staging, qa, ...) | required |
+| `--scope <SCOPE>` | alias for --env |  |
+| `--yes` | confirm the stop |  |
+
+Examples:
+
+```sh
+gregale release stop my-api --env staging
 ```
 
 ### release rebuild

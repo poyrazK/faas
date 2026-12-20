@@ -184,10 +184,18 @@ func TestCredentialSQLVerificationNativeTLS(t *testing.T) {
 	if _, err := pool.Exec(ctx, fmt.Sprintf("GRANT TEMPORARY ON DATABASE %q TO %s", cfg.Database, owner)); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyCredentialSQL(ctx, dsn.String(), CredentialMigration, version); err == nil {
-		t.Fatal("migration temporary-object privilege drift accepted")
+	// The schema owner holds TEMPORARY for pg_temp helpers in migrations
+	// (ADR-20261116213000 amendment 1); the login itself must not.
+	if err := VerifyCredentialSQL(ctx, dsn.String(), CredentialMigration, version); err != nil {
+		t.Fatal("migration owner TEMPORARY rejected", err)
 	}
-	if _, err := pool.Exec(ctx, fmt.Sprintf("REVOKE TEMPORARY ON DATABASE %q FROM %s", cfg.Database, owner)); err != nil {
+	if _, err := pool.Exec(ctx, fmt.Sprintf("GRANT TEMPORARY ON DATABASE %q TO %s", cfg.Database, quoted)); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyCredentialSQL(ctx, dsn.String(), CredentialMigration, version); err == nil {
+		t.Fatal("migration login temporary-object privilege drift accepted")
+	}
+	if _, err := pool.Exec(ctx, fmt.Sprintf("REVOKE TEMPORARY ON DATABASE %q FROM %s", cfg.Database, quoted)); err != nil {
 		t.Fatal(err)
 	}
 	if err := VerifyCredentialSQL(ctx, dsn.String(), CredentialMigration, version); err != nil {

@@ -22,7 +22,9 @@ func TestProjectAddApp(t *testing.T) {
 		wantCalls  int
 		wantExit   bool
 		wantStderr string
+		wantStop   bool
 	}{
+		{name: "stops-scopes", args: []string{"add-app", "shop", "web", "--stop-scopes", "--yes"}, status: http.StatusOK, wantCalls: 1, wantExit: true, wantStop: true},
 		{name: "moves", args: []string{"add-app", "shop", "web", "--yes"}, status: http.StatusOK, wantCalls: 1, wantExit: true},
 		{name: "needs-confirmation", args: []string{"add-app", "shop", "web"}},
 		{name: "usage", args: []string{"add-app", "shop"}},
@@ -41,8 +43,8 @@ func TestProjectAddApp(t *testing.T) {
 				}
 				calls++
 				var body api.AddProjectAppRequest
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.App != "web" {
-					t.Errorf("request body = %+v (%v), want app web", body, err)
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.App != "web" || body.StopScopes != tc.wantStop {
+					t.Errorf("request body = %+v (%v), want app web, stop_scopes %v", body, err, tc.wantStop)
 				}
 				if tc.status != http.StatusOK {
 					w.Header().Set("Content-Type", "application/problem+json")

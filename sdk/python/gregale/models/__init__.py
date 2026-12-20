@@ -4108,6 +4108,7 @@ from .status_incident import StatusIncident
 from .status_incident_severity import StatusIncidentSeverity
 from .status_page import StatusPage
 from .status_uptime_bucket import StatusUptimeBucket
+from .stop_app_scope_response import StopAppScopeResponse
 from .storage_usage_list_response import StorageUsageListResponse
 from .storage_usage_response import StorageUsageResponse
 from .stored_workflow_check_attempt import StoredWorkflowCheckAttempt
@@ -8467,6 +8468,7 @@ __all__ = (
     "StatusIncidentSeverity",
     "StatusPage",
     "StatusUptimeBucket",
+    "StopAppScopeResponse",
     "StorageUsageListResponse",
     "StorageUsageResponse",
     "StoredWorkflowCheckAttempt",
