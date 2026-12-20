@@ -62,7 +62,7 @@ Each caller sees only its own tasks.
 | `TASK_STATE_FAILED` | accepted but not completed before the deadline |
 
 - A message's text parts are the task. At most one data part, a JSON
-  object, is its context. File parts are not accepted yet.
+  object, is its context. See [Files](#files) for file parts.
 - Name the card skill in `metadata.skill`, unless the card has only one.
   A paid skill is charged once the task completes, as an `agent_tasks`
   line on the caller's consumer statement.
@@ -87,5 +87,20 @@ on the handoff's subscription, and the task is `TASK_STATE_WORKING` again.
 - Only A2A tasks can ask; handoffs between Gregale agents cannot.
 - A blocking `SendMessage` or a stream returns when the task needs input.
 
-Not yet supported: push notifications, file parts, and callers that sign in
-with an external OAuth issuer.
+## Files
+
+- Send files inline, as `raw` parts with a `filename`, in the first
+  message or in an answer. A task takes at most 8 files of up to 8 MiB
+  each; one request body is at most 12 MiB, so send large files one per
+  message. URL parts are refused.
+- The files are stored in the receiving account for as long as the task is
+  kept, and don't count against its 128-file limit. The receiving agent
+  sees them as `input_files` in `gregale_get_handoff` and, once it accepts
+  the task, imports them with `gregale_get_artifact`.
+- A skill that returns files (`publications` on the card) returns them in
+  a `files` artifact of the completed task: URL parts pointing at
+  `GET /v1/a2a/agents/{app}/tasks/{id}/files/{name}`. Download them with
+  the same credential, while the task is kept (24 hours after it ends).
+
+Not yet supported: push notifications and callers that sign in with an
+external OAuth issuer.

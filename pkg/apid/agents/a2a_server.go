@@ -4,11 +4,14 @@ package agents
 // /v1/a2a/agents/{app} on apid. Each task is a handoff offered to the
 // app's handoffs inbox by one of its API consumers.
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agentartifacts"
 	"github.com/onebox-faas/faas/pkg/agentcard"
 	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -28,7 +32,10 @@ type a2aStore interface {
 	A2ATask(ctx context.Context, consumer, id string, now time.Time) (agentstore.Handoff, error)
 	ListA2ATasks(ctx context.Context, app, consumer, contextID string, before agentstore.Handoff, size int32, now time.Time) ([]agentstore.Handoff, error)
 	CancelA2ATask(ctx context.Context, consumer, id string, now time.Time) (agentstore.Handoff, error)
-	AnswerA2ATask(ctx context.Context, consumer, id, messageID string, answer []byte, now time.Time) (agentstore.Handoff, error)
+	AnswerA2ATask(ctx context.Context, consumer, id, messageID string, answer []byte, files []string, now time.Time) (agentstore.Handoff, error)
+	A2AFiles(ctx context.Context, taskID string) ([]agentstore.A2AFile, error)
+	FinishA2AFile(ctx context.Context, taskID, id string, receipt api.AgentArtifactReceipt) error
+	A2AResultFile(ctx context.Context, consumer, taskID, name string, now time.Time) (string, agentstore.Artifact, error)
 }
 
 var _ a2aStore = (*agentstore.Store)(nil)
@@ -154,7 +161,7 @@ func (h *Handler) writeA2AError(w http.ResponseWriter, id json.RawMessage, rpc b
 
 func (h *Handler) serveA2ARPC(w http.ResponseWriter, r *http.Request, s a2aStore, c a2aCall) {
 	var req a2aRPCRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, api.AgentA2ARequestMaxBytes)).Decode(&req); err != nil {
 		h.writeA2AError(w, nil, true, &a2aError{-32700, http.StatusBadRequest, "parse error"})
 		return
 	}
@@ -196,7 +203,7 @@ func (h *Handler) serveA2ARPC(w http.ResponseWriter, r *http.Request, s a2aStore
 	case "SendMessage":
 		var t agentstore.Handoff
 		if t, e = h.a2aSend(ctx, s, c, send); e == nil {
-			out = map[string]any{"task": a2aTaskOf(t)}
+			out = map[string]any{"task": a2aTaskOf(t, h.a2aBase(c.app))}
 		}
 	case "SendStreamingMessage":
 		t, e := h.a2aSend(ctx, s, c, send)
@@ -209,14 +216,14 @@ func (h *Handler) serveA2ARPC(w http.ResponseWriter, r *http.Request, s a2aStore
 	case "GetTask":
 		var t agentstore.Handoff
 		if t, e = h.a2aGet(ctx, s, c, ref.ID); e == nil {
-			out = a2aTaskOf(t)
+			out = a2aTaskOf(t, h.a2aBase(c.app))
 		}
 	case "ListTasks":
 		out, e = h.a2aList(ctx, s, c, ref.ContextID, ref.Status, ref.PageToken, ref.PageSize)
 	case "CancelTask":
 		var t agentstore.Handoff
 		if t, e = h.a2aCancel(ctx, s, c, ref.ID); e == nil {
-			out = a2aTaskOf(t)
+			out = a2aTaskOf(t, h.a2aBase(c.app))
 		}
 	case "SubscribeToTask":
 		t, e := h.a2aGet(ctx, s, c, ref.ID)
@@ -244,7 +251,7 @@ func (h *Handler) serveA2AREST(w http.ResponseWriter, r *http.Request, s a2aStor
 	switch {
 	case r.Method == http.MethodPost && (rest == "/message:send" || rest == "/message:stream"):
 		var send a2aSendParams
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&send); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, api.AgentA2ARequestMaxBytes)).Decode(&send); err != nil {
 			h.writeA2AError(w, nil, false, errA2AParams("invalid request body"))
 			return
 		}
@@ -257,7 +264,7 @@ func (h *Handler) serveA2AREST(w http.ResponseWriter, r *http.Request, s a2aStor
 			h.a2aStream(w, r, s, c, t, nil)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"task": a2aTaskOf(t)})
+		writeJSON(w, http.StatusOK, map[string]any{"task": a2aTaskOf(t, h.a2aBase(c.app))})
 	case r.Method == http.MethodGet && rest == "/tasks":
 		q := r.URL.Query()
 		var size *int32
@@ -287,6 +294,10 @@ func (h *Handler) serveA2AREST(w http.ResponseWriter, r *http.Request, s a2aStor
 
 func (h *Handler) serveA2ATask(w http.ResponseWriter, r *http.Request, s a2aStore, c a2aCall, ref string) {
 	ctx := r.Context()
+	if id, name, ok := strings.Cut(ref, "/files/"); ok && r.Method == http.MethodGet {
+		h.a2aResultFile(w, r, s, c, id, name)
+		return
+	}
 	id, verb, _ := strings.Cut(ref, ":")
 	if strings.Contains(id, "/") {
 		h.writeA2AError(w, nil, false, errA2ANoPush)
@@ -314,7 +325,7 @@ func (h *Handler) serveA2ATask(w http.ResponseWriter, r *http.Request, s a2aStor
 		h.writeA2AError(w, nil, false, e)
 		return
 	}
-	writeJSON(w, http.StatusOK, a2aTaskOf(t))
+	writeJSON(w, http.StatusOK, a2aTaskOf(t, h.a2aBase(c.app)))
 }
 
 // a2aSend offers a new task. A follow-up message on a task waits for
@@ -343,9 +354,12 @@ func (h *Handler) a2aSend(ctx context.Context, s a2aStore, c a2aCall, p a2aSendP
 	if skill != nil {
 		skillID = skill.ID
 	}
-	task, e := a2aTaskRequest(m, skillID)
+	task, files, e := a2aTaskRequest(m, skillID)
 	if e != nil {
 		return agentstore.Handoff{}, e
+	}
+	if len(files) > 0 && h.Files == nil {
+		return agentstore.Handoff{}, errA2AContent("file parts are unavailable")
 	}
 	contract, err := agentcard.HandoffContract(skill, nil, nil)
 	if err != nil {
@@ -364,9 +378,13 @@ func (h *Handler) a2aSend(ctx context.Context, s a2aStore, c a2aCall, p a2aSendP
 		contextID = uuid.NewSHA1(uuid.MustParse(consumer), []byte(m.MessageID)).String()
 	}
 	t, err := s.CreateA2ATask(ctx, consumer, agentstore.A2AOffer{App: c.app, Caller: c.caller, MessageID: m.MessageID, ContextID: contextID,
-		Request: body, Lifetime: api.AgentHandoffDefaultSeconds * time.Second, Skill: skillID, Contract: contract}, h.now().UTC().Truncate(time.Microsecond))
+		Request: body, Lifetime: api.AgentHandoffDefaultSeconds * time.Second, Skill: skillID, Contract: contract, Files: a2aFileNames(files)},
+		h.now().UTC().Truncate(time.Microsecond))
 	if err != nil {
 		return agentstore.Handoff{}, h.a2aStoreError(err)
+	}
+	if e := h.storeA2AFiles(ctx, s, t, files); e != nil {
+		return agentstore.Handoff{}, e
 	}
 	if p.Configuration != nil && p.Configuration.ReturnImmediately {
 		return t, nil
@@ -378,9 +396,12 @@ func (h *Handler) a2aSend(ctx context.Context, s a2aStore, c a2aCall, p a2aSendP
 // receiving agent's question (TASK_STATE_INPUT_REQUIRED).
 func (h *Handler) a2aAnswer(ctx context.Context, s a2aStore, c a2aCall, p a2aSendParams) (agentstore.Handoff, *a2aError) {
 	m := p.Message
-	answer, e := a2aTaskRequest(m, "")
+	answer, files, e := a2aTaskRequest(m, "")
 	if e != nil {
 		return agentstore.Handoff{}, e
+	}
+	if len(files) > 0 && h.Files == nil {
+		return agentstore.Handoff{}, errA2AContent("file parts are unavailable")
 	}
 	body, err := handoffContent(answer)
 	if err != nil {
@@ -399,9 +420,12 @@ func (h *Handler) a2aAnswer(ctx context.Context, s a2aStore, c a2aCall, p a2aSen
 			return agentstore.Handoff{}, errA2AParams("message.contextId does not match the task's contextId")
 		}
 	}
-	t, err := s.AnswerA2ATask(ctx, consumer, m.TaskID, m.MessageID, body, h.now().UTC().Truncate(time.Microsecond))
+	t, err := s.AnswerA2ATask(ctx, consumer, m.TaskID, m.MessageID, body, a2aFileNames(files), h.now().UTC().Truncate(time.Microsecond))
 	if err != nil {
 		return agentstore.Handoff{}, h.a2aStoreError(err)
+	}
+	if e := h.storeA2AFiles(ctx, s, t, files); e != nil {
+		return agentstore.Handoff{}, e
 	}
 	if p.Configuration != nil && p.Configuration.ReturnImmediately {
 		return t, nil
@@ -437,9 +461,11 @@ func (h *Handler) a2aStoreError(err error) *a2aError {
 		return errA2ANotCancelable
 	case errors.As(err, &limit):
 		return &a2aError{-32004, http.StatusTooManyRequests, limit.Error()}
+	case errors.Is(err, agentstore.ErrA2AFileName):
+		return errA2AParams(err.Error())
 	case errors.Is(err, agentstore.ErrListingSkill), errors.Is(err, agentstore.ErrSkillRequired):
 		return errA2AParams(err.Error() + "; name it in metadata.skill")
-	case errors.Is(err, agentstore.ErrA2AFiles), errors.Is(err, agentstore.ErrA2AManualAccept), errors.Is(err, agentstore.ErrA2ANoQuestion):
+	case errors.Is(err, agentstore.ErrA2AManualAccept), errors.Is(err, agentstore.ErrA2ANoQuestion):
 		return errA2AUnsupported(err.Error())
 	}
 	h.warn("a2a task", "err", err)
@@ -517,7 +543,7 @@ func (h *Handler) a2aList(ctx context.Context, s a2aStore, c a2aCall, contextID,
 			next = rows[i-1].ID
 			break
 		}
-		if task := a2aTaskOf(t); status == "" || task.Status.State == status {
+		if task := a2aTaskOf(t, h.a2aBase(c.app)); status == "" || task.Status.State == status {
 			tasks = append(tasks, task)
 		}
 	}
@@ -555,7 +581,7 @@ func (h *Handler) a2aStream(w http.ResponseWriter, r *http.Request, s a2aStore, 
 		flusher.Flush()
 		return true
 	}
-	if !send(map[string]any{"task": a2aTaskOf(t)}) {
+	if !send(map[string]any{"task": a2aTaskOf(t, h.a2aBase(c.app))}) {
 		return
 	}
 	deadline := time.Now().Add(a2aStreamMax)
@@ -573,7 +599,7 @@ func (h *Handler) a2aStream(w http.ResponseWriter, r *http.Request, s a2aStore, 
 			continue
 		}
 		t = next
-		task := a2aTaskOf(t)
+		task := a2aTaskOf(t, h.a2aBase(c.app))
 		for _, a := range task.Artifacts {
 			if !send(map[string]any{"artifactUpdate": a2aArtifactUpdate{TaskID: t.ID, ContextID: t.ContextID, Artifact: a, LastChunk: true}}) {
 				return
@@ -583,4 +609,65 @@ func (h *Handler) a2aStream(w http.ResponseWriter, r *http.Request, s a2aStore, 
 			return
 		}
 	}
+}
+
+// storeA2AFiles stores the bytes of a message's file parts in the
+// receiving account and marks them ready. A resent message finds them
+// ready already.
+func (h *Handler) storeA2AFiles(ctx context.Context, s a2aStore, t agentstore.Handoff, files []a2aInFile) *a2aError {
+	if len(files) == 0 {
+		return nil
+	}
+	stored, err := s.A2AFiles(ctx, t.ID)
+	if err != nil {
+		return h.a2aStoreError(err)
+	}
+	for _, in := range files {
+		i := slices.IndexFunc(stored, func(f agentstore.A2AFile) bool { return f.Name == in.Name })
+		if i < 0 || stored[i].Ready {
+			continue
+		}
+		if err := h.Files.Put(ctx, agentartifacts.Key(t.Recipient.AccountID, stored[i].ID), bytes.NewReader(in.Data)); err != nil {
+			h.warn("a2a file part", "err", err)
+			return errA2AInternal
+		}
+		receipt := api.AgentArtifactReceipt{Bytes: int64(len(in.Data)), SHA256: agentartifacts.Digest(in.Data)}
+		if err := s.FinishA2AFile(ctx, t.ID, stored[i].ID, receipt); err != nil {
+			return h.a2aStoreError(err)
+		}
+	}
+	return nil
+}
+
+// a2aResultFile serves a file a completed task returned, to the caller
+// that owns the task.
+func (h *Handler) a2aResultFile(w http.ResponseWriter, r *http.Request, s a2aStore, c a2aCall, id, name string) {
+	consumer, e := h.a2aConsumer(r.Context(), s, c)
+	if e == nil && h.Files == nil {
+		e = errA2ATaskNotFound
+	}
+	if e != nil {
+		h.writeA2AError(w, nil, false, e)
+		return
+	}
+	account, f, err := s.A2AResultFile(r.Context(), consumer, id, name, h.now())
+	if err != nil {
+		h.writeA2AError(w, nil, false, h.a2aStoreError(err))
+		return
+	}
+	b, err := agentartifacts.Read(r.Context(), h.Files, account, f.ID, f.SHA256)
+	if err != nil {
+		h.warn("a2a result file", "err", err)
+		h.writeA2AError(w, nil, false, errA2AInternal)
+		return
+	}
+	kind := mime.TypeByExtension(path.Ext(f.Name))
+	if kind == "" {
+		kind = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": f.Name}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	_, _ = w.Write(b)
 }

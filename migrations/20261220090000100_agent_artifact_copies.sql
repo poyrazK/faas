@@ -21,6 +21,9 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'agent_artifacts_copy_check' AND conrelid = 'agent_artifacts'::regclass) THEN
     ALTER TABLE agent_artifacts ADD CONSTRAINT agent_artifacts_copy_check CHECK (
       (copy_of IS NULL AND copy_handoff_id IS NULL AND copied_by_account IS NULL AND copy_receipt IS NULL AND copied_at IS NULL)
+      -- An A2A task's input file (slice 5b, 20261220150000100): no source,
+      -- bound to its task, ready once its receipt is set.
+      OR (copy_of IS NULL AND copy_handoff_id IS NOT NULL AND copied_by_account IS NULL AND (copied_at IS NULL) = (copy_receipt IS NULL))
       OR (copy_of IS NOT NULL AND copy_handoff_id IS NOT NULL AND copied_by_account IS NOT NULL
           AND copied_by_account <> account_id AND (copied_at IS NULL) = (copy_receipt IS NULL))) NOT VALID;
   END IF;

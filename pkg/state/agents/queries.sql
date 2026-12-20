@@ -3950,8 +3950,10 @@ WITH due AS (
  OR (f.deleted_at IS NULL AND EXISTS (SELECT 1 FROM sandbox_actions a WHERE a.id=f.id
    AND a.state='done' AND a.exit_code IS DISTINCT FROM 0 AND a.finished_at<now()-interval '5 minutes'))
  -- A copy across accounts ends with its handoff (slice 3d).
- OR (f.copy_handoff_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM agent_handoffs h WHERE h.id=f.copy_handoff_id
+ OR (f.copy_of IS NOT NULL AND NOT EXISTS (SELECT 1 FROM agent_handoffs h WHERE h.id=f.copy_handoff_id
    AND h.state IN ('accepted','completed') AND h.expires_at>now()))
+ -- An A2A task's input file ends with the task record (slice 5b-2).
+ OR (f.copy_of IS NULL AND f.copy_handoff_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM agent_handoffs h WHERE h.id=f.copy_handoff_id))
  ORDER BY f.sweep_after,f.id LIMIT 32 FOR UPDATE OF f SKIP LOCKED
 )
 UPDATE agent_artifacts f SET deleted_at=coalesce(deleted_at,now()),sweep_after=now()+interval '2 minutes'
@@ -4932,11 +4934,11 @@ RETURNING *;
 -- name: InsertAgentA2ATask :one
 INSERT INTO agent_handoffs (account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call,
  sender_issued_at, recipient_app_id, recipient_app, recipient_endpoint, request_body, created_at, expires_at, next_attempt_at,
- result_schema, listing_id, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id)
+ result_schema, listing_id, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, required_artifacts)
 VALUES (sqlc.arg(account_id), sqlc.narg(org_id), sqlc.arg(recipient_app_id), 'a2a', sqlc.arg(recipient_endpoint), 'a2a', sqlc.arg(call),
  sqlc.arg(created_at), sqlc.arg(recipient_app_id), sqlc.arg(recipient_app), sqlc.arg(recipient_endpoint), sqlc.arg(request_body),
  sqlc.arg(created_at), sqlc.arg(expires_at), sqlc.arg(created_at), sqlc.narg(result_schema), sqlc.arg(listing_id), sqlc.arg(skill),
- sqlc.arg(price_cents), sqlc.arg(consumer_id), sqlc.narg(caller_account), sqlc.arg(context_id))
+ sqlc.arg(price_cents), sqlc.arg(consumer_id), sqlc.narg(caller_account), sqlc.arg(context_id), sqlc.arg(required_artifacts)::text[])
 RETURNING *;
 
 -- name: AgentA2AAccountConsumer :one
@@ -4975,3 +4977,31 @@ RETURNING *;
 
 -- name: MarkAgentA2AAnswerDelivered :exec
 UPDATE agent_handoffs SET a2a_delivered = sqlc.arg(turn) WHERE id = sqlc.arg(id) AND a2a_delivered < sqlc.arg(turn) AND a2a_answered >= sqlc.arg(turn);
+
+-- ADR-20261218143724 slice 5b-2: file parts of A2A tasks.
+
+-- name: CountAgentA2AFiles :one
+SELECT count(*)::int FROM agent_artifacts WHERE copy_handoff_id = sqlc.arg(handoff_id) AND copy_of IS NULL;
+
+-- name: InsertAgentA2AFile :exec
+-- The receiving thread's issuer is pinned at acceptance; the readers view
+-- takes it from the task.
+INSERT INTO agent_artifacts (id,account_id,org_id,app_id,endpoint_id,thread_id,issuer_org,issuer_account,issuer_revision,name,
+  expires_at,sweep_after,copy_handoff_id)
+SELECT sqlc.arg(id), h.account_id, h.org_id, h.recipient_app_id, h.recipient_endpoint, 'handoff-' || h.id::text, '', '', 0,
+  sqlc.arg(name), sqlc.arg(expires_at), sqlc.arg(expires_at), h.id
+FROM agent_handoffs h WHERE h.id = sqlc.arg(handoff_id) AND h.a2a_consumer_id IS NOT NULL
+ON CONFLICT (id) DO NOTHING;
+
+-- name: FinishAgentA2AFile :exec
+UPDATE agent_artifacts SET copy_receipt = sqlc.arg(receipt), copied_at = now()
+ WHERE id = sqlc.arg(id) AND copy_handoff_id = sqlc.arg(handoff_id) AND copy_of IS NULL AND copied_at IS NULL;
+
+-- name: AgentA2AResultFile :one
+SELECT f.account_id, f.name, f.receipt FROM agent_ready_artifacts f
+ JOIN agent_handoffs h ON h.id = sqlc.arg(handoff_id) AND f.account_id = h.account_id AND f.app_id = h.recipient_app_id
+ WHERE f.id = sqlc.arg(id);
+
+-- name: ListAgentA2AFiles :many
+SELECT id, name, copy_receipt FROM agent_artifacts
+ WHERE copy_handoff_id = sqlc.arg(handoff_id) AND copy_of IS NULL AND deleted_at IS NULL ORDER BY created_at, id;

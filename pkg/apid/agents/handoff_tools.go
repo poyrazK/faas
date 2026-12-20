@@ -105,6 +105,12 @@ type handoffOutcome struct {
 	Reason    string            `json:"reason,omitempty"`
 }
 
+type handoffInputFile struct {
+	Name       string `json:"name"`
+	ArtifactID string `json:"artifact_id"`
+	Bytes      int64  `json:"bytes"`
+}
+
 type handoffStatus struct {
 	ID         string    `json:"handoff_id"`
 	State      string    `json:"state"`
@@ -130,6 +136,9 @@ type handoffStatus struct {
 	Question         string       `json:"question,omitempty"`
 	WaitingForAnswer bool         `json:"waiting_for_answer,omitempty"`
 	Answer           *handoffTask `json:"answer,omitempty"`
+	// InputFiles are an A2A task's file parts, readable by the accepting
+	// thread with gregale_get_artifact.
+	InputFiles []handoffInputFile `json:"input_files,omitempty"`
 	handoffTask
 	handoffContract
 	handoffOutcome
@@ -153,6 +162,11 @@ func handoffBody(r agentstore.Handoff, op string) ([]byte, error) {
 	if op == toolAcceptHandoff || op == toolGetHandoff && out.State != agentstore.HandoffCancelled && out.State != agentstore.HandoffExpired {
 		if err := json.Unmarshal(r.Request, &out.handoffTask); err != nil {
 			return nil, err
+		}
+	}
+	if op != toolHandoff && (out.State == agentstore.HandoffPending || out.State == agentstore.HandoffAccepted) {
+		for _, f := range r.InputFiles {
+			out.InputFiles = append(out.InputFiles, handoffInputFile{Name: f.Name, ArtifactID: f.ID, Bytes: f.Bytes})
 		}
 	}
 	if out.State == agentstore.HandoffPending || out.State == agentstore.HandoffAccepted {

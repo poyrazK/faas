@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -22,9 +23,8 @@ import (
 // receiving agent sees an ordinary handoff from "a2a".
 
 var (
-	// ErrA2AFiles refuses a skill that returns files: A2A file parts are
-	// not served yet (slice 5b).
-	ErrA2AFiles = errors.New("this skill returns files, which A2A tasks cannot return yet")
+	// ErrA2AFileName is a file part named like one the task already has.
+	ErrA2AFileName = errors.New("each file part of a task needs a distinct filename")
 	// ErrA2AManualAccept refuses a listing that holds offers for a person.
 	ErrA2AManualAccept = errors.New("this agent's listing holds each offer for a person, which A2A tasks do not support")
 	// ErrA2ANotCancelable is CancelTask on a task that already ended.
@@ -56,6 +56,18 @@ type A2AOffer struct {
 	Lifetime             time.Duration
 	Skill                string
 	Contract             api.AgentSkillOutput
+	// Files are the message's file parts by filename. The caller stores
+	// each one's bytes, then calls FinishA2AFile (slice 5b-2).
+	Files []string
+}
+
+// A2AFile is a file part of an A2A task, an artifact of the receiving
+// account readable by the thread that accepted the task. Ready once its
+// bytes are stored.
+type A2AFile struct {
+	ID, Name string
+	Ready    bool
+	api.AgentArtifactReceipt
 }
 
 // A2AConsumer resolves the caller to its consumer of the app. A Gregale
@@ -131,8 +143,6 @@ func (s *Store) insertA2ATask(ctx context.Context, tx pgx.Tx, route sqlc.AgentA2
 		return Handoff{}, ErrA2AManualAccept
 	case len(route.Skills) > 0 && !slices.Contains(route.Skills, in.Skill):
 		return Handoff{}, ErrListingSkill
-	case len(in.Contract.Publications) > 0:
-		return Handoff{}, ErrA2AFiles
 	}
 	open, err := s.q.CountOpenA2ATasks(ctx, tx, sqlc.CountOpenA2ATasksParams{ConsumerID: eventID(consumer), ListingID: route.ListingID, AsOf: eventTime(now)})
 	if err != nil {
@@ -166,8 +176,11 @@ func (s *Store) insertA2ATask(ctx context.Context, tx pgx.Tx, route sqlc.AgentA2
 		ConsumerID: eventID(consumer), Call: call, CreatedAt: eventTime(now), RecipientAppID: route.RecipientID,
 		RecipientApp: route.RecipientApp, RecipientEndpoint: route.RecipientEndpoint, RequestBody: request,
 		ExpiresAt: eventTime(now.Add(in.Lifetime)), ResultSchema: in.Contract.ResultSchema, ListingID: route.ListingID,
-		Skill: in.Skill, PriceCents: price, CallerAccount: caller, ContextID: in.ContextID})
+		Skill: in.Skill, PriceCents: price, CallerAccount: caller, ContextID: in.ContextID, RequiredArtifacts: nonNil(in.Contract.Publications)})
 	if err != nil {
+		return Handoff{}, err
+	}
+	if err := s.insertA2AFiles(ctx, tx, r, in.Files); err != nil {
 		return Handoff{}, err
 	}
 	return s.openHandoff(ctx, r, handoffRow(r))
@@ -377,7 +390,7 @@ func (s *Store) RequestA2AInput(ctx context.Context, o EventOwner, id string, qu
 // AnswerA2ATask records the caller's answer to the pending question and
 // schedules its delivery to the receiving thread. Retrying the same
 // messageId returns the task unchanged.
-func (s *Store) AnswerA2ATask(ctx context.Context, consumer, id, messageID string, answer []byte, now time.Time) (Handoff, error) {
+func (s *Store) AnswerA2ATask(ctx context.Context, consumer, id, messageID string, answer []byte, files []string, now time.Time) (Handoff, error) {
 	h, err := s.A2ATask(ctx, consumer, id, now)
 	if err != nil {
 		return Handoff{}, err
@@ -392,8 +405,16 @@ func (s *Store) AnswerA2ATask(ctx context.Context, consumer, id, messageID strin
 	if err != nil {
 		return Handoff{}, err
 	}
-	r, err := s.q.AnswerAgentA2ATask(ctx, s.pool, sqlc.AnswerAgentA2ATaskParams{Answer: sealed, MessageID: messageID, AsOf: eventTime(now),
-		ID: eventID(id), ConsumerID: eventID(consumer), Turns: int32(h.InputTurns)})
+	var r sqlc.AgentHandoff
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		r, err = s.q.AnswerAgentA2ATask(ctx, tx, sqlc.AnswerAgentA2ATaskParams{Answer: sealed, MessageID: messageID, AsOf: eventTime(now),
+			ID: eventID(id), ConsumerID: eventID(consumer), Turns: int32(h.InputTurns)})
+		if err != nil {
+			return err
+		}
+		return s.insertA2AFiles(ctx, tx, r, files)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		if h, err = s.A2ATask(ctx, consumer, id, now); err == nil && h.AnswerMessage != messageID {
 			err = ErrA2ANoQuestion
@@ -410,4 +431,90 @@ func (s *Store) AnswerA2ATask(ctx context.Context, consumer, id, messageID strin
 // thread.
 func (s *Store) MarkA2AAnswerDelivered(ctx context.Context, id string, turn int) error {
 	return s.q.MarkAgentA2AAnswerDelivered(ctx, s.pool, sqlc.MarkAgentA2AAnswerDeliveredParams{ID: eventID(id), Turn: int32(turn)})
+}
+
+// insertA2AFiles records a message's file parts on its task: at most
+// AgentA2AFilesPerTask per task, distinct names. They live as long as the
+// task record and do not count against the account's file quota.
+func (s *Store) insertA2AFiles(ctx context.Context, tx pgx.Tx, r sqlc.AgentHandoff, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	existing, err := s.q.ListAgentA2AFiles(ctx, tx, r.ID)
+	if err != nil {
+		return err
+	}
+	if n := len(existing) + len(names); n > api.AgentA2AFilesPerTask {
+		return &LimitError{Limit: "AgentA2AFilesPerTask", Max: api.AgentA2AFilesPerTask, Observed: n}
+	}
+	seen := map[string]bool{}
+	for _, f := range existing {
+		seen[f.Name] = true
+	}
+	expires := r.ExpiresAt.Time.Add(handoffRetention)
+	for _, name := range names {
+		if seen[name] {
+			return ErrA2AFileName
+		}
+		seen[name] = true
+		if err := s.q.InsertAgentA2AFile(ctx, tx, sqlc.InsertAgentA2AFileParams{ID: eventID(uuid.NewString()), Name: name,
+			ExpiresAt: eventTime(expires), HandoffID: r.ID}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A2AFiles lists a task's file parts.
+func (s *Store) A2AFiles(ctx context.Context, taskID string) ([]A2AFile, error) {
+	rows, err := s.q.ListAgentA2AFiles(ctx, s.pool, eventID(taskID))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]A2AFile, 0, len(rows))
+	for _, r := range rows {
+		f := A2AFile{ID: r.ID.String(), Name: r.Name, Ready: r.CopyReceipt != nil}
+		if f.Ready {
+			if f.AgentArtifactReceipt, err = decodeArtifactReceipt(r.CopyReceipt); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+// FinishA2AFile marks a file part ready once its bytes are stored.
+func (s *Store) FinishA2AFile(ctx context.Context, taskID, id string, receipt api.AgentArtifactReceipt) error {
+	raw, err := json.Marshal(receipt)
+	if err != nil {
+		return err
+	}
+	return s.q.FinishAgentA2AFile(ctx, s.pool, sqlc.FinishAgentA2AFileParams{Receipt: raw, ID: eventID(id), HandoffID: eventID(taskID)})
+}
+
+// A2AResultFile is one file a completed task returned, read by its caller.
+func (s *Store) A2AResultFile(ctx context.Context, consumer, taskID, name string, now time.Time) (account string, f Artifact, err error) {
+	h, err := s.A2ATask(ctx, consumer, taskID, now)
+	if err != nil {
+		return "", Artifact{}, err
+	}
+	var out struct {
+		Files map[string]string `json:"files"`
+	}
+	if h.State != HandoffCompleted || json.Unmarshal(h.Result, &out) != nil || out.Files[name] == "" {
+		return "", Artifact{}, ErrNotFound
+	}
+	r, err := s.q.AgentA2AResultFile(ctx, s.pool, sqlc.AgentA2AResultFileParams{HandoffID: eventID(taskID), ID: eventID(out.Files[name])})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", Artifact{}, ErrNotFound
+	}
+	if err != nil {
+		return "", Artifact{}, err
+	}
+	receipt, err := decodeArtifactReceipt(r.Receipt)
+	if err != nil {
+		return "", Artifact{}, err
+	}
+	return r.AccountID.String(), Artifact{AgentArtifactReceipt: receipt, ID: out.Files[name], Name: r.Name}, nil
 }

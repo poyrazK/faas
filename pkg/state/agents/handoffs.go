@@ -74,6 +74,8 @@ type Handoff struct {
 	Question, Answer                       []byte
 	AnswerMessage                          string
 	InputTurns, Answered, AnswersDelivered int
+	// InputFiles are an A2A task's ready file parts (slice 5b-2).
+	InputFiles []A2AFile
 }
 
 type HandoffOffer struct {
@@ -138,6 +140,17 @@ func (s *Store) openHandoff(ctx context.Context, r sqlc.AgentHandoff, h Handoff)
 	}
 	if h.Answer, err = s.payloads.Open(ctx, "a2a-answer", r.A2aAnswer, o.AccountID, h.ID, strconv.Itoa(h.Answered)); err != nil {
 		return Handoff{}, err
+	}
+	if h.A2AConsumer != "" {
+		files, err := s.A2AFiles(ctx, h.ID)
+		if err != nil {
+			return Handoff{}, err
+		}
+		for _, f := range files {
+			if f.Ready {
+				h.InputFiles = append(h.InputFiles, f)
+			}
+		}
 	}
 	return h, nil
 }
@@ -491,6 +504,11 @@ func (s *Store) shareHandoffFiles(ctx context.Context, tx pgx.Tx, h Handoff, a H
 		}
 		if err != nil {
 			return err
+		}
+		// An A2A caller downloads files from the receiving account; its
+		// sender thread is nominal and gets no grant (slice 5b-2).
+		if h.A2AConsumer != "" {
+			continue
 		}
 		if _, err := s.grantArtifact(ctx, tx, route, in, files[0]); err != nil && !errors.Is(err, ErrArtifactConflict) {
 			return err

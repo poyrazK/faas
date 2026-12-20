@@ -13977,6 +13977,13 @@ const (
 	// bounded like a handoff request (AgentHandoffBodyMaxBytes).
 	AgentA2AInputTurns       = 8
 	AgentA2AQuestionMaxBytes = 1000
+	// AgentA2AFilesPerTask bounds the file parts an A2A task's caller
+	// sends over the task's messages (slice 5b-2). Each is at most
+	// AgentArtifactMaxBytes, lives with the task record and is not counted
+	// in AgentArtifactsPerAccount. AgentA2ARequestMaxBytes bounds one A2A
+	// request body, so a message carries about one full-size file.
+	AgentA2AFilesPerTask    = 8
+	AgentA2ARequestMaxBytes = 12 << 20
 	// Agent artifact transfers are bounded independently of inbox messages.
 	AgentArtifactMaxBytes            = 8 << 20
 	AgentArtifactMaxNameBytes        = 128

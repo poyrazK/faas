@@ -492,6 +492,30 @@ func (q *Queries) AgentA2AListingIDs(ctx context.Context, db DBTX, app string) (
 	return items, nil
 }
 
+const agentA2AResultFile = `-- name: AgentA2AResultFile :one
+SELECT f.account_id, f.name, f.receipt FROM agent_ready_artifacts f
+ JOIN agent_handoffs h ON h.id = $1 AND f.account_id = h.account_id AND f.app_id = h.recipient_app_id
+ WHERE f.id = $2
+`
+
+type AgentA2AResultFileParams struct {
+	HandoffID pgtype.UUID
+	ID        pgtype.UUID
+}
+
+type AgentA2AResultFileRow struct {
+	AccountID pgtype.UUID
+	Name      string
+	Receipt   []byte
+}
+
+func (q *Queries) AgentA2AResultFile(ctx context.Context, db DBTX, arg AgentA2AResultFileParams) (AgentA2AResultFileRow, error) {
+	row := db.QueryRow(ctx, agentA2AResultFile, arg.HandoffID, arg.ID)
+	var i AgentA2AResultFileRow
+	err := row.Scan(&i.AccountID, &i.Name, &i.Receipt)
+	return i, err
+}
+
 const agentA2ARoute = `-- name: AgentA2ARoute :one
 
 SELECT a.id AS recipient_id, a.account_id AS recipient_account, a.org_id, a.slug AS recipient_app, e.id AS recipient_endpoint,
@@ -3057,8 +3081,10 @@ WITH due AS (
  OR (f.deleted_at IS NULL AND EXISTS (SELECT 1 FROM sandbox_actions a WHERE a.id=f.id
    AND a.state='done' AND a.exit_code IS DISTINCT FROM 0 AND a.finished_at<now()-interval '5 minutes'))
  -- A copy across accounts ends with its handoff (slice 3d).
- OR (f.copy_handoff_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM agent_handoffs h WHERE h.id=f.copy_handoff_id
+ OR (f.copy_of IS NOT NULL AND NOT EXISTS (SELECT 1 FROM agent_handoffs h WHERE h.id=f.copy_handoff_id
    AND h.state IN ('accepted','completed') AND h.expires_at>now()))
+ -- An A2A task's input file ends with the task record (slice 5b-2).
+ OR (f.copy_of IS NULL AND f.copy_handoff_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM agent_handoffs h WHERE h.id=f.copy_handoff_id))
  ORDER BY f.sweep_after,f.id LIMIT 32 FOR UPDATE OF f SKIP LOCKED
 )
 UPDATE agent_artifacts f SET deleted_at=coalesce(deleted_at,now()),sweep_after=now()+interval '2 minutes'
@@ -4244,6 +4270,19 @@ SELECT count(*)::integer FROM agents WHERE account_id=$1::text::uuid AND state='
 
 func (q *Queries) CountActiveAgents(ctx context.Context, db DBTX, accountID string) (int32, error) {
 	row := db.QueryRow(ctx, countActiveAgents, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countAgentA2AFiles = `-- name: CountAgentA2AFiles :one
+
+SELECT count(*)::int FROM agent_artifacts WHERE copy_handoff_id = $1 AND copy_of IS NULL
+`
+
+// ADR-20261218143724 slice 5b-2: file parts of A2A tasks.
+func (q *Queries) CountAgentA2AFiles(ctx context.Context, db DBTX, handoffID pgtype.UUID) (int32, error) {
+	row := db.QueryRow(ctx, countAgentA2AFiles, handoffID)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -6367,6 +6406,22 @@ func (q *Queries) FindSandboxSourceSnapshot(ctx context.Context, db DBTX, arg Fi
 	return i, err
 }
 
+const finishAgentA2AFile = `-- name: FinishAgentA2AFile :exec
+UPDATE agent_artifacts SET copy_receipt = $1, copied_at = now()
+ WHERE id = $2 AND copy_handoff_id = $3 AND copy_of IS NULL AND copied_at IS NULL
+`
+
+type FinishAgentA2AFileParams struct {
+	Receipt   []byte
+	ID        pgtype.UUID
+	HandoffID pgtype.UUID
+}
+
+func (q *Queries) FinishAgentA2AFile(ctx context.Context, db DBTX, arg FinishAgentA2AFileParams) error {
+	_, err := db.Exec(ctx, finishAgentA2AFile, arg.Receipt, arg.ID, arg.HandoffID)
+	return err
+}
+
 const finishAgentArtifactCleanup = `-- name: FinishAgentArtifactCleanup :exec
 DELETE FROM agent_artifacts WHERE id=$1 AND (deleted_at IS NOT NULL OR expires_at<=now())
 `
@@ -8293,14 +8348,42 @@ func (q *Queries) InsertAgent(ctx context.Context, db DBTX, arg InsertAgentParam
 	return i, err
 }
 
+const insertAgentA2AFile = `-- name: InsertAgentA2AFile :exec
+INSERT INTO agent_artifacts (id,account_id,org_id,app_id,endpoint_id,thread_id,issuer_org,issuer_account,issuer_revision,name,
+  expires_at,sweep_after,copy_handoff_id)
+SELECT $1, h.account_id, h.org_id, h.recipient_app_id, h.recipient_endpoint, 'handoff-' || h.id::text, '', '', 0,
+  $2, $3, $3, h.id
+FROM agent_handoffs h WHERE h.id = $4 AND h.a2a_consumer_id IS NOT NULL
+ON CONFLICT (id) DO NOTHING
+`
+
+type InsertAgentA2AFileParams struct {
+	ID        pgtype.UUID
+	Name      string
+	ExpiresAt pgtype.Timestamptz
+	HandoffID pgtype.UUID
+}
+
+// The receiving thread's issuer is pinned at acceptance; the readers view
+// takes it from the task.
+func (q *Queries) InsertAgentA2AFile(ctx context.Context, db DBTX, arg InsertAgentA2AFileParams) error {
+	_, err := db.Exec(ctx, insertAgentA2AFile,
+		arg.ID,
+		arg.Name,
+		arg.ExpiresAt,
+		arg.HandoffID,
+	)
+	return err
+}
+
 const insertAgentA2ATask = `-- name: InsertAgentA2ATask :one
 INSERT INTO agent_handoffs (account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call,
  sender_issued_at, recipient_app_id, recipient_app, recipient_endpoint, request_body, created_at, expires_at, next_attempt_at,
- result_schema, listing_id, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id)
+ result_schema, listing_id, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, required_artifacts)
 VALUES ($1, $2, $3, 'a2a', $4, 'a2a', $5,
  $6, $3, $7, $4, $8,
  $6, $9, $6, $10, $11, $12,
- $13, $14, $15, $16)
+ $13, $14, $15, $16, $17::text[])
 RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_turns, a2a_answered, a2a_delivered
 `
 
@@ -8321,6 +8404,7 @@ type InsertAgentA2ATaskParams struct {
 	ConsumerID        pgtype.UUID
 	CallerAccount     pgtype.UUID
 	ContextID         string
+	RequiredArtifacts []string
 }
 
 func (q *Queries) InsertAgentA2ATask(ctx context.Context, db DBTX, arg InsertAgentA2ATaskParams) (AgentHandoff, error) {
@@ -8341,6 +8425,7 @@ func (q *Queries) InsertAgentA2ATask(ctx context.Context, db DBTX, arg InsertAge
 		arg.ConsumerID,
 		arg.CallerAccount,
 		arg.ContextID,
+		arg.RequiredArtifacts,
 	)
 	var i AgentHandoff
 	err := row.Scan(
@@ -10602,6 +10687,37 @@ func (q *Queries) ListActiveAgents(ctx context.Context, db DBTX, arg ListActiveA
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAgentA2AFiles = `-- name: ListAgentA2AFiles :many
+SELECT id, name, copy_receipt FROM agent_artifacts
+ WHERE copy_handoff_id = $1 AND copy_of IS NULL AND deleted_at IS NULL ORDER BY created_at, id
+`
+
+type ListAgentA2AFilesRow struct {
+	ID          pgtype.UUID
+	Name        string
+	CopyReceipt []byte
+}
+
+func (q *Queries) ListAgentA2AFiles(ctx context.Context, db DBTX, handoffID pgtype.UUID) ([]ListAgentA2AFilesRow, error) {
+	rows, err := db.Query(ctx, listAgentA2AFiles, handoffID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAgentA2AFilesRow{}
+	for rows.Next() {
+		var i ListAgentA2AFilesRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.CopyReceipt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
