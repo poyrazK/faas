@@ -63,6 +63,9 @@ type Handoff struct {
 	// calling organization only once completed.
 	Skill      string
 	PriceCents int64
+	// A2AConsumer and ContextID mark an inbound A2A task (slice 5a): the
+	// sender is that API consumer of the receiving app, not a thread.
+	A2AConsumer, ContextID string
 }
 
 type HandoffOffer struct {
@@ -89,7 +92,10 @@ func handoffRow(r sqlc.AgentHandoff) Handoff {
 		AcceptedAt: r.AcceptedAt.Time.UTC(), FinishedAt: r.FinishedAt.Time.UTC(),
 		ResultSchema: r.ResultSchema, RequiredArtifacts: r.RequiredArtifacts,
 		OtherAccount: r.RecipientAccountID.Valid, Holds: nonNil(r.Holds), ShareTopics: nonNil(r.ShareTopics),
-		Skill: r.Skill, PriceCents: r.PriceCents,
+		Skill: r.Skill, PriceCents: r.PriceCents, ContextID: r.A2aContextID,
+	}
+	if r.A2aConsumerID.Valid {
+		h.A2AConsumer = r.A2aConsumerID.String()
 	}
 	h.Sender = HandoffParty{App: r.SenderApp, CallID: r.SenderCall, IssuedAt: r.SenderIssuedAt.Time.UTC(),
 		EventOwner: EventOwner{AccountID: r.AccountID.String(), EndpointID: r.SenderEndpoint.String(), ThreadID: r.SenderThread,
@@ -238,7 +244,14 @@ func (s *Store) Handoff(ctx context.Context, o EventOwner, id string, now time.T
 	}
 	// Pausing consumption stops offers and claims. The sender can still
 	// inspect or cancel work, and receive results already committed.
-	if r.ListingID.Valid {
+	if r.A2aConsumerID.Valid {
+		// The sender columns of an A2A task are nominal; only the
+		// receiving thread reads it here. Its caller uses A2ATask.
+		if !h.Recipient.matches(o) {
+			return Handoff{}, ErrNotFound
+		}
+		return s.readA2A(ctx, r, false, now)
+	} else if r.ListingID.Valid {
 		if r, h, err = s.recheckCrossAccount(ctx, r, h, o, now); err != nil {
 			return Handoff{}, err
 		}
@@ -605,6 +618,9 @@ func (s *Store) priceHandoff(ctx context.Context, tx pgx.Tx, app, allowance pgty
 // chargeHandoff records a completed paid handoff as a fixed-price line
 // for the calling organization, an API consumer of the receiving app.
 func (s *Store) chargeHandoff(ctx context.Context, tx pgx.Tx, r sqlc.AgentHandoff) error {
+	if r.A2aConsumerID.Valid {
+		return s.q.InsertAgentTaskCharge(ctx, tx, sqlc.InsertAgentTaskChargeParams{ConsumerID: r.A2aConsumerID, HandoffID: r.ID})
+	}
 	consumer, err := s.q.EnsureAgentCallerConsumer(ctx, tx, sqlc.EnsureAgentCallerConsumerParams{AppID: r.RecipientAppID, OrgID: r.OrgID})
 	if err != nil {
 		return err

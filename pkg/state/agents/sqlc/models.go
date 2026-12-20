@@ -249,6 +249,9 @@ type AgentHandoff struct {
 	ShareTopics        []string
 	Skill              string
 	PriceCents         int64
+	A2aConsumerID      pgtype.UUID
+	A2aCallerAccount   pgtype.UUID
+	A2aContextID       string
 }
 
 type AgentHumanInput struct {

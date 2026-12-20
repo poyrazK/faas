@@ -72,6 +72,9 @@ func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 			owner = leased.Recipient.EventOwner
 		}
 		r, err := store.Handoff(ctx, owner, leased.ID, h.now())
+		if a2a, ok := h.Store.(a2aStore); ok && leased.A2AConsumer != "" && leased.State != agentstore.HandoffPending {
+			r, err = a2a.A2ATask(ctx, leased.A2AConsumer, leased.ID, h.now())
+		}
 		// A disabled or paused inbox can come back. Leave the lease for
 		// retry. New transitions schedule their own delivery immediately.
 		if errors.Is(err, agentstore.ErrNotFound) || err == nil && r.State != leased.State {
@@ -94,6 +97,9 @@ func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 }
 
 func (h *Handler) deliverHandoff(ctx context.Context, r agentstore.Handoff) error {
+	if r.A2AConsumer != "" {
+		return h.deliverA2A(ctx, r)
+	}
 	sender, err := h.liveHandoffParty(ctx, r.Sender)
 	if err != nil {
 		return err
@@ -150,4 +156,28 @@ func (h *Handler) publishHandoffOffer(ctx context.Context, r agentstore.Handoff)
 		return errors.New(problem.Title)
 	}
 	return nil
+}
+
+// deliverA2A delivers an inbound A2A task (ADR-20261218143724 slice 5a).
+// Its caller reads state with GetTask or a stream, so only the receiving
+// thread is told: of the offer, and of a cancellation or expiry.
+func (h *Handler) deliverA2A(ctx context.Context, r agentstore.Handoff) error {
+	if r.State == agentstore.HandoffPending {
+		return h.publishHandoffOffer(ctx, r)
+	}
+	if r.Recipient.CallID == "" || r.State != agentstore.HandoffCancelled && r.State != agentstore.HandoffExpired {
+		return nil
+	}
+	recipient, err := h.liveHandoffParty(ctx, r.Recipient)
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	body, err := handoffBody(r, "")
+	if err != nil {
+		return err
+	}
+	return h.notifyHandoff(ctx, recipient, r, r.Recipient.CallID, body)
 }

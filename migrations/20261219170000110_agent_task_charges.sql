@@ -11,13 +11,17 @@ CREATE TABLE IF NOT EXISTS agent_task_charges (
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     consumer_id uuid NOT NULL REFERENCES api_consumers(id) ON DELETE CASCADE,
-    caller_account_id uuid NOT NULL,
-    caller_org_id uuid NOT NULL,
-    allowance_id uuid NOT NULL,
+    -- An A2A caller (slice 5a) has no allowance; a consumer-key caller
+    -- has no Gregale account either.
+    caller_account_id uuid,
+    caller_org_id uuid,
+    allowance_id uuid,
     mission_id uuid,
     skill text NOT NULL CHECK (char_length(skill) BETWEEN 1 AND 64),
     price_cents bigint NOT NULL CHECK (price_cents BETWEEN 1 AND 100000),
-    charged_at timestamptz NOT NULL
+    charged_at timestamptz NOT NULL,
+    CHECK ((allowance_id IS NULL) = (caller_org_id IS NULL)),
+    CHECK (allowance_id IS NULL OR caller_account_id IS NOT NULL)
 );
 CREATE INDEX IF NOT EXISTS agent_task_charges_consumer_idx ON agent_task_charges (account_id, app_id, consumer_id, charged_at);
 CREATE INDEX IF NOT EXISTS agent_task_charges_allowance_idx ON agent_task_charges (allowance_id, charged_at);

@@ -4282,6 +4282,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-missions/{id}/posts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentMissionRoute((*agents.Handler).MissionPosts)))))
 	mux.HandleFunc("POST /v1/agent-missions/{id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionRoute((*agents.Handler).CancelMission)))))
 	mux.HandleFunc("POST /v1/agent-missions/{id}/budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentMissionRoute((*agents.Handler).RaiseMissionBudget)))))
+	// ADR-20261218143724 slice 5a: A2A 1.0 servers for listed agents.
+	mux.HandleFunc("/v1/a2a/agents/{slug}", s.serveA2A)
+	mux.HandleFunc("/v1/a2a/agents/{slug}/{rest...}", s.serveA2A)
 	mux.HandleFunc("GET /v1/agent-directory", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentDirectoryRoute((*agents.Handler).ListDirectory)))))
 	mux.HandleFunc("GET /v1/agent-directory/{app}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentDirectoryRoute((*agents.Handler).GetDirectoryAgent)))))
 	// ADR-20261030125501 §3: a callback URL for one thread of an agent

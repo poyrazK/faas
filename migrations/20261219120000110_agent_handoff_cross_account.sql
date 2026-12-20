@@ -16,7 +16,10 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_cross_account_check') THEN
     ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_cross_account_check
         CHECK (holds <@ ARRAY['caller','receiver']::text[]
-               AND (recipient_account_id IS NULL) = (listing_id IS NULL) AND (listing_id IS NULL) = (allowance_id IS NULL)
+               -- An A2A task (slice 5a) has a listing but no allowance or
+               -- recipient account; agent_handoffs_a2a_check covers it.
+               AND (recipient_account_id IS NULL OR (listing_id IS NOT NULL AND allowance_id IS NOT NULL))
+               AND (allowance_id IS NULL OR recipient_account_id IS NOT NULL)
                AND (cardinality(holds) = 0 OR recipient_account_id IS NOT NULL)) NOT VALID;
   END IF;
 END $$;

@@ -75,6 +75,9 @@ const (
 	// AgentCrossAccount lets hosted agents hand work to listed agents of
 	// other accounts (ADR-20261218143724 §3) for the accounts it releases.
 	AgentCrossAccount = "agent_cross_account"
+	// AgentA2A serves listed hosted agents as A2A 1.0 servers
+	// (ADR-20261218143724 §5) for the receiving accounts it releases.
+	AgentA2A = "agent_a2a"
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
@@ -528,6 +531,16 @@ var catalog = []Spec{
 		Key:         AgentCrossAccount,
 		Label:       "Agents in other accounts",
 		Description: "Let an account list a hosted agent for named accounts or everyone (gregale agent listing), let an organization's owners and admins allow a listed agent with an approval mode (gregale agent allow), and let that organization's agents hand work to it, with held offers approved by people on either side. Results only: files, mission membership and pricing across accounts are not in this release. Off, handoffs stay inside the account and the routes do not exist; listings and allowances are kept.",
+		ADR:         "ADR-20261218143724",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
+	},
+	{
+		Key:         AgentA2A,
+		Label:       "Agents over A2A",
+		Description: "Serve a listed hosted agent whose card accepts a2a as an A2A 1.0 server at /v1/a2a/agents/{app}: its agent card, SendMessage, SendStreamingMessage, GetTask, ListTasks, CancelTask and SubscribeToTask over JSON-RPC or HTTP+JSON. Callers use a Gregale API or agent key of an account the listing names, or a consumer key of the app; each task is a handoff to the app's handoffs inbox and paid skills are charged to the caller's consumer statement. Off, the routes answer not found; tasks already made stay readable to the receiving agent.",
 		ADR:         "ADR-20261218143724",
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},

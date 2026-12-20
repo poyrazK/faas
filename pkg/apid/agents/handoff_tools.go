@@ -343,7 +343,7 @@ func (h *Handler) doHandoff(ctx context.Context, actor agentstore.HandoffParty, 
 	if err != nil {
 		return agentstore.Handoff{}, err
 	}
-	if actor.EndpointID == r.Recipient.EndpointID {
+	if actor.EndpointID == r.Recipient.EndpointID && r.A2AConsumer == "" {
 		// A fresh token for the destination must not recover a revoked
 		// sender's request. The caller's own grant already passed admit.
 		if _, err = h.liveHandoffParty(ctx, r.Sender); err != nil {

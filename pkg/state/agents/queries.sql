@@ -4348,7 +4348,7 @@ SELECT 1 + (SELECT count(*) FROM agent_mission_threads t JOIN agent_handoffs h O
 -- Only handoffs a member sent after it joined belong to the mission.
 UPDATE agent_handoffs h SET state = 'cancelled', finished_at = sqlc.arg(as_of)::timestamptz, next_attempt_at = sqlc.arg(as_of)
  FROM agent_mission_threads t
- WHERE t.mission_id = sqlc.arg(mission_id) AND h.sender_endpoint = t.endpoint_id AND h.sender_thread = t.thread_id
+ WHERE t.mission_id = sqlc.arg(mission_id) AND h.sender_endpoint = t.endpoint_id AND h.sender_thread = t.thread_id AND h.a2a_consumer_id IS NULL
  AND h.created_at >= t.joined_at AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)
  RETURNING h.id, h.sender_app, h.recipient_app;
 
@@ -4724,7 +4724,7 @@ SELECT (coalesce((SELECT sum(h.price_cents) FROM agent_handoffs h WHERE h.allowa
 -- paid handoffs are its account's, not the mission's.
 SELECT (coalesce((SELECT sum(h.price_cents) FROM agent_handoffs h
    JOIN agent_mission_threads t ON t.handoff_id = h.id
-   JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside
+   JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside AND h.a2a_consumer_id IS NULL
    WHERE t.mission_id = sqlc.arg(mission_id) AND h.price_cents > 0 AND h.finished_at IS NULL
      AND h.expires_at > sqlc.arg(as_of)::timestamptz), 0)
  + coalesce((SELECT sum(c.price_cents) FROM agent_task_charges c WHERE c.mission_id = sqlc.arg(mission_id)), 0))::bigint AS cents;
@@ -4734,7 +4734,7 @@ SELECT (coalesce((SELECT sum(h.price_cents) FROM agent_handoffs h
 SELECT app, sum(cents)::bigint AS cents FROM (
   SELECT h.recipient_app AS app, h.price_cents AS cents FROM agent_handoffs h
    JOIN agent_mission_threads t ON t.handoff_id = h.id
-   JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside
+   JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside AND h.a2a_consumer_id IS NULL
    WHERE t.mission_id = sqlc.arg(mission_id) AND h.price_cents > 0 AND h.finished_at IS NULL
      AND h.expires_at > sqlc.arg(as_of)::timestamptz
   UNION ALL
@@ -4755,9 +4755,13 @@ RETURNING id;
 -- name: InsertAgentTaskCharge :exec
 INSERT INTO agent_task_charges (handoff_id, account_id, app_id, consumer_id, caller_account_id, caller_org_id, allowance_id,
  mission_id, skill, price_cents, charged_at)
-SELECT h.id, h.recipient_account_id, h.recipient_app_id, sqlc.arg(consumer_id), h.account_id, h.org_id, h.allowance_id,
+-- An A2A task (slice 5a) is the receiving account's record: the caller is
+-- its consumer, and a Gregale caller's account when it has one.
+SELECT h.id, coalesce(h.recipient_account_id, h.account_id), h.recipient_app_id, sqlc.arg(consumer_id),
+ CASE WHEN h.a2a_consumer_id IS NULL THEN h.account_id ELSE h.a2a_caller_account END,
+ CASE WHEN h.a2a_consumer_id IS NULL THEN h.org_id END, h.allowance_id,
  (SELECT t.mission_id FROM agent_mission_threads t
-   JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside
+   JOIN agent_mission_threads s ON s.endpoint_id = h.sender_endpoint AND s.thread_id = h.sender_thread AND NOT s.outside AND h.a2a_consumer_id IS NULL
     AND s.mission_id = t.mission_id
    WHERE t.handoff_id = h.id),
  h.skill, h.price_cents, h.finished_at
@@ -4871,3 +4875,84 @@ UPDATE agent_artifacts SET copied_at=now(), copy_receipt=sqlc.arg(receipt)
 SELECT copy_of::text AS source_id, id::text AS copy_id FROM agent_artifacts
  WHERE copy_handoff_id=sqlc.arg(handoff_id) AND copied_by_account=sqlc.arg(account_id)
  AND copied_at IS NOT NULL AND deleted_at IS NULL AND expires_at>now();
+
+-- ADR-20261218143724 slice 5a: inbound A2A tasks.
+
+-- name: AgentA2ARoute :one
+-- An app takes A2A tasks while it has a live listing and an enabled
+-- handoffs inbox that is not paused.
+SELECT a.id AS recipient_id, a.account_id AS recipient_account, a.org_id, a.slug AS recipient_app, e.id AS recipient_endpoint,
+ l.id AS listing_id, l.skills, l.max_concurrent, l.manual_accept, l.public, l.accounts
+ FROM apps a JOIN agent_listings l ON l.app_id = a.id AND l.revoked_at IS NULL
+ JOIN managed_realtime_endpoints e ON e.app_id = a.id AND e.account_id = a.account_id AND e.enabled AND e.slug = 'handoffs'
+ WHERE a.slug = sqlc.arg(app) AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
+ AND NOT EXISTS (SELECT 1 FROM scenario_test_action_policies p WHERE p.app_id = a.id)
+ AND (sqlc.arg(allow_paused)::boolean OR EXISTS (
+    SELECT 1 FROM managed_realtime_consumer_groups g WHERE g.endpoint_id = e.id
+    AND g.channel = 'agent-inbox' AND g.ordering_metadata_key = 'thread_id' AND g.paused_at IS NULL AND NOT g.draining));
+
+-- name: EnsureAgentA2AAccountConsumer :one
+-- A Gregale account calling over A2A is an API consumer of the app.
+INSERT INTO api_consumers (account_id, app_id, external_ref, name)
+SELECT a.account_id, a.id, 'gregale-account:' || sqlc.arg(caller_account)::uuid::text, 'Gregale account ' || left(sqlc.arg(caller_account)::uuid::text, 8)
+ FROM apps a WHERE a.id = sqlc.arg(app_id)
+ON CONFLICT (app_id, (COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid)), external_ref)
+ DO UPDATE SET external_ref = EXCLUDED.external_ref
+RETURNING id;
+
+-- name: AgentA2AConsumerActive :one
+SELECT EXISTS (SELECT 1 FROM api_consumers c WHERE c.id = sqlc.arg(id) AND c.app_id = sqlc.arg(app_id)
+ AND c.status = 'active' AND c.revoked_at IS NULL);
+
+-- name: CountOpenA2ATasks :one
+SELECT count(*)::integer FROM agent_handoffs
+ WHERE a2a_consumer_id = sqlc.arg(consumer_id) AND listing_id = sqlc.arg(listing_id) AND finished_at IS NULL
+ AND expires_at > sqlc.arg(as_of)::timestamptz;
+
+-- name: AgentA2ATask :one
+SELECT * FROM agent_handoffs WHERE id = sqlc.arg(id) AND a2a_consumer_id = sqlc.arg(consumer_id)
+ AND (finished_at IS NULL OR finished_at > sqlc.arg(cutoff)::timestamptz);
+
+-- name: ListAgentA2ATasks :many
+SELECT * FROM agent_handoffs WHERE a2a_consumer_id = sqlc.arg(consumer_id) AND listing_id = ANY(sqlc.arg(listing_ids)::uuid[])
+ AND (sqlc.arg(context_id)::text = '' OR a2a_context_id = sqlc.arg(context_id))
+ AND (finished_at IS NULL OR finished_at > sqlc.arg(cutoff)::timestamptz)
+ AND (sqlc.narg(before_created)::timestamptz IS NULL OR (created_at, id) < (sqlc.narg(before_created)::timestamptz, sqlc.narg(before_id)::uuid))
+ ORDER BY created_at DESC, id DESC LIMIT sqlc.arg(page_size);
+
+-- name: AgentA2AListingIDs :many
+SELECT l.id FROM agent_listings l JOIN apps a ON a.id = l.app_id WHERE a.slug = sqlc.arg(app);
+
+-- name: CancelAgentA2ATask :one
+UPDATE agent_handoffs SET state = 'cancelled', finished_at = sqlc.arg(as_of)::timestamptz, next_attempt_at = sqlc.arg(as_of)
+ WHERE id = sqlc.arg(id) AND a2a_consumer_id = sqlc.arg(consumer_id) AND finished_at IS NULL AND expires_at > sqlc.arg(as_of)
+RETURNING *;
+
+-- name: InsertAgentA2ATask :one
+INSERT INTO agent_handoffs (account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call,
+ sender_issued_at, recipient_app_id, recipient_app, recipient_endpoint, request_body, created_at, expires_at, next_attempt_at,
+ result_schema, listing_id, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id)
+VALUES (sqlc.arg(account_id), sqlc.narg(org_id), sqlc.arg(recipient_app_id), 'a2a', sqlc.arg(recipient_endpoint), 'a2a', sqlc.arg(call),
+ sqlc.arg(created_at), sqlc.arg(recipient_app_id), sqlc.arg(recipient_app), sqlc.arg(recipient_endpoint), sqlc.arg(request_body),
+ sqlc.arg(created_at), sqlc.arg(expires_at), sqlc.arg(created_at), sqlc.narg(result_schema), sqlc.arg(listing_id), sqlc.arg(skill),
+ sqlc.arg(price_cents), sqlc.arg(consumer_id), sqlc.narg(caller_account), sqlc.arg(context_id))
+RETURNING *;
+
+-- name: AgentA2AAccountConsumer :one
+SELECT id FROM api_consumers WHERE app_id = sqlc.arg(app_id) AND environment_id IS NULL
+ AND external_ref = 'gregale-account:' || sqlc.arg(caller_account)::uuid::text AND status = 'active' AND revoked_at IS NULL;
+
+-- name: AgentA2ACard :one
+-- The live production card of a listed app, for its A2A card.
+SELECT live.id AS deployment_id, c.card, l.public, l.accounts, l.skills AS listing_skills, a.account_id, a.id AS app_id
+ FROM apps a JOIN agent_listings l ON l.app_id = a.id AND l.revoked_at IS NULL
+ JOIN LATERAL (
+   SELECT d.id FROM deployments d
+    WHERE d.app_id = a.id AND d.deleted_at IS NULL AND d.status = 'live' AND d.traffic_percent > 0
+      AND d.scope IN ('', 'default', 'production')
+    ORDER BY d.traffic_percent DESC, d.created_at DESC, d.id DESC
+    LIMIT 1) live ON true
+ JOIN agent_cards c ON c.deployment_id = live.id
+ WHERE a.slug = sqlc.arg(app) AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
+ AND EXISTS (SELECT 1 FROM managed_realtime_endpoints e
+              WHERE e.app_id = a.id AND e.account_id = a.account_id AND e.slug = 'handoffs' AND e.enabled);

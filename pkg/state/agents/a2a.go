@@ -1,0 +1,336 @@
+package agents
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
+)
+
+// ADR-20261218143724 slice 5a: inbound A2A tasks. An A2A task is a handoff
+// offered to a listed app by one of its API consumers. The record belongs to
+// the receiving account; the sender columns name the consumer, so the
+// receiving agent sees an ordinary handoff from "a2a".
+
+var (
+	// ErrA2AFiles refuses a skill that returns files: A2A file parts are
+	// not served yet (slice 5b).
+	ErrA2AFiles = errors.New("this skill returns files, which A2A tasks cannot return yet")
+	// ErrA2AManualAccept refuses a listing that holds offers for a person.
+	ErrA2AManualAccept = errors.New("this agent's listing holds each offer for a person, which A2A tasks do not support")
+	// ErrA2ANotCancelable is CancelTask on a task that already ended.
+	ErrA2ANotCancelable = errors.New("the task has already ended")
+)
+
+// A2ACall is a task's sender_call: the A2A messageId, unique per consumer.
+// The sender columns name the receiving app and endpoint, which they must
+// reference, with thread "a2a".
+func A2ACall(consumer, messageID string) string { return consumer + ":" + messageID }
+
+// A2ACaller is who calls: a Gregale account (Account) or one of the app's
+// API consumers (Consumer, from a consumer key).
+type A2ACaller struct {
+	Account, Consumer string
+}
+
+type A2AOffer struct {
+	App                  string
+	Caller               A2ACaller
+	MessageID, ContextID string
+	Request              []byte
+	Lifetime             time.Duration
+	Skill                string
+	Contract             api.AgentSkillOutput
+}
+
+// A2AConsumer resolves the caller to its consumer of the app. A Gregale
+// account becomes one on its first task (create); reads never create it.
+func (s *Store) A2AConsumer(ctx context.Context, app string, c A2ACaller, create bool) (string, error) {
+	route, err := s.q.AgentA2ARoute(ctx, s.pool, sqlc.AgentA2ARouteParams{App: app, AllowPaused: true})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	if c.Consumer != "" {
+		ok, err := s.q.AgentA2AConsumerActive(ctx, s.pool, sqlc.AgentA2AConsumerActiveParams{ID: eventID(c.Consumer), AppID: route.RecipientID})
+		if err != nil || !ok {
+			return "", errors.Join(err, ErrNotFound)
+		}
+		return c.Consumer, nil
+	}
+	if !route.Public && !slices.Contains(route.Accounts, eventID(c.Account)) {
+		return "", ErrNotFound
+	}
+	var id pgtype.UUID
+	if create {
+		id, err = s.q.EnsureAgentA2AAccountConsumer(ctx, s.pool, sqlc.EnsureAgentA2AAccountConsumerParams{AppID: route.RecipientID, CallerAccount: eventID(c.Account)})
+	} else {
+		id, err = s.q.AgentA2AAccountConsumer(ctx, s.pool, sqlc.AgentA2AAccountConsumerParams{AppID: route.RecipientID, CallerAccount: eventID(c.Account)})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return id.String(), err
+}
+
+// CreateA2ATask offers a task. Resending the same messageId returns the
+// same task; a different message under that ID conflicts.
+func (s *Store) CreateA2ATask(ctx context.Context, consumer string, in A2AOffer, now time.Time) (Handoff, error) {
+	var out Handoff
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		route, err := s.q.AgentA2ARoute(ctx, tx, sqlc.AgentA2ARouteParams{App: in.App})
+		if err != nil {
+			return err
+		}
+		if err := s.q.LockAgentHandoffs(ctx, tx, route.RecipientAccount.String()); err != nil {
+			return err
+		}
+		prior, err := s.q.AgentHandoffByCall(ctx, tx, sqlc.AgentHandoffByCallParams{SenderEndpoint: route.RecipientEndpoint, SenderThread: "a2a",
+			SenderCall: A2ACall(consumer, in.MessageID)})
+		if err == nil {
+			if out, err = s.openHandoff(ctx, prior, handoffRow(prior)); err != nil {
+				return err
+			}
+			if prior.RecipientAppID != route.RecipientID || prior.A2aContextID != in.ContextID || !bytes.Equal(out.Request, in.Request) {
+				return ErrHandoffConflict
+			}
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		out, err = s.insertA2ATask(ctx, tx, route, consumer, in, now)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Handoff{}, ErrNotFound
+	}
+	return out, err
+}
+
+func (s *Store) insertA2ATask(ctx context.Context, tx pgx.Tx, route sqlc.AgentA2ARouteRow, consumer string, in A2AOffer, now time.Time) (Handoff, error) {
+	switch {
+	case route.ManualAccept:
+		return Handoff{}, ErrA2AManualAccept
+	case len(route.Skills) > 0 && !slices.Contains(route.Skills, in.Skill):
+		return Handoff{}, ErrListingSkill
+	case len(in.Contract.Publications) > 0:
+		return Handoff{}, ErrA2AFiles
+	}
+	open, err := s.q.CountOpenA2ATasks(ctx, tx, sqlc.CountOpenA2ATasksParams{ConsumerID: eventID(consumer), ListingID: route.ListingID, AsOf: eventTime(now)})
+	if err != nil {
+		return Handoff{}, err
+	}
+	if open >= route.MaxConcurrent {
+		return Handoff{}, &LimitError{Limit: "listing max_concurrent", Max: int(route.MaxConcurrent), Observed: int(open) + 1}
+	}
+	count, err := s.q.CountAgentHandoffs(ctx, tx, sqlc.CountAgentHandoffsParams{AccountID: route.RecipientAccount, CreatedAt: eventTime(now.Add(-24 * time.Hour))})
+	if err != nil {
+		return Handoff{}, err
+	}
+	if count >= api.AgentHandoffsPerAccountPerDay {
+		return Handoff{}, &LimitError{Limit: "AgentHandoffsPerAccountPerDay", Max: api.AgentHandoffsPerAccountPerDay, Observed: int(count)}
+	}
+	price, err := s.a2aPrice(ctx, tx, route.RecipientID, in.Skill)
+	if err != nil {
+		return Handoff{}, err
+	}
+	account := route.RecipientAccount.String()
+	call := A2ACall(consumer, in.MessageID)
+	request, err := s.payloads.Seal("handoff-request", in.Request, 1280, account, route.RecipientEndpoint.String(), "a2a", call)
+	if err != nil {
+		return Handoff{}, err
+	}
+	var caller pgtype.UUID
+	if in.Caller.Consumer == "" {
+		caller = eventID(in.Caller.Account)
+	}
+	r, err := s.q.InsertAgentA2ATask(ctx, tx, sqlc.InsertAgentA2ATaskParams{AccountID: route.RecipientAccount, OrgID: route.OrgID,
+		ConsumerID: eventID(consumer), Call: call, CreatedAt: eventTime(now), RecipientAppID: route.RecipientID,
+		RecipientApp: route.RecipientApp, RecipientEndpoint: route.RecipientEndpoint, RequestBody: request,
+		ExpiresAt: eventTime(now.Add(in.Lifetime)), ResultSchema: in.Contract.ResultSchema, ListingID: route.ListingID,
+		Skill: in.Skill, PriceCents: price, CallerAccount: caller, ContextID: in.ContextID})
+	if err != nil {
+		return Handoff{}, err
+	}
+	return s.openHandoff(ctx, r, handoffRow(r))
+}
+
+// a2aPrice is the skill's price on the live card. An A2A caller is the
+// app's own API consumer, so the charge goes on its statement without an
+// allowance.
+func (s *Store) a2aPrice(ctx context.Context, tx pgx.Tx, app pgtype.UUID, skill string) (int64, error) {
+	prices, err := s.q.AgentLiveSkillPrices(ctx, tx, app)
+	if err != nil {
+		return 0, err
+	}
+	var price int64
+	paid := false
+	for _, p := range prices {
+		paid = paid || p.PriceCents > 0
+		if p.Skill == skill {
+			price = p.PriceCents
+		}
+	}
+	if paid && skill == "" {
+		return 0, ErrSkillRequired
+	}
+	return price, nil
+}
+
+// A2ATask reads one of the consumer's tasks.
+func (s *Store) A2ATask(ctx context.Context, consumer, id string, now time.Time) (Handoff, error) {
+	r, err := s.q.AgentA2ATask(ctx, s.pool, sqlc.AgentA2ATaskParams{ID: eventID(id), ConsumerID: eventID(consumer), Cutoff: eventTime(now.Add(-handoffRetention))})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Handoff{}, ErrNotFound
+	}
+	if err != nil {
+		return Handoff{}, err
+	}
+	return s.readA2A(ctx, r, true, now)
+}
+
+// readA2A rechecks the listing a task was made under, like
+// recheckCrossAccount: a revoked listing or consumer cancels an open task;
+// the caller still reads it and the receiver gets not-found.
+func (s *Store) readA2A(ctx context.Context, r sqlc.AgentHandoff, caller bool, now time.Time) (Handoff, error) {
+	h := handoffRow(r)
+	route := func(allowPaused bool) (bool, error) {
+		c, err := s.q.AgentA2ARoute(ctx, s.pool, sqlc.AgentA2ARouteParams{App: r.RecipientApp, AllowPaused: allowPaused})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil && c.RecipientID == r.RecipientAppID && c.RecipientEndpoint == r.RecipientEndpoint && c.ListingID == r.ListingID, err
+	}
+	live, err := route(true)
+	if err != nil {
+		return Handoff{}, err
+	}
+	if live {
+		if live, err = s.q.AgentA2AConsumerActive(ctx, s.pool, sqlc.AgentA2AConsumerActiveParams{ID: r.A2aConsumerID, AppID: r.RecipientAppID}); err != nil {
+			return Handoff{}, err
+		}
+	}
+	// A paused inbox keeps the task but stops the receiver, as for any
+	// handoff.
+	if live && !caller {
+		if ok, err := route(false); err != nil || !ok {
+			return Handoff{}, errors.Join(err, ErrNotFound)
+		}
+	}
+	if !live {
+		if h.FinishedAt.IsZero() {
+			cancelled, err := s.q.CancelRevokedAgentHandoff(ctx, s.pool, sqlc.CancelRevokedAgentHandoffParams{AsOf: eventTime(now), ID: r.ID})
+			if err == nil {
+				r, h = cancelled, handoffRow(cancelled)
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return Handoff{}, err
+			}
+		}
+		if !caller {
+			return Handoff{}, ErrNotFound
+		}
+	}
+	if h.FinishedAt.IsZero() && !now.Before(h.ExpiresAt) {
+		h.State, h.FinishedAt = HandoffExpired, h.ExpiresAt
+	}
+	return s.openHandoff(ctx, r, h)
+}
+
+// ListA2ATasks pages the consumer's tasks with the app's agent, newest
+// first. before is the last task of the previous page.
+func (s *Store) ListA2ATasks(ctx context.Context, app, consumer, contextID string, before Handoff, size int32, now time.Time) ([]Handoff, error) {
+	listings, err := s.q.AgentA2AListingIDs(ctx, s.pool, app)
+	if err != nil {
+		return nil, err
+	}
+	p := sqlc.ListAgentA2ATasksParams{ConsumerID: eventID(consumer), ListingIds: listings, ContextID: contextID,
+		Cutoff: eventTime(now.Add(-handoffRetention)), PageSize: size}
+	if before.ID != "" {
+		p.BeforeCreated, p.BeforeID = eventTime(before.CreatedAt), eventID(before.ID)
+	}
+	rows, err := s.q.ListAgentA2ATasks(ctx, s.pool, p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Handoff, 0, len(rows))
+	for _, r := range rows {
+		h, err := s.readA2A(ctx, r, true, now)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, nil
+}
+
+// CancelA2ATask cancels an open task. The receiving thread hears of it on
+// the next delivery pass.
+func (s *Store) CancelA2ATask(ctx context.Context, consumer, id string, now time.Time) (Handoff, error) {
+	h, err := s.A2ATask(ctx, consumer, id, now)
+	if err != nil {
+		return Handoff{}, err
+	}
+	if !h.FinishedAt.IsZero() {
+		if h.State == HandoffCancelled {
+			return h, nil
+		}
+		return h, ErrA2ANotCancelable
+	}
+	r, err := s.q.CancelAgentA2ATask(ctx, s.pool, sqlc.CancelAgentA2ATaskParams{AsOf: eventTime(now), ID: eventID(id), ConsumerID: eventID(consumer)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		if h, err = s.A2ATask(ctx, consumer, id, now); err == nil && h.State != HandoffCancelled {
+			err = ErrA2ANotCancelable
+		}
+		return h, err
+	}
+	if err != nil {
+		return Handoff{}, err
+	}
+	return s.openHandoff(ctx, r, handoffRow(r))
+}
+
+// A2ACard is a listed app's live card as an A2A server sees it.
+type A2ACard struct {
+	Card             api.AgentCard
+	DeploymentID     string
+	AccountID, AppID string
+	Public           bool
+	ListingSkills    []string
+}
+
+// A2AAgentCard returns the card of an app listed for the caller: a public
+// listing's for anyone (caller may be zero), a named one's only for those
+// accounts or the app's own consumers.
+func (s *Store) A2AAgentCard(ctx context.Context, app string, c A2ACaller) (A2ACard, error) {
+	r, err := s.q.AgentA2ACard(ctx, s.pool, app)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return A2ACard{}, ErrNotFound
+	}
+	if err != nil {
+		return A2ACard{}, err
+	}
+	visible := r.Public || c.Consumer != "" || c.Account != "" && slices.Contains(r.Accounts, eventID(c.Account))
+	if !visible {
+		return A2ACard{}, ErrNotFound
+	}
+	out := A2ACard{DeploymentID: r.DeploymentID.String(), AccountID: r.AccountID.String(), AppID: r.AppID.String(), Public: r.Public,
+		ListingSkills: r.ListingSkills}
+	if err := json.Unmarshal(r.Card, &out.Card); err != nil {
+		return A2ACard{}, err
+	}
+	if len(out.ListingSkills) > 0 {
+		out.Card.Skills = slices.DeleteFunc(out.Card.Skills, func(k api.AgentCardSkill) bool { return !slices.Contains(out.ListingSkills, k.ID) })
+	}
+	return out, nil
+}

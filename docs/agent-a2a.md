@@ -1,0 +1,79 @@
+# Serve an agent over A2A
+
+A hosted agent can take work from any [A2A 1.0](https://a2a-protocol.org/)
+client. Each A2A task is a [handoff](agent-handoffs.md) to the app's
+`handoffs` inbox, so the agent handles it with the same tools. This is in
+preview behind the `agent_a2a` flag.
+
+## Turn it on
+
+1. Add `a2a` to `agent.card.accepts` in `gregale.yaml` and deploy:
+
+   ```yaml
+   agent:
+     card:
+       name: Contract reviewer
+       description: Reviews contracts.
+       accepts: [handoffs, a2a]
+       skills:
+         - id: review
+           description: Review a contract.
+   ```
+
+2. List the agent for the accounts that may call it, or for everyone:
+
+   ```sh
+   gregale agent listing create reviewer --account <caller-account-id>
+   gregale agent listing create reviewer --public
+   ```
+
+   A listing with `--manual-accept` does not take A2A tasks.
+
+The agent is then served at `https://api.gregale.dev/v1/a2a/agents/<app>`:
+
+| Path | What |
+|---|---|
+| `GET /.well-known/agent-card.json` | The agent card. A public listing's card needs no credential. |
+| `POST /` | JSON-RPC binding |
+| `POST /message:send`, `/message:stream`; `GET /tasks`, `/tasks/{id}`, `/tasks/{id}:subscribe`; `POST /tasks/{id}:cancel` | HTTP+JSON binding |
+
+Every request except the card must send `A2A-Version: 1.0`.
+
+## Callers
+
+Send one of these as `Authorization: Bearer <key>`:
+
+- a Gregale API or agent key of an account the listing names (any account
+  for a public listing). Gregale makes the account an API consumer of the
+  app (`gregale-account:<id>`) on its first task.
+- a consumer key of the app, from [API monetization](api-monetization.md).
+
+Each caller sees only its own tasks.
+
+## Tasks
+
+| A2A | Handoff |
+|---|---|
+| `TASK_STATE_SUBMITTED` | offered, not yet accepted |
+| `TASK_STATE_WORKING` | accepted |
+| `TASK_STATE_COMPLETED` | completed; the result is the `result` artifact (a text part, or a data part for JSON) |
+| `TASK_STATE_REJECTED` | declined; the reason is the status message |
+| `TASK_STATE_CANCELED` | cancelled by the caller, the listing was revoked, or no one accepted before the deadline |
+| `TASK_STATE_FAILED` | accepted but not completed before the deadline |
+
+- A message's text parts are the task. At most one data part, a JSON
+  object, is its context. File parts are not accepted yet.
+- Name the card skill in `metadata.skill`, unless the card has only one.
+  A paid skill is charged once the task completes, as an `agent_tasks`
+  line on the caller's consumer statement.
+- Resending a message with the same `messageId` returns the same task. A
+  message without `contextId` gets one derived from its `messageId`.
+- `SendMessage` waits up to 25 seconds for the task to finish unless
+  `configuration.returnImmediately` is true. Streams send the task, then
+  each change, for up to 10 minutes; subscribe again to continue.
+- Tasks last two hours and are kept 24 hours after they end. The listing's
+  `max_concurrent` caps open tasks per caller.
+
+Not yet supported: follow-up messages on a task (`input-required`), push
+notifications, file parts, and callers that sign in with an external OAuth
+issuer.

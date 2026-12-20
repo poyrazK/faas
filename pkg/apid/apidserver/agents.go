@@ -581,3 +581,65 @@ func (s *server) agentOrgRoute(serve func(*agents.Handler, http.ResponseWriter, 
 		}
 	})
 }
+
+// serveA2A authenticates an A2A request and hands it to the agent's A2A
+// server (ADR-20261218143724 slice 5a). A consumer key of the app makes its
+// consumer the caller; any other bearer goes through the ordinary API key
+// path. The card of a public listing needs no credential.
+func (s *server) serveA2A(w http.ResponseWriter, r *http.Request) {
+	slug, rest := r.PathValue("slug"), r.PathValue("rest")
+	if rest != "" {
+		rest = "/" + rest
+	}
+	ctx := r.Context()
+	app, err := s.store.AppBySlug(ctx, slug)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	owner, err := s.store.AccountByID(ctx, app.AccountID)
+	if err != nil || !s.platformFlagFor(platformflags.AgentA2A, appFlagSubject(owner, app)) {
+		http.NotFound(w, r)
+		return
+	}
+	h, ok := s.agentHandlers(w)
+	if !ok {
+		return
+	}
+	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	switch {
+	case !bearer || token == "":
+		h.ServeA2A(w, r, slug, rest, agentstore.A2ACaller{})
+	case api.ValidConsumerKeyFormat(token):
+		consumer, ok := s.a2aConsumerKey(r, app, token)
+		if !ok {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="a2a"`)
+			api.WriteProblem(w, api.NewProblem(http.StatusUnauthorized, api.CodeUnauthorized, "Unauthorized", "send a valid key for this agent"))
+			return
+		}
+		h.ServeA2A(w, r, slug, rest, agentstore.A2ACaller{Consumer: consumer})
+	default:
+		scopes := api.ScopesReadSurface
+		if r.Method != http.MethodGet {
+			scopes = api.ScopesDeployWriteSurface
+		}
+		s.authLimited(s.requireMFA(s.requireScope(scopes...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+			h.ServeA2A(w, r, slug, rest, agentstore.A2ACaller{Account: acct.ID})
+		})))(w, r)
+	}
+}
+
+// a2aConsumerKey resolves a consumer key of the app to its active consumer.
+func (s *server) a2aConsumerKey(r *http.Request, app state.App, token string) (string, bool) {
+	prefix, _, _ := strings.Cut(strings.TrimPrefix(token, api.ConsumerKeyPrefix), "_")
+	key, err := s.store.ConsumerKeyByAppAndPrefix(r.Context(), app.AccountID, app.ID, prefix)
+	if err != nil || !state.CredentialMatches(state.CredentialColumnConsumerKey, api.HashConsumerKey(token), key.Hash) || key.RevokedAt != nil ||
+		(key.ExpiresAt != nil && !key.ExpiresAt.After(time.Now())) || key.ConsumerID == "" {
+		return "", false
+	}
+	consumer, err := s.store.GetAPIConsumerByID(r.Context(), app.AccountID, key.ConsumerID)
+	if err != nil || consumer.AppID != app.ID || !consumer.Active() {
+		return "", false
+	}
+	return consumer.ID, true
+}
