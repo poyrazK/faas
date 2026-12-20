@@ -288,6 +288,14 @@ Your app used more than its RAM limit and was killed
 
 See [Size an app: RAM, CPU and instances](app-sizing.md), [Check an app and explain a rollback](debug-status.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
+### `app_scope_in_project`
+
+HTTP 409 Conflict · App is in a project
+
+### `app_scope_production`
+
+HTTP 422 Unprocessable Entity · Production cannot be stopped
+
 ### `app_startup_crash`
 
 HTTP 422 Unprocessable Entity · App exited during startup
@@ -2499,6 +2507,10 @@ See [Account and organization management](account.md#invitations).
 HTTP 410 Gone · Invitation invalid
 
 See [Account and organization management](account.md#invitations).
+
+### `org_key_person_required`
+
+HTTP 403 Forbidden · Organization keys cannot do this
 
 ### `org_last_owner`
 

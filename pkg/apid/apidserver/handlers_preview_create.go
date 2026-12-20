@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/apid/previewconfig"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -146,6 +147,9 @@ func (s *server) provisionPreview(r *http.Request, acct state.Account, parent st
 	}
 	if err == nil {
 		return created, true, nil
+	}
+	if errors.Is(err, state.ErrOrgAppAdmissionUnavailable) {
+		return state.App{}, false, appaccess.AdmissionUnavailableProblem()
 	}
 	if errors.Is(err, state.ErrConflict) {
 		existing, lookupErr := s.store.AppBySlug(r.Context(), slug)

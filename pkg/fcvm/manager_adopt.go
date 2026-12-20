@@ -408,7 +408,19 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 	inst := m.adoptedInstance(lease, r.Adoption)
 	if sandbox != nil {
 		adoptedSandboxInstance(inst, *sandbox)
+		if sandbox.AgentEgressIP != "" {
+			if err := m.adoptAgentEgress(ctx, inst, sandbox.AgentEgressIP); err != nil {
+				m.alloc.unadopt(id)
+				return fmt.Errorf("restore agent egress: %w", err)
+			}
+		}
 	}
+	tunnelKept := false
+	defer func() {
+		if !tunnelKept {
+			m.releaseAdoptedAgentEgress(inst)
+		}
+	}()
 	if restoreEgress {
 		if err := m.restoreAdoptedEgress(ctx, inst); err != nil {
 			m.alloc.unadopt(id)
@@ -439,17 +451,20 @@ func (m *Manager) adoptGuest(ctx context.Context, adopter guestAdopter, r resour
 	}
 	m.adoptDriveHandoff(ctx, adopter, lease, r)
 
-	adopted = true
+	adopted, tunnelKept = true, true
 	m.restoreAdoptedPolicy(id, inst.AppID, r.Adoption)
 	m.mu.Lock()
 	m.live[id] = inst
 	m.cidToID[GuestVsockCID(lease.Slot)] = id
 	delete(m.restartQuarantine, id)
+	m.agentEgressAdoptedLiveLocked(id)
 	m.mu.Unlock()
-	if inst.Net.IPv6 && !m.tenantIPv6Default() {
+	if inst.Net.IPv6 && (!m.tenantIPv6Default() || m.adoptedAgentEgressIPv6Revoked(ctx, inst)) {
 		// The node no longer carries tenant IPv6 (FAAS_TENANT_IPV6 off, or
 		// its uplink check failed): the host masquerade for the tenant
-		// prefix is gone, so the guest's IPv6 would leave unanswered.
+		// prefix is gone, so the guest's IPv6 would leave unanswered. A
+		// session on the agent tunnel loses it as well when this vmmd's
+		// tunnel does not carry IPv6: it would leave from the node.
 		// Revoked once live, so the journal records it.
 		m.revokeTenantIPv6(ctx, inst)
 	}

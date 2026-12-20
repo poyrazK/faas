@@ -41,7 +41,10 @@ case "${runtime_image}" in
   runner-python312|runner-python313)
     fixture_name=handler.py
     # zoneinfo needs the system tz database; Django's USE_TZ pages fail without it.
-    fixture_body='import zoneinfo; zoneinfo.ZoneInfo("UTC"); zoneinfo.ZoneInfo("Europe/Istanbul"); print("runtime-smoke-ok")'
+    # Standard-library .pyc files must be hash-based: a timestamp-checked one
+    # is stale once the rootfs build changes source mtimes, and the read-only
+    # base then recompiles the module on every start (prod 2026-12-20).
+    fixture_body='import zoneinfo; zoneinfo.ZoneInfo("UTC"); zoneinfo.ZoneInfo("Europe/Istanbul"); import asyncio, importlib.util, json, urllib.request; bad = [m.__name__ for m in (asyncio, json, urllib.request) if not open(importlib.util.cache_from_source(m.__file__), "rb").read(8)[4] & 1]; assert not bad, ("timestamp-checked .pyc in the base", bad); print("runtime-smoke-ok")'
     runtime_command=(/usr/local/bin/python3 "/tmp/gregale-runtime-smoke/${fixture_name}")
     ;;
   runner-go124|runner-go124-alpine)

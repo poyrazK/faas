@@ -148,8 +148,13 @@ policies on) from `faas_sandbox_egress_address_rules`;
 `FAAS_SANDBOX_EGRESS_IPV6` (IPv6 ranges in those rules, once the compute
 nodes have manifest `egress.tenant_ipv6`) from `faas_sandbox_egress_ipv6`; and
 `FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
-mode) from `faas_sandbox_network_update`
-(`group_vars/control_plane/sandbox_sessions.yml`). With browser sessions on,
+mode) from `faas_sandbox_network_update`; and `FAAS_SANDBOX_EGRESS_PROXIES`
+(customer egress proxies, needs web mode and the agent egress gateway on
+every agent-pool node) from `faas_sandbox_egress_proxies`
+(`group_vars/control_plane/sandbox_sessions.yml`). The converge removes the
+2026-12-20 hand drop-in (`zzz-sandbox-egress-proxies.conf`, which would
+override the rendered value) and restarts apid, so the variable alone decides
+whether proxies are on. With browser sessions on,
 `FAAS_SANDBOX_BROWSER_FORM_ACTIONS`, `FAAS_SANDBOX_BROWSER_REQUEST_RULES` and
 `FAAS_SANDBOX_BROWSER_EXTRACT` come from `faas_sandbox_browser_form_actions`,
 `faas_sandbox_browser_request_rules` and `faas_sandbox_browser_extract`; the
@@ -332,6 +337,34 @@ the account's apps that returns its request headers):
 Off: `faas_sandbox_credentials: false` and converge; apid refuses
 `credentials` again (`sandbox_unsupported`). Running sessions keep theirs until
 they end.
+
+## 9. Sandbox jobs: steps and queue
+
+`faas_sandbox_job_steps` and `faas_sandbox_job_queue` in
+`group_vars/control_plane/sandbox_sessions.yml` render apid's
+`FAAS_SANDBOX_JOB_STEPS` and `FAAS_SANDBOX_JOB_QUEUE` (ADR-20261206154100,
+Rollout). The queue renders on only with steps. Before the switch:
+
+- every apid, agentd and schedd replica runs a release with #8981 (rc.415 and
+  later); older agentd replicas cannot honor queue holds;
+- the #8981 migrations are applied (`sandbox_job_waiters`,
+  `sandbox_job_definitions` and the rest exist).
+
+Verify on the released account, after converging the control plane:
+
+- `systemctl show faas-apid -p Environment` has both switches at `1`.
+- Run the ADR's live check against the API with a test key and a small
+  workspace snapshot: `GREGALE_JOB_TEST_URL`, `GREGALE_JOB_TEST_TOKEN`,
+  `GREGALE_JOB_TEST_SNAPSHOT`, then
+  `go test -run '^TestLiveSandboxJobSteps$' -count=1 ./pkg/apid/sandboxes`.
+- Submit two jobs in one FIFO concurrency group: the second shows
+  `queue.position` 1 while the first runs and starts after it ends
+  (`queue.reason` `released`).
+
+Off: set `faas_sandbox_job_queue: false` first and converge; existing waiters
+still progress. Drain `sandbox_job_waiters` before rolling back agentd or apid.
+Then `faas_sandbox_job_steps: false`; existing jobs run to completion. Drain
+nonterminal jobs that use steps before rolling back to a single-command worker.
 
 ## Off switch
 
