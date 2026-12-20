@@ -36,6 +36,11 @@ func countAPIKeysLeavesCompanyKeysOut(t *testing.T, store state.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, orgID := range []string{owning.ID, legacy.ID} {
+		if err := store.AddOrgMember(ctx, orgID, res.Account.ID, state.OrgRoleOwner, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	mint := func(orgID, label string) {
 		t.Helper()
 		hash := sha256.Sum256([]byte(label))
