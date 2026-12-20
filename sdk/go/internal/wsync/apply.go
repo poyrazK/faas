@@ -150,23 +150,35 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 			}
 		}
 	}
+	// emptied are directories a put replaces: the stream deletes every file
+	// in them, and what is left (empty subdirectories) is removed before
+	// the puts commit.
+	emptied := map[string]bool{}
 	for _, op := range ops {
 		target := path.Join(dir, op.Path)
 		if err := refuseLinksUnlessDeleted(root, path.Dir(target), deleted); err != nil {
 			return ApplyResult{}, err
 		}
+		isDir := false
+		if op.Kind == OpPut {
+			if info, err := root.Lstat(target); err == nil && info.IsDir() {
+				// A directory replaced by a file: the directory holds no
+				// entry of its own, so it counts as absent when this stream
+				// deletes every file in it. Checked for a forced put too,
+				// which would otherwise fail halfway through the commit.
+				if _, err := emptiedDirVersion(root, target, op.Path, deleted); err != nil {
+					return ApplyResult{}, err
+				}
+				emptied[target], isDir = true, true
+			}
+		}
 		if op.Force {
 			continue
 		}
-		cur, err := currentVersion(root, target, opts.Cache)
-		if err != nil {
-			return ApplyResult{}, err
-		}
-		if cur == typeDir && op.Kind == OpPut {
-			// A directory replaced by a file: the directory holds no entry
-			// of its own, so it counts as absent when this stream deletes
-			// everything in it.
-			if cur, err = emptiedDirVersion(root, target, op.Path, deleted); err != nil {
+		cur := Absent
+		if !isDir {
+			var err error
+			if cur, err = currentVersion(root, target, opts.Cache); err != nil {
 				return ApplyResult{}, err
 			}
 		}
@@ -180,6 +192,13 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 	// Deletes go first, so a directory is empty (and pruned) before a file
 	// takes its name, and a file is gone before a directory takes its name.
 	for _, deletes := range []bool{true, false} {
+		if !deletes {
+			for target := range emptied {
+				if err := removeEmptyTree(root, target); err != nil {
+					return res, err
+				}
+			}
+		}
 		for _, op := range ops {
 			if (op.Kind == OpDelete) != deletes {
 				continue
@@ -191,6 +210,36 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 	}
 	res.Applied = true
 	return res, nil
+}
+
+// removeEmptyTree removes a directory the deletes emptied of files,
+// deepest directories first; a file written there meanwhile stops it.
+func removeEmptyTree(root *os.Root, target string) error {
+	var dirs []string
+	err := fs.WalkDir(root.FS(), target, func(name string, d fs.DirEntry, err error) error {
+		switch {
+		case errors.Is(err, fs.ErrNotExist) && name == target:
+			return fs.SkipAll // pruned with the deletes
+		case err != nil:
+			return err
+		case !d.IsDir():
+			return applyErr(ApplyCodeIsADir, "%s gained a file during the sync; run the sync again", name)
+		}
+		dirs = append(dirs, name)
+		return nil
+	})
+	if err != nil {
+		if _, ok := err.(*ApplyError); ok {
+			return err
+		}
+		return applyErr(ApplyCodeFilesystem, "read %s: %v", target, err)
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if err := root.Remove(dirs[i]); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return applyErr(ApplyCodeFilesystem, "remove %s: %v", dirs[i], err)
+		}
+	}
+	return nil
 }
 
 // errNotEmptied stops emptiedDirVersion's walk at the first entry the

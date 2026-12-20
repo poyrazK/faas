@@ -330,6 +330,15 @@ func (s *ChunkStore) Put(hash string, data []byte) error {
 	return nil
 }
 
+// Touch marks a stored chunk as wanted now, so Prune keeps it for another
+// maxAge.
+func (s *ChunkStore) Touch(hash string) {
+	if ValidHash(hash) {
+		now := time.Now()
+		_ = s.root.Chtimes(s.name(hash), now, now)
+	}
+}
+
 // Get returns a stored chunk's bytes, checked against its hash.
 func (s *ChunkStore) Get(hash string) ([]byte, bool) {
 	if !ValidHash(hash) {

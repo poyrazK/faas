@@ -19,8 +19,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
-// syncManifestRequestMaxBytes bounds a manifest request: the path and up to
-// wsync.MaxPatterns patterns of wsync.MaxPatternBytes.
+// syncManifestRequestMaxBytes bounds a manifest request: the path and the
+// patterns, at most wsync.MaxPatternListBytes (twice that as JSON at worst).
 const syncManifestRequestMaxBytes = 1 << 20
 
 func (h *Handler) fileManifest(w http.ResponseWriter, r *http.Request) {

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -187,5 +188,109 @@ func TestScanReadsAnIgnoreFileInAGlobNamedDirectory(t *testing.T) {
 	}
 	if _, ok := idx["notes[/keep"]; !ok {
 		t.Fatalf("notes[/keep missing from %v", idx)
+	}
+}
+
+// TestApplyReplacesDirectoryHoldingEmptySubdirectories: a file replacing a
+// directory whose files the stream deletes converges even when empty
+// subdirectories (or nothing at all) are left, forced or not.
+func TestApplyReplacesDirectoryHoldingEmptySubdirectories(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		localDir, remoteDir := t.TempDir(), t.TempDir()
+		writeTree(t, localDir, map[string]string{"foo/a": "a"})
+		if err := os.MkdirAll(filepath.Join(localDir, "foo", "cache", "deeper"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(localDir, "bare"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeTree(t, remoteDir, map[string]string{"foo": "now a file", "bare": "was an empty directory"})
+		ea := scan(t, openRoot(t, localDir), nil, nil)["foo/a"]
+		a := ea.Version()
+		expect := map[string]string{"foo": Absent, "bare": Absent, "foo/a": a}
+		if force {
+			expect = nil
+		}
+		res, err := pullApply(t, localDir, remoteDir, []string{"bare", "foo"}, []Op{{Kind: OpDelete, Path: "foo/a", Base: a}}, expect)
+		if err != nil || !res.Applied || res.Written != 2 {
+			t.Fatalf("force=%v: apply = %+v, %v", force, res, err)
+		}
+		for p, want := range map[string]string{"foo": "now a file", "bare": "was an empty directory"} {
+			if got, _ := os.ReadFile(filepath.Join(localDir, p)); string(got) != want {
+				t.Fatalf("force=%v: %s = %q", force, p, got)
+			}
+		}
+	}
+}
+
+// TestApplyForcedPutOntoDirectoryWithFilesIsRefusedUpFront: nothing commits.
+func TestApplyForcedPutOntoDirectoryWithFilesIsRefusedUpFront(t *testing.T) {
+	localDir, remoteDir := t.TempDir(), t.TempDir()
+	writeTree(t, localDir, map[string]string{"foo/a": "a", "other": "o"})
+	writeTree(t, remoteDir, map[string]string{"foo": "file", "other": "changed"})
+	_, err := pullApply(t, localDir, remoteDir, []string{"foo", "other"}, nil, nil)
+	var ae *ApplyError
+	if !errors.As(err, &ae) || ae.Code != ApplyCodeIsADir {
+		t.Fatalf("apply = %v, want is_a_directory", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(localDir, "other")); string(got) != "o" {
+		t.Fatalf("other = %q: the refused apply committed part of the stream", got)
+	}
+}
+
+// TestPlanSyncKeepBothResumesAfterAStoppedPush: a keep-both sync pulled the
+// sandbox's version to the copy, then its push stopped; running keep-both
+// again pushes the path and the copy instead of reporting a conflict.
+func TestPlanSyncKeepBothResumesAfterAStoppedPush(t *testing.T) {
+	base := Index{"foo": e("foo", strings.Repeat("0", 64))}
+	remoteFoo := e("foo", strings.Repeat("2", 64))
+	copyEntry := remoteFoo
+	copyEntry.Path = ConflictCopy("foo")
+	local := Index{"foo": e("foo", strings.Repeat("1", 64)), copyEntry.Path: copyEntry}
+	remote := Index{"foo": remoteFoo}
+	plan := PlanSync(base, local, remote, DirectionBoth, OnConflictKeepBoth)
+	if len(plan.Conflicts) != 0 || len(plan.Pull) != 0 || len(plan.KeepBoth) != 0 {
+		t.Fatalf("plan = %+v", plan)
+	}
+	pushed := map[string]bool{}
+	for _, op := range plan.Push {
+		pushed[op.Path] = op.Kind == OpPut
+	}
+	if len(plan.Push) != 2 || !pushed["foo"] || !pushed[copyEntry.Path] {
+		t.Fatalf("push = %+v", plan.Push)
+	}
+	// A copy that differs from the sandbox's version is still a conflict.
+	other := copyEntry
+	other.Hash = strings.Repeat("3", 64)
+	local[copyEntry.Path] = other
+	if plan := PlanSync(base, local, remote, DirectionBoth, OnConflictKeepBoth); len(plan.Conflicts) != 1 {
+		t.Fatalf("a different copy: plan = %+v", plan)
+	}
+}
+
+// TestScanTakesDeepNestedIgnoreFiles: a .gitignore deep in the tree
+// rebases to a line longer than MaxPatternBytes, which is fine; a list too
+// large to send is refused with a scan-limit error naming the cause.
+func TestScanTakesDeepNestedIgnoreFiles(t *testing.T) {
+	dir := t.TempDir()
+	deep := strings.Repeat("d123456789/", 90) + "leaf" // ~1 KB of path
+	writeTree(t, dir, map[string]string{deep + "/.gitignore": "*.tmp\n", deep + "/x.tmp": "t", deep + "/keep": "k"})
+	idx := scan(t, openRoot(t, dir), nil, nil)
+	if _, ok := idx[deep+"/x.tmp"]; ok {
+		t.Fatal("the deep .gitignore was not applied")
+	}
+	if _, ok := idx[deep+"/keep"]; !ok {
+		t.Fatal("the deep tree lost keep")
+	}
+
+	big := t.TempDir()
+	var lines strings.Builder
+	for i := range 600 {
+		fmt.Fprintf(&lines, "%s%d\n", strings.Repeat("p", 1000), i)
+	}
+	writeTree(t, big, map[string]string{".gitignore": lines.String()})
+	_, err := Scan(context.Background(), openRoot(t, big), ".", ScanOptions{ReadIgnoreFiles: true, Limits: ScanLimits{MaxEntries: 100}})
+	if !errors.Is(err, ErrScanLimit) {
+		t.Fatalf("scan = %v, want a scan limit", err)
 	}
 }

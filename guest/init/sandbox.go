@@ -191,8 +191,6 @@ type sandboxServer struct {
 	syncCache *wsync.MemoryCache
 	// chunkIndex finds chunks inside workspace files for chunked transfers.
 	chunkIndex *wsync.ChunkIndex
-	// chunkLeases counts the syncs still to apply each stored chunk.
-	chunkLeases chunkLeases
 	// searches bounds concurrent directory walks and their read buffers.
 	searches atomic.Int32
 	// readyWaits bounds active service probes, including their retry delays.

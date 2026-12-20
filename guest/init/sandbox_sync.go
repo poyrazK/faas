@@ -17,7 +17,6 @@ import (
 	"os"
 	"path"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,8 +35,11 @@ const sandboxSyncCacheEntries = 100_000
 const sandboxChunkIndexEntries = 200_000
 
 // sandboxChunkMaxAge is how long a received chunk waits for the sync that
-// uses it; an abandoned transfer's chunks are dropped after it.
-const sandboxChunkMaxAge = 24 * time.Hour
+// uses it, and how long a used one stays for another sync of the same
+// files; chunks idle longer are dropped. A sync sends its chunks and
+// applies them within seconds, and one that finds a chunk gone sends it
+// again.
+const sandboxChunkMaxAge = time.Hour
 
 // syncReserved is the top-level name of rel a sync never reads or writes:
 // the image's template state, which stays out of workspace archives too.
@@ -153,69 +155,13 @@ func (s *sandboxServer) fileApply(ctx context.Context, req sandboxproto.Request,
 		return nil, syncApplyError(rel, err)
 	}
 	if res.Applied {
-		// Only chunks no other sync still expects: one that uploaded the
-		// same chunk applies later. One that was only told the store had a
-		// chunk may lose it here; its apply then fails with missing_chunks
-		// and its client sends the chunk again.
-		store.Remove(s.chunkLeases.release(used))
+		// Chunks are not removed by the apply that used them: the store is
+		// shared by every sync of the workspace, and another may still need
+		// one. Prune drops chunks idle for sandboxChunkMaxAge, and the store
+		// directory with the last of them.
+		store.Prune(sandboxChunkMaxAge, s.now())
 	}
 	return res, nil
-}
-
-// sandboxChunkLeaseEntries bounds chunkLeases (a chunk past it is not
-// counted, so an apply may remove it under another sync, which then sends
-// it again).
-const sandboxChunkLeaseEntries = 100_000
-
-// chunkLeases counts, per stored chunk, the chunks_put calls that sent it
-// (stored, or found already stored) whose sync has not applied yet. The
-// store is shared by every sync of the workspace, so an apply removes a
-// chunk only when its count drops to zero; a sync that never applies leaves
-// its chunks to Prune. chunks_missing takes no lease: a client asks again
-// on every retry, which would keep chunks until Prune.
-type chunkLeases struct {
-	mu sync.Mutex
-	n  map[string]int
-}
-
-func (l *chunkLeases) add(hash string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.n == nil {
-		l.n = map[string]int{}
-	}
-	if _, ok := l.n[hash]; ok || len(l.n) < sandboxChunkLeaseEntries {
-		l.n[hash]++
-	}
-}
-
-// release ends one lease on each distinct hash and returns those no sync
-// still holds (a hash with no lease, as after a restart, included).
-func (l *chunkLeases) release(hashes []string) []string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	var free []string
-	seen := map[string]bool{}
-	for _, h := range hashes {
-		if seen[h] {
-			continue
-		}
-		seen[h] = true
-		if l.n[h] > 1 {
-			l.n[h]--
-			continue
-		}
-		delete(l.n, h)
-		free = append(free, h)
-	}
-	return free
-}
-
-// clear drops every count, once the store holds no chunk.
-func (l *chunkLeases) clear() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	clear(l.n)
 }
 
 // openChunkStore opens the workspace's chunk store, whose directory (made
@@ -298,9 +244,6 @@ func (s *sandboxServer) chunksPut(req sandboxproto.Request, call *sandboxproto.C
 		return nil, syncApplyError(rel, err)
 	}
 	total := store.Prune(sandboxChunkMaxAge, s.now())
-	if total == 0 {
-		s.chunkLeases.clear() // the store is empty: no lease holds anything
-	}
 	pr, pw := io.Pipe()
 	uploaded := make(chan error, 1)
 	go func() {
@@ -311,16 +254,15 @@ func (s *sandboxServer) chunksPut(req sandboxproto.Request, call *sandboxproto.C
 	var res sandboxproto.ChunksPutResult
 	_, err = wsync.ReadChunks(pr, sandboxproto.MaxChunksPerPut, func(hash string, data []byte) error {
 		if store.Has(hash) {
-			s.chunkLeases.add(hash)
+			store.Touch(hash) // another sync needs it again: keep it fresh
 			return nil
 		}
 		if total+int64(len(data)) > req.MaxBytes {
-			return sandboxError(sandboxproto.CodeTooLarge, "the sync's chunk store is full (%d bytes); finish the sync or wait a day for it to clear", req.MaxBytes)
+			return sandboxError(sandboxproto.CodeTooLarge, "the sync's chunk store is full (%d bytes); finish the sync or wait an hour for it to clear", req.MaxBytes)
 		}
 		if err := store.Put(hash, data); err != nil {
 			return err
 		}
-		s.chunkLeases.add(hash)
 		total += int64(len(data))
 		res.Stored++
 		res.Bytes += int64(len(data))

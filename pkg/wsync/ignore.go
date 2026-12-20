@@ -31,10 +31,17 @@ var DefaultIgnore = []string{
 	".DS_Store",
 }
 
-// Limits of one pattern list.
+// Limits of one pattern list. MaxPatternBytes bounds a pattern as written
+// in an ignore file; rebasing a nested file's pattern to the root prefixes
+// its directory (escaped, and "/**/"), so a list line may be up to
+// MaxLineBytes. MaxPatternListBytes bounds the whole list, which a client
+// sends with each manifest request (the gateway takes 1 MiB of JSON, where
+// a backslash takes two bytes).
 const (
-	MaxPatterns     = 4096
-	MaxPatternBytes = 1024
+	MaxPatterns         = 4096
+	MaxPatternBytes     = 1024
+	MaxLineBytes        = MaxPatternBytes + 2*4096 + 8
+	MaxPatternListBytes = 448 << 10
 )
 
 // pattern is one parsed gitignore line.
@@ -66,9 +73,13 @@ func NewMatcher(lines []string) (*Matcher, error) {
 		return nil, fmt.Errorf("at most %d ignore patterns", MaxPatterns)
 	}
 	m := &Matcher{}
+	total := 0
 	for _, line := range lines {
-		if len(line) > MaxPatternBytes || strings.ContainsAny(line, "\x00\n\r") {
-			return nil, fmt.Errorf("an ignore pattern is at most %d bytes on one line", MaxPatternBytes)
+		if len(line) > MaxLineBytes || strings.ContainsAny(line, "\x00\n\r") {
+			return nil, fmt.Errorf("an ignore pattern is at most %d bytes on one line", MaxLineBytes)
+		}
+		if total += len(line); total > MaxPatternListBytes {
+			return nil, fmt.Errorf("%w: the ignore patterns total more than %d bytes", ErrScanLimit, MaxPatternListBytes)
 		}
 		p, ok, err := parsePattern(line)
 		if err != nil {

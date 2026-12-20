@@ -308,12 +308,19 @@ func readIgnoreFile(root *os.Root, name, rel string, m *Matcher, res *ScanResult
 	}
 	more, err := NewMatcher(lines)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", path.Join(rel, ".gitignore"), err)
 	}
 	m.patterns = append(m.patterns, more.patterns...)
 	m.raw = append(m.raw, more.raw...)
 	if len(m.raw) > MaxPatterns {
 		return fmt.Errorf("%w: more than %d ignore patterns", ErrScanLimit, MaxPatterns)
+	}
+	total := 0
+	for _, l := range m.raw {
+		total += len(l)
+	}
+	if total > MaxPatternListBytes {
+		return fmt.Errorf("%w: the .gitignore patterns total more than %d bytes once rewritten from the synced directory; sync a deeper directory", ErrScanLimit, MaxPatternListBytes)
 	}
 	res.IgnoreFiles = append(res.IgnoreFiles, path.Join(rel, ".gitignore"))
 	return nil

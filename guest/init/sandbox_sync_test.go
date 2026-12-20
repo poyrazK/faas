@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/wsync"
@@ -308,9 +309,22 @@ func TestSandboxSyncChunks(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(f.workspace, "app/big.bin")); !bytes.Equal(got, edited) {
 		t.Fatal("assembled file differs")
 	}
-	if left, _ := os.ReadDir(filepath.Join(f.workspace, wsync.ChunkStoreDir)); len(left) != 0 {
-		t.Fatalf("%d used chunks left in the store", len(left))
+	// The used chunks stay for another sync of the same files (the store is
+	// shared), until they are idle for sandboxChunkMaxAge.
+	if left, _ := os.ReadDir(filepath.Join(f.workspace, wsync.ChunkStoreDir)); len(left) == 0 {
+		t.Fatal("the apply removed chunks another sync may still need")
 	}
+	f.srv.now = func() time.Time { return time.Now().Add(sandboxChunkMaxAge + time.Minute) }
+	var none bytes.Buffer
+	if err := wsync.WriteStream(&none, lroot, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	var later wsync.ApplyResult
+	f.call(t, applyReq("app"), &none, nil).decode(t, &later)
+	if _, err := os.Lstat(filepath.Join(f.workspace, wsync.ChunkStoreDir)); !os.IsNotExist(err) {
+		t.Fatalf("idle chunks outlived sandboxChunkMaxAge: %v", err)
+	}
+	f.srv.now = time.Now
 
 	// Chunked fetch: the large file comes as a chunk list, then its chunks.
 	req := sandboxproto.Request{Op: sandboxproto.OpFileFetch, Path: "app", MaxBytes: 1 << 30, MaxEntries: 10, Chunked: true}
@@ -409,29 +423,5 @@ func TestSandboxSyncChunkStoreState(t *testing.T) {
 	}
 	if !sawApp || !sawNotes {
 		t.Fatalf("the archive lost app/a.txt (%v) or the user's %snotes (%v)", sawApp, wsync.StagingPrefix, sawNotes)
-	}
-}
-
-// TestChunkLeases: the chunk store is shared by every sync of the
-// workspace, so an apply frees a chunk only once no other sync that put it
-// still has to apply.
-func TestChunkLeases(t *testing.T) {
-	var l chunkLeases
-	l.add("x") // sync A puts x
-	l.add("x") // sync B puts x too (found already stored)
-	l.add("y") // only A
-	if free := l.release([]string{"x", "x", "y"}); len(free) != 1 || free[0] != "y" {
-		t.Fatalf("A's apply frees %v, want [y]", free)
-	}
-	if free := l.release([]string{"x"}); len(free) != 1 || free[0] != "x" {
-		t.Fatalf("B's apply frees %v, want [x]", free)
-	}
-	if free := l.release([]string{"z"}); len(free) != 1 || free[0] != "z" {
-		t.Fatalf("a chunk no lease holds (as after a restart) frees as %v", free)
-	}
-	l.add("w")
-	l.clear()
-	if free := l.release([]string{"w"}); len(free) != 1 {
-		t.Fatalf("after clear, w frees as %v", free)
 	}
 }

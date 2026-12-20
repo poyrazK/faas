@@ -159,12 +159,17 @@ func PlanSync(base, local, remote Index, direction, policy string) SyncPlan {
 			pull(p, r, lv) // deleted here, changed there: keep the change
 		case policy == OnConflictKeepBoth && r == nil:
 			push(p, l, rv) // changed here, deleted there: keep the change
-		case policy == OnConflictKeepBoth && local.get(ConflictCopy(p)) == nil && remote.get(ConflictCopy(p)) == nil:
+		case policy == OnConflictKeepBoth && remote.get(ConflictCopy(p)) == nil && local.get(ConflictCopy(p)) == nil:
 			push(p, l, rv)
 			plan.KeepBoth = append(plan.KeepBoth, p)
 			copyEntry := *r
 			copyEntry.Path = ConflictCopy(p)
 			plan.Push = append(plan.Push, Op{Kind: OpPut, Path: copyEntry.Path, Entry: copyEntry, Base: Absent})
+		case policy == OnConflictKeepBoth && remote.get(ConflictCopy(p)) == nil && local.get(ConflictCopy(p)).Version() == rv:
+			// An earlier keep-both pulled the sandbox's version to the copy
+			// here, then stopped before its push: the copy is already made,
+			// and pushes as a local addition; only the path is left to push.
+			push(p, l, rv)
 		default:
 			plan.Conflicts = append(plan.Conflicts, Conflict{Path: p, Local: lv, Remote: rv, Base: bv})
 		}

@@ -15,6 +15,10 @@ export const STAGING_PREFIX = '.gregale-sync-';
 export const DEFAULT_IGNORE = ['node_modules/', '.venv/', '__pycache__/', '.pytest_cache/', '.mypy_cache/', '.DS_Store'];
 export const MAX_PATTERNS = 4096;
 export const MAX_PATTERN_BYTES = 1024;
+/** A rebased line: a pattern under its directory's (escaped) path and "/**/". */
+export const MAX_LINE_BYTES = MAX_PATTERN_BYTES + 2 * 4096 + 8;
+/** The whole list, sent with each manifest request. */
+export const MAX_PATTERN_LIST_BYTES = 448 << 10;
 export const ABSENT = '-';
 export const CONFLICT_COPY_SUFFIX = '.remote-conflict';
 const ROOT_IGNORE_FILES = ['.gitignore', '.gregaleignore'];
@@ -281,10 +285,13 @@ export class Matcher {
 
   add(lines: string[]): void {
     if (this.#raw.length + lines.length > MAX_PATTERNS) throw new Error(`at most ${MAX_PATTERNS} ignore patterns`);
+    let total = this.#raw.reduce((n, l) => n + Buffer.byteLength(l), 0);
     for (const line of lines) {
-      if (Buffer.byteLength(line) > MAX_PATTERN_BYTES || /[\0\n\r]/.test(line)) {
-        throw new Error(`an ignore pattern is at most ${MAX_PATTERN_BYTES} bytes on one line`);
+      if (Buffer.byteLength(line) > MAX_LINE_BYTES || /[\0\n\r]/.test(line)) {
+        throw new Error(`an ignore pattern is at most ${MAX_LINE_BYTES} bytes on one line`);
       }
+      total += Buffer.byteLength(line);
+      if (total > MAX_PATTERN_LIST_BYTES) throw new Error(`the ignore patterns total more than ${MAX_PATTERN_LIST_BYTES} bytes`);
       const p = parsePattern(line);
       if (p) {
         this.#patterns.push(p);
@@ -516,6 +523,10 @@ export function planSync(base: Index, local: Index, remote: Index, direction: Di
       plan.keepBoth.push(p);
       const copy = { ...r!, path: conflictCopy(p) };
       plan.push.push({ kind: 'put', path: copy.path, entry: copy, base: ABSENT });
+    } else if (policy === 'keep-both' && !remote.has(conflictCopy(p)) && version(local.get(conflictCopy(p))) === rv) {
+      // An earlier keep-both pulled the copy here and stopped before its
+      // push: the copy pushes as a local addition; only the path is left.
+      push(p, l, rv);
     } else plan.conflicts.push({ path: p, local: lv, remote: rv, base: bv });
   }
   return plan;
@@ -787,6 +798,22 @@ async function refuseLinkedParents(root: string, rel: string, deleted: Set<strin
   }
 }
 
+/** Removes a directory holding only (empty) directories, deepest first. */
+async function removeEmptyTree(dir: string): Promise<void> {
+  let entries;
+  try {
+    entries = await fsp.readdir(dir, { withFileTypes: true });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return; // pruned with the deletes
+    throw err;
+  }
+  for (const d of entries) {
+    if (!d.isDirectory()) throw new Error(`${dir} gained a file during the sync; run the sync again`);
+    await removeEmptyTree(path.join(dir, d.name));
+  }
+  await fsp.rmdir(dir);
+}
+
 /** Every file and link under dir (root-relative, slash-separated). */
 async function filesUnder(root: string, dir: string): Promise<string[]> {
   const out: string[] = [];
@@ -889,6 +916,7 @@ export async function applyPull(
       const cur = await currentVersion(path.join(root, ...op.path.split('/')));
       if (cur !== op.base) res.conflicts.push({ path: op.path, local: cur === 'dir' ? 'directory' : cur, remote: ABSENT, base: op.base });
     }
+    const emptied: string[] = [];
     for (const s of staged) {
       await refuseLinkedParents(root, s.dest, deleted);
       let cur = await currentVersion(path.join(root, ...s.dest.split('/')));
@@ -898,6 +926,7 @@ export async function applyPull(
         if ((await filesUnder(root, s.dest)).some((f) => !deleted.has(f))) {
           throw new Error(`${s.dest} is a directory holding files the sync does not track; move them to sync the file ${s.dest}`);
         }
+        emptied.push(s.dest);
         cur = ABSENT;
       }
       const exp = args.expect.get(s.dest) ?? ABSENT;
@@ -917,6 +946,8 @@ export async function applyPull(
         }
       }
     }
+    // What is left of a directory a file replaces is empty directories.
+    for (const d of emptied) await removeEmptyTree(path.join(root, ...d.split('/')));
     for (const s of staged) {
       const full = path.join(root, ...s.dest.split('/'));
       await fsp.mkdir(path.dirname(full), { recursive: true });

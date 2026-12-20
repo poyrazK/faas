@@ -30,6 +30,10 @@ STAGING_PREFIX = ".gregale-sync-"
 DEFAULT_IGNORE = ["node_modules/", ".venv/", "__pycache__/", ".pytest_cache/", ".mypy_cache/", ".DS_Store"]
 MAX_PATTERNS = 4096
 MAX_PATTERN_BYTES = 1024
+#: A rebased line: a pattern under its directory's (escaped) path and "/**/".
+MAX_LINE_BYTES = MAX_PATTERN_BYTES + 2 * 4096 + 8
+#: The whole list, sent with each manifest request.
+MAX_PATTERN_LIST_BYTES = 448 << 10
 ABSENT = "-"
 CONFLICT_COPY_SUFFIX = ".remote-conflict"
 _ROOT_IGNORE_FILES = (".gitignore", ".gregaleignore")
@@ -331,9 +335,13 @@ class Matcher:
     def add(self, lines: List[str]) -> None:
         if len(self._raw) + len(lines) > MAX_PATTERNS:
             raise ValueError(f"at most {MAX_PATTERNS} ignore patterns")
+        total = sum(len(r.encode()) for r in self._raw)
         for line in lines:
-            if len(line.encode()) > MAX_PATTERN_BYTES or any(c in line for c in "\0\n\r"):
-                raise ValueError(f"an ignore pattern is at most {MAX_PATTERN_BYTES} bytes on one line")
+            if len(line.encode()) > MAX_LINE_BYTES or any(c in line for c in "\0\n\r"):
+                raise ValueError(f"an ignore pattern is at most {MAX_LINE_BYTES} bytes on one line")
+            total += len(line.encode())
+            if total > MAX_PATTERN_LIST_BYTES:
+                raise ValueError(f"the ignore patterns total more than {MAX_PATTERN_LIST_BYTES} bytes")
             p = _parse_pattern(line)
             if p is not None:
                 self._patterns.append(p)
@@ -564,6 +572,10 @@ def plan_sync(base: Index, local: Index, remote: Index, direction: str, policy: 
             assert r is not None
             copy = Entry(path=conflict_copy(p), type=r.type, hash=r.hash, mode=r.mode, size=r.size)
             plan.push.append(Op("put", copy.path, ABSENT, copy))
+        elif policy == "keep-both" and conflict_copy(p) not in remote and version(local.get(conflict_copy(p))) == rv:
+            # An earlier keep-both pulled the copy here and stopped before its
+            # push: the copy pushes as a local addition; only the path is left.
+            push(p, l, rv)
         else:
             plan.conflicts.append(Conflict(p, lv, rv, bv))
     return plan
@@ -755,6 +767,19 @@ def _refuse_linked_parents(root: str, rel: str, deleted: Optional[Set[str]] = No
             raise ValueError(f"{rel} is outside the synced directory: {part} is a link")
 
 
+def _remove_empty_tree(d: str) -> None:
+    """Removes a directory holding only (empty) directories, deepest first."""
+    try:
+        entries = list(os.scandir(d))
+    except FileNotFoundError:
+        return  # pruned with the deletes
+    for e in entries:
+        if not e.is_dir(follow_symlinks=False):
+            raise ValueError(f"{d} gained a file during the sync; run the sync again")
+        _remove_empty_tree(e.path)
+    os.rmdir(d)
+
+
 def _files_under(root: str, rel: str) -> List[str]:
     """Every file and link under the directory rel (root-relative, slash-separated)."""
     out: List[str] = []
@@ -867,6 +892,7 @@ def apply_pull(
             cur = _current_version(os.path.join(root, *d.path.split("/")))
             if cur != d.base:
                 res.conflicts.append(Conflict(d.path, "directory" if cur == "dir" else cur, ABSENT, d.base))
+        emptied: List[str] = []
         for dest, _, op in staged:
             _refuse_linked_parents(root, dest, deleted)
             cur = _current_version(os.path.join(root, *dest.split("/")))
@@ -875,6 +901,7 @@ def apply_pull(
                 # pull deletes everything in it, which leaves it empty and pruned.
                 if any(f not in deleted for f in _files_under(root, dest)):
                     raise ValueError(f"{dest} is a directory holding files the sync does not track; move them to sync the file {dest}")
+                emptied.append(dest)
                 cur = ABSENT
             exp = expect.get(dest, ABSENT)
             if cur != exp:
@@ -896,6 +923,9 @@ def apply_pull(
                 except OSError:
                     break
                 parent = os.path.dirname(parent)
+        # What is left of a directory a file replaces is empty directories.
+        for d in emptied:
+            _remove_empty_tree(os.path.join(root, *d.split("/")))
         for dest, tmp, _ in staged:
             full = os.path.join(root, *dest.split("/"))
             os.makedirs(os.path.dirname(full), exist_ok=True)
