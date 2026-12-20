@@ -5896,6 +5896,7 @@ paths:
                 public: {type: boolean, default: false, description: 'Serve objects anonymously on the app hostname.'}
                 serve_at: {type: string, pattern: '^/[A-Za-z0-9][A-Za-z0-9._~/-]*$', description: 'Immutable app path mounted when public is true.'}
                 object_lock: {type: boolean, default: false, description: 'Create the bucket with Object Lock. Permanent; the bucket keeps every object version. Some storage accepts Object Lock only when the bucket is created, so choose it here.'}
+                versioning: {type: boolean, default: false, description: 'Create the bucket versioned, on the region''s versioned storage. Permanent; versioning cannot be suspended later, and noncurrent versions count as stored bytes. Refused with 409 object_storage_versioning_unavailable in a region without versioned storage.'}
       responses:
         '201':
           description: Bucket created
@@ -39405,6 +39406,10 @@ paths:
                   type: boolean
                   default: false
                   description: Create a bucket for an organization application. Create the bucket with Object Lock. Permanent; the bucket keeps every object version. Some storage accepts Object Lock only when the bucket is created, so choose it here.
+                versioning:
+                  type: boolean
+                  default: false
+                  description: Create a bucket for an organization application. Create the bucket versioned, on the region's versioned storage. Permanent; versioning cannot be suspended later, and noncurrent versions count as stored bytes. Refused with 409 object_storage_versioning_unavailable in a region without versioned storage.
       responses:
         '201':
           description: Create a bucket for an organization application. Bucket created
