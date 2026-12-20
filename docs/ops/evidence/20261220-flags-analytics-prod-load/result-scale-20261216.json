@@ -1,0 +1,55 @@
+{
+  "instances_seen": 1,
+  "runtime_reads": {
+    "requests": 43318,
+    "status": {
+      "200": 43318
+    },
+    "transport_errors": 0,
+    "p50_ms": 243,
+    "p95_ms": 390,
+    "p99_ms": 711,
+    "tracked": 43318,
+    "old_config_version": 2,
+    "new_config_version": 3,
+    "slowest_instance_to_new_version": "2s",
+    "instances_stale_after_bound": 0
+  },
+  "ingest_at_limit": {
+    "batches": 1200,
+    "sent_per_second": 19.942326569867745,
+    "status": {
+      "200": 1200
+    },
+    "transport_errors": 0,
+    "events_accepted": 120000,
+    "events_dropped": 0,
+    "429_with_retry_after": 0,
+    "accepted_batches_per_second": 19.942326569867745
+  },
+  "ingest_above_limit": {
+    "batches": 1796,
+    "sent_per_second": 149.02037358945827,
+    "status": {
+      "401": 10,
+      "429": 1786
+    },
+    "transport_errors": 0,
+    "events_accepted": 0,
+    "events_dropped": 0,
+    "429_with_retry_after": 1786,
+    "accepted_batches_per_second": 0
+  },
+  "counts": {
+    "checkout_viewed": [
+      43318,
+      43318,
+      43318
+    ],
+    "load_ingest": [
+      120000,
+      120000,
+      120000
+    ]
+  }
+}
