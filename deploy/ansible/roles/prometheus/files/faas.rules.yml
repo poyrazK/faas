@@ -11515,6 +11515,7 @@ groups:
           summary: "agentproxyd on {{ $labels.gateway }} refuses connections from unregistered agent VMs"
           description: "Agent VMs are connecting without a live registration, so the proxy cannot name them and refuses them. vmmd's registrations or renewals are not arriving over wg-agent; check vmmd's journal on the nodes for agent egress registration renewal failed and the wg-agent handshakes."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+
   - name: faas_sandboxes
     interval: 60s
     rules:
@@ -11533,3 +11534,231 @@ groups:
           summary: "{{ $value }} paused sandbox sessions wait for their owner to accept an older named volume version"
           description: "Paused writers whose pause stored no named volume version are pinned to the node they paused on, and that node has not come back within SandboxPinnedResumeWaitSec. Their resumes are refused with sandbox_volume_version_behind until the owner accepts the older version. Bring the node back if you can; the sessions then resume with nothing lost."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxSessionsVolumeBehind.md"
+  - name: faas_code_run_templates
+    interval: 60s
+    rules:
+      # ADR-171 amendment 2: each compute schedd captures node-local code-run
+      # templates for the configured shapes. A runtime stuck at not ready
+      # means every run of that shape cold boots (slower, never broken).
+      # Only configured template runtimes export the gauge.
+      - alert: FaasExecutionTemplateNotReady
+        expr: schedd_execution_template_ready{job="schedd-compute"} == 0
+        for: 30m
+        labels:
+          severity: warn
+          component: schedd
+          family: code_run_templates
+          public_status: internal
+        annotations:
+          summary: "No ready code-run template for {{ $labels.runtime }} on {{ $labels.instance }}"
+          description: "schedd's template capture loop has not held a ready {{ $labels.runtime }} template on this node for 30 minutes, so those runs cold boot. Check schedd's journal for execution template release unresolved, publication failed or template platform account unavailable, and vmmd's for native snapshot errors."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md"
+
+  - name: faas_s3_replication
+    interval: 1m
+    rules:
+      - alert: FaasS3ReplicationLiveLagHigh
+        expr: |
+          (faas_s3_replication_oldest_outstanding_seconds{origin="live"} > 300)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 2m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication policy {{ $labels.policy_id }} has live work over five minutes old"
+          description: "Inspect the ready, delayed and blocked queues for the policy and check its worker lease."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md"
+
+      - alert: FaasS3ReplicationWorkBlocked
+        expr: |
+          (sum without (origin, state) (faas_s3_replication_queue_items{state="blocked"}) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 5m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication policy {{ $labels.policy_id }} has blocked work"
+          description: "Open the policy status to find the blocked work IDs and resolve the cause before retrying."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md"
+
+      - alert: FaasS3ReplicationWorkStalled
+        expr: |
+          (faas_s3_replication_oldest_ready_seconds > 300)
+          and on (job, instance, policy_id)
+          (time() - faas_s3_replication_last_progress_timestamp_seconds > 300)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_lease_active == 0)
+        for: 2m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication policy {{ $labels.policy_id }} has stalled runnable work"
+          description: "Ready work has waited over five minutes with no recent progress or active worker lease. Check the worker and the enrolled placements."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md"
+
+      - alert: FaasS3ReplicationRepairBlocked
+        expr: |
+          (sum without (state) (faas_s3_replication_repair_queue_items{state="blocked"}) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 5m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication policy {{ $labels.policy_id }} has blocked repairs"
+          description: "Open the policy status for the repair IDs and resolve the cause before retrying."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#monitor-replication"
+
+      - alert: FaasS3ReplicationRepairStalled
+        expr: |
+          (faas_s3_replication_repair_oldest_ready_seconds > 300)
+          and on (job, instance, policy_id)
+          (time() - faas_s3_replication_repair_last_progress_timestamp_seconds > 300)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_lease_active == 0)
+        for: 2m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication policy {{ $labels.policy_id }} has stalled runnable repairs"
+          description: "A runnable repair has waited over five minutes with no recent repair progress or active worker lease. Check the worker and policy status."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#monitor-replication"
+
+      - alert: FaasS3ReplicationAuditOverdue
+        expr: |
+          (time() - (faas_s3_replication_audit_freshness_deadline_timestamp_seconds > 0) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_audit_schedule_enabled == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 15m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication audit is overdue for policy {{ $labels.policy_id }}"
+          description: "A scheduled audit has missed its freshness deadline. Check the scheduler and the policy's audit progress."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#schedule-replica-audits"
+
+      - alert: FaasS3ReplicationAuditDrift
+        expr: |
+          (sum without (finding) (faas_s3_replication_audit_findings{finding=~"missing|head_changed"}) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_audit_schedule_enabled == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 2m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication audit found destination drift for policy {{ $labels.policy_id }}"
+          description: "The latest completed audit found a missing replica or a changed head. Review the saved report before applying repairs."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#schedule-replica-audits"
+
+      - alert: FaasS3ReplicationSourceAuditOverdue
+        expr: |
+          (time() - (faas_s3_replication_source_audit_freshness_deadline_timestamp_seconds > 0) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_source_audit_schedule_enabled == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 15m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication source coverage audit is overdue for policy {{ $labels.policy_id }}"
+          description: "A scheduled source coverage audit has missed its freshness deadline. Check the source audit worker and the policy's audit progress."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#schedule-source-coverage-audits"
+
+      - alert: FaasS3ReplicationSourceCoverageGap
+        expr: |
+          (sum without (state) (faas_s3_replication_source_audit_keys{state="gap"}) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_source_audit_after_backfill == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 5m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication policy {{ $labels.policy_id }} has source coverage gaps"
+          description: "Completed source audits found unresolved versions without a matching replica head or actionable copy work. Run source-audit --open-gaps to find their replay audit IDs."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#audit-source-coverage"
+
+      - alert: FaasS3ReplicationScrubOverdue
+        expr: |
+          (time() - (faas_s3_replication_scrub_freshness_deadline_timestamp_seconds > 0) > 0)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_scrub_schedule_enabled == 1)
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 15m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replica checksum scrub is overdue for policy {{ $labels.policy_id }}"
+          description: "Check the scrub worker, active progress, and the byte budget required for the next replica."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#schedule-checksum-scrubs"
+
+      - alert: FaasS3ReplicationScrubMismatch
+        expr: |
+          (
+            (faas_s3_replication_integrity_open_findings > 0)
+            or on (job, instance, policy_id)
+            (
+              (
+                (faas_s3_replication_scrub_confirmed_mismatches > 0)
+                and on (job, instance, policy_id)
+                (faas_s3_replication_scrub_schedule_enabled == 1)
+              )
+              unless on (job, instance, policy_id) faas_s3_replication_integrity_open_findings
+            )
+          )
+          and on (job, instance, policy_id)
+          (faas_s3_replication_policy_enabled == 1)
+        for: 2m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replica checksum mismatch for policy {{ $labels.policy_id }}"
+          description: "A recorded replica has an unresolved checksum mismatch. Inspect the affected key, exact version, and repair state in the integrity report."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#inspect-open-checksum-findings"
+
+      - alert: FaasS3ReplicationMetricsUnavailable
+        expr: up{job="s3-replication"} == 0
+        for: 3m
+        labels:
+          severity: warn
+          component: s3-bucket-replicator
+          family: s3_replication
+        annotations:
+          summary: "S3 replication metrics are unavailable on {{ $labels.instance }}"
+          description: "Check the loopback exporter process, its PostgreSQL read grants, and the Prometheus scrape target."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md"

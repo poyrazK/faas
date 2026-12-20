@@ -515,6 +515,9 @@ type ToolError struct {
 	RetryAfterSeconds   *int64                          `json:"retry_after_seconds,omitempty"`
 	Outcome             string                          `json:"outcome,omitempty"`
 	PromotionBackupGate *api.ProjectPromotionBackupGate `json:"promotion_backup_gate,omitempty"`
+	// WorkloadCandidates are the app directories a first Git plan refused
+	// to choose between; re-plan with one as source_root.
+	WorkloadCandidates []api.FirstGitWorkloadCandidate `json:"workload_candidates,omitempty"`
 	// Approval is the agent approval request behind approval_required,
 	// approval_denied or approval_expired (ADR-20261104140058).
 	Approval *toolApproval `json:"approval,omitempty"`

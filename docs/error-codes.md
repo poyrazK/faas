@@ -350,7 +350,7 @@ HTTP 409 Conflict · Automatic promotion is unavailable for this app
 
 HTTP 409 Conflict · Backup policy disabled
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `backup_schedule_first_run_wait_timeout`
 
@@ -358,7 +358,7 @@ HTTP 408 Request Timeout · PostgreSQL backup wait timed out
 
 Run the same check again to read the latest status or resume waiting.
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `bad_gateway`
 
@@ -2520,7 +2520,7 @@ See [Account and organization management](account.md#members-roles-and-invitatio
 
 ### `org_role_forbidden`
 
-HTTP 403 Forbidden · Application standards mutation forbidden; Approver not allowed; Insufficient role for this action
+HTTP 403 Forbidden · API key cannot act on this organization; Application standards mutation forbidden; Approver not allowed
 
 Ask a teammate the policy lets approve to approve this promotion, then promote with their approval.
 
@@ -3458,7 +3458,7 @@ See [Event-driven workloads](event-driven.md).
 
 HTTP 409 Conflict · Backup schedule review required
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `plan_static_egress_ip_not_allowed`
 
@@ -3864,6 +3864,26 @@ HTTP 409 Conflict · Replay repair unavailable
 
 HTTP 409 Conflict · Production replay unavailable
 
+### `project_app_already_in_project`
+
+HTTP 409 Conflict · App is already in a project
+
+### `project_app_has_scoped_deployments`
+
+HTTP 409 Conflict · App has deployments outside production
+
+### `project_app_managed`
+
+HTTP 409 Conflict · Project manages its apps
+
+### `project_app_not_movable`
+
+HTTP 422 Unprocessable Entity · App cannot join a project
+
+### `project_app_owner_mismatch`
+
+HTTP 409 Conflict · App and project have different owners
+
 ### `project_apply_stale`
 
 HTTP 409 Conflict · Project changed during apply
@@ -4030,6 +4050,10 @@ HTTP 409 Conflict · Project submission already registered
 
 HTTP 409 Conflict · Project submission intent changed
 
+### `project_workload_name_taken`
+
+HTTP 409 Conflict · Workload name taken
+
 ### `promotion_backup_evidence_unavailable`
 
 HTTP 503 Service Unavailable · Promotion backup evidence unavailable
@@ -4194,7 +4218,7 @@ See [Authentication](auth.md), [Account and organization management](account.md)
 
 HTTP 409 Conflict · Backup schedule recovery already started
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `recovery_ci_dispatch_receipt_write_failed`
 
@@ -4526,7 +4550,7 @@ Run postgres drill policy plan again and review the destination bindings before 
 
 HTTP 400 Bad Request · Invalid restore drill policy
 
-See [Managed PostgreSQL](postgres.md).
+See [Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md).
 
 ### `restore_drill_policy_inventory_incomplete`
 
@@ -4560,7 +4584,7 @@ HTTP 409 Conflict · Restore drill schedule review changed
 
 HTTP 409 Conflict · Restore drill schedule changed
 
-See [Managed PostgreSQL](postgres.md).
+See [Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md).
 
 ### `restore_drill_source_busy`
 
@@ -4570,13 +4594,13 @@ HTTP 409 Conflict · Restore drill already pending
 
 HTTP 400 Bad Request · Invalid restore drill verification receipt
 
-See [Managed PostgreSQL](postgres.md).
+See [Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md).
 
 ### `restore_drill_verification_receipt_target_mismatch`
 
 HTTP 400 Bad Request · Restore drill verification receipt target mismatch
 
-See [Managed PostgreSQL](postgres.md).
+See [Schedule PostgreSQL restore drills with row checks and release policies](postgres-restore-drill-schedules.md).
 
 ### `restore_plan_changed`
 
@@ -4668,7 +4692,7 @@ HTTP 409 Conflict · Retry batch key already used
 
 HTTP 409 Conflict · Reviewed environment changed
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `rollback_artifacts_changed`
 
@@ -4884,7 +4908,7 @@ HTTP 503 Service Unavailable · Many operations send this code; the response's `
 
 HTTP 409 Conflict · Backup schedule review required
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `schedule_headroom_insufficient`
 
@@ -4914,7 +4938,7 @@ HTTP 404 Not Found · No persisted exclusion matches
 
 HTTP 409 Conflict · Backup schedule review required
 
-See [Environment promotion](environment-promotion.md).
+See [Plan PostgreSQL backup schedules for protected environments](environment-promotion-backup-schedules.md).
 
 ### `secret_entry_unavailable`
 

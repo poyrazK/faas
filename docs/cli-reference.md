@@ -84,7 +84,7 @@ Deploy a directory or review a private GitHub preview
 
 | Flag | Meaning | |
 |---|---|---|
-| `--source-root <DIR>` | FastAPI directory within the GitHub repository |  |
+| `--source-root <DIR>` | App directory within the GitHub repository |  |
 | `--name <SLUG>` | review a new app from one unlinked HTTP source directory |  |
 | `--resume <RUN_ID>` | continue the reviewed first deploy |  |
 | `--yes` | apply the reviewed run or retry its unchanged submission |  |
@@ -2623,7 +2623,7 @@ Review and verify the first private preview of a GitHub repo or PR
 
 | Flag | Meaning | |
 |---|---|---|
-| `--source-root <DIR>` | repository-relative FastAPI root |  |
+| `--source-root <DIR>` | repository-relative app directory |  |
 | `--check-path <PATH>` | application GET path to verify |  |
 | `--resume <OPERATION_ID>` | operation ID from the review |  |
 | `--yes` | submit the reviewed preview, production stage, or activation |  |
@@ -2658,7 +2658,7 @@ Review and verify the first private preview of a GitHub repo or PR
 
 | Flag | Meaning | |
 |---|---|---|
-| `--source-root <DIR>` | repository-relative FastAPI root |  |
+| `--source-root <DIR>` | repository-relative app directory |  |
 | `--check-path <PATH>` | application GET path to verify |  |
 | `--resume <OPERATION_ID>` | operation ID from the review |  |
 | `--yes` | submit the reviewed preview, production stage, or activation |  |
@@ -9084,6 +9084,240 @@ Check restored files against local checkpoints or a receipt
 | `--receipt <PATH>` | verify against an exported restore receipt |  |
 | `--directory <PATH>` | verify a copied restore directory with --receipt |  |
 
+### bucket backup
+
+Copy and verify a saved pull plan in a separate S3 bucket
+
+#### bucket backup drill
+
+Restore the latest offsite backup into temporary storage and record the result
+
+`gregale bucket backup drill <run>`
+
+##### bucket backup drill run
+
+Restore the latest offsite backup into temporary storage and record the result
+
+`gregale bucket backup drill run <policy> --endpoint <URL> --region <REGION> --destination <BUCKET> [--max-bytes <N>] [--scratch <DIRECTORY>] [--timeout <DURATION>] [--out <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--max-bytes <N>` | maximum total payload bytes to restore (default 1 GiB) |  |
+| `--scratch <DIRECTORY>` | directory for temporary drill files (default system temp directory) |  |
+| `--timeout <DURATION>` | deadline for reading and restoring the backup (default 15m) |  |
+| `--out <PATH>` | save a successful restore drill receipt to a new private file |  |
+
+#### bucket backup recovery
+
+apply · plan
+
+`gregale bucket backup recovery <apply|plan>`
+
+##### bucket backup recovery apply
+
+Recover reviewed objects into a replacement bucket with create-only writes
+
+`gregale bucket backup recovery apply <plan.json> --confirm --plan-sha256 <SHA256> --state <DIRECTORY> [--resume] [--scratch <DIRECTORY>] [--max-staging-bytes <N>] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed recovery plan | required |
+| `--plan-sha256 <SHA256>` | SHA-256 of the reviewed plan file | required |
+| `--state <DIRECTORY>` | private recovery checkpoint directory | required |
+| `--resume` | continue using the original recovery checkpoint directory |  |
+| `--scratch <DIRECTORY>` | directory for staging one verified object at a time |  |
+| `--max-staging-bytes <N>` | maximum bytes to stage for one object (default 8 GiB) |  |
+| `--timeout <DURATION>` | deadline per object (default 30m) |  |
+
+##### bucket backup recovery plan
+
+Review recovery from a verified backup into a replacement bucket
+
+`gregale bucket backup recovery plan <backup-id> --manifest-sha256 <SHA256> [--manifest-version-id <VERSION>] --endpoint <URL> --region <REGION> --destination <BUCKET> --target-app <APP> --target-bucket <BUCKET_ID> --out <PATH> [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--manifest-sha256 <SHA256>` | SHA-256 from the offsite backup receipt | required |
+| `--manifest-version-id <VERSION>` | exact destination version from the backup receipt |  |
+| `--endpoint <URL>` | offsite backup S3 HTTPS endpoint | required |
+| `--region <REGION>` | offsite backup signing region | required |
+| `--destination <BUCKET>` | offsite backup bucket | required |
+| `--target-app <APP>` | app that owns the replacement bucket | required |
+| `--target-bucket <BUCKET_ID>` | replacement Gregale bucket UUID | required |
+| `--out <PATH>` | save a new private recovery plan | required |
+| `--timeout <DURATION>` | deadline for inspecting the manifest and replacement bucket (default 5m) |  |
+
+#### bucket backup retention
+
+apply · plan · review
+
+`gregale bucket backup retention <apply|plan|review>`
+
+##### bucket backup retention apply
+
+Apply a reviewed backup cleanup plan
+
+`gregale bucket backup retention apply <plan.json> --confirm --plan-sha256 <SHA256> [--confirm-legacy-writers-stopped] [--timeout <DURATION>] [--state <DIRECTORY>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed cleanup plan | required |
+| `--plan-sha256 <SHA256>` | SHA-256 of the reviewed plan file | required |
+| `--confirm-legacy-writers-stopped` | confirm older backup writers have drained before migrating an existing policy |  |
+| `--timeout <DURATION>` | deadline for cleanup (default 15m) |  |
+| `--state <DIRECTORY>` | private directory for reusing verified manifest pages on retry |  |
+
+##### bucket backup retention plan
+
+Save a reviewed cleanup plan for one older backup
+
+`gregale bucket backup retention plan <policy> --backup-id <UUID> --keep-last <N> [--keep-days <DAYS>] [--versioned] --endpoint <URL> --region <REGION> --destination <BUCKET> --out <PATH> [--timeout <DURATION>] [--state <DIRECTORY>] [--batch-runs <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--backup-id <UUID>` | older backup to inspect | required |
+| `--keep-last <N>` | number of newest verified backups to keep | required |
+| `--keep-days <DAYS>` | also keep backups captured within this many days |  |
+| `--versioned` | save a review plan with exact S3 versions |  |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--out <PATH>` | save a new private cleanup plan | required |
+| `--timeout <DURATION>` | deadline for the complete inventory (default 5m) |  |
+| `--state <DIRECTORY>` | private directory for resuming a guarded policy scan |  |
+| `--batch-runs <N>` | maximum new runs to inspect before saving progress (requires --state) |  |
+
+##### bucket backup retention review
+
+Inspect older backups and shared payloads without deleting
+
+`gregale bucket backup retention review <policy> --keep-last <N> [--keep-days <DAYS>] [--versioned] --endpoint <URL> --region <REGION> --destination <BUCKET> [--timeout <DURATION>] [--state <DIRECTORY>] [--batch-runs <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--keep-last <N>` | number of newest verified backups to keep | required |
+| `--keep-days <DAYS>` | also keep backups captured within this many days |  |
+| `--versioned` | inspect exact payload versions in a versioned backup bucket |  |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--timeout <DURATION>` | deadline for the complete inventory (default 5m) |  |
+| `--state <DIRECTORY>` | private directory for resuming a guarded policy scan |  |
+| `--batch-runs <N>` | maximum new runs to inspect before saving progress (requires --state) |  |
+
+#### bucket backup guard
+
+Recover a backup policy guard after its owner stops
+
+`gregale bucket backup guard <clear>`
+
+##### bucket backup guard clear
+
+Recover a backup policy guard after its owner stops
+
+`gregale bucket backup guard clear <policy> --owner <UUID> --confirm-stopped --endpoint <URL> --region <REGION> --destination <BUCKET>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--owner <UUID>` | observed guard owner UUID | required |
+| `--confirm-stopped` | confirm the guard owner and its requests have stopped | required |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+
+#### bucket backup create
+
+Create or resume a verified offsite backup
+
+`gregale bucket backup create <plan.json> --endpoint <URL> --region <REGION> --destination <BUCKET> --state <DIRECTORY> [--resume] [--versioned] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--state <DIRECTORY>` | private backup checkpoint directory | required |
+| `--resume` | resume with the original plan and state directory |  |
+| `--versioned` | pin exact versions in a versioned backup destination |  |
+| `--timeout <DURATION>` | timeout per object (default 30m) |  |
+
+#### bucket backup restore
+
+Restore verified objects using only the backup bucket
+
+`gregale bucket backup restore <backup-id> <directory> --endpoint <URL> --region <REGION> --destination <BUCKET> --manifest-sha256 <SHA256> [--manifest-version-id <VERSION>] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--manifest-sha256 <SHA256>` | manifest SHA-256 from backup create | required |
+| `--manifest-version-id <VERSION>` | exact destination version from the backup receipt |  |
+| `--timeout <DURATION>` | timeout per object (default 30m) |  |
+
+#### bucket backup run
+
+Back up a prefix with a durable run checkpoint
+
+`gregale bucket backup run <policy> <app> <bucket-id> --prefix <PREFIX> --endpoint <URL> --region <REGION> --destination <BUCKET> [--run-id <UUID>] [--incremental] [--versioned] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--prefix <PREFIX>` | nonempty source key prefix | required |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--run-id <UUID>` | stable run UUID (defaults to GREGALE_RUN_ID) |  |
+| `--incremental` | reuse verified payloads from the previous backup |  |
+| `--versioned` | pin exact versions in a versioned backup destination |  |
+| `--timeout <DURATION>` | timeout per object (default 30m) |  |
+
+#### bucket backup status
+
+Check whether a policy has a fresh verified backup
+
+`gregale bucket backup status <policy> --max-age <DURATION> [--verification-receipt <PATH>] --endpoint <URL> --region <REGION> --destination <BUCKET>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--max-age <DURATION>` | maximum age of the last verified source snapshot | required |
+| `--verification-receipt <PATH>` | show a saved full verification receipt |  |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+
+#### bucket backup verify
+
+Read and verify every payload in the latest offsite backup
+
+`gregale bucket backup verify <policy> --endpoint <URL> --region <REGION> --destination <BUCKET> [--timeout <DURATION>] [--out <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+| `--timeout <DURATION>` | deadline for verifying the entire snapshot (default 15m) |  |
+| `--out <PATH>` | save a successful verification receipt to a new private file |  |
+
+#### bucket backup abandon
+
+Permanently stop an unfinished scheduled backup run
+
+`gregale bucket backup abandon <policy> --run-id <UUID> --confirm --endpoint <URL> --region <REGION> --destination <BUCKET>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--run-id <UUID>` | run UUID of the unfinished backup | required |
+| `--confirm` | confirm the run can no longer resume | required |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+
 ### bucket copy-source
 
 Manage copy-only owned source grants
@@ -9195,6 +9429,40 @@ Download an object to a file after a complete transfer
 | `--resume` | save and resume a parallel download after interruption |  |
 | `--force` | replace destination after a complete transfer |  |
 | `--timeout <DURATION>` | transfer deadline (default 30m) |  |
+
+### bucket copy
+
+Plan and resume a verified copy between Gregale buckets
+
+#### bucket copy plan
+
+Review source objects and destination conflicts across placements
+
+`gregale bucket copy plan <source-app> <source-bucket-id> --prefix <PREFIX> --target-app <APP> --target-bucket <BUCKET_ID> --out <PATH> [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--prefix <PREFIX>` | nonempty source key prefix | required |
+| `--target-app <APP>` | destination app | required |
+| `--target-bucket <BUCKET_ID>` | destination bucket UUID | required |
+| `--out <PATH>` | save a new private copy plan | required |
+| `--timeout <DURATION>` | deadline for reading and hashing the source prefix (default 30m) |  |
+
+#### bucket copy apply
+
+Copy reviewed objects with create-only writes
+
+`gregale bucket copy apply <plan.json> --confirm --plan-sha256 <SHA256> --state <DIRECTORY> [--scratch <DIRECTORY>] [--max-staging-bytes <N>] [--timeout <DURATION>] [--resume]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--confirm` | apply the reviewed plan | required |
+| `--plan-sha256 <SHA256>` | SHA-256 of the reviewed plan file | required |
+| `--state <DIRECTORY>` | private copy checkpoint directory | required |
+| `--scratch <DIRECTORY>` | directory for staging one verified object at a time |  |
+| `--max-staging-bytes <N>` | maximum bytes to stage for one object (default 8 GiB) |  |
+| `--timeout <DURATION>` | deadline per object (default 30m) |  |
+| `--resume` | continue using the original checkpoint directory |  |
 
 ### bucket writes
 
@@ -14059,7 +14327,7 @@ Create a receiver; omitted signing secret is generated and shown once
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | HTTPS receiver URL | required |
-| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
+| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
 | `--from-stdin` | read the signing secret from stdin; mutually exclusive with --secret |  |
 | `--retry-policy <POLICY>` | delivery retry policy | one of `default` · `aggressive` · `none` |
@@ -14072,7 +14340,7 @@ gregale webhook account add --target-url https://ops.example.com/hooks --event d
 gregale webhook account add --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended
 ```
 
-Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished); a filter names up to 24.
+Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished, sandbox.pipeline.finished, sandbox.pipeline.superseded, sandbox.stage.retry_scheduled, sandbox.pipeline.budget_exceeded). A filter names up to 24.
 
 #### webhook account get
 
@@ -14089,7 +14357,7 @@ Update a receiver
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | replacement HTTPS receiver URL |  |
-| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
+| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` · `sandbox.pipeline.finished` · `sandbox.pipeline.superseded` · `sandbox.stage.retry_scheduled` · `sandbox.pipeline.budget_exceeded` |
 | `--enable` | enable the receiver; mutually exclusive with --disable |  |
 | `--disable` | disable the receiver; mutually exclusive with --enable |  |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |

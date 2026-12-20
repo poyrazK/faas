@@ -18944,8 +18944,11 @@ type RunSandboxBooted struct {
 	// brokered credentials, because its VM is registered with the agent
 	// egress gateway (ADR-20261210094342 §3).
 	CredentialsUpdate bool `protobuf:"varint,14,opt,name=credentials_update,json=credentialsUpdate,proto3" json:"credentials_update,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// ipv6: the session's VM has IPv6 egress, its namespace and its guest
+	// both (ADR-20261213134629 §7, §8). An older vmmd leaves it unset.
+	Ipv6          bool `protobuf:"varint,15,opt,name=ipv6,proto3" json:"ipv6,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunSandboxBooted) Reset() {
@@ -19037,6 +19040,13 @@ func (x *RunSandboxBooted) GetNetworkUpdate() bool {
 func (x *RunSandboxBooted) GetCredentialsUpdate() bool {
 	if x != nil {
 		return x.CredentialsUpdate
+	}
+	return false
+}
+
+func (x *RunSandboxBooted) GetIpv6() bool {
+	if x != nil {
+		return x.Ipv6
 	}
 	return false
 }
@@ -29903,7 +29913,7 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x18\n" +
 	"\arefused\x18\x02 \x01(\tR\arefused\x12\x1c\n" +
 	"\n" +
-	"at_unix_ms\x18\x03 \x01(\x03R\batUnixMs\"\xe9\x02\n" +
+	"at_unix_ms\x18\x03 \x01(\x03R\batUnixMs\"\xfd\x02\n" +
 	"\x10RunSandboxBooted\x127\n" +
 	"\x06method\x18\x01 \x01(\x0e2\x1f.onebox.faas.vmmd.v1.WakeMethodR\x06method\x12\x17\n" +
 	"\aboot_ms\x18\x02 \x01(\x03R\x06bootMs\x12\x18\n" +
@@ -29915,7 +29925,8 @@ const file_onebox_faas_vmmd_v1_vmmd_proto_rawDesc = "" +
 	"\fegress_proxy\x18\x06 \x01(\bR\vegressProxy\x12+\n" +
 	"\x11credential_broker\x18\f \x01(\bR\x10credentialBroker\x12%\n" +
 	"\x0enetwork_update\x18\r \x01(\bR\rnetworkUpdate\x12-\n" +
-	"\x12credentials_update\x18\x0e \x01(\bR\x11credentialsUpdate\"r\n" +
+	"\x12credentials_update\x18\x0e \x01(\bR\x11credentialsUpdate\x12\x12\n" +
+	"\x04ipv6\x18\x0f \x01(\bR\x04ipv6\"r\n" +
 	"\x12RunSandboxActivity\x12&\n" +
 	"\x0fcalls_in_flight\x18\x01 \x01(\x05R\rcallsInFlight\x124\n" +
 	"\x17last_call_ended_unix_ms\x18\x02 \x01(\x03R\x13lastCallEndedUnixMs\"\x12\n" +

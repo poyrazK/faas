@@ -29,6 +29,7 @@ export type { ActiveProductionRollout } from './models/ActiveProductionRollout.j
 export type { ActivityActorResponse } from './models/ActivityActorResponse.js';
 export type { ActivityResourceResponse } from './models/ActivityResourceResponse.js';
 export type { AddOrgOwnerRequest } from './models/AddOrgOwnerRequest.js';
+export type { AddProjectAppRequest } from './models/AddProjectAppRequest.js';
 export type { AdvanceCanaryRequest } from './models/AdvanceCanaryRequest.js';
 export type { AdvanceStoredWorkflowLiveSuiteRequest } from './models/AdvanceStoredWorkflowLiveSuiteRequest.js';
 export type { AfterRestoreHook } from './models/AfterRestoreHook.js';
@@ -427,6 +428,7 @@ export type { DataAPIMCPAgentScope } from './models/DataAPIMCPAgentScope.js';
 export type { DataAPIMCPAgentScopeRequest } from './models/DataAPIMCPAgentScopeRequest.js';
 export type { DataAPIMCPAgentsModeRequest } from './models/DataAPIMCPAgentsModeRequest.js';
 export type { DataAPIMCPAgentsResponse } from './models/DataAPIMCPAgentsResponse.js';
+export type { DataAPIMCPEnvironment } from './models/DataAPIMCPEnvironment.js';
 export type { DataAPIMCPRequest } from './models/DataAPIMCPRequest.js';
 export type { DataAPIMCPResponse } from './models/DataAPIMCPResponse.js';
 export type { DataAPIMCPSettingsRequest } from './models/DataAPIMCPSettingsRequest.js';
@@ -743,6 +745,7 @@ export type { FirstGitProductionActivation } from './models/FirstGitProductionAc
 export type { FirstGitProductionStage } from './models/FirstGitProductionStage.js';
 export type { FirstGitProductionTracking } from './models/FirstGitProductionTracking.js';
 export type { FirstGitTrackingRequest } from './models/FirstGitTrackingRequest.js';
+export type { FirstGitWorkloadCandidate } from './models/FirstGitWorkloadCandidate.js';
 export type { GdprAuditExportResponse } from './models/GdprAuditExportResponse.js';
 export type { GitHubAccountConnection } from './models/GitHubAccountConnection.js';
 export type { GitHubAccountConnections } from './models/GitHubAccountConnections.js';
@@ -1070,6 +1073,7 @@ export type { ObjectDownloadPlanRequest } from './models/ObjectDownloadPlanReque
 export type { ObjectDownloadResumeRange } from './models/ObjectDownloadResumeRange.js';
 export type { ObjectDownloadSignedPart } from './models/ObjectDownloadSignedPart.js';
 export type { ObjectEncryption } from './models/ObjectEncryption.js';
+export type { ObjectHTTPMetadata } from './models/ObjectHTTPMetadata.js';
 export type { ObjectMultipartCompletedPart } from './models/ObjectMultipartCompletedPart.js';
 export type { ObjectMultipartDownloadChecksum } from './models/ObjectMultipartDownloadChecksum.js';
 export type { ObjectMultipartDownloadPart } from './models/ObjectMultipartDownloadPart.js';
@@ -2033,6 +2037,7 @@ export type { RuntimePolicyStatusResponse } from './models/RuntimePolicyStatusRe
 export type { RuntimeReleaseResponse } from './models/RuntimeReleaseResponse.js';
 export type { RuntimeUpgradePreviewResponse } from './models/RuntimeUpgradePreviewResponse.js';
 export type { SandboxComparisonID } from './models/SandboxComparisonID.js';
+export type { SandboxJobRevisionSummary } from './models/SandboxJobRevisionSummary.js';
 export type { SandboxScenarioExpectedRevision } from './models/SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './models/SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './models/SandboxSourceDeploymentID.js';

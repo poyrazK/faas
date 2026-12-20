@@ -5428,6 +5428,31 @@ type DataApiMcpAgentScope struct {
 	UpdatedAt    pgtype.Timestamptz
 }
 
+// ADR-590 am. 2026-12-18: per-agent limits on a stage environment's Data API MCP data tools.
+type DataApiMcpEnvironmentAgentScope struct {
+	AppID         pgtype.UUID
+	EnvironmentID pgtype.UUID
+	ConnectionID  pgtype.UUID
+	Name          string
+	Relations     []string
+	Functions     []string
+	Subject       string
+	ReadOnly      bool
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+// ADR-590 am. 2026-12-18: sealed Data API server key (slot m) apid uses for MCP data tools on a stage environment's copy of the app.
+type DataApiMcpEnvironmentKey struct {
+	AppID            pgtype.UUID
+	EnvironmentID    pgtype.UUID
+	SealedKey        []byte
+	Subject          string
+	ReadOnly         bool
+	AgentsOnlyListed bool
+	UpdatedAt        pgtype.Timestamptz
+}
+
 // ADR-20261129150000 sealed Data API server key (slot m) apid uses for MCP data tools.
 type DataApiMcpKey struct {
 	AppID            pgtype.UUID
@@ -13478,30 +13503,31 @@ type ObjectBucketWriteFence struct {
 }
 
 type ObjectDeletion struct {
-	ID                      pgtype.UUID
-	BucketID                pgtype.UUID
-	ObjectKey               string
-	Selector                string
-	State                   string
-	ProviderStatus          string
-	Baseline                []byte
-	ProviderVersionID       string
-	VersionID               string
-	DeleteMarker            bool
-	ReservedBytes           int64
-	LeaseToken              string
-	LeaseUntil              pgtype.Timestamptz
-	RetryAt                 pgtype.Timestamptz
-	LastErrorCode           string
-	CreatedAt               pgtype.Timestamptz
-	UpdatedAt               pgtype.Timestamptz
-	LifecycleScanID         pgtype.UUID
-	LifecycleBinding        []byte
-	TargetProviderVersionID string
-	RecoveryClaimed         bool
-	ProtectionRequired      bool
-	ProtectionVerified      bool
-	DeletionVerified        bool
+	ID                       pgtype.UUID
+	BucketID                 pgtype.UUID
+	ObjectKey                string
+	Selector                 string
+	State                    string
+	ProviderStatus           string
+	Baseline                 []byte
+	ProviderVersionID        string
+	VersionID                string
+	DeleteMarker             bool
+	ReservedBytes            int64
+	LeaseToken               string
+	LeaseUntil               pgtype.Timestamptz
+	RetryAt                  pgtype.Timestamptz
+	LastErrorCode            string
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+	LifecycleScanID          pgtype.UUID
+	LifecycleBinding         []byte
+	TargetProviderVersionID  string
+	RecoveryClaimed          bool
+	ProtectionRequired       bool
+	ProtectionVerified       bool
+	DeletionVerified         bool
+	ExpectedCurrentVersionID string
 }
 
 type ObjectDeriveRule struct {
@@ -13625,6 +13651,308 @@ type ObjectNodeSettlementOutbox struct {
 	LeaseUntil         pgtype.Timestamptz
 	Attempts           int32
 	LastError          string
+}
+
+type ObjectReplicationAudit struct {
+	ID           pgtype.UUID
+	PolicyID     pgtype.UUID
+	StartedAt    pgtype.Timestamptz
+	CompletedAt  pgtype.Timestamptz
+	CursorKey    string
+	EndKey       string
+	Pages        int64
+	KeysReviewed int64
+	Matched      int64
+	Missing      int64
+	HeadChanged  int64
+	Unverified   int64
+	Deferred     int64
+}
+
+type ObjectReplicationAuditFinding struct {
+	AuditID              pgtype.UUID
+	ObjectKey            string
+	Code                 string
+	ExpectedVersionID    pgtype.UUID
+	ExpectedDeleteMarker bool
+	ObservedVersionID    string
+	ObservedDeleteMarker bool
+}
+
+type ObjectReplicationAuditSchedule struct {
+	PolicyID        pgtype.UUID
+	IntervalSeconds int32
+	ConfiguredAt    pgtype.Timestamptz
+	LeaseToken      pgtype.UUID
+	LeaseUntil      pgtype.Timestamptz
+}
+
+type ObjectReplicationAutoRepairSchedule struct {
+	PolicyID          pgtype.UUID
+	Enabled           bool
+	BatchLimit        int32
+	BatchBytes        int64
+	HourlyLimit       int32
+	RecentAdmissions  []pgtype.Timestamptz
+	ScrubID           pgtype.UUID
+	Cursor            string
+	Outcomes          []byte
+	ReservedReadBytes int64
+	NextReadBytes     int64
+	NextBatchAt       pgtype.Timestamptz
+	NextAdmissionAt   pgtype.Timestamptz
+	CompletedAt       pgtype.Timestamptz
+	LastBatchFailed   bool
+	LeaseToken        pgtype.UUID
+	LeaseUntil        pgtype.Timestamptz
+}
+
+type ObjectReplicationBackfill struct {
+	PolicyID                    pgtype.UUID
+	KeyMarker                   string
+	VersionMarker               string
+	Pages                       int64
+	VersionsScanned             int64
+	CurrentNullSkipped          int64
+	CurrentDeleteMarkersSkipped int64
+	CompletedAt                 pgtype.Timestamptz
+}
+
+type ObjectReplicationBackfillBoundary struct {
+	PolicyID      pgtype.UUID
+	KeyMarker     string
+	VersionMarker string
+}
+
+type ObjectReplicationBackfillItem struct {
+	PolicyID        pgtype.UUID
+	SourceVersionID pgtype.UUID
+}
+
+type ObjectReplicationBucketRole struct {
+	BucketID pgtype.UUID
+	PolicyID pgtype.UUID
+}
+
+type ObjectReplicationHead struct {
+	PolicyID        pgtype.UUID
+	ObjectKey       string
+	SourceVersionID pgtype.UUID
+	TargetVersionID pgtype.UUID
+	TargetEtag      pgtype.Text
+}
+
+type ObjectReplicationIntegrityFinding struct {
+	PolicyID             pgtype.UUID
+	ObjectKey            string
+	TargetVersionID      pgtype.UUID
+	FirstDetectedAt      interface{}
+	LastDetectedAt       interface{}
+	State                string
+	RepairID             pgtype.UUID
+	ReplacementVersionID pgtype.UUID
+	RepairedAt           pgtype.Timestamptz
+}
+
+type ObjectReplicationMultipartGuard struct {
+	UploadID                pgtype.UUID
+	VerifiedLeaseToken      string
+	ExpectedNativeVersionID pgtype.Text
+}
+
+type ObjectReplicationObservation struct {
+	PolicyID         pgtype.UUID
+	Operation        string
+	VerifiedCount    int64
+	VerifiedSeconds  float64
+	LatencyBuckets   []int64
+	RecoveryAttempts int64
+	LastVerifiedAt   pgtype.Timestamptz
+	LastProgressAt   pgtype.Timestamptz
+}
+
+type ObjectReplicationPolicy struct {
+	ID                     pgtype.UUID
+	AccountID              pgtype.UUID
+	AppID                  pgtype.UUID
+	SourceBucketID         pgtype.UUID
+	TargetBucketID         pgtype.UUID
+	SourceFingerprint      string
+	TargetFingerprint      string
+	ApiBase                string
+	Prefix                 string
+	Enabled                bool
+	LeaseToken             pgtype.UUID
+	LeaseUntil             pgtype.Timestamptz
+	ReplicateDeleteMarkers bool
+}
+
+type ObjectReplicationRepair struct {
+	ID                             pgtype.UUID
+	PolicyID                       pgtype.UUID
+	AuditID                        pgtype.UUID
+	ObjectKey                      string
+	SourceVersionID                pgtype.UUID
+	SourceEtag                     string
+	SizeBytes                      int64
+	MissingTargetVersionID         pgtype.UUID
+	State                          string
+	EnqueuedAt                     pgtype.Timestamptz
+	AvailableAt                    pgtype.Timestamptz
+	FinishedAt                     pgtype.Timestamptz
+	Attempts                       int32
+	ConfirmedFailures              int32
+	RetryStreak                    int32
+	ErrorCode                      string
+	UploadID                       pgtype.UUID
+	PayloadProof                   []byte
+	TargetVersionID                pgtype.UUID
+	MultipartCheckpoint            []byte
+	MultipartAvailableAt           pgtype.Timestamptz
+	MultipartSizeBytes             pgtype.Int8
+	ScrubID                        pgtype.UUID
+	CorruptionSha256               pgtype.Text
+	CorruptionTargetEtag           pgtype.Text
+	CorruptionAvailableAt          pgtype.Timestamptz
+	MultipartCorruptionAvailableAt pgtype.Timestamptz
+	MultipartCorruptionSizeBytes   pgtype.Int8
+	MultipartCorruptionCheckpoint  []byte
+	Automatic                      bool
+}
+
+type ObjectReplicationRepairObservation struct {
+	PolicyID        pgtype.UUID
+	Operation       string
+	VerifiedCount   int64
+	VerifiedSeconds float64
+	LatencyBuckets  []int64
+}
+
+type ObjectReplicationRepairPreviewSchedule struct {
+	PolicyID          pgtype.UUID
+	Enabled           bool
+	BatchLimit        int32
+	BatchBytes        int64
+	ScrubID           pgtype.UUID
+	Cursor            string
+	Outcomes          []byte
+	ReservedReadBytes int64
+	NextReadBytes     int64
+	NextBatchAt       pgtype.Timestamptz
+	CompletedAt       pgtype.Timestamptz
+	LastBatchFailed   bool
+	LeaseToken        pgtype.UUID
+	LeaseUntil        pgtype.Timestamptz
+}
+
+type ObjectReplicationScrub struct {
+	ID            pgtype.UUID
+	PolicyID      pgtype.UUID
+	StartedAt     pgtype.Timestamptz
+	CompletedAt   pgtype.Timestamptz
+	CursorKey     string
+	EndKey        string
+	LeaseToken    pgtype.UUID
+	LeaseUntil    pgtype.Timestamptz
+	BytesRead     int64
+	Verified      int64
+	Mismatches    int64
+	Unverified    int64
+	Deferred      int64
+	Unproven      int64
+	NextReadBytes int64
+}
+
+type ObjectReplicationScrubFinding struct {
+	ScrubID         pgtype.UUID
+	ObjectKey       string
+	TargetVersionID pgtype.UUID
+	Code            string
+	ObservedAt      pgtype.Timestamptz
+}
+
+type ObjectReplicationScrubSchedule struct {
+	PolicyID        pgtype.UUID
+	IntervalSeconds int32
+	BatchBytes      int64
+	ConfiguredAt    pgtype.Timestamptz
+	NextBatchAt     pgtype.Timestamptz
+}
+
+type ObjectReplicationSourceAudit struct {
+	ID              pgtype.UUID
+	PolicyID        pgtype.UUID
+	StartedAt       pgtype.Timestamptz
+	CompletedAt     pgtype.Timestamptz
+	KeyMarker       string
+	VersionMarker   string
+	LastReviewedKey string
+	Pages           int64
+	VersionsScanned int64
+	CurrentSkipped  int64
+	Replicated      int64
+	Queued          int64
+	Blocked         int64
+	Gaps            int64
+	Deferred        int64
+	Unverified      int64
+	Continued       bool
+	StartAfterKey   pgtype.Text
+	Interrupted     bool
+	OpenGaps        pgtype.Int8
+	AlertGaps       pgtype.Int8
+}
+
+type ObjectReplicationSourceAuditBoundary struct {
+	AuditID       pgtype.UUID
+	KeyMarker     string
+	VersionMarker string
+}
+
+type ObjectReplicationSourceAuditFinding struct {
+	AuditID         pgtype.UUID
+	ObjectKey       string
+	SourceVersionID pgtype.UUID
+	Code            string
+}
+
+type ObjectReplicationSourceAuditSchedule struct {
+	PolicyID        pgtype.UUID
+	IntervalSeconds int32
+	ConfiguredAt    pgtype.Timestamptz
+	LeaseToken      pgtype.UUID
+	LeaseUntil      pgtype.Timestamptz
+}
+
+type ObjectReplicationSourceOpenGap struct {
+	PolicyID        pgtype.UUID
+	ObjectKey       string
+	AuditID         pgtype.UUID
+	SourceVersionID pgtype.UUID
+	AuditStartedAt  pgtype.Timestamptz
+}
+
+type ObjectReplicationWork struct {
+	ID                  int64
+	PolicyID            pgtype.UUID
+	EventID             string
+	ObjectKey           string
+	SourceVersionID     pgtype.UUID
+	SourceEtag          pgtype.Text
+	SizeBytes           int64
+	State               string
+	EnqueuedAt          pgtype.Timestamptz
+	AvailableAt         pgtype.Timestamptz
+	FinishedAt          pgtype.Timestamptz
+	Attempts            int32
+	ErrorCode           string
+	UploadID            pgtype.UUID
+	PayloadProof        []byte
+	TargetVersionID     pgtype.UUID
+	MultipartCheckpoint []byte
+	DeleteReceiptID     pgtype.UUID
+	ConfirmedFailures   int32
+	RetryStreak         int32
 }
 
 type ObjectS3CopySourceEpoch struct {
@@ -17411,6 +17739,14 @@ type ProjectEnvironmentClonePostgresWriteFence struct {
 	UpdatedAt                pgtype.Timestamptz
 }
 
+// ADR-590 am. 2026-12-18: digest of the intended difference between a clone's captured values and its stage values, per app.
+type ProjectEnvironmentCloneValueTransform struct {
+	OperationID pgtype.UUID
+	AppID       pgtype.UUID
+	DiffSha256  string
+	CreatedAt   pgtype.Timestamptz
+}
+
 type ProjectEnvironmentCloneWakeDispatch struct {
 	InstanceID    pgtype.UUID
 	AppID         pgtype.UUID
@@ -20302,6 +20638,12 @@ type SandboxBrowserRecordingSegment struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type SandboxCachePolicy struct {
+	AccountID   pgtype.UUID
+	Policy      []byte
+	NextCheckAt pgtype.Timestamptz
+}
+
 // ADR-20261209094558 §1: a running session captured (memory and disk) for many sessions to start from, until deleted.
 type SandboxCheckpoint struct {
 	ID              pgtype.UUID
@@ -20400,6 +20742,12 @@ type SandboxDesktopRunStep struct {
 	ActedAt      pgtype.Timestamptz
 }
 
+type SandboxDispatchTurn struct {
+	AccountID pgtype.UUID
+	StageAt   pgtype.Timestamptz
+	SessionAt pgtype.Timestamptz
+}
+
 // ADR-20261117091026 account default web-mode domain policy, written by apid.
 type SandboxEgressPolicy struct {
 	AccountID  pgtype.UUID
@@ -20465,12 +20813,64 @@ type SandboxJob struct {
 	ExpiresAt       pgtype.Timestamptz
 }
 
+type SandboxJobCacheEntry struct {
+	AccountID    pgtype.UUID
+	CacheKey     string
+	SnapshotID   pgtype.UUID
+	LastUsedAt   pgtype.Timestamptz
+	RestoreUntil pgtype.Timestamptz
+}
+
+type SandboxJobDefinition struct {
+	AccountID         pgtype.UUID
+	Name              string
+	Revision          int32
+	Spec              []byte
+	CreatedAt         pgtype.Timestamptz
+	ProtectionVersion pgtype.UUID
+}
+
+type SandboxJobDefinitionDraft struct {
+	AccountID pgtype.UUID
+	Name      string
+	Revision  int32
+	Spec      []byte
+	CreatedAt pgtype.Timestamptz
+}
+
+type SandboxJobDefinitionProtection struct {
+	AccountID pgtype.UUID
+	Name      string
+	Version   pgtype.UUID
+	Policy    []byte
+}
+
+type SandboxJobDefinitionPublication struct {
+	AccountID   pgtype.UUID
+	Name        string
+	Revision    int32
+	Method      string
+	PublishedAt pgtype.Timestamptz
+	PublishedBy string
+	Protection  []byte
+	Gate        []byte
+}
+
 type SandboxJobSecret struct {
 	ID            pgtype.UUID
 	EnvironmentID pgtype.UUID
 	Key           string
 	Ciphertext    []byte
 	Version       int64
+}
+
+type SandboxJobWaiter struct {
+	JobID     pgtype.UUID
+	SandboxID pgtype.UUID
+	AccountID pgtype.UUID
+	GroupName string
+	Ticket    int64
+	Deadline  pgtype.Timestamptz
 }
 
 // ADR-20261209094558 §2: an account's sandbox volume apart from any session; one writer, many read-only versions.
@@ -20505,6 +20905,80 @@ type SandboxNamedVolumeVersion struct {
 	CreatedAt     pgtype.Timestamptz
 	StoredAt      pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+}
+
+type SandboxPipelineAppPolicy struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Policy    []byte
+}
+
+type SandboxPipelineAttempt struct {
+	RunID        pgtype.UUID
+	Generation   int32
+	StepName     string
+	JobID        pgtype.UUID
+	Usage        []byte
+	AdmittedOn   pgtype.Date
+	ReservedMbMs pgtype.Int8
+}
+
+type SandboxPipelineDailyUsage struct {
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	UsageDay     pgtype.Date
+	WorkflowName string
+	Runs         int64
+	ReservedMbMs int64
+	UsedMbMs     int64
+}
+
+type SandboxPipelineDispatch struct {
+	RunID            pgtype.UUID
+	BranchKey        string
+	EventOrder       int64
+	CancelInProgress bool
+	ReadyAt          pgtype.Timestamptz
+	SupersededBy     pgtype.UUID
+}
+
+type SandboxPipelinePlan struct {
+	RunID          pgtype.UUID
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	WorkflowName   string
+	Plan           []byte
+	CreatedAt      pgtype.Timestamptz
+	LastAdmittedOn pgtype.Date
+}
+
+type SandboxPipelineRetry struct {
+	EventName  string
+	Attempt    int32
+	RunID      pgtype.UUID
+	Generation int32
+	StepName   string
+	JobID      pgtype.UUID
+	Reason     string
+	RetryAt    pgtype.Timestamptz
+	Usage      []byte
+}
+
+type SandboxPipelineReuse struct {
+	EventName   string
+	ReceiptID   pgtype.UUID
+	RunID       pgtype.UUID
+	AccountID   pgtype.UUID
+	AppID       pgtype.UUID
+	StepName    string
+	Generation  int32
+	JobID       pgtype.UUID
+	Mode        string
+	Fingerprint string
+	TtlSeconds  int32
+	Decision    []byte
+	Delivered   bool
+	CreatedAt   pgtype.Timestamptz
 }
 
 // ADR-20261027090013 §11 exposed sandbox ports; apid inserts and deletes rows; gatewayd-internal caches them to route preview hosts.
@@ -20653,6 +21127,8 @@ type SandboxSession struct {
 	BrowserRequestRulesApplied  int64
 	// ADR-20261213183141 §2: the keyless CI run token that created the session; NULL otherwise. apid writes it at insert.
 	CreatedByRunTokenID pgtype.UUID
+	// ADR-20261213134629 whether the running VM has IPv6 egress, recorded by agentd at boot; holds only under network_live_lease.
+	NetworkIpv6 bool
 	// ADR-20261218142233 §5: this session from a checkpoint boots its captured disk without its memory.
 	CheckpointDiskOnly bool
 }
@@ -20937,6 +21413,22 @@ type SandboxVolumeBackup struct {
 	UploadedBytes int64
 	CreatedAt     pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+}
+
+type SandboxWorkflowStage struct {
+	EventName        string
+	RunID            pgtype.UUID
+	AccountID        pgtype.UUID
+	AppID            pgtype.UUID
+	StepName         string
+	Generation       int32
+	Definition       string
+	Revision         int32
+	PreviousJobID    pgtype.UUID
+	NextAt           pgtype.Timestamptz
+	CapacitySince    pgtype.Timestamptz
+	CapacityRechecks int32
+	CapacityReason   pgtype.Text
 }
 
 // ADR-20261027090013 step 7 persisted sandbox workspaces; agentd inserts, completes and deletes rows; apid reads them and sets delete_requested_at.

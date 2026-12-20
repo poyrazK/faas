@@ -2,6 +2,7 @@ package mcpmanagement
 
 import (
 	"context"
+	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -132,4 +133,23 @@ func (m *management) firstGitProductionTracking(ctx context.Context, args firstG
 	return m.client.FirstGitProductionTracking(ctx, api.FirstGitTrackingRequest{
 		OperationID: args.OperationID, ReviewToken: args.ReviewToken, CommitSHA: args.CommitSHA, DeploymentID: args.DeploymentID,
 	})
+}
+
+// firstGitWorkloadCandidates copies the app directories a first Git plan
+// refused to choose between, cleaned like every other diagnostic: they come
+// from repository content.
+func (m *management) firstGitWorkloadCandidates(err error) []api.FirstGitWorkloadCandidate {
+	var apiErr *api.APIError
+	if !errors.As(err, &apiErr) || len(apiErr.Problem.WorkloadCandidates) == 0 {
+		return nil
+	}
+	out := make([]api.FirstGitWorkloadCandidate, 0, len(apiErr.Problem.WorkloadCandidates))
+	for _, c := range apiErr.Problem.WorkloadCandidates {
+		out = append(out, api.FirstGitWorkloadCandidate{
+			SourceRoot:   safetext.Truncate(m.clean(c.SourceRoot), maxDiagnosticBytes),
+			Framework:    safetext.Truncate(m.clean(c.Framework), maxDiagnosticBytes),
+			StartCommand: safetext.Truncate(m.clean(c.StartCommand), maxDiagnosticBytes),
+		})
+	}
+	return out
 }

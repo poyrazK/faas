@@ -53,6 +53,7 @@ export type { ActiveProductionRollout } from './models/ActiveProductionRollout.j
 export type { ActivityActorResponse } from './models/ActivityActorResponse.js';
 export type { ActivityResourceResponse } from './models/ActivityResourceResponse.js';
 export type { AddOrgOwnerRequest } from './models/AddOrgOwnerRequest.js';
+export type { AddProjectAppRequest } from './models/AddProjectAppRequest.js';
 export type { AddTenantHostnameRequest } from './models/AddTenantHostnameRequest.js';
 export type { AddTrustedSignerRequest } from './models/AddTrustedSignerRequest.js';
 export type { AdminRefundResponse } from './models/AdminRefundResponse.js';
@@ -822,6 +823,7 @@ export type { DataAPIMCPAgentScope } from './models/DataAPIMCPAgentScope.js';
 export type { DataAPIMCPAgentScopeRequest } from './models/DataAPIMCPAgentScopeRequest.js';
 export type { DataAPIMCPAgentsModeRequest } from './models/DataAPIMCPAgentsModeRequest.js';
 export type { DataAPIMCPAgentsResponse } from './models/DataAPIMCPAgentsResponse.js';
+export type { DataAPIMCPEnvironment } from './models/DataAPIMCPEnvironment.js';
 export type { DataAPIMCPRequest } from './models/DataAPIMCPRequest.js';
 export type { DataAPIMCPResponse } from './models/DataAPIMCPResponse.js';
 export type { DataAPIMCPSettingsRequest } from './models/DataAPIMCPSettingsRequest.js';
@@ -1547,6 +1549,7 @@ export type { FirstGitProductionActivation } from './models/FirstGitProductionAc
 export type { FirstGitProductionStage } from './models/FirstGitProductionStage.js';
 export type { FirstGitProductionTracking } from './models/FirstGitProductionTracking.js';
 export type { FirstGitTrackingRequest } from './models/FirstGitTrackingRequest.js';
+export type { FirstGitWorkloadCandidate } from './models/FirstGitWorkloadCandidate.js';
 export type { FlagCondition } from './models/FlagCondition.js';
 export type { FlagDecision } from './models/FlagDecision.js';
 export type { FlagEdge } from './models/FlagEdge.js';
@@ -2299,6 +2302,7 @@ export type { ObjectDownloadResumeRange } from './models/ObjectDownloadResumeRan
 export type { ObjectDownloadSignedPart } from './models/ObjectDownloadSignedPart.js';
 export type { ObjectEncryption } from './models/ObjectEncryption.js';
 export type { ObjectEncryptionCapabilities } from './models/ObjectEncryptionCapabilities.js';
+export type { ObjectHTTPMetadata } from './models/ObjectHTTPMetadata.js';
 export type { ObjectLifecycleDeleteMarkerPreview } from './models/ObjectLifecycleDeleteMarkerPreview.js';
 export type { ObjectLifecycleDeletionEntry } from './models/ObjectLifecycleDeletionEntry.js';
 export type { ObjectLifecycleDeletionList } from './models/ObjectLifecycleDeletionList.js';
@@ -3518,6 +3522,7 @@ export type { ProjectEnvironmentBranchListResponse } from './models/ProjectEnvir
 export type { ProjectEnvironmentBranchResponse } from './models/ProjectEnvironmentBranchResponse.js';
 export type { ProjectEnvironmentBranchSummary } from './models/ProjectEnvironmentBranchSummary.js';
 export type { ProjectEnvironmentBranchWorkload } from './models/ProjectEnvironmentBranchWorkload.js';
+export type { ProjectEnvironmentCloneErrorDetail } from './models/ProjectEnvironmentCloneErrorDetail.js';
 export type { ProjectEnvironmentCloneOperationResponse } from './models/ProjectEnvironmentCloneOperationResponse.js';
 export type { ProjectEnvironmentCloneResourceResponse } from './models/ProjectEnvironmentCloneResourceResponse.js';
 export type { ProjectEnvironmentCloneResponse } from './models/ProjectEnvironmentCloneResponse.js';
@@ -4331,6 +4336,7 @@ export type { RuntimeUpgradePreviewResponse } from './models/RuntimeUpgradePrevi
 export type { SandboxApprovalCheckID } from './models/SandboxApprovalCheckID.js';
 export type { SandboxComparisonID } from './models/SandboxComparisonID.js';
 export type { SandboxHeldDeploymentID } from './models/SandboxHeldDeploymentID.js';
+export type { SandboxJobRevisionSummary } from './models/SandboxJobRevisionSummary.js';
 export type { SandboxScenarioExpectedRevision } from './models/SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './models/SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './models/SandboxSourceDeploymentID.js';

@@ -140,7 +140,7 @@ The previous release never writes the new columns, so it runs beside this one.
 
 ## As built (slice 1, branch `feat/sandbox-session-tools`)
 
-- **Migration** `20261219082529100_sandbox_tools` (expand). It waives `index-build` on `sandbox_checkpoints`, which holds no rows on production while checkpoints are dark.
+- **Migration** `20261220082533100_sandbox_tools` (expand). It waives `index-build` on `sandbox_checkpoints`, which holds no rows on production while checkpoints are dark.
 - **Store** (`pkg/state/agents/sandbox_tools.go`): `PublishSandboxTool` inserts the version and its source checkpoint (named `t-<version id>-s`, with `tool_version_id` set) in one transaction under the account's agent lock, so the version holds the session as it was at publish. Checkpoint reads, deletes and starts take a `tool_version_id`; the empty value selects the account's own.
 - **Pure rules** (`pkg/sandboxtool`): publish checks, the guest wrapper, and result parsing. A schema's `$ref` may name nothing outside the schema (no file or URL loads).
 - **Input** reaches the command through `exec_input` (stdin, then EOF), not a file write. The wrapper saves it to `input.json` and runs the command with it as stdin.

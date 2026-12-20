@@ -2151,6 +2151,8 @@ message AgentRunBooted {
   // credentials_update relays vmmd's RunSandboxBooted.credentials_update
   // (ADR-20261210094342 §3).
   bool credentials_update = 14;
+  // ipv6 relays vmmd's RunSandboxBooted.ipv6 (ADR-20261213134629 §7).
+  bool ipv6 = 15;
 }
 
 message AgentRunOutput {

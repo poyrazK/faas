@@ -1,0 +1,55 @@
+rule_files:
+  - ../../../deploy/ansible/roles/prometheus/files/faas.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: confirmed checksum mismatch alerts during a scheduled scrub
+    interval: 1m
+    input_series:
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="damage",job="s3-replication",instance="localhost:9416"}', values: '1+0x6'}
+      - {series: 'faas_s3_replication_scrub_schedule_enabled{policy_id="damage",job="s3-replication",instance="localhost:9416"}', values: '1+0x6'}
+      - {series: 'faas_s3_replication_scrub_active{policy_id="damage",job="s3-replication",instance="localhost:9416"}', values: '1+0x3 0+0x2'}
+      - {series: 'faas_s3_replication_scrub_confirmed_mismatches{policy_id="damage",job="s3-replication",instance="localhost:9416",source_backend="source",target_backend="target"}', values: '0 1+0x2 0+0x2'}
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="manual"}', values: '1+0x6'}
+      - {series: 'faas_s3_replication_scrub_schedule_enabled{policy_id="manual"}', values: '0+0x6'}
+      - {series: 'faas_s3_replication_scrub_confirmed_mismatches{policy_id="manual"}', values: '1+0x6'}
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="paused"}', values: '0+0x6'}
+      - {series: 'faas_s3_replication_scrub_schedule_enabled{policy_id="paused"}', values: '1+0x6'}
+      - {series: 'faas_s3_replication_scrub_confirmed_mismatches{policy_id="paused"}', values: '1+0x6'}
+    alert_rule_test:
+      - {eval_time: 2m, alertname: FaasS3ReplicationScrubMismatch, exp_alerts: []}
+      - eval_time: 3m
+        alertname: FaasS3ReplicationScrubMismatch
+        exp_alerts:
+          - exp_labels: {policy_id: damage, job: s3-replication, instance: 'localhost:9416', source_backend: source, target_backend: target, severity: warn, component: s3-bucket-replicator, family: s3_replication}
+            exp_annotations:
+              summary: "S3 replica checksum mismatch for policy damage"
+              description: "A recorded replica has an unresolved checksum mismatch. Inspect the affected key, exact version, and repair state in the integrity report."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#inspect-open-checksum-findings"
+      - {eval_time: 4m, alertname: FaasS3ReplicationScrubMismatch, exp_alerts: []}
+
+  - name: an unfinished scrub does not satisfy the freshness deadline
+    interval: 1m
+    input_series:
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="late"}', values: '1+0x21'}
+      - {series: 'faas_s3_replication_scrub_schedule_enabled{policy_id="late"}', values: '1+0x21'}
+      - {series: 'faas_s3_replication_scrub_active{policy_id="late"}', values: '1+0x18 0+0x2'}
+      - {series: 'faas_s3_replication_scrub_freshness_deadline_timestamp_seconds{policy_id="late"}', values: '120+0x18 3720+0x2'}
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="paused"}', values: '0+0x21'}
+      - {series: 'faas_s3_replication_scrub_schedule_enabled{policy_id="paused"}', values: '1+0x21'}
+      - {series: 'faas_s3_replication_scrub_freshness_deadline_timestamp_seconds{policy_id="paused"}', values: '120+0x21'}
+      - {series: 'faas_s3_replication_policy_enabled{policy_id="manual"}', values: '1+0x21'}
+      - {series: 'faas_s3_replication_scrub_schedule_enabled{policy_id="manual"}', values: '0+0x21'}
+      - {series: 'faas_s3_replication_scrub_freshness_deadline_timestamp_seconds{policy_id="manual"}', values: '0+0x21'}
+    alert_rule_test:
+      - {eval_time: 17m, alertname: FaasS3ReplicationScrubOverdue, exp_alerts: []}
+      - eval_time: 18m
+        alertname: FaasS3ReplicationScrubOverdue
+        exp_alerts:
+          - exp_labels: {policy_id: late, severity: warn, component: s3-bucket-replicator, family: s3_replication}
+            exp_annotations:
+              summary: "S3 replica checksum scrub is overdue for policy late"
+              description: "Check the scrub worker, active progress, and the byte budget required for the next replica."
+              runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#schedule-checksum-scrubs"
+      - {eval_time: 19m, alertname: FaasS3ReplicationScrubOverdue, exp_alerts: []}

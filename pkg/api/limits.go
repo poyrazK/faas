@@ -801,6 +801,11 @@ const MCPBrowserAuthorizationTTL = time.Hour
 // sandbox session never records as its creator (ADR-20261209153953 §1).
 const CLILoginKeyLabel = "cli-login"
 
+// SignInKeyLabel marks the key a password sign-in (`gregale signup`, the
+// JSON login) mints, which the CLI saves as its credential like the key
+// `gregale login` mints.
+const SignInKeyLabel = "signup"
+
 const (
 	MCPLoginKeyLabel  = "mcp-login"
 	MCPLoginKeyIdle   = 7 * 24 * time.Hour
@@ -4921,6 +4926,8 @@ const (
 	MaxObjectSignedURLTTL                            = 15 * time.Minute
 	MaxObjectURLCapabilitiesPerBucket                = 1024
 	MaxObjectURLRequestBytes                         = 32 << 10
+	MaxObjectControlRequestBytes                     = 16 << 10
+	MaxObjectMultipartMetadataRequestBytes           = 2 << 20
 	ObjectUploadRecoveryBatch                        = 10
 	ObjectUploadPreparationTimeout                   = time.Minute
 	ObjectUploadRecoveryRetry                        = 30 * time.Second
@@ -13798,6 +13805,60 @@ var (
 )
 
 const (
+	// Sandbox job steps share one session, command time budget and output cap.
+	SandboxJobStepsMax             = 16
+	SandboxJobPipelineStagesMax    = 16
+	SandboxJobPipelineClaimSeconds = 30
+	// Reservations are stored in signed MB-ms at millisecond precision.
+	SandboxPipelineDailyComputeMaxMBSeconds = (1<<63 - 1) / 1000
+	SandboxPipelineCapacityBaseSeconds      = 3
+	SandboxPipelineCapacityMaxSeconds       = 30
+	SandboxPipelineCapacitySampleSize       = 20
+	SandboxPipelineCapacityMinSamples       = 3
+	SandboxPipelineGrowthPercentMax         = 10000
+	SandboxPipelineDebounceMaxSeconds       = 300
+	SandboxPipelineInfrastructureRetriesMax = 2
+	SandboxPipelineRetryBaseSeconds         = 5
+	SandboxJobMemoryPressurePercent         = 95
+	SandboxJobDiagnosticLogBytes            = 4096
+	SandboxPipelineReuseDefaultTTL          = time.Hour
+	SandboxPipelineReuseMaxTTL              = 24 * time.Hour
+	SandboxJobRecommendationMinRuns         = 5
+	SandboxJobRecommendationMarginPercent   = 25
+	SandboxJobRecommendationTimeoutFloorSec = 10
+	SandboxJobStepNameMaxBytes              = 64
+	SandboxJobArtifactsMax                  = 4
+	SandboxJobStepRetriesMax                = 2
+	SandboxJobGroupMaxBytes                 = 128
+	SandboxJobQueueTimeoutDefaultSec        = 300
+	SandboxJobQueueTimeoutMaxSec            = 3600
+	SandboxJobAssertionsMax                 = 32
+	SandboxJobHistoryWindow                 = 20
+	// Bound the case inventory saved with each job and the public ranking.
+	SandboxJobJUnitCasesMax            = 512
+	SandboxJobQuarantineMax            = 16
+	SandboxJobQuarantineReasonMaxBytes = 256
+	SandboxJobJUnitSummaryMaxBytes     = 64 << 10
+	SandboxJobFlakyTestsMax            = 50
+	SandboxJobFailureGroupsMax         = 50
+	SandboxJobRegressionMinSamples     = 3
+	SandboxJobRegressionPercent        = 20
+	SandboxJobRegressionTimeFloorMS    = 1000
+	SandboxJobRegressionMemoryFloorMB  = 32
+	SandboxJobCachePathsMax            = 4
+	SandboxJobCacheKeyMaxBytes         = 256
+	SandboxJobCacheFileMaxBytes        = 2 << 20
+	SandboxJobCacheArchiveMaxBytes     = 128 << 20
+	SandboxJobCacheEntriesMax          = 32 // Per account, within the existing snapshot byte quota.
+	SandboxJobCacheOperationSec        = 30
+	SandboxJobGroupWaitSec             = 12
+	SandboxJobDefinitionNamesMax       = 128
+	SandboxJobDefinitionRevisionsMax   = 256
+	SandboxJobOutputFileMaxBytes       = 16 << 10
+	SandboxJobOutputFieldsMax          = 64
+	SandboxJobOutputNumberMaxBytes     = 1024
+	SandboxJobOutputReadSec            = 5
+
 	// SandboxJobPatch limits bound two source archives, retained text, and
 	// the result returned to CLI and MCP clients.
 	SandboxJobPatchArchiveMaxBytes     = 64 << 20
@@ -18882,6 +18943,10 @@ const (
 	ObjectDeletionLease            = 2 * time.Minute
 	ObjectDeletionOperationTimeout = time.Minute
 	ObjectDeletionRetry            = 30 * time.Second
+	// ObjectDeletionPreparationRetryWindow bounds how long recovery re-runs
+	// a guarded deletion's preparation after a transient head-check error.
+	// Older prepared journals fail as preparation_expired.
+	ObjectDeletionPreparationRetryWindow = 10 * time.Minute
 	// A bucket admits one deletion per key at a time (ADR-547,
 	// ADR-20261025115958). A deletion refused only because other work on its
 	// key, or an inventory scan, is settling waits up to
@@ -23538,6 +23603,55 @@ const (
 // PostgresDatabaseTaskDocsURL documents database tasks and their limits.
 const PostgresDatabaseTaskDocsURL = "https://gregale.dev/docs/postgres"
 
+// SandboxFileRangeMaxBytes caps one workspace range read before base64 encoding.
+const SandboxFileRangeMaxBytes = 64 << 10
+
+// Readiness waits consume a guest connection only while a caller is waiting.
+const (
+	SandboxReadyDefaultTimeoutMillis = 30_000
+	SandboxReadyMaxTimeoutMillis     = 60_000
+	SandboxReadyMaxConcurrent        = 4
+	SandboxDockerMirrorGuestPort     = 15100
+)
+
+// An edit bounds both the original and resulting file, including when
+// one replacement expands many occurrences.
+const (
+	SandboxFileEditMaxBytes     = 1 << 20
+	SandboxFileEditMaxTextBytes = 64 << 10
+	SandboxFileEditMaxMatches   = 1000
+)
+
+// Workspace comparisons must scan the complete selected tree. Retained
+// text and encoded diff pages have separate budgets.
+const (
+	SandboxWorkspaceMaxEntries       = 4096
+	SandboxWorkspaceMaxDepth         = 32
+	SandboxWorkspaceMaxPathBytes     = 1 << 20
+	SandboxWorkspaceMaxScanBytes     = 16 << 20
+	SandboxWorkspaceMaxTextBytes     = 32 << 10
+	SandboxWorkspaceMaxRetainedBytes = 1 << 20
+	SandboxWorkspaceMaxChanges       = 100
+	SandboxWorkspaceMaxResponseBytes = 96 << 10
+	SandboxWorkspaceTimeoutSec       = 5
+)
+
+// Workspace searches use a single guest call and a bounded JSON result.
+const (
+	SandboxFilePathMaxBytes           = 4096
+	SandboxFileSearchMaxQueryBytes    = 128
+	SandboxFileSearchDefaultLimit     = 50
+	SandboxFileSearchMaxResults       = 100
+	SandboxFileSearchMaxDepth         = 16
+	SandboxFileSearchMaxEntries       = 4096
+	SandboxFileSearchMaxFileBytes     = 1 << 20
+	SandboxFileSearchMaxScanBytes     = 8 << 20
+	SandboxFileSearchMaxPreviewBytes  = 256
+	SandboxFileSearchMaxResponseBytes = 96 << 10
+	SandboxFileSearchMaxConcurrent    = 2
+	SandboxFileSearchTimeoutSec       = 5
+)
+
 // Sandbox MCP tool limits are constants so the tools compare them with
 // any integer type.
 const (
@@ -23558,7 +23672,7 @@ const (
 	SandboxMCPBackgroundMaxSec   = 3600
 	SandboxMCPOutputMaxBytes     = 96 << 10
 	SandboxMCPStreamMaxBytes     = 48 << 10
-	SandboxMCPReadMaxBytes       = 64 << 10
+	SandboxMCPReadMaxBytes       = SandboxFileRangeMaxBytes
 	SandboxMCPWriteMaxBytes      = 256 << 10
 	SandboxMCPListEntriesMax     = 500
 	SandboxMCPCodeMaxBytes       = 64 << 10

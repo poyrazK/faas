@@ -11628,6 +11628,40 @@ func (q *Queries) CopyDeploymentRuntimeUpgradeTarget(ctx context.Context, db DBT
 	return err
 }
 
+const copyProjectEnvironmentCloneMCPAgentScopesFromEnvironment = `-- name: CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironment :exec
+INSERT INTO data_api_mcp_environment_agent_scopes (app_id,environment_id,connection_id,name,relations,functions,subject,read_only,created_at,updated_at)
+SELECT s.app_id,$1::uuid,s.connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,now(),now()
+FROM data_api_mcp_environment_agent_scopes s
+WHERE s.app_id=$2::uuid AND s.environment_id=$3::uuid
+`
+
+type CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironmentParams struct {
+	EnvironmentID       pgtype.UUID
+	AppID               pgtype.UUID
+	SourceEnvironmentID pgtype.UUID
+}
+
+func (q *Queries) CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironment(ctx context.Context, db DBTX, arg CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironmentParams) error {
+	_, err := db.Exec(ctx, copyProjectEnvironmentCloneMCPAgentScopesFromEnvironment, arg.EnvironmentID, arg.AppID, arg.SourceEnvironmentID)
+	return err
+}
+
+const copyProjectEnvironmentCloneMCPAgentScopesFromProduction = `-- name: CopyProjectEnvironmentCloneMCPAgentScopesFromProduction :exec
+INSERT INTO data_api_mcp_environment_agent_scopes (app_id,environment_id,connection_id,name,relations,functions,subject,read_only,created_at,updated_at)
+SELECT s.app_id,$1::uuid,s.connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,now(),now()
+FROM data_api_mcp_agent_scopes s WHERE s.app_id=$2::uuid
+`
+
+type CopyProjectEnvironmentCloneMCPAgentScopesFromProductionParams struct {
+	EnvironmentID pgtype.UUID
+	AppID         pgtype.UUID
+}
+
+func (q *Queries) CopyProjectEnvironmentCloneMCPAgentScopesFromProduction(ctx context.Context, db DBTX, arg CopyProjectEnvironmentCloneMCPAgentScopesFromProductionParams) error {
+	_, err := db.Exec(ctx, copyProjectEnvironmentCloneMCPAgentScopesFromProduction, arg.EnvironmentID, arg.AppID)
+	return err
+}
+
 const copyProjectEnvironmentSecretReferences = `-- name: CopyProjectEnvironmentSecretReferences :one
 WITH copied AS (
  INSERT INTO app_environment_secret_refs(account_id,project_id,environment_id,app_id,scope,key,secret_name)
@@ -39468,6 +39502,65 @@ func (q *Queries) InsertProjectEnvironmentCloneLayerPin(ctx context.Context, db 
 	return err
 }
 
+const insertProjectEnvironmentCloneMCPKeyFromEnvironment = `-- name: InsertProjectEnvironmentCloneMCPKeyFromEnvironment :execrows
+INSERT INTO data_api_mcp_environment_keys (app_id,environment_id,sealed_key,subject,read_only,agents_only_listed,updated_at)
+SELECT k.app_id,$1::uuid,$2::bytea,k.subject,k.read_only,k.agents_only_listed,now()
+FROM data_api_mcp_environment_keys k JOIN apps a ON a.id=k.app_id
+WHERE k.app_id=$3::uuid AND k.environment_id=$4::uuid
+  AND a.account_id=$5::uuid AND a.deleted_at IS NULL
+`
+
+type InsertProjectEnvironmentCloneMCPKeyFromEnvironmentParams struct {
+	EnvironmentID       pgtype.UUID
+	SealedKey           []byte
+	AppID               pgtype.UUID
+	SourceEnvironmentID pgtype.UUID
+	AccountID           pgtype.UUID
+}
+
+func (q *Queries) InsertProjectEnvironmentCloneMCPKeyFromEnvironment(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneMCPKeyFromEnvironmentParams) (int64, error) {
+	result, err := db.Exec(ctx, insertProjectEnvironmentCloneMCPKeyFromEnvironment,
+		arg.EnvironmentID,
+		arg.SealedKey,
+		arg.AppID,
+		arg.SourceEnvironmentID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertProjectEnvironmentCloneMCPKeyFromProduction = `-- name: InsertProjectEnvironmentCloneMCPKeyFromProduction :execrows
+INSERT INTO data_api_mcp_environment_keys (app_id,environment_id,sealed_key,subject,read_only,agents_only_listed,updated_at)
+SELECT k.app_id,$1::uuid,$2::bytea,k.subject,k.read_only,k.agents_only_listed,now()
+FROM data_api_mcp_keys k JOIN apps a ON a.id=k.app_id
+WHERE k.app_id=$3::uuid AND a.account_id=$4::uuid AND a.deleted_at IS NULL
+`
+
+type InsertProjectEnvironmentCloneMCPKeyFromProductionParams struct {
+	EnvironmentID pgtype.UUID
+	SealedKey     []byte
+	AppID         pgtype.UUID
+	AccountID     pgtype.UUID
+}
+
+// ADR-590 amendment 2026-12-18: the stage's own MCP key, acting as the
+// production key's subject and modes. Zero rows: the source key is gone.
+func (q *Queries) InsertProjectEnvironmentCloneMCPKeyFromProduction(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneMCPKeyFromProductionParams) (int64, error) {
+	result, err := db.Exec(ctx, insertProjectEnvironmentCloneMCPKeyFromProduction,
+		arg.EnvironmentID,
+		arg.SealedKey,
+		arg.AppID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertProjectEnvironmentCloneMaterialization = `-- name: InsertProjectEnvironmentCloneMaterialization :exec
 INSERT INTO project_environment_clone_materializations(operation_id,environment_id,workload_settings) VALUES($1,$2,$3)
 `
@@ -40873,6 +40966,24 @@ type InsertProjectEnvironmentCloneSidecarSignalParams struct {
 
 func (q *Queries) InsertProjectEnvironmentCloneSidecarSignal(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneSidecarSignalParams) error {
 	_, err := db.Exec(ctx, insertProjectEnvironmentCloneSidecarSignal, arg.DeploymentID, arg.SidecarName, arg.Signal)
+	return err
+}
+
+const insertProjectEnvironmentCloneValueTransform = `-- name: InsertProjectEnvironmentCloneValueTransform :exec
+INSERT INTO project_environment_clone_value_transforms(operation_id,app_id,diff_sha256)
+VALUES($1::uuid,$2::uuid,$3::text)
+`
+
+type InsertProjectEnvironmentCloneValueTransformParams struct {
+	OperationID pgtype.UUID
+	AppID       pgtype.UUID
+	DiffSha256  string
+}
+
+// ADR-590 amendment 2026-12-18: written once, by the materialization
+// transaction that changed the app's stage values.
+func (q *Queries) InsertProjectEnvironmentCloneValueTransform(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneValueTransformParams) error {
+	_, err := db.Exec(ctx, insertProjectEnvironmentCloneValueTransform, arg.OperationID, arg.AppID, arg.DiffSha256)
 	return err
 }
 
@@ -75606,41 +75717,42 @@ func (q *Queries) ObjectDeletionDue(ctx context.Context, db DBTX, limit int32) (
 }
 
 const objectDeletionGet = `-- name: ObjectDeletionGet :one
-SELECT d.id, d.bucket_id, d.object_key, d.selector, d.state, d.provider_status, d.baseline, d.provider_version_id, d.version_id, d.delete_marker, d.reserved_bytes, d.lease_token, d.lease_until, d.retry_at, d.last_error_code, d.created_at, d.updated_at, d.lifecycle_scan_id, d.lifecycle_binding, d.target_provider_version_id, d.recovery_claimed, d.protection_required, d.protection_verified, d.deletion_verified,b.account_id,b.app_id,coalesce(p.reason,'')::text AS protection_reason,p.observed_at,p.retain_until
+SELECT d.id, d.bucket_id, d.object_key, d.selector, d.state, d.provider_status, d.baseline, d.provider_version_id, d.version_id, d.delete_marker, d.reserved_bytes, d.lease_token, d.lease_until, d.retry_at, d.last_error_code, d.created_at, d.updated_at, d.lifecycle_scan_id, d.lifecycle_binding, d.target_provider_version_id, d.recovery_claimed, d.protection_required, d.protection_verified, d.deletion_verified, d.expected_current_version_id,b.account_id,b.app_id,coalesce(p.reason,'')::text AS protection_reason,p.observed_at,p.retain_until
 FROM object_deletions d JOIN object_buckets b ON b.id=d.bucket_id
 LEFT JOIN object_lifecycle_protection_deferrals p ON p.deletion_id=d.id WHERE d.id=$1
 `
 
 type ObjectDeletionGetRow struct {
-	ID                      pgtype.UUID
-	BucketID                pgtype.UUID
-	ObjectKey               string
-	Selector                string
-	State                   string
-	ProviderStatus          string
-	Baseline                []byte
-	ProviderVersionID       string
-	VersionID               string
-	DeleteMarker            bool
-	ReservedBytes           int64
-	LeaseToken              string
-	LeaseUntil              pgtype.Timestamptz
-	RetryAt                 pgtype.Timestamptz
-	LastErrorCode           string
-	CreatedAt               pgtype.Timestamptz
-	UpdatedAt               pgtype.Timestamptz
-	LifecycleScanID         pgtype.UUID
-	LifecycleBinding        []byte
-	TargetProviderVersionID string
-	RecoveryClaimed         bool
-	ProtectionRequired      bool
-	ProtectionVerified      bool
-	DeletionVerified        bool
-	AccountID               pgtype.UUID
-	AppID                   pgtype.UUID
-	ProtectionReason        string
-	ObservedAt              pgtype.Timestamptz
-	RetainUntil             pgtype.Timestamptz
+	ID                       pgtype.UUID
+	BucketID                 pgtype.UUID
+	ObjectKey                string
+	Selector                 string
+	State                    string
+	ProviderStatus           string
+	Baseline                 []byte
+	ProviderVersionID        string
+	VersionID                string
+	DeleteMarker             bool
+	ReservedBytes            int64
+	LeaseToken               string
+	LeaseUntil               pgtype.Timestamptz
+	RetryAt                  pgtype.Timestamptz
+	LastErrorCode            string
+	CreatedAt                pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+	LifecycleScanID          pgtype.UUID
+	LifecycleBinding         []byte
+	TargetProviderVersionID  string
+	RecoveryClaimed          bool
+	ProtectionRequired       bool
+	ProtectionVerified       bool
+	DeletionVerified         bool
+	ExpectedCurrentVersionID string
+	AccountID                pgtype.UUID
+	AppID                    pgtype.UUID
+	ProtectionReason         string
+	ObservedAt               pgtype.Timestamptz
+	RetainUntil              pgtype.Timestamptz
 }
 
 func (q *Queries) ObjectDeletionGet(ctx context.Context, db DBTX, id pgtype.UUID) (ObjectDeletionGetRow, error) {
@@ -75671,6 +75783,7 @@ func (q *Queries) ObjectDeletionGet(ctx context.Context, db DBTX, id pgtype.UUID
 		&i.ProtectionRequired,
 		&i.ProtectionVerified,
 		&i.DeletionVerified,
+		&i.ExpectedCurrentVersionID,
 		&i.AccountID,
 		&i.AppID,
 		&i.ProtectionReason,
@@ -75681,24 +75794,25 @@ func (q *Queries) ObjectDeletionGet(ctx context.Context, db DBTX, id pgtype.UUID
 }
 
 const objectDeletionInsert = `-- name: ObjectDeletionInsert :exec
-INSERT INTO object_deletions(id,bucket_id,object_key,selector,state,provider_status,reserved_bytes,lease_token,lease_until,retry_at,created_at,updated_at,target_provider_version_id,lifecycle_scan_id,lifecycle_binding,protection_required)
-VALUES($1,$2,$3,$4,'prepared',$5,$6,$7,$8,$9,$9,$9,$10,$11,$12,$13)
+INSERT INTO object_deletions(id,bucket_id,object_key,selector,state,provider_status,reserved_bytes,lease_token,lease_until,retry_at,created_at,updated_at,target_provider_version_id,lifecycle_scan_id,lifecycle_binding,protection_required,expected_current_version_id)
+VALUES($1,$2,$3,$4,'prepared',$5,$6,$7,$8,$9,$9,$9,$10,$11,$12,$13,$14)
 `
 
 type ObjectDeletionInsertParams struct {
-	ID                      pgtype.UUID
-	BucketID                pgtype.UUID
-	ObjectKey               string
-	Selector                string
-	ProviderStatus          string
-	ReservedBytes           int64
-	LeaseToken              string
-	LeaseUntil              pgtype.Timestamptz
-	RetryAt                 pgtype.Timestamptz
-	TargetProviderVersionID string
-	LifecycleScanID         pgtype.UUID
-	LifecycleBinding        []byte
-	ProtectionRequired      bool
+	ID                       pgtype.UUID
+	BucketID                 pgtype.UUID
+	ObjectKey                string
+	Selector                 string
+	ProviderStatus           string
+	ReservedBytes            int64
+	LeaseToken               string
+	LeaseUntil               pgtype.Timestamptz
+	RetryAt                  pgtype.Timestamptz
+	TargetProviderVersionID  string
+	LifecycleScanID          pgtype.UUID
+	LifecycleBinding         []byte
+	ProtectionRequired       bool
+	ExpectedCurrentVersionID string
 }
 
 func (q *Queries) ObjectDeletionInsert(ctx context.Context, db DBTX, arg ObjectDeletionInsertParams) error {
@@ -75716,6 +75830,7 @@ func (q *Queries) ObjectDeletionInsert(ctx context.Context, db DBTX, arg ObjectD
 		arg.LifecycleScanID,
 		arg.LifecycleBinding,
 		arg.ProtectionRequired,
+		arg.ExpectedCurrentVersionID,
 	)
 	return err
 }
@@ -79917,6 +80032,94 @@ func (q *Queries) ObjectReadUsageSubjects(ctx context.Context, db DBTX, arg Obje
 		return nil, err
 	}
 	return items, nil
+}
+
+const objectReplicaRecoveryReadHead = `-- name: ObjectReplicaRecoveryReadHead :one
+SELECT true
+FROM object_replication_policies p
+JOIN object_replication_heads h ON h.policy_id=p.id
+JOIN object_buckets b ON b.id=p.target_bucket_id AND b.account_id=p.account_id AND b.app_id=p.app_id
+JOIN object_bucket_versioning v ON v.bucket_id=b.id
+WHERE p.id=$1::uuid AND p.account_id=$2::uuid
+  AND p.app_id=$3::uuid AND p.target_bucket_id=$4::uuid
+  AND b.state='ready' AND NOT b.public_read AND b.backend_fingerprint=p.target_fingerprint
+  AND v.state='ready' AND v.observed_status='Enabled' AND v.desired_status='Enabled'
+  AND starts_with(h.object_key,p.prefix) AND h.object_key=$5::text
+  AND h.source_version_id=$6::uuid AND h.target_version_id=$7::uuid
+  AND h.target_etag=$8::text
+  AND (
+      EXISTS (
+          SELECT 1 FROM object_replication_work w
+          WHERE w.policy_id=h.policy_id AND w.object_key=h.object_key AND w.source_version_id=h.source_version_id
+            AND w.target_version_id=h.target_version_id AND w.state='completed'
+            AND w.size_bytes=$9::bigint AND w.payload_proof->>'sha256'=$10::text
+      ) OR EXISTS (
+          SELECT 1 FROM object_replication_repairs r
+          WHERE r.policy_id=h.policy_id AND r.object_key=h.object_key AND r.source_version_id=h.source_version_id
+            AND r.target_version_id=h.target_version_id AND r.state='completed'
+            AND coalesce(r.multipart_corruption_size_bytes,r.multipart_size_bytes,r.size_bytes)=$9::bigint
+            AND r.payload_proof->>'sha256'=$10::text
+      )
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM object_replication_scrub_findings f JOIN object_replication_scrubs s ON s.id=f.scrub_id
+      WHERE s.policy_id=h.policy_id AND f.object_key=h.object_key AND f.target_version_id=h.target_version_id
+        AND f.code='checksum_mismatch'
+  )
+FOR SHARE OF p,h
+`
+
+type ObjectReplicaRecoveryReadHeadParams struct {
+	PolicyID        pgtype.UUID
+	AccountID       pgtype.UUID
+	AppID           pgtype.UUID
+	BucketID        pgtype.UUID
+	ObjectKey       string
+	SourceVersionID pgtype.UUID
+	TargetVersionID pgtype.UUID
+	Etag            string
+	SizeBytes       int64
+	Sha256          string
+}
+
+func (q *Queries) ObjectReplicaRecoveryReadHead(ctx context.Context, db DBTX, arg ObjectReplicaRecoveryReadHeadParams) (bool, error) {
+	row := db.QueryRow(ctx, objectReplicaRecoveryReadHead,
+		arg.PolicyID,
+		arg.AccountID,
+		arg.AppID,
+		arg.BucketID,
+		arg.ObjectKey,
+		arg.SourceVersionID,
+		arg.TargetVersionID,
+		arg.Etag,
+		arg.SizeBytes,
+		arg.Sha256,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const objectReplicationDeleteWorkState = `-- name: ObjectReplicationDeleteWorkState :one
+SELECT w.state
+FROM object_replication_policies p
+JOIN object_replication_work w ON w.policy_id=p.id
+WHERE p.target_bucket_id=$1::uuid AND w.object_key=$2::text
+  AND w.delete_receipt_id=$3::uuid
+FOR SHARE OF w
+`
+
+type ObjectReplicationDeleteWorkStateParams struct {
+	BucketID  pgtype.UUID
+	ObjectKey string
+	ReceiptID pgtype.UUID
+}
+
+func (q *Queries) ObjectReplicationDeleteWorkState(ctx context.Context, db DBTX, arg ObjectReplicationDeleteWorkStateParams) (string, error) {
+	row := db.QueryRow(ctx, objectReplicationDeleteWorkState, arg.BucketID, arg.ObjectKey, arg.ReceiptID)
+	var state string
+	err := row.Scan(&state)
+	return state, err
 }
 
 const objectRouteWriteSettle = `-- name: ObjectRouteWriteSettle :execrows
@@ -96486,6 +96689,34 @@ func (q *Queries) ReadMigrationTaskForUpdate(ctx context.Context, db DBTX, id st
 	return i, err
 }
 
+const readObjectMultipartRepairGuard = `-- name: ReadObjectMultipartRepairGuard :one
+SELECT EXISTS (
+    SELECT 1 FROM object_storage_multipart_uploads u JOIN object_storage_write_admissions w ON w.multipart_upload_id=u.id
+    WHERE u.id=g.upload_id AND u.state='completing_conditional' AND u.lease_token=$1::text
+      AND u.lease_until>now() AND NOT u.completion_dispatched
+      AND w.bucket_id=u.bucket_id AND w.key_hash=$2::text AND w.state='pending'
+)::boolean AS owns_key, coalesce(g.expected_native_version_id,'')::text AS expected_native_version_id
+FROM object_replication_multipart_guards g WHERE g.upload_id=$3::uuid
+`
+
+type ReadObjectMultipartRepairGuardParams struct {
+	Token    string
+	KeyHash  string
+	UploadID pgtype.UUID
+}
+
+type ReadObjectMultipartRepairGuardRow struct {
+	OwnsKey                 bool
+	ExpectedNativeVersionID string
+}
+
+func (q *Queries) ReadObjectMultipartRepairGuard(ctx context.Context, db DBTX, arg ReadObjectMultipartRepairGuardParams) (ReadObjectMultipartRepairGuardRow, error) {
+	row := db.QueryRow(ctx, readObjectMultipartRepairGuard, arg.Token, arg.KeyHash, arg.UploadID)
+	var i ReadObjectMultipartRepairGuardRow
+	err := row.Scan(&i.OwnsKey, &i.ExpectedNativeVersionID)
+	return i, err
+}
+
 const readOpenAPIImportQuota = `-- name: ReadOpenAPIImportQuota :one
 SELECT count(*)::bigint AS observed,
     coalesce(bool_or(d.app_id = $1::uuid), false)::boolean AS replacement
@@ -99719,6 +99950,38 @@ func (q *Queries) ReadProjectEnvironmentCloneValueQuota(ctx context.Context, db 
 			&i.SecretCount,
 			&i.VariableCount,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readProjectEnvironmentCloneValueTransforms = `-- name: ReadProjectEnvironmentCloneValueTransforms :many
+SELECT app_id::text AS app_id, diff_sha256
+FROM project_environment_clone_value_transforms
+WHERE operation_id=$1::uuid
+ORDER BY app_id
+`
+
+type ReadProjectEnvironmentCloneValueTransformsRow struct {
+	AppID      string
+	DiffSha256 string
+}
+
+func (q *Queries) ReadProjectEnvironmentCloneValueTransforms(ctx context.Context, db DBTX, operationID pgtype.UUID) ([]ReadProjectEnvironmentCloneValueTransformsRow, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneValueTransforms, operationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadProjectEnvironmentCloneValueTransformsRow{}
+	for rows.Next() {
+		var i ReadProjectEnvironmentCloneValueTransformsRow
+		if err := rows.Scan(&i.AppID, &i.DiffSha256); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -113235,17 +113498,19 @@ func (q *Queries) ResetRuntimeUpgradePublicEdgeGuards(ctx context.Context, db DB
 
 const resetWorkflowResumeStep = `-- name: ResetWorkflowResumeStep :exec
 UPDATE workflow_steps SET status='pending',retry_base=attempt,output=NULL,error=NULL,finished_at=NULL,
+ started_at=CASE WHEN $1::boolean THEN NULL ELSE started_at END,
  next_retry_at=NULL,next_check_at=NULL,skip_reason=NULL,outbound_attempt_token=NULL
-WHERE run_id=$1 AND step_name=$2
+WHERE run_id=$2 AND step_name=$3
 `
 
 type ResetWorkflowResumeStepParams struct {
-	RunID    pgtype.UUID
-	StepName string
+	ResetWait bool
+	RunID     pgtype.UUID
+	StepName  string
 }
 
 func (q *Queries) ResetWorkflowResumeStep(ctx context.Context, db DBTX, arg ResetWorkflowResumeStepParams) error {
-	_, err := db.Exec(ctx, resetWorkflowResumeStep, arg.RunID, arg.StepName)
+	_, err := db.Exec(ctx, resetWorkflowResumeStep, arg.ResetWait, arg.RunID, arg.StepName)
 	return err
 }
 
@@ -126114,6 +126379,42 @@ func (q *Queries) VerifyAutomaticApplicationStandardObservation(ctx context.Cont
 	return column_1, err
 }
 
+const verifyObjectMultipartRepairGuard = `-- name: VerifyObjectMultipartRepairGuard :execrows
+UPDATE object_replication_multipart_guards g SET verified_lease_token=$1::text
+FROM object_storage_multipart_uploads u
+WHERE g.upload_id=u.id AND u.id=$2::uuid
+  AND coalesce(g.expected_native_version_id,'')=$3::text
+  AND ((g.expected_native_version_id IS NULL AND u.completion_if_none_match='*')
+       OR (g.expected_native_version_id IS NOT NULL AND u.completion_if_match<>''))
+  AND u.state='completing_conditional' AND NOT u.completion_dispatched
+  AND u.lease_token=$1::text AND u.lease_until>now()
+  AND EXISTS (
+      SELECT 1 FROM object_storage_write_admissions w
+      WHERE w.multipart_upload_id=u.id AND w.bucket_id=u.bucket_id
+        AND w.key_hash=$4::text AND w.state='pending'
+  )
+`
+
+type VerifyObjectMultipartRepairGuardParams struct {
+	Token                   string
+	UploadID                pgtype.UUID
+	ExpectedNativeVersionID string
+	KeyHash                 string
+}
+
+func (q *Queries) VerifyObjectMultipartRepairGuard(ctx context.Context, db DBTX, arg VerifyObjectMultipartRepairGuardParams) (int64, error) {
+	result, err := db.Exec(ctx, verifyObjectMultipartRepairGuard,
+		arg.Token,
+		arg.UploadID,
+		arg.ExpectedNativeVersionID,
+		arg.KeyHash,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const wakeNativeWorkflowForReceivedEvent = `-- name: WakeNativeWorkflowForReceivedEvent :exec
 UPDATE workflow_runs SET status='pending',scheduled_for=now(),updated_at=now()
 WHERE id=$1::uuid AND (status='awaiting_event'
@@ -126781,7 +127082,7 @@ func (q *Queries) WorkflowResumeHasRunningAttempts(ctx context.Context, db DBTX,
 }
 
 const workflowResumeSteps = `-- name: WorkflowResumeSteps :many
-SELECT step_name,status,attempt,input,output,skip_reason,foreach_parent,foreach_index,foreach_count,retry_base
+SELECT step_name,status,attempt,input,output,skip_reason,foreach_parent,foreach_index,foreach_count,retry_base,started_at
 FROM workflow_steps WHERE run_id=$1 ORDER BY step_name FOR UPDATE
 `
 
@@ -126796,6 +127097,7 @@ type WorkflowResumeStepsRow struct {
 	ForeachIndex  pgtype.Int4
 	ForeachCount  pgtype.Int4
 	RetryBase     int32
+	StartedAt     pgtype.Timestamptz
 }
 
 func (q *Queries) WorkflowResumeSteps(ctx context.Context, db DBTX, runID pgtype.UUID) ([]WorkflowResumeStepsRow, error) {
@@ -126818,6 +127120,7 @@ func (q *Queries) WorkflowResumeSteps(ctx context.Context, db DBTX, runID pgtype
 			&i.ForeachIndex,
 			&i.ForeachCount,
 			&i.RetryBase,
+			&i.StartedAt,
 		); err != nil {
 			return nil, err
 		}

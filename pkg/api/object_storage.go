@@ -172,6 +172,13 @@ func (r ObjectSignRequest) ValidSignedPartRead() bool {
 	return validStrongObjectETag(r.IfMatch)
 }
 
+// ValidSignedConditionalRead binds a stored-byte GET to one current ETag.
+func (r ObjectSignRequest) ValidSignedConditionalRead() bool {
+	return r.Method == http.MethodGet && r.VersionID == "" && r.IfNoneMatch == "" &&
+		r.PartNumber == nil && r.ChecksumMode == "" && !r.VerifyMultipart &&
+		r.ResumeRange == nil && r.PartResumeRange == nil && validStrongObjectETag(r.IfMatch)
+}
+
 // ValidSignedChecksumRead freezes a GET to one current ETag or owned version.
 func (r ObjectSignRequest) ValidSignedChecksumRead() bool {
 	if r.Method != http.MethodGet || r.PartNumber != nil || r.ChecksumMode != "ENABLED" || r.IfNoneMatch != "" ||
@@ -292,17 +299,41 @@ type ObjectSyncHeadBatchRequest struct {
 	Entries []ObjectSyncHeadTarget `json:"entries"`
 }
 
+type ObjectSyncHeadTagScope string
+
+const (
+	ObjectSyncHeadVersionedTags ObjectSyncHeadTagScope = "versioned"
+	ObjectSyncHeadCurrentTags   ObjectSyncHeadTagScope = "current"
+)
+
 type ObjectSyncHeadBatch struct {
-	Entries []ObjectSyncHeadResult `json:"entries"`
+	Entries                      []ObjectSyncHeadResult `json:"entries"`
+	HTTPMetadataSupported        bool                   `json:"http_metadata_supported,omitempty"`
+	UserMetadataSupported        bool                   `json:"user_metadata_supported,omitempty"`
+	EncodingAndLanguageSupported bool                   `json:"encoding_and_language_supported,omitempty"`
+	TagsSupported                bool                   `json:"tags_supported,omitempty"`
+}
+
+// ObjectHTTPMetadata is the selected revision's stored HTTP response metadata.
+type ObjectHTTPMetadata struct {
+	ContentType        string `json:"content_type,omitempty"`
+	CacheControl       string `json:"cache_control,omitempty"`
+	ContentDisposition string `json:"content_disposition,omitempty"`
+	ContentEncoding    string `json:"content_encoding,omitempty"`
+	ContentLanguage    string `json:"content_language,omitempty"`
 }
 
 // ObjectSyncHeadResult echoes the selector. Observed results carry a strong
 // ETag and an explicit size, including zero for an empty object.
 type ObjectSyncHeadResult struct {
 	ObjectSyncHeadTarget
-	Status    string `json:"status"`
-	ETag      string `json:"etag,omitempty"`
-	SizeBytes *int64 `json:"size_bytes,omitempty"`
+	Status       string              `json:"status"`
+	ETag         string              `json:"etag,omitempty"`
+	SizeBytes    *int64              `json:"size_bytes,omitempty"`
+	HTTPMetadata *ObjectHTTPMetadata `json:"http_metadata,omitempty"`
+	// An empty map confirms absence. A nil map means no verified observation.
+	UserMetadata map[string]string `json:"user_metadata,omitzero"`
+	Tags         map[string]string `json:"tags,omitzero"`
 }
 
 type ObjectSignedRequest struct {
@@ -323,6 +354,12 @@ type ObjectMultipartUpload struct {
 	PartSizeBytes       int64             `json:"part_size_bytes"`
 	PartCount           int32             `json:"part_count"`
 	ContentType         string            `json:"content_type"`
+	CacheControl        string            `json:"cache_control,omitempty"`
+	ContentDisposition  string            `json:"content_disposition,omitempty"`
+	ContentEncoding     string            `json:"content_encoding,omitempty"`
+	ContentLanguage     string            `json:"content_language,omitempty"`
+	Metadata            map[string]string `json:"metadata,omitempty"`
+	Tags                map[string]string `json:"tags,omitempty"`
 	ResumeFingerprint   string            `json:"resume_fingerprint,omitempty"`
 	ChecksumAlgorithm   string            `json:"checksum_algorithm,omitempty"`
 	ChecksumSHA256      string            `json:"checksum_sha256,omitempty"`
@@ -343,15 +380,21 @@ type ObjectMultipartUploadList struct {
 }
 
 type CreateObjectMultipartUploadRequest struct {
-	Key               string                 `json:"key"`
-	SizeBytes         int64                  `json:"size_bytes"`
-	ContentType       string                 `json:"content_type,omitempty"`
-	ResumeFingerprint string                 `json:"resume_fingerprint,omitempty"`
-	ChecksumAlgorithm string                 `json:"checksum_algorithm,omitempty"`
-	IfMatch           string                 `json:"if_match,omitempty"`
-	IfNoneMatch       string                 `json:"if_none_match,omitempty"`
-	Encryption        *ObjectEncryption      `json:"encryption,omitempty"`
-	Protection        *ObjectWriteProtection `json:"protection,omitempty"`
+	Key                string                 `json:"key"`
+	SizeBytes          int64                  `json:"size_bytes"`
+	ContentType        string                 `json:"content_type,omitempty"`
+	CacheControl       string                 `json:"cache_control,omitempty"`
+	ContentDisposition string                 `json:"content_disposition,omitempty"`
+	ContentEncoding    string                 `json:"content_encoding,omitempty"`
+	ContentLanguage    string                 `json:"content_language,omitempty"`
+	Metadata           map[string]string      `json:"metadata,omitempty"`
+	Tags               map[string]string      `json:"tags,omitempty"`
+	ResumeFingerprint  string                 `json:"resume_fingerprint,omitempty"`
+	ChecksumAlgorithm  string                 `json:"checksum_algorithm,omitempty"`
+	IfMatch            string                 `json:"if_match,omitempty"`
+	IfNoneMatch        string                 `json:"if_none_match,omitempty"`
+	Encryption         *ObjectEncryption      `json:"encryption,omitempty"`
+	Protection         *ObjectWriteProtection `json:"protection,omitempty"`
 }
 
 // ValidObjectMultipartResumeFingerprint accepts a lowercase 256-bit

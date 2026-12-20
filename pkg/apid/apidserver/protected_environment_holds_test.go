@@ -105,11 +105,13 @@ func TestProtectedEnvironmentHoldsDevelopersDeploys(t *testing.T) {
 	directKey := &state.APIKey{ID: "k-direct", AccountID: f.admin.ID, OrgID: f.org.ID, OrgRole: state.OrgRoleAdmin,
 		Scopes: []string{api.ScopeDeployWrite, api.ScopeProtectedEnvironmentDirect}}
 	// The key `gregale login` mints is bound to its holder's personal
-	// organization and acts as its holder.
+	// organization and acts as its holder; other keys bound there, the MCP
+	// login key included, do not (ADR-20261129100000 amendment 1).
 	adminPersonal := f.personalOrg(t, f.admin)
 	devPersonal := f.personalOrg(t, f.developer)
-	adminLoginKey := &state.APIKey{ID: "k-login-admin", AccountID: f.admin.ID, OrgID: adminPersonal.ID, Scopes: []string{api.ScopeDeployWrite}}
-	devLoginKey := &state.APIKey{ID: "k-login-dev", AccountID: f.developer.ID, OrgID: devPersonal.ID, Scopes: []string{api.ScopeDeployWrite}}
+	adminLoginKey := &state.APIKey{ID: "k-login-admin", AccountID: f.admin.ID, OrgID: adminPersonal.ID, Label: api.CLILoginKeyLabel, Scopes: []string{api.ScopeDeployWrite}}
+	adminMCPKey := &state.APIKey{ID: "k-mcp-admin", AccountID: f.admin.ID, OrgID: adminPersonal.ID, Label: api.MCPLoginKeyLabel, Scopes: []string{api.ScopeDeployWrite}}
+	devLoginKey := &state.APIKey{ID: "k-login-dev", AccountID: f.developer.ID, OrgID: devPersonal.ID, Label: api.CLILoginKeyLabel, Scopes: []string{api.ScopeDeployWrite}}
 	adminAccountKey := &state.APIKey{ID: "k-account-admin", AccountID: f.admin.ID, Scopes: []string{api.ScopeDeployWrite}}
 	for _, tc := range []struct {
 		name string
@@ -122,6 +124,7 @@ func TestProtectedEnvironmentHoldsDevelopersDeploys(t *testing.T) {
 		{"admin key with the direct scope", as(f.admin, directKey, f.asAdmin), false},
 		{"admin's CLI login key", as(f.admin, adminLoginKey, f.asAdmin), false},
 		{"admin's account key", as(f.admin, adminAccountKey, f.asAdmin), false},
+		{"admin's MCP login key", as(f.admin, adminMCPKey, f.asAdmin), true},
 		{"developer's CLI login key", as(f.developer, devLoginKey, f.asDevMem), true},
 		{"admin's login key used by someone else", as(f.developer, adminLoginKey, f.asDevMem), true},
 		{"direct key whose creator is now a developer", as(f.admin, directKey, state.OrgMembership{OrgID: f.org.ID, AccountID: f.admin.ID, Role: state.OrgRoleDeveloper}), true},

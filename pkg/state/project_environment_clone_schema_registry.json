@@ -5979,6 +5979,35 @@
     "kind": "operational"
   },
   {
+    "table": "data_api_mcp_environment_keys",
+    "columns": [
+      "app_id",
+      "environment_id",
+      "sealed_key",
+      "subject",
+      "read_only",
+      "agents_only_listed",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "data_api_mcp_environment_agent_scopes",
+    "columns": [
+      "app_id",
+      "environment_id",
+      "connection_id",
+      "name",
+      "relations",
+      "functions",
+      "subject",
+      "read_only",
+      "created_at",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "data_api_change_hook_reports",
     "columns": [
       "app_id",
@@ -14876,6 +14905,7 @@
       "created_at",
       "delete_marker",
       "deletion_verified",
+      "expected_current_version_id",
       "id",
       "last_error_code",
       "lease_token",
@@ -15019,6 +15049,368 @@
       "physical_name",
       "ready_at",
       "retry_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_audit_findings",
+    "columns": [
+      "audit_id",
+      "code",
+      "expected_delete_marker",
+      "expected_version_id",
+      "object_key",
+      "observed_delete_marker",
+      "observed_version_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_audit_schedules",
+    "columns": [
+      "configured_at",
+      "interval_seconds",
+      "lease_token",
+      "lease_until",
+      "policy_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_audits",
+    "columns": [
+      "completed_at",
+      "cursor_key",
+      "deferred",
+      "end_key",
+      "head_changed",
+      "id",
+      "keys_reviewed",
+      "matched",
+      "missing",
+      "pages",
+      "policy_id",
+      "started_at",
+      "unverified"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_auto_repair_schedules",
+    "columns": [
+      "batch_bytes",
+      "batch_limit",
+      "completed_at",
+      "cursor",
+      "enabled",
+      "hourly_limit",
+      "last_batch_failed",
+      "lease_token",
+      "lease_until",
+      "next_admission_at",
+      "next_batch_at",
+      "next_read_bytes",
+      "outcomes",
+      "policy_id",
+      "recent_admissions",
+      "reserved_read_bytes",
+      "scrub_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_backfill_boundaries",
+    "columns": [
+      "key_marker",
+      "policy_id",
+      "version_marker"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_backfill_items",
+    "columns": [
+      "policy_id",
+      "source_version_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_backfills",
+    "columns": [
+      "completed_at",
+      "current_delete_markers_skipped",
+      "current_null_skipped",
+      "key_marker",
+      "pages",
+      "policy_id",
+      "version_marker",
+      "versions_scanned"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_bucket_roles",
+    "columns": [
+      "bucket_id",
+      "policy_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_heads",
+    "columns": [
+      "object_key",
+      "policy_id",
+      "source_version_id",
+      "target_etag",
+      "target_version_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_multipart_guards",
+    "columns": [
+      "expected_native_version_id",
+      "upload_id",
+      "verified_lease_token"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_observations",
+    "columns": [
+      "last_progress_at",
+      "last_verified_at",
+      "latency_buckets",
+      "operation",
+      "policy_id",
+      "recovery_attempts",
+      "verified_count",
+      "verified_seconds"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_policies",
+    "columns": [
+      "account_id",
+      "api_base",
+      "app_id",
+      "enabled",
+      "id",
+      "lease_token",
+      "lease_until",
+      "prefix",
+      "replicate_delete_markers",
+      "source_bucket_id",
+      "source_fingerprint",
+      "target_bucket_id",
+      "target_fingerprint"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_repair_observations",
+    "columns": [
+      "latency_buckets",
+      "operation",
+      "policy_id",
+      "verified_count",
+      "verified_seconds"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_repair_preview_schedules",
+    "columns": [
+      "batch_bytes",
+      "batch_limit",
+      "completed_at",
+      "cursor",
+      "enabled",
+      "last_batch_failed",
+      "lease_token",
+      "lease_until",
+      "next_batch_at",
+      "next_read_bytes",
+      "outcomes",
+      "policy_id",
+      "reserved_read_bytes",
+      "scrub_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_repairs",
+    "columns": [
+      "attempts",
+      "audit_id",
+      "automatic",
+      "available_at",
+      "confirmed_failures",
+      "corruption_available_at",
+      "corruption_sha256",
+      "corruption_target_etag",
+      "enqueued_at",
+      "error_code",
+      "finished_at",
+      "id",
+      "missing_target_version_id",
+      "multipart_available_at",
+      "multipart_checkpoint",
+      "multipart_corruption_available_at",
+      "multipart_corruption_checkpoint",
+      "multipart_corruption_size_bytes",
+      "multipart_size_bytes",
+      "object_key",
+      "payload_proof",
+      "policy_id",
+      "retry_streak",
+      "scrub_id",
+      "size_bytes",
+      "source_etag",
+      "source_version_id",
+      "state",
+      "target_version_id",
+      "upload_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_scrub_findings",
+    "columns": [
+      "code",
+      "object_key",
+      "observed_at",
+      "scrub_id",
+      "target_version_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_scrub_schedules",
+    "columns": [
+      "batch_bytes",
+      "configured_at",
+      "interval_seconds",
+      "next_batch_at",
+      "policy_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_scrubs",
+    "columns": [
+      "bytes_read",
+      "completed_at",
+      "cursor_key",
+      "deferred",
+      "end_key",
+      "id",
+      "lease_token",
+      "lease_until",
+      "mismatches",
+      "next_read_bytes",
+      "policy_id",
+      "started_at",
+      "unproven",
+      "unverified",
+      "verified"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_source_audit_boundaries",
+    "columns": [
+      "audit_id",
+      "key_marker",
+      "version_marker"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_source_audit_findings",
+    "columns": [
+      "audit_id",
+      "code",
+      "object_key",
+      "source_version_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_source_audit_schedules",
+    "columns": [
+      "configured_at",
+      "interval_seconds",
+      "lease_token",
+      "lease_until",
+      "policy_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_source_audits",
+    "columns": [
+      "alert_gaps",
+      "blocked",
+      "completed_at",
+      "continued",
+      "current_skipped",
+      "deferred",
+      "gaps",
+      "id",
+      "interrupted",
+      "key_marker",
+      "last_reviewed_key",
+      "open_gaps",
+      "pages",
+      "policy_id",
+      "queued",
+      "replicated",
+      "start_after_key",
+      "started_at",
+      "unverified",
+      "version_marker",
+      "versions_scanned"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_source_open_gaps",
+    "columns": [
+      "audit_id",
+      "audit_started_at",
+      "object_key",
+      "policy_id",
+      "source_version_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_work",
+    "columns": [
+      "attempts",
+      "available_at",
+      "confirmed_failures",
+      "delete_receipt_id",
+      "enqueued_at",
+      "error_code",
+      "event_id",
+      "finished_at",
+      "id",
+      "multipart_checkpoint",
+      "object_key",
+      "payload_proof",
+      "policy_id",
+      "retry_streak",
+      "size_bytes",
+      "source_etag",
+      "source_version_id",
+      "state",
+      "target_version_id",
+      "upload_id"
     ],
     "kind": "operational"
   },
@@ -18806,6 +19198,16 @@
     "kind": "operational"
   },
   {
+    "table": "project_environment_clone_value_transforms",
+    "columns": [
+      "app_id",
+      "created_at",
+      "diff_sha256",
+      "operation_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "project_environment_clone_deployment_cleanups",
     "columns": [
       "cleaned_at",
@@ -20442,6 +20844,208 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_cache_policies",
+    "columns": [
+      "account_id",
+      "next_check_at",
+      "policy"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_dispatch_turns",
+    "columns": [
+      "account_id",
+      "session_at",
+      "stage_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_cache_entries",
+    "columns": [
+      "account_id",
+      "cache_key",
+      "last_used_at",
+      "restore_until",
+      "snapshot_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_definition_drafts",
+    "columns": [
+      "account_id",
+      "created_at",
+      "name",
+      "revision",
+      "spec"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_definition_protections",
+    "columns": [
+      "account_id",
+      "name",
+      "policy",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_definition_publications",
+    "columns": [
+      "account_id",
+      "gate",
+      "method",
+      "name",
+      "protection",
+      "published_at",
+      "published_by",
+      "revision"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_definitions",
+    "columns": [
+      "account_id",
+      "created_at",
+      "name",
+      "protection_version",
+      "revision",
+      "spec"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_waiters",
+    "columns": [
+      "account_id",
+      "deadline",
+      "group_name",
+      "job_id",
+      "sandbox_id",
+      "ticket"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_app_policies",
+    "columns": [
+      "account_id",
+      "app_id",
+      "policy"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_attempts",
+    "columns": [
+      "admitted_on",
+      "generation",
+      "job_id",
+      "reserved_mb_ms",
+      "run_id",
+      "step_name",
+      "usage"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_daily_usage",
+    "columns": [
+      "account_id",
+      "app_id",
+      "reserved_mb_ms",
+      "runs",
+      "usage_day",
+      "used_mb_ms",
+      "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_dispatch",
+    "columns": [
+      "branch_key",
+      "cancel_in_progress",
+      "event_order",
+      "ready_at",
+      "run_id",
+      "superseded_by"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_plans",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "last_admitted_on",
+      "plan",
+      "run_id",
+      "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_retries",
+    "columns": [
+      "attempt",
+      "event_name",
+      "generation",
+      "job_id",
+      "reason",
+      "retry_at",
+      "run_id",
+      "step_name",
+      "usage"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_reuse",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "decision",
+      "delivered",
+      "event_name",
+      "fingerprint",
+      "generation",
+      "job_id",
+      "mode",
+      "receipt_id",
+      "run_id",
+      "step_name",
+      "ttl_seconds"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_workflow_stages",
+    "columns": [
+      "account_id",
+      "app_id",
+      "capacity_reason",
+      "capacity_rechecks",
+      "capacity_since",
+      "definition",
+      "event_name",
+      "generation",
+      "next_at",
+      "previous_job_id",
+      "revision",
+      "run_id",
+      "step_name"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_jobs",
     "columns": [
       "account_id",
@@ -20527,6 +21131,7 @@
       "max_actions",
       "network_applied_revision",
       "network_credentials_update",
+      "network_ipv6",
       "network_live_lease",
       "network_live_update",
       "network_mode",

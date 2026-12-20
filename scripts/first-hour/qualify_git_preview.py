@@ -137,7 +137,7 @@ def connect(token, account):
 def check_source(row, source, commit):
     require(row.get("operation_id") and row.get("repository_url", "").lower() == source.lower()
             and not row.get("pull_request") and row.get("commit_sha") == commit
-            and row.get("visibility") == "internal" and row.get("framework") == "fastapi"
+            and row.get("visibility") == "internal" and row.get("framework") == os.environ.get("PREVIEW_FRAMEWORK", "fastapi")
             and row.get("preview_app") and row.get("check_path") == "/ready"
             and not row.get("production") and not row.get("activation"), "unexpected_private_release")
 

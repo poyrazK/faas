@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -54,29 +52,7 @@ func normalizeAutomationPaths(req AutomationRequest) (AutomationRequest, error) 
 	return req, nil
 }
 
-func validAutomationPath(value string, pattern bool) bool {
-	limit := api.CIAutomationChangedPathMaxBytes
-	if pattern {
-		limit = api.CIAutomationPathPatternMaxBytes
-	}
-	if value == "" || len(value) > limit || !utf8.ValidString(value) || strings.ContainsRune(value, '\\') {
-		return false
-	}
-	for _, r := range value {
-		if unicode.IsControl(r) || r == utf8.RuneError {
-			return false
-		}
-	}
-	for _, part := range strings.Split(value, "/") {
-		if part == "" || part == "." || part == ".." {
-			return false
-		}
-		if pattern && (strings.ContainsAny(part, "[]{}!") || strings.Contains(part, "**") && part != "**") {
-			return false
-		}
-	}
-	return true
-}
+func validAutomationPath(value string, pattern bool) bool { return api.ValidCIPath(value, pattern) }
 
 // ** is a whole path component matching zero or more components. * and ?
 // match within one component. There are no negations, escapes or character sets.
@@ -157,21 +133,31 @@ func prepareAutomationPaths(ctx context.Context, verify GitHubVerifier, event Au
 	if err != nil || ctx.Err() != nil || !changes.Valid(base, event.Source.CommitSHA) || event.Source.Kind == "push" && changes.MergeBaseSHA != base {
 		return d, nil
 	}
+	return changes.PathDecision(ctx, base, event.Source.CommitSHA, event.Policy.IncludePaths, event.Policy.ExcludePaths), nil
+}
+
+// PathDecision consumes a bounded exact comparison. Callers comparing two
+// successive builds also require the base to be the merge base.
+func (changes ChangedFiles) PathDecision(ctx context.Context, base, head string, include, exclude []string) *AutomationPathDecision {
+	d := &AutomationPathDecision{Outcome: "run", Reason: "changes_unavailable", BaseSHA: base, HeadSHA: head}
+	if !changes.Valid(base, head) {
+		return d
+	}
 	d.MergeBaseSHA, d.FileCount = changes.MergeBaseSHA, len(changes.Files)
 	d.Outcome, d.Reason = "skip", "paths_filtered"
 	for _, file := range changes.Files {
 		if ctx.Err() != nil {
-			return &AutomationPathDecision{Outcome: "run", Reason: "changes_unavailable", BaseSHA: base, HeadSHA: event.Source.CommitSHA}, nil
+			return &AutomationPathDecision{Outcome: "run", Reason: "changes_unavailable", BaseSHA: base, HeadSHA: head}
 		}
 		for _, filename := range []string{file.Path, file.PreviousPath} {
 			if filename == "" {
 				continue
 			}
-			included := len(event.Policy.IncludePaths) == 0
-			for _, pattern := range event.Policy.IncludePaths {
+			included := len(include) == 0
+			for _, pattern := range include {
 				included = included || automationPathMatches(pattern, filename)
 			}
-			for _, pattern := range event.Policy.ExcludePaths {
+			for _, pattern := range exclude {
 				if automationPathMatches(pattern, filename) {
 					included = false
 					break
@@ -179,12 +165,12 @@ func prepareAutomationPaths(ctx context.Context, verify GitHubVerifier, event Au
 			}
 			if included {
 				d.Outcome, d.Reason = "run", "paths_matched"
-				return d, nil
+				return d
 			}
 		}
 	}
 	if ctx.Err() != nil {
 		d.Outcome, d.Reason = "run", "changes_unavailable"
 	}
-	return d, nil
+	return d
 }

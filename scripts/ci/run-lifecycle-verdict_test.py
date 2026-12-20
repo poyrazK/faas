@@ -210,13 +210,43 @@ class CoverageTests(unittest.TestCase):
         self.write("warm-oom-executor-checks", "github.com/onebox-faas/faas/guest/executor", [])
         with self.assertRaises(ValueError): gate.warm_oom_verdict(self.host, self.root, exits)
 
+    UNIT_LINE = [{"Package": gate.SOURCE, "Action": "output", "Test": "TestSourceTemplateClonesMetal",
+                  "Output": gate.VMMD_UNIT_EVIDENCE + "0a1b2c3d.service with faas-vmmd.service's sandbox\n"}]
+
+    def write_unit_sandbox(self, drop=None, extra=()):
+        events = []
+        for package, tests in gate.UNIT_SANDBOX_CHECKS.items():
+            name = "github.com/onebox-faas/faas/" + package
+            events += [{"Package": name, "Action": action, "Test": test} for test in tests if test != drop for action in ("run", "pass")]
+            events.append({"Package": name, "Action": "pass"})
+        events += list(extra)
+        (self.root / "template-unit-sandbox-checks.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+
     def template_inputs(self):
         warm, _ = self.warm_inputs()
         cases = warm + ["TestSourceTemplateClonesMetal"] + ["TestSourceTemplateClonesMetal/" + case for case in gate.TEMPLATE_CLONE_CASES]
-        self.write("template-clones", gate.SOURCE, cases)
+        self.write("template-clones", gate.SOURCE, cases, self.UNIT_LINE)
         for name, (package, tests) in gate.TEMPLATE_AUXILIARY.items():
             self.write(name, "github.com/onebox-faas/faas/" + package, tests)
+        self.write_unit_sandbox()
         return cases, {"template_clones": 0, "leakcheck_before": 0, "leakcheck_after": 0}
+
+    def test_template_clones_requires_vmmd_under_the_unit(self):
+        cases, exits = self.template_inputs()
+        self.assertTrue(gate.template_clone_verdict(self.host, self.root, exits)["vmmd_unit_sandbox"])
+        self.write("template-clones", gate.SOURCE, cases)
+        with self.assertRaisesRegex(ValueError, "sandbox"): gate.template_clone_verdict(self.host, self.root, exits)
+
+    def test_template_clones_requires_every_unit_sandbox_check(self):
+        _, exits = self.template_inputs()
+        result = gate.template_clone_verdict(self.host, self.root, exits)
+        self.assertEqual(result["unit_sandbox_tests"]["pkg/storage"], ["TestExclusiveStorageUnderVMMDUnit"])
+        self.write_unit_sandbox(drop="TestWalkUnderVMMDUnit")
+        with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
+        self.write_unit_sandbox(extra=[{"Package": "github.com/onebox-faas/faas/pkg/fcvm", "Action": "skip", "Test": "TestNativeSnapshotPublicationUnderVMMDUnit"}])
+        with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
+        self.write_unit_sandbox(extra=[{"Package": "github.com/onebox-faas/faas/pkg/other", "Action": "pass"}])
+        with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
 
     def test_template_clones_complete_is_functional_only(self):
         _, exits = self.template_inputs()
@@ -246,13 +276,13 @@ class CoverageTests(unittest.TestCase):
     def test_release_template_clones_requires_every_runtime_base(self):
         cases, exits = self.template_inputs()
         runtime = ["TestSourceRuntimeBasesMetal"] + ["TestSourceRuntimeBasesMetal/" + c for c in gate.RUNTIME_BASE_CASES]
-        self.write("template-clones", gate.SOURCE, cases + runtime)
+        self.write("template-clones", gate.SOURCE, cases + runtime, self.UNIT_LINE)
         exits = dict(exits, runtime_bases=0)
         result = gate.template_clone_verdict(self.host, self.root, exits)
         self.assertTrue(result["release_binaries"])
         self.assertIn("TestSourceRuntimeBasesMetal/python312_cold_boot", result["runtime_base_tests"])
         with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, dict(exits, runtime_bases=1))
-        self.write("template-clones", gate.SOURCE, cases + runtime[:-2])
+        self.write("template-clones", gate.SOURCE, cases + runtime[:-2], self.UNIT_LINE)
         with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
 
     def native_inputs(self):

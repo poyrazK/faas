@@ -7,6 +7,7 @@ import type { BindingCheckReport } from './BindingCheckReport.js';
 import type { EnvironmentChange } from './EnvironmentChange.js';
 import type { EventLossPromotionReport } from './EventLossPromotionReport.js';
 import type { FieldError } from './FieldError.js';
+import type { FirstGitWorkloadCandidate } from './FirstGitWorkloadCandidate.js';
 import type { LogExcerpt } from './LogExcerpt.js';
 import type { MCPToolScanFinding } from './MCPToolScanFinding.js';
 import type { ProjectPromotionPostgresSchemaObservation } from './ProjectPromotionPostgresSchemaObservation.js';
@@ -15,6 +16,7 @@ import type { ReleaseFreeze } from './ReleaseFreeze.js';
 import type { ReleaseRestorePoint } from './ReleaseRestorePoint.js';
 import type { RollbackCrossedRelease } from './RollbackCrossedRelease.js';
 import type { RunBudgetRefusal } from './RunBudgetRefusal.js';
+import type { SandboxJobRevisionSummary } from './SandboxJobRevisionSummary.js';
 import type { SecretFinding } from './SecretFinding.js';
 import type { SourceConfigurationPreflight } from './SourceConfigurationPreflight.js';
 /**
@@ -40,6 +42,41 @@ import type { SourceConfigurationPreflight } from './SourceConfigurationPrefligh
  */
 export type Problem = {
   configuration_preflight?: SourceConfigurationPreflight;
+  /**
+   * Evidence for a sandbox_job_promotion_blocked conflict. The active revision remains unchanged.
+   */
+  sandbox_job_definition_gate?: {
+    current: SandboxJobRevisionSummary;
+    baseline: SandboxJobRevisionSummary;
+    mode: 'fail';
+    comparison_mode: 'strict' | 'matched';
+    /**
+     * In matched mode the baseline summary includes only paired jobs. Any unmatched current job prevents evaluation.
+     */
+    matching?: {
+      pairs: Array<{
+        current_job_id: string;
+        baseline_job_id: string;
+      }>;
+      unmatched_current?: Array<string>;
+      excluded_baseline?: Array<string>;
+      cancelled_current?: Array<string>;
+      cancelled_baseline?: Array<string>;
+    };
+    min_runs: number;
+    window: number;
+    comparable_pairs: number;
+    outcome: 'failed' | 'not_evaluated';
+    reason: string;
+    checks: Array<{
+      metric: string;
+      unit: 'percent' | 'percentage_points';
+      limit: number;
+      observed?: number;
+      outcome: 'passed' | 'exceeded' | 'not_evaluated';
+      reason: string;
+    }>;
+  };
   promotion_schema_check?: ProjectPromotionPostgresSchemaObservation;
   /**
    * Retained-event evidence for a rejected guarded promotion.
@@ -49,6 +86,10 @@ export type Problem = {
    * The running project rollback identified by a project rollback start conflict.
    */
   active_operation_id?: string;
+  /**
+   * Deployable roots found by a first Git deploy plan that needs a source_root. Re-plan with one.
+   */
+  workload_candidates?: Array<FirstGitWorkloadCandidate>;
   run_budget?: RunBudgetRefusal;
   /**
    * Observed channel head on realtime_sequence_conflict.
