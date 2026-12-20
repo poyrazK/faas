@@ -4,7 +4,7 @@
 // host's share and the guest's: how long WakeSandbox took, how long the
 // guest kernel had been up when the session answered its first command, the
 // kernel's log with guest-init's stage marks, and the kernel's slow
-// initcalls. It boots at two listener poll steps to compare them. It asserts
+// initcalls. It boots with and without extra kernel arguments to compare them. It asserts
 // nothing; it runs only when FAAS_TEST_SANDBOX_BENCH is set.
 package fcvm
 
@@ -43,14 +43,25 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 	layer := sandboxRootLayer(t)
 
 	const probe = `cut -d' ' -f1 /proc/uptime`
-	// Each round boots once per listener poll step, in alternating order, so
-	// the host's load of the moment falls on both.
-	steps := []time.Duration{executionDialStep, 5 * time.Millisecond}
-	wakeMS := map[time.Duration][]int64{}
-	guestUpMS := map[time.Duration][]int64{}
-	var kernelLog string
-	defer func(prev time.Duration) { sandboxListenStep = prev }(sandboxListenStep)
-	boot := func(id string) (woke time.Duration, guestUp int64, req SandboxWakeRequest) {
+	// Each round boots once per variant, in alternating order, so the host's
+	// load of the moment falls on both. A variant is extra kernel arguments
+	// (FAAS_TEST_SANDBOX_BENCH_ARGS, default "max_loop=0").
+	extra := "max_loop=0"
+	if v := os.Getenv("FAAS_TEST_SANDBOX_BENCH_ARGS"); v != "" {
+		extra = v
+	}
+	variants := []string{"", extra}
+	wakeMS := map[string][]int64{}
+	guestUpMS := map[string][]int64{}
+	initMS := map[string][]int64{}
+	var kernelLog, loopCheck string
+	baseProfile := guestTimerProfile
+	defer func() { guestTimerProfile = baseProfile }()
+	boot := func(id, args string) (woke time.Duration, guestUp int64, req SandboxWakeRequest) {
+		guestTimerProfile = baseProfile
+		if args != "" {
+			guestTimerProfile += args + " "
+		}
 		req = SandboxWakeRequest{Instance: id, SandboxID: id + "-session", AccountID: "acct-sandbox-bench", Plan: api.PlanPro,
 			BaseKey: base, LayerKey: layer, VcpuCount: 2, MemSizeMiB: 1024, CPUMillicores: 2000, Network: api.SandboxNetworkNone}
 		began := time.Now()
@@ -69,15 +80,24 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 		return woke, int64(up*1000) - (answered - woke).Milliseconds(), req
 	}
 	for i := range n {
-		for j := range steps {
-			step := steps[(i+j)%len(steps)]
-			sandboxListenStep = step
-			id := fmt.Sprintf("sandbox-boot-%d-%d", i, step.Milliseconds())
-			woke, guestUp, req := boot(id)
-			wakeMS[step] = append(wakeMS[step], woke.Milliseconds())
-			guestUpMS[step] = append(guestUpMS[step], guestUp)
-			if kernelLog == "" {
+		for j := range variants {
+			v := variants[(i+j)%len(variants)]
+			id := fmt.Sprintf("sandbox-boot-%d-%d", i, (i+j)%len(variants))
+			woke, guestUp, req := boot(id, v)
+			wakeMS[v] = append(wakeMS[v], woke.Milliseconds())
+			guestUpMS[v] = append(guestUpMS[v], guestUp)
+			// When the kernel started guest-init, from its own log.
+			if out, _ := rootExec(t, m, id, req.SandboxID, `dmesg | sed -n 's/^\[ *\([0-9.]*\)\] Run \/sbin\/init.*/\1/p'`); out != "" {
+				if sec, err := strconv.ParseFloat(strings.TrimSpace(out), 64); err == nil {
+					initMS[v] = append(initMS[v], int64(sec*1000))
+				}
+			}
+			if v == "" && kernelLog == "" {
 				kernelLog, _ = rootExec(t, m, id, req.SandboxID, "dmesg | grep -E 'guest-init:|EXT4-fs|Run /sbin/init|Freeing unused kernel image \\(initmem|clk: Disabling|virtio_blk.*blocks|Linux version'")
+			}
+			if v != "" && loopCheck == "" {
+				// Loop devices must still come on demand.
+				loopCheck, _ = rootExec(t, m, id, req.SandboxID, `echo "cmdline: $(cat /proc/cmdline)"; echo "loop devices at boot: $(ls /dev/loop[0-9]* 2>/dev/null | wc -l)"; ls -l /dev/loop-control; truncate -s 8M /tmp/l.img; dev=$(losetup -f --show /tmp/l.img) && echo "losetup gave $dev" && losetup -d "$dev" && echo detached; echo "exit $?"`)
 			}
 			if err := m.Destroy(ctx, id); err != nil {
 				t.Errorf("destroy: %v", err)
@@ -86,10 +106,7 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 	}
 	// One more boot with the kernel timing its own initcalls: the ones that
 	// took 1 ms or more, slowest first, and their sum.
-	sandboxListenStep = executionDialStep
-	defer func(prev string) { guestTimerProfile = prev }(guestTimerProfile)
-	guestTimerProfile += "initcall_debug log_buf_len=4M "
-	_, _, req := boot("sandbox-boot-initcalls")
+	_, _, req := boot("sandbox-boot-initcalls", "initcall_debug log_buf_len=4M")
 	initcalls, _ := rootExec(t, m, req.Instance, req.SandboxID,
 		`dmesg | sed -n 's/.*initcall \([^ ]*\) returned .* after \([0-9]*\) usecs.*/\2 \1/p' | sort -rn | awk '{s+=$1} $1>=1000{print} END{print s" total_usecs"}'`)
 	if err := m.Destroy(ctx, req.Instance); err != nil {
@@ -100,10 +117,15 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 		slices.Sort(vals)
 		return fmt.Sprintf("%d (%d–%d)", vals[len(vals)/2], vals[0], vals[len(vals)-1])
 	}
-	t.Logf("cold sandbox start, %d boots per listener poll step, median (min–max) ms:", n)
-	for _, step := range steps {
-		t.Logf("  poll step %-5s WakeSandbox on the host %s | guest uptime when it returned %s", step, col(wakeMS[step]), col(guestUpMS[step]))
+	t.Logf("cold sandbox start, %d boots per variant, median (min–max) ms:", n)
+	for _, v := range variants {
+		name := v
+		if name == "" {
+			name = "baseline"
+		}
+		t.Logf("  %-12s WakeSandbox on the host %s | guest uptime when it returned %s | kernel up to guest-init %s", name, col(wakeMS[v]), col(guestUpMS[v]), col(initMS[v]))
 	}
-	t.Logf("guest kernel log (first boot):\n%s", kernelLog)
+	t.Logf("guest kernel log (first baseline boot):\n%s", kernelLog)
+	t.Logf("loop devices with %q:\n%s", extra, loopCheck)
 	t.Logf("kernel initcalls of 1 ms or more (usecs, name) and the sum of all:\n%s", initcalls)
 }
