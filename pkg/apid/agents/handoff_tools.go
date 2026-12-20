@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -352,7 +353,48 @@ func (h *Handler) doHandoff(ctx context.Context, actor agentstore.HandoffParty, 
 	if inv.Operation == toolGetHandoff {
 		return r, nil
 	}
+	if a.State == agentstore.HandoffCompleted && r.OtherAccount && len(a.Files) > 0 {
+		if a, err = h.copyHandoffFiles(ctx, r, a); err != nil {
+			return agentstore.Handoff{}, err
+		}
+	}
 	return store.ApplyHandoff(ctx, a, now)
+}
+
+// copyHandoffFiles copies a cross-account completion's files to the
+// sender before the completion commits, and names the copies in the result
+// the sender reads. Copy IDs are deterministic, so a retried completion
+// seals the same result. A file that cannot be copied is left for the
+// store to refuse against the contract.
+func (h *Handler) copyHandoffFiles(ctx context.Context, r agentstore.Handoff, a agentstore.HandoffAction) (agentstore.HandoffAction, error) {
+	cs, ok := h.Store.(artifactCopyStore)
+	if !ok || h.Files == nil {
+		return a, agentstore.ErrNotFound
+	}
+	var out handoffOutcome
+	if err := json.Unmarshal(a.Result, &out); err != nil {
+		return a, err
+	}
+	out.Files = make(map[string]string, len(a.Files))
+	for _, name := range slices.Sorted(maps.Keys(a.Files)) {
+		src := a.Files[name]
+		out.Files[name] = agentstore.ArtifactCopyID(r.ID, src)
+		if r.State != agentstore.HandoffAccepted {
+			continue
+		}
+		_, err := h.copyArtifact(ctx, cs, agentstore.ArtifactRequest{Owner: a.Actor.EventOwner, IssuedAt: a.Actor.IssuedAt,
+			CallID: a.Actor.CallID, Operation: "share", ID: src, HandoffID: r.ID, TTLSeconds: api.AgentArtifactShareMaxSeconds})
+		var limit *agentstore.LimitError
+		if errors.As(err, &limit) {
+			return a, err
+		}
+		if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+			return a, err
+		}
+	}
+	body, err := handoffContent(out)
+	a.Result = body
+	return a, err
 }
 
 func (h *Handler) handoffError(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller, err error) *api.Problem {
@@ -372,7 +414,7 @@ func (h *Handler) handoffError(ctx context.Context, g CallbackToken, inv rapInvo
 	case errors.Is(err, agentstore.ErrHandoffConflict):
 		return h.answerTool(ctx, g, inv, "Handoff state or call ID conflict. Check gregale_get_handoff with a new call ID.")
 	case errors.Is(err, errHandoffArgs), errors.As(err, &limit), errors.Is(err, agentstore.ErrListingSkill),
-		errors.Is(err, agentstore.ErrCrossAccountFiles), errors.Is(err, agentstore.ErrShareTopics), errors.Is(err, agentstore.ErrTopicAudience),
+		errors.Is(err, agentstore.ErrShareTopics), errors.Is(err, agentstore.ErrTopicAudience),
 		errors.Is(err, agentstore.ErrSkillRequired), errors.As(err, &allowance):
 		return h.answerTool(ctx, g, inv, err.Error())
 	default:

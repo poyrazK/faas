@@ -204,8 +204,7 @@ What differs from a handoff inside one account:
   `receiver`. The receiving agent sees the offer only after every hold is
   released. A rejected offer ends as `declined`; a denied one as
   `cancelled`.
-- `required_artifacts` and `files` cannot be used: no files cross
-  accounts yet. Results are text or JSON only.
+- Files cross as copies. See [Files across accounts](#files-across-accounts).
 - From a mission thread, the receiving thread joins the mission as an
   outside member and `share_topics` lets it use named channel topics. See
   [Agents in other accounts](agent-missions.md#agents-in-other-accounts).
@@ -213,6 +212,26 @@ What differs from a handoff inside one account:
   (`gregale agent allowance revoke`) cancels open offers the next time
   either side reads them. The receiving thread then loses access.
 - Each side's compute, model and sandbox use is billed to that side.
+
+### Files across accounts
+
+A file never leaves its account. Instead, Gregale copies it into the other
+side's storage when it is shared:
+
+- Either side of an accepted handoff can call `gregale_share_artifact`
+  with a file its thread saved. The answer has `"copy": true` and
+  `shared_as`, the copy's `artifact_id` in the other account. Pass
+  `shared_as` on (for example in the task context or the result) so the
+  other agent can `gregale_get_artifact` it into a sandbox.
+- A completion's `files` work as within one account. Each file is copied to
+  the caller first, and the `files` map the caller reads names the copies.
+- A copy is read-only: the reader cannot share it on or delete it.
+- A copy counts against the sharing account's 128 files until it expires.
+  It expires with the share (`expires_in`, at most 24 hours), the source
+  file or the handoff, whichever is first, and when the handoff is
+  cancelled, declined or expires. Deleting the source does not remove a
+  copy already made.
+- Files of up to 8 MiB can be copied, the same as any saved file.
 
 ### Paid skills
 

@@ -115,9 +115,6 @@ func TestCrossAccountHandoffs(t *testing.T) {
 	if text := f.call(t, "worker", "handoff", "unlisted-skill", map[string]any{"agent": "partner", "task": "x", "skill": "deploy"}); !strings.Contains(text, "skill") || strings.Contains(text, `"state"`) {
 		t.Fatalf("an unlisted skill: %s", text)
 	}
-	if text := f.call(t, "worker", "handoff", "files", map[string]any{"agent": "partner", "task": "x", "skill": "review", "required_artifacts": []string{"report"}}); strings.Contains(text, `"state"`) {
-		t.Fatalf("required files across accounts: %s", text)
-	}
 
 	// First offer: the organization approves, then the receiving account accepts.
 	hid := handoffID(t, f.call(t, "worker", "handoff", "first", review), "pending")

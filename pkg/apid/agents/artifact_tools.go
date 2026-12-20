@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,48 @@ type artifactStore interface {
 }
 
 var _ artifactStore = (*agentstore.Store)(nil)
+
+// artifactCopyStore copies files across accounts (ADR-20261218143724
+// slice 3d).
+type artifactCopyStore interface {
+	CrossAccountHandoff(ctx context.Context, id, accountID string) (bool, error)
+	PrepareArtifactCopy(context.Context, agentstore.ArtifactRequest) (agentstore.ArtifactCopy, error)
+	FinishArtifactCopy(context.Context, agentstore.ArtifactCopy) error
+}
+
+var _ artifactCopyStore = (*agentstore.Store)(nil)
+
+// copyArtifact stores a read-only copy under the reader's account prefix.
+// The bytes are checked against the source receipt before they are written.
+func (h *Handler) copyArtifact(ctx context.Context, cs artifactCopyStore, in agentstore.ArtifactRequest) (agentstore.ArtifactCopy, error) {
+	c, err := cs.PrepareArtifactCopy(ctx, in)
+	if err != nil || c.Ready {
+		return c, err
+	}
+	b, err := agentartifacts.Read(ctx, h.Files, c.SourceAccount, c.SourceID, c.SHA256)
+	if err != nil {
+		return c, fmt.Errorf("read artifact for copy: %w", err)
+	}
+	if err = h.Files.Put(ctx, agentartifacts.Key(c.DestAccount, c.ID), bytes.NewReader(b)); err != nil {
+		return c, fmt.Errorf("store artifact copy: %w", err)
+	}
+	if err = cs.FinishArtifactCopy(ctx, c); err != nil {
+		return c, err
+	}
+	c.Ready = true
+	return c, nil
+}
+
+// shareCopy answers gregale_share_artifact on a handoff with another
+// account: the other side gets its own copy, named by shared_as.
+func (h *Handler) shareCopy(ctx context.Context, cs artifactCopyStore, in agentstore.ArtifactRequest) (any, error) {
+	c, err := h.copyArtifact(ctx, cs, in)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"artifact_id": c.SourceID, "handoff_id": c.HandoffID, "shared_as": c.ID, "copy": true,
+		"expires_at": c.ExpiresAt}, nil
+}
 
 func (h *Handler) artifactStore() artifactStore {
 	if h.ExecOpen == nil || h.BrowserSessions == nil || h.Files == nil {
@@ -185,6 +228,15 @@ func (h *Handler) artifactTool(ctx context.Context, g CallbackToken, inv rapInvo
 	in.Plan, in.IssuedAt = caller.Account.Plan, g.IssuedAt
 	in.Owner = agentstore.EventOwner{AccountID: g.AccountID, EndpointID: g.EndpointID, ThreadID: g.ThreadID, IssuerOrg: g.IssuerOrgID,
 		IssuerAccount: g.IssuerAccountID, IssuerRevision: g.IssuerOrgVersion, RevokedBefore: revoked}
+	if in.Operation == "share" {
+		if cs, ok := s.(artifactCopyStore); ok {
+			if cross, err := cs.CrossAccountHandoff(ctx, in.HandoffID, in.Owner.AccountID); err != nil {
+				return h.problem(caller.Account, inv.Operation, err)
+			} else if cross {
+				return h.answerCopy(ctx, g, inv, caller, cs, in)
+			}
+		}
+	}
 	out, err := s.AgentArtifact(ctx, in)
 	if err != nil {
 		var limit *agentstore.LimitError
@@ -211,6 +263,25 @@ func (h *Handler) artifactTool(ctx context.Context, g CallbackToken, inv rapInvo
 	body, err := artifactResponse(in, out)
 	if err != nil {
 		return api.ErrCapacity("could not encode artifact receipt")
+	}
+	return h.answerTool(ctx, g, inv, string(body))
+}
+
+func (h *Handler) answerCopy(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller, cs artifactCopyStore,
+	in agentstore.ArtifactRequest) *api.Problem {
+	out, err := h.shareCopy(ctx, cs, in)
+	var limit *agentstore.LimitError
+	switch {
+	case errors.Is(err, agentstore.ErrNotFound):
+		return h.answerTool(ctx, g, inv, "No available artifact owned by this thread, or no accepted handoff with another account for it.")
+	case errors.As(err, &limit):
+		return h.answerTool(ctx, g, inv, limit.Error()+"; copies shared with another account count against yours until they expire")
+	case err != nil:
+		return h.problem(caller.Account, inv.Operation, err)
+	}
+	body, err := json.Marshal(out)
+	if err != nil {
+		return api.ErrCapacity("could not encode artifact copy")
 	}
 	return h.answerTool(ctx, g, inv, string(body))
 }

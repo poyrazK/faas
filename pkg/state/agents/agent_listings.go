@@ -36,9 +36,6 @@ var (
 	// ErrSkillRequired is a handoff to an agent with paid skills that
 	// names no skill (slice 3c).
 	ErrSkillRequired = errors.New("this agent charges for some skills; name the skill so the price is known")
-	// ErrCrossAccountFiles refuses required files across accounts until
-	// files can be shared across accounts.
-	ErrCrossAccountFiles = errors.New("handoffs to another account cannot require files yet; ask for a result only")
 	// ErrShareTopics refuses share_topics outside a mission handoff to
 	// another account, or from an outside member.
 	ErrShareTopics = errors.New("share_topics only works on a mission thread's handoff to another account; members of the mission's own organization already see every topic")

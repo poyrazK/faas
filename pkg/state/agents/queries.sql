@@ -3859,8 +3859,11 @@ DELETE FROM agent_lock_calls c USING calls d WHERE c.endpoint_id=d.endpoint_id A
 -- ADR-20261214153100. The transfer row and the retention record are
 -- committed together under the account's sandbox admission lock.
 -- name: CountAgentArtifacts :one
-SELECT count(*)::int FROM agent_artifacts f JOIN sandbox_actions a ON a.id=f.id
- WHERE f.account_id=$1 AND f.deleted_at IS NULL AND f.expires_at>now() AND (a.state<>'done' OR a.exit_code=0);
+-- Copies sent to another account count against the sharing account
+-- (ADR-20261218143724 slice 3d); copies received count against nobody.
+SELECT ((SELECT count(*) FROM agent_artifacts f JOIN sandbox_actions a ON a.id=f.id
+ WHERE f.account_id=$1 AND f.deleted_at IS NULL AND f.expires_at>now() AND (a.state<>'done' OR a.exit_code=0))
+ + (SELECT count(*) FROM agent_artifacts c WHERE c.copied_by_account=$1 AND c.deleted_at IS NULL AND c.expires_at>now()))::int;
 
 -- name: InsertAgentArtifact :one
 INSERT INTO agent_artifacts (id,account_id,org_id,app_id,endpoint_id,thread_id,issuer_org,issuer_account,issuer_revision,name,expires_at,sweep_after)
@@ -3945,6 +3948,9 @@ WITH due AS (
  SELECT f.id FROM agent_artifacts f WHERE f.sweep_after<=now()
  OR (f.deleted_at IS NULL AND EXISTS (SELECT 1 FROM sandbox_actions a WHERE a.id=f.id
    AND a.state='done' AND a.exit_code IS DISTINCT FROM 0 AND a.finished_at<now()-interval '5 minutes'))
+ -- A copy across accounts ends with its handoff (slice 3d).
+ OR (f.copy_handoff_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM agent_handoffs h WHERE h.id=f.copy_handoff_id
+   AND h.state IN ('accepted','completed') AND h.expires_at>now()))
  ORDER BY f.sweep_after,f.id LIMIT 32 FOR UPDATE OF f SKIP LOCKED
 )
 UPDATE agent_artifacts f SET deleted_at=coalesce(deleted_at,now()),sweep_after=now()+interval '2 minutes'
@@ -4830,3 +4836,38 @@ RETURNING *;
 
 -- name: LockAgentHandoff :one
 SELECT * FROM agent_handoffs WHERE id = $1 FOR UPDATE;
+
+-- ADR-20261218143724 slice 3d: files across accounts are copies.
+
+-- name: AgentCrossHandoffForCopy :one
+-- An accepted handoff to another account, seen from either side.
+SELECT * FROM agent_handoffs WHERE id=sqlc.arg(id) AND recipient_account_id IS NOT NULL
+ AND (account_id=sqlc.arg(account_id) OR recipient_account_id=sqlc.arg(account_id))
+ AND state='accepted' AND expires_at>now()
+FOR UPDATE;
+
+-- name: IsCrossAccountHandoff :one
+SELECT EXISTS (SELECT 1 FROM agent_handoffs WHERE id=sqlc.arg(id) AND recipient_account_id IS NOT NULL
+ AND (account_id=sqlc.arg(account_id) OR recipient_account_id=sqlc.arg(account_id)));
+
+-- name: InsertAgentArtifactCopy :exec
+INSERT INTO agent_artifacts (id,account_id,org_id,app_id,endpoint_id,thread_id,issuer_org,issuer_account,issuer_revision,name,
+  expires_at,sweep_after,copy_of,copy_handoff_id,copied_by_account)
+VALUES (sqlc.arg(id),sqlc.arg(account_id),sqlc.narg(org_id),sqlc.arg(app_id),sqlc.arg(endpoint_id),sqlc.arg(thread_id),
+  sqlc.arg(issuer_org),sqlc.arg(issuer_account),sqlc.arg(issuer_revision),sqlc.arg(name),
+  sqlc.arg(expires_at),sqlc.arg(expires_at),sqlc.arg(copy_of),sqlc.arg(copy_handoff_id),sqlc.arg(copied_by_account))
+ON CONFLICT (id) DO NOTHING;
+
+-- name: AgentArtifactCopy :one
+SELECT id,account_id,copy_of,copy_handoff_id,copied_by_account,copied_at,expires_at FROM agent_artifacts
+ WHERE id=$1 AND copy_of IS NOT NULL AND deleted_at IS NULL AND expires_at>now();
+
+-- name: FinishAgentArtifactCopy :execrows
+UPDATE agent_artifacts SET copied_at=now(), copy_receipt=sqlc.arg(receipt)
+ WHERE id=sqlc.arg(id) AND copy_of IS NOT NULL AND copied_at IS NULL AND deleted_at IS NULL AND expires_at>now();
+
+-- name: AgentHandoffCopies :many
+-- Ready copies one side of a handoff made for the other.
+SELECT copy_of::text AS source_id, id::text AS copy_id FROM agent_artifacts
+ WHERE copy_handoff_id=sqlc.arg(handoff_id) AND copied_by_account=sqlc.arg(account_id)
+ AND copied_at IS NOT NULL AND deleted_at IS NULL AND expires_at>now();

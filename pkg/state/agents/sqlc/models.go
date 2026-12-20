@@ -41,20 +41,25 @@ type AgentAllowance struct {
 }
 
 type AgentArtifact struct {
-	ID             pgtype.UUID
-	AccountID      pgtype.UUID
-	OrgID          pgtype.UUID
-	AppID          pgtype.UUID
-	EndpointID     pgtype.UUID
-	ThreadID       string
-	IssuerOrg      string
-	IssuerAccount  string
-	IssuerRevision int64
-	Name           string
-	CreatedAt      pgtype.Timestamptz
-	ExpiresAt      pgtype.Timestamptz
-	DeletedAt      pgtype.Timestamptz
-	SweepAfter     pgtype.Timestamptz
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	OrgID           pgtype.UUID
+	AppID           pgtype.UUID
+	EndpointID      pgtype.UUID
+	ThreadID        string
+	IssuerOrg       string
+	IssuerAccount   string
+	IssuerRevision  int64
+	Name            string
+	CreatedAt       pgtype.Timestamptz
+	ExpiresAt       pgtype.Timestamptz
+	DeletedAt       pgtype.Timestamptz
+	SweepAfter      pgtype.Timestamptz
+	CopyOf          pgtype.UUID
+	CopyHandoffID   pgtype.UUID
+	CopiedByAccount pgtype.UUID
+	CopyReceipt     []byte
+	CopiedAt        pgtype.Timestamptz
 }
 
 type AgentArtifactGrant struct {

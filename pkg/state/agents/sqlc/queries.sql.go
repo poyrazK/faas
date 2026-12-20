@@ -405,6 +405,36 @@ func (q *Queries) AgentAllowanceSpendCents(ctx context.Context, db DBTX, arg Age
 	return cents, err
 }
 
+const agentArtifactCopy = `-- name: AgentArtifactCopy :one
+SELECT id,account_id,copy_of,copy_handoff_id,copied_by_account,copied_at,expires_at FROM agent_artifacts
+ WHERE id=$1 AND copy_of IS NOT NULL AND deleted_at IS NULL AND expires_at>now()
+`
+
+type AgentArtifactCopyRow struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	CopyOf          pgtype.UUID
+	CopyHandoffID   pgtype.UUID
+	CopiedByAccount pgtype.UUID
+	CopiedAt        pgtype.Timestamptz
+	ExpiresAt       pgtype.Timestamptz
+}
+
+func (q *Queries) AgentArtifactCopy(ctx context.Context, db DBTX, id pgtype.UUID) (AgentArtifactCopyRow, error) {
+	row := db.QueryRow(ctx, agentArtifactCopy, id)
+	var i AgentArtifactCopyRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.CopyOf,
+		&i.CopyHandoffID,
+		&i.CopiedByAccount,
+		&i.CopiedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const agentArtifactDownload = `-- name: AgentArtifactDownload :one
 SELECT f.name,f.receipt FROM agent_ready_artifacts f
  WHERE f.account_id=$1 AND f.app_id=$2 AND f.id=$3
@@ -602,6 +632,66 @@ func (q *Queries) AgentCrossAccountRoute(ctx context.Context, db DBTX, arg Agent
 		&i.AllowanceID,
 		&i.Approval,
 		&i.FirstApprovedAt,
+	)
+	return i, err
+}
+
+const agentCrossHandoffForCopy = `-- name: AgentCrossHandoffForCopy :one
+
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents FROM agent_handoffs WHERE id=$1 AND recipient_account_id IS NOT NULL
+ AND (account_id=$2 OR recipient_account_id=$2)
+ AND state='accepted' AND expires_at>now()
+FOR UPDATE
+`
+
+type AgentCrossHandoffForCopyParams struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+// ADR-20261218143724 slice 3d: files across accounts are copies.
+// An accepted handoff to another account, seen from either side.
+func (q *Queries) AgentCrossHandoffForCopy(ctx context.Context, db DBTX, arg AgentCrossHandoffForCopyParams) (AgentHandoff, error) {
+	row := db.QueryRow(ctx, agentCrossHandoffForCopy, arg.ID, arg.AccountID)
+	var i AgentHandoff
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.SenderAppID,
+		&i.SenderApp,
+		&i.SenderEndpoint,
+		&i.SenderThread,
+		&i.SenderCall,
+		&i.SenderIssuedAt,
+		&i.SenderOrg,
+		&i.SenderAccount,
+		&i.SenderRevision,
+		&i.RecipientAppID,
+		&i.RecipientApp,
+		&i.RecipientEndpoint,
+		&i.RecipientCall,
+		&i.RecipientIssuedAt,
+		&i.RecipientOrg,
+		&i.RecipientAccount,
+		&i.RecipientRevision,
+		&i.RequestBody,
+		&i.ResultBody,
+		&i.State,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.AcceptedAt,
+		&i.FinishedAt,
+		&i.NextAttemptAt,
+		&i.ResultSchema,
+		&i.RequiredArtifacts,
+		&i.RecipientAccountID,
+		&i.ListingID,
+		&i.AllowanceID,
+		&i.Holds,
+		&i.ShareTopics,
+		&i.Skill,
+		&i.PriceCents,
 	)
 	return i, err
 }
@@ -852,6 +942,43 @@ func (q *Queries) AgentHandoffByCall(ctx context.Context, db DBTX, arg AgentHand
 		&i.PriceCents,
 	)
 	return i, err
+}
+
+const agentHandoffCopies = `-- name: AgentHandoffCopies :many
+SELECT copy_of::text AS source_id, id::text AS copy_id FROM agent_artifacts
+ WHERE copy_handoff_id=$1 AND copied_by_account=$2
+ AND copied_at IS NOT NULL AND deleted_at IS NULL AND expires_at>now()
+`
+
+type AgentHandoffCopiesParams struct {
+	HandoffID pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+type AgentHandoffCopiesRow struct {
+	SourceID string
+	CopyID   string
+}
+
+// Ready copies one side of a handoff made for the other.
+func (q *Queries) AgentHandoffCopies(ctx context.Context, db DBTX, arg AgentHandoffCopiesParams) ([]AgentHandoffCopiesRow, error) {
+	rows, err := db.Query(ctx, agentHandoffCopies, arg.HandoffID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentHandoffCopiesRow{}
+	for rows.Next() {
+		var i AgentHandoffCopiesRow
+		if err := rows.Scan(&i.SourceID, &i.CopyID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const agentHandoffHolds = `-- name: AgentHandoffHolds :many
@@ -2438,6 +2565,9 @@ WITH due AS (
  SELECT f.id FROM agent_artifacts f WHERE f.sweep_after<=now()
  OR (f.deleted_at IS NULL AND EXISTS (SELECT 1 FROM sandbox_actions a WHERE a.id=f.id
    AND a.state='done' AND a.exit_code IS DISTINCT FROM 0 AND a.finished_at<now()-interval '5 minutes'))
+ -- A copy across accounts ends with its handoff (slice 3d).
+ OR (f.copy_handoff_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM agent_handoffs h WHERE h.id=f.copy_handoff_id
+   AND h.state IN ('accepted','completed') AND h.expires_at>now()))
  ORDER BY f.sweep_after,f.id LIMIT 32 FOR UPDATE OF f SKIP LOCKED
 )
 UPDATE agent_artifacts f SET deleted_at=coalesce(deleted_at,now()),sweep_after=now()+interval '2 minutes'
@@ -3620,12 +3750,15 @@ func (q *Queries) CountActiveAgents(ctx context.Context, db DBTX, accountID stri
 }
 
 const countAgentArtifacts = `-- name: CountAgentArtifacts :one
-SELECT count(*)::int FROM agent_artifacts f JOIN sandbox_actions a ON a.id=f.id
- WHERE f.account_id=$1 AND f.deleted_at IS NULL AND f.expires_at>now() AND (a.state<>'done' OR a.exit_code=0)
+SELECT ((SELECT count(*) FROM agent_artifacts f JOIN sandbox_actions a ON a.id=f.id
+ WHERE f.account_id=$1 AND f.deleted_at IS NULL AND f.expires_at>now() AND (a.state<>'done' OR a.exit_code=0))
+ + (SELECT count(*) FROM agent_artifacts c WHERE c.copied_by_account=$1 AND c.deleted_at IS NULL AND c.expires_at>now()))::int
 `
 
 // ADR-20261214153100. The transfer row and the retention record are
 // committed together under the account's sandbox admission lock.
+// Copies sent to another account count against the sharing account
+// (ADR-20261218143724 slice 3d); copies received count against nobody.
 func (q *Queries) CountAgentArtifacts(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error) {
 	row := db.QueryRow(ctx, countAgentArtifacts, accountID)
 	var column_1 int32
@@ -5693,6 +5826,24 @@ func (q *Queries) FinishAgentArtifactCleanup(ctx context.Context, db DBTX, id pg
 	return err
 }
 
+const finishAgentArtifactCopy = `-- name: FinishAgentArtifactCopy :execrows
+UPDATE agent_artifacts SET copied_at=now(), copy_receipt=$1
+ WHERE id=$2 AND copy_of IS NOT NULL AND copied_at IS NULL AND deleted_at IS NULL AND expires_at>now()
+`
+
+type FinishAgentArtifactCopyParams struct {
+	Receipt []byte
+	ID      pgtype.UUID
+}
+
+func (q *Queries) FinishAgentArtifactCopy(ctx context.Context, db DBTX, arg FinishAgentArtifactCopyParams) (int64, error) {
+	result, err := db.Exec(ctx, finishAgentArtifactCopy, arg.Receipt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const finishAgentHandoff = `-- name: FinishAgentHandoff :one
 UPDATE agent_handoffs SET state = $1, result_body = $2,
  finished_at = $3::timestamptz, next_attempt_at = $3
@@ -7659,6 +7810,52 @@ func (q *Queries) InsertAgentArtifact(ctx context.Context, db DBTX, arg InsertAg
 	var id pgtype.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertAgentArtifactCopy = `-- name: InsertAgentArtifactCopy :exec
+INSERT INTO agent_artifacts (id,account_id,org_id,app_id,endpoint_id,thread_id,issuer_org,issuer_account,issuer_revision,name,
+  expires_at,sweep_after,copy_of,copy_handoff_id,copied_by_account)
+VALUES ($1,$2,$3,$4,$5,$6,
+  $7,$8,$9,$10,
+  $11,$11,$12,$13,$14)
+ON CONFLICT (id) DO NOTHING
+`
+
+type InsertAgentArtifactCopyParams struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	OrgID           pgtype.UUID
+	AppID           pgtype.UUID
+	EndpointID      pgtype.UUID
+	ThreadID        string
+	IssuerOrg       string
+	IssuerAccount   string
+	IssuerRevision  int64
+	Name            string
+	ExpiresAt       pgtype.Timestamptz
+	CopyOf          pgtype.UUID
+	CopyHandoffID   pgtype.UUID
+	CopiedByAccount pgtype.UUID
+}
+
+func (q *Queries) InsertAgentArtifactCopy(ctx context.Context, db DBTX, arg InsertAgentArtifactCopyParams) error {
+	_, err := db.Exec(ctx, insertAgentArtifactCopy,
+		arg.ID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.AppID,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.IssuerOrg,
+		arg.IssuerAccount,
+		arg.IssuerRevision,
+		arg.Name,
+		arg.ExpiresAt,
+		arg.CopyOf,
+		arg.CopyHandoffID,
+		arg.CopiedByAccount,
+	)
+	return err
 }
 
 const insertAgentDelivery = `-- name: InsertAgentDelivery :exec
@@ -9660,6 +9857,23 @@ func (q *Queries) InsertSandboxTemplate(ctx context.Context, db DBTX, arg Insert
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const isCrossAccountHandoff = `-- name: IsCrossAccountHandoff :one
+SELECT EXISTS (SELECT 1 FROM agent_handoffs WHERE id=$1 AND recipient_account_id IS NOT NULL
+ AND (account_id=$2 OR recipient_account_id=$2))
+`
+
+type IsCrossAccountHandoffParams struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+func (q *Queries) IsCrossAccountHandoff(ctx context.Context, db DBTX, arg IsCrossAccountHandoffParams) (bool, error) {
+	row := db.QueryRow(ctx, isCrossAccountHandoff, arg.ID, arg.AccountID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const lastSandboxStorageSweep = `-- name: LastSandboxStorageSweep :one

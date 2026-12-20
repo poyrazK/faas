@@ -1154,7 +1154,12 @@ CREATE TABLE agent_artifacts (
     created_at timestamptz NOT NULL DEFAULT now(),
     expires_at timestamptz NOT NULL,
     deleted_at timestamptz,
-    sweep_after timestamptz NOT NULL
+    sweep_after timestamptz NOT NULL,
+    copy_of uuid,
+    copy_handoff_id uuid,
+    copied_by_account uuid,
+    copy_receipt bytea,
+    copied_at timestamptz
 );
 CREATE INDEX agent_artifact_owner_idx ON agent_artifacts(account_id,endpoint_id,thread_id,created_at DESC);
 CREATE INDEX agent_artifact_sweep_idx ON agent_artifacts(sweep_after);
@@ -1178,7 +1183,7 @@ CREATE INDEX agent_artifact_grant_handoff_idx ON agent_artifact_grants(handoff_i
 -- same thread can read saved work after the previous callback is retired.
 CREATE VIEW agent_artifact_readers AS
  SELECT f.id, f.endpoint_id, f.thread_id, f.issuer_org, f.issuer_account, f.issuer_revision,
-        f.expires_at, true AS owned
+        f.expires_at, (f.copy_of IS NULL)::boolean AS owned
  FROM agent_artifacts f
  UNION ALL
  SELECT f.id, g.endpoint_id, g.thread_id, g.issuer_org, g.issuer_account, g.issuer_revision,
@@ -1209,12 +1214,23 @@ CREATE VIEW agent_dependency_artifacts AS
  NULL::timestamptz AS expires_at,NULL::bytea AS receipt,''::text AS access_id;
 
 CREATE VIEW agent_ready_artifacts AS
- SELECT f.*, a.output AS receipt, r.app_slug
+ SELECT f.id, f.account_id, f.org_id, f.app_id, f.endpoint_id, f.thread_id, f.issuer_org, f.issuer_account,
+        f.issuer_revision, f.name, f.created_at, f.expires_at, f.deleted_at, f.sweep_after,
+        a.output AS receipt, r.app_slug
  FROM agent_artifacts f
  JOIN sandbox_actions a ON a.id=f.id AND a.account_id=f.account_id AND a.endpoint_id=f.endpoint_id AND a.thread_id=f.thread_id
  JOIN agent_lock_routes r ON r.account_id=f.account_id AND r.endpoint_id=f.endpoint_id AND r.app_id=f.app_id
    AND r.org_id IS NOT DISTINCT FROM f.org_id
- WHERE a.kind='artifact_save' AND a.state='done' AND a.exit_code=0 AND f.deleted_at IS NULL AND f.expires_at>now();
+ WHERE a.kind='artifact_save' AND a.state='done' AND a.exit_code=0 AND f.deleted_at IS NULL AND f.expires_at>now()
+ UNION ALL
+ SELECT f.id, f.account_id, f.org_id, f.app_id, f.endpoint_id, f.thread_id, f.issuer_org, f.issuer_account,
+        f.issuer_revision, f.name, f.created_at, f.expires_at, f.deleted_at, f.sweep_after,
+        f.copy_receipt AS receipt, r.app_slug
+ FROM agent_artifacts f
+ JOIN agent_handoffs h ON h.id=f.copy_handoff_id AND h.state IN ('accepted','completed') AND h.expires_at>now()
+ JOIN agent_lock_routes r ON r.account_id=f.account_id AND r.endpoint_id=f.endpoint_id AND r.app_id=f.app_id
+   AND r.org_id IS NOT DISTINCT FROM f.org_id
+ WHERE f.copy_of IS NOT NULL AND f.copied_at IS NOT NULL AND f.deleted_at IS NULL AND f.expires_at>now();
 
 CREATE TABLE projects (id uuid NOT NULL, account_id uuid NOT NULL, org_id uuid NOT NULL);
 CREATE TABLE agent_memories (

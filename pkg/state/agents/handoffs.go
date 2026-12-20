@@ -331,7 +331,11 @@ func (s *Store) ApplyHandoff(ctx context.Context, a HandoffAction, now time.Time
 	err = s.handoffTx(ctx, a, func(tx pgx.Tx) error {
 		var e error
 		if a.State == HandoffCompleted && len(a.Files) > 0 {
-			if e = s.shareHandoffFiles(ctx, tx, h, a); e != nil {
+			share := s.shareHandoffFiles
+			if h.OtherAccount {
+				share = s.checkHandoffCopies
+			}
+			if e = share(ctx, tx, h, a); e != nil {
 				return e
 			}
 		}
@@ -499,9 +503,6 @@ func (s *Store) handoffRoute(ctx context.Context, tx pgx.Tx, in HandoffOffer, no
 	}
 	if len(c.Skills) > 0 && !slices.Contains(c.Skills, in.Skill) {
 		return route, crossRoute{}, fmt.Errorf("%w: name one of %v", ErrListingSkill, c.Skills)
-	}
-	if len(in.Contract.Publications) > 0 {
-		return route, crossRoute{}, ErrCrossAccountFiles
 	}
 	open, err := s.q.CountOpenListingHandoffs(ctx, tx, sqlc.CountOpenListingHandoffsParams{ListingID: c.ListingID,
 		AccountID: eventID(o.AccountID), AsOf: eventTime(now)})
