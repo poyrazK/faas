@@ -126,6 +126,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/oidc"
 	"github.com/onebox-faas/faas/pkg/openapidiff"
+	"github.com/onebox-faas/faas/pkg/outbound"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/preflight"
 	"github.com/onebox-faas/faas/pkg/profiling"
@@ -2019,6 +2020,35 @@ func newServerWithDeps(
 	s.realtime.DrainWake = make(chan struct{}, 1)
 	s.appEvents.Host = appEventsHost{s}
 	s.outboundAI.Host = outboundAIHost{s}
+	s.outboundAI.FallbackAnalysisEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayFallbackAnalysis, acct)
+	}
+	s.outboundAI.TrialsEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewaySimulatedToolTrials, acct)
+	}
+	s.outboundAI.PlanningEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayCanaryPlanning, acct)
+	}
+	s.outboundAI.QualityCostEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayCostPerQualityPass, acct)
+	}
+	s.outboundAI.AgentChecksEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayAgentRehearsals, acct)
+	}
+	s.outboundAI.RolloutsEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayTaskCanaries, acct) && s.platformFlagEnabled(platformflags.AIGateway, acct) && outbound.AIGatewayEntitled(acct.Plan)
+	}
+	s.outboundAI.TasksEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayTaskOutcomes, acct) &&
+			s.platformFlagEnabled(platformflags.AIGateway, acct) && outbound.AIGatewayEntitled(acct.Plan)
+	}
+	s.outboundAI.DevelopmentEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayDevCredentialsAndCI, acct) && s.platformFlagEnabled(platformflags.AIGateway, acct) &&
+			(acct.Plan == api.PlanFree || outbound.AIGatewayEntitled(acct.Plan))
+	}
+	s.outboundAI.ComparisonsEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayModelComparisons, acct)
+	}
 	s.statementInvoices.Host = statementInvoicesHost{s}
 	s.statementInvoices.ProductControlEnabled = s.productControlFor
 	s.billingRuns.Host = billingRunsHost{s}
@@ -2027,6 +2057,13 @@ func newServerWithDeps(
 	s.consumerCredits.Host = consumerCreditsHost{s}
 	s.consumerControls.Host = consumerControlsHost{s}
 	s.consumerSignup.Host = consumerSignupHost{s}
+	// Tenant upgrade links use their own key from the same secret
+	// (ADR-20261219084814 §4).
+	if s.sessions != nil {
+		if key, err := tenantplans.UpgradeKey(s.sessions.BindingKey()); err == nil {
+			s.tenantPlans.UpgradeKey = key
+		}
+	}
 	// Upgrade links are signed with a key derived from the session binding
 	// key (ADR-20261124094745); without it no link is minted.
 	if s.sessions != nil {
@@ -2875,16 +2912,69 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/experiments/{key}/stop", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.stopFlagExperiment))))
 	// ADR 20261117084505: product analytics; every route is a bounded read.
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/events", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getInsightEvents)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/events/compare", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postInsightTrendComparison)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/events/pair", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postInsightTrendEventPair)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/events/periods", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postInsightTrendPeriods)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/events/release-comparison", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.postInsightTrendReleaseComparison))))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/events/accounts", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postInsightEventAccounts)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/accounts/{customer}/activity", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getInsightAccountActivity)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/paths", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postInsightEventPaths)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/paths/accounts", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postInsightEventPathAccounts)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/event-catalog", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getInsightEventCatalog)))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/funnel", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postInsightFunnel)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/funnel/periods", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postInsightFunnelPeriods)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/funnel/accounts", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postInsightFunnelAccounts)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/funnel/drop-off", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postInsightFunnelDropOff)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/saved-cohorts", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listSavedAccountCohorts)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/saved-cohorts/{cohort_id}/retention-follow-up", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getRetentionFollowUp)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/saved-cohorts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createSavedAccountCohort))))
+	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/saved-cohorts/{cohort_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteSavedAccountCohort))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/retention", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postInsightRetention)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/retention/compare", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postInsightRetentionComparison)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/retention/accounts", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postInsightRetentionAccounts)))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/requests", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getInsightRequests)))
 	// ADR-20261122190000: saved insights, run and exported by project readers.
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/notification-channels", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.listSavedInsightChannels))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/saved", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listSavedInsights)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/dashboards", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listAnalyticsDashboards)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/dashboards", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createAnalyticsDashboard))))
+	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/insights/dashboards/{dashboard}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateAnalyticsDashboard))))
+	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/dashboards/{dashboard}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteAnalyticsDashboard))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/saved", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createSavedInsight))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getSavedInsight)))
 	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/insights/saved/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.replaceSavedInsight))))
 	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/saved/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteSavedInsight))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/run", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.runSavedInsight)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/alert-history", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listSavedFunnelAlerts)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/alert-history/{alert_id}", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getSavedFunnelAlert)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/retention-alert-history/{alert_id}", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getSavedRetentionAlert)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/retention-alert-history/{alert_id}/segments/{segment}/missed-accounts", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getSavedRetentionAlertAccounts)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/retention-alert-history/{alert_id}/segments/{segment}/follow-up-cohort", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveRetentionFollowUpCohort))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/alert-history/{alert_id}/release-comparison/{activation}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getFunnelAlertReleaseComparison))))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/alert-history/{alert_id}/release-comparison/{activation}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveFunnelAlertReleaseComparison))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/release-comparison/{activation}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getSavedFunnelReleaseComparison))))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/release-comparison/{activation}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.saveSavedFunnelReleaseComparison))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/funnel-release-monitor", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getFunnelReleaseMonitor))))
+	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/insights/funnel-release-monitor", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.putFunnelReleaseMonitor))))
+	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/funnel-release-monitor", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteFunnelReleaseMonitor))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/release-reviews", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listAnalyticsReleaseReviews)))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getAnalyticsReleaseReview)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/release-reviews", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createAnalyticsReleaseReview))))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/retention/accounts", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.postRetentionReleaseAccounts)))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/funnel/drop-off", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.postReleaseFunnelDropOff))))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/funnel/drop-off/accounts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.postReleaseFunnelDropOffAccounts))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listReleaseRecoveries))))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createReleaseRecovery))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getReleaseRecovery))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/accounts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listReleaseRecoveryAccounts))))
+	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/fix", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.setReleaseRecoveryFix))))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.validateReleaseRecoveryFix))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/accounts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listReleaseRecoveryValidationAccounts))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/retention", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.compareReleaseRecoveryValidationRetention))))
+	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/retention/snapshot", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.releaseRecoveryRetentionSnapshot))))
+	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/retention/snapshot", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.releaseRecoveryRetentionSnapshot))))
+	mux.HandleFunc("PUT /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/retention/schedule", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.scheduleReleaseRecoveryRetention))))
+	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/release-reviews/{review}/recoveries/{recovery}/validation/accounts/cohort", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createReleaseRecoveryValidationCohort))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/insights/keys", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listAnalyticsIngestKeys)))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/insights/keys", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createAnalyticsIngestKey))))
 	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/insights/keys/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.revokeAnalyticsIngestKey))))
@@ -2975,6 +3065,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/account/platform-tenant-plans/{plan_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantPlans.GetPlan))))
 	mux.HandleFunc("PUT /v1/account/platform-tenant-plans/{plan_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantPlans.UpdatePlan))))
 	mux.HandleFunc("GET /v1/account/platform-tenants/{id}/plan-assignments", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.tenantPlans.ListAssignments))))
+	mux.HandleFunc("POST /v1/account/platform-tenants/{id}/upgrade-link", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.tenantPlans.MintUpgradeLink))))
 	mux.HandleFunc("GET /v1/account/customers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.customers.List))))
 	mux.HandleFunc("GET /v1/account/customers/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.customers.Get))))
 	mux.HandleFunc("GET /v1/apps/{slug}/auth-customers", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.authCustomers.Get))))
@@ -3178,6 +3269,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/platform-tenant-self/invocations/{id}/cancel", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsManage)(s.cancelPlatformTenantSelfInvocation)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/invocations/{id}/replay", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsManage)(s.replayPlatformTenantSelfInvocation)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/usage", s.authLimited(s.requireScope(api.ScopesPlatformTenantUsageReadSurface...)(s.getPlatformTenantSelfUsage)))
+	// A tenant changes its own plan (ADR-20261219084814 §3).
+	mux.HandleFunc("GET /v1/platform-tenant-self/plan", s.authLimited(s.requireScope(api.ScopePlatformTenantPlanRead)(s.tenantPlans.SelfPlan)))
+	mux.HandleFunc("POST /v1/platform-tenant-self/plan-changes", s.authLimited(s.requireScope(api.ScopePlatformTenantPlanManage)(s.tenantPlans.SelfChangePlan)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/activation", s.authLimited(s.requireScope(api.ScopesPlatformTenantActivationReadSurface...)(s.getPlatformTenantSelfActivation)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/hostnames", s.authLimited(s.requireScope(api.ScopesPlatformTenantHostnamesManageSurface...)(s.createPlatformTenantSelfHostname)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/usage-statements", s.authLimited(s.requireScope(api.ScopesPlatformTenantStatementsReadSurface...)(s.listPlatformTenantSelfStatements)))
@@ -3420,6 +3514,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/deleted-apps/{id}/purge", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.purgeDeletedAppNow))))
 	// First-class preview state keeps URL, expiry, production diff, and
 	// observability/configuration links behind the normal read surface.
+	mux.HandleFunc("GET /v1/unfinished", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listUnfinished))))
 	mux.HandleFunc("GET /v1/first-git-previews", s.firstGitPreviewAuth(s.listFirstGitPreviews))
 	mux.HandleFunc("POST /v1/first-git-previews/plan", s.firstGitPreviewAuth(s.planFirstGitPreview))
 	mux.HandleFunc("POST /v1/first-git-previews/apply", s.firstGitPreviewAuth(s.applyFirstGitPreview))
@@ -4184,6 +4279,26 @@ func (s *server) handler() http.Handler {
 	// A job's idempotency key is recorded together with sandbox admission.
 	mux.HandleFunc("PUT /v1/sandbox-job-secrets/{project}/{environment}/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).PutJobSecret))))))
 	mux.HandleFunc("DELETE /v1/sandbox-job-secrets/{project}/{environment}/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSecretsWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).RevokeJobSecret))))))
+	mux.HandleFunc("GET /v1/sandbox-job-definitions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).ListJobDefinitions))))))
+	mux.HandleFunc("GET /v1/sandbox-job-definitions/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).GetJobDefinition))))))
+	mux.HandleFunc("GET /v1/sandbox-job-definitions/{name}/history", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).JobDefinitionHistory))))))
+	mux.HandleFunc("GET /v1/sandbox-job-definitions/{name}/reliability", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).JobReliability))))))
+	mux.HandleFunc("GET /v1/sandbox-job-definitions/{name}/compare", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).CompareJobRevisions))))))
+	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/evaluate-gate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).EvaluateJobDefinitionGate))))))
+	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/simulate-test-gate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).SimulateJobTestGate))))))
+	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/simulate-retries", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).SimulateJobRetries))))))
+	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/simulate-timeouts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).SimulateJobTimeouts))))))
+	mux.HandleFunc("PUT /v1/sandbox-job-definitions/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).PutJobDefinition))))))
+	mux.HandleFunc("PUT /v1/sandbox-job-definitions/{name}/draft", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).PutJobDefinitionDraft))))))
+	mux.HandleFunc("GET /v1/sandbox-job-definitions/{name}/protection", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).JobDefinitionProtection))))))
+	mux.HandleFunc("PUT /v1/sandbox-job-definitions/{name}/protection", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireSameOrigin(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).JobDefinitionProtection)))))))
+	mux.HandleFunc("DELETE /v1/sandbox-job-definitions/{name}/protection", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireSameOrigin(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).JobDefinitionProtection)))))))
+	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/preview-promotion", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).PreviewJobDefinitionPromotion))))))
+	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/promote", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).PromoteJobDefinition))))))
+	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/rollback", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).RollbackJobDefinition))))))
+	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(sandboxJobAdmissionDeadline(s.sandboxRoute((*sandboxes.Handler).CheckJobDefinition)))))))
+	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/run", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(sandboxJobAdmissionDeadline(s.sandboxRoute((*sandboxes.Handler).RunJobDefinition)))))))
+	mux.HandleFunc("POST /v1/sandbox-pipelines/check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(sandboxJobAdmissionDeadline(s.sandboxRoute((*sandboxes.Handler).CheckPipeline)))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs/check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(sandboxJobAdmissionDeadline(s.sandboxRoute((*sandboxes.Handler).CheckJob)))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(sandboxJobAdmissionDeadline(s.sandboxRoute((*sandboxes.Handler).CreateJob)))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs/replay-local-source", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).ReplayJobLocalSource))))))
@@ -4194,6 +4309,13 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/sandbox-jobs/{id}/debug", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(sandboxJobAdmissionDeadline(s.idempotent(s.sandboxRoute((*sandboxes.Handler).DebugJob))))))))
 	mux.HandleFunc("GET /v1/sandbox-jobs/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).GetJob))))))
 	mux.HandleFunc("GET /v1/sandbox-jobs/{id}/patch", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).ReadJobPatch))))))
+	mux.HandleFunc("GET /v1/sandbox-pipelines/{id}/insights", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).PipelineInsights))))))
+	mux.HandleFunc("GET /v1/sandbox-pipelines/{id}/compare", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).ComparePipelines))))))
+	mux.HandleFunc("POST /v1/sandbox-pipelines/{id}/simulate-gate", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).SimulatePipelineGate))))))
+	mux.HandleFunc("GET /v1/sandbox-pipelines/apps/{id}/daily-usage", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).PipelineDailyUsage))))))
+	mux.HandleFunc("PUT /v1/sandbox-pipelines/apps/{id}/daily-usage", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).PipelineDailyUsage))))))
+	mux.HandleFunc("DELETE /v1/sandbox-pipelines/apps/{id}/daily-usage", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).PipelineDailyUsage))))))
+	mux.HandleFunc("GET /v1/sandbox-jobs/{id}/insights", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).JobInsights))))))
 	mux.HandleFunc("GET /v1/sandbox-jobs/{id}/logs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).JobLogs))))))
 	mux.HandleFunc("POST /v1/sandbox-jobs/{id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).CancelJob))))))
 	// ADR-20261122132055: a persistent session's pause and resume.
@@ -4203,6 +4325,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-sdk", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).SDK)))))
 	mux.HandleFunc("GET /v1/sandbox-sdk/{file}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).SDKFile)))))
 	mux.HandleFunc("GET /v1/sandbox-storage", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).Storage)))))
+	mux.HandleFunc("GET /v1/sandbox-storage/insights", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).StorageInsights))))))
+	mux.HandleFunc("POST /v1/sandbox-storage/cleanup-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).StorageInsights))))))
+	mux.HandleFunc("PUT /v1/sandbox-storage/cache-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).CachePolicy))))))
+	mux.HandleFunc("DELETE /v1/sandbox-storage/cache-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).CachePolicy))))))
 	mux.HandleFunc("POST /v1/sandboxes:batch_create", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).BatchCreate))))))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/fork", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).Fork)))))
 	// Checkpoints (ADR-20261209094558 §1), dark behind FAAS_SANDBOX_CHECKPOINTS.
@@ -4720,6 +4846,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{slug}/rollbacks/{operation}/undo/preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.previewProjectRollbackUndo))))
 	mux.HandleFunc("POST /v1/projects/{slug}/deployment-readiness", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeploymentReadSurface...)(s.checkProjectDeployment))))
 	mux.HandleFunc("PATCH /v1/projects/{slug}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateProject))))
+	mux.HandleFunc("POST /v1/projects/{slug}/apps", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.addAppToProject)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/environments/{environment}/stop", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.stopAppScope))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listProjectEnvironments))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.createProjectEnvironment))))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environment-clones", s.authVerifiedLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.createFullProjectEnvironmentClone))))))
@@ -5159,6 +5287,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/outbound/ai-replays/{replay}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.GetReplay)))))
 	// ADR-1431: evaluations before a canary, and access tokens for callers
 	// outside Gregale.
+	mux.HandleFunc("POST /v1/outbound/ai-routes/{route}/comparisons", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.Compare)))))
+	mux.HandleFunc("GET /v1/outbound/ai-routes/{route}/comparisons/{comparison}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAIContentReadSurface...)(s.aiGateway(s.outboundAI.GetComparison)))))
 	mux.HandleFunc("POST /v1/outbound/ai-routes/{route}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.CreateEvaluation)))))
 	mux.HandleFunc("GET /v1/outbound/ai-routes/{route}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.ListEvaluations)))))
 	mux.HandleFunc("GET /v1/outbound/ai-evaluations/{evaluation}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.GetEvaluation)))))
@@ -5178,6 +5308,24 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/outbound/ai-prompts/{prompt}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.CreatePromptEvaluation)))))
 	mux.HandleFunc("GET /v1/outbound/ai-prompts/{prompt}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.ListPromptEvaluations)))))
 	mux.HandleFunc("GET /v1/outbound/ai-prompt-evaluations/{evaluation}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.GetPromptEvaluation)))))
+	mux.HandleFunc("GET /v1/apps/{slug}/ai-rollouts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.TaskRollout))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-rollouts/trials", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.AgentTrials))))
+	mux.HandleFunc("GET /v1/apps/{slug}/ai-rollouts/trials/{trial}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.AgentTrials))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-rollouts/agent-pins", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.AgentPins))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-rollouts/plan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.PlanRollout))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-rollouts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.TaskRollout))))
+	mux.HandleFunc("GET /v1/apps/{slug}/ai-rollouts/{rollout}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.TaskRollout))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-rollouts/{rollout}/decision", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.TaskRollout))))
+	mux.HandleFunc("GET /v1/apps/{slug}/ai-task-studies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.TaskStudies))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-task-studies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.TaskStudies))))
+	mux.HandleFunc("GET /v1/apps/{slug}/ai-task-studies/{study}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.TaskReport))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/ai-task-studies/{study}/tasks/{task}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.StartTask))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/ai-task-studies/{study}/tasks/{task}/outcome", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.TaskOutcome))))
+	mux.HandleFunc("GET /v1/apps/{slug}/ai-development", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.DevelopmentOverview))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-development/tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiDevelopmentTokenHost(s.outboundAI.IssueDevelopmentToken)))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/ai-development/tokens/{token}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.RevokeDevelopmentToken))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/ai-development/suites", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.DevelopmentSuite))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-development/checks", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.DevelopmentSuite))))
 	mux.HandleFunc("POST /v1/apps/{slug}/ai-access-tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.aiAccessTokenHost(s.outboundAI.CreateAccessToken))))))
 	mux.HandleFunc("GET /v1/apps/{slug}/ai-access-tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.ListAccessTokens)))))
 	// ADR 20261022153155: an app's AI calls by deployment.
@@ -7216,6 +7364,13 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/consumer-signup/{slug}/upgrade/plans", s.consumerSignup.Upgrade)
 	mux.HandleFunc("POST /v1/consumer-signup/{slug}/upgrade", s.consumerSignup.StartUpgrade)
 	mux.HandleFunc("POST /v1/consumer-signup/{slug}/upgrade/complete", s.consumerSignup.CompleteUpgrade)
+	// Tenant plan page (ADR-20261219084814 §4): the link's signed token is
+	// the only credential, and opens only that tenant's plan change.
+	mux.HandleFunc("GET /v1/platform-tenant-upgrade", s.tenantPlans.UpgradePage)
+	mux.HandleFunc("GET /v1/platform-tenant-upgrade.js", s.tenantPlans.UpgradeScript)
+	mux.HandleFunc("GET /v1/platform-tenant-upgrade.css", s.tenantPlans.UpgradeStyle)
+	mux.HandleFunc("GET /v1/platform-tenant-upgrade/plans", s.tenantPlans.UpgradePlans)
+	mux.HandleFunc("POST /v1/platform-tenant-upgrade/plan-changes", s.tenantPlans.UpgradeChange)
 	mux.HandleFunc("GET /v1/status/incidents/{public_id}", s.publicStatusIncidentHandler)
 	mux.HandleFunc("POST /v1/admin/status/incidents", s.authLimited(s.requireAdminMutation(s.createAdminStatusEvent)))
 	mux.HandleFunc("PATCH /v1/admin/status/incidents/{public_id}", s.authLimited(s.requireAdminMutation(s.editAdminStatusEvent)))

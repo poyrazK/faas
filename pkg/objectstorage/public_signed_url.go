@@ -44,13 +44,9 @@ func NormalizePublicSignRequest(r SignRequest, maxBytes int64) (SignRequest, err
 	if r.Method == http.MethodPut && r.ContentType == "" {
 		r.ContentType = "application/octet-stream"
 	}
-	metadata := make(map[string]string, len(r.Metadata))
-	for key, value := range r.Metadata {
-		lower := strings.ToLower(key)
-		if _, exists := metadata[lower]; exists {
-			return r, ErrInvalid
-		}
-		metadata[lower] = value
+	metadata, err := NormalizeObjectUserMetadata(r.Metadata)
+	if err != nil {
+		return r, err
 	}
 	r.Metadata = metadata
 	data, err := json.Marshal(r)
@@ -58,6 +54,26 @@ func NormalizePublicSignRequest(r SignRequest, maxBytes int64) (SignRequest, err
 		return r, ErrInvalid
 	}
 	return r, nil
+}
+
+// NormalizeObjectUserMetadata validates and canonicalizes the customer-supplied
+// map the same way for signed PUTs, multipart sessions, and stored metadata reads.
+func NormalizeObjectUserMetadata(input map[string]string) (map[string]string, error) {
+	if input == nil {
+		return nil, nil
+	}
+	if err := ValidateObjectMetadata(ObjectMetadata{Metadata: input}); err != nil {
+		return nil, err
+	}
+	metadata := make(map[string]string, len(input))
+	for key, value := range input {
+		lower := strings.ToLower(key)
+		if _, exists := metadata[lower]; exists || !httpguts.ValidHeaderFieldName("X-Amz-Meta-"+lower) || !httpguts.ValidHeaderFieldValue(value) {
+			return nil, ErrInvalid
+		}
+		metadata[lower] = value
+	}
+	return metadata, nil
 }
 
 // PublicSignedObjectHeaders is also used by the gateway to reject unsigned
@@ -76,7 +92,7 @@ func PublicSignedObjectHeaders(r SignRequest) (http.Header, error) {
 	if r.PartResumeRange != nil {
 		h.Set("Range", r.PartResumeRange.RangeHeader())
 	}
-	if (r.ChecksumMode != "" || r.PartNumber != nil) && r.IfMatch != "" {
+	if r.Method == http.MethodGet && r.IfMatch != "" {
 		h.Set("If-Match", r.IfMatch)
 	}
 	if r.Method != http.MethodPut {

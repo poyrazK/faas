@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -219,8 +220,9 @@ func TestGitStartAndResume(t *testing.T) {
 		{"recover", "", []string{"resume", repo}, 0, "list /status /verify", "HTTP 200 from deployment release"},
 		{"changed acceptance", "yes\n", []string{"start", repo}, 1, "/plan /apply /status", ""},
 		{"proof mismatch", "", []string{"resume", repo}, 1, "list /status /verify", ""},
-		{"ambiguous", "", []string{"--json", "resume"}, 1, "list", "other-operation"},
-		{"select", "2\n", []string{"resume"}, 0, "list /status /verify", "HTTP 200 from deployment release"},
+		// Without a URL, resume lists all unfinished work (ADR-20261219224215).
+		{"unfinished list", "", []string{"--json", "resume"}, 0, "unfinished", "other-operation"},
+		{"select", "2\n", []string{"resume"}, 0, "unfinished /verify", "Private repository preview private-api"},
 		{"missing", "", []string{"resume", repo + "/pull/42"}, 1, "list", ""},
 		{"mixed", "", []string{"start", repo, "--yes"}, 1, "", ""},
 		{"invalid", "", []string{"start", "https://other.invalid/a/b"}, 1, "", ""},
@@ -231,6 +233,15 @@ func TestGitStartAndResume(t *testing.T) {
 			pipeStdin(t, test.stdin)
 			var paths []string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/unfinished" {
+					paths = append(paths, "unfinished")
+					now := time.Now().UTC()
+					writeJSONTest(w, api.UnfinishedWork{Items: []api.UnfinishedItem{
+						{Kind: api.UnfinishedKindFirstGitPreview, OperationID: "other-operation", Status: "pending", UpdatedAt: now, Summary: "First Git deploy of " + repo + "2", Next: api.UnfinishedNext{Action: api.UnfinishedActionVerify}},
+						{Kind: api.UnfinishedKindFirstGitPreview, OperationID: "review", DeploymentID: "release", Status: "pending", UpdatedAt: now.Add(-time.Minute), Summary: "First Git deploy of " + repo, Next: api.UnfinishedNext{Action: api.UnfinishedActionVerify}},
+					}})
+					return
+				}
 				stage := strings.TrimPrefix(r.URL.Path, "/v1/first-git-previews")
 				if stage == "" {
 					stage = "list"

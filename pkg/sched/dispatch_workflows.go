@@ -56,13 +56,14 @@ type WorkflowManagedOperationExecutor interface {
 
 // WorkflowOrchestrator coordinates workflow state transitions and step dispatch (ADR-081).
 type WorkflowOrchestrator struct {
-	store    state.Store
-	executor WorkflowStepExecutor
-	outbound WorkflowOutboundExecutor
-	agents   WorkflowAgents
-	auditor  *audit.Auditor
-	metrics  *wire.WorkflowMetrics
-	log      *slog.Logger
+	store       state.Store
+	executor    WorkflowStepExecutor
+	outbound    WorkflowOutboundExecutor
+	agents      WorkflowAgents
+	sandboxJobs WorkflowSandboxJobs
+	auditor     *audit.Auditor
+	metrics     *wire.WorkflowMetrics
+	log         *slog.Logger
 	// capabilityAllowed holds a claimed run while workflows are switched off
 	// for its app's account (ADR-20261023115741); nil allows every run.
 	capabilityAllowed func(ctx context.Context, appID string) bool
@@ -738,7 +739,7 @@ func (o *WorkflowOrchestrator) advanceWorkflowRunOnce(ctx context.Context, runID
 			o.metrics.ObserveRunComplete(run.AppID, "unknown", "succeeded", time.Since(run.CreatedAt))
 		}
 		runAuditOutput := string(lastOutput)
-		if workflowHasOutbound(spec.Steps) {
+		if workflowHasOutbound(spec.Steps) || (len(spec.Steps) > 0 && spec.Steps[0].Sandbox != nil) {
 			runAuditOutput = ""
 		}
 		o.emitAudit(ctx, events.WorkflowSucceeded, map[string]any{
@@ -927,6 +928,8 @@ func (o *WorkflowOrchestrator) reconcileWorkflowWake(ctx context.Context, runID 
 		item := byName[step.StepName]
 		var due time.Time
 		switch {
+		case item.Sandbox != nil:
+			due = step.StartedAt.Add(api.WorkflowSandboxTimeout(item))
 		case item.WaitForCondition != nil && step.NextCheckAt != nil:
 			due = *step.NextCheckAt
 		case item.WaitForDuration > 0:
@@ -1063,6 +1066,9 @@ func (o *WorkflowOrchestrator) failWorkflowStepBeforeStart(ctx context.Context, 
 }
 
 func (o *WorkflowOrchestrator) executeStep(ctx context.Context, run *state.WorkflowRun, step *state.WorkflowStep, spec api.WorkflowStepSpec, steps map[string]*state.WorkflowStep, workflowSpecs []api.WorkflowStepSpec) (bool, error) {
+	if spec.Sandbox != nil {
+		return o.executeSandboxStep(ctx, run, step, spec, steps, workflowSpecs)
+	}
 	if spec.ForEach != nil {
 		return o.executeForEach(ctx, run, step, spec, workflowSpecs)
 	}

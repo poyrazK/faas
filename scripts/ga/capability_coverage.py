@@ -90,7 +90,7 @@ RULES = [
     (r"response-status-hooks", "Throttle suggestions"),
     (r"^guest-response$", "Events: publish, schemas"),
     (r"^warmup$", "Warm pool"),
-    (r"^(apps-root|artifact-sync-.*|compute-mem-mb|control-plane-api-target|cp-state-backup-.*|off-host-backup-.*|curl|drill-.*|edge-discovery-url|git-sha|h2-?c-.*|ha-.*|host-(age-pub|age-recipient-path|bridge-cidr|hmac-key-path|key-path|name)|internal-target|json|masquerade-cidr|origin-ip|output|peer-entry-addrs|private-(control-|peer-)?ingress-cidrs|public-(control-addr|edge-control-plane-target|edge-mode|entry-addrs|health-path|host|iface|ingress-cidrs|listen-addr|private-listen-addr)|quiet-pause(-observe)?|rclone-bin|reload-(bin-dir|dry-run|poll-seconds|proc|wait-seconds)|repo-root|require-shared-artifacts|sample-interval|sign-pub|systemctl|token|trusted-ingress-cidrs)$", "INFRA"),
+    (r"^(apps-root|artifact-sync-.*|compute-mem-mb|control-plane-api-target|cp-state-backup-.*|off-host-backup-.*|curl|drill-.*|edge-discovery-url|git-sha|h2-?c-.*|ha-.*|host-(age-pub|age-recipient-path|bridge-cidr|hmac-key-path|key-path|name)|internal-target|json|masquerade-cidr|origin-ip|output|peer-entry-addrs|private-(control-|peer-)?ingress-cidrs|public-(control-addr|edge-control-plane-target|edge-mode|entry-addrs|health-path|host|iface|ingress-cidrs|listen-addr|private-listen-addr)|quiet-pause(-observe)?|rclone-bin|reload-(bin-dir|dry-run|poll-seconds|proc|wait-seconds)|repo-root|require-shared-artifacts|sample-interval|sign-pub|systemctl|tang-ingress-cidrs|token|trusted-ingress-cidrs)$", "INFRA"),
     (r"^(canonical-headers|control|dns-handoff|edge-health-outcome|handler|inflight|pgbackend|rule-label-set|stale-target|workload-retirement)$", "INFRA"),
     (r"^/v1/apps/\\$|^/v1\?api.key", "TEST"),
     (r"^app-layer-max", "Builds in builder"),
@@ -383,7 +383,7 @@ RULES = [
     (r"freeze", "Deploy freezes"),
     (r"approval", "Release approvals"),
     (r"release-gate|gate", "Release gates"),
-    (r"preview|^resume$|^promote$", "Pull-request previews"),
+    (r"preview|^resume$|^promote$|^/v1/unfinished$", "Pull-request previews"),
     (r"alias", "Deployment aliases"),
     (r"canary|rollout|progressive|safe-release|safedeploy|traffic-split|promotion|service-aborts|service-abort-attempts|^comparison(?:abort|advance)$", "Progressive rollouts"),
     (r"rollback", "Rollback to a named revision"),
@@ -438,6 +438,10 @@ PRIORITY_RULES = [
     # Gregale's own status page guide.
     (r"^platform-status$", "Public status page"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
+    # ADR-20261217191000, -222500, -234800, 20261218004500, -013000:
+    # development credentials and CI, task studies and canaries, agent
+    # checks and support trials are AI gateway extensions.
+    (r"ai-development|ai-task-studies|^ai-agent-(check|trial)$|^aidev$|^aitasks$", "AI gateway"),
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres
     # restore and queues.

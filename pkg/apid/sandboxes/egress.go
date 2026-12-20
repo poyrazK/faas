@@ -229,7 +229,7 @@ func (h *Handler) GetEgress(w http.ResponseWriter, r *http.Request, acct state.A
 		Domains:             []api.SandboxEgressDomain{}}
 	if store, ok := h.Store.(NetworkUpdateStore); ok {
 		if cur, err := store.SandboxNetworkState(r.Context(), acct.ID, sb.ID); err == nil {
-			out.Revision, out.AppliedRevision = cur.Revision, cur.AppliedRevision
+			out.Revision, out.AppliedRevision, out.IPv6 = cur.Revision, cur.AppliedRevision, cur.IPv6
 		}
 	}
 	if store, ok := h.Store.(EgressLogStore); ok {

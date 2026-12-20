@@ -30,6 +30,9 @@ func (b *markerRecordingBuilder) BuildBaseFromStaging(ctx context.Context, stagi
 	}
 	b.markers[in.StorageKey] = string(data)
 	b.modes[in.StorageKey] = info.Mode().Perm()
+	if err := beforeBasePublish(ctx, in); err != nil {
+		return rootfs.BaseBuildResult{}, err
+	}
 	return rootfs.BaseBuildResult{}, in.Storage.Put(ctx, in.StorageKey, bytes.NewReader([]byte("ext4:"+in.StorageKey)))
 }
 

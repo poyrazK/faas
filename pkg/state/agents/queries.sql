@@ -728,7 +728,17 @@ UPDATE sandbox_sessions SET resume_requested_at=coalesce(resume_requested_at, no
  AND kind='persistent' AND state IN ('pausing','paused') AND close_requested_at IS NULL;
 
 -- name: ListClaimableSandboxSessions :many
--- Oldest first; rows another replica holds are skipped, not waited on.
+-- One eligible head per account prevents a single backlog from filling
+-- the claim window. The cost follows the number of accounts with work: the
+-- walk inside one account passes only that account's sessions that are not
+-- claimable yet (held by a job group, waiting on an image or template),
+-- which AgentRunQueuedPerAccount caps at 1000. Rotate accounts, retaining FIFO within each account.
+-- The list locks nothing, so a replica claiming one account never hides
+-- the other accounts' heads from another replica. ClaimSandbox takes the
+-- account's advisory lock, which serializes its claims, then reads the
+-- account's head again with ReadClaimableSandboxHead: that read sees every
+-- claim and refusal committed before the lock, so it applies the full
+-- eligibility below to current rows.
 -- A session from a seller image waits until the image-run runner job has
 -- its image ready, and one from a template until it has a finished build
 -- (ADR-20261027090013).
@@ -736,8 +746,25 @@ UPDATE sandbox_sessions SET resume_requested_at=coalesce(resume_requested_at, no
 -- (ADR-20261122132055 §1). A fork is claimable once its capture exists: it
 -- starts on the capture's node until that node refuses it, then waits for
 -- the shared store to hold the capture (§3, same-node forks).
-SELECT sb.id::text AS id, sb.account_id::text AS account_id FROM sandbox_sessions sb
- WHERE (sb.state='queued' AND sb.expires_at > now()
+WITH RECURSIVE accounts AS (
+ -- Step through the accounts with queued or resuming sessions on
+ -- sandbox_sessions_claim_idx: one index probe per account.
+ (SELECT q.account_id FROM sandbox_sessions q
+  WHERE (q.state='queued' OR (q.state='paused' AND q.resume_requested_at IS NOT NULL))
+  ORDER BY q.account_id LIMIT 1)
+ UNION ALL
+ SELECT (SELECT q.account_id FROM sandbox_sessions q
+  WHERE (q.state='queued' OR (q.state='paused' AND q.resume_requested_at IS NOT NULL))
+  AND q.account_id > a.account_id
+  ORDER BY q.account_id LIMIT 1)
+ FROM accounts a WHERE a.account_id IS NOT NULL
+), heads AS (
+SELECT h.id,h.account_id,h.created_at FROM accounts a
+CROSS JOIN LATERAL (SELECT sb.id,sb.account_id,sb.created_at FROM sandbox_sessions sb
+ WHERE sb.account_id=a.account_id
+ AND (sb.state='queued' OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL))
+ AND ((sb.state='queued' AND sb.expires_at > now()
+ AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters w WHERE w.sandbox_id=sb.id)
  AND (sb.image_ref IS NULL OR sb.pinned_template_rootfs_key IS NOT NULL OR sb.pinned_registry_rootfs_key IS NOT NULL
    OR EXISTS (SELECT 1 FROM jobs j WHERE j.id=sb.image_job_id AND j.account_id=sb.account_id
    AND NOT sb.requires_app_read AND j.status <> 'deleted' AND j.image_materialization_status='ready' AND j.image_storage_key IS NOT NULL)
@@ -750,8 +777,38 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id FROM sandbox_session
  AND (sb.forked_from IS NULL OR EXISTS (SELECT 1 FROM sandbox_session_captures c
    WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
  OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
-   AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now()))
- ORDER BY sb.created_at, sb.id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF sb SKIP LOCKED;
+   AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now())))
+ ORDER BY sb.created_at,sb.id LIMIT 1) h
+)
+SELECT h.id::text AS id,h.account_id::text AS account_id FROM heads h
+LEFT JOIN sandbox_dispatch_turns t ON t.account_id=h.account_id
+ORDER BY t.session_at NULLS FIRST,h.created_at,h.id
+LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: ReadClaimableSandboxHead :one
+-- An account's oldest claimable session, read under the account's advisory
+-- lock (ListClaimableSandboxSessions). Its own statement keeps a plain
+-- account_id index condition in a cached generic plan. The eligibility
+-- must match ListClaimableSandboxSessions: TestClaimEligibilityMatches.
+SELECT sb.id::text AS id,sb.account_id::text AS account_id FROM sandbox_sessions sb
+ WHERE sb.account_id=sqlc.arg(account_id)::text::uuid
+ AND (sb.state='queued' OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL))
+ AND ((sb.state='queued' AND sb.expires_at > now()
+ AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters w WHERE w.sandbox_id=sb.id)
+ AND (sb.image_ref IS NULL OR sb.pinned_template_rootfs_key IS NOT NULL OR sb.pinned_registry_rootfs_key IS NOT NULL
+   OR EXISTS (SELECT 1 FROM jobs j WHERE j.id=sb.image_job_id AND j.account_id=sb.account_id
+   AND NOT sb.requires_app_read AND j.status <> 'deleted' AND j.image_materialization_status='ready' AND j.image_storage_key IS NOT NULL)
+   OR EXISTS (SELECT 1 FROM sandbox_templates t JOIN deployments d ON d.app_id=t.app_id
+   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND NOT sb.requires_app_read AND d.deleted_at IS NULL AND d.rootfs_key <> ''
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained')
+   AND (
+     (sb.template_build_id IS NULL AND d.status='live') OR
+     (d.id=sb.template_build_id AND d.status IN ('live','superseded')))))
+ AND (sb.forked_from IS NULL OR EXISTS (SELECT 1 FROM sandbox_session_captures c
+   WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
+ OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
+   AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now())))
+ ORDER BY sb.created_at,sb.id LIMIT 1;
 
 -- name: StartSandboxSession :execrows
 -- A queued session starts; a paused one asked to resume resumes. The new VM
@@ -759,10 +816,11 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id FROM sandbox_session
 -- credentials, so a change waits for its boot (ADR-20261210094342 §2).
 UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 'starting' END,
   resume_requested_at=CASE WHEN state='paused' THEN NULL ELSE resume_requested_at END, resume_not_before=NULL,
-  placed_node_id=NULL, placed_instance_id=NULL, network_live_update=false, network_credentials_update=false,
+  placed_node_id=NULL, placed_instance_id=NULL, network_live_update=false, network_credentials_update=false, network_ipv6=false,
   lease_token=sqlc.arg(lease_token)::text, lease_owner=sqlc.arg(lease_owner)::text,
   lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision), updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid
+ AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters w WHERE w.sandbox_id=sandbox_sessions.id)
  AND (state='queued' OR (state='paused' AND resume_requested_at IS NOT NULL AND close_requested_at IS NULL AND expires_at > now()
    AND (resume_not_before IS NULL OR resume_not_before <= now())));
 
@@ -2568,6 +2626,744 @@ SELECT EXISTS (SELECT 1 FROM sandbox_egress_proxies ep JOIN sandbox_sessions sb 
   WHERE ep.account_id=sqlc.arg(account_id)::text::uuid AND ep.name=sqlc.arg(name)::text
     AND sb.state NOT IN ('closed','failed','expired'))::boolean AS in_use;
 
+-- name: ReadSandboxPipelineContext :one
+-- Only the owner of a live handoff can prepare a plan. Never accept a
+-- submitted workflow snapshot as the execution authority.
+SELECT r.definition_snapshot, COALESCE(p.plan,'null'::jsonb)::jsonb AS plan
+FROM sandbox_workflow_stages s
+JOIN workflow_runs r ON r.id=s.run_id AND r.app_id=s.app_id AND r.resume_count=s.generation
+JOIN apps a ON a.id=s.app_id AND a.account_id=s.account_id
+LEFT JOIN sandbox_pipeline_plans p ON p.run_id=r.id AND p.account_id=s.account_id AND p.app_id=s.app_id
+WHERE s.event_name=sqlc.arg(event_name) AND s.account_id=sqlc.arg(account_id)::text::uuid
+  AND r.platform_tenant_id IS NULL AND r.status IN ('pending','running','awaiting_event');
+
+-- name: LockSandboxPipelinePlan :exec
+-- First successful preparation wins for the lifetime of the run. In
+-- particular, never update an existing plan when resuming a failed stage.
+INSERT INTO sandbox_pipeline_plans (run_id,account_id,app_id,workflow_name,plan)
+SELECT r.id,s.account_id,s.app_id,r.workflow_name,sqlc.arg(plan)::jsonb
+FROM sandbox_workflow_stages s
+JOIN workflow_runs r ON r.id=s.run_id AND r.app_id=s.app_id AND r.resume_count=s.generation
+JOIN apps a ON a.id=s.app_id AND a.account_id=s.account_id
+WHERE s.event_name=sqlc.arg(event_name) AND s.account_id=sqlc.arg(account_id)::text::uuid
+  AND r.platform_tenant_id IS NULL AND r.status IN ('pending','running','awaiting_event')
+ON CONFLICT (run_id) DO NOTHING;
+
+-- name: LastSuccessfulSandboxPipelinePlan :one
+-- A run with a skipped stage is not a baseline. Otherwise a sequence of
+-- filtered updates could hide changes that never actually ran.
+SELECT p.plan FROM sandbox_pipeline_plans p
+JOIN workflow_runs r ON r.id=p.run_id AND r.app_id=p.app_id
+WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.app_id=sqlc.arg(app_id)::text::uuid
+  AND p.workflow_name=sqlc.arg(workflow_name) AND r.status='succeeded'
+  AND EXISTS (SELECT 1 FROM workflow_steps ws WHERE ws.run_id=r.id)
+  AND NOT EXISTS (SELECT 1 FROM workflow_steps ws WHERE ws.run_id=r.id AND ws.status<>'succeeded')
+ORDER BY r.finished_at DESC NULLS LAST,p.run_id DESC LIMIT 1;
+
+-- name: RegisterSandboxPipelineDispatch :execrows
+-- The fanout receipt proves event origin. Caller input, trigger declarations
+-- and wall clock ordering cannot grant the ability to supersede another run.
+INSERT INTO sandbox_pipeline_dispatch (run_id,branch_key,event_order,cancel_in_progress,ready_at)
+SELECT r.id,sqlc.arg(branch_key)::text,e.outbox_id,sqlc.arg(cancel_in_progress)::boolean,
+ clock_timestamp()+make_interval(secs=>sqlc.arg(debounce_seconds)::int)
+FROM sandbox_pipeline_plans p JOIN workflow_runs r ON r.id=p.run_id AND r.app_id=p.app_id
+JOIN workflow_event_receipts e ON e.run_id=r.id
+WHERE p.run_id=sqlc.arg(run_id)::text::uuid AND p.account_id=sqlc.arg(account_id)::text::uuid
+ AND r.resume_count=0 AND r.platform_tenant_id IS NULL AND r.operation_id IS NULL
+ AND r.status IN ('pending','running','awaiting_event')
+ORDER BY e.outbox_id DESC LIMIT 1
+ON CONFLICT (run_id) DO NOTHING;
+
+-- name: SupersedeSandboxPipelines :many
+-- Branch keys include account, app, workflow, installation and canonical branch.
+-- The largest event order wins even if workers prepare plans out of order.
+WITH winner AS (
+ SELECT d.run_id,d.event_order,d.branch_key,d.cancel_in_progress
+ FROM sandbox_pipeline_dispatch d
+ WHERE d.branch_key=sqlc.arg(branch_key)::text AND d.superseded_by IS NULL
+ ORDER BY d.event_order DESC LIMIT 1
+), losers AS (
+ SELECT r.id,w.run_id AS successor
+ FROM winner w JOIN sandbox_pipeline_dispatch d ON d.branch_key=w.branch_key AND d.event_order<w.event_order
+ JOIN workflow_runs r ON r.id=d.run_id
+ WHERE d.superseded_by IS NULL AND r.status IN ('pending','running','awaiting_event')
+ AND r.resume_count=0 AND r.operation_id IS NULL AND r.platform_tenant_id IS NULL
+ AND ((w.cancel_in_progress AND d.cancel_in_progress) OR (
+    NOT EXISTS (SELECT 1 FROM sandbox_pipeline_attempts a WHERE a.run_id=r.id
+     AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters q WHERE q.job_id=a.job_id))
+    AND NOT EXISTS (SELECT 1 FROM sandbox_pipeline_reuse x WHERE x.run_id=r.id AND x.mode<>'executed')
+    AND NOT EXISTS (SELECT 1 FROM sandbox_pipeline_retries y WHERE y.run_id=r.id)
+ ))
+ ORDER BY r.id FOR UPDATE OF r
+), stopped AS (
+ UPDATE workflow_runs r SET status='failed',cancelled_at=now(),finished_at=now(),updated_at=now(),
+ last_error='sandbox pipeline superseded by '||l.successor::text
+ FROM losers l WHERE r.id=l.id RETURNING r.id,l.successor,r.last_error
+), marked AS (
+ UPDATE sandbox_pipeline_dispatch d SET superseded_by=t.successor FROM stopped t WHERE d.run_id=t.id
+), skipped AS (
+ UPDATE workflow_steps ws SET status='skipped',error=t.last_error,finished_at=now(),next_retry_at=NULL
+ FROM stopped t WHERE ws.run_id=t.id AND ws.status IN ('pending','running','awaiting_event')
+), woken AS (
+ UPDATE sandbox_workflow_stages s SET next_at=now() FROM stopped t WHERE s.run_id=t.id
+ RETURNING s.run_id,s.step_name,s.generation
+)
+SELECT a.job_id::text AS job_id FROM woken w JOIN sandbox_pipeline_attempts a
+ ON a.run_id=w.run_id AND a.step_name=w.step_name AND a.generation=w.generation
+JOIN sandbox_jobs j ON j.id=a.job_id
+WHERE a.usage IS NULL AND j.state NOT IN ('succeeded','failed','cancelled')
+ORDER BY a.job_id;
+
+-- name: HoldSandboxPipelineDispatch :execrows
+UPDATE sandbox_workflow_stages s SET next_at=d.ready_at
+FROM sandbox_pipeline_dispatch d
+WHERE s.event_name=sqlc.arg(event_name)::text AND s.run_id=d.run_id AND s.generation=0
+ AND d.ready_at>clock_timestamp() AND d.superseded_by IS NULL;
+
+-- name: ScheduleSandboxInfrastructureRetry :execrows
+-- Move a settled attempt into immutable history, free the active slot
+-- and set the next wake in a single statement. Subscribers have no charge.
+WITH target AS (
+ SELECT s.* FROM sandbox_workflow_stages s
+ WHERE s.event_name=sqlc.arg(event_name)::text AND s.account_id=sqlc.arg(account_id)::text::uuid
+ AND NOT EXISTS (SELECT 1 FROM workflow_events e WHERE e.run_id=s.run_id AND e.event_name=s.event_name)
+), prior AS (
+ DELETE FROM sandbox_pipeline_attempts a USING target t
+ WHERE a.run_id=t.run_id AND a.step_name=t.step_name AND a.generation=t.generation
+ AND a.job_id=sqlc.arg(job_id)::text::uuid AND a.usage IS NOT NULL
+ RETURNING a.usage
+), receipt AS (
+ DELETE FROM sandbox_pipeline_reuse x USING target t
+ WHERE x.event_name=t.event_name AND x.job_id=sqlc.arg(job_id)::text::uuid
+ RETURNING x.mode
+), scheduled AS (
+ INSERT INTO sandbox_pipeline_retries(event_name,attempt,run_id,generation,step_name,job_id,reason,retry_at,usage)
+ SELECT t.event_name,sqlc.arg(attempt)::int,t.run_id,t.generation,t.step_name,sqlc.arg(job_id)::text::uuid,
+  sqlc.arg(reason)::text,clock_timestamp()+make_interval(secs=>sqlc.arg(delay_seconds)::int),(SELECT usage FROM prior)
+ FROM target t WHERE EXISTS (SELECT 1 FROM prior) OR EXISTS (SELECT 1 FROM receipt WHERE mode='joined')
+ RETURNING event_name,retry_at
+)
+UPDATE sandbox_workflow_stages s SET next_at=w.retry_at FROM scheduled w WHERE s.event_name=w.event_name;
+
+-- name: FindSandboxPipelineProducer :one
+-- The account admission lock serializes selection with insertion and
+-- cancellation. Only real executions can supply a result or extend a wait.
+SELECT j.* FROM sandbox_pipeline_reuse x
+JOIN sandbox_pipeline_plans p ON p.account_id=x.account_id AND p.app_id=x.app_id
+JOIN sandbox_jobs j ON j.id=x.job_id AND j.account_id=x.account_id
+WHERE p.run_id=sqlc.arg(run_id)::text::uuid AND x.account_id=sqlc.arg(account_id)::text::uuid
+ AND x.fingerprint=sqlc.arg(fingerprint)::text AND x.mode='executed'
+ AND j.expires_at>clock_timestamp() AND NOT j.cancel_requested
+ AND (j.state NOT IN ('succeeded','failed','cancelled') OR
+     (j.state='succeeded' AND j.updated_at>clock_timestamp()-make_interval(secs=>least(x.ttl_seconds,sqlc.arg(ttl_seconds)::int))))
+ORDER BY x.created_at DESC LIMIT 1 FOR SHARE OF j;
+
+-- name: RecordSandboxPipelineReceipt :execrows
+INSERT INTO sandbox_pipeline_reuse
+ (event_name,run_id,account_id,app_id,step_name,generation,job_id,mode,fingerprint,ttl_seconds,decision)
+SELECT s.event_name,s.run_id,s.account_id,s.app_id,s.step_name,s.generation,sqlc.arg(job_id)::text::uuid,
+ sqlc.arg(mode)::text,sqlc.arg(fingerprint)::text,sqlc.arg(ttl_seconds)::int,sqlc.arg(decision)::jsonb
+FROM sandbox_workflow_stages s
+WHERE s.event_name=sqlc.arg(event_name)::text AND s.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: SandboxPipelineReceiptJob :one
+SELECT x.job_id::text AS job_id FROM sandbox_pipeline_reuse x
+WHERE x.account_id=sqlc.arg(account_id)::text::uuid AND x.event_name=sqlc.arg(event_name)::text;
+
+-- name: SandboxPipelineHasFollowers :one
+SELECT EXISTS (
+ SELECT 1 FROM sandbox_pipeline_reuse x
+ JOIN sandbox_workflow_stages s ON s.event_name=x.event_name
+ JOIN workflow_runs r ON r.id=s.run_id AND r.app_id=s.app_id AND r.resume_count=s.generation
+ WHERE x.account_id=sqlc.arg(account_id)::text::uuid AND x.job_id=sqlc.arg(job_id)::text::uuid
+  AND x.mode='joined' AND NOT x.delivered AND r.status IN ('pending','running','awaiting_event')
+)::boolean AS waiting;
+
+-- name: SandboxPipelineSharedInput :one
+-- An earlier generation can supply a completed predecessor on resume,
+-- but no other run can nominate a job as its predecessor.
+SELECT EXISTS (
+ SELECT 1 FROM sandbox_pipeline_reuse x
+ JOIN sandbox_workflow_stages s ON s.run_id=x.run_id AND s.account_id=x.account_id
+   AND s.app_id=x.app_id AND s.previous_job_id=x.job_id AND s.generation>=x.generation
+ WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND s.event_name=sqlc.arg(event_name)::text
+  AND x.step_name=sqlc.arg(step_name)::text AND x.job_id=sqlc.arg(job_id)::text::uuid
+  AND x.mode IN ('joined','reused') AND (x.delivered OR EXISTS
+   (SELECT 1 FROM workflow_events e WHERE e.run_id=x.run_id AND e.event_name=x.event_name))
+)::boolean AS allowed;
+
+-- name: SandboxPipelineDailyUsage :one
+-- One snapshot for both scopes. Use the database clock after acquiring
+-- the admission lock, even if the transaction waited across midnight.
+WITH today AS (SELECT (statement_timestamp() AT TIME ZONE 'UTC')::date AS day)
+SELECT today.day::date AS usage_day, COALESCE(p.policy,'null'::jsonb)::jsonb AS app_policy,
+ EXISTS (SELECT 1 FROM sandbox_pipeline_plans x WHERE x.run_id=NULLIF(sqlc.arg(run_id)::text,'')::uuid
+   AND x.account_id=a.account_id AND x.app_id=a.id AND x.last_admitted_on=today.day)::boolean AS counted,
+ u.app_runs,u.app_used,u.app_reserved,u.workflow_runs,u.workflow_used,u.workflow_reserved
+FROM apps a CROSS JOIN today
+LEFT JOIN sandbox_pipeline_app_policies p ON p.account_id=a.account_id AND p.app_id=a.id
+CROSS JOIN LATERAL (
+ SELECT COALESCE(sum(d.runs),0)::bigint AS app_runs,
+   COALESCE(sum(d.used_mb_ms),0)::bigint AS app_used,
+   COALESCE(sum(d.reserved_mb_ms),0)::bigint AS app_reserved,
+   COALESCE(sum(d.runs) FILTER (WHERE d.workflow_name=sqlc.arg(workflow_name)::text),0)::bigint AS workflow_runs,
+   COALESCE(sum(d.used_mb_ms) FILTER (WHERE d.workflow_name=sqlc.arg(workflow_name)::text),0)::bigint AS workflow_used,
+   COALESCE(sum(d.reserved_mb_ms) FILTER (WHERE d.workflow_name=sqlc.arg(workflow_name)::text),0)::bigint AS workflow_reserved
+ FROM sandbox_pipeline_daily_usage d WHERE d.account_id=a.account_id AND d.app_id=a.id AND d.usage_day=today.day
+) u
+WHERE a.account_id=sqlc.arg(account_id)::text::uuid AND a.id=sqlc.arg(app_id)::text::uuid AND a.status<>'deleted';
+
+-- name: PutSandboxPipelineAppPolicy :execrows
+INSERT INTO sandbox_pipeline_app_policies(account_id,app_id,policy)
+SELECT a.account_id,a.id,sqlc.arg(policy)::jsonb FROM apps a
+WHERE a.account_id=sqlc.arg(account_id)::text::uuid AND a.id=sqlc.arg(app_id)::text::uuid AND a.status<>'deleted'
+ON CONFLICT (account_id,app_id) DO UPDATE SET policy=excluded.policy;
+
+-- name: DeleteSandboxPipelineAppPolicy :exec
+DELETE FROM sandbox_pipeline_app_policies
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND app_id=sqlc.arg(app_id)::text::uuid;
+
+-- name: PruneSandboxPipelineDailyUsage :exec
+DELETE FROM sandbox_pipeline_daily_usage WHERE ctid IN (
+ SELECT ctid FROM sandbox_pipeline_daily_usage
+ WHERE usage_day < (statement_timestamp() AT TIME ZONE 'UTC')::date
+ ORDER BY usage_day LIMIT 500 FOR UPDATE SKIP LOCKED
+);
+
+-- name: StartSandboxPipelineAttempt :execrows
+-- All admissions (including unconfigured workflows) contribute to the
+-- app's totals, so changing a limit mid-day cannot reset usage.
+WITH marked AS (
+ UPDATE sandbox_pipeline_plans SET last_admitted_on=sqlc.arg(admitted_on)::date
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND last_admitted_on IS DISTINCT FROM sqlc.arg(admitted_on)::date
+ RETURNING run_id
+), attempt AS (
+ INSERT INTO sandbox_pipeline_attempts (run_id,generation,step_name,job_id,admitted_on,reserved_mb_ms)
+ VALUES (sqlc.arg(run_id)::text::uuid,sqlc.arg(generation)::int,sqlc.arg(step_name)::text,sqlc.arg(job_id)::text::uuid,
+    sqlc.arg(admitted_on)::date,sqlc.arg(reservation)::bigint)
+ RETURNING run_id,admitted_on,reserved_mb_ms
+)
+INSERT INTO sandbox_pipeline_daily_usage AS d(account_id,app_id,usage_day,workflow_name,runs,reserved_mb_ms)
+SELECT p.account_id,p.app_id,a.admitted_on,p.workflow_name,(SELECT count(*) FROM marked),a.reserved_mb_ms
+FROM attempt a JOIN sandbox_pipeline_plans p ON p.run_id=a.run_id
+WHERE p.account_id=sqlc.arg(account_id)::text::uuid
+ON CONFLICT (account_id,app_id,usage_day,workflow_name)
+DO UPDATE SET runs=d.runs+excluded.runs,reserved_mb_ms=d.reserved_mb_ms+excluded.reserved_mb_ms;
+
+-- name: SettleSandboxPipelineAttempt :exec
+-- Terminal delivery can repeat after a lost acknowledgement. Never replace
+-- a charge, including when a workflow is resumed and its step name repeats.
+WITH settled AS (
+UPDATE sandbox_pipeline_attempts a SET usage=sqlc.arg(usage)::jsonb
+FROM sandbox_pipeline_plans p
+WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND a.run_id=p.run_id
+ AND a.run_id=sqlc.arg(run_id)::text::uuid AND a.job_id=sqlc.arg(job_id)::text::uuid
+ AND a.usage IS NULL
+RETURNING p.account_id,p.app_id,p.workflow_name,a.admitted_on,a.reserved_mb_ms
+)
+UPDATE sandbox_pipeline_daily_usage d SET reserved_mb_ms=d.reserved_mb_ms-s.reserved_mb_ms,
+ used_mb_ms=d.used_mb_ms+CASE WHEN sqlc.arg(missing)::boolean THEN s.reserved_mb_ms
+   ELSE least(s.reserved_mb_ms,greatest(0,sqlc.arg(compute)::bigint)) END
+FROM settled s WHERE d.account_id=s.account_id AND d.app_id=s.app_id AND d.usage_day=s.admitted_on
+ AND d.workflow_name=s.workflow_name;
+
+-- name: SandboxPipelineReports :many
+-- Zero history for locked admission. Read only compact measurements and
+-- the public check, never job logs, outputs, or private template settings.
+WITH target AS (
+ SELECT p.* FROM sandbox_pipeline_plans p
+ JOIN apps app ON app.id=p.app_id AND app.account_id=p.account_id
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.run_id=sqlc.arg(run_id)::text::uuid
+), reports AS (
+ SELECT p.run_id,p.app_id,p.workflow_name,r.status,p.plan,p.created_at,r.finished_at,(p.run_id=t.run_id) AS is_target
+ FROM target t JOIN sandbox_pipeline_plans p
+ ON p.account_id=t.account_id AND p.app_id=t.app_id AND p.workflow_name=t.workflow_name
+ JOIN workflow_runs r ON r.id=p.run_id AND r.app_id=p.app_id AND r.platform_tenant_id IS NULL
+ WHERE p.run_id=t.run_id OR p.run_id=NULLIF(sqlc.arg(baseline_id)::text,'')::uuid
+  OR (sqlc.arg(baseline_id)::text='' AND sqlc.arg(history_limit)::int > 0 AND p.created_at<t.created_at
+  AND r.status='succeeded' AND r.finished_at<=t.created_at)
+ ORDER BY is_target DESC, r.finished_at DESC,p.created_at DESC,p.run_id DESC LIMIT (1+sqlc.arg(history_limit)::int)
+)
+SELECT b.run_id::text AS run_id,b.app_id::text AS app_id,b.workflow_name,b.status,
+ COALESCE((SELECT w.output->'regression_gate' FROM workflow_steps w WHERE w.run_id=b.run_id
+   AND b.plan->'check' ? 'regression_gate' AND w.output->'regression_gate' IS NOT NULL
+   AND (w.status='skipped' OR (w.status IN ('succeeded','failed') AND w.step_name=b.plan #>> '{check,stages,-1,name}'))
+   LIMIT 1),'null'::jsonb)::jsonb AS gate_result,
+ COALESCE((SELECT jsonb_build_object('stage',w.step_name,'since',w.capacity_since,'rechecks',w.capacity_rechecks,
+   'reason',w.capacity_reason,'next_check_at',w.next_at)
+   FROM sandbox_workflow_stages w JOIN workflow_runs r ON r.id=w.run_id AND r.resume_count=w.generation
+   WHERE w.run_id=b.run_id AND w.capacity_since IS NOT NULL AND r.status IN ('pending','running','awaiting_event')
+   ORDER BY w.capacity_since LIMIT 1),'null'::jsonb)::jsonb AS capacity_wait,
+ COALESCE(d.superseded_by::text,'')::text AS superseded_by,d.ready_at AS debounce_until,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name',y.step_name,'attempt',y.attempt,'reason',y.reason,
+  'job_id',y.job_id,'retry_at',y.retry_at,'usage',y.usage) ORDER BY y.generation,y.attempt)
+  FROM sandbox_pipeline_retries y WHERE y.run_id=b.run_id),'[]')::jsonb AS retries,
+ (b.plan->'check')::jsonb AS estimate,COALESCE(b.plan->>'signature','')::text AS signature,
+ COALESCE((SELECT jsonb_object_agg(w.step_name,w.status) FROM workflow_steps w WHERE w.run_id=b.run_id),'{}')::jsonb AS statuses,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name',x.step_name,'id',x.receipt_id,'mode',x.mode,
+  'source_job_id',x.job_id,'delivered',x.delivered) ORDER BY x.generation,x.step_name)
+  FROM sandbox_pipeline_reuse x WHERE x.run_id=b.run_id),'[]')::jsonb AS receipts,
+ COALESCE((SELECT jsonb_agg(jsonb_build_object('name',a.step_name,'job_id',a.job_id,'usage',a.usage)
+  ORDER BY a.generation,a.step_name) FROM sandbox_pipeline_attempts a WHERE a.run_id=b.run_id),'[]')::jsonb AS attempts
+FROM reports b LEFT JOIN sandbox_pipeline_dispatch d ON d.run_id=b.run_id
+ORDER BY b.is_target DESC,b.finished_at DESC,b.created_at DESC,b.run_id DESC;
+
+-- name: SandboxPipelineGateHistory :many
+-- Choose terminal targets by plan time. A baseline may be older than the
+-- requested window. A recorded verdict pins its baseline even after expiry.
+WITH anchor AS (
+ SELECT p.account_id,p.app_id,p.workflow_name,p.run_id,p.created_at
+ FROM sandbox_pipeline_plans p JOIN apps a ON a.id=p.app_id AND a.account_id=p.account_id
+ JOIN workflow_runs r ON r.id=p.run_id AND r.app_id=p.app_id AND r.platform_tenant_id IS NULL
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid AND p.run_id=sqlc.arg(run_id)::text::uuid
+), targets AS (
+ SELECT p.account_id,p.app_id,p.workflow_name,p.run_id,p.created_at,
+   (SELECT w.output->'regression_gate' FROM workflow_steps w WHERE w.run_id=p.run_id
+    AND p.plan->'check' ? 'regression_gate' AND w.step_name=p.plan #>> '{check,stages,-1,name}'
+    AND w.status IN ('succeeded','failed') LIMIT 1) AS gate
+ FROM anchor a JOIN sandbox_pipeline_plans p
+ ON p.account_id=a.account_id AND p.app_id=a.app_id AND p.workflow_name=a.workflow_name
+ JOIN workflow_runs r ON r.id=p.run_id AND r.app_id=p.app_id AND r.platform_tenant_id IS NULL
+ WHERE (p.created_at,p.run_id)<=(a.created_at,a.run_id) AND r.status IN ('succeeded','failed','dead')
+ ORDER BY p.created_at DESC,p.run_id DESC LIMIT sqlc.arg(page_size)::int
+), pairs AS (
+ SELECT t.run_id,t.gate,(
+   SELECT p.run_id FROM sandbox_pipeline_plans p
+   JOIN workflow_runs r ON r.id=p.run_id AND r.app_id=p.app_id AND r.platform_tenant_id IS NULL
+   WHERE p.account_id=t.account_id AND p.app_id=t.app_id AND p.workflow_name=t.workflow_name
+   AND p.created_at<t.created_at AND r.status='succeeded' AND r.finished_at<=t.created_at
+   AND coalesce(t.gate->>'reason','')<>'no_baseline'
+   AND (t.gate->>'baseline_run_id' IS NULL OR p.run_id::text=t.gate->>'baseline_run_id')
+   ORDER BY r.finished_at DESC,p.created_at DESC,p.run_id DESC LIMIT 1
+ ) AS baseline_id FROM targets t
+), ids AS (
+ -- Include the anchor so an empty history is distinct from an unknown run.
+ SELECT run_id FROM anchor UNION SELECT run_id FROM pairs UNION SELECT baseline_id FROM pairs
+)
+SELECT p.run_id::text AS run_id,p.workflow_name,r.status,(r.cancelled_at IS NOT NULL)::boolean AS cancelled,
+ (t.run_id IS NOT NULL)::boolean AS sampled,coalesce(t.baseline_id::text,'')::text AS baseline_id,
+ coalesce(t.gate,'null'::jsonb)::jsonb AS gate_result,coalesce(p.plan->>'signature','')::text AS signature,
+ coalesce(p.plan #> '{check,stages}','[]')::jsonb AS stages,
+ coalesce((SELECT jsonb_object_agg(w.step_name,w.status) FROM workflow_steps w WHERE w.run_id=p.run_id),'{}')::jsonb AS statuses,
+ coalesce((SELECT jsonb_agg(jsonb_build_object('name',x.step_name,'mode',x.mode))
+   FROM sandbox_pipeline_reuse x WHERE x.run_id=p.run_id),'[]')::jsonb AS receipts,
+ coalesce((SELECT jsonb_agg(jsonb_build_object('name',y.step_name))
+   FROM sandbox_pipeline_retries y WHERE y.run_id=p.run_id),'[]')::jsonb AS retries,
+ coalesce((SELECT jsonb_agg(jsonb_build_object('name',j.step_name,'usage',j.usage))
+   FROM sandbox_pipeline_attempts j WHERE j.run_id=p.run_id),'[]')::jsonb AS attempts
+FROM ids i JOIN sandbox_pipeline_plans p ON p.run_id=i.run_id
+JOIN workflow_runs r ON r.id=p.run_id LEFT JOIN pairs t ON t.run_id=p.run_id
+ORDER BY p.created_at DESC,p.run_id DESC;
+
+-- name: SandboxPipelineArchiveAllowance :one
+-- Job archives have deterministic snapshot IDs. Only the active report
+-- checkpoint consumes this allowance. Dependency caches have their own cap.
+SELECT (j.request->>'pipeline_artifact_bytes')::bigint AS allowance,
+ COALESCE((SELECT sum((a->'archive'->>'bytes')::bigint)
+           FROM jsonb_array_elements(j.progress->'artifacts') a),0)::bigint AS consumed
+FROM sandbox_jobs j
+WHERE j.account_id=sqlc.arg(account_id)::text::uuid AND j.sandbox_id=sqlc.arg(sandbox_id)::text::uuid
+ AND j.request ? 'pipeline_artifact_bytes' AND NOT (j.progress ? 'cache_attempt')
+ AND j.progress->>'archive_attempt_snapshot_id'=sqlc.arg(snapshot_id)::text;
+
+-- name: EnqueueSandboxWorkflowStage :execrows
+-- Admission is distinct from parking. Redelivery before the step parks
+-- must not resurrect a handoff whose result is already in the journal.
+INSERT INTO sandbox_workflow_stages
+ (event_name,run_id,account_id,app_id,step_name,generation,definition,revision,previous_job_id)
+SELECT sqlc.arg(event_name)::text,r.id,a.account_id,a.id,sqlc.arg(step_name)::text,r.resume_count,
+       sqlc.arg(definition)::text,sqlc.arg(revision)::int, NULLIF(sqlc.arg(previous_job_id)::text,'')::uuid
+FROM workflow_runs r JOIN apps a ON a.id=r.app_id
+WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.app_id=sqlc.arg(app_id)::text::uuid
+  AND r.resume_count=sqlc.arg(generation)::int AND r.platform_tenant_id IS NULL
+  AND r.status IN ('pending','running','awaiting_event')
+  AND NOT EXISTS (SELECT 1 FROM workflow_events e WHERE e.run_id=r.id AND e.event_name=sqlc.arg(event_name)::text)
+ON CONFLICT (event_name) DO NOTHING;
+
+-- name: SandboxPipelineQueueLoad :one
+SELECT ((SELECT count(*) FROM agent_runs r WHERE r.account_id=sqlc.arg(account_id)::text::uuid AND r.state='queued')
+       +(SELECT count(*) FROM sandbox_sessions sb WHERE sb.account_id=sqlc.arg(account_id)::text::uuid AND sb.state='queued'))::int AS queued,
+       (SELECT count(*) FROM sandbox_job_waiters w WHERE w.account_id=sqlc.arg(account_id)::text::uuid)::int AS held;
+
+-- name: SandboxPipelineQueueHistory :one
+-- Only for explicit capacity reads. Bound the history scan even when
+-- a new account has no closed sessions. Do not sample unplaced sessions.
+WITH recent AS (
+ SELECT closed_at,created_at,node_id,kind FROM sandbox_sessions
+ WHERE account_id=sqlc.arg(account_id)::text::uuid
+ ORDER BY created_at DESC,id DESC LIMIT sqlc.arg(sample_size)::int
+)
+SELECT count(*)::int AS samples,
+       coalesce(ceil(percentile_disc(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM closed_at-created_at))),0)::bigint AS median_seconds,
+       (SELECT count(*) FROM sandbox_workflow_stages s JOIN workflow_runs r ON r.id=s.run_id AND r.resume_count=s.generation
+        WHERE s.account_id=sqlc.arg(account_id)::text::uuid AND s.capacity_since IS NOT NULL
+        AND r.status IN ('pending','running','awaiting_event'))::int AS waiting
+FROM recent WHERE kind='ephemeral' AND node_id IS NOT NULL AND closed_at>created_at;
+
+-- name: SetSandboxPipelineCapacityWait :execrows
+-- A wait owns only the existing workflow handoff. It consumes no job,
+-- retry, session, or budget reservation and never resets the workflow timeout.
+UPDATE sandbox_workflow_stages SET
+ capacity_since=CASE WHEN sqlc.arg(reason)::text<>'' THEN coalesce(capacity_since,clock_timestamp()) END,
+ capacity_rechecks=CASE WHEN sqlc.arg(reason)::text<>'' THEN capacity_rechecks+1 ELSE 0 END,
+ capacity_reason=nullif(sqlc.arg(reason)::text,''),
+ next_at=CASE WHEN sqlc.arg(reason)::text='' THEN now() ELSE clock_timestamp()+make_interval(secs=>
+   least(sqlc.arg(max_seconds)::int,sqlc.arg(base_seconds)::int*(1 << least(capacity_rechecks,10)))) END
+WHERE event_name=sqlc.arg(event_name)::text AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: RecordSandboxSessionTurn :exec
+INSERT INTO sandbox_dispatch_turns(account_id,session_at) VALUES (sqlc.arg(account_id)::text::uuid,clock_timestamp())
+ON CONFLICT (account_id) DO UPDATE SET session_at=excluded.session_at;
+
+-- name: ClaimSandboxWorkflowStage :one
+-- Only wake apid for admission, terminal delivery, or cancellation. A
+-- resumed run must wait for the old generation's job to finish teardown.
+WITH candidate AS (
+ SELECT s.event_name,s.account_id,(r.id IS NULL OR a.id IS NULL OR e.id IS NOT NULL)::boolean AS stopped,
+        COALESCE(x.job_id::text,j.id::text,'')::text AS job_id,
+        COALESCE(x.mode,'')::text AS receipt_mode, COALESCE(x.receipt_id::text,'')::text AS receipt_id,
+        COALESCE(x.decision,'null'::jsonb)::jsonb AS decision,
+        COALESCE(y.attempt,0)::int AS infrastructure_retry,
+        EXISTS (SELECT 1 FROM sandbox_pipeline_plans p WHERE p.run_id=s.run_id AND p.account_id=s.account_id
+             AND p.plan->'check' ? 'regression_gate' AND p.plan #>> '{check,stages,-1,name}'=s.step_name)::boolean AS evaluate_gate
+ FROM sandbox_workflow_stages s
+ LEFT JOIN sandbox_dispatch_turns turns ON turns.account_id=s.account_id
+ LEFT JOIN workflow_runs r ON r.id=s.run_id AND r.app_id=s.app_id AND r.resume_count=s.generation
+    AND r.status IN ('pending','running','awaiting_event') AND r.platform_tenant_id IS NULL
+ LEFT JOIN apps a ON a.id=s.app_id AND a.account_id=s.account_id
+ -- The event may have committed before apid lost its acknowledgement.
+ -- A rejected admission has no job, so do not try it again in that case.
+ LEFT JOIN workflow_events e ON e.run_id=s.run_id AND e.event_name=s.event_name
+ LEFT JOIN sandbox_pipeline_reuse x ON x.event_name=s.event_name AND x.account_id=s.account_id
+ LEFT JOIN sandbox_jobs source ON source.id=x.job_id AND source.account_id=s.account_id
+ LEFT JOIN LATERAL (SELECT z.attempt FROM sandbox_pipeline_retries z WHERE z.event_name=s.event_name ORDER BY z.attempt DESC LIMIT 1) y ON true
+ LEFT JOIN sandbox_jobs j ON j.account_id=s.account_id AND j.idempotency_key=('workflow sandbox '||s.event_name||COALESCE(' retry '||y.attempt::text,''))
+ WHERE s.next_at<=now() AND (
+    r.id IS NULL OR a.id IS NULL OR COALESCE(source.state,j.state) IN ('succeeded','failed','cancelled') OR
+    (j.id IS NULL AND source.id IS NULL AND NOT EXISTS (SELECT 1 FROM sandbox_workflow_stages old
+       WHERE old.run_id=s.run_id AND old.generation<s.generation)))
+ ORDER BY (r.id IS NULL OR a.id IS NULL OR e.id IS NOT NULL OR source.id IS NOT NULL OR j.id IS NOT NULL) DESC,
+          turns.stage_at NULLS FIRST,s.next_at,s.event_name LIMIT 1 FOR UPDATE OF s SKIP LOCKED
+), rotated AS (
+ INSERT INTO sandbox_dispatch_turns(account_id,stage_at) SELECT account_id,clock_timestamp() FROM candidate
+ ON CONFLICT (account_id) DO UPDATE SET stage_at=excluded.stage_at
+)
+UPDATE sandbox_workflow_stages s SET next_at=clock_timestamp()+make_interval(secs=>sqlc.arg(lease_seconds)::int)
+FROM candidate c WHERE s.event_name=c.event_name
+RETURNING s.*,c.job_id,c.stopped,c.receipt_mode,c.receipt_id,c.decision,c.infrastructure_retry,c.evaluate_gate;
+
+-- name: CheckSandboxWorkflowStage :one
+-- Fence a stale claim against cancellation, resume and account changes
+-- in the transaction which creates the session and job.
+-- Reset the handoff deadline in this transaction too. The claim query
+-- ignores a running job but can deliver a short job as soon as it closes.
+UPDATE sandbox_workflow_stages s SET next_at=now()
+WHERE s.event_name=sqlc.arg(event_name) AND s.account_id=sqlc.arg(account_id)::text::uuid
+ AND NOT EXISTS (SELECT 1 FROM sandbox_pipeline_dispatch d WHERE d.run_id=s.run_id AND s.generation=0
+   AND (d.superseded_by IS NOT NULL OR d.ready_at>clock_timestamp()))
+ AND sqlc.arg(infrastructure_retry)::int=COALESCE((SELECT max(z.attempt) FROM sandbox_pipeline_retries z WHERE z.event_name=s.event_name),0)
+ AND NOT EXISTS (SELECT 1 FROM sandbox_pipeline_retries z WHERE z.event_name=s.event_name AND z.retry_at>clock_timestamp())
+ AND EXISTS (
+  SELECT 1 FROM workflow_runs r JOIN apps a ON a.id=r.app_id
+  WHERE r.id=s.run_id AND r.app_id=s.app_id AND r.resume_count=s.generation
+   AND a.account_id=s.account_id AND r.platform_tenant_id IS NULL
+   AND r.status IN ('pending','running','awaiting_event')
+  FOR SHARE OF r,a
+ )
+RETURNING (s.capacity_since IS NOT NULL)::boolean AS was_waiting;
+
+-- name: FinishSandboxWorkflowStage :exec
+WITH closed AS (
+ DELETE FROM sandbox_workflow_stages s WHERE s.event_name=sqlc.arg(event_name) AND s.account_id=sqlc.arg(account_id)::text::uuid
+ RETURNING s.event_name,s.run_id
+)
+UPDATE sandbox_pipeline_reuse x SET delivered=true
+FROM closed c WHERE x.event_name=c.event_name
+ AND EXISTS (SELECT 1 FROM workflow_events e WHERE e.run_id=c.run_id AND e.event_name=c.event_name);
+
+-- name: GetSandboxJobDefinition :one
+-- Let Postgres push the selector into each index scan. Metadata lookups
+-- only need revision numbers, not a copy of every saved plan.
+WITH revisions AS NOT MATERIALIZED (
+ SELECT d.name, d.revision, d.spec, d.created_at, false AS draft
+ FROM sandbox_job_definitions d
+ WHERE d.account_id = sqlc.arg(account_id)::text::uuid AND d.name = sqlc.arg(name)
+ UNION ALL
+ SELECT s.name, s.revision, s.spec, s.created_at, true AS draft
+ FROM sandbox_job_definition_drafts s
+ WHERE s.account_id = sqlc.arg(account_id)::text::uuid AND s.name = sqlc.arg(name)
+)
+SELECT r.name, r.revision, r.spec, r.created_at, r.draft,
+       (SELECT max(v.revision) FROM revisions v)::int AS latest_revision,
+       COALESCE((SELECT max(v.revision) FROM revisions v WHERE NOT v.draft AND v.revision < r.revision),0)::int AS previous_active_revision
+FROM revisions r
+WHERE (sqlc.arg(revision)::int = 0 AND NOT r.draft) OR r.revision = sqlc.arg(revision)
+ORDER BY r.revision DESC LIMIT 1;
+
+-- name: ListSandboxJobDefinitions :many
+WITH active AS (
+ SELECT d.name, max(d.revision)::int AS revision FROM sandbox_job_definitions d
+ WHERE d.account_id = sqlc.arg(account_id)::text::uuid GROUP BY d.name
+)
+SELECT a.name, a.revision, false AS draft FROM active a
+UNION ALL
+SELECT s.name, s.revision, true AS draft FROM sandbox_job_definition_drafts s
+JOIN active a ON a.name=s.name AND s.revision>a.revision
+WHERE s.account_id=sqlc.arg(account_id)::text::uuid
+ORDER BY name,revision;
+
+-- name: CountSandboxJobDefinitionNames :one
+SELECT count(DISTINCT name)::int AS names FROM sandbox_job_definitions
+WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: RecordSandboxJobPublication :exec
+INSERT INTO sandbox_job_definition_publications
+    (account_id, name, revision, method, published_by, protection, gate)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name), sqlc.arg(revision),
+        sqlc.arg(method), sqlc.arg(published_by), sqlc.arg(protection), sqlc.narg(gate));
+
+-- name: SandboxJobDefinitionHistory :many
+-- Published revisions are append-only. Lag over all older publications
+-- preserves the correct predecessor across pages and skipped drafts.
+SELECT d.revision,
+       COALESCE(lag(d.revision) OVER (ORDER BY d.revision), 0)::int AS previous_active_revision,
+       COALESCE((d.spec->>'_restored_from_revision')::int, 0)::int AS restored_from_revision,
+       COALESCE(p.method, 'legacy')::text AS method,
+       p.published_at, COALESCE(p.published_by, '')::text AS published_by,
+       p.protection, p.gate
+FROM sandbox_job_definitions d
+LEFT JOIN sandbox_job_definition_publications p
+    ON p.account_id = d.account_id AND p.name = d.name AND p.revision = d.revision
+WHERE d.account_id = sqlc.arg(account_id)::text::uuid AND d.name = sqlc.arg(name)
+  AND (sqlc.arg(before_revision)::int = 0 OR d.revision < sqlc.arg(before_revision)::int)
+ORDER BY d.revision DESC
+LIMIT sqlc.arg(max_rows)::int;
+
+-- name: GetSandboxJobDefinitionProtection :one
+SELECT COALESCE(p.version::text,'')::text AS version, COALESCE(p.policy,'{}'::jsonb)::jsonb AS policy
+FROM sandbox_job_definitions d
+LEFT JOIN sandbox_job_definition_protections p ON p.account_id=d.account_id AND p.name=d.name
+WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name)
+LIMIT 1;
+
+-- name: PutSandboxJobDefinitionProtection :exec
+INSERT INTO sandbox_job_definition_protections (account_id,name,policy)
+VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(policy))
+ON CONFLICT (account_id,name) DO UPDATE SET policy=excluded.policy, version=gen_random_uuid()
+WHERE sandbox_job_definition_protections.policy IS DISTINCT FROM excluded.policy;
+
+-- name: DeleteSandboxJobDefinitionProtection :exec
+DELETE FROM sandbox_job_definition_protections
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name);
+
+-- name: AddSandboxJobDefinition :exec
+INSERT INTO sandbox_job_definitions (account_id,name,revision,spec,protection_version)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name), sqlc.arg(revision), sqlc.arg(spec),NULLIF(sqlc.arg(protection_version)::text,'')::uuid);
+
+-- name: AddSandboxJobDefinitionDraft :exec
+INSERT INTO sandbox_job_definition_drafts (account_id,name,revision,spec)
+VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(name), sqlc.arg(revision), sqlc.arg(spec));
+
+-- name: PromoteSandboxJobDefinition :execrows
+WITH promoted AS (
+ DELETE FROM sandbox_job_definition_drafts d
+ WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name) AND d.revision=sqlc.arg(revision)
+ RETURNING d.account_id, d.name, d.revision, d.spec, d.created_at
+)
+INSERT INTO sandbox_job_definitions (account_id,name,revision,spec,created_at,protection_version)
+SELECT p.account_id,p.name,p.revision,p.spec,p.created_at,NULLIF(sqlc.arg(protection_version)::text,'')::uuid FROM promoted p;
+
+-- name: ActiveSandboxJobGroup :one
+-- The account admission lock serializes the lookup with new jobs. Closing
+-- jobs still own their group until the sandbox has actually been torn down.
+SELECT id::text AS id, state, cancel_requested FROM sandbox_jobs
+WHERE account_id = sqlc.arg(account_id)::text::uuid
+  AND state NOT IN ('succeeded','failed','cancelled')
+  AND request->'concurrency'->>'group' = sqlc.arg(group_name)::text
+  AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters w WHERE w.job_id=sandbox_jobs.id)
+ORDER BY created_at DESC LIMIT 1 FOR UPDATE;
+
+-- name: EnqueueSandboxJob :one
+INSERT INTO sandbox_job_waiters (account_id, job_id, sandbox_id, group_name, deadline)
+VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(job_id)::text::uuid,sqlc.arg(sandbox_id)::text::uuid,
+        sqlc.arg(group_name),clock_timestamp()+make_interval(secs=>sqlc.arg(timeout_sec)::int))
+RETURNING deadline;
+
+-- name: SandboxJobWaitPositions :many
+SELECT job_id::text AS job_id, deadline,
+       row_number() OVER (PARTITION BY group_name ORDER BY ticket)::int AS queue_position
+FROM sandbox_job_waiters WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: PendingSandboxJobGroup :one
+SELECT w.job_id::text AS job_id, (j.request->'concurrency'->>'policy')::text AS policy
+FROM sandbox_job_waiters w JOIN sandbox_jobs j ON j.id=w.job_id
+WHERE w.account_id=sqlc.arg(account_id)::text::uuid AND w.group_name=sqlc.arg(group_name)
+ORDER BY w.ticket LIMIT 1;
+
+-- name: DueSandboxJobWaiters :many
+-- Only the cleanup worker polls for waiting jobs. It handles every due waiter
+-- in one tick, up to a cap, so one account's timeouts cannot delay another's
+-- release. Recheck each under the account lock before releasing a session.
+SELECT w.job_id::text AS job_id, w.account_id::text AS account_id, w.group_name
+FROM sandbox_job_waiters w JOIN sandbox_sessions sb ON sb.id=w.sandbox_id
+WHERE w.deadline<=now() OR sb.state<>'queued' OR (
+  NOT EXISTS (SELECT 1 FROM sandbox_job_waiters earlier
+      WHERE earlier.account_id=w.account_id AND earlier.group_name=w.group_name AND earlier.ticket<w.ticket)
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_jobs j WHERE j.account_id=w.account_id
+      AND j.state NOT IN ('succeeded','failed','cancelled')
+      AND j.request->'concurrency'->>'group'=w.group_name
+      AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters held WHERE held.job_id=j.id)
+  )
+)
+ORDER BY w.ticket LIMIT sqlc.arg(max_waiters)::int;
+
+-- name: LockSandboxJobWaiter :one
+SELECT w.job_id::text AS job_id, w.sandbox_id::text AS sandbox_id, w.deadline, sb.state,
+       clock_timestamp()::timestamptz AS observed_at
+FROM sandbox_job_waiters w JOIN sandbox_sessions sb ON sb.id=w.sandbox_id
+WHERE w.account_id=sqlc.arg(account_id)::text::uuid AND w.job_id=sqlc.arg(job_id)::text::uuid
+FOR UPDATE OF w,sb;
+
+-- name: ReleaseWaitingSandboxSession :execrows
+-- Remove the unused wait allowance. The admitted execution lifetime starts now.
+UPDATE sandbox_sessions sb SET expires_at=sb.expires_at-GREATEST(w.deadline-clock_timestamp(),interval '0'),updated_at=now()
+FROM sandbox_job_waiters w
+WHERE w.job_id=sqlc.arg(job_id)::text::uuid AND sb.id=w.sandbox_id AND sb.state='queued'
+  AND w.deadline>clock_timestamp();
+
+-- name: FinishSandboxJobWait :one
+WITH removed AS (
+ DELETE FROM sandbox_job_waiters
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND job_id=sqlc.arg(job_id)::text::uuid RETURNING job_id
+)
+UPDATE sandbox_jobs j SET state=sqlc.arg(new_state), progress=sqlc.arg(new_progress),
+  cancel_requested=sqlc.arg(cancelled), next_at=now(), updated_at=clock_timestamp()
+FROM removed WHERE j.id=removed.job_id AND j.state='queued'
+RETURNING j.*;
+
+-- name: TouchSandboxJobCache :one
+UPDATE sandbox_job_cache_entries c SET last_used_at = clock_timestamp(),
+  restore_until = clock_timestamp() + make_interval(secs => sqlc.arg(restore_seconds)::int)
+FROM sandbox_workspace_snapshots s
+WHERE c.account_id = sqlc.arg(account_id)::text::uuid AND c.cache_key = sqlc.arg(cache_key)
+  AND s.account_id = c.account_id AND s.id = c.snapshot_id AND s.state = 'ready'
+  AND s.delete_requested_at IS NULL AND NOT s.requires_app_read AND s.expires_at > now()
+RETURNING c.snapshot_id::text AS snapshot_id;
+
+-- name: PutSandboxJobCache :execrows
+INSERT INTO sandbox_job_cache_entries (account_id, cache_key, snapshot_id)
+SELECT s.account_id, sqlc.arg(cache_key)::text, s.id FROM sandbox_workspace_snapshots s
+WHERE s.account_id = sqlc.arg(account_id)::text::uuid AND s.id = sqlc.arg(snapshot_id)::text::uuid
+  AND s.sandbox_id = sqlc.arg(sandbox_id)::text::uuid AND s.state = 'ready'
+  AND s.delete_requested_at IS NULL AND NOT s.requires_app_read AND s.expires_at > now()
+ON CONFLICT (account_id, cache_key) DO NOTHING;
+
+-- name: PruneSandboxJobCache :exec
+-- A deleted or expired entry must not prevent refilling the same key.
+DELETE FROM sandbox_job_cache_entries c USING sandbox_workspace_snapshots s
+WHERE c.account_id = sqlc.arg(account_id)::text::uuid AND s.id = c.snapshot_id
+  AND (s.delete_requested_at IS NOT NULL OR s.expires_at <= now());
+
+-- name: SandboxStorageBreakdown :one
+-- Classify each reservation exactly once. An artifact's first archive
+-- also appears in the legacy archive field. No archive or log is fetched.
+WITH classified AS (
+ SELECT coalesce(s.bytes,s.reserved_bytes) AS size_bytes,
+ CASE WHEN s.delete_requested_at IS NOT NULL OR s.expires_at<=now() THEN 'deleting'
+      WHEN s.state='pending' THEN 'pending'
+      WHEN s.sandbox_id='00000000-0000-0000-0000-000000000000'::uuid THEN 'source'
+      WHEN c.snapshot_id IS NOT NULL THEN 'cache'
+      WHEN j.progress #>> '{archive,snapshot_id}'=s.id::text
+        OR j.progress->'artifacts' @> jsonb_build_array(jsonb_build_object('archive',jsonb_build_object('snapshot_id',s.id::text)))
+        THEN 'artifact'
+      ELSE 'workspace' END AS kind
+ FROM sandbox_workspace_snapshots s
+ LEFT JOIN sandbox_job_cache_entries c ON c.account_id=s.account_id AND c.snapshot_id=s.id
+ LEFT JOIN sandbox_jobs j ON j.account_id=s.account_id AND j.sandbox_id=s.sandbox_id
+ WHERE s.account_id=sqlc.arg(account_id)::text::uuid
+)
+SELECT coalesce(sum(size_bytes) FILTER (WHERE kind='deleting'),0)::bigint AS deleting,
+       coalesce(sum(size_bytes) FILTER (WHERE kind='pending'),0)::bigint AS pending,
+       coalesce(sum(size_bytes) FILTER (WHERE kind='source'),0)::bigint AS sources,
+       coalesce(sum(size_bytes) FILTER (WHERE kind='cache'),0)::bigint AS caches,
+       coalesce(sum(size_bytes) FILTER (WHERE kind='artifact'),0)::bigint AS artifacts,
+       coalesce(sum(size_bytes) FILTER (WHERE kind='workspace'),0)::bigint AS workspaces
+FROM classified;
+
+-- name: SandboxCacheSettings :one
+SELECT coalesce((SELECT policy FROM sandbox_cache_policies WHERE account_id=sqlc.arg(account_id)::text::uuid),'null')::jsonb AS policy,
+       count(*)::int AS entries,coalesce(sum(s.bytes),0)::bigint AS total_bytes,
+       coalesce(floor(extract(epoch FROM now()-min(c.last_used_at))/86400),0)::int AS oldest_days
+FROM sandbox_job_cache_entries c JOIN sandbox_workspace_snapshots s ON s.id=c.snapshot_id AND s.account_id=c.account_id
+WHERE c.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: PutSandboxCachePolicy :exec
+INSERT INTO sandbox_cache_policies (account_id,policy) VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(policy)::jsonb)
+ON CONFLICT (account_id) DO UPDATE SET policy=excluded.policy,next_check_at=now();
+
+-- name: DeleteSandboxCachePolicy :exec
+DELETE FROM sandbox_cache_policies WHERE account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: DueSandboxCachePolicies :many
+SELECT account_id::text AS account_id FROM sandbox_cache_policies WHERE next_check_at<=now()
+ORDER BY next_check_at,account_id LIMIT sqlc.arg(batch_size)::int;
+
+-- name: ClaimSandboxCachePolicy :execrows
+UPDATE sandbox_cache_policies SET next_check_at=now()+interval '1 hour'
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND next_check_at<=now();
+
+-- name: LockSandboxCacheEntries :exec
+-- Serialize actual evictions with cache hits. Previews take no row locks.
+SELECT snapshot_id FROM sandbox_job_cache_entries WHERE account_id=sqlc.arg(account_id)::text::uuid
+ORDER BY snapshot_id FOR UPDATE;
+
+-- name: SandboxCacheInventory :many
+-- Only indexed cache snapshots are candidates. A retained definition or
+-- locked plan can pin a snapshot long after the original job has ended.
+WITH pins AS (
+ SELECT x.workspace_snapshot_id::text AS id FROM sandbox_sessions x
+ WHERE x.account_id=sqlc.arg(account_id)::text::uuid AND x.closed_at IS NULL AND x.workspace_snapshot_id IS NOT NULL
+ UNION ALL
+ SELECT lower(d.spec #>> '{workflow,snapshot_id}') FROM sandbox_job_definitions d
+ WHERE d.account_id=sqlc.arg(account_id)::text::uuid
+ UNION ALL
+ SELECT lower(d.spec #>> '{workflow,snapshot_id}') FROM sandbox_job_definition_drafts d
+ WHERE d.account_id=sqlc.arg(account_id)::text::uuid
+ UNION ALL
+ SELECT lower(jsonb_path_query(p.plan,'$.check.stages[*].snapshot_id') #>> '{}') FROM sandbox_pipeline_plans p
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid
+ UNION ALL
+ SELECT lower(jsonb_path_query(p.plan,'$.pins.*.snapshot.id') #>> '{}') FROM sandbox_pipeline_plans p
+ WHERE p.account_id=sqlc.arg(account_id)::text::uuid
+ UNION ALL
+ SELECT lower(unnest(ARRAY[j.request->>'snapshot_id',j.request->>'workspace_start_snapshot_id',j.request #>> '{source_snapshot,id}']))
+ FROM sandbox_jobs j WHERE j.account_id=sqlc.arg(account_id)::text::uuid
+ AND j.state NOT IN ('succeeded','failed','cancelled')
+)
+SELECT c.snapshot_id::text AS snapshot_id,s.bytes::bigint AS size_bytes,
+ floor(extract(epoch FROM now()-c.last_used_at)/86400)::int AS idle_days,
+ coalesce(s.requires_app_read OR s.sandbox_id='00000000-0000-0000-0000-000000000000'::uuid
+   OR coalesce(c.restore_until>now(),false) OR s.id::text IN (SELECT p.id FROM pins p WHERE p.id IS NOT NULL)
+   OR EXISTS (SELECT 1 FROM sandbox_jobs j WHERE j.account_id=s.account_id AND j.sandbox_id=s.sandbox_id
+    AND (j.progress #>> '{archive,snapshot_id}'=s.id::text OR
+     j.progress->'artifacts' @> jsonb_build_array(jsonb_build_object('archive',jsonb_build_object('snapshot_id',s.id::text))))),false)::boolean AS protected
+FROM sandbox_job_cache_entries c JOIN sandbox_workspace_snapshots s ON s.id=c.snapshot_id AND s.account_id=c.account_id
+WHERE c.account_id=sqlc.arg(account_id)::text::uuid AND s.state='ready' AND s.bytes IS NOT NULL
+ AND s.delete_requested_at IS NULL AND s.expires_at>now()
+ORDER BY c.last_used_at,c.snapshot_id;
+
+-- name: EvictSandboxJobCache :execrows
+WITH evicted AS (
+  DELETE FROM sandbox_job_cache_entries c WHERE c.account_id = sqlc.arg(account_id)::text::uuid
+    AND c.snapshot_id::text=ANY(sqlc.arg(snapshot_ids)::text[])
+    AND (c.restore_until IS NULL OR c.restore_until<=now())
+    RETURNING c.account_id, c.snapshot_id
+)
+UPDATE sandbox_workspace_snapshots s SET delete_requested_at = now() FROM evicted
+WHERE s.account_id = evicted.account_id AND s.id = evicted.snapshot_id
+ AND s.state='ready' AND NOT s.requires_app_read AND s.delete_requested_at IS NULL;
+
 -- name: ReadSandboxJobByKey :one
 SELECT * FROM sandbox_jobs WHERE account_id = sqlc.arg(account_id)::text::uuid AND idempotency_key = sqlc.arg(idempotency_key);
 
@@ -2606,6 +3402,7 @@ SET lease_token = sqlc.arg(token)::text, lease_until = now() + make_interval(sec
 FROM (
     SELECT id FROM sandbox_jobs
     WHERE state NOT IN ('succeeded', 'failed', 'cancelled') AND next_at <= now()
+      AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters w WHERE w.job_id=sandbox_jobs.id)
       AND (lease_until IS NULL OR lease_until <= now())
       AND (NOT sqlc.arg(skip_archiving)::boolean OR state <> 'archiving' OR cancel_requested)
     ORDER BY next_at, id
@@ -2662,6 +3459,15 @@ RETURNING *;
 DELETE FROM sandbox_jobs WHERE id IN (
     SELECT j.id FROM sandbox_jobs j
     WHERE j.expires_at <= now() AND j.state IN ('succeeded', 'failed', 'cancelled')
+      AND (NOT (j.request ? 'workflow_stage') OR NOT EXISTS (
+        SELECT 1 FROM sandbox_workflow_stages stage
+        LEFT JOIN sandbox_pipeline_reuse x ON x.event_name=stage.event_name
+        WHERE stage.account_id=j.account_id AND (
+          x.job_id=j.id OR stage.previous_job_id=j.id OR
+          j.idempotency_key=('workflow sandbox '||stage.event_name||
+            COALESCE(' retry '||(j.request->'workflow_stage'->>'infrastructure_retry'),''))
+        )
+      ))
       AND (NOT (j.request ? 'secret_bindings') OR NOT EXISTS (
         SELECT 1 FROM sandbox_workspace_snapshots s
         WHERE s.account_id = j.account_id AND s.sandbox_id = j.sandbox_id AND s.expires_at > now()
@@ -2694,14 +3500,43 @@ WITH expired AS (
 DELETE FROM idempotency_keys AS receipt USING expired
  WHERE receipt.account_id = expired.account_id AND receipt.key = expired.key;
 
+-- name: SandboxJobReliabilityHistory :many
+-- Only terminal receipts for one immutable definition revision. Keep logs,
+-- commands, private inputs and user outputs out of the aggregation.
+SELECT j.id::text AS job_id, j.state,
+ COALESCE(j.request->>'repository','')::text AS repository,
+ COALESCE(j.request #>> '{source_snapshot,sha256}','')::text AS snapshot_sha,
+ COALESCE(j.request #>> '{template_build,build_id}','')::text AS build_id,
+ COALESCE(j.request->>'admitted_ram_mb','0')::int AS ram_mb,
+ COALESCE((j.request->'effective_network')::text,'')::text AS network,
+ (j.request ? 'previous_outputs' OR j.request ? 'workspace_source')::boolean AS extra_inputs,
+ COALESCE((j.request #>> '{workflow_stage,infrastructure_retry}')::int,0)::int AS infrastructure_retry,
+ jsonb_build_object('checkout',j.progress->'checkout','steps',j.progress->'steps',
+    'timeline',j.progress->'timeline','outcome',j.progress->'outcome',
+    'quality',j.progress->'quality','junit',j.progress->'junit',
+    'timeout_seconds',j.progress->'timeout_seconds',
+    'failure',CASE WHEN jsonb_typeof(j.progress->'failure')='object' THEN
+        jsonb_build_object('phase',j.progress #>> '{failure,phase}','code',j.progress #>> '{failure,code}') END,
+    'failed_attempt_ms',j.progress->'failed_attempt_ms',
+    'exit_code',j.progress->'exit_code','signal',j.progress->'signal')::jsonb AS progress
+FROM sandbox_jobs j
+WHERE j.account_id=sqlc.arg(account_id)::text::uuid
+ AND j.request->'definition'->>'name'=sqlc.arg(definition)::text
+ AND j.request->'definition'->>'revision'=sqlc.arg(revision)::int::text
+ AND j.state IN ('succeeded','failed','cancelled') AND j.expires_at>statement_timestamp()
+ AND (sqlc.arg(include_cancelled)::boolean OR j.state <> 'cancelled')
+ORDER BY j.created_at DESC,j.id DESC LIMIT sqlc.arg(page_size)::int;
+
 -- name: ListSandboxJobHistory :many
 SELECT j.id, j.sandbox_id, j.state, j.cancel_requested, j.created_at, j.updated_at, j.expires_at,
        (j.request - 'command')::jsonb AS request,
-       ((j.progress - 'logs') || jsonb_build_object('logs', jsonb_build_object('truncated',
+       ((j.progress - 'logs' - 'outputs' - 'junit') || jsonb_build_object('logs', jsonb_build_object('truncated',
          COALESCE(j.progress #> '{logs,truncated}', 'false'::jsonb))))::jsonb AS progress
 FROM sandbox_jobs j
 WHERE j.account_id = sqlc.arg(account_id)::text::uuid
   AND (sqlc.arg(repository)::text = '' OR lower(j.request->>'repository') = lower(sqlc.arg(repository)::text))
+  AND (sqlc.arg(definition)::text = '' OR j.request->'definition'->>'name' = sqlc.arg(definition)::text)
+  AND (sqlc.arg(revision)::int = 0 OR j.request->'definition'->>'revision' = sqlc.arg(revision)::int::text)
   AND (sqlc.arg(state)::text = '' OR j.state = sqlc.arg(state)::text)
   AND (sqlc.arg(before_id)::text = '' OR (j.created_at, j.id) < (
     SELECT b.created_at, b.id FROM sandbox_jobs b
@@ -2896,6 +3731,7 @@ RETURNING network_revision, state;
 SELECT state, network_revision, network_applied_revision,
   coalesce(network_live_update AND network_live_lease = lease_token, false)::boolean AS network_live_update,
   coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update,
+  coalesce(network_ipv6 AND network_live_lease = lease_token, false)::boolean AS network_ipv6,
   (egress_proxy_id IS NOT NULL)::boolean AS egress_proxied
  FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
@@ -2914,8 +3750,10 @@ UPDATE sandbox_sessions SET network_applied_revision=greatest(network_applied_re
 -- name: SetSandboxSessionNetworkLive :execrows
 -- ADR-20261210094342 §3: whether the VM's node applies live network updates.
 -- network_credentials_update: whether it can also take brokered credentials.
+-- network_ipv6: whether it has IPv6 egress (ADR-20261213134629).
 UPDATE sandbox_sessions SET network_live_update=sqlc.arg(live)::boolean,
-  network_credentials_update=sqlc.arg(credentials)::boolean, network_live_lease=lease_token, updated_at=now()
+  network_credentials_update=sqlc.arg(credentials)::boolean, network_ipv6=sqlc.arg(ipv6)::boolean,
+  network_live_lease=lease_token, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;
 
 -- name: UpdateSandboxSessionRequestRules :one

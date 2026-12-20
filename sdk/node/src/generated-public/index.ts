@@ -29,6 +29,7 @@ export type { ActiveProductionRollout } from './models/ActiveProductionRollout.j
 export type { ActivityActorResponse } from './models/ActivityActorResponse.js';
 export type { ActivityResourceResponse } from './models/ActivityResourceResponse.js';
 export type { AddOrgOwnerRequest } from './models/AddOrgOwnerRequest.js';
+export type { AddProjectAppRequest } from './models/AddProjectAppRequest.js';
 export type { AdvanceCanaryRequest } from './models/AdvanceCanaryRequest.js';
 export type { AdvanceStoredWorkflowLiveSuiteRequest } from './models/AdvanceStoredWorkflowLiveSuiteRequest.js';
 export type { AfterRestoreHook } from './models/AfterRestoreHook.js';
@@ -1072,6 +1073,7 @@ export type { ObjectDownloadPlanRequest } from './models/ObjectDownloadPlanReque
 export type { ObjectDownloadResumeRange } from './models/ObjectDownloadResumeRange.js';
 export type { ObjectDownloadSignedPart } from './models/ObjectDownloadSignedPart.js';
 export type { ObjectEncryption } from './models/ObjectEncryption.js';
+export type { ObjectHTTPMetadata } from './models/ObjectHTTPMetadata.js';
 export type { ObjectMultipartCompletedPart } from './models/ObjectMultipartCompletedPart.js';
 export type { ObjectMultipartDownloadChecksum } from './models/ObjectMultipartDownloadChecksum.js';
 export type { ObjectMultipartDownloadPart } from './models/ObjectMultipartDownloadPart.js';
@@ -2035,6 +2037,7 @@ export type { RuntimePolicyStatusResponse } from './models/RuntimePolicyStatusRe
 export type { RuntimeReleaseResponse } from './models/RuntimeReleaseResponse.js';
 export type { RuntimeUpgradePreviewResponse } from './models/RuntimeUpgradePreviewResponse.js';
 export type { SandboxComparisonID } from './models/SandboxComparisonID.js';
+export type { SandboxJobRevisionSummary } from './models/SandboxJobRevisionSummary.js';
 export type { SandboxScenarioExpectedRevision } from './models/SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './models/SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './models/SandboxSourceDeploymentID.js';
@@ -2210,6 +2213,7 @@ export type { StartupProbeFailure } from './models/StartupProbeFailure.js';
 export type { StatusIncident } from './models/StatusIncident.js';
 export type { StatusPage } from './models/StatusPage.js';
 export type { StatusUptimeBucket } from './models/StatusUptimeBucket.js';
+export type { StopAppScopeResponse } from './models/StopAppScopeResponse.js';
 export type { StorageUsageListResponse } from './models/StorageUsageListResponse.js';
 export type { StorageUsageResponse } from './models/StorageUsageResponse.js';
 export type { StoredWorkflowCheckAttempt } from './models/StoredWorkflowCheckAttempt.js';

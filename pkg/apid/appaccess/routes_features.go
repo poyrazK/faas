@@ -233,8 +233,19 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"POST /v1/apps/{slug}/data-api/mcp/read":            authz.OrgActionConfigureApp,
 	"POST /v1/apps/{slug}/data-api/mcp/write":           authz.OrgActionDeployApp,
 	"POST /v1/apps/{slug}/data-api/mcp/delete":          authz.OrgActionDeployApp,
-	"POST /v1/apps/{slug}/data-api-inspections":         authz.OrgActionConfigureApp,
-	"GET /v1/apps/{slug}/data-api-inspections/{id}":     authz.OrgActionReadApp,
+	// The environment-scoped copies (#8963) run the same handlers.
+	"GET /v1/apps/{slug}/environments/{environment}/data-api/mcp":                  authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp":                  authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/environments/{environment}/data-api/mcp":               authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents":           authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}":    authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}": authz.OrgActionManageAppSecurity,
+	"PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents-mode":      authz.OrgActionManageAppSecurity,
+	"POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/read":            authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/write":           authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/delete":          authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/data-api-inspections":                                    authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/data-api-inspections/{id}":                                authz.OrgActionReadApp,
 	// Binding metadata contains no credentials or live database access.
 	"GET /v1/apps/{slug}/postgres-bindings": authz.OrgActionReadApp,
 	// Rehearsal metadata is read-only; starting an attempt provisions a database.
@@ -742,6 +753,27 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"PUT /v1/apps/{slug}/outbound-bindings/{integration}/ai-guardrails": authz.OrgActionManageAppSecurity,
 	"PUT /v1/apps/{slug}/outbound-bindings/{integration}/budget":        authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/outbound-bindings/{integration}/usage":         authz.OrgActionReadApp,
+	// AI evaluation and task canaries (#8975): reads and read-only checks
+	// read the app, rollout decisions change traffic, studies and suites
+	// configure it, development tokens are credentials.
+	"GET /v1/apps/{slug}/ai-development":                               authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/ai-development/checks":                       authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/ai-development/suites":                        authz.OrgActionConfigureApp,
+	"POST /v1/apps/{slug}/ai-development/tokens":                       authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/ai-development/tokens/{token}":             authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/ai-rollouts":                                  authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/ai-rollouts":                                 authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/ai-rollouts/agent-pins":                      authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/ai-rollouts/plan":                            authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/ai-rollouts/trials":                          authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/ai-rollouts/trials/{trial}":                   authz.OrgActionReadApp,
+	"GET /v1/apps/{slug}/ai-rollouts/{rollout}":                        authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/ai-rollouts/{rollout}/decision":              authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/ai-task-studies":                              authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/ai-task-studies":                             authz.OrgActionConfigureApp,
+	"GET /v1/apps/{slug}/ai-task-studies/{study}":                      authz.OrgActionReadApp,
+	"PUT /v1/apps/{slug}/ai-task-studies/{study}/tasks/{task}":         authz.OrgActionConfigureApp,
+	"PUT /v1/apps/{slug}/ai-task-studies/{study}/tasks/{task}/outcome": authz.OrgActionConfigureApp,
 	// outbox
 	"POST /v1/apps/{slug}/outbox": authz.OrgActionConfigureApp,
 	// pre-auth-observations

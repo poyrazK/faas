@@ -77,7 +77,7 @@ fi
 
 while IFS='|' read -r alert_name runbook_path; do
   [[ -n "$alert_name" ]] || continue
-  runbook_file="$repo_root/$runbook_path"
+  runbook_file="$repo_root/${runbook_path%%#*}"
   if [[ ! -f "$runbook_file" ]]; then
     echo "alert metadata: $alert_name references missing runbook: $runbook_path" >&2
     status=1

@@ -48,8 +48,12 @@ type PlatformTenantPlan struct {
 	AICustomerDailyTokenLimit          *int64
 	AICustomerDailyCostLimitMillicents *int64
 	AIMarkupBasisPoints                *int64
-	CreatedAt                          time.Time
-	UpdatedAt                          time.Time
+	// SelfServeRank offers the plan to tenants that change their own plan
+	// (ADR-20261219084814 §1): nil is not offered; a higher rank is a
+	// bigger plan. Ranks are unique in an account.
+	SelfServeRank *int
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // PlatformTenantPlanAssignment records one assignment and the card it
@@ -61,7 +65,21 @@ type PlatformTenantPlanAssignment struct {
 	PlanID        string
 	RateCardID    string
 	EffectiveFrom time.Time
-	CreatedAt     time.Time
+	// Source is who made it: PlatformTenantPlanSourceOwner (the default),
+	// ...SelfServe or ...Scheduled (ADR-20261219084814 §2).
+	Source    string
+	CreatedAt time.Time
+}
+
+// Assignment sources (ADR-20261219084814 §2).
+const (
+	PlatformTenantPlanSourceOwner     = "owner"
+	PlatformTenantPlanSourceSelfServe = "self_serve"
+	PlatformTenantPlanSourceScheduled = "scheduled"
+)
+
+func validPlatformTenantPlanSource(s string) bool {
+	return s == PlatformTenantPlanSourceOwner || s == PlatformTenantPlanSourceSelfServe || s == PlatformTenantPlanSourceScheduled
 }
 
 // PlatformTenantPlanStore persists tenant plans and assignments.
@@ -86,6 +104,10 @@ var (
 
 // ErrPlatformTenantPlanLimit reports an account at api.PlatformTenantPlansMax.
 var ErrPlatformTenantPlanLimit = errors.New("state: platform tenant plan limit reached")
+
+// ErrPlatformTenantPlanRankTaken reports a self_serve_rank another plan of
+// the account holds (ADR-20261219084814 §1).
+var ErrPlatformTenantPlanRankTaken = errors.New("state: platform tenant plan self-serve rank taken")
 
 var platformTenantPlanNameRE = lazyregexp.New(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
@@ -121,7 +143,27 @@ func ValidatePlatformTenantPlan(p PlatformTenantPlan) error {
 		(p.MaxRequestsPerMinute != nil && (*p.MaxRequestsPerMinute < 0 || *p.MaxRequestsPerDay < 0)) {
 		return fmt.Errorf("%w: a plan budget needs both non-negative ceilings", ErrInvalidArgument)
 	}
+	if err := validatePlatformTenantPlanRank(p); err != nil {
+		return err
+	}
 	return validatePlatformTenantPlanAI(p)
+}
+
+// validatePlatformTenantPlanRank checks a self-serve rank
+// (ADR-20261219084814 §1): in range, and a plan with monthly fees offered
+// to tenants prorates them, so a tenant moving mid-month pays each plan for
+// its own days.
+func validatePlatformTenantPlanRank(p PlatformTenantPlan) error {
+	if p.SelfServeRank == nil {
+		return nil
+	}
+	if *p.SelfServeRank < 1 || *p.SelfServeRank > api.PlatformTenantSelfServePlanRankMax {
+		return fmt.Errorf("%w: self_serve_rank must be 1 to %d", ErrInvalidArgument, api.PlatformTenantSelfServePlanRankMax)
+	}
+	if (p.BaseFeeMillicentsPerMonth > 0 || p.MinimumMillicentsPerMonth > 0) && !p.ProrateMonthlyFees {
+		return fmt.Errorf("%w: a self-serve plan with a monthly fee or minimum must prorate them (prorate_monthly_fees)", ErrInvalidArgument)
+	}
+	return nil
 }
 
 // validatePlatformTenantPlanAI checks the plan's AI terms
@@ -157,7 +199,25 @@ func normalizePlatformTenantPlan(p PlatformTenantPlan) PlatformTenantPlan {
 	p.AICustomerDailyTokenLimit = copyInt64Ptr(p.AICustomerDailyTokenLimit)
 	p.AICustomerDailyCostLimitMillicents = copyInt64Ptr(p.AICustomerDailyCostLimitMillicents)
 	p.AIMarkupBasisPoints = copyInt64Ptr(p.AIMarkupBasisPoints)
+	if p.SelfServeRank != nil {
+		rank := *p.SelfServeRank
+		p.SelfServeRank = &rank
+	}
 	return p
+}
+
+// memRankTaken reports whether another plan of p's account holds its rank.
+// The caller holds m.mu.
+func (m *MemStore) memRankTaken(p PlatformTenantPlan) bool {
+	if p.SelfServeRank == nil {
+		return false
+	}
+	for _, existing := range m.platformTenantPlans {
+		if existing.AccountID == p.AccountID && existing.ID != p.ID && existing.SelfServeRank != nil && *existing.SelfServeRank == *p.SelfServeRank {
+			return true
+		}
+	}
+	return false
 }
 
 // --- MemStore ---
@@ -180,6 +240,9 @@ func (m *MemStore) CreatePlatformTenantPlan(_ context.Context, p PlatformTenantP
 	}
 	if count >= api.PlatformTenantPlansMax {
 		return PlatformTenantPlan{}, ErrPlatformTenantPlanLimit
+	}
+	if m.memRankTaken(p) {
+		return PlatformTenantPlan{}, ErrPlatformTenantPlanRankTaken
 	}
 	if m.platformTenantPlans == nil {
 		m.platformTenantPlans = map[string]PlatformTenantPlan{}
@@ -229,12 +292,21 @@ func (m *MemStore) UpdatePlatformTenantPlan(_ context.Context, p PlatformTenantP
 			return PlatformTenantPlan{}, ErrConflict
 		}
 	}
+	if m.memRankTaken(p) {
+		return PlatformTenantPlan{}, ErrPlatformTenantPlanRankTaken
+	}
 	p.CreatedAt, p.UpdatedAt = prior.CreatedAt, time.Now().UTC()
 	m.platformTenantPlans[p.ID] = p
 	return p, nil
 }
 
 func (m *MemStore) RecordPlatformTenantPlanAssignment(_ context.Context, a PlatformTenantPlanAssignment) (PlatformTenantPlanAssignment, error) {
+	if a.Source == "" {
+		a.Source = PlatformTenantPlanSourceOwner
+	}
+	if !validPlatformTenantPlanSource(a.Source) {
+		return PlatformTenantPlanAssignment{}, fmt.Errorf("%w: unknown assignment source", ErrInvalidArgument)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if p, ok := m.platformTenantPlans[a.PlanID]; !ok || p.AccountID != a.AccountID {

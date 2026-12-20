@@ -35,10 +35,15 @@ func (s *server) startRuntimeIssueProjector(ctx context.Context, reg prometheus.
 		return
 	}
 	p := runtimeissues.NewProjector(store, s.runtimeIssuesReleased, time.Now, reg, log)
-	released := func() bool { return s.platformFlagOn(platformflags.IssueRuntimeFailures) }
-	p.Released = released
+	p.Released = func() bool { return s.platformFlagOn(platformflags.IssueRuntimeFailures) }
 	go p.Run(ctx)
-	// Slice 2: the instance's last archived log lines, on a second pass.
+}
+
+// startRuntimeIssueEvidence runs the second pass that attaches an instance's
+// last archived log lines to its occurrence (ADR-20261215205834 slice 2). It
+// starts after the log archive client is set: an attacher built before that
+// sees no archive and records that no lines were archived.
+func (s *server) startRuntimeIssueEvidence(ctx context.Context, reg prometheus.Registerer, log *slog.Logger) {
 	evidence, ok := s.store.(state.IssueRuntimeLogEvidenceStore)
 	if !ok {
 		return
@@ -48,6 +53,16 @@ func (s *server) startRuntimeIssueProjector(ctx context.Context, reg prometheus.
 		archive = reader
 	}
 	a := runtimeissues.NewAttacher(evidence, archive, time.Now, reg, log)
-	a.Released = released
+	a.Released = func() bool { return s.platformFlagOn(platformflags.IssueRuntimeFailures) }
 	go a.Run(ctx)
+}
+
+// startRuntimeIssueEvidence is the production-run hook: it registers the
+// attacher's metrics on the ops registry when there is one.
+func startRuntimeIssueEvidence(ctx context.Context, srv *server, log *slog.Logger) {
+	var reg prometheus.Registerer
+	if srv.ops != nil {
+		reg = srv.ops.Registry()
+	}
+	srv.startRuntimeIssueEvidence(ctx, reg, log)
 }

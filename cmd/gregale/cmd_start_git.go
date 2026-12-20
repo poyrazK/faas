@@ -23,6 +23,9 @@ func cmdGitRecovery(command string, args []string) int {
 		PrintUsage(osStderr, "usage: gregale "+command+" [URL]", "deploy")
 		return 1
 	}
+	if command == "resume" && fs.NArg() == 0 {
+		return cmdResumeUnfinished()
+	}
 	return runGitStart(fs.Arg(0), "", "", "", command)
 }
 

@@ -1017,6 +1017,10 @@ func (m *MemStore) markWorkflowStepStatus(ctx context.Context, runID, stepName, 
 		attemptRecord.Error = cloneWorkflowString(err)
 		m.workflowStepAttempts[key] = attemptRecord
 	}
+	if status == WorkflowStepStatusSkipped && step.Status == WorkflowStepStatusAwaitingEvent {
+		reason := WorkflowSkipRouteNotTaken
+		step.SkipReason = &reason
+	}
 	step.Status = status
 	step.Attempt = attempt
 	if len(output) > 0 {
