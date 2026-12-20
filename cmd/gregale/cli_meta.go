@@ -6133,7 +6133,7 @@ var cliCommands = []cliCommand{
 						{Name: "retain-text", Bool: true, Short: "Keep up to 1 MiB of small text files in guest memory"},
 					},
 					Notes:    []string{"Replacing a baseline invalidates its undo receipts. Retained text may include secrets."},
-					Examples: []string{"gregale sandbox session workspace baseline $SANDBOX_ID --path src --retain-text"}},
+					Examples: []string{"gregale sandbox session workspace capture $SANDBOX_ID --path src --retain-text"}},
 				{Name: "plan", Short: "Preview workspace changes and save file preconditions for a later apply", Positionals: []string{"<id>"},
 					Flags: []cliFlag{
 						{Name: "file", Value: "PATH", Short: "YAML or JSON document with changes or edits"},
@@ -6174,7 +6174,7 @@ var cliCommands = []cliCommand{
 						{Name: "timeout", Value: "DURATION", Short: "Wait 1ms to 60s (default 60s)"},
 					},
 					Notes:    []string{"Startup continues inside the guest. Use stack status to see pending and blocked services."},
-					Examples: []string{"gregale sandbox session stack up $SANDBOX_ID --file stack.yaml"}},
+					Examples: []string{"gregale sandbox session stack start $SANDBOX_ID --file stack.yaml"}},
 				{Name: "status", Short: "Show service states and unmet dependencies", Positionals: []string{"<id>"}},
 				{Name: "wait", Short: "Wait for stack startup and return nonzero on failure, stop or timeout", Positionals: []string{"<id>"},
 					Flags: []cliFlag{{Name: "timeout", Value: "DURATION", Short: "Wait 1ms to 60s (default 60s)"}}},
