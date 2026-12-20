@@ -4452,6 +4452,7 @@ export type { SLOStatus } from './SLOStatus.js';
 export type { SandboxApprovalCheckID } from './SandboxApprovalCheckID.js';
 export type { SandboxComparisonID } from './SandboxComparisonID.js';
 export type { SandboxHeldDeploymentID } from './SandboxHeldDeploymentID.js';
+export type { SandboxJobRevisionSummary } from './SandboxJobRevisionSummary.js';
 export type { SandboxScenarioExpectedRevision } from './SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './SandboxSourceDeploymentID.js';

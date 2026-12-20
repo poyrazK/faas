@@ -73,6 +73,28 @@ NATIVE_RECOVERY_UNIT_TESTS = (
     "TestNativeJailDeviceNetworklessScopeCannotBorrowTUNAuthority",
     "TestNativeImageInventoryLoadsAnEpochPublishedAfterItsDirectorySnapshot",
 )
+# The native snapshot opens rerun inside faas-vmmd.service's sandbox, where
+# RestrictSUIDSGID answers openat2 with ENOSYS (rc.411). One log, three
+# packages.
+UNIT_SANDBOX_CHECKS = {
+    "pkg/openat2": ("TestWalkUnderVMMDUnit",),
+    "pkg/storage": ("TestExclusiveStorageUnderVMMDUnit",),
+    "pkg/fcvm": ("TestNativeSnapshotPublicationUnderVMMDUnit",),
+}
+# pkg/e2etest.VMMDUnitEvidencePrefix: the harness vmmd ran as a transient
+# service carrying the production unit's sandbox.
+VMMD_UNIT_EVIDENCE = "e2etest: vmmd runs in transient unit faas-e2e-vmmd-"
+
+
+def unit_sandbox_coverage(path):
+    events = [json.loads(line) for line in Path(path).read_text().splitlines()]
+    packages = {"github.com/onebox-faas/faas/" + package for package in UNIT_SANDBOX_CHECKS}
+    if any(event.get("Package") not in packages for event in events):
+        raise ValueError("unexpected test package in unit sandbox evidence")
+    return {package: coverage_events([e for e in events if e.get("Package") == "github.com/onebox-faas/faas/" + package], "github.com/onebox-faas/faas/" + package, tests)
+            for package, tests in UNIT_SANDBOX_CHECKS.items()}
+
+
 TEMPLATE_AUXILIARY = {
     "template-publisher-checks": ("pkg/sched", (
         "TestExecutionTemplatePublicationIsCompleteAndIdempotent", "TestRuntimeSnapshotBundleAuthenticatesEveryObject",
@@ -94,24 +116,27 @@ def validate_host(host):
 
 
 def coverage(path, package, required, skippable=()):
-    ran, passed, package_pass = set(), set(), False
     with Path(path).open() as stream:
-        for line in stream:
-            event = json.loads(line)
-            if event.get("Package") != package:
-                raise ValueError("unexpected test package in evidence")
-            action, test = event.get("Action"), event.get("Test")
-            if action == "skip" and test in skippable:
-                continue
-            if action in ("fail", "skip"):
-                raise ValueError(f"{package}: {action}: {test or 'package'}")
-            if action == "run" and test:
-                ran.add(test)
-            if action == "pass":
-                if test:
-                    passed.add(test)
-                else:
-                    package_pass = True
+        return coverage_events((json.loads(line) for line in stream), package, required, skippable)
+
+
+def coverage_events(events, package, required, skippable=()):
+    ran, passed, package_pass = set(), set(), False
+    for event in events:
+        if event.get("Package") != package:
+            raise ValueError("unexpected test package in evidence")
+        action, test = event.get("Action"), event.get("Test")
+        if action == "skip" and test in skippable:
+            continue
+        if action in ("fail", "skip"):
+            raise ValueError(f"{package}: {action}: {test or 'package'}")
+        if action == "run" and test:
+            ran.add(test)
+        if action == "pass":
+            if test:
+                passed.add(test)
+            else:
+                package_pass = True
     missing = set(required) - (ran & passed)
     if missing or not package_pass:
         raise ValueError(f"incomplete {package} coverage: {sorted(missing)}")
@@ -157,7 +182,7 @@ def warm_oom_verdict(host, root, exits, logfile="warm-oom", skippable=()):
                        "fixture scan is not vulnerability evidence", "other runtime/profile cohorts and full native release qualification remain open"]}
 
 
-def template_clone_verdict(host, root, exits, skippable=()):
+def template_clone_verdict(host, root, exits, skippable=(), vmmd_unit=True):
     if any(exits.get(name) != 0 for name in ("template_clones", "leakcheck_before", "leakcheck_after")):
         raise ValueError("template/clone tests and both leakchecks must exit zero")
     result = warm_oom_verdict(host, root, {"warm_oom": exits["template_clones"], "leakcheck_before": exits["leakcheck_before"], "leakcheck_after": exits["leakcheck_after"]}, "template-clones", skippable)
@@ -166,6 +191,12 @@ def template_clone_verdict(host, root, exits, skippable=()):
     result["auxiliary_tests"] = {name: coverage(root / (name + ".jsonl"), "github.com/onebox-faas/faas/" + package, tests)
                                  for name, (package, tests) in TEMPLATE_AUXILIARY.items()}
     result.update(schema="gregale.run-template-clones-functional/v1", cohort="template-clones")
+    result["unit_sandbox_tests"] = unit_sandbox_coverage(root / "template-unit-sandbox-checks.jsonl")
+    if vmmd_unit:
+        output = "".join(json.loads(line).get("Output", "") for line in (root / "template-clones.jsonl").read_text().splitlines())
+        if VMMD_UNIT_EVIDENCE not in output:
+            raise ValueError("the template/clone matrix vmmd must run under faas-vmmd.service's sandbox")
+        result["vmmd_unit_sandbox"] = True
     if "runtime_bases" in exits:
         # ADR-171 amendment 4: release mode cold boots every offered runtime
         # on its own release base.
@@ -192,7 +223,7 @@ def native_recovery_verdict(host, root, exits):
         raise ValueError("fault-injection checkpoint pass must exit zero")
     skippable = frozenset("TestSourceNativeRecoveryMetal/" + case for case in CHECKPOINT_CASES) if release else frozenset()
     mapped = {"template_clones": exits["native_recovery"], "leakcheck_before": exits["leakcheck_before"], "leakcheck_after": exits["leakcheck_after"]}
-    result = template_clone_verdict(host, root, mapped, skippable)
+    result = template_clone_verdict(host, root, mapped, skippable, vmmd_unit=False)
     native_cases = [case for case in NATIVE_RECOVERY_CASES if not release or case not in CHECKPOINT_CASES]
     result["tests"] = coverage(root / "template-clones.jsonl", SOURCE,
                                ["TestSourceNativeRecoveryMetal"] + ["TestSourceNativeRecoveryMetal/" + case for case in native_cases], skippable)
@@ -404,12 +435,12 @@ def main():
             log_names = ("files-contracts.jsonl",)
         elif args.cohort == "native-recovery":
             result = native_recovery_verdict(host, root, exits)
-            log_names = ("template-device-checks.jsonl", "template-clones.jsonl", "warm-oom-guest-checks.jsonl", "warm-oom-executor-checks.jsonl") + tuple(name + ".jsonl" for name in TEMPLATE_AUXILIARY)
+            log_names = ("template-device-checks.jsonl", "template-clones.jsonl", "warm-oom-guest-checks.jsonl", "warm-oom-executor-checks.jsonl", "template-unit-sandbox-checks.jsonl") + tuple(name + ".jsonl" for name in TEMPLATE_AUXILIARY)
             if (root / "fault-injection.jsonl").exists():
                 log_names += ("fault-injection.jsonl", "fault-injection-vmmd.sha256")
         elif args.cohort == "template-clones":
             result = template_clone_verdict(host, root, exits)
-            log_names = ("template-clones.jsonl", "warm-oom-guest-checks.jsonl", "warm-oom-executor-checks.jsonl") + tuple(name + ".jsonl" for name in TEMPLATE_AUXILIARY)
+            log_names = ("template-clones.jsonl", "warm-oom-guest-checks.jsonl", "warm-oom-executor-checks.jsonl", "template-unit-sandbox-checks.jsonl") + tuple(name + ".jsonl" for name in TEMPLATE_AUXILIARY)
         elif args.cohort == "warm-oom":
             result = warm_oom_verdict(host, root, exits)
             log_names = ("warm-oom.jsonl", "warm-oom-guest-checks.jsonl", "warm-oom-executor-checks.jsonl")

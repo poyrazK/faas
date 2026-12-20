@@ -36,6 +36,10 @@ const (
 // service carrying the production unit's sandbox.
 func VMMDUnderSystemd() bool { return os.Getenv(vmmdSystemdEnv) == "1" }
 
+// VMMDUnitEvidencePrefix starts the test log line naming the transient unit
+// vmmd runs in; scripts/ci/run-lifecycle-verdict.py matches it.
+const VMMDUnitEvidencePrefix = "e2etest: vmmd runs in transient unit "
+
 // hostTreeRoots are never made writable for the harness's vmmd.
 var hostTreeRoots = []string{"/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/proc", "/sys", "/dev", "/etc"}
 
@@ -81,6 +85,9 @@ func vmmdSystemdArgv(t *testing.T, binary string, args, env []string) []string {
 	}
 	argv = append(argv, "--", binary)
 	argv = append(argv, args...)
+	// Evidence line: the run-lifecycle verdict requires it to show the
+	// template-clones cohort's vmmd ran under the production unit's sandbox.
+	t.Logf("%s%s with faas-vmmd.service's sandbox", VMMDUnitEvidencePrefix, name)
 	t.Cleanup(func() {
 		_ = exec.Command("systemctl", "stop", name).Run()
 		_ = exec.Command("systemctl", "reset-failed", name).Run()

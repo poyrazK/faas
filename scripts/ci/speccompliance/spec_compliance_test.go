@@ -926,13 +926,44 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/checkout":                             true,
 	"PUT /v1/sandbox-job-secrets/{project}/{environment}/{key}":    true,
 	"DELETE /v1/sandbox-job-secrets/{project}/{environment}/{key}": true,
+	"GET /v1/sandbox-job-definitions":                              true,
+	"GET /v1/sandbox-job-definitions/{name}":                       true,
+	"GET /v1/sandbox-job-definitions/{name}/history":               true,
+	"GET /v1/sandbox-job-definitions/{name}/reliability":           true,
+	"GET /v1/sandbox-job-definitions/{name}/compare":               true,
+	"POST /v1/sandbox-job-definitions/{name}/evaluate-gate":        true,
+	"POST /v1/sandbox-job-definitions/{name}/simulate-test-gate":   true,
+	"POST /v1/sandbox-job-definitions/{name}/simulate-retries":     true,
+	"POST /v1/sandbox-job-definitions/{name}/simulate-timeouts":    true,
+	"PUT /v1/sandbox-job-definitions/{name}":                       true,
+	"PUT /v1/sandbox-job-definitions/{name}/draft":                 true,
+	"GET /v1/sandbox-job-definitions/{name}/protection":            true,
+	"PUT /v1/sandbox-job-definitions/{name}/protection":            true,
+	"DELETE /v1/sandbox-job-definitions/{name}/protection":         true,
+	"POST /v1/sandbox-job-definitions/{name}/preview-promotion":    true,
+	"POST /v1/sandbox-job-definitions/{name}/promote":              true,
+	"POST /v1/sandbox-job-definitions/{name}/rollback":             true,
+	"POST /v1/sandbox-job-definitions/{name}/check":                true,
+	"POST /v1/sandbox-job-definitions/{name}/run":                  true,
 	"GET /v1/sandbox-jobs":                                         true,
 	"POST /v1/sandbox-jobs":                                        true,
+	"GET /v1/sandbox-pipelines/{id}/insights":                      true,
+	"GET /v1/sandbox-pipelines/{id}/compare":                       true,
+	"POST /v1/sandbox-pipelines/{id}/simulate-gate":                true,
+	"GET /v1/sandbox-storage/insights":                             true,
+	"POST /v1/sandbox-storage/cleanup-preview":                     true,
+	"PUT /v1/sandbox-storage/cache-policy":                         true,
+	"DELETE /v1/sandbox-storage/cache-policy":                      true,
+	"GET /v1/sandbox-pipelines/apps/{id}/daily-usage":              true,
+	"PUT /v1/sandbox-pipelines/apps/{id}/daily-usage":              true,
+	"DELETE /v1/sandbox-pipelines/apps/{id}/daily-usage":           true,
+	"POST /v1/sandbox-pipelines/check":                             true,
 	"POST /v1/sandbox-jobs/check":                                  true,
 	"POST /v1/sandbox-jobs/replay-local-source":                    true,
 	"GET /v1/sandbox-jobs/{id}":                                    true,
 	"POST /v1/sandbox-jobs/{id}/cancel":                            true,
 	"POST /v1/sandbox-jobs/{id}/debug":                             true,
+	"GET /v1/sandbox-jobs/{id}/insights":                           true,
 	"GET /v1/sandbox-jobs/{id}/logs":                               true,
 	"GET /v1/sandbox-jobs/{id}/patch":                              true,
 	"POST /v1/sandbox-jobs/{id}/rerun":                             true,
@@ -2090,9 +2121,11 @@ func strconvUnescape(s string) (string, error) {
 // previewFieldExclude lists preview fields of public DTOs that stay out of
 // the spec until launch, by schema and JSON name.
 var previewFieldExclude = map[string]map[string]bool{
-	// ADR-20261027090010 §9: the automation agent step and agent trigger targets,
-	// behind the agents capability.
-	"WorkflowStepSpec":     {"agent": true},
+	// ADR-20261027090010 §9 and ADR-20261206154100: agent and sandbox
+	// stages are previews behind the agents capability. Sandbox pipelines
+	// additionally require an opt-in on apid and schedd.
+	"WorkflowSpec":         {"budget": true, "supersession": true, "regression_gate": true, "usage_policy": true},
+	"WorkflowStepSpec":     {"agent": true, "sandbox": true, "changes": true, "reuse": true},
 	"CreateTriggerRequest": {"agent": true},
 	"Trigger":              {"agent": true},
 	// ADR-20261031100025: labels on apps, databases, crons and jobs, behind the
@@ -2998,6 +3031,21 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	for name, schema := range map[string]string{"Table": "ScenarioPostgresTable", "Spec": "ScenarioPostgresSpec", "CreateRequest": "CreateScenarioPostgresRequest", "SealRequest": "SealScenarioPostgresRequest", "Receipt": "ScenarioPostgresReceipt", "Snapshot": "ScenarioPostgresSnapshot", "Delta": "ScenarioPostgresDelta", "Evidence": "ScenarioPostgresEvidence"} {
 		dtos[schema] = postgresDTOs[name]
 	}
+
+	// The promotion error exposes one SDK summary that embeds the four
+	// optional metrics. scanDTOs only reads explicitly tagged fields.
+	revisionDTOs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "client_sandbox_job_revision_comparison.go")})
+	if err != nil {
+		t.Fatalf("scan sandbox revision summary: %v", err)
+	}
+	summary := revisionDTOs["SandboxJobRevisionSummary"]
+	if summary == nil || revisionDTOs["SandboxJobRevisionMetrics"] == nil {
+		t.Fatal("missing sandbox revision fields")
+	}
+	for field := range revisionDTOs["SandboxJobRevisionMetrics"] {
+		summary[field] = true
+	}
+	dtos["SandboxJobRevisionSummary"] = summary
 
 	// Browser connection DTOs live in their domain and state packages, rather
 	// than pkg/api. Check those actual JSON fields under the OpenAPI names.

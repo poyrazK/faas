@@ -13,8 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
@@ -69,11 +67,12 @@ func runSandboxGuest(log *slog.Logger) error {
 		}
 		cancel()
 	}
-	runner := execRunner{uid: sandboxUID, openPTY: openSandboxPTY, setSize: setAppTaskPTYSize}
+	runner := execRunner{uid: sandboxUID, openPTY: openSandboxPTY, setSize: setAppTaskPTYSize, startLimited: startLimitedSandboxCommand}
 	if os.Getpid() == 1 {
 		runner.reap = startSandboxReaper().wait
 	}
 	srv := newSandboxServer(sandboxWorkspace, sandboxHome, sandboxUID, runner, log)
+	defer srv.commands.closeServiceRestarts()
 	srv.workspaceArchiveExclude = archiveExclude
 	srv.docker.onVolume = volume
 	// A template's ready command gates the listener, so vmmd's wait for the
@@ -197,8 +196,9 @@ func startSandboxReaper() *sandboxReaper {
 
 func (r *sandboxReaper) loop() {
 	for {
-		var status unix.WaitStatus
-		pid, err := unix.Wait4(-1, &status, 0, nil)
+		var status syscall.WaitStatus
+		var usage syscall.Rusage
+		pid, err := syscall.Wait4(-1, &status, 0, &usage)
 		if errors.Is(err, syscall.EINTR) {
 			continue
 		}
@@ -210,7 +210,7 @@ func (r *sandboxReaper) loop() {
 		if err != nil || pid <= 0 {
 			continue
 		}
-		r.deliver(pid, exitFromStatus(syscall.WaitStatus(status)))
+		r.deliver(pid, exitFromStatus(status, &usage))
 	}
 }
 
