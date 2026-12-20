@@ -32,7 +32,9 @@ func TestInsightsFromRuntimeEvents(t *testing.T) {
 	}
 	now := time.Now().UTC()
 
-	// Off: events still count for experiments, but insights refuse and keep nothing.
+	// Off: events still count for experiments, but insights refuse and keep
+	// nothing. Product analytics is beta and on by default, so switch it off.
+	(*e.S()).SeedPlatformFlag(platformflags.ProductAnalytics, platformflags.Definition{Enabled: true})
 	ingest([]api.FlagEvent{{Name: "signup", CustomerID: customer, At: now.Add(-3 * time.Hour)}})
 	if res := e.Do(t, http.MethodGet, base+"/events?event=signup", nil, nil); res.Code != http.StatusForbidden {
 		t.Fatalf("insights with the flag off = %d %s; want 403", res.Code, res.Body.String())
