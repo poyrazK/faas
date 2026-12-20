@@ -375,8 +375,10 @@ func TestSandboxSyncChunkStoreState(t *testing.T) {
 		t.Fatal("a push without chunks left a chunk store")
 	}
 
-	// An archive of the workspace leaves out sync state.
-	for _, name := range []string{wsync.ChunkStoreDir + "/abc", wsync.StagingPrefix + "123/0"} {
+	// An archive of the workspace leaves out sync state, and only that: a
+	// user's directory that merely starts with the prefix is kept.
+	staging := wsync.StagingPrefix + "0b0e5bd2-6a43-4a43-9c5e-7f3b5a9d1c2e"
+	for _, name := range []string{wsync.ChunkStoreDir + "/abc", staging + "/0", "app/" + staging + "/1", "app/" + wsync.StagingPrefix + "notes/n"} {
 		p := filepath.Join(f.workspace, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -393,18 +395,43 @@ func TestSandboxSyncChunkStoreState(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr := tar.NewReader(gz)
-	sawApp := false
+	sawApp, sawNotes := false, false
 	for {
 		hdr, err := tr.Next()
 		if err != nil {
 			break
 		}
-		if strings.Contains(hdr.Name, wsync.StagingPrefix) {
+		if strings.Contains(hdr.Name, wsync.ChunkStoreDir) || strings.Contains(hdr.Name, staging) {
 			t.Errorf("the archive holds %s", hdr.Name)
 		}
 		sawApp = sawApp || strings.Contains(hdr.Name, "app/a.txt")
+		sawNotes = sawNotes || strings.Contains(hdr.Name, "app/"+wsync.StagingPrefix+"notes/n")
 	}
-	if !sawApp {
-		t.Fatal("the archive lost app/a.txt")
+	if !sawApp || !sawNotes {
+		t.Fatalf("the archive lost app/a.txt (%v) or the user's %snotes (%v)", sawApp, wsync.StagingPrefix, sawNotes)
+	}
+}
+
+// TestChunkLeases: the chunk store is shared by every sync of the
+// workspace, so an apply frees a chunk only once no other sync that put it,
+// or was told the store had it, still has to apply.
+func TestChunkLeases(t *testing.T) {
+	var l chunkLeases
+	l.add("x") // sync A puts x
+	l.add("x") // sync B is told the store has x
+	l.add("y") // only A
+	if free := l.release([]string{"x", "x", "y"}); len(free) != 1 || free[0] != "y" {
+		t.Fatalf("A's apply frees %v, want [y]", free)
+	}
+	if free := l.release([]string{"x"}); len(free) != 1 || free[0] != "x" {
+		t.Fatalf("B's apply frees %v, want [x]", free)
+	}
+	if free := l.release([]string{"z"}); len(free) != 1 || free[0] != "z" {
+		t.Fatalf("a chunk no lease holds (as after a restart) frees as %v", free)
+	}
+	l.add("w")
+	l.clear()
+	if free := l.release([]string{"w"}); len(free) != 1 {
+		t.Fatalf("after clear, w frees as %v", free)
 	}
 }

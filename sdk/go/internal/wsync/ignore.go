@@ -210,6 +210,20 @@ func globSegments(parts, pat []string) bool {
 	return globSegments(parts[1:], pat[1:])
 }
 
+// escapeGlob escapes the glob characters of a literal path (a directory
+// named app/[slug] or notes[), so a rebased pattern matches it as named.
+func escapeGlob(p string) string {
+	var b strings.Builder
+	for _, r := range p {
+		switch r {
+		case '\\', '*', '?', '[':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // ParseIgnoreFile reads an ignore file found in dir (root-relative, "." for
 // the root) and returns its patterns rewritten relative to the root, as a
 // nested .gitignore applies only beneath its own directory.
@@ -236,6 +250,7 @@ func ParseIgnoreFile(dir string, data []byte) ([]string, error) {
 
 // rebase writes p, read from an ignore file in dir, as a root-relative line.
 func rebase(dir string, p pattern) string {
+	dir = escapeGlob(dir)
 	body := strings.Join(p.segments, "/")
 	switch {
 	case dir == "." && p.anchored:

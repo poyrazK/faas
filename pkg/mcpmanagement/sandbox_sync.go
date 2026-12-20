@@ -40,7 +40,7 @@ func registerSandboxSync(s *mcp.Server, m *management) {
 	if m.opts.LocalCLI == nil || m.remote() || m.sandboxAccess() != nil || !m.sandboxWrites() {
 		return
 	}
-	registerTool(s, m, sandboxSyncTool, "Sync a local directory with a sandbox session's workspace directory, sending only what changed each way since the last sync (content hashes, .gitignore respected, .git never sent; large files as chunks). A path changed on both sides stops the sync and is reported in sync_conflicts unless on_conflict says which version to keep. A first sync of a Git repository lets the sandbox fetch its commit from origin. Conflicts come back as applied=false with the conflicting paths. Run it again after changes.", false, m.syncSandboxWorkspace)
+	registerTool(s, m, sandboxSyncTool, "Sync a local directory with a sandbox session's workspace directory, sending only what changed each way since the last sync (content hashes, .gitignore respected, .git never sent; large files as chunks). A path changed on both sides stops the sync and is reported in sync_conflicts unless on_conflict says which version to keep. A first sync of a Git repository lets the sandbox fetch its commit from origin. Conflicts come back as applied=false with the conflicting paths; detail says whether files pulled from the sandbox were kept. Run it again after changes.", false, m.syncSandboxWorkspace)
 }
 
 func (m *management) syncSandboxWorkspace(ctx context.Context, a syncSandboxWorkspaceArgs) (any, error) {
@@ -70,8 +70,9 @@ func (m *management) syncSandboxWorkspace(ctx context.Context, a syncSandboxWork
 	out, err := m.runCLI(ctx, args, nil)
 	var apiErr *api.APIError
 	if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxSyncConflict {
-		// Conflicts are an answer, not a failure: nothing changed, and the
-		// agent picks on_conflict or resolves the paths.
+		// Conflicts are an answer, not a failure: the agent picks
+		// on_conflict or resolves the paths. The detail says what changed:
+		// nothing, or (when the push met the conflict) the pulled files.
 		return map[string]any{"applied": false, "code": api.CodeSandboxSyncConflict, "detail": apiErr.Problem.Detail,
 			"conflicts": apiErr.Problem.SyncConflicts, "next": "resolve the paths, or call again with on_conflict local, remote or keep-both"}, nil
 	}

@@ -191,6 +191,8 @@ type sandboxServer struct {
 	syncCache *wsync.MemoryCache
 	// chunkIndex finds chunks inside workspace files for chunked transfers.
 	chunkIndex *wsync.ChunkIndex
+	// chunkLeases counts the syncs still to apply each stored chunk.
+	chunkLeases chunkLeases
 	// startLog is where the start command's output goes.
 	startLog string
 	// env is the session's environment (session_env), in memory only.

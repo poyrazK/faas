@@ -323,7 +323,13 @@ export class Matcher {
   }
 }
 
+/** Escapes a literal path's glob characters (app/[slug], notes[), so a rebased pattern matches it as named. */
+function escapeGlob(p: string): string {
+  return p.replace(/[\\*?[]/g, (c) => '\\' + c);
+}
+
 function rebase(dir: string, p: Pattern): string {
+  dir = escapeGlob(dir);
   let body = p.segments.join('/');
   if (dir === '.' && p.anchored) body = '/' + body;
   else if (dir !== '.' && p.anchored) body = `/${dir}/${body}`;
@@ -759,19 +765,37 @@ async function currentVersion(full: string): Promise<string | 'dir'> {
   return 'dir';
 }
 
-/** Refuses a path whose parent directories include a link: a write must not leave root. */
-async function refuseLinkedParents(root: string, rel: string): Promise<void> {
+/**
+ * Refuses a path whose parent directories include a link: a write must not
+ * leave root. A link or file the pull deletes ends the check, as a missing
+ * component does: it is gone before any put commits.
+ */
+async function refuseLinkedParents(root: string, rel: string, deleted: Set<string> = new Set()): Promise<void> {
   const parts = rel.split('/').slice(0, -1);
   let at = root;
-  for (const part of parts) {
+  for (const [i, part] of parts.entries()) {
     at = path.join(at, part);
+    let st;
     try {
-      if ((await fsp.lstat(at)).isSymbolicLink()) throw new Error(`${rel} is outside the synced directory: ${part} is a link`);
+      st = await fsp.lstat(at);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw err;
     }
+    if (!st.isDirectory() && deleted.has(parts.slice(0, i + 1).join('/'))) return;
+    if (st.isSymbolicLink()) throw new Error(`${rel} is outside the synced directory: ${part} is a link`);
   }
+}
+
+/** Every file and link under dir (root-relative, slash-separated). */
+async function filesUnder(root: string, dir: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const d of await fsp.readdir(path.join(root, ...dir.split('/')), { withFileTypes: true })) {
+    const rel = `${dir}/${d.name}`;
+    if (d.isDirectory()) out.push(...(await filesUnder(root, rel)));
+    else out.push(rel);
+  }
+  return out;
 }
 
 function linkStaysInside(rel: string, target: string): boolean {
@@ -780,20 +804,56 @@ function linkStaysInside(rel: string, target: string): boolean {
   return joined !== '..' && !joined.startsWith('../');
 }
 
+/**
+ * Reports whether a link at rel reaches target through another link and
+ * then climbs with "..". linkStaysInside checks the target as text, but the
+ * kernel resolves ".." from where a link it passed through points, so
+ * a/l1 -> ../.. and l2 -> a/l1/../.. each look inside while l2 leaves the
+ * tree. Links the pull writes are themselves confined; links the tree
+ * already holds count too, unless the pull deletes them.
+ */
+async function linkClimbsThroughLink(root: string, rel: string, target: string, links: Set<string>, deleted: Set<string>): Promise<boolean> {
+  let at = path.posix.dirname(rel);
+  let passed = false;
+  for (const c of target.split('/')) {
+    if (c === '' || c === '.') continue;
+    if (c === '..') {
+      if (passed) return true;
+      at = path.posix.dirname(at);
+      continue;
+    }
+    at = at === '.' ? c : `${at}/${c}`;
+    if (links.has(at)) passed = true;
+    else if (!deleted.has(at)) {
+      try {
+        if ((await fsp.lstat(path.join(root, ...at.split('/')))).isSymbolicLink()) passed = true;
+      } catch {
+        // missing: nothing to pass through
+      }
+    }
+  }
+  return false;
+}
+
 export type ApplyResult = { applied: boolean; written: number; deleted: number; bytes: number; conflicts: Conflict[] };
 
 /**
- * Applies a fetched stream to root the way the sandbox applies a push:
- * everything staged first, every destination checked against the version
- * the plan saw (expect), then one rename per file. want are the versions
- * the plan expects from the sandbox; anything else means it changed.
+ * Applies a fetched stream and the plan's pulled deletes to root together,
+ * the way the sandbox applies a push: everything staged first, every
+ * destination checked against the version the plan saw (expect, or a
+ * delete's base), then the deletes, then one rename per file. Doing both at
+ * once lets a file replace a directory the deletes empty, and a directory
+ * replace a file they remove. want are the versions the plan expects from
+ * the sandbox; anything else means it changed.
  */
 export async function applyPull(
   root: string,
   ops: StreamOp[],
-  args: { want: Map<string, string>; expect: Map<string, string>; rename: Map<string, string> },
+  args: { want: Map<string, string>; expect: Map<string, string>; rename: Map<string, string>; deletes?: Op[] },
 ): Promise<ApplyResult> {
   const want = new Map(args.want);
+  const deletes = args.deletes ?? [];
+  const deleted = new Set(deletes.map((op) => op.path));
   const staging = path.join(root, STAGING_PREFIX + randomUUID());
   const staged: { dest: string; tmp: string; op: StreamOp }[] = [];
   const res: ApplyResult = { applied: false, written: 0, deleted: 0, bytes: 0, conflicts: [] };
@@ -818,13 +878,45 @@ export async function applyPull(
       staged.push({ dest, tmp, op });
     }
     if (want.size > 0) throw new Error('the sandbox did not send every file asked for: the sandbox changed while syncing; run the sync again');
+    const links = new Set(staged.filter((s) => s.op.type === 'symlink').map((s) => s.dest));
     for (const s of staged) {
-      await refuseLinkedParents(root, s.dest);
-      const cur = await currentVersion(path.join(root, ...s.dest.split('/')));
+      if (s.op.type === 'symlink' && (await linkClimbsThroughLink(root, s.dest, s.op.target!, links, deleted))) {
+        throw new Error(`${s.dest}: the link climbs out of another link, which a sync does not take`);
+      }
+    }
+    for (const op of deletes) {
+      await refuseLinkedParents(root, op.path, deleted);
+      const cur = await currentVersion(path.join(root, ...op.path.split('/')));
+      if (cur !== op.base) res.conflicts.push({ path: op.path, local: cur === 'dir' ? 'directory' : cur, remote: ABSENT, base: op.base });
+    }
+    for (const s of staged) {
+      await refuseLinkedParents(root, s.dest, deleted);
+      let cur = await currentVersion(path.join(root, ...s.dest.split('/')));
+      if (cur === 'dir') {
+        // A directory replaced by a file: it counts as absent when the pull
+        // deletes everything in it, which leaves it empty and pruned.
+        if ((await filesUnder(root, s.dest)).some((f) => !deleted.has(f))) {
+          throw new Error(`${s.dest} is a directory holding files the sync does not track; move them to sync the file ${s.dest}`);
+        }
+        cur = ABSENT;
+      }
       const exp = args.expect.get(s.dest) ?? ABSENT;
-      if (cur !== exp) res.conflicts.push({ path: s.dest, local: cur === 'dir' ? 'directory' : cur, remote: streamOpVersion(s.op), base: exp });
+      if (cur !== exp) res.conflicts.push({ path: s.dest, local: cur, remote: streamOpVersion(s.op), base: exp });
     }
     if (res.conflicts.length > 0) return res;
+    for (const op of deletes) {
+      const full = path.join(root, ...op.path.split('/'));
+      await fsp.rm(full, { force: true });
+      res.deleted++;
+      // Prune the directories the delete emptied, as git leaves none.
+      for (let dir = path.dirname(full); dir.length > root.length && dir.startsWith(root); dir = path.dirname(dir)) {
+        try {
+          await fsp.rmdir(dir);
+        } catch {
+          break;
+        }
+      }
+    }
     for (const s of staged) {
       const full = path.join(root, ...s.dest.split('/'));
       await fsp.mkdir(path.dirname(full), { recursive: true });
@@ -840,28 +932,7 @@ export async function applyPull(
 
 /** Deletes the plan's pulled deletes, each only if the path still holds the version the plan saw. */
 export async function applyDeletes(root: string, ops: Op[]): Promise<ApplyResult> {
-  const res: ApplyResult = { applied: false, written: 0, deleted: 0, bytes: 0, conflicts: [] };
-  for (const op of ops) {
-    await refuseLinkedParents(root, op.path);
-    const cur = await currentVersion(path.join(root, ...op.path.split('/')));
-    if (cur !== op.base) res.conflicts.push({ path: op.path, local: cur === 'dir' ? 'directory' : cur, remote: ABSENT, base: op.base });
-  }
-  if (res.conflicts.length > 0) return res;
-  for (const op of ops) {
-    const full = path.join(root, ...op.path.split('/'));
-    await fsp.rm(full, { force: true });
-    res.deleted++;
-    // Prune the directories the delete emptied, as git leaves none.
-    for (let dir = path.dirname(full); dir.length > root.length && dir.startsWith(root); dir = path.dirname(dir)) {
-      try {
-        await fsp.rmdir(dir);
-      } catch {
-        break;
-      }
-    }
-  }
-  res.applied = true;
-  return res;
+  return applyPull(root, [], { want: new Map(), expect: new Map(), rename: new Map(), deletes: ops });
 }
 
 // ---- The base both sides agreed on --------------------------------------

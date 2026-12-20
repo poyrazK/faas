@@ -120,7 +120,9 @@ type Result struct {
 	Remote    string `json:"remote"`
 	Direction string `json:"direction"`
 	DryRun    bool   `json:"dry_run,omitempty"`
-	// Applied is false when conflicts stopped the sync: then nothing changed.
+	// Applied is false when conflicts stopped the sync. Nothing changed,
+	// except that a conflict met by the push comes after the pull: Pulled
+	// counts what it changed locally, and those changes are kept.
 	Applied    bool        `json:"applied"`
 	Pushed     Side        `json:"pushed"`
 	Pulled     Side        `json:"pulled"`
@@ -247,6 +249,16 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.Code == codeSyncConflict {
 			res.Conflicts = apiErr.Conflicts
+			if res.Pulled.Written+res.Pulled.Deleted > 0 {
+				// The pull already changed the local tree: keep a base that
+				// records it, so the next sync does not see those paths as
+				// changed on both sides.
+				pulled := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, localIdx, remoteIdx)
+				if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, Remote: rel,
+					Entries: sortedIndex(pulled), GitHead: gitHead}); err != nil {
+					return res, fmt.Errorf("the pulled files were written, but the sync's record could not be saved: %w", err)
+				}
+			}
 			return res, nil
 		}
 		if err != nil {
@@ -255,21 +267,26 @@ func (c *Client) Sync(ctx context.Context, sandboxID, localDir string, o Options
 		res.Pushed = pushed
 	}
 	res.Applied = true
-	next := plan.NextBase(base, localIdx, remoteIdx)
-	entries := make([]wsync.Entry, 0, len(next))
-	for _, e := range next {
-		entries = append(entries, e)
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
-	if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, Remote: rel, Entries: entries, GitHead: gitHead}); err != nil {
+	if err := saveBase(statePath, baseFile{Version: 1, SandboxID: sandboxID, Local: local, Remote: rel,
+		Entries: sortedIndex(plan.NextBase(base, localIdx, remoteIdx)), GitHead: gitHead}); err != nil {
 		return res, fmt.Errorf("the sync finished, but its record could not be saved (the next sync compares the trees afresh): %w", err)
 	}
 	return res, nil
 }
 
-// pull applies the plan's pulls: the files and links it fetches (keep-both
-// copies renamed), then its deletes, each expecting the local version the
-// plan saw.
+func sortedIndex(idx wsync.Index) []wsync.Entry {
+	entries := make([]wsync.Entry, 0, len(idx))
+	for _, e := range idx {
+		entries = append(entries, e)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+	return entries
+}
+
+// pull applies the plan's pulls in one Apply: the files and links it
+// fetches (keep-both copies renamed) and its deletes, each expecting the
+// local version the plan saw. Applying them together lets a directory the
+// sandbox replaced with a file (or a file with a directory) converge.
 func (s *session) pull(ctx context.Context, rel string, root *os.Root, plan wsync.SyncPlan, remote wsync.Index) (wsync.ApplyResult, error) {
 	var fetch []string
 	var deletes []wsync.Op
@@ -290,51 +307,42 @@ func (s *session) pull(ctx context.Context, rel string, root *os.Root, plan wsyn
 		rename[p] = wsync.ConflictCopy(p)
 		expect[wsync.ConflictCopy(p)] = wsync.Absent
 	}
-	var total wsync.ApplyResult
-	if len(fetch) > 0 {
-		sort.Strings(fetch)
-		body, err := s.data(ctx, http.MethodPost, "/files:fetch", url.Values{"path": {rel}}, "text/plain", "application/gzip",
-			[]byte(strings.Join(fetch, "\n")+"\n"))
-		if err != nil {
-			return total, err
+	opts := wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + newID(), MaxEntries: len(fetch) + len(deletes),
+		Rename: rename, Expect: expect, Deletes: deletes}
+	if len(fetch) == 0 {
+		var none bytes.Buffer
+		if err := wsync.WriteStream(&none, root, nil, false); err != nil {
+			return wsync.ApplyResult{}, err
 		}
-		defer func() { _ = body.Close() }()
-		res, err := wsync.Apply(ctx, root, ".", body, wsync.ApplyOptions{
-			StagingDir: wsync.StagingPrefix + newID(), MaxEntries: len(fetch), MaxBytes: MaxTransferBytes,
-			Rename: rename, Expect: expect, ConfineLinks: true,
-			OnOp: func(op wsync.StreamOp) error {
-				v, asked := want[op.Path]
-				if !asked {
-					return fmt.Errorf("the sandbox sent %s, which was not asked for", op.Path)
-				}
-				if op.Version() != v {
-					return fmt.Errorf("%s: %w", op.Path, errChanged)
-				}
-				delete(want, op.Path)
-				return nil
-			},
-		})
-		if err != nil || !res.Applied {
-			return res, err
-		}
-		if len(want) > 0 {
-			return res, fmt.Errorf("the sandbox did not send every file asked for: %w", errChanged)
-		}
-		total = res
+		return wsync.Apply(ctx, root, ".", &none, opts)
 	}
-	if len(deletes) > 0 {
-		var buf bytes.Buffer
-		if err := wsync.WriteStream(&buf, root, deletes, false); err != nil {
-			return total, err
-		}
-		res, err := wsync.Apply(ctx, root, ".", &buf, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + newID(), MaxEntries: len(deletes)})
-		if err != nil || !res.Applied {
-			return res, err
-		}
-		total.Deleted += res.Deleted
+	sort.Strings(fetch)
+	body, err := s.data(ctx, http.MethodPost, "/files:fetch", url.Values{"path": {rel}}, "text/plain", "application/gzip",
+		[]byte(strings.Join(fetch, "\n")+"\n"))
+	if err != nil {
+		return wsync.ApplyResult{}, err
 	}
-	total.Applied = true
-	return total, nil
+	defer func() { _ = body.Close() }()
+	opts.MaxBytes, opts.ConfineLinks = MaxTransferBytes, true
+	opts.OnOp = func(op wsync.StreamOp) error {
+		v, asked := want[op.Path]
+		if !asked {
+			return fmt.Errorf("the sandbox sent %s, which was not asked for", op.Path)
+		}
+		if op.Version() != v {
+			return fmt.Errorf("%s: %w", op.Path, errChanged)
+		}
+		delete(want, op.Path)
+		return nil
+	}
+	res, err := wsync.Apply(ctx, root, ".", body, opts)
+	if err != nil || !res.Applied {
+		return res, err
+	}
+	if len(want) > 0 {
+		return res, fmt.Errorf("the sandbox did not send every file asked for: %w", errChanged)
+	}
+	return res, nil
 }
 
 // push sends the plan's pushes as one apply stream.

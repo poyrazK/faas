@@ -225,6 +225,38 @@ func (x *ChunkIndex) Read(root *os.Root, hash string) ([]byte, bool) {
 // ChunkStoreDir is the guest's chunk store, at the workspace root.
 const ChunkStoreDir = StagingPrefix + "chunks"
 
+// IsSyncState reports whether name, a workspace-relative directory, is
+// sync state rather than workspace content: the chunk store at the
+// workspace root, or an Apply's staging directory (StagingPrefix and a
+// UUID) at any depth, since each sync stages at the top of its directory.
+// A user's own directory that merely starts with StagingPrefix is not.
+func IsSyncState(name string) bool {
+	if name == ChunkStoreDir {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path.Base(name), StagingPrefix)
+	return ok && isUUID(rest)
+}
+
+func isUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case i == 8 || i == 13 || i == 18 || i == 23:
+			if c != '-' {
+				return false
+			}
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // ChunkStore keeps chunks sent ahead of the files that use them, one file
 // per chunk named by its hash, in a directory of one root.
 type ChunkStore struct {

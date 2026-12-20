@@ -24,7 +24,7 @@ import tarfile
 import uuid
 import zlib
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 STAGING_PREFIX = ".gregale-sync-"
 DEFAULT_IGNORE = ["node_modules/", ".venv/", "__pycache__/", ".pytest_cache/", ".mypy_cache/", ".DS_Store"]
@@ -365,7 +365,13 @@ class Matcher:
         return ignored
 
 
+def _escape_glob(p: str) -> str:
+    """Escapes a literal path's glob characters (app/[slug], notes[), so a rebased pattern matches it as named."""
+    return re.sub(r"([\\*?\[])", r"\\\1", p)
+
+
 def _rebase(d: str, p: _Pattern) -> str:
+    d = _escape_glob(d)
     body = "/".join(p.segments)
     if d == "." and p.anchored:
         body = "/" + body
@@ -731,16 +737,34 @@ def _current_version(full: str) -> str:
     return "dir"
 
 
-def _refuse_linked_parents(root: str, rel: str) -> None:
-    """Refuses a path whose parent directories include a link: a write must not leave root."""
+def _refuse_linked_parents(root: str, rel: str, deleted: Optional[Set[str]] = None) -> None:
+    """Refuses a path whose parent directories include a link: a write must
+    not leave root. A link or file the pull deletes ends the check, as a
+    missing component does: it is gone before any put commits."""
     at = root
-    for part in rel.split("/")[:-1]:
+    parts = rel.split("/")[:-1]
+    for i, part in enumerate(parts):
         at = os.path.join(at, part)
         try:
-            if stat.S_ISLNK(os.lstat(at).st_mode):
-                raise ValueError(f"{rel} is outside the synced directory: {part} is a link")
+            st = os.lstat(at)
         except FileNotFoundError:
             return
+        if not stat.S_ISDIR(st.st_mode) and deleted and "/".join(parts[: i + 1]) in deleted:
+            return
+        if stat.S_ISLNK(st.st_mode):
+            raise ValueError(f"{rel} is outside the synced directory: {part} is a link")
+
+
+def _files_under(root: str, rel: str) -> List[str]:
+    """Every file and link under the directory rel (root-relative, slash-separated)."""
+    out: List[str] = []
+    for d in os.scandir(os.path.join(root, *rel.split("/"))):
+        child = f"{rel}/{d.name}"
+        if d.is_dir(follow_symlinks=False):
+            out.extend(_files_under(root, child))
+        else:
+            out.append(child)
+    return out
 
 
 def _link_stays_inside(rel: str, target: str) -> bool:
@@ -748,6 +772,35 @@ def _link_stays_inside(rel: str, target: str) -> bool:
         return False
     joined = posixpath.normpath(posixpath.join(posixpath.dirname(rel), target))
     return joined != ".." and not joined.startswith("../")
+
+
+def _link_climbs_through_link(root: str, rel: str, target: str, links: Set[str], deleted: Set[str]) -> bool:
+    """Reports whether a link at rel reaches target through another link and
+    then climbs with "..". _link_stays_inside checks the target as text, but
+    the kernel resolves ".." from where a link it passed through points, so
+    a/l1 -> ../.. and l2 -> a/l1/../.. each look inside while l2 leaves the
+    tree. Links the pull writes are themselves confined; links the tree
+    already holds count too, unless the pull deletes them."""
+    at = posixpath.dirname(rel)
+    passed = False
+    for c in target.split("/"):
+        if c in ("", "."):
+            continue
+        if c == "..":
+            if passed:
+                return True
+            at = posixpath.dirname(at)
+            continue
+        at = f"{at}/{c}" if at else c
+        if at in links:
+            passed = True
+        elif at not in deleted:
+            try:
+                if stat.S_ISLNK(os.lstat(os.path.join(root, *at.split("/"))).st_mode):
+                    passed = True
+            except OSError:
+                pass
+    return False
 
 
 @dataclass
@@ -759,12 +812,24 @@ class ApplyResult:
     conflicts: List[Conflict] = field(default_factory=list)
 
 
-def apply_pull(root: str, ops: List[StreamOp], want: Dict[str, str], expect: Dict[str, str], rename: Dict[str, str]) -> ApplyResult:
-    """Applies a fetched stream to root the way the sandbox applies a push:
-    everything staged first, every destination checked against the version
-    the plan saw (expect), then one rename per file. want are the versions the
-    plan expects from the sandbox; anything else means it changed."""
+def apply_pull(
+    root: str,
+    ops: List[StreamOp],
+    want: Dict[str, str],
+    expect: Dict[str, str],
+    rename: Dict[str, str],
+    deletes: Optional[List[Op]] = None,
+) -> ApplyResult:
+    """Applies a fetched stream and the plan's pulled deletes to root
+    together, the way the sandbox applies a push: everything staged first,
+    every destination checked against the version the plan saw (expect, or a
+    delete's base), then the deletes, then one rename per file. Doing both at
+    once lets a file replace a directory the deletes empty, and a directory
+    replace a file they remove. want are the versions the plan expects from
+    the sandbox; anything else means it changed."""
     want = dict(want)
+    deletes = deletes or []
+    deleted = {op.path for op in deletes}
     staging = os.path.join(root, STAGING_PREFIX + str(uuid.uuid4()))
     staged: List[Tuple[str, str, StreamOp]] = []
     res = ApplyResult()
@@ -793,14 +858,44 @@ def apply_pull(root: str, ops: List[StreamOp], want: Dict[str, str], expect: Dic
             staged.append((dest, tmp, op))
         if want:
             raise ValueError("the sandbox did not send every file asked for: the sandbox changed while syncing; run the sync again")
+        links = {dest for dest, _, op in staged if op.type == "symlink"}
         for dest, _, op in staged:
-            _refuse_linked_parents(root, dest)
+            if op.type == "symlink" and _link_climbs_through_link(root, dest, op.target, links, deleted):
+                raise ValueError(f"{dest}: the link climbs out of another link, which a sync does not take")
+        for d in deletes:
+            _refuse_linked_parents(root, d.path, deleted)
+            cur = _current_version(os.path.join(root, *d.path.split("/")))
+            if cur != d.base:
+                res.conflicts.append(Conflict(d.path, "directory" if cur == "dir" else cur, ABSENT, d.base))
+        for dest, _, op in staged:
+            _refuse_linked_parents(root, dest, deleted)
             cur = _current_version(os.path.join(root, *dest.split("/")))
+            if cur == "dir":
+                # A directory replaced by a file: it counts as absent when the
+                # pull deletes everything in it, which leaves it empty and pruned.
+                if any(f not in deleted for f in _files_under(root, dest)):
+                    raise ValueError(f"{dest} is a directory holding files the sync does not track; move them to sync the file {dest}")
+                cur = ABSENT
             exp = expect.get(dest, ABSENT)
             if cur != exp:
-                res.conflicts.append(Conflict(dest, "directory" if cur == "dir" else cur, stream_op_version(op), exp))
+                res.conflicts.append(Conflict(dest, cur, stream_op_version(op), exp))
         if res.conflicts:
             return res
+        for d in deletes:
+            full = os.path.join(root, *d.path.split("/"))
+            try:
+                os.remove(full)
+            except FileNotFoundError:
+                pass
+            res.deleted += 1
+            # Prune the directories the delete emptied, as git leaves none.
+            parent = os.path.dirname(full)
+            while len(parent) > len(root) and parent.startswith(root):
+                try:
+                    os.rmdir(parent)
+                except OSError:
+                    break
+                parent = os.path.dirname(parent)
         for dest, tmp, _ in staged:
             full = os.path.join(root, *dest.split("/"))
             os.makedirs(os.path.dirname(full), exist_ok=True)
@@ -814,31 +909,7 @@ def apply_pull(root: str, ops: List[StreamOp], want: Dict[str, str], expect: Dic
 
 def apply_deletes(root: str, ops: List[Op]) -> ApplyResult:
     """Deletes the plan's pulled deletes, each only if the path still holds the version the plan saw."""
-    res = ApplyResult()
-    for op in ops:
-        _refuse_linked_parents(root, op.path)
-        cur = _current_version(os.path.join(root, *op.path.split("/")))
-        if cur != op.base:
-            res.conflicts.append(Conflict(op.path, "directory" if cur == "dir" else cur, ABSENT, op.base))
-    if res.conflicts:
-        return res
-    for op in ops:
-        full = os.path.join(root, *op.path.split("/"))
-        try:
-            os.remove(full)
-        except FileNotFoundError:
-            pass
-        res.deleted += 1
-        # Prune the directories the delete emptied, as git leaves none.
-        d = os.path.dirname(full)
-        while len(d) > len(root) and d.startswith(root):
-            try:
-                os.rmdir(d)
-            except OSError:
-                break
-            d = os.path.dirname(d)
-    res.applied = True
-    return res
+    return apply_pull(root, [], {}, {}, {}, ops)
 
 
 # ---- The base both sides agreed on ------------------------------------------

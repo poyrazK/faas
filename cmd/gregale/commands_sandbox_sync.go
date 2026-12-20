@@ -25,6 +25,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 
 	"github.com/google/uuid"
@@ -86,6 +87,38 @@ type sandboxSyncReport struct {
 	LeftLocal  []string                  `json:"left_local,omitempty"`
 	LeftRemote []string                  `json:"left_remote,omitempty"`
 	Git        *sandboxSyncGit           `json:"git,omitempty"`
+	// Totals counts every entry of a list the JSON report cut to
+	// sandboxSyncMaxListed, keyed by the list's JSON name.
+	Totals map[string]int `json:"totals,omitempty"`
+}
+
+// sandboxSyncMaxListed bounds each path list of a --json report, so a large
+// sync still answers in a size its readers take (the MCP tool reads at most
+// 1 MiB); Totals then counts the whole list.
+const sandboxSyncMaxListed = 500
+
+// capSandboxSyncLists cuts the report's path lists for JSON output.
+func capSandboxSyncLists(r *sandboxSyncReport) {
+	total := func(name string, n int) {
+		if r.Totals == nil {
+			r.Totals = map[string]int{}
+		}
+		r.Totals[name] = n
+	}
+	if n := len(r.Planned); n > sandboxSyncMaxListed {
+		r.Planned = r.Planned[:sandboxSyncMaxListed]
+		total("planned", n)
+	}
+	if n := len(r.Conflicts); n > sandboxSyncMaxListed {
+		r.Conflicts = r.Conflicts[:sandboxSyncMaxListed]
+		total("conflicts", n)
+	}
+	for name, list := range map[string]*[]string{"kept_both": &r.KeptBoth, "left_local": &r.LeftLocal, "left_remote": &r.LeftRemote} {
+		if n := len(*list); n > sandboxSyncMaxListed {
+			*list = (*list)[:sandboxSyncMaxListed]
+			total(name, n)
+		}
+	}
 }
 
 type sandboxSyncPlannedOp struct {
@@ -276,6 +309,16 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxSyncConflict {
 			report.Conflicts = apiErr.Problem.SyncConflicts
+			if report.Pulled.Written+report.Pulled.Deleted > 0 {
+				// The pull already changed the local tree: keep a base that
+				// records it, so the next sync does not see those paths as
+				// changed on both sides.
+				pulledBase := wsync.SyncPlan{Pull: plan.Pull}.NextBase(base, local, remote)
+				if err := saveSandboxSyncBase(statePath, sandboxSyncBase{Version: 1, SandboxID: session.ID, Local: localDir, Remote: rel,
+					Entries: sortedEntries(pulledBase), GitHead: gitHead}); err != nil {
+					_, _ = fmt.Fprintf(osStderr, "The pulled files were written, but the sync's record could not be saved (%v).\n", err)
+				}
+			}
 			return printSandboxSyncConflicts(report)
 		}
 		if err != nil {
@@ -299,11 +342,12 @@ func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) i
 	return printSandboxSyncReport(report)
 }
 
-// pullSandboxSync applies the plan's pulls to the local tree: the files and
-// links it fetches from the sandbox (keep-both copies renamed), then its
-// deletes. Every change expects the local version the plan saw, so a local
-// edit made meanwhile is a conflict, and every fetched file must be the
-// version the plan saw in the sandbox.
+// pullSandboxSync applies the plan's pulls to the local tree in one Apply:
+// the files and links it fetches from the sandbox (keep-both copies
+// renamed) and its deletes, so a directory the sandbox replaced with a file
+// (or a file with a directory) converges. Every change expects the local
+// version the plan saw, so a local edit made meanwhile is a conflict, and
+// every fetched file must be the version the plan saw in the sandbox.
 func pullSandboxSync(ctx context.Context, client *Client, session api.Sandbox, rel string, root *os.Root,
 	plan wsync.SyncPlan, remote wsync.Index) (wsync.ApplyResult, *sandboxSyncChunkStats, error) {
 	var fetch []string
@@ -327,61 +371,52 @@ func pullSandboxSync(ctx context.Context, client *Client, session api.Sandbox, r
 		rename[p] = wsync.ConflictCopy(p)
 		expect[wsync.ConflictCopy(p)] = wsync.Absent
 	}
-	var total wsync.ApplyResult
+	opts := wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: len(fetch) + len(deletes),
+		Rename: rename, Expect: expect, Deletes: deletes}
+	if len(fetch) == 0 {
+		var none bytes.Buffer
+		if err := wsync.WriteStream(&none, root, nil, false); err != nil {
+			return wsync.ApplyResult{}, nil, err
+		}
+		res, err := wsync.Apply(ctx, root, ".", &none, opts)
+		return res, nil, err
+	}
+	fetched, err := fetchSandboxChunked(ctx, client, session, rel, root, fetch)
+	if err != nil {
+		return wsync.ApplyResult{}, nil, err
+	}
+	defer fetched.Close()
 	var stats *sandboxSyncChunkStats
-	if len(fetch) > 0 {
-		fetched, err := fetchSandboxChunked(ctx, client, session, rel, root, fetch)
-		if err != nil {
-			return total, nil, err
-		}
-		defer fetched.Close()
-		if fetched.stats.Files > 0 {
-			stats = &fetched.stats
-		}
-		var used []string
-		res, err := wsync.Apply(ctx, root, ".", fetched.file, wsync.ApplyOptions{
-			StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: len(fetch), MaxBytes: sandboxTransferMaxBytes(),
-			Rename: rename, Expect: expect, ConfineLinks: true, Chunks: fetched.source,
-			OnOp: func(op wsync.StreamOp) error {
-				v, asked := want[op.Path]
-				if !asked {
-					return fmt.Errorf("the sandbox sent %s, which was not asked for", op.Path)
-				}
-				if op.Version() != v {
-					return fmt.Errorf("%s: %w", op.Path, errSandboxChangedWhileSyncing)
-				}
-				delete(want, op.Path)
-				for _, c := range op.Chunks {
-					used = append(used, c.Hash)
-				}
-				return nil
-			},
-		})
-		if err != nil || !res.Applied {
-			return res, stats, err
-		}
-		if len(want) > 0 {
-			return res, stats, fmt.Errorf("the sandbox did not send every file asked for: %w", errSandboxChangedWhileSyncing)
-		}
-		if fetched.store != nil {
-			fetched.store.Remove(used)
-		}
-		total = res
+	if fetched.stats.Files > 0 {
+		stats = &fetched.stats
 	}
-	if len(deletes) > 0 {
-		var buf bytes.Buffer
-		if err := wsync.WriteStream(&buf, root, deletes, false); err != nil {
-			return total, stats, err
+	var used []string
+	opts.MaxBytes, opts.ConfineLinks, opts.Chunks = sandboxTransferMaxBytes(), true, fetched.source
+	opts.OnOp = func(op wsync.StreamOp) error {
+		v, asked := want[op.Path]
+		if !asked {
+			return fmt.Errorf("the sandbox sent %s, which was not asked for", op.Path)
 		}
-		res, err := wsync.Apply(ctx, root, ".", &buf, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(),
-			MaxEntries: len(deletes)})
-		if err != nil || !res.Applied {
-			return res, stats, err
+		if op.Version() != v {
+			return fmt.Errorf("%s: %w", op.Path, errSandboxChangedWhileSyncing)
 		}
-		total.Deleted += res.Deleted
+		delete(want, op.Path)
+		for _, c := range op.Chunks {
+			used = append(used, c.Hash)
+		}
+		return nil
 	}
-	total.Applied = true
-	return total, stats, nil
+	res, err := wsync.Apply(ctx, root, ".", fetched.file, opts)
+	if err != nil || !res.Applied {
+		return res, stats, err
+	}
+	if len(want) > 0 {
+		return res, stats, fmt.Errorf("the sandbox did not send every file asked for: %w", errSandboxChangedWhileSyncing)
+	}
+	if fetched.store != nil {
+		fetched.store.Remove(used)
+	}
+	return res, stats, nil
 }
 
 // printSandboxSyncChunks reports how much of the large files travelled.
@@ -517,16 +552,29 @@ func saveSandboxSyncBase(path string, base sandboxSyncBase) error {
 	return os.Rename(tmp.Name(), path)
 }
 
+// printSandboxSyncConflicts reports conflicts that stopped the sync. A
+// conflict met by the push comes after the pull was applied: the pulled
+// changes are kept, and the message says so.
 func printSandboxSyncConflicts(report sandboxSyncReport) int {
 	report.Applied = false
+	changed := "nothing was changed"
+	if n := report.Pulled.Written + report.Pulled.Deleted; n > 0 {
+		changed = fmt.Sprintf("the %d change(s) pulled from the sandbox were kept (%d written, %d deleted) and nothing was pushed",
+			n, report.Pulled.Written, report.Pulled.Deleted)
+	}
 	if jsonOutput {
-		p := api.NewProblem(409, api.CodeSandboxSyncConflict, "Sync conflict",
-			"both sides changed these paths since they last agreed; nothing was changed")
+		detail := "both sides changed these paths since they last agreed; " + changed
+		if n := len(report.Conflicts); n > sandboxSyncMaxListed {
+			detail += fmt.Sprintf("; %d conflicts, the first %d listed", n, sandboxSyncMaxListed)
+			report.Conflicts = report.Conflicts[:sandboxSyncMaxListed]
+		}
+		p := api.NewProblem(409, api.CodeSandboxSyncConflict, "Sync conflict", detail)
 		p.SyncConflicts = report.Conflicts
 		_ = writeJSONProblemTo(osStderr, *p)
 		return 1
 	}
-	_, _ = fmt.Fprintf(osStderr, "Sync conflict: %d path(s) changed both here and in the sandbox since the last sync. Nothing was changed.\n", len(report.Conflicts))
+	_, _ = fmt.Fprintf(osStderr, "Sync conflict: %d path(s) changed both here and in the sandbox since the last sync. %s.\n",
+		len(report.Conflicts), strings.ToUpper(changed[:1])+changed[1:])
 	for _, c := range report.Conflicts {
 		_, _ = fmt.Fprintf(osStderr, "  %s (%s)\n", c.Path, sandboxSyncConflictKind(c))
 	}
@@ -548,6 +596,7 @@ func sandboxSyncConflictKind(c api.SandboxSyncConflict) string {
 
 func printSandboxSyncReport(report sandboxSyncReport) int {
 	if jsonOutput {
+		capSandboxSyncLists(&report)
 		return jsonOut(writeJSON(report))
 	}
 	pair := report.Local + " and " + report.Remote

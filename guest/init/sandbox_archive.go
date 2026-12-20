@@ -105,7 +105,7 @@ func (s *sandboxServer) archiveCreate(req sandboxproto.Request, call *sandboxpro
 			}
 			return nil
 		}
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), wsync.StagingPrefix) {
+		if entry.IsDir() && req.Area == "" && wsync.IsSyncState(name) {
 			// A workspace sync's staging directory or chunk store: transient
 			// state, not workspace content (ADR-20261218140941).
 			return fs.SkipDir

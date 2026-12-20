@@ -49,6 +49,11 @@ type ApplyOptions struct {
 	ConfineLinks bool
 	// Chunks finds the chunks of chunked files; nil refuses chunked files.
 	Chunks ChunkSource
+	// Deletes are delete ops applied with the stream's, as if it held them:
+	// a pull's deletes, for which the sandbox has nothing to send. Applying
+	// them together lets a file replace a directory the deletes empty, and
+	// a directory replace a file they remove. They count toward MaxEntries.
+	Deletes []Op
 }
 
 // ApplyResult answers Apply.
@@ -125,9 +130,20 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 	// deleted are the targets this stream deletes: a directory they empty
 	// may become a file, and a file they remove may become a directory.
 	deleted := map[string]bool{}
+	links := map[string]bool{}
 	for _, op := range ops {
-		if op.Kind == OpDelete {
+		switch {
+		case op.Kind == OpDelete:
 			deleted[path.Join(dir, op.Path)] = true
+		case op.Type == TypeSymlink:
+			links[path.Join(dir, op.Path)] = true
+		}
+	}
+	if opts.ConfineLinks {
+		for _, op := range ops {
+			if op.Kind == OpPut && op.Type == TypeSymlink && linkClimbsThroughLink(root, dir, op.Path, op.Target, links, deleted) {
+				return ApplyResult{}, applyErr(ApplyCodeOutside, "%s links to %q, which climbs out of another link; a sync does not take such links", op.Path, op.Target)
+			}
 		}
 	}
 	for _, op := range ops {
@@ -221,7 +237,7 @@ func stage(ctx context.Context, root *os.Root, r io.Reader, opts ApplyOptions, r
 		}
 		op, contents, err := sr.Next()
 		if errors.Is(err, io.EOF) {
-			return ops, nil
+			return addDeletes(ops, seen, opts)
 		}
 		if err != nil {
 			return nil, applyErr(ApplyCodeInvalid, "%v", err)
@@ -275,6 +291,32 @@ func stage(ctx context.Context, root *os.Root, r io.Reader, opts ApplyOptions, r
 		}
 		ops = append(ops, s)
 	}
+}
+
+// addDeletes appends the caller's deletes (ApplyOptions.Deletes) to the
+// stream's ops.
+func addDeletes(ops []stagedOp, seen map[string]bool, opts ApplyOptions) ([]stagedOp, error) {
+	for _, d := range opts.Deletes {
+		if d.Kind != OpDelete || !ValidPath(d.Path) {
+			return nil, applyErr(ApplyCodeInvalid, "%q is not a delete inside the sync root", d.Path)
+		}
+		if seen[d.Path] {
+			return nil, applyErr(ApplyCodeInvalid, "%s appears twice in the sync stream", d.Path)
+		}
+		seen[d.Path] = true
+		if opts.Reserved != "" && (d.Path == opts.Reserved || strings.HasPrefix(d.Path, opts.Reserved+"/")) {
+			return nil, applyErr(ApplyCodeOutside, "%s is reserved for the image's template state", d.Path)
+		}
+		if len(ops) >= opts.MaxEntries {
+			return nil, applyErr(ApplyCodeTooLarge, "the sync has more than %d changes", opts.MaxEntries)
+		}
+		op := StreamOp{Kind: OpDelete, Path: d.Path, Base: d.Base}
+		if base, ok := opts.Expect[d.Path]; ok {
+			op.Base = base
+		}
+		ops = append(ops, stagedOp{StreamOp: op})
+	}
+	return ops, nil
 }
 
 // stageChunks assembles a chunked file from its chunks.
@@ -464,6 +506,39 @@ func pruneEmptyParents(root *os.Root, dir, name string) {
 		}
 		name = path.Dir(name)
 	}
+}
+
+// linkClimbsThroughLink reports whether a link at p (under dir) reaches
+// target through another link and then climbs with "..". linkStaysInside
+// checks the target as text, but the kernel resolves ".." from where a link
+// it passed through points, so a/l1 -> ../.. and l2 -> a/l1/../.. each look
+// inside while l2 leaves the tree. Every link the stream writes is itself
+// confined, so passing through one without climbing stays inside; links
+// the tree already holds count too, unless the stream deletes them.
+func linkClimbsThroughLink(root *os.Root, dir, p, target string, links, deleted map[string]bool) bool {
+	at := path.Join(dir, path.Dir(p))
+	passed := false
+	for _, c := range strings.Split(target, "/") {
+		switch c {
+		case "", ".":
+			continue
+		case "..":
+			if passed {
+				return true
+			}
+			at = path.Dir(at)
+			continue
+		}
+		at = path.Join(at, c)
+		if links[at] {
+			passed = true
+		} else if !deleted[at] {
+			if info, err := root.Lstat(at); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+				passed = true
+			}
+		}
+	}
+	return false
 }
 
 // linkStaysInside reports whether a link at p with target resolves inside

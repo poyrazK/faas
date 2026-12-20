@@ -5,6 +5,7 @@ package main_test
 // path both sides changed unless --on-conflict=local.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -846,5 +847,122 @@ func TestSandboxSessionSyncPullConflictSides(t *testing.T) {
 	c := p.SyncConflicts[0]
 	if c.Path != "x.txt" || c.Local != wsync.Absent || c.Remote == wsync.Absent || c.Remote == c.Base {
 		t.Fatalf("conflict = %+v, want deleted here and changed in the sandbox", c)
+	}
+}
+
+// syncFixture is a sandbox whose /workspace/app is remote, synced with local.
+func syncFixture(t *testing.T, localFiles, remoteFiles map[string]string) (local, remote string, sb *syncSandbox, sync func(...string) int, stdout, stderr *bytes.Buffer) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	local, remote = t.TempDir(), t.TempDir()
+	writeFiles(t, local, localFiles)
+	writeFiles(t, remote, remoteFiles)
+	root, err := os.OpenRoot(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	sb = &syncSandbox{t: t, root: root}
+	out, errOut := commandSandboxCLI(t, sb.handle)
+	sync = func(extra ...string) int {
+		out.Reset()
+		errOut.Reset()
+		return main.Run(append([]string{"sandbox", "session", "sync", commandSandboxID, local, "--to", "/workspace/app"}, extra...))
+	}
+	return local, remote, sb, sync, out, errOut
+}
+
+// TestSandboxSessionSyncPullTradesNames: the sandbox replaces a directory
+// with a file of its name, and back; each pull converges in one sync.
+func TestSandboxSessionSyncPullTradesNames(t *testing.T) {
+	local, remote, _, sync, stdout, stderr := syncFixture(t, nil, map[string]string{"app/a/b": "b"})
+	if code := sync(); code != 0 {
+		t.Fatalf("first sync exited %d: %s %s", code, stdout, stderr)
+	}
+	if err := os.RemoveAll(filepath.Join(remote, "app", "a")); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, remote, map[string]string{"app/a": "now a file"})
+	if code := sync(); code != 0 {
+		t.Fatalf("directory to file exited %d: %s %s", code, stdout, stderr)
+	}
+	if got, err := os.ReadFile(filepath.Join(local, "a")); err != nil || string(got) != "now a file" {
+		t.Fatalf("local a = %q, %v", got, err)
+	}
+	if err := os.Remove(filepath.Join(remote, "app", "a")); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, remote, map[string]string{"app/a/e": "e"})
+	if code := sync(); code != 0 {
+		t.Fatalf("file to directory exited %d: %s %s", code, stdout, stderr)
+	}
+	if got, err := os.ReadFile(filepath.Join(local, "a", "e")); err != nil || string(got) != "e" {
+		t.Fatalf("local a/e = %q, %v", got, err)
+	}
+}
+
+// TestSandboxSessionSyncPushConflictAfterPull: the push meets a conflict
+// after the pull changed local files; the report says the pulled changes
+// were kept instead of "nothing was changed".
+func TestSandboxSessionSyncPushConflictAfterPull(t *testing.T) {
+	local, remote, sb, sync, stdout, stderr := syncFixture(t,
+		map[string]string{"x.txt": "v1", "y.txt": "v1"}, map[string]string{"app/x.txt": "v1", "app/y.txt": "v1"})
+	if code := sync(); code != 0 {
+		t.Fatalf("first sync exited %d: %s %s", code, stdout, stderr)
+	}
+	writeFiles(t, local, map[string]string{"x.txt": "local edit"})
+	writeFiles(t, remote, map[string]string{"app/y.txt": "sandbox edit"})
+	// The sandbox edits x.txt after the manifest was read, before the push.
+	sb.onFetch = func() { writeFiles(t, remote, map[string]string{"app/x.txt": "sandbox edit too"}) }
+	if code := sync("--json"); code != 1 {
+		t.Fatalf("sync exited %d: %s %s", code, stdout, stderr)
+	}
+	var p api.Problem
+	if err := json.Unmarshal([]byte(strings.TrimSpace(stderr.String())), &p); err != nil {
+		t.Fatalf("output %q: %v", stderr, err)
+	}
+	if strings.Contains(p.Detail, "nothing was changed") || !strings.Contains(p.Detail, "pulled from the sandbox were kept") {
+		t.Fatalf("detail = %q", p.Detail)
+	}
+	if got, _ := os.ReadFile(filepath.Join(local, "y.txt")); string(got) != "sandbox edit" {
+		t.Fatalf("y.txt = %q: the pull was not kept", got)
+	}
+	// The next sync reports only x.txt, which both sides changed.
+	sb.onFetch = nil
+	if code := sync("--json"); code != 1 {
+		t.Fatalf("second sync exited %d: %s %s", code, stdout, stderr)
+	}
+	p = api.Problem{}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(stderr.String())), &p); err != nil {
+		t.Fatalf("output %q: %v", stderr, err)
+	}
+	if len(p.SyncConflicts) != 1 || p.SyncConflicts[0].Path != "x.txt" || !strings.Contains(p.Detail, "nothing was changed") {
+		t.Fatalf("second sync = %+v", p)
+	}
+}
+
+// TestSandboxSessionSyncJSONCapsLists: a large sync's --json report lists
+// at most 500 paths per list and counts the rest, so the MCP tool, which
+// reads 1 MiB, still gets JSON.
+func TestSandboxSessionSyncJSONCapsLists(t *testing.T) {
+	files := map[string]string{}
+	for i := range 620 {
+		files[fmt.Sprintf("f%03d.txt", i)] = "x"
+	}
+	_, _, _, sync, stdout, stderr := syncFixture(t, files, nil)
+	if code := sync("--json", "--dry-run"); code != 0 {
+		t.Fatalf("sync exited %d: %s %s", code, stdout, stderr)
+	}
+	var report struct {
+		Planned []json.RawMessage `json:"planned"`
+		Totals  map[string]int    `json:"totals"`
+	}
+	if err := json.Unmarshal([]byte(stdout.String()), &report); err != nil {
+		t.Fatalf("output %q: %v", stdout, err)
+	}
+	if len(report.Planned) != 500 || report.Totals["planned"] != 620 {
+		t.Fatalf("planned %d, totals %v", len(report.Planned), report.Totals)
 	}
 }

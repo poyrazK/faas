@@ -359,3 +359,64 @@ test('a manifest entry the local side would skip is dropped before planning', ()
   ];
   for (const [e, want] of cases) assert.equal(w.syncableRemoteEntry(e, m), want, e.path);
 });
+
+const fileOp = (p: string, body: string): w.StreamOp => {
+  const data = Buffer.from(body);
+  return { kind: 'put', path: p, type: 'file', mode: 0o644, size: data.length, hash: createHash('sha256').update(data).digest('hex'), force: false, data };
+};
+const linkOp = (p: string, target: string): w.StreamOp => ({ kind: 'put', path: p, type: 'symlink', mode: 0, size: 0, target, force: false });
+const fileVersion = (body: string) => w.version({ path: '', type: 'file', mode: 0o644, hash: createHash('sha256').update(body).digest('hex') });
+
+test('a pull applies its puts and deletes together, so a directory and a file trade names', async () => {
+  const dir = await tmpdir();
+  await fsp.mkdir(path.join(dir, 'a'));
+  await fsp.writeFile(path.join(dir, 'a', 'b'), 'b', { mode: 0o644 });
+  const put = fileOp('a', 'now a file');
+  let res = await w.applyPull(dir, [put], {
+    want: new Map([['a', w.streamOpVersion(put)]]),
+    expect: new Map([['a', w.ABSENT]]),
+    rename: new Map(),
+    deletes: [{ kind: 'delete', path: 'a/b', base: fileVersion('b') }],
+  });
+  assert.equal(res.applied, true, JSON.stringify(res));
+  assert.equal(readFileSync(path.join(dir, 'a'), 'utf8'), 'now a file');
+
+  const back = fileOp('a/e', 'e');
+  res = await w.applyPull(dir, [back], {
+    want: new Map([['a/e', w.streamOpVersion(back)]]),
+    expect: new Map([['a/e', w.ABSENT]]),
+    rename: new Map(),
+    deletes: [{ kind: 'delete', path: 'a', base: fileVersion('now a file') }],
+  });
+  assert.equal(res.applied, true, JSON.stringify(res));
+  assert.equal(readFileSync(path.join(dir, 'a', 'e'), 'utf8'), 'e');
+});
+
+test('a pulled link may not climb out through another link', async () => {
+  const pull = async (ops: w.StreamOp[]) => {
+    const dir = await tmpdir();
+    return w.applyPull(dir, ops, {
+      want: new Map(ops.map((o) => [o.path, w.streamOpVersion(o)])),
+      expect: new Map(ops.map((o) => [o.path, w.ABSENT])),
+      rename: new Map(),
+    });
+  };
+  await assert.rejects(pull([linkOp('a/b/l1', '../..'), linkOp('l2', 'a/b/l1/../..')]), /climbs out of another link/);
+  await assert.rejects(pull([linkOp('a/b/l1', '../..'), linkOp('l2', 'a/b/l1/c/../../..')]), /climbs out of another link/);
+  assert.equal((await pull([linkOp('a/b/l1', '../..'), linkOp('l3', 'a/b/l1/x')])).applied, true);
+  assert.equal((await pull([linkOp('a/b/up', '../c')])).applied, true);
+});
+
+test('a nested ignore file in a directory named with glob characters applies to it', () => {
+  const cases: [string, string, string, boolean, boolean][] = [
+    ['app/[slug]', 'generated/\n', 'app/[slug]/generated', true, true],
+    ['app/[slug]', 'generated/\n', 'app/s/generated', true, false],
+    ['notes[', 'tmp\n', 'notes[/deep/tmp', false, true],
+    ['a*b?\\c', 'out\n', 'a*b?\\c/out', false, true],
+    ['a*b?\\c', 'out\n', 'aXbY\\c/out', false, false],
+  ];
+  for (const [dir, data, p, isDir, want] of cases) {
+    const m = new w.Matcher(w.parseIgnoreFile(dir, data));
+    assert.equal(m.ignored(p, isDir), want, `${dir} ${p}`);
+  }
+});

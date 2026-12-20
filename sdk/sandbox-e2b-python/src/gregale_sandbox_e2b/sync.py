@@ -11,6 +11,7 @@ reported.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from dataclasses import dataclass, field
@@ -47,7 +48,9 @@ class SyncResult:
     remote: str
     direction: str
     dry_run: bool
-    #: False when conflicts stopped the sync: then nothing changed.
+    #: False when conflicts stopped the sync. Nothing changed, except that a
+    #: conflict met by the push comes after the pull: ``pulled`` counts what it
+    #: changed locally, and those changes are kept.
     applied: bool = False
     pushed: SyncSide = field(default_factory=SyncSide)
     pulled: SyncSide = field(default_factory=SyncSide)
@@ -138,6 +141,7 @@ def sync_workspace(
             rename[p] = wsync.conflict_copy(p)
             expect[wsync.conflict_copy(p)] = wsync.ABSENT
         fetch = sorted(want)
+        ops: List[wsync.StreamOp] = []
         if fetch:
             res = conn.call(
                 "POST", "/files:fetch", query={"path": rel}, body=("\n".join(fetch) + "\n").encode(), content_type="text/plain", accept="application/gzip"
@@ -146,17 +150,14 @@ def sync_workspace(
                 body = res.read()
             finally:
                 res.close()
-            applied = wsync.apply_pull(local, wsync.read_stream(body, SYNC_MAX_TRANSFER_BYTES), want, expect, rename)
-            if not applied.applied:
-                result.conflicts = applied.conflicts
-                return result
-            result.pulled.written, result.pulled.bytes = applied.written, applied.bytes
-        if deletes:
-            applied = wsync.apply_deletes(local, deletes)
-            if not applied.applied:
-                result.conflicts = applied.conflicts
-                return result
-            result.pulled.deleted = applied.deleted
+            ops = wsync.read_stream(body, SYNC_MAX_TRANSFER_BYTES)
+        # Puts and deletes apply together, so a directory the sandbox replaced
+        # with a file (or a file with a directory) converges.
+        applied = wsync.apply_pull(local, ops, want, expect, rename, deletes)
+        if not applied.applied:
+            result.conflicts = applied.conflicts
+            return result
+        result.pulled = SyncSide(applied.written, applied.deleted, applied.bytes)
 
     if plan.push:
         size = sum(op.entry.size for op in plan.push if op.entry is not None)
@@ -168,6 +169,13 @@ def sync_workspace(
         try:
             got = conn.json("POST", "/files:sync", query={"path": rel}, body=stream, content_type="application/gzip")
         except SyncConflictException as err:
+            if result.pulled.written + result.pulled.deleted > 0:
+                # The pull already changed the local tree: keep a base that
+                # records it, so the next sync does not see those paths as
+                # changed on both sides.
+                pulled_only = dataclasses.replace(plan, push=[])
+                nxt = sorted(wsync.next_base(pulled_only, base, local_idx, remote_idx).values(), key=lambda e: e.path)
+                wsync.save_base(state_file, conn.sandbox_id, local, rel, nxt, git_head)
             result.conflicts = err.conflicts
             return result
         result.pushed = SyncSide(int(got.get("written", 0)), int(got.get("deleted", 0)), int(got.get("bytes", 0)))

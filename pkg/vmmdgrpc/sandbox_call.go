@@ -107,7 +107,12 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 // admitPassive refuses a passive call to a VM that is frozen, quiet-paused
 // (ADR-1151), or being paused or handed off, rather than waking it: a dial
 // to a quiet-paused guest would stall on its vsock until something else
-// resumed it, so the caller is told to retry instead.
+// resumed it, so the caller is told to retry instead. A freeze that starts
+// after this check is not fenced, and needs no fence: the dial that follows
+// is bounded (fcvm's 5 s connect, 200 ms CONNECT handshake), so a guest
+// frozen mid-dial fails it fast with Unavailable and the caller retries;
+// one frozen after connecting changes no files until it thaws, when the
+// watch carries on.
 func (s *Server) admitPassive(ctx context.Context, instance string) error {
 	if act := s.sandboxActivityFor(instance); act != nil && !act.acceptsPassive() {
 		return status.Error(codes.Unavailable, "the sandbox is pausing; a passive watch does not resume it")

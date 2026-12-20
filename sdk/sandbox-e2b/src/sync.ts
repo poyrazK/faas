@@ -14,9 +14,9 @@ import {
   type Direction,
   type Entry,
   type Op,
+  type StreamOp,
   ABSENT,
   Matcher,
-  applyDeletes,
   applyPull,
   basePath,
   compareBytes,
@@ -65,7 +65,11 @@ export type SyncResult = {
   remote: string;
   direction: Direction;
   dryRun: boolean;
-  /** False when conflicts stopped the sync: then nothing changed. */
+  /**
+   * False when conflicts stopped the sync. Nothing changed, except that a
+   * conflict met by the push comes after the pull: `pulled` counts what it
+   * changed locally, and those changes are kept.
+   */
   applied: boolean;
   pushed: SyncSide;
   pulled: SyncSide;
@@ -159,6 +163,7 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
       expect.set(conflictCopy(p), ABSENT);
     }
     const fetch = [...want.keys()].sort(compareBytes);
+    let ops: StreamOp[] = [];
     if (fetch.length > 0) {
       const res = await conn.call('POST', '/files:fetch', {
         query: { path: rel },
@@ -167,17 +172,13 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
         accept: 'application/gzip',
         signal: opts.signal,
       });
-      const ops = readStream(new Uint8Array(await res.arrayBuffer()), SYNC_MAX_TRANSFER_BYTES);
-      const applied = await applyPull(local, ops, { want, expect, rename });
-      if (!applied.applied) return { ...result, conflicts: applied.conflicts };
-      result.pulled.written = applied.written;
-      result.pulled.bytes = applied.bytes;
+      ops = readStream(new Uint8Array(await res.arrayBuffer()), SYNC_MAX_TRANSFER_BYTES);
     }
-    if (deletes.length > 0) {
-      const applied = await applyDeletes(local, deletes);
-      if (!applied.applied) return { ...result, conflicts: applied.conflicts };
-      result.pulled.deleted = applied.deleted;
-    }
+    // Puts and deletes apply together, so a directory the sandbox replaced
+    // with a file (or a file with a directory) converges.
+    const applied = await applyPull(local, ops, { want, expect, rename, deletes });
+    if (!applied.applied) return { ...result, conflicts: applied.conflicts };
+    result.pulled = { written: applied.written, deleted: applied.deleted, bytes: applied.bytes };
   }
 
   if (plan.push.length > 0) {
@@ -195,8 +196,15 @@ export async function syncWorkspace(conn: Connection, localDir: string, opts: Sy
       });
       result.pushed = { written: res.written, deleted: res.deleted, bytes: res.bytes };
     } catch (err) {
-      if (err instanceof SyncConflictError) return { ...result, conflicts: err.conflicts };
-      throw err;
+      if (!(err instanceof SyncConflictError)) throw err;
+      if (result.pulled.written + result.pulled.deleted > 0) {
+        // The pull already changed the local tree: keep a base that records
+        // it, so the next sync does not see those paths as changed on both sides.
+        const pulledOnly = { ...plan, push: [] };
+        const next = [...nextBase(pulledOnly, base, localIdx, remoteIdx).values()].sort((a, b) => compareBytes(a.path, b.path));
+        await saveBase(stateFile, { sandbox_id: conn.sandboxId, local, remote: rel, entries: next, git_head: gitHead });
+      }
+      return { ...result, conflicts: err.conflicts };
     }
   }
   result.applied = true;

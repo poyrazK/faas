@@ -197,6 +197,58 @@ class VectorsTest(unittest.TestCase):
         for e, want in cases:
             self.assertEqual(w.syncable_remote_entry(e, m), want, e.path)
 
+    def test_pull_trades_directory_and_file(self) -> None:
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.mkdir(os.path.join(d, "a"))
+        with open(os.path.join(d, "a", "b"), "w") as f:
+            f.write("b")
+        os.chmod(os.path.join(d, "a", "b"), 0o644)
+
+        def file_op(p: str, body: str) -> w.StreamOp:
+            data = body.encode()
+            return w.StreamOp(kind="put", path=p, type="file", mode=0o644, size=len(data), hash=hashlib.sha256(data).hexdigest(), data=data)
+
+        def version_of(body: str) -> str:
+            return w.version(w.Entry(path="", type="file", mode=0o644, hash=hashlib.sha256(body.encode()).hexdigest()))
+
+        put = file_op("a", "now a file")
+        res = w.apply_pull(d, [put], {"a": w.stream_op_version(put)}, {"a": w.ABSENT}, {}, [w.Op("delete", "a/b", version_of("b"))])
+        self.assertTrue(res.applied, res)
+        with open(os.path.join(d, "a")) as f:
+            self.assertEqual(f.read(), "now a file")
+        back = file_op("a/e", "e")
+        res = w.apply_pull(d, [back], {"a/e": w.stream_op_version(back)}, {"a/e": w.ABSENT}, {}, [w.Op("delete", "a", version_of("now a file"))])
+        self.assertTrue(res.applied, res)
+        with open(os.path.join(d, "a", "e")) as f:
+            self.assertEqual(f.read(), "e")
+
+    def test_pulled_link_cannot_climb_through_a_link(self) -> None:
+        def pull(links: Dict[str, str]) -> w.ApplyResult:
+            d = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, d)
+            ops = [w.StreamOp(kind="put", path=p, type="symlink", target=t) for p, t in links.items()]
+            return w.apply_pull(d, ops, {o.path: w.stream_op_version(o) for o in ops}, {o.path: w.ABSENT for o in ops}, {})
+
+        with self.assertRaisesRegex(ValueError, "climbs out of another link"):
+            pull({"a/b/l1": "../..", "l2": "a/b/l1/../.."})
+        with self.assertRaisesRegex(ValueError, "climbs out of another link"):
+            pull({"a/b/l1": "../..", "l2": "a/b/l1/c/../../.."})
+        self.assertTrue(pull({"a/b/l1": "../..", "l3": "a/b/l1/x"}).applied)
+        self.assertTrue(pull({"a/b/up": "../c"}).applied)
+
+    def test_nested_ignore_in_glob_named_directory(self) -> None:
+        cases = [
+            ("app/[slug]", "generated/\n", "app/[slug]/generated", True, True),
+            ("app/[slug]", "generated/\n", "app/s/generated", True, False),
+            ("notes[", "tmp\n", "notes[/deep/tmp", False, True),
+            ("a*b?\\c", "out\n", "a*b?\\c/out", False, True),
+            ("a*b?\\c", "out\n", "aXbY\\c/out", False, False),
+        ]
+        for d, data, p, is_dir, want in cases:
+            m = w.Matcher(w.parse_ignore_file(d, data))
+            self.assertEqual(m.ignored(p, is_dir), want, f"{d} {p}")
+
     def test_paths_and_workspace(self) -> None:
         self.assertFalse(w.valid_path("../x"))
         self.assertFalse(w.valid_path("a//b"))

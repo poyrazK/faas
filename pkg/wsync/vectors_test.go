@@ -170,6 +170,8 @@ func buildVectors(t *testing.T) vectors {
 	for _, f := range []vectorIgnoreFile{
 		{Dir: ".", Data: "*.log\n/build\ndocs/x\nout/\n!keep\n\\!lit\n# c\n\n  \ntrail \\\n"},
 		{Dir: "src/pkg", Data: "*.o\n/gen\nsub/file\ncache/\n!important.o\r\n\\#x\n"},
+		{Dir: "app/[slug]", Data: "generated/\n/x*\n"},
+		{Dir: "notes[/a*b?\\c", Data: "tmp\n"},
 	} {
 		lines, err := ParseIgnoreFile(f.Dir, []byte(f.Data))
 		if err != nil {

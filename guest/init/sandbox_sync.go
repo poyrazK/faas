@@ -17,6 +17,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -152,9 +153,65 @@ func (s *sandboxServer) fileApply(ctx context.Context, req sandboxproto.Request,
 		return nil, syncApplyError(rel, err)
 	}
 	if res.Applied {
-		store.Remove(used)
+		// Only chunks no other sync still expects: one that uploaded the
+		// same chunk, or was told the store had it, applies later.
+		store.Remove(s.chunkLeases.release(used))
 	}
 	return res, nil
+}
+
+// sandboxChunkLeaseEntries bounds chunkLeases (a chunk past it is not
+// counted, so an apply may remove it under another sync, which then sends
+// it again).
+const sandboxChunkLeaseEntries = 100_000
+
+// chunkLeases counts, per stored chunk, the syncs that put it or were told
+// the store holds it and have not applied yet. The store is shared by every
+// sync of the workspace, so an apply removes a chunk only when its count
+// drops to zero; a sync that never applies leaves its chunks to Prune.
+type chunkLeases struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+func (l *chunkLeases) add(hash string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.n == nil {
+		l.n = map[string]int{}
+	}
+	if _, ok := l.n[hash]; ok || len(l.n) < sandboxChunkLeaseEntries {
+		l.n[hash]++
+	}
+}
+
+// release ends one lease on each distinct hash and returns those no sync
+// still holds (a hash with no lease, as after a restart, included).
+func (l *chunkLeases) release(hashes []string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var free []string
+	seen := map[string]bool{}
+	for _, h := range hashes {
+		if seen[h] {
+			continue
+		}
+		seen[h] = true
+		if l.n[h] > 1 {
+			l.n[h]--
+			continue
+		}
+		delete(l.n, h)
+		free = append(free, h)
+	}
+	return free
+}
+
+// clear drops every count, once the store holds no chunk.
+func (l *chunkLeases) clear() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	clear(l.n)
 }
 
 // openChunkStore opens the workspace's chunk store, whose directory (made
@@ -215,10 +272,12 @@ func (s *sandboxServer) chunksMissing(req sandboxproto.Request, call *sandboxpro
 		if !wsync.ValidHash(h) {
 			return nil, sandboxError(sandboxproto.CodeInvalidRequest, "%q is not a chunk hash", h)
 		}
-		if !store.Has(h) {
-			if _, ok := source(h); !ok {
-				out.Missing = append(out.Missing, h)
-			}
+		if store.Has(h) {
+			s.chunkLeases.add(h) // this sync's apply will use it
+			continue
+		}
+		if _, ok := source(h); !ok {
+			out.Missing = append(out.Missing, h)
 		}
 	}
 	return out, nil
@@ -237,6 +296,9 @@ func (s *sandboxServer) chunksPut(req sandboxproto.Request, call *sandboxproto.C
 		return nil, syncApplyError(rel, err)
 	}
 	total := store.Prune(sandboxChunkMaxAge, s.now())
+	if total == 0 {
+		s.chunkLeases.clear() // the store is empty: no lease holds anything
+	}
 	pr, pw := io.Pipe()
 	uploaded := make(chan error, 1)
 	go func() {
@@ -247,6 +309,7 @@ func (s *sandboxServer) chunksPut(req sandboxproto.Request, call *sandboxproto.C
 	var res sandboxproto.ChunksPutResult
 	_, err = wsync.ReadChunks(pr, sandboxproto.MaxChunksPerPut, func(hash string, data []byte) error {
 		if store.Has(hash) {
+			s.chunkLeases.add(hash)
 			return nil
 		}
 		if total+int64(len(data)) > req.MaxBytes {
@@ -255,6 +318,7 @@ func (s *sandboxServer) chunksPut(req sandboxproto.Request, call *sandboxproto.C
 		if err := store.Put(hash, data); err != nil {
 			return err
 		}
+		s.chunkLeases.add(hash)
 		total += int64(len(data))
 		res.Stored++
 		res.Bytes += int64(len(data))
