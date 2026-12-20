@@ -17812,7 +17812,30 @@
       "id",
       "plan_id",
       "rate_card_id",
+      "source",
       "tenant_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "platform_tenant_plan_changes",
+    "columns": [
+      "account_id",
+      "claimed_at",
+      "created_at",
+      "effective_at",
+      "id",
+      "kind",
+      "plan_id",
+      "resolved_at",
+      "status",
+      "tenant_id",
+      "via"
     ],
     "kind": "configuration",
     "capabilities": [],
@@ -17840,6 +17863,7 @@
       "price_millicents_per_unit",
       "prorate_monthly_fees",
       "route_weights",
+      "self_serve_rank",
       "tier_mode",
       "tiers",
       "unit",

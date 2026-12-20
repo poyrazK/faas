@@ -4855,6 +4855,7 @@ var cliCommands = []cliCommand{
 				{Name: "ai-daily-tokens", Short: "AI tokens each customer on the plan may use per UTC day in every AI integration, or none; follows plan edits at once, a customer's own AI limit wins", Value: "N|none"},
 				{Name: "ai-daily-cost-millicents", Short: "AI cost each customer on the plan may use per UTC day in every AI integration, or none; 100000 = 1.00 USD", Value: "N|none"},
 				{Name: "ai-markup-basis-points", Short: "AI gateway markup the assigned card bills (USD request plans); 2000 = 20%, or none", Value: "N|none"},
+				{Name: "self-serve-rank", Short: "offer the plan to tenants that change their own plan; 1-20, higher is bigger, or none", Value: "N|none"},
 			}, Examples: []string{"gregale api tenant plan create --name growth --currency EUR --price-millicents 20 --weight \"POST /generate=5\" --max-requests-per-minute 600 --max-requests-per-day 100000"}},
 			{Name: "plan-update", Short: "Change a tenant plan; omitted flags keep their value", Notes: []string{"Tenants get price and budget changes when the plan is assigned again; AI daily limits apply to them at once."}, Flags: []cliFlag{
 				{Name: "plan", Short: "plan to change", Value: "NAME", Req: true},
@@ -4874,12 +4875,14 @@ var cliCommands = []cliCommand{
 				{Name: "ai-daily-tokens", Short: "AI tokens each customer on the plan may use per UTC day in every AI integration, or none; follows plan edits at once, a customer's own AI limit wins", Value: "N|none"},
 				{Name: "ai-daily-cost-millicents", Short: "AI cost each customer on the plan may use per UTC day in every AI integration, or none; 100000 = 1.00 USD", Value: "N|none"},
 				{Name: "ai-markup-basis-points", Short: "AI gateway markup the assigned card bills (USD request plans); 2000 = 20%, or none", Value: "N|none"},
+				{Name: "self-serve-rank", Short: "offer the plan to tenants that change their own plan; 1-20, higher is bigger, or none", Value: "N|none"},
 			}},
 			{Name: "set-plan", Short: "Move a tenant onto a plan", Notes: []string{"Its rate card applies from the next minute, with free cards for its other priced units and its request budget at once."}, Flags: []cliFlag{
 				platformTenantIDFlag,
 				{Name: "plan", Short: "tenant plan name", Value: "NAME", Req: true},
 			}},
 			{Name: "plan-history", Short: "List a tenant's plan assignments, newest first", Flags: []cliFlag{platformTenantIDFlag}},
+			{Name: "upgrade-link", Short: "Mint a 24-hour link to the tenant's hosted plan page", Notes: []string{"Whoever holds the link picks among the plans you ranked with --self-serve-rank; upgrades apply at once, downgrades next UTC month."}, Flags: []cliFlag{platformTenantIDFlag}},
 			{Name: "trial", Short: "Show a tenant's free trial", Flags: []cliFlag{platformTenantIDFlag}},
 			{Name: "trial-set", Short: "Start a tenant's free trial, or move the end of a running one", Notes: []string{"A trial starts at the next minute; each tenant gets one."}, Flags: []cliFlag{
 				platformTenantIDFlag,
@@ -6158,7 +6161,7 @@ var cliCommands = []cliCommand{
 						{Name: "retain-text", Bool: true, Short: "Keep up to 1 MiB of small text files in guest memory"},
 					},
 					Notes:    []string{"Replacing a baseline invalidates its undo receipts. Retained text may include secrets."},
-					Examples: []string{"gregale sandbox session workspace baseline $SANDBOX_ID --path src --retain-text"}},
+					Examples: []string{"gregale sandbox session workspace capture $SANDBOX_ID --path src --retain-text"}},
 				{Name: "plan", Short: "Preview workspace changes and save file preconditions for a later apply", Positionals: []string{"<id>"},
 					Flags: []cliFlag{
 						{Name: "file", Value: "PATH", Short: "YAML or JSON document with changes or edits"},
@@ -6199,7 +6202,7 @@ var cliCommands = []cliCommand{
 						{Name: "timeout", Value: "DURATION", Short: "Wait 1ms to 60s (default 60s)"},
 					},
 					Notes:    []string{"Startup continues inside the guest. Use stack status to see pending and blocked services."},
-					Examples: []string{"gregale sandbox session stack up $SANDBOX_ID --file stack.yaml"}},
+					Examples: []string{"gregale sandbox session stack start $SANDBOX_ID --file stack.yaml"}},
 				{Name: "status", Short: "Show service states and unmet dependencies", Positionals: []string{"<id>"}},
 				{Name: "wait", Short: "Wait for stack startup and return nonzero on failure, stop or timeout", Positionals: []string{"<id>"},
 					Flags: []cliFlag{{Name: "timeout", Value: "DURATION", Short: "Wait 1ms to 60s (default 60s)"}}},
