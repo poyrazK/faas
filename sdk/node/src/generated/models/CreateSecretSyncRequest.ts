@@ -1,0 +1,40 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { SecretSyncTarget } from './SecretSyncTarget.js';
+/**
+ * Creates a sync from a provider source into an app.
+ */
+export type CreateSecretSyncRequest = {
+  /**
+   * doppler:<project>/<config>
+   */
+  source: string;
+  target: SecretSyncTarget;
+  /**
+   * A Doppler service token for that config. Sealed at once and never returned.
+   */
+  token: string;
+  /**
+   * Sync only these keys (after the prefix).
+   */
+  only?: Array<string>;
+  /**
+   * Prefix added to every key.
+   */
+  prefix?: string;
+  /**
+   * Take over existing keys of the same name instead of skipping them.
+   */
+  adopt?: boolean;
+  /**
+   * Request a scoped fresh restart when a run changes a value.
+   */
+  restart_on_change?: boolean;
+  /**
+   * Return the plan and save nothing.
+   */
+  dry_run?: boolean;
+};
+

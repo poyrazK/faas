@@ -4968,6 +4968,12 @@ HTTP 400 Bad Request · Invalid secret key
 
 See [Secrets](secrets.md), [Add, change and remove secrets for an app](secrets-set.md).
 
+### `secret_key_synced`
+
+HTTP 409 Conflict · Key is synced from a provider
+
+See [Secrets](secrets.md#sync-from-a-provider).
+
 ### `secret_not_found`
 
 HTTP 400 Bad Request · Secret not set; Secret unavailable
