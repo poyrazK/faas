@@ -11,6 +11,90 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countPlatformTenantAILimitRefusals = `-- name: CountPlatformTenantAILimitRefusals :many
+SELECT e.platform_tenant_id::text AS tenant_id, count(*)::bigint AS refusals
+FROM outbound_ai_customer_limit_events e
+JOIN outbound_integrations i ON i.id = e.integration_id
+WHERE i.account_id = $1 AND e.event = 'reached' AND e.usage_date >= $2::date
+GROUP BY e.platform_tenant_id
+`
+
+type CountPlatformTenantAILimitRefusalsParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Date
+}
+
+type CountPlatformTenantAILimitRefusalsRow struct {
+	TenantID string
+	Refusals int64
+}
+
+// Each tenant's UTC days since since on which an AI customer limit (its own,
+// its plan's or the integration's) refused a call.
+func (q *Queries) CountPlatformTenantAILimitRefusals(ctx context.Context, db DBTX, arg CountPlatformTenantAILimitRefusalsParams) ([]CountPlatformTenantAILimitRefusalsRow, error) {
+	rows, err := db.Query(ctx, countPlatformTenantAILimitRefusals, arg.AccountID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountPlatformTenantAILimitRefusalsRow{}
+	for rows.Next() {
+		var i CountPlatformTenantAILimitRefusalsRow
+		if err := rows.Scan(&i.TenantID, &i.Refusals); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countPlatformTenantOverdueStatements = `-- name: CountPlatformTenantOverdueStatements :many
+SELECT s.platform_tenant_id::text AS tenant_id, count(*)::bigint AS overdue
+FROM usage_statement_invoice_exports e
+JOIN platform_tenant_statements s ON s.id = e.statement_id AND s.account_id = e.account_id
+WHERE e.account_id = $1 AND e.source_kind = 'platform_tenant' AND e.status = 'completed'
+  AND e.payment_status IN ('open', 'uncollectible') AND e.due_at IS NOT NULL
+  AND COALESCE(e.amount_remaining_minor, 1) > 0
+  AND e.due_at <= $2::timestamptz AND e.status_synced_at >= $3::timestamptz
+GROUP BY s.platform_tenant_id
+`
+
+type CountPlatformTenantOverdueStatementsParams struct {
+	AccountID  pgtype.UUID
+	Now        pgtype.Timestamptz
+	FreshSince pgtype.Timestamptz
+}
+
+type CountPlatformTenantOverdueStatementsRow struct {
+	TenantID string
+	Overdue  int64
+}
+
+// Each tenant's exported statements still unpaid past their due date, as of
+// a fresh payment status (the overdue rule of ADR-1324 without its grace).
+func (q *Queries) CountPlatformTenantOverdueStatements(ctx context.Context, db DBTX, arg CountPlatformTenantOverdueStatementsParams) ([]CountPlatformTenantOverdueStatementsRow, error) {
+	rows, err := db.Query(ctx, countPlatformTenantOverdueStatements, arg.AccountID, arg.Now, arg.FreshSince)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountPlatformTenantOverdueStatementsRow{}
+	for rows.Next() {
+		var i CountPlatformTenantOverdueStatementsRow
+		if err := rows.Scan(&i.TenantID, &i.Overdue); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deletePlatformTenantHealthDaysBefore = `-- name: DeletePlatformTenantHealthDaysBefore :execrows
 DELETE FROM platform_tenant_health_days WHERE day < $1
 `
@@ -56,6 +140,131 @@ func (q *Queries) GetPlatformTenantHealth(ctx context.Context, db DBTX, arg GetP
 	return i, err
 }
 
+const listAccountPlatformTenantHealth = `-- name: ListAccountPlatformTenantHealth :many
+SELECT tenant_id::text AS tenant_id, score, band, reasons, computed_at, band_event_day, drop_event_day
+FROM platform_tenant_health
+WHERE account_id = $1
+`
+
+type ListAccountPlatformTenantHealthRow struct {
+	TenantID     string
+	Score        int32
+	Band         string
+	Reasons      []byte
+	ComputedAt   pgtype.Timestamptz
+	BandEventDay pgtype.Date
+	DropEventDay pgtype.Date
+}
+
+// Every stored score of an account, without reasons.
+func (q *Queries) ListAccountPlatformTenantHealth(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAccountPlatformTenantHealthRow, error) {
+	rows, err := db.Query(ctx, listAccountPlatformTenantHealth, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccountPlatformTenantHealthRow{}
+	for rows.Next() {
+		var i ListAccountPlatformTenantHealthRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.Score,
+			&i.Band,
+			&i.Reasons,
+			&i.ComputedAt,
+			&i.BandEventDay,
+			&i.DropEventDay,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAccountPlatformTenantHealthDays = `-- name: ListAccountPlatformTenantHealthDays :many
+SELECT tenant_id::text AS tenant_id, day, score, band
+FROM platform_tenant_health_days
+WHERE account_id = $1 AND day >= $2
+ORDER BY tenant_id, day
+`
+
+type ListAccountPlatformTenantHealthDaysParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Date
+}
+
+type ListAccountPlatformTenantHealthDaysRow struct {
+	TenantID string
+	Day      pgtype.Date
+	Score    int32
+	Band     string
+}
+
+// Every daily point of an account from since, by tenant and day.
+func (q *Queries) ListAccountPlatformTenantHealthDays(ctx context.Context, db DBTX, arg ListAccountPlatformTenantHealthDaysParams) ([]ListAccountPlatformTenantHealthDaysRow, error) {
+	rows, err := db.Query(ctx, listAccountPlatformTenantHealthDays, arg.AccountID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAccountPlatformTenantHealthDaysRow{}
+	for rows.Next() {
+		var i ListAccountPlatformTenantHealthDaysRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.Day,
+			&i.Score,
+			&i.Band,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPlatformTenantHealthAccounts = `-- name: ListPlatformTenantHealthAccounts :many
+SELECT DISTINCT account_id::text AS account_id
+FROM platform_tenants
+WHERE account_id > $1::uuid
+ORDER BY 1
+LIMIT $2
+`
+
+type ListPlatformTenantHealthAccountsParams struct {
+	After    pgtype.UUID
+	RowLimit int32
+}
+
+// Accounts with platform tenants after after, in ID order: the hourly pass
+// walks them (ADR-20261220191127 §2).
+func (q *Queries) ListPlatformTenantHealthAccounts(ctx context.Context, db DBTX, arg ListPlatformTenantHealthAccountsParams) ([]string, error) {
+	rows, err := db.Query(ctx, listPlatformTenantHealthAccounts, arg.After, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var account_id string
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPlatformTenantHealthDays = `-- name: ListPlatformTenantHealthDays :many
 SELECT day, score, band
 FROM platform_tenant_health_days
@@ -94,6 +303,67 @@ func (q *Queries) ListPlatformTenantHealthDays(ctx context.Context, db DBTX, arg
 		return nil, err
 	}
 	return items, nil
+}
+
+const listPlatformTenantTrialsEnding = `-- name: ListPlatformTenantTrialsEnding :many
+SELECT t.platform_tenant_id::text AS tenant_id, t.ends_at,
+       EXISTS (SELECT 1 FROM platform_tenant_plan_assignments a
+               WHERE a.account_id = t.account_id AND a.tenant_id = t.platform_tenant_id
+                 AND a.created_at >= t.starts_at)::boolean AS plan_after
+FROM platform_tenant_trials t
+WHERE t.account_id = $1 AND t.ends_at > $2::timestamptz
+  AND t.ends_at <= $3::timestamptz
+`
+
+type ListPlatformTenantTrialsEndingParams struct {
+	AccountID pgtype.UUID
+	Now       pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+}
+
+type ListPlatformTenantTrialsEndingRow struct {
+	TenantID  string
+	EndsAt    pgtype.Timestamptz
+	PlanAfter bool
+}
+
+// Trials ending in (now, until], and whether a plan was assigned since the
+// trial started.
+func (q *Queries) ListPlatformTenantTrialsEnding(ctx context.Context, db DBTX, arg ListPlatformTenantTrialsEndingParams) ([]ListPlatformTenantTrialsEndingRow, error) {
+	rows, err := db.Query(ctx, listPlatformTenantTrialsEnding, arg.AccountID, arg.Now, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPlatformTenantTrialsEndingRow{}
+	for rows.Next() {
+		var i ListPlatformTenantTrialsEndingRow
+		if err := rows.Scan(&i.TenantID, &i.EndsAt, &i.PlanAfter); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const publishCustomerHealthEvent = `-- name: PublishCustomerHealthEvent :exec
+SELECT publish_platform_event($1::uuid, 'gregale.customers', $2::text,
+                              $3::jsonb, NULL, NULL)
+`
+
+type PublishCustomerHealthEventParams struct {
+	AccountID pgtype.UUID
+	EventType string
+	Data      []byte
+}
+
+// Publishes one gregale.customers event (ADR-20261220191127 §3).
+func (q *Queries) PublishCustomerHealthEvent(ctx context.Context, db DBTX, arg PublishCustomerHealthEventParams) error {
+	_, err := db.Exec(ctx, publishCustomerHealthEvent, arg.AccountID, arg.EventType, arg.Data)
+	return err
 }
 
 const upsertPlatformTenantHealth = `-- name: UpsertPlatformTenantHealth :exec

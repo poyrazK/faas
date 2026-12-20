@@ -1307,6 +1307,12 @@ type Querier interface {
 	CountOwnedFreeSharedOrgs(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	CountPendingAgentApprovals(ctx context.Context, db DBTX, keyID pgtype.UUID) (int32, error)
 	CountPendingCustomerOperations(ctx context.Context, db DBTX, arg CountPendingCustomerOperationsParams) (int64, error)
+	// Each tenant's UTC days since since on which an AI customer limit (its own,
+	// its plan's or the integration's) refused a call.
+	CountPlatformTenantAILimitRefusals(ctx context.Context, db DBTX, arg CountPlatformTenantAILimitRefusalsParams) ([]CountPlatformTenantAILimitRefusalsRow, error)
+	// Each tenant's exported statements still unpaid past their due date, as of
+	// a fresh payment status (the overdue rule of ADR-1324 without its grace).
+	CountPlatformTenantOverdueStatements(ctx context.Context, db DBTX, arg CountPlatformTenantOverdueStatementsParams) ([]CountPlatformTenantOverdueStatementsRow, error)
 	CountProductionPendingInvocations(ctx context.Context, db DBTX, arg CountProductionPendingInvocationsParams) (int64, error)
 	CountProductionPendingQueueWorkInLane(ctx context.Context, db DBTX, arg CountProductionPendingQueueWorkInLaneParams) (int64, error)
 	CountProductionQueueBindingActive(ctx context.Context, db DBTX, arg CountProductionQueueBindingActiveParams) (int64, error)
@@ -4880,6 +4886,10 @@ type Querier interface {
 	// find the bindings its gregale.yaml no longer declares.
 	ListAccountManagedValkeyCacheGrants(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAccountManagedValkeyCacheGrantsRow, error)
 	ListAccountOAuthLinks(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAccountOAuthLinksRow, error)
+	// Every stored score of an account, without reasons.
+	ListAccountPlatformTenantHealth(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAccountPlatformTenantHealthRow, error)
+	// Every daily point of an account from since, by tenant and day.
+	ListAccountPlatformTenantHealthDays(ctx context.Context, db DBTX, arg ListAccountPlatformTenantHealthDaysParams) ([]ListAccountPlatformTenantHealthDaysRow, error)
 	// Dashboard + GET /v1/apps/{slug}/debug/regressions read pattern.
 	// `since` is an interval (e.g. '1 hour') clamped handler-side to the
 	// plan's DebugTelemetryRetentionDays cap. Observations that include the
@@ -5547,8 +5557,14 @@ type Querier interface {
 	// The tenant creation index supports descending keyset paging. Only public
 	// summary fields cross this boundary; source input/results/capabilities do not.
 	ListPlatformTenantCustomerOperationsBySubject(ctx context.Context, db DBTX, arg ListPlatformTenantCustomerOperationsBySubjectParams) ([][]byte, error)
+	// Accounts with platform tenants after after, in ID order: the hourly pass
+	// walks them (ADR-20261220191127 §2).
+	ListPlatformTenantHealthAccounts(ctx context.Context, db DBTX, arg ListPlatformTenantHealthAccountsParams) ([]string, error)
 	// A tenant's daily points from since, oldest first.
 	ListPlatformTenantHealthDays(ctx context.Context, db DBTX, arg ListPlatformTenantHealthDaysParams) ([]ListPlatformTenantHealthDaysRow, error)
+	// Trials ending in (now, until], and whether a plan was assigned since the
+	// trial started.
+	ListPlatformTenantTrialsEnding(ctx context.Context, db DBTX, arg ListPlatformTenantTrialsEndingParams) ([]ListPlatformTenantTrialsEndingRow, error)
 	// ADR-1445: post-release watch.
 	// Completed live releases that kept automatic rollback, finished within the
 	// watch window (plus telemetry grace), are the newest deployment in their
@@ -8011,6 +8027,8 @@ type Querier interface {
 	// A production cohort's events carry no environment, as production's other
 	// platform events do (ADR-20261207230000 §5).
 	PublishAnalyticsCohortEvents(ctx context.Context, db DBTX, arg PublishAnalyticsCohortEventsParams) error
+	// Publishes one gregale.customers event (ADR-20261220191127 §3).
+	PublishCustomerHealthEvent(ctx context.Context, db DBTX, arg PublishCustomerHealthEventParams) error
 	PublishDatabaseRolePoolRevision(ctx context.Context, db DBTX, arg PublishDatabaseRolePoolRevisionParams) (int64, error)
 	PublishDeploymentArtifactMainScan(ctx context.Context, db DBTX, arg PublishDeploymentArtifactMainScanParams) (int64, error)
 	PublishDeploymentRegistryMainRootfs(ctx context.Context, db DBTX, arg PublishDeploymentRegistryMainRootfsParams) (int64, error)

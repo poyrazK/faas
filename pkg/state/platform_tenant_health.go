@@ -20,6 +20,34 @@ type PlatformTenantHealth struct {
 	ComputedAt   time.Time
 	BandEventDay *time.Time
 	DropEventDay *time.Time
+	// Events are published on api.CustomerEventSource in the transaction
+	// that saves h (§3); they are not stored with it.
+	Events []PlatformTenantHealthEvent
+}
+
+// PlatformTenantHealthEvent is one gregale.customers event: Data is
+// api.CustomerHealthBandChangedEvent or api.CustomerHealthDroppedEvent.
+type PlatformTenantHealthEvent struct {
+	Type string
+	Data any
+}
+
+// PlatformTenantTrialEnding is a tenant trial that ends soon. PlanAfter: a
+// plan was assigned to the tenant since its trial started.
+type PlatformTenantTrialEnding struct {
+	EndsAt    time.Time
+	PlanAfter bool
+}
+
+// PlatformTenantHealthSignals are an account's billing and limit signals by
+// tenant ID, read once per pass.
+type PlatformTenantHealthSignals struct {
+	// OverdueStatements counts exported statements unpaid past their due date.
+	OverdueStatements map[string]int
+	// AILimitRefusals counts UTC days on which an AI customer limit refused
+	// one of the tenant's calls.
+	AILimitRefusals map[string]int64
+	TrialsEnding    map[string]PlatformTenantTrialEnding
 }
 
 // PlatformTenantHealthDay is a tenant's owner score on one UTC day.
@@ -42,6 +70,23 @@ type PlatformTenantHealthStore interface {
 	PlatformTenantHealthDays(ctx context.Context, accountID, tenantID string, since time.Time) ([]PlatformTenantHealthDay, error)
 	// PrunePlatformTenantHealthDays deletes points before before's UTC day.
 	PrunePlatformTenantHealthDays(ctx context.Context, before time.Time) (int64, error)
+
+	// PlatformTenantHealthAccounts lists accounts with platform tenants after
+	// after, in ID order.
+	PlatformTenantHealthAccounts(ctx context.Context, after string, limit int) ([]string, error)
+	// AccountPlatformTenantHealth is every stored score of the account by
+	// tenant ID; the tenant's own view is left out.
+	AccountPlatformTenantHealth(ctx context.Context, accountID string) (map[string]PlatformTenantHealth, error)
+	// AccountPlatformTenantHealthDays is the account's daily points from
+	// since's UTC day by tenant ID, oldest first.
+	AccountPlatformTenantHealthDays(ctx context.Context, accountID string, since time.Time) (map[string][]PlatformTenantHealthDay, error)
+	// PlatformTenantHealthSignals reads the account's overdue statements, AI
+	// limit refusals since since and trials ending in (now, now+ahead].
+	PlatformTenantHealthSignals(ctx context.Context, accountID string, now, since time.Time, ahead time.Duration) (PlatformTenantHealthSignals, error)
+	// TryAcquireCustomerHealthLock makes one non-blocking attempt at the
+	// pass's lock, so one apid replica scores at a time and events are not
+	// published twice; release frees it.
+	TryAcquireCustomerHealthLock(ctx context.Context) (release func(context.Context), acquired bool, err error)
 }
 
 // healthDay is t's UTC day at midnight.
@@ -89,6 +134,12 @@ func (m *MemStore) SavePlatformTenantHealth(_ context.Context, h PlatformTenantH
 		}
 	}
 	h.ComputedAt = h.ComputedAt.UTC()
+	for _, e := range h.Events {
+		if err := m.publishPlatformEventLocked(h.AccountID, api.CustomerEventSource, e.Type, "", "", e.Data, h.ComputedAt); err != nil {
+			return err
+		}
+	}
+	h.Events = nil
 	m.platformTenantHealth[h.TenantID] = h
 	day := healthDay(h.ComputedAt)
 	m.platformTenantHealthDays[memTenantHealthDayKey{h.TenantID, day}] = memTenantHealthDay{
@@ -122,6 +173,99 @@ func (m *MemStore) PrunePlatformTenantHealthDays(_ context.Context, before time.
 		}
 	}
 	return n, nil
+}
+
+func (m *MemStore) PlatformTenantHealthAccounts(_ context.Context, after string, limit int) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	seen := map[string]bool{}
+	for _, t := range m.platformTenants {
+		if t.AccountID > after {
+			seen[t.AccountID] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (m *MemStore) AccountPlatformTenantHealth(_ context.Context, accountID string) (map[string]PlatformTenantHealth, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]PlatformTenantHealth{}
+	for id, h := range m.platformTenantHealth {
+		if h.AccountID == accountID {
+			h.Tenant = api.CustomerHealth{}
+			out[id] = h
+		}
+	}
+	return out, nil
+}
+
+func (m *MemStore) AccountPlatformTenantHealthDays(_ context.Context, accountID string, since time.Time) (map[string][]PlatformTenantHealthDay, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	from := healthDay(since)
+	out := map[string][]PlatformTenantHealthDay{}
+	for k, v := range m.platformTenantHealthDays {
+		if v.accountID == accountID && !k.day.Before(from) {
+			out[k.tenantID] = append(out[k.tenantID], v.point)
+		}
+	}
+	for _, days := range out {
+		sort.Slice(days, func(i, j int) bool { return days[i].Day.Before(days[j].Day) })
+	}
+	return out, nil
+}
+
+// PlatformTenantHealthSignals: the MemStore keeps no AI limit markers
+// (outboundd writes them in Postgres), so AILimitRefusals is empty.
+func (m *MemStore) PlatformTenantHealthSignals(_ context.Context, accountID string, now, _ time.Time, ahead time.Duration) (PlatformTenantHealthSignals, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := PlatformTenantHealthSignals{OverdueStatements: map[string]int{}, AILimitRefusals: map[string]int64{},
+		TrialsEnding: map[string]PlatformTenantTrialEnding{}}
+	for _, e := range m.statementInvoiceExports {
+		if e.SourceKind != StatementSourcePlatformTenant || e.AccountID != accountID || !overdueExport(e, 0, now) {
+			continue
+		}
+		if statement, ok := m.platformTenantStatements[e.StatementID]; ok && statement.AccountID == accountID {
+			out.OverdueStatements[statement.TenantID]++
+		}
+	}
+	for tenantID, t := range m.platformTenantTrials {
+		if t.AccountID != accountID || !t.EndsAt.After(now) || t.EndsAt.After(now.Add(ahead)) {
+			continue
+		}
+		ending := PlatformTenantTrialEnding{EndsAt: t.EndsAt.UTC()}
+		for _, a := range m.platformTenantPlanAssignments {
+			if a.AccountID == accountID && a.TenantID == tenantID && !a.CreatedAt.Before(t.StartsAt) {
+				ending.PlanAfter = true
+			}
+		}
+		out.TrialsEnding[tenantID] = ending
+	}
+	return out, nil
+}
+
+func (m *MemStore) TryAcquireCustomerHealthLock(context.Context) (func(context.Context), bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.customerHealthLocked {
+		return nil, false, nil
+	}
+	m.customerHealthLocked = true
+	return func(context.Context) {
+		m.mu.Lock()
+		m.customerHealthLocked = false
+		m.mu.Unlock()
+	}, true, nil
 }
 
 var (

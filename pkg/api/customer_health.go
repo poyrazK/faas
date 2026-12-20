@@ -53,3 +53,40 @@ func CustomerHealthBand(score int) string {
 		return CustomerHealthHealthy
 	}
 }
+
+// Customer health events (ADR-20261220191127 §3) on CustomerEventSource.
+// Their data carries the tenant ID, scores, bands and reason codes, never a
+// name or email.
+const (
+	CustomerEventSource            = "gregale.customers"
+	CustomerEventHealthBandChanged = "customer.health_band_changed"
+	CustomerEventHealthDropped     = "customer.health_dropped"
+)
+
+// CustomerHealthBandChangedEvent is the data of customer.health_band_changed.
+type CustomerHealthBandChangedEvent struct {
+	TenantID     string   `json:"tenant_id"`
+	Band         string   `json:"band"`
+	PreviousBand string   `json:"previous_band"`
+	Score        int      `json:"score"`
+	Reasons      []string `json:"reasons"`
+}
+
+// CustomerHealthDroppedEvent is the data of customer.health_dropped: Score is
+// at least CustomerHealthDropPoints below FromScore, the highest daily point
+// of the last CustomerHealthDropWindow.
+type CustomerHealthDroppedEvent struct {
+	TenantID  string   `json:"tenant_id"`
+	Score     int      `json:"score"`
+	FromScore int      `json:"from_score"`
+	Reasons   []string `json:"reasons"`
+}
+
+// CustomerHealthReasonCodes lists h's reason codes in order.
+func CustomerHealthReasonCodes(h CustomerHealth) []string {
+	out := make([]string, 0, len(h.Reasons))
+	for _, r := range h.Reasons {
+		out = append(out, r.Code)
+	}
+	return out
+}

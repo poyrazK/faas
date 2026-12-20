@@ -23853,6 +23853,8 @@ const (
 	CustomerHealthHistoryDays      = 30
 	CustomerHealthMaxReasons       = 5
 	CustomerHealthTrialEndingAhead = 3 * 24 * time.Hour
+	// CustomerHealthCheckInterval is how often apid's pass scores tenants (§2).
+	CustomerHealthCheckInterval = time.Hour
 
 	// Points each signal costs. Usage: down at least 25 %, 50 %, or to zero.
 	CustomerHealthUsageDown25Points  = 15

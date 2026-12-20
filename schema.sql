@@ -28543,7 +28543,7 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
                             'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai',
-                            'gregale.analytics') $$;
+                            'gregale.analytics', 'gregale.customers') $$;
 
 
 --
@@ -111855,6 +111855,13 @@ CREATE INDEX platform_tenant_health_account_computed_idx ON public.platform_tena
 --
 
 CREATE INDEX platform_tenant_health_account_score_idx ON public.platform_tenant_health USING btree (account_id, score, tenant_id);
+
+
+--
+-- Name: platform_tenant_health_days_account_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_health_days_account_day_idx ON public.platform_tenant_health_days USING btree (account_id, day);
 
 
 --

@@ -114,6 +114,34 @@ hourly pass computes only for accounts where it is on.
 - Only new tables, a new event source, a new scope and new optional fields:
   N-1 CLIs and gateways are unaffected.
 
+## Inputs as built (slice 2)
+
+The pass reads each signal from data the store already keeps:
+
+- **Usage and errors:** Customer 360's account usage for the last 7 days and
+  the 7 before, and its per-app verdict over the last 7 days.
+- **Open issues:** Customer 360's issue counts over the last 14 days.
+- **Limits hit:** the UTC days in the last 7 on which an AI customer limit
+  (the tenant's own, its plan's or the integration's) refused a call
+  (`outbound_ai_customer_limit_events`, event `reached`). The gateway does
+  not record request-budget refusals per tenant, so they are not counted yet;
+  a later change that records them adds them to the same reason.
+- **Negative margin:** Customer 360's ranking for the current and last UTC
+  month. When either month cannot be read in full (a cost or revenue read
+  failed, or the account has more customers than one ranking lists), each
+  tenant keeps the margin signal of its last score.
+- **Overdue statements:** exported tenant statements still open or
+  uncollectible past their due date (ADR-1324's rule without its grace
+  days), as of a payment status fresher than `ConsumerOverdueStatusMaxAge`.
+- **Trial ending:** a tenant trial (ADR-1322) ending within 3 days, where no
+  plan was assigned to the tenant since the trial started.
+
+A failed read of usage, issues or billing stores nothing for the account
+that hour: a partial read would move scores and publish false events. One
+apid replica runs the pass at a time, under a session advisory lock. The
+first score a tenant ever gets publishes nothing; a tenant that was never
+scored and has neither requests in 14 days nor a billing signal gets no row.
+
 ## Slices
 
 1. Schema (`platform_tenant_health`, `platform_tenant_health_days`), the

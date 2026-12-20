@@ -37,3 +37,62 @@ ORDER BY day;
 -- name: DeletePlatformTenantHealthDaysBefore :execrows
 -- Prunes points older than the kept history.
 DELETE FROM platform_tenant_health_days WHERE day < sqlc.arg(before);
+
+-- name: ListPlatformTenantHealthAccounts :many
+-- Accounts with platform tenants after after, in ID order: the hourly pass
+-- walks them (ADR-20261220191127 §2).
+SELECT DISTINCT account_id::text AS account_id
+FROM platform_tenants
+WHERE account_id > sqlc.arg(after)::uuid
+ORDER BY 1
+LIMIT sqlc.arg(row_limit);
+
+-- name: ListAccountPlatformTenantHealth :many
+-- Every stored score of an account, without reasons.
+SELECT tenant_id::text AS tenant_id, score, band, reasons, computed_at, band_event_day, drop_event_day
+FROM platform_tenant_health
+WHERE account_id = sqlc.arg(account_id);
+
+-- name: ListAccountPlatformTenantHealthDays :many
+-- Every daily point of an account from since, by tenant and day.
+SELECT tenant_id::text AS tenant_id, day, score, band
+FROM platform_tenant_health_days
+WHERE account_id = sqlc.arg(account_id) AND day >= sqlc.arg(since)
+ORDER BY tenant_id, day;
+
+-- name: CountPlatformTenantOverdueStatements :many
+-- Each tenant's exported statements still unpaid past their due date, as of
+-- a fresh payment status (the overdue rule of ADR-1324 without its grace).
+SELECT s.platform_tenant_id::text AS tenant_id, count(*)::bigint AS overdue
+FROM usage_statement_invoice_exports e
+JOIN platform_tenant_statements s ON s.id = e.statement_id AND s.account_id = e.account_id
+WHERE e.account_id = sqlc.arg(account_id) AND e.source_kind = 'platform_tenant' AND e.status = 'completed'
+  AND e.payment_status IN ('open', 'uncollectible') AND e.due_at IS NOT NULL
+  AND COALESCE(e.amount_remaining_minor, 1) > 0
+  AND e.due_at <= sqlc.arg(now)::timestamptz AND e.status_synced_at >= sqlc.arg(fresh_since)::timestamptz
+GROUP BY s.platform_tenant_id;
+
+-- name: CountPlatformTenantAILimitRefusals :many
+-- Each tenant's UTC days since since on which an AI customer limit (its own,
+-- its plan's or the integration's) refused a call.
+SELECT e.platform_tenant_id::text AS tenant_id, count(*)::bigint AS refusals
+FROM outbound_ai_customer_limit_events e
+JOIN outbound_integrations i ON i.id = e.integration_id
+WHERE i.account_id = sqlc.arg(account_id) AND e.event = 'reached' AND e.usage_date >= sqlc.arg(since)::date
+GROUP BY e.platform_tenant_id;
+
+-- name: ListPlatformTenantTrialsEnding :many
+-- Trials ending in (now, until], and whether a plan was assigned since the
+-- trial started.
+SELECT t.platform_tenant_id::text AS tenant_id, t.ends_at,
+       EXISTS (SELECT 1 FROM platform_tenant_plan_assignments a
+               WHERE a.account_id = t.account_id AND a.tenant_id = t.platform_tenant_id
+                 AND a.created_at >= t.starts_at)::boolean AS plan_after
+FROM platform_tenant_trials t
+WHERE t.account_id = sqlc.arg(account_id) AND t.ends_at > sqlc.arg(now)::timestamptz
+  AND t.ends_at <= sqlc.arg(until)::timestamptz;
+
+-- name: PublishCustomerHealthEvent :exec
+-- Publishes one gregale.customers event (ADR-20261220191127 §3).
+SELECT publish_platform_event(sqlc.arg(account_id)::uuid, 'gregale.customers', sqlc.arg(event_type)::text,
+                              sqlc.arg(data)::jsonb, NULL, NULL);
