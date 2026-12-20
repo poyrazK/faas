@@ -1,6 +1,8 @@
 package objectstorage
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -129,5 +131,46 @@ func TestRegistryVersionedPools(t *testing.T) {
 				t.Fatalf("registry error = %v; want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// The production registry the versioned backend runbook adds
+// (docs/runbooks/ObjectStorageVersionedBackend.md) loads, keeps the existing
+// backend's fingerprint, and sends versioned buckets to the new backend.
+//
+// adr: 20261220081023
+func TestRunbookVersionedBackendRegistryLoads(t *testing.T) {
+	env := func(name string) string {
+		if name == "FAAS_OBJECT_STORAGE_CONFIG" {
+			return "testdata/versioned-backend-production.json"
+		}
+		return "value"
+	}
+	for _, gateway := range []bool{false, true} {
+		load := Load
+		if gateway {
+			load = LoadGateway
+		}
+		r, err := load(env)
+		if err != nil {
+			t.Fatalf("gateway=%v: %v", gateway, err)
+		}
+		plain, err := r.Default("us-east-1")
+		if err != nil || plain.ID != "ovh-bhs-prod-v1" || plain.MaxBuckets != 750 {
+			t.Fatalf("default = %+v, %v", plain, err)
+		}
+		versioned := r.VersionedPlacements("us-east-1")
+		if len(versioned) != 1 || versioned[0].ID != "ovh-bhs-prod-versioned-v1" || !versioned[0].AlwaysVersioned() || !versioned[0].ObjectLock.Enabled || !versioned[0].ObjectLock.CreationOnly || versioned[0].MaxBuckets != 200 {
+			t.Fatalf("versioned placements = %+v", versioned)
+		}
+		if plain.MaxBuckets+versioned[0].MaxBuckets >= 1000 {
+			t.Fatal("the two backends' max_buckets reach the project's 1,000-bucket quota")
+		}
+		// Adding the versioned backend must not fence the existing buckets.
+		// Its fingerprint is the established S3 identity, byte for byte.
+		sum := sha256.Sum256([]byte("https://s3.bhs.io.cloud.ovh.net\x00bhs\x00<project>\x00s3\x00us-east-1"))
+		if plain.Fingerprint != hex.EncodeToString(sum[:]) || versioned[0].Fingerprint == plain.Fingerprint {
+			t.Fatal("the existing backend's fingerprint changed, or the versioned backend shares it")
+		}
 	}
 }

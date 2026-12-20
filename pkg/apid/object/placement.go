@@ -88,18 +88,25 @@ type placementMetrics struct {
 	buckets *prometheus.GaugeVec
 	limits  *prometheus.GaugeVec
 	full    *prometheus.GaugeVec
+	// The versioned pool's gauges are separate, so the ordinary pool's
+	// capacity alerts keep summing only the backends plain buckets use
+	// (ADR-20261220081023).
+	versionedLimits *prometheus.GaugeVec
+	versionedFull   *prometheus.GaugeVec
 }
 
 func newPlacementMetrics() placementMetrics {
 	return placementMetrics{
-		buckets: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "faas_object_storage_backend_buckets", Help: "Live buckets on each configured object storage backend."}, []string{"region", "backend"}),
-		limits:  prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "faas_object_storage_backend_bucket_limit", Help: "max_buckets of each backend that receives new buckets, when it has one."}, []string{"region", "backend"}),
-		full:    prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "faas_object_storage_region_full", Help: "1 while no backend in the region's pool has room for a new bucket, so bucket creation is refused."}, []string{"region"}),
+		buckets:         prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "faas_object_storage_backend_buckets", Help: "Live buckets on each configured object storage backend."}, []string{"region", "backend"}),
+		limits:          prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "faas_object_storage_backend_bucket_limit", Help: "max_buckets of each backend that receives new buckets, when it has one."}, []string{"region", "backend"}),
+		full:            prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "faas_object_storage_region_full", Help: "1 while no backend in the region's pool has room for a new bucket, so bucket creation is refused."}, []string{"region"}),
+		versionedLimits: prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "faas_object_storage_versioned_backend_bucket_limit", Help: "max_buckets of each always-versioned backend that receives new versioned buckets, when it has one."}, []string{"region", "backend"}),
+		versionedFull:   prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "faas_object_storage_versioned_pool_full", Help: "1 while no backend in the region's versioned pool has room for a new bucket, so versioned bucket creation is refused."}, []string{"region"}),
 	}
 }
 
 func (m placementMetrics) collectors() []prometheus.Collector {
-	return []prometheus.Collector{m.buckets, m.limits, m.full}
+	return []prometheus.Collector{m.buckets, m.limits, m.full, m.versionedLimits, m.versionedFull}
 }
 
 // observePlacement refreshes the placement gauges from the bucket catalog.
@@ -138,6 +145,18 @@ func (s *Service) observePlacement(parent context.Context, m placementMetrics) e
 			full = 1
 		}
 		m.full.WithLabelValues(region).Set(full)
+		if versioned := registry.VersionedPlacements(region); len(versioned) > 0 {
+			for _, b := range versioned {
+				if b.MaxBuckets > 0 {
+					m.versionedLimits.WithLabelValues(region, b.ID).Set(float64(b.MaxBuckets))
+				}
+			}
+			full = 0
+			if _, room := state.ChooseObjectBucketPlacement(placementCandidates(versioned), counts); !room {
+				full = 1
+			}
+			m.versionedFull.WithLabelValues(region).Set(full)
+		}
 	}
 	return nil
 }

@@ -185,6 +185,16 @@ func TestCreateVersionedBucketPlacesOnVersionedPool(t *testing.T) {
 	if _, err = svc.reserveBucket(ctx, st, acct.ID, app.ID, CreateBucketRequest{Name: "plain", Scope: api.DefaultEnvScope, Versioning: true}); !errors.Is(err, state.ErrConflict) {
 		t.Fatalf("a versioned retry of an unversioned bucket = %v; want a conflict", err)
 	}
+	metrics := newPlacementMetrics()
+	if err = svc.observePlacement(ctx, metrics); err != nil {
+		t.Fatal(err)
+	}
+	if got := testutil.ToFloat64(metrics.versionedFull.WithLabelValues("us-east-1")); got != 0 {
+		t.Fatalf("versioned pool full gauge = %v", got)
+	}
+	if got := testutil.CollectAndCount(metrics.limits); got != 0 {
+		t.Fatalf("the ordinary pool's limit gauge has %d series; a backend without max_buckets reports none", got)
+	}
 	svc = Service{Host: receiptRecoveryHost{store: st, registry: versionedRegistry(t, false)}}
 	_, err = svc.reserveBucket(ctx, st, acct.ID, app.ID, CreateBucketRequest{Name: "nowhere", Scope: api.DefaultEnvScope, Versioning: true})
 	if !errors.Is(err, objectstorage.ErrVersioningUnavailable) {
