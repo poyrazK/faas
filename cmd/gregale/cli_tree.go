@@ -202,6 +202,11 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox session repo import", "sandbox-sessions checkout"},
 	// ADR-20261210094342: a running session's network policy.
 	{"sandbox session network update", "sandbox-sessions network"},
+	// #8981's session stacks and workspace baselines: tree names for verbs
+	// outside the rules. The old spellings keep working.
+	{"sandbox session stack start", "sandbox-sessions stack up"},
+	{"sandbox session stack stop", "sandbox-sessions stack down"},
+	{"sandbox session workspace capture", "sandbox-sessions workspace baseline"},
 	{"sandbox session", "sandbox-sessions"},
 	// ADR-20261209094558: checkpoints and named volumes.
 	{"sandbox checkpoint", "sandbox-checkpoints"},
