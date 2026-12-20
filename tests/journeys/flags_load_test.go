@@ -166,8 +166,14 @@ func (l *flagsLoad) scaleOut(t *testing.T) {
 	}
 	// One instance absorbs the read rate on its own (prod load run
 	// 2026-12-16: 43,318 reads, 1 instance), so keep several warm.
-	if res := l.j.tg.run(t, time.Minute, "app", "scale", l.j.app, "--min", strconv.Itoa(flagsLoadWarm)); res.exit != 0 {
-		t.Logf("app scale --min %d: %s (the plan's ceiling applies)", flagsLoadWarm, res.problem())
+	// A plan with a lower instance ceiling (Hobby: 2) refuses the larger
+	// number; warm as many as it allows, down to 2.
+	for warm := flagsLoadWarm; warm >= 2; warm-- {
+		res := l.j.tg.run(t, time.Minute, "app", "scale", l.j.app, "--min", strconv.Itoa(warm))
+		if res.exit == 0 {
+			break
+		}
+		t.Logf("app scale --min %d: %s (the plan's ceiling applies)", warm, res.problem())
 	}
 }
 
