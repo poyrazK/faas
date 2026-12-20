@@ -13,6 +13,7 @@ type aiComparisonsJourney struct {
 	provider     string // the shared probe's base URL, both integrations' origin
 	baseline     string
 	candidate    string
+	integrations []string // every integration made, for cleanup
 	route        string
 	quote        string
 	comparison   string
@@ -61,10 +62,8 @@ func (j *aiComparisonsJourney) cleanup() {
 	if j.route != "" {
 		j.tg.apiCall(http.MethodDelete, "/v1/outbound/ai-routes/"+j.route, nil, j.key)
 	}
-	for _, id := range []string{j.baseline, j.candidate} {
-		if id != "" {
-			j.tg.apiCall(http.MethodDelete, "/v1/outbound/integrations/"+id, nil, j.key)
-		}
+	for _, id := range j.integrations {
+		j.tg.apiCall(http.MethodDelete, "/v1/outbound/integrations/"+id, nil, j.key)
 	}
 }
 
@@ -101,6 +100,11 @@ func (j *aiComparisonsJourney) createIntegration(t *testing.T, name string) stri
 		t.Fatalf("POST /v1/outbound/integrations: %s", r)
 	}
 	id := str(jsonBody(t, r), "id")
+	if id == "" {
+		t.Fatalf("POST /v1/outbound/integrations returned no id: %s", r)
+	}
+	// Recorded before the calls that can still fail, so cleanup removes it.
+	j.integrations = append(j.integrations, id)
 	if r := j.tg.apiCall(http.MethodPut, "/v1/outbound/integrations/"+id+"/ai",
 		map[string]any{"ai_provider": "openai"}, j.key); r.status != http.StatusNoContent && r.status != http.StatusOK {
 		t.Fatalf("PUT ai policy: %s", r)
