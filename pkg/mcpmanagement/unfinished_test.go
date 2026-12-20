@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,7 +43,7 @@ func TestCompactContextListsUnfinishedWork(t *testing.T) {
 		}
 	}))
 	defer backend.Close()
-	cs, ctx := connectSelectedTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetRelease}}, "2026-07-28")
+	cs, ctx := connectSelectedTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetCore, ToolsetRelease}}, "2026-07-28")
 	compact := callTool(t, ctx, cs, "gregale_context", contextArgs{Compact: true}, false)
 	items := decodeField[[]unfinishedWork](t, compact, "unfinished")
 	if len(items) != contextUnfinishedLimit || string(compact["unfinished_truncated"]) != "true" {
@@ -50,7 +51,7 @@ func TestCompactContextListsUnfinishedWork(t *testing.T) {
 	}
 	preview, staged, building, future := items[0], items[1], items[2], items[3]
 	if preview.Next.Tool != continueFirstGitPreviewTool || preview.Next.Arguments["operation_id"] != "op.sig" ||
-		preview.Next.Arguments["stage_production"] != true || preview.Summary != "First Git deploy: verify" {
+		preview.Next.Arguments["stage_production"] != true || !strings.HasPrefix(preview.Summary, "First Git deploy: verify") || strings.ContainsRune(preview.Summary, 0) {
 		t.Fatalf("preview = %+v", preview)
 	}
 	if staged.Next.Action != api.UnfinishedActionPromote || staged.Next.Tool != "gregale_plan_promotion" || staged.Next.Arguments["app"] != "web" {

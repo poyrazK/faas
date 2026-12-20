@@ -40,7 +40,7 @@ func TestResumeListsUnfinishedWork(t *testing.T) {
 			"First deploy of /src/app as my-app",
 			"gregale resume --json",
 		}},
-		{name: "json", args: []string{"--json", "resume"}, stdout: []string{`"run_id":"` + runID + `"`, `"local":true`, `"kind":"release"`, `"command":"gregale release traffic promote --app web --deployment dep-staged"`}},
+		{name: "json", args: []string{"--json", "resume"}, stdout: []string{`"run_id": "` + runID + `"`, `"local": true`, `"kind": "release"`, `"command": "gregale release traffic promote --app web --deployment dep-staged"`}},
 		{name: "a promotion is printed, never run", stdin: "2\n", args: []string{"resume"}, stdout: []string{"Unfinished deploy work", "Next: gregale release traffic promote --app web --deployment dep-staged"}},
 		{name: "nothing unfinished", args: []string{"resume"}, empty: true, stdout: []string{"No unfinished deploy work"}},
 	} {
