@@ -8901,6 +8901,59 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/outbound/ai-routes/{route}/comparisons:
+    parameters:
+      - $ref: '#/components/parameters/AIRouteIDPath'
+    post:
+      tags: [outbound]
+      operationId: compareOutboundAIModels
+      summary: Inspect a comparison or approve a quoted test run.
+      description: Requires MFA, deploy write, AI content read and the AI gateway comparison release flag. Without a quote no inference occurs. Prices use USD millicents.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AIComparisonRequest' }
+      responses:
+        '200':
+          description: Eligible examples or a cost estimate.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIComparison' }
+        '202':
+          description: The approved run was queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIComparison' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Quote is stale. }
+        '429': { description: Evaluation quota exhausted. }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/outbound/ai-routes/{route}/comparisons/{comparison}:
+    parameters:
+      - $ref: '#/components/parameters/AIRouteIDPath'
+      - $ref: '#/components/parameters/AIComparisonIDPath'
+    get:
+      tags: [outbound]
+      operationId: getOutboundAIComparison
+      summary: Read a comparison and its redacted pairs.
+      description: Requires MFA, AI content read and the AI gateway comparison release flag. Runs expire after 30 minutes.
+      responses:
+        '200':
+          description: The comparison.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIComparison' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /v1/outbound/ai-routes/{route}/evaluations:
     parameters:
       - name: route
@@ -9627,6 +9680,411 @@ paths:
         '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
         '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-development:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [outbound]
+      operationId: getAIDevelopment
+      summary: Read this app's scoped usage and the account's pilot totals.
+      description: 'Read this app''s scoped usage and the account''s pilot totals. Private pilot. Requires MFA and read scope.'
+      responses:
+        '200':
+          description: 'Success: Read this app''s scoped usage and the account''s pilot totals.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIDevelopmentOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-development/tokens:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [outbound]
+      operationId: issueAIDevelopmentToken
+      summary: Issue an expiring credential and return its secret once.
+      description: 'Issue an expiring credential and return its secret once. Private pilot. Requires MFA and deploy-write scope.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AIDevelopmentIssue' }
+      responses:
+        '201':
+          description: 'Success: Issue an expiring credential and return its secret once.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIDevelopmentSecret' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-development/tokens/{token}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/AIDevelopmentTokenID'
+    delete:
+      tags: [outbound]
+      operationId: revokeAIDevelopmentToken
+      summary: Revoke a scoped credential before its next call.
+      description: 'Revoke a scoped credential before its next call. Private pilot. Requires MFA and deploy-write scope.'
+      responses:
+        '204':
+          description: The development credential is revoked.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-development/suites:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    put:
+      tags: [outbound]
+      operationId: approveAIDevelopmentSuite
+      summary: Pin an immutable version of reviewed synthetic cases.
+      description: 'Pin an immutable version of reviewed synthetic cases. Private pilot. Requires MFA and deploy-write scope.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AIDevelopmentSuite' }
+      responses:
+        '200':
+          description: 'Success: Pin an immutable version of reviewed synthetic cases.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIDevelopmentSuite' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-development/checks:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [outbound]
+      operationId: verifyAIDevelopmentSuite
+      summary: Verify the exact pinned version before comparing results.
+      description: 'Verify the exact pinned version before comparing results. Private pilot. Requires MFA and read scope.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AIDevelopmentSuite' }
+      responses:
+        '200':
+          description: 'Success: Verify the exact pinned version before comparing results.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIDevelopmentSuite' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-rollouts:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [outbound]
+      operationId: listAITaskRollouts
+      summary: List task canaries for the app.
+      description: 'List task canaries for the app. Private pilot. Requires MFA and read scope.'
+      responses:
+        '200':
+          description: 'Success: List task canaries for the app.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AITaskRolloutList' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [outbound]
+      operationId: launchAITaskRollout
+      summary: Approve enrollment in a pinned task canary.
+      description: 'Approve enrollment in a pinned task canary. Private pilot. Requires MFA and deploy-write scope.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AITaskRolloutLaunch' }
+      responses:
+        '201':
+          description: 'Success: Approve enrollment in a pinned task canary.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AITaskRollout' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-rollouts/plan:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [outbound]
+      operationId: planAITaskRollout
+      summary: Forecast the sample and cost of a task canary.
+      description: 'Forecast the sample and cost of a task canary. Read-only private pilot. Requires MFA and read scope. Never starts a rollout.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AITaskPlanRequest' }
+      responses:
+        '200':
+          description: 'Success: Forecast the sample and cost of a task canary.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AITaskPlan' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-rollouts/trials:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [outbound]
+      operationId: prepareAIAgentTrial
+      summary: Quote or approve a simulated support agent trial.
+      description: Private pilot. Requires MFA, deploy write and AI content read. Submit the quoted request unchanged to approve one paid job. No customer tools are invoked.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AIAgentTrialRequest' }
+      responses:
+        '200':
+          description: Unpaid quote. Review the pins, synthetic inputs and reservation limit.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIAgentTrialJob' }
+        '202':
+          description: One approved job queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIAgentTrialJob' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-rollouts/trials/{trial}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/AIAgentTrialID'
+    get:
+      tags: [outbound]
+      operationId: getAIAgentTrial
+      summary: Inspect a simulated support agent trial.
+      description: Private pilot. Requires MFA, read and AI content read. Reports expire after one day.
+      responses:
+        '200':
+          description: Trial state and redacted evidence when complete.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AIAgentTrialJob' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-rollouts/agent-pins:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [outbound]
+      operationId: getAITaskAgentPins
+      summary: Resolve the deployment and revisions for an agent rehearsal.
+      description: 'Resolve the deployment and revisions for an agent rehearsal. Read-only private pilot. Requires MFA and read scope. Never starts a rollout.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AITaskRolloutConfig' }
+      responses:
+        '200':
+          description: 'Success: Resolve the deployment and revisions for an agent rehearsal.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AITaskAgentPins' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-rollouts/{rollout}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/AITaskRolloutID'
+    get:
+      tags: [outbound]
+      operationId: reviewAITaskRollout
+      summary: Review a task canary decision and live evidence.
+      description: 'Review a task canary decision and live evidence. Private pilot. Requires MFA and read scope.'
+      responses:
+        '200':
+          description: 'Success: Review a task canary decision and live evidence.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AITaskRolloutReview' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-rollouts/{rollout}/decision:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/AITaskRolloutID'
+    post:
+      tags: [outbound]
+      operationId: decideAITaskRollout
+      summary: Promote a reviewed revision or stop new candidate assignments.
+      description: 'Promote a reviewed revision or stop new candidate assignments. Private pilot. Requires MFA and deploy-write scope.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AITaskRolloutDecision' }
+      responses:
+        '200':
+          description: 'Success: Promote a reviewed revision or stop new candidate assignments.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AITaskRollout' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-task-studies:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [outbound]
+      operationId: listAITaskStudies
+      summary: List the active studies for this app.
+      description: 'List the active studies for this app. Private pilot. Requires MFA and read scope.'
+      responses:
+        '200':
+          description: 'Success: List the active studies for this app.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AITaskStudyList' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [outbound]
+      operationId: createAITaskStudy
+      summary: Pin a pair of routes and thresholds for one task type.
+      description: 'Pin a pair of routes and thresholds for one task type. Private pilot. Requires MFA and deploy-write scope.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AITaskConfig' }
+      responses:
+        '201':
+          description: 'Success: Pin a pair of routes and thresholds for one task type.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AITaskStudy' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-task-studies/{study}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/AITaskStudyID'
+    get:
+      tags: [outbound]
+      operationId: getAITaskReport
+      summary: Compare AI spend and task outcomes by assigned route.
+      description: 'Compare AI spend and task outcomes by assigned route. Private pilot. Requires MFA and read scope.'
+      responses:
+        '200':
+          description: 'Success: Compare AI spend and task outcomes by assigned route.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AITaskReport' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-task-studies/{study}/tasks/{task}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/AITaskStudyID'
+      - $ref: '#/components/parameters/AITaskIDPath'
+    put:
+      tags: [outbound]
+      operationId: startAITask
+      summary: Assign one task UUID to a stable route and trace.
+      description: 'Assign one task UUID to a stable route and trace. Private pilot. Requires MFA and deploy-write scope.'
+      responses:
+        '200':
+          description: 'Success: Assign one task UUID to a stable route and trace.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AITaskAssignment' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /v1/apps/{slug}/ai-task-studies/{study}/tasks/{task}/outcome:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/AITaskStudyID'
+      - $ref: '#/components/parameters/AITaskIDPath'
+    put:
+      tags: [outbound]
+      operationId: reportAITaskOutcome
+      summary: Record one immutable terminal event.
+      description: 'Record one immutable terminal event. Private pilot. Requires MFA and deploy-write scope.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AITaskOutcome' }
+      responses:
+        '204':
+          description: 'Success: Record one immutable terminal event.'
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /v1/apps/{slug}/ai-access-tokens:
     parameters:
@@ -22751,6 +23209,30 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationFailed' }
 
+  /v1/account/platform-tenants/{id}/upgrade-link:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Tenant the link is for.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [platform-tenants]
+      operationId: mintPlatformTenantUpgradeLink
+      summary: Mint a link to the tenant's hosted plan page.
+      description: |
+        The link is valid for 24 hours and lets whoever holds it change the
+        tenant's plan among the offered ones. The url is empty when the
+        tenant cannot change its plan.
+      responses:
+        '200':
+          description: The link, or an empty url.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantUpgradeLinkResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /v1/account/platform-tenants/{id}/usage:
     parameters:
       - name: id
@@ -26816,6 +27298,124 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '402': { $ref: '#/components/responses/PaymentRequired' }
+
+  /v1/platform-tenant-self/plan:
+    get:
+      tags: [platform-tenants]
+      operationId: getPlatformTenantSelfPlan
+      summary: Read this tenant's plan and the plans it may pick.
+      description: Requires a tenant-bound access token with platform_tenant:plan:read.
+      responses:
+        '200':
+          description: The tenant's plan situation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantSelfPlanResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /v1/platform-tenant-self/plan-changes:
+    post:
+      tags: [platform-tenants]
+      operationId: changePlatformTenantSelfPlan
+      summary: Move this tenant to an offered plan.
+      description: |
+        Requires a tenant-bound access token with platform_tenant:plan:manage.
+        A bigger plan applies from the next minute with prorated monthly
+        fees; a smaller one from the next UTC month. At most 10 changes per
+        UTC day.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformTenantSelfPlanChangeRequest' }
+      responses:
+        '200':
+          description: The change made.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantSelfPlanChange' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: The plan is not offered, or the tenant is on a plan only the owner changes (`platform_tenant_plan_change_unavailable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: The tenant made its daily number of plan changes (`platform_tenant_plan_change_limit`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/platform-tenant-upgrade/plans:
+    get:
+      tags: [platform-tenants]
+      operationId: getPlatformTenantUpgrade
+      summary: Read the plans an upgrade link's tenant may pick.
+      description: |
+        Needs no credential: the upgrade link's token names the tenant. A
+        tenant request-budget or plan AI-limit `429` carries the link in
+        `upgrade_url`.
+      security: []
+      parameters:
+        - name: token
+          in: query
+          required: true
+          description: The token from the tenant's plan page link.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The link's tenant, its plan and the plans it may pick.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantSelfPlanResponse' }
+        '404':
+          description: The link is invalid or expired.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: Too many page requests from this address.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /v1/platform-tenant-upgrade/plan-changes:
+    post:
+      tags: [platform-tenants]
+      operationId: changePlatformTenantUpgrade
+      summary: Move an upgrade link's tenant to an offered plan.
+      description: Same rules as POST /v1/platform-tenant-self/plan-changes.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlatformTenantUpgradePageChangeRequest' }
+      responses:
+        '200':
+          description: The change made for the link's tenant.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantSelfPlanChange' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404':
+          description: The link is invalid or expired; ask the provider for a new one.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: The plan is not offered to the link's tenant, or only its provider changes its plan (`platform_tenant_plan_change_unavailable`).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: Too many page requests, or the tenant's daily plan changes are used.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   /v1/platform-tenant-self/usage-statements:
     get:
@@ -98550,6 +99150,49 @@ components:
       required: false
       schema: { type: string, format: uuid }
       description: Immutable project release set. Defaults to the active set for project apps and is checked again at delivery.
+
+    AIRouteIDPath:
+      name: route
+      in: path
+      required: true
+      description: AI route ID.
+      schema: { type: string, format: uuid }
+    AIComparisonIDPath:
+      name: comparison
+      in: path
+      required: true
+      description: Model comparison ID.
+      schema: { type: string, format: uuid }
+    AIDevelopmentTokenID:
+      name: token
+      in: path
+      required: true
+      description: AI development token ID.
+      schema: { type: string, format: uuid }
+    AIAgentTrialID:
+      name: trial
+      in: path
+      required: true
+      description: Agent trial ID.
+      schema: { type: string, format: uuid }
+    AITaskRolloutID:
+      name: rollout
+      in: path
+      required: true
+      description: AI task rollout ID.
+      schema: { type: string, format: uuid }
+    AITaskStudyID:
+      name: study
+      in: path
+      required: true
+      description: AI task study ID.
+      schema: { type: string, format: uuid }
+    AITaskIDPath:
+      name: task
+      in: path
+      required: true
+      description: Task ID within the study.
+      schema: { type: string, format: uuid }
     Slug:
       name: slug
       in: path
@@ -117562,6 +118205,8 @@ components:
         max_error_rate_increase percentage points, or its mean time to first byte by more than max_latency_increase_percent.
       required: [target, percent, max_error_rate_increase, max_latency_increase_percent, min_calls, window_minutes, state, reason, started_at, decided_at]
       properties:
+        max_cost_increase_percent: { type: integer, minimum: 1, maximum: 1000 }
+        max_flagged_rate_increase: { type: integer, minimum: 0, maximum: 100 }
         target: { type: integer, minimum: 2, maximum: 5 }
         percent: { type: integer, minimum: 1, maximum: 50 }
         max_error_rate_increase: { type: integer, minimum: 0, maximum: 100 }
@@ -117572,7 +118217,7 @@ components:
         reason:
           oneOf:
           - type: string
-            enum: [error_rate, latency]
+            enum: [error_rate, latency, cost_per_call, flagged_rate]
           - type: 'null'
         started_at: { type: string, format: date-time }
         decided_at: { type: [string, 'null'], format: date-time }
@@ -117686,6 +118331,8 @@ components:
         time to first byte by more than max_latency_increase_percent.
       required: [version, percent, max_error_rate_increase, max_latency_increase_percent, min_calls, window_minutes, state, reason, started_at, decided_at]
       properties:
+        max_cost_increase_percent: { type: integer, minimum: 1, maximum: 1000 }
+        max_flagged_rate_increase: { type: integer, minimum: 0, maximum: 100 }
         version: { type: integer, minimum: 1 }
         percent: { type: integer, minimum: 1, maximum: 50 }
         max_error_rate_increase: { type: integer, minimum: 0, maximum: 100 }
@@ -117696,7 +118343,7 @@ components:
         reason:
           oneOf:
           - type: string
-            enum: [error_rate, latency]
+            enum: [error_rate, latency, cost_per_call, flagged_rate]
           - type: 'null'
         started_at: { type: string, format: date-time }
         decided_at: { type: [string, 'null'], format: date-time }
@@ -117705,6 +118352,8 @@ components:
       description: Start or replace a prompt canary. Omitted margins take the route canary defaults.
       required: [version, percent]
       properties:
+        max_cost_increase_percent: { type: integer, minimum: 1, maximum: 1000 }
+        max_flagged_rate_increase: { type: integer, minimum: 0, maximum: 100 }
         version: { type: integer, minimum: 1 }
         percent: { type: integer, minimum: 1, maximum: 50 }
         max_error_rate_increase: { type: integer, minimum: 0, maximum: 100 }
@@ -117811,6 +118460,9 @@ components:
         30 minutes, and no latency margin.
       required: [target, percent]
       properties:
+        comparison_id: { type: string, format: uuid, description: Start a 5% canary for a passing comparison of the current targets. }
+        max_cost_increase_percent: { type: integer, minimum: 1, maximum: 1000 }
+        max_flagged_rate_increase: { type: integer, minimum: 0, maximum: 100 }
         target: { type: integer, minimum: 2, maximum: 5, description: The 1-based route position tried first. }
         percent: { type: integer, minimum: 1, maximum: 50 }
         max_error_rate_increase: { type: integer, minimum: 0, maximum: 100 }
@@ -117825,6 +118477,7 @@ components:
         the cost per successful attempt; each is null without one.
       required: [target, calls, errors, error_rate, mean_ttfb_ms, cost_millicents, mean_cost_millicents]
       properties:
+        flagged_calls: { type: integer, format: int64 }
         target: { type: integer, minimum: 1, maximum: 5 }
         calls: { type: integer, format: int64, minimum: 0 }
         errors: { type: integer, format: int64, minimum: 0 }
@@ -117941,6 +118594,495 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/OutboundAIEvaluation' }
+    AIDevelopmentSuite:
+      description: 'Approved check suite that scoped development credentials are verified against.'
+      type: object
+      additionalProperties: false
+      required: [name, version, digest]
+      properties:
+        name: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+        version: { type: integer, minimum: 1, maximum: 2147483647 }
+        digest: { type: string, pattern: '^[a-f0-9]{64}$' }
+    AIDevelopmentIssue:
+      description: 'Request to issue a scoped AI development credential.'
+      type: object
+      additionalProperties: false
+      required: [name, environment, models, expires_in_hours, budget_millicents]
+      oneOf:
+        - required: [integration_id]
+        - required: [authorization]
+      properties:
+        name: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+        integration_id: { type: string, format: uuid }
+        authorization: { type: string, writeOnly: true, description: New OpenAI bearer for Free pilot setup only. }
+        environment: { type: string, enum: [development, production, preview] }
+        approve_preview: { type: boolean, default: false }
+        expires_in_hours: { type: integer, minimum: 1, maximum: 168 }
+        budget_millicents: { type: integer, minimum: 1, maximum: 1000000 }
+        models:
+          type: array
+          minItems: 1
+          maxItems: 8
+          uniqueItems: true
+          items: { type: string }
+    AIDevelopmentToken:
+      description: 'Scoped AI development credential and its limits.'
+      type: object
+      required: [id, app_id, name, integration_id, environment, models, budget_millicents, pilot, expires_at, used_millicents, calls]
+      properties:
+        id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid }
+        name: { type: string }
+        integration_id: { type: string, format: uuid }
+        environment: { type: string, enum: [development, production, preview] }
+        models: { type: array, items: { type: string } }
+        budget_millicents: { type: integer, format: int64 }
+        pilot: { type: boolean }
+        expires_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+        used_millicents: { type: integer, format: int64 }
+        calls: { type: integer }
+    AIDevelopmentSecret:
+      description: 'Newly issued development credential; the secret is shown once.'
+      type: object
+      required: [access_token, token]
+      properties:
+        access_token: { $ref: '#/components/schemas/AIDevelopmentToken' }
+        token: { type: string, description: Returned only on creation. }
+    AIDevelopmentCall:
+      description: 'One metered call made with a development credential.'
+      type: object
+      required: [id, token_id, model, environment, cost_millicents, status, cached, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        token_id: { type: string, format: uuid }
+        model: { type: string }
+        environment: { type: string }
+        cost_millicents: { type: integer, format: int64 }
+        status: { type: [integer, 'null'], description: Null while reserved. }
+        cached: { type: boolean }
+        created_at: { type: string, format: date-time }
+    AIDevelopmentOverview:
+      description: 'An app''s scoped development usage and the account''s pilot totals.'
+      type: object
+      required: [tokens, calls, pilot, pilot_calls, pilot_cost_millicents, upgraded_after_pilot]
+      properties:
+        tokens: { type: array, items: { $ref: '#/components/schemas/AIDevelopmentToken' } }
+        calls: { type: array, items: { $ref: '#/components/schemas/AIDevelopmentCall' } }
+        pilot: { type: boolean }
+        pilot_calls: { type: integer }
+        pilot_cost_millicents: { type: integer, format: int64 }
+        first_pilot_success_at: { type: string, format: date-time }
+        upgraded_after_pilot: { type: boolean }
+    AITaskRolloutLaunch:
+      description: 'Request to launch a task rollout from a reviewed plan.'
+      allOf:
+        - $ref: '#/components/schemas/AITaskRolloutConfig'
+        - type: object
+          properties:
+            agent_receipt: { type: string, maxLength: 3072, writeOnly: true, description: Required instead of ci when agent checks are enabled. }
+    AIAgentTrialRequest:
+      description: 'Request to prepare an agent trial against the app''s task routes.'
+      type: object
+      required: [config, suite, repeats, max_seconds, budget_millicents]
+      properties:
+        config: { $ref: '#/components/schemas/AITaskRolloutConfig' }
+        suite:
+          type: object
+          required: [version, order, refund_cents]
+          properties:
+            version: { type: integer, enum: [1] }
+            order: { type: integer, minimum: 1, maximum: 999999 }
+            refund_cents: { type: integer, minimum: 1, maximum: 1000000 }
+        repeats: { type: integer, minimum: 2, maximum: 5 }
+        max_seconds: { type: integer, minimum: 15, maximum: 600 }
+        budget_millicents: { type: integer, minimum: 1, maximum: 1000000 }
+        id: { type: string, format: uuid }
+        quote: { type: string }
+        issued_at: { type: integer, format: int64 }
+    AIAgentTrialTarget:
+      description: 'Model target one arm of an agent trial runs against.'
+      type: object
+      required: [integration_id, model, price_sha256, per_call_millicents]
+      properties:
+        integration_id: { type: string, format: uuid }
+        model: { type: string }
+        price_sha256: { type: string }
+        per_call_millicents: { type: integer, format: int64 }
+    AIAgentTrialArm:
+      description: 'One arm of an agent trial with its target and progress.'
+      type: object
+      required: [passed, failed, inconclusive, consistent_cases, charged_or_reserved_millicents, trials]
+      properties:
+        passed: { type: integer }
+        failed: { type: integer }
+        inconclusive: { type: integer }
+        consistent_cases: { type: integer }
+        charged_or_reserved_millicents: { type: integer, format: int64 }
+        trials:
+          type: [array, 'null']
+          items:
+            type: object
+            required: [case, repeat, status, steps]
+            properties:
+              case: { type: string }
+              repeat: { type: integer }
+              status: { type: string, enum: [passed, failed, inconclusive] }
+              steps:
+                type: array
+                items:
+                  type: object
+                  required: [step, action, simulated_writes, reason]
+                  properties:
+                    step: { type: integer }
+                    action: { type: string }
+                    arguments: { type: string }
+                    simulated_writes: { type: integer }
+                    reason: { type: string }
+                    served_model: { type: string }
+    AIAgentTrialJob:
+      description: 'Prepared agent trial and its arms.'
+      type: object
+      required: [state, plan]
+      properties:
+        state: { type: string, enum: [ready, pending, running, done, interrupted] }
+        stale: { type: boolean }
+        plan:
+          type: object
+          required: [request, pins, control, candidate, prompt_sha256, schema_sha256, recipe_sha256, max_calls, max_millicents]
+          properties:
+            request: { $ref: '#/components/schemas/AIAgentTrialRequest' }
+            pins: { $ref: '#/components/schemas/AITaskAgentPins' }
+            control: { $ref: '#/components/schemas/AIAgentTrialTarget' }
+            candidate: { $ref: '#/components/schemas/AIAgentTrialTarget' }
+            prompt_sha256: { type: string }
+            schema_sha256: { type: string }
+            recipe_sha256: { type: string }
+            max_calls: { type: integer }
+            max_millicents: { type: integer, format: int64 }
+        report:
+          type: object
+          required: [source, action, calls, control, candidate]
+          properties:
+            source: { type: string, enum: [model_simulation] }
+            action: { type: string, enum: [hold, inconclusive, consider_manual_canary] }
+            stop: { type: string }
+            calls: { type: integer }
+            control: { $ref: '#/components/schemas/AIAgentTrialArm' }
+            candidate: { $ref: '#/components/schemas/AIAgentTrialArm' }
+    AITaskAgentPins:
+      description: 'Agent build pins that a rollout''s canary split is held to.'
+      type: object
+      required: [account_id, app_id, deployment_id, build_id, commit_sha, prompt_id, prompt_version, control_route, control_revision_us, candidate_route, candidate_revision_us, task_type, success_rule]
+      properties:
+        account_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid }
+        deployment_id: { type: string, format: uuid }
+        build_id: { type: string, format: uuid }
+        commit_sha: { type: string }
+        prompt_id: { type: string, format: uuid }
+        prompt_version: { type: integer }
+        control_route: { type: string, format: uuid }
+        control_revision_us: { type: integer, format: int64 }
+        candidate_route: { type: string, format: uuid }
+        candidate_revision_us: { type: integer, format: int64 }
+        task_type: { type: string }
+        success_rule: { type: string }
+    AITaskQualityArm:
+      description: 'Quality and cost measured for one arm of a task study or rollout.'
+      type: object
+      required: [tasks, passed, pass_percent, millicents_per_pass]
+      properties:
+        tasks: { type: integer }
+        passed: { type: integer }
+        pass_percent: { type: [number, 'null'], description: Quality passes per 100 assigned tasks. }
+        millicents_per_pass: { type: [integer, 'null'], format: int64, description: All measured AI spend divided by quality passes, in whole millicents. }
+    AITaskQualityProjection:
+      description: 'Projected quality and savings of the candidate against control.'
+      type: object
+      required: [control, candidate, pass_gap_pp, passes_to_beat_control, additional_passes, break_even_status]
+      properties:
+        control: { $ref: '#/components/schemas/AITaskQualityArm' }
+        candidate: { $ref: '#/components/schemas/AITaskQualityArm' }
+        pass_gap_pp: { type: [number, 'null'], description: Candidate minus control in percentage points. }
+        passes_to_beat_control: { type: [integer, 'null'], format: int64 }
+        additional_passes: { type: [integer, 'null'], format: int64 }
+        break_even_status: { type: string, enum: [unknown, free_control, above_completions, more_passes, already_cheaper] }
+    AITaskQualityReview:
+      description: Observation only. Manual promotion always uses the original recommendation.
+      allOf:
+        - $ref: '#/components/schemas/AITaskQualityProjection'
+        - type: object
+          required: [pass_gap_lower_95_pp, pass_gap_upper_95_pp, savings_millicents_per_pass, lower_95_millicents, upper_95_millicents, action, reasons, disagrees]
+          properties:
+            pass_gap_lower_95_pp: { type: [number, 'null'] }
+            pass_gap_upper_95_pp: { type: [number, 'null'] }
+            savings_millicents_per_pass: { type: [integer, 'null'], format: int64 }
+            lower_95_millicents: { type: [integer, 'null'], format: int64 }
+            upper_95_millicents: { type: [integer, 'null'], format: int64 }
+            action: { type: string, enum: [suggest_candidate, keep_control, inconclusive] }
+            reasons: { type: array, items: { type: string } }
+            disagrees: { type: boolean }
+    AITaskPlanRequest:
+      description: 'Request to plan a task rollout without starting it.'
+      type: object
+      required: [config, eligible_per_day, expected_completion_percent, quality_failures]
+      properties:
+        config: { $ref: '#/components/schemas/AITaskRolloutConfig' }
+        eligible_per_day: { type: integer, minimum: 1, maximum: 10000000 }
+        expected_completion_percent: { type: integer, minimum: 1, maximum: 100 }
+        quality_failures: { type: integer, minimum: 0, maximum: 100 }
+        control_quality_failures: { type: integer, minimum: 0, maximum: 100, description: Optional control misses for projections with max_pass_loss_pp. }
+        control_millicents: { type: integer, minimum: 0, maximum: 100000000 }
+        candidate_millicents: { type: integer, minimum: 0, maximum: 100000000 }
+        history_id: { type: string, format: uuid }
+    AITaskPlan:
+      description: 'Read-only rollout plan: arms, caps and expected cost.'
+      type: object
+      required: [status, eligible_tasks, capped, assignments_per_arm, completions_per_arm, quality_minimum, quality_minimum_one_more, minimum_enrollment_minutes, review_after_minutes, completion_lower_percent, quality_lower_percent, control_spend_millicents, candidate_spend_millicents]
+      properties:
+        status: { type: string, enum: [in_reach, short_sample, beyond_window, above_cap, impossible_threshold, completion_assumption] }
+        eligible_tasks: { type: integer }
+        capped: { type: boolean }
+        assignments_per_arm: { type: integer }
+        completions_per_arm: { type: integer }
+        quality_minimum: { type: [integer, 'null'] }
+        quality_minimum_one_more: { type: [integer, 'null'] }
+        quality_cost: { $ref: '#/components/schemas/AITaskQualityProjection' }
+        minimum_enrollment_minutes: { type: [integer, 'null'] }
+        review_after_minutes: { type: integer }
+        completion_lower_percent: { type: [number, 'null'] }
+        quality_lower_percent: { type: [number, 'null'] }
+        control_spend_millicents: { type: [integer, 'null'], format: int64 }
+        candidate_spend_millicents: { type: [integer, 'null'], format: int64 }
+        simulation:
+          type: object
+          required: [trials, clear, control_tasks, candidate_tasks]
+          properties:
+            trials: { type: integer }
+            clear: { type: integer }
+            quality_cost_clear: { type: integer }
+            control_tasks: { type: integer }
+            candidate_tasks: { type: integer }
+    AITaskRolloutConfig:
+      description: 'Arms, split and stop rules of a task rollout.'
+      allOf:
+        - $ref: '#/components/schemas/AITaskConfig'
+        - type: object
+          required: [deployment_id, prompt_id, prompt_version, enrollment_minutes, success_rule]
+          properties:
+            deployment_id: { type: string, format: uuid }
+            prompt_id: { type: string, format: uuid }
+            prompt_version: { type: integer, minimum: 1 }
+            enrollment_minutes: { type: integer, minimum: 1, maximum: 10080 }
+            max_pass_loss_pp: { type: number, minimum: 0, maximum: 100, description: Optional maximum drop in passes per 100 assigned tasks. Fixed at launch for observation only. }
+            success_rule: { type: string, pattern: '^[a-z][a-z0-9_-]{0,47}$' }
+            comparison_id: { type: string, format: uuid }
+            ci:
+              type: object
+              required: [run, suite, version, digest, passed]
+              properties:
+                run: { type: string, pattern: '^[0-9]{1,20}$' }
+                suite: { type: string }
+                version: { type: integer }
+                digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+                passed: { type: boolean, description: Operator attestation for this reviewed manifest. }
+    AITaskRollout:
+      description: 'A task rollout and its current state.'
+      type: object
+      required: [id, config, prompt, control_revision, candidate_revision, starts_at, closes_at, state, reason, revision, decided_at]
+      properties:
+        id: { type: string, format: uuid }
+        config: { $ref: '#/components/schemas/AITaskRolloutConfig' }
+        agent_run: { type: string }
+        prompt: { type: string }
+        control_revision: { type: string, format: date-time }
+        candidate_revision: { type: string, format: date-time }
+        starts_at: { type: string, format: date-time }
+        closes_at: { type: string, format: date-time }
+        state: { type: string, enum: [running, promoted, stopped] }
+        reason: { type: string }
+        revision: { type: integer, format: int64 }
+        decided_at: { type: [string, 'null'], format: date-time }
+    AITaskRolloutList:
+      description: 'Task rollouts of an app.'
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AITaskRollout' } }
+        planner_enabled: { type: boolean }
+        agent_checks_enabled: { type: boolean }
+        agent_trials_enabled: { type: boolean }
+        quality_cost_enabled: { type: boolean }
+        fallback_analysis_enabled: { type: boolean }
+    AITaskRolloutDecision:
+      description: 'Decision to promote, hold or stop a task rollout.'
+      type: object
+      required: [action, revision]
+      properties:
+        action: { type: string, enum: [stop, promote] }
+        revision: { type: integer, format: int64 }
+    AITaskFallbackGroup:
+      type: object
+      description: Exclusive task bucket. Passes require a completed task and positive app verdict. Recorded spend includes all positions and failed work.
+      required: [tasks, passed, unreported, recorded_millicents]
+      properties:
+        tasks: { type: integer }
+        passed: { type: integer }
+        unreported: { type: integer, description: Assigned tasks still lacking an outcome including overdue reports. }
+        recorded_millicents: { type: integer, format: int64 }
+    AITaskFallbackArm:
+      type: object
+      description: A later position establishes observed fallback use, including a cached response. Without that evidence a task with incomplete settlement is unverified.
+      required: [primary_only, with_fallback, unverified, incomplete_settlements, logical_calls, fallback_calls, backup_millicents, primary_retries, backup_retries, primary_cache_hits, backup_cache_hits]
+      properties:
+        primary_only: { $ref: '#/components/schemas/AITaskFallbackGroup' }
+        with_fallback: { $ref: '#/components/schemas/AITaskFallbackGroup' }
+        unverified: { $ref: '#/components/schemas/AITaskFallbackGroup' }
+        incomplete_settlements: { type: integer, description: Tasks with missing charges or incomplete settlement. }
+        logical_calls: { type: integer }
+        fallback_calls: { type: integer }
+        backup_millicents: { type: integer, format: int64, description: Recorded charges on positions after the primary only. }
+        primary_retries: { type: integer, format: int64 }
+        backup_retries: { type: integer, format: int64 }
+        primary_cache_hits: { type: integer, format: int64 }
+        backup_cache_hits: { type: integer, format: int64 }
+    AITaskFallbackReview:
+      type: object
+      description: Optional observational breakdown by assigned route. Never consulted for promotion.
+      required: [control, candidate]
+      properties:
+        control: { $ref: '#/components/schemas/AITaskFallbackArm' }
+        candidate: { $ref: '#/components/schemas/AITaskFallbackArm' }
+    AITaskRolloutReview:
+      description: 'A rollout''s measured results and recommendation.'
+      type: object
+      required: [rollout, report, eligible_tasks, matures_at, open_calls, control_fallback_percent, candidate_fallback_percent, targets]
+      properties:
+        rollout: { $ref: '#/components/schemas/AITaskRollout' }
+        quality_cost: { $ref: '#/components/schemas/AITaskQualityReview' }
+        fallback_analysis: { $ref: '#/components/schemas/AITaskFallbackReview' }
+        report: { $ref: '#/components/schemas/AITaskReport' }
+        matures_at: { type: string, format: date-time }
+        eligible_tasks: { type: integer }
+        open_calls: { type: integer }
+        control_fallback_percent: { type: number }
+        candidate_fallback_percent: { type: number }
+        targets:
+          type: array
+          items:
+            type: object
+            required: [arm, integration_id, model, position, calls, failures, ai_spend_millicents]
+            properties:
+              arm: { type: string }
+              integration_id: { type: string, format: uuid }
+              model: { type: string }
+              position: { type: integer }
+              calls: { type: integer }
+              failures: { type: integer }
+              ai_spend_millicents: { type: integer, format: int64 }
+    AITaskConfig:
+      description: 'Arms and measurement settings of a task study.'
+      type: object
+      required: [task_type, control_route, candidate_route, min_completion_percent, min_quality_percent, max_p95_ms, deadline_minutes]
+      properties:
+        task_type: { type: string, pattern: '^[a-z][a-z0-9_-]{0,47}$' }
+        control_route: { type: string, format: uuid }
+        candidate_route: { type: string, format: uuid }
+        min_completion_percent: { type: integer, minimum: 1, maximum: 100 }
+        min_quality_percent: { type: integer, minimum: 1, maximum: 100 }
+        max_p95_ms: { type: integer, minimum: 1, maximum: 604800000 }
+        deadline_minutes: { type: integer, minimum: 1, maximum: 10080 }
+    AITaskStudy:
+      description: 'A task study and its current state.'
+      allOf:
+        - $ref: '#/components/schemas/AITaskConfig'
+        - type: object
+          required: [id, created_at, routes_current]
+          properties:
+            id: { type: string, format: uuid }
+            created_at: { type: string, format: date-time }
+            routes_current: { type: boolean }
+    AITaskStudyList:
+      description: 'Task studies of an app.'
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AITaskStudy' } }
+    AITaskAssignment:
+      description: 'The arm a task was assigned to in a study.'
+      type: object
+      required: [task_id, trace_id, route_id, arm, started_at]
+      properties:
+        task_id: { type: string, format: uuid }
+        trace_id: { type: string }
+        route_id: { type: string, format: uuid }
+        arm: { type: string, enum: [control, candidate] }
+        started_at: { type: string, format: date-time }
+    AITaskOutcome:
+      description: 'Reported outcome of one task.'
+      type: object
+      additionalProperties: false
+      required: [event_id, status]
+      properties:
+        event_id: { type: string, format: uuid }
+        status: { type: string, enum: [completed, failed] }
+        quality_passed: { type: boolean, description: Required only for a completed task. }
+    AITaskMetrics:
+      description: 'Counts and cost measured for one study arm.'
+      type: object
+      required: [tasks, completed, failed, missing, pending, quality_passed, gateway_calls, provider_attempts, failed_calls, without_calls, uncertain_spend_tasks, off_route_tasks, ai_spend_millicents, ai_millicents_per_completion, completion_percent, outcome_coverage_percent, quality_percent, p50_completion_ms, p95_completion_ms]
+      properties:
+        tasks: { type: integer, format: int64 }
+        completed: { type: integer, format: int64 }
+        failed: { type: integer, format: int64 }
+        missing: { type: integer, format: int64 }
+        pending: { type: integer, format: int64 }
+        quality_passed: { type: integer, format: int64 }
+        gateway_calls: { type: integer, format: int64 }
+        provider_attempts: { type: integer, format: int64 }
+        failed_calls: { type: integer, format: int64 }
+        without_calls: { type: integer, format: int64 }
+        uncertain_spend_tasks: { type: integer, format: int64 }
+        off_route_tasks: { type: integer, format: int64 }
+        ai_spend_millicents: { type: integer, format: int64 }
+        ai_millicents_per_completion: { type: [integer, 'null'], format: int64 }
+        completion_percent: { type: number }
+        outcome_coverage_percent: { type: number }
+        quality_percent: { type: [number, 'null'] }
+        p50_completion_ms: { type: [integer, 'null'] }
+        p95_completion_ms: { type: [integer, 'null'] }
+    AITaskGroup:
+      description: 'Metrics for one group of tasks in a study.'
+      allOf:
+        - $ref: '#/components/schemas/AITaskMetrics'
+        - type: object
+          required: [arm, dimension, value]
+          properties:
+            arm: { type: string, enum: [control, candidate] }
+            dimension: { type: string, enum: [model, prompt_version, deployment] }
+            value: { type: string }
+    AITaskRecommendation:
+      description: 'Recommended next step for a study or rollout, with reasons.'
+      type: object
+      required: [action, reasons, estimated_savings_millicents_per_completion, lower_95_millicents, upper_95_millicents]
+      properties:
+        action: { type: string, enum: [keep_control, suggest_candidate] }
+        reasons: { type: array, items: { type: string } }
+        estimated_savings_millicents_per_completion: { type: [integer, 'null'], format: int64 }
+        lower_95_millicents: { type: [integer, 'null'], format: int64 }
+        upper_95_millicents: { type: [integer, 'null'], format: int64 }
+    AITaskReport:
+      description: 'A task study''s measured results and recommendation.'
+      type: object
+      required: [study, as_of, control, candidate, groups, recommendation]
+      properties:
+        study: { $ref: '#/components/schemas/AITaskStudy' }
+        as_of: { type: string, format: date-time }
+        control: { $ref: '#/components/schemas/AITaskMetrics' }
+        candidate: { $ref: '#/components/schemas/AITaskMetrics' }
+        groups: { type: array, items: { $ref: '#/components/schemas/AITaskGroup' } }
+        recommendation: { $ref: '#/components/schemas/AITaskRecommendation' }
     CreateOutboundAIAccessTokenRequest:
       type: object
       description: >-
@@ -118014,11 +119156,82 @@ components:
       properties:
         access_token: { $ref: '#/components/schemas/OutboundAIAccessToken' }
         token: { type: string, pattern: '^ggai_[A-Za-z0-9_-]{43}$' }
+    AIComparisonRequest:
+      type: object
+      description: Supply text fixtures or select logged calls by app and optional feature. Omit quote to preview.
+      required: [target, judge_integration_id, judge_model, budget_millicents, max_loss_rate]
+      properties:
+        target: { type: integer, minimum: 2, maximum: 5 }
+        model: { type: string, maxLength: 128 }
+        judge_integration_id: { type: string, format: uuid }
+        judge_model: { type: string, maxLength: 128 }
+        app_id: { type: string, format: uuid }
+        capture_model: { type: string, maxLength: 128, description: Exact model returned by the provider in the baseline log. }
+        feature: { type: string, maxLength: 128 }
+        capture_ids: { type: array, maxItems: 10, items: { type: string, format: uuid } }
+        fixtures: { type: array, maxItems: 10, items: { type: string, maxLength: 8192 } }
+        budget_millicents: { type: integer, format: int64, minimum: 1, maximum: 1000000 }
+        max_loss_rate: { type: integer, minimum: 0, maximum: 100 }
+        require_json: { type: boolean }
+        expected: { type: object, additionalProperties: true }
+        quote: { type: string }
+    AIComparisonTarget:
+      description: 'Provider and model one side of a comparison runs on.'
+      type: object
+      required: [integration_id, provider, model, estimate_millicents]
+      properties:
+        integration_id: { type: string, format: uuid }
+        provider: { type: string }
+        model: { type: string }
+        estimate_millicents: { type: integer, format: int64 }
+    AIComparisonAnswer:
+      description: 'One target''s answer to a comparison case.'
+      type: object
+      required: [cost_millicents, ttfb_ms, error]
+      properties:
+        text: { type: string }
+        cost_millicents: { type: integer, format: int64 }
+        ttfb_ms: { type: [integer, 'null'], format: int64 }
+        error: { type: boolean }
+        valid: { type: boolean }
+    AIComparisonPair:
+      description: 'Baseline and candidate answers to one case with the judge''s verdict.'
+      type: object
+      required: [id, baseline, candidate, verdict]
+      properties:
+        id: { type: string }
+        baseline: { $ref: '#/components/schemas/AIComparisonAnswer' }
+        candidate: { $ref: '#/components/schemas/AIComparisonAnswer' }
+        verdict: { type: string }
+    AIComparison:
+      description: 'A paired model comparison: plan, quote, progress and verdict.'
+      type: object
+      required: [state, target, baseline, candidate, judge, scored, losses, spent_millicents]
+      properties:
+        id: { type: string, format: uuid }
+        target: { type: integer }
+        state: { type: string, enum: [ready, pending, running, done, failed] }
+        baseline: { $ref: '#/components/schemas/AIComparisonTarget' }
+        candidate: { $ref: '#/components/schemas/AIComparisonTarget' }
+        judge: { $ref: '#/components/schemas/AIComparisonTarget' }
+        previews: { type: object, additionalProperties: { type: string } }
+        eligible: { type: array, items: { type: string, format: uuid } }
+        excluded: { type: object, additionalProperties: { type: integer } }
+        quote: { type: string }
+        verdict: { type: string, enum: [pass, fail, inconclusive] }
+        reason: { type: string }
+        scored: { type: integer }
+        losses: { type: integer }
+        spent_millicents: { type: integer, format: int64 }
+        pairs: { type: array, items: { $ref: '#/components/schemas/AIComparisonPair' } }
     OutboundAIRouteList:
       type: object
       description: The account's AI routes.
       required: [items]
       properties:
+        comparison_enabled: { type: boolean }
+        task_rollouts_enabled: { type: boolean }
+        task_outcomes_enabled: { type: boolean }
         items:
           type: array
           items: { $ref: '#/components/schemas/OutboundAIRoute' }
@@ -129432,6 +130645,7 @@ components:
         ai_customer_daily_token_limit: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000000000, description: "AI tokens each customer on the plan may use per UTC day in every AI integration of the account. Applies at once to customers on the plan; a customer's own limit on an integration wins. On update, null clears it and a missing key keeps it." }
         ai_customer_daily_cost_limit_millicents: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000000, description: "AI cost in USD millicents each customer on the plan may use per UTC day in every AI integration of the account. Same rules as ai_customer_daily_token_limit." }
         ai_markup_basis_points: { type: [integer, 'null'], format: int64, minimum: 0, maximum: 100000, description: "AI gateway markup the rate card an assignment creates bills (USD request plans only). On update, null clears it and a missing key keeps it." }
+        self_serve_rank: { type: [integer, 'null'], minimum: 1, maximum: 20, description: "Offers the plan to tenants, who may pick it themselves; a higher rank is a bigger plan. Unique per account. A plan with a monthly fee or minimum needs prorate_monthly_fees. On update, null clears it and a missing key keeps it." }
 
     PlatformTenantPlanResponse:
       description: "One tenant plan."
@@ -129458,6 +130672,7 @@ components:
         ai_customer_daily_token_limit: { type: integer, format: int64, description: "AI tokens per customer per UTC day in every AI integration; absent when unset." }
         ai_customer_daily_cost_limit_millicents: { type: integer, format: int64, description: "AI cost in USD millicents per customer per UTC day in every AI integration; absent when unset." }
         ai_markup_basis_points: { type: integer, format: int64, description: "AI markup an assignment copies into the rate card; absent when unset." }
+        self_serve_rank: { type: integer, minimum: 1, maximum: 20, description: "Rank among the plans tenants may pick themselves; absent when the plan is not offered." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -129488,7 +130703,77 @@ components:
         plan_name: { type: string }
         rate_card_id: { type: string, format: uuid }
         effective_from: { type: string, format: date-time }
+        source: { type: string, enum: [owner, self_serve, scheduled], description: "Who made it: the owner, the tenant itself, or a tenant's downgrade falling due." }
         created_at: { type: string, format: date-time }
+
+    PlatformTenantSelfPlan:
+      description: "A plan as its tenant sees it."
+      type: object
+      required: [id, name, currency, unit, price_millicents_per_unit, included_units_per_month, tier_mode]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        self_serve_rank: { type: integer, minimum: 1, maximum: 20, description: "Higher is bigger; absent on a plan the owner did not offer." }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        unit: { type: string }
+        price_millicents_per_unit: { type: integer, format: int64, minimum: 0 }
+        included_units_per_month: { type: integer, format: int64, minimum: 0 }
+        tiers:
+          type: array
+          items: { $ref: '#/components/schemas/APIConsumerRateCardTier' }
+        tier_mode: { type: string, enum: [graduated, volume] }
+        base_fee_millicents_per_month: { type: integer, format: int64, minimum: 0 }
+        minimum_millicents_per_month: { type: integer, format: int64, minimum: 0 }
+        prorate_monthly_fees: { type: boolean }
+        request_budget: { $ref: '#/components/schemas/PlatformTenantPlanBudget' }
+        ai_customer_daily_token_limit: { type: integer, format: int64 }
+        ai_customer_daily_cost_limit_millicents: { type: integer, format: int64 }
+
+    PlatformTenantSelfPlanChange:
+      description: "A tenant's plan change: an upgrade applies from the next minute, a downgrade from the next UTC month, and a cancel drops a pending downgrade."
+      type: object
+      required: [plan_id, plan_name, kind, effective_from]
+      properties:
+        plan_id: { type: string, format: uuid }
+        plan_name: { type: string }
+        kind: { type: string, enum: [upgrade, downgrade, cancel] }
+        effective_from: { type: string, format: date-time }
+
+    PlatformTenantSelfPlanResponse:
+      description: "The tenant's plan, any pending change and the plans it may pick."
+      type: object
+      required: [can_change, offered]
+      properties:
+        current: { $ref: '#/components/schemas/PlatformTenantSelfPlan' }
+        can_change: { type: boolean, description: "False while the tenant is on a plan the owner did not offer; only the owner moves it then." }
+        pending_change: { $ref: '#/components/schemas/PlatformTenantSelfPlanChange' }
+        offered:
+          type: array
+          description: "Plans the tenant may pick, smallest first; empty when it cannot change."
+          items: { $ref: '#/components/schemas/PlatformTenantSelfPlan' }
+
+    PlatformTenantSelfPlanChangeRequest:
+      description: "Moves the tenant to an offered plan; its current plan cancels a pending downgrade."
+      type: object
+      required: [plan_id]
+      properties:
+        plan_id: { type: string, format: uuid }
+
+    PlatformTenantUpgradePageChangeRequest:
+      description: "The hosted page's plan change."
+      type: object
+      required: [token, plan_id]
+      properties:
+        token: { type: string, description: "Token the plan page link carries." }
+        plan_id: { type: string, format: uuid }
+
+    PlatformTenantUpgradeLinkResponse:
+      description: "A tenant's hosted plan page link; url is empty when the tenant cannot change its plan."
+      type: object
+      required: [url]
+      properties:
+        url: { type: string }
+        expires_at: { type: string, format: date-time }
 
     PlatformTenantPlanAssignmentListResponse:
       description: "A tenant's plan assignments, newest first."
@@ -129571,7 +130856,7 @@ components:
           type: array
           minItems: 1
           uniqueItems: true
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
         expires_at: { type: string, format: date-time, description: Defaults to 90 days from creation; maximum 365 days. }
 
     PlatformTenantAccessTokenResponse:
@@ -129585,7 +130870,7 @@ components:
         prefix: { type: string, pattern: '^fp_tenant_[0-9a-f]{8}$' }
         scopes:
           type: array
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         last_used_at: { type: string, format: date-time }
@@ -129602,7 +130887,7 @@ components:
         prefix: { type: string, pattern: '^fp_tenant_[0-9a-f]{8}$' }
         scopes:
           type: array
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         last_used_at: { type: string, format: date-time }
@@ -136219,6 +137504,7 @@ components:
       type: object
       required: [id, app_id, image_digest, kind, status, created_at]
       properties:
+        task_rollouts_enabled: { type: boolean }
         event_loss_promotion:
           $ref: '#/components/schemas/EventLossPromotionReport'
           description: Retained-event comparison performed for this guarded traffic update.

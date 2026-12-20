@@ -1,4 +1,4 @@
--- filename: 20261219211613100_org_delete_guards_apps.sql
+-- filename: 20261220145527100_org_delete_guards_apps.sql
 -- migration-compat: expand
 -- Deleting an organization refuses while it has apps, like buckets, managed
 -- databases and queue bindings already refuse in triggers (org review

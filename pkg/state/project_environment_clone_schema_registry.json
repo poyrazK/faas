@@ -12325,6 +12325,19 @@
     "kind": "operational"
   },
   {
+    "table": "managed_postgres_history_limit_notices",
+    "columns": [
+      "included_byte_seconds",
+      "limit_byte_seconds",
+      "mail_intent_id",
+      "period_start",
+      "reached_at",
+      "subject_id",
+      "used_byte_seconds"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "managed_postgres_live_keys",
     "columns": [
       "account_id",
@@ -16434,6 +16447,187 @@
     "kind": "account_identity"
   },
   {
+    "table": "outbound_ai_agent_trials",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "id",
+      "plan",
+      "report",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_comparisons",
+    "columns": [
+      "account_id",
+      "created_at",
+      "id",
+      "request",
+      "result",
+      "route_id",
+      "state",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_dev_calls",
+    "columns": [
+      "cached",
+      "cost_millicents",
+      "created_at",
+      "id",
+      "model",
+      "reserved_millicents",
+      "status",
+      "token_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_dev_suites",
+    "columns": [
+      "account_id",
+      "app_id",
+      "approved_at",
+      "digest",
+      "name",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_dev_tokens",
+    "columns": [
+      "account_id",
+      "app_id",
+      "budget_millicents",
+      "created_at",
+      "environment",
+      "expires_at",
+      "id",
+      "integration_id",
+      "models",
+      "name",
+      "pilot",
+      "preview_revision",
+      "revoked_at",
+      "token_hash"
+    ],
+    "kind": "account_identity"
+  },
+  {
+    "table": "outbound_ai_rollout_calls",
+    "columns": [
+      "finished_at",
+      "id",
+      "rollout_id",
+      "started_at",
+      "status",
+      "task_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_rollout_charges",
+    "columns": [
+      "attempts",
+      "call_id",
+      "cost_millicents",
+      "failed",
+      "integration_id",
+      "lease_id",
+      "model",
+      "target_position",
+      "uncertain"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_rollout_tasks",
+    "columns": [
+      "arm",
+      "completed",
+      "event_id",
+      "quality_passed",
+      "reported_at",
+      "rollout_id",
+      "started_at",
+      "task_id",
+      "trace_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_rollouts",
+    "columns": [
+      "account_id",
+      "app_id",
+      "candidate_revision",
+      "closes_at",
+      "config",
+      "control_revision",
+      "decided_at",
+      "enrolled",
+      "id",
+      "prompt_name",
+      "reason",
+      "revision",
+      "starts_at",
+      "state"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_task_studies",
+    "columns": [
+      "account_id",
+      "app_id",
+      "candidate_revision",
+      "candidate_route",
+      "control_revision",
+      "control_route",
+      "created_at",
+      "deadline_minutes",
+      "id",
+      "max_p95_ms",
+      "min_completion_percent",
+      "min_quality_percent",
+      "task_type"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "outbound_ai_tasks",
+    "columns": [
+      "app_id",
+      "attempts",
+      "calls",
+      "candidate",
+      "completed",
+      "cost_millicents",
+      "deployment_id",
+      "event_id",
+      "failed_calls",
+      "first_call_at",
+      "model",
+      "off_route",
+      "prompt_id",
+      "prompt_version",
+      "quality_passed",
+      "reported_at",
+      "started_at",
+      "study_id",
+      "task_id",
+      "trace_id",
+      "uncertain"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "outbound_ai_batches",
     "columns": [
       "account_id",
@@ -16769,7 +16963,9 @@
     "table": "outbound_ai_route_canaries",
     "columns": [
       "decided_at",
+      "max_cost_increase_percent",
       "max_error_rate_increase",
+      "max_flagged_rate_increase",
       "max_latency_increase_percent",
       "min_calls",
       "percent",
@@ -16788,6 +16984,7 @@
       "calls",
       "cost_millicents",
       "errors",
+      "flagged_calls",
       "minute",
       "position",
       "route_id",
@@ -16876,7 +17073,9 @@
     "table": "outbound_ai_prompt_canaries",
     "columns": [
       "decided_at",
+      "max_cost_increase_percent",
       "max_error_rate_increase",
+      "max_flagged_rate_increase",
       "max_latency_increase_percent",
       "min_calls",
       "percent",
@@ -16895,6 +17094,7 @@
       "calls",
       "cost_millicents",
       "errors",
+      "flagged_calls",
       "minute",
       "prompt_id",
       "ttfb_calls",
@@ -17612,7 +17812,30 @@
       "id",
       "plan_id",
       "rate_card_id",
+      "source",
       "tenant_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "platform_tenant_plan_changes",
+    "columns": [
+      "account_id",
+      "claimed_at",
+      "created_at",
+      "effective_at",
+      "id",
+      "kind",
+      "plan_id",
+      "resolved_at",
+      "status",
+      "tenant_id",
+      "via"
     ],
     "kind": "configuration",
     "capabilities": [],
@@ -17640,6 +17863,7 @@
       "price_millicents_per_unit",
       "prorate_monthly_fees",
       "route_weights",
+      "self_serve_rank",
       "tier_mode",
       "tiers",
       "unit",

@@ -27,7 +27,12 @@ func TestOutboundAIAccessTokensAndEvaluationsRoutes(t *testing.T) {
 		t.Fatalf("bind = %d %s", bound.Code, bound.Body.String())
 	}
 	tokens := "/v1/apps/" + app.Slug + "/ai-access-tokens"
-	created := e.Do(t, http.MethodPost, tokens, api.CreateOutboundAIAccessTokenRequest{Name: "ci", IntegrationIDs: []string{first}}, nil)
+	request := api.CreateOutboundAIAccessTokenRequest{Name: "ci", IntegrationIDs: []string{first}}
+	// The base gateway alone cannot mint an external bearer on an installation
+	// without a listener. Enable the test server's host for the success path.
+	apidserver.AssertProblem(t, e.Do(t, http.MethodPost, tokens, request, nil), http.StatusForbidden, "outbound_ai_gateway_unavailable")
+	(*e.S()).WithAIAccessTokenHostEnabled(true)
+	created := e.Do(t, http.MethodPost, tokens, request, nil)
 	var token api.CreatedOutboundAIAccessToken
 	if created.Code != http.StatusCreated || json.Unmarshal(created.Body.Bytes(), &token) != nil || len(token.Token) != 48 {
 		t.Fatalf("create token = %d %s", created.Code, created.Body.String())

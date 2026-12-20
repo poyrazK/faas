@@ -72,6 +72,21 @@ hidden; `ai` part and AI cost in the estimate) and
 plus 20%, half up). Not covered: SDK header forwarding from a signed-in
 request, `gregale.ai` limit events, held-limit refusals and invoices.
 
+AI model comparisons (ADR 20261217151500, dark behind
+`ai_gateway_model_comparisons`) have `TestAIModelComparisons` (full tier; the
+run's shared probe as both targets and the judge, answering every judged pair
+a tie): `comparisons_enabled` (the route list's `comparison_enabled`),
+`create_integrations` (API: two OpenAI integrations on the probe, throwaway
+keys), `price_targets` (`ai prices set`), `create_route` (`ai routes create
+--format openai`, two targets), `preview_quote` (an estimate, nothing
+queued), `changed_quote_refused` (409 for a quote of another request),
+`approve_comparison` (202, pending), `comparison_passes` (worker verdict: two
+cases scored, no losses, spend reported), `canary_from_comparison` (a 5%
+canary from the passing comparison), `comparison_used_once` (409 while that
+canary runs) and `stop_canary`. Not covered: captures from an app, JSON
+assertions, failing verdicts, cost and flagged-rate canary rollback, task
+studies, task rollouts and development credentials.
+
 Gregale Flags (inventory row 154, internal behind `customer_flags`) has
 `TestFeatureFlagsJourney`: a project app evaluating flags with the Node
 runtime SDK, a customer rule served to one verified customer (API key),
