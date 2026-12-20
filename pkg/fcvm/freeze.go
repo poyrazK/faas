@@ -181,13 +181,18 @@ func (m *Manager) Freeze(ctx context.Context, instance string, opts FreezeOption
 	var dropped time.Duration
 	if opts.DropCaches {
 		dropped = m.dropCachesBeforeFreeze(operationCtx, inst)
+		// A call that arrived during the drop does not also wait out the
+		// squeeze.
+		if m.forwardsInFlight(instance) {
+			return FreezeReport{DropCaches: dropped}, fmt.Errorf("freeze %s: %w", instance, ErrInstanceBusy)
+		}
 	}
 	if opts.Squeeze {
 		squeeze = m.squeezeBeforeFreeze(operationCtx, inst)
 	}
-	// The drop and the squeeze take up to seconds; a forward that arrived
-	// meanwhile keeps the guest running.
-	if (opts.DropCaches || opts.Squeeze) && m.forwardsInFlight(instance) {
+	// The squeeze takes seconds; a forward that arrived meanwhile keeps the
+	// guest running.
+	if opts.Squeeze && m.forwardsInFlight(instance) {
 		return FreezeReport{Squeeze: squeeze, DropCaches: dropped}, fmt.Errorf("freeze %s: %w", instance, ErrInstanceBusy)
 	}
 	// Last before the pause: a bridge with work keeps the guest running, and
@@ -245,14 +250,36 @@ func (m *Manager) CompressFrozen(ctx context.Context, instance string) (FreezeRe
 		return FreezeReport{}, false, fmt.Errorf("compress %s: %w", instance, err)
 	}
 	defer m.finishInstanceFlight(instance, flight)
-	if !m.isFrozen(inst) {
+	// The pass holds the instance for up to FreezeReclaimBudget. Publish the
+	// freeze gate for it, so a call that arrives meanwhile waits in
+	// AwaitFrozen and then thaws, instead of finding the instance busy.
+	gate, frozen := m.announceCompress(inst)
+	if !frozen {
 		return FreezeReport{}, false, nil
+	}
+	if gate != nil {
+		defer m.settleFreeze(inst, gate)
 	}
 	rep, err := m.compressFrozen(f, inst)
 	if err != nil {
 		return rep, true, fmt.Errorf("compress %s: %w", instance, err)
 	}
 	return rep, true, nil
+}
+
+// announceCompress reports whether inst is frozen and, when it is and no
+// other gate is up, publishes the gate AwaitFrozen waits on.
+func (m *Manager) announceCompress(inst *Instance) (gate chan struct{}, frozen bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !inst.Frozen {
+		return nil, false
+	}
+	if inst.freezing == nil {
+		gate = make(chan struct{})
+		inst.freezing = gate
+	}
+	return gate, true
 }
 
 // SqueezeRunning squeezes a running instance's balloon (ADR-20261205174347

@@ -225,3 +225,31 @@ func TestCompressFrozenLeavesARunningInstanceAlone(t *testing.T) {
 		t.Fatalf("CompressFrozen without memory-only swap = %v, want ErrCompressUnavailable", err)
 	}
 }
+
+// adr: 20261205174347 amendment 3 — a call that reaches a frozen session
+// while its deferred compression runs waits for the pass and then thaws; it
+// must not find the instance busy.
+func TestCompressFrozenHoldsTheFreezeGate(t *testing.T) {
+	m, v := newSwappingManager(t, true)
+	if _, err := m.Freeze(t.Context(), "f", FreezeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	gated := false
+	v.duringReclaim = func() {
+		m.mu.Lock()
+		gated = m.live["f"].freezing != nil
+		m.mu.Unlock()
+	}
+	if _, frozen, err := m.CompressFrozen(t.Context(), "f"); err != nil || !frozen {
+		t.Fatalf("CompressFrozen = frozen %v, %v", frozen, err)
+	}
+	if !gated {
+		t.Fatal("no freeze gate was up during the compression pass")
+	}
+	if frozen, err := m.AwaitFrozen(t.Context(), "f"); err != nil || !frozen {
+		t.Fatalf("AwaitFrozen after the pass = %v, %v, want frozen with no gate left", frozen, err)
+	}
+	if err := m.ThawWith(t.Context(), "f", ThawOptions{}); err != nil {
+		t.Fatalf("thaw after the pass: %v", err)
+	}
+}

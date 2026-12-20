@@ -340,6 +340,8 @@ Reclaiming anon pages only (`swappiness=200`), to keep the drive's host page cac
 - Anon-only reclaim: measured above, no gain.
 - Compressing in the background right after every freeze: the same CPU, spent on a node with nothing to gain from it.
 
+**Known gap (amendment 3), to close before the watermark is set above 0.** The compression still owed to a session frozen below the watermark is kept in memory by that session's `RunSandbox` stream. If the stream ends or vmmd restarts before the node rises above the watermark, the session stays uncompressed, and charged at its working size, until its next freeze. The fix is a pass over frozen sessions owned by the manager instead of by each stream.
+
 ## Amendment 4 (2026-12-20): the charge counts swap cache the compressed pool refused
 
 **Context.** The tenant slice's swap is memory only (`memory.zswap.writeback=0`). A page zswap cannot shrink (a downloaded archive, an image, random bytes in the guest's page cache) is refused by the pool, and with no device to write it to it stays in memory as swap cache: unmapped, so `memory.stat`'s `anon` does not count it, and not in `zswap` either. §4's charge, anon + shmem + file_mapped + zswap, therefore read a frozen session as lighter than it was, and measured admission (ADR-909) admitted against the lower figure.

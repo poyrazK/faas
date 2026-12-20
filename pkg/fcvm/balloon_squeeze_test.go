@@ -306,6 +306,37 @@ func TestFreezeDropsCachesBeforeTheSqueeze(t *testing.T) {
 	}
 }
 
+// TestFreezeRefusesForwardThatArrivesDuringTheDrop pins that a call arriving
+// during the cache drop ends the freeze before the squeeze starts.
+func TestFreezeRefusesForwardThatArrivesDuringTheDrop(t *testing.T) {
+	act := newFakeQuietActivity()
+	v := &arrivingDropVMM{droppingVMM: &droppingVMM{squeezingVMM: &squeezingVMM{freezingVMM: &freezingVMM{fakeVMM: &fakeVMM{}}}}}
+	v.arrive = func() { act.set("f", 1, time.Now()) }
+	m := newTestManager(&fakeRunner{}, v).WithFreeze(FreezeConfig{Activity: act})
+	if _, err := m.Wake(t.Context(), admissionWake("f")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.Destroy(context.Background(), "f") })
+	if _, err := m.Freeze(t.Context(), "f", FreezeOptions{DropCaches: true, Squeeze: true, Reclaim: true}); !errors.Is(err, ErrInstanceBusy) {
+		t.Fatalf("Freeze = %v, want ErrInstanceBusy", err)
+	}
+	if got := v.callList(); !slices.Equal(got, []string{"drop:f"}) {
+		t.Fatalf("VMM calls = %v, want only the drop", got)
+	}
+}
+
+// arrivingDropVMM is a droppingVMM during whose drop a call arrives.
+type arrivingDropVMM struct {
+	*droppingVMM
+	arrive func()
+}
+
+func (v *arrivingDropVMM) DropGuestCaches(ctx context.Context, l Lease) error {
+	err := v.droppingVMM.DropGuestCaches(ctx, l)
+	v.arrive()
+	return err
+}
+
 // TestDropGuestCachesOnlySandboxSessions pins that an app VM's guest is
 // never asked: it has no sandbox port.
 func TestDropGuestCachesOnlySandboxSessions(t *testing.T) {

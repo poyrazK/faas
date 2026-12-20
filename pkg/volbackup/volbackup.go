@@ -103,6 +103,7 @@ func Backup(ctx context.Context, store storage.StorageBackend, accountID, sandbo
 	defer func() { _ = enc.Close() }()
 	var st Stats
 	var mu sync.Mutex
+	inFlight := map[string]struct{}{}
 	// Each chunk the backup reads costs the store an existence check and,
 	// for a new chunk, a put. One after another, those round trips were the
 	// whole of a small backup's time, so backupWorkers chunks go at once.
@@ -143,6 +144,17 @@ func Backup(ctx context.Context, store storage.StorageBackend, accountID, sandbo
 			sum := sha256.Sum256(chunk)
 			hash := hex.EncodeToString(sum[:])
 			m.Chunks[i] = hash
+			// Two chunks with the same content are one object. Only the
+			// first worker to claim the hash checks and uploads it: the
+			// granted store's Put is create-only and fails the second
+			// writer of a key. If that upload fails, so does the backup.
+			mu.Lock()
+			_, claimed := inFlight[hash]
+			inFlight[hash] = struct{}{}
+			mu.Unlock()
+			if claimed {
+				return nil
+			}
 			key := ChunkKey(accountID, hash)
 			if exists, supported, err := storage.Exists(gctx, store, key); err == nil && supported && exists {
 				return nil

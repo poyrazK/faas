@@ -15,9 +15,9 @@ func TestRescanRetryDelay(t *testing.T) {
 		{securityScanFreeRetries, 0},
 		{securityScanFreeRetries + 1, 20 * time.Minute},
 		{securityScanFreeRetries + 2, 40 * time.Minute},
-		{securityScanFreeRetries + 4, 160 * time.Minute},
-		{securityScanFreeRetries + 6, every},
-		{1000, every},
+		{securityScanFreeRetries + 3, time.Hour},
+		{securityScanFreeRetries + 4, time.Hour},
+		{1000, time.Hour},
 	} {
 		if got := rescanRetryDelay(tc.failures, every); got != tc.want {
 			t.Errorf("rescanRetryDelay(%d) = %s, want %s", tc.failures, got, tc.want)
@@ -40,8 +40,8 @@ func TestRescanBackoff(t *testing.T) {
 		}
 		now = now.Add(sweep)
 	}
-	if scans < securityScanFreeRetries || scans > 16 {
-		t.Fatalf("a failing deployment was scanned %d times in a day, want %d..16", scans, securityScanFreeRetries)
+	if scans < securityScanFreeRetries || scans > 32 {
+		t.Fatalf("a failing deployment was scanned %d times in a day, want %d..32", scans, securityScanFreeRetries)
 	}
 	if b.waiting("other", now) {
 		t.Fatal("a deployment with no failures waits")

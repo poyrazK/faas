@@ -14,7 +14,9 @@ const securityScanFreeRetries = 6
 // rescanBackoff spaces out the retries of live rescans that keep failing to
 // run. A deployment Grype cannot scan stayed due and ran a full scan on every
 // sweep, 144 a day for each one; after the free retries the gap doubles from
-// the sweep cadence up to the scan interval. It is kept in memory: a restart
+// the sweep cadence up to securityScanMaxRetrySweeps of it (an hour, about 24
+// scans a day),
+// so a deployment is rescanned within the hour once Grype works again. It is kept in memory: a restart
 // retries everything once, which is what a new binary should do.
 type rescanBackoff struct {
 	mu      sync.Mutex
@@ -26,17 +28,22 @@ type rescanFailures struct {
 	next  time.Time
 }
 
+// securityScanMaxRetrySweeps caps a backed-off retry, in sweeps.
+const securityScanMaxRetrySweeps = 6
+
 // rescanRetryDelay is how long a deployment waits after its failures-th
 // consecutive rescan that could not run.
 func rescanRetryDelay(failures int, every time.Duration) time.Duration {
 	if failures <= securityScanFreeRetries {
 		return 0
 	}
-	delay := securityScanCheckEvery(every)
-	for i := securityScanFreeRetries; i < failures && delay < every; i++ {
+	sweep := securityScanCheckEvery(every)
+	longest := min(securityScanMaxRetrySweeps*sweep, every)
+	delay := sweep
+	for i := securityScanFreeRetries; i < failures && delay < longest; i++ {
 		delay *= 2
 	}
-	return min(delay, every)
+	return min(delay, longest)
 }
 
 // waiting reports whether the deployment's next retry is still ahead of now.
