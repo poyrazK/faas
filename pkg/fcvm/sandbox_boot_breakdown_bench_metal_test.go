@@ -44,29 +44,21 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 
 	const probe = `cut -d' ' -f1 /proc/uptime`
 	// Each round boots once per variant, in alternating order, so the host's
-	// load of the moment falls on all of them. A variant is extra kernel
-	// arguments (FAAS_TEST_SANDBOX_BENCH_ARGS, default "max_loop=0"), a
-	// shorter wait for the listener (each dial's ack timeout and the pause
-	// between dials), or both.
+	// load of the moment falls on both: the production kernel arguments, and
+	// those plus FAAS_TEST_SANDBOX_BENCH_ARGS (default "max_loop=0").
+	//
+	// Measured 2026-12-20 on the test host, 30 boots each: max_loop=0 took
+	// 8 ms off the kernel's own boot (146 against 154 ms to guest-init) but
+	// the session was ready no sooner (279 against 284 ms, spread 258-401),
+	// and waiting for the listener with a 25 ms dial and a 5 ms pause instead
+	// of 200 ms and 20 ms changed nothing either (566 against 575 ms). Neither
+	// was adopted.
 	extra := "max_loop=0"
 	if v := os.Getenv("FAAS_TEST_SANDBOX_BENCH_ARGS"); v != "" {
 		extra = v
 	}
-	type variant struct {
-		name        string
-		args        string
-		dialTimeout time.Duration
-		step        time.Duration
-	}
-	baseTimeout, baseStep := sandboxListenDialTimeout, sandboxListenStep
-	defer func() { sandboxListenDialTimeout, sandboxListenStep = baseTimeout, baseStep }()
-	const fastTimeout, fastStep = 25 * time.Millisecond, 5 * time.Millisecond
-	variants := []variant{
-		{"baseline", "", baseTimeout, baseStep},
-		{extra, extra, baseTimeout, baseStep},
-		{"listen 25ms/5ms", "", fastTimeout, fastStep},
-		{extra + " + listen", extra, fastTimeout, fastStep},
-	}
+	type variant struct{ name, args string }
+	variants := []variant{{"baseline", ""}, {extra, extra}}
 	wakeMS := map[string][]int64{}
 	guestUpMS := map[string][]int64{}
 	initMS := map[string][]int64{}
@@ -98,7 +90,6 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 	for i := range n {
 		for j := range variants {
 			v := variants[(i+j)%len(variants)]
-			sandboxListenDialTimeout, sandboxListenStep = v.dialTimeout, v.step
 			id := fmt.Sprintf("sandbox-boot-%d-%d", i, (i+j)%len(variants))
 			woke, guestUp, req := boot(id, v.args)
 			wakeMS[v.name] = append(wakeMS[v.name], woke.Milliseconds())
@@ -122,7 +113,6 @@ func TestMetalSandboxBootBreakdownBench(t *testing.T) {
 			}
 		}
 	}
-	sandboxListenDialTimeout, sandboxListenStep = baseTimeout, baseStep
 	// One more boot with the kernel timing its own initcalls: the ones that
 	// took 1 ms or more, slowest first, and their sum.
 	_, _, req := boot("sandbox-boot-initcalls", "initcall_debug log_buf_len=4M")

@@ -645,27 +645,17 @@ func awaitSandboxListener(ctx context.Context, dialer SandboxDialer, instance st
 	waitCtx, cancel := context.WithTimeout(ctx, window)
 	defer cancel()
 	for {
-		dialCtx, cancelDial := context.WithTimeout(waitCtx, sandboxListenDialTimeout)
-		conn, err := dialer.DialSandbox(dialCtx, instance)
-		cancelDial()
+		conn, err := dialer.DialSandbox(waitCtx, instance)
 		if err == nil {
 			return conn.Close()
 		}
 		select {
 		case <-waitCtx.Done():
 			return fmt.Errorf("fcvm: sandbox %s never listened: %w", instance, err)
-		case <-time.After(sandboxListenStep):
+		case <-time.After(executionDialStep):
 		}
 	}
 }
-
-// sandboxListenDialTimeout bounds one dial of awaitSandboxListener and
-// sandboxListenStep is the pause between two. Variables so the boot bench
-// can compare values.
-var (
-	sandboxListenDialTimeout = appTaskDialTimeout
-	sandboxListenStep        = executionDialStep
-)
 
 // networkless reports whether a wake boots without a tenant network: every
 // execution-only VM except a sandbox session in registries or web mode.
