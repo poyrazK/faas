@@ -229,6 +229,12 @@ The grant is applied by `initializeCredentialSchema`, which runs on every
 credential issue or rotation and every custom-role apply, so existing Neon
 databases pick it up the next time any of those runs.
 
+The SQL credential probe (`credentialprobe`, run by secretd before a database
+switch and by the credential observer) checks a migration login's `TEMPORARY`
+on the login itself, not on the schema owner its sessions become. Until
+2026-12-20 it checked the owner, so no Neon migration credential could pass
+and every switch of an app with a migration binding stayed in `verifying`.
+
 ## Amendment 2 (2026-11-19): default custom roles
 
 With the migrations applied (release command, amendment 1), Windmill served
