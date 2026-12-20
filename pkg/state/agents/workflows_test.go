@@ -19,7 +19,7 @@ func TestWorkflowRunEndsAreListedUntilDelivered(t *testing.T) {
 	pool, s := agentdFixture(t)
 	ctx := context.Background()
 	workflowRun := uuid.NewString()
-	if _, err := pool.Exec(ctx, `INSERT INTO workflow_runs VALUES ($1, 'awaiting_event')`, workflowRun); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO workflow_runs (id, status) VALUES ($1, 'awaiting_event')`, workflowRun); err != nil {
 		t.Fatal(err)
 	}
 	event := api.WorkflowAgentEventName(workflowRun, "review", 1)
@@ -58,7 +58,7 @@ func TestWorkflowRunEndsAreListedUntilDelivered(t *testing.T) {
 	}
 	// A workflow run that ended meanwhile is not woken.
 	other := uuid.NewString()
-	if _, err := pool.Exec(ctx, `INSERT INTO workflow_runs VALUES ($1, 'failed')`, other); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO workflow_runs (id, status) VALUES ($1, 'failed')`, other); err != nil {
 		t.Fatal(err)
 	}
 	cancelled := admit(t, s, agents.Admission{Trigger: "workflow", DedupeKey: "workflow:" + other + ":1",

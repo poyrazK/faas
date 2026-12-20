@@ -20702,6 +20702,12 @@ type SandboxBrowserRecordingSegment struct {
 	CreatedAt     pgtype.Timestamptz
 }
 
+type SandboxCachePolicy struct {
+	AccountID   pgtype.UUID
+	Policy      []byte
+	NextCheckAt pgtype.Timestamptz
+}
+
 // ADR-20261209094558 §1: a running session captured (memory and disk) for many sessions to start from, until deleted.
 type SandboxCheckpoint struct {
 	ID              pgtype.UUID
@@ -20798,6 +20804,12 @@ type SandboxDesktopRunStep struct {
 	ActedAt      pgtype.Timestamptz
 }
 
+type SandboxDispatchTurn struct {
+	AccountID pgtype.UUID
+	StageAt   pgtype.Timestamptz
+	SessionAt pgtype.Timestamptz
+}
+
 // ADR-20261117091026 account default web-mode domain policy, written by apid.
 type SandboxEgressPolicy struct {
 	AccountID  pgtype.UUID
@@ -20863,12 +20875,64 @@ type SandboxJob struct {
 	ExpiresAt       pgtype.Timestamptz
 }
 
+type SandboxJobCacheEntry struct {
+	AccountID    pgtype.UUID
+	CacheKey     string
+	SnapshotID   pgtype.UUID
+	LastUsedAt   pgtype.Timestamptz
+	RestoreUntil pgtype.Timestamptz
+}
+
+type SandboxJobDefinition struct {
+	AccountID         pgtype.UUID
+	Name              string
+	Revision          int32
+	Spec              []byte
+	CreatedAt         pgtype.Timestamptz
+	ProtectionVersion pgtype.UUID
+}
+
+type SandboxJobDefinitionDraft struct {
+	AccountID pgtype.UUID
+	Name      string
+	Revision  int32
+	Spec      []byte
+	CreatedAt pgtype.Timestamptz
+}
+
+type SandboxJobDefinitionProtection struct {
+	AccountID pgtype.UUID
+	Name      string
+	Version   pgtype.UUID
+	Policy    []byte
+}
+
+type SandboxJobDefinitionPublication struct {
+	AccountID   pgtype.UUID
+	Name        string
+	Revision    int32
+	Method      string
+	PublishedAt pgtype.Timestamptz
+	PublishedBy string
+	Protection  []byte
+	Gate        []byte
+}
+
 type SandboxJobSecret struct {
 	ID            pgtype.UUID
 	EnvironmentID pgtype.UUID
 	Key           string
 	Ciphertext    []byte
 	Version       int64
+}
+
+type SandboxJobWaiter struct {
+	JobID     pgtype.UUID
+	SandboxID pgtype.UUID
+	AccountID pgtype.UUID
+	GroupName string
+	Ticket    int64
+	Deadline  pgtype.Timestamptz
 }
 
 // ADR-20261209094558 §2: an account's sandbox volume apart from any session; one writer, many read-only versions.
@@ -20903,6 +20967,80 @@ type SandboxNamedVolumeVersion struct {
 	CreatedAt     pgtype.Timestamptz
 	StoredAt      pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+}
+
+type SandboxPipelineAppPolicy struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	Policy    []byte
+}
+
+type SandboxPipelineAttempt struct {
+	RunID        pgtype.UUID
+	Generation   int32
+	StepName     string
+	JobID        pgtype.UUID
+	Usage        []byte
+	AdmittedOn   pgtype.Date
+	ReservedMbMs pgtype.Int8
+}
+
+type SandboxPipelineDailyUsage struct {
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	UsageDay     pgtype.Date
+	WorkflowName string
+	Runs         int64
+	ReservedMbMs int64
+	UsedMbMs     int64
+}
+
+type SandboxPipelineDispatch struct {
+	RunID            pgtype.UUID
+	BranchKey        string
+	EventOrder       int64
+	CancelInProgress bool
+	ReadyAt          pgtype.Timestamptz
+	SupersededBy     pgtype.UUID
+}
+
+type SandboxPipelinePlan struct {
+	RunID          pgtype.UUID
+	AccountID      pgtype.UUID
+	AppID          pgtype.UUID
+	WorkflowName   string
+	Plan           []byte
+	CreatedAt      pgtype.Timestamptz
+	LastAdmittedOn pgtype.Date
+}
+
+type SandboxPipelineRetry struct {
+	EventName  string
+	Attempt    int32
+	RunID      pgtype.UUID
+	Generation int32
+	StepName   string
+	JobID      pgtype.UUID
+	Reason     string
+	RetryAt    pgtype.Timestamptz
+	Usage      []byte
+}
+
+type SandboxPipelineReuse struct {
+	EventName   string
+	ReceiptID   pgtype.UUID
+	RunID       pgtype.UUID
+	AccountID   pgtype.UUID
+	AppID       pgtype.UUID
+	StepName    string
+	Generation  int32
+	JobID       pgtype.UUID
+	Mode        string
+	Fingerprint string
+	TtlSeconds  int32
+	Decision    []byte
+	Delivered   bool
+	CreatedAt   pgtype.Timestamptz
 }
 
 // ADR-20261027090013 §11 exposed sandbox ports; apid inserts and deletes rows; gatewayd-internal caches them to route preview hosts.
@@ -21223,6 +21361,22 @@ type SandboxVolumeBackup struct {
 	UploadedBytes int64
 	CreatedAt     pgtype.Timestamptz
 	DeletedAt     pgtype.Timestamptz
+}
+
+type SandboxWorkflowStage struct {
+	EventName        string
+	RunID            pgtype.UUID
+	AccountID        pgtype.UUID
+	AppID            pgtype.UUID
+	StepName         string
+	Generation       int32
+	Definition       string
+	Revision         int32
+	PreviousJobID    pgtype.UUID
+	NextAt           pgtype.Timestamptz
+	CapacitySince    pgtype.Timestamptz
+	CapacityRechecks int32
+	CapacityReason   pgtype.Text
 }
 
 // ADR-20261027090013 step 7 persisted sandbox workspaces; agentd inserts, completes and deletes rows; apid reads them and sets delete_requested_at.

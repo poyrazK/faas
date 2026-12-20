@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from ..models.first_git_workload_candidate import FirstGitWorkloadCandidate
     from ..models.log_excerpt import LogExcerpt
     from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+    from ..models.problem_sandbox_job_definition_gate import ProblemSandboxJobDefinitionGate
     from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
     from ..models.release_approval_status import ReleaseApprovalStatus
     from ..models.release_freeze import ReleaseFreeze
@@ -65,6 +66,8 @@ class Problem:
     """Stable machine-readable error code. See StatusForCode."""
     configuration_preflight: SourceConfigurationPreflight | Unset = UNSET
     """Metadata-only configuration checks for the exact production source and app."""
+    sandbox_job_definition_gate: ProblemSandboxJobDefinitionGate | Unset = UNSET
+    """Evidence for a sandbox_job_promotion_blocked conflict. The active revision remains unchanged."""
     promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset = UNSET
     """PostgreSQL schema verdict and observation time for one promotion check."""
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
@@ -238,6 +241,10 @@ class Problem:
         configuration_preflight: dict[str, Any] | Unset = UNSET
         if not isinstance(self.configuration_preflight, Unset):
             configuration_preflight = self.configuration_preflight.to_dict()
+
+        sandbox_job_definition_gate: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.sandbox_job_definition_gate, Unset):
+            sandbox_job_definition_gate = self.sandbox_job_definition_gate.to_dict()
 
         promotion_schema_check: dict[str, Any] | Unset = UNSET
         if not isinstance(self.promotion_schema_check, Unset):
@@ -426,6 +433,8 @@ class Problem:
         )
         if configuration_preflight is not UNSET:
             field_dict["configuration_preflight"] = configuration_preflight
+        if sandbox_job_definition_gate is not UNSET:
+            field_dict["sandbox_job_definition_gate"] = sandbox_job_definition_gate
         if promotion_schema_check is not UNSET:
             field_dict["promotion_schema_check"] = promotion_schema_check
         if event_loss_promotion is not UNSET:
@@ -541,6 +550,7 @@ class Problem:
         from ..models.first_git_workload_candidate import FirstGitWorkloadCandidate
         from ..models.log_excerpt import LogExcerpt
         from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+        from ..models.problem_sandbox_job_definition_gate import ProblemSandboxJobDefinitionGate
         from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
         from ..models.release_approval_status import ReleaseApprovalStatus
         from ..models.release_freeze import ReleaseFreeze
@@ -563,6 +573,13 @@ class Problem:
             configuration_preflight = UNSET
         else:
             configuration_preflight = SourceConfigurationPreflight.from_dict(_configuration_preflight)
+
+        _sandbox_job_definition_gate = d.pop("sandbox_job_definition_gate", UNSET)
+        sandbox_job_definition_gate: ProblemSandboxJobDefinitionGate | Unset
+        if isinstance(_sandbox_job_definition_gate, Unset):
+            sandbox_job_definition_gate = UNSET
+        else:
+            sandbox_job_definition_gate = ProblemSandboxJobDefinitionGate.from_dict(_sandbox_job_definition_gate)
 
         _promotion_schema_check = d.pop("promotion_schema_check", UNSET)
         promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset
@@ -795,6 +812,7 @@ class Problem:
             status=status,
             code=code,
             configuration_preflight=configuration_preflight,
+            sandbox_job_definition_gate=sandbox_job_definition_gate,
             promotion_schema_check=promotion_schema_check,
             event_loss_promotion=event_loss_promotion,
             active_operation_id=active_operation_id,

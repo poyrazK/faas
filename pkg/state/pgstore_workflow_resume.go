@@ -96,7 +96,7 @@ func resumeWorkflowRunTx(ctx context.Context, tx pgx.Tx, opts WorkflowResumeOpti
 	}
 	steps := make(map[string]WorkflowStep, len(rows))
 	for _, step := range rows {
-		steps[step.StepName] = WorkflowStep{RunID: run.ID, StepName: step.StepName, Status: step.Status, Attempt: int(step.Attempt), Input: step.Input, Output: step.Output, SkipReason: workflowResumeTextPtr(step.SkipReason), ForEachParent: workflowResumeTextPtr(step.ForeachParent), ForEachIndex: workflowResumeIntPtr(step.ForeachIndex), ForEachCount: workflowResumeIntPtr(step.ForeachCount), RetryBase: int(step.RetryBase)}
+		steps[step.StepName] = WorkflowStep{RunID: run.ID, StepName: step.StepName, StartedAt: workflowResumeTimePtr(step.StartedAt), Status: step.Status, Attempt: int(step.Attempt), Input: step.Input, Output: step.Output, SkipReason: workflowResumeTextPtr(step.SkipReason), ForEachParent: workflowResumeTextPtr(step.ForeachParent), ForEachIndex: workflowResumeIntPtr(step.ForeachIndex), ForEachCount: workflowResumeIntPtr(step.ForeachCount), RetryBase: int(step.RetryBase)}
 	}
 	spec, names, err := workflowResumePlan(run, steps, opts.ExpectedResumeCount, plan)
 	if err != nil {
@@ -129,7 +129,7 @@ func resumeWorkflowRunTx(ctx context.Context, tx pgx.Tx, opts WorkflowResumeOpti
 	}
 	record := WorkflowResume{RunID: run.ID, ResumeNumber: run.ResumeCount + 1, AccountID: opts.AccountID, PreviousStatus: run.Status, PreviousError: run.LastError, ResumedSteps: names}
 	for _, name := range names {
-		if err := q.ResetWorkflowResumeStep(ctx, tx, sqlc.ResetWorkflowResumeStepParams{RunID: mustPgUUID(run.ID), StepName: name}); err != nil {
+		if err := q.ResetWorkflowResumeStep(ctx, tx, sqlc.ResetWorkflowResumeStepParams{ResetWait: len(spec.Steps) > 0 && spec.Steps[0].Sandbox != nil, RunID: mustPgUUID(run.ID), StepName: name}); err != nil {
 			return nil, nil, 0, err
 		}
 	}

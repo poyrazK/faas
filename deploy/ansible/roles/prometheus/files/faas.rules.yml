@@ -11534,6 +11534,25 @@ groups:
           summary: "{{ $value }} paused sandbox sessions wait for their owner to accept an older named volume version"
           description: "Paused writers whose pause stored no named volume version are pinned to the node they paused on, and that node has not come back within SandboxPinnedResumeWaitSec. Their resumes are refused with sandbox_volume_version_behind until the owner accepts the older version. Bring the node back if you can; the sessions then resume with nothing lost."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxSessionsVolumeBehind.md"
+  - name: faas_code_run_templates
+    interval: 60s
+    rules:
+      # ADR-171 amendment 2: each compute schedd captures node-local code-run
+      # templates for the configured shapes. A runtime stuck at not ready
+      # means every run of that shape cold boots (slower, never broken).
+      # Only configured template runtimes export the gauge.
+      - alert: FaasExecutionTemplateNotReady
+        expr: schedd_execution_template_ready{job="schedd-compute"} == 0
+        for: 30m
+        labels:
+          severity: warn
+          component: schedd
+          family: code_run_templates
+          public_status: internal
+        annotations:
+          summary: "No ready code-run template for {{ $labels.runtime }} on {{ $labels.instance }}"
+          description: "schedd's template capture loop has not held a ready {{ $labels.runtime }} template on this node for 30 minutes, so those runs cold boot. Check schedd's journal for execution template release unresolved, publication failed or template platform account unavailable, and vmmd's for native snapshot errors."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md"
 
   - name: faas_s3_replication
     interval: 1m

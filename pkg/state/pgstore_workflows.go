@@ -1240,6 +1240,7 @@ func (s *PgStore) markWorkflowStepStatus(ctx context.Context, runID, stepName, s
 		UPDATE workflow_steps
 		SET status = $3,
 		    attempt = $4,
+		    skip_reason = CASE WHEN $3='skipped' AND status='awaiting_event' THEN 'route_not_taken' ELSE skip_reason END,
 		    output = COALESCE($5, output),
 		    error = CASE WHEN $3 IN ('running', 'succeeded') THEN NULL ELSE COALESCE($6, error) END,
 		    started_at = CASE WHEN $3 = 'running' AND started_at IS NULL THEN now() ELSE started_at END,
