@@ -67,39 +67,37 @@ func TestWithGuestIPv6(t *testing.T) {
 	}
 }
 
-// adr: 20261213134629 §6 — tenant IPv6 needs a global address on the uplink;
-// the agent gateway's policy-table default (out wg-agent) is not the uplink.
+// adr: 20261213134629 §6 — tenant IPv6 follows the main table's default,
+// which must leave from an interface with a global address; a policy table's
+// default (the agent gateway's, out wg-agent) is not the uplink.
 func TestTenantIPv6UplinkParsing(t *testing.T) {
-	dir := t.TempDir()
-	routes := filepath.Join(dir, "ipv6_route")
-	addrs := filepath.Join(dir, "if_inet6")
-	write := func(path, body string) {
+	addrs := filepath.Join(t.TempDir(), "if_inet6")
+	write := func(body string) {
 		t.Helper()
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		if err := os.WriteFile(addrs, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	zero := strings.Repeat("0", 32)
-	write(routes, "fe800000000000000000000000000000 40 "+zero+" 00 "+zero+" 00000100 00000001 00000000 00000001 eno1np0\n"+
-		zero+" 00 "+zero+" 00 26075300020399ff00ff00ff00ff00ff 00000400 00000001 00000000 00000003 eno1np0\n")
-	write(addrs, "2607530002039e6c0000000000000001 02 40 00 80 eno1np0\nfe80000000000000025056fffe8a1b2c 02 40 20 80 eno1np0\n")
-	ifaces, err := ipv6DefaultRouteIfaces(routes)
-	if err != nil || len(ifaces) != 1 || ifaces[0] != "eno1np0" {
-		t.Fatalf("default route ifaces %q, %v", ifaces, err)
-	}
-	// The agent gateway's policy table (51821) lists its default first.
-	write(routes, zero+" 00 "+zero+" 00 "+zero+" 00000400 00000001 00000000 00000001 wg-agent\n"+
-		zero+" 00 "+zero+" 00 26075300020399ff00ff00ff00ff00ff 00000400 00000001 00000000 00000003 eno1np0\n")
-	if ifaces, err := ipv6DefaultRouteIfaces(routes); err != nil || len(ifaces) != 2 || ifaces[0] != "wg-agent" || ifaces[1] != "eno1np0" {
-		t.Fatalf("default route ifaces with the agent table %q, %v", ifaces, err)
-	}
-	if iface, err := tenantIPv6UplinkFrom(routes, addrs); err != nil || iface != "eno1np0" {
-		t.Fatalf("uplink with the agent table = %q, %v; want eno1np0", iface, err)
+	write("2607530002039e6c0000000000000001 02 40 00 80 eno1np0\nfe80000000000000025056fffe8a1b2c 02 40 20 80 eno1np0\n")
+	prodMain := "default via 2607:5300:203:9eff:ff:ff:ff:ff dev eno1np0 proto static metric 1024 onlink pref medium\n"
+	for name, tc := range map[string]struct {
+		out, want string
+	}{
+		"prod":      {prodMain, "eno1np0"},
+		"multipath": {"default proto static metric 1024 pref medium\n\tnexthop via fe80::1 dev eno1np0 weight 1\n\tnexthop via fe80::2 dev eno2 weight 1\n", "eno1np0"},
+		"no global": {"default via fe80::1 dev wg-agent metric 1024 pref medium\n", ""},
+		"lo":        {"unreachable default dev lo metric 1024 pref medium\n", ""},
+		"none":      {"", ""},
+	} {
+		iface, err := tenantIPv6UplinkFrom(tc.out, addrs)
+		if iface != tc.want || (tc.want == "") != (err != nil) {
+			t.Errorf("%s: uplink = %q, %v; want %q", name, iface, err, tc.want)
+		}
 	}
 	if ok, err := ipv6GlobalAddressOn(addrs, "eno1np0"); !ok || err != nil {
 		t.Fatalf("global address on eno1np0: %v %v", ok, err)
 	}
-	write(addrs, "fe80000000000000025056fffe8a1b2c 02 40 20 80 eno1np0\n")
+	write("fe80000000000000025056fffe8a1b2c 02 40 20 80 eno1np0\n")
 	if ok, _ := ipv6GlobalAddressOn(addrs, "eno1np0"); ok {
 		t.Fatal("a link-local address counted as global")
 	}
@@ -110,14 +108,10 @@ func TestTenantIPv6UplinkParsing(t *testing.T) {
 		"deprecated":  "2607530002039e6c0000000000000001 02 40 00 a0 eno1np0\n",
 		"other iface": "2607530002039e6c0000000000000001 02 40 00 80 eno2\n",
 	} {
-		write(addrs, line)
+		write(line)
 		if ok, _ := ipv6GlobalAddressOn(addrs, "eno1np0"); ok {
 			t.Errorf("%s address counted as a usable uplink address", name)
 		}
-	}
-	write(routes, "fe800000000000000000000000000000 40 "+zero+" 00 "+zero+" 00000100 00000001 00000000 00000001 eno1np0\n")
-	if _, err := ipv6DefaultRouteIfaces(routes); err == nil {
-		t.Fatal("found a default route in a table without one")
 	}
 }
 

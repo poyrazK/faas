@@ -7,10 +7,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
-	"slices"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -289,59 +290,51 @@ func (m *Manager) revokeTenantIPv6(ctx context.Context, inst *Instance) {
 	}
 }
 
-// TenantIPv6Uplink reports the interface carrying the node's IPv6 default
-// route when that interface also holds a global address, or why it cannot
-// carry tenant IPv6 egress (§6). /proc/net/ipv6_route lists the default
-// routes of every table, including policy tables such as the agent egress
-// gateway's (51821, a default out wg-agent, which holds no global address),
-// so the first default route whose device holds a usable global address
-// wins. It reads /proc, so it answers "no route" off Linux.
+// TenantIPv6Uplink reports the interface carrying the main table's IPv6
+// default route when that interface also holds a global address, or why it
+// cannot carry tenant IPv6 egress (§6). Forwarded tenant IPv6 follows the
+// main table, so only its default counts: /proc/net/ipv6_route also lists
+// policy tables' defaults (the agent egress gateway's table 51821 has one
+// out wg-agent) without naming their table, so the main table is asked for
+// by name. Off Linux there is no ip(8) route table, so it answers an error.
 func TenantIPv6Uplink() (string, error) {
-	return tenantIPv6UplinkFrom("/proc/net/ipv6_route", "/proc/net/if_inet6")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ip", "-6", "route", "show", "default", "table", "main").Output()
+	if err != nil {
+		return "", fmt.Errorf("read the main table's IPv6 default route: %w", err)
+	}
+	return tenantIPv6UplinkFrom(string(out), "/proc/net/if_inet6")
 }
 
-func tenantIPv6UplinkFrom(routesPath, addrsPath string) (string, error) {
-	ifaces, err := ipv6DefaultRouteIfaces(routesPath)
+// tenantIPv6UplinkFrom checks `ip -6 route show default table main` output
+// against an if_inet6 table.
+func tenantIPv6UplinkFrom(mainDefaults, addrsPath string) (string, error) {
+	iface, ok := defaultRouteDev(mainDefaults)
+	if !ok {
+		return "", errors.New("no IPv6 default route in the main table")
+	}
+	ok, err := ipv6GlobalAddressOn(addrsPath, iface)
 	if err != nil {
 		return "", err
 	}
-	for _, iface := range ifaces {
-		ok, err := ipv6GlobalAddressOn(addrsPath, iface)
-		if err != nil {
-			return "", err
-		}
-		if ok {
-			return iface, nil
-		}
+	if !ok {
+		return "", fmt.Errorf("IPv6 default route on %s, which holds no global IPv6 address", iface)
 	}
-	return "", fmt.Errorf("IPv6 default route on %s, which holds no global IPv6 address", strings.Join(ifaces, ", "))
+	return iface, nil
 }
 
-// ipv6DefaultRouteIfaces returns the devices of the ::/0 routes in an
-// ipv6_route table, in table order, each once.
-func ipv6DefaultRouteIfaces(path string) ([]string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, fmt.Errorf("read IPv6 routes: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	var ifaces []string
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		// dest dest_len src src_len next_hop metric refcnt use flags dev
-		fields := strings.Fields(sc.Text())
-		if len(fields) == 10 && fields[0] == strings.Repeat("0", 32) && fields[1] == "00" && fields[9] != "lo" &&
-			!slices.Contains(ifaces, fields[9]) {
-			ifaces = append(ifaces, fields[9])
+// defaultRouteDev returns the first device named in `ip route show default`
+// output: the route's own `dev`, or its first nexthop's for a multipath
+// route. A default out lo (unreachable, blackhole) is no uplink.
+func defaultRouteDev(out string) (string, bool) {
+	fields := strings.Fields(out)
+	for i := 0; i+1 < len(fields); i++ {
+		if fields[i] == "dev" && fields[i+1] != "lo" {
+			return fields[i+1], true
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read IPv6 routes: %w", err)
-	}
-	if len(ifaces) == 0 {
-		return nil, fmt.Errorf("no IPv6 default route")
-	}
-	return ifaces, nil
+	return "", false
 }
 
 // if_inet6 address flags (IFA_F_*) that make an address unusable as a
