@@ -136,7 +136,6 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release automation", "release-automation"},
 	{"release checks", "release-checks"},
 	{"release open", "release-open"},
-	{"release stop", "release-stop"},
 	{"release rebuild", "release-rebuild"},
 	{"release follow", "release-follow"},
 	{"release approval", "approvals"},
@@ -203,7 +202,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox session repo import", "sandbox-sessions checkout"},
 	// ADR-20261210094342: a running session's network policy.
 	{"sandbox session network update", "sandbox-sessions network"},
-	// Supervised stacks and workspace recovery (#8981) under standard verbs.
+	// #8981's session stacks and workspace baselines: tree names for verbs
+	// outside the rules. The old spellings keep working.
 	{"sandbox session stack start", "sandbox-sessions stack up"},
 	{"sandbox session stack stop", "sandbox-sessions stack down"},
 	{"sandbox session workspace capture", "sandbox-sessions workspace baseline"},
@@ -588,6 +588,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"api tenant rate-card create", "platform-tenants rate-card-create"},
 	{"api tenant rate-card list", "platform-tenants rate-cards"},
 	{"api tenant plan set", "platform-tenants set-plan"},
+	{"api tenant plan link", "platform-tenants upgrade-link"},
 	{"api tenant spend-cap delete", "platform-tenants spend-cap-delete"},
 	{"api tenant spend-cap set", "platform-tenants spend-cap-set"},
 	{"api tenant statement draft", "platform-tenants statement-draft"},

@@ -55,6 +55,10 @@ type Handler struct {
 	// aiDrain ends billable AI calls still running when the daemon stops,
 	// so they settle (DrainAICalls).
 	aiDrain aiDrain
+	// TenantUpgradeLinks, when set, adds a tenant's plan page to a refusal
+	// by a daily AI limit its plan set (ADR-20261219084814 §5).
+	TenantUpgradeLinks TenantUpgradeLinker
+	tenantLinks        tenantLinkCache
 	// Log, when set, records failures the caller only sees as a generic 503.
 	Log                       *slog.Logger
 	SimulationHandler         http.Handler
@@ -624,8 +628,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("X-Gregale-Outbound-Rejection", decision.Reason)
 		if decision.AICustomerLimit != nil {
-			// ADR-20261212122309: the customer's limit and use today.
-			writeAICustomerLimitRefusal(w, decision.AICustomerLimit, retry)
+			// ADR-20261212122309: the customer's limit and use today;
+			// ADR-20261219084814 §5: its plan page when its plan set it.
+			upgradeURL := ""
+			if decision.AICustomerLimit.FromPlan {
+				upgradeURL = h.tenantUpgradeURL(r.Context(), integration.AccountID, spec.AICustomer)
+			}
+			writeAICustomerLimitRefusal(w, decision.AICustomerLimit, retry, upgradeURL)
 			return
 		}
 		writeAdmissionRefusal(w, decision.Reason, retry)

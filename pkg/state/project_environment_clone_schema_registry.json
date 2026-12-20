@@ -12325,6 +12325,19 @@
     "kind": "operational"
   },
   {
+    "table": "managed_postgres_history_limit_notices",
+    "columns": [
+      "included_byte_seconds",
+      "limit_byte_seconds",
+      "mail_intent_id",
+      "period_start",
+      "reached_at",
+      "subject_id",
+      "used_byte_seconds"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "managed_postgres_live_keys",
     "columns": [
       "account_id",
@@ -17799,7 +17812,30 @@
       "id",
       "plan_id",
       "rate_card_id",
+      "source",
       "tenant_id"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "platform_tenant_plan_changes",
+    "columns": [
+      "account_id",
+      "claimed_at",
+      "created_at",
+      "effective_at",
+      "id",
+      "kind",
+      "plan_id",
+      "resolved_at",
+      "status",
+      "tenant_id",
+      "via"
     ],
     "kind": "configuration",
     "capabilities": [],
@@ -17827,6 +17863,7 @@
       "price_millicents_per_unit",
       "prorate_monthly_fees",
       "route_weights",
+      "self_serve_rank",
       "tier_mode",
       "tiers",
       "unit",

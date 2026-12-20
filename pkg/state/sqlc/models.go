@@ -11394,6 +11394,17 @@ type ManagedPostgresHealth struct {
 	AttemptCount       int32
 }
 
+// Managed PostgreSQL subjects whose restore window the history limit shortened, one row per subject and UTC month; written only by apid (ADR-20261123062111 D2).
+type ManagedPostgresHistoryLimitNotice struct {
+	SubjectID           pgtype.UUID
+	PeriodStart         pgtype.Timestamptz
+	ReachedAt           pgtype.Timestamptz
+	UsedByteSeconds     int64
+	IncludedByteSeconds int64
+	LimitByteSeconds    int64
+	MailIntentID        pgtype.UUID
+}
+
 // ADR-20261016151947 live-query secrets per managed database, sealed to livequeryd; at most one active and one retiring key.
 type ManagedPostgresLiveKey struct {
 	Kid             string
@@ -15952,6 +15963,7 @@ type PlatformTenantPlan struct {
 	AiCustomerDailyTokenLimit          pgtype.Int8
 	AiCustomerDailyCostLimitMillicents pgtype.Int8
 	AiMarkupBasisPoints                pgtype.Int8
+	SelfServeRank                      pgtype.Int4
 }
 
 type PlatformTenantPlanAssignment struct {
@@ -15962,6 +15974,21 @@ type PlatformTenantPlanAssignment struct {
 	RateCardID    pgtype.UUID
 	EffectiveFrom pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
+	Source        string
+}
+
+type PlatformTenantPlanChange struct {
+	ID          pgtype.UUID
+	AccountID   pgtype.UUID
+	TenantID    pgtype.UUID
+	PlanID      pgtype.UUID
+	Kind        string
+	Via         string
+	Status      string
+	EffectiveAt pgtype.Timestamptz
+	ClaimedAt   pgtype.Timestamptz
+	ResolvedAt  pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
 }
 
 type PlatformTenantRateCard struct {

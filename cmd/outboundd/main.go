@@ -271,6 +271,15 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.Metrics = outboundMetrics
 	handler.Log = log
 	handler.MaxBodyBytes = cfg.MaxBodyBytes
+	// ADR-20261219084814 §5: a customer refused by an AI limit its tenant
+	// plan set gets its plan page link, minted by apid's Auth service.
+	// Dialing never blocks; without apid the field is left out.
+	if authClient, dialErr := apidgrpc.DialAuth(ctx, outboundAuthTarget(os.Getenv), nil); dialErr != nil {
+		log.Warn("outboundd: tenant upgrade links off", "err", dialErr)
+	} else {
+		defer func() { _ = authClient.Close() }()
+		handler.TenantUpgradeLinks = apidgrpc.TenantUpgradeLinks{Auth: authClient}
+	}
 	// ADR-1700: the gate and rollout are the live ai_gateway platform flag.
 	handler.AIGatewayFlags = aiGatewayFlags
 	handler.Development = aidev.New(pool)
@@ -491,6 +500,17 @@ func runAIUsagePrune(ctx context.Context, pruner aiUsagePruner, log *slog.Logger
 		case <-ticker.C:
 		}
 	}
+}
+
+// outboundAuthTarget is apid's Auth socket, which FAAS_APID_AUTH_SOCKET
+// overrides as for the gateways.
+func outboundAuthTarget(getenv func(string) string) string {
+	if getenv != nil {
+		if target := getenv("FAAS_APID_AUTH_SOCKET"); target != "" {
+			return target
+		}
+	}
+	return "/run/faas/auth.sock"
 }
 
 func outboundSpansWriterTarget(getenv func(string) string) string {
