@@ -2628,6 +2628,18 @@ The customer's AI calls in flight hold the rest of its daily limit on this integ
 
 HTTP 409 Conflict · Too many customer limits
 
+### `outbound_ai_development_budget`
+
+Development allowance exhausted
+
+### `outbound_ai_development_scope`
+
+Development access is unavailable; Development credential is no longer active; This token requires an allowed text model and explicit output limit
+
+### `outbound_ai_development_unavailable`
+
+Development ledger unavailable
+
 ### `outbound_ai_endpoint_unmetered`
 
 HTTP 403 Forbidden · The gateway cannot meter this AI call against the integration's caps; set allow_unmetered in the AI policy to let such calls through
@@ -2749,6 +2761,10 @@ The response's `title` and `detail` describe the failure.
 ### `outbound_ai_response_unchecked`
 
 The gateway could not check the AI response against the content policy
+
+### `outbound_ai_rollout_unavailable`
+
+Task, pinned revision or outcome unavailable
 
 ### `outbound_ai_route_limit`
 
@@ -2967,6 +2983,10 @@ Outbound integrations serve production deployments; a stage calls the provider w
 ### `outbound_target_invalid`
 
 Outbound integration target is invalid
+
+### `outbound_trial_unavailable`
+
+Model trial unavailable
 
 ### `outbound_unauthorized`
 

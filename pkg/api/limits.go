@@ -4394,6 +4394,18 @@ const (
 	// run before it fails as interrupted, how many samples run at once, and
 	// the share of judge errors above which an evaluation fails.
 	OutboundAIEvaluationSampleMax               = 50
+	AIComparisonMaxCases                        = 10
+	AIComparisonMaxBytes                        = 64 << 10
+	AIComparisonMaxText                         = 8192
+	AIComparisonOutputTokens                    = 1024
+	AIComparisonCoverage                        = 80
+	AIComparisonMaxCost                         = 1_000_000 // USD 10 per run, further restricted by integration budgets.
+	AIComparisonCaptureWindow                   = 100
+	AIComparisonLifetimeMinutes                 = 30
+	AIComparisonRunMinutes                      = 10 // a run is claimed only while it fits in the lifetime
+	AIComparisonResultMinutes                   = 30 // a finished result can start a canary this long after it finishes
+	AIComparisonMinCostDelta                    = 1  // millicent per call
+	AIComparisonMaxCostIncrease                 = 1000
 	OutboundAIEvaluationSampleDefault           = 20
 	OutboundAIEvaluationMaxLossRateDefault      = 20
 	OutboundAIEvaluationsPerDay                 = 20
@@ -23836,3 +23848,29 @@ const AuthCustomerOrgsListed = 100
 // PlatformTenantUserRetention is how long per-user request minutes (subject
 // digests) are kept before meterd deletes them (ADR-20261209093623 slice 3).
 const PlatformTenantUserRetention = 90 * 24 * time.Hour
+
+// AI gateway development credentials (ADR-20261217191000) and task
+// canaries (ADR-20261217234800).
+const (
+	// The Free BYOK pilot: total spend in millicents, calls, lifetime, and
+	// the request policy of the integration it provisions.
+	AIDevelopmentPilotBudget        = 10_000
+	AIDevelopmentPilotCalls         = 10
+	AIDevelopmentPilotHours         = 24
+	AIDevelopmentPilotRatePerSecond = 1
+	AIDevelopmentPilotBurst         = 2
+	AIDevelopmentPilotMaxInFlight   = 2
+	// Live development credentials per app, and calls per credential.
+	AIDevelopmentMaxTokens        = 20
+	AIDevelopmentMaxCallsPerToken = 1000
+	AIDevelopmentIssueMaxBytes    = 12 << 10
+	// One development call: request body and output ceiling, and the
+	// pilot's tighter ones.
+	AIDevelopmentMaxRequestBytes      = 32 << 10
+	AIDevelopmentMaxOutputTokens      = 1024
+	AIDevelopmentPilotMaxRequestBytes = 4 << 10
+	AIDevelopmentPilotMaxOutputTokens = 256
+	// Task canaries: logical calls per task, and an outcome report's size.
+	AITaskMaxCallsPerTask = 64
+	AITaskOutcomeMaxBytes = 1024
+)

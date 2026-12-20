@@ -67,7 +67,9 @@ your databases write, not with their size: rewriting 1 GiB a day keeps about
 - With overage off, history is bounded instead of billed. Once this month's
   history and snapshots pass twice the included amount, `usage` shows
   `history_state: limited`, and your databases keep only the last 24 hours
-  of history until the 1st of next month or until you turn overage on.
+  of history until the 1st of next month or until you turn overage on
+  (`gregale postgres overage set on`). The account is emailed the first time
+  that happens in a month.
   Restoring to a point older than 24 hours is refused while limited, and
   history dropped then does not come back. Writes, reads and data are not
   affected.

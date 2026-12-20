@@ -19,7 +19,7 @@ var _ OutboundAIPromptStore = (*PgStore)(nil)
 const outboundAIPromptColumns = `prompt.id, prompt.account_id, prompt.name, prompt.description, prompt.live_version,
        prompt.previous_live_version, prompt.latest_version, prompt.created_at, prompt.updated_at,
        canary.version, canary.percent, canary.max_error_rate_increase, canary.max_latency_increase_percent,
-       canary.min_calls, canary.window_minutes, canary.state, canary.reason, canary.started_at, canary.decided_at`
+       canary.min_calls, canary.window_minutes, canary.state, canary.reason, canary.started_at, canary.decided_at,canary.max_cost_increase_percent,canary.max_flagged_rate_increase`
 
 const outboundAIPromptFrom = `outbound_ai_prompts prompt
   LEFT JOIN outbound_ai_prompt_canaries canary ON canary.prompt_id = prompt.id`
@@ -39,7 +39,7 @@ func scanOutboundAIPrompt(row pgx.Row) (OutboundAIPrompt, error) {
 	prompt.CreatedAt, prompt.UpdatedAt = prompt.CreatedAt.UTC(), prompt.UpdatedAt.UTC()
 	if route := canary.canary(); route != nil {
 		prompt.Canary = &OutboundAIPromptCanary{Version: route.Position, Percent: route.Percent,
-			MaxErrorRateIncrease: route.MaxErrorRateIncrease, MaxLatencyIncreasePercent: route.MaxLatencyIncreasePercent,
+			MaxErrorRateIncrease: route.MaxErrorRateIncrease, MaxCostIncreasePercent: route.MaxCostIncreasePercent, MaxFlaggedRateIncrease: route.MaxFlaggedRateIncrease, MaxLatencyIncreasePercent: route.MaxLatencyIncreasePercent,
 			MinCalls: route.MinCalls, WindowMinutes: route.WindowMinutes, State: route.State, Reason: route.Reason,
 			StartedAt: route.StartedAt, DecidedAt: route.DecidedAt}
 	}
@@ -435,14 +435,14 @@ func upsertOutboundAIPromptCanary(ctx context.Context, tx pgx.Tx, promptID strin
 	}
 	_, err := tx.Exec(ctx, `
 		INSERT INTO outbound_ai_prompt_canaries
-		    (prompt_id, version, percent, max_error_rate_increase, max_latency_increase_percent, min_calls, window_minutes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		    (prompt_id, version, percent, max_error_rate_increase, max_latency_increase_percent, min_calls, window_minutes,max_cost_increase_percent,max_flagged_rate_increase)
+		VALUES ($1, $2, $3, $4, $5, $6, $7,$8,$9)
 		ON CONFLICT (prompt_id) DO UPDATE SET
 		    version = EXCLUDED.version, percent = EXCLUDED.percent, max_error_rate_increase = EXCLUDED.max_error_rate_increase,
 		    max_latency_increase_percent = EXCLUDED.max_latency_increase_percent, min_calls = EXCLUDED.min_calls,
-		    window_minutes = EXCLUDED.window_minutes, state = 'active', reason = NULL, started_at = now(), decided_at = NULL`,
+		    max_cost_increase_percent=EXCLUDED.max_cost_increase_percent,max_flagged_rate_increase=EXCLUDED.max_flagged_rate_increase,window_minutes = EXCLUDED.window_minutes, state = 'active', reason = NULL, started_at = now(), decided_at = NULL`,
 		mustPgUUID(promptID), canary.Version, canary.Percent, canary.MaxErrorRateIncrease, canary.MaxLatencyIncreasePercent,
-		canary.MinCalls, canary.WindowMinutes)
+		canary.MinCalls, canary.WindowMinutes, canary.MaxCostIncreasePercent, canary.MaxFlaggedRateIncrease)
 	return mapErr(err)
 }
 

@@ -1,4 +1,4 @@
--- filename: 20261219221614100_secret_syncs.sql
+-- filename: 20261220121859100_secret_syncs.sql
 
 -- ADR-20261218082208: ongoing secret sync from Doppler and 1Password. A sync
 -- belongs to one resource namespace (account_id), holds one provider token

@@ -393,7 +393,10 @@ type OutboundAIRoute struct {
 }
 
 type OutboundAIRouteList struct {
-	Items []OutboundAIRoute `json:"items"`
+	TaskRolloutsEnabled bool              `json:"task_rollouts_enabled,omitempty"`
+	TaskOutcomesEnabled bool              `json:"task_outcomes_enabled,omitempty"`
+	ComparisonEnabled   bool              `json:"comparison_enabled,omitempty"`
+	Items               []OutboundAIRoute `json:"items"`
 }
 
 // CreateOutboundAIRouteRequest names a route and its ordered targets.
