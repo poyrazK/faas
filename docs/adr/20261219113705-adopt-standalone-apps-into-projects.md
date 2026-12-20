@@ -157,7 +157,13 @@ A stop ends the scope's deployments the way a project environment delete
 does (`retireProjectEnvironmentDeploymentsTx`, ADR-20261031193635): in the
 same traffic-mutation transaction, in-flight rows are cancelled and live rows
 superseded, and each one notifies `deployment_changed` on commit, so schedd
-drains its instances and the gateways drop the route. Production (`""`,
+drains its instances and the gateways drop the route. Each cancelled row also
+gets the cascade a single cancel runs (ADR-124): its release tasks are fenced,
+its builds cancelled with a durable builder VM cleanup row and a
+`build_changed` notification, and its MCP task hold released. The scope's
+build-only deployments (`built`) are hidden as `release hide` does, so a
+project environment later created with the scope's name cannot read their
+images as `service:<name>`. Production (`""`,
 `default`, `production`) is refused (`app_scope_production`): it is replaced
 by a deploy or the app is deleted. An app already in a project is refused
 (`app_scope_in_project`): its scopes are the project's environments, which
@@ -165,8 +171,9 @@ by a deploy or the app is deleted. An app already in a project is refused
 (`environment_workload_retirements`) is not used: it is keyed to a project
 environment and a reviewed plan, which a standalone app does not have.
 
-A build-only Compose service ends `built` and never serves, so slice 1's
-check no longer counts it as a deployment outside production.
+A build-only Compose service ends `built` and never serves, but other builds
+of its scope read it, so slice 1's check still counts it until the scope is
+stopped.
 
 No migration or runtime key: the route is new, and an older apid answers
 404 for it, which the CLI shows.

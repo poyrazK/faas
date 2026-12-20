@@ -54,12 +54,12 @@ func (e *ProjectAppScopedError) Error() string {
 	return "app has deployments outside production in scopes: " + strings.Join(e.Scopes, ", ")
 }
 
-// projectAppActiveDeploymentStates are deployment states that serve or will
-// serve traffic. A build-only Compose service ends "built" and never serves,
-// so it does not hold a move back.
+// projectAppActiveDeploymentStates are deployment states that serve, will
+// serve, or (built, a build-only Compose service) other builds of the scope
+// read. Stopping the scope ends or hides each of them.
 var projectAppActiveDeploymentStates = []string{
 	string(DeployPending), string(DeployBuilding), string(DeployImaging),
-	string(DeploySnapshotting), string(DeployLive),
+	string(DeploySnapshotting), string(DeployBuilt), string(DeployLive),
 }
 
 func movableIntoProject(app App) error {
@@ -115,7 +115,7 @@ func (s *PgStore) addAppToProjectOnce(ctx context.Context, add ProjectAppAdditio
 	}
 	var scopes []string
 	if err := tx.QueryRow(ctx, `select coalesce(array_agg(distinct scope order by scope), '{}')
-		from deployments where app_id = $1 and status = any($2)
+		from deployments where app_id = $1 and status = any($2) and deleted_at is null
 		and scope not in ('', 'default', 'production')`, add.AppID, projectAppActiveDeploymentStates).Scan(&scopes); err != nil {
 		return App{}, fmt.Errorf("state: read app deployment scopes: %w", err)
 	}
@@ -169,7 +169,7 @@ func (m *MemStore) AddAppToProject(_ context.Context, add ProjectAppAddition) (A
 	}
 	var scopes []string
 	for _, d := range m.deployments {
-		if d.AppID == app.ID && slices.Contains(projectAppActiveDeploymentStates, string(d.Status)) &&
+		if d.AppID == app.ID && d.DeletedAt == nil && slices.Contains(projectAppActiveDeploymentStates, string(d.Status)) &&
 			!IsProductionScope(d.Scope) && !slices.Contains(scopes, d.Scope) {
 			scopes = append(scopes, d.Scope)
 		}

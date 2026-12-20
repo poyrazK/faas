@@ -95,8 +95,20 @@ func addAppToProject(t *testing.T, store state.Store) {
 	if err := store.UpdateDeploymentStatus(ctx, built[0].ID, state.DeployBuilt, ""); err != nil {
 		t.Fatal(err)
 	}
+	// Other builds of the scope read it, so it holds the move back until the
+	// scope is stopped, which hides it.
+	if _, err := add(buildOnly); !errors.As(err, &scopedErr) || !slices.Equal(scopedErr.Scopes, []string{"staging"}) {
+		t.Fatalf("move with a build-only staging deployment = %v, want ProjectAppScopedError [staging]", err)
+	}
+	stopper := store.(state.AppScopeStopper)
+	if _, err := stopper.StopAppScope(ctx, state.AppScopeStop{AccountID: acct.ID, OrgID: org.ID, AppID: buildOnly.ID, Scope: "staging", Principal: acct.ID}); err != nil {
+		t.Fatalf("stop the build-only scope: %v", err)
+	}
+	if hidden, err := store.(state.BuiltDeploymentStore).LatestBuiltDeploymentForScope(ctx, buildOnly.ID, "staging"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("build-only staging deployment after the stop = %s %v, want hidden (ErrNotFound)", hidden.ID, err)
+	}
 	if _, err := add(buildOnly); err != nil {
-		t.Fatalf("move an app whose staging deployment is build-only: %v", err)
+		t.Fatalf("move after stopping the build-only scope: %v", err)
 	}
 
 	if _, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, ProjectID: project.ID, Slug: "add-app-other", WorkloadName: "add-app-taken", RAMMB: 256}); err != nil {

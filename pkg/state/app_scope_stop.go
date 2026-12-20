@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -87,9 +88,15 @@ func (s *PgStore) StopAppScope(ctx context.Context, stop AppScopeStop) (StoppedA
 }
 
 // stopAppScopeDeploymentsTx is retireProjectEnvironmentDeploymentsTx for one
-// app's scope. The caller holds the app row lock.
+// app's scope, with the cascade a single cancel runs (cancelDeploymentTx):
+// each cancelled deployment's release tasks are fenced, its builds cancelled
+// (running ones get a durable builder VM cleanup row and a build_changed
+// notification, so builderd frees the slot now), and its MCP task hold
+// released. The scope's build-only deployments are hidden as a clear does,
+// so a later environment with the scope's name cannot read their images.
+// The caller holds the app row lock.
 func stopAppScopeDeploymentsTx(ctx context.Context, tx pgx.Tx, appID, scope, principal string) (StoppedAppScope, error) {
-	cancelled, err := tx.Exec(ctx, `
+	rows, err := tx.Query(ctx, `
 		with retired as (
 			update deployments
 			   set status = 'cancelled', cancelled_at = clock_timestamp(),
@@ -98,11 +105,30 @@ func stopAppScopeDeploymentsTx(ctx context.Context, tx pgx.Tx, appID, scope, pri
 			   and status in ('pending', 'building', 'imaging', 'snapshotting')
 			returning app_id, id, status
 		)
-		select pg_notify($4, jsonb_build_object('app_id', app_id, 'deployment_id', id, 'status', status)::text)
-		  from retired
+		select r.id::text
+		  from retired r,
+		       lateral (select pg_notify($4, jsonb_build_object('app_id', r.app_id, 'deployment_id', r.id, 'status', r.status)::text)) n
 	`, appID, scope, principal, db.NotifyDeploymentChanged)
 	if err != nil {
 		return StoppedAppScope{}, fmt.Errorf("state: cancel scope deployments: %w", mapErr(err))
+	}
+	var cancelled []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return StoppedAppScope{}, fmt.Errorf("state: scan cancelled scope deployment: %w", err)
+		}
+		cancelled = append(cancelled, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return StoppedAppScope{}, fmt.Errorf("state: cancel scope deployments: %w", mapErr(err))
+	}
+	if len(cancelled) > 0 {
+		if err := cancelScopeDeploymentChildrenTx(ctx, tx, cancelled, principal); err != nil {
+			return StoppedAppScope{}, err
+		}
 	}
 	superseded, err := tx.Exec(ctx, `
 		with retired as (
@@ -117,7 +143,65 @@ func stopAppScopeDeploymentsTx(ctx context.Context, tx pgx.Tx, appID, scope, pri
 	if err != nil {
 		return StoppedAppScope{}, fmt.Errorf("state: supersede scope deployments: %w", mapErr(err))
 	}
-	return StoppedAppScope{Cancelled: int(cancelled.RowsAffected()), Superseded: int(superseded.RowsAffected())}, nil
+	if _, err := tx.Exec(ctx, `update deployments set deleted_at = clock_timestamp(), deleted_by_principal = $3
+		where app_id = $1 and scope = $2 and status = 'built' and deleted_at is null`, appID, scope, principal); err != nil {
+		return StoppedAppScope{}, fmt.Errorf("state: hide scope build-only deployments: %w", mapErr(err))
+	}
+	return StoppedAppScope{Cancelled: len(cancelled), Superseded: int(superseded.RowsAffected())}, nil
+}
+
+// cancelScopeDeploymentChildrenTx is cancelDeploymentTx's cascade for a set
+// of deployments cancelled in this transaction.
+func cancelScopeDeploymentChildrenTx(ctx context.Context, tx pgx.Tx, deploymentIDs []string, principal string) error {
+	if _, err := tx.Exec(ctx, `
+		update app_tasks
+		   set status = case when status = 'queued' then 'cancelled' else status end,
+		       cancel_requested_at = case
+		           when status in ('restoring', 'running') then coalesce(cancel_requested_at, clock_timestamp())
+		           else cancel_requested_at
+		       end,
+		       finished_at = case when status = 'queued' then clock_timestamp() else finished_at end,
+		       updated_at = clock_timestamp()
+		 where deployment_id = any($1::uuid[])
+		   and kind = 'release'
+		   and status in ('queued', 'restoring', 'running')`, deploymentIDs); err != nil {
+		return fmt.Errorf("state: cancel scope release tasks: %w", mapErr(err))
+	}
+	if _, err := tx.Exec(ctx, `
+		with candidates as (
+			select id, deployment_id, status
+			  from builds
+			 where deployment_id = any($1::uuid[])
+			   and status in ('queued', 'running')
+			 for update
+		),
+		cancelled as (
+			update builds b
+			   set status = $2, cancelled_at = clock_timestamp(), cancelled_by_deployment_cascade = true
+			  from candidates c
+			 where b.id = c.id
+			returning b.id
+		),
+		cleanup as (
+			insert into builder_vm_cleanup (build_id)
+			select c.id from candidates c where c.status = 'running'
+			on conflict (build_id) do nothing
+			returning build_id
+		)
+		select pg_notify($3, jsonb_build_object('build_id', c.id, 'deployment_id', c.deployment_id,
+		       'status', $2::text, 'reason', 'user', 'cascade', true)::text)
+		  from candidates c
+		  join cancelled x on x.id = c.id
+		 cross join (select count(*) from cleanup) _cleanup_count`,
+		deploymentIDs, string(BuildCancelled), db.NotifyBuildChanged); err != nil {
+		return fmt.Errorf("state: cancel scope builds: %w", mapErr(err))
+	}
+	for _, id := range deploymentIDs {
+		if err := cancelMCPTaskHoldTx(ctx, tx, id, principal); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // StopAppScope is the in-memory twin of PgStore.StopAppScope.
@@ -150,6 +234,9 @@ func (m *MemStore) stopAppScopeLocked(appID, scope string) StoppedAppScope {
 		case d.Status == DeployLive:
 			d.Status, d.TrafficPercent = DeploySuperseded, 0
 			stopped.Superseded++
+		case d.Status == DeployBuilt && d.DeletedAt == nil:
+			now := time.Now().UTC()
+			d.DeletedAt = &now
 		default:
 			continue
 		}
