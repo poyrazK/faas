@@ -58,7 +58,7 @@ print(env.from_string(pathlib.Path(sys.argv[1]).read_text()).render(**json.loads
 		{filepath.Join(roles, "agent_egress_client", "templates", "wg-agent.conf.j2"), []string{
 			"Address = 10.78.8.1/32, fd64:fa01::a4e:801/128\n",
 			"PostUp = ip -6 route replace default dev %i table 51821\n",
-			"PreDown = ip -6 route flush table 51821\n",
+			"PreDown = ip -6 route flush table 51821 || true\n",
 			"AllowedIPs = 0.0.0.0/0, ::/0\n",
 		}},
 		{filepath.Join(roles, "agent_egress_node_gateway", "templates", "gateway.conf.j2"), []string{

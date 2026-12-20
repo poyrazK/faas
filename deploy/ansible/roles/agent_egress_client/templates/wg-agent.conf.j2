@@ -24,9 +24,14 @@ PostUp = ip -6 route replace default dev %i table {{ faas_agent_egress_route_tab
 # tunnel from the node's address, so the WireGuard peer vouches for them.
 PostUp = ip route replace {{ faas_agent_egress_gateway_address }}/32 dev %i src {{ faas_agent_egress_node_address | regex_replace('/.*$', '') }}
 {% endif %}
-PreDown = ip route flush table {{ faas_agent_egress_route_table }}
+# wg-quick stops at the first failing hook and leaves the interface up, so
+# the next start fails with "already exists". A flush of a table that holds
+# no route fails: on the rc.415 roll (2026-12-20) turning ipv6 on rendered
+# the -6 flush before any IPv6 route existed, and the restart left the agent
+# table empty until the interface was deleted by hand.
+PreDown = ip route flush table {{ faas_agent_egress_route_table }} || true
 {% if agent_ipv6 %}
-PreDown = ip -6 route flush table {{ faas_agent_egress_route_table }}
+PreDown = ip -6 route flush table {{ faas_agent_egress_route_table }} || true
 {% endif %}
 
 [Peer]
