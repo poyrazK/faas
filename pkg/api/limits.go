@@ -2475,6 +2475,20 @@ const (
 // (ADR-1307).
 const PlatformTenantPlansMax = 100
 
+// Self-serve tenant plan changes (ADR-20261219084814).
+const (
+	// PlatformTenantSelfServePlanRankMax bounds a plan's self_serve_rank:
+	// ranks 1..20 order the plans tenants may pick.
+	PlatformTenantSelfServePlanRankMax = 20
+	// PlatformTenantSelfServePlanChangesPerDay bounds one tenant's own plan
+	// changes per UTC day, upgrades, downgrades and cancels together.
+	PlatformTenantSelfServePlanChangesPerDay = 10
+	// PlatformTenantUpgradeLinkTTL is how long a tenant upgrade link opens;
+	// gateways reuse one per tenant for PlatformTenantUpgradeLinkCacheTTL.
+	PlatformTenantUpgradeLinkTTL      = 24 * time.Hour
+	PlatformTenantUpgradeLinkCacheTTL = 10 * time.Minute
+)
+
 type ProfilingLimits struct {
 	Enabled          bool
 	RetentionDays    int
@@ -3717,6 +3731,9 @@ const (
 	AnalyticsEventMaxProperties = 10
 	// AnalyticsPropertyValueMaxBytes bounds one property value.
 	AnalyticsPropertyValueMaxBytes = 256
+
+	// AnalyticsTrendMaxValues bounds the number of explicit trend lines.
+	AnalyticsTrendMaxValues = 5
 	// AnalyticsPropertyKeysMaxPerEnvironment bounds distinct property keys
 	// per environment; a new key over the bound is dropped from the event.
 	AnalyticsPropertyKeysMaxPerEnvironment = 50
@@ -3739,8 +3756,9 @@ const (
 	AnalyticsFunnelMaxSteps = 6
 	// AnalyticsFunnelMinWindow and AnalyticsFunnelMaxWindow bound a
 	// funnel's conversion window.
-	AnalyticsFunnelMinWindow = time.Hour
-	AnalyticsFunnelMaxWindow = 30 * 24 * time.Hour
+	AnalyticsFunnelMinWindow     = time.Hour
+	AnalyticsFunnelMaxWindow     = 30 * 24 * time.Hour
+	AnalyticsFunnelDefaultWindow = 7 * 24 * time.Hour
 	// AnalyticsRetentionMaxPeriods bounds a retention query's periods.
 	AnalyticsRetentionMaxPeriods = 12
 	// AnalyticsQueryTimeout bounds one analytics query.
@@ -3819,9 +3837,15 @@ const (
 	SavedInsightDigestHourUTC = 8
 	// SavedInsightRunBatch bounds the saved insights one meterd pass runs.
 	SavedInsightRunBatch = 10
-	// SavedInsightItemBudget bounds one saved insight's run: its query
-	// (AnalyticsQueryTimeout) and at most two channel sends of 30 s each.
-	SavedInsightItemBudget = AnalyticsQueryTimeout + time.Minute
+	// SavedInsightReleaseTimelineTimeout bounds the release history collected for a transition.
+	SavedInsightReleaseTimelineTimeout = 3 * time.Second
+	// SavedInsightRunTimeout bounds one saved insight run. A unique-account
+	// trend runs its series and its distinct-account count, each within
+	// AnalyticsQueryTimeout.
+	SavedInsightRunTimeout = 2 * AnalyticsQueryTimeout
+	// SavedInsightItemBudget allows separate regression and digest runs,
+	// release context for a transition, and at most two channel sends of 30 s each.
+	SavedInsightItemBudget = 2*SavedInsightRunTimeout + SavedInsightReleaseTimelineTimeout + time.Minute
 	// SavedInsightLease is how long a claimed batch stays leased; a pass
 	// releases the items it cannot start with SavedInsightItemBudget left.
 	SavedInsightLease = SavedInsightRunBatch*SavedInsightItemBudget + time.Minute
@@ -4384,6 +4408,18 @@ const (
 	// run before it fails as interrupted, how many samples run at once, and
 	// the share of judge errors above which an evaluation fails.
 	OutboundAIEvaluationSampleMax               = 50
+	AIComparisonMaxCases                        = 10
+	AIComparisonMaxBytes                        = 64 << 10
+	AIComparisonMaxText                         = 8192
+	AIComparisonOutputTokens                    = 1024
+	AIComparisonCoverage                        = 80
+	AIComparisonMaxCost                         = 1_000_000 // USD 10 per run, further restricted by integration budgets.
+	AIComparisonCaptureWindow                   = 100
+	AIComparisonLifetimeMinutes                 = 30
+	AIComparisonRunMinutes                      = 10 // a run is claimed only while it fits in the lifetime
+	AIComparisonResultMinutes                   = 30 // a finished result can start a canary this long after it finishes
+	AIComparisonMinCostDelta                    = 1  // millicent per call
+	AIComparisonMaxCostIncrease                 = 1000
 	OutboundAIEvaluationSampleDefault           = 20
 	OutboundAIEvaluationMaxLossRateDefault      = 20
 	OutboundAIEvaluationsPerDay                 = 20
@@ -23819,3 +23855,29 @@ const AuthCustomerOrgsListed = 100
 // PlatformTenantUserRetention is how long per-user request minutes (subject
 // digests) are kept before meterd deletes them (ADR-20261209093623 slice 3).
 const PlatformTenantUserRetention = 90 * 24 * time.Hour
+
+// AI gateway development credentials (ADR-20261217191000) and task
+// canaries (ADR-20261217234800).
+const (
+	// The Free BYOK pilot: total spend in millicents, calls, lifetime, and
+	// the request policy of the integration it provisions.
+	AIDevelopmentPilotBudget        = 10_000
+	AIDevelopmentPilotCalls         = 10
+	AIDevelopmentPilotHours         = 24
+	AIDevelopmentPilotRatePerSecond = 1
+	AIDevelopmentPilotBurst         = 2
+	AIDevelopmentPilotMaxInFlight   = 2
+	// Live development credentials per app, and calls per credential.
+	AIDevelopmentMaxTokens        = 20
+	AIDevelopmentMaxCallsPerToken = 1000
+	AIDevelopmentIssueMaxBytes    = 12 << 10
+	// One development call: request body and output ceiling, and the
+	// pilot's tighter ones.
+	AIDevelopmentMaxRequestBytes      = 32 << 10
+	AIDevelopmentMaxOutputTokens      = 1024
+	AIDevelopmentPilotMaxRequestBytes = 4 << 10
+	AIDevelopmentPilotMaxOutputTokens = 256
+	// Task canaries: logical calls per task, and an outcome report's size.
+	AITaskMaxCallsPerTask = 64
+	AITaskOutcomeMaxBytes = 1024
+)

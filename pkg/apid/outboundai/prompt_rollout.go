@@ -21,7 +21,7 @@ const promptEvaluationInvalidDetail = "the candidate version must exist and not 
 
 func promptCanaryResponse(canary state.OutboundAIPromptCanary) api.OutboundAIPromptCanary {
 	return api.OutboundAIPromptCanary{Version: canary.Version, Percent: canary.Percent,
-		MaxErrorRateIncrease: canary.MaxErrorRateIncrease, MaxLatencyIncreasePercent: copyInt(canary.MaxLatencyIncreasePercent),
+		MaxErrorRateIncrease: canary.MaxErrorRateIncrease, MaxCostIncreasePercent: canary.MaxCostIncreasePercent, MaxFlaggedRateIncrease: canary.MaxFlaggedRateIncrease, MaxLatencyIncreasePercent: copyInt(canary.MaxLatencyIncreasePercent),
 		MinCalls: canary.MinCalls, WindowMinutes: canary.WindowMinutes, State: canary.State,
 		Reason: optionalString(canary.Reason), StartedAt: canary.StartedAt, DecidedAt: canary.DecidedAt}
 }
@@ -33,7 +33,7 @@ func (s *Service) PutPromptCanary(w http.ResponseWriter, r *http.Request, acct s
 		return
 	}
 	var req api.PutOutboundAIPromptCanaryRequest
-	if err := httpkit.DecodeJSONSized(r, &req, 4<<10); err != nil || !req.Valid() {
+	if err := httpkit.DecodeJSONSized(r, &req, 4<<10); err != nil || !req.Valid() || ((req.MaxCostIncreasePercent != nil || req.MaxFlaggedRateIncrease != nil) && !s.comparisonsEnabled(acct)) {
 		problem(w, http.StatusBadRequest, api.CodeValidation, promptCanaryInvalidDetail)
 		return
 	}
@@ -44,7 +44,7 @@ func (s *Service) PutPromptCanary(w http.ResponseWriter, r *http.Request, acct s
 	req = req.Normalized()
 	canary, err := store.SetOutboundAIPromptCanary(r.Context(), acct.ID, name, state.OutboundAIPromptCanary{
 		Version: req.Version, Percent: req.Percent, MaxErrorRateIncrease: *req.MaxErrorRateIncrease,
-		MaxLatencyIncreasePercent: req.MaxLatencyIncreasePercent, MinCalls: *req.MinCalls, WindowMinutes: *req.WindowMinutes,
+		MaxCostIncreasePercent: req.MaxCostIncreasePercent, MaxFlaggedRateIncrease: req.MaxFlaggedRateIncrease, MaxLatencyIncreasePercent: req.MaxLatencyIncreasePercent, MinCalls: *req.MinCalls, WindowMinutes: *req.WindowMinutes,
 	})
 	if writePromptError(w, err, "AI prompt not found", promptCanaryInvalidDetail) {
 		return
@@ -139,6 +139,10 @@ func (s *Service) CreatePromptEvaluation(w http.ResponseWriter, r *http.Request,
 	var req api.CreateOutboundAIPromptEvaluationRequest
 	if err := httpkit.DecodeJSONSized(r, &req, 1<<20); err != nil {
 		problem(w, http.StatusBadRequest, api.CodeValidation, "The body must be an evaluation request of at most 1 MiB")
+		return
+	}
+	if req.Canary != nil && (req.Canary.MaxCostIncreasePercent != nil || req.Canary.MaxFlaggedRateIncrease != nil) {
+		problem(w, http.StatusBadRequest, api.CodeValidation, "Extended canary rules require manual approval")
 		return
 	}
 	if detail := req.Problem(); detail != "" {

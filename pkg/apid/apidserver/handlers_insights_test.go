@@ -3,11 +3,13 @@ package apidserver_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/insights"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 )
 
@@ -64,6 +66,26 @@ func TestInsightsFromRuntimeEvents(t *testing.T) {
 		t.Fatalf("series events = %d; want 1 (the event sent before analytics was on is not kept)", total)
 	}
 
+	res = e.Do(t, http.MethodGet, base+"/event-catalog", nil, nil)
+	var catalog api.InsightEventCatalog
+	if err := json.Unmarshal(res.Body.Bytes(), &catalog); res.Code != http.StatusOK || err != nil {
+		t.Fatalf("catalog = %d %s", res.Code, res.Body.String())
+	}
+	if len(catalog.Events) != 2 || catalog.Events[0].Name != "checkout" || catalog.Events[1].Name != "signup" ||
+		!catalog.Events[0].LastSeen.Equal(now.Add(-time.Hour)) || !catalog.Events[1].LastSeen.Equal(now.Add(-2*time.Hour)) {
+		t.Fatalf("catalog events = %+v; want latest observed names in descending timestamp order", catalog.Events)
+	}
+	activityURL := base + "/accounts/" + customer + "/activity?" + (url.Values{
+		"from": {now.Add(-4 * time.Hour).Format(time.RFC3339Nano)}, "until": {now.Format(time.RFC3339Nano)}, "event": {"signup"},
+	}).Encode()
+	res = e.Do(t, http.MethodGet, activityURL, nil, nil)
+	var activity api.InsightAccountActivityPage
+	if err := json.Unmarshal(res.Body.Bytes(), &activity); err != nil || res.Code != http.StatusOK || res.Header().Get("Cache-Control") != "no-store" ||
+		len(activity.Events) != 1 || activity.Events[0].Event != "signup" || activity.Events[0].Properties["source"] != "email" ||
+		!activity.Events[0].At.Equal(now.Add(-2*time.Hour)) {
+		t.Fatalf("account activity = %d %s", res.Code, res.Body.String())
+	}
+
 	res = e.Do(t, http.MethodPost, base+"/funnel", api.InsightFunnelRequest{Unit: "subject", By: "property:source",
 		Steps: []api.InsightStepRequest{{Event: "signup"}, {Event: "checkout"}}}, nil)
 	var funnel api.InsightFunnel
@@ -73,11 +95,31 @@ func TestInsightsFromRuntimeEvents(t *testing.T) {
 	if funnel.Steps[0].Units != 1 || funnel.Steps[1].Units != 1 || len(funnel.Breakdowns) != 1 || funnel.Breakdowns[0].Value != "email" {
 		t.Fatalf("funnel = %+v", funnel)
 	}
+	res = e.Do(t, http.MethodPost, base+"/funnel/accounts", insights.FunnelAccountsRequest{
+		Funnel: api.InsightFunnelRequest{Steps: []api.InsightStepRequest{{Event: "signup"}, {Event: "checkout"}}},
+		Step:   2, Outcome: "reached",
+	}, nil)
+	var accounts insights.FunnelAccountsPage
+	if err := json.Unmarshal(res.Body.Bytes(), &accounts); res.Code != http.StatusOK || err != nil ||
+		accounts.Total != 1 || len(accounts.Accounts) != 1 || accounts.Accounts[0].CustomerID != customer ||
+		accounts.Accounts[0].Name == "" || len(accounts.Accounts[0].Events) != 2 || res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("funnel accounts = %d %s", res.Code, res.Body.String())
+	}
 
 	res = e.Do(t, http.MethodPost, base+"/retention", api.InsightRetentionRequest{Start: api.InsightStepRequest{Event: "signup"},
 		Return: api.InsightStepRequest{Event: "checkout"}, Period: "week"}, nil)
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"period":"week"`) {
 		t.Fatalf("retention = %d %s", res.Code, res.Body.String())
+	}
+	res = e.Do(t, http.MethodPost, base+"/retention/accounts", insights.RetentionAccountsRequest{
+		Retention: api.InsightRetentionRequest{Start: api.InsightStepRequest{Event: "signup"},
+			Return: api.InsightStepRequest{Event: "checkout"}, Period: "day"},
+		Period: 1, Outcome: "missed",
+	}, nil)
+	var retentionAccounts insights.RetentionAccountsPage
+	if err := json.Unmarshal(res.Body.Bytes(), &retentionAccounts); res.Code != http.StatusOK || err != nil ||
+		retentionAccounts.Eligible != 0 || len(retentionAccounts.Accounts) != 0 || res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("pending retention accounts = %d %s", res.Code, res.Body.String())
 	}
 
 	for _, tc := range []struct {
@@ -141,5 +183,9 @@ func TestInsightsFreePlanHasNoRetention(t *testing.T) {
 	res := e.Do(t, http.MethodGet, "/v1/projects/flags-events/environments/production/insights/events?event=signup", nil, nil)
 	if res.Code != http.StatusUnprocessableEntity || !strings.Contains(res.Body.String(), "keeps no events") {
 		t.Fatalf("free insights = %d %s; want 422", res.Code, res.Body.String())
+	}
+	res = e.Do(t, http.MethodGet, "/v1/projects/flags-events/environments/production/insights/event-catalog", nil, nil)
+	if res.Code != http.StatusPaymentRequired || !strings.Contains(res.Body.String(), api.CodePlanFeatureGated) {
+		t.Fatalf("free catalog = %d %s; want 402", res.Code, res.Body.String())
 	}
 }
