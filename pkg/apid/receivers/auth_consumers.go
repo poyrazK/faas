@@ -198,3 +198,35 @@ func (r *authReceiver) LinkOAuthConsumer(ctx context.Context, req *apidpb.LinkOA
 	}
 	return &apidpb.LinkOAuthConsumerResponse{ConsumerId: identity.ConsumerID, RevokedConsumerId: revoked}, nil
 }
+
+// TenantUpgradeLinks mints a platform tenant's plan page link
+// (ADR-20261219084814 §5): apid's *tenantplans.Service.
+type TenantUpgradeLinks interface {
+	// UpgradeLink returns "" when the tenant has no bigger plan to move to.
+	UpgradeLink(ctx context.Context, accountID, tenantID string) (string, time.Time, error)
+}
+
+// WithTenantUpgradeLinks lets the Auth service mint tenant plan links.
+func WithTenantUpgradeLinks(links TenantUpgradeLinks) AuthOption {
+	return func(r *authReceiver) { r.tenantUpgrades = links }
+}
+
+// PlatformTenantUpgradeLink returns a tenant's plan page link for a gateway
+// or outboundd answering a tenant budget or plan AI limit refusal.
+func (r *authReceiver) PlatformTenantUpgradeLink(ctx context.Context, req *apidpb.PlatformTenantUpgradeLinkRequest) (*apidpb.ConsumerUpgradeLinkResponse, error) {
+	if r.tenantUpgrades == nil {
+		return nil, status.Error(codes.Unavailable, "tenant upgrade links are not configured")
+	}
+	if req.GetAccountId() == "" || req.GetTenantId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "account_id and tenant_id are required")
+	}
+	link, expires, err := r.tenantUpgrades.UpgradeLink(ctx, req.GetAccountId(), req.GetTenantId())
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "could not mint the upgrade link")
+	}
+	resp := &apidpb.ConsumerUpgradeLinkResponse{Url: link}
+	if link != "" {
+		resp.ExpiresAtUnixMs = expires.UnixMilli()
+	}
+	return resp, nil
+}

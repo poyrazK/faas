@@ -82,6 +82,10 @@ type aiBudgetLimits struct {
 	// customerTokens and customerCost apply only to a call that names a
 	// customer (ADR-20261212122309).
 	customerTokens, customerCost *int64
+	// customerTokensFromPlan and customerCostFromPlan report that the
+	// customer's tenant plan set that limit (ADR-20261219084814 §5): a
+	// bigger plan would lift it, so its refusal carries an upgrade link.
+	customerTokensFromPlan, customerCostFromPlan bool
 }
 
 // aiReservation is one call's admission-time estimate (ADR-991).

@@ -1516,6 +1516,9 @@ type MemStore struct {
 	// tenant plans (ADR-1307).
 	platformTenantPlans           map[string]PlatformTenantPlan
 	platformTenantPlanAssignments []PlatformTenantPlanAssignment
+	// platformTenantPlanChanges logs tenants' own plan changes
+	// (ADR-20261219084814).
+	platformTenantPlanChanges []PlatformTenantPlanChange
 	// apiConsumerUsageStatements is keyed by statement ID. statement keys
 	// enforce one immutable snapshot per (app, consumer, period).
 	apiConsumerUsageStatements map[string]APIConsumerUsageStatement

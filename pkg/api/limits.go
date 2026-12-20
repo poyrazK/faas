@@ -2475,6 +2475,20 @@ const (
 // (ADR-1307).
 const PlatformTenantPlansMax = 100
 
+// Self-serve tenant plan changes (ADR-20261219084814).
+const (
+	// PlatformTenantSelfServePlanRankMax bounds a plan's self_serve_rank:
+	// ranks 1..20 order the plans tenants may pick.
+	PlatformTenantSelfServePlanRankMax = 20
+	// PlatformTenantSelfServePlanChangesPerDay bounds one tenant's own plan
+	// changes per UTC day, upgrades, downgrades and cancels together.
+	PlatformTenantSelfServePlanChangesPerDay = 10
+	// PlatformTenantUpgradeLinkTTL is how long a tenant upgrade link opens;
+	// gateways reuse one per tenant for PlatformTenantUpgradeLinkCacheTTL.
+	PlatformTenantUpgradeLinkTTL      = 24 * time.Hour
+	PlatformTenantUpgradeLinkCacheTTL = 10 * time.Minute
+)
+
 type ProfilingLimits struct {
 	Enabled          bool
 	RetentionDays    int
