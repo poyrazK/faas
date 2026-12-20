@@ -53,6 +53,13 @@ EXTENDED_ENVIRONMENT_CASES = (
 RUNTIME_BASE_CASES = (
     "node22_cold_boot", "node24_cold_boot", "python312_cold_boot", "python313_cold_boot", "payload_erasure_and_single_usage_entry",
 )
+# A template matches a Run only on its exact shape: release mode captures one
+# at the default Run shape for every offered runtime and restores from each.
+DEFAULT_SHAPE_TEMPLATE_CASES = (
+    "every_runtime_publishes_a_default_shape_template",
+    "node22_default_run_restores", "node24_default_run_restores", "python312_default_run_restores", "python313_default_run_restores",
+    "payload_erasure_and_single_usage_entry",
+)
 # Scenarios that kill a daemon at a capture checkpoint compiled only into
 # test-tagged vmmd builds (pkg/fcvm/execution_template_checkpoint_metal.go).
 CHECKPOINT_CASES = (
@@ -205,7 +212,10 @@ def template_clone_verdict(host, root, exits, skippable=(), vmmd_unit=True):
         result["release_binaries"] = True
         result["runtime_base_tests"] = coverage(root / "template-clones.jsonl", SOURCE,
                                                 ["TestSourceRuntimeBasesMetal"] + ["TestSourceRuntimeBasesMetal/" + case for case in RUNTIME_BASE_CASES])
-    result["limits"] = ["node24 standard 256 MiB / 64 MiB scratch only", "four simultaneous same-node networkless clones only",
+        result["default_shape_template_tests"] = coverage(
+            root / "template-clones.jsonl", SOURCE,
+            ["TestSourceDefaultShapeTemplatesMetal"] + ["TestSourceDefaultShapeTemplatesMetal/" + case for case in DEFAULT_SHAPE_TEMPLATE_CASES])
+    result["limits"] = ["clone matrix on node24 standard 256 MiB / 64 MiB scratch only", "four simultaneous same-node networkless clones only",
                         "local artifact backend only", "production publisher code uses operator-provided release pins and a dedicated platform account",
                         "fixture scan is not image provenance or vulnerability evidence", "cross-node/CPU-cohort behavior, other profiles, full billing and native release qualification remain open"]
     return result

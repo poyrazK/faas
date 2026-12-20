@@ -35,6 +35,12 @@ Environment=FAAS_SANDBOX_EGRESS_IPV6=1
 # session's network.
 Environment=FAAS_SANDBOX_NETWORK_UPDATE=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) and (faas_sandbox_egress_proxies | default(false) | bool) %}
+# ADR-20261202083459 §1: customer egress proxies (/v1/sandbox-egress-proxies,
+# network.egress_proxy); web sessions leave through the account's proxy via
+# the agent egress gateway.
+Environment=FAAS_SANDBOX_EGRESS_PROXIES=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_checkpoints | default(false) | bool) %}
 # ADR-20261209094558 §1: reusable sandbox checkpoints
 # (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md).

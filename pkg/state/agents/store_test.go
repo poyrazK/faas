@@ -199,7 +199,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261219195938150_sandbox_job_definition_protection.sql",
 		"20261219195938160_sandbox_job_definition_publications.sql",
 		// ADR-20261218142233: sandbox tools, their calls and grants; disk-only checkpoint boots.
-		"20261220082533100_sandbox_tools.sql"} {
+		"20261220145223100_sandbox_tools.sql"} {
 
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
