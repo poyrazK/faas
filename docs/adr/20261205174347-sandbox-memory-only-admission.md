@@ -352,4 +352,30 @@ The squeeze does not remove such pages when the guest has free memory to spare: 
 
 **What it costs.** Frozen sessions that hold incompressible data are charged what they hold, so a node admits fewer of them than it did on paper. No plan limit, bill or metric name changes.
 
-**Not decided here.** Dropping the guest's clean page cache before the squeeze removes those pages instead of counting them: the same session froze to 25 MB (`memory.current`) in place of 129 MB, its freeze took 0.9 s in place of 2.5 s, and its re-read of the file after the thaw took about 540 ms in place of 11–14 ms (same host, `FAAS_TEST_SANDBOX_BENCH_DROP_CACHES=1`). That trades the first reads after a thaw for memory, and is the owner's call.
+## Amendment 5 (2026-12-20): drop the guest's page cache before the squeeze
+
+**Context.** Amendment 4 charges a frozen session the incompressible cache it holds; this removes it. The squeeze presses a guest to drop its page cache only when its free memory is below the balloon's target (`MemAvailable` less the headroom), so a lightly used session keeps all of its cache through the freeze.
+
+Measured on production (bhs-2, one 1 GB session, a 100 MB file of random bytes cached, five idle freezes each way, alternating; the cache was dropped per file from inside the guest):
+
+| | cache kept | cache dropped | warm |
+|---|---|---|---|
+| frozen `memory.current` | 149–162 MB | 38–51 MB | |
+| reclaim | 2.1–2.3 s | 0.45–0.55 s | |
+| `node -e 0` after the thaw | 82–153 ms | 148–178 ms | 20–28 ms |
+| re-read of the file after the thaw | 9–24 ms | 46–49 ms | 1.2–1.8 ms |
+| a process spawn after the thaw | 1.9–3.4 ms | 2.5–2.8 ms | 0.5–0.7 ms |
+
+On the test host the same session froze to 25 MB in place of 129 MB, and its re-read took about 540 ms in place of 11–14 ms: nested virtualization overstates the cost.
+
+**Decision.** `FAAS_SANDBOX_FREEZE_DROP_CACHES` (vmmd; group_vars `vmmd_sandbox_freeze_drop_caches`, off). With it on, a freeze that squeezes and compresses first writes 1 to the guest's `/proc/sys/vm/drop_caches`, as root over the session's sandbox port (`FreezeOptions.DropCaches`, `JailerVMM.DropGuestCaches`).
+- It runs only on a freeze that reclaims, so with amendment 3's watermark set the cache is dropped only while the node is above it.
+- No `sync` first: a sync of a session with much dirty data could outlast the freeze. Dirty pages are few after `SandboxIdleFreezeSec` of idle, and those left stay cached.
+- The drop has 3 s. A drop that fails or times out is logged and the freeze goes on with the cache kept; a call that arrives meanwhile refuses the freeze, as during the squeeze.
+- Only sandbox session guests: an app VM has no sandbox port. The running-session squeeze (§5.1) does not drop caches.
+
+**What it costs.** The session's first file reads after a thaw come from its drives again: about 70 ms on a first `node` start and about 30 ms per 100 MB re-read in the table above. Turning it on is the owner's call.
+
+**Rejected (amendment 5).**
+- A smaller squeeze headroom: 16, 32 and 64 MiB all froze a worked session to 17 MB on the test host; the headroom is not what keeps the cache.
+- Reading swapped memory back at the thaw, to pay for the drop's reads in advance: it made the first call slower (171–204 ms against 113 ms on the test host).

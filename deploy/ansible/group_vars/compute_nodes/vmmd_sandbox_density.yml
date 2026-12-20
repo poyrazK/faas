@@ -27,6 +27,16 @@ vmmd_sandbox_freeze_reclaim: true
 # value amendment 3 proposes; setting it is the owner's call.
 vmmd_sandbox_reclaim_watermark_percent: 0
 
+# vmmd_sandbox_freeze_drop_caches (ADR-20261205174347 amendment 5): a freeze
+# that squeezes and compresses first drops the guest's clean page cache, so
+# the frozen session does not hold cache the compressed pool cannot shrink.
+# Measured on bhs-2 (2026-12-20, a 1 GB session with a 100 MB incompressible
+# file cached): 149-162 MB held against 38-51 MB, reclaim 2.1-2.3 s against
+# 0.45-0.55 s; after the thaw node started in 148-178 ms against 82-153 ms
+# and the file re-read took 46-49 ms against 9-24 ms. Off; turning it on is
+# the owner's call.
+vmmd_sandbox_freeze_drop_caches: false
+
 # vmmd_sandbox_cpu_slice (ADR-20261205174347 amendment 2): vmmd launches
 # sandbox session VMs in faas-tenant-sandbox.slice (cpu.weight 2 against 16
 # for each plan sub-slice, raised to 16 while a session starts), so a busy

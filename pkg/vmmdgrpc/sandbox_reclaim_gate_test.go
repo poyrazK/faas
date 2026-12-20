@@ -101,3 +101,25 @@ func TestCompressFrozenOnce(t *testing.T) {
 		})
 	}
 }
+
+// TestSandboxFreezeOptionsDropCaches pins amendment 5's gate: the guest's
+// cache is dropped only on a freeze that reclaims.
+func TestSandboxFreezeOptionsDropCaches(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		reclaim, drop bool
+		want          fcvm.FreezeOptions
+	}{
+		{name: "reclaim and drop", reclaim: true, drop: true, want: fcvm.FreezeOptions{Squeeze: true, Reclaim: true, DropCaches: true}},
+		{name: "reclaim only", reclaim: true, want: fcvm.FreezeOptions{Squeeze: true, Reclaim: true}},
+		{name: "drop without reclaim", drop: true},
+		{name: "neither"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := (&Server{}).WithSandboxFreezeReclaim(tc.reclaim).WithSandboxFreezeDropCaches(tc.drop)
+			if got := s.sandboxFreezeOptions(); got != tc.want {
+				t.Fatalf("options = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}

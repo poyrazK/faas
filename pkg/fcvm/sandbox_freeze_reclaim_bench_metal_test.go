@@ -166,15 +166,10 @@ cat /workspace/blob >/dev/null`
 		time.Sleep((sandboxBalloonStatsIntervalS + 3) * time.Second)
 		scope := vmCgroupScope(inst.Lease)
 		r.beforeMB = sandboxChargeMB(t, scope)
-		if dropCaches {
-			if out, code := rootExec(t, m, id, req.SandboxID, "sync && echo 1 > /proc/sys/vm/drop_caches"); code != 0 {
-				t.Fatalf("drop caches exit %d:\n%s", code, out)
-			}
-		}
 		vmCPU, hostCPU := cgroupCPUms(t, scope), processCPUms(t)
 		started := time.Now()
 		reclaim := mode == modeReclaim
-		rep, err := m.Freeze(ctx, id, FreezeOptions{Squeeze: reclaim, Reclaim: reclaim})
+		rep, err := m.Freeze(ctx, id, FreezeOptions{Squeeze: reclaim, Reclaim: reclaim, DropCaches: reclaim && dropCaches})
 		if err != nil {
 			t.Fatalf("freeze: %v", err)
 		}

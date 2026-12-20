@@ -333,6 +333,9 @@ type Server struct {
 	// charged memory reaching this share of sandboxReclaimCeilingBytes
 	// (ADR-20261205174347 amendment 3); 0 reclaims on every freeze.
 	sandboxReclaimWatermarkPct int
+	// sandboxFreezeDropCaches drops a session guest's page cache before
+	// that squeeze (ADR-20261205174347 amendment 5: off by default).
+	sandboxFreezeDropCaches    bool
 	sandboxReclaimCeilingBytes int64
 	fcVer                      string
 	log                        *slog.Logger

@@ -861,6 +861,15 @@ func (s *Server) WithSandboxFreezeReclaim(on bool) *Server {
 	return s
 }
 
+// WithSandboxFreezeDropCaches makes a freeze that squeezes and compresses
+// also drop the guest's clean page cache first (ADR-20261205174347 amendment
+// 5). It does nothing on a freeze that only pauses, so with a reclaim
+// watermark set the cache is dropped only while the node is above it.
+func (s *Server) WithSandboxFreezeDropCaches(on bool) *Server {
+	s.sandboxFreezeDropCaches = on
+	return s
+}
+
 // runningSqueezer squeezes a running VM's balloon; *fcvm.Manager implements
 // it.
 type runningSqueezer interface {
@@ -942,6 +951,14 @@ func compressFrozenOnce(ctx context.Context, c frozenCompressor, instance string
 	return compressDone, nil
 }
 
+// sandboxFreezeOptions is how an idle session's freeze runs now: a plain
+// pause, or a squeeze and compression while the node is at its reclaim
+// watermark, with the guest's page cache dropped first when that is on.
+func (s *Server) sandboxFreezeOptions() fcvm.FreezeOptions {
+	reclaim := s.sandboxReclaimNow()
+	return fcvm.FreezeOptions{Squeeze: reclaim, Reclaim: reclaim, DropCaches: reclaim && s.sandboxFreezeDropCaches}
+}
+
 // freezeSandbox pauses the idle VM in place. A call in flight refuses the
 // freeze; so does any failure, which leaves the guest running.
 func (s *Server) freezeSandbox(ctx context.Context, instance string) (ev *vmmdpb.RunSandboxEvent, reclaimed bool) {
@@ -952,8 +969,8 @@ func (s *Server) freezeSandbox(ctx context.Context, instance string) (ev *vmmdpb
 	if !ok {
 		return refused("unsupported")
 	}
-	reclaim := s.sandboxReclaimNow()
-	opts := fcvm.FreezeOptions{Squeeze: reclaim, Reclaim: reclaim}
+	opts := s.sandboxFreezeOptions()
+	reclaim := opts.Reclaim
 	if _, err := f.Freeze(ctx, instance, opts); err != nil {
 		if errors.Is(err, fcvm.ErrInstanceBusy) {
 			return refused("busy")

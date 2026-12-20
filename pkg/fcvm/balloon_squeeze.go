@@ -29,6 +29,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
 const (
@@ -64,6 +66,42 @@ var (
 // has no balloon, or its balloon does not report statistics (a VM booted, or
 // captured, before sandbox balloon statistics were on).
 var ErrSqueezeUnavailable = errors.New("balloon squeeze unavailable")
+
+// ErrDropCachesUnavailable reports a VM whose guest cannot be asked to drop
+// its page cache: only a sandbox session's guest takes operations from vmmd.
+var ErrDropCachesUnavailable = errors.New("guest cache drop unavailable")
+
+// dropGuestCachesBudget bounds the guest's cache drop before a freeze.
+// Dropping 150 MB of clean cache took under 100 ms in the bhs-2 runs of
+// 2026-12-20; a guest that takes longer is frozen with its cache.
+var dropGuestCachesBudget = 3 * time.Second
+
+// DropGuestCaches drops a sandbox session guest's clean page cache, as root
+// inside the guest. It does not sync first: a sync of a session with much
+// dirty data could outlast the freeze, dirty pages are few after
+// SandboxIdleFreezeSec of idle, and those left are kept.
+func (v *JailerVMM) DropGuestCaches(ctx context.Context, l Lease) error {
+	if !isSandboxSessionInstance(l.Instance) {
+		return fmt.Errorf("drop caches %s: not a sandbox session: %w", l.Instance, ErrDropCachesUnavailable)
+	}
+	ctx, cancel := context.WithTimeout(ctx, dropGuestCachesBudget)
+	defer cancel()
+	conn, err := v.DialSandbox(ctx, l.Instance)
+	if err != nil {
+		return fmt.Errorf("drop caches %s: %w", l.Instance, err)
+	}
+	defer func() { _ = conn.Close() }()
+	var res sandboxproto.ExecResult
+	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: []string{"/bin/sh", "-c", "echo 1 > /proc/sys/vm/drop_caches"},
+		RunAs: sandboxproto.RunAsRoot, TimeoutMillis: dropGuestCachesBudget.Milliseconds(), MaxOutputBytes: 4096}
+	if err := sandboxproto.Do(ctx, conn, op, func(uint32, []byte) error { return nil }, &res); err != nil {
+		return fmt.Errorf("drop caches %s: %w", l.Instance, err)
+	}
+	if res.ExitCode != 0 || res.TimedOut {
+		return fmt.Errorf("drop caches %s: exited %d (timed out %v)", l.Instance, res.ExitCode, res.TimedOut)
+	}
+	return nil
+}
 
 // BalloonSqueeze describes one squeeze.
 type BalloonSqueeze struct {
