@@ -140,7 +140,7 @@ func (r *productControlRun) quoteAndStart(t *testing.T) {
 	if r.quote = str(quote, "quote"); r.quote == "" {
 		t.Fatalf("quote printed no quote hash: %s", compact(quote))
 	}
-	if price, _ := field(quote, "next_start_price_millicents").(float64); int64(price) != productControlPrice {
+	if price := num(quote, "next_start_price_millicents"); int64(price) != productControlPrice {
 		t.Fatalf("quoted price = %v; want %d millicents", field(quote, "next_start_price_millicents"), productControlPrice)
 	}
 	writeFile(t, r.dir, "input.json", `{"count":3}`)
@@ -174,7 +174,7 @@ func (r *productControlRun) ownerReview(t *testing.T) {
 		return tg.ok(t, time.Minute, "product", "usage", "--app", r.ops.slug, "--tenant", r.tenantID, "--json").stdout
 	})
 	review := object(t, tg.ok(t, time.Minute, "product", "statements", "review", "--app", r.ops.slug, "--tenant", r.tenantID, "--json").stdout)
-	if amount, _ := field(review, "amount_millicents").(float64); int64(amount) != productControlPrice {
+	if amount := num(review, "amount_millicents"); int64(amount) != productControlPrice {
 		t.Fatalf("review amount = %v; want %d: %s", field(review, "amount_millicents"), productControlPrice, compact(review))
 	}
 	hash := str(review, "review_hash")
@@ -315,7 +315,7 @@ func (r *productControlRun) usageQuoteAndStart(t *testing.T) {
 	quote := object(t, r.asCustomer(t, "product", "quote", "--app", r.ops.slug, "--feature", "export", "--max-units", "10", "--json").stdout)
 	hash := str(quote, "quote")
 	want := productControlPrice + productUsagePrice*(10-productUsageIncluded)
-	if charge, _ := field(quote, "max_charge_millicents").(float64); hash == "" || int64(charge) != int64(want) || str(quote, "unit") != "row" {
+	if charge := num(quote, "max_charge_millicents"); hash == "" || int64(charge) != int64(want) || str(quote, "unit") != "row" {
 		t.Fatalf("usage quote = %s; want unit row and max_charge_millicents %d", compact(quote), want)
 	}
 	tg := r.ops.tg
