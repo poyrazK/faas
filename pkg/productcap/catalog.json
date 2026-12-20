@@ -4941,7 +4941,8 @@
         "/v1/previews/request",
         "/v1/previews/request-evidence",
         "/v1/previews/request-comparison",
-        "/v1/previews/request-comparison/staged"
+        "/v1/previews/request-comparison/staged",
+        "/v1/unfinished"
       ],
       "cli": [
         "preview",

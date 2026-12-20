@@ -338,6 +338,34 @@ Off: `faas_sandbox_credentials: false` and converge; apid refuses
 `credentials` again (`sandbox_unsupported`). Running sessions keep theirs until
 they end.
 
+## 9. Sandbox jobs: steps and queue
+
+`faas_sandbox_job_steps` and `faas_sandbox_job_queue` in
+`group_vars/control_plane/sandbox_sessions.yml` render apid's
+`FAAS_SANDBOX_JOB_STEPS` and `FAAS_SANDBOX_JOB_QUEUE` (ADR-20261206154100,
+Rollout). The queue renders on only with steps. Before the switch:
+
+- every apid, agentd and schedd replica runs a release with #8981 (rc.415 and
+  later); older agentd replicas cannot honor queue holds;
+- the #8981 migrations are applied (`sandbox_job_waiters`,
+  `sandbox_job_definitions` and the rest exist).
+
+Verify on the released account, after converging the control plane:
+
+- `systemctl show faas-apid -p Environment` has both switches at `1`.
+- Run the ADR's live check against the API with a test key and a small
+  workspace snapshot: `GREGALE_JOB_TEST_URL`, `GREGALE_JOB_TEST_TOKEN`,
+  `GREGALE_JOB_TEST_SNAPSHOT`, then
+  `go test -run '^TestLiveSandboxJobSteps$' -count=1 ./pkg/apid/sandboxes`.
+- Submit two jobs in one FIFO concurrency group: the second shows
+  `queue.position` 1 while the first runs and starts after it ends
+  (`queue.reason` `released`).
+
+Off: set `faas_sandbox_job_queue: false` first and converge; existing waiters
+still progress. Drain `sandbox_job_waiters` before rolling back agentd or apid.
+Then `faas_sandbox_job_steps: false`; existing jobs run to completion. Drain
+nonterminal jobs that use steps before rolling back to a single-command worker.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions

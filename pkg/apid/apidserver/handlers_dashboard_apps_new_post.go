@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -257,6 +258,8 @@ func (s *server) createDashboardWizardApp(ctx context.Context, r *http.Request, 
 		switch {
 		case errors.As(err, &quotaErr):
 			return state.App{}, api.ErrPlanLimitApps(limits, quotaErr.Observed)
+		case errors.Is(err, state.ErrOrgAppAdmissionUnavailable):
+			return state.App{}, appaccess.AdmissionUnavailableProblem()
 		case errors.Is(err, state.ErrConflict):
 			return state.App{}, api.NewProblem(http.StatusConflict, api.CodeValidation, "Slug taken", fmt.Sprintf("app slug %q is already in use", slug))
 		default:
