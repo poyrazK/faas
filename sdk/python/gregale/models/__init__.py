@@ -4612,6 +4612,12 @@ from .transfer_ownership_request import TransferOwnershipRequest
 from .trigger_kind import TriggerKind
 from .ulimit import Ulimit
 from .ulimit_name import UlimitName
+from .unfinished_item import UnfinishedItem
+from .unfinished_item_kind import UnfinishedItemKind
+from .unfinished_next import UnfinishedNext
+from .unfinished_next_action import UnfinishedNextAction
+from .unfinished_next_arguments import UnfinishedNextArguments
+from .unfinished_work import UnfinishedWork
 from .unlink_account_sign_in_method_provider import UnlinkAccountSignInMethodProvider
 from .update_account_billing_info_request import UpdateAccountBillingInfoRequest
 from .update_account_release_webhook_request import UpdateAccountReleaseWebhookRequest
@@ -9348,6 +9354,12 @@ __all__ = (
     "TriggerKind",
     "Ulimit",
     "UlimitName",
+    "UnfinishedItem",
+    "UnfinishedItemKind",
+    "UnfinishedNext",
+    "UnfinishedNextAction",
+    "UnfinishedNextArguments",
+    "UnfinishedWork",
     "UnlinkAccountSignInMethodProvider",
     "UpdateAccountBillingInfoRequest",
     "UpdateAccountReleaseWebhookRequest",

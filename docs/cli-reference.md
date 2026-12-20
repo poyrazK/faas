@@ -1149,7 +1149,7 @@ gregale add postgres --database orders --app checkout --scope staging --with-mig
 
 Provision or attach object storage and inject sealed S3 settings
 
-`gregale add bucket [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--region <REGION>] [--object-lock] [--public] [--serve-at <PATH>] [--permission <MODE>] [--label <LABEL>] [--prefix <PREFIX>] [--key-prefix <KEYS/>] [--keyless] [--wait-timeout <DURATION>] <name>`
+`gregale add bucket [--app <APP>] [--env <SCOPE>] [--scope <SCOPE>] [--region <REGION>] [--object-lock] [--versioning] [--public] [--serve-at <PATH>] [--permission <MODE>] [--label <LABEL>] [--prefix <PREFIX>] [--key-prefix <KEYS/>] [--keyless] [--wait-timeout <DURATION>] <name>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -1158,6 +1158,7 @@ Provision or attach object storage and inject sealed S3 settings
 | `--scope <SCOPE>` | environment scope (alias for --env) |  |
 | `--region <REGION>` | object-storage region |  |
 | `--object-lock` | create the bucket with Object Lock (permanent; keeps every version) |  |
+| `--versioning` | create the bucket versioned (permanent; keeps every version) |  |
 | `--public` | serve objects publicly from the app host |  |
 | `--serve-at <PATH>` | public mount path |  |
 | `--permission <MODE>` | compute binding permission | one of `read` · `write` · `read_write` |

@@ -2514,6 +2514,9 @@ export type { TransferConsumerTeamRequest } from './TransferConsumerTeamRequest.
 export type { TransferOwnershipRequest } from './TransferOwnershipRequest.js';
 export type { TriggerKind } from './TriggerKind.js';
 export type { Ulimit } from './Ulimit.js';
+export type { UnfinishedItem } from './UnfinishedItem.js';
+export type { UnfinishedNext } from './UnfinishedNext.js';
+export type { UnfinishedWork } from './UnfinishedWork.js';
 export type { UpdateAccountBillingInfoRequest } from './UpdateAccountBillingInfoRequest.js';
 export type { UpdateAccountReleaseWebhookRequest } from './UpdateAccountReleaseWebhookRequest.js';
 export type { UpdateAlertRuleRequest } from './UpdateAlertRuleRequest.js';

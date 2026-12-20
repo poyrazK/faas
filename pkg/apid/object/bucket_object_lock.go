@@ -155,11 +155,21 @@ func (s *Service) objectLockService(b state.ObjectBucket, backend objectstorage.
 // objectLockCreationCapable reports whether a new bucket in region can be
 // created with Object Lock. Pool members share their Object Lock settings
 // (ADR-20261029174627), so the first placement speaks for the pool.
-func (s *Service) objectLockCreationCapable(region string) bool {
+// It judges the backends the bucket would be placed on: the region's
+// versioned pool when the request goes there (ADR-20261220081023), else its
+// ordinary pool.
+func (s *Service) objectLockCreationCapable(req CreateBucketRequest) bool {
+	region := req.Region
 	if region == "" {
 		region = s.Host.ObjectStorage().DefaultRegion
 	}
-	backends, err := s.Host.ObjectStorage().Placements(region)
+	backends, err := s.versionedPlacement(req)
+	if err != nil {
+		return false
+	}
+	if len(backends) == 0 {
+		backends, err = s.Host.ObjectStorage().Placements(region)
+	}
 	if err != nil || len(backends) == 0 {
 		return false
 	}
