@@ -354,12 +354,12 @@ func TestCapEnforcerHistoryLimitEmail(t *testing.T) {
 			Ceiling: func(_ context.Context, subject string) (CapLimits, error) {
 				return CapLimits{StorageAllowance: pool, Overage: subject == "acct-n"}, nil
 			},
-			Notify: func(_ context.Context, event CapEvent) error {
+			Notify: func(ctx context.Context, event CapEvent) error {
 				if notifyErr != nil && *notifyErr != nil {
 					return *notifyErr
 				}
 				sent = append(sent, event)
-				_, err := store.events.LinkCapEventMail(context.Background(), event, "mail")
+				_, err := store.events.LinkCapEventMail(ctx, event, "mail")
 				return err
 			},
 		})
