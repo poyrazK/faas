@@ -124,3 +124,77 @@ func hasGrant(grants []state.StaticEgressIPGrant, account string, ip netip.Addr)
 	}
 	return false
 }
+
+// adr: 20261220090000 §2 — sandbox addresses: the pool is shared and takes
+// no account, a dedicated address belongs to one account, and neither is
+// one an app can pin or vmmd's app grants carry.
+func TestSandboxStaticEgressAddressesMem(t *testing.T) {
+	m := state.NewMemStore()
+	testSandboxStaticEgressAddresses(t, context.Background(), m, m, m)
+}
+
+func TestSandboxStaticEgressAddressesPg(t *testing.T) {
+	s, _, ctx := pgStoreWithPool(t)
+	testSandboxStaticEgressAddresses(t, ctx, s, s, s)
+}
+
+func testSandboxStaticEgressAddresses(t *testing.T, ctx context.Context, st state.Store, inv state.StaticEgressAddressStore,
+	sandboxes state.SandboxStaticEgressStore) {
+	t.Helper()
+	node, err := st.CreateComputeNode(ctx, state.ComputeNode{Name: "sse-" + uuid.NewString()[:8], TargetURL: "tcp://127.0.0.1:50051",
+		VPCPUs: 1, MemMB: 1024, MaxConcurrency: 10, AdmissionCeilingMB: 512, VCPUBudget: 1, Active: true})
+	if err != nil {
+		t.Fatalf("CreateComputeNode: %v", err)
+	}
+	owner, err := st.CreateAccount(ctx, "sse-"+uuid.NewString()[:8]+"@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateAccount(ctx, "sse-"+uuid.NewString()[:8]+"@example.com", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, dedicated := netip.MustParseAddr("198.51.100.41"), netip.MustParseAddr("198.51.100.42")
+	if err := inv.AddStaticEgressAddress(ctx, state.StaticEgressAddress{IP: pool, NodeID: node.ID, AccountID: owner.ID,
+		Kind: state.StaticEgressKindSandboxPool}); err == nil {
+		t.Fatal("a pool address with an account was accepted")
+	}
+	if err := inv.AddStaticEgressAddress(ctx, state.StaticEgressAddress{IP: dedicated, NodeID: node.ID,
+		Kind: state.StaticEgressKindSandboxDedicated}); err == nil {
+		t.Fatal("a dedicated address without an account was accepted")
+	}
+	if err := inv.AddStaticEgressAddress(ctx, state.StaticEgressAddress{IP: pool, NodeID: node.ID, Kind: state.StaticEgressKindSandboxPool}); err != nil {
+		t.Fatalf("add pool: %v", err)
+	}
+	t.Cleanup(func() { _ = inv.RemoveStaticEgressAddress(context.WithoutCancel(ctx), pool) })
+	if err := inv.AddStaticEgressAddress(ctx, state.StaticEgressAddress{IP: dedicated, NodeID: node.ID, AccountID: owner.ID,
+		Kind: state.StaticEgressKindSandboxDedicated}); err != nil {
+		t.Fatalf("add dedicated: %v", err)
+	}
+	t.Cleanup(func() { _ = inv.RemoveStaticEgressAddress(context.WithoutCancel(ctx), dedicated) })
+
+	got, err := sandboxes.SandboxStaticEgressAddresses(ctx, owner.ID)
+	if err != nil || len(got) != 2 || got[0].IP != pool || got[0].Kind != state.StaticEgressKindSandboxPool ||
+		got[1].IP != dedicated || got[1].Kind != state.StaticEgressKindSandboxDedicated || got[1].NodeID != node.ID {
+		t.Fatalf("owner's sandbox addresses = %+v, %v", got, err)
+	}
+	if got, err := sandboxes.SandboxStaticEgressAddresses(ctx, other.ID); err != nil || len(got) != 1 || got[0].IP != pool {
+		t.Fatalf("other account's sandbox addresses = %+v, %v; want the pool only", got, err)
+	}
+	if a, err := inv.StaticEgressAddressByIP(ctx, dedicated); err != nil || a.Kind != state.StaticEgressKindSandboxDedicated {
+		t.Fatalf("read dedicated = %+v, %v", a, err)
+	}
+	// Neither is an app address.
+	if ok, _ := st.ProvisionedStaticEgressIPExists(ctx, owner.ID, dedicated); ok {
+		t.Fatal("an app may pin a dedicated sandbox address")
+	}
+	if ips, err := inv.StaticEgressAddressesForAccount(ctx, owner.ID); err != nil || len(ips) != 0 {
+		t.Fatalf("app addresses = %v, %v; want none", ips, err)
+	}
+	if grants, err := inv.AssignedStaticEgressAddressesForNode(ctx, node.ID); err != nil || len(grants) != 0 {
+		t.Fatalf("vmmd app grants = %v, %v; want none", grants, err)
+	}
+	if nodes, err := inv.StaticEgressAddressNodeIDs(ctx, owner.ID, dedicated); err != nil || len(nodes) != 0 {
+		t.Fatalf("app pin nodes = %v, %v; want none", nodes, err)
+	}
+}

@@ -609,6 +609,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-egress-proxies":                         true,
 	"POST /v1/sandbox-egress-proxies":                        true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":               true,
+	"GET /v1/sandbox-egress-addresses":                       true, // ADR-20261220090000, dark behind FAAS_SANDBOX_STATIC_EGRESS
 	"GET /v1/sandbox-browser-challenge-channels":             true,
 	"PUT /v1/sandbox-browser-challenge-channels":             true,
 	"GET /v1/orgs/{organization}/browser-profiles":           true,

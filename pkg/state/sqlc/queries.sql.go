@@ -32302,7 +32302,7 @@ func (q *Queries) GetStageWorkflowScheduleCursor(ctx context.Context, db DBTX, a
 }
 
 const getStaticEgressAddress = `-- name: GetStaticEgressAddress :one
-SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.kind, a.created_at, a.updated_at,
        coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
 FROM static_egress_addresses a
 JOIN compute_nodes n ON n.id = a.node_id
@@ -32315,6 +32315,7 @@ type GetStaticEgressAddressRow struct {
 	NodeName    string
 	AccountID   pgtype.UUID
 	Note        string
+	Kind        string
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
 	PinnedAppID string
@@ -32329,6 +32330,7 @@ func (q *Queries) GetStaticEgressAddress(ctx context.Context, db DBTX, ip netip.
 		&i.NodeName,
 		&i.AccountID,
 		&i.Note,
+		&i.Kind,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PinnedAppID,
@@ -41985,8 +41987,8 @@ func (q *Queries) InsertSourceBuildRootfs(ctx context.Context, db DBTX, arg Inse
 }
 
 const insertStaticEgressAddress = `-- name: InsertStaticEgressAddress :exec
-INSERT INTO static_egress_addresses (ip, node_id, account_id, note)
-VALUES ($1::inet, $2::uuid, $3::uuid, $4::text)
+INSERT INTO static_egress_addresses (ip, node_id, account_id, note, kind)
+VALUES ($1::inet, $2::uuid, $3::uuid, $4::text, $5::text)
 `
 
 type InsertStaticEgressAddressParams struct {
@@ -41994,6 +41996,7 @@ type InsertStaticEgressAddressParams struct {
 	NodeID    pgtype.UUID
 	AccountID pgtype.UUID
 	Note      string
+	Kind      string
 }
 
 func (q *Queries) InsertStaticEgressAddress(ctx context.Context, db DBTX, arg InsertStaticEgressAddressParams) error {
@@ -42002,6 +42005,7 @@ func (q *Queries) InsertStaticEgressAddress(ctx context.Context, db DBTX, arg In
 		arg.NodeID,
 		arg.AccountID,
 		arg.Note,
+		arg.Kind,
 	)
 	return err
 }
@@ -50229,7 +50233,7 @@ func (q *Queries) ListAppsWithRecentTelemetry(ctx context.Context, db DBTX, doll
 const listAssignedStaticEgressAddressesForNode = `-- name: ListAssignedStaticEgressAddressesForNode :many
 SELECT ip, account_id::text AS account_id
 FROM static_egress_addresses
-WHERE node_id = $1::uuid AND account_id IS NOT NULL
+WHERE node_id = $1::uuid AND account_id IS NOT NULL AND kind = 'app'
 ORDER BY ip
 `
 
@@ -61532,6 +61536,40 @@ func (q *Queries) ListSLOHourStarts(ctx context.Context, db DBTX, arg ListSLOHou
 	return items, nil
 }
 
+const listSandboxStaticEgressAddresses = `-- name: ListSandboxStaticEgressAddresses :many
+SELECT ip, node_id::text AS node_id, kind FROM static_egress_addresses
+WHERE kind = 'sandbox_pool' OR (kind = 'sandbox_dedicated' AND account_id = $1::uuid)
+ORDER BY ip
+`
+
+type ListSandboxStaticEgressAddressesRow struct {
+	Ip     netip.Addr
+	NodeID string
+	Kind   string
+}
+
+// ADR-20261220090000 §2: the published sandbox pool and the account's own
+// sandbox addresses.
+func (q *Queries) ListSandboxStaticEgressAddresses(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListSandboxStaticEgressAddressesRow, error) {
+	rows, err := db.Query(ctx, listSandboxStaticEgressAddresses, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSandboxStaticEgressAddressesRow{}
+	for rows.Next() {
+		var i ListSandboxStaticEgressAddressesRow
+		if err := rows.Scan(&i.Ip, &i.NodeID, &i.Kind); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listServiceRecoveryApps = `-- name: ListServiceRecoveryApps :many
 SELECT a.id FROM apps a JOIN app_resource_accounts ac ON ac.app_id = a.id
 LEFT JOIN service_recovery r ON r.app_id = a.id
@@ -61963,7 +62001,7 @@ func (q *Queries) ListStageWorkflowScheduleCandidates(ctx context.Context, db DB
 }
 
 const listStaticEgressAddresses = `-- name: ListStaticEgressAddresses :many
-SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.kind, a.created_at, a.updated_at,
        coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
 FROM static_egress_addresses a
 JOIN compute_nodes n ON n.id = a.node_id
@@ -61976,6 +62014,7 @@ type ListStaticEgressAddressesRow struct {
 	NodeName    string
 	AccountID   pgtype.UUID
 	Note        string
+	Kind        string
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
 	PinnedAppID string
@@ -61996,6 +62035,7 @@ func (q *Queries) ListStaticEgressAddresses(ctx context.Context, db DBTX) ([]Lis
 			&i.NodeName,
 			&i.AccountID,
 			&i.Note,
+			&i.Kind,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.PinnedAppID,
@@ -62012,7 +62052,7 @@ func (q *Queries) ListStaticEgressAddresses(ctx context.Context, db DBTX) ([]Lis
 
 const listStaticEgressAddressesForAccount = `-- name: ListStaticEgressAddressesForAccount :many
 SELECT ip FROM static_egress_addresses
-WHERE account_id = $1::uuid
+WHERE account_id = $1::uuid AND kind = 'app'
 ORDER BY ip
 `
 
@@ -86949,6 +86989,7 @@ SELECT EXISTS (
     UNION ALL
     SELECT 1 FROM static_egress_addresses AS inventory
     WHERE inventory.account_id = $1::uuid AND inventory.ip = $2::inet
+      AND inventory.kind = 'app'
 )
 `
 
@@ -121079,7 +121120,7 @@ func (q *Queries) StartPostgresBackupURLUpload(ctx context.Context, db DBTX, arg
 
 const staticEgressAddressNodeIDs = `-- name: StaticEgressAddressNodeIDs :many
 SELECT node_id::text AS node_id FROM static_egress_addresses
-WHERE ip = $1::inet AND account_id = $2::uuid
+WHERE ip = $1::inet AND account_id = $2::uuid AND kind = 'app'
 `
 
 type StaticEgressAddressNodeIDsParams struct {
@@ -124799,14 +124840,16 @@ UPDATE static_egress_addresses
 SET node_id = $1::uuid,
     account_id = $2::uuid,
     note = $3::text,
+    kind = $4::text,
     updated_at = now()
-WHERE ip = $4::inet
+WHERE ip = $5::inet
 `
 
 type UpdateStaticEgressAddressParams struct {
 	NodeID    pgtype.UUID
 	AccountID pgtype.UUID
 	Note      string
+	Kind      string
 	Ip        netip.Addr
 }
 
@@ -124815,6 +124858,7 @@ func (q *Queries) UpdateStaticEgressAddress(ctx context.Context, db DBTX, arg Up
 		arg.NodeID,
 		arg.AccountID,
 		arg.Note,
+		arg.Kind,
 		arg.Ip,
 	)
 	if err != nil {

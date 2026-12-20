@@ -48,8 +48,8 @@ Plans (`pkg/api/limits.go`):
 - `SandboxStaticEgressShared`: Hobby, Pro, Scale. Free answers 403
   `agent_limit`.
 - `SandboxStaticEgressDedicated`: Hobby, Pro, Scale, and only while apid's
-  `FAAS_SANDBOX_DEDICATED_EGRESS=1`. Without it `"dedicated"` answers 403
-  `feature_unavailable`.
+  `FAAS_SANDBOX_DEDICATED_EGRESS=1`. Without it `"dedicated"` answers
+  `sandbox_unsupported`.
 
 ### 2. The inventory
 
@@ -133,9 +133,11 @@ and `egress_flow_log.source_ip` record the address each flow left from.
 
 ## Rollout
 
-1. Inventory kind, API, plan gate, placement, published list: dark until an
-   operator adds pool rows. Adding bhs-2 and bhs-3's addresses turns the
-   shared pool on.
+1. Inventory kind, API, plan gate, placement, published list: behind apid's
+   `FAAS_SANDBOX_STATIC_EGRESS=1`, set only after schedd and agentd run the
+   release (an N-1 agentd or schedd drops the field and would place the
+   session on any node). With the flag on, the pool is still empty until an
+   operator adds pool rows; adding bhs-2 and bhs-3's addresses turns it on.
 2. Dedicated data path and charge: behind `FAAS_SANDBOX_DEDICATED_EGRESS`;
    metal test before any address is assigned.
 

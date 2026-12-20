@@ -20989,6 +20989,8 @@ type SandboxSession struct {
 	CreatedByRunTokenID pgtype.UUID
 	// ADR-20261213134629 whether the running VM has IPv6 egress, recorded by agentd at boot; holds only under network_live_lease.
 	NetworkIpv6 bool
+	// ADR-20261220090000 shared or dedicated: the session runs only on the nodes holding its static egress address; NULL leaves from any node.
+	StaticEgress pgtype.Text
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
@@ -21847,6 +21849,8 @@ type StaticEgressAddress struct {
 	Note      string
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+	// ADR-20261220090000 app (an app pin), sandbox_pool (a node's own address in the published sandbox pool, no account) or sandbox_dedicated (an account's sandbox address).
+	Kind string
 }
 
 type StaticEgressProvisioningGrant struct {

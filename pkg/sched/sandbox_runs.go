@@ -61,6 +61,10 @@ type SandboxAdmission struct {
 	// Network is the session's network mode (ADR-20261027090013 §6); empty
 	// is none, what an agentd from before network modes sends.
 	Network string
+	// StaticEgress is "shared" or "dedicated" when the session leaves from a
+	// static address (ADR-20261220090000 §3): it runs only on the nodes
+	// holding that address.
+	StaticEgress string
 	// WorkspaceKey is the persisted workspace the session starts from
 	// (ADR-20261027090013 step 7).
 	WorkspaceKey string
@@ -808,6 +812,9 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		}
 	}
 	r.placeVolume(ctx, &a, &req)
+	if err := r.placeStaticEgress(ctx, &a, &req); err != nil {
+		return err
+	}
 	placement, release, err := r.admit(ctx, req)
 	if err != nil {
 		return err

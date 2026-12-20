@@ -32834,17 +32834,18 @@ SELECT EXISTS (
     UNION ALL
     SELECT 1 FROM static_egress_addresses AS inventory
     WHERE inventory.account_id = sqlc.arg(account_id)::uuid AND inventory.ip = sqlc.arg(customer_ip)::inet
+      AND inventory.kind = 'app'
 );
 
 -- name: ListStaticEgressAddresses :many
-SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.kind, a.created_at, a.updated_at,
        coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
 FROM static_egress_addresses a
 JOIN compute_nodes n ON n.id = a.node_id
 ORDER BY a.ip;
 
 -- name: GetStaticEgressAddress :one
-SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.kind, a.created_at, a.updated_at,
        coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
 FROM static_egress_addresses a
 JOIN compute_nodes n ON n.id = a.node_id
@@ -32853,27 +32854,35 @@ WHERE a.ip = sqlc.arg(ip)::inet;
 -- name: ListAssignedStaticEgressAddressesForNode :many
 SELECT ip, account_id::text AS account_id
 FROM static_egress_addresses
-WHERE node_id = sqlc.arg(node_id)::uuid AND account_id IS NOT NULL
+WHERE node_id = sqlc.arg(node_id)::uuid AND account_id IS NOT NULL AND kind = 'app'
 ORDER BY ip;
 
 -- name: ListStaticEgressAddressesForAccount :many
 SELECT ip FROM static_egress_addresses
-WHERE account_id = sqlc.arg(account_id)::uuid
+WHERE account_id = sqlc.arg(account_id)::uuid AND kind = 'app'
+ORDER BY ip;
+
+-- name: ListSandboxStaticEgressAddresses :many
+-- ADR-20261220090000 §2: the published sandbox pool and the account's own
+-- sandbox addresses.
+SELECT ip, node_id::text AS node_id, kind FROM static_egress_addresses
+WHERE kind = 'sandbox_pool' OR (kind = 'sandbox_dedicated' AND account_id = sqlc.arg(account_id)::uuid)
 ORDER BY ip;
 
 -- name: StaticEgressAddressNodeIDs :many
 SELECT node_id::text AS node_id FROM static_egress_addresses
-WHERE ip = sqlc.arg(ip)::inet AND account_id = sqlc.arg(account_id)::uuid;
+WHERE ip = sqlc.arg(ip)::inet AND account_id = sqlc.arg(account_id)::uuid AND kind = 'app';
 
 -- name: InsertStaticEgressAddress :exec
-INSERT INTO static_egress_addresses (ip, node_id, account_id, note)
-VALUES (sqlc.arg(ip)::inet, sqlc.arg(node_id)::uuid, sqlc.narg(account_id)::uuid, sqlc.arg(note)::text);
+INSERT INTO static_egress_addresses (ip, node_id, account_id, note, kind)
+VALUES (sqlc.arg(ip)::inet, sqlc.arg(node_id)::uuid, sqlc.narg(account_id)::uuid, sqlc.arg(note)::text, sqlc.arg(kind)::text);
 
 -- name: UpdateStaticEgressAddress :execrows
 UPDATE static_egress_addresses
 SET node_id = sqlc.arg(node_id)::uuid,
     account_id = sqlc.narg(account_id)::uuid,
     note = sqlc.arg(note)::text,
+    kind = sqlc.arg(kind)::text,
     updated_at = now()
 WHERE ip = sqlc.arg(ip)::inet;
 

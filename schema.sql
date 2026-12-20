@@ -77124,6 +77124,7 @@ CREATE TABLE public.sandbox_sessions (
     browser_request_rules_applied bigint DEFAULT 0 NOT NULL,
     created_by_run_token_id uuid,
     network_ipv6 boolean DEFAULT false NOT NULL,
+    static_egress text,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -77155,6 +77156,7 @@ CREATE TABLE public.sandbox_sessions (
     CONSTRAINT sandbox_sessions_preset_check CHECK (((char_length(preset) >= 1) AND (char_length(preset) <= 64))),
     CONSTRAINT sandbox_sessions_ram_mb_v2_check CHECK ((((ram_mb >= 512) AND (ram_mb <= 32768)) AND ((ram_mb % 512) = 0))),
     CONSTRAINT sandbox_sessions_state_v2_check CHECK ((state = ANY (ARRAY['queued'::text, 'starting'::text, 'ready'::text, 'frozen'::text, 'pausing'::text, 'paused'::text, 'resuming'::text, 'closed'::text, 'expired'::text, 'failed'::text]))),
+    CONSTRAINT sandbox_sessions_static_egress_check CHECK (((static_egress IS NULL) OR (static_egress = ANY (ARRAY['shared'::text, 'dedicated'::text])))),
     CONSTRAINT sandbox_sessions_timezone_check CHECK (((timezone IS NULL) OR ((char_length(timezone) <= 64) AND (timezone ~ '^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$'::text)))),
     CONSTRAINT sandbox_sessions_user_agent_check CHECK (((user_agent IS NULL) OR (((char_length(user_agent) >= 1) AND (char_length(user_agent) <= 512)) AND (user_agent ~ '^[ -~]+$'::text)))),
     CONSTRAINT sandbox_sessions_vcpu_check CHECK (((vcpu IS NULL) OR ((vcpu >= 1) AND (vcpu <= 16)))),
@@ -77322,6 +77324,13 @@ COMMENT ON COLUMN public.sandbox_sessions.created_by_run_token_id IS 'ADR-202612
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.network_ipv6 IS 'ADR-20261213134629 whether the running VM has IPv6 egress, recorded by agentd at boot; holds only under network_live_lease.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.static_egress; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.static_egress IS 'ADR-20261220090000 shared or dedicated: the session runs only on the nodes holding its static egress address; NULL leaves from any node.';
 
 
 --
@@ -78607,9 +78616,18 @@ CREATE TABLE public.static_egress_addresses (
     note text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    kind text DEFAULT 'app'::text NOT NULL,
     CONSTRAINT static_egress_addresses_ip_check CHECK (((family(ip) = 4) AND (masklen(ip) = 32))),
+    CONSTRAINT static_egress_addresses_kind_check CHECK (((kind = ANY (ARRAY['app'::text, 'sandbox_pool'::text, 'sandbox_dedicated'::text])) AND ((kind <> 'sandbox_pool'::text) OR (account_id IS NULL)))),
     CONSTRAINT static_egress_addresses_note_check CHECK ((length(note) <= 200))
 );
+
+
+--
+-- Name: COLUMN static_egress_addresses.kind; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.static_egress_addresses.kind IS 'ADR-20261220090000 app (an app pin), sandbox_pool (a node''s own address in the published sandbox pool, no account) or sandbox_dedicated (an account''s sandbox address).';
 
 
 --

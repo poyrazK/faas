@@ -115,6 +115,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		NetworkUpdate:      strings.TrimSpace(getenv("FAAS_SANDBOX_NETWORK_UPDATE")) == "1",
 		EgressAddressRules: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_ADDRESS_RULES")) == "1",
 		EgressIPv6:         strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_IPV6")) == "1",
+		// ADR-20261220090000 §1: dedicated sandbox egress addresses, built
+		// with their charge but not offered until the operator turns this on.
+		DedicatedEgress: strings.TrimSpace(getenv("FAAS_SANDBOX_DEDICATED_EGRESS")) == "1",
 		// ADR-20261202083459 §1 rollout: customer egress proxies are on once
 		// vmmd, schedd and agentd carry them and the agent egress gateway
 		// runs.
@@ -175,6 +178,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	if s.store != nil {
 		h.JobAccount = s.store.AccountByID
+		// ADR-20261220090000 rollout: static egress is on once schedd and
+		// agentd carry the field; an N-1 one would place the session anywhere.
+		if strings.TrimSpace(getenv("FAAS_SANDBOX_STATIC_EGRESS")) == "1" {
+			h.StaticEgress, _ = s.store.(state.SandboxStaticEgressStore)
+		}
 		h.WorkspaceCaptures, _ = s.store.(sandboxes.WorkspaceCaptureStore)
 	}
 	domain = strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")

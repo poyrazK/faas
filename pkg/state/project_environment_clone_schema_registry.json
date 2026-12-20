@@ -20953,6 +20953,7 @@
       "resume_requested_at",
       "resumed_cold",
       "state",
+      "static_egress",
       "task_exit_code",
       "task_kind",
       "task_max_chars",
@@ -21263,6 +21264,7 @@
       "account_id",
       "created_at",
       "ip",
+      "kind",
       "node_id",
       "note",
       "updated_at"

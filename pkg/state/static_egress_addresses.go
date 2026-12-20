@@ -33,11 +33,14 @@ func EffectiveStaticEgressIP(app App, plan api.Plan) *netip.Addr {
 // is the tenant it is assigned to, empty while unassigned. PinnedAppID names
 // the live app currently pinning it, if any (read-only projection).
 type StaticEgressAddress struct {
-	IP          netip.Addr
-	NodeID      string
-	NodeName    string
-	AccountID   string
-	Note        string
+	IP        netip.Addr
+	NodeID    string
+	NodeName  string
+	AccountID string
+	Note      string
+	// Kind is what the address is for (ADR-20261220090000 §2); empty
+	// means StaticEgressKindApp.
+	Kind        string
 	PinnedAppID string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
@@ -62,7 +65,47 @@ type StaticEgressAddressStore interface {
 	ReleaseDeletedAppStaticEgressPins(ctx context.Context, ip netip.Addr) (int64, error)
 }
 
+// The kinds of static egress address (ADR-20261220090000 §2).
+const (
+	// StaticEgressKindApp is an address apps pin (ADR-20261128090000).
+	StaticEgressKindApp = "app"
+	// StaticEgressKindSandboxPool is a compute node's own address in the
+	// published pool sandbox sessions ask for with static_egress "shared".
+	StaticEgressKindSandboxPool = "sandbox_pool"
+	// StaticEgressKindSandboxDedicated is an account's own address for its
+	// sandbox sessions (static_egress "dedicated").
+	StaticEgressKindSandboxDedicated = "sandbox_dedicated"
+)
+
+// staticEgressKind is addr's kind, app when unset.
+func staticEgressKind(addr StaticEgressAddress) string {
+	if addr.Kind == "" {
+		return StaticEgressKindApp
+	}
+	return addr.Kind
+}
+
+// SandboxStaticEgressStore reads the addresses sandbox sessions may leave
+// from (ADR-20261220090000): the shared pool and accountID's dedicated
+// addresses. *PgStore and *MemStore implement it.
+type SandboxStaticEgressStore interface {
+	SandboxStaticEgressAddresses(ctx context.Context, accountID string) ([]StaticEgressAddress, error)
+}
+
 func validateStaticEgressAddress(addr StaticEgressAddress) error {
+	switch staticEgressKind(addr) {
+	case StaticEgressKindApp:
+	case StaticEgressKindSandboxPool:
+		if addr.AccountID != "" {
+			return fmt.Errorf("state: a sandbox pool address is shared and takes no account")
+		}
+	case StaticEgressKindSandboxDedicated:
+		if addr.AccountID == "" {
+			return fmt.Errorf("state: a dedicated sandbox address needs an account")
+		}
+	default:
+		return fmt.Errorf("state: static egress address kind %q is not app, sandbox_pool or sandbox_dedicated", addr.Kind)
+	}
 	if !addr.IP.Is4() {
 		return fmt.Errorf("state: static egress address must be IPv4")
 	}
@@ -82,9 +125,9 @@ func optionalAccountUUID(id string) (pgtype.UUID, error) {
 	return parsePgUUID(id)
 }
 
-func staticEgressAddressFromRow(ip netip.Addr, node pgtype.UUID, nodeName string, account pgtype.UUID, note string, created, updated pgtype.Timestamptz, pinned string) StaticEgressAddress {
+func staticEgressAddressFromRow(ip netip.Addr, node pgtype.UUID, nodeName string, account pgtype.UUID, note, kind string, created, updated pgtype.Timestamptz, pinned string) StaticEgressAddress {
 	return StaticEgressAddress{IP: ip, NodeID: pgUUIDString(node), NodeName: nodeName, AccountID: pgUUIDString(account),
-		Note: note, PinnedAppID: pinned, CreatedAt: created.Time, UpdatedAt: updated.Time}
+		Note: note, Kind: kind, PinnedAppID: pinned, CreatedAt: created.Time, UpdatedAt: updated.Time}
 }
 
 func (s *PgStore) ListStaticEgressAddresses(ctx context.Context) ([]StaticEgressAddress, error) {
@@ -94,7 +137,7 @@ func (s *PgStore) ListStaticEgressAddresses(ctx context.Context) ([]StaticEgress
 	}
 	out := make([]StaticEgressAddress, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, staticEgressAddressFromRow(r.Ip, r.NodeID, r.NodeName, r.AccountID, r.Note, r.CreatedAt, r.UpdatedAt, r.PinnedAppID))
+		out = append(out, staticEgressAddressFromRow(r.Ip, r.NodeID, r.NodeName, r.AccountID, r.Note, r.Kind, r.CreatedAt, r.UpdatedAt, r.PinnedAppID))
 	}
 	return out, nil
 }
@@ -107,7 +150,7 @@ func (s *PgStore) StaticEgressAddressByIP(ctx context.Context, ip netip.Addr) (S
 	if err != nil {
 		return StaticEgressAddress{}, fmt.Errorf("state: read static egress address: %w", err)
 	}
-	return staticEgressAddressFromRow(r.Ip, r.NodeID, r.NodeName, r.AccountID, r.Note, r.CreatedAt, r.UpdatedAt, r.PinnedAppID), nil
+	return staticEgressAddressFromRow(r.Ip, r.NodeID, r.NodeName, r.AccountID, r.Note, r.Kind, r.CreatedAt, r.UpdatedAt, r.PinnedAppID), nil
 }
 
 func (s *PgStore) AddStaticEgressAddress(ctx context.Context, addr StaticEgressAddress) error {
@@ -123,7 +166,7 @@ func (s *PgStore) AddStaticEgressAddress(ctx context.Context, addr StaticEgressA
 		return err
 	}
 	if err := sqlc.New().InsertStaticEgressAddress(ctx, s.pool, sqlc.InsertStaticEgressAddressParams{
-		Ip: addr.IP, NodeID: node, AccountID: account, Note: addr.Note}); err != nil {
+		Ip: addr.IP, NodeID: node, AccountID: account, Note: addr.Note, Kind: staticEgressKind(addr)}); err != nil {
 		return fmt.Errorf("state: add static egress address: %w", mapErr(err))
 	}
 	return nil
@@ -148,7 +191,7 @@ func (s *PgStore) UpdateStaticEgressAddress(ctx context.Context, addr StaticEgre
 			return ErrStaticEgressAddressPinned
 		}
 		n, err := sqlc.New().UpdateStaticEgressAddress(ctx, tx, sqlc.UpdateStaticEgressAddressParams{
-			NodeID: node, AccountID: account, Note: addr.Note, Ip: addr.IP})
+			NodeID: node, AccountID: account, Note: addr.Note, Kind: staticEgressKind(addr), Ip: addr.IP})
 		if err != nil {
 			return fmt.Errorf("state: update static egress address: %w", mapErr(err))
 		}
@@ -246,6 +289,28 @@ func (s *PgStore) StaticEgressAddressNodeIDs(ctx context.Context, accountID stri
 	return nodes, nil
 }
 
+// SandboxStaticEgressAddresses lists the sandbox pool and accountID's
+// dedicated sandbox addresses.
+func (s *PgStore) SandboxStaticEgressAddresses(ctx context.Context, accountID string) ([]StaticEgressAddress, error) {
+	account, err := parsePgUUID(accountID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := sqlc.New().ListSandboxStaticEgressAddresses(ctx, s.pool, account)
+	if err != nil {
+		return nil, fmt.Errorf("state: list sandbox static egress addresses: %w", err)
+	}
+	out := make([]StaticEgressAddress, 0, len(rows))
+	for _, r := range rows {
+		a := StaticEgressAddress{IP: r.Ip, NodeID: r.NodeID, Kind: r.Kind}
+		if r.Kind == StaticEgressKindSandboxDedicated {
+			a.AccountID = accountID
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
 func (s *PgStore) ReleaseDeletedAppStaticEgressPins(ctx context.Context, ip netip.Addr) (int64, error) {
 	n, err := sqlc.New().ReleaseDeletedAppStaticEgressPins(ctx, s.pool, ip)
 	if err != nil {
@@ -334,6 +399,7 @@ func (m *MemStore) AddStaticEgressAddress(ctx context.Context, addr StaticEgress
 		m.staticEgressAddresses = make(map[netip.Addr]StaticEgressAddress)
 	}
 	now := time.Now().UTC()
+	addr.Kind = staticEgressKind(addr)
 	addr.CreatedAt, addr.UpdatedAt, addr.NodeName, addr.PinnedAppID = now, now, "", ""
 	m.staticEgressAddresses[addr.IP] = addr
 	return nil
@@ -359,7 +425,7 @@ func (m *MemStore) UpdateStaticEgressAddress(ctx context.Context, addr StaticEgr
 	if app, pinned := m.livePinLocked(addr.IP); pinned && app.AccountID != addr.AccountID {
 		return ErrStaticEgressAddressPinned
 	}
-	cur.NodeID, cur.AccountID, cur.Note, cur.UpdatedAt = addr.NodeID, addr.AccountID, addr.Note, time.Now().UTC()
+	cur.NodeID, cur.AccountID, cur.Note, cur.Kind, cur.UpdatedAt = addr.NodeID, addr.AccountID, addr.Note, staticEgressKind(addr), time.Now().UTC()
 	m.staticEgressAddresses[addr.IP] = cur
 	return nil
 }
@@ -389,7 +455,7 @@ func (m *MemStore) AssignedStaticEgressAddressesForNode(ctx context.Context, nod
 	defer m.mu.Unlock()
 	var out []StaticEgressIPGrant
 	for _, a := range m.staticEgressAddresses {
-		if a.NodeID == nodeID && a.AccountID != "" {
+		if a.NodeID == nodeID && a.AccountID != "" && staticEgressKind(a) == StaticEgressKindApp {
 			out = append(out, StaticEgressIPGrant{AccountID: a.AccountID, IP: a.IP})
 		}
 	}
@@ -405,7 +471,7 @@ func (m *MemStore) StaticEgressAddressesForAccount(ctx context.Context, accountI
 	defer m.mu.Unlock()
 	var out []netip.Addr
 	for _, a := range m.staticEgressAddresses {
-		if a.AccountID == accountID {
+		if a.AccountID == accountID && staticEgressKind(a) == StaticEgressKindApp {
 			out = append(out, a.IP)
 		}
 	}
@@ -419,10 +485,33 @@ func (m *MemStore) StaticEgressAddressNodeIDs(ctx context.Context, accountID str
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if a, ok := m.staticEgressAddresses[ip]; ok && a.AccountID == accountID && accountID != "" {
+	if a, ok := m.staticEgressAddresses[ip]; ok && a.AccountID == accountID && accountID != "" && staticEgressKind(a) == StaticEgressKindApp {
 		return []string{a.NodeID}, nil
 	}
 	return nil, nil
+}
+
+func (m *MemStore) SandboxStaticEgressAddresses(ctx context.Context, accountID string) ([]StaticEgressAddress, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []StaticEgressAddress
+	for _, a := range m.staticEgressAddresses {
+		switch staticEgressKind(a) {
+		case StaticEgressKindSandboxPool:
+		case StaticEgressKindSandboxDedicated:
+			if a.AccountID != accountID {
+				continue
+			}
+		default:
+			continue
+		}
+		out = append(out, StaticEgressAddress{IP: a.IP, NodeID: a.NodeID, AccountID: a.AccountID, Kind: a.Kind})
+	}
+	slices.SortFunc(out, func(a, b StaticEgressAddress) int { return a.IP.Compare(b.IP) })
+	return out, nil
 }
 
 func (m *MemStore) ReleaseDeletedAppStaticEgressPins(ctx context.Context, ip netip.Addr) (int64, error) {
@@ -436,5 +525,5 @@ func (m *MemStore) ReleaseDeletedAppStaticEgressPins(ctx context.Context, ip net
 
 func (m *MemStore) staticEgressAddressGrantedLocked(accountID string, ip netip.Addr) bool {
 	a, ok := m.staticEgressAddresses[ip]
-	return ok && a.AccountID == accountID
+	return ok && a.AccountID == accountID && staticEgressKind(a) == StaticEgressKindApp
 }

@@ -1117,6 +1117,7 @@ type SandboxSession struct {
 	NetworkCredentialsUpdate    bool
 	NetworkLiveLease            pgtype.Text
 	NetworkIpv6                 bool
+	StaticEgress                pgtype.Text
 }
 
 type SandboxSessionBilling struct {
