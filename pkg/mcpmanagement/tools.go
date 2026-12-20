@@ -89,6 +89,7 @@ func (m *management) connection(ctx context.Context, args contextArgs) (any, err
 		out["capabilities"] = map[string]any{"plan": capabilities.Plan, "registry_version": capabilities.RegistryVersion, "conditional_parking": capabilities.ConditionalParking}
 		out["access"] = m.compactAccess()
 		out["workflow_tools"], out["workflow_next"] = m.workflowTools(ctx)
+		m.unfinished(ctx, out)
 		out["server_version"] = m.opts.Version
 	} else {
 		out["capabilities"] = summarizeCapabilities(capabilities)

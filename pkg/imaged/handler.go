@@ -4885,22 +4885,31 @@ func (h *Handler) releaseBuildCacheLease(parent context.Context, dep state.Deplo
 // schedd is asked to cold-boot the deployment. Empty runtime means a plain
 // OCI app, whose legacy minimal-base path does not use the runtime matrix.
 func (h *Handler) ensureDeploymentRuntimeBase(ctx context.Context, app state.App) error {
+	_, err := h.stageDeploymentRuntimeBase(ctx, app)
+	return err
+}
+
+// stageDeploymentRuntimeBase is ensureDeploymentRuntimeBase that also
+// returns the staged runner base's result (zero for the minimal base or with
+// staging disabled).
+func (h *Handler) stageDeploymentRuntimeBase(ctx context.Context, app state.App) (BaseStageResult, error) {
 	// Unit-test handlers without the production routed StorageBackend keep
 	// the historical in-memory build seam; production cmd/imaged always
 	// wires storage before accepting notifications.
 	if !h.runtimeBaseStagingEnabled {
-		return nil
+		return BaseStageResult{}, nil
 	}
 	if app.Runtime == "" {
 		if _, err := h.EnsureMinimalBase(ctx, oci.ImageArchitecture, os.Getenv); err != nil {
-			return fmt.Errorf("imaged: ensure minimal base: %w", runtimeBaseStagingError(err))
+			return BaseStageResult{}, fmt.Errorf("imaged: ensure minimal base: %w", runtimeBaseStagingError(err))
 		}
-		return nil
+		return BaseStageResult{}, nil
 	}
-	if _, err := h.EnsureRuntimeBase(ctx, app.Runtime, oci.ImageArchitecture, os.Getenv); err != nil {
-		return fmt.Errorf("imaged: ensure runtime base %s: %w", app.Runtime, runtimeBaseStagingError(err))
+	result, err := h.EnsureRuntimeBase(ctx, app.Runtime, oci.ImageArchitecture, os.Getenv)
+	if err != nil {
+		return BaseStageResult{}, fmt.Errorf("imaged: ensure runtime base %s: %w", app.Runtime, runtimeBaseStagingError(err))
 	}
-	return nil
+	return result, nil
 }
 
 // runtimeBaseStagingError marks a staging failure that another node's base

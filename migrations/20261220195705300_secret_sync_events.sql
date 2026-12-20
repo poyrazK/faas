@@ -1,4 +1,4 @@
--- filename: 20261220121859300_secret_sync_events.sql
+-- filename: 20261220195705300_secret_sync_events.sql
 -- Secret sync runs on the event bus (ADR-20261218082208 §6). A run that
 -- changes keys publishes gregale.secrets secret.sync.applied; a sync that
 -- starts failing, changes error code or is disabled publishes

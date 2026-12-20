@@ -9,6 +9,13 @@ import (
 // Native CI keeps its daemon resource journals and images after failed drain.
 // Ordinary e2e tests keep the existing t.TempDir lifecycle. This is exclusively
 // a test harness option; no production unit supplies either setting.
+//
+// Start puts builderd's build drive, cache, export and spool directories here,
+// and builderd refuses a build unless this filesystem has
+// builderd.BuildDriveMinFreeBytes free. Outside native CI that is t.TempDir,
+// which is under GOTMPDIR when that is set (TMPDIR only otherwise), so
+// GOTMPDIR, not TMPDIR, picks the disk a build-path metal run needs that
+// space on.
 func harnessTempDir(t *testing.T) string {
 	t.Helper()
 	if os.Getenv("GREGALE_CI_NATIVE_ACCEPTANCE") != "1" {

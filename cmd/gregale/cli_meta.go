@@ -631,9 +631,10 @@ var cliCommands = []cliCommand{
 		Examples:    []string{"gregale promote", "gregale promote https://github.com/acme/api", "gregale --json promote"},
 	},
 	{
-		Name: "resume", DocSlug: "deploy", Short: "Recover a GitHub preview, production stage or public activation",
+		Name: "resume", DocSlug: "deploy", Short: "List unfinished deploy work, or recover a GitHub preview, production stage or public activation",
 		Positionals: []string{"[GITHUB_URL]"},
-		Examples:    []string{"gregale resume", "gregale resume https://github.com/acme/api", "gregale --json resume https://github.com/acme/api/pull/42"},
+		HelpNotes:   []string{"Without a URL, lists every deploy left in progress (first Git previews, releases still building, staged or rolling out, and first deploys reviewed on this machine) with the command that continues each. In a terminal, pick one to continue; promotions are printed, never run."},
+		Examples:    []string{"gregale resume", "gregale --json resume", "gregale resume https://github.com/acme/api", "gregale --json resume https://github.com/acme/api/pull/42"},
 	},
 	{
 		Name: "start", DocSlug: "deploy", Short: "Deploy a directory or review a private GitHub preview",
