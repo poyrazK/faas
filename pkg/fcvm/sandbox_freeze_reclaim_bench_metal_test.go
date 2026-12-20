@@ -72,10 +72,22 @@ func TestMetalSandboxFreezeReclaimBench(t *testing.T) {
 	// read back (page cache the guest no longer needs) and a Node process
 	// that touched 200 MB and exited (free guest memory the host still
 	// backs).
-	const work = `set -e
+	work := `set -e
 dd if=/dev/urandom of=/workspace/blob bs=1M count=256 2>/dev/null
 cat /workspace/blob >/dev/null
 node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))'`
+	// FAAS_TEST_SANDBOX_BENCH_WORK=cache-last runs the Node process first, so
+	// the memory the session leaves behind is the file's incompressible page
+	// cache and not pages Node filled with one byte, which the host's
+	// compressed swap stores for nothing. A session measured on bhs-3 on
+	// 2026-12-20 that only cached a 100 MB file froze to 150 MB.
+	if os.Getenv("FAAS_TEST_SANDBOX_BENCH_WORK") == "cache-last" {
+		work = `set -e
+node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))'
+dd if=/dev/urandom of=/workspace/blob bs=1M count=256 2>/dev/null
+cat /workspace/blob >/dev/null`
+	}
+	guestMemoryLogged := false
 
 	seq := 0
 	// The modes compared: a plain pause; production's squeeze and reclaim;
@@ -127,6 +139,11 @@ node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))
 		}()
 		if out, code := userExec(t, m, id, req.SandboxID, work); code != 0 {
 			t.Fatalf("workload exit %d:\n%s", code, out)
+		}
+		if !guestMemoryLogged {
+			guestMemoryLogged = true
+			out, _ := userExec(t, m, id, req.SandboxID, `grep -E '^(MemTotal|MemFree|MemAvailable|Cached|Shmem|Unevictable|AnonPages|Slab|KernelStack|PageTables):' /proc/meminfo | tr -s ' ' | tr '\n' ';'; echo; df -m 2>/dev/null | awk '$1=="tmpfs"||$1=="none"||$1=="rootfs"||$1=="overlay"{print $1,$3"MB",$6}' | tr '\n' ';'`)
+			t.Logf("guest memory before the freeze: %s", strings.TrimSpace(out))
 		}
 		// The squeeze sizes its target from the guest's last balloon
 		// report; production freezes after SandboxIdleFreezeSec of idle.
