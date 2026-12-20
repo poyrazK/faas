@@ -23423,6 +23423,42 @@ $$;
 
 
 --
+-- Name: guard_sandbox_job_definition_protection(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_sandbox_job_definition_protection() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.protection_version IS DISTINCT FROM (
+        SELECT p.version FROM sandbox_job_definition_protections p
+        WHERE p.account_id=NEW.account_id AND p.name=NEW.name
+    ) THEN
+        RAISE EXCEPTION 'sandbox job definition protection changed' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: guard_sandbox_job_draft_revision(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_sandbox_job_draft_revision() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM sandbox_job_definition_drafts
+               WHERE account_id = NEW.account_id AND name = NEW.name AND revision = NEW.revision) THEN
+        RAISE EXCEPTION 'sandbox job revision reserved for a draft' USING ERRCODE = '23505';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: guard_scoped_alert_rule_state(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -31802,6 +31838,115 @@ BEGIN
         'failure_code', NULLIF(NEW.progress->'failure'->>'code', ''),
         'failure_phase', NULLIF(NEW.progress->'failure'->>'phase', ''),
         'labels', (SELECT s.labels FROM sandbox_sessions s WHERE s.id = NEW.sandbox_id)));
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_sandbox_pipeline_finished(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_sandbox_pipeline_finished() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    owner_id uuid;
+    stages jsonb;
+    successor uuid;
+    failed_stage text;
+    category text;
+    over_budget boolean;
+    compute numeric;
+    pending bigint;
+    retries bigint;
+    avoided numeric;
+    payload jsonb;
+BEGIN
+    IF NEW.platform_tenant_id IS NOT NULL OR
+       NEW.definition_snapshot #>> '{steps,0,sandbox,definition}' IS NULL THEN
+        RETURN NULL;
+    END IF;
+    SELECT a.account_id,p.plan #> '{check,stages}',d.superseded_by INTO owner_id,stages,successor
+    FROM apps a LEFT JOIN sandbox_pipeline_plans p ON p.run_id=NEW.id
+    LEFT JOIN sandbox_pipeline_dispatch d ON d.run_id=p.run_id
+    WHERE a.id=NEW.app_id AND (p.run_id IS NULL OR (p.account_id=a.account_id AND p.app_id=a.id));
+    IF NOT FOUND THEN RETURN NULL; END IF;
+
+    SELECT s.step_name,s.output #>> '{diagnostic,category}',
+           s.output->>'error_code'='sandbox_pipeline_budget_exceeded'
+    INTO failed_stage,category,over_budget FROM workflow_steps s
+    WHERE s.run_id=NEW.id AND s.status IN ('failed','dead')
+    ORDER BY s.finished_at DESC NULLS LAST,s.step_name LIMIT 1;
+
+    SELECT coalesce(sum((u.usage->>'compute_mb_ms')::bigint),0),
+           count(*) FILTER (WHERE NOT u.retry AND u.usage IS NULL),
+           count(*) FILTER (WHERE u.retry)
+    INTO compute,pending,retries FROM (
+        SELECT a.usage,false AS retry FROM sandbox_pipeline_attempts a WHERE a.run_id=NEW.id
+        UNION ALL
+        SELECT y.usage,true FROM sandbox_pipeline_retries y WHERE y.run_id=NEW.id
+    ) u;
+
+    -- Match the insights upper bound. A joined stage has no owner charge.
+    -- Never count partial work, or count a stage twice on manual resume.
+    SELECT coalesce(sum((item->>'ram_mb')::bigint * (item->>'timeout_seconds')::bigint),0)
+    INTO avoided FROM jsonb_array_elements(stages) item
+    LEFT JOIN workflow_steps ws ON ws.run_id=NEW.id AND ws.step_name=item->>'name'
+    WHERE NOT EXISTS (SELECT 1 FROM sandbox_pipeline_attempts a
+                       WHERE a.run_id=NEW.id AND a.step_name=item->>'name')
+      AND NOT EXISTS (SELECT 1 FROM sandbox_pipeline_retries y
+                       WHERE y.run_id=NEW.id AND y.step_name=item->>'name' AND y.usage IS NOT NULL)
+      AND (EXISTS (SELECT 1 FROM sandbox_pipeline_reuse x
+                   WHERE x.run_id=NEW.id AND x.step_name=item->>'name' AND x.mode IN ('joined','reused')
+                   AND (x.delivered OR EXISTS (SELECT 1 FROM workflow_events e
+                         WHERE e.run_id=x.run_id AND e.event_name=x.event_name)))
+           OR ((ws.status='skipped' OR (successor IS NOT NULL AND coalesce(ws.status,'pending')='pending'
+                 AND item #>> '{decision,skip}' IS DISTINCT FROM 'true'))
+               AND NOT EXISTS (SELECT 1 FROM sandbox_pipeline_reuse x
+                               WHERE x.run_id=NEW.id AND x.step_name=item->>'name')));
+
+    payload := jsonb_build_object(
+        'app_id',NEW.app_id,'workflow_name',NEW.workflow_name,'run_id',NEW.id,
+        'generation',NEW.resume_count,'status',NEW.status,'finished_at',NEW.finished_at,
+        'cancelled',NEW.cancelled_at IS NOT NULL,'superseded_by',successor,
+        'failed_stage',failed_stage,'budget_exceeded',coalesce(over_budget,false),
+        'diagnostic_category',CASE WHEN category IN ('memory_pressure','timeout','checkout',
+             'workspace','artifact_capture','infrastructure','command','missing_dependency',
+             'setup','output','quality_gate','unknown') THEN category END,
+        'infrastructure_retries',retries,'compute_mb_ms',compute,'pending_attempts',pending,
+        'avoided_max_compute_mb_seconds',avoided);
+    PERFORM publish_sandbox_event(owner_id,'sandbox.pipeline.finished',payload);
+    IF successor IS NOT NULL THEN
+        PERFORM publish_sandbox_event(owner_id,'sandbox.pipeline.superseded',payload);
+    ELSIF over_budget THEN
+        PERFORM publish_sandbox_event(owner_id,'sandbox.pipeline.budget_exceeded',payload);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_sandbox_pipeline_retry(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_sandbox_pipeline_retry() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE owner_id uuid;
+DECLARE application_id uuid;
+DECLARE workflow text;
+BEGIN
+    SELECT p.account_id,p.app_id,p.workflow_name INTO owner_id,application_id,workflow
+    FROM sandbox_pipeline_plans p JOIN apps a ON a.id=p.app_id AND a.account_id=p.account_id
+    WHERE p.run_id=NEW.run_id;
+    IF FOUND THEN
+        PERFORM publish_sandbox_event(owner_id,'sandbox.stage.retry_scheduled',jsonb_build_object(
+            'app_id',application_id,'workflow_name',workflow,'run_id',NEW.run_id,
+            'generation',NEW.generation,'stage',NEW.step_name,'job_id',NEW.job_id,
+            'attempt',NEW.attempt,'reason',NEW.reason,'retry_at',NEW.retry_at));
+    END IF;
     RETURN NULL;
 END;
 $$;
@@ -44953,7 +45098,7 @@ CREATE TABLE public.app_webhooks (
     data_change_filter jsonb,
     CONSTRAINT app_webhooks_delivery_format_chk CHECK ((delivery_format = ANY (ARRAY['json'::text, 'cloudevents'::text, 'datadog'::text]))),
     CONSTRAINT app_webhooks_retry_policy_chk CHECK ((retry_policy = ANY (ARRAY['default'::text, 'aggressive'::text, 'none'::text]))),
-    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
+    CONSTRAINT app_webhooks_scope_chk CHECK ((((scope = 'app'::text) AND (app_id IS NOT NULL) AND (platform_tenant_id IS NULL)) OR ((scope = 'account'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 24)) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['deployment.live'::text, 'deployment.failed'::text, 'rollout.completed'::text, 'rollout.aborted'::text, 'environment.gitops.changed'::text, 'agent_run.finished'::text, 'execution.finished'::text, 'execution.pipeline.finished'::text, 'execution.budget.threshold'::text, 'agent.approval.requested'::text, 'agent.approval.approved'::text, 'agent.approval.denied'::text, 'agent.connection.paused'::text, 'sandbox.ready'::text, 'sandbox.paused'::text, 'sandbox.resumed'::text, 'sandbox.ended'::text, 'sandbox.job.finished'::text, 'sandbox.action.finished'::text, 'sandbox.recording.finished'::text, 'sandbox.pipeline.finished'::text, 'sandbox.pipeline.superseded'::text, 'sandbox.stage.retry_scheduled'::text, 'sandbox.pipeline.budget_exceeded'::text])) OR ((scope = 'platform_tenant'::text) AND (app_id IS NULL) AND (platform_tenant_id IS NOT NULL) AND ((cardinality(event_filter) >= 1) AND (cardinality(event_filter) <= 8)) AND (array_lower(event_filter, 1) = 1) AND (array_position(event_filter, NULL::text) IS NULL) AND (event_filter <@ ARRAY['platform_tenant.statement.finalized'::text, 'platform_tenant.hostname.verified'::text, 'platform_tenant.surface.certificate.changed'::text, 'platform_tenant.surface.deployment.changed'::text, 'platform_tenant.customer.linked'::text, 'platform_tenant.customer.offboarded'::text, 'platform_tenant.reconciliation.applied'::text, 'operation.effect'::text]) AND ((cardinality(event_filter) < 2) OR (event_filter[1] <> event_filter[2])) AND ((cardinality(event_filter) < 3) OR ((event_filter[1] <> event_filter[3]) AND (event_filter[2] <> event_filter[3]))) AND ((cardinality(event_filter) < 4) OR ((event_filter[1] <> event_filter[4]) AND (event_filter[2] <> event_filter[4]) AND (event_filter[3] <> event_filter[4]))) AND ((cardinality(event_filter) < 5) OR ((event_filter[1] <> event_filter[5]) AND (event_filter[2] <> event_filter[5]) AND (event_filter[3] <> event_filter[5]) AND (event_filter[4] <> event_filter[5]))) AND ((cardinality(event_filter) < 6) OR ((event_filter[1] <> event_filter[6]) AND (event_filter[2] <> event_filter[6]) AND (event_filter[3] <> event_filter[6]) AND (event_filter[4] <> event_filter[6]) AND (event_filter[5] <> event_filter[6]))) AND ((cardinality(event_filter) < 7) OR ((event_filter[1] <> event_filter[7]) AND (event_filter[2] <> event_filter[7]) AND (event_filter[3] <> event_filter[7]) AND (event_filter[4] <> event_filter[7]) AND (event_filter[5] <> event_filter[7]) AND (event_filter[6] <> event_filter[7]))) AND ((cardinality(event_filter) < 8) OR ((event_filter[1] <> event_filter[8]) AND (event_filter[2] <> event_filter[8]) AND (event_filter[3] <> event_filter[8]) AND (event_filter[4] <> event_filter[8]) AND (event_filter[5] <> event_filter[8]) AND (event_filter[6] <> event_filter[8]) AND (event_filter[7] <> event_filter[8])))))),
     CONSTRAINT app_webhooks_target_url_len_chk CHECK (((char_length(target_url) >= 8) AND (char_length(target_url) <= 2048)))
 );
 
@@ -76368,6 +76513,18 @@ COMMENT ON TABLE public.sandbox_browser_recordings IS 'ADR-20261201081510 browse
 
 
 --
+-- Name: sandbox_cache_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_cache_policies (
+    account_id uuid NOT NULL,
+    policy jsonb NOT NULL,
+    next_check_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_cache_policies_policy_check CHECK ((jsonb_typeof(policy) = 'object'::text))
+);
+
+
+--
 -- Name: sandbox_checkpoint_volumes; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -76563,6 +76720,17 @@ CREATE TABLE public.sandbox_desktop_runs (
 
 
 --
+-- Name: sandbox_dispatch_turns; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_dispatch_turns (
+    account_id uuid NOT NULL,
+    stage_at timestamp with time zone,
+    session_at timestamp with time zone
+);
+
+
+--
 -- Name: sandbox_egress_policies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -76662,6 +76830,86 @@ CREATE TABLE public.sandbox_extractions (
 
 
 --
+-- Name: sandbox_job_cache_entries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_cache_entries (
+    account_id uuid NOT NULL,
+    cache_key text NOT NULL,
+    snapshot_id uuid NOT NULL,
+    last_used_at timestamp with time zone DEFAULT now() NOT NULL,
+    restore_until timestamp with time zone,
+    CONSTRAINT sandbox_job_cache_entries_cache_key_check CHECK ((cache_key ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: sandbox_job_definition_drafts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_definition_drafts (
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    revision integer NOT NULL,
+    spec jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_job_definition_drafts_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT sandbox_job_definition_drafts_revision_check CHECK ((revision > 1)),
+    CONSTRAINT sandbox_job_definition_drafts_spec_check CHECK ((jsonb_typeof(spec) = 'object'::text))
+);
+
+
+--
+-- Name: sandbox_job_definition_protections; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_definition_protections (
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    version uuid DEFAULT gen_random_uuid() NOT NULL,
+    policy jsonb NOT NULL,
+    CONSTRAINT sandbox_job_definition_protections_policy_check CHECK (((jsonb_typeof(policy) = 'object'::text) AND (policy @> '{"require_draft": true}'::jsonb)))
+);
+
+
+--
+-- Name: sandbox_job_definition_publications; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_definition_publications (
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    revision integer NOT NULL,
+    method text NOT NULL,
+    published_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    published_by text NOT NULL,
+    protection jsonb NOT NULL,
+    gate jsonb,
+    CONSTRAINT sandbox_job_definition_publications_check CHECK (((gate IS NULL) OR ((method = 'promotion'::text) AND (jsonb_typeof(gate) = 'object'::text) AND (gate @> '{"outcome": "passed"}'::jsonb)))),
+    CONSTRAINT sandbox_job_definition_publications_method_check CHECK ((method = ANY (ARRAY['save'::text, 'promotion'::text, 'rollback'::text]))),
+    CONSTRAINT sandbox_job_definition_publications_protection_check CHECK ((jsonb_typeof(protection) = 'object'::text)),
+    CONSTRAINT sandbox_job_definition_publications_published_by_check CHECK ((published_by <> ''::text))
+);
+
+
+--
+-- Name: sandbox_job_definitions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_definitions (
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    revision integer NOT NULL,
+    spec jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    protection_version uuid,
+    CONSTRAINT sandbox_job_definitions_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT sandbox_job_definitions_revision_check CHECK ((revision > 0)),
+    CONSTRAINT sandbox_job_definitions_spec_check CHECK ((jsonb_typeof(spec) = 'object'::text))
+);
+
+
+--
 -- Name: sandbox_job_secrets; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -76674,6 +76922,34 @@ CREATE TABLE public.sandbox_job_secrets (
     CONSTRAINT sandbox_job_secrets_ciphertext_check CHECK (((octet_length(ciphertext) >= 1) AND (octet_length(ciphertext) <= 8192))),
     CONSTRAINT sandbox_job_secrets_key_check CHECK ((key ~ '^[A-Za-z][A-Za-z0-9_]{0,127}$'::text)),
     CONSTRAINT sandbox_job_secrets_version_check CHECK ((version > 0))
+);
+
+
+--
+-- Name: sandbox_job_waiters; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_job_waiters (
+    job_id uuid NOT NULL,
+    sandbox_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    group_name text NOT NULL,
+    ticket bigint NOT NULL,
+    deadline timestamp with time zone NOT NULL
+);
+
+
+--
+-- Name: sandbox_job_waiters_ticket_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.sandbox_job_waiters ALTER COLUMN ticket ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.sandbox_job_waiters_ticket_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -76767,6 +77043,126 @@ CREATE TABLE public.sandbox_named_volumes (
 --
 
 COMMENT ON TABLE public.sandbox_named_volumes IS 'ADR-20261209094558 §2: an account''s sandbox volume apart from any session; one writer, many read-only versions.';
+
+
+--
+-- Name: sandbox_pipeline_app_policies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_pipeline_app_policies (
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    policy jsonb NOT NULL
+);
+
+
+--
+-- Name: sandbox_pipeline_attempts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_pipeline_attempts (
+    run_id uuid NOT NULL,
+    generation integer NOT NULL,
+    step_name text NOT NULL,
+    job_id uuid NOT NULL,
+    usage jsonb,
+    admitted_on date,
+    reserved_mb_ms bigint,
+    CONSTRAINT sandbox_pipeline_attempts_generation_check CHECK ((generation >= 0))
+);
+
+
+--
+-- Name: sandbox_pipeline_daily_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_pipeline_daily_usage (
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    usage_day date NOT NULL,
+    workflow_name text NOT NULL,
+    runs bigint NOT NULL,
+    reserved_mb_ms bigint NOT NULL,
+    used_mb_ms bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT sandbox_pipeline_daily_usage_reserved_mb_ms_check CHECK ((reserved_mb_ms >= 0)),
+    CONSTRAINT sandbox_pipeline_daily_usage_runs_check CHECK ((runs >= 0)),
+    CONSTRAINT sandbox_pipeline_daily_usage_used_mb_ms_check CHECK ((used_mb_ms >= 0))
+);
+
+
+--
+-- Name: sandbox_pipeline_dispatch; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_pipeline_dispatch (
+    run_id uuid NOT NULL,
+    branch_key text NOT NULL,
+    event_order bigint NOT NULL,
+    cancel_in_progress boolean NOT NULL,
+    ready_at timestamp with time zone NOT NULL,
+    superseded_by uuid,
+    CONSTRAINT sandbox_pipeline_dispatch_branch_key_check CHECK ((length(branch_key) = 64))
+);
+
+
+--
+-- Name: sandbox_pipeline_plans; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_pipeline_plans (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    workflow_name text NOT NULL,
+    plan jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_admitted_on date
+);
+
+
+--
+-- Name: sandbox_pipeline_retries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_pipeline_retries (
+    event_name text NOT NULL,
+    attempt integer NOT NULL,
+    run_id uuid NOT NULL,
+    generation integer NOT NULL,
+    step_name text NOT NULL,
+    job_id uuid NOT NULL,
+    reason text NOT NULL,
+    retry_at timestamp with time zone NOT NULL,
+    usage jsonb,
+    CONSTRAINT sandbox_pipeline_retries_attempt_check CHECK (((attempt >= 1) AND (attempt <= 2))),
+    CONSTRAINT sandbox_pipeline_retries_generation_check CHECK ((generation >= 0))
+);
+
+
+--
+-- Name: sandbox_pipeline_reuse; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_pipeline_reuse (
+    event_name text NOT NULL,
+    receipt_id uuid DEFAULT gen_random_uuid() NOT NULL,
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    step_name text NOT NULL,
+    generation integer NOT NULL,
+    job_id uuid NOT NULL,
+    mode text NOT NULL,
+    fingerprint text NOT NULL,
+    ttl_seconds integer NOT NULL,
+    decision jsonb NOT NULL,
+    delivered boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sandbox_pipeline_reuse_fingerprint_check CHECK ((length(fingerprint) = 64)),
+    CONSTRAINT sandbox_pipeline_reuse_generation_check CHECK ((generation >= 0)),
+    CONSTRAINT sandbox_pipeline_reuse_mode_check CHECK ((mode = ANY (ARRAY['executed'::text, 'joined'::text, 'reused'::text]))),
+    CONSTRAINT sandbox_pipeline_reuse_ttl_seconds_check CHECK (((ttl_seconds >= 1) AND (ttl_seconds <= 86400)))
+);
 
 
 --
@@ -77475,6 +77871,29 @@ CREATE TABLE public.sandbox_volumes (
     node_copy_deleted_at timestamp with time zone,
     CONSTRAINT sandbox_volumes_node_id_check CHECK ((node_id <> ''::text)),
     CONSTRAINT sandbox_volumes_size_gb_check CHECK ((size_gb > 0))
+);
+
+
+--
+-- Name: sandbox_workflow_stages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_workflow_stages (
+    event_name text NOT NULL,
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    step_name text NOT NULL,
+    generation integer NOT NULL,
+    definition text NOT NULL,
+    revision integer NOT NULL,
+    previous_job_id uuid,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    capacity_since timestamp with time zone,
+    capacity_rechecks integer DEFAULT 0 NOT NULL,
+    capacity_reason text,
+    CONSTRAINT sandbox_workflow_stages_generation_check CHECK ((generation >= 0)),
+    CONSTRAINT sandbox_workflow_stages_revision_check CHECK ((revision >= 0))
 );
 
 
@@ -97421,6 +97840,14 @@ ALTER TABLE ONLY public.sandbox_browser_recordings
 
 
 --
+-- Name: sandbox_cache_policies sandbox_cache_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_cache_policies
+    ADD CONSTRAINT sandbox_cache_policies_pkey PRIMARY KEY (account_id);
+
+
+--
 -- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_checkpoint_id_position_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -97485,6 +97912,14 @@ ALTER TABLE ONLY public.sandbox_desktop_runs
 
 
 --
+-- Name: sandbox_dispatch_turns sandbox_dispatch_turns_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_dispatch_turns
+    ADD CONSTRAINT sandbox_dispatch_turns_pkey PRIMARY KEY (account_id);
+
+
+--
 -- Name: sandbox_egress_policies sandbox_egress_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -97517,6 +97952,54 @@ ALTER TABLE ONLY public.sandbox_extractions
 
 
 --
+-- Name: sandbox_job_cache_entries sandbox_job_cache_entries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_cache_entries
+    ADD CONSTRAINT sandbox_job_cache_entries_pkey PRIMARY KEY (account_id, cache_key);
+
+
+--
+-- Name: sandbox_job_cache_entries sandbox_job_cache_entries_snapshot_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_cache_entries
+    ADD CONSTRAINT sandbox_job_cache_entries_snapshot_id_key UNIQUE (snapshot_id);
+
+
+--
+-- Name: sandbox_job_definition_drafts sandbox_job_definition_drafts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_definition_drafts
+    ADD CONSTRAINT sandbox_job_definition_drafts_pkey PRIMARY KEY (account_id, name, revision);
+
+
+--
+-- Name: sandbox_job_definition_protections sandbox_job_definition_protections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_definition_protections
+    ADD CONSTRAINT sandbox_job_definition_protections_pkey PRIMARY KEY (account_id, name);
+
+
+--
+-- Name: sandbox_job_definition_publications sandbox_job_definition_publications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_definition_publications
+    ADD CONSTRAINT sandbox_job_definition_publications_pkey PRIMARY KEY (account_id, name, revision);
+
+
+--
+-- Name: sandbox_job_definitions sandbox_job_definitions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_definitions
+    ADD CONSTRAINT sandbox_job_definitions_pkey PRIMARY KEY (account_id, name, revision);
+
+
+--
 -- Name: sandbox_job_secrets sandbox_job_secrets_environment_id_key_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -97530,6 +98013,30 @@ ALTER TABLE ONLY public.sandbox_job_secrets
 
 ALTER TABLE ONLY public.sandbox_job_secrets
     ADD CONSTRAINT sandbox_job_secrets_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_job_waiters sandbox_job_waiters_account_id_group_name_ticket_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_waiters
+    ADD CONSTRAINT sandbox_job_waiters_account_id_group_name_ticket_key UNIQUE (account_id, group_name, ticket);
+
+
+--
+-- Name: sandbox_job_waiters sandbox_job_waiters_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_waiters
+    ADD CONSTRAINT sandbox_job_waiters_pkey PRIMARY KEY (job_id);
+
+
+--
+-- Name: sandbox_job_waiters sandbox_job_waiters_sandbox_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_waiters
+    ADD CONSTRAINT sandbox_job_waiters_sandbox_id_key UNIQUE (sandbox_id);
 
 
 --
@@ -97570,6 +98077,86 @@ ALTER TABLE ONLY public.sandbox_named_volume_versions
 
 ALTER TABLE ONLY public.sandbox_named_volumes
     ADD CONSTRAINT sandbox_named_volumes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_pipeline_app_policies sandbox_pipeline_app_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_app_policies
+    ADD CONSTRAINT sandbox_pipeline_app_policies_pkey PRIMARY KEY (account_id, app_id);
+
+
+--
+-- Name: sandbox_pipeline_attempts sandbox_pipeline_attempts_job_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_attempts
+    ADD CONSTRAINT sandbox_pipeline_attempts_job_id_key UNIQUE (job_id);
+
+
+--
+-- Name: sandbox_pipeline_attempts sandbox_pipeline_attempts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_attempts
+    ADD CONSTRAINT sandbox_pipeline_attempts_pkey PRIMARY KEY (run_id, generation, step_name);
+
+
+--
+-- Name: sandbox_pipeline_daily_usage sandbox_pipeline_daily_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_daily_usage
+    ADD CONSTRAINT sandbox_pipeline_daily_usage_pkey PRIMARY KEY (account_id, app_id, usage_day, workflow_name);
+
+
+--
+-- Name: sandbox_pipeline_dispatch sandbox_pipeline_dispatch_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_dispatch
+    ADD CONSTRAINT sandbox_pipeline_dispatch_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: sandbox_pipeline_plans sandbox_pipeline_plans_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_plans
+    ADD CONSTRAINT sandbox_pipeline_plans_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: sandbox_pipeline_retries sandbox_pipeline_retries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_retries
+    ADD CONSTRAINT sandbox_pipeline_retries_pkey PRIMARY KEY (event_name, attempt);
+
+
+--
+-- Name: sandbox_pipeline_reuse sandbox_pipeline_reuse_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_reuse
+    ADD CONSTRAINT sandbox_pipeline_reuse_pkey PRIMARY KEY (event_name);
+
+
+--
+-- Name: sandbox_pipeline_reuse sandbox_pipeline_reuse_receipt_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_reuse
+    ADD CONSTRAINT sandbox_pipeline_reuse_receipt_id_key UNIQUE (receipt_id);
+
+
+--
+-- Name: sandbox_pipeline_reuse sandbox_pipeline_reuse_run_id_generation_step_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_reuse
+    ADD CONSTRAINT sandbox_pipeline_reuse_run_id_generation_step_name_key UNIQUE (run_id, generation, step_name);
 
 
 --
@@ -97818,6 +98405,22 @@ ALTER TABLE ONLY public.sandbox_volume_backups
 
 ALTER TABLE ONLY public.sandbox_volumes
     ADD CONSTRAINT sandbox_volumes_pkey PRIMARY KEY (session_id);
+
+
+--
+-- Name: sandbox_workflow_stages sandbox_workflow_stages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_workflow_stages
+    ADD CONSTRAINT sandbox_workflow_stages_pkey PRIMARY KEY (event_name);
+
+
+--
+-- Name: sandbox_workflow_stages sandbox_workflow_stages_run_id_generation_step_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_workflow_stages
+    ADD CONSTRAINT sandbox_workflow_stages_run_id_generation_step_name_key UNIQUE (run_id, generation, step_name);
 
 
 --
@@ -112975,6 +113578,13 @@ CREATE INDEX sandbox_browser_recordings_expires_idx ON public.sandbox_browser_re
 
 
 --
+-- Name: sandbox_cache_policies_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_cache_policies_due_idx ON public.sandbox_cache_policies USING btree (next_check_at, account_id);
+
+
+--
 -- Name: sandbox_checkpoint_volumes_version; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -113052,6 +113662,13 @@ CREATE INDEX sandbox_extractions_pending_idx ON public.sandbox_extractions USING
 
 
 --
+-- Name: sandbox_job_waiters_deadline_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_job_waiters_deadline_idx ON public.sandbox_job_waiters USING btree (deadline);
+
+
+--
 -- Name: sandbox_jobs_expiry_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -113091,6 +113708,48 @@ CREATE UNIQUE INDEX sandbox_named_volumes_name ON public.sandbox_named_volumes U
 --
 
 CREATE UNIQUE INDEX sandbox_named_volumes_writer ON public.sandbox_named_volumes USING btree (writer_session_id) WHERE (writer_session_id IS NOT NULL);
+
+
+--
+-- Name: sandbox_pipeline_daily_usage_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_pipeline_daily_usage_day_idx ON public.sandbox_pipeline_daily_usage USING btree (usage_day);
+
+
+--
+-- Name: sandbox_pipeline_dispatch_order_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_pipeline_dispatch_order_idx ON public.sandbox_pipeline_dispatch USING btree (branch_key, event_order DESC) WHERE (superseded_by IS NULL);
+
+
+--
+-- Name: sandbox_pipeline_plans_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_pipeline_plans_history_idx ON public.sandbox_pipeline_plans USING btree (account_id, app_id, workflow_name, created_at DESC);
+
+
+--
+-- Name: sandbox_pipeline_retries_run_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_pipeline_retries_run_idx ON public.sandbox_pipeline_retries USING btree (run_id, generation, step_name);
+
+
+--
+-- Name: sandbox_pipeline_reuse_followers_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_pipeline_reuse_followers_idx ON public.sandbox_pipeline_reuse USING btree (account_id, job_id) WHERE ((mode = 'joined'::text) AND (NOT delivered));
+
+
+--
+-- Name: sandbox_pipeline_reuse_lookup_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_pipeline_reuse_lookup_idx ON public.sandbox_pipeline_reuse USING btree (account_id, app_id, fingerprint, created_at DESC) WHERE (mode = 'executed'::text);
 
 
 --
@@ -113154,6 +113813,13 @@ CREATE INDEX sandbox_sessions_account_created_idx ON public.sandbox_sessions USI
 --
 
 CREATE INDEX sandbox_sessions_browser_profile_idx ON public.sandbox_sessions USING btree (browser_profile_id) WHERE (browser_profile_id IS NOT NULL);
+
+
+--
+-- Name: sandbox_sessions_claim_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_claim_idx ON public.sandbox_sessions USING btree (account_id, created_at, id) WHERE ((state = 'queued'::text) OR ((state = 'paused'::text) AND (resume_requested_at IS NOT NULL)));
 
 
 --
@@ -113224,6 +113890,13 @@ CREATE INDEX sandbox_storage_billing_progress_account_period_idx ON public.sandb
 --
 
 CREATE INDEX sandbox_volume_backups_session ON public.sandbox_volume_backups USING btree (session_id, created_at) WHERE (state <> 'deleted'::text);
+
+
+--
+-- Name: sandbox_workflow_stages_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_workflow_stages_due_idx ON public.sandbox_workflow_stages USING btree (next_at, event_name);
 
 
 --
@@ -122950,10 +123623,38 @@ CREATE TRIGGER sandbox_browser_recordings_platform_events AFTER UPDATE OF state 
 
 
 --
+-- Name: sandbox_job_definitions sandbox_job_definition_protection_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_job_definition_protection_guard BEFORE INSERT ON public.sandbox_job_definitions FOR EACH ROW EXECUTE FUNCTION public.guard_sandbox_job_definition_protection();
+
+
+--
+-- Name: sandbox_job_definitions sandbox_job_draft_revision_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_job_draft_revision_guard BEFORE INSERT ON public.sandbox_job_definitions FOR EACH ROW EXECUTE FUNCTION public.guard_sandbox_job_draft_revision();
+
+
+--
 -- Name: sandbox_jobs sandbox_jobs_platform_events; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER sandbox_jobs_platform_events AFTER UPDATE OF state ON public.sandbox_jobs FOR EACH ROW EXECUTE FUNCTION public.publish_sandbox_job_events();
+
+
+--
+-- Name: workflow_runs sandbox_pipeline_finished_event; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_pipeline_finished_event AFTER UPDATE OF status ON public.workflow_runs FOR EACH ROW WHEN (((old.status = ANY (ARRAY['pending'::text, 'running'::text, 'awaiting_event'::text])) AND (new.status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'dead'::text])))) EXECUTE FUNCTION public.publish_sandbox_pipeline_finished();
+
+
+--
+-- Name: sandbox_pipeline_retries sandbox_pipeline_retry_event; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER sandbox_pipeline_retry_event AFTER INSERT ON public.sandbox_pipeline_retries FOR EACH ROW EXECUTE FUNCTION public.publish_sandbox_pipeline_retry();
 
 
 --
@@ -143531,6 +144232,14 @@ ALTER TABLE ONLY public.sandbox_browser_recordings
 
 
 --
+-- Name: sandbox_cache_policies sandbox_cache_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_cache_policies
+    ADD CONSTRAINT sandbox_cache_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_checkpoint_volumes sandbox_checkpoint_volumes_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -143619,6 +144328,14 @@ ALTER TABLE ONLY public.sandbox_desktop_runs
 
 
 --
+-- Name: sandbox_dispatch_turns sandbox_dispatch_turns_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_dispatch_turns
+    ADD CONSTRAINT sandbox_dispatch_turns_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_egress_policies sandbox_egress_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -143643,11 +144360,83 @@ ALTER TABLE ONLY public.sandbox_extractions
 
 
 --
+-- Name: sandbox_job_cache_entries sandbox_job_cache_entries_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_cache_entries
+    ADD CONSTRAINT sandbox_job_cache_entries_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_cache_entries sandbox_job_cache_entries_snapshot_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_cache_entries
+    ADD CONSTRAINT sandbox_job_cache_entries_snapshot_id_fkey FOREIGN KEY (snapshot_id) REFERENCES public.sandbox_workspace_snapshots(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_definition_drafts sandbox_job_definition_drafts_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_definition_drafts
+    ADD CONSTRAINT sandbox_job_definition_drafts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_definition_protections sandbox_job_definition_protections_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_definition_protections
+    ADD CONSTRAINT sandbox_job_definition_protections_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_definition_publications sandbox_job_definition_publicatio_account_id_name_revision_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_definition_publications
+    ADD CONSTRAINT sandbox_job_definition_publicatio_account_id_name_revision_fkey FOREIGN KEY (account_id, name, revision) REFERENCES public.sandbox_job_definitions(account_id, name, revision) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_definitions sandbox_job_definitions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_definitions
+    ADD CONSTRAINT sandbox_job_definitions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
 -- Name: sandbox_job_secrets sandbox_job_secrets_environment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.sandbox_job_secrets
     ADD CONSTRAINT sandbox_job_secrets_environment_id_fkey FOREIGN KEY (environment_id) REFERENCES public.project_environments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_waiters sandbox_job_waiters_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_waiters
+    ADD CONSTRAINT sandbox_job_waiters_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_waiters sandbox_job_waiters_job_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_waiters
+    ADD CONSTRAINT sandbox_job_waiters_job_id_fkey FOREIGN KEY (job_id) REFERENCES public.sandbox_jobs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_job_waiters sandbox_job_waiters_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_job_waiters
+    ADD CONSTRAINT sandbox_job_waiters_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --
@@ -143696,6 +144485,110 @@ ALTER TABLE ONLY public.sandbox_named_volumes
 
 ALTER TABLE ONLY public.sandbox_named_volumes
     ADD CONSTRAINT sandbox_named_volumes_writer_session_id_fkey FOREIGN KEY (writer_session_id) REFERENCES public.sandbox_sessions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: sandbox_pipeline_app_policies sandbox_pipeline_app_policies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_app_policies
+    ADD CONSTRAINT sandbox_pipeline_app_policies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_pipeline_app_policies sandbox_pipeline_app_policies_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_app_policies
+    ADD CONSTRAINT sandbox_pipeline_app_policies_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_pipeline_attempts sandbox_pipeline_attempts_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_attempts
+    ADD CONSTRAINT sandbox_pipeline_attempts_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.sandbox_pipeline_plans(run_id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_pipeline_daily_usage sandbox_pipeline_daily_usage_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_daily_usage
+    ADD CONSTRAINT sandbox_pipeline_daily_usage_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_pipeline_daily_usage sandbox_pipeline_daily_usage_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_daily_usage
+    ADD CONSTRAINT sandbox_pipeline_daily_usage_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_pipeline_dispatch sandbox_pipeline_dispatch_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_dispatch
+    ADD CONSTRAINT sandbox_pipeline_dispatch_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.sandbox_pipeline_plans(run_id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_pipeline_plans sandbox_pipeline_plans_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_plans
+    ADD CONSTRAINT sandbox_pipeline_plans_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_pipeline_plans sandbox_pipeline_plans_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_plans
+    ADD CONSTRAINT sandbox_pipeline_plans_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_pipeline_plans sandbox_pipeline_plans_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_plans
+    ADD CONSTRAINT sandbox_pipeline_plans_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.workflow_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_pipeline_retries sandbox_pipeline_retries_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_retries
+    ADD CONSTRAINT sandbox_pipeline_retries_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.sandbox_pipeline_plans(run_id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_pipeline_reuse sandbox_pipeline_reuse_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_reuse
+    ADD CONSTRAINT sandbox_pipeline_reuse_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_pipeline_reuse sandbox_pipeline_reuse_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_reuse
+    ADD CONSTRAINT sandbox_pipeline_reuse_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_pipeline_reuse sandbox_pipeline_reuse_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_pipeline_reuse
+    ADD CONSTRAINT sandbox_pipeline_reuse_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.sandbox_pipeline_plans(run_id) ON DELETE CASCADE;
 
 
 --
@@ -143944,6 +144837,14 @@ ALTER TABLE ONLY public.sandbox_volumes
 
 ALTER TABLE ONLY public.sandbox_volumes
     ADD CONSTRAINT sandbox_volumes_session_id_fkey FOREIGN KEY (session_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_workflow_stages sandbox_workflow_stages_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_workflow_stages
+    ADD CONSTRAINT sandbox_workflow_stages_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

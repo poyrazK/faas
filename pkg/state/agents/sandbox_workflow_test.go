@@ -72,10 +72,7 @@ func TestSandboxJobWorkflowDelivery(t *testing.T) {
 			}
 			// Exercise the real code workflow reader, including the race where
 			// the notification arrived before the SDK even registered its wait.
-			if _, err := pool.Exec(ctx, `CREATE TABLE workflow_steps (run_id uuid, step_name text,
-				status text, input jsonb, output jsonb, started_at timestamptz, finished_at timestamptz)`); err != nil {
-				t.Fatal(err)
-			}
+			// open() creates workflow_steps with the columns the reader uses.
 			if _, err := pool.Exec(ctx, `INSERT INTO workflow_steps(run_id, step_name, status, input)
 				VALUES ($1, 'tests.wait', 'pending', jsonb_build_object($2::text, jsonb_build_object('kind','event','event',$3::text)))`,
 				input.WorkflowRunID, api.WorkflowCodeOpKey, "sandbox.job."+job.ID); err != nil {
