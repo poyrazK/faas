@@ -14,7 +14,10 @@ import (
 )
 
 type objectStorageHeadroom struct {
-	Region   string                  `json:"region"`
+	Region string `json:"region"`
+	// Pool is "versioned" for the region's always-versioned backends
+	// (ADR-20261220081023); empty for the pool plain buckets use.
+	Pool     string                  `json:"pool,omitempty"`
 	Full     bool                    `json:"full"`
 	Backends []objectBackendHeadroom `json:"backends"`
 }
@@ -63,17 +66,21 @@ func runObjectStorageHeadroom(args []string) error {
 		return json.NewEncoder(osStdout).Encode(regions)
 	}
 	for _, region := range regions {
+		label := region.Region
+		if region.Pool != "" {
+			label += " (" + region.Pool + ")"
+		}
 		for _, backend := range region.Backends {
 			capacity := "no configured limit"
 			if backend.Limit != nil {
 				capacity = strconv.FormatInt(*backend.Limit, 10) + " limit, " + strconv.FormatInt(*backend.Remaining, 10) + " remaining"
 			}
-			if _, err := fmt.Fprintf(osStdout, "%s %s: %d used, %s\n", region.Region, backend.ID, backend.Used, capacity); err != nil {
+			if _, err := fmt.Fprintf(osStdout, "%s %s: %d used, %s\n", label, backend.ID, backend.Used, capacity); err != nil {
 				return err
 			}
 		}
 		if region.Full {
-			if _, err := fmt.Fprintf(osStdout, "%s: new bucket placement is full\n", region.Region); err != nil {
+			if _, err := fmt.Fprintf(osStdout, "%s: new bucket placement is full\n", label); err != nil {
 				return err
 			}
 		}
@@ -98,21 +105,28 @@ func readObjectStorageHeadroom(ctx context.Context, registry *objectstorage.Regi
 		if err != nil {
 			return nil, err
 		}
-		region := objectStorageHeadroom{Region: name, Full: true}
-		for _, backend := range backends {
-			used := counts[backend.ID].Buckets
-			entry := objectBackendHeadroom{ID: backend.ID, Used: used}
-			if backend.MaxBuckets > 0 {
-				limit := backend.MaxBuckets
-				remaining := max(0, limit-used)
-				entry.Limit, entry.Remaining = &limit, &remaining
-			}
-			if entry.Remaining == nil || *entry.Remaining > 0 {
-				region.Full = false
-			}
-			region.Backends = append(region.Backends, entry)
+		report = append(report, poolHeadroom(name, "", backends, counts))
+		if versioned := registry.VersionedPlacements(name); len(versioned) > 0 {
+			report = append(report, poolHeadroom(name, "versioned", versioned, counts))
 		}
-		report = append(report, region)
 	}
 	return report, nil
+}
+
+func poolHeadroom(name, pool string, backends []objectstorage.Backend, counts map[string]state.ObjectBucketPlacementCount) objectStorageHeadroom {
+	region := objectStorageHeadroom{Region: name, Pool: pool, Full: true}
+	for _, backend := range backends {
+		used := counts[backend.ID].Buckets
+		entry := objectBackendHeadroom{ID: backend.ID, Used: used}
+		if backend.MaxBuckets > 0 {
+			limit := backend.MaxBuckets
+			remaining := max(0, limit-used)
+			entry.Limit, entry.Remaining = &limit, &remaining
+		}
+		if entry.Remaining == nil || *entry.Remaining > 0 {
+			region.Full = false
+		}
+		region.Backends = append(region.Backends, entry)
+	}
+	return region
 }
