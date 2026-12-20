@@ -7790,7 +7790,8 @@ WHERE payload.execution_id = sqlc.arg(execution_id)
 
 -- name: ExecutionMarkRunning :one
 UPDATE executions
-SET status = 'running', started_at = sqlc.arg(started_at), updated_at = sqlc.arg(started_at)
+SET status = 'running', started_at = sqlc.arg(started_at), updated_at = sqlc.arg(started_at),
+    start_path = sqlc.narg(start_path)
 WHERE id = sqlc.arg(execution_id)
   AND status = 'restoring'
   AND lease_token = sqlc.arg(lease_token)

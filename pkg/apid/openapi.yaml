@@ -170023,6 +170023,15 @@ components:
         failure: { anyOf: [{ $ref: '#/components/schemas/ExecutionFailure' }, { type: "null" }] }
         created_at: { type: string, format: date-time }
         started_at: { type: [string, "null"], format: date-time }
+        start_path:
+          type: string
+          enum: [template, cold_boot]
+          description: >-
+            How the Run's VM started: `template` restored a VM captured for the
+            Run's runtime, memory and ephemeral disk, `cold_boot` booted a new
+            one. Both run the same program in the same isolation; a template
+            only starts sooner. Absent until the Run is running, and on Runs
+            that never started.
         finished_at: { type: [string, "null"], format: date-time }
         output_expired_at:
           type: [string, "null"]
