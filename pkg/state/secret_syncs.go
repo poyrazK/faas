@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -121,9 +122,21 @@ type SecretSyncStore interface {
 	ListSecretSyncKeys(ctx context.Context, syncID string) ([]string, error)
 	ClaimSecretSyncKeys(ctx context.Context, syncID, target string, keys []string) error
 	ReleaseSecretSyncKeys(ctx context.Context, syncID string, keys []string) error
-	// SecretSyncOwningKey returns the ID of the sync that owns key in
-	// target, or ErrNotFound.
-	SecretSyncOwningKey(ctx context.Context, target, key string) (string, error)
+	// SecretSyncKeyOwners lists target's synced keys, sorted, with the
+	// sync that owns each; empty when none.
+	SecretSyncKeyOwners(ctx context.Context, target string) ([]SecretSyncKeyOwner, error)
+}
+
+// SecretSyncKeyOwner is one synced key of a target: the sync that owns it
+// and that sync's source reference.
+type SecretSyncKeyOwner struct {
+	Key, SyncID, Source string
+}
+
+// SecretSyncAppTarget is an app scope's target as secret_sync_keys records
+// it (SecretSync.Target).
+func SecretSyncAppTarget(appID, scope string) string {
+	return SecretSync{TargetKind: SecretSyncTargetApp, AppID: appID, Scope: scope}.Target()
 }
 
 var _ SecretSyncStore = (*MemStore)(nil)
@@ -371,11 +384,15 @@ func (m *MemStore) ReleaseSecretSyncKeys(_ context.Context, syncID string, keys 
 	return nil
 }
 
-func (m *MemStore) SecretSyncOwningKey(_ context.Context, target, key string) (string, error) {
+func (m *MemStore) SecretSyncKeyOwners(_ context.Context, target string) ([]SecretSyncKeyOwner, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if owner, ok := m.secretSyncKeys[memSecretSyncKeyRef{target, key}]; ok {
-		return owner.syncID, nil
+	out := []SecretSyncKeyOwner{}
+	for ref, owner := range m.secretSyncKeys {
+		if ref.target == target {
+			out = append(out, SecretSyncKeyOwner{Key: ref.key, SyncID: owner.syncID, Source: m.secretSyncs[owner.syncID].SourceRef})
+		}
 	}
-	return "", ErrNotFound
+	slices.SortFunc(out, func(a, b SecretSyncKeyOwner) int { return strings.Compare(a.Key, b.Key) })
+	return out, nil
 }

@@ -231,12 +231,16 @@ func (s *PgStore) ReleaseSecretSyncKeys(ctx context.Context, syncID string, keys
 	return mapErr(sqlc.New().ReleaseSecretSyncKeys(ctx, s.pool, sqlc.ReleaseSecretSyncKeysParams{SyncID: mustPgUUID(syncID), Keys: keys}))
 }
 
-func (s *PgStore) SecretSyncOwningKey(ctx context.Context, target, key string) (string, error) {
-	id, err := sqlc.New().SecretSyncOwningKey(ctx, s.pool, sqlc.SecretSyncOwningKeyParams{Target: target, Key: key})
+func (s *PgStore) SecretSyncKeyOwners(ctx context.Context, target string) ([]SecretSyncKeyOwner, error) {
+	rows, err := sqlc.New().SecretSyncKeyOwners(ctx, s.pool, target)
 	if err != nil {
-		return "", mapErr(err)
+		return nil, mapErr(err)
 	}
-	return pgUUIDString(id), nil
+	out := make([]SecretSyncKeyOwner, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SecretSyncKeyOwner{Key: r.Key, SyncID: pgUUIDString(r.SyncID), Source: r.SourceRef})
+	}
+	return out, nil
 }
 
 func secretSyncRows(n int64, err error) error {

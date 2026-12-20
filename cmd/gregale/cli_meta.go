@@ -5743,6 +5743,34 @@ var cliCommands = []cliCommand{
 				{Name: "restart", Short: "restart the app, or the group's linked apps, after importing", Bool: true},
 				{Name: "dry-run", Short: "show what would be created, skipped or overwritten", Bool: true},
 			}},
+			{Name: "sync", Short: "Keep an app's sealed secrets in sync with a Doppler config", Notes: []string{
+				"Gregale reads the config every few minutes with a Doppler service token you give it, sealed at rest, and applies changes as one config change.",
+				"Synced keys change only in Doppler: setting, unsetting or rotating one in Gregale is refused until you detach it.",
+				"Changed values apply at the next cold wake unless the sync was created with --restart-on-change.",
+			}, Subcommands: []cliSub{
+				{Name: "create", Short: "Create a sync and run it once; the service token is read from stdin", Positionals: []string{"<source>"},
+					Notes:    []string{"Keys the app already has are skipped and named unless --adopt.", "A run that would remove most of the sync's keys is held until `env sync run <id> --confirm-removals`."},
+					Examples: []string{"doppler configs tokens create gregale --project shop --config prd --plain | gregale env sync create doppler:shop/prd --app my-api --dry-run", "doppler configs tokens create gregale --project shop --config prd --plain | gregale env sync create doppler:shop/prd --app my-api --env production --adopt"},
+					Flags: []cliFlag{
+						{Name: "app", Short: "app slug (defaults to linked context)", Value: "slug"},
+						{Name: "scope", Short: "env scope (defaults to linked project environment)", Value: "SCOPE"},
+						{Name: "only", Short: "sync just these comma-separated keys (after --prefix)", Value: "KEYS"},
+						{Name: "prefix", Short: "prepend this to every synced key", Value: "PREFIX"},
+						{Name: "adopt", Short: "take over keys the app already has (old values stay in history)", Bool: true},
+						{Name: "restart-on-change", Short: "restart the scope's workloads after a run that changed a value", Bool: true},
+						{Name: "dry-run", Short: "show the first run's plan without creating the sync", Bool: true},
+					}},
+				{Name: "list", Short: "List your secret syncs and their status"},
+				{Name: "get", Short: "Show one sync: status, keys and the last run", Positionals: []string{"<id>"}},
+				{Name: "run", Short: "Run a sync now", Positionals: []string{"<id>"}, Flags: []cliFlag{
+					{Name: "confirm-removals", Short: "apply a run held because it removes most of the sync's keys", Bool: true},
+				}},
+				{Name: "set-token", Short: "Replace a sync's service token (read from stdin) and re-enable it", Positionals: []string{"<id>"}},
+				{Name: "detach", Short: "Stop syncing one key; its value stays as an ordinary secret", Positionals: []string{"<id>"}, Flags: []cliFlag{
+					{Name: "key", Short: "key to stop syncing", Value: "KEY", Req: true},
+				}},
+				{Name: "delete", Short: "Delete a sync; its keys keep their values as ordinary secrets", Positionals: []string{"<id>"}},
+			}},
 			{Name: "diff", Short: "Render the env-diff matrix (presence / value-equality across scopes)", Examples: []string{"gregale env diff --app my-api", "gregale env diff --app my-api --json"}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug (defaults to linked context)", Value: "slug"},
 			}},

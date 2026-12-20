@@ -6220,6 +6220,9 @@
       "parent": "secrets",
       "routes": [
         "/v1/secret-syncs"
+      ],
+      "cli": [
+        "env sync"
       ]
     },
     {

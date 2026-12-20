@@ -157879,6 +157879,7 @@ components:
           description: "Complete current roster of active runtimes authorized for this secret by the deployment scope and env_secrets allowlist. Missing guest reports are represented explicitly."
           items: { $ref: '#/components/schemas/SecretRuntimeReloadObservation' }
         runtime_reload_targets_complete: { type: boolean, description: "True when this response includes the complete active, secret-authorized runtime roster. The field is absent from older control-plane responses; callers must fail closed when waiting for acknowledgements." }
+        synced_by: { type: string, description: "Source of the provider sync that owns this key, such as doppler:shop/prd. Absent for a key set by hand; a synced key can only be changed in the provider or after it is detached." }
 
     SecretRuntimeReloadObservation:
       description: "Non-sensitive active main or explicitly authorized sidecar workload target and optional guest-init projection/signal outcome plus application-owned reload acknowledgement. An application acknowledgement is a self-attestation, not independent verification."

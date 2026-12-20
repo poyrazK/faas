@@ -56,7 +56,19 @@ const (
 	// CodeSecretSyncKeyOwned is the 409 for a create whose source key is
 	// already owned by another sync in the same target.
 	CodeSecretSyncKeyOwned = "secret_sync_key_owned"
+	// CodeSecretKeySynced is the 409 for a hand edit of a key a sync owns.
+	CodeSecretKeySynced = "secret_key_synced"
 )
+
+// ErrSecretKeySynced is the 409 for a set, unset, rotate or undo of a key
+// that a sync owns: the provider is the source of truth for it. The detail
+// names the sync and its source; the fix names both ways out.
+func ErrSecretKeySynced(key, syncID, source string) *Problem {
+	return NewProblem(http.StatusConflict, CodeSecretKeySynced, "Key is synced from a provider",
+		fmt.Sprintf("%s is synced from %s by sync %s; Gregale does not change it by hand.", key, source, syncID)).
+		WithFix(fmt.Sprintf("Change the value in %s (the sync applies it on its next run, or now with `gregale env sync run %s`), or stop syncing the key with `gregale env sync detach %s --key %s`.", source, syncID, syncID, key)).
+		WithDocs(docsBase + "/secrets#sync-from-a-provider")
+}
 
 // ErrPlanLimitSecretSyncs is the 403 for a new sync past the owner's plan
 // limit, with the limit and the observed count.
@@ -67,7 +79,7 @@ func ErrPlanLimitSecretSyncs(l Limits, observed int) *Problem {
 	}
 	return NewProblem(http.StatusForbidden, CodePlanLimitSecretSyncs, "Secret sync limit reached", detail).
 		WithLimit(int64(l.SecretSyncCountMax), int64(observed)).
-		WithDocs(docsBase + "/secrets")
+		WithDocs(docsBase + "/secrets#sync-from-a-provider")
 }
 
 // SecretSyncTarget names where a sync writes. Slice 2 supports kind "app".

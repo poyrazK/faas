@@ -504,21 +504,40 @@ func (q *Queries) ReleaseSecretSyncKeys(ctx context.Context, db DBTX, arg Releas
 	return err
 }
 
-const secretSyncOwningKey = `-- name: SecretSyncOwningKey :one
-SELECT sync_id FROM secret_sync_keys
-WHERE target = $1::text AND key = $2::text
+const secretSyncKeyOwners = `-- name: SecretSyncKeyOwners :many
+SELECT k.key, k.sync_id, s.source_ref
+FROM secret_sync_keys k
+JOIN secret_syncs s ON s.id = k.sync_id
+WHERE k.target = $1::text
+ORDER BY k.key
 `
 
-type SecretSyncOwningKeyParams struct {
-	Target string
-	Key    string
+type SecretSyncKeyOwnersRow struct {
+	Key       string
+	SyncID    pgtype.UUID
+	SourceRef string
 }
 
-func (q *Queries) SecretSyncOwningKey(ctx context.Context, db DBTX, arg SecretSyncOwningKeyParams) (pgtype.UUID, error) {
-	row := db.QueryRow(ctx, secretSyncOwningKey, arg.Target, arg.Key)
-	var sync_id pgtype.UUID
-	err := row.Scan(&sync_id)
-	return sync_id, err
+// Lists the synced keys of one target with the sync that owns each and its
+// source, for the hand-edit refusal and env list's synced_by.
+func (q *Queries) SecretSyncKeyOwners(ctx context.Context, db DBTX, target string) ([]SecretSyncKeyOwnersRow, error) {
+	rows, err := db.Query(ctx, secretSyncKeyOwners, target)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SecretSyncKeyOwnersRow{}
+	for rows.Next() {
+		var i SecretSyncKeyOwnersRow
+		if err := rows.Scan(&i.Key, &i.SyncID, &i.SourceRef); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setSecretSyncToken = `-- name: SetSecretSyncToken :execrows

@@ -10403,7 +10403,9 @@ type Querier interface {
 	// it there (prod hunt r106). default and production are one environment.
 	SecretGroupReach(ctx context.Context, db DBTX, arg SecretGroupReachParams) ([]SecretGroupReachRow, error)
 	SecretRotationPolicyExists(ctx context.Context, db DBTX, arg SecretRotationPolicyExistsParams) (bool, error)
-	SecretSyncOwningKey(ctx context.Context, db DBTX, arg SecretSyncOwningKeyParams) (pgtype.UUID, error)
+	// Lists the synced keys of one target with the sync that owns each and its
+	// source, for the hand-edit refusal and env list's synced_by.
+	SecretSyncKeyOwners(ctx context.Context, db DBTX, target string) ([]SecretSyncKeyOwnersRow, error)
 	SelectBaseImageProducer(ctx context.Context, db DBTX, arg SelectBaseImageProducerParams) error
 	SelectBaseImageScan(ctx context.Context, db DBTX, arg SelectBaseImageScanParams) error
 	SelectDeploymentArtifactScan(ctx context.Context, db DBTX, arg SelectDeploymentArtifactScanParams) error

@@ -255,3 +255,42 @@ func newSecretSyncOwner() string {
 	}
 	return secretsync.NewOwner(host)
 }
+
+// secretSyncedKeyProblem refuses a hand edit of a key a sync owns in the
+// app scope (ADR-20261218082208 §4): 409 secret_key_synced naming the sync,
+// or nil when no sync owns it or the store keeps no syncs.
+func (s *server) secretSyncedKeyProblem(ctx context.Context, app state.App, scope, key string) *api.Problem {
+	store, ok := s.store.(state.SecretSyncStore)
+	if !ok {
+		return nil
+	}
+	owners, err := store.SecretSyncKeyOwners(ctx, state.SecretSyncAppTarget(app.ID, scope))
+	if err != nil {
+		s.log.Error("secret sync: read synced keys", "app", logsanitize.Field(app.Slug), "err", err)
+		return api.ErrCapacity("could not read secret syncs")
+	}
+	for _, o := range owners {
+		if o.Key == key {
+			return api.ErrSecretKeySynced(key, o.SyncID, o.Source)
+		}
+	}
+	return nil
+}
+
+// secretSyncedKeys maps an app scope's synced keys to their sync's source,
+// for env list's synced_by; nil when none or unreadable.
+func (s *server) secretSyncedKeys(ctx context.Context, app state.App, scope string) map[string]string {
+	store, ok := s.store.(state.SecretSyncStore)
+	if !ok {
+		return nil
+	}
+	owners, err := store.SecretSyncKeyOwners(ctx, state.SecretSyncAppTarget(app.ID, scope))
+	if err != nil || len(owners) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(owners))
+	for _, o := range owners {
+		out[o.Key] = o.Source
+	}
+	return out
+}

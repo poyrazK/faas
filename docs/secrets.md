@@ -57,7 +57,8 @@ current value has been delivered. That is all most apps need.
 `gregale env import` copies a project's secrets from Doppler, 1Password, AWS
 Secrets Manager or Vault in one step, without a plaintext file: preview with
 `--dry-run`, import with `--restart`, then check delivery with `env list`. See
-[Import secrets from another secret manager](secrets-import.md).
+[Import secrets from another secret manager](secrets-import.md). To keep
+following a Doppler config after the move, [sync it](#sync-from-a-provider).
 
 ### Rotate a key safely
 
@@ -402,7 +403,55 @@ prints the plan without values, and warns when it would pass the limit; `--json`
 receipt without values.
 
 An import is a one-time copy: later changes in the source are not followed. Run
-it again with `--overwrite` to pick them up.
+it again with `--overwrite` to pick them up, or keep the app in step with a
+[sync](#sync-from-a-provider).
+
+## Sync from a provider
+
+Secret sync is in preview on Hobby, Pro and Scale (2, 10 and 50 syncs). A sync
+keeps one app scope's sealed secrets in step with a Doppler config: values
+that change, keys that are added and keys that are removed in Doppler follow
+on their own, every 5 minutes by default.
+
+Unlike an import, Gregale reads the config itself, so the sync needs a Doppler
+**service token**, which can read only that one config. Create one in Doppler
+and pipe it in; it is sealed at once and never shown again. Personal and CLI
+tokens reach every project you can see and are refused.
+
+```
+doppler configs tokens create gregale --project shop --config prd --plain \
+  | gregale env sync create doppler:shop/prd --app api --env production --dry-run
+doppler configs tokens create gregale --project shop --config prd --plain \
+  | gregale env sync create doppler:shop/prd --app api --env production
+gregale env sync list
+```
+
+`create` runs the sync once and prints what it did. Keys the app already has
+are skipped and named, as with an import; `--adopt` takes them over (the old
+value stays in history). `--only` and `--prefix` work as they do for import.
+Each run that changes something is recorded as one config change in
+`env history`.
+
+**Synced keys change only in Doppler.** `env set`, `env unset`, `env push`,
+`env import` and `rotate` refuse a synced key with `secret_key_synced`, naming
+the sync. Change the value in Doppler, then run `gregale env sync run <id>` to
+apply it now, or stop syncing that key with
+`gregale env sync detach <id> --key KEY`; it keeps its value as an ordinary
+secret. `env list` marks each synced key `synced from doppler:<project>/<config>`.
+Deleting a sync detaches every key and keeps the values.
+
+Changed values apply at the next cold wake, as `env set` without `--restart`
+does. Create the sync with `--restart-on-change` to restart the scope's
+workloads after a run that changed a value.
+
+A run that would remove most of the sync's keys is held, and the sync shows
+`paused_large_removal` until you apply it once with
+`gregale env sync run <id> --confirm-removals`. A run that fails, because
+Doppler is down, the token was refused or the result would pass the plan's
+secret limit, writes nothing and retries with backoff up to an hour; the
+sync shows `failing` and the error code. A token refused for over an hour
+disables the sync until you give it a new one with
+`gregale env sync set-token <id>` (token on stdin).
 
 ## Use secrets in scripts
 

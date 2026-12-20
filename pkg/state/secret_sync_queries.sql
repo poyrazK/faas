@@ -95,9 +95,14 @@ WHERE secret_sync_keys.sync_id = EXCLUDED.sync_id;
 DELETE FROM secret_sync_keys
 WHERE sync_id = sqlc.arg(sync_id)::uuid AND key = ANY(sqlc.arg(keys)::text[]);
 
--- name: SecretSyncOwningKey :one
-SELECT sync_id FROM secret_sync_keys
-WHERE target = sqlc.arg(target)::text AND key = sqlc.arg(key)::text;
+-- name: SecretSyncKeyOwners :many
+-- Lists the synced keys of one target with the sync that owns each and its
+-- source, for the hand-edit refusal and env list's synced_by.
+SELECT k.key, k.sync_id, s.source_ref
+FROM secret_sync_keys k
+JOIN secret_syncs s ON s.id = k.sync_id
+WHERE k.target = sqlc.arg(target)::text
+ORDER BY k.key;
 
 -- name: ClaimSecretSync :one
 -- Leases one sync for a run asked for by hand, if its lease is free or

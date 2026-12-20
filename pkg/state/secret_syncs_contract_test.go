@@ -145,8 +145,9 @@ func testSecretSyncs(t *testing.T, store secretSyncTestStore) {
 	if keys, _ := store.ListSecretSyncKeys(ctx, b.ID); len(keys) != 0 {
 		t.Fatalf("a refused claim kept keys: %v", keys)
 	}
-	if owner, err := store.SecretSyncOwningKey(ctx, target, "B"); err != nil || owner != a.ID {
-		t.Fatalf("owner of B = %q, %v", owner, err)
+	want := []state.SecretSyncKeyOwner{{Key: "A", SyncID: a.ID, Source: "doppler:shop/prd"}, {Key: "B", SyncID: a.ID, Source: "doppler:shop/prd"}}
+	if owners, err := store.SecretSyncKeyOwners(ctx, target); err != nil || !reflect.DeepEqual(owners, want) {
+		t.Fatalf("owners = %+v, %v", owners, err)
 	}
 	if err := store.ReleaseSecretSyncKeys(ctx, a.ID, []string{"B"}); err != nil {
 		t.Fatal(err)
@@ -157,8 +158,8 @@ func testSecretSyncs(t *testing.T, store secretSyncTestStore) {
 	if err := store.DeleteSecretSync(ctx, f.account.ID, a.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SecretSyncOwningKey(ctx, target, "A"); !errors.Is(err, state.ErrNotFound) {
-		t.Fatalf("a deleted sync still owns A: %v", err)
+	if owners, err := store.SecretSyncKeyOwners(ctx, target); err != nil || len(owners) != 0 {
+		t.Fatalf("a deleted sync still owns keys: %+v, %v", owners, err)
 	}
 	if err := store.DeleteSecretSync(ctx, f.account.ID, a.ID); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("delete twice = %v", err)
