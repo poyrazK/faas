@@ -2508,6 +2508,10 @@ HTTP 410 Gone · Invitation invalid
 
 See [Account and organization management](account.md#invitations).
 
+### `org_key_person_required`
+
+HTTP 403 Forbidden · Organization keys cannot do this
+
 ### `org_last_owner`
 
 HTTP 409 Conflict · Cannot remove the last owner

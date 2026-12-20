@@ -21955,6 +21955,26 @@ END $$;
 
 
 --
+-- Name: guard_org_apps(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_org_apps() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+    IF (NEW.deleted_pending OR NEW.status = 'deleted_pending')
+       AND NOT (OLD.deleted_pending OR OLD.status = 'deleted_pending')
+       AND EXISTS (SELECT 1 FROM public.apps a
+                    WHERE a.org_id = NEW.id AND a.status <> 'deleted' AND NOT a.sandbox_template) THEN
+        RAISE EXCEPTION 'organization has apps' USING ERRCODE = '23514', CONSTRAINT = 'org_has_apps';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: guard_org_managed_postgres_databases(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -33560,6 +33580,31 @@ BEGIN
     RETURN NULL;
 END;
 $_$;
+
+
+--
+-- Name: refuse_app_in_deleted_org(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.refuse_app_in_deleted_org() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+DECLARE closed boolean;
+BEGIN
+    IF NEW.org_id IS NULL OR NEW.status = 'deleted'
+       OR (TG_OP = 'UPDATE' AND NEW.org_id IS NOT DISTINCT FROM OLD.org_id
+           AND OLD.status <> 'deleted') THEN
+        RETURN NEW;
+    END IF;
+    SELECT o.deleted_pending OR o.status = 'deleted_pending' INTO closed
+      FROM public.orgs o WHERE o.id = NEW.org_id FOR SHARE;
+    IF closed THEN
+        RAISE EXCEPTION 'organization is deleted' USING ERRCODE = '23514', CONSTRAINT = 'app_org_deleted';
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -117550,6 +117595,13 @@ CREATE TRIGGER app_quota_owner_insert BEFORE INSERT ON public.apps FOR EACH ROW 
 
 
 --
+-- Name: apps app_quota_owner_open_org; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER app_quota_owner_open_org BEFORE INSERT OR UPDATE OF org_id, status ON public.apps FOR EACH ROW EXECUTE FUNCTION public.refuse_app_in_deleted_org();
+
+
+--
 -- Name: app_runtime_config_changes app_runtime_config_change_lock_app; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -123458,6 +123510,13 @@ CREATE TRIGGER org_api_key_membership BEFORE INSERT OR UPDATE OF status, org_id,
 --
 
 CREATE TRIGGER org_app_resource_policy AFTER UPDATE OF plan, status, deleted_pending, abuse_hold_at, resource_ownership_enabled ON public.orgs FOR EACH ROW EXECUTE FUNCTION public.notify_org_app_resource_policy();
+
+
+--
+-- Name: orgs org_apps_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER org_apps_guard BEFORE UPDATE OF status, deleted_pending ON public.orgs FOR EACH ROW EXECUTE FUNCTION public.guard_org_apps();
 
 
 --

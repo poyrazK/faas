@@ -1,4 +1,4 @@
--- filename: 20261220132829200_agent_mcp_notifications.sql
+-- filename: 20261220190838200_agent_mcp_notifications.sql
 -- migration-compat: expand
 -- ADR-20261216063414. NULL until the subscription receipt is published.
 -- +goose Up
