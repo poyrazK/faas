@@ -14,7 +14,11 @@ func TestValidateOrgName(t *testing.T) {
 	}{
 		{"plain", "Acme Inc.", "Acme Inc.", true},
 		{"trimmed", "  Acme  ", "Acme", true},
-		{"domain-like", "acme.dev", "acme.dev", true},
+		{"initials", "A.B. Corp", "A.B. Corp", true},
+		{"host name", "acme.dev", "", false},
+		{"bare host link", "Reset at www.evil.example", "", false},
+		{"path", "Acme evil.example/reset", "", false},
+		{"email", "Mail support@evil.example", "", false},
 		{"unicode", "Şirket Ö", "Şirket Ö", true},
 		{"at the limit", strings.Repeat("é", api.OrgNameMaxChars), strings.Repeat("é", api.OrgNameMaxChars), true},
 		{"empty", "   ", "", false},

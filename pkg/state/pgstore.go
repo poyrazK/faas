@@ -29129,8 +29129,15 @@ func mapErr(err error) error {
 			}
 			if pgErr.ConstraintName == "object_copy_source_fenced" || pgErr.ConstraintName == "object_bucket_default_fenced" || pgErr.ConstraintName == "object_bucket_encryption_fenced" || pgErr.ConstraintName == "object_fixed_multipart_admission_fenced" || pgErr.ConstraintName == "object_upload_route_encryption_fenced" || pgErr.ConstraintName == "object_url_capability_fenced" || pgErr.ConstraintName == "object_deletion_fenced" || pgErr.ConstraintName == "object_capacity_write_fenced" ||
 				pgErr.ConstraintName == "object_bucket_pending_write_fenced" || pgErr.ConstraintName == "object_write_key_fenced" || pgErr.ConstraintName == "object_bucket_account_cleanup_fenced" || pgErr.ConstraintName == "app_has_object_buckets" ||
-				pgErr.ConstraintName == "app_secret_managed_postgres_owner" || pgErr.ConstraintName == "org_has_managed_postgres_databases" || pgErr.ConstraintName == "org_has_object_buckets" || pgErr.ConstraintName == "org_has_queue_bindings" || pgErr.ConstraintName == "org_has_apps" || pgErr.ConstraintName == "app_org_deleted" {
+				pgErr.ConstraintName == "app_secret_managed_postgres_owner" || pgErr.ConstraintName == "org_has_managed_postgres_databases" || pgErr.ConstraintName == "org_has_object_buckets" || pgErr.ConstraintName == "org_has_queue_bindings" || pgErr.ConstraintName == "org_has_apps" {
 				return ErrConflict
+			}
+			// A live app created in, moved into or restored into an
+			// organization being deleted: the organization takes no apps,
+			// as the quota admission answers. Not ErrConflict, which the
+			// create paths read as a taken slug.
+			if pgErr.ConstraintName == "app_org_deleted" {
+				return ErrOrgAppAdmissionUnavailable
 			}
 			// CHECK violations surface as ErrInvalidArgument ONLY
 			// for the constraints named in

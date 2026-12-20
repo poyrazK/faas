@@ -967,8 +967,9 @@ const (
 	CodeBrowserSessionRequired = "browser_session_required"
 	// CodeOrgKeyPersonRequired refuses an API key bound to a company
 	// organization on an owner action that decides who can get in or who
-	// pays: turning off two-factor enforcement, changing the plan or moving
-	// the billing email. A person takes it, from the dashboard or with the
+	// pays: turning off two-factor enforcement, changing the plan, moving
+	// the billing email, opening the billing portal, or raising the overage
+	// cap or egress overage. A person takes it, from the dashboard or with the
 	// key `gregale login` saves (org review 2026-12-19).
 	CodeOrgKeyPersonRequired = "org_key_person_required"
 	// CodeMFAInvalidCode is returned when /confirm, /verify, or

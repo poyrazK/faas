@@ -163,9 +163,10 @@ members: inviting fails with `403 org_invitation_cap_exceeded` and names the
 upgrade. Hobby seats 10 members, Pro 50 and Scale 200. The owner changes the
 organization's plan with `gregale --org SLUG billing plan PLAN`.
 
-An organization's name is up to 64 characters of plain text, without links
-(`://`), angle brackets or control characters, because invitation emails show
-it to the people you invite.
+An organization's name is up to 64 characters of plain text, without
+anything an email client would turn into a link (`/`, `\`, `@` or a web
+address such as `acme.dev`), angle brackets or control characters, because
+invitation emails show it to the people you invite.
 
 ### Working in an organization from the CLI
 
@@ -240,8 +241,9 @@ slug. Delete an organization's apps before deleting it; a deleted
 organization cannot be restored.
 
 API keys bound to the organization cannot require or stop requiring
-two-factor authentication, change the plan, move the billing email or open
-the billing portal, whatever their role: those changes fail with
+two-factor authentication, change the plan, move the billing email, open
+the billing portal, raise the overage cap or turn egress overage on or off,
+whatever their role: those changes fail with
 `403 org_key_person_required`, so make them in the dashboard or from the CLI
 after `gregale login`. When a member is removed, the organization API keys
 they created keep working with at most admin access, so CI does not break;

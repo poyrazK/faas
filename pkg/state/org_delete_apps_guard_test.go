@@ -13,8 +13,16 @@ import (
 // takes no new apps, so an app created while the organization is deleted
 // cannot be left in it (org review 2026-12-19).
 func TestPgOrgDeleteGuardsApps(t *testing.T) {
-	pool := pgtest.OpenMigrated(t)
-	store := state.NewPgStore(pool)
+	orgDeleteGuardsApps(t, state.NewPgStore(pgtest.OpenMigrated(t)))
+}
+
+// MemStore mirrors the triggers, so apid tests on it see the same refusals.
+func TestMemOrgDeleteGuardsApps(t *testing.T) {
+	orgDeleteGuardsApps(t, state.NewMemStore())
+}
+
+func orgDeleteGuardsApps(t *testing.T, store state.Store) {
+	t.Helper()
 	ctx := t.Context()
 	owner, err := store.CreateAccountWithPersonalOrg(ctx, state.CreateAccountWithPersonalOrgParams{Email: "delete-guard@example.com", Plan: api.PlanPro})
 	if err != nil {
@@ -37,8 +45,8 @@ func TestPgOrgDeleteGuardsApps(t *testing.T) {
 	if err := store.SoftDeleteOrg(ctx, empty.ID); err != nil {
 		t.Fatalf("deleting an empty organization: %v", err)
 	}
-	if _, err := store.CreateApp(ctx, state.App{AccountID: owner.Account.ID, OrgID: empty.ID, Slug: "delete-guard-late", RAMMB: 256}); err == nil {
-		t.Fatal("an app was created in a deleted organization")
+	if _, err := store.CreateApp(ctx, state.App{AccountID: owner.Account.ID, OrgID: empty.ID, Slug: "delete-guard-late", RAMMB: 256}); !errors.Is(err, state.ErrOrgAppAdmissionUnavailable) {
+		t.Fatalf("creating an app in a deleted organization = %v, want ErrOrgAppAdmissionUnavailable (not a taken slug)", err)
 	}
 	// The guard is on the transition: a deleted organization still updates.
 	if err := store.SoftDeleteOrg(ctx, empty.ID); err != nil {
@@ -60,7 +68,7 @@ func TestPgOrgDeleteGuardsApps(t *testing.T) {
 	if err := store.SoftDeleteOrg(ctx, closing.ID); err != nil {
 		t.Fatalf("deleting an organization whose only app is deleted: %v", err)
 	}
-	if _, err := store.RestoreApp(ctx, gone.ID, api.MustLimitsFor(api.PlanPro)); err == nil {
-		t.Fatal("a deleted app was restored into a deleted organization")
+	if _, err := store.RestoreApp(ctx, gone.ID, api.MustLimitsFor(api.PlanPro)); !errors.Is(err, state.ErrOrgAppAdmissionUnavailable) {
+		t.Fatalf("restoring an app into a deleted organization = %v, want ErrOrgAppAdmissionUnavailable", err)
 	}
 }

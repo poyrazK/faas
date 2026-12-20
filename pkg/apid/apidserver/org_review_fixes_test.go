@@ -32,6 +32,8 @@ func TestCompanyKeysCannotChangeWhoGetsInOrPays(t *testing.T) {
 		{http.MethodPatch, "/v1/orgs/policy-team/plan", `{"plan":"scale"}`},
 		{http.MethodPut, "/v1/orgs/policy-team/billing/email", `{"billing_email":"elsewhere@example.com"}`},
 		{http.MethodGet, "/v1/orgs/policy-team/billing/portal", ""},
+		{http.MethodPost, "/v1/orgs/policy-team/overage-cap", `{"cap_cents":100000}`},
+		{http.MethodPut, "/v1/orgs/policy-team/egress-overage", `{"enabled":true}`},
 	} {
 		rec := flowBearer(h, tc.method, tc.path, minted.Plaintext, tc.body)
 		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), api.CodeOrgKeyPersonRequired) {

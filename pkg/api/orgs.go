@@ -517,9 +517,11 @@ func ValidateOrgSlug(slug string) string {
 // ValidateOrgName trims raw and returns it, or the reason it is not a valid
 // organization name: 1 to OrgNameMaxChars characters of valid UTF-8, with
 // no control or invisible formatting characters (bidirectional overrides
-// among them), no angle brackets and no "://". The name is shown in
-// invitation mail sent to any address, where a long name, a link or markup
-// would let anyone write their own message from Gregale.
+// among them), no angle brackets and nothing a mail client would turn into
+// a link: no "/", "\" or "@", and no word shaped like a host name
+// ("evil.example", "www.x"). The name is shown in invitation mail sent to
+// any address, where a long name, a link or markup would let anyone write
+// their own message from Gregale.
 func ValidateOrgName(raw string) (string, string) {
 	name := strings.TrimSpace(raw)
 	switch {
@@ -531,8 +533,8 @@ func ValidateOrgName(raw string) (string, string) {
 		return "", fmt.Sprintf("name is %d characters; the limit is %d", utf8.RuneCountInString(name), OrgNameMaxChars)
 	case strings.ContainsAny(name, "<>"):
 		return "", "name must not contain < or >"
-	case strings.Contains(name, "://"):
-		return "", "name must not contain a link"
+	case strings.ContainsAny(name, `/\@`) || looksLikeHostName(name):
+		return "", "name must not contain a link, web address or email address"
 	}
 	for _, r := range name {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
@@ -540,6 +542,30 @@ func ValidateOrgName(raw string) (string, string) {
 		}
 	}
 	return name, ""
+}
+
+// looksLikeHostName reports a dot between a letter or digit and two or more
+// letters ("evil.example", "www.x.co"), the shape mail clients autolink.
+// "Acme Inc." and "A.B. Corp" pass.
+func looksLikeHostName(name string) bool {
+	runes := []rune(name)
+	for i := 1; i+2 < len(runes); i++ {
+		if runes[i] != '.' {
+			continue
+		}
+		before := runes[i-1]
+		if !unicode.IsLetter(before) && !unicode.IsDigit(before) {
+			continue
+		}
+		letters := 0
+		for j := i + 1; j < len(runes) && unicode.IsLetter(runes[j]); j++ {
+			letters++
+		}
+		if letters >= 2 {
+			return true
+		}
+	}
+	return false
 }
 
 // OrgSecurityPolicy is GET/PUT /v1/orgs/{slug}/security-policy (ADR
