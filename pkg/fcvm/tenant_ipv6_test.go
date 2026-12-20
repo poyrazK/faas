@@ -67,6 +67,8 @@ func TestWithGuestIPv6(t *testing.T) {
 	}
 }
 
+// adr: 20261213134629 §6 — tenant IPv6 needs a global address on the uplink;
+// the agent gateway's policy-table default (out wg-agent) is not the uplink.
 func TestTenantIPv6UplinkParsing(t *testing.T) {
 	dir := t.TempDir()
 	routes := filepath.Join(dir, "ipv6_route")
