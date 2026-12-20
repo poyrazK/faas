@@ -13,7 +13,6 @@ package fcvm
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -79,15 +78,22 @@ cat /workspace/blob >/dev/null
 node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))'`
 
 	seq := 0
-	// The modes compared: a plain pause, production's squeeze and reclaim,
-	// and a squeeze followed by a reclaim of anonymous memory only, which
-	// leaves the host's page cache of the session's drives in place.
+	// The modes compared: a plain pause; production's squeeze and reclaim;
+	// and a plain pause compressed later where it sits, which is what a
+	// session frozen below the reclaim watermark gets once the node rises
+	// above it (ADR-20261205174347 amendment 3). Its reclaim_ms is that later
+	// compression and its "after" charge is the charge after it.
+	//
+	// A squeeze followed by a reclaim of anonymous memory only
+	// (memory.reclaim swappiness=200), to keep the host's page cache of the
+	// session's drives, was measured here on 2026-12-20 and was no faster:
+	// 986 ms (714–3115) at 1 GB, 2653 ms (2000–3055) at 2 GB.
 	const (
 		modePause = iota
 		modeReclaim
-		modeAnonOnly
+		modeLater
 	)
-	modeNames := []string{"pause only", "squeeze+reclaim", "squeeze+anon"}
+	modeNames := []string{"pause only", "squeeze+reclaim", "pause, compress later"}
 	run := func(ramMB int, mode int) freezeBenchRun {
 		t.Helper()
 		seq++
@@ -116,15 +122,23 @@ node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))
 		r.beforeMB = sandboxChargeMB(t, scope)
 		vmCPU, hostCPU := cgroupCPUms(t, scope), processCPUms(t)
 		started := time.Now()
-		rep, err := m.Freeze(ctx, id, FreezeOptions{Squeeze: mode != modePause, Reclaim: mode == modeReclaim})
+		rep, err := m.Freeze(ctx, id, FreezeOptions{Squeeze: mode == modeReclaim, Reclaim: mode == modeReclaim})
 		if err != nil {
 			t.Fatalf("freeze: %v", err)
 		}
 		r.squeezeMS, r.reclaimMS = rep.Squeeze.Took.Milliseconds(), rep.Reclaim.Milliseconds()
-		if mode == modeAnonOnly {
-			r.reclaimMS = reclaimAnonOnly(t, scope).Milliseconds()
-		}
 		r.freezeMS = time.Since(started).Milliseconds()
+		if mode == modeLater {
+			time.Sleep(2 * time.Second)
+			if unchanged := sandboxChargeMB(t, scope); unchanged < r.beforeMB/2 {
+				t.Errorf("a plain pause took the charge from %d to %d MB", r.beforeMB, unchanged)
+			}
+			later, frozen, err := m.CompressFrozen(ctx, id)
+			if err != nil || !frozen {
+				t.Fatalf("compress frozen: frozen %v, err %v", frozen, err)
+			}
+			r.reclaimMS = later.Reclaim.Milliseconds()
+		}
 		r.hostCPUms, r.vmFreezeCPUms = processCPUms(t)-hostCPU, cgroupCPUms(t, scope)-vmCPU
 		time.Sleep(2 * time.Second)
 		r.afterMB = sandboxChargeMB(t, scope)
@@ -168,46 +182,16 @@ node -e 'const b=Buffer.alloc(200<<20,1); process.stdout.write(String(b.length))
 				slices.Sort(vals)
 				return fmt.Sprintf("%d (%d–%d)", vals[len(vals)/2], vals[0], vals[len(vals)-1])
 			}
-			t.Logf("  %-16s freeze_ms %s | squeeze_ms %s | reclaim_ms %s | host_cpu_ms %s | vm_cpu_freeze_ms %s",
+			t.Logf("  %-22s freeze_ms %s | squeeze_ms %s | reclaim_ms %s | host_cpu_ms %s | vm_cpu_freeze_ms %s",
 				name, col(func(r freezeBenchRun) int64 { return r.freezeMS }), col(func(r freezeBenchRun) int64 { return r.squeezeMS }),
 				col(func(r freezeBenchRun) int64 { return r.reclaimMS }), col(func(r freezeBenchRun) int64 { return r.hostCPUms }),
 				col(func(r freezeBenchRun) int64 { return r.vmFreezeCPUms }))
-			t.Logf("  %-16s charge_mb before %s after %s | first_ms %s | node_ms %s | reread_ms %s | vm_cpu_thaw_ms %s",
+			t.Logf("  %-22s charge_mb before %s after %s | first_ms %s | node_ms %s | reread_ms %s | vm_cpu_thaw_ms %s",
 				name, col(func(r freezeBenchRun) int64 { return r.beforeMB }), col(func(r freezeBenchRun) int64 { return r.afterMB }),
 				col(func(r freezeBenchRun) int64 { return r.firstMS }), col(func(r freezeBenchRun) int64 { return r.nodeMS }),
 				col(func(r freezeBenchRun) int64 { return r.rereadMS }), col(func(r freezeBenchRun) int64 { return r.vmThawCPUms }))
 		}
 	}
-}
-
-// reclaimAnonOnly moves a frozen VM's anonymous and shmem pages to swap and
-// leaves its file pages: memory.reclaim's swappiness=200 takes anonymous
-// memory only. It keeps to ReclaimVMMemory's chunks and budget.
-func reclaimAnonOnly(t *testing.T, scope string) time.Duration {
-	t.Helper()
-	stat, err := readCgroupStat(scope)
-	if err != nil {
-		t.Fatal(err)
-	}
-	target := stat["anon"] + stat["shmem"]
-	started := time.Now()
-	deadline := started.Add(reclaimBudget)
-	for requested := int64(0); requested < target; {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			break
-		}
-		n := min(int64(reclaimChunkBytes), target-requested)
-		err := writeWithDeadline(scope+"/memory.reclaim", strconv.FormatInt(n, 10)+" swappiness=200", remaining)
-		if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR) {
-			break
-		}
-		if err != nil {
-			t.Fatalf("anon-only reclaim: %v", err)
-		}
-		requested += n
-	}
-	return time.Since(started)
 }
 
 // sandboxChargeMB is the memory schedd charges a session for
