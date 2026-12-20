@@ -153,7 +153,7 @@ Known gaps in slice 1:
 
 - **Orphaned pipeline session.** A worker that dies between starting a pipeline session and saving its id leaves that session running until its expiry: the publish window plus a minute.
 - **Metrics.** The ADR's metrics are not emitted yet.
-- **Metal run.** The disk-only cold boot fetches the capture's drive1 from the snapshot store when no restore ran first; only a metal run proves it.
+- **Metal run.** The disk-only cold boot fetches the capture's drive1 from the snapshot store when no restore ran first; only a metal run proves it. Done 2026-12-20 on the nested-KVM test box: `TestMetalSandboxDiskOnlyStart` passes (a fork capture of a session without a volume, published to the shared store, starts disk-only by cold boot in 643 ms; its workspace file is there, its /tmp, its background process and the fork marker are not; the source runs on), `TestMetalSandboxFork` still passes, and leakcheck is clean before and after.
 
 ## As built (slice 2, calls)
 
