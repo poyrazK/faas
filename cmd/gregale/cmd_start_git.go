@@ -268,10 +268,8 @@ func printGitOutcome(out api.FirstGitPreview) {
 	if out.Status == "review_stale" || out.Status == "review_expired" {
 		_, _ = fmt.Fprintln(osStdout, "Review the current commit with gregale start", gitReviewSource(out))
 	}
-	if out.Verification != nil {
-		_, _ = fmt.Fprintf(osStdout, "GET %s returned HTTP %d from deployment %s\n", out.CheckPath, out.Verification.HTTPStatus, out.Verification.DeploymentID)
-	} else if out.Proof != nil {
-		_, _ = fmt.Fprintf(osStdout, "GET %s returned HTTP %d from deployment %s\n", out.Proof.CheckedPath, out.Proof.HTTPStatus, out.Proof.DeploymentID)
+	for _, line := range out.ResponseEvidence() {
+		_, _ = fmt.Fprintln(osStdout, line)
 	}
 	if out.HeadStatus == "changed" || out.HeadStatus == "closed" {
 		_, _ = fmt.Fprintln(osStdout, "GitHub head", out.HeadStatus, out.CurrentHeadSHA)
