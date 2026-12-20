@@ -222,7 +222,7 @@ func TestGitStartAndResume(t *testing.T) {
 		{"proof mismatch", "", []string{"resume", repo}, 1, "list /status /verify", ""},
 		// Without a URL, resume lists all unfinished work (ADR-20261219224215).
 		{"unfinished list", "", []string{"--json", "resume"}, 0, "unfinished", "other-operation"},
-		{"select", "2\n", []string{"resume"}, 0, "unfinished /status /verify", "HTTP 200 from deployment release"},
+		{"select", "2\n", []string{"resume"}, 0, "unfinished /verify", "Private repository preview private-api"},
 		{"missing", "", []string{"resume", repo + "/pull/42"}, 1, "list", ""},
 		{"mixed", "", []string{"start", repo, "--yes"}, 1, "", ""},
 		{"invalid", "", []string{"start", "https://other.invalid/a/b"}, 1, "", ""},
