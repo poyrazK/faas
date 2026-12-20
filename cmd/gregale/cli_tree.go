@@ -136,6 +136,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release automation", "release-automation"},
 	{"release checks", "release-checks"},
 	{"release open", "release-open"},
+	{"release stop", "release-stop"},
 	{"release rebuild", "release-rebuild"},
 	{"release follow", "release-follow"},
 	{"release approval", "approvals"},

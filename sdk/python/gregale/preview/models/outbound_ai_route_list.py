@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.outbound_ai_route import OutboundAIRoute
 
@@ -18,6 +20,9 @@ class OutboundAIRouteList:
     """The account's AI routes."""
 
     items: list[OutboundAIRoute]
+    comparison_enabled: bool | Unset = UNSET
+    task_rollouts_enabled: bool | Unset = UNSET
+    task_outcomes_enabled: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -26,6 +31,12 @@ class OutboundAIRouteList:
             items_item = items_item_data.to_dict()
             items.append(items_item)
 
+        comparison_enabled = self.comparison_enabled
+
+        task_rollouts_enabled = self.task_rollouts_enabled
+
+        task_outcomes_enabled = self.task_outcomes_enabled
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -33,6 +44,12 @@ class OutboundAIRouteList:
                 "items": items,
             }
         )
+        if comparison_enabled is not UNSET:
+            field_dict["comparison_enabled"] = comparison_enabled
+        if task_rollouts_enabled is not UNSET:
+            field_dict["task_rollouts_enabled"] = task_rollouts_enabled
+        if task_outcomes_enabled is not UNSET:
+            field_dict["task_outcomes_enabled"] = task_outcomes_enabled
 
         return field_dict
 
@@ -48,8 +65,17 @@ class OutboundAIRouteList:
 
             items.append(items_item)
 
+        comparison_enabled = d.pop("comparison_enabled", UNSET)
+
+        task_rollouts_enabled = d.pop("task_rollouts_enabled", UNSET)
+
+        task_outcomes_enabled = d.pop("task_outcomes_enabled", UNSET)
+
         outbound_ai_route_list = cls(
             items=items,
+            comparison_enabled=comparison_enabled,
+            task_rollouts_enabled=task_rollouts_enabled,
+            task_outcomes_enabled=task_outcomes_enabled,
         )
 
         outbound_ai_route_list.additional_properties = d
