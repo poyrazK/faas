@@ -50,6 +50,9 @@ func TestProductControl(t *testing.T) {
 		ops: &customerOperationRun{tg: tg, kind: customerOperationKind{name: "product", template: "customer-operation-export"}},
 	}
 	r.ops.slug = tg.app(t, "product")
+	// Steps are subtests; their TempDirs go when they end, so files later
+	// steps read live in the journey's own directory.
+	r.dir = t.TempDir()
 	s := newStory(t)
 
 	s.step("reserve_app", func(t *testing.T) {
@@ -91,7 +94,6 @@ func (r *productControlRun) productKey() string { return "journey-" + r.ops.tg.r
 // the journey account.
 func (r *productControlRun) publishCatalog(t *testing.T) {
 	tg := r.ops.tg
-	r.dir = t.TempDir()
 	file := filepath.Join(r.dir, "product.json")
 	tg.ok(t, time.Minute, "product", "init", "--operation", "customer-export", "--env", "default", "--file", file)
 	tg.ok(t, time.Minute, "product", "validate", "--file", file)
