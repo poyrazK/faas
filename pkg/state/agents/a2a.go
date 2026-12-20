@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,6 +29,12 @@ var (
 	ErrA2AManualAccept = errors.New("this agent's listing holds each offer for a person, which A2A tasks do not support")
 	// ErrA2ANotCancelable is CancelTask on a task that already ended.
 	ErrA2ANotCancelable = errors.New("the task has already ended")
+	// ErrA2AInputPending is a second question before the caller answered
+	// the first; ErrA2ANoQuestion an answer to a task that asked nothing.
+	ErrA2AInputPending = errors.New("the caller has not answered your last question yet")
+	ErrA2ANoQuestion   = errors.New("the task is not waiting for input")
+	// ErrNotA2A is gregale_request_input on an ordinary handoff.
+	ErrNotA2A = errors.New("only A2A tasks can ask their caller for input; this handoff came from another agent")
 )
 
 // A2ACall is a task's sender_call: the A2A messageId, unique per consumer.
@@ -333,4 +340,74 @@ func (s *Store) A2AAgentCard(ctx context.Context, app string, c A2ACaller) (A2AC
 		out.Card.Skills = slices.DeleteFunc(out.Card.Skills, func(k api.AgentCardSkill) bool { return !slices.Contains(out.ListingSkills, k.ID) })
 	}
 	return out, nil
+}
+
+// RequestA2AInput records the receiving thread's question to the A2A
+// caller (input-required, slice 5b). The task stays accepted; its caller
+// sees TASK_STATE_INPUT_REQUIRED until it answers.
+func (s *Store) RequestA2AInput(ctx context.Context, o EventOwner, id string, question []byte, now time.Time) (Handoff, error) {
+	h, err := s.Handoff(ctx, o, id, now)
+	if err != nil {
+		return Handoff{}, err
+	}
+	switch {
+	case h.A2AConsumer == "" || !h.Recipient.matches(o):
+		return Handoff{}, ErrNotA2A
+	case h.State != HandoffAccepted || !h.FinishedAt.IsZero():
+		return Handoff{}, ErrHandoffConflict
+	case h.InputTurns > h.Answered:
+		return Handoff{}, ErrA2AInputPending
+	case h.InputTurns >= api.AgentA2AInputTurns:
+		return Handoff{}, &LimitError{Limit: "A2A input turns per task", Max: api.AgentA2AInputTurns, Observed: h.InputTurns + 1}
+	}
+	sealed, err := s.payloads.Seal("a2a-question", question, api.AgentHandoffBodyMaxBytes, h.Sender.AccountID, h.ID, strconv.Itoa(h.InputTurns+1))
+	if err != nil {
+		return Handoff{}, err
+	}
+	r, err := s.q.AskAgentA2AInput(ctx, s.pool, sqlc.AskAgentA2AInputParams{Question: sealed, ID: eventID(id), AsOf: eventTime(now), Turns: int32(h.InputTurns)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Handoff{}, ErrHandoffConflict
+	}
+	if err != nil {
+		return Handoff{}, err
+	}
+	return s.openHandoff(ctx, r, handoffRow(r))
+}
+
+// AnswerA2ATask records the caller's answer to the pending question and
+// schedules its delivery to the receiving thread. Retrying the same
+// messageId returns the task unchanged.
+func (s *Store) AnswerA2ATask(ctx context.Context, consumer, id, messageID string, answer []byte, now time.Time) (Handoff, error) {
+	h, err := s.A2ATask(ctx, consumer, id, now)
+	if err != nil {
+		return Handoff{}, err
+	}
+	if h.Answered > 0 && h.AnswerMessage == messageID {
+		return h, nil
+	}
+	if !h.FinishedAt.IsZero() || h.State != HandoffAccepted || h.Answered >= h.InputTurns {
+		return h, ErrA2ANoQuestion
+	}
+	sealed, err := s.payloads.Seal("a2a-answer", answer, api.AgentHandoffBodyMaxBytes, h.Sender.AccountID, h.ID, strconv.Itoa(h.InputTurns))
+	if err != nil {
+		return Handoff{}, err
+	}
+	r, err := s.q.AnswerAgentA2ATask(ctx, s.pool, sqlc.AnswerAgentA2ATaskParams{Answer: sealed, MessageID: messageID, AsOf: eventTime(now),
+		ID: eventID(id), ConsumerID: eventID(consumer), Turns: int32(h.InputTurns)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		if h, err = s.A2ATask(ctx, consumer, id, now); err == nil && h.AnswerMessage != messageID {
+			err = ErrA2ANoQuestion
+		}
+		return h, err
+	}
+	if err != nil {
+		return Handoff{}, err
+	}
+	return s.openHandoff(ctx, r, handoffRow(r))
+}
+
+// MarkA2AAnswerDelivered records that answer turn reached the receiving
+// thread.
+func (s *Store) MarkA2AAnswerDelivered(ctx context.Context, id string, turn int) error {
+	return s.q.MarkAgentA2AAnswerDelivered(ctx, s.pool, sqlc.MarkAgentA2AAnswerDeliveredParams{ID: eventID(id), Turn: int32(turn)})
 }

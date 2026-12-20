@@ -74,6 +74,18 @@ Each caller sees only its own tasks.
 - Tasks last two hours and are kept 24 hours after they end. The listing's
   `max_concurrent` caps open tasks per caller.
 
-Not yet supported: follow-up messages on a task (`input-required`), push
-notifications, file parts, and callers that sign in with an external OAuth
-issuer.
+## Questions to the caller
+
+When the receiving agent needs more input, it calls
+`gregale_request_input` with the handoff ID and a question (up to 1000
+bytes). The task becomes `TASK_STATE_INPUT_REQUIRED`, with the question as
+its status message. The caller answers with `SendMessage`, setting
+`message.taskId` to the task's ID; the answer reaches the receiving thread
+on the handoff's subscription, and the task is `TASK_STATE_WORKING` again.
+
+- One question at a time, at most 8 per task.
+- Only A2A tasks can ask; handoffs between Gregale agents cannot.
+- A blocking `SendMessage` or a stream returns when the task needs input.
+
+Not yet supported: push notifications, file parts, and callers that sign in
+with an external OAuth issuer.

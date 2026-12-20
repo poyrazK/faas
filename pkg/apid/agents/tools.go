@@ -289,7 +289,7 @@ func (h *Handler) toolHandler(operation string) toolHandler {
 		return h.subscribeGitHub
 	case toolCreateWebhook, toolSubscribeEvent, toolListSubscriptions, toolGetEvents, toolCancelSubscription:
 		return h.eventTool
-	case toolHandoff, toolAcceptHandoff, toolGetHandoff, toolCompleteHandoff, toolCancelHandoff, toolDeclineHandoff:
+	case toolHandoff, toolAcceptHandoff, toolGetHandoff, toolCompleteHandoff, toolCancelHandoff, toolDeclineHandoff, toolRequestInput:
 		return h.handoffTool
 	case toolAskHuman, toolGetInput, toolCancelInput:
 		return h.inputTool

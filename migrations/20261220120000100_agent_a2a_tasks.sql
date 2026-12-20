@@ -19,7 +19,17 @@ SET LOCAL lock_timeout = '5s';
 ALTER TABLE agent_handoffs
     ADD COLUMN IF NOT EXISTS a2a_consumer_id uuid,
     ADD COLUMN IF NOT EXISTS a2a_caller_account uuid,
-    ADD COLUMN IF NOT EXISTS a2a_context_id text NOT NULL DEFAULT '';
+    ADD COLUMN IF NOT EXISTS a2a_context_id text NOT NULL DEFAULT '',
+    -- Slice 5b: the receiving agent's questions to the caller
+    -- (input-required). a2a_turns counts questions, a2a_answered answers,
+    -- a2a_delivered answers delivered to the receiving thread. The latest
+    -- question and answer are sealed like the request.
+    ADD COLUMN IF NOT EXISTS a2a_question bytea,
+    ADD COLUMN IF NOT EXISTS a2a_answer bytea,
+    ADD COLUMN IF NOT EXISTS a2a_answer_message text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS a2a_turns integer NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS a2a_answered integer NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS a2a_delivered integer NOT NULL DEFAULT 0;
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_a2a_check') THEN
     ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_a2a_check CHECK (
@@ -29,6 +39,14 @@ DO $$ BEGIN
         AND cardinality(holds) = 0 AND sender_thread = 'a2a' AND sender_app_id = recipient_app_id
         AND sender_endpoint = recipient_endpoint AND starts_with(sender_call, a2a_consumer_id::text || ':')
         AND char_length(a2a_context_id) BETWEEN 1 AND 128)) NOT VALID;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_a2a_input_check') THEN
+    ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_a2a_input_check CHECK (
+      a2a_delivered BETWEEN 0 AND a2a_answered AND a2a_answered <= a2a_turns AND a2a_turns <= a2a_answered + 1 AND a2a_turns <= 8
+      AND (a2a_turns = 0 OR a2a_consumer_id IS NOT NULL)
+      AND (a2a_question IS NULL) = (a2a_turns = 0) AND (a2a_answer IS NULL) = (a2a_answered = 0)
+      AND (a2a_question IS NULL OR octet_length(a2a_question) <= 2304) AND (a2a_answer IS NULL OR octet_length(a2a_answer) <= 2304)
+      AND char_length(a2a_answer_message) <= 400) NOT VALID;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_distinct_apps_check') THEN
     ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_distinct_apps_check
@@ -50,6 +68,13 @@ END $$;
 ALTER TABLE agent_handoffs
     DROP CONSTRAINT IF EXISTS agent_handoffs_a2a_check,
     DROP CONSTRAINT IF EXISTS agent_handoffs_distinct_apps_check,
+    DROP CONSTRAINT IF EXISTS agent_handoffs_a2a_input_check,
+    DROP COLUMN IF EXISTS a2a_delivered,
+    DROP COLUMN IF EXISTS a2a_answered,
+    DROP COLUMN IF EXISTS a2a_turns,
+    DROP COLUMN IF EXISTS a2a_answer_message,
+    DROP COLUMN IF EXISTS a2a_answer,
+    DROP COLUMN IF EXISTS a2a_question,
     DROP COLUMN IF EXISTS a2a_context_id,
     DROP COLUMN IF EXISTS a2a_caller_account,
     DROP COLUMN IF EXISTS a2a_consumer_id;

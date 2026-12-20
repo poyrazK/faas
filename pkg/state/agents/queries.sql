@@ -3666,7 +3666,8 @@ UPDATE agent_handoffs SET next_attempt_at = sqlc.arg(as_of)::timestamptz + inter
 
 -- name: MarkAgentHandoffDelivered :exec
 -- A delayed offer acknowledgement must never swallow a later state.
-UPDATE agent_handoffs SET next_attempt_at = NULL WHERE id = $1 AND state = $2;
+-- Nor an A2A answer not yet delivered to the receiving thread (slice 5b).
+UPDATE agent_handoffs SET next_attempt_at = NULL WHERE id = $1 AND state = $2 AND a2a_delivered = a2a_answered;
 
 -- name: LockHumanInputAccount :exec
 SELECT pg_advisory_xact_lock(hashtextextended('agent-human-inputs:' || sqlc.arg(account_id)::text, 0));
@@ -4956,3 +4957,21 @@ SELECT live.id AS deployment_id, c.card, l.public, l.accounts, l.skills AS listi
  WHERE a.slug = sqlc.arg(app) AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
  AND EXISTS (SELECT 1 FROM managed_realtime_endpoints e
               WHERE e.app_id = a.id AND e.account_id = a.account_id AND e.slug = 'handoffs' AND e.enabled);
+
+-- ADR-20261218143724 slice 5b: input-required on A2A tasks.
+
+-- name: AskAgentA2AInput :one
+UPDATE agent_handoffs SET a2a_question = sqlc.arg(question), a2a_turns = a2a_turns + 1
+ WHERE id = sqlc.arg(id) AND a2a_consumer_id IS NOT NULL AND state = 'accepted' AND expires_at > sqlc.arg(as_of)::timestamptz
+ AND a2a_turns = sqlc.arg(turns) AND a2a_answered = a2a_turns AND a2a_turns < 8
+RETURNING *;
+
+-- name: AnswerAgentA2ATask :one
+UPDATE agent_handoffs SET a2a_answer = sqlc.arg(answer), a2a_answered = a2a_turns, a2a_answer_message = sqlc.arg(message_id),
+ next_attempt_at = sqlc.arg(as_of)::timestamptz
+ WHERE id = sqlc.arg(id) AND a2a_consumer_id = sqlc.arg(consumer_id) AND state = 'accepted' AND expires_at > sqlc.arg(as_of)
+ AND a2a_turns = sqlc.arg(turns) AND a2a_answered < a2a_turns
+RETURNING *;
+
+-- name: MarkAgentA2AAnswerDelivered :exec
+UPDATE agent_handoffs SET a2a_delivered = sqlc.arg(turn) WHERE id = sqlc.arg(id) AND a2a_delivered < sqlc.arg(turn) AND a2a_answered >= sqlc.arg(turn);

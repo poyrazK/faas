@@ -28,6 +28,7 @@ type a2aStore interface {
 	A2ATask(ctx context.Context, consumer, id string, now time.Time) (agentstore.Handoff, error)
 	ListA2ATasks(ctx context.Context, app, consumer, contextID string, before agentstore.Handoff, size int32, now time.Time) ([]agentstore.Handoff, error)
 	CancelA2ATask(ctx context.Context, consumer, id string, now time.Time) (agentstore.Handoff, error)
+	AnswerA2ATask(ctx context.Context, consumer, id, messageID string, answer []byte, now time.Time) (agentstore.Handoff, error)
 }
 
 var _ a2aStore = (*agentstore.Store)(nil)
@@ -326,12 +327,13 @@ func (h *Handler) a2aSend(ctx context.Context, s a2aStore, c a2aCall, p a2aSendP
 		return agentstore.Handoff{}, errA2AParams(fmt.Sprintf("message.messageId is required, at most %d bytes", a2aMessageMax))
 	case m.Role != "ROLE_USER":
 		return agentstore.Handoff{}, errA2AParams("message.role must be ROLE_USER")
-	case m.TaskID != "":
-		return agentstore.Handoff{}, errA2AUnsupported("follow-up messages on a task are not supported yet; start a new task")
 	case p.Configuration != nil && len(p.Configuration.TaskPushNotificationConfig) > 0 && string(p.Configuration.TaskPushNotificationConfig) != "null":
 		return agentstore.Handoff{}, errA2ANoPush
 	case len(m.ContextID) > 128:
 		return agentstore.Handoff{}, errA2AParams("message.contextId is at most 128 bytes")
+	}
+	if m.TaskID != "" {
+		return h.a2aAnswer(ctx, s, c, p)
 	}
 	skill, e := a2aSkill(p, c.card.Card)
 	if e != nil {
@@ -372,9 +374,44 @@ func (h *Handler) a2aSend(ctx context.Context, s a2aStore, c a2aCall, p a2aSendP
 	return h.a2aWait(ctx, s, consumer, t), nil
 }
 
+// a2aAnswer is a message on an existing task: the caller's answer to the
+// receiving agent's question (TASK_STATE_INPUT_REQUIRED).
+func (h *Handler) a2aAnswer(ctx context.Context, s a2aStore, c a2aCall, p a2aSendParams) (agentstore.Handoff, *a2aError) {
+	m := p.Message
+	answer, e := a2aTaskRequest(m, "")
+	if e != nil {
+		return agentstore.Handoff{}, e
+	}
+	body, err := handoffContent(answer)
+	if err != nil {
+		return agentstore.Handoff{}, errA2AParams(err.Error())
+	}
+	consumer, e := h.a2aConsumer(ctx, s, c)
+	if e != nil {
+		return agentstore.Handoff{}, e
+	}
+	if m.ContextID != "" {
+		t, err := s.A2ATask(ctx, consumer, m.TaskID, h.now())
+		if err != nil {
+			return agentstore.Handoff{}, h.a2aStoreError(err)
+		}
+		if m.ContextID != t.ContextID {
+			return agentstore.Handoff{}, errA2AParams("message.contextId does not match the task's contextId")
+		}
+	}
+	t, err := s.AnswerA2ATask(ctx, consumer, m.TaskID, m.MessageID, body, h.now().UTC().Truncate(time.Microsecond))
+	if err != nil {
+		return agentstore.Handoff{}, h.a2aStoreError(err)
+	}
+	if p.Configuration != nil && p.Configuration.ReturnImmediately {
+		return t, nil
+	}
+	return h.a2aWait(ctx, s, consumer, t), nil
+}
+
 func (h *Handler) a2aWait(ctx context.Context, s a2aStore, consumer string, t agentstore.Handoff) agentstore.Handoff {
 	deadline := time.Now().Add(a2aWaitMax)
-	for !a2aTerminal(t) && time.Now().Before(deadline) {
+	for !a2aSettled(t) && time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
 			return t
@@ -402,7 +439,7 @@ func (h *Handler) a2aStoreError(err error) *a2aError {
 		return &a2aError{-32004, http.StatusTooManyRequests, limit.Error()}
 	case errors.Is(err, agentstore.ErrListingSkill), errors.Is(err, agentstore.ErrSkillRequired):
 		return errA2AParams(err.Error() + "; name it in metadata.skill")
-	case errors.Is(err, agentstore.ErrA2AFiles), errors.Is(err, agentstore.ErrA2AManualAccept):
+	case errors.Is(err, agentstore.ErrA2AFiles), errors.Is(err, agentstore.ErrA2AManualAccept), errors.Is(err, agentstore.ErrA2ANoQuestion):
 		return errA2AUnsupported(err.Error())
 	}
 	h.warn("a2a task", "err", err)
@@ -522,7 +559,7 @@ func (h *Handler) a2aStream(w http.ResponseWriter, r *http.Request, s a2aStore, 
 		return
 	}
 	deadline := time.Now().Add(a2aStreamMax)
-	for !a2aTerminal(t) && time.Now().Before(deadline) {
+	for !a2aSettled(t) && time.Now().Before(deadline) {
 		select {
 		case <-r.Context().Done():
 			return
@@ -532,7 +569,7 @@ func (h *Handler) a2aStream(w http.ResponseWriter, r *http.Request, s a2aStore, 
 		if err != nil {
 			return
 		}
-		if next.State == t.State {
+		if a2aState(next) == a2aState(t) && next.InputTurns == t.InputTurns {
 			continue
 		}
 		t = next

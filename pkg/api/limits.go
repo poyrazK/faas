@@ -13971,6 +13971,12 @@ const (
 	// AgentHandoffDeclineReasonBytes bounds gregale_decline_handoff's reason
 	// (ADR-20261218143724 §2.3).
 	AgentHandoffDeclineReasonBytes = 500
+	// AgentA2AInputTurns bounds how often a receiving agent may ask an A2A
+	// caller for more input on one task (input-required, ADR-20261218143724
+	// slice 5b); AgentA2AQuestionMaxBytes bounds each question. Answers are
+	// bounded like a handoff request (AgentHandoffBodyMaxBytes).
+	AgentA2AInputTurns       = 8
+	AgentA2AQuestionMaxBytes = 1000
 	// Agent artifact transfers are bounded independently of inbox messages.
 	AgentArtifactMaxBytes            = 8 << 20
 	AgentArtifactMaxNameBytes        = 128

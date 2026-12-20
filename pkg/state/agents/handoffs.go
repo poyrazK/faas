@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,6 +67,13 @@ type Handoff struct {
 	// A2AConsumer and ContextID mark an inbound A2A task (slice 5a): the
 	// sender is that API consumer of the receiving app, not a thread.
 	A2AConsumer, ContextID string
+	// Input-required (slice 5b): Question is the receiving agent's latest
+	// question to the A2A caller, Answer the caller's latest reply (the
+	// JSON of a handoff request). InputTurns counts questions, Answered
+	// answers, and AnswersDelivered answers delivered to the thread.
+	Question, Answer                       []byte
+	AnswerMessage                          string
+	InputTurns, Answered, AnswersDelivered int
 }
 
 type HandoffOffer struct {
@@ -93,6 +101,7 @@ func handoffRow(r sqlc.AgentHandoff) Handoff {
 		ResultSchema: r.ResultSchema, RequiredArtifacts: r.RequiredArtifacts,
 		OtherAccount: r.RecipientAccountID.Valid, Holds: nonNil(r.Holds), ShareTopics: nonNil(r.ShareTopics),
 		Skill: r.Skill, PriceCents: r.PriceCents, ContextID: r.A2aContextID,
+		AnswerMessage: r.A2aAnswerMessage, InputTurns: int(r.A2aTurns), Answered: int(r.A2aAnswered), AnswersDelivered: int(r.A2aDelivered),
 	}
 	if r.A2aConsumerID.Valid {
 		h.A2AConsumer = r.A2aConsumerID.String()
@@ -124,6 +133,12 @@ func (s *Store) openHandoff(ctx context.Context, r sqlc.AgentHandoff, h Handoff)
 		return Handoff{}, err
 	}
 	h.Request, h.Result = request, result
+	if h.Question, err = s.payloads.Open(ctx, "a2a-question", r.A2aQuestion, o.AccountID, h.ID, strconv.Itoa(h.InputTurns)); err != nil {
+		return Handoff{}, err
+	}
+	if h.Answer, err = s.payloads.Open(ctx, "a2a-answer", r.A2aAnswer, o.AccountID, h.ID, strconv.Itoa(h.Answered)); err != nil {
+		return Handoff{}, err
+	}
 	return h, nil
 }
 

@@ -4,6 +4,7 @@ package agents
 // lf.a2a.v1) and how a handoff reads as an A2A task.
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -83,6 +84,9 @@ func a2aState(h agentstore.Handoff) string {
 	case agentstore.HandoffPending:
 		return "TASK_STATE_SUBMITTED"
 	case agentstore.HandoffAccepted:
+		if h.InputTurns > h.Answered {
+			return "TASK_STATE_INPUT_REQUIRED"
+		}
 		return "TASK_STATE_WORKING"
 	case agentstore.HandoffCompleted:
 		return "TASK_STATE_COMPLETED"
@@ -98,6 +102,12 @@ func a2aState(h agentstore.Handoff) string {
 
 func a2aTerminal(h agentstore.Handoff) bool {
 	return h.State != agentstore.HandoffPending && h.State != agentstore.HandoffAccepted
+}
+
+// a2aSettled is where a blocking send or a stream stops: the task ended
+// or waits for the caller's input.
+func a2aSettled(h agentstore.Handoff) bool {
+	return a2aTerminal(h) || a2aState(h) == "TASK_STATE_INPUT_REQUIRED"
 }
 
 func textPart(s string) a2aPart { return a2aPart{Text: &s} }
@@ -116,6 +126,13 @@ func a2aTaskOf(h agentstore.Handoff) a2aTask {
 		Metadata: map[string]any{"gregale": a2aMeta(h)}}
 	if user, ok := a2aRequestMessage(h); ok {
 		t.History = []a2aMessage{user}
+	}
+	if answer, ok := a2aAnswerMessage(h); ok {
+		t.History = append(t.History, answer)
+	}
+	if t.Status.State == "TASK_STATE_INPUT_REQUIRED" {
+		t.Status.Message = &a2aMessage{MessageID: fmt.Sprintf("%s-input-%d", h.ID, h.InputTurns), ContextID: h.ContextID, TaskID: h.ID,
+			Role: "ROLE_AGENT", Parts: []a2aPart{textPart(string(h.Question))}}
 	}
 	var out handoffOutcome
 	if len(h.Result) == 0 || json.Unmarshal(h.Result, &out) != nil {
@@ -161,6 +178,21 @@ func a2aRequestMessage(h agentstore.Handoff) (a2aMessage, bool) {
 		return a2aMessage{}, false
 	}
 	m := a2aMessage{MessageID: strings.TrimPrefix(h.Sender.CallID, h.A2AConsumer+":"), ContextID: h.ContextID, TaskID: h.ID, Role: "ROLE_USER", Parts: []a2aPart{textPart(task.Task)}}
+	if len(task.Context) > 0 {
+		if data, err := json.Marshal(task.Context); err == nil {
+			m.Parts = append(m.Parts, a2aPart{Data: data})
+		}
+	}
+	return m, true
+}
+
+// a2aAnswerMessage rebuilds the caller's latest answer (input-required).
+func a2aAnswerMessage(h agentstore.Handoff) (a2aMessage, bool) {
+	var task handoffTask
+	if h.Answered == 0 || json.Unmarshal(h.Answer, &task) != nil {
+		return a2aMessage{}, false
+	}
+	m := a2aMessage{MessageID: h.AnswerMessage, ContextID: h.ContextID, TaskID: h.ID, Role: "ROLE_USER", Parts: []a2aPart{textPart(task.Task)}}
 	if len(task.Context) > 0 {
 		if data, err := json.Marshal(task.Context); err == nil {
 			m.Parts = append(m.Parts, a2aPart{Data: data})

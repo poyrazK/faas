@@ -165,6 +165,9 @@ func (h *Handler) deliverA2A(ctx context.Context, r agentstore.Handoff) error {
 	if r.State == agentstore.HandoffPending {
 		return h.publishHandoffOffer(ctx, r)
 	}
+	if r.State == agentstore.HandoffAccepted && r.Answered > r.AnswersDelivered {
+		return h.deliverA2AAnswer(ctx, r)
+	}
 	if r.Recipient.CallID == "" || r.State != agentstore.HandoffCancelled && r.State != agentstore.HandoffExpired {
 		return nil
 	}
@@ -180,4 +183,31 @@ func (h *Handler) deliverA2A(ctx context.Context, r agentstore.Handoff) error {
 		return err
 	}
 	return h.notifyHandoff(ctx, recipient, r, r.Recipient.CallID, body)
+}
+
+// deliverA2AAnswer gives the receiving thread the caller's answer on the
+// subscription its acceptance opened (input-required, slice 5b).
+func (h *Handler) deliverA2AAnswer(ctx context.Context, r agentstore.Handoff) error {
+	store, ok := h.Store.(a2aInputStore)
+	if !ok {
+		return errors.New("a2a input unavailable")
+	}
+	recipient, err := h.liveHandoffParty(ctx, r.Recipient)
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return store.MarkA2AAnswerDelivered(ctx, r.ID, r.Answered)
+	}
+	if err != nil {
+		return err
+	}
+	body, err := handoffBody(r, "")
+	if err != nil {
+		return err
+	}
+	if problem := h.admit(ctx, recipient); problem != nil {
+		return errors.New(problem.Title)
+	}
+	if problem := h.publishSubscriptionEvent(ctx, recipient, "handoff-"+r.ID, r.Recipient.CallID, fmt.Sprintf("answer-%d", r.Answered), body); problem != nil {
+		return errors.New(problem.Title)
+	}
+	return store.MarkA2AAnswerDelivered(ctx, r.ID, r.Answered)
 }

@@ -143,6 +143,51 @@ func TestA2AServer(t *testing.T) {
 	} else if _, s := taskOf(t, res); s != "TASK_STATE_WORKING" {
 		t.Fatal(s)
 	}
+
+	// Input-required: the receiver asks, the caller answers on the task.
+	answer := func(msg, text string) (map[string]any, int) {
+		m := a2aMessage(msg, text)
+		m["message"].(map[string]any)["taskId"] = id
+		return caller.rpc("SendMessage", m)
+	}
+	if _, code := answer("a0", "Unasked"); code != -32004 {
+		t.Fatalf("an answer before any question: %d", code)
+	}
+	if text := f.partnerCall(t, thread, "request_input", "ask", map[string]string{"handoff_id": id, "question": "Which jurisdiction?"}); !strings.Contains(text, `"waiting_for_answer":true`) {
+		t.Fatalf("ask: %s", text)
+	}
+	if text := f.partnerCall(t, thread, "request_input", "ask2", map[string]string{"handoff_id": id, "question": "And the term?"}); !strings.Contains(text, "not answered") {
+		t.Fatalf("a second open question: %s", text)
+	}
+	res, _ = caller.rpc("GetTask", map[string]any{"id": id})
+	if body, _ := json.Marshal(res); !strings.Contains(string(body), `"TASK_STATE_INPUT_REQUIRED"`) || !strings.Contains(string(body), "Which jurisdiction?") {
+		t.Fatalf("input-required task: %s", body)
+	}
+	if res, code := answer("a1", "Delaware"); code != 0 {
+		t.Fatalf("answer: %d", code)
+	} else if _, s := taskOf(t, res); s != "TASK_STATE_WORKING" {
+		t.Fatal(s)
+	}
+	if res, code := answer("a1", "Delaware"); code != 0 || res == nil {
+		t.Fatalf("a resent answer: %d", code)
+	}
+	if _, code := answer("a2", "Texas"); code != -32004 {
+		t.Fatalf("a second answer: %d", code)
+	}
+	deliver()
+	var delivered int
+	if err := f.pool.QueryRow(ctx, `SELECT a2a_delivered FROM agent_handoffs WHERE id = $1`, id).Scan(&delivered); err != nil || delivered != 1 {
+		t.Fatalf("answer delivery: %d %v", delivered, err)
+	}
+	if ev := f.inbox.messages[len(f.inbox.messages)-1]; !strings.Contains(string(ev.Data), `\"answer\":{\"task\":\"Delaware\"}`) || !strings.Contains(string(ev.Data), `"tool_call_id":"accept"`) {
+		t.Fatalf("the answer event: %s", ev.Data)
+	}
+	if text := f.partnerCall(t, thread, "get_handoff", "read2", map[string]string{"handoff_id": id}); !strings.Contains(text, `"answer":{"task":"Delaware"}`) {
+		t.Fatalf("the receiver's view of the answer: %s", text)
+	}
+	if text := f.partnerCall(t, "handoff-other", "request_input", "ask3", map[string]string{"handoff_id": id, "question": "?"}); strings.Contains(text, "waiting_for_answer") {
+		t.Fatalf("another thread asked: %s", text)
+	}
 	handoffID(t, f.partnerCall(t, thread, "complete_handoff", "done", map[string]any{"handoff_id": id, "result": "Looks fine."}), "completed")
 	deliver()
 	res, _ = caller.rpc("GetTask", map[string]any{"id": id})

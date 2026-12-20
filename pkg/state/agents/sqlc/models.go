@@ -252,6 +252,12 @@ type AgentHandoff struct {
 	A2aConsumerID      pgtype.UUID
 	A2aCallerAccount   pgtype.UUID
 	A2aContextID       string
+	A2aQuestion        []byte
+	A2aAnswer          []byte
+	A2aAnswerMessage   string
+	A2aTurns           int32
+	A2aAnswered        int32
+	A2aDelivered       int32
 }
 
 type AgentHumanInput struct {

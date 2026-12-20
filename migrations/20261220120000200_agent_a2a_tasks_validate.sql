@@ -14,6 +14,7 @@ SET statement_timeout = 0;
 
 ALTER TABLE agent_handoffs VALIDATE CONSTRAINT agent_handoffs_a2a_check;
 ALTER TABLE agent_handoffs VALIDATE CONSTRAINT agent_handoffs_distinct_apps_check;
+ALTER TABLE agent_handoffs VALIDATE CONSTRAINT agent_handoffs_a2a_input_check;
 -- +goose StatementBegin
 DO $$ BEGIN
  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_check1'
