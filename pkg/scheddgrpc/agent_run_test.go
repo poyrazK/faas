@@ -303,6 +303,52 @@ func TestRunAgentInputDrive(t *testing.T) {
 	}
 }
 
+// A context and its image keys travel together, and each key must name one
+// of the account's context images of its kind.
+func TestRunAgentContextDrives(t *testing.T) {
+	src := agentrunproto.ContextImageKey("acct", agentrunproto.ContextImageSource, strings.Repeat("b", 64))
+	deps := agentrunproto.ContextImageKey("acct", agentrunproto.ContextImageDeps, strings.Repeat("c", 64))
+	frame := func(srcKey, depsKey string, c *agentrunproto.Context) *scheddpb.AgentRunRequest {
+		start := agentRunStartFrame(t, "codex")
+		var run agentrunproto.Request
+		if err := json.Unmarshal(start.GetStart().GetRun(), &run); err != nil {
+			t.Fatal(err)
+		}
+		run.Context = c
+		body, err := json.Marshal(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start.GetStart().Run, start.GetStart().ContextSrcKey, start.GetStart().ContextDepsKey = body, srcKey, depsKey
+		return start
+	}
+	for name, tc := range map[string]struct {
+		frame *scheddpb.AgentRunRequest
+		want  codes.Code
+	}{
+		"source and deps":   {frame(src, deps, &agentrunproto.Context{Deps: true}), codes.OK},
+		"keys, no context":  {frame(src, deps, nil), codes.InvalidArgument},
+		"context, no keys":  {frame("", "", &agentrunproto.Context{}), codes.InvalidArgument},
+		"deps not declared": {frame(src, deps, &agentrunproto.Context{}), codes.InvalidArgument},
+		"kinds swapped":     {frame(deps, src, &agentrunproto.Context{Deps: true}), codes.InvalidArgument},
+		"another artifact":  {frame("base/agent-base.ext4", "", &agentrunproto.Context{}), codes.InvalidArgument},
+		"another account":   {frame(agentrunproto.ContextImageKey("other", agentrunproto.ContextImageSource, strings.Repeat("b", 64)), "", &agentrunproto.Context{}), codes.InvalidArgument},
+	} {
+		runner := &fakeAgentRunner{}
+		stream, err := agentRunScheddClient(t, runner).RunAgent(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = stream.Send(tc.frame)
+		if _, err := drainAgentRun(stream); status.Code(err) != tc.want {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+		if tc.want == codes.OK && (runner.admission.ContextSrcKey != src || runner.admission.ContextDepsKey != deps) {
+			t.Errorf("%s: context keys %q %q", name, runner.admission.ContextSrcKey, runner.admission.ContextDepsKey)
+		}
+	}
+}
+
 // The usage frame reaches agentd before the result, and before the status
 // of a run that failed after it booted (ADR-20261027090011).
 func TestRunAgentForwardsUsage(t *testing.T) {

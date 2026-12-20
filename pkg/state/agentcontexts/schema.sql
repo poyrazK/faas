@@ -350,3 +350,17 @@ CREATE UNIQUE INDEX agent_context_builds_open_key ON agent_context_builds (conte
 CREATE INDEX agent_context_builds_context_idx ON agent_context_builds (context_id, requested_at DESC);
 CREATE INDEX agent_context_builds_queue_idx ON agent_context_builds (requested_at) WHERE state IN ('pending', 'resolving');
 CREATE INDEX agent_context_builds_sweep_idx ON agent_context_builds (finished_at) WHERE finished_at IS NOT NULL;
+
+-- ADR-20261027090019 §3 rollout step 4: the context a run names. apid
+-- inserts the row with the run; agentd pins the version the run's VM gets
+-- when it starts the run, and a run queued again keeps its pin.
+CREATE TABLE agent_run_contexts (
+    run_id            uuid PRIMARY KEY,
+    account_id        uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    context_id        uuid NOT NULL REFERENCES agent_contexts(id) ON DELETE CASCADE,
+    requested_version integer CHECK (requested_version IS NULL OR requested_version >= 1),
+    version_id        uuid REFERENCES agent_context_versions(id) ON DELETE SET NULL,
+    pinned_at         timestamptz,
+    created_at        timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX agent_run_contexts_version_idx ON agent_run_contexts (version_id) WHERE version_id IS NOT NULL;

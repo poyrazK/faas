@@ -454,6 +454,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	case errors.Is(err, agentstore.ErrCheckoutUnavailable):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentCheckoutUnavailable, "Checkout unavailable",
 			"the account has no such GitHub installation; install the Gregale GitHub App on the repository's owner first")
+	case errors.Is(err, agentstore.ErrContextUnavailable):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentRunContextUnavailable, "Agent context unavailable",
+			"the account has no such agent context; create it with `gregale agent context create` first")
 	case errors.Is(err, agentstore.ErrGitHubUnavailable):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentGitHubUnavailable, "GitHub unavailable",
 			"the account has no such GitHub installation; install the Gregale GitHub App on the repository's owner first")

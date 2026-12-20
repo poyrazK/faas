@@ -270,6 +270,7 @@ func TestStoreErrorsMapToProblems(t *testing.T) {
 		{&agentstore.LimitError{Limit: "AgentRunsPerDay", Max: 500, Observed: 500}, http.StatusTooManyRequests, api.CodeAgentLimit},
 		{&agentstore.LimitError{Limit: "AgentRunQueuedPerAccount", Max: 20, Observed: 20}, http.StatusTooManyRequests, api.CodeAgentLimit},
 		{agentstore.ErrCheckoutUnavailable, http.StatusUnprocessableEntity, api.CodeAgentCheckoutUnavailable},
+		{agentstore.ErrContextUnavailable, http.StatusUnprocessableEntity, api.CodeAgentRunContextUnavailable},
 		{agentstore.ErrGitHubUnavailable, http.StatusUnprocessableEntity, api.CodeAgentGitHubUnavailable},
 		{agentstore.ErrDeliveryTargetMissing, http.StatusUnprocessableEntity, api.CodeAgentDeliveryTargetMissing},
 		{agentstore.ErrBucketNotFound, http.StatusUnprocessableEntity, api.CodeAgentBucketNotFound},
@@ -324,6 +325,17 @@ func TestCreateRun(t *testing.T) {
 		t.Fatalf("checkout run: %d %+v", rec.Code, store.admission.Checkout)
 	}
 
+	for body, want := range map[string]agentstore.RunContext{
+		`{"context":"shop"}`:   {Name: "shop"},
+		`{"context":"shop@3"}`: {Name: "shop", Version: 3},
+	} {
+		store = &fakeStore{}
+		if rec := serve(newHandler(store).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", body, path); rec.Code != http.StatusAccepted ||
+			store.admission.Context == nil || *store.admission.Context != want {
+			t.Fatalf("context run %s: %d %+v", body, rec.Code, store.admission.Context)
+		}
+	}
+
 	store = &fakeStore{}
 	target := `{"github":{"repository":"acme/app","number":7}}`
 	if rec := serve(newHandler(store).CreateRun, api.PlanPro, http.MethodPost, "/v1/agents/triage/runs", target, path); rec.Code != http.StatusAccepted ||
@@ -338,6 +350,9 @@ func TestCreateRun(t *testing.T) {
 
 	for name, body := range map[string]string{
 		"bad tenant":       `{"tenant":"acme"}`,
+		"bad context":      `{"context":"Shop"}`,
+		"context version":  `{"context":"shop@0"}`,
+		"context checkout": `{"context":"shop","checkout":{"repository":"acme/app","commit":"` + strings.Repeat("a", 40) + `","installation_id":42}}`,
 		"negative version": `{"version":-1}`,
 		"spaced key":       `{"dedupe_key":"pr 7"}`,
 		"long key":         `{"dedupe_key":"` + strings.Repeat("k", 201) + `"}`,

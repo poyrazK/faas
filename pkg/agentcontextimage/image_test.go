@@ -131,6 +131,7 @@ func TestStageArchive(t *testing.T) {
 		file{name: "svc/.wh.gone", body: ""},
 		file{name: ".gregale-context/install.sh", body: "evil"},
 		file{name: "../escape", body: "x"},
+		file{name: "svc/quo\"te.txt", body: "x"},
 	)
 	cases := []struct {
 		name     string
@@ -341,16 +342,33 @@ func TestScan(t *testing.T) {
 	}
 }
 
-type fakeMkfs struct{ argv []string }
+type fakeMkfs struct {
+	argv   []string
+	script string
+	output string
+}
 
 func (f *fakeMkfs) Run(_ context.Context, argv []string) error {
 	f.argv = argv
 	return os.WriteFile(argv[len(argv)-2], make([]byte, 4096), 0o600)
 }
 
+// CombinedOutput is the ownership pass: debugfs -w -f <script> <image>.
+func (f *fakeMkfs) CombinedOutput(_ context.Context, argv []string) ([]byte, error) {
+	if len(argv) != 5 || argv[0] != "debugfs" || argv[1] != "-w" || argv[2] != "-f" {
+		return nil, fmt.Errorf("unexpected command %v", argv)
+	}
+	script, err := os.ReadFile(argv[3])
+	f.script = string(script)
+	return []byte(f.output), err
+}
+
 func TestAssemble(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub dir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "src.ext4")
@@ -365,5 +383,19 @@ func TestAssemble(t *testing.T) {
 	joined := strings.Join(run.argv, " ")
 	if !strings.Contains(joined, "-L ctxsrc") || !strings.Contains(joined, "-d "+dir) {
 		t.Fatalf("mkfs argv = %v", run.argv)
+	}
+	// Every entry, the root included, goes to the run user.
+	want := "sif \"/\" uid 1000\nsif \"/\" gid 1000\nsif \"/a\" uid 1000\nsif \"/a\" gid 1000\nsif \"/sub dir\" uid 1000\nsif \"/sub dir\" gid 1000\n"
+	if run.script != want {
+		t.Fatalf("ownership script = %q, want %q", run.script, want)
+	}
+	if _, err := os.Stat(out + ".owners"); !os.IsNotExist(err) {
+		t.Fatalf("ownership script left behind: %v", err)
+	}
+
+	// debugfs exits 0 on a failed request and says so on stderr.
+	run.output = "debugfs 1.47.0 (5-Feb-2023)\ndebugfs: sif \"/a\" uid 1000\nsif: File not found by ext2_lookup while trying to resolve filename\n"
+	if _, err := agentcontextimage.Assemble(context.Background(), run, dir, out, "ctxsrc"); err == nil || !strings.Contains(err.Error(), "File not found") {
+		t.Fatalf("failed debugfs request: err = %v", err)
 	}
 }

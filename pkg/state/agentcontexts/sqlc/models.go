@@ -288,6 +288,16 @@ type AgentContextVersionFile struct {
 	Description string
 }
 
+type AgentRunContext struct {
+	RunID            pgtype.UUID
+	AccountID        pgtype.UUID
+	ContextID        pgtype.UUID
+	RequestedVersion pgtype.Int4
+	VersionID        pgtype.UUID
+	PinnedAt         pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+}
+
 type App struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID

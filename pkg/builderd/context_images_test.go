@@ -96,9 +96,16 @@ func (s *fakeContextStore) RecordContextImage(_ context.Context, acct, kind, key
 }
 
 // fakeMkfs writes a placeholder image naming the staged files.
-type fakeMkfs struct{ staged map[string][]string }
+type fakeMkfs struct {
+	staged map[string][]string
+	owned  int
+}
 
 func (f *fakeMkfs) Run(_ context.Context, argv []string) error {
+	if argv[0] == "debugfs" {
+		f.owned++
+		return nil
+	}
 	var label, dir string
 	for i := range argv {
 		switch argv[i] {
@@ -251,6 +258,9 @@ func TestContextImageBuildPublishesSourceAndDeps(t *testing.T) {
 	}
 	if got := strings.Join(env.mkfs.staged["ctxdeps"], ","); got != "node_modules/left-pad/index.js" {
 		t.Fatalf("deps image holds %s", got)
+	}
+	if env.mkfs.owned != 2 {
+		t.Fatalf("ownership pass ran %d times, want once per image", env.mkfs.owned)
 	}
 	for _, img := range env.store.finished {
 		rc, err := env.backend.Get(ctx, img.StorageKey)

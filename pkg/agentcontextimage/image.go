@@ -9,6 +9,8 @@ package agentcontextimage
 
 import (
 	"archive/tar"
+	"bufio"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -23,6 +25,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/ociarchive"
 	"github.com/onebox-faas/faas/pkg/rootfs"
 	"github.com/onebox-faas/faas/pkg/secretscan"
@@ -120,9 +123,25 @@ func clean(name string) string {
 	return c
 }
 
+// ownable reports whether the ownership pass can name rel in a debugfs
+// command file: debugfs splits on whitespace and honours double quotes only.
+func ownable(rel string) bool {
+	for _, r := range rel {
+		if r == '"' || r == '\\' || r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 // keep reports whether an entry of this type and name may enter an image.
-// Whiteout names are dropped: ApplyLayer would read them as deletions.
+// Whiteout names are dropped: ApplyLayer would read them as deletions; so
+// are names with quotes, backslashes or control characters, which the
+// ownership pass cannot address.
 func keep(hdr *tar.Header, rel string) bool {
+	if !ownable(rel) {
+		return false
+	}
 	if strings.HasPrefix(path.Base(rel), ".wh.") || rel == BuildDir || strings.HasPrefix(rel, BuildDir+"/") {
 		return false
 	}
@@ -464,8 +483,57 @@ func Scan(dir string) ([]secretscan.Finding, error) {
 	return secretscan.Blocking(findings), err
 }
 
+// ownershipScript is the debugfs command file that gives every entry of a
+// staged tree to agentrunproto.ContextOwnerID. mkfs.ext4 -d copies the
+// staging owner, the builder's service user, and a run's harness must be
+// able to edit the tree it sees through its overlay.
+func ownershipScript(dir string) ([]byte, error) {
+	var script bytes.Buffer
+	err := filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		name := "/"
+		if rel != "." {
+			name += filepath.ToSlash(rel)
+		}
+		if !ownable(name) {
+			return fmt.Errorf("agentcontextimage: %q cannot be named in the image", name)
+		}
+		fmt.Fprintf(&script, "sif \"%s\" uid %d\nsif \"%s\" gid %d\n", name, agentrunproto.ContextOwnerID, name, agentrunproto.ContextOwnerID)
+		return nil
+	})
+	return script.Bytes(), err
+}
+
+// combinedOutputRunner is a Runner that also returns a command's output.
+// debugfs reports a failed request on stderr and still exits 0.
+type combinedOutputRunner interface {
+	CombinedOutput(ctx context.Context, argv []string) ([]byte, error)
+}
+
+// debugfsError returns the first line of debugfs output that is neither its
+// banner nor an echoed request: each such line is a failed request.
+func debugfsError(out []byte) error {
+	scanner := bufio.NewScanner(bytes.NewReader(out))
+	scanner.Buffer(make([]byte, 64<<10), 1<<20)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "debugfs ") || strings.HasPrefix(line, "debugfs:") {
+			continue
+		}
+		return fmt.Errorf("debugfs: %s", line)
+	}
+	return scanner.Err()
+}
+
 // Assemble makes an ext4 image of a staged tree at out with mkfs.ext4 -d,
-// without mounting anything, and returns the image's size in bytes.
+// without mounting anything, gives its entries to the run user with
+// debugfs, and returns the image's size in bytes.
 func Assemble(ctx context.Context, run rootfs.Runner, dir, out, label string) (int64, error) {
 	stats, err := rootfs.InspectStaging(dir)
 	if err != nil {
@@ -480,9 +548,39 @@ func Assemble(ctx context.Context, run rootfs.Runner, dir, out, label string) (i
 	if err := run.Run(ctx, cmd); err != nil {
 		return 0, fmt.Errorf("agentcontextimage: mkfs: %w", err)
 	}
+	if err := own(ctx, run, dir, out); err != nil {
+		return 0, err
+	}
 	info, err := os.Stat(out)
 	if err != nil {
 		return 0, err
 	}
 	return info.Size(), nil
+}
+
+func own(ctx context.Context, run rootfs.Runner, dir, image string) error {
+	script, err := ownershipScript(dir)
+	if err != nil {
+		return err
+	}
+	path := image + ".owners"
+	if err := os.WriteFile(path, script, 0o600); err != nil {
+		return fmt.Errorf("agentcontextimage: ownership script: %w", err)
+	}
+	defer func() { _ = os.Remove(path) }()
+	argv := []string{"debugfs", "-w", "-f", path, image}
+	if runner, ok := run.(combinedOutputRunner); ok {
+		out, err := runner.CombinedOutput(ctx, argv)
+		if err == nil {
+			err = debugfsError(out)
+		}
+		if err != nil {
+			return fmt.Errorf("agentcontextimage: set owners: %w", err)
+		}
+		return nil
+	}
+	if err := run.Run(ctx, argv); err != nil {
+		return fmt.Errorf("agentcontextimage: set owners: %w", err)
+	}
+	return nil
 }

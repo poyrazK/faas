@@ -371,6 +371,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS agent_context_builds_open_key ON agent_context
 CREATE INDEX IF NOT EXISTS agent_context_builds_context_idx ON agent_context_builds (context_id, requested_at DESC);
 CREATE INDEX IF NOT EXISTS agent_context_builds_queue_idx ON agent_context_builds (requested_at) WHERE state IN ('pending', 'resolving');
 CREATE INDEX IF NOT EXISTS agent_context_builds_sweep_idx ON agent_context_builds (finished_at) WHERE finished_at IS NOT NULL;
+-- ADR-20261027090019 §3 rollout step 4: the context a run names. apid
+-- inserts the row with the run; agentd pins the version the run's VM gets
+-- when it starts the run, and a run queued again keeps its pin.
+CREATE TABLE IF NOT EXISTS agent_run_contexts (
+    run_id            uuid PRIMARY KEY REFERENCES agent_runs(id) ON DELETE CASCADE,
+    account_id        uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    context_id        uuid NOT NULL REFERENCES agent_contexts(id) ON DELETE CASCADE,
+    requested_version integer CHECK (requested_version IS NULL OR requested_version >= 1),
+    version_id        uuid REFERENCES agent_context_versions(id) ON DELETE SET NULL,
+    pinned_at         timestamptz,
+    created_at        timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agent_run_contexts_version_idx ON agent_run_contexts (version_id) WHERE version_id IS NOT NULL;
+COMMENT ON TABLE agent_run_contexts IS 'ADR-20261027090019 §3 the context a run names: apid inserts, agentd pins the version at start.';
 COMMENT ON TABLE agent_contexts IS 'ADR-20261027090019 §1 declared agent contexts (sources, permissions, refresh); apid only.';
 COMMENT ON TABLE agent_context_versions IS 'ADR-20261027090019 §2 immutable context versions keyed by digest; agentd inserts, builderd builds their images.';
 COMMENT ON TABLE agent_context_images IS 'ADR-20261027090019 §2 context images builderd published, reused by key; builderd only.';
@@ -382,6 +396,7 @@ COMMENT ON TABLE agent_context_digest_keys IS 'ADR-20261218233807 §5 per-accoun
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
+DROP TABLE IF EXISTS agent_run_contexts;
 DROP TABLE IF EXISTS agent_context_builds;
 DROP TABLE IF EXISTS agent_context_images;
 DROP TABLE IF EXISTS agent_context_versions;

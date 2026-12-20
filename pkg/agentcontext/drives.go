@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -253,5 +254,5 @@ func ArchiveKey(accountID, repository, commit string) string {
 // ImageStorageKey is where builderd publishes an image of kind (src or
 // deps) under its content key.
 func ImageStorageKey(accountID, kind, key string) string {
-	return "agent-contexts/" + accountID + "/images/" + kind + "/" + key + ".ext4"
+	return agentrunproto.ContextImageKey(accountID, kind, key)
 }

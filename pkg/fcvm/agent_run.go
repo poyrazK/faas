@@ -51,6 +51,11 @@ type AgentRunWakeRequest struct {
 	// InputKey is the storage key of the run's input drive, the checkout
 	// image agentd prepared (ADR-20261027090010 §3); empty: the drive holds zeros.
 	InputKey string
+	// ContextSrcKey and ContextDepsKey are the storage keys of the run's
+	// context images (ADR-20261027090019 §3); empty: none. A run with a
+	// context cold boots: Snapshot is ignored until the warm path is proven.
+	ContextSrcKey  string
+	ContextDepsKey string
 	// Snapshot is the preset snapshot to restore, from
 	// CaptureAgentRunSnapshot; nil, unusable or failing: a cold boot.
 	Snapshot *Snapshot
@@ -113,6 +118,14 @@ func (m *Manager) WakeAgentRun(ctx context.Context, req AgentRunWakeRequest) (*I
 	if req.Deadline < 0 || req.Deadline > agentrunproto.MaxTimeoutSec*time.Second {
 		return nil, errors.New("fcvm: agent run deadline is out of range")
 	}
+	if req.ContextDepsKey != "" && req.ContextSrcKey == "" {
+		return nil, errors.New("fcvm: an agent run's context dependency image needs its source image")
+	}
+	if req.ContextSrcKey != "" {
+		// Preset snapshots carry no context drives yet (ADR-20261027090019
+		// §3): a run with a context cold boots (ADR-005).
+		req.Snapshot = nil
+	}
 	var relay *AgentRunRelay
 	if req.Relay != nil {
 		if !req.Relay.Valid() {
@@ -123,6 +136,7 @@ func (m *Manager) WakeAgentRun(ctx context.Context, req AgentRunWakeRequest) (*I
 	}
 	inst, err := m.Wake(ctx, WakeRequest{
 		Instance: req.Instance, ExecutionOnly: true, agentRunOnly: true, agentRunRelay: relay, agentRunInputKey: req.InputKey,
+		agentRunContextSrcKey: req.ContextSrcKey, agentRunContextDepsKey: req.ContextDepsKey,
 		agentRunWaitPauseAfter: req.ModelWaitPauseAfter,
 		AccountID:              req.AccountID, Plan: req.Plan,
 		BaseKey: req.BaseKey, LayerKey: req.LayerKey, VcpuCount: req.VcpuCount, MemSizeMiB: req.MemSizeMiB,

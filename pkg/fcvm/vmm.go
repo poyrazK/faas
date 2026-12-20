@@ -1417,6 +1417,20 @@ func (v *JailerVMM) BootColdBoot(ctx context.Context, l Lease, spec ColdBootSpec
 		breakdown.ResolveArtifacts = append(breakdown.ResolveArtifacts, inputTiming)
 		spec.InputKey = inputSrc
 	}
+	for _, c := range []struct {
+		artifact string
+		key      *string
+	}{{"context-src", &spec.ContextSrcKey}, {"context-deps", &spec.ContextDepsKey}} {
+		if *c.key == "" {
+			continue
+		}
+		resolved, timing, cErr := v.resolveColdBootArtifact(ctx, l.Instance, c.artifact, *c.key)
+		if cErr != nil {
+			return fmt.Errorf("vmm: stage %s: %w", c.artifact, cErr)
+		}
+		breakdown.ResolveArtifacts = append(breakdown.ResolveArtifacts, timing)
+		*c.key = resolved
+	}
 	breakdown.ResolveImagesMs = time.Since(t0).Milliseconds()
 	// Build VMConfig from the resolved paths. Drive paths become the
 	// tmp paths so provision (line ~941) stages them as basenames.
@@ -6246,6 +6260,10 @@ func (v *JailerVMM) provisionForOwner(ctx context.Context, owner nativeLaunchRec
 		var err error
 		if d.DriveID == DriveAgentInput {
 			name, err = v.stageAgentInputForOwner(ctx, owner, root, d.PathOnHost, agentInputStagingDir(cfg.Drives), instanceID)
+		} else if d.DriveID == DriveContextSrc || d.DriveID == DriveContextDeps {
+			// A context image is shared by every run of its version on the
+			// node: read-only, under a fixed jail name (ADR-20261027090019 §3).
+			name, err = v.stageReadOnlyAsForOwner(ctx, owner, root, d.PathOnHost, d.DriveID+".img", instanceID)
 		} else if d.DriveID == DriveSandboxVolume {
 			// A session's volume is its own and outlives the VM: bound in,
 			// never copied (ADR-20261122132055 §4).

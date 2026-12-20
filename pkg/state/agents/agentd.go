@@ -48,7 +48,10 @@ type Claim struct {
 	Integrations       map[string]string
 	AIBudgetMillicents int64
 	// Checkout is the tree the run asked for, if any (ADR-20261027090010 §3).
-	Checkout   *Checkout
+	Checkout *Checkout
+	// Context is the agent context the run names, if any
+	// (ADR-20261027090019 §3).
+	Context    *RunContext
 	LeaseToken string
 	// QueuedAt is when apid queued the run. A run queued again keeps it.
 	QueuedAt time.Time
@@ -96,7 +99,10 @@ func (s *Store) ClaimRun(ctx context.Context, owner, token string, ttl time.Dura
 	if err != nil {
 		return Claim{}, false, fmt.Errorf("read claimed run: %w", err)
 	}
-	claim, err = claimFrom(row, token)
+	if claim, err = claimFrom(row, token); err != nil {
+		return Claim{}, false, err
+	}
+	claim.Context, err = s.runContext(ctx, runID)
 	return claim, err == nil, err
 }
 

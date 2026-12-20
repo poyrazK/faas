@@ -590,3 +590,17 @@ SELECT * FROM agent_context_images WHERE account_id = @account_id AND kind = @ki
 INSERT INTO agent_context_images (account_id, kind, key, storage_key, bytes)
 VALUES (@account_id, @kind, @key, @storage_key, @bytes)
 ON CONFLICT (account_id, kind, key) DO NOTHING;
+
+-- ADR-20261027090019 §3 step 4: agentd pins the version a run's VM gets.
+
+-- name: RunContext :one
+SELECT * FROM agent_run_contexts WHERE run_id = @run_id AND account_id = @account_id FOR UPDATE;
+
+-- name: NewestReadyContextVersion :one
+SELECT * FROM agent_context_versions WHERE context_id = @context_id AND status = 'ready' ORDER BY version DESC LIMIT 1;
+
+-- name: ContextVersionByNumber :one
+SELECT * FROM agent_context_versions WHERE context_id = @context_id AND version = @version;
+
+-- name: PinRunContext :exec
+UPDATE agent_run_contexts SET version_id = @version_id, pinned_at = now() WHERE run_id = @run_id;

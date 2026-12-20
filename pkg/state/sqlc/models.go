@@ -1302,6 +1302,17 @@ type AgentRunCapabilitySummary struct {
 	LastCallAt   pgtype.Timestamptz
 }
 
+// ADR-20261027090019 §3 the context a run names: apid inserts, agentd pins the version at start.
+type AgentRunContext struct {
+	RunID            pgtype.UUID
+	AccountID        pgtype.UUID
+	ContextID        pgtype.UUID
+	RequestedVersion pgtype.Int4
+	VersionID        pgtype.UUID
+	PinnedAt         pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+}
+
 // ADR-20261027090010 agent run outputs written by agentd: inline result.json, the output file manifest and the log tail.
 type AgentRunOutput struct {
 	RunID        pgtype.UUID

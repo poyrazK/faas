@@ -127,6 +127,14 @@ func agentRunStartFromProto(start *scheddpb.AgentRunStart) (sched.AgentRunAdmiss
 		}
 		admission.InputKey = key
 	}
+	if src, deps := start.GetContextSrcKey(), start.GetContextDepsKey(); src != "" || deps != "" || run.Context != nil {
+		if run.Context == nil || !agentrunproto.ValidContextImageKey(src, start.GetAccountId(), agentrunproto.ContextImageSource) ||
+			run.Context.Deps != (deps != "") ||
+			(deps != "" && !agentrunproto.ValidContextImageKey(deps, start.GetAccountId(), agentrunproto.ContextImageDeps)) {
+			return sched.AgentRunAdmission{}, agentrunproto.Request{}, status.Error(codes.InvalidArgument, "a context and its image keys go together")
+		}
+		admission.ContextSrcKey, admission.ContextDepsKey = src, deps
+	}
 	if relay := start.GetRelay(); relay != nil {
 		admission.Relay = &sched.AgentRunRelay{RunID: start.GetRunId(), LeaseToken: relay.GetLeaseToken(), TenantID: relay.GetTenantId(),
 			AgentID: relay.GetAgentId(), AgentVersion: int(relay.GetAgentVersion())}

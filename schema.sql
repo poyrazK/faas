@@ -41074,6 +41074,29 @@ COMMENT ON TABLE public.agent_run_capability_summaries IS 'ADR-20261027090016 am
 
 
 --
+-- Name: agent_run_contexts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_contexts (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    context_id uuid NOT NULL,
+    requested_version integer,
+    version_id uuid,
+    pinned_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_contexts_requested_version_check CHECK (((requested_version IS NULL) OR (requested_version >= 1)))
+);
+
+
+--
+-- Name: TABLE agent_run_contexts; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_contexts IS 'ADR-20261027090019 §3 the context a run names: apid inserts, agentd pins the version at start.';
+
+
+--
 -- Name: agent_run_outputs; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -81231,6 +81254,14 @@ ALTER TABLE ONLY public.agent_run_capability_summaries
 
 
 --
+-- Name: agent_run_contexts agent_run_contexts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_contexts
+    ADD CONSTRAINT agent_run_contexts_pkey PRIMARY KEY (run_id);
+
+
+--
 -- Name: agent_run_outputs agent_run_outputs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99624,6 +99655,13 @@ CREATE INDEX agent_run_callbacks_undelivered_idx ON public.agent_run_callbacks U
 --
 
 CREATE INDEX agent_run_capability_decisions_run_idx ON public.agent_run_capability_decisions USING btree (run_id, created_at);
+
+
+--
+-- Name: agent_run_contexts_version_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_contexts_version_idx ON public.agent_run_contexts USING btree (version_id) WHERE (version_id IS NOT NULL);
 
 
 --
@@ -124418,6 +124456,38 @@ ALTER TABLE ONLY public.agent_run_capability_summaries
 
 ALTER TABLE ONLY public.agent_run_capability_summaries
     ADD CONSTRAINT agent_run_capability_summaries_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_contexts agent_run_contexts_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_contexts
+    ADD CONSTRAINT agent_run_contexts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_contexts agent_run_contexts_context_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_contexts
+    ADD CONSTRAINT agent_run_contexts_context_id_fkey FOREIGN KEY (context_id) REFERENCES public.agent_contexts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_contexts agent_run_contexts_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_contexts
+    ADD CONSTRAINT agent_run_contexts_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_contexts agent_run_contexts_version_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_contexts
+    ADD CONSTRAINT agent_run_contexts_version_id_fkey FOREIGN KEY (version_id) REFERENCES public.agent_context_versions(id) ON DELETE SET NULL;
 
 
 --

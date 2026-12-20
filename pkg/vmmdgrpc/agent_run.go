@@ -145,6 +145,14 @@ func agentRunStartFromProto(start *vmmdpb.RunAgentStart) (fcvm.AgentRunWakeReque
 		}
 		wake.InputKey = key
 	}
+	if src, deps := start.GetContextSrcKey(), start.GetContextDepsKey(); src != "" || deps != "" || run.Context != nil {
+		if run.Context == nil || !agentrunproto.ValidContextImageKey(src, wake.AccountID, agentrunproto.ContextImageSource) ||
+			run.Context.Deps != (deps != "") ||
+			(deps != "" && !agentrunproto.ValidContextImageKey(deps, wake.AccountID, agentrunproto.ContextImageDeps)) {
+			return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("a context and its image keys go together")
+		}
+		wake.ContextSrcKey, wake.ContextDepsKey = src, deps
+	}
 	if ms := start.GetModelWaitPauseAfterMs(); ms != 0 {
 		if ms < 0 || ms > api.AgentWaitPauseAfterMaxMillis {
 			return fcvm.AgentRunWakeRequest{}, agentrunproto.Request{}, invalid("model_wait_pause_after_ms is out of range")

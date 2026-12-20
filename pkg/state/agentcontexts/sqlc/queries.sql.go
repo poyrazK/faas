@@ -413,6 +413,41 @@ func (q *Queries) ContextVersionByID(ctx context.Context, db DBTX, id pgtype.UUI
 	return i, err
 }
 
+const contextVersionByNumber = `-- name: ContextVersionByNumber :one
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 AND version = $2
+`
+
+type ContextVersionByNumberParams struct {
+	ContextID pgtype.UUID
+	Version   int32
+}
+
+func (q *Queries) ContextVersionByNumber(ctx context.Context, db DBTX, arg ContextVersionByNumberParams) (AgentContextVersion, error) {
+	row := db.QueryRow(ctx, contextVersionByNumber, arg.ContextID, arg.Version)
+	var i AgentContextVersion
+	err := row.Scan(
+		&i.ID,
+		&i.ContextID,
+		&i.AccountID,
+		&i.Version,
+		&i.Digest,
+		&i.BaseImage,
+		&i.Revisions,
+		&i.Status,
+		&i.SrcImageKey,
+		&i.DepsImageKey,
+		&i.SrcBytes,
+		&i.DepsBytes,
+		&i.ErrorCode,
+		&i.BuildOwner,
+		&i.BuildLeaseUntil,
+		&i.BuildAttempts,
+		&i.CreatedAt,
+		&i.ReadyAt,
+	)
+	return i, err
+}
+
 const countContextChange = `-- name: CountContextChange :exec
 UPDATE agent_context_runs SET context_changes = context_changes + 1 WHERE id = $1
 `
@@ -2419,6 +2454,36 @@ func (q *Queries) NeedGroups(ctx context.Context, db DBTX, arg NeedGroupsParams)
 	return items, nil
 }
 
+const newestReadyContextVersion = `-- name: NewestReadyContextVersion :one
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 AND status = 'ready' ORDER BY version DESC LIMIT 1
+`
+
+func (q *Queries) NewestReadyContextVersion(ctx context.Context, db DBTX, contextID pgtype.UUID) (AgentContextVersion, error) {
+	row := db.QueryRow(ctx, newestReadyContextVersion, contextID)
+	var i AgentContextVersion
+	err := row.Scan(
+		&i.ID,
+		&i.ContextID,
+		&i.AccountID,
+		&i.Version,
+		&i.Digest,
+		&i.BaseImage,
+		&i.Revisions,
+		&i.Status,
+		&i.SrcImageKey,
+		&i.DepsImageKey,
+		&i.SrcBytes,
+		&i.DepsBytes,
+		&i.ErrorCode,
+		&i.BuildOwner,
+		&i.BuildLeaseUntil,
+		&i.BuildAttempts,
+		&i.CreatedAt,
+		&i.ReadyAt,
+	)
+	return i, err
+}
+
 const nextContextVersion = `-- name: NextContextVersion :one
 SELECT (coalesce(max(version), 0) + 1)::int FROM agent_context_versions WHERE context_id = $1
 `
@@ -2595,6 +2660,20 @@ type PinRunParams struct {
 
 func (q *Queries) PinRun(ctx context.Context, db DBTX, arg PinRunParams) error {
 	_, err := db.Exec(ctx, pinRun, arg.ResolutionID, arg.ID)
+	return err
+}
+
+const pinRunContext = `-- name: PinRunContext :exec
+UPDATE agent_run_contexts SET version_id = $1, pinned_at = now() WHERE run_id = $2
+`
+
+type PinRunContextParams struct {
+	VersionID pgtype.UUID
+	RunID     pgtype.UUID
+}
+
+func (q *Queries) PinRunContext(ctx context.Context, db DBTX, arg PinRunContextParams) error {
+	_, err := db.Exec(ctx, pinRunContext, arg.VersionID, arg.RunID)
 	return err
 }
 
@@ -2792,6 +2871,32 @@ func (q *Queries) RollBackCanary(ctx context.Context, db DBTX, arg RollBackCanar
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const runContext = `-- name: RunContext :one
+
+SELECT run_id, account_id, context_id, requested_version, version_id, pinned_at, created_at FROM agent_run_contexts WHERE run_id = $1 AND account_id = $2 FOR UPDATE
+`
+
+type RunContextParams struct {
+	RunID     pgtype.UUID
+	AccountID pgtype.UUID
+}
+
+// ADR-20261027090019 §3 step 4: agentd pins the version a run's VM gets.
+func (q *Queries) RunContext(ctx context.Context, db DBTX, arg RunContextParams) (AgentRunContext, error) {
+	row := db.QueryRow(ctx, runContext, arg.RunID, arg.AccountID)
+	var i AgentRunContext
+	err := row.Scan(
+		&i.RunID,
+		&i.AccountID,
+		&i.ContextID,
+		&i.RequestedVersion,
+		&i.VersionID,
+		&i.PinnedAt,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const runEvents = `-- name: RunEvents :many

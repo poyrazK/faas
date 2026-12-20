@@ -291,6 +291,54 @@ func TestRunAgentAttachesTheInputDrive(t *testing.T) {
 	}
 }
 
+// A context and its image keys travel together, and each key must name one
+// of the account's context images of its kind.
+func TestRunAgentAttachesContextDrives(t *testing.T) {
+	src := agentrunproto.ContextImageKey("acct", agentrunproto.ContextImageSource, strings.Repeat("b", 64))
+	deps := agentrunproto.ContextImageKey("acct", agentrunproto.ContextImageDeps, strings.Repeat("c", 64))
+	start := func(srcKey, depsKey string, c *agentrunproto.Context) *vmmdpb.RunAgentRequest {
+		req := agentRunStart(t, "codex")
+		body, err := json.Marshal(agentrunproto.Request{Version: agentrunproto.Version, RunID: "run-1", Command: []string{"codex"},
+			TimeoutSec: 30, MaxLogBytes: 1024, MaxResultBytes: 1024, MaxOutputFiles: 1, MaxOutputBytes: 1024, Context: c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.GetStart().Run, req.GetStart().ContextSrcKey, req.GetStart().ContextDepsKey = body, srcKey, depsKey
+		return req
+	}
+	fake := &agentRunFake{fakeVMM: &fakeVMM{}}
+	cli := newAgentRunServer(t, fake, true)
+	for _, tc := range []struct {
+		name string
+		req  *vmmdpb.RunAgentRequest
+		want codes.Code
+	}{
+		{"source and deps", start(src, deps, &agentrunproto.Context{Deps: true}), codes.OK},
+		{"source only", start(src, "", &agentrunproto.Context{}), codes.OK},
+		{"keys, no context", start(src, "", nil), codes.InvalidArgument},
+		{"context, no keys", start("", "", &agentrunproto.Context{}), codes.InvalidArgument},
+		{"deps not declared", start(src, deps, &agentrunproto.Context{}), codes.InvalidArgument},
+		{"deps declared, no key", start(src, "", &agentrunproto.Context{Deps: true}), codes.InvalidArgument},
+		{"deps without source", start("", deps, &agentrunproto.Context{Deps: true}), codes.InvalidArgument},
+		{"kinds swapped", start(deps, src, &agentrunproto.Context{Deps: true}), codes.InvalidArgument},
+		{"another artifact", start("layer/app.ext4", "", &agentrunproto.Context{}), codes.InvalidArgument},
+		{"another account", start(agentrunproto.ContextImageKey("other", agentrunproto.ContextImageSource, strings.Repeat("b", 64)), "", &agentrunproto.Context{}), codes.InvalidArgument},
+	} {
+		stream, err := cli.RunAgent(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = stream.Send(tc.req)
+		_ = stream.CloseSend()
+		if _, err := collect(t, stream); status.Code(err) != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
+		}
+	}
+	if len(fake.woke) != 2 || fake.woke[0].ContextSrcKey != src || fake.woke[0].ContextDepsKey != deps || fake.woke[1].ContextDepsKey != "" {
+		t.Fatalf("wake %+v", fake.woke)
+	}
+}
+
 func TestRunAgentRestoresASnapshot(t *testing.T) {
 	fake := &agentRunFake{fakeVMM: &fakeVMM{}}
 	cli := newAgentRunServer(t, fake, true)

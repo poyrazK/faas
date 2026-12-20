@@ -28212,5 +28212,287 @@
       "root_version"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "agent_context_bindings",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "inject",
+      "integration_id",
+      "package",
+      "updated_at",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_builds",
+    "columns": [
+      "account_id",
+      "context_id",
+      "error",
+      "error_code",
+      "finished_at",
+      "id",
+      "lease_until",
+      "owner",
+      "reason",
+      "requested_at",
+      "reused",
+      "state",
+      "version_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_canaries",
+    "columns": [
+      "account_id",
+      "base_version",
+      "decided_at",
+      "id",
+      "max_cost_increase_percent",
+      "max_success_rate_drop",
+      "max_tokens_increase_percent",
+      "min_runs",
+      "min_runs_with_outcome",
+      "package_id",
+      "percent",
+      "reason",
+      "started_at",
+      "state",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_digest_keys",
+    "columns": [
+      "account_id",
+      "created_at",
+      "key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_evaluation_items",
+    "columns": [
+      "base_cost_millicents",
+      "candidate_cost_millicents",
+      "candidate_status",
+      "evaluation_id",
+      "n",
+      "run_key",
+      "turn",
+      "verdict"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_evaluations",
+    "columns": [
+      "account_id",
+      "base_version",
+      "candidate_errors",
+      "candidate_version",
+      "created_at",
+      "error_code",
+      "finished_at",
+      "id",
+      "judge_errors",
+      "judge_integration_id",
+      "judge_model",
+      "losses",
+      "max_loss_rate",
+      "package_id",
+      "pass",
+      "sample_size",
+      "skipped",
+      "started_at",
+      "state",
+      "ties",
+      "wins"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_images",
+    "columns": [
+      "account_id",
+      "bytes",
+      "created_at",
+      "key",
+      "kind",
+      "storage_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_needs",
+    "columns": [
+      "account_id",
+      "answer_package",
+      "answer_path",
+      "answer_version",
+      "answered_at",
+      "created_at",
+      "hits",
+      "id",
+      "question",
+      "reason",
+      "resolution_id",
+      "run_id",
+      "run_key",
+      "status",
+      "topic",
+      "topic_key"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_proposals",
+    "columns": [
+      "account_id",
+      "base_version",
+      "claimed_until",
+      "correction",
+      "created_at",
+      "draft_diff",
+      "draft_with",
+      "error_code",
+      "id",
+      "model",
+      "package_id",
+      "path",
+      "run_key",
+      "status",
+      "updated_at",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_run_events",
+    "columns": [
+      "created_at",
+      "kind",
+      "package",
+      "path",
+      "resolution_id",
+      "run_id",
+      "seq",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_run_outcomes",
+    "columns": [
+      "note",
+      "recorded_at",
+      "result",
+      "run_id",
+      "score"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_runs",
+    "columns": [
+      "account_id",
+      "cached_input_tokens",
+      "context_changes",
+      "cost_millicents",
+      "created_at",
+      "event_count",
+      "id",
+      "input_tokens",
+      "last_at",
+      "output_tokens",
+      "resolution_id",
+      "run_key",
+      "source",
+      "turn_count"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_turns",
+    "columns": [
+      "cached_input_tokens",
+      "call_id",
+      "content_kept",
+      "cost_millicents",
+      "created_at",
+      "input_tokens",
+      "integration_id",
+      "model",
+      "n",
+      "output_tokens",
+      "run_id",
+      "segments",
+      "usage_known"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_versions",
+    "columns": [
+      "account_id",
+      "base_image",
+      "build_attempts",
+      "build_lease_until",
+      "build_owner",
+      "context_id",
+      "created_at",
+      "deps_bytes",
+      "deps_image_key",
+      "digest",
+      "error_code",
+      "id",
+      "ready_at",
+      "revisions",
+      "src_bytes",
+      "src_image_key",
+      "status",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_contexts",
+    "columns": [
+      "account_id",
+      "created_at",
+      "deleted_at",
+      "description",
+      "id",
+      "name",
+      "permissions",
+      "refresh",
+      "sources",
+      "updated_at"
+    ],
+    "kind": "configuration",
+    "capabilities": [],
+    "clone": {
+      "owner": "account",
+      "strategy": "shared"
+    }
+  },
+  {
+    "table": "agent_run_contexts",
+    "columns": [
+      "account_id",
+      "context_id",
+      "created_at",
+      "pinned_at",
+      "requested_version",
+      "run_id",
+      "version_id"
+    ],
+    "kind": "operational"
   }
 ]

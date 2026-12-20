@@ -1,6 +1,8 @@
 package agents
 
 import (
+	"strconv"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -59,6 +61,12 @@ func runJSON(r agentstore.Run) api.AgentRun {
 	}
 	if c := r.Checkout; c != nil {
 		out.Checkout = &api.AgentCheckout{Repository: c.Repository, Commit: c.Commit, InstallationID: c.InstallationID}
+	}
+	if c := r.Context; c != nil {
+		out.Context = c.Name
+		if c.Version > 0 {
+			out.Context += "@" + strconv.Itoa(c.Version)
+		}
 	}
 	if g := r.GitHub; g != nil {
 		out.GitHub = &api.AgentGitHubTarget{Repository: g.Repository, Number: g.Number, InstallationID: g.InstallationID}
