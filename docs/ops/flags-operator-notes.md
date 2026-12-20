@@ -55,15 +55,17 @@ first: `gregalectl auth step-up`):
 
 ```
 export FAAS_APID_URL=https://api.gregale.dev
-for key in customer_flags edge_flags flag_notifications; do
+for key in customer_flags edge_flags flag_notifications product_analytics saved_insights; do
   echo '{"enabled":true,"default":true}' |
     gregalectl flags set --key "$key" --file - --reason "beta flip (ADR-20261210122852)" --yes
 done
-for key in product_analytics saved_insights; do
-  echo '{"enabled":true,"default":false,"rules":[{"id":"beta-plans","plans":["hobby","pro","scale"],"value":true}]}' |
-    gregalectl flags set --key "$key" --file - --reason "beta flip (ADR-20261210122852)" --yes
-done
 ```
+
+All five go on for every plan (amendment 4). Free stays out of product
+analytics by its plan: creating an ingest key or saved insight answers `402
+plan_feature_gated` and every query `422`. Do not add a plan rule to the
+analytics flags: it turns Free's 402 into the route gate's 404 and hides the
+routes from the published API reference.
 
 Then `gregalectl flags show --key KEY` for each: the definition equals the
 catalog default and every daemon's receipt reports the new version applied.

@@ -53,8 +53,8 @@ month and 0 days of analytics retention; Hobby 100,000 and 30 days; Pro
    `pkg/productcap/catalog.json`. They are on for every account on their plans
    through the tier default; there is no preview stage. The platform flags
    follow: `customer_flags`, `edge_flags` and `flag_notifications` default on;
-   `product_analytics` and `saved_insights` default on for Hobby, Pro and Scale
-   through their plan attribute. Edge flag routing ships as part of
+   `product_analytics` and `saved_insights` default on too; Free is kept out
+   of analytics by its plan in the handlers (amendment 4). Edge flag routing ships as part of
    `feature-flags` and gets no capability of its own.
 2. **Plans.**
    - **Free:** flags, rules, rollouts, `flag inspect`, edge routing and flag
@@ -160,9 +160,8 @@ new defaults earlier would release the features before the flip. The values
 are therefore rewritten right after the release carrying the flip converges,
 as one step of the flip, and the check reads them afterwards:
 
-- `customer_flags`, `edge_flags` and `flag_notifications`: `default: true`;
-- `product_analytics` and `saved_insights`: the catalog's `beta-plans` rule
-  (Hobby, Pro and Scale).
+- all five flags: `default: true` (amendment 4 replaced the `beta-plans`
+  rule that `product_analytics` and `saved_insights` had here).
 
 The exact commands go in `docs/ops/flags-operator-notes.md` with the flip.
 
@@ -265,3 +264,23 @@ Refusals of API products on Free keep the stable code
 title and detail now say the plan lacks API products rather than consumer
 keys. Exceeding the 10-key quota answers
 `403 plan_consumer_key_quota_reached`, as on the other plans.
+
+## Amendment 4 (2026-12-20): analytics flags on for every plan
+
+Review of the flip found that a plan rule on `product_analytics` and
+`saved_insights` breaks two things:
+
+- apid's route gate answers a capability whose flag is off with a missing
+  route (404). A plan rule that leaves the flags off for Free therefore hides
+  the saved insight routes from Free, and creating one answers 404, not the
+  `402 plan_feature_gated` decision 2 requires.
+- The published API reference (`/docs`, the anonymous spec) leaves out every
+  capability that is not on for an account no rule names, so both
+  capabilities would vanish from it while the SDKs and guide document them.
+
+So both flags default on for every plan, like the other three, and act only
+as kill switches. Free is kept out by its plan in the handlers, as decision 2
+already specifies: creating an ingest key or a saved insight answers `402
+plan_feature_gated`, and every query answers `422` because Free keeps no
+events. The capability catalog still lists the two capabilities on Hobby, Pro
+and Scale only.

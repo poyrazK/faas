@@ -687,9 +687,10 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/insights/events"},
 		RetireBy:     "2027-06-30",
-		// Beta (ADR-20261210122852): on for Hobby, Pro and Scale until an operator
-		// writes it. Free has no events to analyze.
-		Default: Definition{Enabled: true, Rules: []Rule{{ID: "beta-plans", Plans: []string{"hobby", "pro", "scale"}, Value: ptrTrue()}}},
+		// Beta (ADR-20261210122852 amendment 4): on for every account until an
+		// operator writes it. Free keeps no events, so its handlers refuse it
+		// with 402 plan_feature_gated or 422, not the route gate's 404.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:   FlagExperimentAICost,
@@ -739,9 +740,10 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/insights/saved"},
 		RetireBy:     "2027-06-30",
-		// Beta (ADR-20261210122852): on for Hobby, Pro and Scale until an operator
-		// writes it. Free has no events to analyze.
-		Default: Definition{Enabled: true, Rules: []Rule{{ID: "beta-plans", Plans: []string{"hobby", "pro", "scale"}, Value: ptrTrue()}}},
+		// Beta (ADR-20261210122852 amendment 4): on for every account until an
+		// operator writes it. Free keeps no events, so its handlers refuse it
+		// with 402 plan_feature_gated or 422, not the route gate's 404.
+		Default: Definition{Enabled: true, Default: true},
 	},
 	{
 		Key:   QuietPauseUnbilled,
@@ -1171,10 +1173,4 @@ func IsConfigKey(configKey string) bool {
 	}
 	_, ok := FlagKeyFromConfigKey(configKey)
 	return ok
-}
-
-// ptrTrue is a rule's value: true, for a default written in the catalog.
-func ptrTrue() *bool {
-	v := true
-	return &v
 }

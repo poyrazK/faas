@@ -82,22 +82,23 @@ func TestFlagsFreePlan(t *testing.T) {
 	}
 
 	// Free registers flag customers within its lifetime caps (10 tenants,
-	// 10 keys, 50 consumers; ADR-20261210122852 amendment 3). The tenant's
-	// fixed external ref makes reruns reuse one tenant; each run adds one
-	// consumer and one key on its own app, which go with the app.
+	// 10 keys, 50 consumers; ADR-20261210122852 amendment 3). The caps count
+	// every row ever made, and this journey runs on a shared fixture account,
+	// so it only registers one tenant under a fixed external ref: every run
+	// gets the same tenant back. Consumer and key creation on Free is covered
+	// by apid's TestFlagCustomerBasicsOnFreePlan.
 	s.check("register_customer", func(t *testing.T) {
-		tenant := str(object(t, tg.ok(t, time.Minute, "api", "tenant", "add", "--external-ref", "e2ej-flags-free-customer", "--name", "E2E flags Free customer").stdout), "id")
-		consumer := str(object(t, tg.ok(t, time.Minute, "api", "consumer", "create", web, "--external-ref", "e2ej-flags-free-customer", "--name", "E2E flags Free customer").stdout), "id")
-		if tenant == "" || consumer == "" {
-			t.Fatalf("register on Free: tenant %q consumer %q", tenant, consumer)
+		add := func() string {
+			out := tg.ok(t, time.Minute, "api", "tenant", "add", "--external-ref", "e2ej-flags-free-customer", "--name", "E2E flags Free customer")
+			return str(object(t, out.stdout), "id")
 		}
-		tg.ok(t, time.Minute, "api", "tenant", "consumer", "link", "--id", tenant, "--consumer-id", consumer)
-		out := tg.ok(t, time.Minute, "api", "consumer", "key", "create", web, consumer, "--name", tg.slug("flags-free-key"), "--scopes", "read")
-		key := consumerKeyRe.FindString(string(out.stdout))
-		if key == "" {
-			t.Fatal("consumer key create on Free printed no ck_ key")
+		tenant := add()
+		if tenant == "" {
+			t.Fatal("tenant add on Free printed no id")
 		}
-		tg.addSensitive(key)
+		if again := add(); again != tenant {
+			t.Fatalf("tenant add with the same external ref = %q, want the existing %q", again, tenant)
+		}
 		res := tg.ok(t, time.Minute, "flag", "inspect", "--project", project, "--key", "checkout", "--customer-id", tenant)
 		if doc := object(t, res.stdout); str(doc, "reason") == "customer_missing" || str(doc, "reason") == "" {
 			t.Fatalf("inspect for a registered Free customer: %s", compact(doc))

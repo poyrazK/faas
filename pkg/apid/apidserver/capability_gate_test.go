@@ -305,6 +305,16 @@ func TestServedOpenAPIFollowsTheDefaultRelease(t *testing.T) {
 			t.Errorf("%s is served while it is preview or operator", path)
 		}
 	}
+	// ADR-20261210122852 amendment 4: the beta analytics capabilities are on
+	// for every plan by default, so the reference documents them.
+	for _, path := range []string{
+		"/v1/projects/{slug}/environments/{environment}/insights/events",
+		"/v1/projects/{slug}/environments/{environment}/insights/saved",
+	} {
+		if _, ok := got[path]; !ok {
+			t.Errorf("%s left the served spec while product analytics is beta", path)
+		}
+	}
 	srv.SeedPlatformFlag(capabilityFlag(t, "app-tasks"), platformflags.Definition{Enabled: true, Default: true})
 	if _, ok := paths()["/v1/apps/{slug}/tasks"]; !ok {
 		t.Error("a preview released to every account must be served")

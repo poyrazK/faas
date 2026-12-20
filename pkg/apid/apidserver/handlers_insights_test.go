@@ -144,17 +144,31 @@ func TestInsightsFromRuntimeEvents(t *testing.T) {
 // events (an experiment, an ingest key, a saved insight) is refused up front
 // with the 402 plan problem rather than running with nothing to measure.
 func TestFreePlanRefusesWhatNeedsEvents(t *testing.T) {
-	// "beta flip": product_analytics and saved_insights default on for
-	// Hobby, Pro and Scale only, so Free has them off; the refusal must still
-	// be the 402 plan problem, not the platform flag's 403.
-	for name, released := range map[string][]string{
-		"all flags on": {platformflags.CustomerFlags, platformflags.ProductAnalytics, platformflags.SavedInsights},
-		"beta flip":    {platformflags.CustomerFlags},
+	// "flags off": with product_analytics and saved_insights off, the
+	// refusal must still be the 402 plan problem, not the platform flag's
+	// 403. "route gate": with the production gate and the catalog defaults
+	// (amendment 4), Free reaches the handlers instead of a 404.
+	for name, run := range map[string]struct {
+		on, off []string
+		gate    bool
+	}{
+		"all flags on": {on: []string{platformflags.ProductAnalytics, platformflags.SavedInsights}},
+		"flags off":    {off: []string{platformflags.ProductAnalytics, platformflags.SavedInsights}},
+		"route gate":   {gate: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, _, _ := flagEventsRuntime(t, api.PlanFree)
-			for _, f := range released {
-				(*e.S()).EnablePlatformFlagForAll(f)
+			srv := *e.S()
+			for _, f := range run.on {
+				srv.EnablePlatformFlagForAll(f)
+			}
+			for _, f := range run.off {
+				srv.SeedPlatformFlag(f, platformflags.Definition{Enabled: true})
+			}
+			if run.gate {
+				if err := srv.InstallCapabilityGate(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			base := "/v1/projects/flags-events/environments/production"
 			for _, tc := range []struct {
