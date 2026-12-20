@@ -11,10 +11,9 @@ import (
 type aiComparisonsJourney struct {
 	tg           *target
 	key          string
-	provider     string // the shared probe's base URL, both integrations' origin
+	stack        *aiStack // the integrations and the route, removed on cleanup
 	baseline     string
 	candidate    string
-	integrations []string // every integration made, for cleanup
 	route        string
 	quote        string
 	comparison   string
@@ -42,11 +41,11 @@ func TestAIModelComparisons(t *testing.T) {
 	t.Parallel()
 	j := &aiComparisonsJourney{tg: tg}
 	j.key = tg.scopedKey(t, "compare")
-	t.Cleanup(j.cleanup)
+	j.stack = &aiStack{tg: tg, key: j.key}
+	t.Cleanup(func() { j.cleanup(t) })
 	s := newStory(t)
 	s.step("comparisons_enabled", j.enabled)
 	s.step("create_integrations", j.createIntegrations)
-	s.step("price_targets", j.price)
 	s.step("create_route", j.createRoute)
 	s.step("preview_quote", j.preview)
 	s.check("changed_quote_refused", j.changedQuote)
@@ -57,16 +56,11 @@ func TestAIModelComparisons(t *testing.T) {
 	s.step("stop_canary", j.stopCanary)
 }
 
-func (j *aiComparisonsJourney) cleanup() {
+func (j *aiComparisonsJourney) cleanup(t *testing.T) {
 	if j.canaryActive {
 		j.tg.apiCall(http.MethodDelete, "/v1/outbound/ai-routes/"+j.route+"/canary", nil, j.key)
 	}
-	if j.route != "" {
-		j.tg.apiCall(http.MethodDelete, "/v1/outbound/ai-routes/"+j.route, nil, j.key)
-	}
-	for _, id := range j.integrations {
-		j.tg.apiCall(http.MethodDelete, "/v1/outbound/integrations/"+id, nil, j.key)
-	}
+	j.stack.cleanup(t)
 }
 
 // enabled reads the route list's comparison_enabled, which apid sets only
@@ -82,65 +76,21 @@ func (j *aiComparisonsJourney) enabled(t *testing.T) {
 	}
 }
 
-// createIntegrations makes the route's two targets: OpenAI integrations on
-// the stand-in, each with a throwaway key the stand-in accepts.
+// createIntegrations makes the route's two targets: priced OpenAI
+// integrations on the stand-in.
 func (j *aiComparisonsJourney) createIntegrations(t *testing.T) {
-	_, j.provider = j.tg.sharedProbe(t)
-	j.baseline = j.createIntegration(t, "cmp-base")
-	j.candidate = j.createIntegration(t, "cmp-next")
-}
-
-func (j *aiComparisonsJourney) createIntegration(t *testing.T, name string) string {
-	t.Helper()
-	r := j.tg.apiCall(http.MethodPost, "/v1/outbound/integrations", map[string]any{
-		"name":                  j.tg.slug(name),
-		"origin":                j.provider,
-		"allowed_methods":       []string{"POST"},
-		"allowed_path_prefixes": []string{"/v1/chat/completions"},
-	}, j.key)
-	if r.status != http.StatusCreated {
-		t.Fatalf("POST /v1/outbound/integrations: %s", r)
-	}
-	id := str(jsonBody(t, r), "id")
-	if id == "" {
-		t.Fatalf("POST /v1/outbound/integrations returned no id: %s", r)
-	}
-	// Recorded before the calls that can still fail, so cleanup removes it.
-	j.integrations = append(j.integrations, id)
-	if r := j.tg.apiCall(http.MethodPut, "/v1/outbound/integrations/"+id+"/ai",
-		map[string]any{"ai_provider": "openai"}, j.key); r.status != http.StatusNoContent && r.status != http.StatusOK {
-		t.Fatalf("PUT ai policy: %s", r)
-	}
-	key := "sk-e2e-" + randomHex(t, 24)
-	j.tg.addSensitive(key)
-	if r := j.tg.apiCall(http.MethodPut, "/v1/outbound/integrations/"+id+"/credential",
-		map[string]any{"authorization": "Bearer " + key}, j.key); r.status != http.StatusNoContent && r.status != http.StatusOK {
-		t.Fatalf("PUT credential: %s", r)
-	}
-	return id
-}
-
-// price sets the stand-in's model at USD 10 in and 20 out per million
-// tokens on both integrations: a comparison may only run on priced models.
-func (j *aiComparisonsJourney) price(t *testing.T) {
-	for _, id := range []string{j.baseline, j.candidate} {
-		j.tg.ok(t, time.Minute, "ai", "prices", "set", id, "--price", "model=gpt-e2e-probe,input=10,output=20")
-	}
+	j.baseline = j.stack.integration(t, "cmp-base")
+	j.candidate = j.stack.integration(t, "cmp-next")
 }
 
 func (j *aiComparisonsJourney) createRoute(t *testing.T) {
-	doc := object(t, j.tg.ok(t, time.Minute, "ai", "routes", "create", "--name", j.tg.slug("cmp"), "--format", "openai",
-		"--target", j.baseline+":gpt-e2e-probe", "--target", j.candidate+":gpt-e2e-probe").stdout)
-	j.route = str(doc, "id")
-	if j.route == "" {
-		t.Fatalf("ai routes create printed no route id: %s", compact(doc))
-	}
+	j.route = j.stack.route(t, "cmp", j.baseline, j.candidate)
 }
 
 // compareArgs compares the route's second target against its first, judged
 // on the first integration, within a USD 0.50 test budget.
 func (j *aiComparisonsJourney) compareArgs(lossRate string, more ...string) []string {
-	args := []string{"ai", "routes", "compare", j.route, "--position", "2", "--judge", j.baseline + ":gpt-e2e-probe",
+	args := []string{"ai", "routes", "compare", j.route, "--position", "2", "--judge", j.baseline + ":" + aiProbeModel,
 		"--budget", "0.50", "--max-loss-rate", lossRate}
 	for _, text := range aiComparisonFixtures {
 		args = append(args, "--fixture", text)
