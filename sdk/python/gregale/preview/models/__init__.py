@@ -6236,6 +6236,15 @@ from .private_network_peering_status import PrivateNetworkPeeringStatus
 from .private_network_status import PrivateNetworkStatus
 from .private_tool_invocation_request import PrivateToolInvocationRequest
 from .problem import Problem
+from .problem_sandbox_job_definition_gate import ProblemSandboxJobDefinitionGate
+from .problem_sandbox_job_definition_gate_checks_item import ProblemSandboxJobDefinitionGateChecksItem
+from .problem_sandbox_job_definition_gate_checks_item_outcome import ProblemSandboxJobDefinitionGateChecksItemOutcome
+from .problem_sandbox_job_definition_gate_checks_item_unit import ProblemSandboxJobDefinitionGateChecksItemUnit
+from .problem_sandbox_job_definition_gate_comparison_mode import ProblemSandboxJobDefinitionGateComparisonMode
+from .problem_sandbox_job_definition_gate_matching import ProblemSandboxJobDefinitionGateMatching
+from .problem_sandbox_job_definition_gate_matching_pairs_item import ProblemSandboxJobDefinitionGateMatchingPairsItem
+from .problem_sandbox_job_definition_gate_mode import ProblemSandboxJobDefinitionGateMode
+from .problem_sandbox_job_definition_gate_outcome import ProblemSandboxJobDefinitionGateOutcome
 from .production_repair_verification_target import ProductionRepairVerificationTarget
 from .production_repair_verification_target_rollout import ProductionRepairVerificationTargetRollout
 from .production_replay import ProductionReplay
@@ -7923,6 +7932,8 @@ from .safe_apply_project_project_release_mode import SafeApplyProjectProjectRele
 from .safe_apply_project_project_stabilization import SafeApplyProjectProjectStabilization
 from .safe_apply_project_project_worker_health import SafeApplyProjectProjectWorkerHealth
 from .sales_inquiry_challenge_response_200 import SalesInquiryChallengeResponse200
+from .sandbox_job_revision_summary import SandboxJobRevisionSummary
+from .sandbox_job_revision_summary_definition import SandboxJobRevisionSummaryDefinition
 from .sandbox_usage_summary_response import SandboxUsageSummaryResponse
 from .sandbox_usage_summary_response_billing_mode import SandboxUsageSummaryResponseBillingMode
 from .save_app_route_release_review_scope import SaveAppRouteReleaseReviewScope
@@ -15080,6 +15091,15 @@ __all__ = (
     "PrivateNetworkStatus",
     "PrivateToolInvocationRequest",
     "Problem",
+    "ProblemSandboxJobDefinitionGate",
+    "ProblemSandboxJobDefinitionGateChecksItem",
+    "ProblemSandboxJobDefinitionGateChecksItemOutcome",
+    "ProblemSandboxJobDefinitionGateChecksItemUnit",
+    "ProblemSandboxJobDefinitionGateComparisonMode",
+    "ProblemSandboxJobDefinitionGateMatching",
+    "ProblemSandboxJobDefinitionGateMatchingPairsItem",
+    "ProblemSandboxJobDefinitionGateMode",
+    "ProblemSandboxJobDefinitionGateOutcome",
     "ProductionRepairVerificationTarget",
     "ProductionRepairVerificationTargetRollout",
     "ProductionReplay",
@@ -16677,6 +16697,8 @@ __all__ = (
     "SafeApplyProjectProjectStabilization",
     "SafeApplyProjectProjectWorkerHealth",
     "SalesInquiryChallengeResponse200",
+    "SandboxJobRevisionSummary",
+    "SandboxJobRevisionSummaryDefinition",
     "SandboxUsageSummaryResponse",
     "SandboxUsageSummaryResponseBillingMode",
     "SaveAppRouteReleaseReviewScope",

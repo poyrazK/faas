@@ -35,7 +35,6 @@ func (h *Handler) CreateJob(w http.ResponseWriter, r *http.Request, acct state.A
 	if !h.jobStoreAvailable(w) || !h.configured(w) {
 		return
 	}
-	ctx := r.Context()
 	key, ok := sandboxJobKey(w, r)
 	if !ok {
 		return
@@ -44,15 +43,19 @@ func (h *Handler) CreateJob(w http.ResponseWriter, r *http.Request, acct state.A
 	if !httpkit.DecodeJSONLimit(w, r, &req, requestMaxBytes) {
 		return
 	}
-	if prob := req.Validate(); prob != nil {
+	h.submitJob(w, r, acct, key, agentstore.SandboxJobInput{CreateSandboxJobRequest: req})
+}
+
+func (h *Handler) submitJob(w http.ResponseWriter, r *http.Request, acct state.Account, key string, input agentstore.SandboxJobInput) {
+	ctx := r.Context()
+	if prob := input.Validate(); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
-	if req.SnapshotID != "" {
-		id, _ := uuid.Parse(req.SnapshotID)
-		req.SnapshotID = id.String()
+	if input.SnapshotID != "" {
+		id, _ := uuid.Parse(input.SnapshotID)
+		input.SnapshotID = id.String()
 	}
-	input := agentstore.SandboxJobInput{CreateSandboxJobRequest: req}
 	job, err := h.Jobs.SandboxJobByKey(ctx, acct.ID, key)
 	if err == nil {
 		if !job.SameRequest(input) {
@@ -128,12 +131,46 @@ func (h *Handler) admitJob(r *http.Request, acct state.Account, key string, req 
 	return job, err
 }
 
+func jobTimeoutLimit(acct state.Account, req api.CreateSandboxJobRequest) *api.Problem {
+	maxTimeout := api.SandboxExecTimeoutMaxSec[acct.Plan.PlanIndex()]
+	if req.TimeoutSeconds > maxTimeout {
+		return api.ErrAgentLimit(acct.Plan, "SandboxExecTimeoutMaxSec", maxTimeout, req.TimeoutSeconds)
+	}
+	for _, step := range req.Steps {
+		if step.TimeoutSeconds > maxTimeout {
+			return api.ErrAgentLimit(acct.Plan, "SandboxExecTimeoutMaxSec", maxTimeout, step.TimeoutSeconds)
+		}
+		if prob := step.ValidateRetryBudget(maxTimeout); prob != nil {
+			return prob
+		}
+	}
+	return nil
+}
+
 // prepareJob resolves admission metadata without reserving resources or
 // opening a checkout. localSourceBytes is only set for a pending CLI upload;
 // check marks a dry run, which opens and seals no credential.
 func (h *Handler) prepareJob(r *http.Request, acct state.Account, req *agentstore.SandboxJobInput, localSourceBytes int64,
 	check bool) (agentstore.SandboxAdmission, int, error) {
+	return h.prepareJobPlan(r, acct, req, localSourceBytes, check, false)
+}
+
+// Only preflight may defer the source check for a downstream artifact or
+// a saved definition rollback. Admission always checks the real source.
+func (h *Handler) prepareJobPlan(r *http.Request, acct state.Account, req *agentstore.SandboxJobInput, localSourceBytes int64, check, deferSource bool) (agentstore.SandboxAdmission, int, error) {
 	var admission agentstore.SandboxAdmission
+	if req.Concurrency != nil && req.Concurrency.Waits() && !h.JobQueue {
+		return admission, 0, api.ErrSandboxUnsupported("concurrency.policy", "sandbox job queueing is unavailable on this control plane")
+	}
+	if req.JUnitFile != "" && req.Definition == nil {
+		return admission, 0, api.ErrValidation("junit_file requires a saved job definition")
+	}
+	if (len(req.Cache) > 0 || req.OutputFile != "" || req.JUnitFile != "") && len(req.Secrets) > 0 {
+		return admission, 0, api.ErrValidation("job caches and structured outputs cannot be combined with job secrets")
+	}
+	if !h.JobSteps && (len(req.Steps) != 0 || len(req.Artifacts) != 0 || req.OnFailure != "" || req.Concurrency != nil || len(req.Cache) != 0 || req.OutputFile != "" || req.Definition != nil) {
+		return admission, 0, api.ErrSandboxUnsupported("steps", "extended sandbox job options are unavailable on this control plane")
+	}
 	if prob := h.JobSecrets.bind(r, acct.ID, req); prob != nil {
 		return admission, 0, prob
 	}
@@ -145,23 +182,28 @@ func (h *Handler) prepareJob(r *http.Request, acct state.Account, req *agentstor
 	if h.JobClient == nil {
 		return admission, 0, api.ErrCapacity("sandbox jobs cannot access the compute service")
 	}
-	if err := h.prepareJobSource(ctx, acct, req, localSourceBytes); err != nil {
-		return admission, 0, err
+	if !check || !deferSource {
+		if err := h.prepareJobSource(ctx, acct, req, localSourceBytes); err != nil {
+			return admission, 0, err
+		}
 	}
-	maxTimeout := api.SandboxExecTimeoutMaxSec[idx]
-	if req.TimeoutSeconds > maxTimeout {
-		return admission, 0, api.ErrAgentLimit(acct.Plan, "SandboxExecTimeoutMaxSec", maxTimeout, req.TimeoutSeconds)
+	if prob := jobTimeoutLimit(acct, req.CreateSandboxJobRequest); prob != nil {
+		return admission, 0, prob
 	}
-	if req.Artifact != "" && h.Files == nil {
+	archives := len(req.Artifacts)
+	if req.Artifact != "" || req.OnFailure != "" {
+		archives = max(archives, 1)
+	}
+	if archives > 0 && h.Files == nil {
 		return admission, 0, api.ErrCapacity("sandbox job archive storage is unavailable")
 	}
-	timeout := maxTimeout
+	timeout := api.SandboxExecTimeoutMaxSec[idx]
 	if req.TimeoutSeconds > 0 {
 		timeout = req.TimeoutSeconds
 	}
-	lifetime := timeout + 300
-	if req.Artifact != "" {
-		lifetime += api.SandboxPersistTimeoutSec
+	lifetime := timeout + 300 + archives*api.SandboxPersistTimeoutSec
+	for _, cache := range req.Cache {
+		lifetime += 2 * len(cache.Paths) * api.SandboxJobCacheOperationSec
 	}
 	lifetime = min(api.SandboxMaxLifetimeSec[idx], lifetime)
 	admission, prob := h.jobAdmission(ctx, acct, lifetime, req)
@@ -243,7 +285,7 @@ func (h *Handler) prepareJobSource(ctx context.Context, acct state.Account, req 
 func (h *Handler) jobAdmission(ctx context.Context, acct state.Account, lifetime int, req *agentstore.SandboxJobInput) (agentstore.SandboxAdmission, *api.Problem) {
 	body := createBody{CreateSandboxRequest: api.CreateSandboxRequest{
 		Kind: api.SandboxKindEphemeral, LifetimeS: lifetime, SnapshotID: req.SnapshotID, Template: req.Template, Network: req.Network,
-		Docker: req.Docker,
+		Docker: req.Docker, RAMMB: req.RAMMB,
 	}}
 	if req.Template == "" {
 		body.Preset = "codex"
@@ -274,7 +316,12 @@ func (h *Handler) ListJobs(w http.ResponseWriter, r *http.Request, acct state.Ac
 		return
 	}
 	q := r.URL.Query()
-	params := api.SandboxJobListParams{Repository: q.Get("repo"), State: q.Get("state"), Before: q.Get("before")}
+	revision, prob := definitionRevision(r)
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	params := api.SandboxJobListParams{Repository: q.Get("repo"), State: q.Get("state"), Before: q.Get("before"), Definition: q.Get("definition"), Revision: revision}
 	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 {
@@ -335,6 +382,9 @@ func (h *Handler) rerunJob(r *http.Request, acct state.Account, origin, key stri
 	// Keep the original request. Admission resolves its effective network
 	// again using the account policy in force for this new job.
 	input := original.Request
+	input.WorkflowStage = nil
+	input.PipelineDecision = nil
+	input.PipelineArtifactBytes = 0
 	// Manual reruns have their own lifetime, even after the workflow ends.
 	input.WorkflowRunID = ""
 	input.RerunOf = original.ID
@@ -382,11 +432,22 @@ func (h *Handler) JobLogs(w http.ResponseWriter, r *http.Request, acct state.Acc
 	if !h.jobStoreAvailable(w) {
 		return
 	}
-	stdout, err1 := sandboxJobLogOffset(r.URL.Query().Get("stdout_offset"))
-	stderr, err2 := sandboxJobLogOffset(r.URL.Query().Get("stderr_offset"))
+	query := r.URL.Query()
+	stdout, err1 := sandboxJobLogOffset(query.Get("stdout_offset"))
+	stderr, err2 := sandboxJobLogOffset(query.Get("stderr_offset"))
 	if err1 != nil || err2 != nil {
 		api.WriteProblem(w, api.ErrValidation("log offsets must be nonnegative byte positions"))
 		return
+	}
+	name := query.Get("step")
+	var attempt int
+	if query.Has("attempt") {
+		n, err := strconv.ParseUint(query.Get("attempt"), 10, 8)
+		if err != nil || n < 1 || n > api.SandboxJobStepRetriesMax+1 || len(query["attempt"]) != 1 || len(query["step"]) != 1 || !api.ValidSandboxJobFieldName(name) {
+			api.WriteProblem(w, api.ErrValidation("attempt requires one step name and a valid one-based attempt number"))
+			return
+		}
+		attempt = int(n)
 	}
 	job, err := h.Jobs.SandboxJob(r.Context(), acct.ID, r.PathValue("id"))
 	if err != nil {
@@ -400,12 +461,20 @@ func (h *Handler) JobLogs(w http.ResponseWriter, r *http.Request, acct state.Acc
 		}
 	}
 	logs := job.Progress.Logs
+	done := job.View().Done()
+	if name != "" {
+		var ok bool
+		logs, done, ok = jobStepLogs(job, name, attempt)
+		if !ok {
+			api.WriteProblem(w, api.ErrValidation("the requested step or attempt is unavailable for this job"))
+			return
+		}
+	}
 	out, stdout := sandboxJobLogPage(logs.Stdout, stdout, api.SandboxMCPStreamMaxBytes)
 	errout, stderr := sandboxJobLogPage(logs.Stderr, stderr, api.SandboxMCPStreamMaxBytes-len(out))
-	view := job.View()
 	httpkit.WriteJSON(w, http.StatusOK, api.SandboxJobLogs{
-		Phase: view.Phase, Stdout: out, Stderr: errout, StdoutOffset: stdout, StderrOffset: stderr, Truncated: logs.Truncated,
-		Done: view.Done() && stdout >= int64(len(logs.Stdout)) && stderr >= int64(len(logs.Stderr)),
+		Phase: job.View().Phase, Stdout: out, Stderr: errout, StdoutOffset: stdout, StderrOffset: stderr, Truncated: logs.Truncated,
+		Done: done && stdout >= int64(len(logs.Stdout)) && stderr >= int64(len(logs.Stderr)),
 	})
 }
 
@@ -452,6 +521,8 @@ func (h *Handler) sandboxJobProblem(acct state.Account, err error) *api.Problem 
 		return api.ErrValidation("workflow_run_id must reference an active code workflow in this account")
 	case errors.Is(err, agentstore.ErrSandboxJobKeyReused):
 		return sandboxJobKeyReused()
+	case errors.Is(err, agentstore.ErrSandboxJobGroupBusy):
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxJobGroupBusy, "Sandbox job group busy", "Another job still owns this group. Retry with the same idempotency key after it closes.")
 	default:
 		return h.problem(acct, "sandbox.job", err)
 	}

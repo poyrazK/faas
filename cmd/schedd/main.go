@@ -2719,6 +2719,10 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 							log.Info("schedd: workflow integration steps enabled", "minter", map[bool]string{true: "secretd", false: "local"}[mintViaSecretd])
 						}
 					}
+					// Pipeline handoffs use the agents store. apid owns job admission.
+					if os.Getenv("FAAS_SANDBOX_JOB_PIPELINES") == "1" {
+						orchestrator.WithSandboxJobs(agentstore.New(pool))
+					}
 					// ADR-20261027090010 §9: automation agent steps admit agent runs
 					// and wait for them; agentd runs them.
 					if os.Getenv("FAAS_SCHEDD_AGENT_STEPS") == "1" {
