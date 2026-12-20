@@ -1,0 +1,35 @@
+-- filename: 20261219120000110_agent_handoff_cross_account.sql
+-- migration-compat: expand
+-- ADR-20261218143724 slice 3a: a cross-account handoff records the
+-- receiving account, the listing and allowance that admitted it, and holds
+-- that keep it from the receiver until a person approves. The check is
+-- NOT VALID here; 20261219120000200 validates it.
+-- +goose Up
+SET LOCAL lock_timeout = '5s';
+-- +goose StatementBegin
+ALTER TABLE agent_handoffs
+    ADD COLUMN IF NOT EXISTS recipient_account_id uuid,
+    ADD COLUMN IF NOT EXISTS listing_id uuid,
+    ADD COLUMN IF NOT EXISTS allowance_id uuid,
+    ADD COLUMN IF NOT EXISTS holds text[] NOT NULL DEFAULT '{}';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_cross_account_check') THEN
+    ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_cross_account_check
+        CHECK (holds <@ ARRAY['caller','receiver']::text[]
+               AND (recipient_account_id IS NULL) = (listing_id IS NULL) AND (listing_id IS NULL) = (allowance_id IS NULL)
+               AND (cardinality(holds) = 0 OR recipient_account_id IS NOT NULL)) NOT VALID;
+  END IF;
+END $$;
+-- +goose StatementEnd
+
+-- +goose Down
+SET LOCAL lock_timeout = '5s';
+-- +goose StatementBegin
+DELETE FROM agent_handoffs WHERE recipient_account_id IS NOT NULL;
+ALTER TABLE agent_handoffs
+    DROP CONSTRAINT IF EXISTS agent_handoffs_cross_account_check,
+    DROP COLUMN IF EXISTS recipient_account_id,
+    DROP COLUMN IF EXISTS listing_id,
+    DROP COLUMN IF EXISTS allowance_id,
+    DROP COLUMN IF EXISTS holds;
+-- +goose StatementEnd

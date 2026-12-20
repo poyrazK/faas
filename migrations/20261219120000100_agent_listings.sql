@@ -7,6 +7,8 @@
 -- handoff records the receiving account, the listing and allowance that
 -- admitted it, and holds that keep it from the receiver until a person
 -- approves: 'caller' (allowance approval) and 'receiver' (manual accept).
+-- The agent_handoffs columns are in 20261219120000110 and their indexes in
+-- 20261219120000200, so no transaction locks more than three tables.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
@@ -41,29 +43,11 @@ CREATE TABLE IF NOT EXISTS agent_allowances (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS agent_allowances_live_idx ON agent_allowances (org_id, listing_id) WHERE revoked_at IS NULL;
 
-ALTER TABLE agent_handoffs
-    ADD COLUMN IF NOT EXISTS recipient_account_id uuid,
-    ADD COLUMN IF NOT EXISTS listing_id uuid,
-    ADD COLUMN IF NOT EXISTS allowance_id uuid,
-    ADD COLUMN IF NOT EXISTS holds text[] NOT NULL DEFAULT '{}' CHECK (holds <@ ARRAY['caller','receiver']::text[]),
-    ADD CONSTRAINT agent_handoffs_cross_account_check
-        CHECK ((recipient_account_id IS NULL) = (listing_id IS NULL) AND (listing_id IS NULL) = (allowance_id IS NULL)
-               AND (cardinality(holds) = 0 OR recipient_account_id IS NOT NULL));
-CREATE INDEX IF NOT EXISTS agent_handoffs_recipient_account_idx ON agent_handoffs (recipient_account_id, created_at)
-    WHERE recipient_account_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS agent_handoffs_listing_open_idx ON agent_handoffs (listing_id, account_id)
-    WHERE listing_id IS NOT NULL AND finished_at IS NULL;
 -- +goose StatementEnd
 
 -- +goose Down
+SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
-DELETE FROM agent_handoffs WHERE recipient_account_id IS NOT NULL;
-ALTER TABLE agent_handoffs
-    DROP CONSTRAINT IF EXISTS agent_handoffs_cross_account_check,
-    DROP COLUMN IF EXISTS recipient_account_id,
-    DROP COLUMN IF EXISTS listing_id,
-    DROP COLUMN IF EXISTS allowance_id,
-    DROP COLUMN IF EXISTS holds;
 DROP TABLE IF EXISTS agent_allowances;
 DROP TABLE IF EXISTS agent_listings;
 -- +goose StatementEnd

@@ -12,10 +12,14 @@ ALTER TABLE agent_mission_threads
     ADD COLUMN IF NOT EXISTS member_ref uuid NOT NULL DEFAULT gen_random_uuid();
 ALTER TABLE agent_mission_events
     ADD COLUMN IF NOT EXISTS outside boolean NOT NULL DEFAULT false;
-ALTER TABLE agent_handoffs
-    ADD COLUMN IF NOT EXISTS share_topics text[] NOT NULL DEFAULT '{}',
-    ADD CONSTRAINT agent_handoffs_share_topics_check
-        CHECK (cardinality(share_topics) <= 8 AND (cardinality(share_topics) = 0 OR listing_id IS NOT NULL));
+ALTER TABLE agent_handoffs ADD COLUMN IF NOT EXISTS share_topics text[] NOT NULL DEFAULT '{}';
+-- NOT VALID here; 20261219150000200 validates it.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_share_topics_check') THEN
+    ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_share_topics_check
+        CHECK (cardinality(share_topics) <= 8 AND (cardinality(share_topics) = 0 OR listing_id IS NOT NULL)) NOT VALID;
+  END IF;
+END $$;
 -- +goose StatementEnd
 
 -- +goose Down
