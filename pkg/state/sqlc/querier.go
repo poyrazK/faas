@@ -1539,8 +1539,10 @@ type Querier interface {
 	// Every tenant's usage per app over the window, for the ranked list.
 	Customer360AccountUsage(ctx context.Context, db DBTX, arg Customer360AccountUsageParams) ([]Customer360AccountUsageRow, error)
 	// The tenant's platform_tenant.* and product.customer.* audit records in a
-	// window, newest first (slice 1c). Only the kind, time and the IDs and plan
-	// or status the record names are read, never its actor.
+	// window, newest first (slice 1c). apid writes them to events with the
+	// account as subject; audit_log only receives operator actions. The kind
+	// ranges use events_subject_kind_c_at_id_idx. Only the kind, time and the
+	// IDs and plan or status the record names are read, never its actor.
 	Customer360ActivityEvents(ctx context.Context, db DBTX, arg Customer360ActivityEventsParams) ([]Customer360ActivityEventsRow, error)
 	// Customer 360 reads (ADR-20261209093623). Read-only; every query is
 	// scoped to one account and a bounded time window.

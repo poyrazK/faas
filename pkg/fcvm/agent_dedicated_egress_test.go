@@ -78,6 +78,15 @@ func TestDedicatedEgressIsInstalledBeforeRegistration(t *testing.T) {
 	if p := netns.ActiveHostPolicyForRender(); len(p.AgentGatewayDedicated) != 1 || p.AgentGatewayDedicated[0] != testDedicated {
 		t.Fatalf("host policy dedicated = %v", p.AgentGatewayDedicated)
 	}
+	// A dedicated session is never adopted across a vmmd restart: the
+	// successor clears what this vmmd installed for it.
+	inst := &Instance{Lease: lease, agentEgressIP: netip.MustParseAddr("10.78.8.2")}
+	m.mu.Lock()
+	adoptable := m.agentEgressAdoptableLocked(inst)
+	m.mu.Unlock()
+	if adoptable {
+		t.Fatal("a session with a dedicated address is adoptable")
+	}
 	if m.tenantIPv6For(t.Context(), req) {
 		t.Fatal("a dedicated session got IPv6")
 	}

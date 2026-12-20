@@ -631,9 +631,10 @@ var cliCommands = []cliCommand{
 		Examples:    []string{"gregale promote", "gregale promote https://github.com/acme/api", "gregale --json promote"},
 	},
 	{
-		Name: "resume", DocSlug: "deploy", Short: "Recover a GitHub preview, production stage or public activation",
+		Name: "resume", DocSlug: "deploy", Short: "List unfinished deploy work, or recover a GitHub preview, production stage or public activation",
 		Positionals: []string{"[GITHUB_URL]"},
-		Examples:    []string{"gregale resume", "gregale resume https://github.com/acme/api", "gregale --json resume https://github.com/acme/api/pull/42"},
+		HelpNotes:   []string{"Without a URL, lists every deploy left in progress (first Git previews, releases still building, staged or rolling out, and first deploys reviewed on this machine) with the command that continues each. In a terminal, pick one to continue; promotions are printed, never run."},
+		Examples:    []string{"gregale resume", "gregale --json resume", "gregale resume https://github.com/acme/api", "gregale --json resume https://github.com/acme/api/pull/42"},
 	},
 	{
 		Name: "start", DocSlug: "deploy", Short: "Deploy a directory or review a private GitHub preview",
@@ -2634,6 +2635,17 @@ var cliCommands = []cliCommand{
 			{Name: "timeout", Value: "DURATION", Short: "maximum watch duration (default 10m)"},
 		},
 		Examples: []string{"gregale release open https://github.com/owner/repo/pull/42", "gregale release open RELEASE_URL --rebuild REBUILD_ID --watch"},
+	},
+	{
+		Name:        "release-stop",
+		Short:       "Stop serving a standalone app's non-production scope",
+		Positionals: []string{"<app>"},
+		Flags: []cliFlag{
+			{Name: "env", Value: "SCOPE", Req: true, Short: "the scope to stop (staging, qa, ...)"},
+			{Name: "scope", Value: "SCOPE", Short: "alias for --env"},
+			{Name: "yes", Bool: true, Short: "confirm the stop"},
+		},
+		Examples: []string{"gregale release stop my-api --env staging"},
 	},
 	{
 		Name: "release-rebuild", DocSlug: "release-rebuild",

@@ -2184,6 +2184,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/projects/{slug}":                                            "GetProject",
 	"PATCH /v1/projects/{slug}":                                          "UpdateProject",
 	"POST /v1/projects/{slug}/apps":                                      "AddAppToProject",
+	"POST /v1/apps/{slug}/environments/{environment}/stop":               "StopAppScope",
 	"GET /v1/projects/{slug}/rollbacks":                                  "ListProjectRollbacks",
 	"POST /v1/projects/{slug}/rollbacks":                                 "StartProjectRollback",
 	"GET /v1/projects/{slug}/rollbacks/preview":                          "PreviewProjectRollback",
@@ -2580,6 +2581,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
 	"POST /v1/preview/{slug}/configuration/retry":                                  "RetryPreviewConfiguration",
 	"GET /v1/first-git-previews":                                                   "ListFirstGitPreviews",
+	"GET /v1/unfinished":                                                           "ListUnfinished",
 	"POST /v1/first-git-previews/plan":                                             "PlanFirstGitPreview",
 	"POST /v1/first-git-previews/apply":                                            "ApplyFirstGitPreview",
 	"POST /v1/first-git-previews/status":                                           "GetFirstGitPreviewStatus",

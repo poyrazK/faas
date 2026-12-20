@@ -485,6 +485,11 @@ type Instance struct {
 	// agentEgressIP is the VM's address in this node's agent tunnel slice
 	// (ADR-20261117185346 §2); invalid for a VM on the tenant path.
 	agentEgressIP netip.Addr
+	// agentEgressSecretHeld is set before the gateway is given a credential
+	// broker for this VM, so its adoption record stops saying adoptable
+	// before the gateway holds a secret the journal must not
+	// (agentEgressAdoptableLocked). Guarded by Manager.mu.
+	agentEgressSecretHeld bool
 	// AgentRunRelay is the run principal of the VM's relay; host-only.
 	AgentRunRelay *AgentRunRelay `json:"-"`
 	// ExecutionID is the Runs execution principal (the one-shot instance ID).
