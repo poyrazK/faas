@@ -6115,7 +6115,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
-  coalesce(created_by_key_id::text, '')::text AS created_by_key_id,
+  coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -6186,6 +6186,7 @@ type GetSandboxSessionRow struct {
 	RequiresAppRead             bool
 	Credentials                 []byte
 	CreatedByKeyID              string
+	StaticEgress                string
 	StoredBytes                 int64
 }
 
@@ -6248,6 +6249,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.RequiresAppRead,
 		&i.Credentials,
 		&i.CreatedByKeyID,
+		&i.StaticEgress,
 		&i.StoredBytes,
 	)
 	return i, err
@@ -6289,6 +6291,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   (cap.uploaded_at IS NOT NULL)::boolean AS capture_uploaded,
   coalesce(cap.delta_depth, 0)::integer AS capture_delta_depth,
   coalesce(sb.egress_proxy_id::text, '')::text AS egress_proxy_id,
+  coalesce(sb.static_egress, '')::text AS static_egress,
   coalesce(ep.sealed_url, ''::bytea)::bytea AS egress_proxy_sealed,
   coalesce(sb.credentials_sealed, ''::bytea)::bytea AS credentials_sealed,
   coalesce(sb.credentials_set::text, '')::text AS credentials_set,
@@ -6365,6 +6368,7 @@ type GetSandboxSessionClaimRow struct {
 	CaptureUploaded             bool
 	CaptureDeltaDepth           int32
 	EgressProxyID               string
+	StaticEgress                string
 	EgressProxySealed           []byte
 	CredentialsSealed           []byte
 	CredentialsSet              string
@@ -6442,6 +6446,7 @@ func (q *Queries) GetSandboxSessionClaim(ctx context.Context, db DBTX, sessionID
 		&i.CaptureUploaded,
 		&i.CaptureDeltaDepth,
 		&i.EgressProxyID,
+		&i.StaticEgress,
 		&i.EgressProxySealed,
 		&i.CredentialsSealed,
 		&i.CredentialsSet,
@@ -8147,14 +8152,14 @@ func (q *Queries) InsertSandboxExtraction(ctx context.Context, db DBTX, arg Inse
 
 const insertSandboxFork = `-- name: InsertSandboxFork :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
-  src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
+  src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
@@ -8202,7 +8207,7 @@ func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSand
 
 const insertSandboxFromCheckpoint = `-- name: InsertSandboxFromCheckpoint :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
-  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,max_actions,
+  image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
@@ -8210,7 +8215,7 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, k.ram_mb, src.networ
   coalesce($2::integer, src.idle_timeout_sec),
   $3::timestamptz, $4::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, k.vcpu, k.volume_gb, $5::text::uuid, $6::text::uuid,
-  src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
+  src.egress_proxy_id, src.static_egress, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
@@ -8366,7 +8371,7 @@ func (q *Queries) InsertSandboxRequestRulesResync(ctx context.Context, db DBTX, 
 
 const insertSandboxSession = `-- name: InsertSandboxSession :one
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
-  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
+  image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,static_egress,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
@@ -8376,21 +8381,21 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
   $13::text::uuid,$14::boolean,$15::text,$16::text,
   $17::integer,$18::text[],$19::text[],
-  $20::smallint,$21::integer,$22::text,$23::text::uuid,
-  $24::integer,$25::text,$26::text,$27::double precision,
-  $28::double precision,$29::integer,$30::text,
-  $31::integer,$32::integer,$33::double precision,
-  $34::boolean,$35::text,$36::boolean,$37::text,$38::jsonb,
+  $20::smallint,$21::integer,$22::text,$23::text::uuid,$24::text,
+  $25::integer,$26::text,$27::text,$28::double precision,
+  $29::double precision,$30::integer,$31::text,
+  $32::integer,$33::integer,$34::double precision,
+  $35::boolean,$36::text,$37::boolean,$38::text,$39::jsonb,
   -- Create-time rules are revision 1, and the guest runs them from its
   -- first page (ADR-20261214102716 §3).
-  (CASE WHEN $38::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,
-  (CASE WHEN $38::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,$39::boolean,$40::boolean,
-  $41::text,$42::text,
-  $43::text,$44::integer,$45::text,
-  $46::text::uuid,$47::text,
-  $48::text,$49::integer,
-  $50::bytea,$51::text::uuid,$52::jsonb,
-  $53::text::uuid,$54::text::uuid)
+  (CASE WHEN $39::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,
+  (CASE WHEN $39::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,$40::boolean,$41::boolean,
+  $42::text,$43::text,
+  $44::text,$45::integer,$46::text,
+  $47::text::uuid,$48::text,
+  $49::text,$50::integer,
+  $51::bytea,$52::text::uuid,$53::jsonb,
+  $54::text::uuid,$55::text::uuid)
 RETURNING id::text AS id
 `
 
@@ -8418,6 +8423,7 @@ type InsertSandboxSessionParams struct {
 	VolumeGb                    pgtype.Int4
 	DesktopResolution           pgtype.Text
 	EgressProxyID               pgtype.Text
+	StaticEgress                pgtype.Text
 	MaxActions                  pgtype.Int4
 	Locale                      pgtype.Text
 	Timezone                    pgtype.Text
@@ -8476,6 +8482,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.VolumeGb,
 		arg.DesktopResolution,
 		arg.EgressProxyID,
+		arg.StaticEgress,
 		arg.MaxActions,
 		arg.Locale,
 		arg.Timezone,
@@ -10525,7 +10532,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
   coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
-  coalesce(created_by_key_id::text, '')::text AS created_by_key_id,
+  coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -10605,6 +10612,7 @@ type ListSandboxSessionsRow struct {
 	RequiresAppRead             bool
 	Credentials                 []byte
 	CreatedByKeyID              string
+	StaticEgress                string
 	StoredBytes                 int64
 }
 
@@ -10681,6 +10689,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.RequiresAppRead,
 			&i.Credentials,
 			&i.CreatedByKeyID,
+			&i.StaticEgress,
 			&i.StoredBytes,
 		); err != nil {
 			return nil, err

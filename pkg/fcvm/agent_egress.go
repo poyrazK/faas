@@ -49,6 +49,10 @@ type AgentEgressConfig struct {
 	// the node has tenant IPv6 and the agent table has an IPv6 default
 	// route.
 	IPv6 bool
+	// Dedicated is the node-placed gateway dedicated sandbox egress
+	// addresses are routed into (ADR-20261220090000 §5); nil refuses
+	// sessions with one.
+	Dedicated *AgentDedicatedEgress
 }
 
 // The agent rules sit ahead of the static-egress exception (100) and the
@@ -85,6 +89,13 @@ type agentEgressState struct {
 	ipv6Mu        sync.Mutex
 	ipv6Route     bool
 	ipv6RouteSeen time.Time
+	// dedicated maps a held agent address to its session's dedicated
+	// egress address (ADR-20261220090000 §5). Guarded by Manager.mu.
+	dedicated map[netip.Addr]netip.Addr
+	// dedicatedMu orders syncAgentDedicatedEgress; dedicatedInstalled are
+	// the addresses it last installed.
+	dedicatedMu        sync.Mutex
+	dedicatedInstalled map[netip.Addr]bool
 	// adopt bounds the restart's tunnel session adoptions together
 	// (adoptAgentEgress); guarded by Manager.mu.
 	adopt agentEgressAdoptPass
@@ -124,6 +135,11 @@ func (m *Manager) SetAgentEgress(cfg AgentEgressConfig) error {
 	case cfg.Proxy != nil && cfg.ProxyRenewEvery <= 0:
 		return errors.New("fcvm: agent egress proxy needs a renewal interval")
 	}
+	if cfg.Dedicated != nil {
+		if err := cfg.Dedicated.validate(); err != nil {
+			return err
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := &m.agentEgress
@@ -131,6 +147,8 @@ func (m *Manager) SetAgentEgress(cfg AgentEgressConfig) error {
 	s.addrs = map[netip.Addr]string{}
 	s.starting = map[string]netns.AgentEgressRule{}
 	s.registered = map[netip.Addr]agentEgressRegistration{}
+	s.dedicated = map[netip.Addr]netip.Addr{}
+	s.dedicatedInstalled = map[netip.Addr]bool{}
 	s.unregister = m.unregisterAgentEgress
 	return nil
 }
@@ -149,6 +167,14 @@ func agentEgressVM(req WakeRequest) bool {
 // prepareAgentEgressWake gives a booting agent VM its address and installs
 // its rules before the boot. The returned func undoes it when the wake fails.
 func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, lease Lease) (func(), error) {
+	if req.sandboxDedicatedEgress.IsValid() {
+		// A dedicated address leaves only through this node's own gateway,
+		// registered with its proxy (ADR-20261220090000 §5).
+		if !agentEgressVM(req) || !m.agentEgressOn() || m.agentEgress.cfg.Dedicated == nil || m.agentEgress.cfg.Proxy == nil ||
+			!req.sandboxDedicatedEgress.Is4() {
+			return nil, ErrDedicatedEgressUnavailable
+		}
+	}
 	if !agentEgressVM(req) || !m.agentEgressOn() {
 		if req.sandboxEgressProxy != "" || req.sandboxBroker != nil {
 			// Never leave from Gregale's addresses in its place, nor without
@@ -178,6 +204,9 @@ func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, l
 	addr, ok := m.agentEgress.allocateLocked(req.Instance)
 	if ok {
 		m.agentEgress.starting[req.Instance] = agentEgressRule(cfg, lease.HostIP, addr, req.AccountID, req.sandboxID)
+		if req.sandboxDedicatedEgress.IsValid() {
+			m.agentEgress.dedicated[addr] = req.sandboxDedicatedEgress
+		}
 	}
 	m.mu.Unlock()
 	if !ok {
@@ -190,9 +219,20 @@ func (m *Manager) prepareAgentEgressWake(ctx context.Context, req WakeRequest, l
 		m.mu.Unlock()
 		_ = m.renderHostSMTPAllowlistRules(context.WithoutCancel(ctx), false)
 	}
+	if req.sandboxDedicatedEgress.IsValid() {
+		// The gateway must hold the address before its proxy takes the
+		// registration that names it.
+		if err := m.syncAgentDedicatedEgress(ctx); err != nil {
+			undo()
+			return nil, err
+		}
+	}
 	if err := m.registerAgentEgress(ctx, addr, req.Instance, req.AccountID, req.sandboxID, req.sandboxEgressProxy,
-		req.sandboxBroker); err != nil {
+		req.sandboxBroker, req.sandboxDedicatedEgress); err != nil {
 		undo()
+		if req.sandboxDedicatedEgress.IsValid() {
+			return nil, fmt.Errorf("%w: %w", ErrDedicatedEgressUnavailable, err)
+		}
 		if req.sandboxBroker != nil {
 			// A gateway that cannot take the broker (one from before it, or
 			// a body over its cap) is the broker's refusal, not a lost
@@ -329,6 +369,7 @@ func (s *agentEgressState) releaseLocked(instance string) {
 			continue
 		}
 		delete(s.registered, addr)
+		delete(s.dedicated, addr)
 		if s.cfg == nil || s.cfg.Proxy == nil || s.unregister == nil {
 			delete(s.addrs, addr)
 			continue

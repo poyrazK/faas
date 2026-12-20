@@ -3464,6 +3464,7 @@ type Querier interface {
 	GetRuntimeUpgradeOperation(ctx context.Context, db DBTX, id pgtype.UUID) (RuntimeUpgradeOperation, error)
 	GetRuntimeUpgradeOperationForDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (RuntimeUpgradeOperation, error)
 	GetRuntimeUpgradeVerification(ctx context.Context, db DBTX, arg GetRuntimeUpgradeVerificationParams) (RuntimeUpgradeVerification, error)
+	GetSandboxDedicatedEgressBillingPeriod(ctx context.Context, db DBTX, arg GetSandboxDedicatedEgressBillingPeriodParams) (GetSandboxDedicatedEgressBillingPeriodRow, error)
 	GetSavedAccountCohort(ctx context.Context, db DBTX, arg GetSavedAccountCohortParams) (SavedAccountCohort, error)
 	GetSavedFunnelAlert(ctx context.Context, db DBTX, arg GetSavedFunnelAlertParams) ([]byte, error)
 	GetSavedInsight(ctx context.Context, db DBTX, arg GetSavedInsightParams) (SavedInsight, error)
@@ -4211,6 +4212,8 @@ type Querier interface {
 	InsertRuntimeUpgradePublicEdgeRoster(ctx context.Context, db DBTX, arg InsertRuntimeUpgradePublicEdgeRosterParams) (RuntimeUpgradePublicEdgeRoster, error)
 	// Private immutable reviewed participants and durable verification (ADR-694).
 	InsertRuntimeUpgradeVerification(ctx context.Context, db DBTX, arg InsertRuntimeUpgradeVerificationParams) (RuntimeUpgradeVerification, error)
+	// A month another apid replica already closed is kept as it is.
+	InsertSandboxDedicatedEgressBillingPeriod(ctx context.Context, db DBTX, arg InsertSandboxDedicatedEgressBillingPeriodParams) error
 	InsertSavedAccountCohortMembers(ctx context.Context, db DBTX, arg InsertSavedAccountCohortMembersParams) (int64, error)
 	InsertSavedFunnelAlert(ctx context.Context, db DBTX, arg InsertSavedFunnelAlertParams) error
 	InsertSavedRetentionAlert(ctx context.Context, db DBTX, arg InsertSavedRetentionAlertParams) error
@@ -5747,6 +5750,12 @@ type Querier interface {
 	ListRuntimeUpgradeGatewayDrainRepairApps(ctx context.Context, db DBTX, arg ListRuntimeUpgradeGatewayDrainRepairAppsParams) ([]string, error)
 	ListRuntimeUpgradeGatewayRepairApps(ctx context.Context, db DBTX, arg ListRuntimeUpgradeGatewayRepairAppsParams) ([]string, error)
 	ListSLOHourStarts(ctx context.Context, db DBTX, arg ListSLOHourStartsParams) ([]pgtype.Timestamptz, error)
+	// ADR-20261220090000 §6: the dedicated sandbox egress assignments that
+	// overlap [period_start, period_end).
+	ListSandboxDedicatedEgressAssignments(ctx context.Context, db DBTX, arg ListSandboxDedicatedEgressAssignmentsParams) ([]ListSandboxDedicatedEgressAssignmentsRow, error)
+	// ADR-20261220090000 §2: the published sandbox pool and the account's own
+	// sandbox addresses.
+	ListSandboxStaticEgressAddresses(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListSandboxStaticEgressAddressesRow, error)
 	ListSavedAccountCohorts(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]SavedAccountCohort, error)
 	ListSavedFunnelAlerts(ctx context.Context, db DBTX, arg ListSavedFunnelAlertsParams) ([]ListSavedFunnelAlertsRow, error)
 	ListSavedInsights(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]SavedInsight, error)
@@ -7378,6 +7387,7 @@ type Querier interface {
 	ObservedRouteLabels(ctx context.Context, db DBTX, arg ObservedRouteLabelsParams) ([]string, error)
 	// The oldest raw event before before, through the at index.
 	OldestAnalyticsEventBefore(ctx context.Context, db DBTX, before pgtype.Timestamptz) (pgtype.Timestamptz, error)
+	OldestSandboxDedicatedEgressAssignment(ctx context.Context, db DBTX) (pgtype.Timestamptz, error)
 	OpenAPISandboxPartnerRun(ctx context.Context, db DBTX, arg OpenAPISandboxPartnerRunParams) (int64, error)
 	OpenAppConfigGuardWindow(ctx context.Context, db DBTX, arg OpenAppConfigGuardWindowParams) (int64, error)
 	// Starts a rate interval unless one is open for the meter.

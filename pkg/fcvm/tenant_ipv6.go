@@ -53,6 +53,10 @@ func (m *Manager) tenantIPv6For(ctx context.Context, req WakeRequest) bool {
 		// A contained environment branch's inet chain drops IPv6 too.
 		return false
 	}
+	if req.sandboxDedicatedEgress.IsValid() {
+		// A dedicated address is IPv4 only (ADR-20261220090000 §5).
+		return false
+	}
 	switch req.sandboxNetwork {
 	case api.SandboxNetworkWeb, api.SandboxNetworkRegistries:
 		if m.agentEgressOn() {
@@ -297,8 +301,8 @@ func (m *Manager) revokeTenantIPv6(ctx context.Context, inst *Instance) {
 // policy tables' defaults (the agent egress gateway's table 51821 has one
 // out wg-agent) without naming their table, so the main table is asked for
 // by name. Off Linux there is no ip(8) route table, so it answers an error.
-func TenantIPv6Uplink() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func TenantIPv6Uplink(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "ip", "-6", "route", "show", "default", "table", "main").Output()
 	if err != nil {
