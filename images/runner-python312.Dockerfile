@@ -36,6 +36,14 @@ RUN --mount=type=secret,id=proxy_ca,target=/etc/ssl/certs/ca-certificates.crt mk
     for f in *; do case "$f" in opentelemetry*) ;; *) mv "$f" ../deps/ ;; esac; done && \
     chmod 0755 /opt/gregale/tracing/python/deps
 COPY --chmod=0644 guest/tracing/python/sitecustomize.py /opt/gregale/tracing/python/sitecustomize.py
+# python:3.12 ships timestamp-checked .pyc files (and none for some packages,
+# asyncio among them). The rootfs build changes source mtimes, so every one
+# was stale and the read-only base could not rewrite them: Python recompiled
+# the standard library on each start (prod 2026-12-20: 362 ms of imports per
+# code run against 56 ms on python313, whose .pyc files are hash-based).
+# unchecked-hash files stay valid whatever the mtimes become.
+RUN python -m compileall -q -j 0 --invalidation-mode unchecked-hash -x '/(test|tests|idle_test|lib2to3)/' \
+      /usr/local/lib/python3.12 /opt/gregale/profiling/python /opt/gregale/tracing/python
 WORKDIR /app
 
 # ADR-20261117070620: debug tools for `gregale app exec --debug`.

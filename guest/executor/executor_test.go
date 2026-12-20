@@ -57,6 +57,27 @@ func TestPythonExecutionSupportsAsyncMain(t *testing.T) {
 	}
 }
 
+// A synchronous Run without managed outbound integrations must not pay for
+// asyncio, inspect or urllib: importing them on every Run was most of the
+// billed start (prod 2026-12-20).
+func TestPythonExecutionLoadsHeavyModulesOnlyWhenNeeded(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 is not installed")
+	}
+	result, err := New().Handle(context.Background(), executionproto.Request{
+		Version: executionproto.Version, ExecutionID: "python-lazy-test", Runtime: api.ExecutionRuntimePython312,
+		Source: "import sys\ndef main(input, context):\n    return {'loaded': sorted(m for m in ('asyncio', 'inspect', 'urllib.request') if m in sys.modules), 'outbound': context['outbound']}\n",
+		Input:  json.RawMessage(`{}`), TimeoutMS: 3000, MaxOutput: 4096,
+		NetworkMode: api.ExecutionNetworkNone,
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	if result.Status != api.ExecutionStatusSucceeded || string(result.Result) != `{"loaded":[],"outbound":null}` {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
 func TestNodeExecutionStagesEphemeralBundle(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node is not installed")

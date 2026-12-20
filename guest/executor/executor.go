@@ -553,8 +553,13 @@ if (Buffer.byteLength(encoded, "utf8") > Number(maxBytes)) throw new Error("resu
 fs.writeFileSync(resultPath, encoded, { encoding: "utf8", mode: 0o600 });
 `
 
+// pythonWrapper imports asyncio, inspect and urllib only when a Run needs
+// them: on every Run they were most of the billed start (python312 362 ms at
+// one core and 1.3 s at 250 millicores, against 9 ms for a bare interpreter;
+// prod 2026-12-20). asyncio loads for an awaitable result, urllib for a Run
+// with managed outbound integrations.
 const pythonWrapper = `
-import asyncio, importlib.util, inspect, json, os, sys, urllib.error, urllib.parse, urllib.request
+import importlib.util, json, os, sys
 source_path, input_path, result_path, execution_id, runtime, max_bytes, output_dir, profile, packages, input_dir, environment_id = sys.argv[1:]
 if profile == "python-data-v1":
     import importlib.metadata
@@ -570,28 +575,35 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 handler = getattr(module, "main", None)
 if not callable(handler): raise RuntimeError("main must be callable")
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl): return None
-_opener = urllib.request.build_opener(_NoRedirect)
-def _outbound_request(integration_id, method="GET", path="/", body=None):
-    base = os.environ.get("GREGALE_OUTBOUND_URL")
-    if not base: raise RuntimeError("managed outbound integrations are unavailable")
-    url = base + "/i/" + urllib.parse.quote(str(integration_id), safe="") + path
-    data = None if body is None else json.dumps(body, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    headers = {} if data is None else {"Content-Type": "application/json"}
-    request = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try: response = _opener.open(request)
-    except urllib.error.HTTPError as error: response = error
-    with response:
-        safe_headers = {}
-        for name in ("Content-Type", "Cache-Control", "ETag", "Last-Modified", "Retry-After", "X-Request-Id"):
-            value = response.headers.get(name)
-            if value is not None: safe_headers[name.lower()] = value
-        return {"status": response.status, "headers": safe_headers, "body": response.read().decode("utf-8", errors="replace")}
-outbound = {"request": _outbound_request} if os.environ.get("GREGALE_OUTBOUND_URL") else None
+outbound = None
+if os.environ.get("GREGALE_OUTBOUND_URL"):
+    import urllib.error, urllib.parse, urllib.request
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl): return None
+    _opener = urllib.request.build_opener(_NoRedirect)
+    def _outbound_request(integration_id, method="GET", path="/", body=None):
+        base = os.environ.get("GREGALE_OUTBOUND_URL")
+        if not base: raise RuntimeError("managed outbound integrations are unavailable")
+        url = base + "/i/" + urllib.parse.quote(str(integration_id), safe="") + path
+        data = None if body is None else json.dumps(body, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        headers = {} if data is None else {"Content-Type": "application/json"}
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try: response = _opener.open(request)
+        except urllib.error.HTTPError as error: response = error
+        with response:
+            safe_headers = {}
+            for name in ("Content-Type", "Cache-Control", "ETag", "Last-Modified", "Retry-After", "X-Request-Id"):
+                value = response.headers.get(name)
+                if value is not None: safe_headers[name.lower()] = value
+            return {"status": response.status, "headers": safe_headers, "body": response.read().decode("utf-8", errors="replace")}
+    outbound = {"request": _outbound_request}
 with open(input_path, encoding="utf-8") as input_file:
     value = handler(json.load(input_file), {"execution_id": execution_id, "runtime": runtime, "profile": profile, "input_dir": input_dir, "output_dir": output_dir, "outbound": outbound})
-if inspect.isawaitable(value): value = asyncio.run(value)
+if type(value) not in (dict, list, str, int, float, bool, type(None)):
+    import inspect
+    if inspect.isawaitable(value):
+        import asyncio
+        value = asyncio.run(value)
 encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 encoded_bytes = encoded.encode("utf-8")
 if len(encoded_bytes) > int(max_bytes): raise RuntimeError("result exceeds output budget")
