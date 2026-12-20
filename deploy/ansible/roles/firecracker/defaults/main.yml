@@ -29,10 +29,10 @@ fc_release_sha256: "06094a1108ae9e82aa4c23a775aa92758f53f1175d422270d9d6162cb9ad
 # together.
 fc_source_repo: "https://github.com/firecracker-microvm/firecracker.git"
 fc_source_commit: "95f868c8e345b1cc8faccd1a3c910b4989dc3f58"
-fc_kernel_version: "6.18.54"
+fc_kernel_version: "6.18.69"
 fc_kernel_tar_url: "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-{{ fc_kernel_version }}.tar.xz"
-# SHA-256 of linux-6.18.54.tar.xz, matching kernel.org's v6.x/sha256sums.asc
-fc_kernel_tar_sha256: "9df30b02dd8102bbd0be52556288ef6889ddbe7f1ddb96fbf847d0becf3eacac"
+# SHA-256 of linux-6.18.69.tar.xz, matching kernel.org's v6.x/sha256sums.asc
+fc_kernel_tar_sha256: "c69bc4aeda5eb41d8b150b2a019b9fdddffb6286c772ff6631a88c1f42c93a04"
 # SHA-256 of the Firecracker guest-kernel configuration at the pinned tag.
 # The URL is fetched over TLS, but the content is also pinned so a changed
 # upstream tag or mirror cannot silently alter the built kernel.

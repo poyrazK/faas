@@ -285,8 +285,8 @@ jobs:
       # still builds, verifies and scans both before anything is promoted,
       # and release.yml waits for that publisher run.
       ARCHES: ${{ github.event_name == 'pull_request' && 'amd64' || 'amd64 arm64' }}
-      BUILDKIT_VERSION: "0.32.2"
-      BUILDKIT_REVISION: "991535e0973488b6a429096d21fa13f81f2d89d8"
+      BUILDKIT_VERSION: "0.35.2"
+      BUILDKIT_REVISION: "44bd8481ac316b532d5514834d7796cfcd1f4ec6"
       RAILPACK_VERSION: "0.46.1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -824,7 +824,9 @@ jobs:
         run: |
           pin_pattern='^(FROM |ARG NPM_(VERSION|SHA256)=)'
           lfs_pin_pattern='^ARG GIT_LFS_[A-Z0-9_]+='
-          agent_pins=$(grep -E "$pin_pattern" images/agent-base.Dockerfile)
+          # agent-base's runc-build stage compiles runc for its Docker engine;
+          # the templates install no Docker, so they match only the base image.
+          agent_pins=$(grep -E "$pin_pattern" images/agent-base.Dockerfile | grep -v ' AS runc-build$')
           agent_lfs_pins=$(grep -E "$lfs_pin_pattern" images/agent-base.Dockerfile)
           locked_dockerfiles=$(jq -er '.pinned[].dockerfile' images/Dockerfile.lock)
           for template in sandbox-dev sandbox-services; do
