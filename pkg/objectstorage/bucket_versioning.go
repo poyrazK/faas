@@ -15,6 +15,19 @@ type BucketVersioningProvider interface {
 	PutBucketVersioning(context.Context, string, string) error
 }
 
+// PermanentVersioningProvider is a provider whose buckets' versioning is
+// never suspended: an always-versioned backend (ADR-20261220081023).
+type PermanentVersioningProvider interface {
+	VersioningPermanent() bool
+}
+
+// VersioningPermanent reports whether p's buckets may never have their
+// versioning suspended.
+func VersioningPermanent(p any) bool {
+	v, ok := p.(PermanentVersioningProvider)
+	return ok && v.VersioningPermanent()
+}
+
 // BucketVersioningService records intent and observes each single-attempt
 // request. Its worker never switches targets while a preceding cutover is busy.
 type BucketVersioningService struct {
@@ -57,6 +70,11 @@ func (s BucketVersioningService) Read(ctx context.Context, b state.ObjectBucket)
 func (s BucketVersioningService) Request(ctx context.Context, b state.ObjectBucket, status string) (state.ObjectBucketVersioning, error) {
 	if !state.ValidObjectBucketVersioningStatus(status) {
 		return state.ObjectBucketVersioning{}, ErrInvalid
+	}
+	// Checked before any intent is recorded, so every caller (the control
+	// API and the S3 gateway) refuses it and no worker ever retries it.
+	if status != "Enabled" && VersioningPermanent(s.Provider) {
+		return state.ObjectBucketVersioning{}, ErrVersioningPermanent
 	}
 	_, v, err := s.Read(ctx, b)
 	if err != nil {
