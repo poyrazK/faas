@@ -104,7 +104,7 @@ These terms replace `ram_mb + 8` for a session, behind schedd `FAAS_SCHEDD_SANDB
 
 | Session state | Charge |
 |---|---|
-| sampled (running, frozen or compressed) | max(anon + shmem + file_mapped + zswap pool bytes of its VM cgroup, `SandboxChargeFloorMB`) + 8 MB. file_mapped is the guest memory a VM restored from a snapshot has read but not written: the restore maps the snapshot file privately. |
+| sampled (running, frozen or compressed) | max(anon + shmem + file_mapped + zswap pool bytes of its VM cgroup, `SandboxChargeFloorMB`) + 8 MB; amendment 4 also counts unmapped swap cache. file_mapped is the guest memory a VM restored from a snapshot has read but not written: the restore maps the snapshot file privately. |
 | admitted, no sample yet | `SandboxStartChargeMB` + 8 MB |
 
 The charge is capped at `ram_mb` + 8 MB.
@@ -339,3 +339,17 @@ Reclaiming anon pages only (`swappiness=200`), to keep the drive's host page cac
 - A lower squeeze target (host-backed pages instead of `MemAvailable`): the squeeze is 0.3–0.6 s of the 2.7–3.4 s; the compression is the rest.
 - Anon-only reclaim: measured above, no gain.
 - Compressing in the background right after every freeze: the same CPU, spent on a node with nothing to gain from it.
+
+## Amendment 4 (2026-12-20): the charge counts swap cache the compressed pool refused
+
+**Context.** The tenant slice's swap is memory only (`memory.zswap.writeback=0`). A page zswap cannot shrink (a downloaded archive, an image, random bytes in the guest's page cache) is refused by the pool, and with no device to write it to it stays in memory as swap cache: unmapped, so `memory.stat`'s `anon` does not count it, and not in `zswap` either. §4's charge, anon + shmem + file_mapped + zswap, therefore read a frozen session as lighter than it was, and measured admission (ADR-909) admitted against the lower figure.
+
+Measured on the test host (`TestMetalSandboxFreezeReclaimBench`, `FAAS_TEST_SANDBOX_BENCH_WORK=light`: a 1 GB session that cached a 100 MB file of random bytes, frozen with squeeze and reclaim): §4's sum 20 MB; `memory.current` 129 MB, of which `inactive_anon` and `swapcached` 100 MB; nothing written to a swap device. On production (bhs-3, the same day) a session read 35 MB by §4's sum and held 56 MB, and a test session that cached the same file froze to about 150 MB in vmmd's own log.
+
+The squeeze does not remove such pages when the guest has free memory to spare: the balloon's target is `MemAvailable` less the headroom, and a guest whose free memory alone covers it is never pressed to drop its page cache.
+
+**Decision.** A VM's anonymous and shmem pages are the larger of `anon + shmem` and `active_anon + inactive_anon`; the charge is that plus `file_mapped` plus the zswap pool (`leakcheck.StatCharge`, used for each VM's charge and for amendment 3's watermark). The anon LRU lists hold every anonymous, shmem and swap cache page once, mapped or not; the larger of the two is taken because pages a reclaim pass has isolated are briefly on neither list. A running VM reads as before.
+
+**What it costs.** Frozen sessions that hold incompressible data are charged what they hold, so a node admits fewer of them than it did on paper. No plan limit, bill or metric name changes.
+
+**Not decided here.** Dropping the guest's clean page cache before the squeeze removes those pages instead of counting them: the same session froze to 25 MB (`memory.current`) in place of 129 MB, its freeze took 0.9 s in place of 2.5 s, and its re-read of the file after the thaw took about 540 ms in place of 11–14 ms (same host, `FAAS_TEST_SANDBOX_BENCH_DROP_CACHES=1`). That trades the first reads after a thaw for memory, and is the owner's call.

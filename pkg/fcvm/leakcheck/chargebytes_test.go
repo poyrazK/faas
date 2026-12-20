@@ -28,6 +28,11 @@ func TestChargeBytesAt(t *testing.T) {
 	// A compressed one: its pool counts, the uncompressed size does not.
 	write("sandbox-compressed", "anon 0\nfile 0\nshmem 0\nzswap 54525952\nzswapped 160432128\n")
 	// A restored one: guest pages it only read are mapped file pages.
+	// Frozen with 100 MB the compressed pool refused: unmapped swap cache,
+	// on the anon LRU and in no mapped counter.
+	write("sandbox-incompressible", "anon 0\nfile 0\nshmem 0\nzswap 20971520\nzswapped 83886080\nactive_anon 0\ninactive_anon 104857600\nswapcached 104857600\n")
+	// Running: the LRU lists and the mapped counters agree, counted once.
+	write("sandbox-running", "anon 52428800\nshmem 1048576\nactive_anon 41943040\ninactive_anon 11534336\nzswap 0\n")
 	write("sandbox-restored", "anon 52428800\nfile 734003200\nfile_mapped 629145600\nshmem 0\nzswap 0\n")
 	write("sandbox-no-stat", "")
 	write("sandbox-malformed", "anon lots\n")
@@ -39,6 +44,12 @@ func TestChargeBytesAt(t *testing.T) {
 	}
 	if want := int64(54525952); got["sandbox-compressed"] != want {
 		t.Errorf("compressed = %d, want %d (the zswap pool)", got["sandbox-compressed"], want)
+	}
+	if want := int64(104857600 + 20971520); got["sandbox-incompressible"] != want {
+		t.Errorf("incompressible = %d, want %d (swap cache on the anon LRU + the zswap pool)", got["sandbox-incompressible"], want)
+	}
+	if want := int64(52428800 + 1048576); got["sandbox-running"] != want {
+		t.Errorf("running = %d, want %d (anon + shmem once, not also the LRU lists)", got["sandbox-running"], want)
 	}
 	if want := int64(52428800 + 629145600); got["sandbox-restored"] != want {
 		t.Errorf("restored = %d, want %d (anon + file_mapped, no unmapped file)", got["sandbox-restored"], want)

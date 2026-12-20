@@ -9,8 +9,9 @@ import (
 	"strings"
 )
 
-// ChargeBytes is each running VM's guest memory, anon + shmem + file_mapped
-// + zswap pool bytes from its cgroup's memory.stat (ADR-20261205174347 §4),
+// ChargeBytes is each running VM's guest memory, its anonymous and shmem
+// pages (see readChargeBytes) + file_mapped + zswap pool bytes from its
+// cgroup's memory.stat (ADR-20261205174347 §4 and amendment 4),
 // keyed like ResidentBytes. It leaves out the host page cache of the VM's
 // drives that memory.current counts, which is reclaimable and unmapped
 // (Firecracker reads drives with pread), and keeps the compressed pool of a
@@ -38,15 +39,31 @@ func chargeBytesAt(root string) map[string]int64 {
 	return out
 }
 
-// readChargeBytes sums memory.stat's anon, shmem, file_mapped and zswap. ok
-// is false when the file cannot be read or has no anon line.
+// StatCharge is the charge a cgroup's memory.stat at path shows, as
+// readChargeBytes sums it.
+func StatCharge(path string) (int64, bool) {
+	return readChargeBytes(path)
+}
+
+// readChargeBytes sums memory.stat's anonymous and shmem pages, file_mapped
+// and zswap. ok is false when the file cannot be read or has no anon line.
+//
+// Anonymous and shmem pages are the larger of anon + shmem and active_anon +
+// inactive_anon. The first counts mapped pages only. A frozen guest's pages
+// that the compressed pool refused (incompressible data: a downloaded
+// archive in the guest's page cache) stay in memory as unmapped swap cache,
+// because the tenant slice has no swap device to write them to
+// (memory.zswap.writeback=0); only the anon LRU lists count those. A session
+// frozen with a 100 MB file of random bytes cached read 20 MB by anon +
+// shmem + zswap and held 129 MB (EC2 box, 2026-12-20; ADR-20261205174347
+// amendment 4).
 func readChargeBytes(path string) (int64, bool) {
 	f, err := os.Open(path)
 	if err != nil {
 		return 0, false
 	}
 	defer func() { _ = f.Close() }()
-	var sum int64
+	var mapped, lru, rest int64
 	sawAnon := false
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
@@ -54,20 +71,28 @@ func readChargeBytes(path string) (int64, bool) {
 		if !ok {
 			continue
 		}
+		var into *int64
 		switch key {
-		case "anon", "shmem", "file_mapped", "zswap":
-			n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-			if err != nil {
-				return 0, false
-			}
-			sum += n
-			sawAnon = sawAnon || key == "anon"
+		case "anon", "shmem":
+			into = &mapped
+		case "active_anon", "inactive_anon":
+			into = &lru
+		case "file_mapped", "zswap":
+			into = &rest
+		default:
+			continue
 		}
+		n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		*into += n
+		sawAnon = sawAnon || key == "anon"
 	}
 	if sc.Err() != nil || !sawAnon {
 		return 0, false
 	}
-	return sum, true
+	return max(mapped, lru) + rest, true
 }
 
 // TenantMemory is ResidentBytes and ChargeBytes from one listing of the

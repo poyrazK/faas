@@ -12,11 +12,7 @@ package vmmdgrpc
 // Sessions frozen below the watermark are compressed, without a squeeze (a
 // paused guest cannot inflate its balloon), once the node rises above it.
 
-import (
-	"os"
-	"strconv"
-	"strings"
-)
+import "github.com/onebox-faas/faas/pkg/fcvm/leakcheck"
 
 // tenantMemoryStatPath is faas-tenant.slice's memory.stat; a variable so
 // tests can point it at a fixture.
@@ -33,33 +29,11 @@ func (s *Server) WithSandboxReclaimWatermark(percent, admissionCeilingMB int) *S
 }
 
 // tenantChargedBytes is the memory the tenant slice holds that admission
-// charges for (ADR-20261205174347 §4): anonymous, shmem and mapped file
-// pages plus the compressed pool. Host page cache is left out, as it is
+// charges for (ADR-20261205174347 §4, amendment 4): anonymous, shmem and
+// mapped file pages plus the compressed pool. Host page cache is left out, as it is
 // from a session's charge.
 func tenantChargedBytes() (int64, bool) {
-	raw, err := os.ReadFile(tenantMemoryStatPath)
-	if err != nil {
-		return 0, false
-	}
-	var total int64
-	seen := 0
-	for _, line := range strings.Split(string(raw), "\n") {
-		key, value, ok := strings.Cut(line, " ")
-		if !ok {
-			continue
-		}
-		switch key {
-		case "anon", "shmem", "file_mapped", "zswap":
-			n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-			if err != nil {
-				return 0, false
-			}
-			total += n
-			seen++
-		}
-	}
-	// zswap is absent on a kernel built without it.
-	return total, seen >= 3
+	return leakcheck.StatCharge(tenantMemoryStatPath)
 }
 
 // sandboxReclaimNow reports whether a sandbox session's freeze should

@@ -306,7 +306,7 @@ func sandboxChargeMB(t *testing.T, scope string) int64 {
 	if err != nil {
 		t.Fatalf("read memory.stat: %v", err)
 	}
-	return (stat["anon"] + stat["shmem"] + stat["file_mapped"] + stat["zswap"]) >> 20
+	return (max(stat["anon"]+stat["shmem"], stat["active_anon"]+stat["inactive_anon"]) + stat["file_mapped"] + stat["zswap"]) >> 20
 }
 
 func cgroupCPUms(t *testing.T, scope string) int64 {
