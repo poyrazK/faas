@@ -3904,6 +3904,14 @@ HTTP 409 Conflict · Replay repair unavailable
 
 HTTP 409 Conflict · Production replay unavailable
 
+### `project_app_adoption_required`
+
+HTTP 409 Conflict · Service names are held by standalone apps
+
+### `project_app_adoption_unsupported`
+
+HTTP 409 Conflict · Apps cannot be adopted in this deploy
+
 ### `project_app_already_in_project`
 
 HTTP 409 Conflict · App is already in a project
