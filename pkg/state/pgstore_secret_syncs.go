@@ -211,7 +211,8 @@ func (s *PgStore) publishSecretSyncEvent(ctx context.Context, tx pgx.Tx, prev sq
 	sync := SecretSync{ID: run.SyncID, SourceRef: prev.SourceRef, TargetKind: prev.TargetKind, AppID: prev.AppID, Scope: prev.Scope}
 	var environment pgtype.UUID
 	producer := ""
-	if sync.TargetKind == SecretSyncTargetApp {
+	switch sync.TargetKind {
+	case SecretSyncTargetApp:
 		producer = eventcontract.AppProducer(sync.AppID)
 		if !IsProductionScope(sync.Scope) {
 			if prev.EnvironmentID == "" {
@@ -219,8 +220,13 @@ func (s *PgStore) publishSecretSyncEvent(ctx context.Context, tx pgx.Tx, prev sq
 			}
 			environment = mustPgUUID(prev.EnvironmentID)
 		}
+	case SecretSyncTargetProjectEnvironment:
+		// A non-production environment's events stay on its own bus.
+		if !IsProductionScope(prev.ProjectEnvironmentSlug) && prev.ProjectEnvironmentID != "" {
+			environment = mustPgUUID(prev.ProjectEnvironmentID)
+		}
 	}
-	data, err := json.Marshal(secretSyncEventData(sync, run))
+	data, err := json.Marshal(secretSyncEventData(sync, prev.ProjectEnvironmentSlug, run))
 	if err != nil {
 		return fmt.Errorf("encode secret sync event: %w", err)
 	}

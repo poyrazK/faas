@@ -67,6 +67,19 @@ func (s Service) Create(w http.ResponseWriter, r *http.Request, acct state.Accou
 // newSync resolves the target and builds the unsaved sync. A nil sync with
 // a nil problem means the problem was already written.
 func (s Service) newSync(w http.ResponseWriter, r *http.Request, acct state.Account, req api.CreateSecretSyncRequest, provider string) (*state.SecretSync, *api.Problem) {
+	only := req.Only
+	if only == nil {
+		only = []string{}
+	}
+	if req.Target.Kind != api.SecretSyncTargetApp {
+		sync, ok := s.Host.ResolveShared(w, r, acct, req.Target)
+		if !ok {
+			return nil, nil
+		}
+		sync.Provider, sync.SourceRef, sync.KeyPrefix, sync.OnlyKeys = provider, req.Source, req.Prefix, only
+		sync.RestartOnChange, sync.IntervalSeconds, sync.CreatedBy = req.RestartOnChange, api.SecretSyncIntervalDefaultSeconds, acct.ID
+		return &sync, nil
+	}
 	app, ok := s.Host.LoadApp(w, r, acct, req.Target.App)
 	if !ok {
 		return nil, nil
@@ -77,10 +90,6 @@ func (s Service) newSync(w http.ResponseWriter, r *http.Request, acct state.Acco
 	}
 	if prob != nil {
 		return nil, prob
-	}
-	only := req.Only
-	if only == nil {
-		only = []string{}
 	}
 	return &state.SecretSync{AccountID: app.AccountID, Provider: provider, SourceRef: req.Source,
 		TargetKind: state.SecretSyncTargetApp, AppID: app.ID, Scope: scope, KeyPrefix: req.Prefix, OnlyKeys: only,
@@ -278,7 +287,9 @@ func (s Service) view(r *http.Request, sync state.SecretSync) api.SecretSync {
 		LastRunAt: timePtr(sync.LastRunAt), LastSuccessAt: timePtr(sync.LastSuccessAt), FailingSince: timePtr(sync.FailingSince),
 		NextRunAt: sync.NextRunAt, CreatedAt: sync.CreatedAt, Keys: []string{},
 		Target: api.SecretSyncTarget{Kind: sync.TargetKind, Scope: sync.Scope}}
-	if app, err := s.Host.Store().AppByID(r.Context(), sync.AppID); err == nil {
+	if sync.TargetKind != state.SecretSyncTargetApp {
+		v.Target = s.Host.SharedLabel(r.Context(), sync)
+	} else if app, err := s.Host.Store().AppByID(r.Context(), sync.AppID); err == nil {
 		v.Target.App = app.Slug
 	}
 	if keys, err := s.Host.Store().ListSecretSyncKeys(r.Context(), sync.ID); err == nil {

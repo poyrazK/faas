@@ -82,11 +82,44 @@ func ErrPlanLimitSecretSyncs(l Limits, observed int) *Problem {
 		WithDocs(docsBase + "/secrets#sync-from-a-provider")
 }
 
-// SecretSyncTarget names where a sync writes. Slice 2 supports kind "app".
+// Secret sync target kinds.
+const (
+	SecretSyncTargetApp                = "app"
+	SecretSyncTargetProjectEnvironment = "project_environment"
+	SecretSyncTargetSecretGroup        = "secret_group"
+)
+
+// SecretSyncTarget names where a sync writes: an app scope (app, scope), a
+// project environment (project, environment) or a secret group (group).
 type SecretSyncTarget struct {
-	Kind  string `json:"kind"`
-	App   string `json:"app,omitempty"`
-	Scope string `json:"scope,omitempty"`
+	Kind        string `json:"kind"`
+	App         string `json:"app,omitempty"`
+	Scope       string `json:"scope,omitempty"`
+	Project     string `json:"project,omitempty"`
+	Environment string `json:"environment,omitempty"`
+	Group       string `json:"group,omitempty"`
+}
+
+// Validate checks that the target names exactly the fields its kind uses.
+func (t SecretSyncTarget) Validate() *Problem {
+	switch t.Kind {
+	case SecretSyncTargetApp:
+		if t.App != "" && t.Project == "" && t.Environment == "" && t.Group == "" {
+			return nil
+		}
+		return ErrValidation("an app target names target.app (and optionally target.scope) only")
+	case SecretSyncTargetProjectEnvironment:
+		if t.Project != "" && t.Environment != "" && t.App == "" && t.Scope == "" && t.Group == "" {
+			return nil
+		}
+		return ErrValidation("a project_environment target names target.project and target.environment only")
+	case SecretSyncTargetSecretGroup:
+		if t.Group != "" && t.App == "" && t.Scope == "" && t.Project == "" && t.Environment == "" {
+			return nil
+		}
+		return ErrValidation("a secret_group target names target.group only")
+	}
+	return ErrValidation("target.kind must be app, project_environment or secret_group")
 }
 
 // CreateSecretSyncRequest creates a sync. Token is the provider token; it
@@ -124,8 +157,11 @@ func (r *CreateSecretSyncRequest) Validate() *Problem {
 	if _, prob := ParseSecretSyncSource(r.Source); prob != nil {
 		return prob
 	}
-	if r.Target.Kind != "app" || r.Target.App == "" {
-		return ErrValidation("target must be an app (target.kind \"app\" with target.app); project environments and secret groups come later")
+	if prob := r.Target.Validate(); prob != nil {
+		return prob
+	}
+	if r.RestartOnChange && r.Target.Kind == SecretSyncTargetProjectEnvironment {
+		return ErrValidation("restart_on_change is not offered for project environments; their services read new values at their next deploy or restart")
 	}
 	if strings.TrimSpace(r.Token) == "" || len(r.Token) > SecretSyncTokenMaxBytes {
 		return NewProblem(http.StatusBadRequest, CodeSecretSyncTokenRefused, "Provider token required",

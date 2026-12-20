@@ -33,6 +33,10 @@ type fakeHost struct {
 	restarts int
 	audits   []string
 	fetches  int
+	// shared is a secret group target's keys; sharedMax its key limit.
+	shared         map[string]string
+	sharedMax      int
+	sharedRestarts int
 }
 
 func (h *fakeHost) Store() secretsync.Store { return h.mem }
@@ -102,6 +106,38 @@ func (h *fakeHost) RestartApp(context.Context, state.Account, state.App, string)
 	return nil
 }
 func (h *fakeHost) Interval() time.Duration { return 5 * time.Minute }
+func (h *fakeHost) ResolveShared(w http.ResponseWriter, _ *http.Request, acct state.Account, target api.SecretSyncTarget) (state.SecretSync, bool) {
+	if target.Kind != api.SecretSyncTargetSecretGroup || target.Group != "payments" {
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Secret group not found", "no such group"))
+		return state.SecretSync{}, false
+	}
+	return state.SecretSync{AccountID: acct.ID, TargetKind: state.SecretSyncTargetSecretGroup, SecretGroupID: fakeGroupID}, true
+}
+func (h *fakeHost) SharedSecrets(context.Context, state.Account, state.SecretSync) (secretsync.SharedSecrets, error) {
+	out := secretsync.SharedSecrets{Max: h.sharedMax, Label: "group payments"}
+	for _, k := range slices.Sorted(maps.Keys(h.shared)) {
+		out.Secrets = append(out.Secrets, secretsync.AppSecret{Key: k, Fingerprint: "fp:" + h.shared[k]})
+	}
+	return out, nil
+}
+func (h *fakeHost) ApplyShared(_ context.Context, c secretsync.SharedChange) error {
+	for _, p := range c.Writes {
+		h.shared[p.Key] = p.Value
+	}
+	for _, k := range c.Removes {
+		delete(h.shared, k)
+	}
+	return nil
+}
+func (h *fakeHost) RestartShared(context.Context, state.Account, state.SecretSync) error {
+	h.sharedRestarts++
+	return nil
+}
+func (h *fakeHost) SharedLabel(context.Context, state.SecretSync) api.SecretSyncTarget {
+	return api.SecretSyncTarget{Kind: api.SecretSyncTargetSecretGroup, Group: "payments"}
+}
+
+const fakeGroupID = "00000000-0000-4000-8000-00000000a001"
 
 func cut(s string) (string, string, bool) {
 	for i := range s {
@@ -384,5 +420,42 @@ func TestRunnerRestoresAnOwnedKeyChangedInTheTarget(t *testing.T) {
 	}
 	if got := f.get(t, sync.ID); !reflect.DeepEqual(got.LastChangedKeys, []string{"A", "B"}) {
 		t.Fatalf("changed keys = %v", got.LastChangedKeys)
+	}
+}
+
+// TestRunnerSyncsASecretGroup: a group target is written, limited and
+// restarted through the shared Host calls, never the app ones; keys it did
+// not create stay.
+func TestRunnerSyncsASecretGroup(t *testing.T) {
+	f := newFixture(t, api.PlanPro)
+	f.host.shared, f.host.sharedMax = map[string]string{"HAND": "mine"}, 4
+	sync, err := f.host.mem.CreateSecretSync(t.Context(), state.SecretSync{AccountID: f.account.ID, Provider: state.SecretSyncProviderDoppler,
+		SourceRef: "doppler:shop/prd", TargetKind: state.SecretSyncTargetSecretGroup, SecretGroupID: fakeGroupID,
+		OnlyKeys: []string{}, TokenSealed: []byte(f.account.ID + "|dp.st.good"), IntervalSeconds: 300, RestartOnChange: true}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.host.source = pairs("A", "1", "B", "2", "HAND", "theirs")
+	f.tick(t)
+	if want := map[string]string{"A": "1", "B": "2", "HAND": "mine"}; !reflect.DeepEqual(f.host.shared, want) || f.host.sharedRestarts != 1 {
+		t.Fatalf("first run: shared %v restarts %d", f.host.shared, f.host.sharedRestarts)
+	}
+	if len(f.host.applied) != 0 || f.host.restarts != 0 || len(f.host.secrets) != 0 {
+		t.Fatalf("a group run touched the app: %d applies, %d restarts", len(f.host.applied), f.host.restarts)
+	}
+
+	f.host.source = pairs("A", "1", "B", "2", "C", "3", "D", "4")
+	f.tick(t)
+	if got := f.get(t, sync.ID); got.LastErrorCode != core.CodeTargetLimit {
+		t.Fatalf("over the group limit: %+v", got)
+	}
+	if want := map[string]string{"A": "1", "B": "2", "HAND": "mine"}; !reflect.DeepEqual(f.host.shared, want) {
+		t.Fatalf("a refused run wrote: %v", f.host.shared)
+	}
+
+	f.host.source = pairs("A", "one")
+	f.tick(t)
+	if want := map[string]string{"A": "one", "HAND": "mine"}; !reflect.DeepEqual(f.host.shared, want) || !reflect.DeepEqual(f.owned(t, sync.ID), []string{"A"}) {
+		t.Fatalf("third run: shared %v owned %v", f.host.shared, f.owned(t, sync.ID))
 	}
 }

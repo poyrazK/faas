@@ -95,17 +95,14 @@ func (r Runner) Preview(ctx context.Context, sync state.SecretSync, opts RunOpti
 }
 
 func (r Runner) run(ctx context.Context, sync state.SecretSync, opts RunOptions) Outcome {
-	if sync.TargetKind != state.SecretSyncTargetApp {
-		return failed(core.CodeSourceInvalid, errors.New("only app targets run in this release"))
-	}
 	store := r.Host.Store()
 	owner, err := store.AccountByID(ctx, sync.AccountID)
 	if err != nil {
 		return failed(core.CodeProviderUnavailable, fmt.Errorf("load owner: %w", err))
 	}
-	app, err := store.AppByID(ctx, sync.AppID)
-	if err != nil || app.AccountID != sync.AccountID {
-		return failed(core.CodeSourceInvalid, errors.New("the target app is gone"))
+	target, err := r.target(ctx, owner, sync)
+	if err != nil {
+		return failed(core.ErrorCode(err), err)
 	}
 	token := opts.Token
 	if token == "" {
@@ -124,7 +121,7 @@ func (r Runner) run(ctx context.Context, sync state.SecretSync, opts RunOptions)
 			return failed(core.CodeProviderUnavailable, fmt.Errorf("list owned keys: %w", err))
 		}
 	}
-	secrets, err := r.Host.AppSecrets(ctx, app, sync.Scope)
+	secrets, err := target.secrets(ctx)
 	if err != nil {
 		return failed(core.CodeProviderUnavailable, fmt.Errorf("list target secrets: %w", err))
 	}
@@ -136,7 +133,7 @@ func (r Runner) run(ctx context.Context, sync state.SecretSync, opts RunOptions)
 	if !ok {
 		return failed(core.CodeProviderUnavailable, fmt.Errorf("unknown plan %q", owner.Plan))
 	}
-	plan, target := r.plan(sync, secrets, pairs, owned, limits, opts)
+	plan := r.plan(sync, secrets, pairs, owned, limits, opts)
 	out := Outcome{Plan: &plan}
 	// An unconfirmed large removal is a pause, not a failure; Blocked
 	// reports it too, so it is checked first.
@@ -148,7 +145,7 @@ func (r Runner) run(ctx context.Context, sync state.SecretSync, opts RunOptions)
 		out.Status, out.ErrorCode, out.Err = state.SecretSyncFailing, core.ErrorCode(err), err
 		return out
 	}
-	if over := r.overLimit(ctx, app, plan, limits); over != nil {
+	if over := target.overLimit(ctx, plan, limits); over != nil {
 		out.Status, out.ErrorCode, out.Err = state.SecretSyncFailing, core.CodeTargetLimit, over
 		return out
 	}
@@ -156,7 +153,7 @@ func (r Runner) run(ctx context.Context, sync state.SecretSync, opts RunOptions)
 		out.Status, out.ChangedKeys = state.SecretSyncActive, changedKeys(plan)
 		return out
 	}
-	if err := r.apply(ctx, owner, app, sync, plan, target); err != nil {
+	if err := r.apply(ctx, sync, plan, target); err != nil {
 		out.Status, out.ErrorCode, out.Err = state.SecretSyncFailing, core.ErrorCode(err), err
 		if out.ErrorCode == "" {
 			out.ErrorCode = core.CodeProviderUnavailable
@@ -166,9 +163,9 @@ func (r Runner) run(ctx context.Context, sync state.SecretSync, opts RunOptions)
 	out.Status, out.ChangedKeys = state.SecretSyncActive, changedKeys(plan)
 	// The digest is recorded only after a write that went through, so a
 	// failed apply is retried in full next time.
-	out.digest = r.appliedDigest(ctx, app, sync, pairs, r.ownedAfter(owned, plan))
+	out.digest = r.appliedDigest(ctx, target, sync, pairs, r.ownedAfter(owned, plan))
 	if sync.RestartOnChange && len(out.ChangedKeys) > 0 {
-		if err := r.Host.RestartApp(ctx, owner, app, sync.Scope); err != nil {
+		if err := target.restart(ctx); err != nil {
 			r.Host.Log().Warn("secret sync: restart after change failed", "sync", sync.ID, "err", err)
 		}
 	}
@@ -178,8 +175,8 @@ func (r Runner) run(ctx context.Context, sync state.SecretSync, opts RunOptions)
 // appliedDigest is the digest after a write: the target is read again, so
 // the recorded state is what the write left. When the read fails the digest
 // is left empty and the next run re-plans in full.
-func (r Runner) appliedDigest(ctx context.Context, app state.App, sync state.SecretSync, pairs []secretimport.Pair, owned []string) string {
-	secrets, err := r.Host.AppSecrets(ctx, app, sync.Scope)
+func (r Runner) appliedDigest(ctx context.Context, target runTarget, sync state.SecretSync, pairs []secretimport.Pair, owned []string) string {
+	secrets, err := target.secrets(ctx)
 	if err != nil {
 		return ""
 	}
@@ -202,7 +199,7 @@ func ownedState(secrets []AppSecret, owned []string) []string {
 }
 
 // plan builds the run's plan from the target's secrets.
-func (r Runner) plan(sync state.SecretSync, secrets []AppSecret, pairs []secretimport.Pair, owned []string, limits api.Limits, opts RunOptions) (core.Plan, string) {
+func (r Runner) plan(sync state.SecretSync, secrets []AppSecret, pairs []secretimport.Pair, owned []string, limits api.Limits, opts RunOptions) core.Plan {
 	isOwned := map[string]bool{}
 	for _, k := range owned {
 		isOwned[k] = true
@@ -219,29 +216,13 @@ func (r Runner) plan(sync state.SecretSync, secrets []AppSecret, pairs []secreti
 		Prefix: sync.KeyPrefix, Only: sync.OnlyKeys, Adopt: opts.Adopt, ConfirmRemovals: opts.ConfirmRemovals,
 		ValueMaxBytes: limits.SecretValueMaxBytes, Fingerprint: r.Host.Fingerprint,
 	})
-	return plan, sync.Target()
-}
-
-// overLimit refuses a run whose creates minus removals would put the app
-// over SecretCountMax (ADR §6, as import §5).
-func (r Runner) overLimit(ctx context.Context, app state.App, plan core.Plan, limits api.Limits) error {
-	if plan.NewKeys() <= 0 {
-		return nil
-	}
-	n, err := r.Host.CountAppSecrets(ctx, app)
-	if err != nil {
-		return fmt.Errorf("count secrets: %w", err)
-	}
-	if n+plan.NewKeys() > limits.SecretCountMax {
-		return &core.FetchError{Code: core.CodeTargetLimit, Err: fmt.Errorf("the run would put %s at %d secrets; the %s plan allows %d", app.Slug, n+plan.NewKeys(), limits.Plan, limits.SecretCountMax)}
-	}
-	return nil
+	return plan
 }
 
 // apply writes the plan and moves key ownership. Ownership of new keys is
 // claimed before the write, so a key another sync owns in the target is
 // refused before anything changes; removed keys are released after.
-func (r Runner) apply(ctx context.Context, owner state.Account, app state.App, sync state.SecretSync, plan core.Plan, target string) error {
+func (r Runner) apply(ctx context.Context, sync state.SecretSync, plan core.Plan, target runTarget) error {
 	if !plan.Changed() {
 		return nil
 	}
@@ -251,7 +232,7 @@ func (r Runner) apply(ctx context.Context, owner state.Account, app state.App, s
 		claim = append(claim, p.Key)
 	}
 	if len(claim) > 0 {
-		if err := store.ClaimSecretSyncKeys(ctx, sync.ID, target, claim); err != nil {
+		if err := store.ClaimSecretSyncKeys(ctx, sync.ID, sync.Target(), claim); err != nil {
 			if errors.Is(err, state.ErrConflict) {
 				return &core.FetchError{Code: core.CodeSourceInvalid, Err: errors.New("another sync already manages one of the source's keys in this target")}
 			}
@@ -259,7 +240,7 @@ func (r Runner) apply(ctx context.Context, owner state.Account, app state.App, s
 		}
 	}
 	writes := append(append(slices.Clone(plan.Create), plan.Update...), plan.Adopt...)
-	err := r.Host.ApplyApp(ctx, AppChange{Owner: owner, App: app, Scope: sync.Scope, Actor: "sync:" + sync.ID, Writes: writes, Removes: plan.Remove})
+	err := target.apply(ctx, "sync:"+sync.ID, writes, plan.Remove)
 	if err != nil {
 		// Keys claimed for creates that were never written are released, so
 		// they don't block a later run; existing keys stay owned.

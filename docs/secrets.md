@@ -409,7 +409,8 @@ it again with `--overwrite` to pick them up, or keep the app in step with a
 ## Sync from a provider
 
 Secret sync is in preview on Hobby, Pro and Scale (2, 10 and 50 syncs). A sync
-keeps one app scope's sealed secrets in step with a Doppler config: values
+keeps one app scope, project environment or secret group in step with a
+Doppler config: values
 that change, keys that are added and keys that are removed in Doppler follow
 on their own, every 5 minutes by default.
 
@@ -420,9 +421,9 @@ tokens reach every project you can see and are refused.
 
 ```
 doppler configs tokens create gregale --project shop --config prd --plain \
-  | gregale env sync create doppler:shop/prd --app api --env production --dry-run
+  | gregale env sync create doppler:shop/prd --app api --scope production --dry-run
 doppler configs tokens create gregale --project shop --config prd --plain \
-  | gregale env sync create doppler:shop/prd --app api --env production
+  | gregale env sync create doppler:shop/prd --app api --scope production
 gregale env sync list
 ```
 
@@ -439,6 +440,14 @@ apply it now, or stop syncing that key with
 `gregale env sync detach <id> --key KEY`; it keeps its value as an ordinary
 secret. `env list` marks each synced key `synced from doppler:<project>/<config>`.
 Deleting a sync detaches every key and keeps the values.
+
+A sync can write to a project environment's shared secrets
+(`--project-env shop/staging`) or a personal secret group
+(`--secret-group payments`) instead of an app. `project secrets set|unset` and
+`secret-group set|unset|undo` refuse a synced key the same way. A group sync
+with `--restart-on-change` restarts each app scope the group is linked to; a
+project environment's services read new values at their next boot, so
+`--restart-on-change` is refused there, as `env import --restart` is.
 
 Changed values apply at the next cold wake, as `env set` without `--restart`
 does. Create the sync with `--restart-on-change` to restart the scope's

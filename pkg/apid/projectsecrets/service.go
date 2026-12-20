@@ -46,6 +46,20 @@ type SealedKeyGate interface {
 	SealedKeyProblem(ctx context.Context, exists func(context.Context) (bool, error), key string) *api.Problem
 }
 
+// SyncedKeyGuard is the optional Host seam that refuses a hand edit of a key
+// a secret sync owns in the environment (ADR-20261218082208 §4).
+type SyncedKeyGuard interface {
+	SyncedKeyProblem(ctx context.Context, environmentID, key string) *api.Problem
+}
+
+// syncedKeyProblem asks the SyncedKeyGuard, if the Host has one.
+func (s Service) syncedKeyProblem(ctx context.Context, environment state.ProjectEnvironment, key string) *api.Problem {
+	if guard, ok := s.Host.(SyncedKeyGuard); ok {
+		return guard.SyncedKeyProblem(ctx, environment.ID, key)
+	}
+	return nil
+}
+
 // Service is the project secrets surface.
 type Service struct{ Host Host }
 
@@ -103,6 +117,10 @@ func (s Service) write(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	if rotate && !s.exists(w, r, secrets, acct, project, environment, key) {
 		return
 	}
+	if problem := s.syncedKeyProblem(r.Context(), environment, key); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	// Setting a value in a protected environment other than production goes
 	// through an approved plan or promotion; rotating stays open for incident
 	// response (ADR-20261019071733 amendment 11).
@@ -157,6 +175,10 @@ func (s Service) Delete(w http.ResponseWriter, r *http.Request, acct state.Accou
 	}
 	secrets, project, environment, ok := s.load(w, r, acct)
 	if !ok {
+		return
+	}
+	if problem := s.syncedKeyProblem(r.Context(), environment, key); problem != nil {
+		api.WriteProblem(w, problem)
 		return
 	}
 	err := secrets.DeleteProjectEnvironmentSecret(r.Context(), acct.ID, project.ID, environment.Slug, key)

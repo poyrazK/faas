@@ -119,9 +119,13 @@ func secretSyncEventType(prevStatus, prevCode string, run SecretSyncRun) string 
 
 // secretSyncEventData is the event's data. A non-production scope is named;
 // production is "production", as deployment events do.
-func secretSyncEventData(s SecretSync, run SecretSyncRun) api.SecretSyncPlatformEvent {
+// envSlug is a project environment target's environment.
+func secretSyncEventData(s SecretSync, envSlug string, run SecretSyncRun) api.SecretSyncPlatformEvent {
 	data := api.SecretSyncPlatformEvent{SyncID: s.ID, Source: s.SourceRef, AppID: s.AppID, Status: run.Status,
 		ChangedKeys: slices.Clone(run.ChangedKeys), ErrorCode: run.ErrorCode}
+	if s.TargetKind == SecretSyncTargetProjectEnvironment {
+		data.Environment = envSlug
+	}
 	if s.TargetKind == SecretSyncTargetApp {
 		data.Environment = "production"
 		if !IsProductionScope(s.Scope) {
@@ -169,6 +173,18 @@ type SecretSyncKeyOwner struct {
 // it (SecretSync.Target).
 func SecretSyncAppTarget(appID, scope string) string {
 	return SecretSync{TargetKind: SecretSyncTargetApp, AppID: appID, Scope: scope}.Target()
+}
+
+// SecretSyncProjectEnvironmentTarget is a project environment's target as
+// secret_sync_keys records it.
+func SecretSyncProjectEnvironmentTarget(environmentID string) string {
+	return SecretSync{TargetKind: SecretSyncTargetProjectEnvironment, ProjectEnvironmentID: environmentID}.Target()
+}
+
+// SecretSyncGroupTarget is a secret group's target as secret_sync_keys
+// records it.
+func SecretSyncGroupTarget(groupID string) string {
+	return SecretSync{TargetKind: SecretSyncTargetSecretGroup, SecretGroupID: groupID}.Target()
 }
 
 var _ SecretSyncStore = (*MemStore)(nil)
@@ -378,8 +394,9 @@ func (m *MemStore) RecordSecretSyncRun(_ context.Context, run SecretSyncRun) err
 // project environment publishes nothing: unstamped, it would reach
 // production (ADR-20261207230000 §5).
 func (m *MemStore) publishSecretSyncEventLocked(s SecretSync, typ string, run SecretSyncRun) {
-	environmentID, producer := "", ""
-	if s.TargetKind == SecretSyncTargetApp {
+	environmentID, producer, envSlug := "", "", ""
+	switch s.TargetKind {
+	case SecretSyncTargetApp:
 		producer = eventcontract.AppProducer(s.AppID)
 		if !IsProductionScope(s.Scope) {
 			if app, ok := m.apps[s.AppID]; ok && app.ProjectID != "" {
@@ -389,8 +406,16 @@ func (m *MemStore) publishSecretSyncEventLocked(s SecretSync, typ string, run Se
 				return
 			}
 		}
+	case SecretSyncTargetProjectEnvironment:
+		// A non-production environment's events stay on its own bus.
+		if env, ok := m.projectEnvironments[s.ProjectEnvironmentID]; ok {
+			envSlug = env.Slug
+			if !IsProductionScope(env.Slug) {
+				environmentID = env.ID
+			}
+		}
 	}
-	_ = m.publishPlatformEventLocked(s.AccountID, api.SecretEventSource, typ, environmentID, producer, secretSyncEventData(s, run), run.At)
+	_ = m.publishPlatformEventLocked(s.AccountID, api.SecretEventSource, typ, environmentID, producer, secretSyncEventData(s, envSlug, run), run.At)
 }
 
 func (m *MemStore) ListSecretSyncKeys(_ context.Context, syncID string) ([]string, error) {

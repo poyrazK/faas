@@ -69,6 +69,10 @@ func (s Service) Undo(w http.ResponseWriter, r *http.Request, acct state.Account
 		api.WriteProblem(w, api.ErrSecretVersionNotRetained(key).WithHint("Set the value again with `gregale secret-group set`."))
 		return
 	}
+	if problem := s.syncedKeyProblem(r.Context(), owner, name, key); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	if gate, ok := s.Host.(SealedKeyGate); ok && !found {
 		// Restoring an unset key adds it back, as a set does.
 		exists := func(ctx context.Context) (bool, error) { return keyExists(ctx, groups, owner, name, key) }

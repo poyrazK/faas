@@ -260,13 +260,19 @@ func newSecretSyncOwner() string {
 // app scope (ADR-20261218082208 §4): 409 secret_key_synced naming the sync,
 // or nil when no sync owns it or the store keeps no syncs.
 func (s *server) secretSyncedKeyProblem(ctx context.Context, app state.App, scope, key string) *api.Problem {
+	return s.secretSyncedTargetProblem(ctx, state.SecretSyncAppTarget(app.ID, scope), key)
+}
+
+// secretSyncedTargetProblem is secretSyncedKeyProblem for any sync target
+// (state.SecretSync.Target).
+func (s *server) secretSyncedTargetProblem(ctx context.Context, target, key string) *api.Problem {
 	store, ok := s.store.(state.SecretSyncStore)
 	if !ok {
 		return nil
 	}
-	owners, err := store.SecretSyncKeyOwners(ctx, state.SecretSyncAppTarget(app.ID, scope))
+	owners, err := store.SecretSyncKeyOwners(ctx, target)
 	if err != nil {
-		s.log.Error("secret sync: read synced keys", "app", logsanitize.Field(app.Slug), "err", err)
+		s.log.Error("secret sync: read synced keys", "target", logsanitize.Field(target), "err", err)
 		return api.ErrCapacity("could not read secret syncs")
 	}
 	for _, o := range owners {

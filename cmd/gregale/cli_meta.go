@@ -5757,7 +5757,7 @@ var cliCommands = []cliCommand{
 				{Name: "restart", Short: "restart the app, or the group's linked apps, after importing", Bool: true},
 				{Name: "dry-run", Short: "show what would be created, skipped or overwritten", Bool: true},
 			}},
-			{Name: "sync", Short: "Keep an app's sealed secrets in sync with a Doppler config", Notes: []string{
+			{Name: "sync", Short: "Keep an app's, project environment's or secret group's secrets in sync with a Doppler config", Notes: []string{
 				"Gregale reads the config every few minutes with a Doppler service token you give it, sealed at rest, and applies changes as one config change.",
 				"Synced keys change only in Doppler: setting, unsetting or rotating one in Gregale is refused until you detach it.",
 				"Changed values apply at the next cold wake unless the sync was created with --restart-on-change.",
@@ -5768,10 +5768,12 @@ var cliCommands = []cliCommand{
 					Flags: []cliFlag{
 						{Name: "app", Short: "app slug (defaults to linked context)", Value: "slug"},
 						{Name: "scope", Short: "env scope (defaults to linked project environment)", Value: "SCOPE"},
+						{Name: "project-env", Short: "sync into a project environment: <project>/<environment>", Value: "PROJECT/ENV"},
+						{Name: "secret-group", Short: "sync into a personal secret group", Value: "NAME"},
 						{Name: "only", Short: "sync just these comma-separated keys (after --prefix)", Value: "KEYS"},
 						{Name: "prefix", Short: "prepend this to every synced key", Value: "PREFIX"},
 						{Name: "adopt", Short: "take over keys the app already has (old values stay in history)", Bool: true},
-						{Name: "restart-on-change", Short: "restart the scope's workloads after a run that changed a value", Bool: true},
+						{Name: "restart-on-change", Short: "restart the scope's workloads (or the group's linked apps) after a run that changed a value", Bool: true},
 						{Name: "dry-run", Short: "show the first run's plan without creating the sync", Bool: true},
 					}},
 				{Name: "list", Short: "List your secret syncs and their status"},

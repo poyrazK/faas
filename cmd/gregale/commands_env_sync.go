@@ -18,7 +18,7 @@ import (
 
 const envSyncUsage = "usage: gregale env sync <create|list|get|run|set-token|detach|delete>"
 
-const envSyncCreateUsage = "usage: gregale env sync create doppler:<project>/<config> [--app <slug>] [--scope <scope>] [--only KEY,...] [--prefix P] [--adopt] [--restart-on-change] [--dry-run]   # token on stdin"
+const envSyncCreateUsage = "usage: gregale env sync create doppler:<project>/<config> [--app <slug> [--scope <scope>] | --project-env <project>/<environment> | --secret-group <name>] [--only KEY,...] [--prefix P] [--adopt] [--restart-on-change] [--dry-run]   # token on stdin"
 
 // envSyncTimeout bounds one call; a create or run reads the provider once.
 const envSyncTimeout = 90 * time.Second
@@ -53,8 +53,9 @@ func envSync(args []string) int {
 }
 
 type envSyncCreateOptions struct {
-	req        api.CreateSecretSyncRequest
-	app, scope string
+	req               api.CreateSecretSyncRequest
+	app, scope        string
+	projectEnv, group string
 }
 
 func parseEnvSyncCreate(args []string) (envSyncCreateOptions, bool) {
@@ -63,10 +64,12 @@ func parseEnvSyncCreate(args []string) (envSyncCreateOptions, bool) {
 	var only string
 	fs.StringVar(&opts.app, "app", "", "app slug (defaults to linked context)")
 	fs.StringVar(&opts.scope, "scope", "", "env scope (defaults to linked project environment)")
+	fs.StringVar(&opts.projectEnv, "project-env", "", "sync into a project environment: <project>/<environment>")
+	fs.StringVar(&opts.group, "secret-group", "", "sync into a personal secret group")
 	fs.StringVar(&only, "only", "", "sync just these comma-separated keys (after --prefix)")
 	fs.StringVar(&opts.req.Prefix, "prefix", "", "prepend this to every synced key")
 	fs.BoolVar(&opts.req.Adopt, "adopt", false, "take over keys the app already has (old values stay in history)")
-	fs.BoolVar(&opts.req.RestartOnChange, "restart-on-change", false, "restart the scope's workloads after a run that changed a value")
+	fs.BoolVar(&opts.req.RestartOnChange, "restart-on-change", false, "restart the scope's workloads (or the group's linked apps) after a run that changed a value")
 	fs.BoolVar(&opts.req.DryRun, "dry-run", false, "show the first run's plan without creating the sync")
 	if err := parseInterspersed(fs, args); err != nil {
 		return opts, false
@@ -84,8 +87,36 @@ func parseEnvSyncCreate(args []string) (envSyncCreateOptions, bool) {
 	return opts, resolveEnvSyncApp(&opts)
 }
 
-// resolveEnvSyncApp fills the app and scope from the linked context.
+// resolveEnvSyncApp checks that one target is named, and fills the app and
+// scope from the linked context when none is.
 func resolveEnvSyncApp(opts *envSyncCreateOptions) bool {
+	named := 0
+	for _, set := range []bool{opts.app != "" || opts.scope != "", opts.projectEnv != "", opts.group != ""} {
+		if set {
+			named++
+		}
+	}
+	if named > 1 {
+		printErr("Invalid sync target", errors.New("name one of --app/--scope, --project-env or --secret-group"))
+		return false
+	}
+	switch {
+	case opts.group != "":
+		opts.req.Target = api.SecretSyncTarget{Kind: api.SecretSyncTargetSecretGroup, Group: opts.group}
+		return true
+	case opts.projectEnv != "":
+		project, environment, ok := strings.Cut(opts.projectEnv, "/")
+		if !ok || project == "" || environment == "" || strings.Contains(environment, "/") {
+			printErr("Invalid --project-env", errors.New("--project-env wants <project>/<environment>"))
+			return false
+		}
+		if opts.req.RestartOnChange {
+			printErr("Invalid --restart-on-change", fmt.Errorf("the services of %s read new values at their next boot; restart them with `gregale app restart <app> --fresh`", opts.projectEnv))
+			return false
+		}
+		opts.req.Target = api.SecretSyncTarget{Kind: api.SecretSyncTargetProjectEnvironment, Project: project, Environment: environment}
+		return true
+	}
 	app, err := resolveAppFlagOrContext(opts.app)
 	if err != nil && !errors.Is(err, errProjectContextNotFound) {
 		printErr("Could not read local project context", err)
@@ -100,7 +131,7 @@ func resolveEnvSyncApp(opts *envSyncCreateOptions) bool {
 		printErr("Could not read local project context", err)
 		return false
 	}
-	opts.req.Target = api.SecretSyncTarget{Kind: "app", App: app, Scope: scope}
+	opts.req.Target = api.SecretSyncTarget{Kind: api.SecretSyncTargetApp, App: app, Scope: scope}
 	return true
 }
 
@@ -309,6 +340,12 @@ func envSyncDelete(args []string) int {
 }
 
 func envSyncTargetLabel(t api.SecretSyncTarget) string {
+	switch t.Kind {
+	case api.SecretSyncTargetProjectEnvironment:
+		return "project " + t.Project + "/" + t.Environment
+	case api.SecretSyncTargetSecretGroup:
+		return "group " + t.Group
+	}
 	if t.Scope == "" {
 		return t.App
 	}

@@ -40,6 +40,23 @@ func (h secretGroupsHost) SealedKeyProblem(ctx context.Context, exists func(cont
 	return h.s.sealedKeyCaseProblem(ctx, exists, key)
 }
 
+// SyncedKeyProblem refuses a hand edit of a key a secret sync owns in the
+// group (ADR-20261218082208 §4). A group that does not exist has no synced
+// keys; the caller answers its own 404.
+func (h secretGroupsHost) SyncedKeyProblem(ctx context.Context, ownerID, name, key string) *api.Problem {
+	groups, ok := h.s.store.(state.SecretGroupStore)
+	if !ok {
+		return nil
+	}
+	group, err := groups.GetSecretGroup(ctx, ownerID, name)
+	if err != nil {
+		return nil
+	}
+	return h.s.secretSyncedTargetProblem(ctx, state.SecretSyncGroupTarget(group.ID), key)
+}
+
+var _ secretgroups.SyncedKeyGuard = secretGroupsHost{}
+
 // registerSecretGroupRoutes mounts the personal and organization secret group
 // routes; secretgroups.Access resolves the owner for both.
 func (s *server) registerSecretGroupRoutes(mux *http.ServeMux) {

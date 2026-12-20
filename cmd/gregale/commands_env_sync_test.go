@@ -103,6 +103,47 @@ func TestEnvSyncCreateRefusesAnEmptyTokenAndBadSource(t *testing.T) {
 	}
 }
 
+// create sends a project environment or secret group target; naming two
+// targets, a malformed --project-env or --restart-on-change on a project
+// environment never calls the API.
+func TestEnvSyncCreateSharedTargets(t *testing.T) {
+	calls := envSyncServer(t)
+	for _, tc := range []struct {
+		args []string
+		want api.SecretSyncTarget
+	}{
+		{[]string{"--project-env", "shop/staging"}, api.SecretSyncTarget{Kind: api.SecretSyncTargetProjectEnvironment, Project: "shop", Environment: "staging"}},
+		{[]string{"--secret-group", "payments", "--restart-on-change"}, api.SecretSyncTarget{Kind: api.SecretSyncTargetSecretGroup, Group: "payments"}},
+	} {
+		*calls = (*calls)[:0]
+		code, out := runEnvSync(t, "dp.st.prd.secret\n", append([]string{"create", "doppler:shop/prd"}, tc.args...)...)
+		if code != 0 || len(*calls) != 1 {
+			t.Fatalf("%v: code = %d, calls = %+v, out = %s", tc.args, code, *calls, out)
+		}
+		var req api.CreateSecretSyncRequest
+		if err := json.Unmarshal([]byte((*calls)[0].body), &req); err != nil {
+			t.Fatal(err)
+		}
+		if req.Target != tc.want {
+			t.Fatalf("%v: target = %+v, want %+v", tc.args, req.Target, tc.want)
+		}
+	}
+	*calls = (*calls)[:0]
+	for _, args := range [][]string{
+		{"--project-env", "shop/staging", "--secret-group", "payments"},
+		{"--app", "api", "--secret-group", "payments"},
+		{"--project-env", "shop"},
+		{"--project-env", "shop/staging", "--restart-on-change"},
+	} {
+		if code, _ := runEnvSync(t, "dp.st.prd.secret\n", append([]string{"create", "doppler:shop/prd"}, args...)...); code == 0 {
+			t.Fatalf("%v was accepted", args)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("refused creates called the API: %+v", *calls)
+	}
+}
+
 // list names each sync's status, and a held sync names the command that
 // applies it.
 func TestEnvSyncListAndVerbs(t *testing.T) {

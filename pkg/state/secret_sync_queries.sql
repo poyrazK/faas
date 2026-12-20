@@ -70,7 +70,9 @@ RETURNING s.*;
 SELECT s.status, s.last_error_code, s.source_ref, s.target_kind, s.account_id,
        COALESCE(s.app_id::text, '')::text AS app_id, COALESCE(s.scope, '')::text AS scope,
        COALESCE((SELECT pe.id::text FROM apps a JOIN project_environments pe ON pe.project_id = a.project_id AND pe.slug = s.scope
-                 WHERE a.id = s.app_id), '')::text AS environment_id
+                 WHERE a.id = s.app_id), '')::text AS environment_id,
+       COALESCE(s.project_environment_id::text, '')::text AS project_environment_id,
+       COALESCE((SELECT pe.slug FROM project_environments pe WHERE pe.id = s.project_environment_id), '')::text AS project_environment_slug
 FROM secret_syncs s
 WHERE s.id = sqlc.arg(id)::uuid AND s.lease_owner = sqlc.arg(lease_owner)::text
 FOR UPDATE OF s;

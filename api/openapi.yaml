@@ -152300,16 +152300,19 @@ components:
 
     SecretSyncTarget:
       type: object
-      description: Where a sync writes. Only app targets are offered so far.
+      description: Where a sync writes. An app scope (app, scope), a project environment (project, environment) or a personal secret group (group).
       required: [kind]
       properties:
-        kind: { type: string, enum: [app] }
+        kind: { type: string, enum: [app, project_environment, secret_group] }
         app: { type: string, description: Slug of the app the sync writes to. }
         scope: { type: string, description: The secret scope; default when omitted. }
+        project: { type: string, description: Slug of the project whose environment the sync writes to. }
+        environment: { type: string, description: The project environment the sync writes to. }
+        group: { type: string, description: Name of the secret group the sync writes to. }
 
     CreateSecretSyncRequest:
       type: object
-      description: Creates a sync from a provider source into an app.
+      description: Creates a sync from a provider source into an app scope, a project environment or a secret group.
       required: [source, target, token]
       properties:
         source: { type: string, description: 'doppler:<project>/<config>', example: 'doppler:shop/prd' }
@@ -152318,7 +152321,7 @@ components:
         only: { type: array, items: { type: string }, maxItems: 200, description: Sync only these keys (after the prefix). }
         prefix: { type: string, description: Prefix added to every key. }
         adopt: { type: boolean, description: Take over existing keys of the same name instead of skipping them. }
-        restart_on_change: { type: boolean, description: Request a scoped fresh restart when a run changes a value. }
+        restart_on_change: { type: boolean, description: Request a scoped fresh restart when a run changes a value (a group restarts its linked apps). Refused for a project environment. }
         dry_run: { type: boolean, description: Return the plan and save nothing. }
 
     SetSecretSyncTokenRequest:

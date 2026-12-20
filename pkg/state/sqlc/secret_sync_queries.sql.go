@@ -416,7 +416,9 @@ const lockSecretSyncForRun = `-- name: LockSecretSyncForRun :one
 SELECT s.status, s.last_error_code, s.source_ref, s.target_kind, s.account_id,
        COALESCE(s.app_id::text, '')::text AS app_id, COALESCE(s.scope, '')::text AS scope,
        COALESCE((SELECT pe.id::text FROM apps a JOIN project_environments pe ON pe.project_id = a.project_id AND pe.slug = s.scope
-                 WHERE a.id = s.app_id), '')::text AS environment_id
+                 WHERE a.id = s.app_id), '')::text AS environment_id,
+       COALESCE(s.project_environment_id::text, '')::text AS project_environment_id,
+       COALESCE((SELECT pe.slug FROM project_environments pe WHERE pe.id = s.project_environment_id), '')::text AS project_environment_slug
 FROM secret_syncs s
 WHERE s.id = $1::uuid AND s.lease_owner = $2::text
 FOR UPDATE OF s
@@ -428,14 +430,16 @@ type LockSecretSyncForRunParams struct {
 }
 
 type LockSecretSyncForRunRow struct {
-	Status        string
-	LastErrorCode string
-	SourceRef     string
-	TargetKind    string
-	AccountID     pgtype.UUID
-	AppID         string
-	Scope         string
-	EnvironmentID string
+	Status                 string
+	LastErrorCode          string
+	SourceRef              string
+	TargetKind             string
+	AccountID              pgtype.UUID
+	AppID                  string
+	Scope                  string
+	EnvironmentID          string
+	ProjectEnvironmentID   string
+	ProjectEnvironmentSlug string
 }
 
 // Locks a leased sync while its run is recorded, for the event decision.
@@ -451,6 +455,8 @@ func (q *Queries) LockSecretSyncForRun(ctx context.Context, db DBTX, arg LockSec
 		&i.AppID,
 		&i.Scope,
 		&i.EnvironmentID,
+		&i.ProjectEnvironmentID,
+		&i.ProjectEnvironmentSlug,
 	)
 	return i, err
 }

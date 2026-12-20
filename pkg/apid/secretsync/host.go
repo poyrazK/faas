@@ -43,6 +43,24 @@ type AppChange struct {
 	Removes []string
 }
 
+// SharedChange is one applied run on a project environment or secret group
+// target. Writes and Removes are as in AppChange.
+type SharedChange struct {
+	Owner   state.Account
+	Sync    state.SecretSync
+	Actor   string
+	Writes  []secretimport.Pair
+	Removes []string
+}
+
+// SharedSecrets is a project environment's or secret group's keys, with the
+// plan limit on its key count and a label for messages.
+type SharedSecrets struct {
+	Secrets []AppSecret
+	Max     int
+	Label   string
+}
+
 // Host is apidserver's side: request plumbing, sealing and the secret write
 // path. Every method must keep values out of logs and errors.
 type Host interface {
@@ -80,6 +98,22 @@ type Host interface {
 	ApplyApp(ctx context.Context, change AppChange) error
 	// RestartApp requests the scoped fresh restart `env set --restart` does.
 	RestartApp(ctx context.Context, owner state.Account, app state.App, scope string) error
+
+	// ResolveShared resolves a project environment or secret group target a
+	// create names, checks the caller may write it, and returns a sync with
+	// the target fields set; it writes the problem itself when not.
+	ResolveShared(w http.ResponseWriter, r *http.Request, acct state.Account, target api.SecretSyncTarget) (state.SecretSync, bool)
+	// SharedSecrets lists a project environment's or secret group's keys.
+	SharedSecrets(ctx context.Context, owner state.Account, sync state.SecretSync) (SharedSecrets, error)
+	// ApplyShared seals and writes the writes and removes the removes, one
+	// key at a time, auditing each as the target's own routes do.
+	ApplyShared(ctx context.Context, change SharedChange) error
+	// RestartShared restarts what reads the target: a group's linked apps;
+	// a project environment's services read new values at their next boot.
+	RestartShared(ctx context.Context, owner state.Account, sync state.SecretSync) error
+	// SharedLabel names a project environment or secret group target for
+	// the API (project/environment, or group).
+	SharedLabel(ctx context.Context, sync state.SecretSync) api.SecretSyncTarget
 
 	// Interval is the hot-config run interval, already clamped to
 	// [SecretSyncIntervalMinSeconds, SecretSyncIntervalMaxSeconds].

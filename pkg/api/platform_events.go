@@ -139,7 +139,8 @@ type CohortChangedEvent struct {
 
 // SecretSyncPlatformEvent is the data of a gregale.secrets event: key names
 // and codes only, never a value. Environment is "production" for the default
-// scope, else the scope.
+// scope, else the scope; for a project environment target, its environment.
+// A secret group target names neither an app nor an environment.
 type SecretSyncPlatformEvent struct {
 	SyncID      string   `json:"sync_id"`
 	Source      string   `json:"source"`
