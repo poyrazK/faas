@@ -1,0 +1,115 @@
+package state_test
+
+// adr: 20261219113705 — amendment 3, pending members of managed projects.
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+func TestMemProjectPendingMembers(t *testing.T) { projectPendingMembers(t, state.NewMemStore()) }
+
+// projectPendingMembers adds apps to a project with an active production
+// release: refused without the managed flag, pending with it, skipped by
+// production publication until a release includes them.
+func projectPendingMembers(t *testing.T, store state.Store) {
+	t.Helper()
+	ctx := t.Context()
+	managed := state.WithManagedProjectAdditions(ctx)
+	adder := store.(state.ProjectAppAdder)
+	releases := store.(state.ProjectReleaseSetStore)
+	pending := store.(state.ProjectPendingMemberReader)
+	owner, err := store.CreateAccountWithPersonalOrg(ctx, state.CreateAccountWithPersonalOrgParams{Email: "pending-members@example.com", Plan: api.PlanPro})
+	if err != nil {
+		t.Fatal(err)
+	}
+	acct, org := owner.Account, owner.PersonalOrg
+	project, err := store.CreateProject(ctx, state.Project{AccountID: acct.ID, OrgID: org.ID, Slug: "pending-shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveProduction := func(app state.App) state.Deployment {
+		t.Helper()
+		d, err := store.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Scope: "production", Kind: state.DeploymentKindImage, ImageDigest: "sha256:" + strings.Repeat("b", 64)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.MarkDeploymentLive(ctx, d.ID); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	apiApp, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, ProjectID: project.ID, Slug: "pending-api", WorkloadName: "pending-api", RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiDeploy := liveProduction(apiApp)
+	publish := func(members ...state.ProjectReleaseMember) error {
+		_, err := releases.PublishProjectReleaseSet(ctx, acct.ID, project.ID, "production", 60, members)
+		return err
+	}
+	apiMember := state.ProjectReleaseMember{AppID: apiApp.ID, DeploymentID: apiDeploy.ID}
+	if err := publish(apiMember); err != nil {
+		t.Fatalf("first production release: %v", err)
+	}
+	wantPending := func(ids ...string) {
+		t.Helper()
+		got, err := pending.ProjectPendingMembers(ctx, project.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(got)
+		slices.Sort(ids)
+		if !slices.Equal(got, ids) {
+			t.Fatalf("pending members = %v, want %v", got, ids)
+		}
+	}
+
+	web, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, OrgID: org.ID, Slug: "pending-web", RAMMB: 256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	webDeploy := liveProduction(web)
+	addWeb := state.ProjectAppAddition{AccountID: acct.ID, OrgID: org.ID, ProjectID: project.ID, AppID: web.ID}
+	if _, err := adder.AddAppToProject(ctx, addWeb); !errors.Is(err, state.ErrProjectAppManaged) {
+		t.Fatalf("add to a released project without the flag = %v, want ErrProjectAppManaged", err)
+	}
+	if _, err := adder.AddAppsToProject(managed, []state.ProjectAppAddition{addWeb}, true); err != nil {
+		t.Fatalf("dry run with the flag: %v", err)
+	}
+	wantPending()
+	if moved, err := adder.AddAppToProject(managed, addWeb); err != nil || moved.ProjectID != project.ID {
+		t.Fatalf("add with the flag = project %q %v", moved.ProjectID, err)
+	}
+	wantPending(web.ID)
+
+	created := state.App{AccountID: acct.ID, OrgID: org.ID, ProjectID: project.ID, AddToProject: true, Slug: "pending-auth", WorkloadName: "pending-auth", RAMMB: 256}
+	if _, err := store.CreateAppIfUnderQuota(ctx, created, api.MustLimitsFor(api.PlanPro)); !errors.Is(err, state.ErrProjectAppManaged) {
+		t.Fatalf("create in a released project without the flag = %v, want ErrProjectAppManaged", err)
+	}
+	auth, err := store.CreateAppIfUnderQuota(managed, created, api.MustLimitsFor(api.PlanPro))
+	if err != nil {
+		t.Fatalf("create with the flag: %v", err)
+	}
+	wantPending(web.ID, auth.ID)
+
+	// Releases that leave the pending apps out still publish.
+	if err := publish(apiMember); err != nil {
+		t.Fatalf("release without the pending apps: %v", err)
+	}
+	wantPending(web.ID, auth.ID)
+	// One that includes an app makes it a full member.
+	webMember := state.ProjectReleaseMember{AppID: web.ID, DeploymentID: webDeploy.ID}
+	if err := publish(apiMember, webMember); err != nil {
+		t.Fatalf("release with web: %v", err)
+	}
+	wantPending(auth.ID)
+	if err := publish(apiMember); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("release leaving out the joined web = %v, want ErrConflict", err)
+	}
+}
