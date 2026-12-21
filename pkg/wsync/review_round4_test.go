@@ -23,9 +23,11 @@ func TestApplyRefusesAPathBeneathALinkTheStreamWrites(t *testing.T) {
 	mkLink(t, remoteDir, "l", "keep")
 	lroot, rroot := openRoot(t, localDir), openRoot(t, remoteDir)
 	remote := scan(t, rroot, nil, nil)
+	beneath := remote["keep/x"]
+	beneath.Path = "l/x"
 	ops := []Op{
 		{Kind: OpPut, Path: "l", Entry: remote["l"]},
-		{Kind: OpPut, Path: "l/x", Entry: withPath(remote["keep/x"], "l/x")},
+		{Kind: OpPut, Path: "l/x", Entry: beneath},
 	}
 	var buf bytes.Buffer
 	if err := WriteStream(&buf, rroot, ops, true); err != nil {
