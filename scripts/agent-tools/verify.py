@@ -40,6 +40,18 @@ def check_schema(name, schema, publications):
         not isinstance(key, str) or key not in props for key in required
     ):
         return "missing or invalid input properties"
+    if name in {"gregale_plan_artifact_upload", "gregale_request_artifact_upload"}:
+        fields = {"artifact_id", "bucket_id", "key"}
+        optional = {"app"}
+        if name == "gregale_request_artifact_upload":
+            fields.add("review_id")
+            optional.add("approval_id")
+        if (set(required) != fields or set(props) != fields | optional
+                or schema.get("additionalProperties") is not False):
+            return "invalid artifact upload or approval fields"
+        for field in {"artifact_id", "bucket_id", "approval_id"} & props.keys():
+            if not isinstance(props[field], dict) or props[field].get("format") != "uuid":
+                return f"expected a UUID for {field}"
     if name in {"gregale_enqueue", "gregale_enqueue_batch", "gregale_enqueue_after"}:
         if "result_schema" in required or not isinstance(props.get("result_schema"), dict):
             return "missing optional result_schema"

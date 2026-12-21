@@ -73433,6 +73433,38 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/agent-tools/mcp/connections/{id}:
+    put:
+      tags: [keys]
+      operationId: bindHostedAgentMCPOAuth
+      summary: Bind a guided execution OAuth connection to one hosted agent inbox.
+      description: Requires the agents capability, hosted OAuth actions and an unscoped personal administrator key. The OAuth resource must be the exact HTTPS MCP endpoint. Each tool call requires separate approval in the owner's dashboard.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The authorized guided execution connection ID.
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentMCPOAuthBinding' }
+      responses:
+        '200':
+          description: The immutable inbox delegation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentMCPOAuthBinding' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The connection already has a different delegation.
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
   /v1/agent-tools/inputs:
     get:
       tags: [keys]
@@ -133085,6 +133117,10 @@ components:
         verification:
           $ref: '#/components/schemas/DeploymentResponseCheckResult'
         proof: { $ref: '#/components/schemas/PreviewVerificationResponse' }
+        verification_checked_at:
+          type: string
+          format: date-time
+          description: When the probe in `verification` ran. The saved `proof` keeps its own `checked_at`.
         verified: {type: boolean}
         automatic_previews: {type: boolean}
         repository_previews: {type: boolean}
@@ -155563,6 +155599,10 @@ components:
           type: boolean
           default: false
           description: "Prepare a manual migration: preserve repository service names, suggest project-prefixed app names, leave the project unbound from GitHub push deployments and suppress schedules and async routes. Credentials remain inside the GitHub integration."
+        adopt:
+          type: boolean
+          default: false
+          description: "Move the caller's standalone apps whose names match new services into the project instead of refusing the plan (deploy --project --adopt)."
 
     SourceReviewRequest:
       description: Git repository and revision selectors to resolve without creating a deployment.
@@ -156875,6 +156915,8 @@ components:
           update — scan workload, existing app matches.
           remove — existing app, no scan workload, not protected by --exclude.
           noop — operator excluded via --exclude, or no scan change.
+          adopt — scan workload that `deploy --project --adopt` maps onto a
+            standalone app of the same name; the app moves into the project.
         id is empty for action == create. existing_root_dir is populated
         only when the existing app's root_dir differs from the scan root_dir
         (monorepo collision surface).
@@ -156887,7 +156929,7 @@ components:
           pattern: '^[a-f0-9]{32}$'
         action:
           type: string
-          enum: [create, update, remove, noop]
+          enum: [create, update, remove, noop, adopt]
         existing_root_dir:
           type: string
           description: "RootDir of the existing app row. Empty for create. Populated only when it differs from the scan-time RootDir."
@@ -161681,6 +161723,21 @@ components:
           minProperties: 1
           maxProperties: 8
           additionalProperties: { type: string, minLength: 1 }
+
+    AgentMCPOAuthBinding:
+      description: Immutable delegation of a guided OAuth connection and its allowed tools to one hosted agent inbox.
+      type: object
+      required: [endpoint_id, binding_sha256, tools]
+      additionalProperties: false
+      properties:
+        endpoint_id: { type: string, format: uuid }
+        binding_sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        tools:
+          type: array
+          minItems: 1
+          maxItems: 32
+          uniqueItems: true
+          items: { type: string, pattern: '^[a-zA-Z0-9_.-]{1,128}$' }
 
     AgentHumanInput:
       description: A question from a hosted agent, its deadline and state, and the reply if answered.

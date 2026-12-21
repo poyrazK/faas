@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -21,12 +22,82 @@ type AgentInboxGrant struct {
 	AccountID, IssuerOrg, IssuerAccount string
 	IssuerRevision                      int64
 	IssuedAt                            time.Time
+	Access                              AgentInboxAccess `json:",omitzero"`
+}
+
+// AgentInboxAccess preserves additional result authorization inside the sealed
+// payload. Source IDs and credentials stay out of realtime history.
+type AgentInboxAccess struct {
+	Scope, AppID, BucketID, IssuerKeyID string
 }
 
 type agentInboxKey struct{}
 
 func WithPrivateAgentInbox(ctx context.Context, grant AgentInboxGrant) context.Context {
 	return context.WithValue(ctx, agentInboxKey{}, grant)
+}
+
+type agentInboxEventGuardKey struct{}
+
+type agentInboxEventGuard struct {
+	expiresAt time.Time
+	approval  *HostedApprovalScope
+}
+
+// WithAgentInboxEventDeadline requires the private inbox append to verify the
+// original callback's revocation and deadline in its publication transaction.
+func WithAgentInboxEventDeadline(ctx context.Context, expiresAt time.Time) context.Context {
+	return context.WithValue(ctx, agentInboxEventGuardKey{}, agentInboxEventGuard{expiresAt: expiresAt})
+}
+
+// WithHostedApprovalInboxEvent protects the originating key and completes the
+// watch in the same transaction as its decision event.
+func WithHostedApprovalInboxEvent(ctx context.Context, scope HostedApprovalScope, complete func(context.Context, pgx.Tx) error) context.Context {
+	if complete != nil {
+		ctx = context.WithValue(ctx, agentInboxCommitKey{}, complete)
+	}
+	return context.WithValue(ctx, agentInboxEventGuardKey{}, agentInboxEventGuard{expiresAt: scope.ExpiresAt, approval: &scope})
+}
+
+var errAgentInboxCallbackBusy = errors.New("agent inbox callback is busy")
+
+func checkAgentInboxEventCallback(ctx context.Context, tx pgx.Tx, a AgentInboxAddress, issuedAt time.Time, guard agentInboxEventGuard) error {
+	var keyID, orgID pgtype.UUID
+	if scope := guard.approval; scope != nil {
+		if scope.AccountID != a.AccountID || scope.AppID != a.AppID || scope.EndpointID != a.EndpointID ||
+			scope.ThreadID != a.ThreadID || !scope.IssuedAt.Equal(issuedAt) ||
+			!canonicalStateUUID(scope.KeyID) || !canonicalStateUUID(scope.OrgID) {
+			return ErrNotFound
+		}
+		keyID, orgID = mustPgUUID(scope.KeyID), mustPgUUID(scope.OrgID)
+	}
+	if !validUUID(a.EndpointID) || !validUUID(a.AccountID) || !validUUID(a.AppID) {
+		return ErrNotFound // A NULL lock key would silently skip the lock.
+	}
+	q := sqlc.New()
+	// Publication already holds the channel lock. Retry if a revocation or
+	// another writer holds the callback lock, avoiding a lock-order cycle.
+	locked, err := q.TryLockAgentCallbackThread(ctx, tx, sqlc.TryLockAgentCallbackThreadParams{EndpointID: mustPgUUID(a.EndpointID), ThreadID: a.ThreadID})
+	if err != nil {
+		return mapErr(err)
+	}
+	if !locked {
+		return errAgentInboxCallbackBusy
+	}
+	// Start a new statement so a revocation committed before acquiring the
+	// lock is visible. The lock stays held through publication.
+	live, err := q.AgentInboxEventCallbackLive(ctx, tx, sqlc.AgentInboxEventCallbackLiveParams{
+		EndpointID: mustPgUUID(a.EndpointID), AccountID: mustPgUUID(a.AccountID), AppID: mustPgUUID(a.AppID),
+		ThreadID: a.ThreadID, CallbackIssuedAt: pgTime(issuedAt), CallbackExpiresAt: pgTime(guard.expiresAt),
+		KeyID: keyID, OrgID: orgID,
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	if !live {
+		return ErrNotFound
+	}
+	return nil
 }
 
 type AgentInboxPayload struct {
@@ -108,7 +179,8 @@ func (s *PgStore) matchAgentInboxPayload(ctx context.Context, tx pgx.Tx, a Agent
 	if err != nil {
 		return err
 	}
-	if old.Grant.IssuerOrg != grant.IssuerOrg || old.Grant.IssuerAccount != grant.IssuerAccount || old.Grant.IssuerRevision != grant.IssuerRevision || !bytes.Equal(old.Data, data) {
+	if old.Grant.IssuerOrg != grant.IssuerOrg || old.Grant.IssuerAccount != grant.IssuerAccount || old.Grant.IssuerRevision != grant.IssuerRevision ||
+		old.Grant.Access != grant.Access || !bytes.Equal(old.Data, data) {
 		return ErrConflict
 	}
 	return nil

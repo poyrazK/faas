@@ -42,6 +42,78 @@ func sandboxCaptureRead(ctx context.Context, client *api.Client, id, kind string
 	return sandboxActionResult(ctx, client, id, api.SandboxActionRequest{Kind: kind, SandboxBrowserCapture: c})
 }
 
+// sandboxCaptureNewestPages bounds the reads sandboxCaptureNewest makes: the
+// capture keeps at most SandboxBrowserCaptureRequestsMax entries, so a full
+// one is a handful of pages at the largest read.
+const sandboxCaptureNewestPages = 40
+
+// sandboxCaptureNewestMinPage is the smallest page sandboxCaptureNewest
+// shrinks a read to when an agent-base that predates its stdout flush cut
+// a large answer at 64 KiB (an empty result).
+const sandboxCaptureNewestMinPage = 10
+
+// sandboxCaptureNewest reads the capture from c.After to its end and answers
+// one page of its newest c.Limit entries (the default when unset), each in
+// its latest version: a request read while pending is listed again once it
+// ends. next_after is where the last read ended, so --after continues there.
+func sandboxCaptureNewest(ctx context.Context, client *api.Client, id, kind string, c api.SandboxBrowserCapture) (json.RawMessage, error) {
+	keep := c.Limit
+	if keep <= 0 {
+		keep = api.SandboxBrowserCaptureReadDefault
+	}
+	c.Limit = api.SandboxBrowserCaptureReadMax
+	var page map[string]json.RawMessage
+	var entries []json.RawMessage
+	at := map[int64]int{}
+	for range sandboxCaptureNewestPages {
+		raw, err := sandboxCaptureRead(ctx, client, id, kind, c)
+		if err != nil {
+			return nil, err
+		}
+		var read map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &read); err != nil {
+			if c.Limit > sandboxCaptureNewestMinPage {
+				c.Limit /= 2
+				continue
+			}
+			return nil, fmt.Errorf("decode %s page: %w", kind, err)
+		}
+		var got []json.RawMessage
+		var next int64
+		_ = json.Unmarshal(read["entries"], &got)
+		_ = json.Unmarshal(read["next_after"], &next)
+		for _, e := range got {
+			var key struct {
+				Seq int64 `json:"seq"`
+			}
+			_ = json.Unmarshal(e, &key)
+			if i, ok := at[key.Seq]; ok {
+				entries[i] = nil
+			}
+			at[key.Seq] = len(entries)
+			entries = append(entries, e)
+		}
+		page = read
+		if len(got) == 0 || next <= c.After {
+			break
+		}
+		c.After = next
+	}
+	entries = slices.DeleteFunc(entries, func(e json.RawMessage) bool { return e == nil })
+	if len(entries) > keep {
+		entries = entries[len(entries)-keep:]
+	}
+	if page == nil {
+		page = map[string]json.RawMessage{}
+	}
+	list, err := json.Marshal(entries)
+	if err != nil {
+		return nil, err
+	}
+	page["entries"] = list
+	return json.Marshal(page)
+}
+
 // sandboxActionResult runs one browser action, waits for it and returns its
 // result JSON, or what it printed as the error.
 func sandboxActionResult(ctx context.Context, client *api.Client, id string, req api.SandboxActionRequest) (json.RawMessage, error) {
@@ -106,6 +178,20 @@ func cmdSandboxBrowserLog(args []string, kind string) int {
 	var printed map[int64]bool
 	if *follow {
 		printed = map[int64]bool{}
+	}
+	// Without --after or --follow a read lists the newest entries, as
+	// "recent" says: the capture pages oldest first, so page to its end.
+	afterSet := false
+	fs.Visit(func(f *flag.Flag) { afterSet = afterSet || f.Name == "after" })
+	if !*follow && !afterSet {
+		raw, err := sandboxCaptureNewest(ctx, client, positional[0], kind, c)
+		if err != nil {
+			return printErr("Could not read the browser's "+kind, err)
+		}
+		if _, err := printCapturePage(raw, kind, nil); err != nil {
+			return printErr("Could not read the browser's "+kind, err)
+		}
+		return 0
 	}
 	wait := sandboxCaptureFollow
 	for first := true; ; first = false {
