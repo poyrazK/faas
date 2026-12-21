@@ -130,6 +130,39 @@ scripted database.
 Not yet measured: a production API. The beta's load journey
 (`TestDataAPILoad`) is the check, and needs the owner's approval to run.
 
+### Amendment 1 (2026-12-21): channel binding, and a hosted database
+
+The first run against a hosted database failed to connect. Over TLS a
+PostgreSQL server offers `SCRAM-SHA-256-PLUS`; the proxy holds that TLS
+session and passes authentication through, so the engine, on plain loopback,
+was offered channel binding it cannot use, and libpq refuses that ("server
+offered SCRAM-SHA-256-PLUS authentication over a non-SSL connection"). Every
+hosted Data API would have failed to start on its next deploy. The local tests
+used trust authentication, and the pooler test SCRAM without TLS.
+
+The proxy now removes `SCRAM-SHA-256-PLUS` from the mechanisms it relays, and
+the engine authenticates with `SCRAM-SHA-256`, which a server accepts from a
+client that does not support binding. Binding would tie the login to the TLS
+session the proxy holds, not to anything the engine sees, so nothing is lost:
+the proxy still verifies the database by name. A server that offers only
+binding still refuses the engine, as before.
+
+Measured after the fix, 2026-12-21, from a VM in BHS (the production
+geometry) to a disposable development database in us-east-1 through its
+pooler, with the app's `data_api` credential, TLS verified by name, PostgREST
+14.3, pool 4, pre-request check on, 40 sequential requests then 4 callers for
+15 s at 3 reads to 1 write:
+
+| | read p50 | write p50 | requests a second |
+|---|---|---|---|
+| without batching | 80.2 ms | 81.4 ms | 50.6 |
+| with batching | 16.7 ms | 35.1 ms | 189.9 |
+
+The same 16-step script (reads, writes, RLS refusals, errors, a refusing
+pre-request check, a 1,000-row read) answered the same both ways, 40 callers
+at once each saw only their own claims and rows, and none of 2,235 background
+commits failed.
+
 ## Consequences
 
 - One more component in the request path of every API that has not turned it off. It is a
