@@ -2696,6 +2696,21 @@ A renumber plus a CI uniqueness gate is worth its own PR.
 - [ADR-20261215125900 · Dependencies between agent queue jobs](20261215125900-agent-work-dependencies.md) — proposed
 - [ADR-20261215140800 · Named artifact outputs for dependent queue jobs](20261215140800-agent-work-publications.md) — proposed
 - [ADR-20261215160800 · Output contracts for hosted queue work](20261215160800-agent-work-contracts.md) — proposed
+- [ADR-20261215193000 · Read-only MCP connections for hosted agents](20261215193000-agent-mcp-connections.md) — proposed
+- [ADR-20261215203446 · Human approval for OAuth MCP actions](20261215203446-hosted-mcp-actions.md) — proposed
+- [ADR-20261216063414 · Hosted agent incident response](20261216063414-hosted-agent-incident-response.md) — proposed
+- [ADR-20261216153300 · Hosted release inspection and promotion](20261216153300-hosted-agent-release-tools.md) — proposed
+- [ADR-20261216171000 · Hosted infrastructure discovery and cost planning](20261216171000-hosted-agent-infrastructure.md) — proposed
+- [ADR-20261216175400 · Hosted managed PostgreSQL tools](20261216175400-hosted-agent-postgres.md) — proposed
+- [ADR-20261216183900 · Hosted object storage tools](20261216183900-hosted-agent-storage.md) — proposed
+- [ADR-20261217085400 · Approved uploads from agent artifacts](20261217085400-hosted-agent-artifact-uploads.md) — proposed
+- [ADR-20261217094200 · Import private bucket objects into agent sandboxes](20261217094200-hosted-agent-object-imports.md) — proposed
+- [ADR-20261217102300 · Export hosted PostgreSQL queries to private artifacts](20261217102300-hosted-agent-postgres-exports.md) — proposed
+- [ADR-20261217111000 · Import batches of private bucket objects](20261217111000-hosted-agent-object-import-batches.md) — proposed
+- [ADR-20261217120200 · Delegate jobs to hosted agent inbox apps](20261217120200-hosted-agent-jobs.md) — proposed
+- [ADR-20261217124800 · Diagnose and resume stored workflows from agent inboxes](20261217124800-hosted-agent-stored-workflows.md) — proposed
+- [ADR-20261217133700 · Track owner approvals in hosted agent inboxes](20261217133700-hosted-agent-approval-inbox.md) — proposed
+- [ADR-20261216093500 · Reviewed app changes from hosted agents](20261216093500-hosted-agent-app-changes.md) — proposed
 - [ADR-20261217171317: Flags target customers by tenant plan and reference](20261217171317-flag-targeting-by-tenant-plan.md) — proposed (owner decisions 2026-12-17); `gregale.tenant_plan` gateway attribute, `ref:EXTERNAL_REF` customers in rules, Customer 360 flags block, experiment results by plan; `gregale.auth_org` deferred
 - [ADR-20261218081654: GitHub and Linear trackers join beta; Slack splits out and stays preview](20261218081654-issue-trackers-beta.md) — proposed (owner decisions 2026-12-18); new preview capability `issue-slack` takes the Slack routes; `issue-trackers` (GitHub, Linear) moves to beta on Hobby/Pro/Scale after the Gregale Linear OAuth app is provisioned and `TestIssueTrackers` passes on production
 - [ADR-20261218100941: Cohort membership changes on the event bus](20261218100941-cohort-events-on-the-bus.md) — proposed (owner decisions 2026-12-18); `gregale.analytics` `cohort.entered`/`cohort.left` published from the refresh transaction, opt-in per cohort (`events`), silent first computation, at most 1,000 per refresh plus a `cohort.changed` summary

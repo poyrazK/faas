@@ -2844,6 +2844,7 @@ from .execution_response import ExecutionResponse
 from .execution_response_packages import ExecutionResponsePackages
 from .execution_response_profile import ExecutionResponseProfile
 from .execution_response_runtime import ExecutionResponseRuntime
+from .execution_response_start_path import ExecutionResponseStartPath
 from .execution_response_status import ExecutionResponseStatus
 from .execution_result_validation import ExecutionResultValidation
 from .execution_result_validation_message import ExecutionResultValidationMessage
@@ -12202,6 +12203,7 @@ __all__ = (
     "ExecutionResponsePackages",
     "ExecutionResponseProfile",
     "ExecutionResponseRuntime",
+    "ExecutionResponseStartPath",
     "ExecutionResponseStatus",
     "ExecutionResultValidation",
     "ExecutionResultValidationMessage",

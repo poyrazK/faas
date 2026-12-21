@@ -338,6 +338,14 @@ scores and quality drift alerts. See
 Serve repeated and similar calls from the gateway's caches. See
 [Cache AI responses](ai-gateway-caching.md#semantic-cache).
 
+## Example repository
+
+[gregale-dev/ai-gateway-chat-node](https://github.com/gregale-dev/ai-gateway-chat-node)
+is a chat API with no SDK that calls the gateway through its
+OpenAI-compatible URL, attributes spend to each user with an opaque ID,
+tags requests by feature, sends feedback, and turns per-user budget
+refusals into a clear error.
+
 ## Limits and errors
 
 | Response | Meaning |

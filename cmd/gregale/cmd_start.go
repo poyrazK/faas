@@ -57,6 +57,7 @@ func cmdStart(args []string) (code int) {
 	runID := fs.String("resume", "", "continue a reviewed first-deploy run")
 	yes := fs.Bool("yes", false, "apply the reviewed first-deploy run")
 	checkPath := fs.String("check-path", "", "app-relative verification GET path")
+	startCommand := fs.String("start-command", "", "GitHub previews: start command to pin when the repository has none Gregale can trust")
 	if err := parseInterspersed(fs, args); err != nil {
 		return 1
 	}
@@ -68,10 +69,10 @@ func cmdStart(args []string) (code int) {
 		if *name != "" || *runID != "" || *yes {
 			return printErr("GitHub review required", errors.New("omit --name, --resume and --yes when starting a GitHub preview"))
 		}
-		return runGitStart(fs.Arg(0), *root, *checkPath, "start")
+		return runGitStart(fs.Arg(0), *root, *checkPath, *startCommand, "start")
 	}
-	if *root != "" {
-		return printErr("GitHub URL required", errors.New("--source-root applies to GitHub previews"))
+	if *root != "" || *startCommand != "" {
+		return printErr("GitHub URL required", errors.New("--source-root and --start-command apply to GitHub previews"))
 	}
 	if nonInteractive || jsonOutput || *name != "" || *runID != "" || *yes || *checkPath != "" {
 		return cmdFirstDeploy(fs.Args(), *name, *runID, *yes, *checkPath)

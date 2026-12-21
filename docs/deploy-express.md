@@ -114,7 +114,14 @@ release: npm run migrate
 The migration script should connect with `MIGRATION_DATABASE_URL`, which only
 the release command receives. See [Managed PostgreSQL](postgres.md#connect-an-app).
 
-## Example repository
+## Example repositories
+
+[express-postgres](https://github.com/gregale-dev/express-postgres),
+[fastify-postgres](https://github.com/gregale-dev/fastify-postgres) and
+[hono-node-postgres](https://github.com/gregale-dev/hono-node-postgres) are
+the same small notes API in each framework, with PostgreSQL, a migration
+script run as the release command, and tests. Clone one, or create your own
+repository from it as a GitHub template.
 
 [gregale-dev/node-api-worker](https://github.com/gregale-dev/node-api-worker)
 is an Express API and a private worker with a durable job queue in
