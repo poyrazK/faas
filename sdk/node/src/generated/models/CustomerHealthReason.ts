@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * One reason a customer health score lost points, with the points it cost and the observed value.
+ */
 export type CustomerHealthReason = {
   /**
    * Stable reason code.

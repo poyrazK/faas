@@ -14,6 +14,8 @@ T = TypeVar("T", bound="CustomerHealthReason")
 
 @_attrs_define
 class CustomerHealthReason:
+    """One reason a customer health score lost points, with the points it cost and the observed value."""
+
     code: CustomerHealthReasonCode
     """Stable reason code."""
     points: int

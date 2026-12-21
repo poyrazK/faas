@@ -131045,6 +131045,7 @@ components:
 
     CustomerHealthReason:
       type: object
+      description: "One reason a customer health score lost points, with the points it cost and the observed value."
       required: [code, points]
       properties:
         code: { type: string, enum: [usage_down, errors_worse, open_issues, limits_hit, invoice_overdue, trial_ending, suspended], description: "Stable reason code." }
