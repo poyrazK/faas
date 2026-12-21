@@ -65,7 +65,7 @@ func writeDataAPIBatching(app string, report *dataAPIHealthBatching) error {
 	case "off":
 		_, err = fmt.Fprintf(osStdout, "Engine batching: off; turn it on with gregale data-api configure %s --engine-batching on\n", app)
 	case "direct":
-		_, err = fmt.Fprintln(osStdout, "Engine batching: on, but not used: the database connection is not one the runtime can batch (it needs sslmode=verify-full or a local database)")
+		_, err = fmt.Fprintln(osStdout, "Engine batching: on, but not used: the runtime cannot batch a connection URL with a client certificate or a host parameter")
 	default:
 		_, err = fmt.Fprintf(osStdout, "Engine batching: %s\n", report.State)
 	}

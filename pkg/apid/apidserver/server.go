@@ -3277,6 +3277,7 @@ func (s *server) handler() http.Handler {
 	// A tenant changes its own plan (ADR-20261219084814 §3).
 	mux.HandleFunc("GET /v1/platform-tenant-self/plan", s.authLimited(s.requireScope(api.ScopePlatformTenantPlanRead)(s.tenantPlans.SelfPlan)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/plan-changes", s.authLimited(s.requireScope(api.ScopePlatformTenantPlanManage)(s.tenantPlans.SelfChangePlan)))
+	mux.HandleFunc("GET /v1/platform-tenant-self/health", s.authLimited(s.requireScope(api.ScopePlatformTenantHealthRead)(s.customers.SelfHealth)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/activation", s.authLimited(s.requireScope(api.ScopesPlatformTenantActivationReadSurface...)(s.getPlatformTenantSelfActivation)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/hostnames", s.authLimited(s.requireScope(api.ScopesPlatformTenantHostnamesManageSurface...)(s.createPlatformTenantSelfHostname)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/usage-statements", s.authLimited(s.requireScope(api.ScopesPlatformTenantStatementsReadSurface...)(s.listPlatformTenantSelfStatements)))
@@ -4294,6 +4295,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/simulate-retries", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).SimulateJobRetries))))))
 	mux.HandleFunc("POST /v1/sandbox-job-definitions/{name}/simulate-timeouts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).SimulateJobTimeouts))))))
 	mux.HandleFunc("PUT /v1/sandbox-job-definitions/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).PutJobDefinition))))))
+	mux.HandleFunc("DELETE /v1/sandbox-job-definitions/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).DeleteJobDefinition))))))
 	mux.HandleFunc("PUT /v1/sandbox-job-definitions/{name}/draft", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).PutJobDefinitionDraft))))))
 	mux.HandleFunc("GET /v1/sandbox-job-definitions/{name}/protection", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).JobDefinitionProtection))))))
 	mux.HandleFunc("PUT /v1/sandbox-job-definitions/{name}/protection", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireSameOrigin(requireSandboxCheckoutGrant(s.sandboxRoute((*sandboxes.Handler).JobDefinitionProtection)))))))

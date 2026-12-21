@@ -394,6 +394,7 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 		t.Fatalf("close: %v %s", err, text)
 	}
 	runScriptedDesktopRun(t, ctx, d)
+	runScriptedOpenAIDesktopRun(t, ctx, d)
 	if addr := os.Getenv("FAAS_E2E_DESKTOP_BRIDGE"); addr != "" {
 		serveDesktopBridge(t, ctx, d, addr)
 		return

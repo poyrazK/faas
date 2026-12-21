@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"time"
 
@@ -35,8 +36,11 @@ type releaseStageSnapshot struct {
 	Policies    map[string]api.BindingReleasePolicy
 	Managed     map[string]bool
 	Mirrors     map[string]bool
-	Active      string
-	Source      *ProjectReleaseSet
+	// Pending holds the project's pending members in production
+	// (ADR-20261219113705 amendment 3); never part of the stored snapshot.
+	Pending map[string]bool `json:"-"`
+	Active  string
+	Source  *ProjectReleaseSet
 }
 
 func stageCanonicalID(id string) string {
@@ -47,7 +51,17 @@ func stageCanonicalID(id string) string {
 	return parsed.String()
 }
 
+// stagedApps drops pending members the manifest leaves out: they keep
+// serving on their own (ADR-20261219113705 amendment 3).
+func (s releaseStageSnapshot) stagedApps(manifest api.CheckedProjectReleaseManifest) []App {
+	return slices.DeleteFunc(slices.Clone(s.Apps), func(app App) bool {
+		_, staged := manifest.Deployments[app.Slug]
+		return s.Pending[app.ID] && !staged
+	})
+}
+
 func validateReleaseStage(snapshot releaseStageSnapshot, manifest api.CheckedProjectReleaseManifest) (map[string]int, error) {
+	snapshot.Apps = snapshot.stagedApps(manifest)
 	if manifest.Deactivate || manifest.ExpectedActiveReleaseID == nil || manifest.ExpectedFallbackDeployments == nil ||
 		manifest.Project != snapshot.Project.Slug || !api.ValidProjectEnvironmentSlug(manifest.Environment) ||
 		manifest.TTLSeconds <= 0 || manifest.TTLSeconds > api.RevisionPinMaxTTLSeconds || len(snapshot.Apps) == 0 ||

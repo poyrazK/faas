@@ -267,8 +267,8 @@ asks a person through request_help. Open desktop sessions run to their idle time
 ## 7. Desktop runs
 
 Hosted computer-use runs (ADR-20261215080439): a desktop session works
-toward a goal with the account's Anthropic AI gateway integration choosing
-each step. They need section 6 done and the desktop image with help status
+toward a goal with the account's Anthropic (or OpenAI, ADR amendment 3) AI
+gateway integration choosing each step. They need section 6 done and the desktop image with help status
 (the `imaged_sandbox_desktop_base_ref` pin from main ea47699d38 or later, or
 the release's own `release.sandbox_desktop_digest`) staged on the agent-run
 nodes, and `faas_agent_desktop_help` on: a run asks a person through
@@ -492,6 +492,33 @@ admission stop. Before rolling apid back to a release without these checks,
 also drain the jobs that carry bindings
 (`SELECT count(*) FROM sandbox_jobs WHERE request ? 'secret_bindings' AND state NOT IN ('succeeded', 'failed', 'cancelled')`
 reaches 0) and delete their reports or let them expire.
+
+## 12. Template-backed sandbox jobs
+
+`gregale sandbox job run --template NAME` (API `template`) boots the job in
+a sandbox template's newest ready build, pinned at admission, instead of the
+default image (ADR-20261206154100,
+[release compatibility](../release-compatibility.md#template-backed-sandbox-jobs)).
+`faas_sandbox_job_templates` in `group_vars/control_plane/sandbox_sessions.yml`
+renders apid's `FAAS_SANDBOX_JOB_TEMPLATES`. With it off a template job is
+refused with `sandbox_unsupported` (`template:`).
+
+Before turning it on: every sandbox agentd and schedd replica runs rc.415 or
+later (the pinned build shipped with #8561), and template sessions work:
+`gregale sandbox template publish DIR` reaches `ready`, and
+`gregale sandbox session create --template NAME` boots it.
+
+Verify: `systemctl show faas-apid -p Environment` shows
+`FAAS_SANDBOX_JOB_TEMPLATES=1`; `gregale sandbox job run --template NAME
+--source DIR -- CMD` succeeds and `gregale sandbox job get ID --json` shows
+`template` and `template_build_id`. The `TestSandboxJobs` journey's
+`template` step does this with a template it publishes and deletes.
+
+Off: set `faas_sandbox_job_templates: false` and converge; new template
+jobs are refused. Before rolling agentd or schedd back, also let the
+template jobs already admitted finish
+(`SELECT count(*) FROM sandbox_jobs WHERE request->>'template' <> '' AND state NOT IN ('succeeded', 'failed', 'cancelled')`
+reaches 0).
 
 ## Off switch
 

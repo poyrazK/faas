@@ -34,7 +34,8 @@ type aiTaskRolloutsJourney struct {
 // measured arm, makes each task's call and reports its outcome. The review
 // then shows both arms' tasks, calls and spend; a promotion without enough
 // evidence is refused; the account stops the canary, after which new tasks
-// are served as normal traffic. It launches without an agent rehearsal, so
+// are served as normal traffic. The operator side uses `gregale ai
+// task-canaries`. It launches without an agent rehearsal, so
 // ai_gateway_agent_rehearsals must stay off for the account. Like
 // TestAIModelComparisons it does not skip while the feature is off:
 // `task_canaries_enabled` fails and the steps after it report blocked.
@@ -61,13 +62,15 @@ func TestAITaskCanaries(t *testing.T) {
 	s.check("stopped_canary_serves_normal_traffic", j.normalAfterStop)
 }
 
-func (j *aiTaskRolloutsJourney) base() string {
-	return "/v1/apps/" + j.stack.app + "/ai-rollouts"
+// canaries runs `gregale ai task-canaries <verb> ... --app <app>`.
+func (j *aiTaskRolloutsJourney) canaries(t *testing.T, args ...string) cliResult {
+	t.Helper()
+	return j.tg.run(t, time.Minute, append(append([]string{"ai", "task-canaries"}, args...), "--app", j.stack.app)...)
 }
 
 func (j *aiTaskRolloutsJourney) cleanup(t *testing.T) {
 	if j.rollout != "" && !j.stopped {
-		j.tg.apiCall(http.MethodPost, j.base()+"/"+j.rollout+"/decision", map[string]any{"action": "stop"}, j.stack.key)
+		j.canaries(t, "stop", j.rollout)
 	}
 	if j.promptID != "" {
 		j.tg.apiCall(http.MethodDelete, "/v1/outbound/ai-prompts/"+j.prompt, nil, j.stack.key)
@@ -84,12 +87,12 @@ func (j *aiTaskRolloutsJourney) deployApp(t *testing.T) {
 // until the flag allows the account.
 func (j *aiTaskRolloutsJourney) enabled(t *testing.T) {
 	featureEnabled(t, j.tg, "ai-gateway")
-	r := j.tg.apiCall(http.MethodGet, j.base(), nil, j.stack.key)
-	if r.status != http.StatusOK {
-		t.Fatalf("task canaries are off for this account (ai_gateway_task_canaries): %s", r)
+	res := j.canaries(t, "list")
+	if res.exit != 0 {
+		t.Fatalf("task canaries are off for this account (ai_gateway_task_canaries): %s", j.tg.redact(res.problem()))
 	}
-	if str(jsonBody(t, r), "agent_checks_enabled") == "true" {
-		t.Fatalf("this journey launches without an agent rehearsal, but ai_gateway_agent_rehearsals is on for the account: %s", r)
+	if doc := object(t, res.stdout); str(doc, "agent_checks_enabled") == "true" {
+		t.Fatalf("this journey launches without an agent rehearsal, but ai_gateway_agent_rehearsals is on for the account: %s", compact(doc))
 	}
 }
 
@@ -113,37 +116,33 @@ func (j *aiTaskRolloutsJourney) createRoutesAndPrompt(t *testing.T) {
 	}
 }
 
-func (j *aiTaskRolloutsJourney) config() map[string]any {
-	return map[string]any{
-		"task_type": "support-reply", "control_route": j.control, "candidate_route": j.candidate,
-		"min_completion_percent": 80, "min_quality_percent": 80, "max_p95_ms": 60_000, "deadline_minutes": 10,
-		"deployment_id": j.stack.deployment, "prompt_id": j.promptID, "prompt_version": 1,
-		"enrollment_minutes": 30, "success_rule": "reply-sent",
-	}
+func (j *aiTaskRolloutsJourney) launchCanary(t *testing.T) cliResult {
+	t.Helper()
+	return j.canaries(t, "launch", "--task-type", "support-reply", "--control", j.control, "--candidate", j.candidate,
+		"--min-completion", "80", "--min-quality", "80", "--max-p95-ms", "60000", "--deadline-minutes", "10",
+		"--deployment", j.stack.deployment, "--prompt", j.promptID, "--prompt-version", "1",
+		"--enrollment-minutes", "30", "--success-rule", "reply-sent")
 }
 
 func (j *aiTaskRolloutsJourney) launch(t *testing.T) {
-	r := j.tg.apiCall(http.MethodPost, j.base(), j.config(), j.stack.key)
-	if r.status != http.StatusCreated {
-		t.Fatalf("launch canary: %s", r)
+	res := j.launchCanary(t)
+	if res.exit != 0 {
+		t.Fatalf("ai task-canaries launch: %s", j.tg.redact(res.problem()))
 	}
-	doc := jsonBody(t, r)
+	doc := object(t, res.stdout)
 	j.rollout = str(doc, "id")
 	if j.rollout == "" || str(doc, "state") != "running" || str(doc, "prompt") != j.prompt {
 		t.Fatalf("a launched canary should be running on the prompt: %s", compact(doc))
 	}
-	list := j.tg.apiCall(http.MethodGet, j.base(), nil, j.stack.key)
-	if list.status != http.StatusOK || !strings.Contains(string(list.body), j.rollout) {
-		t.Fatalf("the canary list should name the new canary: %s", list)
+	if list := j.canaries(t, "list"); list.exit != 0 || !strings.Contains(string(list.stdout), j.rollout) {
+		t.Fatalf("ai task-canaries list should name the new canary: %s", tail(string(list.stdout), 2000))
 	}
 }
 
 // secondLaunchRefused launches again on the same prompt: one prompt has at
 // most one canary that is not stopped.
 func (j *aiTaskRolloutsJourney) secondLaunchRefused(t *testing.T) {
-	if r := j.tg.apiCall(http.MethodPost, j.base(), j.config(), j.stack.key); r.status != http.StatusConflict {
-		t.Fatalf("a second canary on the same prompt should be refused with 409: %s", r)
-	}
+	refused(t, j.tg, j.launchCanary(t), "conflict", "a second canary on the same prompt")
 }
 
 // helper asks the app to use the canary helper and returns the app's
@@ -224,11 +223,11 @@ func (j *aiTaskRolloutsJourney) outcomes(t *testing.T) {
 
 func (j *aiTaskRolloutsJourney) read(t *testing.T) map[string]any {
 	t.Helper()
-	r := j.tg.apiCall(http.MethodGet, j.base()+"/"+j.rollout, nil, j.stack.key)
-	if r.status != http.StatusOK {
-		t.Fatalf("read canary review: %s", r)
+	res := j.canaries(t, "show", j.rollout)
+	if res.exit != 0 {
+		t.Fatalf("ai task-canaries show: %s", j.tg.redact(res.problem()))
 	}
-	return jsonBody(t, r)
+	return object(t, res.stdout)
 }
 
 // review reads the canary's review until both calls have settled: each arm
@@ -253,20 +252,17 @@ func (j *aiTaskRolloutsJourney) review(t *testing.T) {
 // promoteRefused approves the candidate on two tasks: a promotion needs the
 // review to suggest the candidate.
 func (j *aiTaskRolloutsJourney) promoteRefused(t *testing.T) {
-	revision := intField(t, j.read(t), "rollout.revision")
-	r := j.tg.apiCall(http.MethodPost, j.base()+"/"+j.rollout+"/decision", map[string]any{"action": "promote", "revision": revision}, j.stack.key)
-	if r.status != http.StatusConflict {
-		t.Fatalf("a promotion the review does not suggest should be refused with 409: %s", r)
-	}
+	revision := str(j.read(t), "rollout.revision")
+	refused(t, j.tg, j.canaries(t, "promote", j.rollout, "--revision", revision), "conflict", "a promotion the review does not suggest")
 }
 
 func (j *aiTaskRolloutsJourney) stop(t *testing.T) {
-	r := j.tg.apiCall(http.MethodPost, j.base()+"/"+j.rollout+"/decision", map[string]any{"action": "stop"}, j.stack.key)
-	if r.status != http.StatusOK {
-		t.Fatalf("stop canary: %s", r)
+	res := j.canaries(t, "stop", j.rollout)
+	if res.exit != 0 {
+		t.Fatalf("ai task-canaries stop: %s", j.tg.redact(res.problem()))
 	}
 	j.stopped = true
-	if doc := jsonBody(t, r); str(doc, "state") != "stopped" || str(doc, "reason") != "operator_stop" {
+	if doc := object(t, res.stdout); str(doc, "state") != "stopped" || str(doc, "reason") != "operator_stop" {
 		t.Fatalf("a stopped canary should say who stopped it: %s", compact(doc))
 	}
 }

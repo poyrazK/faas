@@ -86,6 +86,12 @@ faas_sandbox_job_pipeline_workers: true
 # rc.415, which carries the checks. Values are sealed to the account
 # recipients env secrets use. Before turning it off, follow runbook section 11.
 faas_sandbox_job_secrets: true
+# ADR-20261206154100: jobs that boot a sandbox template's pinned build
+# (--template, FAAS_SANDBOX_JOB_TEMPLATES). Shipped with #8561 (12-08):
+# agentd and schedd on every node pin the build (rc.415+). Template sessions
+# themselves have no switch and work on prod (checked 2026-12-21). Before
+# turning it off, follow runbook section 12.
+faas_sandbox_job_templates: true
 
 # ADR-20261202083459 §1: customer egress proxies (a web session leaves through
 # the account's own HTTP CONNECT proxy). vmmd, schedd and agentd carry them

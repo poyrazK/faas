@@ -17751,6 +17751,35 @@
     "kind": "operational"
   },
   {
+    "table": "platform_tenant_health",
+    "columns": [
+      "account_id",
+      "band",
+      "band_event_day",
+      "computed_at",
+      "drop_event_day",
+      "published_band",
+      "reasons",
+      "score",
+      "tenant_band",
+      "tenant_id",
+      "tenant_reasons",
+      "tenant_score"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "platform_tenant_health_days",
+    "columns": [
+      "account_id",
+      "band",
+      "day",
+      "score",
+      "tenant_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "platform_tenant_hostname_policies",
     "columns": [
       "account_id",
@@ -20646,6 +20675,17 @@
       "version"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "project_pending_members",
+    "kind": "operational",
+    "columns": [
+      "account_id",
+      "added_at",
+      "app_id",
+      "project_id",
+      "source"
+    ]
   },
   {
     "table": "project_registry_credentials",

@@ -1,9 +1,9 @@
 package journeys
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +32,8 @@ const aiDevelopmentEnvironment = "X-Gregale-AI-Environment"
 // gateway's public host with it. A call for another environment or model is
 // refused, the app's development overview counts the call against the
 // credential's budget, an approved fixture suite verifies only with its
-// reviewed digest, and a revoked credential stops working. Like
+// reviewed digest, and a revoked credential stops working. The credential
+// and the suite are managed with `gregale ai dev`. Like
 // TestAIModelComparisons it does not skip while the feature is off:
 // `development_enabled` fails and the steps after it report blocked.
 func TestAIDevelopmentCredentials(t *testing.T) {
@@ -55,23 +56,25 @@ func TestAIDevelopmentCredentials(t *testing.T) {
 	s.check("revoked_credential_refused", j.revokedRefused)
 }
 
-func (j *aiDevelopmentJourney) base() string {
-	return "/v1/apps/" + j.stack.app + "/ai-development"
+// dev runs `gregale ai dev <verb> ... --app <app>`.
+func (j *aiDevelopmentJourney) dev(t *testing.T, args ...string) cliResult {
+	t.Helper()
+	return j.tg.run(t, time.Minute, append(append([]string{"ai", "dev"}, args...), "--app", j.stack.app)...)
 }
 
 func (j *aiDevelopmentJourney) cleanup(t *testing.T) {
 	if j.tokenID != "" && !j.revoked {
-		j.tg.apiCall(http.MethodDelete, j.base()+"/tokens/"+j.tokenID, nil, j.stack.key)
+		j.dev(t, "revoke", j.tokenID)
 	}
 	j.stack.cleanup(t)
 }
 
-// enabled reads the app's development overview: apid hides the whole
-// surface (404) until the flag allows the account.
+// enabled reads the app's development status: apid hides the whole surface
+// (404) until the flag allows the account.
 func (j *aiDevelopmentJourney) enabled(t *testing.T) {
 	featureEnabled(t, j.tg, "ai-gateway", "ai-access-tokens")
-	if r := j.tg.apiCall(http.MethodGet, j.base(), nil, j.stack.key); r.status != http.StatusOK {
-		t.Fatalf("AI development credentials are off for this account (ai_gateway_dev_credentials_and_ci): %s", r)
+	if res := j.dev(t, "status"); res.exit != 0 {
+		t.Fatalf("AI development credentials are off for this account (ai_gateway_dev_credentials_and_ci): %s", j.tg.redact(res.problem()))
 	}
 }
 
@@ -80,21 +83,18 @@ func (j *aiDevelopmentJourney) enabled(t *testing.T) {
 func (j *aiDevelopmentJourney) issue(t *testing.T) {
 	j.stack.publicHost(t)
 	j.integration = j.stack.integration(t, "dev")
-	r := j.tg.apiCall(http.MethodPost, j.base()+"/tokens", map[string]any{
-		"name": "e2e-laptop", "integration_id": j.integration, "environment": "development",
-		"models": []string{aiProbeModel}, "expires_in_hours": 1, "budget_millicents": 5000,
-	}, j.stack.key)
-	if r.status != http.StatusCreated {
-		t.Fatalf("issue development credential: %s", r)
+	res := j.dev(t, "issue", "--name", "e2e-laptop", "--integration", j.integration, "--model", aiProbeModel, "--budget", "0.05", "--hours", "1")
+	// The credential is in stdout: record it before anything can print it.
+	doc, _ := decodeObjects(res.stdout)
+	if len(doc) == 1 {
+		j.token, j.tokenID = str(doc[0], "token"), str(doc[0], "access_token.id")
+		j.tg.addSensitive(j.token)
 	}
-	doc := jsonBody(t, r)
-	j.token, j.tokenID = str(doc, "token"), str(doc, "access_token.id")
-	if j.token == "" || j.tokenID == "" {
-		t.Fatalf("issuing should return the credential once with its ID: %s", strings.ReplaceAll(compact(doc), j.token, "<token>"))
+	if res.exit != 0 || j.token == "" || j.tokenID == "" {
+		t.Fatalf("ai dev issue should print the credential once with its ID (exit %d): %s", res.exit, j.tg.redact(res.problem()))
 	}
-	j.tg.addSensitive(j.token)
-	if str(doc, "access_token.environment") != "development" || str(doc, "access_token.budget_millicents") != "5000" || str(doc, "access_token.pilot") != "false" {
-		t.Fatalf("the credential should carry its scope: %s", strings.ReplaceAll(compact(doc), j.token, "<token>"))
+	if str(doc[0], "access_token.environment") != "development" || str(doc[0], "access_token.budget_millicents") != "5000" || str(doc[0], "access_token.pilot") != "false" {
+		t.Fatalf("the credential should carry its scope: %s", j.tg.redact(compact(doc[0])))
 	}
 }
 
@@ -129,11 +129,12 @@ func (j *aiDevelopmentJourney) overview(t *testing.T) {
 	var doc map[string]any
 	var token, call any
 	eventually(t, "the development call settles into the overview", 2*time.Minute, 5*time.Second, func() (bool, string) {
-		r := j.tg.apiCall(http.MethodGet, j.base(), nil, j.stack.key)
-		if r.status != http.StatusOK {
-			return false, r.String()
+		res := j.dev(t, "status")
+		docs, err := decodeObjects(res.stdout)
+		if res.exit != 0 || err != nil || len(docs) != 1 {
+			return false, j.tg.redact(res.problem())
 		}
-		doc = jsonBody(t, r)
+		doc = docs[0]
 		token, call = nil, nil
 		for _, item := range items(doc, "tokens") {
 			if str(item, "id") == j.tokenID {
@@ -158,37 +159,44 @@ func (j *aiDevelopmentJourney) overview(t *testing.T) {
 	}
 }
 
-// suite approves version 1 of a fixture suite by its digest, then verifies
-// it as a CI job would: the approved digest passes, another digest and an
-// unapproved version do not, and the approved version cannot be replaced.
+// suite approves version 1 of a fixture file, then checks it as a CI job
+// would: the approved file passes, an edited file and an unapproved version
+// do not, and the approved version cannot be replaced.
 func (j *aiDevelopmentJourney) suite(t *testing.T) {
-	digest := func(text string) string {
-		sum := sha256.Sum256([]byte(text))
-		return hex.EncodeToString(sum[:])
+	dir := t.TempDir()
+	file := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
 	}
-	suite := func(version int, text string) map[string]any {
-		return map[string]any{"name": "smoke", "version": version, "digest": digest(text)}
+	reviewed, edited := file("reviewed.jsonl", "reviewed fixtures"), file("edited.jsonl", "edited fixtures")
+	suite := func(verb, version, path string) cliResult {
+		return j.dev(t, verb, "--suite", "smoke", "--version", version, "--file", path)
 	}
-	if r := j.tg.apiCall(http.MethodPut, j.base()+"/suites", suite(1, "reviewed fixtures"), j.stack.key); r.status != http.StatusOK {
-		t.Fatalf("approve suite: %s", r)
+	if res := suite("approve", "1", reviewed); res.exit != 0 {
+		t.Fatalf("ai dev approve: %s", j.tg.redact(res.problem()))
 	}
-	if r := j.tg.apiCall(http.MethodPost, j.base()+"/checks", suite(1, "reviewed fixtures"), j.stack.key); r.status != http.StatusOK {
-		t.Errorf("the approved digest should verify: %s", r)
+	if res := suite("check", "1", reviewed); res.exit != 0 {
+		t.Errorf("the approved file should check out: %s", j.tg.redact(res.problem()))
 	}
-	if r := j.tg.apiCall(http.MethodPost, j.base()+"/checks", suite(1, "edited fixtures"), j.stack.key); r.status != http.StatusConflict {
-		t.Errorf("another digest of the approved version should be refused with 409: %s", r)
+	for what, res := range map[string]cliResult{
+		"an edited file checked against the approved version": suite("check", "1", edited),
+		"replacing an approved version":                       suite("approve", "1", edited),
+	} {
+		if res.exit == 0 || res.problemCode() != "conflict" {
+			t.Errorf("%s should be refused as a conflict (exit %d): %s", what, res.exit, j.tg.redact(res.problem()))
+		}
 	}
-	if r := j.tg.apiCall(http.MethodPut, j.base()+"/suites", suite(1, "edited fixtures"), j.stack.key); r.status != http.StatusConflict {
-		t.Errorf("an approved version should not be replaceable (409): %s", r)
-	}
-	if r := j.tg.apiCall(http.MethodPost, j.base()+"/checks", suite(2, "reviewed fixtures"), j.stack.key); r.status != http.StatusForbidden {
-		t.Errorf("a version nobody approved should not verify (403): %s", r)
+	if res := suite("check", "2", reviewed); res.exit == 0 || res.problemCode() != "outbound_ai_development_restricted" {
+		t.Errorf("a version nobody approved should not check out (exit %d): %s", res.exit, j.tg.redact(res.problem()))
 	}
 }
 
 func (j *aiDevelopmentJourney) revoke(t *testing.T) {
-	if r := j.tg.apiCall(http.MethodDelete, j.base()+"/tokens/"+j.tokenID, nil, j.stack.key); r.status != http.StatusNoContent {
-		t.Fatalf("revoke development credential: %s", r)
+	if res := j.dev(t, "revoke", j.tokenID); res.exit != 0 {
+		t.Fatalf("ai dev revoke: %s", j.tg.redact(res.problem()))
 	}
 	j.revoked = true
 }
