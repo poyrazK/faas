@@ -397,8 +397,8 @@ gateway meters and caps the calls under the `sandbox_desktop_run` caller.
    axis), `drag` (two points `left_click_drag`, more points press, move
    through them, release), `wait` (2 s), `screenshot`. Back/forward buttons
    and held modifier keys are refused as §4 refuses them. Each call ends with
-   a screenshot that runs even after a failed action, because the call is
-   answered with the screen. Block IDs are `<call_id>#<n>`, `#shot` for that
+   a screenshot (its own last `screenshot` action, or one added) that runs
+   even after a failed action, because the call is answered with the screen. Block IDs are `<call_id>#<n>`, `#shot` for that
    screenshot, so §4's idempotency keys and amendment 1's grouping apply as
    they are; a failed group leaves the screenshot to run on its own.
 3. **Results.** Each `computer_call` gets a `computer_call_output` with its
