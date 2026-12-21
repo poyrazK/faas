@@ -64,6 +64,8 @@ class FirstGitPreview:
     """Ephemeral owner-authorized HTTP evidence; does not establish public ingress access."""
     proof: PreviewVerificationResponse | Unset = UNSET
     """The response check recorded against a specific preview deployment and commit."""
+    verification_checked_at: datetime.datetime | Unset = UNSET
+    """When the probe in `verification` ran. The saved `proof` keeps its own `checked_at`."""
     automatic_previews: bool | Unset = UNSET
     repository_previews: bool | Unset = UNSET
     next_actions: list[FirstGitNextAction] | Unset = UNSET
@@ -146,6 +148,10 @@ class FirstGitPreview:
         if not isinstance(self.proof, Unset):
             proof = self.proof.to_dict()
 
+        verification_checked_at: str | Unset = UNSET
+        if not isinstance(self.verification_checked_at, Unset):
+            verification_checked_at = self.verification_checked_at.isoformat()
+
         automatic_previews = self.automatic_previews
 
         repository_previews = self.repository_previews
@@ -213,6 +219,8 @@ class FirstGitPreview:
             field_dict["verification"] = verification
         if proof is not UNSET:
             field_dict["proof"] = proof
+        if verification_checked_at is not UNSET:
+            field_dict["verification_checked_at"] = verification_checked_at
         if automatic_previews is not UNSET:
             field_dict["automatic_previews"] = automatic_previews
         if repository_previews is not UNSET:
@@ -328,6 +336,13 @@ class FirstGitPreview:
         else:
             proof = PreviewVerificationResponse.from_dict(_proof)
 
+        _verification_checked_at = d.pop("verification_checked_at", UNSET)
+        verification_checked_at: datetime.datetime | Unset
+        if isinstance(_verification_checked_at, Unset):
+            verification_checked_at = UNSET
+        else:
+            verification_checked_at = datetime.datetime.fromisoformat(_verification_checked_at)
+
         automatic_previews = d.pop("automatic_previews", UNSET)
 
         repository_previews = d.pop("repository_previews", UNSET)
@@ -372,6 +387,7 @@ class FirstGitPreview:
             deployment_status=deployment_status,
             verification=verification,
             proof=proof,
+            verification_checked_at=verification_checked_at,
             automatic_previews=automatic_previews,
             repository_previews=repository_previews,
             next_actions=next_actions,
