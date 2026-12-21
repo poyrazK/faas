@@ -496,6 +496,17 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp client cancel", "mcp task-cancel"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	// ADR-20261218233807: agent context packages.
+	// Package commands sit under `agent package`, so every path keeps to
+	// four words; `agent context package …` still works.
+	{"agent package proposals reject", "agent-contexts package proposals discard"},
+	{"agent package proposals create", "agent-contexts package propose"},
+	{"agent package", "agent-contexts package"},
+	{"agent context version list", "agent-contexts versions"},
+	{"agent context outcome set", "agent-contexts runs outcome"},
+	{"agent context refresh", "agent-contexts build"},
+	{"agent context build list", "agent-contexts builds"},
+	{"agent context binding list", "agent-contexts bindings"},
+	{"agent context needs respond", "agent-contexts needs answer"},
 	{"agent context", "agent-contexts"},
 	{"agent run approval list", "agents runs approvals"},
 	{"agent run approve", "agents runs approve"},

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -247,6 +248,118 @@ func TestSuiteWorker(t *testing.T) {
 	for _, tr := range got.TrialList {
 		if tr.State != api.AgentContextSuiteTrialCancelled {
 			t.Errorf("cancelled trial = %+v", tr)
+		}
+	}
+}
+
+// buildSuiteContexts plays agentd and builderd for every pending build of
+// the suite's arm contexts.
+func buildSuiteContexts(t *testing.T, st *store.Store) {
+	t.Helper()
+	ctx := context.Background()
+	for {
+		claim, ok, err := st.ClaimBuild(ctx, "agentd-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			break
+		}
+		revs := []api.AgentContextRevision{{Source: "support", Kind: "package", Package: "support", PackageVersion: 1}}
+		if _, _, err := st.ResolveBuild(ctx, claim, "agentd-a", revs, "base@sha256:1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for {
+		img, ok, err := st.ClaimImageBuild(ctx, "builder-a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			return
+		}
+		if err := st.FinishImageBuild(ctx, img, "builder-a", store.Image{StorageKey: "src", Bytes: 4096}, store.Image{},
+			store.Image{StorageKey: "pkg", Bytes: 1024}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSuiteWorkerHostedAgent(t *testing.T) {
+	st, _ := openStoreWithPool(t)
+	ctx := context.Background()
+	srv := server(t, &agentcontexts.Handler{Store: st})
+	base := srv.URL + "/v1/agent-context-packages/support"
+	for i, body := range []string{"Be formal.\n", "Be friendly.\n"} {
+		url := base + "/versions"
+		if i == 0 {
+			url += "?live=true"
+		}
+		if resp, out := do(t, "POST", url, tgz(t, map[string]string{"instructions/tone.md": body}), nil); resp.StatusCode != 201 {
+			t.Fatalf("push %d: %d %s", i, resp.StatusCode, out)
+		}
+	}
+	trials := 1
+	suite, err := st.CreateSuite(ctx, acctID, "support", api.AgentContextSuiteRequest{Version: 2, Agent: "coder",
+		Trials: &trials, Tasks: []api.AgentContextSuiteTask{{Name: "greet", Prompt: "Greet the user."}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type started struct{ agent, prompt, ref, key string }
+	var runs []started
+	states := map[string]string{}
+	w := &agentcontexts.SuiteWorker{Store: st, Owner: "w1", StepDelay: time.Second, Sessions: newFakeSessions().sessions(t),
+		Runs: agentcontexts.SuiteAgentRuns{
+			Retry: errRetry,
+			Start: func(_ context.Context, _, agent, prompt, ref, key string) (string, error) {
+				for i, r := range runs {
+					if r.key == key {
+						return fmt.Sprintf("run-%d", i), nil
+					}
+				}
+				runs = append(runs, started{agent, prompt, ref, key})
+				return fmt.Sprintf("run-%d", len(runs)-1), nil
+			},
+			State: func(_ context.Context, _, id string) (bool, string, error) {
+				s, ok := states[id]
+				return ok, s, nil
+			},
+			Cancel: func(context.Context, string, string) error { return nil },
+		}}
+	// The arms' contexts are made and wait for their builds.
+	drain(t, w)
+	if len(runs) != 0 {
+		t.Fatalf("runs started before the contexts built: %v", runs)
+	}
+	for _, arm := range []string{"live", "candidate"} {
+		c, err := st.Context(ctx, acctID, store.SuiteContextName(suite.ID, arm))
+		if err != nil || len(c.Sources) != 1 || c.Sources[0].Kind != "package" {
+			t.Fatalf("%s context = %+v, %v", arm, c, err)
+		}
+	}
+	// A waiting trial is visited again after the step delay.
+	later := func() {
+		time.Sleep(1100 * time.Millisecond)
+		drain(t, w)
+	}
+	buildSuiteContexts(t, st)
+	later() // the contexts are ready
+	later() // the runs start
+	if len(runs) != 2 || runs[0].agent != "coder" || runs[0].prompt != "Greet the user." ||
+		runs[0].ref != store.SuiteContextName(suite.ID, "live")+"@1" || runs[1].ref != store.SuiteContextName(suite.ID, "candidate")+"@1" ||
+		runs[0].key != store.SuiteRunKey(suite.ID, 1) {
+		t.Fatalf("runs = %+v", runs)
+	}
+	states["run-0"], states["run-1"] = "succeeded", "timed_out"
+	later()
+	got, err := st.Suite(ctx, acctID, "support", suite.ID)
+	if err != nil || got.State != api.AgentContextSuiteDone || got.Pass == nil || *got.Pass || got.Live.Passed != 1 || got.Candidate.Failed != 1 {
+		t.Fatalf("suite = %+v, %v", got, err)
+	}
+	// The suite's end deletes its contexts.
+	for _, arm := range []string{"live", "candidate"} {
+		if _, err := st.Context(ctx, acctID, store.SuiteContextName(suite.ID, arm)); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("%s context after the suite: %v", arm, err)
 		}
 	}
 }

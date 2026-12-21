@@ -21,7 +21,10 @@ func TestAgentContextSuiteRequestProblem(t *testing.T) {
 		want string
 	}{
 		{"valid", func(*AgentContextSuiteRequest) {}, ""},
-		{"agent without check", func(r *AgentContextSuiteRequest) { r.Run, r.Agent, r.Tasks[0].Check = nil, "coder", nil }, ""},
+		{"agent without check", func(r *AgentContextSuiteRequest) {
+			r.Run, r.Agent, r.Tasks[0].Check, r.Checkpoint = nil, "coder", nil, ""
+		}, ""},
+		{"agent with checkpoint", func(r *AgentContextSuiteRequest) { r.Run, r.Agent, r.Tasks[0].Check = nil, "coder", nil }, "no checkpoint"},
 		{"version and proposal", func(r *AgentContextSuiteRequest) { r.Proposal = "x" }, "candidate"},
 		{"no candidate", func(r *AgentContextSuiteRequest) { r.Version = 0 }, "candidate"},
 		{"no checkpoint", func(r *AgentContextSuiteRequest) { r.Checkpoint = "" }, "checkpoint"},
@@ -36,7 +39,7 @@ func TestAgentContextSuiteRequestProblem(t *testing.T) {
 		{"task name", func(r *AgentContextSuiteRequest) { r.Tasks[0].Name = "Bad Name" }, "tasks[0]"},
 		{"duplicate task", func(r *AgentContextSuiteRequest) { r.Tasks = append(r.Tasks, r.Tasks[0]) }, "tasks[1]"},
 		{"empty prompt", func(r *AgentContextSuiteRequest) { r.Tasks[0].Prompt = " " }, "prompt"},
-		{"check with agent", func(r *AgentContextSuiteRequest) { r.Run, r.Agent = nil, "coder" }, "check is for run commands"},
+		{"check with agent", func(r *AgentContextSuiteRequest) { r.Run, r.Agent, r.Checkpoint = nil, "coder", "" }, "check is for run commands"},
 	} {
 		req := ok()
 		tc.edit(&req)

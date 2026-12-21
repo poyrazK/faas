@@ -632,9 +632,10 @@ type AgentContextSuiteTask struct {
 }
 
 // AgentContextSuiteRequest starts a suite evaluation: every task runs
-// Trials times for the live version and Trials times for the candidate,
-// each trial in its own sandbox session started from Checkpoint. Run is the
-// builder's command; Agent names a hosted agent instead. Give one of them.
+// Trials times for the live version and Trials times for the candidate.
+// Run is the builder's command, run in a sandbox session started from
+// Checkpoint for each trial; Agent names a hosted agent instead, whose
+// trials are agent runs. Give one of them.
 type AgentContextSuiteRequest struct {
 	Version            int                     `yaml:"version,omitempty" json:"version,omitempty"`
 	Proposal           string                  `yaml:"proposal,omitempty" json:"proposal,omitempty"`
@@ -685,10 +686,12 @@ func (r AgentContextSuiteRequest) Problem() string {
 	switch {
 	case (r.Version >= 1) == (r.Proposal != ""):
 		return "name the candidate by version or by proposal"
-	case r.Checkpoint == "" || len(r.Checkpoint) > 128:
-		return "checkpoint must name a sandbox checkpoint"
 	case (len(r.Run) > 0) == (r.Agent != ""):
 		return "give run (a command) or agent (a hosted agent), not both"
+	case len(r.Run) > 0 && (r.Checkpoint == "" || len(r.Checkpoint) > 128):
+		return "checkpoint must name the sandbox checkpoint a run command's trials start from"
+	case r.Agent != "" && r.Checkpoint != "":
+		return "a hosted agent's trials are agent runs and start from no checkpoint; drop checkpoint"
 	case len(r.Run) > 0 && !validSuiteCommand(r.Run):
 		return fmt.Sprintf("run must be a program and at most %d arguments, %d bytes in all", AgentContextSuiteCommandArgsMax-1, AgentContextSuiteCommandMaxBytes)
 	case len(r.Agent) > 63:
@@ -776,7 +779,7 @@ type AgentContextSuite struct {
 	Package            string                   `json:"package"`
 	BaseVersion        int                      `json:"base_version"`
 	CandidateVersion   int                      `json:"candidate_version"`
-	Checkpoint         string                   `json:"checkpoint"`
+	Checkpoint         string                   `json:"checkpoint,omitempty"`
 	Runner             string                   `json:"runner"`
 	Run                []string                 `json:"run,omitempty"`
 	Agent              string                   `json:"agent,omitempty"`

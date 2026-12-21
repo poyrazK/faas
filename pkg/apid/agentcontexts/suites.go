@@ -39,7 +39,7 @@ func (h *Handler) suiteStore(w http.ResponseWriter, write bool) (SuiteStore, boo
 		return nil, false
 	}
 	e, ok := s.(SuiteStore)
-	if !ok || (write && h.SuiteCheckpoint == nil) {
+	if !ok || (write && h.SuiteCheckpoint == nil && h.SuiteAgent == nil) {
 		problem(w, http.StatusServiceUnavailable, "agent_contexts_unavailable", "Context suites are unavailable on this control-plane host")
 		return nil, false
 	}
@@ -76,9 +76,14 @@ func (h *Handler) CreateSuite(w http.ResponseWriter, r *http.Request, acct state
 		problem(w, http.StatusBadRequest, api.CodeValidation, p)
 		return
 	}
-	if req.Agent != "" && h.SuiteAgent == nil {
+	switch {
+	case req.Agent != "" && h.SuiteAgent == nil:
 		problem(w, http.StatusUnprocessableEntity, "agent_context_suite_agent_unavailable",
-			"Suites cannot run a hosted agent yet; give a run command")
+			"Suites cannot run a hosted agent on this control-plane host; give a run command")
+		return
+	case req.Agent == "" && h.SuiteCheckpoint == nil:
+		problem(w, http.StatusUnprocessableEntity, "agent_context_suite_checkpoints_unavailable",
+			"Suites cannot start sandbox sessions on this control-plane host; give a hosted agent")
 		return
 	}
 	if p := h.suiteTargets(r, acct, req); p != nil {
@@ -94,13 +99,10 @@ func (h *Handler) CreateSuite(w http.ResponseWriter, r *http.Request, acct state
 
 // suiteTargets checks the checkpoint and the hosted agent a request names.
 func (h *Handler) suiteTargets(r *http.Request, acct state.Account, req api.AgentContextSuiteRequest) *api.Problem {
-	if p := h.SuiteCheckpoint(r, acct, req.Checkpoint); p != nil {
-		return p
-	}
 	if req.Agent != "" {
 		return h.SuiteAgent(r, acct, req.Agent)
 	}
-	return nil
+	return h.SuiteCheckpoint(r, acct, req.Checkpoint)
 }
 
 // ListSuites answers GET /v1/agent-context-packages/{name}/suites.

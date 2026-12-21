@@ -42,7 +42,9 @@ type SuiteTrialWork struct {
 	Arm, RunKey, Owner                      string
 	CancelRequested                         bool
 	Run                                     []string
-	Task                                    api.AgentContextSuiteTask
+	// Agent is the hosted agent a trial runs instead of Run.
+	Agent string
+	Task  api.AgentContextSuiteTask
 	// The step state the worker changes and saves.
 	Phase, Outcome, SandboxID, Handle, Error string
 	RunExit, CheckExit                       *int
@@ -80,7 +82,7 @@ func (s *Store) ClaimSuiteTrial(ctx context.Context, owner string) (SuiteTrialWo
 		}
 		out = SuiteTrialWork{SuiteID: idString(suite.ID), AccountID: idString(suite.AccountID), Package: row.Name,
 			Checkpoint: suite.Checkpoint, N: int(t.N), Version: int(t.Version), TimeoutSeconds: int(suite.TimeoutSeconds), Arm: t.Arm,
-			RunKey: t.RunKey, Owner: owner, CancelRequested: suite.CancelRequested, Run: spec.Run, Task: spec.Tasks[t.Task],
+			RunKey: t.RunKey, Owner: owner, CancelRequested: suite.CancelRequested, Run: spec.Run, Agent: spec.Agent, Task: spec.Tasks[t.Task],
 			Phase: t.Phase, Outcome: t.Outcome, Handle: t.Handle, Error: t.Error, RunExit: intPtr(t.RunExit), CheckExit: intPtr(t.CheckExit)}
 		if t.SandboxID.Valid {
 			out.SandboxID = idString(t.SandboxID)
@@ -162,6 +164,11 @@ func (s *Store) FinishSuites(ctx context.Context, limit int) (int, error) {
 			arg.State, arg.ErrorCode = api.AgentContextSuiteFailed, "agent_context_suite_no_results"
 		default:
 			arg.Pass = pgtype.Bool{Bool: SuitePasses(*view.Live, *view.Candidate, int(row.MaxSuccessRateDrop)), Valid: true}
+		}
+		if row.Runner == api.AgentContextSuiteRunnerAgent {
+			if err := s.deleteSuiteContexts(ctx, idString(row.AccountID), idString(row.ID)); err != nil {
+				return done, err
+			}
 		}
 		n, err := s.q.FinishSuite(ctx, s.pool, arg)
 		if err != nil {

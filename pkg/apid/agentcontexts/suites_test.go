@@ -51,7 +51,7 @@ func TestHandlerSuites(t *testing.T) {
 		"unknown checkpoint": {strings.Replace(body, `"base"`, `"gone"`, 1), http.StatusNotFound, api.CodeSandboxCheckpointNotFound},
 		"no tasks":           {`{"version":2,"checkpoint":"base","run":["x"]}`, http.StatusBadRequest, api.CodeValidation},
 		"run and agent":      {strings.Replace(body, `"run"`, `"agent":"coder","run"`, 1), http.StatusBadRequest, api.CodeValidation},
-		"hosted agent":       {`{"version":2,"checkpoint":"base","agent":"coder","tasks":[{"name":"greet","prompt":"Greet."}]}`, http.StatusUnprocessableEntity, "agent_context_suite_agent_unavailable"},
+		"hosted agent":       {`{"version":2,"agent":"coder","tasks":[{"name":"greet","prompt":"Greet."}]}`, http.StatusUnprocessableEntity, "agent_context_suite_agent_unavailable"},
 		"bad body":           {`{`, http.StatusBadRequest, api.CodeValidation},
 	} {
 		if resp, out := do(t, "POST", base+"/suites", strings.NewReader(tc.body), nil); resp.StatusCode != tc.status || !strings.Contains(out, tc.code) {

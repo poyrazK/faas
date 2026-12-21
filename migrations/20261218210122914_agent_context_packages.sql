@@ -396,7 +396,7 @@ CREATE TABLE IF NOT EXISTS agent_context_suites (
     package_id            uuid NOT NULL REFERENCES agent_context_packages(id) ON DELETE CASCADE,
     base_version          integer NOT NULL CHECK (base_version >= 1),
     candidate_version     integer NOT NULL CHECK (candidate_version >= 1),
-    checkpoint            text NOT NULL CHECK (octet_length(checkpoint) BETWEEN 1 AND 128),
+    checkpoint            text NOT NULL CHECK (octet_length(checkpoint) <= 128),
     runner                text NOT NULL CHECK (runner IN ('command', 'agent')),
     spec                  jsonb NOT NULL CHECK (jsonb_typeof(spec) = 'object'),
     trials                integer NOT NULL CHECK (trials BETWEEN 1 AND 10),
@@ -410,6 +410,7 @@ CREATE TABLE IF NOT EXISTS agent_context_suites (
     started_at            timestamptz,
     finished_at           timestamptz,
     CHECK (candidate_version <> base_version),
+    CHECK ((runner = 'command') = (checkpoint <> '')),
     CHECK ((state = 'done') = (pass IS NOT NULL)),
     CHECK ((state IN ('done', 'failed', 'cancelled')) = (finished_at IS NOT NULL))
 );

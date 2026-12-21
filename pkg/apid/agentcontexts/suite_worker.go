@@ -18,6 +18,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentcontext"
 	"github.com/onebox-faas/faas/pkg/api"
 	store "github.com/onebox-faas/faas/pkg/state/agentcontexts"
 )
@@ -45,6 +46,7 @@ type SuiteWorkStore interface {
 	FinishSuiteTrial(ctx context.Context, w store.SuiteTrialWork) error
 	FinishSuites(ctx context.Context, limit int) (int, error)
 	SuiteContextFiles(ctx context.Context, accountID, name string, version int) (map[string][]byte, error)
+	EnsureSuiteContext(ctx context.Context, w store.SuiteTrialWork) (ref string, ready bool, err error)
 }
 
 var _ SuiteWorkStore = (*store.Store)(nil)
@@ -68,12 +70,23 @@ type SuiteSessions struct {
 	Close   func(ctx context.Context, accountID, sandboxID string) (ended bool, err error)
 }
 
+// SuiteAgentRuns runs hosted-agent trials. An error that wraps Retry
+// leaves the trial as it is; any other ends it as an error.
+type SuiteAgentRuns struct {
+	Retry  error
+	Start  func(ctx context.Context, accountID, agent, prompt, contextRef, dedupeKey string) (runID string, err error)
+	State  func(ctx context.Context, accountID, runID string) (terminal bool, runState string, err error)
+	Cancel func(ctx context.Context, accountID, runID string) error
+}
+
 // SuiteWorker steps suite trials.
 type SuiteWorker struct {
 	Store    SuiteWorkStore
 	Sessions SuiteSessions
-	Log      *slog.Logger
-	Owner    string
+	// Runs runs hosted-agent trials; without it they end as errors.
+	Runs  SuiteAgentRuns
+	Log   *slog.Logger
+	Owner string
 	// StepDelay is the pause before a trial's next step; zero means
 	// suiteStepDelay, a negative value none (tests).
 	StepDelay time.Duration
@@ -134,7 +147,7 @@ func (w *SuiteWorker) Step(ctx context.Context) error {
 	saveCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 	defer stop()
 	switch {
-	case err != nil && errors.Is(err, w.Sessions.Retry):
+	case err != nil && (errors.Is(err, w.Sessions.Retry) || w.Runs.Retry != nil && errors.Is(err, w.Runs.Retry)):
 		// Nothing changed; visit the trial again after the pause.
 	case err != nil:
 		w.fail(&t, err)
@@ -154,6 +167,12 @@ func (w *SuiteWorker) fail(t *store.SuiteTrialWork, err error) {
 
 // advance makes one step and reports whether the trial is over.
 func (w *SuiteWorker) advance(ctx context.Context, t *store.SuiteTrialWork) (bool, error) {
+	if t.Agent != "" {
+		return w.advanceAgent(ctx, t)
+	}
+	if w.Sessions.Start == nil {
+		return false, errors.New("sandbox sessions cannot run suite trials on this control-plane host")
+	}
 	if t.CancelRequested && t.Phase != store.SuitePhaseClose {
 		t.Outcome, t.Phase, t.Handle = api.AgentContextSuiteTrialCancelled, store.SuitePhaseClose, ""
 		if t.SandboxID == "" {
@@ -319,4 +338,76 @@ func suiteArchive(files map[string][]byte, prompt string) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// advanceAgent steps a hosted-agent trial: wait for its arm's context to
+// build, start the run, read it until it ends. The run is the trial's
+// session: it ends on its own, and a cancelled suite cancels it.
+func (w *SuiteWorker) advanceAgent(ctx context.Context, t *store.SuiteTrialWork) (bool, error) {
+	if w.Runs.Start == nil {
+		return false, errors.New("hosted agents cannot run suite trials on this control-plane host")
+	}
+	if t.CancelRequested || t.Phase == store.SuitePhaseClose {
+		if t.Outcome == "" {
+			t.Outcome = api.AgentContextSuiteTrialCancelled
+		}
+		if t.Handle != "" && t.Outcome == api.AgentContextSuiteTrialCancelled {
+			if err := w.Runs.Cancel(ctx, t.AccountID, t.Handle); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	}
+	switch t.Phase {
+	case store.SuitePhaseProvision:
+		_, ready, err := w.Store.EnsureSuiteContext(ctx, *t)
+		if err != nil {
+			return false, w.contextErr(err)
+		}
+		if ready {
+			t.Phase = store.SuitePhaseRun
+		}
+		return false, nil
+	case store.SuitePhaseRun:
+	default:
+		return false, fmt.Errorf("unexpected suite trial phase %q", t.Phase)
+	}
+	if t.Handle == "" {
+		ref, ready, err := w.Store.EnsureSuiteContext(ctx, *t)
+		switch {
+		case err != nil:
+			return false, w.contextErr(err)
+		case !ready:
+			return false, errors.New("the arm's context has no ready version")
+		}
+		id, err := w.Runs.Start(ctx, t.AccountID, t.Agent, t.Task.Prompt, ref, t.RunKey)
+		if err != nil {
+			return false, err
+		}
+		t.Handle = id
+		return false, nil
+	}
+	terminal, state, err := w.Runs.State(ctx, t.AccountID, t.Handle)
+	if err != nil || !terminal {
+		return false, err
+	}
+	switch state {
+	case "succeeded":
+		t.Outcome = api.AgentContextSuiteTrialPassed
+	case "cancelled":
+		t.Outcome, t.Error = api.AgentContextSuiteTrialError, "the run was cancelled"
+	default:
+		t.Outcome, t.Error = api.AgentContextSuiteTrialFailed, "the run ended "+state
+	}
+	return true, nil
+}
+
+// contextErr keeps a store error for a later step; a context that did not
+// build ends the trial.
+func (w *SuiteWorker) contextErr(err error) error {
+	var invalid *agentcontext.Problem
+	if errors.Is(err, store.ErrSuiteContextFailed) || errors.As(err, &invalid) || w.Runs.Retry == nil {
+		return err
+	}
+	return fmt.Errorf("%w: %w", w.Runs.Retry, err)
 }
