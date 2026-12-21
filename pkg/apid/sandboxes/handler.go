@@ -805,6 +805,7 @@ func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken
 	out.RequestRules, out.BlockResourceTypes = sb.RequestRules.RequestRules, sb.RequestRules.BlockResourceTypes
 	out.Credentials = sb.Credentials
 	out.Docker = sb.Docker
+	out.Record, out.MaxActions = sb.Record, sb.MaxActions
 	if name, ok := strings.CutPrefix(sb.ImageRef, api.SandboxTemplateRefPrefix); ok {
 		out.Template = name
 	} else {

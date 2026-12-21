@@ -27,6 +27,12 @@ func (s *Store) LookupSandboxJobCache(ctx context.Context, account, key string) 
 	return id, err
 }
 
+// sandboxJobCachePublishTimeout bounds the terminal checkpoint's cache
+// transaction, which waits for the account lock and may trim the cache. One
+// second was short enough that a job's first cache fill on prod fell back to
+// saving the job without its cache.
+const sandboxJobCachePublishTimeout = 5 * time.Second
+
 // Publish immutable entries in the terminal checkpoint's transaction. A
 // cancelled job or a worker with an expired lease can never populate a cache.
 func (s *Store) finishCachedJob(ctx context.Context, j SandboxJob, delay time.Duration, release bool) error {
@@ -35,7 +41,7 @@ func (s *Store) finishCachedJob(ctx context.Context, j SandboxJob, delay time.Du
 	}
 	cached := j
 	cached.Progress.Cache = slices.Clone(j.Progress.Cache)
-	narrow, cancel := context.WithTimeout(ctx, time.Second)
+	narrow, cancel := context.WithTimeout(ctx, sandboxJobCachePublishTimeout)
 	defer cancel()
 	err := s.locked(narrow, j.AccountID, func(tx pgx.Tx) error {
 		if err := s.q.PruneSandboxJobCache(narrow, tx, j.AccountID); err != nil {
@@ -79,6 +85,9 @@ func (s *Store) finishCachedJob(ctx context.Context, j SandboxJob, delay time.Du
 	if err == nil || errors.Is(err, ErrSandboxJobLeaseLost) {
 		return err
 	}
-	// A cache failure must not turn a successful command into a failed job.
+	// A cache failure must not turn a successful command into a failed job,
+	// but it leaves the next run without its cache: say why. The archives
+	// stay unreferenced and expire with the account's snapshots.
+	s.logger().Warn("agents: sandbox job cache not published", "account_id", j.AccountID, "job_id", j.ID, "err", err)
 	return s.saveJob(ctx, s.pool, j, delay, release)
 }
