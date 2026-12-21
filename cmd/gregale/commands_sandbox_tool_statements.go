@@ -16,7 +16,7 @@ import (
 const (
 	sandboxToolStatementsUsage = "usage: gregale sandbox tool statements [--period YYYY-MM]"
 	sandboxToolFinalizeUsage   = "usage: gregale sandbox tool finalize --period YYYY-MM"
-	sandboxToolInvoiceUsage    = "usage: gregale sandbox tool invoice <statement-id> --customer REF [--provider stripe|paddle|lago]"
+	sandboxToolInvoiceUsage    = "usage: gregale sandbox tool statement export <statement-id> --customer REF [--provider stripe|paddle|lago]"
 )
 
 func cmdSandboxToolStatements(args []string) int {

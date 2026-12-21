@@ -77,7 +77,7 @@ func sandboxToolGrantRange(lo, hi int) string {
 
 func cmdSandboxToolGrants(args []string) int {
 	if len(args) != 1 {
-		PrintUsage(os.Stderr, "usage: gregale sandbox tool grants <name>", "sandbox-tools")
+		PrintUsage(os.Stderr, "usage: gregale sandbox tool grantee list <name>", "sandbox-tools")
 		return 1
 	}
 	client, err := authedClient()
@@ -121,7 +121,7 @@ func cmdSandboxToolRevoke(args []string) int {
 
 func cmdSandboxToolGranted(args []string) int {
 	if len(args) != 0 {
-		PrintUsage(os.Stderr, "usage: gregale sandbox tool granted", "sandbox-tools")
+		PrintUsage(os.Stderr, "usage: gregale sandbox tool granted list", "sandbox-tools")
 		return 1
 	}
 	client, err := authedClient()
@@ -151,7 +151,7 @@ func cmdSandboxToolGranted(args []string) int {
 	return 0
 }
 
-const sandboxToolPriceUsage = "usage: gregale sandbox tool price <name>[@N] <usd>"
+const sandboxToolPriceUsage = "usage: gregale sandbox tool price set <name>[@N] <usd>"
 
 // cmdSandboxToolPrice sets a version's per-call price (the newest ready
 // one unless @N) for calls made from now on.

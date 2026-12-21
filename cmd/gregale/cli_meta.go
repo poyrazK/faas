@@ -6324,7 +6324,7 @@ var cliCommands = []cliCommand{
 			{Name: "call", Short: "Call a tool with one JSON input and print its result", Positionals: []string{"<name|owner.name>[@N]"},
 				Notes: []string{"The call runs in a fresh session from the version's ready checkpoint and closes it after; nothing runs between calls. A tool error (non-zero exit, a bad result) exits 1 with the exit code and the stderr tail.",
 					"Files the command leaves under /workspace/.gregale/out come back as one tar archive; stderr shows its signed download link.",
-					"Call a tool another account granted you as OWNER.NAME (see `gregale sandbox tool granted`); it runs in, and is billed to, the owner's account."},
+					"Call a tool another account granted you as OWNER.NAME (see `gregale sandbox tool granted list`); it runs in, and is billed to, the owner's account."},
 				Flags: []cliFlag{
 					{Name: "input", Short: "JSON file of the input; - reads stdin", Value: "FILE"},
 					{Name: "input-json", Short: "the input as inline JSON", Value: "JSON"},
@@ -6340,7 +6340,7 @@ var cliCommands = []cliCommand{
 			{Name: "price", Short: "Set a version's per-call price for calls made from now on", Positionals: []string{"<name>[@N]", "<usd>"},
 				Notes: []string{"Grantees owe the price for each succeeded call; failed calls and your own calls are free. A call keeps the price it was made at, and a grant's own --price wins.",
 					"The prices of a month's calls go on one statement per grantee that you export to your own Stripe, Paddle or Lago; Gregale never holds the money."},
-				Examples: []string{"gregale sandbox tool price analyze-report 0.05", "gregale sandbox tool price analyze-report@2 0"}},
+				Examples: []string{"gregale sandbox tool price set analyze-report 0.05", "gregale sandbox tool price set analyze-report@2 0"}},
 			{Name: "grant", Short: "Let another account or org call a tool; you pay for its calls", Positionals: []string{"<name>"},
 				Notes: []string{"A grantee calls the tool as OWNER.NAME, OWNER your personal org's slug, and sees only its own calls. Granting the same account or org again replaces its grant."},
 				Flags: []cliFlag{
@@ -6369,7 +6369,7 @@ var cliCommands = []cliCommand{
 				Flags: []cliFlag{
 					{Name: "customer", Short: "the grantee's customer in your billing provider", Value: "REF", Req: true},
 					{Name: "provider", Short: "your connected billing provider", Value: "NAME", ClosedSet: []string{"stripe", "paddle", "lago"}},
-				}, Examples: []string{"gregale sandbox tool invoice 7d1c2c9e-0a59-4d5e-9b37-3a6e2f1d8c40 --customer cus_Q1w2e3r4"}},
+				}, Examples: []string{"gregale sandbox tool statement export 7d1c2c9e-0a59-4d5e-9b37-3a6e2f1d8c40 --customer cus_Q1w2e3r4"}},
 		},
 	},
 	{
