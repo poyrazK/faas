@@ -11392,6 +11392,11 @@ paths:
           required: false
           schema: {type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$'}
           description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default) or status. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected."
+        - name: compare
+          in: query
+          required: false
+          schema: {type: string, enum: [previous]}
+          description: "`previous` adds the window of the same length just before this one: its totals in `previous` and each group's counts in `groups[].previous`. Read from the analytics rollups with the same `group_by` and `status`. When that window starts before the plan's retention or the rollups do not cover it, `previous` is absent and `omitted` names `previous_period`."
       x-since: 2026-09
       responses:
         '400': {$ref: '#/components/responses/ValidationFailed'}
@@ -73864,6 +73869,30 @@ components:
         guest_cpu_avg_ms: {type: [integer, 'null'], minimum: 0}
         guest_cpu_p95_ms: {type: [integer, 'null'], minimum: 0}
         guest_peak_rss_max_mb: {type: [integer, 'null'], minimum: 0}
+        previous: {$ref: '#/components/schemas/RequestAnalyticsGroupPrevious'}
+    RequestAnalyticsGroupPrevious:
+      type: object
+      description: "One group's counts in the previous window (compare=previous). Absent when unknown: the group was not among the previous window's top groups and the rest were folded into __other__. A group the previous window did not see reports zero."
+      required: [requests, error_requests, error_rate_pct, p95_ms]
+      properties:
+        requests: {type: integer, format: int64, minimum: 0}
+        error_requests: {type: integer, format: int64, minimum: 0}
+        error_rate_pct: {type: number, format: double, minimum: 0, maximum: 100}
+        p95_ms: {type: integer, minimum: 0}
+    RequestAnalyticsPreviousPeriod:
+      type: object
+      description: "Totals of the window of the same length just before the analytics window (compare=previous). Past the minute tier's horizon its edges widen to whole hours, so it can be up to an hour longer."
+      required: [from, until, requests, error_requests, error_rate_pct, cold_boots, p50_ms, p95_ms, p99_ms]
+      properties:
+        from: {type: string, format: date-time, description: "Inclusive start of the previous window."}
+        until: {type: string, format: date-time, description: "Exclusive end of the previous window; the analytics window starts here or within the hour before."}
+        requests: {type: integer, format: int64, minimum: 0}
+        error_requests: {type: integer, format: int64, minimum: 0}
+        error_rate_pct: {type: number, format: double, minimum: 0, maximum: 100}
+        cold_boots: {type: integer, format: int64, minimum: 0}
+        p50_ms: {type: integer, minimum: 0}
+        p95_ms: {type: integer, minimum: 0}
+        p99_ms: {type: integer, minimum: 0}
     RouteCustomerObservation:
       type: object
       description: "One request-time consumer and tenant identity group; either or both IDs may be present."
@@ -74059,6 +74088,7 @@ components:
         p99_ms: {type: integer, minimum: 0}
         group_by: {type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id]}
         status: {type: string, description: "The `status` filter of the request (a code or a class); absent when every status is counted."}
+        previous: {$ref: '#/components/schemas/RequestAnalyticsPreviousPeriod'}
         groups:
           type: array
           items: {$ref: '#/components/schemas/RequestAnalyticsGroup'}

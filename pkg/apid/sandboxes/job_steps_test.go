@@ -72,6 +72,7 @@ func newStepFixture(t *testing.T) *stepFixture {
 	}
 	mux.HandleFunc("POST /v1/sandbox-jobs", control(f.h.CreateJob))
 	mux.HandleFunc("PUT /v1/sandbox-job-definitions/{name}", control(f.h.PutJobDefinition))
+	mux.HandleFunc("DELETE /v1/sandbox-job-definitions/{name}", control(f.h.DeleteJobDefinition))
 	mux.HandleFunc("PUT /v1/sandbox-job-definitions/{name}/draft", control(f.h.PutJobDefinitionDraft))
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" /v1/sandbox-job-definitions/{name}/protection", control(f.h.JobDefinitionProtection))
