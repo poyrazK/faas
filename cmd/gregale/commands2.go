@@ -2767,9 +2767,9 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 		}
 		ctx = api.ContextWithProjectAppSlugPrefix(ctx, *appSlugPrefix)
 	}
-	if *adoptApps {
-		ctx = api.ContextWithProjectAdopt(ctx)
-	}
+	// This CLI understands adoption, so a name collision refuses the plan
+	// instead of taking a suffixed name (ADR-20261219113705 slice 3).
+	ctx = api.ContextWithProjectAdopt(ctx, *adoptApps)
 	selectedSourceMode, sourceModeErr := resolveDeploySourceMode(*sourceMode, explicit["source"], *worktree,
 		*image != "" || *tarball != "" || *repo != "" || *templateName != "" || *githubSnippet, *createOnly)
 	if sourceModeErr != nil {

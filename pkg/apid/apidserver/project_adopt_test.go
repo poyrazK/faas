@@ -29,7 +29,7 @@ func TestProjectDeployAdoptsStandaloneApp(t *testing.T) {
 		"web/Dockerfile": "FROM scratch\n",
 	})
 
-	refused := localImagesRequest(t, e, "/v1/projects/scan", source, map[string]string{"project_slug": "adopt-shop"})
+	refused := localImagesRequest(t, e, "/v1/projects/scan", source, map[string]string{"project_slug": "adopt-shop", "adopt": "false"})
 	var problem api.Problem
 	_ = json.Unmarshal(refused.Body.Bytes(), &problem)
 	if refused.Code != http.StatusConflict || problem.Code != projectapps.CodeAdoptionRequired {
@@ -82,18 +82,22 @@ func TestProjectDeployAdoptRefusedForAtomicAndEnvironments(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		environment string
+		repo        string
 		atomic      bool
 		adopt       bool
+		notSent     bool
 		wantCode    string
 		wantAdopted bool
 	}{
 		{name: "production adopts", adopt: true, wantAdopted: true},
 		{name: "without adopt refuses", wantCode: projectapps.CodeAdoptionRequired},
+		{name: "a client without the field keeps the suffixed name", notSent: true},
 		{name: "atomic release", atomic: true, adopt: true, wantCode: projectapps.CodeAdoptionUnsupported},
 		{name: "environment", environment: "staging", adopt: true, wantCode: projectapps.CodeAdoptionUnsupported},
+		{name: "repository-linked project", repo: "acme/shop", adopt: true, wantCode: projectapps.CodeAdoptionUnsupported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			adopted, problem := apidserver.ResolveProjectAdoptions("shop", tc.environment, tc.atomic, tc.adopt, workloads, apps, "a")
+			adopted, problem := apidserver.ResolveProjectAdoptions("shop", tc.environment, tc.repo, tc.atomic, tc.adopt, !tc.notSent, workloads, apps, "a")
 			if code := adoptProblemCode(problem); code != tc.wantCode {
 				t.Fatalf("problem = %+v, want code %q", problem, tc.wantCode)
 			}

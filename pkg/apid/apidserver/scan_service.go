@@ -134,8 +134,11 @@ type scanPlanRequest struct {
 	Migration           bool
 	// Adopt is `deploy --project --adopt`: a new service whose name one of
 	// the caller's standalone apps holds moves that app into the project
-	// (ADR-20261219113705 slice 3).
+	// (ADR-20261219113705 slice 3). AdoptSet: the client sent the field, so
+	// it understands adoption and a collision without Adopt refuses the plan;
+	// other clients (the dashboard, older CLIs) keep the suffixed name.
 	Adopt        bool
+	AdoptSet     bool
 	SourcePath   string // spool path after validateAndSpool + extractTarGzToDir
 	SourceSHA256 string // hex digest of the original compressed bytes
 	// ScanDir is the extracted source tree. Cleaned up by scanService's
@@ -1875,6 +1878,9 @@ func (s *server) scanService(
 	}
 	projectsetup.SetAppSlugs(result.Workloads, appSlugs)
 	adoptions, adoptProblem := resolveProjectAdoptions(req, result.Workloads, acctApps, acct.ID, projectaccess.OrganizationID(r.Context()), appSlugs)
+	if adoptProblem == nil {
+		adoptProblem = s.checkProjectAdoptions(r, acct, projectID, req.ProjectSlug, adoptions)
+	}
 	if adoptProblem != nil {
 		return nil, state.Project{}, nil, nil, nil, nil, adoptProblem
 	}
@@ -3175,7 +3181,12 @@ func (s *server) scanService(
 	}
 	// An adopted app already serves its own production deployment, so
 	// productionAppsWithoutRelease skips it; the deploy still builds it.
-	buildChanged = appendUnbuiltApps(buildChanged, rec.Added, adopted)
+	buildChanged, adoptedErr := s.appendUnbuiltAdoptedApps(r.Context(), buildChanged, rec.Added, adopted)
+	if adoptedErr != nil {
+		return postReconcileProblem(customerInternalProblem(s.log, "load adopted apps",
+			"Gregale could not load the apps this deploy moved into the project.",
+			"Retry the deployment in a moment; if it continues, contact support.", adoptedErr))
+	}
 	if len(req.Secrets) > 0 {
 		selectedApps := selectedProjectManifestApps(filteredW, currentProjectApps)
 		// Declarations come from every scanned service, not the --only
@@ -3333,6 +3344,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		appSlugsSet            bool
 		migration              bool
 		adopt                  bool
+		adoptSet               bool
 		sourcePath             string
 		onlySet                = map[string]bool{}
 		excludeSet             = map[string]bool{}
@@ -3389,7 +3401,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 			if readErr != nil || parseErr != nil {
 				return nil, api.ErrValidation("adopt must be true or false")
 			}
-			adopt = value
+			adopt, adoptSet = value, true
 		case "migration":
 			body, readErr := io.ReadAll(io.LimitReader(part, 8))
 			value, parseErr := strconv.ParseBool(string(body))
@@ -3627,6 +3639,7 @@ func parseScanMultipart(r *http.Request, acct state.Account, limits api.Limits) 
 		RegistryCredentials:    registryCredentials,
 		Migration:              migration,
 		Adopt:                  adopt,
+		AdoptSet:               adoptSet,
 		SourcePath:             sourcePath,
 		SourceSHA256:           hash,
 		ScanDir:                scanDir,

@@ -8,8 +8,10 @@ import (
 )
 
 // ResolveProjectAdoptions runs a project scan's adoption step.
-func ResolveProjectAdoptions(project, environment string, atomic, adopt bool, workloads []reposcan.Workload, apps []state.App, accountID string) ([]string, *api.Problem) {
-	req := &scanPlanRequest{ProjectSlug: project, Environment: environment, Adopt: adopt}
+// sent is whether the client sent the adopt field; repo links the project to
+// a repository.
+func ResolveProjectAdoptions(project, environment, repo string, atomic, adopt, sent bool, workloads []reposcan.Workload, apps []state.App, accountID string) ([]string, *api.Problem) {
+	req := &scanPlanRequest{ProjectSlug: project, Environment: environment, RepoFullName: repo, Adopt: adopt, AdoptSet: sent}
 	if atomic {
 		req.SafeRelease = &api.ProjectSafeRelease{}
 	}

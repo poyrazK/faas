@@ -190,7 +190,6 @@ func writeProjectSourceRefFields(writer *multipart.Writer, req api.ProjectSource
 	fields := map[string]string{
 		"app_slugs":         string(slugs),
 		"migration":         strconv.FormatBool(req.Migration),
-		"adopt":             strconv.FormatBool(req.Adopt),
 		"project_slug":      req.ProjectSlug,
 		"repo_full_name":    req.RepoFullName,
 		"production_branch": req.ProductionBranch,
@@ -199,6 +198,10 @@ func writeProjectSourceRefFields(writer *multipart.Writer, req api.ProjectSource
 		"exclude":           strings.Join(req.Exclude, ","),
 		"environment":       req.Environment,
 		"no_triggers":       strconv.FormatBool(req.NoTriggers),
+	}
+	if req.Adopt {
+		// Without it the scan keeps the old suffixed names.
+		fields["adopt"] = "true"
 	}
 	for name, value := range fields {
 		if err := writer.WriteField(name, value); err != nil {
