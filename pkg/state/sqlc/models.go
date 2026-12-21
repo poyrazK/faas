@@ -15979,6 +15979,7 @@ type PlatformTenantHealth struct {
 	ComputedAt    pgtype.Timestamptz
 	BandEventDay  pgtype.Date
 	DropEventDay  pgtype.Date
+	PublishedBand pgtype.Text
 }
 
 type PlatformTenantHealthDay struct {

@@ -39,6 +39,7 @@ func platformTenantHealth(t *testing.T, st state.Store, ctx context.Context) {
 	eventDay := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	drop := int64(60)
 	first := state.PlatformTenantHealth{AccountID: acct.ID, TenantID: tenant.ID, ComputedAt: day1, BandEventDay: &eventDay,
+		PublishedBand: api.CustomerHealthAtRisk,
 		Owner: api.CustomerHealth{Score: 55, Band: api.CustomerHealthAtRisk, Reasons: []api.CustomerHealthReason{
 			{Code: api.CustomerHealthReasonUsageDown, Points: 30, Observed: &drop},
 			{Code: api.CustomerHealthReasonNegativeMargin, Points: 15, Private: true}}},
@@ -54,19 +55,21 @@ func platformTenantHealth(t *testing.T, st state.Store, ctx context.Context) {
 	if got.Owner.Score != 55 || got.Owner.Band != api.CustomerHealthAtRisk || len(got.Owner.Reasons) != 2 || !got.Owner.Reasons[1].Private ||
 		got.Owner.Reasons[0].Observed == nil || *got.Owner.Reasons[0].Observed != 60 ||
 		got.Tenant.Score != 70 || len(got.Tenant.Reasons) != 1 || !got.ComputedAt.Equal(day1) ||
-		got.BandEventDay == nil || !got.BandEventDay.Equal(eventDay) || got.DropEventDay != nil {
+		got.BandEventDay == nil || !got.BandEventDay.Equal(eventDay) || got.DropEventDay != nil ||
+		got.PublishedBand != api.CustomerHealthAtRisk {
 		t.Fatalf("health = %+v", got)
 	}
 
 	// Later the same day: the day's point takes the latest score, and the
-	// event day is kept.
+	// event day and published band are kept.
 	later := first
-	later.ComputedAt, later.BandEventDay = day1.Add(5*time.Hour), nil
+	later.ComputedAt, later.BandEventDay, later.PublishedBand = day1.Add(5*time.Hour), nil, ""
 	later.Owner = api.CustomerHealth{Score: 35, Band: api.CustomerHealthCritical, Reasons: []api.CustomerHealthReason{}}
 	if err := hs.SavePlatformTenantHealth(ctx, later); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ = hs.PlatformTenantHealth(ctx, acct.ID, tenant.ID); got.Owner.Score != 35 || got.BandEventDay == nil || !got.BandEventDay.Equal(eventDay) {
+	if got, _ = hs.PlatformTenantHealth(ctx, acct.ID, tenant.ID); got.Owner.Score != 35 || got.BandEventDay == nil || !got.BandEventDay.Equal(eventDay) ||
+		got.PublishedBand != api.CustomerHealthAtRisk {
 		t.Fatalf("after a later save health = %+v", got)
 	}
 	next := later

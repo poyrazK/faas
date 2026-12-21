@@ -110,7 +110,7 @@ func (q *Queries) DeletePlatformTenantHealthDaysBefore(ctx context.Context, db D
 
 const getPlatformTenantHealth = `-- name: GetPlatformTenantHealth :one
 SELECT tenant_id, account_id, score, band, reasons, tenant_score, tenant_band, tenant_reasons,
-       computed_at, band_event_day, drop_event_day
+       computed_at, band_event_day, drop_event_day, published_band
 FROM platform_tenant_health
 WHERE account_id = $1 AND tenant_id = $2
 `
@@ -136,24 +136,26 @@ func (q *Queries) GetPlatformTenantHealth(ctx context.Context, db DBTX, arg GetP
 		&i.ComputedAt,
 		&i.BandEventDay,
 		&i.DropEventDay,
+		&i.PublishedBand,
 	)
 	return i, err
 }
 
 const listAccountPlatformTenantHealth = `-- name: ListAccountPlatformTenantHealth :many
-SELECT tenant_id::text AS tenant_id, score, band, reasons, computed_at, band_event_day, drop_event_day
+SELECT tenant_id::text AS tenant_id, score, band, reasons, computed_at, band_event_day, drop_event_day, published_band
 FROM platform_tenant_health
 WHERE account_id = $1
 `
 
 type ListAccountPlatformTenantHealthRow struct {
-	TenantID     string
-	Score        int32
-	Band         string
-	Reasons      []byte
-	ComputedAt   pgtype.Timestamptz
-	BandEventDay pgtype.Date
-	DropEventDay pgtype.Date
+	TenantID      string
+	Score         int32
+	Band          string
+	Reasons       []byte
+	ComputedAt    pgtype.Timestamptz
+	BandEventDay  pgtype.Date
+	DropEventDay  pgtype.Date
+	PublishedBand pgtype.Text
 }
 
 // Every stored score of an account, without reasons.
@@ -174,6 +176,7 @@ func (q *Queries) ListAccountPlatformTenantHealth(ctx context.Context, db DBTX, 
 			&i.ComputedAt,
 			&i.BandEventDay,
 			&i.DropEventDay,
+			&i.PublishedBand,
 		); err != nil {
 			return nil, err
 		}
@@ -368,16 +371,17 @@ func (q *Queries) PublishCustomerHealthEvent(ctx context.Context, db DBTX, arg P
 
 const upsertPlatformTenantHealth = `-- name: UpsertPlatformTenantHealth :exec
 INSERT INTO platform_tenant_health (tenant_id, account_id, score, band, reasons, tenant_score, tenant_band,
-                                    tenant_reasons, computed_at, band_event_day, drop_event_day)
+                                    tenant_reasons, computed_at, band_event_day, drop_event_day, published_band)
 VALUES ($1, $2, $3, $4, $5,
         $6, $7, $8, $9,
-        $10, $11)
+        $10, $11, $12)
 ON CONFLICT (tenant_id) DO UPDATE SET
     score = EXCLUDED.score, band = EXCLUDED.band, reasons = EXCLUDED.reasons,
     tenant_score = EXCLUDED.tenant_score, tenant_band = EXCLUDED.tenant_band,
     tenant_reasons = EXCLUDED.tenant_reasons, computed_at = EXCLUDED.computed_at,
     band_event_day = COALESCE(EXCLUDED.band_event_day, platform_tenant_health.band_event_day),
-    drop_event_day = COALESCE(EXCLUDED.drop_event_day, platform_tenant_health.drop_event_day)
+    drop_event_day = COALESCE(EXCLUDED.drop_event_day, platform_tenant_health.drop_event_day),
+    published_band = COALESCE(EXCLUDED.published_band, platform_tenant_health.published_band)
 WHERE platform_tenant_health.account_id = EXCLUDED.account_id
 `
 
@@ -393,9 +397,11 @@ type UpsertPlatformTenantHealthParams struct {
 	ComputedAt    pgtype.Timestamptz
 	BandEventDay  pgtype.Date
 	DropEventDay  pgtype.Date
+	PublishedBand pgtype.Text
 }
 
-// Stores the current score; the event days are kept unless given.
+// Stores the current score; the event days and published band are kept
+// unless given.
 func (q *Queries) UpsertPlatformTenantHealth(ctx context.Context, db DBTX, arg UpsertPlatformTenantHealthParams) error {
 	_, err := db.Exec(ctx, upsertPlatformTenantHealth,
 		arg.TenantID,
@@ -409,6 +415,7 @@ func (q *Queries) UpsertPlatformTenantHealth(ctx context.Context, db DBTX, arg U
 		arg.ComputedAt,
 		arg.BandEventDay,
 		arg.DropEventDay,
+		arg.PublishedBand,
 	)
 	return err
 }

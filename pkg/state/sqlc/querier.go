@@ -11298,7 +11298,8 @@ type Querier interface {
 	// Sets one customer's limits while the integration has fewer than the cap,
 	// or the customer already has a row. No row back means the cap is full.
 	UpsertOutboundAICustomerLimit(ctx context.Context, db DBTX, arg UpsertOutboundAICustomerLimitParams) (pgtype.Timestamptz, error)
-	// Stores the current score; the event days are kept unless given.
+	// Stores the current score; the event days and published band are kept
+	// unless given.
 	UpsertPlatformTenantHealth(ctx context.Context, db DBTX, arg UpsertPlatformTenantHealthParams) error
 	// The tenant's point for one UTC day: the day's latest score.
 	UpsertPlatformTenantHealthDay(ctx context.Context, db DBTX, arg UpsertPlatformTenantHealthDayParams) error
