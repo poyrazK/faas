@@ -4883,7 +4883,7 @@ var cliCommands = []cliCommand{
 				{Name: "month", Short: "UTC month (default: this month)", Value: "YYYY-MM"},
 			}},
 			{Name: "ranking", Short: "Rank customers by issues, cost, margin, revenue or requests", Notes: []string{"Margin ranks the lowest first; customers with no statement come last."}, Flags: []cliFlag{
-				{Name: "sort", Short: "what to rank by", Value: "ORDER", ClosedSet: []string{"impact", "cost", "margin", "revenue", "requests"}},
+				{Name: "sort", Short: "what to rank by", Value: "ORDER", ClosedSet: []string{"impact", "cost", "margin", "revenue", "requests", "health"}},
 				{Name: "month", Short: "UTC month (default: this month)", Value: "YYYY-MM"},
 				{Name: "limit", Short: "customers to show (1..200)", Value: "N"},
 			}},

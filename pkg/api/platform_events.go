@@ -112,7 +112,7 @@ func PlatformEventDropsUnreceived(source string) bool {
 	case ObjectEventSource, DeploymentEventSource, ProductEventSource, IssueEventSource,
 		JobEventSource, BuildEventSource, AppEventSource, AlertEventSource, BudgetEventSource,
 		PostgresEventSource, DomainEventSource, SandboxEventSource, EmailEventSource, AIEventSource,
-		AnalyticsEventSource, SecretEventSource:
+		AnalyticsEventSource, SecretEventSource, CustomerEventSource:
 		return true
 	}
 	return false

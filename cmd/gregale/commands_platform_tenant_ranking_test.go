@@ -47,3 +47,23 @@ func TestCmdPlatformTenantRanking(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261220191127 — ranking accepts --sort health and prints the score
+// column only when the server returned scores.
+func TestCmdPlatformTenantRankingHealth(t *testing.T) {
+	list := api.Customer360ListResponse{Sort: "health", Customers: []api.Customer360ListEntry{
+		{Customer: api.PlatformTenantResponse{ID: "t2", Name: "Beta"}, Health: &api.CustomerHealthSummary{Score: 35, Band: api.CustomerHealthCritical}},
+		{Customer: api.PlatformTenantResponse{ID: "t3", Name: "Gamma"}},
+	}}
+	var query string
+	stdout := withConsumersTestAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.RawQuery
+		_ = json.NewEncoder(w).Encode(list)
+	})
+	if code := main.CmdPlatformTenants([]string{"ranking", "--sort", "health"}); code != 0 {
+		t.Fatalf("ranking exit %d", code)
+	}
+	if out := stdout.String(); !strings.Contains(query, "sort=health") || !strings.Contains(out, "HEALTH") || !strings.Contains(out, "35 critical") {
+		t.Fatalf("query %q, output:\n%s", query, out)
+	}
+}
