@@ -14,7 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const analyticsCmdUsage = "usage: gregale metric requests [<slug>] [--since 24h] [--until RFC3339] [--by route|country|referrer_host|ua_family|status|consumer_id] [--status 404|4xx|5xx]"
+const analyticsCmdUsage = "usage: gregale metric requests [<slug>] [--since 24h] [--until RFC3339] [--by route|country|referrer_host|ua_family|status|consumer_id] [--status 404|4xx|5xx] [--compare]"
 const analyticsCmdDocsTopic = "analytics"
 
 var analyticsGroupBys = map[string]struct{}{
@@ -33,6 +33,7 @@ func cmdAnalytics(args []string) int {
 	until := fs.String("until", "", "exclusive RFC3339 end timestamp")
 	by := fs.String("by", "route", "grouping dimension")
 	status := fs.String("status", "", "only requests answered with this status code or class (404, 4xx, 5xx)")
+	compare := fs.Bool("compare", false, "compare with the previous window of the same length")
 	app := fs.String("app", "", appSlugFlagUsage)
 	// `gregale metric requests` runs this command, and the metric noun's
 	// help names --range for every view: accept it as the lookback window.
@@ -70,9 +71,11 @@ func cmdAnalytics(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	response, err := client.GetAppRequestAnalyticsOpts(context.Background(), slug, api.AppRequestAnalyticsOptions{
-		Since: *since, Until: *until, GroupBy: *by, Status: *status,
-	})
+	opts := api.AppRequestAnalyticsOptions{Since: *since, Until: *until, GroupBy: *by, Status: *status}
+	if *compare {
+		opts.Compare = "previous"
+	}
+	response, err := client.GetAppRequestAnalyticsOpts(context.Background(), slug, opts)
 	if err != nil {
 		return printErr("Could not fetch analytics", err)
 	}
@@ -118,6 +121,18 @@ func normalizeAnalyticsArgs(args []string) []string {
 	return append(flags, positionals...)
 }
 
+// analyticsChange is now against before as a signed percentage, or "new"
+// when before had none.
+func analyticsChange(now, before int64) string {
+	if before == 0 {
+		if now == 0 {
+			return "no change"
+		}
+		return "new"
+	}
+	return fmt.Sprintf("%+.1f%%", float64(now-before)*100/float64(before))
+}
+
 func renderRequestAnalytics(w io.Writer, response api.RequestAnalyticsResponse) {
 	_, _ = fmt.Fprintf(w, "App:        %s\n", response.Slug)
 	_, _ = fmt.Fprintf(w, "Group by:   %s\n", response.GroupBy)
@@ -148,6 +163,11 @@ func renderRequestAnalytics(w io.Writer, response api.RequestAnalyticsResponse) 
 	// request held during one wake counts (2026-11-24 telemetry audit).
 	_, _ = fmt.Fprintf(w, "Cold starts: %d requests served by a cold start\n", response.ColdBoots)
 	_, _ = fmt.Fprintf(w, "Latency:    p50=%dms p95=%dms p99=%dms\n", response.P50MS, response.P95MS, response.P99MS)
+	if p := response.Previous; p != nil {
+		_, _ = fmt.Fprintf(w, "Previous:   %d requests (%s), errors %.2f%%, p95=%dms (%s to %s)\n",
+			p.Requests, analyticsChange(response.Requests, p.Requests), p.ErrorRatePct, p.P95MS,
+			analyticsWindowTime(p.From), analyticsWindowTime(p.Until))
+	}
 	if len(response.Groups) == 0 {
 		_, _ = fmt.Fprintln(w, "Groups:     (none)")
 		// An empty clamped window most often means the requested range is
@@ -168,9 +188,16 @@ func renderRequestAnalytics(w io.Writer, response api.RequestAnalyticsResponse) 
 		if withMethod {
 			value += "\t" + group.Method
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%d\t%d (%.2f%%)\t%dms\t%dms\t%dms\n",
+		change := ""
+		if response.Previous != nil {
+			change = "\tvs previous: unknown"
+			if p := group.Previous; p != nil {
+				change = fmt.Sprintf("\tvs previous: %s requests, errors %.2f%%, p95 %dms", analyticsChange(group.Requests, p.Requests), p.ErrorRatePct, p.P95MS)
+			}
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%d\t%d (%.2f%%)\t%dms\t%dms\t%dms%s\n",
 			value, group.Requests, group.ErrorRequests,
-			group.ErrorRatePct, group.P50MS, group.P95MS, group.P99MS)
+			group.ErrorRatePct, group.P50MS, group.P95MS, group.P99MS, change)
 	}
 	if response.GroupsTruncated {
 		_, _ = fmt.Fprintf(w, "\nShowing the top %d groups plus __other__.\n", response.GroupsLimit)

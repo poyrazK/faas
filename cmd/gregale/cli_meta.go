@@ -7342,6 +7342,7 @@ var cliCommands = []cliCommand{
 			{Name: "until", Short: "exclusive RFC3339 end", Value: "TIMESTAMP"},
 			{Name: "by", Short: "grouping dimension", Value: "DIMENSION", ClosedSet: []string{"route", "country", "referrer_host", "ua_family", "status", "consumer_id"}},
 			{Name: "status", Short: "only requests answered with this status code or class, such as 404 or 5xx (with --by route or status)", Value: "STATUS"},
+			{Name: "compare", Short: "compare with the previous window of the same length", Bool: true},
 			{Name: "range", Short: "lookback window; same as --since (gregale metric --range)", Value: "WINDOW"},
 		},
 		Positionals: []string{"[<slug>]"},
