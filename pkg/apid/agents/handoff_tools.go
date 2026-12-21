@@ -101,7 +101,7 @@ type handoffTask struct {
 	Context map[string]json.RawMessage `json:"context,omitempty"`
 	// SendFiles are artifacts the thread can read, sent to an outside A2A
 	// agent as file parts with the task (slice 5c-2).
-	SendFiles []string `json:"files,omitempty"`
+	SendFiles []string `json:"sent_files,omitempty"`
 }
 
 // handoffContract is the output contract shown while work is open.
@@ -228,6 +228,7 @@ func parseHandoffOffer(inv rapInvocation, actor agentstore.HandoffParty, skill *
 		Schema    json.RawMessage `json:"result_schema"`
 		Files     []string        `json:"required_artifacts"`
 		Topics    []string        `json:"share_topics"`
+		SendFiles []string        `json:"files"`
 		handoffTask
 	}
 	if !eventArgs(inv.Arguments, &args) || !api.ValidAppSlug(args.Agent) && !validRemoteTarget(args.Agent) || strings.TrimSpace(args.Task) == "" {
@@ -267,6 +268,7 @@ func parseHandoffOffer(inv rapInvocation, actor agentstore.HandoffParty, skill *
 	if err != nil {
 		return agentstore.HandoffOffer{}, fmt.Errorf("%w: %w", errHandoffArgs, err)
 	}
+	args.handoffTask.SendFiles = args.SendFiles
 	body, err := handoffContent(args.handoffTask)
 	return agentstore.HandoffOffer{Sender: actor, Agent: args.Agent, Request: body, Lifetime: ttl, Contract: contract,
 		Skill: args.Skill, CrossAccount: crossAccount, ShareTopics: args.Topics}, err

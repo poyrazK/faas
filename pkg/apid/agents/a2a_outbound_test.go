@@ -487,7 +487,7 @@ func TestA2AOutboundInputRequired(t *testing.T) {
 	}
 	told := false
 	for _, m := range f.inbox.messages {
-		if raw, _ := json.Marshal(m); strings.Contains(string(raw), "Which year?") {
+		if strings.Contains(string(m.Data), "Which year?") && strings.Contains(string(m.Data), `"tool_call_id":"send"`) {
 			told = true
 		}
 	}
@@ -503,7 +503,6 @@ func TestA2AOutboundInputRequired(t *testing.T) {
 	// The outside agent still shows the answered question for a while: not
 	// asked again.
 	deliver()
-	_, _, _, _ = agent.seen()
 	agent.mu.Lock()
 	answers := append([]json.RawMessage(nil), agent.answers...)
 	agent.mu.Unlock()
@@ -519,7 +518,7 @@ func TestA2AOutboundInputRequired(t *testing.T) {
 	}
 	// A new question is a second turn; then the task completes.
 	agent.set(func() {
-		agent.question, agent.questionID, agent.afterAnswer = "Which venue?", "q-2", "TASK_STATE_COMPLETED"
+		agent.question, agent.questionID, agent.afterAnswer = "Which venue?", "q-2", "TASK_STATE_WORKING"
 	})
 	f.now = f.now.Add(6 * time.Second)
 	deliver()
@@ -529,6 +528,7 @@ func TestA2AOutboundInputRequired(t *testing.T) {
 	}
 	f.call(t, "worker", "answer_handoff", "a2", map[string]any{"handoff_id": id, "answer": "OSDI"})
 	deliver()
+	agent.set(func() { agent.state = "TASK_STATE_COMPLETED" })
 	f.now = f.now.Add(6 * time.Second)
 	deliver()
 	got = f.call(t, "worker", "get_handoff", "g4", map[string]string{"handoff_id": id})
@@ -580,8 +580,8 @@ func TestA2AOutboundFilesAndStreaming(t *testing.T) {
 	notes := []byte("notes on snapshot restore")
 	id := uuid.NewString()
 	receipt, _ := json.Marshal(api.AgentArtifactReceipt{Bytes: int64(len(notes)), SHA256: agentartifacts.Digest(notes)})
-	f.sql(t, `INSERT INTO agent_artifacts (id,account_id,app_id,endpoint_id,thread_id,issuer_org,issuer_account,issuer_revision,name,expires_at,sweep_after)
-	 VALUES ($1,$2,$3,$4,'worker',$5,$6,$7,'notes.md',now()+interval '1 day',now()+interval '1 day')`, id, callbackAccount, eventApp, eventEndpoint, org2, acct, rev)
+	f.sql(t, `INSERT INTO agent_artifacts (id,account_id,org_id,app_id,endpoint_id,thread_id,issuer_org,issuer_account,issuer_revision,name,expires_at,sweep_after)
+	 VALUES ($1,$2,$8,$3,$4,'worker',$5,$6,$7,'notes.md',now()+interval '1 day',now()+interval '1 day')`, id, callbackAccount, eventApp, eventEndpoint, org2, acct, rev, org)
 	f.sql(t, `INSERT INTO sandbox_actions (id,session_id,account_id,seq,kind,endpoint_id,thread_id,tool_call_id,issued_at,state,exit_code,output,finished_at)
 	 VALUES ($1,$2,$3,1000+(SELECT count(*) FROM sandbox_actions),'artifact_save',$4,'worker','save-notes',now(),'done',0,$5,now())`, id, src.ID, callbackAccount, eventEndpoint, receipt)
 	if err := files.Put(ctx, agentartifacts.Key(callbackAccount, id), bytes.NewReader(notes)); err != nil {
@@ -624,8 +624,8 @@ func TestA2AOutboundFilesAndStreaming(t *testing.T) {
 	}
 	agent.set(func() { agent.state = "TASK_STATE_COMPLETED" })
 	var got string
-	for {
-		got = f.call(t, "worker", "get_handoff", "g", map[string]string{"handoff_id": withFile})
+	for i := 0; ; i++ {
+		got = f.call(t, "worker", "get_handoff", "g"+strconv.Itoa(i), map[string]string{"handoff_id": withFile})
 		if strings.Contains(got, `"state":"completed"`) || time.Now().After(deadline) {
 			break
 		}
