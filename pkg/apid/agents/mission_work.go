@@ -103,7 +103,11 @@ func (h *Handler) missionWorkHandle(ctx context.Context, g CallbackToken, inv ra
 		Kind: kind, Queue: queue, Units: units}, h.now())
 	var refusal *agentstore.MissionRefusal
 	switch {
-	case errors.As(err, &refusal), errors.Is(err, agentstore.ErrMissionClosed):
+	case errors.As(err, &refusal):
+		return func(ctx context.Context, g CallbackToken, inv rapInvocation, _ *CallbackCaller) *api.Problem {
+			return h.refuseOrPark(ctx, g, inv, err)
+		}, nil
+	case errors.Is(err, agentstore.ErrMissionClosed):
 		return func(ctx context.Context, g CallbackToken, inv rapInvocation, _ *CallbackCaller) *api.Problem {
 			return h.answerTool(ctx, g, inv, err.Error())
 		}, nil

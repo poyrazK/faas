@@ -450,6 +450,21 @@ type AgentMissionEvent struct {
 	Outside   bool
 }
 
+type AgentMissionParkedCall struct {
+	ID              pgtype.UUID
+	MissionID       pgtype.UUID
+	AccountID       pgtype.UUID
+	EndpointID      pgtype.UUID
+	ThreadID        string
+	CallID          string
+	Operation       string
+	Invocation      []byte
+	ParkBudgetCents int64
+	ParkedAt        pgtype.Timestamptz
+	LeaseUntil      pgtype.Timestamptz
+	LeaseToken      pgtype.UUID
+}
+
 type AgentMissionPost struct {
 	MissionID  pgtype.UUID
 	Seq        int64

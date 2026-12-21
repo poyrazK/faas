@@ -44,7 +44,7 @@ func missionAPI(v agentstore.MissionView) api.AgentMission {
 			AllowRevisits: l.AllowRevisits},
 		LiveThreads: v.LiveThreads, Handoffs: v.Handoffs, Jobs: v.Jobs, CreatedAt: v.CreatedAt, DeadlineAt: v.DeadlineAt, FinishedAt: v.FinishedAt,
 		BudgetCents: v.BudgetCents, SpentMillicents: v.SpentMillicents, SpendCheckedAt: v.SpendCheckedAt, BudgetReached: v.BudgetReached,
-		AITag: agentstore.MissionAITag(v.ID)}
+		AITag: agentstore.MissionAITag(v.ID), WaitingCalls: v.WaitingCalls}
 }
 
 // ListMissions handles GET /v1/agent-missions.

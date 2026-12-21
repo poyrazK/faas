@@ -5,6 +5,7 @@ package agents_test
 // mission cancels the jobs it started. The account owner lists, reads and
 // cancels missions. Slice 1c: budgets.
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -166,11 +168,15 @@ func TestMissionBudget(t *testing.T) {
 	if text := f.call(t, "root", "get_mission", "after-2", map[string]any{}); !strings.Contains(text, `"spent_cents":105`) || !strings.Contains(text, `"budget_reached":true`) {
 		t.Fatalf("%+v %s", got, text)
 	}
-	if text := f.call(t, "root", "handoff", "over", map[string]any{"agent": "other-app", "task": "b"}); !strings.HasPrefix(text, "mission_budget_reached") {
-		t.Fatal(text)
+	// Slice 1d: over the budget, a call waits unanswered for a person.
+	f.h.ResumeCaller = func(context.Context, string, string) (*agents.CallbackCaller, error) { return &f.caller, nil }
+	f.park(t, "root", "handoff", "over", map[string]any{"agent": "other-app", "task": "b"})
+	f.park(t, "root", "enqueue", "job", map[string]any{"queue": "jobs", "payload": map[string]any{"n": 1}})
+	if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+		t.Fatal(err)
 	}
-	if text := f.call(t, "root", "enqueue", "job", map[string]any{"queue": "jobs", "payload": map[string]any{"n": 1}}); !strings.HasPrefix(text, "mission_budget_reached") {
-		t.Fatal(text)
+	if text := f.resultFor(t, "over"); text != "" {
+		t.Fatalf("a waiting call was answered before a decision: %s", text)
 	}
 
 	acct := f.caller.Account
@@ -183,7 +189,7 @@ func TestMissionBudget(t *testing.T) {
 	}
 	var read api.AgentMission
 	if w := serve(f.h.GetMission, "GET", ""); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &read) != nil || read.Cost == nil ||
-		read.Cost.TotalMillicents != 105000 || !read.BudgetReached || read.AITag != tag {
+		read.Cost.TotalMillicents != 105000 || !read.BudgetReached || read.AITag != tag || read.WaitingCalls != 2 {
 		t.Fatalf("owner read: %d %s", w.Code, w.Body)
 	}
 	want := []api.AgentMissionCostItem{{Source: "model_tagged", Millicents: 100000}, {App: "my-api", Source: "sandbox", Millicents: 5000}}
@@ -197,11 +203,62 @@ func TestMissionBudget(t *testing.T) {
 		read.BudgetReached || read.BudgetCents != 200 {
 		t.Fatalf("raise: %d %s", w.Code, w.Body)
 	}
+	// Raised, the waiting calls run and are answered as usual.
+	if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	handoffID(t, f.resultFor(t, "over"), "pending")
+	if text := f.resultFor(t, "job"); text == "" || strings.Contains(text, "mission_budget_reached") {
+		t.Fatalf("resumed job: %q", text)
+	}
 	handoffID(t, f.call(t, "root", "handoff", "resumed", map[string]any{"agent": "other-app", "task": "c"}), "pending")
+
+	// Cancelled instead, a waiting call is answered mission_closed.
+	f.sql(t, `UPDATE agent_missions SET budget_reached_at = now() WHERE id = $1`, m.ID)
+	f.park(t, "root", "handoff", "late", map[string]any{"agent": "other-app", "task": "d"})
+	if w := serve(f.h.CancelMission, "POST", ""); w.Code != 200 {
+		t.Fatalf("cancel: %d %s", w.Code, w.Body)
+	}
+	if _, err := f.h.DeliverHandoffs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if text := f.resultFor(t, "late"); !strings.HasPrefix(text, "mission_closed") {
+		t.Fatalf("waiting call of a cancelled mission: %q", text)
+	}
 	kinds := strings.Join(f.timeline(t, "root"), ",")
 	for _, k := range []string{"budget_reached", "refused:mission_budget_reached", "budget_raised"} {
 		if !strings.Contains(kinds, k) {
 			t.Fatalf("timeline lacks %s: %s", k, kinds)
 		}
 	}
+}
+
+// park invokes a tool that must wait for a budget decision: acknowledged,
+// with no result.
+func (f *eventFixture) park(t *testing.T, thread, name, id string, args any) {
+	t.Helper()
+	token, code := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: thread})
+	if code != 201 {
+		t.Fatalf("issue %d", code)
+	}
+	inv := invocation(token, thread, id, args)
+	inv["operation"] = "gregale_" + name
+	if code := f.invokeAs(t, inv, &f.caller); code != 200 {
+		t.Fatalf("invoke %s: %d", name, code)
+	}
+	if text := f.resultFor(t, id); text != "" {
+		t.Fatalf("%s was answered at once: %s", id, text)
+	}
+}
+
+// resultFor is the latest tool result of call id, or "".
+func (f *eventFixture) resultFor(t *testing.T, id string) string {
+	t.Helper()
+	for i := len(f.inbox.messages) - 1; i >= 0; i-- {
+		var r struct{ Type, ID string }
+		if json.Unmarshal(f.inbox.messages[i].Data, &r) == nil && r.Type == "tool_result" && r.ID == id {
+			return resultText(t, f.inbox.messages[i])
+		}
+	}
+	return ""
 }

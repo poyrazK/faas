@@ -84,6 +84,23 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		return s.platformFlagFor(platformflags.AgentCrossAccount, appFlagSubject(acct, app))
 	}
 	// ADR-20261218143724 slice 5c: outside A2A agents need agent_a2a.
+	// Slice 1d: a call that waited for a mission budget decision runs as its
+	// app's workload caller, as long as the app and its owner are live.
+	h.ResumeCaller = func(ctx context.Context, accountID, appID string) (*agents.CallbackCaller, error) {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != accountID || app.Status == state.AppDeleted {
+			return nil, errors.Join(err, errors.New("the thread's app is gone"))
+		}
+		owner, err := state.AppResourceAccount(ctx, s.store, app)
+		if err != nil || !owner.Active() {
+			return nil, errors.Join(err, errors.New("the app's owner is not active"))
+		}
+		acct, err := s.store.AccountByID(ctx, app.AccountID)
+		if err != nil {
+			return nil, err
+		}
+		return &agents.CallbackCaller{Account: acct, AppID: app.ID}, nil
+	}
 	h.A2AMissions = func(ctx context.Context, slug string) bool {
 		app, err := s.store.AppBySlug(ctx, slug)
 		if err != nil {

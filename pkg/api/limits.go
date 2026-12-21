@@ -14069,6 +14069,13 @@ const (
 	AgentMissionWorkPerMinute = 120
 	AgentMissionWorkUnitsMax  = 16
 	AgentMissionCancelBatch   = 32
+	// Calls waiting for a mission budget decision (slice 1d): at most
+	// AgentMissionParkedCallsMax per mission; more are refused at once.
+	// The callback worker resumes AgentMissionParkedResumeBatch per pass,
+	// each leased for AgentMissionParkedLeaseSeconds.
+	AgentMissionParkedCallsMax     = 64
+	AgentMissionParkedResumeBatch  = 32
+	AgentMissionParkedLeaseSeconds = 60
 	// The owner's GET /v1/agent-missions/{id}/events page.
 	AgentMissionOwnerEventsPage = 100
 	// Mission budgets (slice 1c), in cents, required at start. Threads act

@@ -5233,3 +5233,36 @@ RETURNING *;
 
 -- name: CountAgentA2ARemotes :one
 SELECT count(*)::integer FROM agent_a2a_remotes WHERE org_id = $1 AND revoked_at IS NULL;
+
+-- ADR-20261218143724 slice 1d: calls waiting for a mission budget decision.
+
+-- name: ParkAgentMissionCall :one
+-- Park a call (again) on the mission's current budget, up to max_parked per
+-- mission. A retried call replaces its own row.
+INSERT INTO agent_mission_parked_calls (mission_id, account_id, endpoint_id, thread_id, call_id, operation, invocation,
+ park_budget_cents, parked_at)
+SELECT m.id, m.account_id, sqlc.arg(endpoint_id), sqlc.arg(thread_id), sqlc.arg(call_id), sqlc.arg(operation),
+ sqlc.arg(invocation), m.budget_cents, sqlc.arg(parked_at)
+ FROM agent_missions m WHERE m.id = sqlc.arg(mission_id) AND m.state = 'open'
+ AND (SELECT count(*) FROM agent_mission_parked_calls p WHERE p.mission_id = m.id
+      AND NOT (p.endpoint_id = sqlc.arg(endpoint_id) AND p.thread_id = sqlc.arg(thread_id) AND p.call_id = sqlc.arg(call_id))) < sqlc.arg(max_parked)::integer
+ON CONFLICT (endpoint_id, thread_id, call_id) DO UPDATE SET mission_id = EXCLUDED.mission_id, invocation = EXCLUDED.invocation,
+ operation = EXCLUDED.operation, park_budget_cents = EXCLUDED.park_budget_cents, parked_at = EXCLUDED.parked_at,
+ lease_until = NULL, lease_token = NULL
+RETURNING id;
+
+-- name: ClaimAgentMissionParkedCalls :many
+-- Calls whose mission's budget was raised since they parked, or whose
+-- mission ended, leased for one resume attempt.
+UPDATE agent_mission_parked_calls p SET lease_until = sqlc.arg(lease_until)::timestamptz, lease_token = gen_random_uuid()
+ WHERE p.id IN (SELECT c.id FROM agent_mission_parked_calls c JOIN agent_missions m ON m.id = c.mission_id
+   WHERE (c.lease_until IS NULL OR c.lease_until < sqlc.arg(as_of)::timestamptz)
+   AND (m.state <> 'open' OR m.deadline_at <= sqlc.arg(as_of) OR m.budget_cents > c.park_budget_cents)
+   ORDER BY c.parked_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF c SKIP LOCKED)
+RETURNING p.*;
+
+-- name: DeleteAgentMissionParkedCall :exec
+DELETE FROM agent_mission_parked_calls WHERE id = sqlc.arg(id) AND lease_token = sqlc.arg(lease_token);
+
+-- name: CountAgentMissionParkedCalls :one
+SELECT count(*)::integer FROM agent_mission_parked_calls WHERE mission_id = $1;

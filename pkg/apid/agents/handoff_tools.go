@@ -504,7 +504,9 @@ func (h *Handler) handoffError(ctx context.Context, g CallbackToken, inv rapInvo
 		body, _ := json.Marshal(map[string]any{"handoff_id": handoffArgID(inv), "state": agentstore.HandoffAccepted, "completed": false,
 			"errors": contract.Errors, "expires_at": contract.ExpiresAt})
 		return h.answerTool(ctx, g, inv, string(body))
-	case errors.As(err, &refusal), errors.Is(err, agentstore.ErrMissionClosed):
+	case errors.As(err, &refusal):
+		return h.refuseOrPark(ctx, g, inv, err)
+	case errors.Is(err, agentstore.ErrMissionClosed):
 		return h.answerTool(ctx, g, inv, err.Error())
 	case errors.Is(err, agentstore.ErrNotFound):
 		return h.answerTool(ctx, g, inv, "No such handoff or available agent for this thread")

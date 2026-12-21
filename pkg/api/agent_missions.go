@@ -43,6 +43,9 @@ type AgentMission struct {
 	SpendCheckedAt  time.Time `json:"spend_checked_at,omitzero"`
 	BudgetReached   bool      `json:"budget_reached"`
 	AITag           string    `json:"ai_tag"`
+	// WaitingCalls are member calls waiting for a person to raise the
+	// budget or cancel the mission (slice 1d); they run once it is raised.
+	WaitingCalls int `json:"waiting_calls"`
 	// Cost is worked out when the mission is read on its own, not in lists.
 	Cost *AgentMissionCost `json:"cost,omitempty"`
 }

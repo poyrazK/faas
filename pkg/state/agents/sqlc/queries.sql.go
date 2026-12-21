@@ -4108,6 +4108,56 @@ func (q *Queries) ClaimAgentMissionCancellations(ctx context.Context, db DBTX, a
 	return items, nil
 }
 
+const claimAgentMissionParkedCalls = `-- name: ClaimAgentMissionParkedCalls :many
+UPDATE agent_mission_parked_calls p SET lease_until = $1::timestamptz, lease_token = gen_random_uuid()
+ WHERE p.id IN (SELECT c.id FROM agent_mission_parked_calls c JOIN agent_missions m ON m.id = c.mission_id
+   WHERE (c.lease_until IS NULL OR c.lease_until < $2::timestamptz)
+   AND (m.state <> 'open' OR m.deadline_at <= $2 OR m.budget_cents > c.park_budget_cents)
+   ORDER BY c.parked_at LIMIT $3::integer FOR UPDATE OF c SKIP LOCKED)
+RETURNING p.id, p.mission_id, p.account_id, p.endpoint_id, p.thread_id, p.call_id, p.operation, p.invocation, p.park_budget_cents, p.parked_at, p.lease_until, p.lease_token
+`
+
+type ClaimAgentMissionParkedCallsParams struct {
+	LeaseUntil pgtype.Timestamptz
+	AsOf       pgtype.Timestamptz
+	MaxRows    int32
+}
+
+// Calls whose mission's budget was raised since they parked, or whose
+// mission ended, leased for one resume attempt.
+func (q *Queries) ClaimAgentMissionParkedCalls(ctx context.Context, db DBTX, arg ClaimAgentMissionParkedCallsParams) ([]AgentMissionParkedCall, error) {
+	rows, err := db.Query(ctx, claimAgentMissionParkedCalls, arg.LeaseUntil, arg.AsOf, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentMissionParkedCall{}
+	for rows.Next() {
+		var i AgentMissionParkedCall
+		if err := rows.Scan(
+			&i.ID,
+			&i.MissionID,
+			&i.AccountID,
+			&i.EndpointID,
+			&i.ThreadID,
+			&i.CallID,
+			&i.Operation,
+			&i.Invocation,
+			&i.ParkBudgetCents,
+			&i.ParkedAt,
+			&i.LeaseUntil,
+			&i.LeaseToken,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimAgentMissionWakeups = `-- name: ClaimAgentMissionWakeups :many
 WITH closed AS (
  UPDATE agent_mission_subscriptions s SET next_attempt_at = NULL FROM agent_missions m
@@ -5122,6 +5172,17 @@ func (q *Queries) CountAgentLocks(ctx context.Context, db DBTX, arg CountAgentLo
 	return i, err
 }
 
+const countAgentMissionParkedCalls = `-- name: CountAgentMissionParkedCalls :one
+SELECT count(*)::integer FROM agent_mission_parked_calls WHERE mission_id = $1
+`
+
+func (q *Queries) CountAgentMissionParkedCalls(ctx context.Context, db DBTX, missionID pgtype.UUID) (int32, error) {
+	row := db.QueryRow(ctx, countAgentMissionParkedCalls, missionID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countAgentRunsToday = `-- name: CountAgentRunsToday :one
 SELECT count(*)::integer FROM agent_runs
  WHERE account_id=$1::text::uuid
@@ -5699,6 +5760,20 @@ func (q *Queries) DeleteAgentArtifact(ctx context.Context, db DBTX, arg DeleteAg
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteAgentMissionParkedCall = `-- name: DeleteAgentMissionParkedCall :exec
+DELETE FROM agent_mission_parked_calls WHERE id = $1 AND lease_token = $2
+`
+
+type DeleteAgentMissionParkedCallParams struct {
+	ID         pgtype.UUID
+	LeaseToken pgtype.UUID
+}
+
+func (q *Queries) DeleteAgentMissionParkedCall(ctx context.Context, db DBTX, arg DeleteAgentMissionParkedCallParams) error {
+	_, err := db.Exec(ctx, deleteAgentMissionParkedCall, arg.ID, arg.LeaseToken)
+	return err
 }
 
 const deleteAgentMissionSubscription = `-- name: DeleteAgentMissionSubscription :exec
@@ -16487,6 +16562,51 @@ func (q *Queries) OrgAgentA2ARemote(ctx context.Context, db DBTX, arg OrgAgentA2
 		&i.RevokedAt,
 	)
 	return i, err
+}
+
+const parkAgentMissionCall = `-- name: ParkAgentMissionCall :one
+
+INSERT INTO agent_mission_parked_calls (mission_id, account_id, endpoint_id, thread_id, call_id, operation, invocation,
+ park_budget_cents, parked_at)
+SELECT m.id, m.account_id, $1, $2, $3, $4,
+ $5, m.budget_cents, $6
+ FROM agent_missions m WHERE m.id = $7 AND m.state = 'open'
+ AND (SELECT count(*) FROM agent_mission_parked_calls p WHERE p.mission_id = m.id
+      AND NOT (p.endpoint_id = $1 AND p.thread_id = $2 AND p.call_id = $3)) < $8::integer
+ON CONFLICT (endpoint_id, thread_id, call_id) DO UPDATE SET mission_id = EXCLUDED.mission_id, invocation = EXCLUDED.invocation,
+ operation = EXCLUDED.operation, park_budget_cents = EXCLUDED.park_budget_cents, parked_at = EXCLUDED.parked_at,
+ lease_until = NULL, lease_token = NULL
+RETURNING id
+`
+
+type ParkAgentMissionCallParams struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+	CallID     string
+	Operation  string
+	Invocation []byte
+	ParkedAt   pgtype.Timestamptz
+	MissionID  pgtype.UUID
+	MaxParked  int32
+}
+
+// ADR-20261218143724 slice 1d: calls waiting for a mission budget decision.
+// Park a call (again) on the mission's current budget, up to max_parked per
+// mission. A retried call replaces its own row.
+func (q *Queries) ParkAgentMissionCall(ctx context.Context, db DBTX, arg ParkAgentMissionCallParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, parkAgentMissionCall,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.CallID,
+		arg.Operation,
+		arg.Invocation,
+		arg.ParkedAt,
+		arg.MissionID,
+		arg.MaxParked,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const pauseExpiredPersistentSandboxSessions = `-- name: PauseExpiredPersistentSandboxSessions :execrows

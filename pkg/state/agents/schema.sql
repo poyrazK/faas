@@ -1488,6 +1488,22 @@ CREATE TABLE agent_cards (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE agent_mission_parked_calls (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    mission_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    call_id text NOT NULL,
+    operation text NOT NULL,
+    invocation bytea NOT NULL,
+    park_budget_cents bigint NOT NULL,
+    parked_at timestamptz NOT NULL,
+    lease_until timestamptz,
+    lease_token uuid,
+    UNIQUE (endpoint_id, thread_id, call_id)
+);
+
 CREATE TABLE agent_listings (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL,

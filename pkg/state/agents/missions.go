@@ -102,7 +102,9 @@ type MissionView struct {
 	Depth                       int
 	Root                        bool
 	LiveThreads, Handoffs, Jobs int
-	Outside                     bool
+	// WaitingCalls are member calls parked for a budget decision (slice 1d).
+	WaitingCalls int
+	Outside      bool
 	Ref                         string
 }
 
@@ -229,6 +231,11 @@ func (s *Store) missionView(ctx context.Context, db sqlc.DBTX, m sqlc.AgentMissi
 		return MissionView{}, err
 	}
 	v.LiveThreads, v.Handoffs, v.Jobs = int(c.LiveThreads), int(c.Handoffs), int(w.Units)
+	waiting, err := s.q.CountAgentMissionParkedCalls(ctx, db, m.ID)
+	if err != nil {
+		return MissionView{}, err
+	}
+	v.WaitingCalls = int(waiting)
 	priced, err := s.missionPriceMillicents(ctx, db, m.ID, now)
 	if err != nil {
 		return MissionView{}, err
