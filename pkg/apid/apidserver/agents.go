@@ -619,6 +619,20 @@ func (s *server) serveA2A(w http.ResponseWriter, r *http.Request) {
 		}
 		h.ServeA2A(w, r, slug, rest, agentstore.A2ACaller{Consumer: consumer})
 	default:
+		// A token of the listing's external OAuth issuer (slice 5a-2).
+		caller, handled, err := h.A2AOAuthCaller(ctx, slug, token)
+		if handled {
+			switch {
+			case err == nil:
+				h.ServeA2A(w, r, slug, rest, caller)
+			case agents.IsA2AOAuthRefusal(err):
+				w.Header().Set("WWW-Authenticate", `Bearer realm="a2a", error="invalid_token"`)
+				api.WriteProblem(w, api.NewProblem(http.StatusUnauthorized, api.CodeUnauthorized, "Unauthorized", "send a valid token of this agent's OAuth issuer, for its audience"))
+			default:
+				api.WriteProblem(w, api.ErrCapacity("could not check the token"))
+			}
+			return
+		}
 		scopes := api.ScopesReadSurface
 		if r.Method != http.MethodGet {
 			scopes = api.ScopesDeployWriteSurface

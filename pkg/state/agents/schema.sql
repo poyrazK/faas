@@ -1491,7 +1491,10 @@ CREATE TABLE agent_listings (
     manual_accept boolean NOT NULL DEFAULT false,
     created_by uuid,
     created_at timestamptz NOT NULL DEFAULT now(),
-    revoked_at timestamptz
+    revoked_at timestamptz,
+    oauth_issuer text NOT NULL DEFAULT '',
+    oauth_audience text NOT NULL DEFAULT '',
+    oauth_jwks_url text NOT NULL DEFAULT ''
 );
 
 CREATE TABLE agent_allowances (

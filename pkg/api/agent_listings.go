@@ -26,6 +26,11 @@ type AgentListing struct {
 	ManualAccept  bool      `json:"manual_accept"`
 	CreatedAt     time.Time `json:"created_at"`
 	RevokedAt     time.Time `json:"revoked_at,omitzero"`
+	// OAuthIssuer is an external OAuth issuer whose tokens may call the
+	// agent over A2A; OAuthAudience is the aud they must carry (empty: the
+	// agent's A2A URL).
+	OAuthIssuer   string `json:"oauth_issuer,omitempty"`
+	OAuthAudience string `json:"oauth_audience,omitempty"`
 }
 
 type CreateAgentListingRequest struct {
@@ -35,6 +40,8 @@ type CreateAgentListingRequest struct {
 	Accounts      []string `json:"accounts,omitempty"`
 	MaxConcurrent int      `json:"max_concurrent,omitempty"`
 	ManualAccept  bool     `json:"manual_accept,omitempty"`
+	OAuthIssuer   string   `json:"oauth_issuer,omitempty"`
+	OAuthAudience string   `json:"oauth_audience,omitempty"`
 }
 
 type AgentListingList struct {

@@ -311,6 +311,9 @@ type AgentListing struct {
 	CreatedBy     pgtype.UUID
 	CreatedAt     pgtype.Timestamptz
 	RevokedAt     pgtype.Timestamptz
+	OauthIssuer   string
+	OauthAudience string
+	OauthJwksUrl  string
 }
 
 type AgentLiveInput struct {

@@ -4668,9 +4668,10 @@ DELETE FROM agent_mission_subscriptions WHERE mission_id = $1 AND topic = $2 AND
 
 -- name: InsertAgentListing :one
 -- ADR-20261218143724 §3.1. The app must be the receiving account's.
-INSERT INTO agent_listings (account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by)
+INSERT INTO agent_listings (account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by,
+ oauth_issuer, oauth_audience, oauth_jwks_url)
 SELECT a.account_id, a.id, sqlc.arg(skills)::text[], sqlc.arg(public), sqlc.arg(accounts)::uuid[], sqlc.arg(max_concurrent),
- sqlc.arg(manual_accept), sqlc.narg(created_by)
+ sqlc.arg(manual_accept), sqlc.narg(created_by), sqlc.arg(oauth_issuer), sqlc.arg(oauth_audience), sqlc.arg(oauth_jwks_url)
  FROM apps a WHERE a.account_id = sqlc.arg(account_id) AND a.slug = sqlc.arg(app) AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
 RETURNING *;
 
@@ -4947,7 +4948,8 @@ SELECT id FROM api_consumers WHERE app_id = sqlc.arg(app_id) AND environment_id 
 
 -- name: AgentA2ACard :one
 -- The live production card of a listed app, for its A2A card.
-SELECT live.id AS deployment_id, c.card, l.public, l.accounts, l.skills AS listing_skills, a.account_id, a.id AS app_id
+SELECT live.id AS deployment_id, c.card, l.public, l.accounts, l.skills AS listing_skills, a.account_id, a.id AS app_id,
+ l.oauth_issuer, l.oauth_audience, l.oauth_jwks_url
  FROM apps a JOIN agent_listings l ON l.app_id = a.id AND l.revoked_at IS NULL
  JOIN LATERAL (
    SELECT d.id FROM deployments d
@@ -5038,3 +5040,21 @@ RETURNING p.*;
 UPDATE agent_a2a_push_configs SET delivered_key = sqlc.arg(delivered_key), attempts = sqlc.arg(attempts),
  next_attempt_at = sqlc.narg(next_attempt_at), last_status = sqlc.arg(last_status)
  WHERE handoff_id = sqlc.arg(handoff_id) AND config_id = sqlc.arg(config_id);
+
+-- ADR-20261218143724 slice 5a-2: callers signed in with the listing's
+-- external OAuth issuer. Each token subject is an API consumer of the app.
+
+-- name: AgentA2AOAuthConsumer :one
+SELECT c.id, (c.status = 'active' AND c.revoked_at IS NULL)::boolean AS active FROM api_consumers c
+ WHERE c.app_id = sqlc.arg(app_id) AND c.environment_id IS NULL AND c.external_ref = sqlc.arg(external_ref);
+
+-- name: CountAgentA2AOAuthConsumers :one
+SELECT count(*)::int FROM api_consumers c
+ WHERE c.app_id = sqlc.arg(app_id) AND c.external_ref LIKE 'oauth:%' AND c.created_at > sqlc.arg(since);
+
+-- name: InsertAgentA2AOAuthConsumer :one
+INSERT INTO api_consumers (account_id, app_id, external_ref, name)
+SELECT a.account_id, a.id, sqlc.arg(external_ref), sqlc.arg(name) FROM apps a WHERE a.id = sqlc.arg(app_id)
+ON CONFLICT (app_id, (COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid)), external_ref)
+ DO UPDATE SET external_ref = EXCLUDED.external_ref
+RETURNING id, (status = 'active' AND revoked_at IS NULL)::boolean AS active;

@@ -47,8 +47,34 @@ Send one of these as `Authorization: Bearer <key>`:
   for a public listing). Gregale makes the account an API consumer of the
   app (`gregale-account:<id>`) on its first task.
 - a consumer key of the app, from [API monetization](api-monetization.md).
+- a token of your own OAuth issuer, if the listing names one (below).
 
 Each caller sees only its own tasks.
+
+### Callers from your own OAuth issuer
+
+To let people who sign in with your identity provider call the agent, name
+the issuer on the listing:
+
+```sh
+gregale agent listing create reviewer --oauth-issuer https://auth.example.com
+```
+
+- The issuer must be an https URL that serves
+  `/.well-known/openid-configuration` (or
+  `/.well-known/oauth-authorization-server`) with the same `issuer` and an
+  https `jwks_uri`. Gregale reads it once, when you create the listing; to
+  change the issuer or its key-set URL, revoke the listing and create it
+  again.
+- A token must be signed with RS256/384/512 or ES256/384/512, carry `exp`
+  and `sub`, and have the agent's A2A URL as its audience
+  (`https://api.gregale.dev/v1/a2a/agents/<app>`), or the value you pass
+  with `--oauth-audience`.
+- Each subject (`sub`) becomes its own API consumer of the app on its first
+  request, at most 200 new ones a day. Revoke a consumer to shut one
+  subject out.
+- A listing may name only an issuer, without `--public` or `--account`.
+  The card then lists the issuer as an OpenID Connect security scheme.
 
 ## Tasks
 
@@ -128,4 +154,3 @@ input, and once more when it ends.
   (HTTP+JSON: `GET`/`DELETE /tasks/{id}/pushNotificationConfigs/{configId}`).
   They go with the task.
 
-Not yet supported: callers that sign in with an external OAuth issuer.

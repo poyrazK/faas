@@ -65,6 +65,9 @@ type Handler struct {
 	// A2APushClient delivers A2A push notifications (slice 5b-3); nil uses
 	// the shared egress-guarded webhook client.
 	A2APushClient *http.Client
+	// A2AOAuth verifies tokens of a listing's external OAuth issuer
+	// (slice 5a-2); nil uses JWKS over the egress-guarded client.
+	A2AOAuth      A2ATokenVerifier
 	AgentsEnabled func(ctx context.Context, accountID string) (bool, error)
 	Now           func() time.Time
 	// Revocations records closed threads; without it the callback routes

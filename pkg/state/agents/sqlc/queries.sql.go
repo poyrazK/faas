@@ -411,7 +411,8 @@ func (q *Queries) AgentA2AAccountConsumer(ctx context.Context, db DBTX, arg Agen
 }
 
 const agentA2ACard = `-- name: AgentA2ACard :one
-SELECT live.id AS deployment_id, c.card, l.public, l.accounts, l.skills AS listing_skills, a.account_id, a.id AS app_id
+SELECT live.id AS deployment_id, c.card, l.public, l.accounts, l.skills AS listing_skills, a.account_id, a.id AS app_id,
+ l.oauth_issuer, l.oauth_audience, l.oauth_jwks_url
  FROM apps a JOIN agent_listings l ON l.app_id = a.id AND l.revoked_at IS NULL
  JOIN LATERAL (
    SELECT d.id FROM deployments d
@@ -433,6 +434,9 @@ type AgentA2ACardRow struct {
 	ListingSkills []string
 	AccountID     pgtype.UUID
 	AppID         pgtype.UUID
+	OauthIssuer   string
+	OauthAudience string
+	OauthJwksUrl  string
 }
 
 // The live production card of a listed app, for its A2A card.
@@ -447,6 +451,9 @@ func (q *Queries) AgentA2ACard(ctx context.Context, db DBTX, app string) (AgentA
 		&i.ListingSkills,
 		&i.AccountID,
 		&i.AppID,
+		&i.OauthIssuer,
+		&i.OauthAudience,
+		&i.OauthJwksUrl,
 	)
 	return i, err
 }
@@ -490,6 +497,31 @@ func (q *Queries) AgentA2AListingIDs(ctx context.Context, db DBTX, app string) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const agentA2AOAuthConsumer = `-- name: AgentA2AOAuthConsumer :one
+
+SELECT c.id, (c.status = 'active' AND c.revoked_at IS NULL)::boolean AS active FROM api_consumers c
+ WHERE c.app_id = $1 AND c.environment_id IS NULL AND c.external_ref = $2
+`
+
+type AgentA2AOAuthConsumerParams struct {
+	AppID       pgtype.UUID
+	ExternalRef string
+}
+
+type AgentA2AOAuthConsumerRow struct {
+	ID     pgtype.UUID
+	Active bool
+}
+
+// ADR-20261218143724 slice 5a-2: callers signed in with the listing's
+// external OAuth issuer. Each token subject is an API consumer of the app.
+func (q *Queries) AgentA2AOAuthConsumer(ctx context.Context, db DBTX, arg AgentA2AOAuthConsumerParams) (AgentA2AOAuthConsumerRow, error) {
+	row := db.QueryRow(ctx, agentA2AOAuthConsumer, arg.AppID, arg.ExternalRef)
+	var i AgentA2AOAuthConsumerRow
+	err := row.Scan(&i.ID, &i.Active)
+	return i, err
 }
 
 const agentA2AResultFile = `-- name: AgentA2AResultFile :one
@@ -4329,6 +4361,23 @@ SELECT count(*)::int FROM agent_artifacts WHERE copy_handoff_id = $1 AND copy_of
 // ADR-20261218143724 slice 5b-2: file parts of A2A tasks.
 func (q *Queries) CountAgentA2AFiles(ctx context.Context, db DBTX, handoffID pgtype.UUID) (int32, error) {
 	row := db.QueryRow(ctx, countAgentA2AFiles, handoffID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countAgentA2AOAuthConsumers = `-- name: CountAgentA2AOAuthConsumers :one
+SELECT count(*)::int FROM api_consumers c
+ WHERE c.app_id = $1 AND c.external_ref LIKE 'oauth:%' AND c.created_at > $2
+`
+
+type CountAgentA2AOAuthConsumersParams struct {
+	AppID pgtype.UUID
+	Since pgtype.Timestamptz
+}
+
+func (q *Queries) CountAgentA2AOAuthConsumers(ctx context.Context, db DBTX, arg CountAgentA2AOAuthConsumersParams) (int32, error) {
+	row := db.QueryRow(ctx, countAgentA2AOAuthConsumers, arg.AppID, arg.Since)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -8484,6 +8533,32 @@ func (q *Queries) InsertAgentA2AFile(ctx context.Context, db DBTX, arg InsertAge
 	return err
 }
 
+const insertAgentA2AOAuthConsumer = `-- name: InsertAgentA2AOAuthConsumer :one
+INSERT INTO api_consumers (account_id, app_id, external_ref, name)
+SELECT a.account_id, a.id, $1, $2 FROM apps a WHERE a.id = $3
+ON CONFLICT (app_id, (COALESCE(environment_id, '00000000-0000-0000-0000-000000000000'::uuid)), external_ref)
+ DO UPDATE SET external_ref = EXCLUDED.external_ref
+RETURNING id, (status = 'active' AND revoked_at IS NULL)::boolean AS active
+`
+
+type InsertAgentA2AOAuthConsumerParams struct {
+	ExternalRef string
+	Name        string
+	AppID       pgtype.UUID
+}
+
+type InsertAgentA2AOAuthConsumerRow struct {
+	ID     pgtype.UUID
+	Active bool
+}
+
+func (q *Queries) InsertAgentA2AOAuthConsumer(ctx context.Context, db DBTX, arg InsertAgentA2AOAuthConsumerParams) (InsertAgentA2AOAuthConsumerRow, error) {
+	row := db.QueryRow(ctx, insertAgentA2AOAuthConsumer, arg.ExternalRef, arg.Name, arg.AppID)
+	var i InsertAgentA2AOAuthConsumerRow
+	err := row.Scan(&i.ID, &i.Active)
+	return i, err
+}
+
 const insertAgentA2ATask = `-- name: InsertAgentA2ATask :one
 INSERT INTO agent_handoffs (account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call,
  sender_issued_at, recipient_app_id, recipient_app, recipient_endpoint, request_body, created_at, expires_at, next_attempt_at,
@@ -9009,11 +9084,12 @@ func (q *Queries) InsertAgentHandoff(ctx context.Context, db DBTX, arg InsertAge
 }
 
 const insertAgentListing = `-- name: InsertAgentListing :one
-INSERT INTO agent_listings (account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by)
+INSERT INTO agent_listings (account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by,
+ oauth_issuer, oauth_audience, oauth_jwks_url)
 SELECT a.account_id, a.id, $1::text[], $2, $3::uuid[], $4,
- $5, $6
- FROM apps a WHERE a.account_id = $7 AND a.slug = $8 AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
-RETURNING id, account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by, created_at, revoked_at
+ $5, $6, $7, $8, $9
+ FROM apps a WHERE a.account_id = $10 AND a.slug = $11 AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
+RETURNING id, account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by, created_at, revoked_at, oauth_issuer, oauth_audience, oauth_jwks_url
 `
 
 type InsertAgentListingParams struct {
@@ -9023,6 +9099,9 @@ type InsertAgentListingParams struct {
 	MaxConcurrent int32
 	ManualAccept  bool
 	CreatedBy     pgtype.UUID
+	OauthIssuer   string
+	OauthAudience string
+	OauthJwksUrl  string
 	AccountID     pgtype.UUID
 	App           string
 }
@@ -9036,6 +9115,9 @@ func (q *Queries) InsertAgentListing(ctx context.Context, db DBTX, arg InsertAge
 		arg.MaxConcurrent,
 		arg.ManualAccept,
 		arg.CreatedBy,
+		arg.OauthIssuer,
+		arg.OauthAudience,
+		arg.OauthJwksUrl,
 		arg.AccountID,
 		arg.App,
 	)
@@ -9052,6 +9134,9 @@ func (q *Queries) InsertAgentListing(ctx context.Context, db DBTX, arg InsertAge
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.RevokedAt,
+		&i.OauthIssuer,
+		&i.OauthAudience,
+		&i.OauthJwksUrl,
 	)
 	return i, err
 }
@@ -11181,7 +11266,7 @@ func (q *Queries) ListAgentEventSubscriptions(ctx context.Context, db DBTX, arg 
 }
 
 const listAgentListings = `-- name: ListAgentListings :many
-SELECT l.id, l.account_id, l.app_id, l.skills, l.public, l.accounts, l.max_concurrent, l.manual_accept, l.created_by, l.created_at, l.revoked_at, a.slug AS app FROM agent_listings l JOIN apps a ON a.id = l.app_id
+SELECT l.id, l.account_id, l.app_id, l.skills, l.public, l.accounts, l.max_concurrent, l.manual_accept, l.created_by, l.created_at, l.revoked_at, l.oauth_issuer, l.oauth_audience, l.oauth_jwks_url, a.slug AS app FROM agent_listings l JOIN apps a ON a.id = l.app_id
  WHERE l.account_id = $1 ORDER BY l.created_at DESC, l.id DESC LIMIT 200
 `
 
@@ -11197,6 +11282,9 @@ type ListAgentListingsRow struct {
 	CreatedBy     pgtype.UUID
 	CreatedAt     pgtype.Timestamptz
 	RevokedAt     pgtype.Timestamptz
+	OauthIssuer   string
+	OauthAudience string
+	OauthJwksUrl  string
 	App           string
 }
 
@@ -11221,6 +11309,9 @@ func (q *Queries) ListAgentListings(ctx context.Context, db DBTX, accountID pgty
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.RevokedAt,
+			&i.OauthIssuer,
+			&i.OauthAudience,
+			&i.OauthJwksUrl,
 			&i.App,
 		); err != nil {
 			return nil, err
@@ -17661,7 +17752,7 @@ func (q *Queries) RevokeAgentCallbacks(ctx context.Context, db DBTX, arg RevokeA
 const revokeAgentListing = `-- name: RevokeAgentListing :one
 UPDATE agent_listings SET revoked_at = coalesce(revoked_at, $1::timestamptz)
  WHERE id = $2 AND account_id = $3
-RETURNING id, account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by, created_at, revoked_at
+RETURNING id, account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by, created_at, revoked_at, oauth_issuer, oauth_audience, oauth_jwks_url
 `
 
 type RevokeAgentListingParams struct {
@@ -17686,6 +17777,9 @@ func (q *Queries) RevokeAgentListing(ctx context.Context, db DBTX, arg RevokeAge
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.RevokedAt,
+		&i.OauthIssuer,
+		&i.OauthAudience,
+		&i.OauthJwksUrl,
 	)
 	return i, err
 }
@@ -20093,7 +20187,7 @@ func (q *Queries) UpsertSandboxPort(ctx context.Context, db DBTX, arg UpsertSand
 }
 
 const visibleAgentListing = `-- name: VisibleAgentListing :one
-SELECT l.id, l.account_id, l.app_id, l.skills, l.public, l.accounts, l.max_concurrent, l.manual_accept, l.created_by, l.created_at, l.revoked_at, a.slug AS app FROM agent_listings l JOIN apps a ON a.id = l.app_id
+SELECT l.id, l.account_id, l.app_id, l.skills, l.public, l.accounts, l.max_concurrent, l.manual_accept, l.created_by, l.created_at, l.revoked_at, l.oauth_issuer, l.oauth_audience, l.oauth_jwks_url, a.slug AS app FROM agent_listings l JOIN apps a ON a.id = l.app_id
  WHERE a.slug = $1 AND l.revoked_at IS NULL AND l.account_id <> $2
  AND (l.public OR $2::uuid = ANY(l.accounts)) AND a.status <> 'deleted'
 `
@@ -20115,6 +20209,9 @@ type VisibleAgentListingRow struct {
 	CreatedBy     pgtype.UUID
 	CreatedAt     pgtype.Timestamptz
 	RevokedAt     pgtype.Timestamptz
+	OauthIssuer   string
+	OauthAudience string
+	OauthJwksUrl  string
 	App           string
 }
 
@@ -20134,6 +20231,9 @@ func (q *Queries) VisibleAgentListing(ctx context.Context, db DBTX, arg VisibleA
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.RevokedAt,
+		&i.OauthIssuer,
+		&i.OauthAudience,
+		&i.OauthJwksUrl,
 		&i.App,
 	)
 	return i, err

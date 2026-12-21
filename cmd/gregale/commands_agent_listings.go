@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	agentListingsUsage   = "usage: gregale agent listing create <app> [--skill ID]... [--public | --account ID...] [--max-concurrent N] [--manual-accept] | list | revoke <id> | pending | accept <id> | reject <id>"
+	agentListingsUsage   = "usage: gregale agent listing create <app> [--skill ID]... [--public | --account ID...] [--max-concurrent N] [--manual-accept] [--oauth-issuer URL [--oauth-audience AUD]] | list | revoke <id> | pending | accept <id> | reject <id>"
 	agentAllowancesUsage = "usage: gregale agent allowance create <listed-app> --org SLUG [--approval first|always|never] [--monthly-limit USD] | list --org SLUG | update <id> --org SLUG [--approval first|always|never] [--monthly-limit USD] | revoke <id> --org SLUG"
 	agentApprovalsUsage  = "usage: gregale agent approval list --org SLUG | approve <id> --org SLUG | deny <id> --org SLUG"
 )
@@ -34,6 +34,8 @@ func cmdAgentListings(args []string) int {
 	public := fs.Bool("public", false, "let every account find and call the agent")
 	maxConcurrent := fs.Int("max-concurrent", 0, "open handoffs from other accounts at once")
 	manual := fs.Bool("manual-accept", false, "hold each offer until a person accepts it")
+	oauthIssuer := fs.String("oauth-issuer", "", "OAuth issuer whose tokens may call the agent over A2A")
+	oauthAudience := fs.String("oauth-audience", "", "audience those tokens must carry (default: the agent's A2A URL)")
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
 	}
@@ -53,6 +55,7 @@ func cmdAgentListings(args []string) int {
 		l, err := client.CreateAgentListing(ctx, api.CreateAgentListingRequest{
 			App: fs.Arg(0), Skills: skills, Public: *public, Accounts: accounts,
 			MaxConcurrent: *maxConcurrent, ManualAccept: *manual,
+			OAuthIssuer: *oauthIssuer, OAuthAudience: *oauthAudience,
 		})
 		if err != nil {
 			return printErr("Could not list the agent", err)
@@ -240,6 +243,9 @@ func printAgentListings(items []api.AgentListing) int {
 		who := fmt.Sprintf("%d accounts", len(l.Accounts))
 		if l.Public {
 			who = "everyone"
+		}
+		if l.OAuthIssuer != "" {
+			who += " + " + l.OAuthIssuer
 		}
 		skills := "all"
 		if len(l.Skills) > 0 {

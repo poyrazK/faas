@@ -6356,6 +6356,8 @@ var cliCommands = []cliCommand{
 						{Name: "account", Short: "an account ID that may call the agent; repeat for more", Value: "ID"},
 						{Name: "max-concurrent", Short: "open handoffs from other accounts at once, 1-64 (default 4)", Value: "N"},
 						{Name: "manual-accept", Short: "hold each offer until a person accepts it", Bool: true},
+						{Name: "oauth-issuer", Short: "an https OAuth issuer whose tokens may call the agent over A2A; each token subject becomes an API consumer of the app", Value: "URL"},
+						{Name: "oauth-audience", Short: "the audience those tokens must carry (default: the agent's A2A URL)", Value: "AUD"},
 						{Name: "json", Short: "Print JSON", Bool: true},
 					},
 					Examples: []string{"gregale agent listing create reviewer --skill review --account 6f1d0c7e-3b2a-4f8e-9c1d-2a4b6c8d0e1f"}},

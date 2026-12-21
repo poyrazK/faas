@@ -130,7 +130,18 @@ func (h *Handler) writeA2ACard(w http.ResponseWriter, c a2aCall) {
 	}
 	card["securitySchemes"] = map[string]any{"gregale": map[string]any{"httpAuthSecurityScheme": map[string]any{"scheme": "Bearer",
 		"description": "A Gregale API or agent key, or a consumer key of this app"}}}
-	card["securityRequirements"] = []map[string]any{{"schemes": map[string]any{"gregale": map[string]any{"list": []string{}}}}}
+	requirements := []map[string]any{{"schemes": map[string]any{"gregale": map[string]any{"list": []string{}}}}}
+	if o := c.card.OAuth; o.Issuer != "" {
+		audience := o.Audience
+		if audience == "" {
+			audience = base
+		}
+		card["securitySchemes"].(map[string]any)["oauth"] = map[string]any{"openIdConnectSecurityScheme": map[string]any{
+			"openIdConnectUrl": o.Issuer + "/.well-known/openid-configuration",
+			"description":      "A token of " + o.Issuer + " with audience " + audience}}
+		requirements = append(requirements, map[string]any{"schemes": map[string]any{"oauth": map[string]any{"list": []string{}}}})
+	}
+	card["securityRequirements"] = requirements
 	w.Header().Set("Cache-Control", "private, max-age=60")
 	writeJSON(w, http.StatusOK, card)
 }

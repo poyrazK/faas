@@ -53,6 +53,11 @@ type Listing struct {
 	ManualAccept  bool      `json:"manual_accept"`
 	CreatedAt     time.Time `json:"created_at"`
 	RevokedAt     time.Time `json:"revoked_at,omitzero"`
+	// OAuthIssuer is an external OAuth issuer whose tokens may call the
+	// agent over A2A (slice 5a-2); OAuthAudience is the aud they must
+	// carry (empty: the agent's A2A URL).
+	OAuthIssuer   string `json:"oauth_issuer,omitempty"`
+	OAuthAudience string `json:"oauth_audience,omitempty"`
 }
 
 type ListingIn struct {
@@ -62,6 +67,8 @@ type ListingIn struct {
 	Accounts                  []string
 	MaxConcurrent             int
 	ManualAccept              bool
+	// OAuthJWKSURL is the issuer's key set, discovered by the caller.
+	OAuthIssuer, OAuthAudience, OAuthJWKSURL string
 }
 
 type Allowance struct {
@@ -100,7 +107,8 @@ func uuidStrings(ids []pgtype.UUID) []string {
 
 func listingRow(r sqlc.AgentListing, app string) Listing {
 	return Listing{ID: r.ID.String(), App: app, Skills: nonNil(r.Skills), Public: r.Public, Accounts: uuidStrings(r.Accounts),
-		MaxConcurrent: int(r.MaxConcurrent), ManualAccept: r.ManualAccept, CreatedAt: r.CreatedAt.Time.UTC(), RevokedAt: r.RevokedAt.Time.UTC()}
+		MaxConcurrent: int(r.MaxConcurrent), ManualAccept: r.ManualAccept, CreatedAt: r.CreatedAt.Time.UTC(), RevokedAt: r.RevokedAt.Time.UTC(),
+		OAuthIssuer: r.OauthIssuer, OAuthAudience: r.OauthAudience}
 }
 
 func uniqueViolation(err error) bool {
@@ -115,7 +123,8 @@ func (s *Store) CreateListing(ctx context.Context, in ListingIn) (Listing, error
 		return Listing{}, ErrNotFound
 	}
 	r, err := s.q.InsertAgentListing(ctx, s.pool, sqlc.InsertAgentListingParams{Skills: nonNil(in.Skills), Public: in.Public, Accounts: accounts,
-		MaxConcurrent: int32(in.MaxConcurrent), ManualAccept: in.ManualAccept, CreatedBy: eventID(in.CreatedBy), AccountID: eventID(in.AccountID), App: in.App})
+		MaxConcurrent: int32(in.MaxConcurrent), ManualAccept: in.ManualAccept, CreatedBy: eventID(in.CreatedBy), AccountID: eventID(in.AccountID), App: in.App,
+		OauthIssuer: in.OAuthIssuer, OauthAudience: in.OAuthAudience, OauthJwksUrl: in.OAuthJWKSURL})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Listing{}, ErrNotFound

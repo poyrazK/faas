@@ -3,11 +3,14 @@ package agents
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -327,6 +330,13 @@ type A2ACard struct {
 	AccountID, AppID string
 	Public           bool
 	ListingSkills    []string
+	// OAuth is the listing's external issuer (slice 5a-2); zero if none.
+	OAuth A2AOAuth
+}
+
+// A2AOAuth is a listing's external OAuth issuer.
+type A2AOAuth struct {
+	Issuer, Audience, JWKSURL string
 }
 
 // A2AAgentCard returns the card of an app listed for the caller: a public
@@ -345,7 +355,7 @@ func (s *Store) A2AAgentCard(ctx context.Context, app string, c A2ACaller) (A2AC
 		return A2ACard{}, ErrNotFound
 	}
 	out := A2ACard{DeploymentID: r.DeploymentID.String(), AccountID: r.AccountID.String(), AppID: r.AppID.String(), Public: r.Public,
-		ListingSkills: r.ListingSkills}
+		ListingSkills: r.ListingSkills, OAuth: A2AOAuth{Issuer: r.OauthIssuer, Audience: r.OauthAudience, JWKSURL: r.OauthJwksUrl}}
 	if err := json.Unmarshal(r.Card, &out.Card); err != nil {
 		return A2ACard{}, err
 	}
@@ -517,4 +527,58 @@ func (s *Store) A2AResultFile(ctx context.Context, consumer, taskID, name string
 		return "", Artifact{}, err
 	}
 	return r.AccountID.String(), Artifact{AgentArtifactReceipt: receipt, ID: out.Files[name], Name: r.Name}, nil
+}
+
+// A2AOAuthIssuer returns the external OAuth issuer of the app's live
+// listing and the app's ID; ErrNotFound when it has none.
+func (s *Store) A2AOAuthIssuer(ctx context.Context, app string) (A2AOAuth, string, error) {
+	r, err := s.q.AgentA2ACard(ctx, s.pool, app)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && r.OauthIssuer == "" {
+		return A2AOAuth{}, "", ErrNotFound
+	}
+	if err != nil {
+		return A2AOAuth{}, "", err
+	}
+	return A2AOAuth{Issuer: r.OauthIssuer, Audience: r.OauthAudience, JWKSURL: r.OauthJwksUrl}, r.AppID.String(), nil
+}
+
+// A2AOAuthConsumer returns the app's API consumer for a verified token
+// subject of the listing's issuer, creating it on first sight. At most
+// AgentA2AOAuthConsumersPerDay new ones per app a day. A revoked consumer
+// is ErrNotFound.
+func (s *Store) A2AOAuthConsumer(ctx context.Context, appID, issuer, subject string, now time.Time) (string, error) {
+	if subject == "" || len(subject) > 255 || !utf8.ValidString(subject) {
+		return "", ErrNotFound
+	}
+	sum := sha256.Sum256([]byte(issuer + "\n" + subject))
+	ref := "oauth:" + hex.EncodeToString(sum[:])
+	r, err := s.q.AgentA2AOAuthConsumer(ctx, s.pool, sqlc.AgentA2AOAuthConsumerParams{AppID: eventID(appID), ExternalRef: ref})
+	if err == nil {
+		if !r.Active {
+			return "", ErrNotFound
+		}
+		return r.ID.String(), nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	n, err := s.q.CountAgentA2AOAuthConsumers(ctx, s.pool, sqlc.CountAgentA2AOAuthConsumersParams{AppID: eventID(appID), Since: eventTime(now.Add(-24 * time.Hour))})
+	if err != nil {
+		return "", err
+	}
+	if n >= api.AgentA2AOAuthConsumersPerDay {
+		return "", &LimitError{Limit: "AgentA2AOAuthConsumersPerDay", Max: api.AgentA2AOAuthConsumersPerDay, Observed: int(n) + 1}
+	}
+	name := "OAuth " + subject
+	if utf8.RuneCountInString(name) > 128 {
+		name = string([]rune(name)[:128])
+	}
+	created, err := s.q.InsertAgentA2AOAuthConsumer(ctx, s.pool, sqlc.InsertAgentA2AOAuthConsumerParams{ExternalRef: ref, Name: name, AppID: eventID(appID)})
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && !created.Active {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return created.ID.String(), nil
 }

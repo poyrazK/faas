@@ -25,7 +25,13 @@ CREATE TABLE IF NOT EXISTS agent_listings (
     created_by uuid,
     created_at timestamptz NOT NULL DEFAULT now(),
     revoked_at timestamptz,
-    CHECK (public OR cardinality(accounts) > 0)
+    -- Slice 5a-2: an external OAuth issuer whose tokens may call the agent
+    -- over A2A. The JWKS URL is discovered when the listing is made.
+    oauth_issuer text NOT NULL DEFAULT '' CHECK (char_length(oauth_issuer) <= 512 AND (oauth_issuer = '' OR oauth_issuer ~ '^https://')),
+    oauth_audience text NOT NULL DEFAULT '' CHECK (char_length(oauth_audience) <= 256),
+    oauth_jwks_url text NOT NULL DEFAULT '' CHECK (char_length(oauth_jwks_url) <= 2048 AND (oauth_jwks_url = '' OR oauth_jwks_url ~ '^https://')),
+    CHECK (public OR cardinality(accounts) > 0 OR oauth_issuer <> ''),
+    CHECK ((oauth_issuer = '') = (oauth_jwks_url = '') AND (oauth_issuer <> '' OR oauth_audience = ''))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS agent_listings_live_idx ON agent_listings (app_id) WHERE revoked_at IS NULL;
 CREATE INDEX IF NOT EXISTS agent_listings_account_idx ON agent_listings (account_id, created_at);

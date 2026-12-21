@@ -13989,6 +13989,10 @@ const (
 	// bounds deliveries of one task change to one webhook.
 	AgentA2APushConfigsPerTask = 4
 	AgentA2APushAttempts       = 5
+	// AgentA2AOAuthConsumersPerDay bounds the new API consumers an app
+	// gains in 24 hours from token subjects of its listing's external
+	// OAuth issuer (slice 5a-2).
+	AgentA2AOAuthConsumersPerDay = 200
 	// Agent artifact transfers are bounded independently of inbox messages.
 	AgentArtifactMaxBytes            = 8 << 20
 	AgentArtifactMaxNameBytes        = 128

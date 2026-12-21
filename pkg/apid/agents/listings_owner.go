@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -59,8 +60,18 @@ func checkListing(req *api.CreateAgentListingRequest) string {
 	if !api.ValidAppSlug(req.App) {
 		return "app must be one of your app slugs"
 	}
-	if req.Public == (len(req.Accounts) > 0) {
+	if req.Public && len(req.Accounts) > 0 {
 		return "set either public or accounts, not both"
+	}
+	if !req.Public && len(req.Accounts) == 0 && req.OAuthIssuer == "" {
+		return "set public, accounts or oauth_issuer"
+	}
+	req.OAuthIssuer = strings.TrimSuffix(req.OAuthIssuer, "/")
+	if req.OAuthIssuer != "" && !a2aIssuerURL(req.OAuthIssuer, 512) {
+		return "oauth_issuer must be an https URL of at most 512 bytes, without credentials, query or fragment"
+	}
+	if req.OAuthAudience != "" && (req.OAuthIssuer == "" || len(req.OAuthAudience) > 256) {
+		return "oauth_audience needs oauth_issuer and is at most 256 bytes"
 	}
 	if len(req.Accounts) > api.AgentListingMaxAccounts {
 		return "accounts names at most 100 account IDs"
@@ -102,8 +113,18 @@ func (h *Handler) CreateListing(w http.ResponseWriter, r *http.Request, acct sta
 		api.WriteProblem(w, api.ErrValidation(why))
 		return
 	}
+	var jwks string
+	if req.OAuthIssuer != "" {
+		var err error
+		if jwks, err = h.a2aOAuth().Discover(r.Context(), req.OAuthIssuer); err != nil {
+			h.warn("a2a issuer discovery", "err", err)
+			api.WriteProblem(w, api.ErrValidation("could not read the issuer's metadata: it must serve /.well-known/openid-configuration or /.well-known/oauth-authorization-server over https with a matching issuer and an https jwks_uri"))
+			return
+		}
+	}
 	l, err := store.CreateListing(r.Context(), agentstore.ListingIn{AccountID: acct.ID, App: req.App, CreatedBy: acct.ID, Skills: req.Skills,
-		Public: req.Public, Accounts: req.Accounts, MaxConcurrent: req.MaxConcurrent, ManualAccept: req.ManualAccept})
+		Public: req.Public, Accounts: req.Accounts, MaxConcurrent: req.MaxConcurrent, ManualAccept: req.ManualAccept,
+		OAuthIssuer: req.OAuthIssuer, OAuthAudience: req.OAuthAudience, OAuthJWKSURL: jwks})
 	switch {
 	case errors.Is(err, agentstore.ErrNotFound):
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "App not found", "list one of this account's apps"))
@@ -116,7 +137,7 @@ func (h *Handler) CreateListing(w http.ResponseWriter, r *http.Request, acct sta
 		return
 	}
 	h.audit(r, "agent_listing.created", acct.ID, map[string]any{"listing_id": l.ID, "app": l.App, "public": l.Public,
-		"accounts": len(l.Accounts), "skills": l.Skills, "max_concurrent": l.MaxConcurrent, "manual_accept": l.ManualAccept})
+		"accounts": len(l.Accounts), "skills": l.Skills, "max_concurrent": l.MaxConcurrent, "manual_accept": l.ManualAccept, "oauth_issuer": l.OAuthIssuer})
 	httpkit.WriteJSON(w, http.StatusCreated, listingAPI(l))
 }
 
