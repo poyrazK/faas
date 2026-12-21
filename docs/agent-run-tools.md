@@ -27,20 +27,30 @@ those Gregale has switched on for your account.
 
 ## The default for presets
 
-A preset version created without a `capability_policy` gets the reviewed
-default, read-only web:
+A new preset agent whose first version has no `capability_policy` gets the
+reviewed default, read-only web. Each tool in it is allowed, and runs make
+at most 100 tool calls:
 
 ```json
 {"tools": [
   {"name": "web_fetch", "mode": "allow"},
   {"name": "gregale_browse", "mode": "allow"}
-]}
+],
+ "budgets": {"tool_calls": 100}}
 ```
+
+The default lists only the tools Gregale has switched on for agent runs.
+While none are on, there is no default and a run reaches only its models.
 
 The default is saved in the version, so reading the version shows it. Send
 your own `capability_policy` to change it. Send `"capability_policy": {}`
-for a run that reaches only its models. A version built from your own image
+for a run that reaches only its models. A preset version without a policy
+reads back as `"capability_policy": {}`. An agent built from your own image
 gets no default: without a policy it reaches only its models.
+
+A new version that has no `capability_policy` keeps the latest version's
+policy, so changing a prompt never changes which tools a run gets. Name a
+policy in the new version to change them.
 
 ## Set a policy
 

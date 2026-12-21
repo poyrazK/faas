@@ -792,18 +792,30 @@ alongside the current ones, and belongs to a later amendment.
 
 **Rollout step 7 (owner decisions, 2026-12-21).**
 
-- **The preset default is `web_fetch` and `gregale_browse`, both `allow`.**
-  This is §3's "read-only web, no data, no sensitive tools": both tools only
-  read, and the catalog marks neither sensitive. A tool whose outboundd
-  switch is off is still not listed to the run, so the default changes
-  nothing in production until the switches go on.
-- **It is stored at create.** apid writes it into a preset version created
-  without a `capability_policy` (`agents.PresetDefaultPolicy`), so the
-  seller sees it on the version and can replace it. Versions that already
-  exist keep what they have. An explicit `capability_policy: {}` stores no
-  policy, and its runs reach only their models. An image version gets no
-  default. The default lives in apid and not in `presets.json`: the image
-  contract check reads that file strictly, and release N-1 must still read it.
+- **The preset default allows `web_fetch` and `gregale_browse`.** This is
+  §3's "read-only web, no data, no sensitive tools": both tools only read,
+  and the catalog marks neither sensitive. Each is allowed, under a tool-call
+  budget of `AgentPresetDefaultToolCalls` (100), because a seller who set no
+  policy reviewed no limit.
+- **Operators switch the default's tools on.** apid's
+  `FAAS_AGENT_PRESET_DEFAULT_TOOLS` names the default tools that are on at
+  outboundd (only those two are accepted). Empty, the starting value, means
+  no default, so a run is not handed the gateway's MCP server before a tool
+  is on. The setting and the budget were added in the review of this step.
+- **It is stored at create, on an agent's first version only.** apid writes
+  it into the first version of a preset agent created without a
+  `capability_policy` (`agents.PresetDefaultPolicy`), so the seller sees it
+  on the version and can replace it. An explicit `capability_policy: {}`
+  stores no policy, and its runs reach only their models. An image agent
+  gets no default. The default lives in apid and not in `presets.json`: the
+  image contract check reads that file strictly, and release N-1 must still
+  read it.
+- **A later version keeps the latest version's policy** when it names none,
+  so changing a prompt never adds or removes a run's tools. Agents that
+  existed before this step keep their behaviour: their latest version has no
+  policy, so a new version has none either. A preset version without a
+  policy reads back as `capability_policy: {}`, so a copy of its body keeps
+  models only, even when it is used to create a new agent.
 - **The customer page is a docs page,** `docs/agent-run-tools.md`. It is
   registered in `docs/customer-pages.json` as unpublished until hosted agent
   runs reach beta.

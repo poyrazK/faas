@@ -10,17 +10,45 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// PresetDefaultPolicy is the reviewed default a preset version gets when
-// it is created without a capability policy (ADR-20261027090016 §3,
-// amendment 4 rollout step 7; owner decision 2026-12-21): read-only web,
-// no data and no sensitive tools. It is stored in the version, so the seller
-// sees it and can replace it; capability_policy {} asks for models only.
-// A tool whose switch is off on outboundd is not listed to the run.
-func PresetDefaultPolicy() *api.AgentCapabilityPolicy {
-	return &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{
-		{Name: api.AgentCapabilityWebFetch, Mode: api.AgentCapabilityAllow},
-		{Name: api.AgentCapabilityBrowse, Mode: api.AgentCapabilityAllow},
-	}}
+// PresetDefaultTools are the tools the presets' default capability policy
+// may allow (ADR-20261027090016 §3, amendment 4 rollout step 7; owner
+// decision 2026-12-21): read-only web, no data and no sensitive tools.
+var PresetDefaultTools = []string{api.AgentCapabilityWebFetch, api.AgentCapabilityBrowse}
+
+// ParsePresetDefaultTools reads FAAS_AGENT_PRESET_DEFAULT_TOOLS: the
+// PresetDefaultTools an operator has switched on at outboundd, comma
+// separated. Empty means no default.
+func ParsePresetDefaultTools(v string) ([]string, error) {
+	var out []string
+	for _, name := range strings.Split(v, ",") {
+		name = strings.TrimSpace(name)
+		switch {
+		case name == "":
+			continue
+		case !slices.Contains(PresetDefaultTools, name):
+			return nil, fmt.Errorf("FAAS_AGENT_PRESET_DEFAULT_TOOLS: %q is not one of %s", name, strings.Join(PresetDefaultTools, ", "))
+		case !slices.Contains(out, name):
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+// PresetDefaultPolicy is the default the first version of a preset agent
+// gets when it is created without a capability policy: tools, each allowed,
+// within AgentPresetDefaultToolCalls. It is stored in the version, so the
+// seller sees it and can replace it; capability_policy {} asks for models
+// only. Without tools there is no default, so a run is not handed the
+// gateway's MCP server before an operator switches a tool on.
+func PresetDefaultPolicy(tools []string) *api.AgentCapabilityPolicy {
+	if len(tools) == 0 {
+		return nil
+	}
+	p := &api.AgentCapabilityPolicy{Budgets: &api.AgentCapabilityBudgets{ToolCalls: api.AgentPresetDefaultToolCalls}}
+	for _, name := range tools {
+		p.Tools = append(p.Tools, api.AgentCapabilityTool{Name: name, Mode: api.AgentCapabilityAllow})
+	}
+	return p
 }
 
 // validCapabilityPolicy checks a version's capability policy

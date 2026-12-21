@@ -3,11 +3,13 @@ package agents_test
 import (
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 // adr: 20261027090016 amendment 1 — a version's capability policy names only
@@ -62,20 +64,35 @@ func TestCreateAgentCapabilityPolicy(t *testing.T) {
 	}
 }
 
-// adr: 20261027090016 amendment 4 rollout step 7 — a preset version created
-// without a capability policy stores the presets' reviewed default; an image
-// version, and a version created with an empty policy, reach only models.
+// adr: 20261027090016 amendment 4 rollout step 7 — the first version of a
+// preset agent created without a capability policy stores the default, with
+// the tools the operator switched on and a bounded budget; an empty policy,
+// an image agent, a later version and an operator who named no tools store
+// none.
 func TestCreateAgentPresetDefaultPolicy(t *testing.T) {
+	tools := []string{api.AgentCapabilityBrowse}
 	for _, tc := range []struct {
 		name, body string
+		tools      []string
+		version    bool
 		want       *api.AgentCapabilityPolicy
 	}{
-		{"preset without policy", `{"name":"t","harness":{"preset":"claude-code"},"prompt_template":"p"}`, agents.PresetDefaultPolicy()},
-		{"preset with empty policy", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","capability_policy":{}}`, nil},
-		{"image without policy", `{"name":"t","harness":{"image":"ghcr.io/acme/agent:1","run":["agent"]},"prompt_template":"p"}`, nil},
+		{"preset without policy", `{"name":"t","harness":{"preset":"claude-code"},"prompt_template":"p"}`, tools, false,
+			&api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityBrowse, Mode: api.AgentCapabilityAllow}},
+				Budgets: &api.AgentCapabilityBudgets{ToolCalls: api.AgentPresetDefaultToolCalls}}},
+		{"no tools switched on", `{"name":"t","harness":{"preset":"claude-code"},"prompt_template":"p"}`, nil, false, nil},
+		{"preset with empty policy", `{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","capability_policy":{}}`, tools, false, nil},
+		{"image without policy", `{"name":"t","harness":{"image":"ghcr.io/acme/agent:1","run":["agent"]},"prompt_template":"p"}`, tools, false, nil},
+		{"later version without policy", `{"harness":{"preset":"codex"},"prompt_template":"p"}`, tools, true, nil},
 	} {
 		store := &fakeStore{}
-		rec := serve(newHandler(store).CreateAgent, api.Plan("pro"), http.MethodPost, "/v1/agents", tc.body, nil)
+		h := newHandler(store)
+		h.PresetDefaultTools = tc.tools
+		route, target, path := h.CreateAgent, "/v1/agents", map[string]string(nil)
+		if tc.version {
+			route, target, path = h.CreateVersion, "/v1/agents/t/versions", map[string]string{"agent": "t"}
+		}
+		rec := serve(route, api.Plan("pro"), http.MethodPost, target, tc.body, path)
 		if rec.Code != http.StatusCreated {
 			t.Errorf("%s: status %d: %s", tc.name, rec.Code, rec.Body)
 			continue
@@ -87,12 +104,15 @@ func TestCreateAgentPresetDefaultPolicy(t *testing.T) {
 }
 
 // adr: 20261027090016 §3 — the presets' default is read-only web: every
-// tool it allows is web_fetch or a call-class catalog tool that is not
-// sensitive, and it sets no budget below the plan's.
+// tool it may allow is web_fetch or a call-class catalog tool that is not
+// sensitive, and its budget is under every paid plan's ceiling.
 func TestPresetDefaultPolicyIsReadOnlyWeb(t *testing.T) {
-	p := agents.PresetDefaultPolicy()
-	if p.Budgets != nil || len(p.Sensitive) > 0 || p.TaintMode != "" || len(p.Web) > 0 || len(p.Data) > 0 || len(p.Tools) == 0 {
-		t.Fatalf("PresetDefaultPolicy() = %+v, want tools only", p)
+	p := agents.PresetDefaultPolicy(agents.PresetDefaultTools)
+	if len(p.Sensitive) > 0 || p.TaintMode != "" || len(p.Web) > 0 || len(p.Data) > 0 || len(p.Tools) != len(agents.PresetDefaultTools) {
+		t.Fatalf("PresetDefaultPolicy() = %+v, want tools and a budget only", p)
+	}
+	if p.Budgets == nil || p.Budgets.ToolCalls != api.AgentPresetDefaultToolCalls || api.AgentPresetDefaultToolCalls > api.AgentToolCallsPerRunMax[1] {
+		t.Fatalf("budget %+v, want %d under every paid plan's ceiling", p.Budgets, api.AgentPresetDefaultToolCalls)
 	}
 	catalog := map[string]agenttools.Tool{}
 	for _, tool := range agenttools.Catalog(agenttools.AllOptions) {
@@ -110,7 +130,79 @@ func TestPresetDefaultPolicyIsReadOnlyWeb(t *testing.T) {
 			t.Errorf("%s: in catalog %v, sensitive %v, class %s; want a call-class tool that only reads", tool.Name, ok, c.Sensitive, c.Class)
 		}
 	}
-	if agents.PresetDefaultPolicy() == p {
-		t.Error("PresetDefaultPolicy returns a shared value; a caller could change every version's default")
+	if agents.PresetDefaultPolicy(nil) != nil {
+		t.Error("PresetDefaultPolicy(nil) is a policy; with no tools switched on there is no default")
+	}
+}
+
+// TestParsePresetDefaultTools: the operator names only read-only default
+// tools; anything else stops apid at start.
+func TestParsePresetDefaultTools(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want []string
+		ok   bool
+	}{
+		{"", nil, true},
+		{" gregale_browse , web_fetch,gregale_browse", []string{"gregale_browse", "web_fetch"}, true},
+		{"gregale_browser", nil, false},
+		{"web_fetch,gregale_sandbox", nil, false},
+	} {
+		got, err := agents.ParsePresetDefaultTools(tc.in)
+		if (err == nil) != tc.ok || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("ParsePresetDefaultTools(%q) = %v, %v; want %v, ok %v", tc.in, got, err, tc.want, tc.ok)
+		}
+	}
+}
+
+// adr: 20261027090016 amendment 4 rollout step 7 — a new version that names
+// no capability policy keeps the latest version's, so changing a prompt
+// never adds or removes a run's tools; one that names a policy sets it.
+func TestCreateVersionKeepsTheLatestPolicy(t *testing.T) {
+	browse := &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityBrowse, Mode: api.AgentCapabilityAllow}},
+		Budgets: &api.AgentCapabilityBudgets{ToolCalls: api.AgentPresetDefaultToolCalls}}
+	fetch := &api.AgentCapabilityPolicy{Tools: []api.AgentCapabilityTool{{Name: api.AgentCapabilityWebFetch, Mode: api.AgentCapabilityAllow}}}
+	for _, tc := range []struct {
+		name   string
+		latest *api.AgentCapabilityPolicy
+		policy string
+		want   *api.AgentCapabilityPolicy
+	}{
+		{"latest has the default", browse, "", browse},
+		{"latest is models only", nil, "", nil},
+		{"named policy replaces it", browse, `,"capability_policy":{"tools":[{"name":"web_fetch","mode":"allow"}]}`, fetch},
+		{"empty policy drops it", browse, `,"capability_policy":{}`, nil},
+	} {
+		store := &fakeStore{latest: agentstore.VersionSpec{CapabilityPolicy: tc.latest}}
+		h := newHandler(store)
+		h.PresetDefaultTools = agents.PresetDefaultTools
+		rec := serve(h.CreateVersion, api.Plan("pro"), http.MethodPost, "/v1/agents/t/versions",
+			`{"harness":{"preset":"codex"},"prompt_template":"p2"`+tc.policy+`}`, map[string]string{"agent": "t"})
+		if rec.Code != http.StatusCreated {
+			t.Errorf("%s: status %d: %s", tc.name, rec.Code, rec.Body)
+			continue
+		}
+		if !reflect.DeepEqual(store.spec.CapabilityPolicy, tc.want) {
+			t.Errorf("%s: stored policy %+v, want %+v", tc.name, store.spec.CapabilityPolicy, tc.want)
+		}
+	}
+}
+
+// adr: 20261027090016 amendment 4 rollout step 7 — a preset version without
+// a policy reads back as capability_policy {}, so its body sent to create a
+// new agent keeps models only instead of taking the default.
+func TestPresetVersionWithoutPolicyReadsBackEmpty(t *testing.T) {
+	store := &fakeStore{}
+	h := newHandler(store)
+	h.PresetDefaultTools = agents.PresetDefaultTools
+	rec := serve(h.CreateAgent, api.Plan("pro"), http.MethodPost, "/v1/agents",
+		`{"name":"t","harness":{"preset":"codex"},"prompt_template":"p","capability_policy":{}}`, nil)
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"capability_policy":{}`) {
+		t.Fatalf("status %d, body %s; want capability_policy {}", rec.Code, rec.Body)
+	}
+	image := serve(h.CreateAgent, api.Plan("pro"), http.MethodPost, "/v1/agents",
+		`{"name":"i","harness":{"image":"ghcr.io/acme/agent:1","run":["agent"]},"prompt_template":"p"}`, nil)
+	if strings.Contains(image.Body.String(), "capability_policy") {
+		t.Errorf("image version body %s names a policy; it gets no default to opt out of", image.Body)
 	}
 }
