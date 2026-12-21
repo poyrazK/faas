@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
-import { createEngineBatching, engineBatchingSupported, engineBatchingTarget, engineBatchingURL } from '../engine-batching.mjs'
+import { once } from 'node:events'
+import { createEngineBatching, engineBatchingSupported, engineBatchingTarget, engineBatchingURL, withoutChannelBinding } from '../engine-batching.mjs'
 import { runtimeConfig } from '../config.mjs'
 
 // Engine batching (ADR-20261220183129) against a scripted database: which
@@ -138,4 +139,35 @@ test('engine batching is on unless set to 0, and other values are refused', () =
   assert.equal(runtimeConfig({ ...env, DATA_API_ENGINE_BATCHING: '1' }).engineBatching, true)
   assert.equal(runtimeConfig({ ...env, DATA_API_ENGINE_BATCHING: '0' }).engineBatching, false)
   assert.throws(() => runtimeConfig({ ...env, DATA_API_ENGINE_BATCHING: 'on' }), /engine batching/)
+})
+
+// Neon, like any PostgreSQL server reached over TLS, offers SCRAM-SHA-256-PLUS.
+// The engine speaks to the proxy without TLS, and libpq refuses a server that
+// offers channel binding there, so the proxy never relays it.
+const sasl = (...names) => message('R', Buffer.concat([Buffer.from([0, 0, 0, 10]), ...names.map(text), Buffer.from([0])]))
+const mechanisms = raw => raw.toString('utf8', 9).split('\0').filter(Boolean)
+
+test('the engine is never offered channel binding it cannot use', async t => {
+  assert.deepEqual(mechanisms(withoutChannelBinding(sasl('SCRAM-SHA-256-PLUS', 'SCRAM-SHA-256'))), ['SCRAM-SHA-256'])
+  assert.deepEqual(withoutChannelBinding(sasl('SCRAM-SHA-256')), sasl('SCRAM-SHA-256'))
+  // A server offering only binding is left to refuse the engine as before.
+  assert.deepEqual(withoutChannelBinding(sasl('SCRAM-SHA-256-PLUS')), sasl('SCRAM-SHA-256-PLUS'))
+  const md5 = message('R', Buffer.from([0, 0, 0, 5, 1, 2, 3, 4]))
+  assert.deepEqual(withoutChannelBinding(md5), md5)
+
+  // Through the proxy: the database offers both, the engine sees one.
+  const server = net.createServer(socket => {
+    socket.on('error', () => {})
+    socket.once('data', () => socket.write(sasl('SCRAM-SHA-256-PLUS', 'SCRAM-SHA-256')))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const proxy = createEngineBatching({ connection: `postgres://u:p@127.0.0.1:${server.address().port}/d` })
+  t.after(async () => { await proxy.close(); server.close() })
+  const target = new URL(await proxy.listen())
+  const socket = net.connect(Number(target.port), target.hostname)
+  t.after(() => socket.destroy())
+  const startup = Buffer.concat([Buffer.alloc(4), Buffer.from([0, 3, 0, 0]), text('user'), text('u'), Buffer.from([0])]); startup.writeInt32BE(startup.length, 0)
+  socket.write(startup)
+  const [reply] = await once(socket, 'data')
+  assert.deepEqual(mechanisms(reply), ['SCRAM-SHA-256'])
 })

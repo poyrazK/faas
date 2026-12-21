@@ -196,16 +196,13 @@ touch them. The tables below map each earlier name.
 | `gregale ai content-policy` | `gregale ai content-policy set` |
 | `gregale ai customer-limits` | `gregale ai customer-limit get` |
 | `gregale ai customer-limits` | `gregale ai customer-limit set` |
-| `gregale ai dev` | `gregale ai credential` |
 | `gregale ai integrations` | `gregale ai integration delete` |
 | `gregale ai integrations` | `gregale ai integration list` |
 | `gregale ai quality-alerts` | `gregale ai quality-alert list` |
 | `gregale ai request-policy` | `gregale ai request-policy get` |
 | `gregale ai request-policy` | `gregale ai request-policy set` |
-| `gregale ai studies` | `gregale ai study` |
 | `gregale ai tag-limits` | `gregale ai tag-limit get` |
 | `gregale ai tag-limits` | `gregale ai tag-limit set` |
-| `gregale ai task-canaries` | `gregale ai canary` |
 | `gregale alerts rotate-secret` | `gregale alert secret rotate` |
 | `gregale approvals approve` | `gregale release approve` |
 | `gregale approvals off` | `gregale release approval disable` |
