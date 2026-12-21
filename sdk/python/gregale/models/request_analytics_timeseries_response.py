@@ -62,7 +62,7 @@ class RequestAnalyticsTimeseriesResponse:
     population."""
     group_by: RequestAnalyticsTimeseriesResponseGroupBy | Unset = UNSET
     status: str | Unset = UNSET
-    """The `status` filter of the request (a code or a class); absent when every status is counted."""
+    """The `status` filter the series was read with (a code or a class); absent when the series counts every status."""
     series: list[RequestAnalyticsTimeseriesSeries] | Unset = UNSET
     telemetry_complete: bool | Unset = UNSET
     """Same as on the analytics overview: true when every gateway delivered the series window, judged up to two

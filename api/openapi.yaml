@@ -168185,7 +168185,7 @@ components:
           description: Included for an ungrouped series filtered to an exact route and method.
           $ref: '#/components/schemas/RequestAnalyticsWindowTotals'
         group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id] }
-        status: { type: string, description: "The `status` filter of the request (a code or a class); absent when every status is counted." }
+        status: { type: string, description: "The `status` filter the series was read with (a code or a class); absent when the series counts every status." }
         series:
           type: array
           items: { $ref: '#/components/schemas/RequestAnalyticsTimeseriesSeries' }
