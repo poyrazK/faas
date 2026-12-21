@@ -42,6 +42,8 @@ type Inputs struct {
 	Activity        []state.Customer360Activity
 	SLOEpisodes     []state.Customer360SLOEpisode
 	AppNames        map[string]string
+	// HealthScore is set when the health capability is on.
+	HealthScore *api.Customer360HealthScore
 	Start, End, Now time.Time
 	Unavailable     []string
 }
@@ -77,6 +79,7 @@ func Build(in Inputs) api.Customer360Response {
 	if in.UserHash != "" && !slices.Contains(in.Unavailable, PartUsers) {
 		out.User = user(in)
 	}
+	out.HealthScore = in.HealthScore
 	out.Unavailable = slices.Compact(slices.Sorted(slices.Values(in.Unavailable)))
 	return out
 }

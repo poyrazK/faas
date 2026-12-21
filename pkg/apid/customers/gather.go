@@ -30,6 +30,8 @@ const (
 	// timeline; PartSLO: SLO burn episodes (slice 1c).
 	PartActivity = "activity"
 	PartSLO      = "slo"
+	// PartHealthScore: the health score (ADR-20261220191127).
+	PartHealthScore = "health_score"
 	// PartAI: AI gateway spend (ADR-20261212122309).
 	PartAI = "ai"
 	// PartFlagsTruncated: the account has more flag decisions than one
@@ -386,4 +388,38 @@ func (g *gather) names(apps []string) {
 			g.in.AppNames[id] = a.Slug
 		}
 	}
+}
+
+// healthScore reads the customer's stored health score and trend when the
+// capability is on (ADR-20261220191127 §4). A customer without a score yet
+// is unknown.
+func (g *gather) healthScore() {
+	store, ok := g.s.Host.Store().(state.PlatformTenantHealthStore)
+	if !ok || !g.s.Host.HealthEnabled(g.r, g.acct) {
+		return
+	}
+	out := &api.Customer360HealthScore{CustomerHealth: api.CustomerHealth{Score: api.CustomerHealthMax,
+		Band: api.CustomerHealthUnknown, Reasons: []api.CustomerHealthReason{}}, Trend: []api.CustomerHealthPoint{}}
+	h, err := store.PlatformTenantHealth(g.ctx, g.acct.ID, g.in.Tenant.ID)
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		g.in.HealthScore = out
+		return
+	case err != nil:
+		g.missing(PartHealthScore, err)
+		return
+	}
+	days, err := store.PlatformTenantHealthDays(g.ctx, g.acct.ID, g.in.Tenant.ID, g.in.Now.AddDate(0, 0, -api.CustomerHealthHistoryDays))
+	if err != nil {
+		g.missing(PartHealthScore, err)
+		return
+	}
+	out.CustomerHealth = h.Owner
+	out.Reasons = nonNil(out.Reasons)
+	computed := h.ComputedAt
+	out.ComputedAt = &computed
+	for _, d := range days {
+		out.Trend = append(out.Trend, api.CustomerHealthPoint{Day: d.Day.Format("2006-01-02"), Score: d.Score, Band: d.Band})
+	}
+	g.in.HealthScore = out
 }

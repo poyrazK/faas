@@ -40,6 +40,10 @@ func (h customersHost) FlagsEnabled(r *http.Request, acct state.Account) bool {
 	return h.s.platformFlagFor(platformflags.CustomerFlags, flagSubject(r, acct))
 }
 
+func (h customersHost) HealthEnabled(r *http.Request, acct state.Account) bool {
+	return h.s.capGate == nil || h.s.capGate.Enabled(customerHealthCapability, flagSubject(r, acct))
+}
+
 func (h customersHost) ConsumerResponse(c state.APIConsumer) api.APIConsumerResponse {
 	return consumerResponse(c)
 }

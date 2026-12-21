@@ -90,3 +90,25 @@ func CustomerHealthReasonCodes(h CustomerHealth) []string {
 	}
 	return out
 }
+
+// CustomerHealthSummary is a score and its band, without reasons.
+type CustomerHealthSummary struct {
+	Score int    `json:"score"`
+	Band  string `json:"band"`
+}
+
+// CustomerHealthPoint is the score of one UTC day (YYYY-MM-DD).
+type CustomerHealthPoint struct {
+	Day   string `json:"day"`
+	Score int    `json:"score"`
+	Band  string `json:"band"`
+}
+
+// Customer360HealthScore is the owner's view of a customer's health: every
+// reason, negative margin included, and the daily points of the last
+// CustomerHealthHistoryDays, oldest first. A customer the hourly pass has
+// not scored yet has band unknown, score CustomerHealthMax and no reasons.
+type Customer360HealthScore struct {
+	CustomerHealth
+	Trend []CustomerHealthPoint `json:"trend"`
+}
