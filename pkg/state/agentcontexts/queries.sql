@@ -69,17 +69,22 @@ WHERE package_id = @package_id AND version = @version
 ORDER BY path;
 
 -- name: PrunableVersions :many
--- Versions past the newest @keep that are neither live nor previous live,
--- nor a candidate of an active canary or an unfinished evaluation.
+-- Versions past the newest @keep that nothing still uses: not live or
+-- previous live, not either side of an active canary or an unfinished
+-- evaluation or suite, and not the version an app binding pins.
 SELECT v.version FROM agent_context_package_versions v
 JOIN agent_context_packages p ON p.id = v.package_id
 WHERE v.package_id = @package_id
   AND v.version IS DISTINCT FROM p.live_version
   AND v.version IS DISTINCT FROM p.previous_live_version
   AND NOT EXISTS (SELECT 1 FROM agent_context_canaries c
-                  WHERE c.package_id = @package_id AND c.state = 'active' AND c.version = v.version)
+                  WHERE c.package_id = @package_id AND c.state = 'active' AND v.version IN (c.version, c.base_version))
   AND NOT EXISTS (SELECT 1 FROM agent_context_evaluations e
-                  WHERE e.package_id = @package_id AND e.state IN ('pending', 'running') AND e.candidate_version = v.version)
+                  WHERE e.package_id = @package_id AND e.state IN ('pending', 'running') AND v.version IN (e.candidate_version, e.base_version))
+  AND NOT EXISTS (SELECT 1 FROM agent_context_suites su
+                  WHERE su.package_id = @package_id AND su.state IN ('pending', 'running') AND v.version IN (su.candidate_version, su.base_version))
+  AND NOT EXISTS (SELECT 1 FROM agent_context_bindings b
+                  WHERE b.account_id = p.account_id AND b.package = p.name AND b.version = v.version)
   AND v.version NOT IN (SELECT k.version FROM agent_context_package_versions k
                         WHERE k.package_id = @package_id ORDER BY k.version DESC LIMIT @keep)
 ORDER BY v.version;

@@ -450,6 +450,30 @@ func (c *canaryPinner) LiveCanary(context.Context, string, string) (agentcontext
 	return c.canary, c.canary.ID != "", nil
 }
 
+// brokenCandidate fails to render the canary's candidate version.
+type brokenCandidate struct{ canaryPinner }
+
+func (b *brokenCandidate) Pinned(ctx context.Context, account, name string, version int) (api.AgentContextResolution, []agentcontext.PinnedFile, error) {
+	if version == b.canary.Version {
+		return api.AgentContextResolution{}, nil, agentcontextstore.ErrPinnedTooLarge
+	}
+	return b.canaryPinner.Pinned(ctx, account, name, version)
+}
+
+// adr: 20261218233807 amendment 9 — a canary candidate that cannot be
+// rendered leaves its runs on live instead of failing their calls.
+func TestAIGatewayCanaryFallsBackToLive(t *testing.T) {
+	g := newContextGateway(t, nil)
+	pinner := &brokenCandidate{canaryPinner{fakePinner: fakePinner{files: []agentcontext.PinnedFile{{Package: "frontend", Version: 3, Path: "a.md", Text: []byte("x\n")}}},
+		canary: agentcontext.Canary{ID: "canary-1", Version: 4, Percent: 100}}}
+	g.handler.AgentContextPins = pinner
+	chat := `{"model":"gpt-4o","max_tokens":5,"messages":[{"role":"user","content":"Hello"}]}`
+	got := g.call("/v1/chat/completions", chat, map[string]string{api.AgentContextHeader: "frontend@live", api.AgentContextRunHeader: "run-1"})
+	if got.Code != http.StatusOK || got.Header().Get(api.AgentContextHeader) != "frontend@3;res=res-1" {
+		t.Fatalf("canary run with a broken candidate = %d %q %s", got.Code, got.Header().Get(api.AgentContextHeader), got.Body.String())
+	}
+}
+
 func TestAIGatewayCanaryAssignsRunsSticky(t *testing.T) {
 	g := newContextGateway(t, nil)
 	pinner := &canaryPinner{fakePinner: fakePinner{files: []agentcontext.PinnedFile{{Package: "frontend", Version: 3, Path: "a.md", Text: []byte("x\n")}}},

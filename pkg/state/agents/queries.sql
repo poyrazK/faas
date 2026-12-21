@@ -5428,3 +5428,12 @@ LIMIT sqlc.arg(batch)::int;
 INSERT INTO sandbox_running_billing_notices (account_id, live_date, mail_id)
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(live_date)::date, sqlc.arg(mail_id)::uuid)
 ON CONFLICT (account_id, live_date) DO NOTHING;
+
+-- name: OpenSandboxByLabel :one
+-- ADR-20261218233807 amendment 9: the open session a suite trial started,
+-- found by the label it was started with, so a worker that stopped before
+-- recording the session's ID adopts it instead of starting a second one.
+SELECT id::text FROM sandbox_sessions
+WHERE account_id = sqlc.arg(account_id)::text::uuid AND closed_at IS NULL AND labels ->> sqlc.arg(label_key)::text = sqlc.arg(label_value)::text
+ORDER BY created_at DESC
+LIMIT 1;

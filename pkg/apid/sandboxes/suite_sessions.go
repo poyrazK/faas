@@ -41,13 +41,43 @@ func problemErr(p *api.Problem) error {
 	return fmt.Errorf("%s: %s", p.Code, p.Detail)
 }
 
+// startProblemErr is problemErr for a session start: a limit answered with
+// 429 (concurrent sessions, the queue) clears when other sessions end, and a
+// 5xx is the platform's, so both leave the trial to try again.
+func startProblemErr(p *api.Problem) error {
+	if p.Status == http.StatusTooManyRequests || p.Status >= http.StatusInternalServerError {
+		return fmt.Errorf("%w: %s: %s", ErrSuiteSessionRetry, p.Code, p.Detail)
+	}
+	return problemErr(p)
+}
+
+// SuiteTrialLabel labels the session a suite trial starts with the trial's
+// run key, so a worker that stopped before recording its ID adopts it.
+const SuiteTrialLabel = "gregale-suite-trial"
+
+// suiteSessionFinder finds a trial's open session by its label;
+// *agentstore.Store implements it.
+type suiteSessionFinder interface {
+	OpenSandboxByLabel(ctx context.Context, accountID, key, value string) (string, bool, error)
+}
+
 // StartSuiteSession starts one ephemeral session from the account's
 // checkpoint ref, admitted as any start from a checkpoint, living at most
-// lifetimeSec or the plan's maximum.
-func (h *Handler) StartSuiteSession(ctx context.Context, accountID, ref string, lifetimeSec int) (string, error) {
+// lifetimeSec or the plan's maximum, and labelled with trialKey. An open
+// session already labelled with trialKey is returned instead.
+func (h *Handler) StartSuiteSession(ctx context.Context, accountID, ref string, lifetimeSec int, trialKey string) (string, error) {
 	store, ok := h.Store.(CheckpointStore)
 	if !ok || !h.SuiteWorkerReady() {
 		return "", errors.New("sandbox checkpoints are not available on this platform")
+	}
+	if finder, ok := h.Store.(suiteSessionFinder); ok && trialKey != "" {
+		id, found, err := finder.OpenSandboxByLabel(ctx, accountID, SuiteTrialLabel, trialKey)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", ErrSuiteSessionRetry, err)
+		}
+		if found {
+			return id, nil
+		}
 	}
 	acct, err := h.JobAccount(ctx, accountID)
 	if err != nil {
@@ -66,13 +96,14 @@ func (h *Handler) StartSuiteSession(ctx context.Context, accountID, ref string, 
 		return "", problemErr(api.ErrSandboxCheckpointNotReady(ref, k.State))
 	}
 	lifetimeSec = min(lifetimeSec, api.SandboxMaxLifetimeSec[acct.Plan.PlanIndex()])
-	a, prob := h.checkpointStartAdmission(acct, k, api.StartSandboxCheckpointRequest{Count: 1, Kind: api.SandboxKindEphemeral}, 0, lifetimeSec)
+	a, prob := h.checkpointStartAdmission(acct, k, api.StartSandboxCheckpointRequest{Count: 1, Kind: api.SandboxKindEphemeral,
+		Labels: map[string]string{SuiteTrialLabel: trialKey}}, 0, lifetimeSec)
 	if prob != nil {
-		return "", problemErr(prob)
+		return "", startProblemErr(prob)
 	}
 	sessions, err := store.StartSandboxCheckpoint(ctx, a)
 	if err != nil {
-		return "", problemErr(h.checkpointProblem(acct, "sandbox.checkpoint.start", ref, err))
+		return "", startProblemErr(h.checkpointProblem(acct, "sandbox.checkpoint.start", ref, err))
 	}
 	h.audit(ctx, "sandbox.created", sessions[0])
 	return sessions[0].ID, nil

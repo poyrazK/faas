@@ -87,7 +87,18 @@ func (s *Store) ClaimRun(ctx context.Context, owner, token string, ttl time.Dura
 			}
 			if n == 1 {
 				runID = c.ID
-				return nil
+				// Read the claim in the same transaction: a failed read rolls
+				// the lease back instead of leaving the run leased and
+				// undriven until the lease expires.
+				row, err := s.q.GetAgentRunClaim(ctx, tx, runID)
+				if err != nil {
+					return fmt.Errorf("read claimed run: %w", err)
+				}
+				if claim, err = claimFrom(row, token); err != nil {
+					return err
+				}
+				claim.Context, err = s.runContext(ctx, tx, runID)
+				return err
 			}
 		}
 		return nil
@@ -95,15 +106,7 @@ func (s *Store) ClaimRun(ctx context.Context, owner, token string, ttl time.Dura
 	if err != nil || runID == "" {
 		return Claim{}, false, err
 	}
-	row, err := s.q.GetAgentRunClaim(ctx, s.pool, runID)
-	if err != nil {
-		return Claim{}, false, fmt.Errorf("read claimed run: %w", err)
-	}
-	if claim, err = claimFrom(row, token); err != nil {
-		return Claim{}, false, err
-	}
-	claim.Context, err = s.runContext(ctx, runID)
-	return claim, err == nil, err
+	return claim, true, nil
 }
 
 // QueueStats reports every account's queued runs and how long the oldest

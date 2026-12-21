@@ -624,8 +624,8 @@ func (s *Store) linkContext(ctx context.Context, tx pgx.Tx, a Admission, runID s
 }
 
 // runContext reads the context a run names; nil when it names none.
-func (s *Store) runContext(ctx context.Context, runID string) (*RunContext, error) {
-	row, err := s.q.AgentRunContextName(ctx, s.pool, runID)
+func (s *Store) runContext(ctx context.Context, db sqlc.DBTX, runID string) (*RunContext, error) {
+	row, err := s.q.AgentRunContextName(ctx, db, runID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -770,7 +770,7 @@ func (s *Store) Run(ctx context.Context, accountID, id string) (Run, error) {
 		return Run{}, fmt.Errorf("read agent run: %w", err)
 	}
 	run := runFrom(row)
-	run.Context, err = s.runContext(ctx, id)
+	run.Context, err = s.runContext(ctx, s.pool, id)
 	return run, err
 }
 

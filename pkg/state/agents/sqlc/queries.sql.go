@@ -13254,6 +13254,29 @@ func (q *Queries) ObjectImportBatchForThread(ctx context.Context, db DBTX, arg O
 	return i, err
 }
 
+const openSandboxByLabel = `-- name: OpenSandboxByLabel :one
+SELECT id::text FROM sandbox_sessions
+WHERE account_id = $1::text::uuid AND closed_at IS NULL AND labels ->> $2::text = $3::text
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type OpenSandboxByLabelParams struct {
+	AccountID  string
+	LabelKey   string
+	LabelValue string
+}
+
+// ADR-20261218233807 amendment 9: the open session a suite trial started,
+// found by the label it was started with, so a worker that stopped before
+// recording the session's ID adopts it instead of starting a second one.
+func (q *Queries) OpenSandboxByLabel(ctx context.Context, db DBTX, arg OpenSandboxByLabelParams) (string, error) {
+	row := db.QueryRow(ctx, openSandboxByLabel, arg.AccountID, arg.LabelKey, arg.LabelValue)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const pauseExpiredPersistentSandboxSessions = `-- name: PauseExpiredPersistentSandboxSessions :execrows
 UPDATE sandbox_sessions sb SET state='paused', paused_at=now(), pause_requested_at=NULL, resume_requested_at=NULL,
   durability=NULL, node_id=NULL, instance_id=NULL, lease_token=NULL, lease_owner=NULL, lease_expires_at=NULL,

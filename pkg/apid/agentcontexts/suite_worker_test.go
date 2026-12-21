@@ -35,6 +35,7 @@ type fakeSessions struct {
 	files       map[string]map[string]string
 	commands    map[string]fakeCommand
 	polls       int
+	byTrial     map[string]string
 }
 
 type fakeCommand struct {
@@ -44,7 +45,7 @@ type fakeCommand struct {
 
 func newFakeSessions() *fakeSessions {
 	return &fakeSessions{checkExit: map[string]int{}, closed: map[string]bool{}, files: map[string]map[string]string{},
-		commands: map[string]fakeCommand{}}
+		commands: map[string]fakeCommand{}, byTrial: map[string]string{}}
 }
 
 func untar(t *testing.T, archive []byte) map[string]string {
@@ -73,17 +74,21 @@ func untar(t *testing.T, archive []byte) map[string]string {
 func (f *fakeSessions) sessions(t *testing.T) agentcontexts.SuiteSessions {
 	return agentcontexts.SuiteSessions{
 		Retry: errRetry,
-		Start: func(_ context.Context, _, checkpoint string, lifetime int) (string, error) {
+		Start: func(_ context.Context, _, checkpoint string, lifetime int, trialKey string) (string, error) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if f.startErr != nil {
 				return "", f.startErr
 			}
-			if checkpoint != "base" || lifetime <= 0 {
-				return "", fmt.Errorf("start %q %d", checkpoint, lifetime)
+			if checkpoint != "base" || lifetime <= 0 || trialKey == "" {
+				return "", fmt.Errorf("start %q %d %q", checkpoint, lifetime, trialKey)
+			}
+			if id, ok := f.byTrial[trialKey]; ok {
+				return id, nil // the session this trial started before
 			}
 			id := uuid.NewString()
 			f.started = append(f.started, id)
+			f.byTrial[trialKey] = id
 			return id, nil
 		},
 		State: func(context.Context, string, string) (bool, bool, error) { return true, false, nil },

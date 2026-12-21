@@ -3112,9 +3112,13 @@ WHERE v.package_id = $1
   AND v.version IS DISTINCT FROM p.live_version
   AND v.version IS DISTINCT FROM p.previous_live_version
   AND NOT EXISTS (SELECT 1 FROM agent_context_canaries c
-                  WHERE c.package_id = $1 AND c.state = 'active' AND c.version = v.version)
+                  WHERE c.package_id = $1 AND c.state = 'active' AND v.version IN (c.version, c.base_version))
   AND NOT EXISTS (SELECT 1 FROM agent_context_evaluations e
-                  WHERE e.package_id = $1 AND e.state IN ('pending', 'running') AND e.candidate_version = v.version)
+                  WHERE e.package_id = $1 AND e.state IN ('pending', 'running') AND v.version IN (e.candidate_version, e.base_version))
+  AND NOT EXISTS (SELECT 1 FROM agent_context_suites su
+                  WHERE su.package_id = $1 AND su.state IN ('pending', 'running') AND v.version IN (su.candidate_version, su.base_version))
+  AND NOT EXISTS (SELECT 1 FROM agent_context_bindings b
+                  WHERE b.account_id = p.account_id AND b.package = p.name AND b.version = v.version)
   AND v.version NOT IN (SELECT k.version FROM agent_context_package_versions k
                         WHERE k.package_id = $1 ORDER BY k.version DESC LIMIT $2)
 ORDER BY v.version
@@ -3125,8 +3129,9 @@ type PrunableVersionsParams struct {
 	Keep      int32
 }
 
-// Versions past the newest @keep that are neither live nor previous live,
-// nor a candidate of an active canary or an unfinished evaluation.
+// Versions past the newest @keep that nothing still uses: not live or
+// previous live, not either side of an active canary or an unfinished
+// evaluation or suite, and not the version an app binding pins.
 func (q *Queries) PrunableVersions(ctx context.Context, db DBTX, arg PrunableVersionsParams) ([]int32, error) {
 	rows, err := db.Query(ctx, prunableVersions, arg.PackageID, arg.Keep)
 	if err != nil {

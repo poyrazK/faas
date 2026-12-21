@@ -61,8 +61,10 @@ type SuiteCommand struct {
 // leaves the trial as it is for a later step; any other ends the trial as
 // an error.
 type SuiteSessions struct {
-	Retry   error
-	Start   func(ctx context.Context, accountID, checkpoint string, lifetimeSec int) (string, error)
+	Retry error
+	// Start starts a trial's session labelled with trialKey, or returns the
+	// open session already labelled with it.
+	Start   func(ctx context.Context, accountID, checkpoint string, lifetimeSec int, trialKey string) (string, error)
 	State   func(ctx context.Context, accountID, sandboxID string) (ready, ended bool, err error)
 	Hydrate func(ctx context.Context, accountID, sandboxID, contextDir string, archive []byte) error
 	Exec    func(ctx context.Context, accountID, sandboxID string, argv []string, env map[string]string, timeoutSec int) (string, error)
@@ -200,7 +202,9 @@ func (w *SuiteWorker) advance(ctx context.Context, t *store.SuiteTrialWork) (boo
 
 func (w *SuiteWorker) provision(ctx context.Context, t *store.SuiteTrialWork) error {
 	if t.SandboxID == "" {
-		id, err := w.Sessions.Start(ctx, t.AccountID, t.Checkpoint, 2*t.TimeoutSeconds+suiteSessionSlackSec)
+		// The run key labels the session: a worker that stopped before this
+		// trial recorded the ID gets the same session back.
+		id, err := w.Sessions.Start(ctx, t.AccountID, t.Checkpoint, 2*t.TimeoutSeconds+suiteSessionSlackSec, t.RunKey)
 		if err != nil {
 			return err
 		}

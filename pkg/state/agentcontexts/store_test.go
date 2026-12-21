@@ -217,18 +217,28 @@ func TestPruneKeepsLiveAndPrevious(t *testing.T) {
 	}
 	push(1, false) // live
 	push(2, true)  // live; 1 previous
+	// adr: 20261218233807 amendment 9 — an app binding pinned to version 3
+	// (the one pruning would take) keeps it.
+	const app, integration = "cccccccc-0000-0000-0000-000000000001", "cccccccc-0000-0000-0000-000000000002"
+	if _, err := pool.Exec(ctx, `INSERT INTO outbound_app_bindings (account_id, app_id, integration_id) VALUES ($1, $2, $3)`, acct, app, integration); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_context_bindings (app_id, integration_id, account_id, package, version) VALUES ($2, $3, $1, 'p', 3)`,
+		acct, app, integration); err != nil {
+		t.Fatal(err)
+	}
 	for i := 3; i <= api.AgentContextVersionsMax+3; i++ {
 		push(i, false)
 	}
 	var n, minV int
 	pool.QueryRow(ctx, `SELECT count(*), min(version) FROM agent_context_package_versions`).Scan(&n, &minV)
-	if n != api.AgentContextVersionsMax+2 || minV != 1 {
+	if n != api.AgentContextVersionsMax+3 || minV != 1 {
 		t.Fatalf("versions kept = %d (min %d)", n, minV)
 	}
 	var v3 int
 	pool.QueryRow(ctx, `SELECT count(*) FROM agent_context_package_versions WHERE version = 3`).Scan(&v3)
-	if v3 != 0 {
-		t.Fatal("version 3 should have been pruned")
+	if v3 != 1 {
+		t.Fatal("version 3, pinned by a binding, was pruned")
 	}
 	var blobs int
 	pool.QueryRow(ctx, `SELECT count(*) FROM agent_context_blobs`).Scan(&blobs)

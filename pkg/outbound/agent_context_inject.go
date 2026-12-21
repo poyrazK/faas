@@ -173,7 +173,14 @@ func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, int
 	}
 	rendered, err := h.renderContext(r.Context(), integration.AccountID, name, version)
 	if err == nil && rendered.canary != nil && agentcontext.CanaryArm(*rendered.canary, runKey) {
-		rendered, err = h.renderContext(r.Context(), integration.AccountID, name, rendered.canary.Version)
+		// A candidate that cannot be served leaves the run on live, which
+		// rendered fine, rather than failing a call live could answer.
+		if candidate, cErr := h.renderContext(r.Context(), integration.AccountID, name, rendered.canary.Version); cErr == nil {
+			rendered = candidate
+		} else if h.Log != nil {
+			h.Log.Warn("agent context canary candidate could not be rendered; serving live", "account_id", integration.AccountID,
+				"context", name, "candidate", rendered.canary.Version, "error", cErr)
+		}
 	}
 	if err != nil {
 		return refuse(0, "agent_context_resolve_failed", "", "", err)
