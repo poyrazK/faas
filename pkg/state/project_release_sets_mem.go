@@ -134,7 +134,6 @@ func (m *MemStore) publishProjectReleaseWithIDLocked(ctx context.Context, accoun
 	if count != len(byApp) {
 		return ProjectReleaseSet{}, ErrConflict
 	}
-	m.clearJoinedPendingMembersLocked(environment, byApp)
 	if _, checked := ctx.Value(checkedReleaseGraphKey{}).(string); checked {
 		if err := m.checkCheckedReleaseGraphLocked(ctx, byApp, environment); err != nil {
 			return ProjectReleaseSet{}, err
@@ -180,6 +179,8 @@ func (m *MemStore) publishProjectReleaseWithIDLocked(ctx context.Context, accoun
 	if err := m.checkProjectRollbackReleasesLocked(projectID, environment, previousID, members, false); err != nil {
 		return ProjectReleaseSet{}, err
 	}
+	// Checks done: the pending members this release includes join it.
+	m.clearJoinedPendingMembersLocked(environment, byApp)
 	if previousID != "" {
 		previous := m.projectReleaseSets[previousID]
 		previous.Active = false
@@ -410,7 +411,6 @@ func (m *MemStore) publishProjectReleaseSetPinsLocked(accountID, projectID, envi
 	if count != len(byApp) {
 		return ProjectReleaseSet{}, ErrConflict
 	}
-	m.clearJoinedPendingMembersLocked(environment, byApp)
 	if err := m.rejectUncheckedBindingReleaseGraphLocked(projectID, environment); err != nil {
 		if !allowGitOpsReplacement || len(bindingGrants) != 1 || bindingGrants[0] == nil || !maps.Equal(bindingGrants[0].members, byApp) {
 			return ProjectReleaseSet{}, err
@@ -440,7 +440,7 @@ func (m *MemStore) publishProjectReleaseSetPinsLocked(accountID, projectID, envi
 			return ProjectReleaseSet{}, err
 		}
 	}
-
+	m.clearJoinedPendingMembersLocked(environment, byApp)
 	if previousID != "" {
 		previous := m.projectReleaseSets[previousID]
 		previous.Active = false
