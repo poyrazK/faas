@@ -321,9 +321,7 @@ converge that:
   on its last block.
 
 Off: `faas_sandbox_desktop_run_steps: false`; runs go back to one action per
-block at the next converge. outboundd's batch prompt
-(`FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS`) stays off until a model A/B
-shows it helps.
+block at the next converge.
 
 ## 8. Brokered credentials
 

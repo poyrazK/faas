@@ -77,8 +77,7 @@ faas_sandbox_desktop_runs: true
 # screen-changing actions as one desktop_steps action and answers a turn that
 # ends with an action with the screen after it
 # (FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS). Renders on only while agentd's run
-# workers are on. outboundd's batch prompt (FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUN_STEPS)
-# stays off until a model A/B shows it helps.
+# workers are on. Model A/B (amendment 2): ~28% fewer actions, no success loss.
 faas_sandbox_desktop_run_steps: true
 
 # Hosted repair (GitHub repair proposals and promotion repair patches on paid
