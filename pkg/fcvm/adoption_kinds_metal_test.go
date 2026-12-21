@@ -854,7 +854,8 @@ type fileProxy struct {
 	path string
 }
 
-func (p *fileProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, _ *agentproxy.BrokerSpec) error {
+func (p *fileProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, _ *agentproxy.BrokerSpec,
+	_ netip.Addr) error {
 	return p.append(fmt.Sprintf("register %s %s %s %q", addr, accountID, sandboxID, upstream))
 }
 
