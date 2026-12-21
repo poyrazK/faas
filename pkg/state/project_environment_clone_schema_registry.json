@@ -20648,6 +20648,17 @@
     "kind": "operational"
   },
   {
+    "table": "project_pending_members",
+    "kind": "operational",
+    "columns": [
+      "account_id",
+      "added_at",
+      "app_id",
+      "project_id",
+      "source"
+    ]
+  },
+  {
     "table": "project_registry_credentials",
     "columns": [
       "account_id",
