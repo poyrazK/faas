@@ -900,6 +900,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// ADR-20261209093623 amendment 1: customers below zero margin are
 		// recorded for the negative_margin_customers alert.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerMarginCheck(ctx) })
+		// ADR-20261220191127: customers' health scores and their events.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runCustomerHealthCheck(ctx) })
 		// ADR-061 amendment 1: a deleted shared organization's slug is
 		// released 30 days after deletion.
 		if purge, ok := srv.store.(state.DeletedOrgPurgeStore); ok {

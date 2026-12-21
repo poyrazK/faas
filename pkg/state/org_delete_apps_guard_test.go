@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -13,7 +14,25 @@ import (
 // takes no new apps, so an app created while the organization is deleted
 // cannot be left in it (org review 2026-12-19).
 func TestPgOrgDeleteGuardsApps(t *testing.T) {
-	orgDeleteGuardsApps(t, state.NewPgStore(pgtest.OpenMigrated(t)))
+	orgDeleteGuardsApps(t, migratedOrgGuardStore(t))
+}
+
+// The guards resolve orgs and apps in the schema of the table that fired
+// them, so a schema migrated outside public (pgtest.Open's per-test schema)
+// takes apps too; they named public.orgs and refused every app insert there
+// with 42P01 (migration 20261221160149071).
+func TestPgOrgDeleteGuardsAppsOutsidePublic(t *testing.T) {
+	t.Setenv(pgtest.UseTemplateDatabase, "")
+	orgDeleteGuardsApps(t, migratedOrgGuardStore(t))
+}
+
+func migratedOrgGuardStore(t *testing.T) state.Store {
+	t.Helper()
+	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(t.Context(), pool); err != nil {
+		t.Fatalf("db.MigrateUp: %v", err)
+	}
+	return state.NewPgStore(pool)
 }
 
 // MemStore mirrors the triggers, so apid tests on it see the same refusals.

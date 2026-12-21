@@ -1362,6 +1362,20 @@
       ]
     },
     {
+      "id": "customer-health",
+      "name": "Customer health score",
+      "category": "account",
+      "description": "Score each customer 0-100 every hour from usage, errors, issues, limits, margin and billing, with the reasons, and publish band changes and drops as events.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/platform-tenants",
+      "acceptance_test": "pkg/apid/customers/health_score_test.go::TestScoreHealth",
+      "parent": "customer-360",
+      "routes": [
+        "/v1/platform-tenant-self/health"
+      ]
+    },
+    {
       "id": "customer-support",
       "name": "Customer support",
       "category": "account",

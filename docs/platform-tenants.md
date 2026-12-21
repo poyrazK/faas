@@ -373,6 +373,52 @@ account has more.
 A part that could not be read is named in `unavailable` instead of being
 shown as empty.
 
+### Spot customers in trouble with a health score
+
+Every hour Gregale scores each customer from 0 to 100 and puts it in a band:
+`healthy` (70 and up), `at_risk` (40 to 69) or `critical` (below 40). A
+customer with no requests in 14 days and no billing signal is `unknown`. The
+score is internal while it is being built (ADR-20261220191127).
+
+The score starts at 100 and loses points for each reason. The rules are the
+same for every account:
+
+| Reason | When | Points |
+|---|---|---|
+| `usage_down` | Requests in the last 7 days against the 7 before: down 25%, down 50%, or stopped | 15, 30, 40 |
+| `errors_worse` | An app where the customer's error rate is at least twice the app's | 20 |
+| `open_issues` | Open issues that reached the customer | 5 each, at most 15 |
+| `limits_hit` | An [AI limit](ai-gateway-customer-spend.md) refused the customer's calls in the last 7 days | 10 |
+| `negative_margin` | The customer cost you more than it paid, this month or last | 15 |
+| `invoice_overdue` | An exported statement is unpaid past its due date | 25 |
+| `trial_ending` | A trial ends within 3 days and no plan was assigned since it started | 10 |
+| `suspended` | The customer is suspended | score 0 |
+
+```sh
+gregale api tenant overview --external-ref customer-42   # score, reasons
+gregale api tenant ranking list --sort health            # lowest score first
+```
+
+The overview's `health_score` carries the score, band, reasons and one point
+per day for the last 30 days (`trend`). The ranking carries each customer's
+`health` and accepts `sort=health`; customers without a score come last.
+
+Two [events](events.md) on source `gregale.customers` let a workflow or
+subscription act on a change: `customer.health_band_changed` when the band
+moves, and `customer.health_dropped` when the score falls 20 points or more
+below its highest daily score of the last 7 days. Each fires at most once per
+customer per UTC day, and a customer's first score fires neither.
+
+A customer can read its own score with a tenant token that holds
+`platform_tenant:health:read`:
+
+```http
+GET /v1/platform-tenant-self/health
+```
+
+That score leaves out `negative_margin`, so the customer never learns your
+costs and its score can be higher than the one you see. It has no trend.
+
 ### Link an issue to the customers it hurt
 
 Link an issue to customers so that, when it is resolved, a workflow can

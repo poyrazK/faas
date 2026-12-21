@@ -12919,6 +12919,91 @@ Manage tokens that let dev, CI or notebooks call the AI gateway
 
 List, create or revoke tokens; a token acts as the app.
 
+### ai studies
+
+Compare two AI routes by what an app&#39;s tasks cost and how they end (internal opt-in)
+
+`gregale ai studies [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--status <STATUS>] [--quality <RESULT>] [--event <UUID>] <list|create|show|start|outcome> [<study-id>] [<task-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | the app whose tasks are measured |  |
+| `--task-type <NAME>` | the one kind of task measured, such as support-reply |  |
+| `--control <ROUTE>` | the AI route tasks use today |  |
+| `--candidate <ROUTE>` | the AI route to compare with it |  |
+| `--min-completion <N>` | lowest acceptable share of tasks completed, 1 to 100 percent |  |
+| `--min-quality <N>` | lowest acceptable share of completed tasks passing their quality check, 1 to 100 percent |  |
+| `--max-p95-ms <N>` | highest acceptable p95 time to complete a task, in milliseconds |  |
+| `--deadline-minutes <N>` | how long to wait for a task&#39;s outcome, 1 to 10080 |  |
+| `--status <STATUS>` | outcome: completed or failed | one of `completed` · `failed` |
+| `--quality <RESULT>` | outcome: passed or failed, for a completed task | one of `passed` · `failed` |
+| `--event <UUID>` | outcome: the event&#39;s UUID, so a retry is not a second report |  |
+
+A study changes no traffic: your app starts each task, sends the task&#39;s AI calls to the route it is assigned with the trace it is given, and reports the outcome.
+
+show prints both arms and a recommendation.
+
+### ai task-canaries
+
+Send a measured share of an app&#39;s tasks to a second AI route (internal opt-in)
+
+`gregale ai task-canaries [--app <SLUG>] [--task-type <NAME>] [--control <ROUTE>] [--candidate <ROUTE>] [--min-completion <N>] [--min-quality <N>] [--max-p95-ms <N>] [--deadline-minutes <N>] [--release <ID>] [--prompt <ID>] [--prompt-version <N>] [--enrollment-minutes <N>] [--success-rule <NAME>] [--comparison <ID>] [--max-pass-loss <POINTS>] [--agent-receipt <RECEIPT>] [--eligible-per-day <N>] [--expected-completion <N>] [--quality-failures <N>] [--control-cost <USD>] [--candidate-cost <USD>] [--revision <N>] <list|plan|launch|show|promote|stop> [<canary-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | the app whose tasks are measured |  |
+| `--task-type <NAME>` | the one kind of task measured, such as support-reply |  |
+| `--control <ROUTE>` | the AI route tasks use today |  |
+| `--candidate <ROUTE>` | the AI route to compare with it |  |
+| `--min-completion <N>` | lowest acceptable share of tasks completed, 1 to 100 percent |  |
+| `--min-quality <N>` | lowest acceptable share of completed tasks passing their quality check, 1 to 100 percent |  |
+| `--max-p95-ms <N>` | highest acceptable p95 time to complete a task, in milliseconds |  |
+| `--deadline-minutes <N>` | how long to wait for a task&#39;s outcome, 1 to 10080 |  |
+| `--release <ID>` | the app&#39;s live production deployment the canary is pinned to (also --deployment) |  |
+| `--prompt <ID>` | the managed prompt&#39;s ID; its live version must call the control route |  |
+| `--prompt-version <N>` | the prompt&#39;s live version |  |
+| `--enrollment-minutes <N>` | how long new tasks join the canary, 1 to 10080 |  |
+| `--success-rule <NAME>` | a name for the rule your app uses to call a task completed |  |
+| `--comparison <ID>` | launch: a passed model comparison of the two routes, as evidence |  |
+| `--max-pass-loss <POINTS>` | launch: most percentage points of quality passes the candidate may lose |  |
+| `--agent-receipt <RECEIPT>` | launch: the receipt of a passed agent rehearsal, where required |  |
+| `--eligible-per-day <N>` | plan: tasks of this type the app starts per day |  |
+| `--expected-completion <N>` | plan: share of tasks you expect to complete, 1 to 100 percent |  |
+| `--quality-failures <N>` | plan: completed candidate tasks you expect to fail their quality check |  |
+| `--control-cost <USD>` | plan: average AI cost of one control task in US dollars |  |
+| `--candidate-cost <USD>` | plan: average AI cost of one candidate task in US dollars |  |
+| `--revision <N>` | promote: the canary&#39;s revision in the review you are approving |  |
+
+plan forecasts the sample and spend and starts nothing. launch is your approval to send measured tasks to the candidate route.
+
+show prints the review; promote needs the --revision that review printed.
+
+### ai dev
+
+Issue expiring AI credentials for a laptop or CI, and pin CI fixture suites (internal opt-in)
+
+`gregale ai dev [--app <SLUG>] [--name <NAME>] [--integration <ID>] [--environment <ENV>] [--model <MODEL>] [--budget <USD>] [--hours <N>] [--approve-preview] [--token-out <PRIVATE_FILE>] [--suite <NAME>] [--version <N>] [--file <PATH>] [--digest <SHA256>] <status|issue|revoke|approve|check> [<credential-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | the app the credential acts as |  |
+| `--name <NAME>` | issue: credential name |  |
+| `--integration <ID>` | issue: the AI integration the credential may call |  |
+| `--environment <ENV>` | issue: development (default), production or preview | one of `development` · `production` · `preview` |
+| `--model <MODEL>` | issue: a model the credential may call (repeat, at most 8) |  |
+| `--budget <USD>` | issue: the most the credential may spend, in US dollars (at most 10) |  |
+| `--hours <N>` | issue: lifetime, 1 to 168 hours (default 1) |  |
+| `--approve-preview` | issue: approve live AI calls from this preview app |  |
+| `--token-out <PRIVATE_FILE>` | issue: write the credential to this new private file instead of printing it |  |
+| `--suite <NAME>` | approve, check: the fixture suite&#39;s name |  |
+| `--version <N>` | approve, check: the suite version |  |
+| `--file <PATH>` | approve, check: the fixture file to take the SHA-256 of |  |
+| `--digest <SHA256>` | approve, check: the SHA-256 of the fixture file, in hex |  |
+
+A credential is limited to one app, integration, environment, model list and budget, and is shown once.
+
+approve pins a reviewed fixture file by its SHA-256; check fails when the file is no longer that version.
+
 ### ai logs
 
 Page the opt-in AI request log, or show one call&#39;s bodies

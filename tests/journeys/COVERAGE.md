@@ -44,6 +44,16 @@ scenario tests turned off), `passing_run` (a warm real-VM run of the probe repor
 restored profiles, services, chaos, managed PostgreSQL and buckets, suites
 and the contained rehearsal features.
 
+The customer health score (ADR-20261220191127, internal behind
+`customer-health`) has `TestCustomerHealth` (full tier; skips while
+`customer-360` or `customer-health` is hidden): `customer_exists` (a stable
+`e2e-customer-health` tenant), `overview_carries_health_score` (score 0..100,
+band, reasons, trend), `ranking_sorts_by_health` (`api tenant ranking list
+--sort health`: lowest first, unscored last), `tenant_token`
+(`platform_tenant:health:read`), `customer_reads_own_score` (no margin, no
+trend) and `other_scope_is_refused`. The hourly pass and its events are not
+driven by the journey; unit and store tests cover them.
+
 Customer 360 (ADR-20261209093623, internal behind `customer-360`) has
 `TestCustomer360` (full tier; skips while `customer-360`, `issues` or
 `issue-ingest` is hidden): `customer_added` (a stable `e2e-customer-360`
@@ -89,34 +99,38 @@ Not covered: captures from an app, JSON assertions, failing verdicts, cost
 and flagged-rate canary rollback.
 
 The same ADR's three app-level surfaces each have a full-tier journey on an
-app of their own with AI integrations on the shared probe (API only: none has
-CLI commands yet). `TestAITaskStudies` (dark behind
+app of their own with AI integrations on the shared probe, driven with
+`gregale ai studies`, `ai dev` and `ai task-canaries` (the integrations,
+bindings and prompt cleanup stay on the API). `TestAITaskStudies` (dark behind
 `ai_gateway_task_outcomes`): `deploy_app`, `task_studies_enabled`,
 `create_routes` (two routes, each over one integration bound to the app, and
-an AI access token), `create_study`, `unbound_route_refused` (400 for a route
+an AI access token), `create_study`, `unbound_route_refused` (`validation_failed` for a route
 the app is not bound to), `start_tasks` (until each arm has one),
 `replayed_start_keeps_assignment`, `call_with_task_trace` (the task's call on
 its assigned route through the public host, naming the study's trace),
 `report_outcomes` (one completed, one failed; the same event twice is
-accepted), `second_outcome_refused` (409) and
+accepted), `second_outcome_refused` (a conflict) and
 `report_shows_outcomes_and_spend` (each arm's task, call and settled spend).
 `TestAIDevelopmentCredentials` (dark behind
 `ai_gateway_dev_credentials_and_ci`): `deploy_app`, `development_enabled`,
 `issue_credential` (one model, development, USD 0.05, one hour),
 `call_with_credential` (public host), `other_environment_refused` and
 `other_model_refused` (403 `outbound_ai_development_scope`),
-`overview_counts_the_call`, `suite_verifies_only_its_digest` (approve, verify,
-409 for another digest or a replacement, 403 for an unapproved version),
+`overview_counts_the_call`, `suite_verifies_only_its_digest` (`ai dev approve`
+and `check` on a fixture file; a conflict for an edited file or a
+replacement, `outbound_ai_development_restricted` for an unapproved version),
 `revoke_credential` and `revoked_credential_refused` (401).
 `TestAITaskCanaries` (dark behind `ai_gateway_task_canaries`, with
 `ai_gateway_agent_rehearsals` off): `deploy_app`, `task_canaries_enabled`,
 `create_routes_and_prompt` (a managed prompt on the control route),
-`launch_canary`, `second_canary_on_prompt_refused` (409), `app_enrolls_tasks`
+`launch_canary`, `second_canary_on_prompt_refused` (a conflict), `app_enrolls_tasks`
 (the app, through the helper at `GREGALE_OUTBOUND_URL`, until each measured
 arm has one), `app_calls_through_canary`, `app_reports_outcomes`,
-`review_shows_both_arms`, `promotion_without_evidence_refused` (409),
+`review_shows_both_arms`, `promotion_without_evidence_refused` (`promote
+--revision`, a conflict),
 `stop_canary` and `stopped_canary_serves_normal_traffic`. Not covered: the
-Free pilot's own OpenAI key, preview credentials, budget exhaustion, a canary
+Free pilot's own OpenAI key, preview credentials, `--token-out`, budget
+exhaustion, `ai task-canaries plan`, a canary
 launched from a comparison, CI evidence or an agent rehearsal, the planner,
 agent trials, a promotion, quality-cost and fallback reviews.
 
