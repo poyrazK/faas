@@ -73,6 +73,9 @@ Environment=FAAS_SANDBOX_CREDENTIALS={{ '1' if (faas_sandbox_credentials | defau
 # need steps too (group_vars/control_plane/sandbox_sessions.yml).
 Environment=FAAS_SANDBOX_JOB_STEPS={{ '1' if (faas_sandbox_job_steps | default(false) | bool) else '0' }}
 Environment=FAAS_SANDBOX_JOB_QUEUE={{ '1' if ((faas_sandbox_job_steps | default(false) | bool) and (faas_sandbox_job_queue | default(false) | bool)) else '0' }}
+# Pipelines go on with every schedd's switch (faas_sandbox_job_pipeline_workers)
+# and need steps.
+Environment=FAAS_SANDBOX_JOB_PIPELINES={{ '1' if ((faas_sandbox_job_steps | default(false) | bool) and (faas_sandbox_job_pipeline_workers | default(false) | bool)) else '0' }}
 {% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_code_interpreter | default(false) | bool) %}
 # ADR-20261027090013 step 14: preset code-interpreter boots this image

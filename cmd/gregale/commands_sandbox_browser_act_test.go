@@ -38,9 +38,18 @@ func (f *fakeBrowserActAPI) serve(t *testing.T) {
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, base+"/"):
 			seq, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, base+"/"))
 			code := 0
-			_ = json.NewEncoder(w).Encode(api.SandboxActionResult{SandboxID: "sbx-1", Seq: seq, Kind: f.reqs[seq-1].Kind, State: "done",
-				ExitCode: &code, Result: json.RawMessage(`{"url":"https://shop.example/cart","title":"Cart","wait_met":false,` +
-					`"elements":[{"ref":1,"role":"checkbox","name":"Gift wrap"},{"ref":2,"role":"button","name":"Pay"}],"more_elements":3}`)})
+			kind := f.reqs[seq-1].Kind
+			// As the guest answers: more_elements is a bool, and only a
+			// wait carries wait_met.
+			waitMet := ""
+			if kind == "wait" {
+				waitMet = `"wait_met":false,`
+			}
+			_ = json.NewEncoder(w).Encode(api.SandboxActionResult{SandboxID: "sbx-1", Seq: seq, Kind: kind, State: "done",
+				ExitCode: &code, Result: json.RawMessage(`{"url":"https://shop.example/cart","title":"Cart",` + waitMet +
+					`"elements":[{"ref":1,"role":"checkbox","name":"Gift wrap"},{"ref":2,"role":"button","name":"Pay"}],"more_elements":true,` +
+					`"dialogs":[{"type":"confirm","message":"Remove?","answer":"dismissed","by":"policy"}],` +
+					`"downloads":[{"state":"completed","bytes":2048,"path":"downloads/receipt.pdf"}]}`)})
 		default:
 			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
 		}
@@ -66,9 +75,14 @@ func TestSandboxBrowserActionRun(t *testing.T) {
 		{"type", "--selector", "input[name=q]", "--text", "", "--submit"},
 	}
 	for _, args := range runs {
-		if code := main.Run(append([]string{"sandbox-browser", "act", "sbx-1"}, args...)); code != 0 {
+		// A wait whose condition never held exits 1; the rest exit 0.
+		want := 0
+		if args[0] == "wait" {
+			want = 1
+		}
+		if code := main.Run(append([]string{"sandbox-browser", "act", "sbx-1"}, args...)); code != want {
 			restore()
-			t.Fatalf("%v = %d:\n%s", args, code, stdout)
+			t.Fatalf("%v = %d, want %d:\n%s", args, code, want, stdout)
 		}
 	}
 	restore()
@@ -95,7 +109,8 @@ func TestSandboxBrowserActionRun(t *testing.T) {
 		t.Errorf("type sent %+v", typed)
 	}
 	out := stdout.String()
-	for _, want := range []string{"https://shop.example/cart Cart", "[1] checkbox Gift wrap", "3 more elements", "without its condition"} {
+	for _, want := range []string{"https://shop.example/cart Cart", "[1] checkbox Gift wrap", "more elements; name one with --selector",
+		"without its condition", `Dialog: confirm "Remove?" dismissed by policy`, "Download: /workspace/downloads/receipt.pdf completed (2048 bytes)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("printed no %q:\n%s", want, out)
 		}
