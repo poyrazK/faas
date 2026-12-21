@@ -13809,6 +13809,48 @@ var (
 	// capability gateway (ADR-20261027090016 Limits), by plan.
 	AgentToolCallsPerRunMax = [4]int{0, 1_000, 5_000, 20_000}
 
+	// AgentRunToolCallIDMaxBytes bounds the gateway's ID of one tool call
+	// that apid admits for a run (ADR-20261027090016 amendment 4), as a
+	// stateless agent's tool call ID is bounded.
+	AgentRunToolCallIDMaxBytes = 512
+
+	// AgentRunToolSessionsMax is how many sandbox sessions one agent run
+	// may hold open through the capability gateway's tools
+	// (ADR-20261027090016 amendment 4), by plan. Each also counts against
+	// AgentRunConcurrentPerAccount, as any session does.
+	AgentRunToolSessionsMax = [4]int{0, 1, 2, 4}
+
+	// AgentRunToolExecTimeoutSec is the longest one gregale_sandbox exec
+	// of an agent run may take through the capability gateway
+	// (ADR-20261027090016 amendment 4), by plan, and its default. It is at
+	// least 15 s under SandboxTaskTimeoutSec, so the session can take the
+	// action and the gateway read its end. A longer command belongs in the
+	// run's own VM.
+	AgentRunToolExecTimeoutSec = [4]int{0, 45, 100, 100}
+
+	// AgentCapabilitySessionStartSec is how long a capability gateway call
+	// of a session-backed catalog tool may take beyond the plan's
+	// SandboxTaskTimeoutSec (ADR-20261027090016 amendment 4): apid's
+	// admission, the session's wait in the queue and its boot, none of
+	// which the task's own timer counts. It equals
+	// SandboxStartChargeGraceSec, the time a session has to start before
+	// it is charged in full.
+	AgentCapabilitySessionStartSec = SandboxStartChargeGraceSec
+
+	// AgentCapabilityResultMaxBytes caps one capability gateway result of
+	// a catalog tool (ADR-20261027090016 amendment 4); it equals
+	// SandboxTaskOutputMaxBytes, the most a task can return. The gateway
+	// reads the ended action every AgentCapabilityResultPollMillis.
+	AgentCapabilityResultMaxBytes   = 256 << 10
+	AgentCapabilityResultPollMillis = 500
+
+	// AgentCapabilityImageMaxBytes caps the picture a capability gateway
+	// result may carry beside its text (ADR-20261027090016 amendment 4):
+	// gregale_desktop's screenshot. It equals SandboxScreenshotMaxBytes,
+	// the largest screenshot an action keeps; a larger picture is left
+	// out and the result says so.
+	AgentCapabilityImageMaxBytes = SandboxScreenshotMaxBytes
+
 	// AgentCheckoutArchiveMaxBytes caps a checkout's compressed archive
 	// (ADR-20261027090010 §3), matching the plans' SourceTarballMaxMB.
 	AgentCheckoutArchiveMaxBytes = [4]int64{0, 100 << 20, 250 << 20, 250 << 20}

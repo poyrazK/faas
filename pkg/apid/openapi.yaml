@@ -32676,6 +32676,11 @@ paths:
           required: false
           schema: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id], default: route }
           description: "Bounded top-N grouping dimension. Defaults to route."
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' }
+          description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default) or status. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected."
       x-since: 2026-09
       responses:
         '400': { $ref: '#/components/responses/ValidationFailed' }
@@ -33221,6 +33226,11 @@ paths:
           required: false
           schema: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id] }
           description: "Return grouped series for the selected dimension. Omitted preserves the app-wide points shape; route/method filters require group_by=route or omission."
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' }
+          description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route or status, or omission. Counts come from the analytics rollups; a window they do not cover is rejected."
       x-since: 2026-09
       responses:
         '400': { $ref: '#/components/responses/ValidationFailed' }
@@ -168045,6 +168055,7 @@ components:
         p95_ms: { type: integer, minimum: 0 }
         p99_ms: { type: integer, minimum: 0 }
         group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id] }
+        status: { type: string, description: "The `status` filter of the request (a code or a class); absent when every status is counted." }
         groups:
           type: array
           items: { $ref: '#/components/schemas/RequestAnalyticsGroup' }
@@ -168447,6 +168458,7 @@ components:
           description: Included for an ungrouped series filtered to an exact route and method.
           $ref: '#/components/schemas/RequestAnalyticsWindowTotals'
         group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id] }
+        status: { type: string, description: "The `status` filter the series was read with (a code or a class); absent when the series counts every status." }
         series:
           type: array
           items: { $ref: '#/components/schemas/RequestAnalyticsTimeseriesSeries' }
