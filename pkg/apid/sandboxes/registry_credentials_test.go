@@ -10,10 +10,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 const registryTestProject = "66666666-6666-4666-8666-666666666666"
@@ -129,5 +133,43 @@ func TestCreateRegistryCredentialsRefusals(t *testing.T) {
 	f, _ := registryFixture(t)
 	if code, raw := f.create(t, reader, `{"preset":"codex","docker":true,"network":{"mode":"web"},`+ok+`}`); code != http.StatusCreated {
 		t.Fatalf("registry-credentials reader = %d %s", code, raw)
+	}
+}
+
+// adr: 20261207161113 §12 — a Docker job brokers its project's registry
+// credentials like a session; without docker the job is refused.
+func TestSandboxJobRegistryCredentials(t *testing.T) {
+	const snapshotID = "5d0f6b8e-3f43-4c43-9f5e-0b8f0c1d2e3f"
+	f, seals := registryFixture(t)
+	f.h.JobClient = api.NewClient("http://127.0.0.1:1", "")
+	unpacked := int64(1024)
+	f.store.snapshots = []agentstore.SandboxSnapshot{{
+		ID: snapshotID, AccountID: account, SandboxID: uuid.Nil.String(), State: agentstore.SandboxSnapshotReady,
+		StorageKey: agentstore.SandboxSnapshotKey(account, snapshotID), Bytes: 512, SHA256: strings.Repeat("b", 64),
+		UnpackedBytes: &unpacked, ExpiresAt: f.now.Add(time.Hour),
+	}}
+	f.h.Jobs = &sandboxJobFixtureStore{sessions: f.store}
+	post := func(key, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/v1/sandbox-jobs", strings.NewReader(body))
+		r.Header.Set("Idempotency-Key", key)
+		w := httptest.NewRecorder()
+		f.h.CreateJob(w, r, pro())
+		return w
+	}
+	const creds = `"registry_credentials":{"project":"shop","registries":["ghcr.io"]}`
+	w := post("reg-job", `{"snapshot_id":"`+snapshotID+`","command":["docker","pull","ghcr.io/octo/private"],"docker":true,`+creds+`}`)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("create = %d %s", w.Code, w.Body)
+	}
+	if !slices.Equal(*seals, []string{"ghcr.io"}) || len(f.store.admitted.CredentialsSealed) == 0 {
+		t.Fatalf("seals = %v, admitted set %q", *seals, f.store.admitted.CredentialsSet)
+	}
+	_, sealed := openTestBlob(t, f.store.admitted.CredentialsSealed)
+	if len(sealed.Credentials) != 1 || sealed.Credentials[0].DockerRegistry != "ghcr.io" || sealed.Credentials[0].Env != "" {
+		t.Fatalf("sealed = %+v", sealed.Credentials)
+	}
+	if w := post("reg-job-no-docker", `{"snapshot_id":"`+snapshotID+`","command":["true"],`+creds+`}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("without docker = %d %s", w.Code, w.Body)
 	}
 }
