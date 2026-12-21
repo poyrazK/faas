@@ -452,6 +452,8 @@ they can open as a beta without opening the rest of `agents`.
    count + 1 and the plans docs URL. A retried create whose idempotency key
    already has a run returns that run, even at the cap.
 
-The beta is dark until the operator turns on `FAAS_SANDBOX_DESKTOP_RUNS` and
-the `desktop-runs` flag per account; amendment 3's open checks still gate
-OpenAI integrations.
+The generated `desktop_runs` flag is on by default, as every beta's is, so an
+account has runs exactly when it has `agents` and apid's
+`FAAS_SANDBOX_DESKTOP_RUNS` is on: accounts that use runs today keep them. The
+flag withdraws runs from one account, or from all, without touching the rest
+of `agents`. Amendment 3's open checks on OpenAI integrations stay open.

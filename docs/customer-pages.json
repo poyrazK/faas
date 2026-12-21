@@ -125,6 +125,7 @@
     {"path": "scenario-tests-campaigns", "source": "docs/scenario-tests-campaigns.md"},
     {"path": "scenario-tests-campaign-gates", "source": "docs/scenario-tests-campaign-gates.md"},
     {"path": "sandbox-docker", "source": "docs/sandbox-docker.md"},
+    {"path": "desktop-runs", "source": "docs/desktop-runs.md"},
     {"path": "sandbox-beta", "source": "docs/sandbox-beta.md", "unpublished": "private guide for invited sandbox beta accounts; published, or folded into sandbox-migration, at launch"},
     {"path": "sandbox-checkpoints-volumes", "source": "docs/sandbox-checkpoints-volumes.md", "unpublished": "off until FAAS_SANDBOX_CHECKPOINTS and FAAS_SANDBOX_NAMED_VOLUMES (ADR-20261209094558); published when they turn on"},
     {"path": "service-bindings", "source": "docs/service-bindings.md"},
