@@ -42,7 +42,7 @@ func (h *Handler) debugJob(ctx context.Context, acct state.Account, id string) (
 		CreateSandboxJobRequest: api.CreateSandboxJobRequest{
 			SandboxCheckoutRequest: stored.SandboxCheckoutRequest,
 			SnapshotID:             stored.SnapshotID, Template: stored.Template, Network: stored.Network,
-			Docker: stored.Docker,
+			Docker: stored.Docker, RegistryCredentials: stored.RegistryCredentials,
 		},
 		TemplateID: stored.TemplateID, TemplateBuild: stored.TemplateBuild, SourceSnapshot: stored.SourceSnapshot,
 	}
