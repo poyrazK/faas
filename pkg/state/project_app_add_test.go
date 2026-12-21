@@ -129,4 +129,35 @@ func addAppToProject(t *testing.T, store state.Store) {
 	if _, err := add(foreign); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("move another owner's app = %v, want ErrNotFound", err)
 	}
+
+	// Slice 3: a batch moves every app or none, and a dry run moves nothing.
+	good, refused := standalone("add-app-batch-good", "production"), standalone("add-app-batch-scoped", "production", "staging")
+	batch := func(projectID string, apps ...state.App) []state.ProjectAppAddition {
+		adds := make([]state.ProjectAppAddition, 0, len(apps))
+		for _, app := range apps {
+			adds = append(adds, state.ProjectAppAddition{AccountID: acct.ID, OrgID: org.ID, ProjectID: projectID, AppID: app.ID})
+		}
+		return adds
+	}
+	standaloneStill := func(app state.App) {
+		t.Helper()
+		if got, err := store.AppByID(ctx, app.ID); err != nil || got.ProjectID != "" {
+			t.Fatalf("%s project = %q %v, want still standalone", app.Slug, got.ProjectID, err)
+		}
+	}
+	var additionErr *state.ProjectAppAdditionError
+	if _, err := adder.AddAppsToProject(ctx, batch(project.ID, good, refused), false); !errors.As(err, &additionErr) || additionErr.AppID != refused.ID || !errors.As(err, &scopedErr) {
+		t.Fatalf("batch with a scoped app = %v, want ProjectAppAdditionError for %s", err, refused.ID)
+	}
+	standaloneStill(good)
+	if _, err := adder.AddAppsToProject(ctx, batch(project.ID, good), true); err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	standaloneStill(good)
+	if _, err := adder.AddAppsToProject(ctx, batch("", refused), true); !errors.As(err, &scopedErr) {
+		t.Fatalf("dry run without a project = %v, want ProjectAppScopedError", err)
+	}
+	if moved, err := adder.AddAppsToProject(ctx, batch(project.ID, good), false); err != nil || len(moved) != 1 || moved[0].ProjectID != project.ID {
+		t.Fatalf("batch move = %+v %v", moved, err)
+	}
 }

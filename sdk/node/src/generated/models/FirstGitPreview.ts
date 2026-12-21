@@ -28,6 +28,10 @@ export type FirstGitPreview = {
   preview_app_limit?: number;
   framework: string;
   start_command: string;
+  /**
+   * The start command was confirmed in the plan request rather than read from the repository.
+   */
+  start_command_pinned?: boolean;
   check_path: string;
   app: string;
   preview_app: string;
