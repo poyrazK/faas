@@ -21348,6 +21348,7 @@
       "browser",
       "browser_capture_bodies",
       "browser_dialogs",
+      "browser_payment_frames",
       "browser_profile_id",
       "browser_profile_mode",
       "browser_request_rules",
