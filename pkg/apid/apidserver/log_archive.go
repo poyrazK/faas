@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/apid/logerasure"
 	"github.com/onebox-faas/faas/pkg/logarchive"
@@ -57,6 +58,37 @@ func reportLogArchiveEnabled(srv *server, enabled bool) {
 		return
 	}
 	logarchive.ReportEnabled(srv.ops.Registry(), "apid", enabled)
+}
+
+// logArchiveBucketLister is the one S3 call the boot check makes.
+type logArchiveBucketLister interface {
+	ListObjectKeys(ctx context.Context, prefix, marker string, maxKeys int) ([]string, string, error)
+}
+
+// logArchiveBucketCheckTimeout bounds the boot check's one listing.
+const logArchiveBucketCheckTimeout = 10 * time.Second
+
+// logArchiveBucketReachable lists one archived key at boot. A permanent
+// refusal (NoSuchBucket, AccessDenied) means the envelope names a bucket this
+// apid cannot use: every read then looks like "nothing archived" (runtime
+// issue log lines settle as none) and account erasure cannot reach archived
+// logs. The archive is then reported off, so FaasLogArchiveNodeDisabled fires.
+// A transient error proves nothing and leaves it reported on.
+func logArchiveBucketReachable(ctx context.Context, objects logArchiveBucketLister, bucket string, log *slog.Logger) bool {
+	ctx, cancel := context.WithTimeout(ctx, logArchiveBucketCheckTimeout)
+	defer cancel()
+	_, _, err := objects.ListObjectKeys(ctx, "faas-logs/", "", 1)
+	switch {
+	case err == nil:
+		return true
+	case logarchive.IsPermanent(err):
+		log.Error("logarchive.bucket_unreachable", "bucket", bucket, "err", err,
+			"reason", "the archive credential envelope names a bucket this apid cannot list; archived log reads and erasure fail until it is fixed")
+		return false
+	default:
+		log.Warn("logarchive.bucket_check_failed", "bucket", bucket, "err", err)
+		return true
+	}
 }
 
 // logArchiveErasure is the grace sweep's archived-log step: it deletes the

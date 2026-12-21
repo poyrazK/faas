@@ -1701,6 +1701,7 @@ export class AppsService {
     until,
     groupBy = 'route',
     status,
+    compare,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -1722,6 +1723,10 @@ export class AppsService {
      * Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default) or status. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected.
      */
     status?: string,
+    /**
+     * `previous` adds the window of the same length just before this one: its totals in `previous` and each group's counts in `groups[].previous`. Read from the analytics rollups with the same `group_by` and `status`. When that window starts before the plan's retention or the rollups do not cover it, `previous` is absent and `omitted` names `previous_period`.
+     */
+    compare?: 'previous',
   }): CancelablePromise<RequestAnalyticsResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -1734,6 +1739,7 @@ export class AppsService {
         'until': until,
         'group_by': groupBy,
         'status': status,
+        'compare': compare,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

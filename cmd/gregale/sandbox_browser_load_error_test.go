@@ -40,3 +40,18 @@ func TestPageLoadProblem(t *testing.T) {
 		})
 	}
 }
+
+func TestHumanControlProblem(t *testing.T) {
+	held, other := 75, 1
+	msg := "a person is controlling this browser in its live view; take a snapshot after they hand back\n"
+	got := main.HumanControlProblem("A person holds the browser", msg, &held)
+	if got == nil || got.Problem.Status != http.StatusConflict || got.Problem.Code != "browser_human_control" ||
+		got.Problem.Retryable == nil || !*got.Problem.Retryable || got.Problem.Detail != msg[:len(msg)-1] {
+		t.Fatalf("exit 75 = %+v, want a retryable 409 browser_human_control", got)
+	}
+	for _, code := range []*int{nil, &other} {
+		if p := main.HumanControlProblem("x", msg, code); p != nil {
+			t.Errorf("exit %v = %+v, want nil", code, p.Problem)
+		}
+	}
+}

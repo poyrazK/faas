@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"sort"
+	"strings"
 )
 
 // BuildRegistryAuthKey is the secrets.env entry that carries a builder VM's
