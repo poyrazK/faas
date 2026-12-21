@@ -226,6 +226,7 @@ var runtimeConfigCatalog = []runtimeConfigDefinition{
 	{Key: runtimeConfigUnclaimedPerAddress, Label: "Anonymous deploys per address a day", Description: "Anonymous-deploy accounts one IP address may create in 24 hours, counted across apids apart from sign-ups; 0 refuses every new anonymous deploy.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("3"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateIntSetting(0, api.UnclaimedAccountsPerDayBound, func(v int) bool { return v >= 0 && v <= api.UnclaimedAccountsPerDayBound })},
 	{Key: runtimeConfigUnclaimedPerNetwork, Label: "Anonymous deploys per network a day", Description: "Anonymous-deploy accounts one /24 (IPv6 /48) may create in 24 hours, counted across apids apart from sign-ups; 0 refuses every new anonymous deploy.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("10"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateIntSetting(0, api.UnclaimedAccountsPerDayBound, func(v int) bool { return v >= 0 && v <= api.UnclaimedAccountsPerDayBound })},
 	{Key: runtimeConfigAppNameBlocklist, Label: "App name blocklist", Description: "App names no account may newly take under the apps domain (brand and phishing names), separated by commas, spaces or newlines. An entry is an exact name (paypal) or a pattern where * matches any characters (*-login, *paypal*). A deploy asking for a blocked name gets a suffixed name instead (the CLI treats it like a taken name); rename, the dashboard and new project workloads refuse it. Existing apps keep their names: gregalectl accounts app-name-report lists the ones a list would match. Empty blocks nothing.", Category: "Security", Kind: "string", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateAppNameBlocklist},
+	{Key: runtimeConfigSecretSyncInterval, Label: "Secret sync interval", Description: "Seconds between runs of each ongoing secret sync from Doppler (ADR-20261218082208). Raise it to slow every sync during a provider incident; values are clamped to 300-3600.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("300"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateSecretSyncInterval},
 	{Key: runtimeConfigDomainDoctorTTL, Label: "Domain doctor TTL", Description: "Maximum age in seconds before a domain doctor result is stale.", Category: "Operational policies", Kind: "integer", Default: json.RawMessage("300"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigDataPlacement, Label: "Data placement", Description: "Enable customer data-upstream placement and affinity behavior.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigAppErrors, Label: "Automatic app errors", Description: "Accept and aggregate gateway error reports; enabling the socket is a graceful daemon change.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("true"), ApplyMode: state.RuntimeConfigApplyGraceful, ControllerEnabled: false, Mutable: true},
@@ -1074,6 +1075,19 @@ func validateObjectStorageOverCeiling(value json.RawMessage) error {
 	}
 	if !api.ValidObjectStorageOverCeilingMode(mode) {
 		return fmt.Errorf("%q is not off, shadow, notify or on", mode)
+	}
+	return nil
+}
+
+// validateSecretSyncInterval keeps the secret sync interval between the
+// floor and the ceiling (ADR-20261218082208 §8).
+func validateSecretSyncInterval(value json.RawMessage) error {
+	var seconds int
+	if err := json.Unmarshal(value, &seconds); err != nil {
+		return errors.New("secret_sync_interval_seconds must be an integer")
+	}
+	if seconds < api.SecretSyncIntervalMinSeconds || seconds > api.SecretSyncIntervalMaxSeconds {
+		return fmt.Errorf("secret_sync_interval_seconds must be between %d and %d", api.SecretSyncIntervalMinSeconds, api.SecretSyncIntervalMaxSeconds)
 	}
 	return nil
 }

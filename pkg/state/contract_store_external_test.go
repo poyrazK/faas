@@ -32,6 +32,7 @@ type contractTestStore interface {
 	state.DeploymentLayerUploadStore
 	state.BuildAffinityClaimStore
 	state.SecretGroupStore
+	state.SecretSyncStore
 	state.SecretGroupLinkStore
 	state.WAFEmergencyExclusionStore
 	state.SecretGroupVersionStore

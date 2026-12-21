@@ -129,7 +129,7 @@ func (j *sandboxJobsJourney) runJob(t *testing.T, path string, detach bool) sand
 // or the job option under test.
 func (j *sandboxJobsJourney) skipUnoffered(t *testing.T, res cliResult) {
 	t.Helper()
-	switch code := res.problemCode(); {
+	switch code := jobProblemCode(res); {
 	case code == "sandbox_unsupported":
 		t.Skipf("this sandbox job option is not offered here: %s", res.problem())
 	case code == "capacity" && strings.Contains(res.problem(), "jobs"):
@@ -287,16 +287,16 @@ func (j *sandboxJobsJourney) secretReference(t *testing.T) {
 	// Binding a secret needs secrets:read as well as the job route's scope.
 	limited := j.tg.scopedKey(t, "sbxjob-nosecret", "sandboxes:write", "sandboxes:read")
 	if res := j.tg.runAs(t, limited, sandboxJobWait, "sandbox", "job", "run", "--json", "--file", path); res.exit == 0 ||
-		res.problemCode() != "insufficient_scope" {
-		t.Errorf("job with a secret under a key without secrets:read: exit %d, code %q, want insufficient_scope", res.exit, res.problemCode())
+		jobProblemCode(res) != "insufficient_scope" {
+		t.Errorf("job with a secret under a key without secrets:read: exit %d, code %q, want insufficient_scope: %s", res.exit, jobProblemCode(res), tail(string(res.stderr), 500))
 	}
 
 	if res := revoke(); res.exit != 0 {
 		t.Fatalf("sandbox job secret revoke %s exited %d: %s", ref, res.exit, res.problem())
 	}
 	if res := j.tg.run(t, sandboxJobWait, "sandbox", "job", "run", "--json", "--file", path); res.exit == 0 ||
-		res.problemCode() != "sandbox_job_secret_unavailable" {
-		t.Errorf("job after revoking its secret: exit %d, code %q, want sandbox_job_secret_unavailable", res.exit, res.problemCode())
+		jobProblemCode(res) != "sandbox_job_secret_unavailable" {
+		t.Errorf("job after revoking its secret: exit %d, code %q, want sandbox_job_secret_unavailable: %s", res.exit, jobProblemCode(res), tail(string(res.stderr), 500))
 	}
 }
 
@@ -333,6 +333,23 @@ func (j *sandboxJobsJourney) secretEnvironment(t *testing.T) string {
 	}
 	t.Skip("the account has no unprotected non-production project environment to hold a sandbox job secret")
 	return ""
+}
+
+// jobProblemCode is the problem code of a refused sandbox job command. A job
+// run prints the source snapshot and recovery key to stderr before the
+// problem, so the problem is stderr's last line, not all of it.
+func jobProblemCode(res cliResult) string {
+	if code := res.problemCode(); code != "" {
+		return code
+	}
+	lines := strings.Split(strings.TrimSpace(string(res.stderr)), "\n")
+	var p struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal([]byte(lines[len(lines)-1]), &p) != nil {
+		return ""
+	}
+	return p.Code
 }
 
 func (v sandboxJobView) Done() bool {

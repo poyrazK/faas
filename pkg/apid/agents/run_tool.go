@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -40,7 +41,7 @@ type RunCallbackStore interface {
 }
 
 const (
-	toolRun = "gregale_run"
+	toolRun = agenttools.NameRun
 	// runCallbackBatch and runCallbackInterval pace delivery: a finished run
 	// reaches its thread within about one interval.
 	runCallbackBatch    = 64
@@ -84,28 +85,6 @@ type runToolResult struct {
 	Outcome       *api.AgentRunOutcome `json:"outcome,omitempty"`
 	Result        json.RawMessage      `json:"result,omitempty"`
 	ResultOmitted bool                 `json:"result_omitted,omitempty"`
-}
-
-func runTool() rapTool {
-	return rapTool{
-		Name: toolRun,
-		Description: "Start an agent run, a harness in its own microVM, and wake this thread when it ends. " +
-			"The result arrives as this tool's result: the run's state, outcome and, if it succeeded, its result. " +
-			"The invocation needs the app's credential.",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"agent":   map[string]any{"type": "string", "description": "The agent to run, by name"},
-				"version": map[string]any{"type": "integer", "minimum": 1, "description": "The agent version; the latest when omitted"},
-				"prompt":  map[string]any{"type": "string", "description": "The run's prompt"},
-				"inputs":  map[string]any{"type": "object", "description": "The run's inputs"},
-				"tenant":  map[string]any{"type": "string", "description": "A platform tenant ID, for a run on a tenant's behalf"},
-			},
-			"required":             []string{"agent"},
-			"additionalProperties": false,
-		},
-		DisplayScript: `"Running agent " + args.agent`,
-	}
 }
 
 // startRun admits the call's run. Refusals the agent can act on, such as an
