@@ -146,6 +146,7 @@ func (m *management) unavailableCapabilities(ctx context.Context) (map[string]bo
 var capabilityParent = map[string]string{
 	"sandbox-checkpoints":   sandboxCapability,
 	"sandbox-named-volumes": sandboxCapability,
+	desktopRunsCapability:   sandboxCapability,
 }
 
 // publishCatalog registers the queued tools and, above the cap, lists only

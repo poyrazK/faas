@@ -24,10 +24,14 @@ const (
 
 var desktopRunTools = []string{desktopRunStartTool, desktopRunGetTool, desktopRunCancelTool}
 
+// desktopRunsCapability gates the run tools (amendment 4): a child of
+// agents, which apid also hides while FAAS_SANDBOX_DESKTOP_RUNS is off.
+const desktopRunsCapability = "desktop-runs"
+
 func init() {
 	for _, name := range desktopRunTools {
 		toolsetOf[name] = ToolsetSandbox
-		toolCapability[name] = sandboxCapability
+		toolCapability[name] = desktopRunsCapability
 	}
 	sandboxForegroundTools[desktopRunGetTool] = true
 	sandboxToolTimeouts[desktopRunGetTool] = desktopRunWait + 15*time.Second

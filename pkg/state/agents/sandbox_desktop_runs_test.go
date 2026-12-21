@@ -23,19 +23,30 @@ func TestSandboxDesktopRunLifecycle(t *testing.T) {
 	req := api.SandboxDesktopRunRequest{Goal: "export the leads", IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11",
 		Model: "claude-sonnet-5-5", MaxSteps: 5}
 	typed := []agents.SandboxDesktopRunTypedCredential{{Name: "crm", Hosts: []string{"crm.example.com"}}}
-	id, existing, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k1", req, typed, 20)
+	id, existing, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k1", req, typed, 20, 20)
 	if err != nil || existing || id == "" {
 		t.Fatalf("create = %q, %v, %v", id, existing, err)
 	}
-	if again, existing, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k1", req, typed, 20); err != nil || !existing || again != id {
+	if again, existing, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k1", req, typed, 20, 20); err != nil || !existing || again != id {
 		t.Fatalf("a retried create = %q, %v, %v", again, existing, err)
 	}
 	var active *agents.SandboxDesktopRunActiveError
-	if _, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k2", req, nil, 20); !errors.As(err, &active) || active.RunID != id {
+	if _, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k2", req, nil, 20, 20); !errors.As(err, &active) || active.RunID != id {
 		t.Fatalf("a second active run = %v", err)
 	}
-	if _, _, err := s.CreateSandboxDesktopRun(ctx, other, sb.ID, "k3", req, nil, 20); !errors.Is(err, agents.ErrNotFound) {
+	if _, _, err := s.CreateSandboxDesktopRun(ctx, other, sb.ID, "k3", req, nil, 20, 20); !errors.Is(err, agents.ErrNotFound) {
 		t.Fatalf("another account's session = %v", err)
+	}
+	// Amendment 4: the account's active runs are capped across its sessions;
+	// a retried create still answers with its run.
+	sb2 := admitSandbox(t, s, agents.SandboxAdmission{Preset: api.SandboxPresetDesktop, RAMMB: 2048, NetworkMode: "web",
+		DesktopResolution: "1280x800"})
+	var busy *agents.SandboxDesktopRunsBusyError
+	if _, _, err := s.CreateSandboxDesktopRun(ctx, account, sb2.ID, "k6", req, nil, 20, 1); !errors.As(err, &busy) || busy.Active != 1 {
+		t.Fatalf("a run past the account's active cap = %v", err)
+	}
+	if again, existing, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k1", req, typed, 20, 1); err != nil || !existing || again != id {
+		t.Fatalf("a retried create at the cap = %q, %v, %v", again, existing, err)
 	}
 
 	c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute)
@@ -117,7 +128,7 @@ func TestSandboxDesktopRunLifecycle(t *testing.T) {
 	}
 
 	// A second run, cancelled while queued; a full session takes no more.
-	next, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k4", req, nil, 20)
+	next, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k4", req, nil, 20, 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +138,7 @@ func TestSandboxDesktopRunLifecycle(t *testing.T) {
 	if run, _ = s.GetSandboxDesktopRun(ctx, account, sb.ID, next); run.State != api.SandboxDesktopRunCancelled {
 		t.Fatalf("cancelled = %+v", run)
 	}
-	if _, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k5", req, nil, 2); !errors.Is(err, agents.ErrSandboxDesktopRunsFull) {
+	if _, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k5", req, nil, 2, 20); !errors.Is(err, agents.ErrSandboxDesktopRunsFull) {
 		t.Fatalf("a full session = %v", err)
 	}
 	if list, err := s.ListSandboxDesktopRuns(ctx, account, sb.ID, 20); err != nil || len(list) != 2 || list[0].ID != next {

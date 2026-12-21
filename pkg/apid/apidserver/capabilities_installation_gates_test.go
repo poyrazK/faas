@@ -203,3 +203,19 @@ func TestSandboxCheckpointsAndVolumesFollowTheirSwitches(t *testing.T) {
 		}
 	}
 }
+
+// Desktop runs (ADR-20261215080439 amendment 4) are hidden while apid's
+// FAAS_SANDBOX_DESKTOP_RUNS switch is off, so the CLI drops `sandbox-desktop
+// run` and the MCP server its run tools.
+func TestDesktopRunsFollowItsSwitch(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		var response api.CapabilitiesResponse
+		recorder := apidserver.CapabilitiesWithDesktopRuns(on)
+		if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+			t.Fatalf("status %d: %v", recorder.Code, err)
+		}
+		if got := slices.Contains(response.HiddenCapabilities, "desktop-runs"); got == on {
+			t.Errorf("switch on = %t: desktop-runs hidden = %t", on, got)
+		}
+	}
+}

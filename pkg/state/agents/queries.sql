@@ -5170,6 +5170,13 @@ SELECT id::text AS id FROM sandbox_desktop_runs
  WHERE session_id = sqlc.arg(session_id)::text::uuid
  AND state IN ('queued', 'thinking', 'acting', 'waiting_for_person');
 
+-- name: CountActiveAccountSandboxDesktopRuns :one
+-- The account's active runs across its sessions (amendment 4), counted
+-- under LockAccountAgents.
+SELECT count(*)::integer FROM sandbox_desktop_runs
+ WHERE account_id = sqlc.arg(account_id)::text::uuid
+ AND state IN ('queued', 'thinking', 'acting', 'waiting_for_person');
+
 -- name: SandboxDesktopRunCount :one
 SELECT count(*)::integer FROM sandbox_desktop_runs WHERE session_id = sqlc.arg(session_id)::text::uuid;
 

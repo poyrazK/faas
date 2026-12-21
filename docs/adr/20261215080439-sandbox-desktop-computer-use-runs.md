@@ -424,3 +424,34 @@ metal check covers agentd and the request built from real results. The model
 eval (desktop_tasks.json against amendment 2's Anthropic numbers, on the test
 host) and a production run on the owner account follow once a key exists.
 Runs stay behind the owner-only `agents` capability flag, so no new switch.
+
+## Amendment 4 (2026-12-21): a beta capability, with active runs capped per account
+
+Runs leave the owner-only `agents` flag for a capability of their own, so
+they can open as a beta without opening the rest of `agents`.
+
+1. **Capability.** `desktop-runs` in `pkg/productcap/catalog.json`: a child
+   of `agents` (released only while `agents` is), maturity beta, Pro and
+   Scale (the plans with desktops, `SandboxDesktopEnabled`). It owns
+   `/v1/sandboxes/{id}/runs` and below, the CLI's `sandbox-desktop run` and
+   `sandbox-desktop runs`, and the MCP tools
+   `gregale_start_sandbox_desktop_run`, `gregale_get_sandbox_desktop_run` and
+   `gregale_cancel_sandbox_desktop_run`. While apid's
+   `FAAS_SANDBOX_DESKTOP_RUNS` switch is off, `GET /v1/capabilities` lists it
+   in `hidden_capabilities`, as it does `sandbox-checkpoints`, so the CLI and
+   the MCP server drop the commands and tools the routes would refuse with
+   `sandbox_desktop_run_unavailable`.
+2. **Active runs per account.** §9 bounds a run and a session, but not an
+   account: each session takes one active run, and an account may have many
+   desktops. `SandboxDesktopRunsActiveMax` (`pkg/api/limits.go`: Free 0,
+   Hobby 0, Pro 5, Scale 20) caps the runs in `queued`, `thinking`, `acting`
+   or `waiting_for_person` across the account's sessions. apid counts them and
+   inserts the run in one transaction under the account's agent lock
+   (`LockAccountAgents`), so two creates cannot both take the last slot. A
+   create over the cap answers 429 `agent_limit` with the limit, the active
+   count + 1 and the plans docs URL. A retried create whose idempotency key
+   already has a run returns that run, even at the cap.
+
+The beta is dark until the operator turns on `FAAS_SANDBOX_DESKTOP_RUNS` and
+the `desktop-runs` flag per account; amendment 3's open checks still gate
+OpenAI integrations.
