@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -49,8 +50,11 @@ func (h secretGroupsHost) SyncedKeyProblem(ctx context.Context, ownerID, name, k
 		return nil
 	}
 	group, err := groups.GetSecretGroup(ctx, ownerID, name)
-	if err != nil {
+	if errors.Is(err, state.ErrNotFound) {
 		return nil
+	}
+	if err != nil {
+		return api.ErrCapacity("could not read secret syncs")
 	}
 	return h.s.secretSyncedTargetProblem(ctx, state.SecretSyncGroupTarget(group.ID), key)
 }
