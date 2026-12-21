@@ -225,10 +225,10 @@ func TestRunCallSandboxRefusals(t *testing.T) {
 	if w := f.post(runSandboxBody(`{"action":"open"}`)); w.Code != http.StatusForbidden || len(f.opens) != 0 {
 		t.Fatalf("a policy without the tool: %d %s", w.Code, w.Body)
 	}
-	// A control plane with exec sessions off answers capacity_unavailable.
+	// A control plane with exec sessions off refuses with not_implemented.
 	f = newRunSandboxFixture()
 	f.h.RunExecOpen = nil
-	if w := f.post(runSandboxBody(`{"action":"open"}`)); w.Code != http.StatusServiceUnavailable {
+	if w := f.post(runSandboxBody(`{"action":"open"}`)); w.Code != http.StatusNotImplemented {
 		t.Fatalf("without an opener: %d %s", w.Code, w.Body)
 	}
 }

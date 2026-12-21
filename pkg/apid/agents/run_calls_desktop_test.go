@@ -198,7 +198,7 @@ func TestRunCallDesktopRefusals(t *testing.T) {
 	// A control plane without desktops says so.
 	f := newRunDesktopFixture()
 	f.h.RunDesktopOpen = nil
-	if w := f.post(runDesktopBody(`{"action":"open"}`)); w.Code != http.StatusServiceUnavailable {
+	if w := f.post(runDesktopBody(`{"action":"open"}`)); w.Code != http.StatusNotImplemented {
 		t.Fatalf("without desktops = %d %s", w.Code, w.Body)
 	}
 }

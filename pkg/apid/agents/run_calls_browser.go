@@ -36,7 +36,7 @@ type RunSessionActor func(ctx context.Context, acct state.Account, call agentsto
 func (h *Handler) admitRunBrowser(ctx context.Context, acct state.Account, raw json.RawMessage,
 	call agentstore.RunToolCall) (api.AgentRunToolCall, *api.Problem) {
 	if h.RunBrowserOpen == nil || h.RunSessionAct == nil || h.BrowserSessions == nil {
-		return api.AgentRunToolCall{}, api.ErrCapacity("browser sessions are not on for this control plane yet")
+		return api.AgentRunToolCall{}, runToolOff("browser sessions are not on for this control plane yet")
 	}
 	args, act, refusal := browserArgs(raw, false, false)
 	if refusal == "" {

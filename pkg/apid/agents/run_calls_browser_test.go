@@ -217,10 +217,11 @@ func TestRunCallBrowserRefusals(t *testing.T) {
 	if w := f.post(runBrowserBody(`{"action":"open","url":"https://example.com/"}`)); w.Code != http.StatusForbidden || len(f.opens) != 0 {
 		t.Fatalf("a policy without the tool: %d %s", w.Code, w.Body)
 	}
-	// A control plane without browser sessions answers capacity_unavailable.
+	// A control plane without browser sessions refuses with not_implemented,
+	// which the gateway hands the agent instead of retrying.
 	f = newRunBrowserFixture()
 	f.h.RunBrowserOpen = nil
-	if w := f.post(runBrowserBody(`{"action":"open","url":"https://example.com/"}`)); w.Code != http.StatusServiceUnavailable {
+	if w := f.post(runBrowserBody(`{"action":"open","url":"https://example.com/"}`)); w.Code != http.StatusNotImplemented {
 		t.Fatalf("without an opener: %d %s", w.Code, w.Body)
 	}
 }

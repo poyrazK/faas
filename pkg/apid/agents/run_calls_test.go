@@ -251,7 +251,7 @@ func TestRunCallFailures(t *testing.T) {
 	}
 	f = newRunCallFixture()
 	f.h.RunBrowse = nil
-	if w := f.post(runCallBody(nil)); w.Code != http.StatusServiceUnavailable {
+	if w := f.post(runCallBody(nil)); w.Code != http.StatusNotImplemented {
 		t.Fatalf("without a browse admitter: %d %s", w.Code, w.Body)
 	}
 	f = newRunCallFixture()

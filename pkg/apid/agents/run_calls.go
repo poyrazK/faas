@@ -109,6 +109,13 @@ func (h *Handler) admitRunCall(ctx context.Context, acct state.Account, policy *
 	return h.admitRunBrowse(ctx, acct, req.Arguments, call)
 }
 
+// runToolOff refuses a tool that is switched off on this control plane. It
+// is not a 503: the gateway retries those and then tells the agent to try
+// again later, and this state does not pass on its own.
+func runToolOff(detail string) *api.Problem {
+	return api.NewProblem(http.StatusNotImplemented, api.CodeNotImplemented, "Tool not enabled", detail)
+}
+
 // runCallTool is the catalog's declaration of a tool the route admits.
 func runCallTool(name string) (agenttools.Tool, bool) {
 	for _, tool := range agenttools.Catalog(agenttools.Options{}) {
@@ -128,7 +135,7 @@ func runCallTool(name string) (agenttools.Tool, bool) {
 func (h *Handler) admitRunBrowse(ctx context.Context, acct state.Account, raw json.RawMessage,
 	call agentstore.RunToolCall) (api.AgentRunToolCall, *api.Problem) {
 	if h.RunBrowse == nil {
-		return api.AgentRunToolCall{}, api.ErrCapacity("browser sandboxes are not on for this control plane yet")
+		return api.AgentRunToolCall{}, runToolOff("browser sandboxes are not on for this control plane yet")
 	}
 	var args browseArguments
 	dec := json.NewDecoder(bytes.NewReader(raw))

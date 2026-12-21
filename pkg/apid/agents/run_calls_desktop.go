@@ -42,7 +42,7 @@ var runDesktopOptions = desktopToolOptions{}
 func (h *Handler) admitRunDesktop(ctx context.Context, acct state.Account, raw json.RawMessage,
 	call agentstore.RunToolCall) (api.AgentRunToolCall, *api.Problem) {
 	if h.RunDesktopOpen == nil || h.RunSessionAct == nil || h.BrowserSessions == nil {
-		return api.AgentRunToolCall{}, api.ErrCapacity("desktops are not on for this control plane yet")
+		return api.AgentRunToolCall{}, runToolOff("desktops are not on for this control plane yet")
 	}
 	args, kind, act, refusal := desktopArgs(raw, runDesktopOptions)
 	if len(args.Credentials) > 0 {

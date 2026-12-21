@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -436,6 +437,29 @@ func (s *server) runAgentRunCallbacks(ctx context.Context) {
 	if s.agentAPI != nil {
 		s.agentAPI.RunRunCallbacks(ctx)
 	}
+}
+
+// agentRunToolRoute guards a host-to-host route of the capability gateway.
+// The run's lease is the credential, so a caller that is not the gateway
+// only ever sees 404s: off the host those are rate limited per address, as
+// the invoke route's are, so the route cannot be used to guess leases or
+// to load the database. The gateway on this host is not limited: a run
+// that ended and a name apid does not know are ordinary 404s for it, and
+// they must not lock every run out.
+func (s *server) agentRunToolRoute(next http.HandlerFunc) http.Handler {
+	limited := middleware.AuthLimit(middleware.AuthLimitConfig{
+		Log:           s.log,
+		Window:        time.Minute,
+		MaxFailures:   api.AgentCallbackFailuresPerIPPerMinute,
+		CountStatuses: []int{http.StatusNotFound},
+	})(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ip := net.ParseIP(middleware.RateLimitClientIP(r)); ip != nil && ip.IsLoopback() {
+			next(w, r)
+			return
+		}
+		limited.ServeHTTP(w, r)
+	})
 }
 
 // agentRunToolCall serves the capability gateway's request to admit one

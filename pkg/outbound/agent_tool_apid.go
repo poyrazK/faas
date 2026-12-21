@@ -123,11 +123,16 @@ func (c *ApidAgentTools) admitOnce(ctx context.Context, run api.AgentRunToolCall
 			return api.AgentRunToolCall{}, nil, errors.New("apid's admission names no session")
 		}
 		return call, nil, nil
+	case resp.StatusCode == http.StatusNotImplemented:
+		// A tool that is switched off in apid: a refusal the agent should
+		// read, not a fault to retry.
 	case resp.StatusCode >= http.StatusInternalServerError:
 		return api.AgentRunToolCall{}, nil, fmt.Errorf("apid answered %d", resp.StatusCode)
-	case resp.StatusCode == http.StatusNotFound:
+	case resp.StatusCode == http.StatusNotFound && !apidRefusal(raw):
 		// apid answers a run that is not running under this lease like an
-		// unknown route.
+		// unknown route: a bare 404, with no problem to pass on. A 404 that
+		// says what was not found (a template, an egress proxy) is the
+		// call's refusal and falls through.
 		if err := c.runEnded(ctx, run); err != nil {
 			return api.AgentRunToolCall{}, nil, err
 		}
@@ -140,6 +145,14 @@ func (c *ApidAgentTools) admitOnce(ctx context.Context, run api.AgentRunToolCall
 	}
 	problem.Status = resp.StatusCode
 	return api.AgentRunToolCall{}, problem, nil
+}
+
+// apidRefusal reports whether a 404's body is a problem that says what was
+// not found. http.NotFound's plain text, and a problem with no detail, are
+// not.
+func apidRefusal(raw []byte) bool {
+	var problem api.Problem
+	return json.Unmarshal(raw, &problem) == nil && problem.Detail != ""
 }
 
 // runEnded checks apid's 404 against the run: nil when the run did end, or

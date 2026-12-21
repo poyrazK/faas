@@ -28,7 +28,7 @@ type RunExecOpener func(ctx context.Context, acct state.Account, open agentstore
 func (h *Handler) admitRunSandbox(ctx context.Context, acct state.Account, raw json.RawMessage,
 	call agentstore.RunToolCall) (api.AgentRunToolCall, *api.Problem) {
 	if h.RunExecOpen == nil || h.RunSessionAct == nil || h.BrowserSessions == nil {
-		return api.AgentRunToolCall{}, api.ErrCapacity("sandbox sessions are not on for this control plane yet")
+		return api.AgentRunToolCall{}, runToolOff("sandbox sessions are not on for this control plane yet")
 	}
 	args, act, refusal := sandboxArgs(acct.Plan, raw)
 	if refusal == "" {
