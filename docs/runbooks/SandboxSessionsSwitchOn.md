@@ -310,7 +310,24 @@ converge; then `faas_sandbox_desktop_run_workers: false` stops the workers.
 renders `FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS=1` in `50-faas-agentd.conf`,
 and only while `FAAS_AGENTD_SANDBOX_DESKTOP_RUNS` is on. agentd then runs a
 turn's consecutive clicks, typing and keys as one `desktop_steps` action and
-answers a turn that ends with an action with the screen after it. It needs a
+answers a turn that ends with an action with the screen after it.
+
+Converge only while no run is mid-turn. A group's idempotency key
+(`run:<id>:<step>:g<n>`) differs from a single block's (`…:<n>`), so a turn
+whose block acted before the old agentd saved its result would act again
+after the restart (a second click or a repeated text). Before the converge,
+on the control plane:
+
+```sql
+SELECT id, state FROM sandbox_desktop_runs
+WHERE state NOT IN ('succeeded', 'failed', 'cancelled');
+```
+
+It must return no rows (cancel any with `gregale sandbox desktop runs cancel`),
+and start no run until agentd has restarted. The same holds for turning the
+switch off.
+
+It needs a
 release with #9034 (runs ask vmmd for their screenshots), so check after the
 converge that:
 
