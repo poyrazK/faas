@@ -3296,6 +3296,29 @@ LEFT JOIN sandbox_job_definition_protections p ON p.account_id=d.account_id AND 
 WHERE d.account_id=sqlc.arg(account_id)::text::uuid AND d.name=sqlc.arg(name)
 LIMIT 1;
 
+-- name: SandboxJobDefinitionInUse :one
+-- A definition is in use while an unfinished job runs it or a stored
+-- workflow of the account (draft or published, at any depth) names it.
+SELECT (EXISTS (
+    SELECT 1 FROM sandbox_jobs j
+    WHERE j.account_id=sqlc.arg(account_id)::text::uuid AND j.request->'definition'->>'name'=sqlc.arg(name)::text
+      AND j.state NOT IN ('succeeded','failed','cancelled')
+) OR EXISTS (
+    SELECT 1 FROM stored_workflows w JOIN apps a ON a.id=w.app_id
+    WHERE a.account_id=sqlc.arg(account_id)::text::uuid
+      AND (jsonb_path_exists(w.draft, '$.**.sandbox.definition ? (@ == $name)', jsonb_build_object('name', sqlc.arg(name)::text))
+        OR jsonb_path_exists(COALESCE(w.published,'{}'::jsonb), '$.**.sandbox.definition ? (@ == $name)', jsonb_build_object('name', sqlc.arg(name)::text)))
+))::boolean AS in_use;
+
+-- name: DeleteSandboxJobDefinition :execrows
+-- Publications cascade from their revisions; drafts are separate rows.
+WITH drafts AS (
+    DELETE FROM sandbox_job_definition_drafts
+    WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text
+)
+DELETE FROM sandbox_job_definitions
+WHERE account_id=sqlc.arg(account_id)::text::uuid AND name=sqlc.arg(name)::text;
+
 -- name: PutSandboxJobDefinitionProtection :exec
 INSERT INTO sandbox_job_definition_protections (account_id,name,policy)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.arg(name),sqlc.arg(policy))

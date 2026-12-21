@@ -371,9 +371,15 @@ first, the third is cancelled while waiting with reason `cancelled`) and
 unprotected non-production environment of a project no journey made; a job checks the value by its digest
 and its receipt names the reference at version 1; a key without
 `secrets:read` gets `insufficient_scope`; after `revoke` a new job gets
-`sandbox_job_secret_unavailable`). It skips where jobs, steps, queueing or
-job secrets are not offered (`sandbox_unsupported`), and the secret step also
-where the account has no such environment.
+`sandbox_job_secret_unavailable`) and `pipeline` (two saved definitions
+bound to the shared probe app, a stored workflow `build` → `verify`:
+`POST /v1/sandbox-pipelines/check` plans both stages, the run succeeds, build
+saves `dist` and `outputs.files`, verify starts from `dist`, reads
+`.gregale-inputs.json` and returns `verified`; deleting a definition the
+workflow names is `sandbox_job_definition_in_use`, and after the workflow is
+deleted both definitions delete and read 404). It skips where jobs, steps,
+queueing, job secrets or pipelines are not offered (`sandbox_unsupported`),
+and the secret step also where the account has no such environment.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not

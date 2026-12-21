@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +19,21 @@ type definitionFixture struct {
 	historyOptions api.SandboxJobDefinitionHistoryOptions
 	historyPage    api.SandboxJobDefinitionHistory
 	promotionGate  *api.SandboxJobDefinitionGateResult
+	inUse          bool
+}
+
+func (s *definitionFixture) DeleteSandboxJobDefinition(ctx context.Context, owner, name string) error {
+	if _, err := s.SandboxJobDefinitionProtection(ctx, owner, name); err != nil {
+		return err
+	}
+	if s.protection.Version != "" {
+		return agentstore.ErrSandboxJobDefinitionProtected
+	}
+	if s.inUse {
+		return agentstore.ErrSandboxJobDefinitionInUse
+	}
+	s.defs = slices.DeleteFunc(s.defs, func(d api.SandboxJobDefinition) bool { return d.Name == name })
+	return nil
 }
 
 func (s *definitionFixture) PutSandboxJobDefinition(ctx context.Context, owner, name string, spec api.CreateSandboxJobRequest) (api.SandboxJobDefinition, error) {
