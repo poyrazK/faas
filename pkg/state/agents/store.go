@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"sort"
 	"time"
@@ -277,6 +278,22 @@ type Store struct {
 	q        *sqlc.Queries
 	// ephemeralDetach: see WithSandboxEphemeralDetach.
 	ephemeralDetach bool
+	// log reports work the store recovers from without failing the call,
+	// such as a cache entry it could not publish. Nil discards.
+	log *slog.Logger
+}
+
+// WithLogger reports recovered failures (see Store.log) at startup.
+func (s *Store) WithLogger(log *slog.Logger) *Store {
+	s.log = log
+	return s
+}
+
+func (s *Store) logger() *slog.Logger {
+	if s.log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return s.log
 }
 
 // WithAgentPayloadKeys configures hosted tool payload encryption at startup.
