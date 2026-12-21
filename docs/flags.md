@@ -1167,8 +1167,8 @@ curl -X POST https://api.gregale.dev/v1/events \
 Then filter and break down subject queries by profile:
 
 ```bash
-gregale insights events checkout --unit subject --by profile:plan
-gregale insights events checkout --unit subject --where profile.plan:pro
+gregale insight event list --unit subject --by profile:plan checkout
+gregale insight event list --unit subject --where profile.plan:pro checkout
 ```
 
 Funnels and retention take the same `profile.KEY` filters and `profile:KEY`
