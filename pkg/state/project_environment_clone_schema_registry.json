@@ -23873,6 +23873,7 @@
       "created_at",
       "created_by",
       "failing_since",
+      "failure_notified_at",
       "id",
       "interval_seconds",
       "key_prefix",

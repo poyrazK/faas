@@ -22,5 +22,9 @@ export type SecretGroupValue = {
   value_hash: string;
   created_at: string;
   updated_at: string;
+  /**
+   * Source of the secret sync that owns this key, such as doppler:shop/prd or op://Production/stripe. Absent for a key set by hand; a synced key can only be changed at the provider or after it is detached.
+   */
+  synced_by?: string;
 };
 

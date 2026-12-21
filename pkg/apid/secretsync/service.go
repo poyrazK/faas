@@ -120,7 +120,14 @@ func (s Service) orgOwnedApp(r *http.Request, acct state.Account, app state.App)
 		return nil
 	}
 	org, err := s.Host.Store().OrgByID(r.Context(), app.OrgID)
-	if err != nil || org.Personal || !org.ResourceOwnershipEnabled {
+	if errors.Is(err, state.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return api.NewProblem(http.StatusServiceUnavailable, api.CodeCapacity, "Organization lookup failed",
+			"could not check the app's organization; try again")
+	}
+	if org.Personal || !org.ResourceOwnershipEnabled {
 		return nil
 	}
 	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Organization app",
