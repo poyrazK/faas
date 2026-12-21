@@ -31,6 +31,8 @@ type ProjectAppAddition struct {
 	// on the cancelled rows.
 	StopScopes bool
 	Principal  string
+	// allowManaged is MemStore's copy of WithManagedProjectAdditions.
+	allowManaged bool
 }
 
 var (
@@ -148,8 +150,10 @@ func (s *PgStore) addAppsToProjectOnce(ctx context.Context, adds []ProjectAppAdd
 }
 
 func addAppToProjectTx(ctx context.Context, tx pgx.Tx, add ProjectAppAddition) error {
+	pendingMember := false
 	if add.ProjectID != "" {
-		if err := validateProjectAppCreateTx(ctx, tx, App{ProjectID: add.ProjectID, AccountID: add.AccountID, OrgID: add.OrgID}); err != nil {
+		var err error
+		if pendingMember, err = validateProjectAppCreateTx(ctx, tx, App{ProjectID: add.ProjectID, AccountID: add.AccountID, OrgID: add.OrgID}); err != nil {
 			return err
 		}
 	}
@@ -193,6 +197,9 @@ func addAppToProjectTx(ctx context.Context, tx pgx.Tx, add ProjectAppAddition) e
 	if _, err := tx.Exec(ctx, `update apps set project_id = $2, workload_name = slug where id = $1`, add.AppID, add.ProjectID); err != nil {
 		return fmt.Errorf("state: move app into project: %w", mapErr(err))
 	}
+	if pendingMember {
+		return insertPendingProjectMemberTx(ctx, tx, App{ID: add.AppID, AccountID: add.AccountID, ProjectID: add.ProjectID}, PendingMemberSourceAddApp)
+	}
 	return nil
 }
 
@@ -207,11 +214,12 @@ func (m *MemStore) AddAppToProject(ctx context.Context, add ProjectAppAddition) 
 
 // AddAppsToProject is the in-memory twin of PgStore.AddAppsToProject: every
 // addition is checked before any is applied.
-func (m *MemStore) AddAppsToProject(_ context.Context, adds []ProjectAppAddition, dryRun bool) ([]App, error) {
+func (m *MemStore) AddAppsToProject(ctx context.Context, adds []ProjectAppAddition, dryRun bool) ([]App, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	scopes := make([][]string, len(adds))
 	for i, add := range adds {
+		add.allowManaged = managedProjectAdditionsAllowed(ctx)
 		var err error
 		if scopes[i], err = m.checkAppToProjectLocked(add); err != nil {
 			return nil, &ProjectAppAdditionError{AppID: add.AppID, Err: err}
@@ -227,6 +235,9 @@ func (m *MemStore) AddAppsToProject(_ context.Context, adds []ProjectAppAddition
 		}
 		app := m.apps[add.AppID]
 		if add.ProjectID != "" {
+			if m.projectManagedLocked(add.ProjectID) {
+				m.recordPendingMemberLocked(app.ID, add.ProjectID)
+			}
 			app.ProjectID, app.WorkloadName = add.ProjectID, app.Slug
 			m.apps[app.ID] = app
 		}
@@ -243,13 +254,8 @@ func (m *MemStore) checkAppToProjectLocked(add ProjectAppAddition) ([]string, er
 		if !ok || project.AccountID != add.AccountID || project.OrgID != add.OrgID {
 			return nil, ErrNotFound
 		}
-		if project.RepoFullName != "" {
+		if m.projectManagedLocked(project.ID) && !add.allowManaged {
 			return nil, ErrProjectAppManaged
-		}
-		for _, release := range m.projectReleaseSets {
-			if release.ProjectID == add.ProjectID && release.Active {
-				return nil, ErrProjectAppManaged
-			}
 		}
 	}
 	app, ok := m.apps[add.AppID]

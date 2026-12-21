@@ -256,13 +256,16 @@ type MemStore struct {
 	spendCapNotices     map[string]spendCapMemoryNotice
 	// totpLastSteps is each account's last accepted TOTP step
 	// (AcceptTOTPStep), created on first use.
-	totpLastSteps                        map[string]int64
-	migrationContracts                   map[string]projectMigrationContract
-	projectCanaries                      map[string]projectCanaryRecord
-	workerReleasePins                    map[string]projectWorkerReleasePin
-	workerJobEvidence                    map[string]projectWorkerJobObservation
-	projectSubmissions                   map[string]projectSubmissionEntry
-	projectReleaseAdditions              map[string]projectReleaseAdditionRecord
+	totpLastSteps           map[string]int64
+	migrationContracts      map[string]projectMigrationContract
+	projectCanaries         map[string]projectCanaryRecord
+	workerReleasePins       map[string]projectWorkerReleasePin
+	workerJobEvidence       map[string]projectWorkerJobObservation
+	projectSubmissions      map[string]projectSubmissionEntry
+	projectReleaseAdditions map[string]projectReleaseAdditionRecord
+	// projectPendingMembers maps a pending member's app ID to its project
+	// (ADR-20261219113705 slice 2).
+	projectPendingMembers                map[string]string
 	releaseWorkerDrains                  map[string]bool
 	releaseWorkerCandidates              map[string]string
 	releaseSecretBundles                 map[string]releaseSecretBundle
@@ -1523,6 +1526,12 @@ type MemStore struct {
 	// platformTenantPlanChanges logs tenants' own plan changes
 	// (ADR-20261219084814).
 	platformTenantPlanChanges []PlatformTenantPlanChange
+	// platformTenantHealth (by tenant) and platformTenantHealthDays keep
+	// tenants' health scores (ADR-20261220191127).
+	platformTenantHealth     map[string]PlatformTenantHealth
+	platformTenantHealthDays map[memTenantHealthDayKey]memTenantHealthDay
+	// customerHealthLocked is the health pass lock.
+	customerHealthLocked bool
 	// apiConsumerUsageStatements is keyed by statement ID. statement keys
 	// enforce one immutable snapshot per (app, consumer, period).
 	apiConsumerUsageStatements map[string]APIConsumerUsageStatement
@@ -5880,6 +5889,8 @@ func (m *MemStore) createAppIfUnderQuotaLocked(ctx context.Context, app App, lim
 			return App{}, ErrConflict
 		}
 	}
+	app.allowManagedProject = managedProjectAdditionsAllowed(ctx)
+	pendingMember := app.AddToProject && m.projectManagedLocked(app.ProjectID)
 	app, err := m.prepareAppIfUnderQuotaLocked(app, limits, m.apps)
 	if err != nil {
 		return App{}, err
@@ -5893,6 +5904,9 @@ func (m *MemStore) createAppIfUnderQuotaLocked(ctx context.Context, app App, lim
 	m.ensureServiceAddressIndexLocked(&app)
 	app = m.recordAPISandboxAppLocked(app)
 	m.apps[app.ID] = app
+	if pendingMember {
+		m.recordPendingMemberLocked(app.ID, app.ProjectID)
+	}
 	return app, nil
 }
 
@@ -5957,15 +5971,10 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 		if !ok || project.AccountID != app.AccountID || project.OrgID != app.OrgID {
 			return App{}, ErrNotFound
 		}
-		if project.RepoFullName != "" {
+		if m.projectManagedLocked(project.ID) && !app.allowManagedProject {
 			return App{}, ErrProjectAppManaged
 		}
-		for _, release := range m.projectReleaseSets {
-			if release.ProjectID == app.ProjectID && release.Active {
-				return App{}, ErrProjectAppManaged
-			}
-		}
-		app.AddToProject = false
+		app.AddToProject, app.allowManagedProject = false, false
 	}
 	limits, _, err := m.resolveAppQuotaLocked(&app, limits)
 	if err != nil {

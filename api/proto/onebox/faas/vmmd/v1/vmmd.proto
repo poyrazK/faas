@@ -94,6 +94,12 @@ service Vmmd {
   rpc RestoreExecution(RestoreExecutionRequest) returns (RestoreExecutionResponse);
   // Captures a new platform guest before any execution stream exists.
   rpc CaptureExecutionTemplate(CaptureExecutionTemplateRequest) returns (CaptureExecutionTemplateResponse);
+  // DescribeExecutionBase names the runtime base this vmmd boots for a code
+  // run: the content digest of the base image it attaches and the guest-init
+  // that base embeds (ADR-171 amendment 7). Nodes on different releases boot
+  // different bases, so schedd keys this node's templates by this answer,
+  // not by the fleet-wide current base producer.
+  rpc DescribeExecutionBase(DescribeExecutionBaseRequest) returns (DescribeExecutionBaseResponse);
 
   // RunAgent boots one agent run VM (ADR-20261027090010 §6), sends it the run, and
   // streams the run's output. The first client frame must be start; a later
@@ -5408,6 +5414,16 @@ message CaptureExecutionTemplateRequest {
 message CaptureExecutionTemplateResponse {
   SnapshotRef snapshot = 1;
   int64 vmstate_bytes = 2;
+}
+message DescribeExecutionBaseRequest {
+  // base_key is the runtime base's logical storage key (base/runner-<runtime>-<arch>.ext4).
+  string base_key = 1;
+}
+message DescribeExecutionBaseResponse {
+  // base_digest is the sha256 hex of the base image this vmmd attaches.
+  string base_digest = 1;
+  // guest_init_digest is the sha256 hex of the guest-init the base embeds.
+  string guest_init_digest = 2;
 }
 
 message DatabaseArchiveRestoreCheckRequest {

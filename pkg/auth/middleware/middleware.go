@@ -932,6 +932,10 @@ func platformTenantSelfPathAllowed(method, path string) bool {
 	if suffix == "plan-changes" {
 		return method == http.MethodPost
 	}
+	// ADR-20261220191127: a customer reads its own health score.
+	if suffix == "health" {
+		return method == http.MethodGet
+	}
 	if suffix == "product/start" || suffix == "product/submissions/lookup" {
 		return method == http.MethodPost
 	}
