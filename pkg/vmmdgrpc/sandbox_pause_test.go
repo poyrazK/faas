@@ -249,7 +249,8 @@ func TestRunSandboxRestoresOnlyItsAccountsSessionCapture(t *testing.T) {
 }
 
 // adr: 20261218140941 slice 4 — a passive watch is not activity: it does
-// not thaw a frozen VM, and a pause proceeds while one is open.
+// not thaw a frozen VM, and a pause proceeds while one is open. The guest
+// never sees the passive mark (an older guest-init would refuse it).
 func TestPassiveWatchNeitherThawsNorFencesAPause(t *testing.T) {
 	vmm := &pausingVMM{sandboxRunVMM: newSandboxRunVMM()}
 	cli := newSandboxRunClient(t, vmm, true)
@@ -273,6 +274,8 @@ func TestPassiveWatchNeitherThawsNorFencesAPause(t *testing.T) {
 	}()
 	select {
 	case <-watchStarted:
+	case err := <-done:
+		t.Fatalf("the passive watch ended before reaching the guest: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("the passive watch never reached the guest")
 	}

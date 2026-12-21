@@ -66,6 +66,10 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 		if err := s.admitPassive(ctx, instance); err != nil {
 			return err
 		}
+		// Only vmmd acts on it. A guest-init from before passive watches
+		// decodes requests strictly and would refuse the unknown field, so
+		// a session started on an older image could not be watched.
+		req.Passive = false
 	} else {
 		s.beginActivity(instance)
 		defer s.endActivity(instance)

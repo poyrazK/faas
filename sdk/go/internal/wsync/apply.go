@@ -146,6 +146,9 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 	if err := refusePutsBeneathPuts(ops); err != nil {
 		return ApplyResult{}, err
 	}
+	if err := refuseCaseCollisions(root, opts.StagingDir, ops); err != nil {
+		return ApplyResult{}, err
+	}
 	if opts.ConfineLinks {
 		for _, op := range ops {
 			if op.Kind == OpPut && op.Type == TypeSymlink && linkClimbsThroughLink(root, dir, op.Path, op.Target, links, deleted) {
@@ -237,6 +240,47 @@ func refusePutsBeneathPuts(ops []stagedOp) error {
 		}
 	}
 	return nil
+}
+
+// refuseCaseCollisions refuses a stream that writes two paths differing
+// only in letter case (README and readme, or Src/a and src/b) onto a
+// filesystem that cannot hold them apart (macOS and Windows by default):
+// the second would land on the first, and the next sync would push it over
+// the other side's. A path that meets an existing one is already a
+// conflict, since its version is not the one the op expects.
+func refuseCaseCollisions(root *os.Root, staging string, ops []stagedOp) error {
+	seen := map[string]string{}
+	var a, b string
+	for _, op := range ops {
+		if op.Kind != OpPut {
+			continue
+		}
+		for p := op.Path; p != "." && p != "/" && a == ""; p = path.Dir(p) {
+			folded := strings.ToLower(p)
+			if other, ok := seen[folded]; ok && other != p {
+				a, b = other, p
+			}
+			seen[folded] = p
+		}
+	}
+	if a == "" || !caseInsensitive(root, staging) {
+		return nil
+	}
+	return applyErr(ApplyCodeInvalid, "%s and %s differ only in letter case, which this filesystem cannot hold apart; rename one", a, b)
+}
+
+// caseInsensitive reports whether the filesystem holding dir opens a name
+// in another letter case as the same file.
+func caseInsensitive(root *os.Root, dir string) bool {
+	probe := path.Join(dir, "case-probe")
+	f, err := root.OpenFile(probe, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return false
+	}
+	_ = f.Close()
+	defer func() { _ = root.Remove(probe) }()
+	_, err = root.Lstat(path.Join(dir, "CASE-PROBE"))
+	return err == nil
 }
 
 // removeEmptyTree removes a directory the deletes emptied of files,

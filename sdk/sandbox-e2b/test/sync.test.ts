@@ -423,6 +423,24 @@ test('a pull may not write a path beneath a link the same pull writes', async ()
   assert.equal(existsSync(path.join(dir, 'l')), false);
 });
 
+test('a pull refuses two paths differing only in case where the filesystem cannot hold them apart', async () => {
+  const dir = await tmpdir();
+  writeFileSync(path.join(dir, 'probe'), '');
+  const insensitive = existsSync(path.join(dir, 'PROBE'));
+  await fsp.rm(path.join(dir, 'probe'));
+  const ops = [fileOp('README', 'upper'), fileOp('readme', 'lower')];
+  const pull = w.applyPull(dir, ops, {
+    want: new Map(ops.map((o) => [o.path, w.streamOpVersion(o)])),
+    expect: new Map(ops.map((o) => [o.path, w.ABSENT])),
+    rename: new Map(),
+  });
+  if (insensitive) {
+    await assert.rejects(pull, /differ only in letter case/);
+  } else {
+    assert.equal((await pull).written, 2);
+  }
+});
+
 test('a pulled file takes only the executable bit of the mode the sandbox sent', async () => {
   const dir = await tmpdir();
   const ops = [

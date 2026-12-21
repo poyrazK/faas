@@ -57,7 +57,7 @@ func (h *Handler) fileManifest(w http.ResponseWriter, r *http.Request) {
 			// The client sees a manifest without its end line.
 			panic(http.ErrAbortHandler)
 		}
-		api.WriteProblem(w, syncProblem(prob))
+		api.WriteProblem(w, syncProblem(req, prob))
 		return
 	}
 	var end sandboxproto.ManifestResult
@@ -90,7 +90,7 @@ func (h *Handler) fileSync(w http.ResponseWriter, r *http.Request) {
 	body := http.MaxBytesReader(w, r.Body, sandboxproto.MaxArchiveBytes)
 	raw, prob := h.call(r.Context(), c, req, body, nil)
 	if prob != nil {
-		api.WriteProblem(w, syncProblem(prob))
+		api.WriteProblem(w, syncProblem(req, prob))
 		return
 	}
 	var res wsync.ApplyResult
@@ -138,8 +138,9 @@ func (h *Handler) chunksMissing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := http.MaxBytesReader(w, r.Body, sandboxproto.MaxChunkHashes*80+sandboxproto.MaxChunkSources*(sandboxproto.MaxPathBytes+4))
-	raw, prob := h.call(r.Context(), c, sandboxproto.Request{Op: sandboxproto.OpChunksMissing, Path: syncPath(r)}, body, nil)
-	writeResult(w, http.StatusOK, raw, syncProblem(prob))
+	req := sandboxproto.Request{Op: sandboxproto.OpChunksMissing, Path: syncPath(r)}
+	raw, prob := h.call(r.Context(), c, req, body, nil)
+	writeResult(w, http.StatusOK, raw, syncProblem(req, prob))
 }
 
 // chunksPut keeps the chunks the body carries (wsync.WriteChunks), within
@@ -151,7 +152,7 @@ func (h *Handler) chunksPut(w http.ResponseWriter, r *http.Request) {
 	}
 	req := sandboxproto.Request{Op: sandboxproto.OpChunksPut, Path: syncPath(r), MaxBytes: c.WorkspaceMaxBytes}
 	raw, prob := h.call(r.Context(), c, req, http.MaxBytesReader(w, r.Body, sandboxproto.MaxArchiveBytes), nil)
-	writeResult(w, http.StatusOK, raw, syncProblem(prob))
+	writeResult(w, http.StatusOK, raw, syncProblem(req, prob))
 }
 
 func syncPath(r *http.Request) string {
@@ -182,7 +183,7 @@ func (h *Handler) streamGzip(w http.ResponseWriter, r *http.Request, c sandboxto
 	case prob != nil && started:
 		panic(http.ErrAbortHandler)
 	case prob != nil:
-		api.WriteProblem(w, syncProblem(prob))
+		api.WriteProblem(w, syncProblem(req, prob))
 	case !started:
 		// The guest always writes a gzip stream; none at all is a broken answer.
 		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", "the session sent nothing"))
@@ -190,13 +191,18 @@ func (h *Handler) streamGzip(w http.ResponseWriter, r *http.Request, c sandboxto
 }
 
 // syncProblem names a session image or vmmd from before workspace sync as
-// unsupported instead of a validation error.
-func syncProblem(p *api.Problem) *api.Problem {
-	if p == nil {
-		return nil
+// unsupported instead of a validation error. One from before a field the
+// request carries (file_manifest's ignore, file_fetch's chunked) decodes
+// it strictly and refuses the whole request before reading its op.
+func syncProblem(req sandboxproto.Request, p *api.Problem) *api.Problem {
+	if p == nil || p.Code != api.CodeValidation {
+		return p
 	}
-	if p != nil && p.Code == api.CodeValidation && strings.Contains(p.Detail, "unknown op") {
+	if strings.Contains(p.Detail, "unknown op") {
 		return api.ErrSandboxUnsupported("workspace sync", "this session runs an image older than workspace sync; start a new session")
+	}
+	if (len(req.Ignore) > 0 || req.Chunked) && (strings.Contains(p.Detail, "not valid JSON") || strings.Contains(p.Detail, "unknown field")) {
+		return api.ErrSandboxUnsupported("workspace sync", "this session's image or node is older than this sync; start a new session")
 	}
 	return p
 }

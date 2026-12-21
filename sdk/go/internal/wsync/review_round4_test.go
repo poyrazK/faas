@@ -121,3 +121,58 @@ func TestNamesThatAreNotUTF8AreNotSynced(t *testing.T) {
 		t.Fatalf("scan = %v, want only ok.txt", got)
 	}
 }
+
+// adr: 20261218140941 — fifth review round: on a filesystem that cannot
+// hold two names apart by letter case, a stream writing both is refused.
+func TestApplyRefusesPathsDifferingOnlyInCase(t *testing.T) {
+	localDir, remoteDir := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir, "probe"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Stat(filepath.Join(localDir, "PROBE"))
+	insensitive := err == nil
+	if err := os.Remove(filepath.Join(localDir, "probe")); err != nil {
+		t.Fatal(err)
+	}
+	// Renames give the streamed files their colliding names: no directory
+	// here could hold both to stream them from.
+	writeTree(t, remoteDir, map[string]string{"a": "upper", "b": "lower", "c": "x", "d": "y"})
+	cases := []struct {
+		name   string
+		rename map[string]string
+	}{
+		{"files", map[string]string{"a": "README", "b": "readme"}},
+		{"directories", map[string]string{"c": "Src/x", "d": "src/y"}},
+		{"none", map[string]string{"a": "README", "b": "notes"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			rroot := openRoot(t, remoteDir)
+			remote := scan(t, rroot, nil, nil)
+			var ops []Op
+			for from := range tc.rename {
+				ops = append(ops, Op{Kind: OpPut, Path: from, Entry: remote[from]})
+			}
+			var buf bytes.Buffer
+			if err := WriteStream(&buf, rroot, ops, true); err != nil {
+				t.Fatal(err)
+			}
+			res, err := Apply(context.Background(), openRoot(t, dir), ".", &buf, ApplyOptions{StagingDir: StagingPrefix + "t",
+				MaxEntries: len(ops), MaxBytes: 1 << 20, Rename: tc.rename, ConfineLinks: true})
+			collide := tc.name != "none" && insensitive
+			var ae *ApplyError
+			switch {
+			case collide && (!errors.As(err, &ae) || ae.Code != ApplyCodeInvalid || res.Applied):
+				t.Fatalf("apply = %+v, %v; want a refusal on this case-insensitive filesystem", res, err)
+			case !collide && (err != nil || !res.Applied || res.Written != len(ops)):
+				t.Fatalf("apply = %+v, %v; want both written", res, err)
+			}
+			if collide {
+				if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+					t.Fatalf("a refused stream wrote %v", entries)
+				}
+			}
+		})
+	}
+}

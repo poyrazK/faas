@@ -127,7 +127,9 @@ func watchProblem(req sandboxproto.Request, p *api.Problem) *api.Problem {
 		return api.ErrSandboxUnsupported("files watch", "this session runs an image older than files watch; start a new session")
 	}
 	if req.Passive && (strings.Contains(p.Detail, "not valid JSON") || strings.Contains(p.Detail, "unknown field")) {
-		return api.ErrSandboxUnsupported("passive files watch", "this session's node predates passive watches")
+		// vmmd strips the field before the guest sees it, so only an older
+		// vmmd refuses it.
+		return api.ErrSandboxUnsupported("passive files watch", "this session's node runs a release from before passive watches")
 	}
 	return p
 }

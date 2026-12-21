@@ -252,6 +252,26 @@ class VectorsTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(os.path.join(d, "keep", "x")))
         self.assertFalse(os.path.lexists(os.path.join(d, "l")))
 
+    def test_pull_refuses_paths_differing_only_in_case(self) -> None:
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        open(os.path.join(d, "probe"), "w").close()
+        insensitive = os.path.exists(os.path.join(d, "PROBE"))
+        os.remove(os.path.join(d, "probe"))
+        ops = []
+        for name, body in (("README", b"upper"), ("readme", b"lower")):
+            ops.append(w.StreamOp(kind="put", path=name, type="file", mode=0o644, size=len(body), hash=hashlib.sha256(body).hexdigest(), data=body))
+
+        def pull() -> w.ApplyResult:
+            return w.apply_pull(d, ops, {o.path: w.stream_op_version(o) for o in ops}, {o.path: w.ABSENT for o in ops}, {})
+
+        if insensitive:
+            with self.assertRaisesRegex(ValueError, "differ only in letter case"):
+                pull()
+            self.assertEqual(os.listdir(d), [])
+        else:
+            self.assertEqual(pull().written, 2)
+
     def test_pulled_file_takes_only_the_executable_bit(self) -> None:
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)

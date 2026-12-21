@@ -27,6 +27,10 @@ func syncGuest(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 	if req.Path == "old" {
 		return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeInvalidRequest, Message: `unknown op "` + req.Op + `"`}
 	}
+	if req.Path == "strict" && (len(req.Ignore) > 0 || req.Chunked) {
+		// A vmmd or guest-init from before the field refuses the request.
+		return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeInvalidRequest, Message: "the sandbox request is not valid JSON"}
+	}
 	if req.Op == sandboxproto.OpFileManifest {
 		_, _ = call.Data().Write([]byte(`{"path":"a.txt","type":"file","mode":420,"size":1,"hash":"` + syncHash + `"}` + "\n"))
 		if req.Path == "broken" {
@@ -119,6 +123,10 @@ func TestFileManifestRefusals(t *testing.T) {
 	if len(f.vmmd.requests()) != 1 {
 		t.Fatal("a bad pattern reached the guest")
 	}
+	rec = f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:manifest", f.token(t, placed()), strings.NewReader(`{"path":"strict","ignore":["*.log"]}`))
+	if rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != api.CodeSandboxUnsupported {
+		t.Fatalf("a node from before ignore patterns: %d %s", rec.Code, rec.Body)
+	}
 }
 
 func TestFileManifestCutShortHasNoEndLine(t *testing.T) {
@@ -181,6 +189,10 @@ func TestFileFetchStreamsFiles(t *testing.T) {
 	rec = f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:fetch?path=old", tok, strings.NewReader("a\n"))
 	if rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != api.CodeSandboxUnsupported {
 		t.Fatalf("old image: %d %s", rec.Code, rec.Body)
+	}
+	rec = f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:fetch?path=strict&chunked=true", tok, strings.NewReader("a\n"))
+	if rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != api.CodeSandboxUnsupported {
+		t.Fatalf("a node from before chunked fetches: %d %s", rec.Code, rec.Body)
 	}
 	defer func() {
 		if r := recover(); !isAbort(r) {

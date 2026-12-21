@@ -859,6 +859,17 @@ class ApplyResult:
     conflicts: List[Conflict] = field(default_factory=list)
 
 
+def _case_insensitive(d: str) -> bool:
+    """Whether the filesystem holding d opens a name in another letter case
+    as the same file."""
+    probe = os.path.join(d, "case-probe")
+    open(probe, "w").close()
+    try:
+        return os.path.lexists(os.path.join(d, "CASE-PROBE"))
+    finally:
+        os.remove(probe)
+
+
 def apply_pull(
     root: str,
     ops: List[StreamOp],
@@ -915,6 +926,18 @@ def apply_pull(
                 if parent in dests:
                     raise ValueError(f"{dest} is beneath {parent}, which the same sync writes as a file or link")
                 parent = posixpath.dirname(parent)
+        # Two paths differing only in letter case land on one file where the
+        # filesystem cannot hold them apart (macOS, Windows), and the next sync
+        # would push it over the sandbox's other one.
+        folded: Dict[str, str] = {}
+        for dest, _, _ in staged:
+            p = dest
+            while p:
+                other = folded.get(p.lower())
+                if other is not None and other != p and _case_insensitive(staging):
+                    raise ValueError(f"{other} and {p} differ only in letter case, which this filesystem cannot hold apart; rename one")
+                folded[p.lower()] = p
+                p = posixpath.dirname(p)
         links = {dest for dest, _, op in staged if op.type == "symlink"}
         for dest, _, op in staged:
             if op.type == "symlink" and _link_climbs_through_link(root, dest, op.target, links, deleted):

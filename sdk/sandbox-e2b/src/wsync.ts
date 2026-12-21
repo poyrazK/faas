@@ -875,6 +875,20 @@ async function linkClimbsThroughLink(root: string, rel: string, target: string, 
   return false;
 }
 
+/** Whether the filesystem holding dir opens a name in another letter case as the same file. */
+async function caseInsensitive(dir: string): Promise<boolean> {
+  const probe = path.join(dir, 'case-probe');
+  await fsp.writeFile(probe, '');
+  try {
+    await fsp.lstat(path.join(dir, 'CASE-PROBE'));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await fsp.rm(probe, { force: true });
+  }
+}
+
 export type ApplyResult = { applied: boolean; written: number; deleted: number; bytes: number; conflicts: Conflict[] };
 
 /**
@@ -926,6 +940,18 @@ export async function applyPull(
       for (let i = s.dest.lastIndexOf('/'); i > 0; i = s.dest.lastIndexOf('/', i - 1)) {
         const parent = s.dest.slice(0, i);
         if (dests.has(parent)) throw new Error(`${s.dest} is beneath ${parent}, which the same sync writes as a file or link`);
+      }
+    }
+    // Two paths differing only in letter case land on one file where the filesystem cannot hold
+    // them apart (macOS, Windows), and the next sync would push it over the sandbox's other one.
+    const folded = new Map<string, string>();
+    for (const s of staged) {
+      for (let p = s.dest; p !== ''; p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') {
+        const other = folded.get(p.toLowerCase());
+        if (other !== undefined && other !== p && (await caseInsensitive(staging))) {
+          throw new Error(`${other} and ${p} differ only in letter case, which this filesystem cannot hold apart; rename one`);
+        }
+        folded.set(p.toLowerCase(), p);
       }
     }
     const links = new Set(staged.filter((s) => s.op.type === 'symlink').map((s) => s.dest));

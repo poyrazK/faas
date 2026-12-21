@@ -94,6 +94,9 @@ type sandboxSyncWatch struct {
 	echoRecheck time.Time
 	// opened hears each time the remote watch is in place.
 	opened chan struct{}
+	// failed is set by a sync that stopped for a reason other than
+	// conflicts (a dropped connection, a 5xx): it is tried again.
+	failed bool
 	// kick reopens the remote watch after a sync.
 	kick   chan struct{}
 	remote chan api.SandboxWatchEvent
@@ -189,6 +192,11 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 			if code != 0 && ctx.Err() == nil && w.ended(ctx) {
 				return code
 			}
+			if w.failed && settle == nil {
+				// Whatever the failed sync was carrying, either way.
+				remoteDue = true
+				settle = time.After(sandboxSyncRemoteRetry)
+			}
 		}
 	}
 }
@@ -207,8 +215,15 @@ func (w *sandboxSyncWatch) sync(ctx context.Context, kick bool) (code int, reach
 			w.echoes[op.Path] = until
 		}
 	}
-	if idx, err := w.scanLocal(ctx); err == nil {
-		w.seen = treeTheSyncLeft(idx, report)
+	// A sync that failed sent nothing it can vouch for: seen stays as the
+	// last good sync left it, so the edits it carried still count as
+	// changes, and the loop tries again. One that stopped on conflicts
+	// waits for them to be resolved, which is a change of its own.
+	w.failed = code != 0 && !report.Applied && len(report.Conflicts) == 0
+	if !w.failed {
+		if idx, err := w.scanLocal(ctx); err == nil {
+			w.seen = treeTheSyncLeft(idx, report)
+		}
 	}
 	if kick {
 		select {

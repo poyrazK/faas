@@ -53,6 +53,8 @@ type syncSandbox struct {
 	extraManifest []api.SandboxManifestLine
 	onFetch       func()
 	failSyncs     int
+	// failNextPush fails the next push, set from a test while a watch runs.
+	failNextPush atomic.Bool
 }
 
 func (s *syncSandbox) chunkSource(store *wsync.ChunkStore) wsync.ChunkSource {
@@ -203,6 +205,12 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 		}
 	case r.Method == http.MethodPost && r.URL.Path == commandSandbox+"/files:sync":
 		s.pushes++
+		if s.failNextPush.CompareAndSwap(true, false) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", "the connection dropped"))
+			return
+		}
 		if s.failSyncs > 0 {
 			s.failSyncs--
 			_, _ = io.Copy(io.Discard, r.Body)
@@ -637,6 +645,13 @@ func TestSandboxSessionSyncWatch(t *testing.T) {
 	writeFiles(t, remote, map[string]string{"app/d.txt": "d"})
 	sb.watchEvents <- "d.txt"
 	waitFor("the edit saved mid-sync to reach the sandbox", hasFile(filepath.Join(remote, "app/during.txt"), "saved mid-sync"))
+	// A push that fails (a dropped connection) is tried again.
+	sb.failNextPush.Store(true)
+	writeFiles(t, local, map[string]string{"e.txt": "after a failure"})
+	waitFor("the edit whose push failed to reach the sandbox", hasFile(filepath.Join(remote, "app/e.txt"), "after a failure"))
+	if sb.failNextPush.Load() {
+		t.Fatal("the push never failed: the test did not test a retry")
+	}
 	cancel()
 	select {
 	case code := <-done:

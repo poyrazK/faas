@@ -41,10 +41,14 @@ func (v *sandboxVMM) DialSandboxSession(ctx context.Context, instance, sandboxID
 var watchStarted = make(chan struct{}, 8)
 
 // echoSandbox echoes a command's argv on stdout and counts an upload; a
-// watch stays open for a second.
+// watch stays open for a second. It refuses a watch still marked passive,
+// as a guest-init from before passive watches does: vmmd must strip it.
 func echoSandbox(ctx context.Context, req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 	switch req.Op {
 	case sandboxproto.OpFileWatch:
+		if req.Passive {
+			return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeInvalidRequest, Message: "the request is not valid JSON"}
+		}
 		watchStarted <- struct{}{}
 		select {
 		case <-ctx.Done():
