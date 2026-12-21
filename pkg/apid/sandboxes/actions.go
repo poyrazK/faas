@@ -129,6 +129,10 @@ func (h *Handler) apiActionSessionRefusal(ctx context.Context, store ActionStore
 	}
 	th, err := store.BrowserSessionThread(ctx, acct.ID, sb.ID)
 	switch {
+	case err == nil && th.RunOpened:
+		// ADR-20261027090016 amendment 4: only the run acts on its session.
+		return api.NewProblem(http.StatusConflict, api.CodeSandboxAgentBrowser, "Agent browser session",
+			"an agent run opened this session through the capability gateway; only that run acts on it")
 	case err == nil && th.EndpointID != "":
 		return api.NewProblem(http.StatusConflict, api.CodeSandboxAgentBrowser, "Agent browser session",
 			"gregale_browser opened this session for an agent thread; only that thread acts on it")

@@ -248,3 +248,36 @@ default Run had ever restored from a template, and no test had noticed.
 4. **Journey.** `TestDisposableCodeRuns` requires a default-shape Run in each
    runtime to report `template`, retrying while a node captures its template,
    and skips the check on a target that predates the field.
+
+## Amendment 7 (2026-12-21): a node's templates follow the base its vmmd boots
+
+schedd keyed template identity, for capture and for every Run's claim, by
+the runtime base's fleet-wide current producer
+(`base_image_producer_current`). That row names whichever node's imaged
+published or reused the base last. Each node's vmmd boots the base its own
+release pins (`FAAS_DEPLOY_BASE_REF_<RUNTIME>`, ADR-20261026181418), and the
+base embeds that release's guest-init. On production on 2026-12-21, with
+bhs-2 on rc.416 and bhs-3 on rc.415, the row named one node's node24 base:
+every minute the other node's capture failed vmmd's backing check
+(`snapshot backing images changed`), and its default Runs cold booted. The
+failing node swapped whenever the other imaged restarted. A phased rollout
+leaves the fleet mixed for hours.
+
+**Decision (owner, 2026-12-21).** A node's templates and claims use the base
+that node's vmmd boots.
+
+1. **RPC.** vmmd's `DescribeExecutionBase(base_key)` (schedd-only) adopts the
+   configured base generation as a code-run boot does, and returns the content
+   digest of the base file it attaches and the guest-init digest from the
+   base's digest sidecar.
+2. **schedd.** The standard-profile artifact catalog asks its own node's vmmd
+   and uses that answer for `BaseImageDigest` and `GuestExecutorDigest`; the
+   base, layer and kernel keys still come from the catalog. Answers, failures
+   included, are cached for 30 s, and one call waits at most 5 s.
+3. **Fallback.** When vmmd cannot answer (a release before this amendment, a
+   base not adopted yet, a malformed reply), the current producer's identity
+   stands, as before: capture may fail the backing check and Runs cold boot.
+   A Run never fails because its node could not name its base.
+4. **Unchanged.** vmmd's backing check at capture and restore still guards
+   every template (ADR-510); this changes only which identity schedd asks for.
+   Environment and non-standard-profile Runs keep their own pins.

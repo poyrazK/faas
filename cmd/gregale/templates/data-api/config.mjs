@@ -456,6 +456,9 @@ export function runtimeConfig(env, { memoryBytes = 0 } = {}) {
   if (env.DATA_API_SQL_DEADLINE !== undefined && env.DATA_API_SQL_DEADLINE !== '1') throw new Error('Invalid SQL deadline setting')
   if (env.DATA_API_QUERY_SHAPES !== undefined && env.DATA_API_QUERY_SHAPES !== '1') throw new Error('Invalid query-shape logging setting')
   const queryShapes = env.DATA_API_QUERY_SHAPES === '1'
+  // Engine batching is on unless the owner turned it off (ADR-20261220183129).
+  if (env.DATA_API_ENGINE_BATCHING !== undefined && !['0', '1'].includes(env.DATA_API_ENGINE_BATCHING)) throw new Error('Invalid engine batching setting')
+  const engineBatching = env.DATA_API_ENGINE_BATCHING !== '0'
   const slowQueryMs = slowQueryConfig(env.DATA_API_SLOW_QUERY_MS)
   if (env.DATA_API_READ_ONLY !== undefined && !['true', 'false'].includes(env.DATA_API_READ_ONLY)) throw new Error('Invalid read-only setting')
   const readOnly = env.DATA_API_READ_ONLY === 'true'
@@ -470,7 +473,7 @@ export function runtimeConfig(env, { memoryBytes = 0 } = {}) {
   const storage = storageConfig(env, schemas)
   const pool = poolConfig(env.DATA_API_POOL, coordinatedRefresh, memoryBytes)
   const engine = coordinatedRefresh ? pool - 1 : pool
-  return { connection, role, schemas, auth, secret, storage, pool, engine, publishableKey: publishableKeyConfig(env.DATA_API_PUBLISHABLE_KEY), authProxy: authProxyConfig(env.DATA_API_AUTH_URL), authForwardSecret: authForwardSecretConfig(env.DATA_API_AUTH_FORWARD_SECRET), serverKeyConcurrency: serverKeyConcurrencyConfig(env.DATA_API_SERVER_KEY_CONCURRENCY, engine), serverKeyRateLimit: rateLimitConfig(env, 'DATA_API_SERVER_KEY_RATE_LIMIT'), coordinatedRefresh, sqlDeadline, queryShapes, slowQueryMs, readOnly, aggregates, publicRead: publicReadConfig(env.DATA_API_PUBLIC_READ, schemas), allowWithoutRLS: allowWithoutRLSConfig(env.DATA_API_ALLOW_WITHOUT_RLS, schemas), serverKeys: serverKeyConfig(env),
+  return { connection, role, schemas, auth, secret, storage, pool, engine, publishableKey: publishableKeyConfig(env.DATA_API_PUBLISHABLE_KEY), authProxy: authProxyConfig(env.DATA_API_AUTH_URL), authForwardSecret: authForwardSecretConfig(env.DATA_API_AUTH_FORWARD_SECRET), serverKeyConcurrency: serverKeyConcurrencyConfig(env.DATA_API_SERVER_KEY_CONCURRENCY, engine), serverKeyRateLimit: rateLimitConfig(env, 'DATA_API_SERVER_KEY_RATE_LIMIT'), coordinatedRefresh, sqlDeadline, queryShapes, engineBatching, slowQueryMs, readOnly, aggregates, publicRead: publicReadConfig(env.DATA_API_PUBLIC_READ, schemas), allowWithoutRLS: allowWithoutRLSConfig(env.DATA_API_ALLOW_WITHOUT_RLS, schemas), serverKeys: serverKeyConfig(env),
     publicRpc: publicRpcConfig(env.DATA_API_PUBLIC_RPC, schemas), usage: usageConfig(env), changeEvents: changeEventsConfig(env, schemas), embeddings: embeddingsConfig(env, schemas), jobs: jobsConfig(env, schemas), publicReadMaxAge: publicReadMaxAge(env.DATA_API_PUBLIC_READ_MAX_AGE, env.DATA_API_PUBLIC_READ !== undefined || env.DATA_API_PUBLIC_RPC !== undefined), connectionObservation: connectionObservationConfig(env), rateLimit: rateLimitConfig(env), userConcurrency: userConcurrencyConfig(env, engine), acceptedContracts: acceptedContracts(env.DATA_API_ACCEPTED_CONTRACTS), origins: (env.DATA_API_ALLOWED_ORIGINS ?? '').split(',').filter(Boolean),
     postgrestEnv: { PGRST_DB_URI: engineDatabaseURL(connection, env), PGRST_DB_SCHEMAS: schemas.join(','), PGRST_JWT_SECRET: secret.toString('base64url'),
       PGRST_SERVER_HOST: '127.0.0.1', PGRST_SERVER_PORT: '3000', PGRST_ADMIN_SERVER_PORT: '3001', PGRST_SERVER_TIMING_ENABLED: 'true',

@@ -6,6 +6,13 @@ import (
 	"time"
 )
 
+// pgSwitchRTO and pgSwitchUnavailableRTO are PG-03's recovery time targets
+// for `restore --switch` (ADR-20261031091607 amendment 2).
+const (
+	pgSwitchRTO            = 15 * time.Minute
+	pgSwitchUnavailableRTO = 5 * time.Minute
+)
+
 // TestManagedPostgresRestoreSwitch is same-release recovery (#6146 PG-03,
 // ADR-20261023181931 amendment 3): a bad write lands, and
 // `gregale postgres restore --switch` restores the database to a moment
@@ -13,6 +20,11 @@ import (
 // copy holds every write up to that moment (the recovery point) and the
 // journey reports the time from the command to the first read on the copy
 // (the recovery time) and how long the app stopped serving.
+//
+// The run fails past the stated recovery time targets (ADR-20261031091607
+// amendment 2, p95): the switch within pgSwitchRTO, the app unavailable
+// within pgSwitchUnavailableRTO. One run over target is a regression to look
+// at, even if the targets are p95.
 func TestManagedPostgresRestoreSwitch(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
@@ -76,9 +88,19 @@ func TestManagedPostgresRestoreSwitch(t *testing.T) {
 			t.Fatalf("the switch did not complete onto %s: %s", copyName, compact(sw))
 		}
 		j.expectRows(t, "DATABASE_URL", "first", "second")
-		t.Logf("metric postgres_restore_switch_s=%.1f", time.Since(start).Seconds())
-		if fenced, err := time.Parse(time.RFC3339Nano, str(sw, "fenced_at")); err == nil {
-			t.Logf("metric postgres_restore_switch_unavailable_s=%.1f", time.Since(fenced).Seconds())
+		took := time.Since(start)
+		t.Logf("metric postgres_restore_switch_s=%.1f", took.Seconds())
+		if took > pgSwitchRTO {
+			t.Errorf("restore --switch took %s, over the %s target (ADR-20261031091607 amendment 2)", took.Round(time.Second), pgSwitchRTO)
+		}
+		fenced, err := time.Parse(time.RFC3339Nano, str(sw, "fenced_at"))
+		if err != nil {
+			t.Fatalf("the completed switch reports no fenced_at: %s", compact(sw))
+		}
+		down := time.Since(fenced)
+		t.Logf("metric postgres_restore_switch_unavailable_s=%.1f", down.Seconds())
+		if down > pgSwitchUnavailableRTO {
+			t.Errorf("the app was unavailable for %s, over the %s target (ADR-20261031091607 amendment 2)", down.Round(time.Second), pgSwitchUnavailableRTO)
 		}
 	})
 	s.check("source_keeps_every_write", func(t *testing.T) {
