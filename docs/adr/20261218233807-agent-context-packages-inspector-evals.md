@@ -397,7 +397,7 @@ Slice 6 is on the same branch, on top of ADR-20261027090019's drives (its amendm
   - Sandbox sessions.
   - Object storage for package file bytes. Amendment 1 expected it to arrive with this slice; the bytes stay in Postgres and only the built image is in the artifact store.
   - Read events for the drive. As §2 says, reads of a block device are not observed.
-  - Metal evidence. `TestMetalAgentRunContext` covers `/context` with and without a dependency image, but it has not run on the native KVM host, and neither has `make leakcheck`. §Consequences requires that proof before the drive is used.
+  - Acceptance on the native KVM host. `TestMetalAgentRunContext` covers `/context` with and without a dependency image: readable, not writable, mounted `ro,nosuid,nodev,noexec`, image bytes unchanged. It passed on 2026-12-21 on the nested-KVM EC2 test box (Firecracker 1.10.0, guest kernel 6.1.155) at commit `1c2046acd285`, with leakcheck clean before and after. Nested virtualization is not an acceptance environment; §Consequences' proof still needs the same run on the native host before the drive is used.
 
 ## Resolved questions
 
