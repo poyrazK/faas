@@ -125,7 +125,7 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     assert.deepEqual(seen, [['https://a.test/v1/apps/a', 'Bearer a'], ['https://b.test/v1/apps/b', 'Bearer b']]);
     assert.equal(globalThis.fetch, original);
     assert.equal('queues' in a, false);
-    assert.equal('flags' in a, false);
+    assert.equal(typeof a.flags.getProjectFlags, 'function');
     // Object storage is GA, application files stay preview (ADR-20261121230052).
     assert.equal(typeof a.storage, 'object'); assert.equal('files' in a.storage, false);
     const previewClient = createPreviewClient('https://preview.test');
@@ -506,8 +506,7 @@ test('packed SDK exposes isolated clients, pagination, waiters and the legacy mi
     preview.runExecution({ runtime: 'unsupported' });
     // @ts-expect-error preview APIs are not exposed by the public factory
     void client.queues;
-    // @ts-expect-error analytics ingestion and settings are preview-only
-    void client.flags;
+    void client.flags.getProjectFlags;
     // @ts-expect-error generated method arguments remain checked
     client.apps.getApp({});
     // @ts-expect-error request options cannot replace required API parameters
