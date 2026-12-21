@@ -751,7 +751,13 @@ type Backend struct {
 	// GatewayCredential reports that Provider holds the backend's gateway
 	// credential rather than its bucket-admin one (ADR-20261031122757 §4).
 	GatewayCredential bool
+	// Versioning is the backend's BackendConfig.Versioning mode.
+	Versioning string
 }
+
+// AlwaysVersioned reports a backend whose every bucket is created versioned
+// and never suspended (ADR-20261220081023).
+func (b Backend) AlwaysVersioned() bool { return b.Versioning == BackendVersioningAlways }
 
 func fingerprint(c BackendConfig) string {
 	endpoint := c.Endpoint
@@ -771,6 +777,12 @@ func fingerprint(c BackendConfig) string {
 	}
 	if c.OwnedNodeReceipts {
 		identity += "\x00owned-node-receipts-v1"
+	}
+	// An always-versioned backend trusts provider version IDs; turning an
+	// existing backend into one (or back) fences its buckets instead of
+	// rereading their history (ADR-20261220081023).
+	if c.Versioning == BackendVersioningAlways {
+		identity += "\x00versioning-always-v1"
 	}
 	sum := sha256.Sum256([]byte(identity))
 	return hex.EncodeToString(sum[:])

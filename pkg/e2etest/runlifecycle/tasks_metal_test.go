@@ -36,6 +36,21 @@ func taskHTTP(t *testing.T, f *runFixture, method, path string, body any, status
 	}
 	return data
 }
+
+// inboxData answers an agent inbox message's body. Tool replies stay out of
+// history, which holds a reference the owning account resolves (#8828).
+func inboxData(t *testing.T, f *runFixture, endpointID string, msg state.ManagedRealtimeChannelMessage) []byte {
+	t.Helper()
+	var ref struct {
+		ID string `json:"gregale_inbox_payload"`
+	}
+	if json.Unmarshal(msg.Data, &ref) != nil || ref.ID == "" {
+		return msg.Data
+	}
+	return taskHTTP(t, f, "POST", "/v1/agent-tools/inbox/resolve", map[string]string{"gregale_inbox_payload": ref.ID,
+		"endpoint_id": endpointID, "thread_id": msg.Metadata["thread_id"], "message_id": msg.Metadata["message_id"],
+		"kind": msg.Metadata["kind"]}, 200)
+}
 func TestSourceTaskContinuationMetal(t *testing.T)        { taskContinuationJourney(t, false) }
 func TestSourceRunControlsContinuationMetal(t *testing.T) { taskContinuationJourney(t, true) }
 
@@ -99,7 +114,7 @@ func taskContinuationJourney(t *testing.T, controls bool) {
 			var result struct {
 				Text string `json:"text"`
 			}
-			_ = json.Unmarshal(history.Messages[0].Data, &result)
+			_ = json.Unmarshal(inboxData(t, f, endpoint.ID, history.Messages[0]), &result)
 			if strings.HasPrefix(result.Text, "gregale_task:") {
 				detail = result.Text
 			}
@@ -171,7 +186,7 @@ func taskContinuationJourney(t *testing.T, controls bool) {
 			t.Fatal(err)
 		}
 		if len(history.Messages) > 0 {
-			if len(history.Messages) != 1 || !strings.Contains(string(history.Messages[0].Data), id) {
+			if len(history.Messages) != 1 || !strings.Contains(string(inboxData(t, f, endpoint.ID, history.Messages[0])), id) {
 				t.Fatal("duplicate or mismatched continuation")
 			}
 			break

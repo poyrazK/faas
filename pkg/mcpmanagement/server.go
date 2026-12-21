@@ -361,6 +361,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerPlanReceipts(s, m)
 	registerOperations(s, m)
 	registerResourceInventory(s, m)
+	registerSecretSyncTools(s, m)
 	registerExecution(s, m)
 	registerSandboxes(s, m)
 	registerSandboxDesktop(s, m)
@@ -515,6 +516,10 @@ type ToolError struct {
 	// WorkloadCandidates are the app directories a first Git plan refused
 	// to choose between; re-plan with one as source_root.
 	WorkloadCandidates []api.FirstGitWorkloadCandidate `json:"workload_candidates,omitempty"`
+	// StartCommandRequired asks the agent to re-plan with start_command,
+	// confirming SuggestedStartCommand (when set) or another command.
+	StartCommandRequired  bool   `json:"start_command_required,omitempty"`
+	SuggestedStartCommand string `json:"suggested_start_command,omitempty"`
 	// Approval is the agent approval request behind approval_required,
 	// approval_denied or approval_expired (ADR-20261104140058).
 	Approval *toolApproval `json:"approval,omitempty"`

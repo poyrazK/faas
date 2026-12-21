@@ -288,6 +288,14 @@ Your app used more than its RAM limit and was killed
 
 See [Size an app: RAM, CPU and instances](app-sizing.md), [Check an app and explain a rollback](debug-status.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
+### `app_scope_in_project`
+
+HTTP 409 Conflict · App is in a project
+
+### `app_scope_production`
+
+HTTP 422 Unprocessable Entity · Production cannot be stopped
+
 ### `app_startup_crash`
 
 HTTP 422 Unprocessable Entity · App exited during startup
@@ -794,7 +802,7 @@ See [Deploys](deploys.md#limits).
 
 ### `deploy_settings_conflict`
 
-HTTP 409 Conflict · Deploy settings changed
+HTTP 409 Conflict · Deploy settings changed; Review the active release
 
 ### `deploy_signature_invalid`
 
@@ -2500,6 +2508,10 @@ HTTP 410 Gone · Invitation invalid
 
 See [Account and organization management](account.md#invitations).
 
+### `org_key_person_required`
+
+HTTP 403 Forbidden · Organization keys cannot do this
+
 ### `org_last_owner`
 
 HTTP 409 Conflict · Cannot remove the last owner
@@ -2880,6 +2892,10 @@ Outbound integration is unavailable
 
 The gateway's own call cannot use this outbound integration
 
+### `outbound_mcp_session`
+
+MCP connections require a stateless server
+
 ### `outbound_method_not_allowed`
 
 AI prompts take POST requests; CONNECT is not supported; Feedback takes POST
@@ -2926,7 +2942,7 @@ The replay cannot use this outbound integration
 
 ### `outbound_request_invalid`
 
-Outbound request could not be constructed
+Outbound request could not be constructed; Run request body could not be read
 
 ### `outbound_request_too_large`
 
@@ -2942,11 +2958,11 @@ Outbound provider response headers exceed the gateway limit
 
 ### `outbound_response_sensitive`
 
-Workflow outbound response contains sensitive authorization data
+Outbound response contains sensitive authorization data
 
 ### `outbound_response_too_large`
 
-Outbound provider response exceeds the gateway limit; Workflow outbound response is incomplete or exceeds the limit
+Outbound response is incomplete or exceeds the limit; Outbound provider response exceeds the gateway limit
 
 ### `outbound_retry_budget_exhausted`
 
@@ -3021,6 +3037,10 @@ HTTP 422 Unprocessable Entity · Spend cap required
 See [Billing](billing.md#spend-cap).
 
 ## P
+
+### `page_load_failed`
+
+The response's `title` and `detail` describe the failure.
 
 ### `password_too_weak`
 
@@ -3896,6 +3916,16 @@ HTTP 409 Conflict · Replay repair unavailable
 
 HTTP 409 Conflict · Production replay unavailable
 
+### `project_app_adoption_required`
+
+HTTP 409 Conflict · Service names are held by standalone apps
+
+See [How Gregale turns a repository into services](compose-services.md).
+
+### `project_app_adoption_unsupported`
+
+HTTP 409 Conflict · Apps cannot be adopted in this deploy
+
 ### `project_app_already_in_project`
 
 HTTP 409 Conflict · App is already in a project
@@ -4752,6 +4782,10 @@ HTTP 409 Conflict · Handler retry unavailable
 
 HTTP 409 Conflict · Retry batch key already used
 
+### `review_changed`
+
+HTTP 409 Conflict · Review required; Plan changed
+
 ### `reviewed_environment_changed`
 
 HTTP 409 Conflict · Reviewed environment changed
@@ -5035,6 +5069,12 @@ HTTP 404 Not Found · Secret group value not found
 HTTP 400 Bad Request · Invalid secret key
 
 See [Secrets](secrets.md), [Add, change and remove secrets for an app](secrets-set.md).
+
+### `secret_key_synced`
+
+HTTP 409 Conflict · Key is synced from a provider
+
+See [Secrets](secrets.md#sync-from-a-provider).
 
 ### `secret_not_found`
 

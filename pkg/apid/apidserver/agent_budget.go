@@ -95,6 +95,12 @@ func (s *server) chargeAgentBudget(w http.ResponseWriter, r *http.Request, plan 
 // chargeAppUpdate prices a PATCH of an app's RAM, min_instances, scaling
 // policy, execution mode or service and worker replicas.
 func (s *server) chargeAppUpdate(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, req api.UpdateAppRequest, ram int) (func(), bool) {
+	before, after := appUpdateCost(acct.Plan, app, req, ram)
+	return s.chargeAgentBudget(w, r, acct.Plan, before, after)
+}
+
+// appUpdateCost prices both native writes and read-only hosted-agent estimates.
+func appUpdateCost(plan api.Plan, app state.App, req api.UpdateAppRequest, ram int) (int64, int64) {
 	floor := app.MinInstances
 	if req.MinInstances != nil {
 		floor = *req.MinInstances
@@ -111,7 +117,7 @@ func (s *server) chargeAppUpdate(w http.ResponseWriter, r *http.Request, acct st
 		manifest = apiManifestFromState(app.Manifest)
 	}
 	floor = max(floor, modeFloor(manifest, hasPolicy))
-	return s.chargeAgentBudget(w, r, acct.Plan, standingMillicents(appFloor(app), app.RAMMB, acct.Plan), standingMillicents(floor, ram, acct.Plan))
+	return standingMillicents(appFloor(app), app.RAMMB, plan), standingMillicents(floor, ram, plan)
 }
 
 // chargeAppCreate prices a new app: one that is a service or worker runs

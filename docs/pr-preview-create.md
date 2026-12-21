@@ -35,7 +35,11 @@ test secret blocks the preview, use the owner entry flow described below.
 After verification, the deployment retains the exact check. Reopen it from
 a fresh MCP connection with `gregale_open_release`, the repo URL as `repo`,
 and the full `commit_sha`, even after the branch advances. The saved result
-includes the HTTP status and exact deployment ID. To enable future PR
+includes the HTTP status and exact deployment ID. A later check with
+`fresh_probe` does not replace it, so the CLI and the tool's `evidence`
+lines show both: `Verified at <time>: GET /ready returned HTTP 200 ...`
+for the saved proof and `Last checked at <time>: ... HTTP 500 ...` for the
+newest probe. To enable future PR
 previews, approve `--enable-repository-previews` separately while the
 approved commit is still the default branch head.
 
@@ -250,9 +254,26 @@ gregale resume https://github.com/acme/api
 
 The CLI asks before deploying. In JSON mode `start` returns the review.
 Use `gregale preview first run --resume OPERATION_ID --yes` after approval.
-When `gregale --json resume` returns several `items` it exits nonzero and
-does no work on any of them. Choose an ID and run
+With a URL, when `gregale --json resume URL` returns several `items` it exits
+nonzero and does no work on any of them. Choose an ID and run
 `gregale preview first run --resume OPERATION_ID` to check that deployment.
+
+### Pick up unfinished deploy work
+
+`gregale resume` without a URL lists every deploy you left in progress, newest
+first, with the command that continues each:
+
+- first Git previews not yet applied, verified, staged or activated;
+- releases still building, staged at 0% traffic, split or rolling out;
+- first deploys reviewed with `gregale start` on this machine and not yet
+  submitted.
+
+In a terminal, pick one and the CLI runs its next step, which still asks
+before it changes anything. Promotions are printed, never run. Scripts and
+agents use `gregale --json resume`; the list comes from `GET /v1/unfinished`,
+and `gregale_context` with `compact=true` returns it to MCP agents as
+`unfinished`, each item with the tool and arguments that continue it.
+Reading the list never wakes an app or starts a build.
 
 The personal workspace shows up to 20 recent reviews. Unsubmitted reviews
 expire after 15 minutes. Accepted operations remain resumable for another

@@ -2138,6 +2138,12 @@ func (s *server) ConfigureLiveQueriesForTest(getenv func(string) string) error {
 // capacity_unavailable.
 func (s *server) ConfigureAgentsForTest() { s.configureAgents(nil) }
 
+// ConfigureAgentsForTest uses production wiring with the fixture's isolated database.
+func (e pgHandlerEnv) ConfigureAgentsForTest(t *testing.T) {
+	e.s.configureAgents(e.pool)
+	t.Cleanup(e.s.stopPrivateTools)
+}
+
 // LiveRoutesForTest lists an app's live routes; accounts outside the rollout
 // get none before the store is read.
 func (s *server) LiveRoutesForTest(ctx context.Context, accountID, appID string) ([]realtime.LiveRoute, error) {
@@ -3210,3 +3216,7 @@ func EnvironmentBranchDataStatusForTest(err error, attempts int, failed bool) st
 // ErrEnvironmentBranchPreviewDatabaseLimitForTest is the preview database
 // limit a branch copy reports at once.
 var ErrEnvironmentBranchPreviewDatabaseLimitForTest = errEnvironmentBranchPreviewDatabaseLimit
+
+// DirectLoopback exposes directLoopback, the capability gateway's exemption
+// from the run-call routes' rate limit.
+var DirectLoopback = directLoopback

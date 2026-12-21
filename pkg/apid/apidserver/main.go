@@ -862,6 +862,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		ctx = state.WithBackgroundWork(ctx)
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCronActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runJobPrefixLister(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runSecretSyncLoop(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresChangesActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEventSubscriptionActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSafeProjectReleaseWorker(ctx) })
@@ -1119,6 +1120,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 			srv.analyticsArchive = archiveClient
 		}
 		reportLogArchiveEnabled(srv, archiveClient != nil)
+		// After the archive client is set: the attacher reads it once.
+		startRuntimeIssueEvidence(ctx, srv, log)
 		startFeatureFlagAutoAdvancer(ctx, srv, log)
 		startFeatureFlagLifecycleReconciler(ctx, srv, log)
 		startFlagExperimentReconciler(ctx, srv, log) // ADR 20261115163113
@@ -2107,6 +2110,9 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// (ADR-20261122132055 §8 amendment 2), and only records while that is off.
 	if b := srv.sandboxStorageBilling; b != nil {
 		b.Sink, _ = srv.billingProvider.(billing.SandboxStorageLineItemSink)
+		go background.Staggered(ctx, background.StartSpread, func() { b.Run(ctx) })
+	}
+	if b := srv.sandboxDedicatedEgressBilling; b != nil {
 		go background.Staggered(ctx, background.StartSpread, func() { b.Run(ctx) })
 	}
 

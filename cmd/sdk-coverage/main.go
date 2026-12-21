@@ -373,6 +373,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/run-calls":                            true, // host-to-host: capability gateway
+	"POST /v1/agent-tools/run-screenshots":                      true, // host-to-host: capability gateway
 	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
 	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
 	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
@@ -423,6 +425,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-egress-proxies":                            true,
 	"POST /v1/sandbox-egress-proxies":                           true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":                  true,
+	"GET /v1/sandbox-egress-addresses":                          true,
 	"GET /v1/sandbox-browser-challenge-channels":                true,
 	"PUT /v1/sandbox-browser-challenge-channels":                true,
 	"GET /v1/orgs/{organization}/browser-profiles":              true,
@@ -970,6 +973,13 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/apps/{slug}/replay-comparisons/{comparison}/draft/verification":                          "VerifyProductionReplayDraft",
 	// Secret groups (ADR-20261130214124): one client method serves the
 	// personal and organization routes; org selects the owner.
+	"GET /v1/secret-syncs":                                                      "ListSecretSyncs",
+	"POST /v1/secret-syncs":                                                     "CreateSecretSync",
+	"GET /v1/secret-syncs/{id}":                                                 "GetSecretSync",
+	"DELETE /v1/secret-syncs/{id}":                                              "DeleteSecretSync",
+	"POST /v1/secret-syncs/{id}/run":                                            "RunSecretSync",
+	"PUT /v1/secret-syncs/{id}/token":                                           "SetSecretSyncToken",
+	"POST /v1/secret-syncs/{id}/detach":                                         "DetachSecretSyncKey",
 	"GET /v1/secret-groups":                                                     "ListSecretGroups",
 	"POST /v1/secret-groups":                                                    "CreateSecretGroup",
 	"GET /v1/secret-groups/{name}":                                              "GetSecretGroup",
@@ -1053,6 +1063,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/anonymous/sessions": "CreateAnonymousSession",
 	"POST /v1/account/claim-link": "CreateClaimLink",
 	// Reviewed agent-tool publication, grants, invocation and execution credentials.
+	"PUT /v1/agent-tools/mcp/connections/{id}":                 "BindHostedAgentMCPOAuth",
 	"DELETE /v1/tool-grants/{id}":                              "RevokeToolGrant",
 	"DELETE /v1/tool-oauth-connections/{id}":                   "RevokeToolOAuthConnection",
 	"GET /v1/delegated-tool-connections/{grant}":               "GetDelegatedToolConnection",
@@ -2183,6 +2194,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/projects/{slug}":                                            "GetProject",
 	"PATCH /v1/projects/{slug}":                                          "UpdateProject",
 	"POST /v1/projects/{slug}/apps":                                      "AddAppToProject",
+	"POST /v1/apps/{slug}/environments/{environment}/stop":               "StopAppScope",
 	"GET /v1/projects/{slug}/rollbacks":                                  "ListProjectRollbacks",
 	"POST /v1/projects/{slug}/rollbacks":                                 "StartProjectRollback",
 	"GET /v1/projects/{slug}/rollbacks/preview":                          "PreviewProjectRollback",
@@ -2579,6 +2591,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
 	"POST /v1/preview/{slug}/configuration/retry":                                  "RetryPreviewConfiguration",
 	"GET /v1/first-git-previews":                                                   "ListFirstGitPreviews",
+	"GET /v1/unfinished":                                                           "ListUnfinished",
 	"POST /v1/first-git-previews/plan":                                             "PlanFirstGitPreview",
 	"POST /v1/first-git-previews/apply":                                            "ApplyFirstGitPreview",
 	"POST /v1/first-git-previews/status":                                           "GetFirstGitPreviewStatus",

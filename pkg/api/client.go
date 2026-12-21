@@ -2275,6 +2275,9 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectAppSlugPrefix(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build app name prefix field: %w", err)
 	}
+	if err := writeProjectAdopt(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build adopt field: %w", err)
+	}
 	if err := writeProjectLocalImages(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build local images field: %w", err)
 	}
@@ -2552,9 +2555,17 @@ func (c *Client) UpdateProject(ctx context.Context, slug string, req UpdateProje
 
 // AddAppToProject moves the standalone app into the project
 // (ADR-20261219113705) and returns the moved app.
-func (c *Client) AddAppToProject(ctx context.Context, project, app string) (AppResponse, error) {
+func (c *Client) AddAppToProject(ctx context.Context, project string, req AddProjectAppRequest) (AppResponse, error) {
 	var out AppResponse
-	return out, c.do(ctx, http.MethodPost, "/v1/projects/"+url.PathEscape(project)+"/apps", AddProjectAppRequest{App: app}, &out)
+	return out, c.do(ctx, http.MethodPost, "/v1/projects/"+url.PathEscape(project)+"/apps", req, &out)
+}
+
+// StopAppScope stops serving a standalone app's non-production scope
+// (ADR-20261219113705 amendment 1).
+func (c *Client) StopAppScope(ctx context.Context, app, scope string) (StopAppScopeResponse, error) {
+	var out StopAppScopeResponse
+	path := "/v1/apps/" + url.PathEscape(app) + "/environments/" + url.PathEscape(scope) + "/stop"
+	return out, c.do(ctx, http.MethodPost, path, nil, &out)
 }
 
 // ListProjectEnvironments returns the durable environment registry for a
@@ -6140,11 +6151,14 @@ func (c *Client) GetAppRequestAnalytics(ctx context.Context, slug, since string)
 
 // AppRequestAnalyticsOptions carries the optional historical analytics
 // window. Since accepts a duration (24h, 7d) or an RFC3339 start timestamp;
-// Until is an optional RFC3339 exclusive upper bound.
+// Until is an optional RFC3339 exclusive upper bound. Status keeps only the
+// requests answered with one HTTP status code (404) or class (4xx, 5xx);
+// it goes with GroupBy route or status.
 type AppRequestAnalyticsOptions struct {
 	Since   string
 	Until   string
 	GroupBy string
+	Status  string
 }
 
 // GetAppRequestAnalyticsOpts returns the bounded historical request analytics
@@ -6162,6 +6176,9 @@ func (c *Client) GetAppRequestAnalyticsOpts(ctx context.Context, slug string, op
 	if opts.GroupBy != "" {
 		q.Set("group_by", opts.GroupBy)
 	}
+	if opts.Status != "" {
+		q.Set("status", opts.Status)
+	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
@@ -6171,13 +6188,15 @@ func (c *Client) GetAppRequestAnalyticsOpts(ctx context.Context, slug string, op
 // AppRequestAnalyticsTimeseriesOptions carries the optional historical
 // analytics window and exact route/method drill-down for the zero-filled
 // hourly series. Route and Method must be supplied together; empty values
-// request the app-wide series.
+// request the app-wide series. Status is the same filter as
+// AppRequestAnalyticsOptions.Status.
 type AppRequestAnalyticsTimeseriesOptions struct {
 	Since   string
 	Until   string
 	Route   string
 	Method  string
 	GroupBy string
+	Status  string
 }
 
 // GetAppRequestAnalyticsTimeseries returns the zero-filled hourly request
@@ -6201,6 +6220,9 @@ func (c *Client) GetAppRequestAnalyticsTimeseries(ctx context.Context, slug stri
 	}
 	if opts.GroupBy != "" {
 		q.Set("group_by", opts.GroupBy)
+	}
+	if opts.Status != "" {
+		q.Set("status", opts.Status)
 	}
 	if len(q) > 0 {
 		path += "?" + q.Encode()

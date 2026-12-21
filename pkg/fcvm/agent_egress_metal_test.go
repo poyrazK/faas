@@ -61,7 +61,8 @@ type recordingProxy struct {
 	calls []string
 }
 
-func (p *recordingProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, _ *agentproxy.BrokerSpec) error {
+func (p *recordingProxy) Register(_ context.Context, addr netip.Addr, accountID, sandboxID, upstream string, _ *agentproxy.BrokerSpec,
+	_ netip.Addr) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls = append(p.calls, fmt.Sprintf("register %s %s %s %q", addr, accountID, sandboxID, upstream))
@@ -147,7 +148,14 @@ func agMetalHost(t *testing.T, dir string) nftRenderer {
 			}
 		}
 	})
-	// The node's public interface is the host's default route's.
+	agMetalPublicPolicy(t)
+	return renderer
+}
+
+// agMetalPublicPolicy makes the host's default route's interface the node's
+// public interface in this process's host policy.
+func agMetalPublicPolicy(t *testing.T) {
+	t.Helper()
 	fields := strings.Fields(agRun(t, "ip", "-4", "route", "show", "default"))
 	public := ""
 	for i := 0; i+1 < len(fields); i++ {
@@ -158,10 +166,9 @@ func agMetalHost(t *testing.T, dir string) nftRenderer {
 	if public == "" {
 		t.Fatal("the host has no default route")
 	}
-	next := oldPolicy
+	next := *netns.ActiveHostPolicyForRender()
 	next.PublicIface = public
 	netns.SwapActiveHostPolicy(next)
-	return renderer
 }
 
 // agMetalTunnel builds the agent tunnel: wg-fcag on the host with the

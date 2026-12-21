@@ -7790,7 +7790,8 @@ WHERE payload.execution_id = sqlc.arg(execution_id)
 
 -- name: ExecutionMarkRunning :one
 UPDATE executions
-SET status = 'running', started_at = sqlc.arg(started_at), updated_at = sqlc.arg(started_at)
+SET status = 'running', started_at = sqlc.arg(started_at), updated_at = sqlc.arg(started_at),
+    start_path = sqlc.narg(start_path)
 WHERE id = sqlc.arg(execution_id)
   AND status = 'restoring'
   AND lease_token = sqlc.arg(lease_token)
@@ -16709,8 +16710,11 @@ INSERT INTO object_storage_capacity_reconciliations(id,bucket_id,state,deadline_
 VALUES($1,$2,'completed',now(),now(),'all_versions',true);
 
 -- name: ObjectBucketAllVersionStartVersioning :exec
+-- status is the provider's observed versioning: Suspended for a GCS
+-- never-versioned bucket (ADR-20261107214517), Enabled for a bucket on an
+-- always-versioned backend (ADR-20261220081023).
 INSERT INTO object_bucket_versioning(bucket_id,desired_status,observed_status,state,revision,versions_required,propagation_until,capacity_job_id)
-VALUES($1,'Suspended','Suspended','ready',1,true,now(),$2);
+VALUES(sqlc.arg(bucket_id),sqlc.arg(status)::text,sqlc.arg(status)::text,'ready',1,true,now(),sqlc.arg(capacity_job_id));
 
 -- name: ObjectBucketAllVersionStartUsage :exec
 INSERT INTO object_storage_bucket_usage(bucket_id,observed_at,attempt_at,inventory_scope)
@@ -17547,7 +17551,12 @@ UPDATE managed_postgres_databases SET cutover_id=NULL WHERE cutover_id=sqlc.arg(
 UPDATE managed_postgres_bindings SET cutover_id=NULL WHERE cutover_id=sqlc.arg(id)::text::uuid;
 
 -- name: ReleaseManagedPostgresCutover :execrows
-UPDATE managed_postgres_cutovers SET lease_token=NULL,lease_until=NULL,last_error_code=sqlc.arg(code)::text,
+-- The first credential_refused after any other outcome restarts attempt_count
+-- at 1, so while that code stands the count is of refusals in a row: a
+-- database switch gives up after api.DatabaseSwitchCredentialRefusals of them.
+UPDATE managed_postgres_cutovers SET lease_token=NULL,lease_until=NULL,
+attempt_count=CASE WHEN sqlc.arg(code)::text='credential_refused' AND last_error_code IS DISTINCT FROM 'credential_refused' THEN 1 ELSE attempt_count END,
+last_error_code=sqlc.arg(code)::text,
 retry_at=sqlc.arg(retry_at)::timestamptz,updated_at=sqlc.arg(now)::timestamptz
 WHERE id=sqlc.arg(id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
 AND lease_token=sqlc.arg(token)::text AND lease_until>sqlc.arg(now);
@@ -32835,17 +32844,18 @@ SELECT EXISTS (
     UNION ALL
     SELECT 1 FROM static_egress_addresses AS inventory
     WHERE inventory.account_id = sqlc.arg(account_id)::uuid AND inventory.ip = sqlc.arg(customer_ip)::inet
+      AND inventory.kind = 'app'
 );
 
 -- name: ListStaticEgressAddresses :many
-SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.kind, a.created_at, a.updated_at,
        coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
 FROM static_egress_addresses a
 JOIN compute_nodes n ON n.id = a.node_id
 ORDER BY a.ip;
 
 -- name: GetStaticEgressAddress :one
-SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.created_at, a.updated_at,
+SELECT a.ip, a.node_id, n.name AS node_name, a.account_id, a.note, a.kind, a.created_at, a.updated_at,
        coalesce((SELECT p.id::text FROM apps p WHERE p.static_egress_ip = a.ip AND p.status <> 'deleted' LIMIT 1), '')::text AS pinned_app_id
 FROM static_egress_addresses a
 JOIN compute_nodes n ON n.id = a.node_id
@@ -32854,27 +32864,35 @@ WHERE a.ip = sqlc.arg(ip)::inet;
 -- name: ListAssignedStaticEgressAddressesForNode :many
 SELECT ip, account_id::text AS account_id
 FROM static_egress_addresses
-WHERE node_id = sqlc.arg(node_id)::uuid AND account_id IS NOT NULL
+WHERE node_id = sqlc.arg(node_id)::uuid AND account_id IS NOT NULL AND kind = 'app'
 ORDER BY ip;
 
 -- name: ListStaticEgressAddressesForAccount :many
 SELECT ip FROM static_egress_addresses
-WHERE account_id = sqlc.arg(account_id)::uuid
+WHERE account_id = sqlc.arg(account_id)::uuid AND kind = 'app'
+ORDER BY ip;
+
+-- name: ListSandboxStaticEgressAddresses :many
+-- ADR-20261220090000 §2: the published sandbox pool and the account's own
+-- sandbox addresses.
+SELECT ip, node_id::text AS node_id, kind FROM static_egress_addresses
+WHERE kind = 'sandbox_pool' OR (kind = 'sandbox_dedicated' AND account_id = sqlc.arg(account_id)::uuid)
 ORDER BY ip;
 
 -- name: StaticEgressAddressNodeIDs :many
 SELECT node_id::text AS node_id FROM static_egress_addresses
-WHERE ip = sqlc.arg(ip)::inet AND account_id = sqlc.arg(account_id)::uuid;
+WHERE ip = sqlc.arg(ip)::inet AND account_id = sqlc.arg(account_id)::uuid AND kind = 'app';
 
 -- name: InsertStaticEgressAddress :exec
-INSERT INTO static_egress_addresses (ip, node_id, account_id, note)
-VALUES (sqlc.arg(ip)::inet, sqlc.arg(node_id)::uuid, sqlc.narg(account_id)::uuid, sqlc.arg(note)::text);
+INSERT INTO static_egress_addresses (ip, node_id, account_id, note, kind)
+VALUES (sqlc.arg(ip)::inet, sqlc.arg(node_id)::uuid, sqlc.narg(account_id)::uuid, sqlc.arg(note)::text, sqlc.arg(kind)::text);
 
 -- name: UpdateStaticEgressAddress :execrows
 UPDATE static_egress_addresses
 SET node_id = sqlc.arg(node_id)::uuid,
     account_id = sqlc.narg(account_id)::uuid,
     note = sqlc.arg(note)::text,
+    kind = sqlc.arg(kind)::text,
     updated_at = now()
 WHERE ip = sqlc.arg(ip)::inet;
 
@@ -34231,3 +34249,29 @@ INSERT INTO data_api_mcp_environment_agent_scopes (app_id,environment_id,connect
 SELECT s.app_id,sqlc.arg(environment_id)::uuid,s.connection_id,s.name,s.relations,s.functions,s.subject,s.read_only,now(),now()
 FROM data_api_mcp_environment_agent_scopes s
 WHERE s.app_id=sqlc.arg(app_id)::uuid AND s.environment_id=sqlc.arg(source_environment_id)::uuid;
+
+-- name: ListSandboxDedicatedEgressAssignments :many
+-- ADR-20261220090000 §6: the dedicated sandbox egress assignments that
+-- overlap [period_start, period_end).
+SELECT ip, account_id::text AS account_id, assigned_at, released_at
+FROM sandbox_dedicated_egress_assignments
+WHERE assigned_at < sqlc.arg(period_end)::timestamptz
+  AND (released_at IS NULL OR released_at > sqlc.arg(period_start)::timestamptz)
+ORDER BY account_id, ip, assigned_at;
+
+-- name: OldestSandboxDedicatedEgressAssignment :one
+SELECT assigned_at FROM sandbox_dedicated_egress_assignments
+ORDER BY assigned_at LIMIT 1;
+
+-- name: GetSandboxDedicatedEgressBillingPeriod :one
+SELECT address_days, cents_per_month, amount_cents, finalized_at
+FROM sandbox_dedicated_egress_billing_periods
+WHERE account_id = sqlc.arg(account_id)::uuid AND period_start = sqlc.arg(period_start)::timestamptz;
+
+-- name: InsertSandboxDedicatedEgressBillingPeriod :exec
+-- A month another apid replica already closed is kept as it is.
+INSERT INTO sandbox_dedicated_egress_billing_periods
+    (account_id, period_start, period_end, address_days, cents_per_month, amount_cents)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(period_start)::timestamptz, sqlc.arg(period_end)::timestamptz,
+        sqlc.arg(address_days)::integer, sqlc.arg(cents_per_month)::bigint, sqlc.arg(amount_cents)::bigint)
+ON CONFLICT (account_id, period_start) DO NOTHING;

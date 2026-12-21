@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 // Registration is one agent VM's identity, as its node's vmmd registered it
@@ -22,6 +24,10 @@ type Registration struct {
 	// Broker is the session's credential broker, if any
 	// (ADR-20261208174206 §3). It lives only in memory.
 	Broker *Broker
+	// Egress is the account's dedicated address the VM leaves from
+	// (ADR-20261220090000 §5), in place of the gateway's own addresses.
+	// Invalid leaves from those.
+	Egress netip.Addr
 }
 
 // Slices maps agent tunnel addresses to the node slices they belong to:
@@ -53,6 +59,12 @@ type Registry struct {
 
 	mu   sync.Mutex
 	regs map[netip.Addr]Registration
+
+	// LocalAddr reports whether an address is on one of the gateway's own
+	// interfaces. A registration's dedicated egress address must be: vmmd
+	// adds it to the namespace before registering. Nil refuses every
+	// dedicated address.
+	LocalAddr func(netip.Addr) bool
 }
 
 // NewRegistry is an empty registry for the tunnel's slices; a registration
@@ -68,16 +80,34 @@ func NewRegistry(slices Slices, ttl time.Duration, now func() time.Time) *Regist
 // node's slice, or that is not a node.
 var ErrNotYourSlice = errors.New("the address is not in the registering node's slice")
 
+// ErrEgressNotLocal refuses a dedicated egress address the gateway does
+// not hold (ADR-20261220090000 §5): vmmd then fails the boot closed rather
+// than let the VM leave from a shared address.
+var ErrEgressNotLocal = errors.New("the dedicated egress address is not on the gateway")
+
 // Register adds or renews addr's registration on behalf of peer, the
 // node's tunnel address. A node registers only its own slice's VMs, never
-// its own address.
-func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string, upstream *Upstream, broker *Broker) (Registration, error) {
+// its own address. egress, when valid, is the dedicated address the VM
+// leaves from; it must be a public IPv4 address on the gateway.
+func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string, upstream *Upstream, broker *Broker,
+	egress netip.Addr) (Registration, error) {
 	node, ok := r.slices.nodeOf(addr)
 	if !ok || node != peer || addr == node {
 		return Registration{}, ErrNotYourSlice
 	}
 	if accountID == "" || len(accountID) > 64 || sandboxID == "" || len(sandboxID) > 64 {
 		return Registration{}, fmt.Errorf("a registration needs an account and a sandbox of at most 64 bytes")
+	}
+	if egress.IsValid() {
+		if err := api.ValidateStaticEgressIP(egress); err != nil {
+			return Registration{}, fmt.Errorf("dedicated egress address %s: %w", egress, err)
+		}
+		if upstream != nil {
+			return Registration{}, errors.New("a dedicated egress address and an egress proxy exclude each other")
+		}
+		if r.LocalAddr == nil || !r.LocalAddr(egress) {
+			return Registration{}, fmt.Errorf("%w: %s", ErrEgressNotLocal, egress)
+		}
 	}
 	r.mu.Lock()
 	if old, ok := r.regs[addr]; ok && old.Broker.Same(broker) {
@@ -86,7 +116,7 @@ func (r *Registry) Register(peer, addr netip.Addr, accountID, sandboxID string, 
 		broker = old.Broker
 	}
 	reg := Registration{Addr: addr, Node: node, AccountID: accountID, SandboxID: sandboxID, Expires: r.now().Add(r.ttl), Upstream: upstream,
-		Broker: broker}
+		Broker: broker, Egress: egress}
 	r.regs[addr] = reg
 	r.mu.Unlock()
 	return reg, nil

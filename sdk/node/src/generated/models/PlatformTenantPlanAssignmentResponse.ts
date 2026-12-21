@@ -12,6 +12,10 @@ export type PlatformTenantPlanAssignmentResponse = {
   plan_name?: string;
   rate_card_id: string;
   effective_from: string;
+  /**
+   * Who made it: the owner, the tenant itself, or a tenant's downgrade falling due.
+   */
+  source?: 'owner' | 'self_serve' | 'scheduled';
   created_at: string;
 };
 

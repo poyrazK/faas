@@ -79,7 +79,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"audit", "Search your account's audit log", "Observe"},
 	{"alert", "Manage alert rules, channels, incidents, SLOs and checks", "Observe"},
 	{"mcp", "Connect agents, host MCP servers, or call MCP tools", "Agents"},
-	{"agent", "Answer hosted agent questions and decide run approvals", "Agents"},
+	{"agent", "Configure hosted MCP connections, answer agent questions and decide run approvals", "Agents"},
 	{"account", "Manage your account, MFA and data exports", "Account"},
 	{"org", "Manage orgs, members and invitations", "Account"},
 	{"key", "Manage your account's API keys", "Account"},
@@ -136,6 +136,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release automation", "release-automation"},
 	{"release checks", "release-checks"},
 	{"release open", "release-open"},
+	{"release stop", "release-stop"},
 	{"release rebuild", "release-rebuild"},
 	{"release follow", "release-follow"},
 	{"release approval", "approvals"},
@@ -513,6 +514,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent run deny", "agents runs deny"},
 	{"agent input list", "agents inputs list"},
 	{"agent input respond", "agents inputs respond"},
+	{"agent mcp generate", "agents mcp-generate"},
 
 	// Account.
 	{"account mfa", "mfa"},

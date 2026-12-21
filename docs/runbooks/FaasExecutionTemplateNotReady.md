@@ -30,6 +30,31 @@ broken for customers.
    `journalctl -u faas-vmmd | grep -i native-snap`. vmmd refuses to start when
    it cannot open `/srv/fc/native-snap` (rc.411 took bhs-2 down this way).
 
+## FaasExecutionTemplateUnused
+
+Applies to `FaasExecutionTemplateUnused` (warn, internal). A node has held a
+ready template for a runtime for an hour, and in that hour at least 20 runs
+of that runtime cold booted and none restored from it (ADR-171 amendments 5
+and 6). Runs work; they start slower than they should.
+
+A template serves a run only when runtime, memory and ephemeral disk all
+match. Runs of an uncaptured shape cold boot by design, so the usual cause is
+captured shapes that match nothing customers send.
+
+1. Compare `faas_execution_template_shapes` in
+   `deploy/ansible/group_vars/compute_nodes/code_runs.yml` with what runs
+   request. The default shape is 128 MB memory, 64 MB ephemeral disk
+   (`api.ExecutionMemoryDefaultMB`, `api.ExecutionEphemeralDiskDefaultMB`).
+2. Run receipts say how each run started: `gregale runs get <id>` shows
+   `start_path` beside `limits.memory_mb` and `limits.ephemeral_disk_mb`.
+3. If runs of a captured shape cold boot, the template is not being matched.
+   Check schedd's journal for `execution template identity invalid`, and
+   that the node has finished capturing since the last release (a release
+   changes the runtime base, so older templates no longer match).
+
+To capture another shape, add it to `faas_execution_template_shapes` and
+release; each shape costs one memory file of its size per compute node.
+
 ## Turn templates off
 
 Clear `faas_execution_template_account_id` in

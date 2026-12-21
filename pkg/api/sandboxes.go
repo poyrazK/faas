@@ -710,6 +710,26 @@ type SandboxNetwork struct {
 	// EgressProxy names one of the account's egress proxies a web-mode
 	// session leaves through (ADR-20261202083459 §1).
 	EgressProxy string `json:"egress_proxy,omitempty"`
+	// StaticEgress asks for a static source address (ADR-20261220090000
+	// §1): SandboxStaticEgressShared (the published pool) or
+	// SandboxStaticEgressDedicated (the account's own). The session then runs
+	// only on the nodes holding that address. Empty leaves from any node.
+	StaticEgress string `json:"static_egress,omitempty"`
+}
+
+// The static egress a session may ask for (ADR-20261220090000 §1).
+const (
+	SandboxStaticEgressSharedMode    = "shared"
+	SandboxStaticEgressDedicatedMode = "dedicated"
+)
+
+// SandboxEgressAddresses is GET /v1/sandbox-egress-addresses
+// (ADR-20261220090000 §2): the addresses sandbox sessions with static egress
+// leave from, for a customer's allowlist. Shared is the published pool;
+// Dedicated is the account's own.
+type SandboxEgressAddresses struct {
+	Shared    []string `json:"shared"`
+	Dedicated []string `json:"dedicated"`
 }
 
 // SandboxEgressProxy is a registered customer egress proxy
@@ -1166,6 +1186,11 @@ type Sandbox struct {
 	Credentials []SandboxCredentialView `json:"credentials,omitempty"`
 	// Docker says the session runs a Docker Engine (ADR-20261207161113 §1).
 	Docker bool `json:"docker,omitempty"`
+	// Record says the browser session is recorded (ADR-20261201081510 §2),
+	// and MaxActions is its own action cap (ADR-20261203195815 §4), absent
+	// for the plan's.
+	Record     bool `json:"record,omitempty"`
+	MaxActions int  `json:"max_actions,omitempty"`
 }
 
 // SandboxSnapshot is a persisted workspace (ADR-20261027090013 step 7): a

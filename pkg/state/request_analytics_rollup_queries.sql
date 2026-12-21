@@ -111,7 +111,9 @@ SELECT covered_since, hours_covered_since FROM request_analytics_rollup_coverage
 -- __other__ group; with hourly they are also split by UTC bucket (callers
 -- zero-fill). group_by 'status' groups the route rows by HTTP status. The
 -- route/method filter applies to route rows only, so callers pass group_by
--- 'route' or 'status' with it. A bucket counts when it starts inside the
+-- 'route' or 'status' with it. So does the status filter (status_min to
+-- status_max, both 0 for none): only route rows carry a status, the other
+-- kinds are written with status 0. A bucket counts when it starts inside the
 -- window. latency_hist is the groups' merged histogram, summed bucket by
 -- bucket; callers turn it into percentiles. A row holds its histogram in
 -- latency_hist, latency_hist_int4 or, while two releases write, both
@@ -124,6 +126,7 @@ WITH filtered AS NOT MATERIALIZED (
     WHERE rm.app_id = sqlc.arg(app_id)
       AND rm.account_id = sqlc.arg(account_id)
       AND rm.dimension_kind = CASE WHEN sqlc.arg(group_by)::text = 'status' THEN 'route' ELSE sqlc.arg(group_by)::text END
+      AND (sqlc.arg(status_max)::int = 0 OR rm.status BETWEEN sqlc.arg(status_min)::int AND sqlc.arg(status_max)::int)
       AND ((rm.bucket_start >= sqlc.arg(window_from)::timestamptz AND rm.bucket_start < sqlc.arg(hours_from)::timestamptz)
         OR (rm.bucket_start >= sqlc.arg(hours_until)::timestamptz AND rm.bucket_start < sqlc.arg(window_until)::timestamptz))
     UNION ALL
@@ -133,6 +136,7 @@ WITH filtered AS NOT MATERIALIZED (
     WHERE rh.app_id = sqlc.arg(app_id)
       AND rh.account_id = sqlc.arg(account_id)
       AND rh.dimension_kind = CASE WHEN sqlc.arg(group_by)::text = 'status' THEN 'route' ELSE sqlc.arg(group_by)::text END
+      AND (sqlc.arg(status_max)::int = 0 OR rh.status BETWEEN sqlc.arg(status_min)::int AND sqlc.arg(status_max)::int)
       AND rh.bucket_start >= sqlc.arg(hours_from)::timestamptz
       AND rh.bucket_start <  sqlc.arg(hours_until)::timestamptz
 ), grouped AS NOT MATERIALIZED (

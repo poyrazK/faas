@@ -663,6 +663,11 @@ const (
 	NewSignInLookback   = 90 * 24 * time.Hour
 )
 
+// An organization name is at most OrgNameMaxChars characters
+// (ValidateOrgName). It goes into invitation mail sent to any address, so a
+// name may not carry a message, a link or markup (org review 2026-12-19).
+const OrgNameMaxChars = 64
+
 // The security activity view (ADR 20261108150000) shows at most
 // SecurityActivityMaxEvents events from the last SecurityActivityLookback.
 const (
@@ -2868,6 +2873,12 @@ const DatabaseSwitchCheckInterval = 5 * time.Second
 const DatabaseSwitchBatch = 10
 const DatabaseSwitchLease = 2 * time.Minute
 const DatabaseSwitchRestoreTimeout = time.Hour
+
+// DatabaseSwitchCredentialRefusals is how many times in a row the verifier may
+// refuse the copy's staged credentials before a switch fails, instead of waiting out
+// DatabaseSwitchRestoreTimeout: a refused envelope does not pass on retry
+// (prod 2026-12-20, migration credentials refused for an hour).
+const DatabaseSwitchCredentialRefusals = 3
 const DatabaseSwitchSettleTimeout = 2 * time.Minute
 const DatabaseSwitchDrainTimeout = 10 * time.Minute
 const DatabaseSwitchListMax = 50
@@ -6685,6 +6696,9 @@ type Limits struct {
 	SecretGroupCountMax     int // (Free 2, Hobby 10, Pro 50, Scale 200)
 	SecretGroupKeyCountMax  int // = ProjectSecretCountMax (Free 8, Hobby 25, Pro 50, Scale 100)
 	SecretGroupLinkCountMax int // 100 on every plan
+	// SecretSyncCountMax bounds the ongoing provider syncs (Doppler,
+	// 1Password) one owner keeps (ADR-20261218082208).
+	SecretSyncCountMax int // (Free 0, Hobby 2, Pro 10, Scale 50)
 	// PostgresBindingsPerAppMax bounds the live managed PostgreSQL bindings
 	// one app holds across every scope. Each binding issues its own provider
 	// role, so the count is capped on its own now that managed values left
@@ -8250,6 +8264,7 @@ var planLimits = map[Plan]Limits{
 		SecretGroupCountMax:            2,
 		SecretGroupKeyCountMax:         8,
 		SecretGroupLinkCountMax:        100,
+		SecretSyncCountMax:             0,
 		PostgresBindingsPerAppMax:      8,
 		SecretValueMaxBytes:            4 * 1024,
 		EnvVarsMax:                     16,
@@ -8681,6 +8696,7 @@ var planLimits = map[Plan]Limits{
 		SecretGroupCountMax:            10,
 		SecretGroupKeyCountMax:         25,
 		SecretGroupLinkCountMax:        100,
+		SecretSyncCountMax:             2,
 		PostgresBindingsPerAppMax:      25,
 		SecretValueMaxBytes:            8 * 1024,
 		EnvVarsMax:                     32,
@@ -9142,6 +9158,7 @@ var planLimits = map[Plan]Limits{
 		SecretGroupCountMax:            50,
 		SecretGroupKeyCountMax:         50,
 		SecretGroupLinkCountMax:        100,
+		SecretSyncCountMax:             10,
 		PostgresBindingsPerAppMax:      50,
 		SecretValueMaxBytes:            16 * 1024,
 		EnvVarsMax:                     64,
@@ -9569,6 +9586,7 @@ var planLimits = map[Plan]Limits{
 		SecretGroupCountMax:            200,
 		SecretGroupKeyCountMax:         100,
 		SecretGroupLinkCountMax:        100,
+		SecretSyncCountMax:             50,
 		PostgresBindingsPerAppMax:      100,
 		SecretValueMaxBytes:            32 * 1024,
 		EnvVarsMax:                     256,
@@ -13482,6 +13500,21 @@ var (
 	// hold rules with a port or an address range (ADR-20261211105334 §2):
 	// arbitrary-port egress from Free signups is the common scanning path.
 	SandboxEgressAddressRules = [4]bool{false, true, true, true}
+	// SandboxStaticEgressShared says whether a plan's sessions may ask for
+	// static_egress "shared", the published pool of the compute nodes' own
+	// addresses (ADR-20261220090000 §1). Included in paid plans; Free keeps
+	// the node address, since abuse from the pool harms every customer that
+	// allowlists it.
+	SandboxStaticEgressShared = [4]bool{false, true, true, true}
+	// SandboxStaticEgressDedicated says whether a plan's sessions may ask for
+	// static_egress "dedicated", an address of the account's own
+	// (ADR-20261220090000 §1), while apid's FAAS_SANDBOX_DEDICATED_EGRESS is
+	// on.
+	SandboxStaticEgressDedicated = [4]bool{false, true, true, true}
+	// SandboxDedicatedEgressCentsPerMonth is the charge for one dedicated
+	// sandbox egress address, prorated by the day it is assigned
+	// (ADR-20261220090000 §6): $5 a month.
+	SandboxDedicatedEgressCentsPerMonth = 500
 	// SandboxEgressRangeMinPrefixV4 and SandboxEgressRangeMinPrefixV6 are
 	// the widest ranges one rule may name (ADR-20261211105334 §1), so a rule
 	// cannot open a port to a large share of the internet.
@@ -13775,6 +13808,48 @@ var (
 	// AgentToolCallsPerRunMax is one run's tool-call ceiling over the
 	// capability gateway (ADR-20261027090016 Limits), by plan.
 	AgentToolCallsPerRunMax = [4]int{0, 1_000, 5_000, 20_000}
+
+	// AgentRunToolCallIDMaxBytes bounds the gateway's ID of one tool call
+	// that apid admits for a run (ADR-20261027090016 amendment 4), as a
+	// stateless agent's tool call ID is bounded.
+	AgentRunToolCallIDMaxBytes = 512
+
+	// AgentRunToolSessionsMax is how many sandbox sessions one agent run
+	// may hold open through the capability gateway's tools
+	// (ADR-20261027090016 amendment 4), by plan. Each also counts against
+	// AgentRunConcurrentPerAccount, as any session does.
+	AgentRunToolSessionsMax = [4]int{0, 1, 2, 4}
+
+	// AgentRunToolExecTimeoutSec is the longest one gregale_sandbox exec
+	// of an agent run may take through the capability gateway
+	// (ADR-20261027090016 amendment 4), by plan, and its default. It is at
+	// least 15 s under SandboxTaskTimeoutSec, so the session can take the
+	// action and the gateway read its end. A longer command belongs in the
+	// run's own VM.
+	AgentRunToolExecTimeoutSec = [4]int{0, 45, 100, 100}
+
+	// AgentCapabilitySessionStartSec is how long a capability gateway call
+	// of a session-backed catalog tool may take beyond the plan's
+	// SandboxTaskTimeoutSec (ADR-20261027090016 amendment 4): apid's
+	// admission, the session's wait in the queue and its boot, none of
+	// which the task's own timer counts. It equals
+	// SandboxStartChargeGraceSec, the time a session has to start before
+	// it is charged in full.
+	AgentCapabilitySessionStartSec = SandboxStartChargeGraceSec
+
+	// AgentCapabilityResultMaxBytes caps one capability gateway result of
+	// a catalog tool (ADR-20261027090016 amendment 4); it equals
+	// SandboxTaskOutputMaxBytes, the most a task can return. The gateway
+	// reads the ended action every AgentCapabilityResultPollMillis.
+	AgentCapabilityResultMaxBytes   = 256 << 10
+	AgentCapabilityResultPollMillis = 500
+
+	// AgentCapabilityImageMaxBytes caps the picture a capability gateway
+	// result may carry beside its text (ADR-20261027090016 amendment 4):
+	// gregale_desktop's screenshot. It equals SandboxScreenshotMaxBytes,
+	// the largest screenshot an action keeps; a larger picture is left
+	// out and the result says so.
+	AgentCapabilityImageMaxBytes = SandboxScreenshotMaxBytes
 
 	// AgentCheckoutArchiveMaxBytes caps a checkout's compressed archive
 	// (ADR-20261027090010 §3), matching the plans' SourceTarballMaxMB.
@@ -14185,6 +14260,14 @@ const (
 	// it runs. On bhs-3 a squeeze right after a build took a session from
 	// 547 to 163 MB, and the next build ran 787 ms against ~630 ms.
 	SandboxRunningSqueezeSec = 120
+	// SandboxReclaimWatermarkPercentMax bounds vmmd's
+	// FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT (ADR-20261205174347 amendment
+	// 3): with a watermark set, sandbox sessions are squeezed and compressed
+	// only while the tenant slice's charged memory is at least that share
+	// of the node's admission ceiling. Above 80 the reclaim would start
+	// after schedd's SandboxThawHeadroomPercent stop for new sessions
+	// (90%) had nearly been reached, leaving it no room to work.
+	SandboxReclaimWatermarkPercentMax = 80
 
 	// AgentdSandboxConcurrencyDefault is the sessions one agentd replica
 	// holds at once unless FAAS_AGENTD_SANDBOX_CONCURRENCY sets it, up to
@@ -23411,6 +23494,33 @@ const (
 	ExecutionTaskCallbackMaxBytes        = 4096
 	ExecutionTaskCallbackBatch           = 64
 	ExecutionTaskCallbackIntervalSeconds = 5
+
+	// A hosted MCP connection is one immutable Run task. Bound discovery
+	// work inside a single invocation and keep summaries small for RAP.
+	AgentMCPToolsMax        = 32
+	AgentMCPConnectionsPage = 8
+	AgentMCPCatalogPages    = 8
+	// AgentMCPCursorMaxBytes bounds a provider's tools/list nextCursor.
+	AgentMCPCursorMaxBytes = 1024
+)
+
+// Owner-reviewed hosted MCP actions (agent_mcp_actions).
+const (
+	// AgentMCPActionApprovalWindow is how long an owner has to decide a
+	// proposed action, capped by the agent's callback token expiry.
+	AgentMCPActionApprovalWindow = 10 * time.Minute
+	// AgentMCPActionMinApprovalWindow refuses a proposal whose callback token
+	// would leave the owner less time than this to decide.
+	AgentMCPActionMinApprovalWindow = 30 * time.Second
+	// AgentMCPActionDispatchTimeout starts at the durable approval decision
+	// and covers audit, provider work and result persistence.
+	AgentMCPActionDispatchTimeout = time.Minute
+	// AgentMCPActionRetentionSeconds keeps settled actions and receipts.
+	AgentMCPActionRetentionSeconds = 7 * 24 * 60 * 60
+	// AgentMCPNotificationBatch is how many action notices one claim takes.
+	AgentMCPNotificationBatch = 16
+	// AgentMCPNotificationRetrySeconds spaces redelivery of an unacknowledged notice.
+	AgentMCPNotificationRetrySeconds = 30
 )
 
 var ExecutionTaskNamesByPlan = [...]int{0, 5, 25, 100}

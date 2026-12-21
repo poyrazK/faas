@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentinbox"
+	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/operations"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -39,7 +40,7 @@ func (h *Handler) deferredStore() deferredStore {
 func deferredTool(tool string) bool {
 	switch tool {
 	case toolRun, toolTask, toolPipeline, toolSleep, toolGitHubSubscribe, toolBrowse, toolBrowser, toolDesktop, toolSandbox,
-		toolSaveArtifact, toolGetArtifact, toolImportDependencyArtifact:
+		toolSaveArtifact, toolGetArtifact, toolImportDependencyArtifact, importObject, toolListMCPTools, toolCallMCPTool:
 		return true
 	}
 	return false
@@ -54,7 +55,11 @@ func needsInboxReservation(tool string) bool {
 		toolCreateWebhook, toolSubscribeEvent, toolCancelSubscription,
 		toolHandoff, toolAcceptHandoff, toolCompleteHandoff, toolCancelHandoff,
 		toolAskHuman, toolCancelInput, toolAcquireLock, toolRenewLock, toolReleaseLock,
-		toolRemember, toolForget, toolShareArtifact, toolDeleteArtifact:
+		toolRemember, toolForget, toolShareArtifact, toolDeleteArtifact,
+		requestRollback, requestDeployment, requestScaling, requestEnv, requestResponse, requestPromotion,
+		pgRequest, pgExport, jobRequest, storedWorkflowAsk,
+		requestObjectUpload, requestArtifactUpload, requestObjectDeletion, importObjects, createDownloadLink,
+		agentmcp.Propose, watchHostedApproval:
 		return true
 	}
 	return deferredTool(tool)
@@ -190,22 +195,25 @@ func (h *Handler) AuthorizeAgentSleep(ctx context.Context, row state.ManagedReal
 	return call, err
 }
 
-// An artifact transfer is delivered by the sandbox action worker.
+// Run-backed MCP calls and artifact transfers share delivery workers with
+// other RAP tools while keeping their own request identity at admission.
 func matchingDeferredTool(reserved, delivering string) bool {
-	return reserved == delivering || delivering == toolSandbox &&
-		(reserved == toolSaveArtifact || reserved == toolGetArtifact || reserved == toolImportDependencyArtifact)
+	return reserved == delivering ||
+		delivering == toolTask && (reserved == toolListMCPTools || reserved == toolCallMCPTool) ||
+		delivering == toolSandbox &&
+			(reserved == toolSaveArtifact || reserved == toolGetArtifact || reserved == toolImportDependencyArtifact || reserved == importObject)
 }
 
 // The original grant travels with the durable call, independently of the
 // run, sandbox or execution store. Check it again before sealing a reply.
 // A deployment can also drain older callbacks created before reservations.
-func (h *Handler) deferredOwner(ctx context.Context, g CallbackToken, operation, id string) (context.Context, CallbackToken, error) {
+func (h *Handler) deferredOwner(ctx context.Context, g CallbackToken, operation, id string, allowLegacy bool) (context.Context, CallbackToken, error) {
 	store := h.deferredStore()
 	if store == nil {
 		return ctx, g, nil
 	}
 	call, err := store.AgentDeferredReply(ctx, g.EndpointID, g.ThreadID, id)
-	if errors.Is(err, state.ErrNotFound) {
+	if allowLegacy && errors.Is(err, state.ErrNotFound) {
 		// Only drain legacy links within the reservation retention window.
 		// A missing record after cleanup must never strip an issuer.
 		if !g.IssuedAt.After(h.now().Add(-32 * 24 * time.Hour)) {

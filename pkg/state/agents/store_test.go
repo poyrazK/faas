@@ -197,7 +197,12 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261219195938130_sandbox_cache_policies.sql",
 		"20261219195938140_sandbox_job_definition_drafts.sql",
 		"20261219195938150_sandbox_job_definition_protection.sql",
-		"20261219195938160_sandbox_job_definition_publications.sql"} {
+		"20261219195938160_sandbox_job_definition_publications.sql",
+		"20261220145917100_sandbox_static_egress.sql",
+		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
+		"20261221110913100_agent_run_sandbox_task_calls.sql",
+		// Amendment 4, rollout step 5: the sessions a run opens.
+		"20261221110913200_agent_run_sandbox_sessions.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

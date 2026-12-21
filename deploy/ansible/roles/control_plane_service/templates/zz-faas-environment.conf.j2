@@ -35,6 +35,17 @@ Environment=FAAS_SANDBOX_EGRESS_IPV6=1
 # session's network.
 Environment=FAAS_SANDBOX_NETWORK_UPDATE=1
 {% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_web_network | default(false) | bool) and (faas_sandbox_egress_proxies | default(false) | bool) %}
+# ADR-20261202083459 §1: customer egress proxies (/v1/sandbox-egress-proxies,
+# network.egress_proxy); web sessions leave through the account's proxy via
+# the agent egress gateway.
+Environment=FAAS_SANDBOX_EGRESS_PROXIES=1
+{% endif %}
+{% if faas_environment == 'production' and (faas_sandbox_browser | default(false) | bool) and (faas_sandbox_browser_live | default(false) | bool) %}
+# ADR-20261128180713 §1: browser live view and takeover links
+# (POST /v1/sandboxes/{id}/live), served through the sandbox preview.
+Environment=FAAS_SANDBOX_BROWSER_LIVE=1
+{% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_checkpoints | default(false) | bool) %}
 # ADR-20261209094558 §1: reusable sandbox checkpoints
 # (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md).
@@ -61,6 +72,17 @@ Environment=FAAS_SANDBOX_BROWSER_EXTRACT={{ '1' if (faas_sandbox_browser_extract
 # ADR-20261208174206: brokered sandbox credentials
 # (group_vars/control_plane/sandbox_sessions.yml).
 Environment=FAAS_SANDBOX_CREDENTIALS={{ '1' if (faas_sandbox_credentials | default(false) | bool) else '0' }}
+{% endif %}
+{% if faas_environment == 'production' %}
+# ADR-20261206154100: multi-step sandbox jobs; waiting concurrency groups
+# need steps too (group_vars/control_plane/sandbox_sessions.yml).
+Environment=FAAS_SANDBOX_JOB_STEPS={{ '1' if (faas_sandbox_job_steps | default(false) | bool) else '0' }}
+Environment=FAAS_SANDBOX_JOB_QUEUE={{ '1' if ((faas_sandbox_job_steps | default(false) | bool) and (faas_sandbox_job_queue | default(false) | bool)) else '0' }}
+# Pipelines go on with every schedd's switch (faas_sandbox_job_pipeline_workers)
+# and need steps.
+Environment=FAAS_SANDBOX_JOB_PIPELINES={{ '1' if ((faas_sandbox_job_steps | default(false) | bool) and (faas_sandbox_job_pipeline_workers | default(false) | bool)) else '0' }}
+# Sandbox job secret references (faas_sandbox_job_secrets); independent of steps.
+Environment=FAAS_SANDBOX_JOB_SECRETS={{ '1' if (faas_sandbox_job_secrets | default(false) | bool) else '0' }}
 {% endif %}
 {% if faas_environment == 'production' and (faas_sandbox_code_interpreter | default(false) | bool) %}
 # ADR-20261027090013 step 14: preset code-interpreter boots this image

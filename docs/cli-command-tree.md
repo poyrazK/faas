@@ -135,6 +135,7 @@ touch them. The tables below map each earlier name.
 | `gregale release-gates` | `gregale release gate` |
 | `gregale release-open` | `gregale release open` |
 | `gregale release-rebuild` | `gregale release rebuild` |
+| `gregale release-stop` | `gregale release stop` |
 | `gregale route-resources` | `gregale metric resources` |
 | `gregale routes` | `gregale api route` |
 | `gregale runs` | `gregale sandbox` |
@@ -184,6 +185,7 @@ touch them. The tables below map each earlier name.
 | `gregale account slo` | `gregale alert slo list --account` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |
+| `gregale agents mcp-generate` | `gregale agent mcp generate` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |

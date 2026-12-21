@@ -1,0 +1,11 @@
+{
+  "default_region": "us-east-1",
+  "public_endpoint": "https://s3.gregale.dev",
+  "public_region": "us-east-1",
+  "defaults": {"us-east-1": "ovh-bhs-prod-v1"},
+  "versioned_pools": {"us-east-1": ["ovh-bhs-prod-versioned-v1"]},
+  "backends": [
+    {"id": "ovh-bhs-prod-v1", "driver": "s3", "region": "us-east-1", "namespace": "<project>", "endpoint": "https://s3.bhs.io.cloud.ovh.net", "s3_region": "bhs", "path_style": true, "access_key_env": "GREGALE_OBJECT_STORAGE_ACCESS_KEY", "secret_key_env": "GREGALE_OBJECT_STORAGE_SECRET_KEY", "gateway_access_key_env": "GREGALE_OBJECT_STORAGE_GATEWAY_ACCESS_KEY", "gateway_secret_key_env": "GREGALE_OBJECT_STORAGE_GATEWAY_SECRET_KEY", "max_buckets": 750, "allowed_origins": ["https://gregale.dev"], "versioning": "unsupported"},
+    {"id": "ovh-bhs-prod-versioned-v1", "driver": "s3", "region": "us-east-1", "namespace": "<project>", "endpoint": "https://s3.bhs.io.cloud.ovh.net", "s3_region": "bhs", "path_style": true, "access_key_env": "GREGALE_OBJECT_STORAGE_ACCESS_KEY", "secret_key_env": "GREGALE_OBJECT_STORAGE_SECRET_KEY", "gateway_access_key_env": "GREGALE_OBJECT_STORAGE_GATEWAY_ACCESS_KEY", "gateway_secret_key_env": "GREGALE_OBJECT_STORAGE_GATEWAY_SECRET_KEY", "max_buckets": 200, "allowed_origins": ["https://gregale.dev"], "versioning": "always", "object_lock": {"enabled": true, "creation_only": true}}
+  ]
+}
