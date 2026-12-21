@@ -48,6 +48,10 @@ export type RequestAnalyticsTimeseriesResponse = {
    */
   window_totals?: RequestAnalyticsWindowTotals;
   group_by?: 'route' | 'country' | 'referrer_host' | 'ua_family' | 'status' | 'consumer_id';
+  /**
+   * The `status` filter the series was read with (a code or a class); absent when the series counts every status.
+   */
+  status?: string;
   series?: Array<RequestAnalyticsTimeseriesSeries>;
   /**
    * UTC time when the series response was assembled.
