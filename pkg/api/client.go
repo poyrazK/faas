@@ -2275,6 +2275,9 @@ func (c *Client) ScanProjectWithBindingEnvironment(
 	if err := writeProjectAppSlugPrefix(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build app name prefix field: %w", err)
 	}
+	if err := writeProjectAdopt(ctx, w); err != nil {
+		return PlanResponse{}, fmt.Errorf("build adopt field: %w", err)
+	}
 	if err := writeProjectLocalImages(ctx, w); err != nil {
 		return PlanResponse{}, fmt.Errorf("build local images field: %w", err)
 	}
@@ -2552,9 +2555,17 @@ func (c *Client) UpdateProject(ctx context.Context, slug string, req UpdateProje
 
 // AddAppToProject moves the standalone app into the project
 // (ADR-20261219113705) and returns the moved app.
-func (c *Client) AddAppToProject(ctx context.Context, project, app string) (AppResponse, error) {
+func (c *Client) AddAppToProject(ctx context.Context, project string, req AddProjectAppRequest) (AppResponse, error) {
 	var out AppResponse
-	return out, c.do(ctx, http.MethodPost, "/v1/projects/"+url.PathEscape(project)+"/apps", AddProjectAppRequest{App: app}, &out)
+	return out, c.do(ctx, http.MethodPost, "/v1/projects/"+url.PathEscape(project)+"/apps", req, &out)
+}
+
+// StopAppScope stops serving a standalone app's non-production scope
+// (ADR-20261219113705 amendment 1).
+func (c *Client) StopAppScope(ctx context.Context, app, scope string) (StopAppScopeResponse, error) {
+	var out StopAppScopeResponse
+	path := "/v1/apps/" + url.PathEscape(app) + "/environments/" + url.PathEscape(scope) + "/stop"
+	return out, c.do(ctx, http.MethodPost, path, nil, &out)
 }
 
 // ListProjectEnvironments returns the durable environment registry for a

@@ -2567,6 +2567,28 @@ func (q *Queries) LinkManagedPostgresEgressHoldNotice(ctx context.Context, db DB
 	return result.RowsAffected(), nil
 }
 
+const linkManagedPostgresHistoryLimitNotice = `-- name: LinkManagedPostgresHistoryLimitNotice :execrows
+UPDATE managed_postgres_history_limit_notices SET mail_intent_id=$1::uuid
+WHERE subject_id=$2::uuid AND period_start=$3::timestamptz
+  AND mail_intent_id IS NULL
+`
+
+type LinkManagedPostgresHistoryLimitNoticeParams struct {
+	IntentID    pgtype.UUID
+	SubjectID   pgtype.UUID
+	PeriodStart pgtype.Timestamptz
+}
+
+// ADR-20261123062111 D2: the history limit email is once per subject and
+// month; its intent claims the subject's row for the month.
+func (q *Queries) LinkManagedPostgresHistoryLimitNotice(ctx context.Context, db DBTX, arg LinkManagedPostgresHistoryLimitNoticeParams) (int64, error) {
+	result, err := db.Exec(ctx, linkManagedPostgresHistoryLimitNotice, arg.IntentID, arg.SubjectID, arg.PeriodStart)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const linkManagedPostgresPlanExcessNotice = `-- name: LinkManagedPostgresPlanExcessNotice :execrows
 UPDATE managed_postgres_plan_excess_notices SET mail_intent_id=$1::uuid,delete_at=$2::timestamptz
 WHERE database_id=$3::uuid AND mail_intent_id IS NULL

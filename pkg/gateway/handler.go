@@ -1101,6 +1101,10 @@ type Handler struct {
 	// (ADR-20261124094745); nil leaves it out.
 	upgradeLinks     ConsumerUpgradeLinker
 	upgradeLinkCache *upgradeLinkCache
+	// tenantUpgradeLinks adds upgrade_url to tenant budget refusals
+	// (ADR-20261219084814 §5).
+	tenantUpgradeLinks     TenantUpgradeLinker
+	tenantUpgradeLinkCache *upgradeLinkCache
 	// consumerCredentials stamps consumer credential references and
 	// refuses calls missing a required one (ADR-20261206150000); nil
 	// leaves requests as they are.
@@ -8986,9 +8990,10 @@ haveApp:
 		// slice, not "wake + full upstream body copy" (the prior proxy return
 		// measurement). On any path where the stamp never landed (proxy error
 		// before headers), we fall back to the full duration with a Warn so
-		// the gap is observable but the dashboard still gets a sample.
-		firstByteAt, ok := FirstByteFrom(r)
-		if !ok {
+		// the gap is observable but the dashboard still gets a sample. The
+		// platform wake series excludes such a wake instead (below).
+		firstByteAt, stamped := FirstByteFrom(r)
+		if !stamped {
 			h.log.Warn("gateway: wake-timing first-byte stamp missing; observing full request duration",
 				"app", app.ID, "node", target.NodeID, "instance", target.InstanceID)
 			firstByteAt = time.Now()
@@ -9037,8 +9042,19 @@ haveApp:
 					// boot after the grace counts. Checked after the startup
 					// OOM and smoke cases so their own rates stay whole.
 					h.metrics.ObservePlatformWakeExcluded(platformWakeExcludedSnapshotGrace)
+				case !stamped:
+					// The first upstream byte never arrived, so the wake has
+					// no platform interval (spec §6.3): the fallback above
+					// timed the whole request, the rest of the application
+					// response included (2026-12-19: one such wake helped
+					// flip the status page). The app's own wake latency keeps
+					// it (ADR-20261219122834). Checked after the other
+					// reasons so their rates stay whole.
+					h.metrics.ObservePlatformWakeExcluded(platformWakeExcludedFirstByteUnstamped)
 				default:
-					h.metrics.ObservePlatformWakeWithTrace(firstByteAt.Sub(platformWakeStart), traceID)
+					platformLatency := firstByteAt.Sub(platformWakeStart)
+					h.metrics.ObservePlatformWakeWithTrace(platformLatency, traceID)
+					h.metrics.ObservePlatformWakeOverTarget(app.ID, platformLatency)
 					platformWakeTrace.observe(h.metrics, firstByteAt)
 				}
 			}
@@ -9399,16 +9415,25 @@ func (h *Handler) observeCustomerRequest(r *http.Request, status int, plan strin
 				// writer and bills every row; keep unanswered responses out of it.
 				row.UsageOutboxed = true
 			}
-			if h.requestTelemetry != nil {
-				h.requestTelemetry.RecordFromObserve(row)
-				if h.requestTelemetry.enabled() {
-					h.metrics.IncRequestTelemetryRecorded()
-				}
-			}
+			h.recordRequestTelemetry(row)
 			if !row.PlatformRefusal && !row.DeploymentPinned {
 				h.countInstanceRoute(acctUUID, appUUID, plan, row.InstanceID, row.Route, row.Method, row.ReceivedAt, elapsed)
 			}
 		}
+	}
+}
+
+// recordRequestTelemetry hands one row to the request telemetry recorder and
+// counts it in gateway_request_telemetry_recorded_total. Every path that
+// records a row goes through here, so the counter FaasRequestTelemetryUnaccounted
+// reads covers public requests and service calls alike.
+func (h *Handler) recordRequestTelemetry(row RequestTelemetryRow) {
+	if h.requestTelemetry == nil {
+		return
+	}
+	h.requestTelemetry.RecordFromObserve(row)
+	if h.requestTelemetry.enabled() {
+		h.metrics.IncRequestTelemetryRecorded()
 	}
 }
 

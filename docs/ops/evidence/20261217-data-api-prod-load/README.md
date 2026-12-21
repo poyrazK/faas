@@ -5,8 +5,15 @@ approved by the owner before it started. `TestDataAPILoad` (branch
 `test/data-api-prod-load`, 51186ab35d), driven by the released
 v0.1.18-rc.408 CLI against `https://api.gregale.dev` on the owner's Scale
 account, 2026-12-17 12:51–13:30 UTC: a disposable us-east-1 database and a
-512 MB Data API, rate limit 10/s burst 20, engine pool 2.
+512 MB Data API, rate limit 10/s burst 20, engine pool 4.
 `measurements.json` is the journey's own record.
+
+**Correction, 2026-12-20.** `measurements.json` says `"pool": 2` and this
+page said the same. The journey wrote that number without reading it from
+the API. The run set no pool, and a 512 MB API defaults to an engine pool of
+4 (ADR-20261021180534 amendment 1). The pool step agrees: 88 three-second
+calls served in 68 s is about four at a time. The journey now records the
+pool that `data-api health` reports. The file is left as the run wrote it.
 
 | Check (ADR) | Result |
 |---|---|

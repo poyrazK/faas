@@ -243,6 +243,12 @@ type HostPolicy struct {
 	// forwarded to PublicIface after every deny and masqueraded to the
 	// node's address, the path agentproxyd dials out on. Nil renders none.
 	AgentGatewayUplink *LocalUplink
+	// AgentGatewayDedicated are the dedicated sandbox egress addresses
+	// routed into the node-placed gateway's namespace (ADR-20261220090000
+	// §5). Their traffic is forwarded from the uplink to PublicIface after
+	// every deny, and leaves unmasqueraded, from its own address. Rendered
+	// only with AgentGatewayUplink.
+	AgentGatewayDedicated []netip.Addr
 
 	// SMTPAllowlistRules is the host-layer exception list for outbound
 	// submission traffic. Each rule is scoped to one VM host-side source
@@ -960,6 +966,11 @@ func (h HostPolicy) Render() string {
 		fmt.Fprintf(&b, "    iifname %q ip saddr %s oifname %q accept comment %q\n", u.Iface, u.Prefix.Masked(), h.PublicIface, "faas agent gateway uplink")
 		if u.Prefix6.IsValid() {
 			fmt.Fprintf(&b, "    iifname %q ip6 saddr %s oifname %q accept comment %q\n", u.Iface, u.Prefix6.Masked(), h.PublicIface, "faas agent gateway uplink")
+		}
+		for _, a := range h.AgentGatewayDedicated {
+			if a.Is4() {
+				fmt.Fprintf(&b, "    iifname %q ip saddr %s oifname %q accept comment %q\n", u.Iface, a, h.PublicIface, "faas sandbox dedicated egress")
+			}
 		}
 	}
 	// Mega-PR-B Commit 2: per-overlay accept rules emitted AFTER the

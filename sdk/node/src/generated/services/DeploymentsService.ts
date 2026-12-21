@@ -172,6 +172,7 @@ import type { SetReleaseApprovalPolicyRequest } from '../models/SetReleaseApprov
 import type { SetReleaseAutomationRequest } from '../models/SetReleaseAutomationRequest.js';
 import type { SourceRefDeployRequest } from '../models/SourceRefDeployRequest.js';
 import type { SourceTarballDeployRequest } from '../models/SourceTarballDeployRequest.js';
+import type { UnfinishedWork } from '../models/UnfinishedWork.js';
 import type { UpdateDeploymentTrafficRequest } from '../models/UpdateDeploymentTrafficRequest.js';
 import type { WorkerRolloutObservation } from '../models/WorkerRolloutObservation.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
@@ -179,6 +180,33 @@ import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
 export class DeploymentsService {
   protected static readonly clientConfig?: typeof OpenAPI;
+  /**
+   * List deploy work left in progress, with the step that continues each item.
+   * Requires read access. Lists first Git previews (only to a caller with personal workspace deploy access), releases that have not gone live, and live releases staged at 0%, split or rolling out that were never promoted, newest first, at most 50. Each item names its next step as an action, never a client command. This read never wakes an app, probes a deployment or contacts GitHub.
+   * @returns UnfinishedWork Unfinished deploy work, newest first.
+   * @throws ApiError
+   */
+  public static listUnfinished(): CancelablePromise<UnfinishedWork> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/unfinished',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
   /**
    * Draft an API sandbox scenario from a retained request.
    * Read-only endpoint for the serving release, method, and any matching declared route. Supply synthetic inputs and the desired expected status before saving.

@@ -141,6 +141,8 @@ func newIncidentSignalsFixtureWithRollout(t *testing.T, named bool, adjust func(
 			_ = enc.Encode(api.DeploymentResponse{ID: strings.TrimPrefix(r.URL.Path, "/v1/deployments/"), AppID: health.AppID, Scope: health.Scope})
 		case "/v1/deployments/current-release/diff":
 			w.WriteHeader(http.StatusNotFound)
+		case "/v1/unfinished":
+			_ = enc.Encode(api.UnfinishedWork{})
 		default:
 			t.Errorf("unexpected request: %s", r.URL)
 			w.WriteHeader(http.StatusNotFound)

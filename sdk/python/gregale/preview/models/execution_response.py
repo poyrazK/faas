@@ -10,6 +10,7 @@ from attrs import field as _attrs_field
 
 from ..models.execution_response_profile import ExecutionResponseProfile, check_execution_response_profile
 from ..models.execution_response_runtime import ExecutionResponseRuntime, check_execution_response_runtime
+from ..models.execution_response_start_path import ExecutionResponseStartPath, check_execution_response_start_path
 from ..models.execution_response_status import ExecutionResponseStatus, check_execution_response_status
 from ..types import UNSET, Unset
 
@@ -72,6 +73,10 @@ class ExecutionResponse:
     usage: ExecutionUsage | None | Unset = UNSET
     failure: ExecutionFailure | None | Unset = UNSET
     started_at: datetime.datetime | None | Unset = UNSET
+    start_path: ExecutionResponseStartPath | Unset = UNSET
+    """How the Run's VM started: `template` restored a VM captured for the Run's runtime, memory and ephemeral
+    disk, `cold_boot` booted a new one. Both run the same program in the same isolation; a template only starts
+    sooner. Absent until the Run is running, and on Runs that never started."""
     finished_at: datetime.datetime | None | Unset = UNSET
     output_expired_at: datetime.datetime | None | Unset = UNSET
     """When the result, stdout, stderr and inline artifacts were cleared at the end of the plan's output window.
@@ -167,6 +172,10 @@ class ExecutionResponse:
         else:
             started_at = self.started_at
 
+        start_path: str | Unset = UNSET
+        if not isinstance(self.start_path, Unset):
+            start_path = self.start_path
+
         finished_at: None | str | Unset
         if isinstance(self.finished_at, Unset):
             finished_at = UNSET
@@ -229,6 +238,8 @@ class ExecutionResponse:
             field_dict["failure"] = failure
         if started_at is not UNSET:
             field_dict["started_at"] = started_at
+        if start_path is not UNSET:
+            field_dict["start_path"] = start_path
         if finished_at is not UNSET:
             field_dict["finished_at"] = finished_at
         if output_expired_at is not UNSET:
@@ -383,6 +394,13 @@ class ExecutionResponse:
 
         started_at = _parse_started_at(d.pop("started_at", UNSET))
 
+        _start_path = d.pop("start_path", UNSET)
+        start_path: ExecutionResponseStartPath | Unset
+        if isinstance(_start_path, Unset):
+            start_path = UNSET
+        else:
+            start_path = check_execution_response_start_path(_start_path)
+
         def _parse_finished_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -441,6 +459,7 @@ class ExecutionResponse:
             usage=usage,
             failure=failure,
             started_at=started_at,
+            start_path=start_path,
             finished_at=finished_at,
             output_expired_at=output_expired_at,
         )

@@ -1,7 +1,7 @@
 # ADR-20261219113705: Adopt standalone apps into projects
 
 Date: 2026-12-19
-Status: Accepted (decisions taken 2026-12-19); slice 1 in progress
+Status: Accepted (decisions taken 2026-12-19); slice 1 and amendment 1 done, slice 3 in progress
 
 ## Context
 
@@ -135,3 +135,82 @@ error naming `--adopt` and `project add-app`. Today it gets a suffixed name.
   says so before it asks for confirmation.
 - Apps with staging scopes must drop them first. A later change could map
   scopes onto project stages.
+
+## Amendment 1 (2026-12-20): stop a scope
+
+Decision 3 refuses an app with deployments outside production, but nothing
+could end a scope's live deployment: `release cancel` and `release hide`
+refuse a live deployment and point at rollback, which keeps the scope
+serving. So an app with a staging scope could never move. The owner decided
+(2026-12-20):
+
+- **Keep the scope's settings.** Stopping a scope only ends its deployments.
+  Its variables, secrets, crons and policies stay, so a later deploy to the
+  scope serves again.
+- **Both entry points.** `gregale release stop APP --env SCOPE [--yes]`
+  (`POST /v1/apps/{slug}/environments/{environment}/stop`), and
+  `gregale project add-app PROJECT APP --stop-scopes` (`stop_scopes` in the
+  request), which stops the scopes and moves the app in one transaction. The
+  scoped refusal lists both as `fix_commands`.
+
+A stop ends the scope's deployments the way a project environment delete
+does (`retireProjectEnvironmentDeploymentsTx`, ADR-20261031193635): in the
+same traffic-mutation transaction, in-flight rows are cancelled and live rows
+superseded, and each one notifies `deployment_changed` on commit, so schedd
+drains its instances and the gateways drop the route. Each cancelled row also
+gets the cascade a single cancel runs (ADR-124): its release tasks are fenced,
+its builds cancelled with a durable builder VM cleanup row and a
+`build_changed` notification, and its MCP task hold released. The scope's
+build-only deployments (`built`) are hidden as `release hide` does, so a
+project environment later created with the scope's name cannot read their
+images as `service:<name>`. Production (`""`,
+`default`, `production`) is refused (`app_scope_production`): it is replaced
+by a deploy or the app is deleted. An app already in a project is refused
+(`app_scope_in_project`): its scopes are the project's environments, which
+`environment delete` ends. The GitOps workload retirement
+(`environment_workload_retirements`) is not used: it is keyed to a project
+environment and a reviewed plan, which a standalone app does not have.
+
+A build-only Compose service ends `built` and never serves, but other builds
+of its scope read it, so slice 1's check still counts it until the scope is
+stopped.
+
+No migration or runtime key: the route is new, and an older apid answers
+404 for it, which the CLI shows.
+
+## Amendment 2 (2026-12-20): compose adoption as built (slice 3)
+
+`gregale deploy --project --adopt` sends `adopt` with the scan; the plan
+token carries it to apply, and a token and request that disagree are stale.
+The scan maps a selected service onto one of the caller's standalone apps
+when the service has no app name yet (no existing member, explicit slug or
+prefix), is not a function, and its name is the app's slug. Such a service
+shows in the plan as action `adopt` with the app's ID, and does not count as
+a new app against the app quota. A client that sends `adopt=false` (the CLI
+always sends the field) gets `project_app_adoption_required` (409,
+`fix_commands`: `gregale deploy --project --adopt`) instead of a suffixed
+name. A client that sends no field (the dashboard, older CLIs, a
+connected-repository scan without `--adopt`) and the GitHub push reconcile
+keep the suffixed name: they cannot ask to adopt, and must not start failing
+on a name they already resolved.
+
+The scan also refuses what the apply's move would: it requires the caller's
+verified email and, in a company project, the role that configures the
+project (as `project add-app` does), and it runs the move as a dry run
+(`AddAppsToProject` with `dryRun`, rolled back) against the existing project,
+or against the apps alone for a new one.
+
+The apply moves every adopted app in one transaction (`AddAppsToProject`),
+all or none, after the project row exists and before reconcile, so reconcile
+treats them as existing members. The deploy builds each one from its row as
+reconcile left it, even when its settings did not change. The same refusals
+apply: a scoped app names its scopes with `gregale release stop`, and a
+managed project refuses until slice 2. A reconcile failure after the move
+leaves the apps in the project, serving their old deployments, and the next
+deploy builds them.
+
+Three deploy modes refuse adoption (`project_app_adoption_unsupported`)
+until slice 2: a repository-linked deploy, an atomic release (`--atomic`),
+whose release set must hold the project's whole membership, and a
+non-production environment (`--env`), because an app joins a project through
+its production deploy.

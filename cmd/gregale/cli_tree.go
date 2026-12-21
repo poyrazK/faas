@@ -79,7 +79,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"audit", "Search your account's audit log", "Observe"},
 	{"alert", "Manage alert rules, channels, incidents, SLOs and checks", "Observe"},
 	{"mcp", "Connect agents, host MCP servers, or call MCP tools", "Agents"},
-	{"agent", "Answer hosted agent questions and decide run approvals", "Agents"},
+	{"agent", "Configure hosted MCP connections, answer agent questions and decide run approvals", "Agents"},
 	{"account", "Manage your account, MFA and data exports", "Account"},
 	{"org", "Manage orgs, members and invitations", "Account"},
 	{"key", "Manage your account's API keys", "Account"},
@@ -136,6 +136,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release automation", "release-automation"},
 	{"release checks", "release-checks"},
 	{"release open", "release-open"},
+	{"release stop", "release-stop"},
 	{"release rebuild", "release-rebuild"},
 	{"release follow", "release-follow"},
 	{"release approval", "approvals"},
@@ -202,6 +203,11 @@ var cliTreeAliases = []cliTreeAlias{
 	{"sandbox session repo import", "sandbox-sessions checkout"},
 	// ADR-20261210094342: a running session's network policy.
 	{"sandbox session network update", "sandbox-sessions network"},
+	// #8981's session stacks and workspace baselines: tree names for verbs
+	// outside the rules. The old spellings keep working.
+	{"sandbox session stack start", "sandbox-sessions stack up"},
+	{"sandbox session stack stop", "sandbox-sessions stack down"},
+	{"sandbox session workspace capture", "sandbox-sessions workspace baseline"},
 	{"sandbox session", "sandbox-sessions"},
 	// ADR-20261209094558: checkpoints and named volumes.
 	{"sandbox checkpoint", "sandbox-checkpoints"},
@@ -508,6 +514,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent run deny", "agents runs deny"},
 	{"agent input list", "agents inputs list"},
 	{"agent input respond", "agents inputs respond"},
+	{"agent mcp generate", "agents mcp-generate"},
 
 	// Account.
 	{"account mfa", "mfa"},
@@ -583,6 +590,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"api tenant rate-card create", "platform-tenants rate-card-create"},
 	{"api tenant rate-card list", "platform-tenants rate-cards"},
 	{"api tenant plan set", "platform-tenants set-plan"},
+	{"api tenant plan link", "platform-tenants upgrade-link"},
 	{"api tenant spend-cap delete", "platform-tenants spend-cap-delete"},
 	{"api tenant spend-cap set", "platform-tenants spend-cap-set"},
 	{"api tenant statement draft", "platform-tenants statement-draft"},

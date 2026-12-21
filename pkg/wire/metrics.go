@@ -11487,8 +11487,8 @@ func (m *OpsMetrics) ObserveIssueEvent(outcome string) {
 // Execution start paths: the closed path label of
 // <prefix>_execution_restore_seconds.
 const (
-	ExecutionStartTemplate = "template"
-	ExecutionStartColdBoot = "cold_boot"
+	ExecutionStartTemplate = string(api.ExecutionStartPathTemplate)
+	ExecutionStartColdBoot = string(api.ExecutionStartPathColdBoot)
 )
 
 // ObserveExecutionRestore records one successful restore and the start path

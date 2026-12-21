@@ -383,7 +383,7 @@ RULES = [
     (r"freeze", "Deploy freezes"),
     (r"approval", "Release approvals"),
     (r"release-gate|gate", "Release gates"),
-    (r"preview|^resume$|^promote$", "Pull-request previews"),
+    (r"preview|^resume$|^promote$|^/v1/unfinished$", "Pull-request previews"),
     (r"alias", "Deployment aliases"),
     (r"canary|rollout|progressive|safe-release|safedeploy|traffic-split|promotion|service-aborts|service-abort-attempts|^comparison(?:abort|advance)$", "Progressive rollouts"),
     (r"rollback", "Rollback to a named revision"),
@@ -438,6 +438,10 @@ PRIORITY_RULES = [
     # Gregale's own status page guide.
     (r"^platform-status$", "Public status page"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
+    # ADR-20261217191000, -222500, -234800, 20261218004500, -013000:
+    # development credentials and CI, task studies and canaries, agent
+    # checks and support trials are AI gateway extensions.
+    (r"ai-development|ai-task-studies|^ai-agent-(check|trial)$|^aidev$|^aitasks$", "AI gateway"),
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres
     # restore and queues.

@@ -216,15 +216,15 @@ for rel in "${units[@]}"; do
 done
 
 # imaged performs bounded OCI download, extraction, validation, and scanning
-# before Type=notify readiness. Its dependency-aware verifier allows twenty
-# minutes, so both generated unit copies must override systemd's 90-second
-# default with the same ceiling.
+# before Type=notify readiness, agent drives included (about 26 minutes on the
+# rc.415 roll), so both generated unit copies must override systemd's
+# 90-second default with the same 45-minute ceiling.
 for rel in \
   "deploy/ansible/roles/compute_only_service/files/faas-imaged.service" \
   "deploy/systemd/faas-imaged.service"; do
   file="${root}/${rel}"
-  if [[ -f "$file" ]] && ! grep -Fqx 'TimeoutStartSec=20min' "$file"; then
-    echo "systemd-hardening-check: ${rel}: imaged startup timeout must match the 20-minute readiness ceiling" >&2
+  if [[ -f "$file" ]] && ! grep -Fqx 'TimeoutStartSec=45min' "$file"; then
+    echo "systemd-hardening-check: ${rel}: imaged startup timeout must match the 45-minute readiness ceiling" >&2
     errors=$((errors + 1))
   fi
   # The assertion is a FLOOR, not an exact line. imaged must retain these

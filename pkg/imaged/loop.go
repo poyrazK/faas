@@ -59,6 +59,8 @@ type Loop struct {
 	// deployment, so the security lease waits for it once (amendment 14).
 	leaseRescanMu sync.Mutex
 	leaseRescans  map[string]time.Time
+	// rescanBackoff spaces out live rescans that keep failing to run.
+	rescanBackoff rescanBackoff
 	// sweepNode caches this imaged's compute node ID for the node-scoped
 	// security sweeps (bug hunt O32).
 	sweepNodeMu sync.Mutex

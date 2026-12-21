@@ -58,6 +58,39 @@ faas_sandbox_browser_request_rules: true
 # agent-run node's vmmd has it. Secret-group values stay off until
 # faas_sandbox_group_credentials_enabled gives apid its secretd leaf.
 faas_sandbox_credentials: true
+# ADR-20261206154100 (Rollout): multi-step sandbox jobs, saved definitions and
+# structured outputs (FAAS_SANDBOX_JOB_STEPS), and concurrency groups that wait
+# for their turn (FAAS_SANDBOX_JOB_QUEUE, rendered only with steps). #8981
+# shipped in rc.415, which apid, agentd and schedd run since 2026-12-20, with
+# its migrations applied. Before turning either off, stop admission and drain
+# (runbook section 9). Pipelines (FAAS_SANDBOX_JOB_PIPELINES, apid and schedd)
+# stay off.
+faas_sandbox_job_steps: true
+faas_sandbox_job_queue: true
+# ADR-20261206154100 (Rollout): sandbox pipelines, one switch for every
+# schedd and apid. Any workflow-dispatching schedd (here and on each compute
+# node, group_vars/compute_nodes/sandbox_job_pipelines.yml, keep the two in
+# step) may claim a pipeline's sandbox stage. A schedd without the switch
+# fails the stage at once; a schedd with it queues the stage for apid. So
+# schedd and apid go on and off together: never leave schedd on with apid's
+# admission off, or stages queue that nothing processes. apid renders the
+# switch only with steps on. Before turning it on, and when turning it off,
+# follow runbook section 10.
+faas_sandbox_job_pipeline_workers: true
+
+# ADR-20261202083459 §1: customer egress proxies (a web session leaves through
+# the account's own HTTP CONNECT proxy). vmmd, schedd and agentd carry them
+# and every agent-pool node runs the agent egress gateway
+# (FAAS_AGENT_EGRESS_GATEWAY=1), which proxied sessions need. On by hand on
+# bhs-1 since 2026-12-20 (rc.415, apid zzz-sandbox-egress-proxies.conf);
+# TestSandboxBrowserAccess/egress_proxy_browse PASS through a test proxy.
+faas_sandbox_egress_proxies: true
+# ADR-20261128180713 §1: browser live view and takeover links
+# (POST /v1/sandboxes/{id}/live). gatewayd-internal's preview token mode and
+# the agent-base live port shipped in rc.415. On by hand on bhs-1 since
+# 2026-12-21 (owner OK, apid zzz-sandbox-browser-live.conf); a prod session's
+# viewer served and its WebSocket streamed frames.
+faas_sandbox_browser_live: true
 
 # ADR-20261027090013 step 8: sandbox previews, https://<port>-<sandbox id>.<domain>.
 # Owner 2026-12-15: under the apps domain (gregale.app) for now; Caddy's

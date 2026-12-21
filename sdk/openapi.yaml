@@ -5896,6 +5896,7 @@ paths:
                 public: {type: boolean, default: false, description: 'Serve objects anonymously on the app hostname.'}
                 serve_at: {type: string, pattern: '^/[A-Za-z0-9][A-Za-z0-9._~/-]*$', description: 'Immutable app path mounted when public is true.'}
                 object_lock: {type: boolean, default: false, description: 'Create the bucket with Object Lock. Permanent; the bucket keeps every object version. Some storage accepts Object Lock only when the bucket is created, so choose it here.'}
+                versioning: {type: boolean, default: false, description: 'Create the bucket versioned, on the region''s versioned storage. Permanent; versioning cannot be suspended later, and noncurrent versions count as stored bytes. Refused with 409 object_storage_versioning_unavailable in a region without versioned storage.'}
       responses:
         '201':
           description: Bucket created
@@ -9875,6 +9876,22 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/unfinished:
+    get:
+      tags: [deployments]
+      operationId: listUnfinished
+      summary: List deploy work left in progress, with the step that continues each item.
+      description: Requires read access. Lists first Git previews (only to a caller with personal workspace deploy access), releases that have not gone live, and live releases staged at 0%, split or rolling out that were never promoted, newest first, at most 50. Each item names its next step as an action, never a client command. This read never wakes an app, probes a deployment or contacts GitHub.
+      responses:
+        '200':
+          description: Unfinished deploy work, newest first.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UnfinishedWork'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/first-git-previews:
     get:
       tags: [previews]
@@ -24408,6 +24425,42 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/environments/{environment}/stop:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Slug of a standalone app.
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$'}
+      - name: environment
+        in: path
+        required: true
+        description: The non-production scope to stop, e.g. staging.
+        schema: {type: string}
+    post:
+      tags: [apps]
+      operationId: stopAppScope
+      summary: Stop serving a standalone app's non-production scope.
+      description: |
+        Cancels the scope's in-flight deployments and stops its live ones,
+        so its URL stops answering and its instances drain. The scope's
+        variables, secrets and policies stay; a later deploy to it serves
+        again. Stopping a scope with nothing serving returns zero counts.
+        Production is refused with 422 (app_scope_production), and an app in
+        a project with 409 (app_scope_in_project): its environments are
+        deleted instead.
+      responses:
+        '200':
+          description: The stopped scope.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StopAppScopeResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/projects/{slug}/apps:
     parameters:
       - name: slug
@@ -24430,7 +24483,9 @@ paths:
         or has published a release (project_app_managed), or the app and the
         project have different owners (project_app_owner_mismatch). Previews,
         sandboxes, developer copies and functions are refused with 422
-        (project_app_not_movable). A move cannot be undone yet.
+        (project_app_not_movable). A move cannot be undone yet. With
+        stop_scopes the app's non-production scopes stop serving in the same
+        step instead of refusing the move; their settings stay.
       requestBody:
         required: true
         content:
@@ -39405,6 +39460,10 @@ paths:
                   type: boolean
                   default: false
                   description: Create a bucket for an organization application. Create the bucket with Object Lock. Permanent; the bucket keeps every object version. Some storage accepts Object Lock only when the bucket is created, so choose it here.
+                versioning:
+                  type: boolean
+                  default: false
+                  description: Create a bucket for an organization application. Create the bucket versioned, on the region's versioned storage. Permanent; versioning cannot be suspended later, and noncurrent versions count as stored bytes. Refused with 409 object_storage_versioning_unavailable in a region without versioned storage.
       responses:
         '201':
           description: Create a bucket for an organization application. Bucket created
@@ -52041,6 +52100,52 @@ components:
         path: {type: string, maxLength: 2048, description: App-relative GET path.}
         parent_app: {type: string, description: Optional expected parent app slug.}
         deployment_id: {type: string, description: Optional exact deployment UUID. A replacement for the same head returns 409.}
+    UnfinishedWork:
+      type: object
+      description: Deploy flows left in progress.
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: '#/components/schemas/UnfinishedItem'}
+        truncated:
+          type: boolean
+          description: More unfinished work exists than the list shows.
+    UnfinishedItem:
+      type: object
+      description: One flow in progress and the step that continues it.
+      required: [kind, status, updated_at, summary, next]
+      properties:
+        kind:
+          type: string
+          enum: [first_git_preview, release]
+          description: The flow. New kinds may be added; skip unknown ones.
+        operation_id:
+          type: string
+          description: First Git preview operation to continue.
+        deployment_id: {type: string}
+        app: {type: string, description: Slug of the app the flow deploys.}
+        status: {type: string, description: The flow's own status.}
+        updated_at: {type: string, format: date-time}
+        summary: {type: string, description: One line for people.}
+        next: {$ref: '#/components/schemas/UnfinishedNext'}
+    UnfinishedNext:
+      type: object
+      description: The step that continues an unfinished item.
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [review, apply, verify, stage_production, activate_production, promote, wait, inspect]
+          description: Clients map the action to their own command or tool. New actions may be added; treat unknown ones as inspect.
+        label: {type: string}
+        arguments:
+          type: object
+          additionalProperties: {type: boolean}
+          description: Flags the step passes back, for a first Git preview the continue flags.
+        requires_approval: {type: boolean}
+        expires_at: {type: string, format: date-time}
     FirstGitPreviewList:
       type: object
       description: Recent Git preview reviews visible to this account.
@@ -52057,6 +52162,7 @@ components:
         repository_url: {type: string, format: uri, description: Preview the default branch of a connected repository.}
         source_root: {type: string}
         check_path: {type: string}
+        start_command: {type: string, maxLength: 2048, description: Start command to pin after a plan was refused with start_command_required. It becomes the app's start command.}
     FirstGitTrackingRequest:
       description: Selectors and approval for enabling or following production pushes from the first connected repository.
       type: object
@@ -52149,6 +52255,7 @@ components:
         preview_app_limit: {type: integer}
         framework: {type: string}
         start_command: {type: string}
+        start_command_pinned: {type: boolean, description: The start command was confirmed in the plan request rather than read from the repository.}
         check_path: {type: string}
         app: {type: string}
         preview_app: {type: string}
@@ -52166,6 +52273,10 @@ components:
         verification:
           $ref: '#/components/schemas/DeploymentResponseCheckResult'
         proof: {$ref: '#/components/schemas/PreviewVerificationResponse'}
+        verification_checked_at:
+          type: string
+          format: date-time
+          description: When the probe in `verification` ran. The saved `proof` keeps its own `checked_at`.
         verified: {type: boolean}
         automatic_previews: {type: boolean}
         repository_previews: {type: boolean}
@@ -65343,6 +65454,18 @@ components:
       required: [app]
       properties:
         app: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$', description: Slug of the standalone app.}
+        stop_scopes:
+          type: boolean
+          description: Stop serving the app's non-production scopes in the same step instead of refusing the move. Their settings stay.
+    StopAppScopeResponse:
+      description: A stopped non-production scope of a standalone app. Its settings stay, so a later deploy to it serves again.
+      type: object
+      required: [app, scope, cancelled, superseded]
+      properties:
+        app: {type: string}
+        scope: {type: string}
+        cancelled: {type: integer, description: In-flight deployments cancelled.}
+        superseded: {type: integer, description: Live deployments that stopped serving.}
     UpdateProjectRequest:
       description: Patch for the customer-managed repository binding and production branch.
       type: object
@@ -65417,6 +65540,10 @@ components:
           type: boolean
           default: false
           description: "Prepare a manual migration: preserve repository service names, suggest project-prefixed app names, leave the project unbound from GitHub push deployments and suppress schedules and async routes. Credentials remain inside the GitHub integration."
+        adopt:
+          type: boolean
+          default: false
+          description: "Move the caller's standalone apps whose names match new services into the project instead of refusing the plan (deploy --project --adopt)."
     SourceReviewRequest:
       description: Git repository and revision selectors to resolve without creating a deployment.
       type: object
@@ -66410,6 +66537,8 @@ components:
           update — scan workload, existing app matches.
           remove — existing app, no scan workload, not protected by --exclude.
           noop — operator excluded via --exclude, or no scan change.
+          adopt — scan workload that `deploy --project --adopt` maps onto a
+            standalone app of the same name; the app moves into the project.
         id is empty for action == create. existing_root_dir is populated
         only when the existing app's root_dir differs from the scan root_dir
         (monorepo collision surface).
@@ -66422,7 +66551,7 @@ components:
           pattern: '^[a-f0-9]{32}$'
         action:
           type: string
-          enum: [create, update, remove, noop]
+          enum: [create, update, remove, noop, adopt]
         existing_root_dir:
           type: string
           description: "RootDir of the existing app row. Empty for create. Populated only when it differs from the scan-time RootDir."
@@ -76363,6 +76492,12 @@ components:
           type: array
           description: Deployable roots found by a first Git deploy plan that needs a source_root. Re-plan with one.
           items: {$ref: '#/components/schemas/FirstGitWorkloadCandidate'}
+        start_command_required:
+          type: boolean
+          description: A first Git deploy plan found the framework but no start command it can trust. Re-plan with start_command.
+        suggested_start_command:
+          type: string
+          description: The best guess at the start command when start_command_required is set. Confirm it or choose another.
         run_budget:
           $ref: '#/components/schemas/RunBudgetRefusal'
         current_sequence: {type: integer, format: int64, minimum: 0, description: 'Observed channel head on realtime_sequence_conflict.'}

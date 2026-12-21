@@ -199,6 +199,10 @@ func writeProjectSourceRefFields(writer *multipart.Writer, req api.ProjectSource
 		"environment":       req.Environment,
 		"no_triggers":       strconv.FormatBool(req.NoTriggers),
 	}
+	if req.Adopt {
+		// Without it the scan keeps the old suffixed names.
+		fields["adopt"] = "true"
+	}
 	for name, value := range fields {
 		if err := writer.WriteField(name, value); err != nil {
 			return fmt.Errorf("write %s: %w", name, err)

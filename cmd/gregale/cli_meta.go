@@ -631,9 +631,10 @@ var cliCommands = []cliCommand{
 		Examples:    []string{"gregale promote", "gregale promote https://github.com/acme/api", "gregale --json promote"},
 	},
 	{
-		Name: "resume", DocSlug: "deploy", Short: "Recover a GitHub preview, production stage or public activation",
+		Name: "resume", DocSlug: "deploy", Short: "List unfinished deploy work, or recover a GitHub preview, production stage or public activation",
 		Positionals: []string{"[GITHUB_URL]"},
-		Examples:    []string{"gregale resume", "gregale resume https://github.com/acme/api", "gregale --json resume https://github.com/acme/api/pull/42"},
+		HelpNotes:   []string{"Without a URL, lists every deploy left in progress (first Git previews, releases still building, staged or rolling out, and first deploys reviewed on this machine) with the command that continues each. In a terminal, pick one to continue; promotions are printed, never run."},
+		Examples:    []string{"gregale resume", "gregale --json resume", "gregale resume https://github.com/acme/api", "gregale --json resume https://github.com/acme/api/pull/42"},
 	},
 	{
 		Name: "start", DocSlug: "deploy", Short: "Deploy a directory or review a private GitHub preview",
@@ -641,6 +642,7 @@ var cliCommands = []cliCommand{
 		Examples:    []string{"gregale start", "gregale start ./my-api", "gregale start https://github.com/acme/api", "gregale start https://github.com/acme/api/pull/42 --source-root api", "gregale --non-interactive --json start ./my-api --name my-api", "gregale --non-interactive --json start --resume RUN_ID --yes"},
 		Flags: []cliFlag{
 			{Name: "source-root", Value: "DIR", Short: "App directory within the GitHub repository"},
+			{Name: "start-command", Value: "CMD", Short: "Start command to pin when the repository has none Gregale can trust"},
 			{Name: "name", Value: "SLUG", Short: "review a new app from one unlinked HTTP source directory"},
 			{Name: "resume", Value: "RUN_ID", Short: "continue the reviewed first deploy"},
 			{Name: "yes", Bool: true, Short: "apply the reviewed run or retry its unchanged submission"},
@@ -778,6 +780,7 @@ var cliCommands = []cliCommand{
 				{Name: "scope", Short: "environment scope (alias for --env)", Value: "SCOPE"},
 				{Name: "region", Short: "object-storage region", Value: "REGION"},
 				{Name: "object-lock", Short: "create the bucket with Object Lock (permanent; keeps every version)"},
+				{Name: "versioning", Short: "create the bucket versioned (permanent; keeps every version)"},
 				{Name: "public", Short: "serve objects publicly from the app host"},
 				{Name: "serve-at", Short: "public mount path", Value: "PATH"},
 				{Name: "permission", Short: "compute binding permission", Value: "MODE", ClosedSet: []string{"read", "write", "read_write"}},
@@ -1312,6 +1315,8 @@ var cliCommands = []cliCommand{
 			"gregale ai catalog openai --model gpt-4o-mini",
 			"gregale ai routes create --name chat --format openai --target <openai-id> --target <anthropic-id>:claude-sonnet-4",
 			"gregale ai routes canary <route-id> --position 2 --percent 10 --max-latency-increase 50",
+			"gregale ai routes compare <route-id> --position 2 --judge <openai-id>:gpt-4o-mini --budget 0.50 --fixture 'Summarize our refund policy.'",
+			"gregale ai routes canary <route-id> --position 2 --comparison <comparison-id>",
 			"gregale ai routes set <route-id> --target <openai-id> --target <anthropic-id>:claude-sonnet-4-5 --strategy latency",
 			"gregale ai content-policy <integration-id> --moderation block --moderation-kind classifier --moderation-integration <id> --moderation-model gpt-5-nano --moderation-categories prompt_injection,harassment",
 			"printf '%s\\n' \"$SECOND_KEY\" | gregale ai keys add <integration-id> --label second --from-stdin",
@@ -1454,7 +1459,8 @@ var cliCommands = []cliCommand{
 				{Name: "set", Short: "give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat)", Value: "SPEC"},
 				{Name: "remove", Short: "remove a customer's own limits: tenant UUID or ref:EXTERNAL_REF (repeat)", Value: "CUSTOMER"},
 			}},
-			{Name: "routes", Short: "Manage AI routes, run a model canary, or show target stats", Notes: []string{"List, create, update (set) or delete (rm) routes."}, Positionals: []string{"<list|create|set|rm|canary|stats>", "[<route-id>]", "[status|promote|stop]"}, Flags: []cliFlag{
+			{Name: "routes", Short: "Manage AI routes, compare two targets, run a model canary, or show target stats", Notes: []string{"List, create, update (set) or delete (rm) routes.",
+				"compare prints an estimate and a quote; run it again with --approve <quote> (or pass --yes) to spend up to --budget. A passed comparison can start a canary with canary --comparison <id>."}, Positionals: []string{"<list|create|set|rm|canary|compare|stats>", "[<route-id>]", "[status|promote|stop|show]", "[<comparison-id>]"}, Flags: []cliFlag{
 				{Name: "name", Short: "route name for create", Value: "NAME"},
 				{Name: "format", Short: "route format for create: native or openai (translates OpenAI chat completions)", Value: "FORMAT", ClosedSet: []string{"native", "openai"}},
 				{Name: "target", Short: "<integration-id>[:<model>] in fallback order (repeat)", Value: "TARGET"},
@@ -1467,6 +1473,25 @@ var cliCommands = []cliCommand{
 				{Name: "max-latency-increase", Short: "canary: roll back past this many percent slower time to first byte", Value: "N"},
 				{Name: "min-calls", Short: "canary: calls needed before judging (default 50)", Value: "N"},
 				{Name: "window", Short: "canary: minutes of calls to judge (default 30)", Value: "N"},
+				{Name: "max-cost-increase", Short: "canary: roll back past this many percent higher mean cost per call", Value: "N"},
+				{Name: "max-flagged-increase", Short: "canary: roll back past this many flagged-rate points worse", Value: "N"},
+				{Name: "comparison", Short: "canary: start from this passed comparison, at 5% of calls", Value: "ID"},
+				{Name: "judge", Short: "compare: <integration-id>:<model> that judges each pair of answers", Value: "TARGET"},
+				{Name: "budget", Short: "compare: the most the run may cost, in US dollars", Value: "USD"},
+				{Name: "fixture", Short: "compare: a user message sent to both targets (repeat)", Value: "TEXT"},
+				{Name: "fixture-file", Short: "compare: a file whose text is one fixture (repeat)", Value: "PATH"},
+				{Name: "app", Short: "compare: use this app's captured calls instead of fixtures", Value: "SLUG"},
+				{Name: "capture", Short: "compare: a captured call from the eligible list (repeat)", Value: "ID"},
+				{Name: "feature", Short: "compare: only captures of this feature", Value: "NAME"},
+				{Name: "capture-model", Short: "compare: only captures answered by this model", Value: "MODEL"},
+				{Name: "model", Short: "compare: the model for route targets that pin none", Value: "MODEL"},
+				{Name: "max-loss-rate", Short: "compare: pass when losses and errors are at most this percent of cases (default 0)", Value: "N"},
+				{Name: "require-json", Short: "compare: count a candidate answer that is not valid JSON as a loss", Bool: true},
+				{Name: "expect", Short: "compare: count a candidate answer as a loss unless its JSON key has this value (repeat)", Value: "KEY=JSON"},
+				{Name: "approve", Short: "compare: run the comparison this quote was printed for", Value: "QUOTE"},
+				{Name: "yes", Short: "compare: run without reviewing the estimate; --budget still caps it", Bool: true},
+				{Name: "no-wait", Short: "compare: print the queued comparison without waiting", Bool: true},
+				{Name: "timeout", Short: "compare: how long to wait for the verdict (default 30m)", Value: "duration"},
 			}},
 			{Name: "keys", Short: "List, add or remove (rm) extra provider keys", Notes: []string{
 				"add needs --label and --from-stdin, and reads the whole Authorization value from stdin, such as Bearer sk-...; rm takes the key ID that list prints."},
@@ -2634,6 +2659,17 @@ var cliCommands = []cliCommand{
 			{Name: "timeout", Value: "DURATION", Short: "maximum watch duration (default 10m)"},
 		},
 		Examples: []string{"gregale release open https://github.com/owner/repo/pull/42", "gregale release open RELEASE_URL --rebuild REBUILD_ID --watch"},
+	},
+	{
+		Name:        "release-stop",
+		Short:       "Stop serving a standalone app's non-production scope",
+		Positionals: []string{"<app>"},
+		Flags: []cliFlag{
+			{Name: "env", Value: "SCOPE", Req: true, Short: "the scope to stop (staging, qa, ...)"},
+			{Name: "scope", Value: "SCOPE", Short: "alias for --env"},
+			{Name: "yes", Bool: true, Short: "confirm the stop"},
+		},
+		Examples: []string{"gregale release stop my-api --env staging"},
 	},
 	{
 		Name: "release-rebuild", DocSlug: "release-rebuild",
@@ -3848,6 +3884,7 @@ var cliCommands = []cliCommand{
 			{Name: "persist-exclude", Group: "Projects", Short: "save --exclude slugs for future project deploys"},
 			{Name: "project-slug", Group: "Projects", Short: "kebab slug for the project (one-key provision)", Value: "SLUG"},
 			{Name: "prefix", Group: "Projects", Short: "name new project apps <prefix><service> (overrides x-gregale-slug-prefix)", Value: "PREFIX"},
+			{Name: "adopt", Group: "Projects", Short: "move your standalone apps named like new services into the project (they keep URLs, domains, secrets and history)", Bool: true},
 			{Name: "rollout", Group: "Rollout and health", Short: "how this release reaches traffic: safe (adaptive canary with rollback; waits for 100%), fast (5% -> 50% -> 100%) or immediate; default: the app release policy", Value: "MODE", ClosedSet: []string{"safe", "fast", "immediate"}},
 			{Name: "override-freeze", Group: "Rollout and health", Short: "release to production during a deploy freeze; the reason is audited", Value: "REASON"},
 			{Name: "at", Group: "Rollout and health", Short: "build now and start the production rollout at this time: +2h, 02:00, \"2026-10-22 02:00\" (local) or RFC 3339; freezes are checked then", Value: "WHEN"},
@@ -4282,6 +4319,7 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{
 			{Name: "first", Short: "Review and verify the first private preview of a GitHub repo or PR", Positionals: []string{"[GITHUB_URL]"}, Examples: []string{"gregale preview first run --check-path /ready https://github.com/acme/api", "gregale preview first run --check-path /ready https://github.com/acme/api/pull/42", "gregale preview first run --resume OPERATION_ID --yes", "gregale preview first run --resume OPERATION_ID", "gregale preview first run --resume OPERATION_ID --enable-previews", "gregale preview first run --resume OPERATION_ID --enable-repository-previews", "gregale preview first run --resume OPERATION_ID --activate-production", "gregale preview first run --resume OPERATION_ID --activate-production --activation-review TOKEN --yes"}, Flags: []cliFlag{
 				{Name: "source-root", Short: "repository-relative app directory", Value: "DIR"},
+				{Name: "start-command", Short: "start command to pin when the repository has none Gregale can trust", Value: "CMD"},
 				{Name: "check-path", Short: "application GET path to verify", Value: "PATH"},
 				{Name: "resume", Short: "operation ID from the review", Value: "OPERATION_ID"},
 				{Name: "yes", Short: "submit the reviewed preview, production stage, or activation", Bool: true},
@@ -4855,6 +4893,7 @@ var cliCommands = []cliCommand{
 				{Name: "ai-daily-tokens", Short: "AI tokens each customer on the plan may use per UTC day in every AI integration, or none; follows plan edits at once, a customer's own AI limit wins", Value: "N|none"},
 				{Name: "ai-daily-cost-millicents", Short: "AI cost each customer on the plan may use per UTC day in every AI integration, or none; 100000 = 1.00 USD", Value: "N|none"},
 				{Name: "ai-markup-basis-points", Short: "AI gateway markup the assigned card bills (USD request plans); 2000 = 20%, or none", Value: "N|none"},
+				{Name: "self-serve-rank", Short: "offer the plan to tenants that change their own plan; 1-20, higher is bigger, or none", Value: "N|none"},
 			}, Examples: []string{"gregale api tenant plan create --name growth --currency EUR --price-millicents 20 --weight \"POST /generate=5\" --max-requests-per-minute 600 --max-requests-per-day 100000"}},
 			{Name: "plan-update", Short: "Change a tenant plan; omitted flags keep their value", Notes: []string{"Tenants get price and budget changes when the plan is assigned again; AI daily limits apply to them at once."}, Flags: []cliFlag{
 				{Name: "plan", Short: "plan to change", Value: "NAME", Req: true},
@@ -4874,12 +4913,14 @@ var cliCommands = []cliCommand{
 				{Name: "ai-daily-tokens", Short: "AI tokens each customer on the plan may use per UTC day in every AI integration, or none; follows plan edits at once, a customer's own AI limit wins", Value: "N|none"},
 				{Name: "ai-daily-cost-millicents", Short: "AI cost each customer on the plan may use per UTC day in every AI integration, or none; 100000 = 1.00 USD", Value: "N|none"},
 				{Name: "ai-markup-basis-points", Short: "AI gateway markup the assigned card bills (USD request plans); 2000 = 20%, or none", Value: "N|none"},
+				{Name: "self-serve-rank", Short: "offer the plan to tenants that change their own plan; 1-20, higher is bigger, or none", Value: "N|none"},
 			}},
 			{Name: "set-plan", Short: "Move a tenant onto a plan", Notes: []string{"Its rate card applies from the next minute, with free cards for its other priced units and its request budget at once."}, Flags: []cliFlag{
 				platformTenantIDFlag,
 				{Name: "plan", Short: "tenant plan name", Value: "NAME", Req: true},
 			}},
 			{Name: "plan-history", Short: "List a tenant's plan assignments, newest first", Flags: []cliFlag{platformTenantIDFlag}},
+			{Name: "upgrade-link", Short: "Mint a 24-hour link to the tenant's hosted plan page", Notes: []string{"Whoever holds the link picks among the plans you ranked with --self-serve-rank; upgrades apply at once, downgrades next UTC month."}, Flags: []cliFlag{platformTenantIDFlag}},
 			{Name: "trial", Short: "Show a tenant's free trial", Flags: []cliFlag{platformTenantIDFlag}},
 			{Name: "trial-set", Short: "Start a tenant's free trial, or move the end of a running one", Notes: []string{"A trial starts at the next minute; each tenant gets one."}, Flags: []cliFlag{
 				platformTenantIDFlag,
@@ -6130,7 +6171,7 @@ var cliCommands = []cliCommand{
 						{Name: "retain-text", Bool: true, Short: "Keep up to 1 MiB of small text files in guest memory"},
 					},
 					Notes:    []string{"Replacing a baseline invalidates its undo receipts. Retained text may include secrets."},
-					Examples: []string{"gregale sandbox session workspace baseline $SANDBOX_ID --path src --retain-text"}},
+					Examples: []string{"gregale sandbox session workspace capture $SANDBOX_ID --path src --retain-text"}},
 				{Name: "plan", Short: "Preview workspace changes and save file preconditions for a later apply", Positionals: []string{"<id>"},
 					Flags: []cliFlag{
 						{Name: "file", Value: "PATH", Short: "YAML or JSON document with changes or edits"},
@@ -6171,7 +6212,7 @@ var cliCommands = []cliCommand{
 						{Name: "timeout", Value: "DURATION", Short: "Wait 1ms to 60s (default 60s)"},
 					},
 					Notes:    []string{"Startup continues inside the guest. Use stack status to see pending and blocked services."},
-					Examples: []string{"gregale sandbox session stack up $SANDBOX_ID --file stack.yaml"}},
+					Examples: []string{"gregale sandbox session stack start $SANDBOX_ID --file stack.yaml"}},
 				{Name: "status", Short: "Show service states and unmet dependencies", Positionals: []string{"<id>"}},
 				{Name: "wait", Short: "Wait for stack startup and return nonzero on failure, stop or timeout", Positionals: []string{"<id>"},
 					Flags: []cliFlag{{Name: "timeout", Value: "DURATION", Short: "Wait 1ms to 60s (default 60s)"}}},
@@ -6348,7 +6389,7 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The link carries a short-lived token; give it to the person who should watch, not to a model."},
 				Flags:    []cliFlag{{Name: "control", Short: "let the person take over; agent actions are refused while they hold it", Bool: true}},
 				Examples: []string{"gregale sandbox browser watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --control"}},
-			{Name: "profiles", Short: "List, create or delete saved browser profiles", Subcommands: []cliSub{
+			{Name: "profiles", Short: "List, create or remove (rm) saved browser profiles", Subcommands: []cliSub{
 				{Name: subList, Short: "List saved browser profiles and the session holding each",
 					Flags: []cliFlag{{Name: "org", Short: "an organization's profiles", Value: "ORG"}}},
 				{Name: subCreate, Short: "Create an organization's empty profile (owners and admins)", Positionals: []string{"<name>"},
@@ -6358,7 +6399,7 @@ var cliCommands = []cliCommand{
 					Flags: []cliFlag{{Name: "org", Short: "an organization's profile", Value: "ORG"}}},
 			}},
 			// ADR-20261201081510: browser session recordings.
-			{Name: "recordings", Short: "List, show, download or delete browser session recordings", Subcommands: []cliSub{
+			{Name: "recordings", Short: "List, get, download or remove (rm) browser session recordings", Subcommands: []cliSub{
 				{Name: subList, Short: "List recordings, newest first",
 					Flags: []cliFlag{{Name: "before", Short: "list recordings started before a page's next", Value: "NEXT"}}},
 				{Name: subGet, Short: "Show a session's recording and its replay link", Positionals: []string{"<sandbox-id>"}},
@@ -6478,7 +6519,9 @@ var cliCommands = []cliCommand{
 			{Name: "act", Short: "Run one action on a browser session's page and print the page it left", Positionals: []string{"<sandbox-id>", "<kind>"},
 				Notes: []string{"Kinds: navigate, click, type, press, scroll, back, snapshot, select, hover, wait, upload, tab_open, tab_switch, tab_close, drag and check.",
 					"Name an element with --ref from the last snapshot, or with --selector (its first rendered match) for one the snapshot did not number.",
-					"Refs change with every action; take a snapshot before using one."},
+					"Refs change with every action; take a snapshot before using one.",
+					"The snapshot includes same-origin iframes, and both refs and --selector reach into them (the top page is searched first).",
+					"wait exits 1 when its condition was not met. A page that did not load fails with page_load_failed: 502 for network errors worth a retry, otherwise 422."},
 				Flags: []cliFlag{
 					{Name: "ref", Short: "the element's ref, from the last snapshot", Value: "N"},
 					{Name: "selector", Short: "a CSS selector naming the element in place of --ref; or what --wait-for selector waits for", Value: "CSS"},
@@ -6552,8 +6595,17 @@ var cliCommands = []cliCommand{
 		// (pkg/productcap/catalog.json) keeps it out of customer discovery.
 		Name:    "agents",
 		DocSlug: "agents",
-		Short:   "Answer hosted agent questions and decide run approvals",
+		Short:   "Configure hosted MCP connections, answer agent questions and decide run approvals",
 		Subcommands: []cliSub{
+			{Name: "mcp-generate", Short: "Print a read-only MCP connection as a Run task manifest offline", Positionals: []string{"<connection>"},
+				Flags: []cliFlag{
+					{Name: "version", Short: "Immutable connection version", Value: "N"},
+					{Name: "endpoint", Short: "Agent inbox endpoint UUID", Value: "UUID"},
+					{Name: "integration", Short: "Managed outbound integration UUID with Runs access", Value: "UUID"},
+					{Name: "path", Short: "Literal provider path, defaults to /mcp", Value: "PATH"},
+					{Name: "tools", Short: "Comma-separated names of reviewed read-only tools", Value: "NAMES"},
+				},
+				Examples: []string{"gregale agent mcp generate docs --version 1 --endpoint $ENDPOINT_ID --integration $INTEGRATION_ID --tools search,get_page"}},
 			{Name: "inputs", Short: "Respond to questions from hosted agents", Subcommands: []cliSub{
 				{Name: subList, Short: "List pending questions, earliest deadline first",
 					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
