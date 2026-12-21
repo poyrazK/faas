@@ -160,9 +160,6 @@ off, or back on:
 gregale data-api configure shop-data --engine-batching off
 ```
 
-[ADR 20261220183129](adr/20261220183129-data-api-engine-batching.md) has the
-design and measurements.
-
 ### Scale-out
 
 Each request waits on a few round trips to the database, so one instance
