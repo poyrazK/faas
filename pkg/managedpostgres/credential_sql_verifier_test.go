@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialprobe"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialprobe/sqlc"
 )
 
@@ -105,7 +106,7 @@ func TestCredentialSQLVerificationNativeTLS(t *testing.T) {
 		if txErr != nil {
 			t.Fatal(txErr)
 		}
-		row, queryErr := sqlc.New().ProbeManagedPostgresCredential(ctx, debugTx, string(CredentialReadWrite))
+		row, queryErr := sqlc.New().ProbeManagedPostgresCredential(ctx, debugTx, credentialprobe.QueryParams(credentialprobe.ReadWrite))
 		t.Fatalf("runtime SQL verification: %v; metadata=%+v; query=%v", err, row, queryErr)
 	}
 	if err := VerifyCredentialSQL(ctx, dsn.String(), CredentialReadWrite, version+1); err == nil {
@@ -133,6 +134,15 @@ func TestCredentialSQLVerificationNativeTLS(t *testing.T) {
 		t.Fatal("runtime database CREATE accepted")
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf("REVOKE CREATE ON DATABASE %q FROM %s", cfg.Database, quoted)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, fmt.Sprintf("GRANT TEMPORARY ON DATABASE %q TO %s", cfg.Database, quoted)); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyCredentialSQL(ctx, dsn.String(), CredentialReadWrite, version); err == nil {
+		t.Fatal("runtime database TEMPORARY accepted")
+	}
+	if _, err := pool.Exec(ctx, fmt.Sprintf("REVOKE TEMPORARY ON DATABASE %q FROM %s", cfg.Database, quoted)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, "GRANT TRUNCATE ON public.probe_existing TO "+quoted); err != nil {
