@@ -13,10 +13,10 @@ import (
 
 func TestSandboxToolStatementInvoiceExportStarts(t *testing.T) {
 	store := state.NewMemStore()
-	export, created, err := store.BeginStatementInvoiceExport(t.Context(), state.StatementInvoiceExport{
+	export, existing, err := store.BeginStatementInvoiceExport(t.Context(), state.StatementInvoiceExport{
 		AccountID: uuid.NewString(), SourceKind: state.StatementSourceSandboxTool, StatementID: uuid.NewString(),
 		Provider: state.BillingProviderStripe, Customer: "cus_Grantee", Currency: "USD", AmountMinor: 125})
-	if err != nil || !created || export.SourceKind != state.StatementSourceSandboxTool {
-		t.Fatalf("sandbox tool export = %+v %v, %v", export, created, err)
+	if err != nil || existing || export.SourceKind != state.StatementSourceSandboxTool {
+		t.Fatalf("sandbox tool export = %+v %v, %v", export, existing, err)
 	}
 }
