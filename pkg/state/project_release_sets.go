@@ -243,6 +243,17 @@ func publishProjectReleaseWithIDTx(ctx context.Context, tx pgx.Tx, accountID, pr
 	}) bool {
 		return !slices.Contains(environmentApps, app.id)
 	})
+	// A pending member of a managed project joins with the first production
+	// release that includes it (ADR-20261219113705 slice 2).
+	appRows, joinedPending, err := skipPendingMembers(ctx, tx, projectID, environment, appRows, func(app struct {
+		id       string
+		manifest []byte
+	}) string {
+		return app.id
+	}, byApp)
+	if err != nil {
+		return ProjectReleaseSet{}, err
+	}
 	if allowGitOpsReplacement {
 		excluded, err := workloadReleaseExclusionsTx(ctx, tx, EnvironmentGitSource{ID: "", AccountID: accountID, ProjectID: projectID, EnvironmentSlug: environment})
 		if err != nil {
@@ -277,6 +288,9 @@ func publishProjectReleaseWithIDTx(ctx context.Context, tx pgx.Tx, accountID, pr
 	}
 	if len(appRows) != len(byApp) {
 		return ProjectReleaseSet{}, ErrConflict
+	}
+	if err := clearPendingMembersTx(ctx, tx, joinedPending); err != nil {
+		return ProjectReleaseSet{}, err
 	}
 	if beforePublish != nil {
 		if err := beforePublish(ctx, tx); err != nil {
@@ -442,6 +456,16 @@ func (s *PgStore) deactivateProjectReleaseSet(ctx context.Context, accountID, pr
 		return ProjectReleaseSet{}, err
 	}
 	appIDs = slices.DeleteFunc(appIDs, func(id string) bool { return !slices.Contains(environmentApps, id) })
+	// Falling back to an older release leaves pending members pending: they
+	// were never in it.
+	fallbackMembers := make(map[string]string, len(expectedFallback))
+	for _, member := range expectedFallback {
+		fallbackMembers[member.AppID] = member.DeploymentID
+	}
+	appIDs, _, err = skipPendingMembers(ctx, tx, projectID, environment, appIDs, func(id string) string { return id }, fallbackMembers)
+	if err != nil {
+		return ProjectReleaseSet{}, err
+	}
 	managed, err := gitOpsReleaseSetHasManagedMembersTx(ctx, tx, activeID)
 	if err != nil {
 		return ProjectReleaseSet{}, err
@@ -769,8 +793,20 @@ func (s *PgStore) publishProjectReleaseSetPinsTx(ctx context.Context, tx pgx.Tx,
 	}) bool {
 		return !slices.Contains(environmentApps, app.id)
 	})
+	appRows, joinedPending, err := skipPendingMembers(ctx, tx, projectID, environment, appRows, func(app struct {
+		id       string
+		manifest []byte
+	}) string {
+		return app.id
+	}, byApp)
+	if err != nil {
+		return ProjectReleaseSet{}, err
+	}
 	if len(appRows) != len(byApp) {
 		return ProjectReleaseSet{}, ErrConflict
+	}
+	if err := clearPendingMembersTx(ctx, tx, joinedPending); err != nil {
+		return ProjectReleaseSet{}, err
 	}
 	for _, appRow := range appRows {
 		depID, ok := byApp[appRow.id]
