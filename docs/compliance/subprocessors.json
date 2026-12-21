@@ -10,6 +10,26 @@
   "dpa_reference": "docs/DPA.md §7",
   "sub_processors": [
     {
+      "id": "analytics-posthog",
+      "category": "product-analytics",
+      "vendor": "PostHog",
+      "service": "Usage analytics and masked session replay for the gregale.dev website, sign-in and dashboard",
+      "data_categories": [
+        "pages viewed, buttons and links pressed, scroll depth and errors shown, with URLs reduced to page shapes",
+        "page recordings with every typed value and all dashboard text hidden",
+        "browser, device type, approximate location derived from the IP address (the address itself is not kept), and the account ID after sign-in (never email)"
+      ],
+      "data_region": "US (PostHog Cloud US)",
+      "encryption": "TLS in transit; PostHog-managed encryption at rest",
+      "retention_days": 365,
+      "dpa_signed": false,
+      "dpa_reference": "PostHog Data Processing Agreement (to be signed from the PostHog organization settings before the effective date)",
+      "operator_switch_env": "VITE_FEATURE_PRODUCT_ANALYTICS",
+      "rationale": "Shows where visitors stop on the sign-in and signup forms and where dashboard users get stuck. The web front end sends events through a same-origin path on gregale.dev; it stores nothing beyond the browser tab, sets no cookies, and is off under Do Not Track or Global Privacy Control.",
+      "notice_published_at": "2026-12-21",
+      "effective_date": "2027-01-20"
+    },
+    {
       "id": "hosting-ovhcloud",
       "category": "infrastructure-hosting",
       "vendor": "OVHcloud",
