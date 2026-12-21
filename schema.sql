@@ -21961,17 +21961,21 @@ END $$;
 CREATE FUNCTION public.guard_org_apps() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog'
-    AS $$
+    AS $_$
+DECLARE has_apps boolean;
 BEGIN
     IF (NEW.deleted_pending OR NEW.status = 'deleted_pending')
-       AND NOT (OLD.deleted_pending OR OLD.status = 'deleted_pending')
-       AND EXISTS (SELECT 1 FROM public.apps a
-                    WHERE a.org_id = NEW.id AND a.status <> 'deleted' AND NOT a.sandbox_template) THEN
-        RAISE EXCEPTION 'organization has apps' USING ERRCODE = '23514', CONSTRAINT = 'org_has_apps';
+       AND NOT (OLD.deleted_pending OR OLD.status = 'deleted_pending') THEN
+        EXECUTE format($q$SELECT EXISTS (SELECT 1 FROM %I.apps a
+                    WHERE a.org_id = $1 AND a.status <> 'deleted' AND NOT a.sandbox_template)$q$, TG_TABLE_SCHEMA)
+          INTO has_apps USING NEW.id;
+        IF has_apps THEN
+            RAISE EXCEPTION 'organization has apps' USING ERRCODE = '23514', CONSTRAINT = 'org_has_apps';
+        END IF;
     END IF;
     RETURN NEW;
 END;
-$$;
+$_$;
 
 
 --
@@ -28543,7 +28547,7 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
                             'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai',
-                            'gregale.analytics', 'gregale.secrets') $$;
+                            'gregale.analytics', 'gregale.secrets', 'gregale.customers') $$;
 
 
 --
@@ -33615,7 +33619,7 @@ $_$;
 CREATE FUNCTION public.refuse_app_in_deleted_org() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog'
-    AS $$
+    AS $_$
 DECLARE closed boolean;
 BEGIN
     IF NEW.org_id IS NULL OR NEW.status = 'deleted'
@@ -33623,14 +33627,15 @@ BEGIN
            AND OLD.status <> 'deleted') THEN
         RETURN NEW;
     END IF;
-    SELECT o.deleted_pending OR o.status = 'deleted_pending' INTO closed
-      FROM public.orgs o WHERE o.id = NEW.org_id FOR SHARE;
+    EXECUTE format($q$SELECT o.deleted_pending OR o.status = 'deleted_pending'
+      FROM %I.orgs o WHERE o.id = $1 FOR SHARE$q$, TG_TABLE_SCHEMA)
+      INTO closed USING NEW.org_id;
     IF closed THEN
         RAISE EXCEPTION 'organization is deleted' USING ERRCODE = '23514', CONSTRAINT = 'app_org_deleted';
     END IF;
     RETURN NEW;
 END;
-$$;
+$_$;
 
 
 --
@@ -67933,7 +67938,7 @@ CREATE TABLE public.platform_tenant_access_tokens (
     CONSTRAINT platform_tenant_access_tokens_credhash_chk CHECK ((octet_length(token_hash) = ANY (ARRAY[32, 33]))),
     CONSTRAINT platform_tenant_access_tokens_name_check CHECK (((length(name) >= 1) AND (length(name) <= 64))),
     CONSTRAINT platform_tenant_access_tokens_prefix_check CHECK ((prefix ~ '^fp_tenant_[0-9a-f]{8}$'::text)),
-    CONSTRAINT platform_tenant_access_tokens_scopes_v2_chk CHECK (((cardinality(scopes) > 0) AND (scopes <@ ARRAY['platform_tenant:usage:read'::text, 'platform_tenant:statements:read'::text, 'platform_tenant:activation:read'::text, 'platform_tenant:hostnames:manage'::text, 'platform_tenant:credentials:read'::text, 'platform_tenant:credentials:manage'::text, 'platform_tenant:consumers:manage'::text, 'platform_tenant:invocations:read'::text, 'platform_tenant:invocations:manage'::text, 'platform_tenant:operations:read'::text, 'platform_tenant:operations:manage'::text, 'platform_tenant:events:read'::text, 'platform_tenant:events:manage'::text, 'platform_tenant:stored_workflows:read'::text, 'platform_tenant:stored_workflows:manage'::text, 'platform_tenant:plan:read'::text, 'platform_tenant:plan:manage'::text])))
+    CONSTRAINT platform_tenant_access_tokens_scopes_v3_chk CHECK (((cardinality(scopes) > 0) AND (scopes <@ ARRAY['platform_tenant:usage:read'::text, 'platform_tenant:statements:read'::text, 'platform_tenant:activation:read'::text, 'platform_tenant:hostnames:manage'::text, 'platform_tenant:credentials:read'::text, 'platform_tenant:credentials:manage'::text, 'platform_tenant:consumers:manage'::text, 'platform_tenant:invocations:read'::text, 'platform_tenant:invocations:manage'::text, 'platform_tenant:operations:read'::text, 'platform_tenant:operations:manage'::text, 'platform_tenant:events:read'::text, 'platform_tenant:events:manage'::text, 'platform_tenant:stored_workflows:read'::text, 'platform_tenant:stored_workflows:manage'::text, 'platform_tenant:plan:read'::text, 'platform_tenant:plan:manage'::text, 'platform_tenant:health:read'::text])))
 );
 
 
@@ -68062,6 +68067,48 @@ CREATE TABLE public.platform_tenant_credit_grants (
 --
 
 COMMENT ON TABLE public.platform_tenant_credit_grants IS 'Prepaid credit granted to a platform tenant; finalized tenant statements draw it down oldest-expiring first (ADR-20261019100331).';
+
+
+--
+-- Name: platform_tenant_health; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_health (
+    tenant_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    score integer NOT NULL,
+    band text NOT NULL,
+    reasons jsonb DEFAULT '[]'::jsonb NOT NULL,
+    tenant_score integer NOT NULL,
+    tenant_band text NOT NULL,
+    tenant_reasons jsonb DEFAULT '[]'::jsonb NOT NULL,
+    computed_at timestamp with time zone NOT NULL,
+    band_event_day date,
+    drop_event_day date,
+    published_band text,
+    CONSTRAINT platform_tenant_health_band_chk CHECK ((band = ANY (ARRAY['healthy'::text, 'at_risk'::text, 'critical'::text, 'unknown'::text]))),
+    CONSTRAINT platform_tenant_health_published_band_chk CHECK ((published_band = ANY (ARRAY['healthy'::text, 'at_risk'::text, 'critical'::text]))),
+    CONSTRAINT platform_tenant_health_reasons_chk CHECK ((jsonb_typeof(reasons) = 'array'::text)),
+    CONSTRAINT platform_tenant_health_score_chk CHECK (((score >= 0) AND (score <= 100))),
+    CONSTRAINT platform_tenant_health_tenant_band_chk CHECK ((tenant_band = ANY (ARRAY['healthy'::text, 'at_risk'::text, 'critical'::text, 'unknown'::text]))),
+    CONSTRAINT platform_tenant_health_tenant_reasons_chk CHECK ((jsonb_typeof(tenant_reasons) = 'array'::text)),
+    CONSTRAINT platform_tenant_health_tenant_score_chk CHECK (((tenant_score >= 0) AND (tenant_score <= 100)))
+);
+
+
+--
+-- Name: platform_tenant_health_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.platform_tenant_health_days (
+    tenant_id uuid NOT NULL,
+    day date NOT NULL,
+    account_id uuid NOT NULL,
+    score integer NOT NULL,
+    band text NOT NULL,
+    CONSTRAINT platform_tenant_health_days_band_chk CHECK ((band = ANY (ARRAY['healthy'::text, 'at_risk'::text, 'critical'::text, 'unknown'::text]))),
+    CONSTRAINT platform_tenant_health_days_score_chk CHECK (((score >= 0) AND (score <= 100)))
+);
 
 
 --
@@ -95353,6 +95400,22 @@ ALTER TABLE ONLY public.platform_tenant_credit_grants
 
 
 --
+-- Name: platform_tenant_health_days platform_tenant_health_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_health_days
+    ADD CONSTRAINT platform_tenant_health_days_pkey PRIMARY KEY (tenant_id, day);
+
+
+--
+-- Name: platform_tenant_health platform_tenant_health_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_health
+    ADD CONSTRAINT platform_tenant_health_pkey PRIMARY KEY (tenant_id);
+
+
+--
 -- Name: platform_tenant_hostname_policies platform_tenant_hostname_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -112624,6 +112687,34 @@ CREATE INDEX platform_tenant_credit_applications_statement_idx ON public.platfor
 --
 
 CREATE INDEX platform_tenant_credit_grants_tenant_idx ON public.platform_tenant_credit_grants USING btree (platform_tenant_id, currency, created_at);
+
+
+--
+-- Name: platform_tenant_health_account_computed_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_health_account_computed_idx ON public.platform_tenant_health USING btree (account_id, computed_at);
+
+
+--
+-- Name: platform_tenant_health_account_score_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_health_account_score_idx ON public.platform_tenant_health USING btree (account_id, score, tenant_id);
+
+
+--
+-- Name: platform_tenant_health_days_account_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_health_days_account_day_idx ON public.platform_tenant_health_days USING btree (account_id, day);
+
+
+--
+-- Name: platform_tenant_health_days_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX platform_tenant_health_days_day_idx ON public.platform_tenant_health_days USING btree (day);
 
 
 --
@@ -141508,6 +141599,38 @@ ALTER TABLE ONLY public.platform_tenant_credit_grants
 
 ALTER TABLE ONLY public.platform_tenant_credit_grants
     ADD CONSTRAINT platform_tenant_credit_grants_platform_tenant_id_fkey FOREIGN KEY (platform_tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_health platform_tenant_health_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_health
+    ADD CONSTRAINT platform_tenant_health_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_health_days platform_tenant_health_days_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_health_days
+    ADD CONSTRAINT platform_tenant_health_days_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_health_days platform_tenant_health_days_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_health_days
+    ADD CONSTRAINT platform_tenant_health_days_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
+-- Name: platform_tenant_health platform_tenant_health_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.platform_tenant_health
+    ADD CONSTRAINT platform_tenant_health_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
 
 
 --

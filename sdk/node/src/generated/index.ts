@@ -851,6 +851,7 @@ export type { CronRun } from './models/CronRun.js';
 export type { CSRFTokenResponse } from './models/CSRFTokenResponse.js';
 export type { CustomDomainHostsResponse } from './models/CustomDomainHostsResponse.js';
 export type { CustomDomainResponse } from './models/CustomDomainResponse.js';
+export type { CustomerHealthReason } from './models/CustomerHealthReason.js';
 export type { CustomMetricListResponse } from './models/CustomMetricListResponse.js';
 export type { CustomMetricRequest } from './models/CustomMetricRequest.js';
 export type { CustomMetricResponse } from './models/CustomMetricResponse.js';
@@ -3317,6 +3318,7 @@ export type { PlatformTenantSelfConsumerResponse } from './models/PlatformTenant
 export type { PlatformTenantSelfConsumerRevocationResponse } from './models/PlatformTenantSelfConsumerRevocationResponse.js';
 export type { PlatformTenantSelfConsumersResponse } from './models/PlatformTenantSelfConsumersResponse.js';
 export type { PlatformTenantSelfDeploymentResponse } from './models/PlatformTenantSelfDeploymentResponse.js';
+export type { PlatformTenantSelfHealthResponse } from './models/PlatformTenantSelfHealthResponse.js';
 export type { PlatformTenantSelfHostnameResponse } from './models/PlatformTenantSelfHostnameResponse.js';
 export type { PlatformTenantSelfPlan } from './models/PlatformTenantSelfPlan.js';
 export type { PlatformTenantSelfPlanChange } from './models/PlatformTenantSelfPlanChange.js';

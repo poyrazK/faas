@@ -22,6 +22,9 @@ type Customer360Response struct {
 	// User is present when the request selected one end user
 	// (Customer360UserHashQuery).
 	User *Customer360User `json:"user,omitempty"`
+	// HealthScore is the customer's health score with its 30-day trend
+	// (ADR-20261220191127); absent when the capability is off for the owner.
+	HealthScore *Customer360HealthScore `json:"health_score,omitempty"`
 	// Unavailable names parts that could not be read, so a missing part is
 	// never shown as empty.
 	Unavailable []string `json:"unavailable,omitempty"`
@@ -139,6 +142,9 @@ const (
 	Customer360SortMargin   = "margin"
 	Customer360SortRevenue  = "revenue"
 	Customer360SortRequests = "requests"
+	// Customer360SortHealth ranks the lowest health score first, customers
+	// without a score last (ADR-20261220191127 §4).
+	Customer360SortHealth = "health"
 )
 
 // Customer360ListResponse ranks the account's customers for one UTC month.
@@ -171,6 +177,9 @@ type Customer360ListEntry struct {
 	MarginMillicents  *int64 `json:"margin_millicents,omitempty"`
 	Issues            int64  `json:"issues"`
 	OpenIssues        int64  `json:"open_issues"`
+	// Health is the customer's health score and band, when the capability
+	// is on and the customer has a score (ADR-20261220191127).
+	Health *CustomerHealthSummary `json:"health,omitempty"`
 }
 
 // Customer360CostMethod names how cost is estimated: each app's Gregale cost
