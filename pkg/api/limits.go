@@ -14118,6 +14118,25 @@ const (
 	AgentContextEvaluationsListMax       = 50
 	AgentContextEvaluationTurnsScanned   = 200
 	AgentContextEvaluationInterruptedMin = 90
+	// Suite evaluations (§7.3): tasks per suite, trials per task and arm,
+	// trials per suite in all (tasks x trials x two arms), suites an
+	// account may start per day, each trial's command timeout, the size of
+	// a task's prompt and of a command, the trials one suite runs at once,
+	// the trial lease and how long finished suites are kept.
+	AgentContextSuiteTasksMax          = 20
+	AgentContextSuiteTrialsDefault     = 3
+	AgentContextSuiteTrialsPerTaskMax  = 10
+	AgentContextSuiteTrialsMax         = 100
+	AgentContextSuitesPerDay           = 5
+	AgentContextSuiteTimeoutDefaultSec = 600
+	AgentContextSuiteTimeoutMaxSec     = 1800
+	AgentContextSuitePromptMaxBytes    = 16 << 10
+	AgentContextSuiteCommandArgsMax    = 64
+	AgentContextSuiteCommandMaxBytes   = 8 << 10
+	AgentContextSuiteConcurrentTrials  = 2
+	AgentContextSuiteLeaseSeconds      = 120
+	AgentContextSuiteRetentionDays     = 30
+	AgentContextSuitesListMax          = 50
 	// Package canaries (§7.2): the share of new runs, rollback thresholds
 	// (success rate in percentage points, tokens and cost per run in
 	// percent over live), the runs each arm needs before it is judged, and

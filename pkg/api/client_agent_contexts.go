@@ -304,6 +304,31 @@ func (c *Client) GetAgentContextEvaluation(ctx context.Context, name, id string)
 	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "evaluations", url.PathEscape(id)), nil, &out)
 }
 
+// StartAgentContextSuite starts a suite evaluation of a candidate version
+// against the package's live version (ADR-20261218233807 §7.3).
+func (c *Client) StartAgentContextSuite(ctx context.Context, name string, req AgentContextSuiteRequest) (AgentContextSuite, error) {
+	var out AgentContextSuite
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "suites"), req, &out)
+}
+
+// ListAgentContextSuites lists a package's suites, newest first.
+func (c *Client) ListAgentContextSuites(ctx context.Context, name string) (AgentContextSuiteList, error) {
+	var out AgentContextSuiteList
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "suites"), nil, &out)
+}
+
+// GetAgentContextSuite returns a suite with its trials.
+func (c *Client) GetAgentContextSuite(ctx context.Context, name, id string) (AgentContextSuite, error) {
+	var out AgentContextSuite
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "suites", url.PathEscape(id)), nil, &out)
+}
+
+// CancelAgentContextSuite asks a pending or running suite to stop.
+func (c *Client) CancelAgentContextSuite(ctx context.Context, name, id string) (AgentContextSuite, error) {
+	var out AgentContextSuite
+	return out, c.do(ctx, http.MethodDelete, agentContextPath(name, "suites", url.PathEscape(id)), nil, &out)
+}
+
 // PutAgentContextCanary starts or replaces a package canary (§7.2).
 func (c *Client) PutAgentContextCanary(ctx context.Context, name string, req PutAgentContextCanaryRequest) (AgentContextCanary, error) {
 	var out AgentContextCanary

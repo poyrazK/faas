@@ -4298,6 +4298,11 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/agent-context-packages/{name}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).CreateEvaluation)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).ListEvaluations)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/evaluations/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Evaluation)))))
+	// §7.3 (amendment 8): suite evaluations in sandbox sessions.
+	mux.HandleFunc("POST /v1/agent-context-packages/{name}/suites", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).CreateSuite)))))
+	mux.HandleFunc("GET /v1/agent-context-packages/{name}/suites", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).ListSuites)))))
+	mux.HandleFunc("GET /v1/agent-context-packages/{name}/suites/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Suite)))))
+	mux.HandleFunc("DELETE /v1/agent-context-packages/{name}/suites/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).CancelSuite)))))
 	mux.HandleFunc("PUT /v1/agent-context-packages/{name}/canary", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).PutCanary)))))
 	mux.HandleFunc("GET /v1/agent-context-packages/{name}/canary", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Canary)))))
 	mux.HandleFunc("DELETE /v1/agent-context-packages/{name}/canary", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).StopCanary)))))

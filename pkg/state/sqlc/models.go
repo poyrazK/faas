@@ -702,8 +702,10 @@ type AgentContextVersion struct {
 	Status          string
 	SrcImageKey     string
 	DepsImageKey    string
+	PkgImageKey     string
 	SrcBytes        int64
 	DepsBytes       int64
+	PkgBytes        int64
 	ErrorCode       string
 	BuildOwner      string
 	BuildLeaseUntil pgtype.Timestamptz

@@ -39565,6 +39565,100 @@ CREATE TABLE public.agent_context_runs (
 
 
 --
+-- Name: agent_context_suite_trials; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_suite_trials (
+    suite_id uuid NOT NULL,
+    n integer NOT NULL,
+    task integer NOT NULL,
+    arm text NOT NULL,
+    version integer NOT NULL,
+    state text DEFAULT 'queued'::text NOT NULL,
+    phase text DEFAULT ''::text NOT NULL,
+    outcome text DEFAULT ''::text NOT NULL,
+    sandbox_id uuid,
+    handle text DEFAULT ''::text NOT NULL,
+    run_key text NOT NULL,
+    run_exit integer,
+    check_exit integer,
+    input_tokens bigint DEFAULT 0 NOT NULL,
+    cost_millicents bigint DEFAULT 0 NOT NULL,
+    error text DEFAULT ''::text NOT NULL,
+    owner text DEFAULT ''::text NOT NULL,
+    lease_until timestamp with time zone,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_context_suite_trials_arm_check CHECK ((arm = ANY (ARRAY['live'::text, 'candidate'::text]))),
+    CONSTRAINT agent_context_suite_trials_check CHECK (((state = ANY (ARRAY['passed'::text, 'failed'::text, 'error'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
+    CONSTRAINT agent_context_suite_trials_cost_millicents_check CHECK ((cost_millicents >= 0)),
+    CONSTRAINT agent_context_suite_trials_error_check CHECK ((octet_length(error) <= 512)),
+    CONSTRAINT agent_context_suite_trials_handle_check CHECK ((octet_length(handle) <= 128)),
+    CONSTRAINT agent_context_suite_trials_input_tokens_check CHECK ((input_tokens >= 0)),
+    CONSTRAINT agent_context_suite_trials_n_check CHECK ((n >= 1)),
+    CONSTRAINT agent_context_suite_trials_outcome_check CHECK ((outcome = ANY (ARRAY[''::text, 'passed'::text, 'failed'::text, 'error'::text, 'cancelled'::text]))),
+    CONSTRAINT agent_context_suite_trials_phase_check CHECK ((phase = ANY (ARRAY[''::text, 'provision'::text, 'deliver'::text, 'run'::text, 'check'::text, 'close'::text]))),
+    CONSTRAINT agent_context_suite_trials_run_key_check CHECK (((octet_length(run_key) >= 1) AND (octet_length(run_key) <= 128))),
+    CONSTRAINT agent_context_suite_trials_state_check CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'passed'::text, 'failed'::text, 'error'::text, 'cancelled'::text]))),
+    CONSTRAINT agent_context_suite_trials_task_check CHECK ((task >= 0)),
+    CONSTRAINT agent_context_suite_trials_version_check CHECK ((version >= 1))
+);
+
+
+--
+-- Name: TABLE agent_context_suite_trials; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_suite_trials IS 'ADR-20261218233807 §7.3 one trial of a suite task in its own sandbox session; apid only.';
+
+
+--
+-- Name: agent_context_suites; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_suites (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    package_id uuid NOT NULL,
+    base_version integer NOT NULL,
+    candidate_version integer NOT NULL,
+    checkpoint text NOT NULL,
+    runner text NOT NULL,
+    spec jsonb NOT NULL,
+    trials integer NOT NULL,
+    timeout_seconds integer NOT NULL,
+    max_success_rate_drop integer NOT NULL,
+    state text DEFAULT 'pending'::text NOT NULL,
+    pass boolean,
+    error_code text DEFAULT ''::text NOT NULL,
+    cancel_requested boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_context_suites_base_version_check CHECK ((base_version >= 1)),
+    CONSTRAINT agent_context_suites_candidate_version_check CHECK ((candidate_version >= 1)),
+    CONSTRAINT agent_context_suites_check CHECK ((candidate_version <> base_version)),
+    CONSTRAINT agent_context_suites_check1 CHECK (((state = 'done'::text) = (pass IS NOT NULL))),
+    CONSTRAINT agent_context_suites_check2 CHECK (((state = ANY (ARRAY['done'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
+    CONSTRAINT agent_context_suites_checkpoint_check CHECK (((octet_length(checkpoint) >= 1) AND (octet_length(checkpoint) <= 128))),
+    CONSTRAINT agent_context_suites_error_code_check CHECK ((octet_length(error_code) <= 64)),
+    CONSTRAINT agent_context_suites_max_success_rate_drop_check CHECK (((max_success_rate_drop >= 0) AND (max_success_rate_drop <= 100))),
+    CONSTRAINT agent_context_suites_runner_check CHECK ((runner = ANY (ARRAY['command'::text, 'agent'::text]))),
+    CONSTRAINT agent_context_suites_spec_check CHECK ((jsonb_typeof(spec) = 'object'::text)),
+    CONSTRAINT agent_context_suites_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'running'::text, 'done'::text, 'failed'::text, 'cancelled'::text]))),
+    CONSTRAINT agent_context_suites_timeout_seconds_check CHECK (((timeout_seconds >= 1) AND (timeout_seconds <= 1800))),
+    CONSTRAINT agent_context_suites_trials_check CHECK (((trials >= 1) AND (trials <= 10)))
+);
+
+
+--
+-- Name: TABLE agent_context_suites; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_suites IS 'ADR-20261218233807 §7.3 suite evaluations of a candidate package version against live; apid only.';
+
+
+--
 -- Name: agent_context_turns; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -80897,6 +80991,22 @@ ALTER TABLE ONLY public.agent_context_runs
 
 
 --
+-- Name: agent_context_suite_trials agent_context_suite_trials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suite_trials
+    ADD CONSTRAINT agent_context_suite_trials_pkey PRIMARY KEY (suite_id, n);
+
+
+--
+-- Name: agent_context_suites agent_context_suites_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suites
+    ADD CONSTRAINT agent_context_suites_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_context_turns agent_context_turns_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -99175,6 +99285,34 @@ CREATE INDEX agent_context_runs_resolution_idx ON public.agent_context_runs USIN
 --
 
 CREATE INDEX agent_context_runs_sweep_idx ON public.agent_context_runs USING btree (last_at);
+
+
+--
+-- Name: agent_context_suite_trials_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_suite_trials_open_idx ON public.agent_context_suite_trials USING btree (suite_id, n) WHERE (state = ANY (ARRAY['queued'::text, 'running'::text]));
+
+
+--
+-- Name: agent_context_suites_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_suites_account_idx ON public.agent_context_suites USING btree (account_id, created_at);
+
+
+--
+-- Name: agent_context_suites_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_suites_open_idx ON public.agent_context_suites USING btree (created_at) WHERE (state = ANY (ARRAY['pending'::text, 'running'::text]));
+
+
+--
+-- Name: agent_context_suites_package_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_suites_package_idx ON public.agent_context_suites USING btree (package_id, created_at DESC);
 
 
 --
@@ -123923,6 +124061,30 @@ ALTER TABLE ONLY public.agent_context_runs
 
 ALTER TABLE ONLY public.agent_context_runs
     ADD CONSTRAINT agent_context_runs_resolution_id_fkey FOREIGN KEY (resolution_id) REFERENCES public.agent_context_resolutions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_context_suite_trials agent_context_suite_trials_suite_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suite_trials
+    ADD CONSTRAINT agent_context_suite_trials_suite_id_fkey FOREIGN KEY (suite_id) REFERENCES public.agent_context_suites(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_suites agent_context_suites_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suites
+    ADD CONSTRAINT agent_context_suites_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_suites agent_context_suites_package_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_suites
+    ADD CONSTRAINT agent_context_suites_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
 
 
 --

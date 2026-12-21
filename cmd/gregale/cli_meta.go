@@ -6113,6 +6113,21 @@ var cliCommands = []cliCommand{
 					{Name: subList, Short: "List a package's evaluations, newest first", Positionals: []string{"<name>"}},
 					{Name: "show", Short: "Show an evaluation and its replayed turns", Positionals: []string{"<name>", "<id>"}},
 				}},
+				// ADR-20261218233807 §7.3 (amendment 8).
+				{Name: "suite", Short: "Run tasks in sandbox sessions for live and a candidate version and compare how often each passes", Subcommands: []cliSub{
+					{Name: "run", Short: "Start a suite from a file of tasks", Positionals: []string{"<name>"}, Flags: []cliFlag{
+						{Name: "file", Short: "the suite file: checkpoint, run or agent, tasks", Value: "FILE", Req: true},
+						{Name: "version", Short: "the candidate version, when the file names none", Value: "N"},
+						{Name: "proposal", Short: "a ready proposal whose draft version is the candidate", Value: "ID"},
+						{Name: "no-wait", Short: "do not wait for the result", Bool: true},
+					}, Notes: []string{
+						"Each trial is a new sandbox session from the file's checkpoint, billed as any session.",
+						"The run command finds the context's files under $GREGALE_CONTEXT_DIR and the task in $GREGALE_TASK_PROMPT.",
+					}, Examples: []string{"gregale agent context package suite run support --file suite.yaml --version 4"}},
+					{Name: subList, Short: "List a package's suites, newest first", Positionals: []string{"<name>"}},
+					{Name: "show", Short: "Show a suite, both versions' totals and its trials", Positionals: []string{"<name>", "<id>"}},
+					{Name: "cancel", Short: "Stop a pending or running suite", Positionals: []string{"<name>", "<id>"}},
+				}},
 				{Name: "canary", Short: "Send a share of new context runs to a candidate version, with automatic rollback", Subcommands: []cliSub{
 					{Name: "set", Short: "Start or replace a package canary", Positionals: []string{"<name>"}, Flags: []cliFlag{
 						{Name: "version", Short: "the candidate version", Value: "N", Req: true},

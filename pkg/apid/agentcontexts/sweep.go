@@ -51,6 +51,11 @@ func SweepRunsOnce(ctx context.Context, s RunSweeper, now time.Time, log *slog.L
 			return evals.SweepEvaluations(ctx, now, api.AgentContextRunSweepBatch)
 		}, log)
 	}
+	if suites, ok := s.(SuiteSweeper); ok {
+		sweepBatches(ctx, "context suite", func() (int64, error) {
+			return suites.SweepSuites(ctx, now, api.AgentContextRunSweepBatch)
+		}, log)
+	}
 }
 
 func sweepBatches(ctx context.Context, what string, batch func() (int64, error), log *slog.Logger) {

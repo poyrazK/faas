@@ -215,6 +215,16 @@ func (q *Queries) CancelOpenBuilds(ctx context.Context, db DBTX, contextID pgtyp
 	return err
 }
 
+const cancelQueuedSuiteTrials = `-- name: CancelQueuedSuiteTrials :exec
+UPDATE agent_context_suite_trials SET state = 'cancelled', outcome = 'cancelled', finished_at = now()
+WHERE suite_id = $1 AND state = 'queued'
+`
+
+func (q *Queries) CancelQueuedSuiteTrials(ctx context.Context, db DBTX, suiteID pgtype.UUID) error {
+	_, err := db.Exec(ctx, cancelQueuedSuiteTrials, suiteID)
+	return err
+}
+
 const claimBuild = `-- name: ClaimBuild :one
 UPDATE agent_context_builds b SET state = 'resolving', owner = $1,
   lease_until = now() + make_interval(secs => $2::int)
@@ -538,6 +548,24 @@ type CountRunNeedsParams struct {
 
 func (q *Queries) CountRunNeeds(ctx context.Context, db DBTX, arg CountRunNeedsParams) (int32, error) {
 	row := db.QueryRow(ctx, countRunNeeds, arg.AccountID, arg.RunKey)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countSuitesSince = `-- name: CountSuitesSince :one
+
+SELECT count(*)::int FROM agent_context_suites WHERE account_id = $1 AND created_at >= $2::timestamptz
+`
+
+type CountSuitesSinceParams struct {
+	AccountID pgtype.UUID
+	Since     pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §7.3 suite evaluations.
+func (q *Queries) CountSuitesSince(ctx context.Context, db DBTX, arg CountSuitesSinceParams) (int32, error) {
+	row := db.QueryRow(ctx, countSuitesSince, arg.AccountID, arg.Since)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -1227,6 +1255,41 @@ func (q *Queries) GetRun(ctx context.Context, db DBTX, arg GetRunParams) (GetRun
 	return i, err
 }
 
+const getSuite = `-- name: GetSuite :one
+SELECT id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at FROM agent_context_suites WHERE id = $1 AND package_id = $2
+`
+
+type GetSuiteParams struct {
+	ID        pgtype.UUID
+	PackageID pgtype.UUID
+}
+
+func (q *Queries) GetSuite(ctx context.Context, db DBTX, arg GetSuiteParams) (AgentContextSuite, error) {
+	row := db.QueryRow(ctx, getSuite, arg.ID, arg.PackageID)
+	var i AgentContextSuite
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.CandidateVersion,
+		&i.Checkpoint,
+		&i.Runner,
+		&i.Spec,
+		&i.Trials,
+		&i.TimeoutSeconds,
+		&i.MaxSuccessRateDrop,
+		&i.State,
+		&i.Pass,
+		&i.ErrorCode,
+		&i.CancelRequested,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const getVersion = `-- name: GetVersion :one
 SELECT package_id, version, account_id, digest, manifest, warnings, file_count, total_bytes, total_tokens, note, created_at FROM agent_context_package_versions WHERE package_id = $1 AND version = $2
 `
@@ -1686,6 +1749,90 @@ func (q *Queries) InsertProposal(ctx context.Context, db DBTX, arg InsertProposa
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const insertSuite = `-- name: InsertSuite :one
+INSERT INTO agent_context_suites (account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials,
+  timeout_seconds, max_success_rate_drop)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+  $9, $10)
+RETURNING id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at
+`
+
+type InsertSuiteParams struct {
+	AccountID          pgtype.UUID
+	PackageID          pgtype.UUID
+	BaseVersion        int32
+	CandidateVersion   int32
+	Checkpoint         string
+	Runner             string
+	Spec               []byte
+	Trials             int32
+	TimeoutSeconds     int32
+	MaxSuccessRateDrop int32
+}
+
+func (q *Queries) InsertSuite(ctx context.Context, db DBTX, arg InsertSuiteParams) (AgentContextSuite, error) {
+	row := db.QueryRow(ctx, insertSuite,
+		arg.AccountID,
+		arg.PackageID,
+		arg.BaseVersion,
+		arg.CandidateVersion,
+		arg.Checkpoint,
+		arg.Runner,
+		arg.Spec,
+		arg.Trials,
+		arg.TimeoutSeconds,
+		arg.MaxSuccessRateDrop,
+	)
+	var i AgentContextSuite
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.CandidateVersion,
+		&i.Checkpoint,
+		&i.Runner,
+		&i.Spec,
+		&i.Trials,
+		&i.TimeoutSeconds,
+		&i.MaxSuccessRateDrop,
+		&i.State,
+		&i.Pass,
+		&i.ErrorCode,
+		&i.CancelRequested,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const insertSuiteTrial = `-- name: InsertSuiteTrial :exec
+INSERT INTO agent_context_suite_trials (suite_id, n, task, arm, version, run_key)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type InsertSuiteTrialParams struct {
+	SuiteID pgtype.UUID
+	N       int32
+	Task    int32
+	Arm     string
+	Version int32
+	RunKey  string
+}
+
+func (q *Queries) InsertSuiteTrial(ctx context.Context, db DBTX, arg InsertSuiteTrialParams) error {
+	_, err := db.Exec(ctx, insertSuiteTrial,
+		arg.SuiteID,
+		arg.N,
+		arg.Task,
+		arg.Arm,
+		arg.Version,
+		arg.RunKey,
+	)
+	return err
 }
 
 const insertVersion = `-- name: InsertVersion :exec
@@ -2323,6 +2470,54 @@ func (q *Queries) ListRuns(ctx context.Context, db DBTX, arg ListRunsParams) ([]
 	return items, nil
 }
 
+const listSuites = `-- name: ListSuites :many
+SELECT id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at FROM agent_context_suites WHERE package_id = $1 ORDER BY created_at DESC LIMIT $2
+`
+
+type ListSuitesParams struct {
+	PackageID pgtype.UUID
+	Lim       int32
+}
+
+func (q *Queries) ListSuites(ctx context.Context, db DBTX, arg ListSuitesParams) ([]AgentContextSuite, error) {
+	rows, err := db.Query(ctx, listSuites, arg.PackageID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextSuite{}
+	for rows.Next() {
+		var i AgentContextSuite
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.PackageID,
+			&i.BaseVersion,
+			&i.CandidateVersion,
+			&i.Checkpoint,
+			&i.Runner,
+			&i.Spec,
+			&i.Trials,
+			&i.TimeoutSeconds,
+			&i.MaxSuccessRateDrop,
+			&i.State,
+			&i.Pass,
+			&i.ErrorCode,
+			&i.CancelRequested,
+			&i.CreatedAt,
+			&i.StartedAt,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVersions = `-- name: ListVersions :many
 SELECT package_id, version, account_id, digest, manifest, warnings, file_count, total_bytes, total_tokens, note, created_at FROM agent_context_package_versions WHERE package_id = $1 ORDER BY version DESC
 `
@@ -2852,6 +3047,47 @@ func (q *Queries) RecordTurn(ctx context.Context, db DBTX, arg RecordTurnParams)
 	return i, err
 }
 
+const requestSuiteCancel = `-- name: RequestSuiteCancel :one
+UPDATE agent_context_suites SET cancel_requested = true,
+  state = CASE WHEN state = 'pending' THEN 'cancelled' ELSE state END,
+  finished_at = CASE WHEN state = 'pending' THEN now() ELSE finished_at END
+WHERE id = $1 AND package_id = $2 AND state IN ('pending', 'running')
+RETURNING id, account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials, timeout_seconds, max_success_rate_drop, state, pass, error_code, cancel_requested, created_at, started_at, finished_at
+`
+
+type RequestSuiteCancelParams struct {
+	ID        pgtype.UUID
+	PackageID pgtype.UUID
+}
+
+// A suite no worker has started ends at once; a running one is asked to
+// stop and its worker closes the sessions.
+func (q *Queries) RequestSuiteCancel(ctx context.Context, db DBTX, arg RequestSuiteCancelParams) (AgentContextSuite, error) {
+	row := db.QueryRow(ctx, requestSuiteCancel, arg.ID, arg.PackageID)
+	var i AgentContextSuite
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PackageID,
+		&i.BaseVersion,
+		&i.CandidateVersion,
+		&i.Checkpoint,
+		&i.Runner,
+		&i.Spec,
+		&i.Trials,
+		&i.TimeoutSeconds,
+		&i.MaxSuccessRateDrop,
+		&i.State,
+		&i.Pass,
+		&i.ErrorCode,
+		&i.CancelRequested,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const resolveBuild = `-- name: ResolveBuild :execrows
 UPDATE agent_context_builds SET state = 'resolved', version_id = $1, reused = $2, lease_until = NULL, finished_at = now()
 WHERE id = $3 AND owner = $4 AND state = 'resolving'
@@ -3102,6 +3338,51 @@ func (q *Queries) StoredBytes(ctx context.Context, db DBTX, accountID pgtype.UUI
 	return column_1, err
 }
 
+const suiteTrials = `-- name: SuiteTrials :many
+SELECT suite_id, n, task, arm, version, state, phase, outcome, sandbox_id, handle, run_key, run_exit, check_exit, input_tokens, cost_millicents, error, owner, lease_until, started_at, finished_at FROM agent_context_suite_trials WHERE suite_id = $1 ORDER BY n
+`
+
+func (q *Queries) SuiteTrials(ctx context.Context, db DBTX, suiteID pgtype.UUID) ([]AgentContextSuiteTrial, error) {
+	rows, err := db.Query(ctx, suiteTrials, suiteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextSuiteTrial{}
+	for rows.Next() {
+		var i AgentContextSuiteTrial
+		if err := rows.Scan(
+			&i.SuiteID,
+			&i.N,
+			&i.Task,
+			&i.Arm,
+			&i.Version,
+			&i.State,
+			&i.Phase,
+			&i.Outcome,
+			&i.SandboxID,
+			&i.Handle,
+			&i.RunKey,
+			&i.RunExit,
+			&i.CheckExit,
+			&i.InputTokens,
+			&i.CostMillicents,
+			&i.Error,
+			&i.Owner,
+			&i.LeaseUntil,
+			&i.StartedAt,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sweepBuilds = `-- name: SweepBuilds :execrows
 DELETE FROM agent_context_builds WHERE finished_at < $1::timestamptz
 `
@@ -3174,6 +3455,26 @@ func (q *Queries) SweepRuns(ctx context.Context, db DBTX, arg SweepRunsParams) (
 		arg.Cutoff,
 		arg.Batch,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const sweepSuites = `-- name: SweepSuites :execrows
+DELETE FROM agent_context_suites WHERE id IN (
+  SELECT s.id FROM agent_context_suites s
+  WHERE s.finished_at IS NOT NULL AND s.finished_at < $1::timestamptz
+  ORDER BY s.finished_at LIMIT $2)
+`
+
+type SweepSuitesParams struct {
+	Cutoff pgtype.Timestamptz
+	Batch  int32
+}
+
+func (q *Queries) SweepSuites(ctx context.Context, db DBTX, arg SweepSuitesParams) (int64, error) {
+	result, err := db.Exec(ctx, sweepSuites, arg.Cutoff, arg.Batch)
 	if err != nil {
 		return 0, err
 	}

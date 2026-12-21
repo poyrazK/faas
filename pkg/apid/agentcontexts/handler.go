@@ -47,6 +47,12 @@ type Handler struct {
 	// LoadApp finds an account's app by slug, answering 404 itself; the
 	// binding routes need it.
 	LoadApp func(w http.ResponseWriter, r *http.Request, acct state.Account, slug string) (state.App, bool)
+	// SuiteCheckpoint checks that ref names a ready sandbox checkpoint the
+	// caller may start sessions from (§7.3); nil where suites cannot run.
+	SuiteCheckpoint func(r *http.Request, acct state.Account, ref string) *api.Problem
+	// SuiteAgent checks that name is a hosted agent a suite may run; nil
+	// until suites run hosted agents.
+	SuiteAgent func(r *http.Request, acct state.Account, name string) *api.Problem
 }
 
 func problem(w http.ResponseWriter, status int, code, detail string) {

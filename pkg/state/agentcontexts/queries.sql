@@ -605,3 +605,47 @@ SELECT * FROM agent_context_versions WHERE context_id = @context_id AND version 
 
 -- name: PinRunContext :exec
 UPDATE agent_run_contexts SET version_id = @version_id, pinned_at = now() WHERE run_id = @run_id;
+
+-- ADR-20261218233807 §7.3 suite evaluations.
+
+-- name: CountSuitesSince :one
+SELECT count(*)::int FROM agent_context_suites WHERE account_id = @account_id AND created_at >= @since::timestamptz;
+
+-- name: InsertSuite :one
+INSERT INTO agent_context_suites (account_id, package_id, base_version, candidate_version, checkpoint, runner, spec, trials,
+  timeout_seconds, max_success_rate_drop)
+VALUES (@account_id, @package_id, @base_version, @candidate_version, @checkpoint, @runner, @spec, @trials,
+  @timeout_seconds, @max_success_rate_drop)
+RETURNING *;
+
+-- name: InsertSuiteTrial :exec
+INSERT INTO agent_context_suite_trials (suite_id, n, task, arm, version, run_key)
+VALUES (@suite_id, @n, @task, @arm, @version, @run_key);
+
+-- name: ListSuites :many
+SELECT * FROM agent_context_suites WHERE package_id = @package_id ORDER BY created_at DESC LIMIT @lim;
+
+-- name: GetSuite :one
+SELECT * FROM agent_context_suites WHERE id = @id AND package_id = @package_id;
+
+-- name: SuiteTrials :many
+SELECT * FROM agent_context_suite_trials WHERE suite_id = @suite_id ORDER BY n;
+
+-- name: RequestSuiteCancel :one
+-- A suite no worker has started ends at once; a running one is asked to
+-- stop and its worker closes the sessions.
+UPDATE agent_context_suites SET cancel_requested = true,
+  state = CASE WHEN state = 'pending' THEN 'cancelled' ELSE state END,
+  finished_at = CASE WHEN state = 'pending' THEN now() ELSE finished_at END
+WHERE id = @id AND package_id = @package_id AND state IN ('pending', 'running')
+RETURNING *;
+
+-- name: CancelQueuedSuiteTrials :exec
+UPDATE agent_context_suite_trials SET state = 'cancelled', outcome = 'cancelled', finished_at = now()
+WHERE suite_id = @suite_id AND state = 'queued';
+
+-- name: SweepSuites :execrows
+DELETE FROM agent_context_suites WHERE id IN (
+  SELECT s.id FROM agent_context_suites s
+  WHERE s.finished_at IS NOT NULL AND s.finished_at < @cutoff::timestamptz
+  ORDER BY s.finished_at LIMIT @batch);

@@ -1,6 +1,11 @@
 package api
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
 
 // Agent context packages (ADR-20261218233807 §1–§2). The wire types of
 // /v1/agent-context-packages. pkg/agentcontext aliases the leaf types, so the
@@ -592,6 +597,207 @@ type AgentContextEvaluation struct {
 // AgentContextEvaluationList answers GET …/evaluations.
 type AgentContextEvaluationList struct {
 	Evaluations []AgentContextEvaluation `json:"evaluations"`
+}
+
+// Suite evaluation states, runners, arms and trial states
+// (ADR-20261218233807 §7.3).
+const (
+	AgentContextSuitePending   = "pending"
+	AgentContextSuiteRunning   = "running"
+	AgentContextSuiteDone      = "done"
+	AgentContextSuiteFailed    = "failed"
+	AgentContextSuiteCancelled = "cancelled"
+
+	AgentContextSuiteRunnerCommand = "command"
+	AgentContextSuiteRunnerAgent   = "agent"
+
+	AgentContextSuiteArmLive      = "live"
+	AgentContextSuiteArmCandidate = "candidate"
+
+	AgentContextSuiteTrialQueued    = "queued"
+	AgentContextSuiteTrialRunning   = "running"
+	AgentContextSuiteTrialPassed    = "passed"
+	AgentContextSuiteTrialFailed    = "failed"
+	AgentContextSuiteTrialError     = "error"
+	AgentContextSuiteTrialCancelled = "cancelled"
+)
+
+// AgentContextSuiteTask is one task of a suite: a prompt for the runner
+// and a check command whose exit status says whether the trial passed.
+// Without a check, a trial passes when the runner exits 0.
+type AgentContextSuiteTask struct {
+	Name   string   `yaml:"name" json:"name"`
+	Prompt string   `yaml:"prompt" json:"prompt"`
+	Check  []string `yaml:"check,omitempty" json:"check,omitempty"`
+}
+
+// AgentContextSuiteRequest starts a suite evaluation: every task runs
+// Trials times for the live version and Trials times for the candidate,
+// each trial in its own sandbox session started from Checkpoint. Run is the
+// builder's command; Agent names a hosted agent instead. Give one of them.
+type AgentContextSuiteRequest struct {
+	Version            int                     `yaml:"version,omitempty" json:"version,omitempty"`
+	Proposal           string                  `yaml:"proposal,omitempty" json:"proposal,omitempty"`
+	Checkpoint         string                  `yaml:"checkpoint" json:"checkpoint"`
+	Run                []string                `yaml:"run,omitempty" json:"run,omitempty"`
+	Agent              string                  `yaml:"agent,omitempty" json:"agent,omitempty"`
+	Tasks              []AgentContextSuiteTask `yaml:"tasks" json:"tasks"`
+	Trials             *int                    `yaml:"trials,omitempty" json:"trials,omitempty"`
+	TimeoutSeconds     *int                    `yaml:"timeout_seconds,omitempty" json:"timeout_seconds,omitempty"`
+	MaxSuccessRateDrop *int                    `yaml:"max_success_rate_drop,omitempty" json:"max_success_rate_drop,omitempty"`
+}
+
+// Normalized fills omitted settings with their defaults.
+func (r AgentContextSuiteRequest) Normalized() AgentContextSuiteRequest {
+	r.Trials = intOrDefault(r.Trials, AgentContextSuiteTrialsDefault)
+	r.TimeoutSeconds = intOrDefault(r.TimeoutSeconds, AgentContextSuiteTimeoutDefaultSec)
+	r.MaxSuccessRateDrop = intOrDefault(r.MaxSuccessRateDrop, 0)
+	return r
+}
+
+// Runner is the kind of runner the request names.
+func (r AgentContextSuiteRequest) Runner() string {
+	if r.Agent != "" {
+		return AgentContextSuiteRunnerAgent
+	}
+	return AgentContextSuiteRunnerCommand
+}
+
+func validSuiteCommand(argv []string) bool {
+	if len(argv) == 0 || len(argv) > AgentContextSuiteCommandArgsMax || argv[0] == "" {
+		return false
+	}
+	n := 0
+	for _, a := range argv {
+		n += len(a)
+		if strings.ContainsRune(a, 0) || !utf8.ValidString(a) {
+			return false
+		}
+	}
+	return n <= AgentContextSuiteCommandMaxBytes
+}
+
+// Problem says what is wrong with the request's shape, or "" when it is
+// well formed; the versions, the checkpoint and the agent are checked
+// against the stores.
+func (r AgentContextSuiteRequest) Problem() string {
+	r = r.Normalized()
+	switch {
+	case (r.Version >= 1) == (r.Proposal != ""):
+		return "name the candidate by version or by proposal"
+	case r.Checkpoint == "" || len(r.Checkpoint) > 128:
+		return "checkpoint must name a sandbox checkpoint"
+	case (len(r.Run) > 0) == (r.Agent != ""):
+		return "give run (a command) or agent (a hosted agent), not both"
+	case len(r.Run) > 0 && !validSuiteCommand(r.Run):
+		return fmt.Sprintf("run must be a program and at most %d arguments, %d bytes in all", AgentContextSuiteCommandArgsMax-1, AgentContextSuiteCommandMaxBytes)
+	case len(r.Agent) > 63:
+		return "agent must name one of the account's agents"
+	case len(r.Tasks) == 0 || len(r.Tasks) > AgentContextSuiteTasksMax:
+		return fmt.Sprintf("tasks must hold 1 to %d tasks", AgentContextSuiteTasksMax)
+	case *r.Trials < 1 || *r.Trials > AgentContextSuiteTrialsPerTaskMax:
+		return fmt.Sprintf("trials must be 1 to %d", AgentContextSuiteTrialsPerTaskMax)
+	case len(r.Tasks)**r.Trials*2 > AgentContextSuiteTrialsMax:
+		return fmt.Sprintf("tasks x trials x 2 versions is %d trials; a suite runs at most %d", len(r.Tasks)**r.Trials*2, AgentContextSuiteTrialsMax)
+	case *r.TimeoutSeconds < 1 || *r.TimeoutSeconds > AgentContextSuiteTimeoutMaxSec:
+		return fmt.Sprintf("timeout_seconds must be 1 to %d", AgentContextSuiteTimeoutMaxSec)
+	case *r.MaxSuccessRateDrop < 0 || *r.MaxSuccessRateDrop > 100:
+		return "max_success_rate_drop must be 0 to 100 percentage points"
+	}
+	seen := map[string]bool{}
+	for i, t := range r.Tasks {
+		switch {
+		case !validSuiteTaskName(t.Name) || seen[t.Name]:
+			return fmt.Sprintf("tasks[%d]: name must be a unique name of lowercase letters, digits and inner hyphens", i)
+		case strings.TrimSpace(t.Prompt) == "" || len(t.Prompt) > AgentContextSuitePromptMaxBytes || !utf8.ValidString(t.Prompt) || strings.ContainsRune(t.Prompt, 0):
+			return fmt.Sprintf("tasks[%d]: prompt must be 1 to %d bytes of UTF-8 text", i, AgentContextSuitePromptMaxBytes)
+		case len(t.Check) > 0 && r.Agent != "":
+			return fmt.Sprintf("tasks[%d]: a hosted agent's trial passes when its run succeeds; check is for run commands", i)
+		case len(t.Check) > 0 && !validSuiteCommand(t.Check):
+			return fmt.Sprintf("tasks[%d]: check must be a program and at most %d arguments", i, AgentContextSuiteCommandArgsMax-1)
+		}
+		seen[t.Name] = true
+	}
+	return ""
+}
+
+func validSuiteTaskName(s string) bool {
+	if s == "" || len(s) > 63 || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	for _, c := range s {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// AgentContextSuiteTrial is one trial: a task run once for one version in
+// its own sandbox session. Tokens and cost are those of the trial's context
+// run, which exist when the runner's model calls went through the Gregale
+// AI gateway with GREGALE_CONTEXT_RUN.
+type AgentContextSuiteTrial struct {
+	N              int        `json:"n"`
+	Task           string     `json:"task"`
+	Arm            string     `json:"arm"`
+	Version        int        `json:"version"`
+	State          string     `json:"state"`
+	SandboxID      string     `json:"sandbox_id,omitempty"`
+	RunKey         string     `json:"run_key"`
+	RunExitCode    *int       `json:"run_exit_code,omitempty"`
+	CheckExitCode  *int       `json:"check_exit_code,omitempty"`
+	InputTokens    int64      `json:"input_tokens"`
+	CostMillicents int64      `json:"cost_millicents"`
+	Error          string     `json:"error,omitempty"`
+	StartedAt      *time.Time `json:"started_at,omitempty"`
+	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+}
+
+// AgentContextSuiteArm totals one version's finished trials. SuccessRate is
+// passed trials in percent of those that passed or failed; trials that
+// ended in an error (the platform's, not the task's) are left out of it.
+type AgentContextSuiteArm struct {
+	Version        int   `json:"version"`
+	Trials         int   `json:"trials"`
+	Passed         int   `json:"passed"`
+	Failed         int   `json:"failed"`
+	Errors         int   `json:"errors"`
+	SuccessRate    int   `json:"success_rate"`
+	InputTokens    int64 `json:"input_tokens"`
+	CostMillicents int64 `json:"cost_millicents"`
+}
+
+// AgentContextSuite is a suite evaluation and, once done, its verdict: the
+// candidate passes when its success rate is not more than
+// MaxSuccessRateDrop percentage points below live's.
+type AgentContextSuite struct {
+	ID                 string                   `json:"id"`
+	Package            string                   `json:"package"`
+	BaseVersion        int                      `json:"base_version"`
+	CandidateVersion   int                      `json:"candidate_version"`
+	Checkpoint         string                   `json:"checkpoint"`
+	Runner             string                   `json:"runner"`
+	Run                []string                 `json:"run,omitempty"`
+	Agent              string                   `json:"agent,omitempty"`
+	Tasks              []AgentContextSuiteTask  `json:"tasks"`
+	Trials             int                      `json:"trials"`
+	TimeoutSeconds     int                      `json:"timeout_seconds"`
+	MaxSuccessRateDrop int                      `json:"max_success_rate_drop"`
+	State              string                   `json:"state"`
+	Pass               *bool                    `json:"pass,omitempty"`
+	CancelRequested    bool                     `json:"cancel_requested,omitempty"`
+	Live               *AgentContextSuiteArm    `json:"live,omitempty"`
+	Candidate          *AgentContextSuiteArm    `json:"candidate,omitempty"`
+	ErrorCode          string                   `json:"error_code,omitempty"`
+	CreatedAt          time.Time                `json:"created_at"`
+	FinishedAt         *time.Time               `json:"finished_at,omitempty"`
+	TrialList          []AgentContextSuiteTrial `json:"trial_list,omitempty"`
+}
+
+// AgentContextSuiteList answers GET …/suites.
+type AgentContextSuiteList struct {
+	Suites []AgentContextSuite `json:"suites"`
 }
 
 // Package canary states and rollback reasons (ADR-20261218233807 §7.2).

@@ -239,6 +239,50 @@ type AgentContextRunOutcome struct {
 	RecordedAt pgtype.Timestamptz
 }
 
+type AgentContextSuite struct {
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	PackageID          pgtype.UUID
+	BaseVersion        int32
+	CandidateVersion   int32
+	Checkpoint         string
+	Runner             string
+	Spec               []byte
+	Trials             int32
+	TimeoutSeconds     int32
+	MaxSuccessRateDrop int32
+	State              string
+	Pass               pgtype.Bool
+	ErrorCode          string
+	CancelRequested    bool
+	CreatedAt          pgtype.Timestamptz
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+}
+
+type AgentContextSuiteTrial struct {
+	SuiteID        pgtype.UUID
+	N              int32
+	Task           int32
+	Arm            string
+	Version        int32
+	State          string
+	Phase          string
+	Outcome        string
+	SandboxID      pgtype.UUID
+	Handle         string
+	RunKey         string
+	RunExit        pgtype.Int4
+	CheckExit      pgtype.Int4
+	InputTokens    int64
+	CostMillicents int64
+	Error          string
+	Owner          string
+	LeaseUntil     pgtype.Timestamptz
+	StartedAt      pgtype.Timestamptz
+	FinishedAt     pgtype.Timestamptz
+}
+
 type AgentContextTurn struct {
 	RunID             pgtype.UUID
 	N                 int32

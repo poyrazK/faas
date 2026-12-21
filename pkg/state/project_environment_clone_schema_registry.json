@@ -28464,6 +28464,56 @@
     "kind": "operational"
   },
   {
+    "table": "agent_context_suites",
+    "columns": [
+      "account_id",
+      "base_version",
+      "cancel_requested",
+      "candidate_version",
+      "checkpoint",
+      "created_at",
+      "error_code",
+      "finished_at",
+      "id",
+      "max_success_rate_drop",
+      "package_id",
+      "pass",
+      "runner",
+      "spec",
+      "started_at",
+      "state",
+      "timeout_seconds",
+      "trials"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_context_suite_trials",
+    "columns": [
+      "arm",
+      "check_exit",
+      "cost_millicents",
+      "error",
+      "finished_at",
+      "handle",
+      "input_tokens",
+      "lease_until",
+      "n",
+      "outcome",
+      "owner",
+      "phase",
+      "run_exit",
+      "run_key",
+      "sandbox_id",
+      "started_at",
+      "state",
+      "suite_id",
+      "task",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "agent_contexts",
     "columns": [
       "account_id",

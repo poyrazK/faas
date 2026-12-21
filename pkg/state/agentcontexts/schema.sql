@@ -366,3 +366,60 @@ CREATE TABLE agent_run_contexts (
     created_at        timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX agent_run_contexts_version_idx ON agent_run_contexts (version_id) WHERE version_id IS NOT NULL;
+
+-- ADR-20261218233807 §7.3 suite evaluations: tasks (a prompt and a check
+-- command) run as trials in sandbox sessions started from one checkpoint,
+-- for the live version and a candidate. apid records a suite and its
+-- trials and works them.
+CREATE TABLE agent_context_suites (
+    id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id            uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    package_id            uuid NOT NULL REFERENCES agent_context_packages(id) ON DELETE CASCADE,
+    base_version          integer NOT NULL CHECK (base_version >= 1),
+    candidate_version     integer NOT NULL CHECK (candidate_version >= 1),
+    checkpoint            text NOT NULL CHECK (octet_length(checkpoint) BETWEEN 1 AND 128),
+    runner                text NOT NULL CHECK (runner IN ('command', 'agent')),
+    spec                  jsonb NOT NULL CHECK (jsonb_typeof(spec) = 'object'),
+    trials                integer NOT NULL CHECK (trials BETWEEN 1 AND 10),
+    timeout_seconds       integer NOT NULL CHECK (timeout_seconds BETWEEN 1 AND 1800),
+    max_success_rate_drop integer NOT NULL CHECK (max_success_rate_drop BETWEEN 0 AND 100),
+    state                 text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending', 'running', 'done', 'failed', 'cancelled')),
+    pass                  boolean,
+    error_code            text NOT NULL DEFAULT '' CHECK (octet_length(error_code) <= 64),
+    cancel_requested      boolean NOT NULL DEFAULT false,
+    created_at            timestamptz NOT NULL DEFAULT now(),
+    started_at            timestamptz,
+    finished_at           timestamptz,
+    CHECK (candidate_version <> base_version),
+    CHECK ((state = 'done') = (pass IS NOT NULL)),
+    CHECK ((state IN ('done', 'failed', 'cancelled')) = (finished_at IS NOT NULL))
+);
+CREATE INDEX agent_context_suites_package_idx ON agent_context_suites (package_id, created_at DESC);
+CREATE INDEX agent_context_suites_account_idx ON agent_context_suites (account_id, created_at);
+CREATE INDEX agent_context_suites_open_idx ON agent_context_suites (created_at) WHERE state IN ('pending', 'running');
+
+CREATE TABLE agent_context_suite_trials (
+    suite_id        uuid NOT NULL REFERENCES agent_context_suites(id) ON DELETE CASCADE,
+    n               integer NOT NULL CHECK (n >= 1),
+    task            integer NOT NULL CHECK (task >= 0),
+    arm             text NOT NULL CHECK (arm IN ('live', 'candidate')),
+    version         integer NOT NULL CHECK (version >= 1),
+    state           text NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'running', 'passed', 'failed', 'error', 'cancelled')),
+    phase           text NOT NULL DEFAULT '' CHECK (phase IN ('', 'provision', 'deliver', 'run', 'check', 'close')),
+    outcome         text NOT NULL DEFAULT '' CHECK (outcome IN ('', 'passed', 'failed', 'error', 'cancelled')),
+    sandbox_id      uuid,
+    handle          text NOT NULL DEFAULT '' CHECK (octet_length(handle) <= 128),
+    run_key         text NOT NULL CHECK (octet_length(run_key) BETWEEN 1 AND 128),
+    run_exit        integer,
+    check_exit      integer,
+    input_tokens    bigint NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+    cost_millicents bigint NOT NULL DEFAULT 0 CHECK (cost_millicents >= 0),
+    error           text NOT NULL DEFAULT '' CHECK (octet_length(error) <= 512),
+    owner           text NOT NULL DEFAULT '',
+    lease_until     timestamptz,
+    started_at      timestamptz,
+    finished_at     timestamptz,
+    PRIMARY KEY (suite_id, n),
+    CHECK ((state IN ('passed', 'failed', 'error', 'cancelled')) = (finished_at IS NOT NULL))
+);
+CREATE INDEX agent_context_suite_trials_open_idx ON agent_context_suite_trials (suite_id, n) WHERE state IN ('queued', 'running');
