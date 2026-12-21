@@ -1,6 +1,6 @@
 {
   "name": "@gregale/sdk-node",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Node SDK for the Gregale FaaS platform. The default entry covers generally available and beta capabilities (sdk/openapi.yaml); '@gregale/sdk-node/preview' adds preview ones.",
   "license": "Apache-2.0",
   "homepage": "https://gregale.dev/docs/sdks",
