@@ -3038,6 +3038,10 @@ See [Billing](billing.md#spend-cap).
 
 ## P
 
+### `page_load_failed`
+
+The response's `title` and `detail` describe the failure.
+
 ### `password_too_weak`
 
 HTTP 400 Bad Request · Password too weak
