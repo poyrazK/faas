@@ -166,6 +166,11 @@ func (s *Sandboxes) runDesktopRunGroup(ctx context.Context, work *desktopRunWork
 	if g.shot >= 0 {
 		u := uses[g.shot]
 		if failed >= 0 {
+			if u.Always {
+				// An OpenAI call's screenshot runs on its own after the
+				// failure (amendment 3): the run loop takes it next.
+				return out
+			}
 			out = append(out, desktopRunNotExecuted(u))
 			return out
 		}

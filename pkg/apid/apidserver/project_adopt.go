@@ -64,7 +64,7 @@ func (s *server) checkProjectAdoptions(r *http.Request, acct state.Account, proj
 	if !ok {
 		return api.ErrCapacity("moving apps into projects is unavailable")
 	}
-	_, err := adder.AddAppsToProject(r.Context(), projectAdditions(r, acct, state.Project{ID: projectID, AccountID: acct.ID, OrgID: projectaccess.OrganizationID(r.Context())}, adoptions), true)
+	_, err := adder.AddAppsToProject(s.managedProjectContext(r.Context()), projectAdditions(r, acct, state.Project{ID: projectID, AccountID: acct.ID, OrgID: projectaccess.OrganizationID(r.Context())}, adoptions), true)
 	return s.adoptionProblem(err, adoptions, projectSlug)
 }
 
@@ -131,7 +131,7 @@ func (s *server) adoptProjectApps(r *http.Request, acct state.Account, project s
 	if !ok {
 		return nil, api.ErrCapacity("moving apps into projects is unavailable")
 	}
-	moved, err := adder.AddAppsToProject(r.Context(), projectAdditions(r, acct, project, adoptions), false)
+	moved, err := adder.AddAppsToProject(s.managedProjectContext(r.Context()), projectAdditions(r, acct, project, adoptions), false)
 	if problem := s.adoptionProblem(err, adoptions, project.Slug); problem != nil {
 		return nil, problem
 	}
@@ -195,4 +195,16 @@ func (s *server) appendUnbuiltAdoptedApps(ctx context.Context, builds, added, ad
 		builds = append(builds, current)
 	}
 	return builds, nil
+}
+
+// managedProjectContext lets the store add apps to a managed project (one
+// linked to a repository or with an active release set) as pending members
+// while project_add_app_managed_enabled is on (ADR-20261219113705
+// amendment 3). Off, the store refuses them as before, so an older apid
+// never meets a pending member it cannot handle.
+func (s *server) managedProjectContext(ctx context.Context) context.Context {
+	if !s.runtimeBool(runtimeConfigProjectAddAppManaged, false) {
+		return ctx
+	}
+	return state.WithManagedProjectAdditions(ctx)
 }

@@ -6562,7 +6562,8 @@ var cliCommands = []cliCommand{
 					"Name an element with --ref from the last snapshot, or with --selector (its first rendered match) for one the snapshot did not number.",
 					"Refs change with every action; take a snapshot before using one.",
 					"The snapshot includes same-origin iframes, and both refs and --selector reach into them (the top page is searched first).",
-					"wait exits 1 when its condition was not met. A page that did not load fails with page_load_failed: 502 for network errors worth a retry, otherwise 422."},
+					"wait exits 1 when its condition was not met. A page that did not load fails with page_load_failed: 502 for network errors worth a retry, otherwise 422.",
+					"While a person holds control in the live view (watch --control), actions fail with browser_human_control (409, retryable); run them again after they hand back."},
 				Flags: []cliFlag{
 					{Name: "ref", Short: "the element's ref, from the last snapshot", Value: "N"},
 					{Name: "selector", Short: "a CSS selector naming the element in place of --ref; or what --wait-for selector waits for", Value: "CSS"},
@@ -6613,12 +6614,12 @@ var cliCommands = []cliCommand{
 			}},
 			// ADR-20261215080439: hosted computer-use runs.
 			{Name: "run", Short: "Give a desktop session a goal for a model and print its answer", Positionals: []string{"<sandbox-id>"},
-				Notes: []string{"The model is called through one of the account's Anthropic AI gateway integrations; Anthropic bills that integration's account, and its budgets and guardrails apply.",
+				Notes: []string{"The model is called through one of the account's Anthropic or OpenAI AI gateway integrations; the provider bills that integration's account, and its budgets and guardrails apply.",
 					"The model sees the screen and uses the mouse and keyboard. For a sign-in, code, CAPTCHA or confirmation it asks a person: the command says how to open the desktop, and the run goes on once they leave it, or fails after 30 minutes.",
 					"A session takes one run at a time; other desktop actions are refused while it works."},
 				Flags: []cliFlag{
 					{Name: "goal", Short: "what the run is to get done on the desktop, in words", Value: "TEXT"},
-					{Name: "integration", Short: "the Anthropic AI gateway integration to call the model through (gregale ai integration list)", Value: "ID"},
+					{Name: "integration", Short: "the Anthropic or OpenAI AI gateway integration to call the model through (gregale ai integration list)", Value: "ID"},
 					{Name: "model", Short: "the model, one that takes the computer toolset (such as claude-sonnet-5-5)", Value: "MODEL"},
 					{Name: "schema", Short: "the answer's JSON Schema: inline JSON, @FILE, or - for stdin (default: a text answer)", Value: "JSON"},
 					{Name: "max-steps", Short: "the model turns the run may take, 1-100 (default 40)", Value: "N"},
@@ -7353,6 +7354,7 @@ var cliCommands = []cliCommand{
 			{Name: "until", Short: "exclusive RFC3339 end", Value: "TIMESTAMP"},
 			{Name: "by", Short: "grouping dimension", Value: "DIMENSION", ClosedSet: []string{"route", "country", "referrer_host", "ua_family", "status", "consumer_id"}},
 			{Name: "status", Short: "only requests answered with this status code or class, such as 404 or 5xx (with --by route or status)", Value: "STATUS"},
+			{Name: "compare", Short: "compare with the previous window of the same length", Bool: true},
 			{Name: "range", Short: "lookback window; same as --since (gregale metric --range)", Value: "WINDOW"},
 		},
 		Positionals: []string{"[<slug>]"},

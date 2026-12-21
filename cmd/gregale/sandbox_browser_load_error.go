@@ -44,3 +44,20 @@ func pageLoadProblem(title, output string) *api.APIError {
 	return &api.APIError{Problem: api.Problem{Status: status, Code: "page_load_failed", Title: title,
 		Detail: output, Hint: hint, Retryable: &retry}}
 }
+
+// browserHumanControlExit is the guest's exit code for an action refused
+// while a person holds control in the live view (ADR-20261128180713 §1).
+const browserHumanControlExit = 75
+
+// humanControlProblem is the problem for an action refused because a
+// person holds control in the live view, or nil for another failure. It
+// is the person's turn, not a bad request: browser_human_control, 409 and
+// retryable once they hand back, rather than invalid_request.
+func humanControlProblem(title, output string, exitCode *int) *api.APIError {
+	if exitCode == nil || *exitCode != browserHumanControlExit {
+		return nil
+	}
+	retry := true
+	return &api.APIError{Problem: api.Problem{Status: http.StatusConflict, Code: "browser_human_control", Title: title,
+		Detail: strings.TrimSpace(output), Hint: "A person is using the live view; run the action again after they hand back.", Retryable: &retry}}
+}
