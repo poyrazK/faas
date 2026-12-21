@@ -119,3 +119,23 @@ func TestRankIncludesAICost(t *testing.T) {
 		t.Fatalf("EUR ranking = %+v", out)
 	}
 }
+
+// adr: 20261220191127 — sort=health ranks the lowest score first; customers
+// without a score, or whose score is unknown, come last and carry none.
+func TestRankByHealth(t *testing.T) {
+	health := func(score int, band string) state.PlatformTenantHealth {
+		return state.PlatformTenantHealth{Owner: api.CustomerHealth{Score: score, Band: band}}
+	}
+	got := customers.Rank(customers.RankInputs{Sort: api.Customer360SortHealth,
+		Tenants: []state.PlatformTenant{{ID: "t1", Name: "Alpha"}, {ID: "t2", Name: "Beta"}, {ID: "t3", Name: "Gamma"}, {ID: "t4", Name: "Delta"}},
+		Health: map[string]state.PlatformTenantHealth{"t1": health(90, api.CustomerHealthHealthy), "t3": health(30, api.CustomerHealthCritical),
+			"t4": health(100, api.CustomerHealthUnknown)}})
+	var order []string
+	for _, c := range got {
+		order = append(order, c.Customer.ID)
+	}
+	if strings.Join(order, ",") != "t3,t1,t2,t4" || got[0].Health == nil || got[0].Health.Band != api.CustomerHealthCritical ||
+		got[2].Health != nil || got[3].Health != nil {
+		t.Fatalf("order = %v, entries %+v", order, got)
+	}
+}

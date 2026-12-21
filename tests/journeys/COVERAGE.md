@@ -44,6 +44,16 @@ scenario tests turned off), `passing_run` (a warm real-VM run of the probe repor
 restored profiles, services, chaos, managed PostgreSQL and buckets, suites
 and the contained rehearsal features.
 
+The customer health score (ADR-20261220191127, internal behind
+`customer-health`) has `TestCustomerHealth` (full tier; skips while
+`customer-360` or `customer-health` is hidden): `customer_exists` (a stable
+`e2e-customer-health` tenant), `overview_carries_health_score` (score 0..100,
+band, reasons, trend), `ranking_sorts_by_health` (`api tenant ranking list
+--sort health`: lowest first, unscored last), `tenant_token`
+(`platform_tenant:health:read`), `customer_reads_own_score` (no margin, no
+trend) and `other_scope_is_refused`. The hourly pass and its events are not
+driven by the journey; unit and store tests cover them.
+
 Customer 360 (ADR-20261209093623, internal behind `customer-360`) has
 `TestCustomer360` (full tier; skips while `customer-360`, `issues` or
 `issue-ingest` is hidden): `customer_added` (a stable `e2e-customer-360`
@@ -381,8 +391,11 @@ bound to the shared probe app, a stored workflow `build` → `verify`:
 saves `dist` and `outputs.files`, verify starts from `dist`, reads
 `.gregale-inputs.json` and returns `verified`; deleting a definition the
 workflow names is `sandbox_job_definition_in_use`, and after the workflow is
-deleted both definitions delete and read 404). It skips where jobs, steps,
-queueing, job secrets or pipelines are not offered (`sandbox_unsupported`),
+deleted both definitions delete and read 404) and `template` (publishes a
+one-layer sandbox template, runs a job with `template`, reads the template's
+file through `outputs.marker` and checks `template` and `template_build_id`,
+then deletes the template). It skips where jobs, steps, queueing, job secrets,
+pipelines or job templates are not offered (`sandbox_unsupported`),
 and the secret step also where the account has no such environment.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
