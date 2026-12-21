@@ -288,3 +288,7 @@ SELECT g.id AS group_id, v.ciphertext FROM secret_groups g
 -- name: InsertSandboxCredentialSealAudit :exec
 INSERT INTO sandbox_credential_seal_audit (account_id, group_id, key, credential_set, created_by)
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(group_id)::uuid, sqlc.arg(key)::text, sqlc.arg(credential_set)::uuid, sqlc.arg(created_by)::text);
+
+-- name: InsertSandboxRegistryCredentialSealAudit :exec
+INSERT INTO sandbox_registry_credential_seal_audit (account_id, project_id, registry, credential_set, created_by)
+VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(project_id)::uuid, sqlc.arg(registry)::text, sqlc.arg(credential_set)::uuid, sqlc.arg(created_by)::text);

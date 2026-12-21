@@ -156,6 +156,19 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 			}
 			return (*sealer)(ctx, acct, group, key, set, by)
 		},
+		// ADR-20261207161113 §12: a Docker session's project registry
+		// credentials, once vmmd and guest-init write the Docker config.
+		DockerRegistryCredentials: strings.TrimSpace(getenv("FAAS_SANDBOX_DOCKER_REGISTRY_CREDENTIALS")) == "1",
+		// Sealed by secretd from the project's stored password.
+		SealRegistryCredential: func(ctx context.Context, acct state.Account, projectID, registry, set, by string) ([]byte, string, *api.Problem) {
+			sealer := s.sandboxRegistrySealer.Load()
+			if sealer == nil {
+				return nil, "", api.ErrSandboxUnsupported("registry_credentials",
+					"registry credentials for Docker sessions are not on for this control plane yet")
+			}
+			return (*sealer)(ctx, acct, projectID, registry, set, by)
+		},
+		ResolveProject: s.sandboxRegistryProject,
 		Audit: func(ctx context.Context, action, accountID string, fields map[string]any) {
 			s.audit.Emit(ctx, action, &accountID, fields)
 		},

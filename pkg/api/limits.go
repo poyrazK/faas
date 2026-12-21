@@ -13556,6 +13556,10 @@ var (
 	// value "42" would turn Content-Length: 1042 into garbage).
 	SandboxCredentialValueMinBytes = 8
 	SandboxCredentialFieldsMax     = 8
+	// SandboxRegistryCredentialsMax bounds the project registry
+	// credentials one Docker session brokers (ADR-20261207161113 §12);
+	// they count toward SandboxCredentialsMax too.
+	SandboxRegistryCredentialsMax = 5
 	// SandboxCredentialCAValidityDays is how long a session's broker CA is
 	// valid (ADR-20261208174206 §5).
 	SandboxCredentialCAValidityDays = 400
@@ -13818,6 +13822,13 @@ var (
 	// AgentToolCallsPerRunMax is one run's tool-call ceiling over the
 	// capability gateway (ADR-20261027090016 Limits), by plan.
 	AgentToolCallsPerRunMax = [4]int{0, 1_000, 5_000, 20_000}
+
+	// AgentPresetDefaultToolCalls is the tool-call budget of the presets'
+	// default capability policy (ADR-20261027090016 amendment 4 rollout
+	// step 7): a run whose seller set no policy calls its read-only tools
+	// without approval, so the default bounds how many it may make, below
+	// AgentToolCallsPerRunMax. A seller's own policy sets its own budget.
+	AgentPresetDefaultToolCalls = 100
 
 	// AgentRunToolCallIDMaxBytes bounds the gateway's ID of one tool call
 	// that apid admits for a run (ADR-20261027090016 amendment 4), as a

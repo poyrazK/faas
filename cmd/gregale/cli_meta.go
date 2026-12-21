@@ -6228,6 +6228,8 @@ var cliCommands = []cliCommand{
 				{Name: "request-rules", Short: "the browser's request rules from its first page: a JSON file (see sandbox browser rules)", Value: "FILE"},
 				{Name: "block", Short: "the browser blocks these resource types from its first page, comma-separated (e.g. image,media,font)", Value: "TYPES"},
 				{Name: "docker", Short: "start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset)", Bool: true},
+				{Name: "registry-credentials", Short: "with --docker: docker pull with the project's stored registry credentials, brokered: the guest sees placeholders",
+					Value: "PROJECT=REGISTRY[,REGISTRY]"},
 				{Name: "storage-state", Short: "load these logins (a Playwright storageState file) into the browser once it runs", Value: "FILE"},
 				{Name: "credential", Short: "broker a secret group value: the guest sees a placeholder the egress proxy swaps on requests to HOSTS",
 					Value: "ENV=GROUP/KEY@HOSTS", Repeatable: true},
