@@ -17758,6 +17758,7 @@
       "band_event_day",
       "computed_at",
       "drop_event_day",
+      "published_band",
       "reasons",
       "score",
       "tenant_band",
