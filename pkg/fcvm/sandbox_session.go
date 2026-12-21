@@ -172,6 +172,10 @@ type SandboxWakeRequest struct {
 	// CaptureBodies keeps bodies in the browser's network capture
 	// (ADR-20261206083500 §3).
 	CaptureBodies bool
+	// PaymentFrames lets the browser's agents type into payment providers'
+	// frames (ADR-20261128180713 §4): vmmd adds --payment-frames to its type
+	// and select actions.
+	PaymentFrames bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2): accept, dismiss or leave; "" is auto.
 	Dialogs string

@@ -41,7 +41,14 @@ func sessionActionCommand(a *vmmdpb.RunSandboxAction, wake fcvm.SandboxWakeReque
 	case !wake.Browser:
 		return nil, 0, 0, "this session takes no browser actions"
 	}
-	return sandboxActionCommand(a, wake.Plan, wake.Network)
+	argv, timeout, maxOutput, problem := sandboxActionCommand(a, wake.Plan, wake.Network)
+	// ADR-20261128180713 §4: a session created with allow_payment_frames
+	// types into payment providers' frames. Only type and select carry the
+	// flag, so a guest from before frames still takes every other kind.
+	if problem == "" && wake.PaymentFrames && (a.GetKind() == "type" || a.GetKind() == "select") {
+		argv = append(argv[:3:3], append([]string{"--payment-frames"}, argv[3:]...)...)
+	}
+	return argv, timeout, maxOutput, problem
 }
 
 // sandboxDesktopActionCommand is gregale-desktop act for a desktop action,

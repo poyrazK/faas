@@ -342,8 +342,12 @@ iframe's button is in the snapshot and its ref clicks; `tab_open` lists the
 new tab with its url; a 100-entry network read past 64 KiB comes back whole; a
 viewport screenshot is the whole 393x852 CSS viewport; `gregale sandbox
 browser action run ... wait` exits 1 when its text never appears; and
-navigating to a closed port fails with `page_load_failed`. The guest fixes
-ship with the agent-base image, so an older image fails these checks.
+navigating to a closed port fails with `page_load_failed`. Its
+`cross_origin_frame` check (ADR-20261128180713 §4) loads a cross-site iframe
+(`localhost` inside a `127.0.0.1` page, out of process): its elements are in
+the snapshot with `frame` set to its origin, and their refs click and type.
+The guest fixes ship with the agent-base image, so an older image fails these
+checks.
 
 `TestSandboxBrowserRecording` (full tier) starts a browser session with
 `record: true` (ADR-20261201081510), loads a few pages it serves on the

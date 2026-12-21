@@ -84,6 +84,9 @@ type SandboxClaim struct {
 	// CaptureBodies keeps bodies in the browser's network capture
 	// (ADR-20261206083500 §3); its start command carries it.
 	CaptureBodies bool
+	// PaymentFrames lets the browser's agents type into payment providers'
+	// frames (ADR-20261128180713 §4); its start command carries it.
+	PaymentFrames bool
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2), "" for auto; its start command carries it.
 	Dialogs string
@@ -315,7 +318,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		CreatedAt: row.CreatedAt.Time.UTC(), Preset: row.Preset,
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
-		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
+		CaptureBodies: row.BrowserCaptureBodies, PaymentFrames: row.BrowserPaymentFrames, Dialogs: row.BrowserDialogs, Docker: row.Docker,
 		RequestRules:           claimRequestRules(row.BrowserRequestRules),
 		RequestRulesRevision:   row.BrowserRequestRulesRevision,
 		NetworkAppliedRevision: row.NetworkAppliedRevision,

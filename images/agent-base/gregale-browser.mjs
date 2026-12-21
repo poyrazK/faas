@@ -1073,6 +1073,12 @@ export function actArgs(argv) {
       out.submit = true;
       continue;
     }
+    if (flag === '--payment-frames') {
+      // vmmd adds it for a session created with allow_payment_frames
+      // (ADR-20261128180713 §4).
+      out.paymentFrames = true;
+      continue;
+    }
     if (flag === '--full-page') {
       // ADR-20261208072512 §1: the screenshot is the whole page.
       out.fullPage = true;
@@ -1293,9 +1299,9 @@ export function uploadPath(p) {
 // SNAPSHOT is the page script that stamps refs on the visible interactive
 // elements and reads them with the page's text. Its arguments are numbers
 // act validated; nothing a caller typed is evaluated.
-export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX) {
+export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX, start = 1) {
   return `(() => {
-  const maxChars = ${Number(maxChars)}, limit = ${Number(limit)};
+  const maxChars = ${Number(maxChars)}, limit = ${Number(limit)}, start = ${Number(start)};
   // The page and its rendered same-origin iframes, to FRAME_DEPTH: refs are
   // stamped in each, and a frame's text follows the page's under its URL.
   const docs = [];
@@ -1336,7 +1342,7 @@ export function snapshotScript(maxChars, limit = ACT_ELEMENTS_MAX) {
     const style = el.ownerDocument.defaultView.getComputedStyle(el);
     if (box.width === 0 || box.height === 0 || style.visibility === 'hidden' || style.display === 'none' || el.disabled) continue;
     if (elements.length >= limit) { more = true; break; }
-    const ref = elements.length + 1;
+    const ref = start + elements.length;
     el.setAttribute('data-gregale-ref', String(ref));
     const role = el.getAttribute('role') || roleOf(el);
     const label = el.labels && el.labels[0] ? el.labels[0].innerText : '';
@@ -1397,6 +1403,218 @@ export function refQuery(ref) {
 // centre, or null when the ref is not on the page.
 export function refScript(ref) {
   return pointScript(refQuery(ref));
+}
+
+// CROSS_FRAMES_MAX is how many cross-origin frames a snapshot and an
+// action reach (ADR-20261128180713 §4).
+export const CROSS_FRAMES_MAX = 16;
+
+// PAYMENT_FRAME_SITES are payment providers' card-entry hosts: agents read
+// their frames but do not type into them unless the session allows payment
+// frames (ADR-20261128180713 §4). A name matches itself, *.name every name
+// below it.
+export const PAYMENT_FRAME_SITES = ['*.stripe.com', '*.stripe.network', '*.adyen.com', '*.adyenpayments.com',
+  '*.braintreegateway.com', '*.braintree-api.com', '*.paypal.com', '*.paypalobjects.com', '*.checkout.com',
+  '*.squareup.com', '*.squarecdn.com', '*.authorize.net', '*.recurly.com', '*.mollie.com', '*.klarna.com',
+  '*.worldpay.com', '*.globalpay.com', '*.cybersource.com', '*.chargebee.com', '*.paddle.com', '*.razorpay.com'];
+
+// paymentFrame is the payment provider's host a frame's URL is on, or ''.
+export function paymentFrame(url) {
+  let host;
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/\.$/, '');
+  } catch {
+    return '';
+  }
+  for (const site of PAYMENT_FRAME_SITES) {
+    const name = site.slice(2);
+    if (host === name || host.endsWith('.' + name)) {
+      return host;
+    }
+  }
+  return '';
+}
+
+// crossRoot reports whether a frame is one its parent's scripts cannot
+// reach: its origin is not its parent's, or either is opaque.
+export function crossRoot(origin, parentOrigin) {
+  return !origin || !parentOrigin || origin === 'null' || parentOrigin === 'null' || origin !== parentOrigin;
+}
+
+// frameIndex finds a tab's cross-origin frames (ADR-20261128180713 §4): the
+// frames a page script's contentDocument walk cannot enter. An in-process
+// one is reached through an isolated world in its frame; an out-of-process
+// one through its own session, attached flat on the tab's connection. Each
+// frame's own same-origin iframes are the snapshot script's to walk.
+export function frameIndex(cdp) {
+  // remotes are the tab's out-of-process frames, by frame id: their
+  // session and the session they were attached through (their parent's).
+  const remotes = new Map();
+  let attached = null;
+  cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo }, parent) => {
+    if (targetInfo && targetInfo.type === 'iframe') {
+      remotes.set(targetInfo.targetId, { session: sessionId, parent });
+      cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, sessionId).catch(() => {});
+    }
+  });
+  cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
+    for (const [id, r] of remotes) {
+      if (r.session === sessionId) {
+        remotes.delete(id);
+      }
+    }
+  });
+  // The attach events of the frames already there come before its answer.
+  const attach = () => (attached = attached || cdp.send('Target.setAutoAttach',
+    { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }).catch(() => {}));
+  // quad is a frame owner's content box in its session's viewport, or
+  // null when it is not rendered.
+  const quad = async (frameId, session) => {
+    try {
+      const { backendNodeId } = await cdp.send('DOM.getFrameOwner', { frameId }, session);
+      const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId }, session);
+      return model.width > 0 && model.height > 0 ? { x: model.content[0], y: model.content[1], node: backendNodeId } : null;
+    } catch {
+      return null;
+    }
+  };
+  return {
+    // list answers the tab's cross-origin roots, at most CROSS_FRAMES_MAX
+    // and FRAME_DEPTH deep: in each session (the tab's, then each
+    // out-of-process frame's), its in-process frames whose origin is not
+    // their parent's, then the out-of-process frames attached through it.
+    async list() {
+      await attach();
+      const out = [];
+      const full = () => out.length >= CROSS_FRAMES_MAX;
+      const inProcess = async (node, session, host, parentOrigin, depth) => {
+        if (full() || depth > FRAME_DEPTH) {
+          return;
+        }
+        const { frame } = node;
+        if (remotes.has(frame.id)) {
+          return; // its own session lists it
+        }
+        if (crossRoot(frame.securityOrigin, parentOrigin)) {
+          const at = await quad(frame.id, session);
+          if (!at) {
+            return;
+          }
+          out.push({ url: frame.url, origin: frame.securityOrigin, frameId: frame.id, session, ownerSession: session,
+            owner: at.node, host, depth });
+        }
+        for (const child of node.childFrames || []) {
+          await inProcess(child, session, host, frame.securityOrigin, depth + 1);
+        }
+      };
+      const visit = async (session, host, depth) => {
+        const tree = await cdp.send('Page.getFrameTree', {}, session).catch(() => null);
+        if (!tree) {
+          return;
+        }
+        for (const child of tree.frameTree.childFrames || []) {
+          await inProcess(child, session, host, tree.frameTree.frame.securityOrigin, depth + 1);
+        }
+        if (depth + 1 > FRAME_DEPTH) {
+          return;
+        }
+        // In the order they sit on the page, so refs keep their numbers
+        // from one snapshot to the next whatever order they attached in.
+        const here = [];
+        for (const [frameId, r] of remotes) {
+          if (r.parent === session) {
+            const at = await quad(frameId, session);
+            if (at) {
+              here.push({ frameId, r, at });
+            }
+          }
+        }
+        here.sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x);
+        for (const { frameId, r, at } of here) {
+          const own = full() ? null : await cdp.send('Page.getFrameTree', {}, r.session).catch(() => null);
+          if (!own) {
+            continue;
+          }
+          const entry = { url: own.frameTree.frame.url, origin: own.frameTree.frame.securityOrigin, frameId, session: r.session,
+            ownerSession: session, owner: at.node, host, depth: depth + 1 };
+          out.push(entry);
+          await visit(r.session, entry, depth + 1);
+        }
+      };
+      await visit(undefined, null, 0);
+      for (const f of out) {
+        const world = await cdp.send('Page.createIsolatedWorld', { frameId: f.frameId, worldName: 'gregale-act' }, f.session).catch(() => null);
+        f.contextId = world ? world.executionContextId : 0;
+      }
+      return out.filter((f) => f.contextId);
+    },
+    // offset is a frame's viewport in the tab's, in CSS pixels.
+    async offset(f) {
+      if (!f) {
+        return { x: 0, y: 0 };
+      }
+      const base = await this.offset(f.host);
+      const { model } = await cdp.send('DOM.getBoxModel', { backendNodeId: f.owner }, f.ownerSession);
+      return { x: base.x + model.content[0], y: base.y + model.content[1] };
+    },
+    // reveal scrolls a frame's owner, and its owners', into view.
+    async reveal(f) {
+      if (!f) {
+        return;
+      }
+      await this.reveal(f.host);
+      await cdp.send('DOM.scrollIntoViewIfNeeded', { backendNodeId: f.owner }, f.ownerSession).catch(() => {});
+    },
+  };
+}
+
+// evalIn evaluates expression in a frame the index found, or with no frame
+// in the page, and answers its value.
+export async function evalIn(cdp, frame, expression, what = 'the snapshot script') {
+  const params = { expression, returnByValue: true };
+  if (frame) {
+    params.contextId = frame.contextId;
+  }
+  const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', params, frame ? frame.session : undefined);
+  if (exceptionDetails) {
+    throw new Error(`the page refused ${what}`);
+  }
+  return result.value;
+}
+
+// frameSnapshot adds a tab's cross-origin frames to its page's snapshot:
+// their elements, numbered on from the page's and marked with their
+// frame's origin, and their text under their URLs, all within maxChars and
+// the snapshot's element limit (ADR-20261128180713 §4).
+export async function frameSnapshot(cdp, frames, snap, maxChars, limit = ACT_ELEMENTS_MAX) {
+  let text = snap.text;
+  let truncated = snap.truncated;
+  for (const f of frames) {
+    if (snap.elements.length >= limit) {
+      snap.more_elements = true;
+      break;
+    }
+    const r = await evalIn(cdp, f, snapshotScript(maxChars, limit - snap.elements.length, snap.elements.length + 1)).catch(() => null);
+    if (!r) {
+      continue;
+    }
+    const origin = f.origin && f.origin !== 'null' ? f.origin : (() => { try { return new URL(f.url).origin; } catch { return ''; } })();
+    for (const e of r.elements) {
+      snap.elements.push({ ...e, frame: origin });
+    }
+    snap.more_elements = snap.more_elements || r.more_elements;
+    if (r.text.trim() && !truncated) {
+      text += '\n\n[frame ' + r.url + ']\n' + r.text;
+    }
+  }
+  const all = Array.from(text);
+  if (all.length > maxChars) {
+    text = all.slice(0, maxChars).join('');
+    truncated = true;
+  }
+  snap.text = text;
+  snap.truncated = truncated;
+  return snap;
 }
 
 // pointScript is refScript for a query act built: a ref's, or the
@@ -1640,6 +1858,10 @@ const CHECK_FN = `function (attr) {
   return { kind, checked };
 }`;
 
+// REF_KINDS are the actions on a ref's element, which may be in a
+// cross-origin frame (ADR-20261128180713 §4).
+const REF_KINDS = new Set(['click', 'drag', 'check', 'hover', 'type', 'select', 'upload']);
+
 const FILE_INPUT_FN = `function () { return this.tagName === 'INPUT' && this.type === 'file' ? (this.multiple ? 'multiple' : 'single') : ''; }`;
 const HAS_TEXT_FN = `function (t) { return (this.body ? this.body.innerText : '').includes(t); }`;
 const URL_HAS_FN = `function (t) { return this.location.href.includes(t); }`;
@@ -1695,6 +1917,10 @@ export async function actOn(port, args, dialogs = null) {
   await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
   let ws = await connect(target);
   let cdp = cdpSession(ws);
+  // frames are the tab's cross-origin frames; frame is the one the
+  // action's element is in, null for the page (ADR-20261128180713 §4).
+  let frames = frameIndex(cdp);
+  let frame = null;
   try {
     let status = 0;
     let loading = false;
@@ -1771,12 +1997,28 @@ export async function actOn(port, args, dialogs = null) {
         await Promise.race([load, new Promise((r) => setTimeout(r, left()))]);
       }
     };
-    const evaluate = async (expression) => {
-      const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, returnByValue: true });
-      if (exceptionDetails) {
-        throw new Error('the page refused the snapshot script');
+    const evaluate = (expression) => evalIn(cdp, frame, expression);
+    // locate finds the frame a query's element is in: the page's, or the
+    // first cross-origin frame that has it.
+    const locate = async (q) => {
+      if (await evalIn(cdp, null, `!!${FRAME_FIND}('${q}')`)) {
+        return null;
       }
-      return result.value;
+      for (const f of await frames.list()) {
+        if (await evalIn(cdp, f, `!!${FRAME_FIND}('${q}')`).catch(() => false)) {
+          return f;
+        }
+      }
+      return null;
+    };
+    // noPayment refuses typing into a payment provider's frame unless the
+    // session allows it; a person can still type there in the live view.
+    const noPayment = () => {
+      const host = frame ? paymentFrame(frame.url) : '';
+      if (host && !args.paymentFrames) {
+        throw new Error(`${what()} is in a payment frame on ${host}; agents do not type into payment frames unless the ` +
+          'session allows them (allow_payment_frames); a person can fill it in the live view');
+      }
     };
     // query finds the action's element: its ref's, or the attribute act
     // marks a selector's element with (ADR-20261211201414 §1), so a
@@ -1786,21 +2028,38 @@ export async function actOn(port, args, dialogs = null) {
     const refError = () => args.selector ?
       new Error(`${what()} left the page; try the action again`) :
       new Error(`ref ${args.ref} is not on the page; take a snapshot and use one of its refs`);
+    const pointIn = async (f, q) => {
+      await frames.reveal(f);
+      const at = await evalIn(cdp, f, pointScript(q));
+      if (!at) {
+        return null;
+      }
+      // Chromium routes input to an out-of-process frame by where the
+      // compositor last drew it: let a scroll the frame's owner or the
+      // element took reach the screen first.
+      if (f) {
+        await cdp.send('Runtime.evaluate', { expression: 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))',
+          awaitPromise: true }).catch(() => {});
+      }
+      const off = await frames.offset(f);
+      return { x: at.x + off.x, y: at.y + off.y };
+    };
     const point = async (q = query) => {
-      const at = await evaluate(pointScript(q));
+      const at = await pointIn(frame, q);
       if (!at) {
         throw refError();
       }
       return at;
     };
     // callOn runs fn on an object with values as its arguments.
-    const callOn = async (objectExpression, fn, values = []) => {
-      const { result } = await cdp.send('Runtime.evaluate', { expression: objectExpression });
+    const callOn = async (objectExpression, fn, values = [], f = frame) => {
+      const { result } = await cdp.send('Runtime.evaluate', f ? { expression: objectExpression, contextId: f.contextId } :
+        { expression: objectExpression }, f ? f.session : undefined);
       if (!result || !result.objectId) {
         return undefined;
       }
       const r = await cdp.send('Runtime.callFunctionOn', { objectId: result.objectId, functionDeclaration: fn,
-        arguments: values.map((value) => ({ value })), returnByValue: true });
+        arguments: values.map((value) => ({ value })), returnByValue: true }, f ? f.session : undefined);
       if (r.exceptionDetails) {
         throw new Error('the page refused the action script');
       }
@@ -1809,18 +2068,29 @@ export async function actOn(port, args, dialogs = null) {
     const refObject = () => `(${FRAME_FIND}('${query}') || {}).el`;
     // mark marks the element a selector names with attr and answers its
     // query, or fails saying why no element was marked.
+    // The page is tried first, then each cross-origin frame; it answers
+    // the frame it marked in.
     const mark = async (sel, attr, any) => {
-      const r = await callOn('document', TARGET_FN, [sel, attr, any]);
-      switch (r && r.value) {
-        case 'ok':
-          return `[${attr}]`;
-        case 'invalid':
-          throw new Error(`selector ${JSON.stringify(sel)} is not a CSS selector the page parses`);
-        case 'hidden':
-          throw new Error(`no element matching selector ${JSON.stringify(sel)} is rendered`);
-        default:
-          throw new Error(`no element matches selector ${JSON.stringify(sel)}`);
+      let hidden = false;
+      for (const f of [null, ...(await frames.list().catch(() => []))]) {
+        const r = await callOn('document', TARGET_FN, [sel, attr, any], f).catch(() => null);
+        switch (r && r.value) {
+          case 'ok':
+            return { q: `[${attr}]`, f };
+          case 'invalid':
+            if (!f) {
+              throw new Error(`selector ${JSON.stringify(sel)} is not a CSS selector the page parses`);
+            }
+            break;
+          case 'hidden':
+            hidden = true;
+            break;
+          default:
+            break;
+        }
       }
+      throw new Error(hidden ? `no element matching selector ${JSON.stringify(sel)} is rendered` :
+        `no element matches selector ${JSON.stringify(sel)}`);
     };
     const mouse = (type, at, extra = {}) => cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, ...extra });
     const key = async (name) => {
@@ -1834,7 +2104,9 @@ export async function actOn(port, args, dialogs = null) {
       await enable(cdp);
       let waitMet;
       if (args.selector && args.kind !== 'wait') {
-        query = await mark(args.selector, 'data-gregale-target', args.kind === 'upload' || args.kind === 'check');
+        ({ q: query, f: frame } = await mark(args.selector, 'data-gregale-target', args.kind === 'upload' || args.kind === 'check'));
+      } else if (args.ref && REF_KINDS.has(args.kind)) {
+        frame = await locate(query);
       }
       switch (args.kind) {
         case 'navigate':
@@ -1872,7 +2144,8 @@ export async function actOn(port, args, dialogs = null) {
           // synthetic mouse events, so it is intercepted and replayed at
           // the target with Input.dispatchDragEvent.
           const from = await point();
-          const toQuery = args.toSelector ? await mark(args.toSelector, 'data-gregale-drop', false) : refQuery(args.toRef);
+          const drop = args.toSelector ? await mark(args.toSelector, 'data-gregale-drop', false) :
+            { q: refQuery(args.toRef), f: await locate(refQuery(args.toRef)) };
           let dragData = null;
           let dragging = true;
           cdp.on('Input.dragIntercepted', (p) => {
@@ -1885,7 +2158,7 @@ export async function actOn(port, args, dialogs = null) {
             await mouse('mouseMoved', from);
             await mouse('mousePressed', from, { button: 'left', buttons: 1, clickCount: 1 });
             await mouse('mouseMoved', { x: from.x + 4, y: from.y + 4 }, { button: 'left', buttons: 1 });
-            const to = await evaluate(pointScript(toQuery));
+            const to = await pointIn(drop.f, drop.q);
             if (!to) {
               throw new Error(args.toSelector ? 'the drop target left the page' :
                 `ref ${args.toRef} is not on the page; take a snapshot and use one of its refs`);
@@ -1944,6 +2217,7 @@ export async function actOn(port, args, dialogs = null) {
           break;
         }
         case 'type': {
+          noPayment();
           await point();
           if (!(await evaluate(clearScript(query)))) {
             throw refError();
@@ -1956,6 +2230,7 @@ export async function actOn(port, args, dialogs = null) {
           break;
         }
         case 'select': {
+          noPayment();
           await point();
           const r = await callOn(refObject(), SELECT_FN, [args.values]);
           if (!r) {
@@ -1984,24 +2259,34 @@ export async function actOn(port, args, dialogs = null) {
               throw new Error(`upload: ${p} does not exist; write it into the session's workspace first`);
             }
           }
-          await cdp.send('DOM.setFileInputFiles', { files: args.values, objectId: r.objectId });
+          await cdp.send('DOM.setFileInputFiles', { files: args.values, objectId: r.objectId }, frame ? frame.session : undefined);
           await settle(300);
           break;
         }
         case 'wait': {
           const until = Date.now() + (args.waitFor === 'ms' ? Math.min(args.ms, left()) : left());
+          // anyFrame reports whether fn holds on the page's document or a
+          // cross-origin frame's, the frames read again each check.
+          const anyFrame = async (fn, values) => {
+            for (const f of [null, ...(await frames.list().catch(() => []))]) {
+              if ((await callOn('document', fn, values, f).catch(() => null))?.value) {
+                return true;
+              }
+            }
+            return false;
+          };
           const met = async () => {
             switch (args.waitFor) {
               case 'text':
-                return !!(await callOn('document', HAS_TEXT_FN, [args.value]))?.value;
+                return anyFrame(HAS_TEXT_FN, [args.value]);
               case 'url_contains':
                 return !!(await callOn('window', URL_HAS_FN, [args.value]))?.value;
               case 'ref_gone':
-                return !(await evaluate(`!!${refObject()}`));
+                return !(await locate(query)) && !(await evalIn(cdp, null, `!!${refObject()}`));
               case 'load':
                 return !loading && (await evaluate('document.readyState')) === 'complete';
               case 'selector':
-                return !!(await callOn('document', RENDERED_FN, [args.selector]))?.value;
+                return anyFrame(RENDERED_FN, [args.selector]);
               case 'network_idle':
                 return !loading && net.inflight.size === 0 && Date.now() - net.last >= NETWORK_IDLE_MS;
               default:
@@ -2041,6 +2326,7 @@ export async function actOn(port, args, dialogs = null) {
         default:
           break;
       }
+      frame = null;
       // A page the action opened (a link with target=_blank, window.open)
       // becomes the active tab, and the snapshot reads it.
       const after = await syncTabs(port);
@@ -2059,6 +2345,7 @@ export async function actOn(port, args, dialogs = null) {
         await cdpJSON(port, 'GET', `/json/activate/${target.id}`).catch(() => {});
         ws = await connect(target);
         cdp = cdpSession(ws);
+        frames = frameIndex(cdp);
         status = 0;
         listen(cdp);
         await enable(cdp);
@@ -2067,7 +2354,8 @@ export async function actOn(port, args, dialogs = null) {
           await settle(0);
         }
       }
-      const snap = await evaluate(snapshotScript(args.maxChars));
+      const snap = await frameSnapshot(cdp, await frames.list().catch(() => []), await evaluate(snapshotScript(args.maxChars)),
+        args.maxChars);
       const page = { url: snap.url, title: snap.title, status, elements: snap.elements, more_elements: snap.more_elements,
         text: snap.text, truncated: snap.truncated, tabs: tabsView(after.state, after.pages, snap) };
       if (blocked > 0) {

@@ -12,6 +12,7 @@ process.env.GREGALE_BROWSER_PORT = '19222';
 process.env.GREGALE_BROWSER_MCP_PORT = '18931';
 process.env.GREGALE_BROWSER_STATE = mkdtempSync(join(tmpdir(), 'gb-state-'));
 const { MCP_TOOLS, mcpAct, mcpImage, mcpInlineSnapshot, mcpMessages, mcpResult, mcpServerArgs } = await import('./gregale-browser.mjs');
+const { CROSS_FRAMES_MAX, crossRoot, frameIndex, frameSnapshot, paymentFrame } = await import('./gregale-browser.mjs');
 const { ACT_KEYS, PROFILE_SKIP, TABS_MAX, actArgs, copyProfile, fetchArgs, heldControl, liveMode, mayTakeControl, isLocal, liveArgs, liveInput, pageResult, reconcileTabs, refScript, relay, pointScript, refQuery,
   rewriteBody, snapshotScript, tabsView, upgradeHead, uploadPath, wsAccept, wsFrame, wsReader } = await import('./gregale-browser.mjs');
 
@@ -1859,4 +1860,153 @@ test('refs inside same-origin iframes', async () => {
   assert.equal(find('#missing'), null);
   const point = new Function('document', `return ${pointScript('#x')}`)(page);
   assert.deepEqual(point, { x: 13 + 5 + 5, y: 23 + 6 + 2 });
+});
+
+
+// ADR-20261128180713 §4: cross-origin frames.
+test('paymentFrame names a payment provider host and nothing else', () => {
+  assert.equal(paymentFrame('https://js.stripe.com/v3/elements-inner-card.html'), 'js.stripe.com');
+  assert.equal(paymentFrame('https://checkoutshopper-live.adyen.com/x'), 'checkoutshopper-live.adyen.com');
+  assert.equal(paymentFrame('https://assets.braintreegateway.com/hosted-fields'), 'assets.braintreegateway.com');
+  assert.equal(paymentFrame('https://www.paypal.com/smart/buttons'), 'www.paypal.com');
+  assert.equal(paymentFrame('https://notstripe.com/'), '');
+  assert.equal(paymentFrame('https://stripe.com.evil.example/'), '');
+  assert.equal(paymentFrame('https://shop.example/'), '');
+  assert.equal(paymentFrame('about:blank'), '');
+  assert.equal(paymentFrame('not a url'), '');
+  assert.equal(actArgs(['type', '--ref', '3', '--payment-frames', '--', '4242']).paymentFrames, true);
+  assert.equal(actArgs(['type', '--ref', '3', '--', '4242']).paymentFrames, undefined);
+});
+
+test('crossRoot is a frame its parent cannot script', () => {
+  assert.equal(crossRoot('https://a.example', 'https://a.example'), false);
+  assert.equal(crossRoot('https://b.example', 'https://a.example'), true);
+  assert.equal(crossRoot('null', 'https://a.example'), true);
+  assert.equal(crossRoot('https://a.example', 'null'), true);
+  assert.equal(crossRoot('', 'https://a.example'), true);
+});
+
+test('snapshotScript numbers refs from start', () => {
+  assert.match(snapshotScript(100, 10, 7), /start = 7/);
+  assert.match(snapshotScript(100), /start = 1/);
+});
+
+// fakeFrames is a CDP stand-in for a tab: frames are its frame trees by
+// session ('' the tab's), owners their owners' boxes by frame id, remotes
+// the out-of-process frames it attaches (frame id, session, parent).
+function fakeFrames({ trees, owners, remotes = [], snapshots = {} }) {
+  const listeners = new Map();
+  const sent = [];
+  const cdp = {
+    on(m, fn) {
+      listeners.set(m, [...(listeners.get(m) || []), fn]);
+    },
+    async send(method, params = {}, session = undefined) {
+      sent.push([method, params, session]);
+      const s = session || '';
+      switch (method) {
+        case 'Target.setAutoAttach':
+          if (!session) {
+            for (const r of remotes) {
+              for (const fn of listeners.get('Target.attachedToTarget') || []) {
+                fn({ sessionId: r.session, targetInfo: { targetId: r.frameId, type: 'iframe' } }, r.parent || undefined);
+              }
+            }
+          }
+          return {};
+        case 'Page.getFrameTree':
+          return { frameTree: trees[s] };
+        case 'DOM.getFrameOwner':
+          if (!owners[params.frameId]) {
+            throw new Error('no owner');
+          }
+          return { backendNodeId: params.frameId };
+        case 'DOM.getBoxModel': {
+          const o = owners[params.backendNodeId];
+          return { model: { width: o.w, height: o.h, content: [o.x, o.y, o.x + o.w, o.y, o.x + o.w, o.y + o.h, o.x, o.y + o.h] } };
+        }
+        case 'Page.createIsolatedWorld':
+          return { executionContextId: 100 + sent.length };
+        case 'Runtime.evaluate': {
+          const start = Number(/start = (\d+)/.exec(params.expression)[1]);
+          const snap = snapshots[s];
+          return { result: { value: { ...snap, elements: snap.elements.map((e, i) => ({ ...e, ref: start + i })) } } };
+        }
+        default:
+          return {};
+      }
+    },
+  };
+  return { cdp, sent };
+}
+
+const node = (id, url, childFrames = []) => ({ frame: { id, url, securityOrigin: new URL(url).origin }, childFrames });
+
+test('frameIndex lists cross-origin roots in page order with their offsets', async () => {
+  const { cdp } = fakeFrames({
+    trees: {
+      '': node('top', 'https://shop.example/', [
+        node('same', 'https://shop.example/inner', [node('ads', 'https://ads.example/')]),
+        node('hidden', 'https://hidden.example/'),
+      ]),
+      S2: node('pay', 'https://js.stripe.com/card', [node('nested', 'https://hooks.stripe.com/3ds')]),
+      S1: node('login', 'https://login.example/'),
+      S3: node('nested', 'https://hooks.stripe.com/3ds'),
+    },
+    owners: { ads: { x: 10, y: 20, w: 100, h: 50 }, hidden: { x: 0, y: 0, w: 0, h: 0 }, login: { x: 5, y: 900, w: 300, h: 200 },
+      pay: { x: 40, y: 300, w: 400, h: 100 }, nested: { x: 7, y: 8, w: 50, h: 50 } },
+    // login attaches before pay but sits below it.
+    remotes: [{ frameId: 'login', session: 'S1' }, { frameId: 'pay', session: 'S2' }, { frameId: 'nested', session: 'S3', parent: 'S2' }],
+  });
+  const idx = frameIndex(cdp);
+  const frames = await idx.list();
+  assert.deepEqual(frames.map((f) => f.url), ['https://ads.example/', 'https://js.stripe.com/card', 'https://hooks.stripe.com/3ds',
+    'https://login.example/']);
+  const [ads, pay, nested, login] = frames;
+  assert.equal(ads.session, undefined);
+  assert.equal(pay.session, 'S2');
+  assert.equal(nested.host, pay);
+  assert.equal(login.host, null);
+  assert.ok(frames.every((f) => f.contextId > 0));
+  assert.deepEqual(await idx.offset(ads), { x: 10, y: 20 });
+  assert.deepEqual(await idx.offset(nested), { x: 47, y: 308 });
+  assert.deepEqual(await idx.offset(null), { x: 0, y: 0 });
+});
+
+test('frameIndex stops at CROSS_FRAMES_MAX', async () => {
+  const kids = [];
+  const owners = {};
+  for (let i = 0; i < CROSS_FRAMES_MAX + 5; i++) {
+    kids.push(node(`f${i}`, `https://f${i}.example/`));
+    owners[`f${i}`] = { x: 0, y: i, w: 10, h: 10 };
+  }
+  const { cdp } = fakeFrames({ trees: { '': node('top', 'https://shop.example/', kids) }, owners });
+  assert.equal((await frameIndex(cdp).list()).length, CROSS_FRAMES_MAX);
+});
+
+test('frameSnapshot numbers frame elements on and keeps maxChars', async () => {
+  const { cdp } = fakeFrames({
+    trees: {}, owners: {},
+    snapshots: {
+      '': { url: 'https://login.example/', elements: [{ role: 'textbox', name: 'Email' }], more_elements: false, text: 'Sign in', truncated: false },
+      S2: { url: 'https://js.stripe.com/card', elements: [{ role: 'textbox', name: 'Card' }, { role: 'textbox', name: 'CVC' }],
+        more_elements: false, text: 'Card details', truncated: false },
+    },
+  });
+  const frames = [{ url: 'https://login.example/', origin: 'https://login.example', contextId: 5 },
+    { url: 'https://js.stripe.com/card', origin: 'https://js.stripe.com', contextId: 6, session: 'S2' }];
+  const page = { elements: [{ ref: 1, role: 'button', name: 'Pay' }], more_elements: false, text: 'Checkout', truncated: false };
+  const snap = await frameSnapshot(cdp, frames, page, 1000);
+  assert.deepEqual(snap.elements.map((e) => [e.ref, e.name, e.frame]), [[1, 'Pay', undefined], [2, 'Email', 'https://login.example'],
+    [3, 'Card', 'https://js.stripe.com'], [4, 'CVC', 'https://js.stripe.com']]);
+  assert.equal(snap.text, 'Checkout\n\n[frame https://login.example/]\nSign in\n\n[frame https://js.stripe.com/card]\nCard details');
+  assert.equal(snap.truncated, false);
+
+  const short = await frameSnapshot(cdp, frames, { elements: [], more_elements: false, text: 'Checkout', truncated: false }, 20);
+  assert.equal(Array.from(short.text).length, 20);
+  assert.equal(short.truncated, true);
+
+  const full = await frameSnapshot(cdp, frames, { elements: [{ ref: 1 }, { ref: 2 }], more_elements: false, text: '', truncated: false }, 100, 2);
+  assert.equal(full.elements.length, 2);
+  assert.equal(full.more_elements, true);
 });

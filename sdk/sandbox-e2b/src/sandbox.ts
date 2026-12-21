@@ -153,6 +153,8 @@ export type SandboxOpts = ConnectionOpts & {
   browserProfile?: { name: string; mode?: 'read_write' | 'read_only'; org?: string };
   /** Keep response bodies for `browserNetworkBody` (ADR-20261206083500). Needs `browser`. */
   captureBodies?: boolean;
+  /** Let agents type into payment providers' frames; without it they only read them (ADR-20261128180713 §4). Needs `browser`. */
+  allowPaymentFrames?: boolean;
   /**
    * How the browser answers pages' JavaScript dialogs (ADR-20261206152828
    * §2): OK on alerts and Cancel on questions when omitted; a Playwright
@@ -964,6 +966,7 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
       ? { name: opts.browserProfile.name, mode: opts.browserProfile.mode || undefined, org: opts.browserProfile.org || undefined }
       : undefined,
     capture_bodies: opts.captureBodies || undefined,
+    allow_payment_frames: opts.allowPaymentFrames || undefined,
     dialogs: opts.dialogs || undefined,
     request_rules: opts.requestRules?.length ? opts.requestRules : undefined,
     block_resource_types: opts.blockResourceTypes?.length ? opts.blockResourceTypes : undefined,
@@ -1001,6 +1004,7 @@ function checkBrowserOpts(opts: SandboxOpts): void {
     [
       ['browserProfile', opts.browserProfile],
       ['captureBodies', opts.captureBodies],
+      ['allowPaymentFrames', opts.allowPaymentFrames],
       ['dialogs', opts.dialogs],
       ['requestRules', opts.requestRules?.length],
       ['blockResourceTypes', opts.blockResourceTypes?.length],

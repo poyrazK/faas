@@ -21502,7 +21502,8 @@ type SandboxSession struct {
 	// ADR-20261213134629 whether the running VM has IPv6 egress, recorded by agentd at boot; holds only under network_live_lease.
 	NetworkIpv6 bool
 	// ADR-20261220090000 shared or dedicated: the session runs only on the nodes holding its static egress address; NULL leaves from any node.
-	StaticEgress pgtype.Text
+	StaticEgress         pgtype.Text
+	BrowserPaymentFrames bool
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.

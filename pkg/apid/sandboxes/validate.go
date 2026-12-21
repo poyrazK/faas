@@ -103,6 +103,7 @@ func (h *Handler) admission(ctx context.Context, acct state.Account, body create
 			return validDevice(&a, sessionDeviceInput{Device: in.Device, Viewport: in.Viewport, UserAgent: in.UserAgent})
 		},
 		func() *api.Problem { return validCaptureBodies(acct.Plan, &a, in.CaptureBodies) },
+		func() *api.Problem { return validPaymentFrames(&a, in.AllowPaymentFrames) },
 		func() *api.Problem { return validDialogs(&a, in.Dialogs) },
 		func() *api.Problem {
 			return h.validRequestRules(&a, api.SandboxBrowserRequestRules{RequestRules: in.RequestRules, BlockResourceTypes: in.BlockResourceTypes})
