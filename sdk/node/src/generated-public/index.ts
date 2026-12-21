@@ -2138,6 +2138,8 @@ export type { RequestAnalyticsDependencyDeploymentObservation } from './models/R
 export type { RequestAnalyticsDeploymentCost } from './models/RequestAnalyticsDeploymentCost.js';
 export type { RequestAnalyticsDeploymentCostBreakdown } from './models/RequestAnalyticsDeploymentCostBreakdown.js';
 export type { RequestAnalyticsGroup } from './models/RequestAnalyticsGroup.js';
+export type { RequestAnalyticsGroupPrevious } from './models/RequestAnalyticsGroupPrevious.js';
+export type { RequestAnalyticsPreviousPeriod } from './models/RequestAnalyticsPreviousPeriod.js';
 export type { RequestAnalyticsResponse } from './models/RequestAnalyticsResponse.js';
 export type { RequestAnalyticsRoute } from './models/RequestAnalyticsRoute.js';
 export type { RequestAnalyticsRouteDeploymentObservation } from './models/RequestAnalyticsRouteDeploymentObservation.js';

@@ -2136,6 +2136,8 @@ export type { RequestAnalyticsDependencyDeploymentObservation } from './RequestA
 export type { RequestAnalyticsDeploymentCost } from './RequestAnalyticsDeploymentCost.js';
 export type { RequestAnalyticsDeploymentCostBreakdown } from './RequestAnalyticsDeploymentCostBreakdown.js';
 export type { RequestAnalyticsGroup } from './RequestAnalyticsGroup.js';
+export type { RequestAnalyticsGroupPrevious } from './RequestAnalyticsGroupPrevious.js';
+export type { RequestAnalyticsPreviousPeriod } from './RequestAnalyticsPreviousPeriod.js';
 export type { RequestAnalyticsResponse } from './RequestAnalyticsResponse.js';
 export type { RequestAnalyticsRoute } from './RequestAnalyticsRoute.js';
 export type { RequestAnalyticsRouteDeploymentObservation } from './RequestAnalyticsRouteDeploymentObservation.js';

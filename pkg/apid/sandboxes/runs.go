@@ -13,6 +13,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/desktoprun"
 	"github.com/onebox-faas/faas/pkg/sandboxextract"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -128,7 +129,7 @@ func (h *Handler) runRequestRefusal(ctx context.Context, store RunStore, acct st
 		return api.ErrCapacity("the run's AI integration could not be checked; retry")
 	case !found:
 		return api.ErrSandboxDesktopRunIntegration(body.IntegrationID, "is not one of this account's AI gateway integrations")
-	case provider != api.OutboundAIProviderAnthropic:
+	case !desktoprun.Provider(provider):
 		return api.ErrSandboxDesktopRunIntegration(body.IntegrationID, "is a "+provider+" integration")
 	}
 	return nil

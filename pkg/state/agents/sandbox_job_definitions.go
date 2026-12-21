@@ -13,6 +13,10 @@ import (
 var ErrSandboxJobDefinitionLimit = errors.New("sandbox job definition limit reached")
 var ErrSandboxJobDefinitionConflict = errors.New("sandbox job definition has changed")
 
+// ErrSandboxJobDefinitionInUse refuses to delete a definition that an
+// unfinished job runs or a stored workflow names.
+var ErrSandboxJobDefinitionInUse = errors.New("sandbox job definition is in use")
+
 // Keep the existing flat JSONB shape (including workflow paths) readable by
 // older workers. Only the store can write the extra provenance field.
 type storedJobDefinition struct {
@@ -259,4 +263,32 @@ func (s *Store) RollbackSandboxJobDefinition(ctx context.Context, account, name 
 		return api.SandboxJobDefinition{}, err
 	}
 	return out, nil
+}
+
+// DeleteSandboxJobDefinition removes every revision, draft and publication of
+// an unprotected definition no unfinished job or stored workflow uses, which
+// frees its name. Finished jobs keep their own copy of the plan they ran.
+func (s *Store) DeleteSandboxJobDefinition(ctx context.Context, account, name string) error {
+	return s.locked(ctx, account, func(tx pgx.Tx) error {
+		protection, err := s.jobProtection(ctx, tx, account, name)
+		if err != nil {
+			return err
+		}
+		if protection.Version != "" {
+			return ErrSandboxJobDefinitionProtected
+		}
+		params := sqlc.SandboxJobDefinitionInUseParams{AccountID: account, Name: name}
+		inUse, err := s.q.SandboxJobDefinitionInUse(ctx, tx, params)
+		if err != nil {
+			return err
+		}
+		if inUse {
+			return ErrSandboxJobDefinitionInUse
+		}
+		n, err := s.q.DeleteSandboxJobDefinition(ctx, tx, sqlc.DeleteSandboxJobDefinitionParams{AccountID: account, Name: name})
+		if err == nil && n == 0 {
+			err = ErrNotFound
+		}
+		return err
+	})
 }

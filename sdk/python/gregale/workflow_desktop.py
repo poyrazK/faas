@@ -73,7 +73,7 @@ def desktop_tool(
 ) -> Tool:
     """A workflow agent tool that hands a goal to a hosted computer-use run and answers its result.
 
-    ``integration_id`` names one of the account's Anthropic AI gateway
+    ``integration_id`` names one of the account's Anthropic or OpenAI AI gateway
     integrations; the run's ``model`` (one that takes the computer toolset)
     is called through it. ``schema`` makes the answer JSON text matching it.
     ``retry`` defaults to 25 attempts with exponential back-off (1 s doubling
