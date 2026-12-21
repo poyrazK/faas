@@ -368,7 +368,7 @@ marker from the cache) and `fifo_queue_and_cancel_waiting` (three jobs in one
 `queue` group: the second waits at position 1 and ends `released` after the
 first, the third is cancelled while waiting with reason `cancelled`) and
 `secret_reference` (`gregale sandbox job secret set` in an existing
-unprotected non-production environment; a job checks the value by its digest
+unprotected non-production environment of a project no journey made; a job checks the value by its digest
 and its receipt names the reference at version 1; a key without
 `secrets:read` gets `insufficient_scope`; after `revoke` a new job gets
 `sandbox_job_secret_unavailable`). It skips where jobs, steps, queueing or

@@ -302,7 +302,9 @@ func (j *sandboxJobsJourney) secretReference(t *testing.T) {
 
 // secretEnvironment returns PROJECT/ENVIRONMENT for an existing unprotected
 // non-production environment, or skips: sandbox job secrets live in a
-// project environment and projects come only from deploys.
+// project environment and projects come only from deploys. It passes over
+// journey-made projects (slugPrefix): a parallel journey may delete them, and
+// their environments with this secret, mid-step.
 func (j *sandboxJobsJourney) secretEnvironment(t *testing.T) string {
 	t.Helper()
 	res := j.tg.run(t, time.Minute, "project", "list", "--json")
@@ -313,11 +315,11 @@ func (j *sandboxJobsJourney) secretEnvironment(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("project list: %v", err)
 	}
-	for i, p := range projects {
-		if i == 20 {
-			break
-		}
+	for _, p := range projects {
 		project := str(p, "slug")
+		if project == "" || strings.Contains(project, slugPrefix) {
+			continue
+		}
 		envs := j.tg.run(t, time.Minute, "environment", "list", project, "--json")
 		list, err := decodeObjects(envs.stdout)
 		if envs.exit != 0 || err != nil {
