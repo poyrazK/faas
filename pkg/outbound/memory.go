@@ -145,6 +145,9 @@ type MemoryBackend struct {
 	// aiCustomerLimits are customers' own limits by integration/tenant
 	// (ADR-20261212122309).
 	aiCustomerLimits map[string]memoryCustomerLimit
+	// aiCustomerPlanLimits are customers' tenant plan AI limits by tenant ID
+	// (ADR-20261218203421).
+	aiCustomerPlanLimits map[string]memoryCustomerLimit
 	// aiCustomerEvents are the customer limit events published, once per
 	// integration, customer, day, kind and event (ADR-20261212122309).
 	aiCustomerEvents []AICustomerLimitEvent

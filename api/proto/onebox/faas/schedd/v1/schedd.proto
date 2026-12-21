@@ -1578,6 +1578,10 @@ message SandboxRunStart {
   // first page, as the JSON list of api.SandboxBrowserRequestRule; empty
   // for none. vmmd validates it and passes it to the guest base64.
   bytes browser_request_rules = 47;
+  // ADR-20261220090000 §3: "shared" or "dedicated" when the session asked for
+  // a static egress address; schedd places it only on the nodes holding that
+  // address. Empty (and an older agentd) places it anywhere.
+  string static_egress = 48;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -2143,6 +2147,8 @@ message AgentRunBooted {
   // credentials_update relays vmmd's RunSandboxBooted.credentials_update
   // (ADR-20261210094342 §3).
   bool credentials_update = 14;
+  // ipv6 relays vmmd's RunSandboxBooted.ipv6 (ADR-20261213134629 §7).
+  bool ipv6 = 15;
 }
 
 message AgentRunOutput {

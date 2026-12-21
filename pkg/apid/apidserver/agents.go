@@ -12,8 +12,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/agentpayload"
+	"github.com/onebox-faas/faas/pkg/agentsessions"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
 	"github.com/onebox-faas/faas/pkg/apid/runtasks"
 	"github.com/onebox-faas/faas/pkg/middleware"
@@ -47,12 +49,34 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		if pg, ok := s.store.(*state.PgStore); ok {
 			h.WorkQueues = pg.WithAgentPayloadKeys(keys)
 		}
+		s.agentSessions = &agentsessions.Store{Pool: pool}
 	}
 	s.configureAgentCallbacks(h)
+	s.configureObservations(h)
+	s.configureHostedApprovalInbox(h)
+	s.configureHostedMCP(pool, h)
 	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
 	s.agentAPI = h
+}
+
+func (s *server) workflowAgentSession(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	if !s.agentStepsAllowed(acct) {
+		s.notFound(w, "no such route")
+		return
+	}
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return
+	}
+	if s.agentSessions == nil {
+		api.WriteProblem(w, api.ErrCapacity("agent sessions require PostgreSQL"))
+		return
+	}
+	h := agentsessions.Handler{Sessions: *s.agentSessions, Workflows: s.store,
+		RuntimeDisabled: !s.workflowRuntimeEnabled, StartStream: startSSEStream}
+	h.Serve(w, r, acct, app)
 }
 
 // configureAgentCallbacks wires ADR-20261030125501 §3's callback URLs and
@@ -74,6 +98,7 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 		return submit.Submit(ctx, acct.ID, &principal, true, true, request)
 	}
 	h.TaskCallbacks, _ = s.store.(state.ExecutionTaskStore)
+	h.MCPConnections, _ = s.store.(agents.MCPConnectionCatalog)
 	h.TaskExecutions = s.store
 	h.TaskToolEnabled = s.executionTasksEnabled && s.executionAPIEnabled && s.executionV2Enabled
 	h.StartTask = func(ctx context.Context, acct state.Account, request api.InvokeExecutionTaskRequest, key string, callback *state.ExecutionTaskCallback) (state.Execution, bool, error) {
@@ -267,7 +292,11 @@ func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct
 // misroutes a key.
 func (s *server) agentCallbackCallerRoute(next func(http.ResponseWriter, *http.Request, agents.CallbackCaller)) http.HandlerFunc {
 	keyed := s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-		next(w, r, agents.CallbackCaller{Account: acct, Authorize: func(endpoint state.ManagedRealtimeEndpoint) *api.Problem {
+		keyID := ""
+		if p, ok := principalFrom(r); ok && p.Key != nil {
+			keyID = p.Key.ID
+		}
+		next(w, r, agents.CallbackCaller{Account: acct, KeyID: keyID, Authorize: func(endpoint state.ManagedRealtimeEndpoint) *api.Problem {
 			return s.authorizeCallbackEndpoint(r, acct, endpoint)
 		}, Issuer: func(endpoint state.ManagedRealtimeEndpoint) (agents.CallbackIssuer, *api.Problem) {
 			return s.callbackIssuer(r, acct, endpoint)
@@ -412,6 +441,28 @@ func (s *server) agentWebhookKey(w http.ResponseWriter, r *http.Request, caller 
 // bad one is refused as it is there; gregale_run requires one.
 func (s *server) agentToolInvokeRoute() http.HandlerFunc {
 	credentialed := s.agentCallbackCallerRoute(func(w http.ResponseWriter, r *http.Request, caller agents.CallbackCaller) {
+		caller.Observe = s.observationAccess(r, caller)
+		if s.agentAPI != nil && s.agentAPI.Observations != nil && (s.agentAPI.Observations.InfrastructureEnabled || s.agentAPI.Observations.CostsEnabled) {
+			caller.Inventory = s.agentInventoryAccess(r, caller)
+		}
+		if s.agentAPI != nil && s.agentAPI.Observations != nil && s.agentAPI.Observations.PostgresEnabled {
+			caller.Postgres = s.agentPostgresAccess(r, caller)
+		}
+		if s.agentAPI != nil && s.agentAPI.Observations.StorageReady() {
+			caller.Storage = s.agentStorageAccess(r, caller)
+		}
+		if s.agentAPI != nil && s.agentAPI.Observations != nil && s.agentAPI.Observations.JobsEnabled {
+			caller.Jobs = s.hostedJobsAccess(r, caller)
+		}
+		if s.agentAPI != nil && s.agentAPI.Observations != nil && s.agentAPI.Observations.StoredWorkflowsEnabled {
+			caller.Workflows = s.agentWorkflowAccess(r, caller)
+		}
+		if h := s.agentAPI; h != nil {
+			o := h.Observations
+			if h.ApprovalInbox != nil || o != nil && (o.RecoveryEnabled || o.Changes != nil || o.PostgresMigrations || o.StorageWrites || o.JobRunsEnabled || o.WorkflowResumeEnabled) {
+				caller.Production = s.agentProductionAccess(r, caller)
+			}
+		}
 		s.invokeAgentTool(w, r, &caller)
 	})
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -535,4 +586,44 @@ func (s *server) deliverGitHubSubscriptions(ctx context.Context, accountID, deli
 		return nil
 	}
 	return s.agentAPI.DeliverGitHubEvent(ctx, accountID, deliveryID, event)
+}
+
+// Resolve resource-scoped results under the resolving key's app authority.
+// The owning live workload is the designated recipient of the original call.
+func (s *server) agentInboxAccess(r *http.Request, caller agents.CallbackCaller) func(context.Context, state.AgentInboxAccess) error {
+	return func(ctx context.Context, access state.AgentInboxAccess) error {
+		switch access.Scope {
+		case api.ScopeDataRead, api.ScopeManagedPostgresRead:
+			if caller.AppID != "" {
+				return nil
+			}
+			p, ok := principalFrom(r)
+			if !ok || p.Key != nil && !httpkit.APIKeyCarriesScope(*p.Key, api.ScopeAdmin) &&
+				!httpkit.APIKeyCarriesScope(*p.Key, access.Scope) {
+				return state.ErrNotFound
+			}
+			if access.AppID != "" {
+				return s.authorizeInboxSourceApp(r.WithContext(ctx), caller, access.AppID)
+			}
+			return nil // Legacy protected PostgreSQL results carry no source app.
+		case api.ScopeStorageRead:
+			return s.authorizeAgentDownloadLink(r.WithContext(ctx), caller, access)
+		default:
+			return state.ErrNotFound
+		}
+	}
+}
+
+func (s *server) authorizeInboxSourceApp(r *http.Request, c agents.CallbackCaller, appID string) error {
+	app, err := s.store.AppByID(r.Context(), appID)
+	if err != nil {
+		return err
+	}
+	if problem := s.authorizeNamedApp(r, c.Account, app); problem != nil {
+		if problem.Status < 500 {
+			return state.ErrNotFound
+		}
+		return problem
+	}
+	return nil
 }

@@ -204,7 +204,7 @@ func (h *Handler) deliverSubscriptionEvent(ctx context.Context, sub agentstore.G
 		}
 		return nil
 	}
-	ctx, grant, err = h.deferredOwner(ctx, grant, toolGitHubSubscribe, sub.ToolCallID)
+	ctx, grant, err = h.deferredOwner(ctx, grant, toolGitHubSubscribe, sub.ToolCallID, true)
 	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
 		return nil
 	}

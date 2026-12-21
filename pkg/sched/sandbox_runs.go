@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -61,6 +62,10 @@ type SandboxAdmission struct {
 	// Network is the session's network mode (ADR-20261027090013 §6); empty
 	// is none, what an agentd from before network modes sends.
 	Network string
+	// StaticEgress is "shared" or "dedicated" when the session leaves from a
+	// static address (ADR-20261220090000 §3): it runs only on the nodes
+	// holding that address.
+	StaticEgress string
 	// WorkspaceKey is the persisted workspace the session starts from
 	// (ADR-20261027090013 step 7).
 	WorkspaceKey string
@@ -289,6 +294,8 @@ type SandboxBooted struct {
 	// CredentialsUpdate: a live update can give the VM brokered
 	// credentials (ADR-20261210094342 §3).
 	CredentialsUpdate bool
+	// IPv6: the VM has IPv6 egress (ADR-20261213134629 §7).
+	IPv6 bool
 	// Reattached: the running VM took the new stream (ADR-20261122132055
 	// §7); nothing booted.
 	Reattached bool
@@ -447,6 +454,10 @@ type SandboxSpec struct {
 	// credentials (ADR-20261208174206 §6).
 	CredentialsSealed []byte
 	CredentialsSet    string
+	// DedicatedEgressIP is the account's dedicated egress address on the
+	// session's node (ADR-20261220090000 §5); invalid for every other
+	// session.
+	DedicatedEgressIP netip.Addr
 	// Locale is the browser's locale, timezone and location
 	// (ADR-20261204171327 §3).
 	Locale api.SandboxLocaleSettings
@@ -806,6 +817,10 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		}
 	}
 	r.placeVolume(ctx, &a, &req)
+	dedicated, err := r.placeStaticEgress(ctx, &a, &req)
+	if err != nil {
+		return err
+	}
 	placement, release, err := r.admit(ctx, req)
 	if err != nil {
 		return err
@@ -840,7 +855,8 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, Persistent: r.detachable(a)}
+		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, Persistent: r.detachable(a),
+		DedicatedEgressIP: dedicated[placement.NodeID]}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
@@ -1042,6 +1058,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Recording:      browserRecordingToVMMProto(spec.BrowserRecording),
 		EgressProxyId:  spec.EgressProxyID, EgressProxySealed: spec.EgressProxySealed,
 		CredentialsSealed: spec.CredentialsSealed, CredentialsSet: spec.CredentialsSet,
+		DedicatedEgressIp:    addrString(spec.DedicatedEgressIP),
 		Locale:               sandboxLocaleToVMMProto(spec.Locale),
 		Device:               sandboxDeviceToVMMProto(spec.Device),
 		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,
@@ -1132,7 +1149,7 @@ func receiveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandboxClient, ho
 				b := event.GetBooted()
 				err = hooks.Booted(ctx, SandboxBooted{Method: b.GetMethod().String(), BootMs: b.GetBootMs(), Actions: b.GetActions(), EgressPolicy: b.GetEgressPolicy(),
 					EgressProxy: b.GetEgressProxy(), Reattached: b.GetReattached(), CredentialBroker: b.GetCredentialBroker(),
-					NetworkUpdate: b.GetNetworkUpdate(), CredentialsUpdate: b.GetCredentialsUpdate()})
+					NetworkUpdate: b.GetNetworkUpdate(), CredentialsUpdate: b.GetCredentialsUpdate(), IPv6: b.GetIpv6()})
 			}
 		case event.GetActivity() != nil:
 			if hooks.Activity != nil {

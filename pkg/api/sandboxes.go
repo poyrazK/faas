@@ -230,6 +230,7 @@ const (
 	// command.
 	CodeSandboxEntryNotFound     = "sandbox_entry_not_found"
 	CodeSandboxPathExists        = "sandbox_path_exists"
+	CodeSandboxFileConflict      = "sandbox_file_conflict"
 	CodeSandboxOutsideWorkspace  = "sandbox_path_outside_workspace"
 	CodeSandboxNotADirectory     = "sandbox_not_a_directory"
 	CodeSandboxIsADirectory      = "sandbox_is_a_directory"
@@ -239,6 +240,9 @@ const (
 	// background commands as it can.
 	CodeSandboxBusy               = "sandbox_busy"
 	CodeSandboxCommandStartFailed = "sandbox_command_start_failed"
+	// CodeSandboxCommandConflict means a retained command already used the
+	// supplied idempotency key for different start parameters.
+	CodeSandboxCommandConflict = "sandbox_command_conflict"
 	// CodeSandboxCommandEnded: input for a background command that has
 	// exited, or whose input was already ended.
 	CodeSandboxCommandEnded = "sandbox_command_ended"
@@ -706,6 +710,26 @@ type SandboxNetwork struct {
 	// EgressProxy names one of the account's egress proxies a web-mode
 	// session leaves through (ADR-20261202083459 §1).
 	EgressProxy string `json:"egress_proxy,omitempty"`
+	// StaticEgress asks for a static source address (ADR-20261220090000
+	// §1): SandboxStaticEgressShared (the published pool) or
+	// SandboxStaticEgressDedicated (the account's own). The session then runs
+	// only on the nodes holding that address. Empty leaves from any node.
+	StaticEgress string `json:"static_egress,omitempty"`
+}
+
+// The static egress a session may ask for (ADR-20261220090000 §1).
+const (
+	SandboxStaticEgressSharedMode    = "shared"
+	SandboxStaticEgressDedicatedMode = "dedicated"
+)
+
+// SandboxEgressAddresses is GET /v1/sandbox-egress-addresses
+// (ADR-20261220090000 §2): the addresses sandbox sessions with static egress
+// leave from, for a customer's allowlist. Shared is the published pool;
+// Dedicated is the account's own.
+type SandboxEgressAddresses struct {
+	Shared    []string `json:"shared"`
+	Dedicated []string `json:"dedicated"`
 }
 
 // SandboxEgressProxy is a registered customer egress proxy
@@ -791,9 +815,12 @@ type SandboxEgress struct {
 	// Revision is the session's network policy revision, which each PATCH
 	// /v1/sandboxes/{id}/network bumps; AppliedRevision is the one its VM
 	// runs (ADR-20261210094342 §6).
-	Revision        int64                 `json:"revision"`
-	AppliedRevision int64                 `json:"applied_revision"`
-	Domains         []SandboxEgressDomain `json:"domains"`
+	Revision        int64 `json:"revision"`
+	AppliedRevision int64 `json:"applied_revision"`
+	// IPv6 says the running VM has IPv6 egress (ADR-20261213134629); false
+	// when it is not running or its node gives it IPv4 only.
+	IPv6    bool                  `json:"ipv6"`
+	Domains []SandboxEgressDomain `json:"domains"`
 }
 
 // SandboxEgressDomain is one entry of a session's domain log. A grant names
@@ -1245,7 +1272,7 @@ func IsSandboxDataPath(p string) bool {
 	resource, _, _ := strings.Cut(tail, "/")
 	resource, _, _ = strings.Cut(resource, ":")
 	switch resource {
-	case "exec", "files", "stdin", "env", "code", "workspace", "tcp", "stats":
+	case "exec", "services", "stack", "events", "files", "stdin", "env", "code", "workspace", "tcp", "stats":
 		return true
 	}
 	return false

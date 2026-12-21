@@ -179,10 +179,17 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261216064421100_agent_runaway_guardrails.sql",
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
 		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
+		// ADR-20261213134629 §7: whether a session VM has IPv6 egress.
+		"20261219140324100_sandbox_network_ipv6.sql",
+		// ADR-20261206154100: session claims share dispatch turns with workflow stages.
+		"20261219195938030_sandbox_job_waiters.sql",
+		"20261219195938040_sandbox_workflow_stages.sql",
+		"20261219195938110_sandbox_pipeline_capacity.sql",
+		"20261220145917100_sandbox_static_egress.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
-		"20261217104427100_agent_run_sandbox_task_calls.sql",
+		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
-		"20261217104427200_agent_run_sandbox_sessions.sql"} {
+		"20261221110913200_agent_run_sandbox_sessions.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

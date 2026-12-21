@@ -19,26 +19,33 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/frameworkprofile"
+	"github.com/onebox-faas/faas/pkg/hostingconfig"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
 const firstGitPreviewMaxInput = 8192
 
 type firstGitPreviewPlan struct {
+	freshProbe         bool
 	production         bool
 	activateProduction bool
 	activationReview   string
-	AccountID          string              `json:"account_id"`
-	AttemptID          string              `json:"attempt_id"`
-	Repo               string              `json:"repository"`
-	RepoID             int64               `json:"repository_id"`
-	InstallID          int64               `json:"installation_id"`
-	PR                 int                 `json:"pr_number"`
-	Base               string              `json:"base_branch"`
-	RequiredKeys       []string            `json:"required_keys,omitempty"`
-	PRPreviewID        *uuid.UUID          `json:"pr_preview_id,omitempty"`
-	ReopenPRPreview    bool                `json:"reopen_pr_preview,omitempty"`
-	Receipt            api.FirstGitPreview `json:"review"`
+	AccountID          string     `json:"account_id"`
+	AttemptID          string     `json:"attempt_id"`
+	Repo               string     `json:"repository"`
+	RepoID             int64      `json:"repository_id"`
+	InstallID          int64      `json:"installation_id"`
+	PR                 int        `json:"pr_number"`
+	Base               string     `json:"base_branch"`
+	RequiredKeys       []string   `json:"required_keys,omitempty"`
+	PRPreviewID        *uuid.UUID `json:"pr_preview_id,omitempty"`
+	ReopenPRPreview    bool       `json:"reopen_pr_preview,omitempty"`
+	// PinnedStart is the start command the plan request confirmed for a
+	// repository whose own is missing or guessed (ADR-20261218222848
+	// amendment 1). It becomes the parent app's start command.
+	PinnedStart string              `json:"pinned_start_command,omitempty"`
+	Receipt     api.FirstGitPreview `json:"review"`
 }
 
 func (p firstGitPreviewPlan) parentID() uuid.UUID {
@@ -72,7 +79,126 @@ func (s *server) planFirstGitPreview(w http.ResponseWriter, r *http.Request, acc
 		return
 	}
 	p.Receipt.OperationID = p.sign(key)
-	writeJSON(w, http.StatusOK, p.Receipt)
+	store, ok := s.store.(state.FirstGitReviewStore)
+	if !ok || store.SaveFirstGitReview(r.Context(), acct.ID, state.FirstGitReviewRecord{
+		AttemptID: p.AttemptID, OperationID: p.Receipt.OperationID,
+		ExpiresAt: p.Receipt.ReviewExpires.Add(api.FirstGitPreviewReceiptTTL),
+	}) != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not save the first preview review"))
+		return
+	}
+	writeFirstGitReceipt(w, p.Receipt)
+}
+
+// Mark the review submitted before any deployment can be accepted from it,
+// so the account's review cap can never drop a review with a build behind it.
+func (s *server) submitFirstGitReview(ctx context.Context, acct state.Account, p firstGitPreviewPlan) *api.Problem {
+	store, ok := s.store.(state.FirstGitReviewStore)
+	if !ok || store.SubmitFirstGitReview(ctx, acct.ID, state.FirstGitReviewRecord{
+		AttemptID: p.AttemptID, OperationID: p.Receipt.OperationID,
+		ExpiresAt: p.Receipt.ReviewExpires.Add(api.FirstGitPreviewReceiptTTL),
+	}) != nil {
+		return api.ErrCapacity("could not record the first preview submission")
+	}
+	return nil
+}
+
+// firstGitPreviewWorkload selects the one workload to deploy: the named
+// source root, or the only confident workload in the repository. Off the
+// first_git_frameworks flag only FastAPI qualifies (ADR-20261218222848).
+//
+// needsStart reports a supported framework whose start command is missing or
+// only guessed: the caller pins a reviewed command or refuses.
+func (s *server) firstGitPreviewWorkload(r *http.Request, acct state.Account, out *api.FirstGitPreview, spool string) (profile frameworkprofile.Profile, needsStart bool, problem *api.Problem) {
+	accept, kind := frameworkprofile.IsFastAPI, "FastAPI"
+	if s.platformFlagFor(platformflags.FirstGitFrameworks, flagSubject(r, acct)) {
+		accept, kind = frameworkprofile.IsServerFramework, "HTTP server"
+	}
+	if out.SourceRoot != "" {
+		profile, err := frameworkprofile.AnalyzeTarballAtRoot(spool, out.SourceRoot)
+		if err != nil || !api.ValidPreviewReproductionRoot(out.SourceRoot) || !accept(profile.Framework) {
+			return profile, false, api.ErrValidation(fmt.Sprintf("the source root is not a supported %s workload", kind))
+		}
+		return profile, !frameworkprofile.ConfidentWorkload(profile, accept), nil
+	}
+	workloads, err := frameworkprofile.DiscoverWorkloadsInTarball(spool, accept)
+	if err != nil {
+		return frameworkprofile.Profile{}, false, api.ErrValidation(fmt.Sprintf("select a single %s workload with --source-root or source_root", kind))
+	}
+	switch len(workloads) {
+	case 0:
+		// A root that is a supported framework with a guessed or missing
+		// start command can still deploy with a reviewed, pinned command.
+		if profile, err := frameworkprofile.AnalyzeTarballAtRoot(spool, ""); err == nil && accept(profile.Framework) {
+			out.SourceRoot = "."
+			return profile, true, nil
+		}
+		return frameworkprofile.Profile{}, false, api.ErrValidation(fmt.Sprintf("the repository does not identify a complete %s workload; pass --source-root or source_root", kind))
+	case 1:
+		if !api.ValidPreviewReproductionRoot(workloads[0].Root) {
+			return frameworkprofile.Profile{}, false, api.ErrValidation(fmt.Sprintf("select a single %s workload with --source-root or source_root", kind))
+		}
+		out.SourceRoot = workloads[0].Root
+		return workloads[0].Profile, false, nil
+	}
+	problem = api.ErrValidation(fmt.Sprintf("the repository has %d %s workloads; re-plan with source_root set to one of workload_candidates", len(workloads), kind))
+	for _, w := range workloads {
+		problem.WorkloadCandidates = append(problem.WorkloadCandidates, api.FirstGitWorkloadCandidate{
+			SourceRoot: w.Root, Framework: w.Profile.Framework, StartCommand: frameworkprofile.DeployedStartCommand(w.Profile),
+		})
+	}
+	return frameworkprofile.Profile{}, false, problem
+}
+
+// firstGitStartCommand settles the start command of a workload whose own is
+// missing or guessed. A parent app keeps the command it was first reviewed
+// with; otherwise the plan request must confirm one. Without it the plan is
+// refused with the guess, so a person or agent can confirm or replace it.
+func (s *server) firstGitStartCommand(ctx context.Context, p *firstGitPreviewPlan, profile frameworkprofile.Profile, needsStart bool) *api.Problem {
+	parent, err := s.store.AppByID(ctx, p.parentID().String())
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return api.ErrCapacity("could not read the first Git app")
+	}
+	existing := ""
+	if err == nil {
+		existing = strings.TrimSpace(parent.StartCommand)
+	}
+	switch {
+	case existing != "" && (p.PinnedStart == "" || p.PinnedStart == existing):
+		p.PinnedStart = existing
+	case existing != "" || err == nil && p.PinnedStart != "":
+		// Production may already run this app: never change its command here.
+		return api.ErrValidation("this app already exists with a different start command; set it in gregale.yaml (hosting.start) instead of start_command")
+	case err == nil && needsStart:
+		return firstGitEntrypointProblem(profile)
+	case !needsStart && p.PinnedStart != "":
+		return api.ErrValidation("the repository already declares its start command; omit start_command")
+	case needsStart && p.PinnedStart == "":
+		return firstGitStartCommandRequired(profile)
+	}
+	if p.PinnedStart != "" {
+		p.Receipt.StartCommand, p.Receipt.StartCommandPinned = p.PinnedStart, true
+	}
+	return nil
+}
+
+func firstGitEntrypointProblem(profile frameworkprofile.Profile) *api.Problem {
+	detail := "the source root did not identify a complete entrypoint"
+	if hint := frameworkprofile.StartCommandHint(profile); hint != "" {
+		detail += "; " + hint
+	}
+	return api.ErrValidation(detail)
+}
+
+func firstGitStartCommandRequired(profile frameworkprofile.Profile) *api.Problem {
+	detail := "the source root has no start command Gregale can trust; re-plan with start_command to confirm suggested_start_command or another command"
+	if hint := frameworkprofile.StartCommandHint(profile); hint != "" {
+		detail += ", or " + hint
+	}
+	problem := api.ErrValidation(detail)
+	problem.StartCommandRequired = true
+	problem.SuggestedStartCommand = frameworkprofile.DeployedStartCommand(profile)
+	return problem
 }
 
 func (s *server) reviewFirstGitPreview(r *http.Request, acct state.Account, input api.FirstGitPreviewPlanRequest) (firstGitPreviewPlan, *api.Problem) {
@@ -89,6 +215,10 @@ func (s *server) reviewFirstGitPreview(r *http.Request, acct state.Account, inpu
 		input.CheckPath != "" && !api.ValidDeploymentResponseCheckPath(input.CheckPath) {
 		return p, api.ErrValidation("provide a repository-relative source root and app-relative GET path")
 	}
+	pinned := strings.TrimSpace(input.StartCommand)
+	if err := (hostingconfig.Config{Start: pinned}).Validate(); err != nil {
+		return p, api.ErrValidation("start_command: " + err.Error())
+	}
 	ctx := r.Context()
 	install, problem := s.resolveRepositoryInstallation(ctx, acct.ID, repo)
 	if problem != nil {
@@ -98,7 +228,7 @@ func (s *server) reviewFirstGitPreview(r *http.Request, acct state.Account, inpu
 	if problem != nil {
 		return p, problem
 	}
-	p = firstGitPreviewPlan{AccountID: acct.ID,
+	p = firstGitPreviewPlan{AccountID: acct.ID, PinnedStart: pinned,
 		Repo: repository.FullName, RepoID: repository.ID, InstallID: install, PR: number}
 	p.Base = repository.DefaultBranch
 	p.Receipt = api.FirstGitPreview{Status: "review_required",
@@ -220,25 +350,14 @@ func (s *server) inspectFirstGitPreviewSource(r *http.Request, acct state.Accoun
 	if stream.Stats.ResolvedCommitSHA != p.Receipt.CommitSHA || stream.Stats.BytesStreamed != size {
 		return api.ErrSourceRefStale("GitHub did not return the selected commit")
 	}
-	return s.describeFirstGitPreviewSource(r, p, spool)
+	return s.describeFirstGitPreviewSource(r, acct, p, spool)
 }
 
-func (s *server) describeFirstGitPreviewSource(r *http.Request, p *firstGitPreviewPlan, spool string) *api.Problem {
+func (s *server) describeFirstGitPreviewSource(r *http.Request, acct state.Account, p *firstGitPreviewPlan, spool string) *api.Problem {
 	out := &p.Receipt
-	var profile frameworkprofile.Profile
-	var err error
-	if out.SourceRoot == "" {
-		out.SourceRoot, profile, err = frameworkprofile.DiscoverFastAPIInTarball(spool)
-	} else {
-		profile, err = frameworkprofile.AnalyzeTarballAtRoot(spool, out.SourceRoot)
-	}
-	if err != nil || !api.ValidPreviewReproductionRoot(out.SourceRoot) || profile.Framework != "fastapi" || profile.StartCommand == "" {
-		return api.ErrValidation("select a single FastAPI workload with --source-root or source_root")
-	}
-	for _, warning := range profile.Warnings {
-		if warning.Code == "entrypoint_guess" {
-			return api.ErrValidation("the source root did not identify a complete FastAPI entrypoint")
-		}
+	profile, needsStart, problem := s.firstGitPreviewWorkload(r, acct, out, spool)
+	if problem != nil {
+		return problem
 	}
 	attempt, err := uuid.NewV7()
 	if err != nil {
@@ -258,6 +377,9 @@ func (s *server) describeFirstGitPreviewSource(r *http.Request, p *firstGitPrevi
 		}
 	}
 	out.Framework, out.StartCommand = profile.Framework, profile.StartCommand
+	if problem := s.firstGitStartCommand(r.Context(), p, profile, needsStart); problem != nil {
+		return problem
+	}
 	if out.CheckPath == "" {
 		out.CheckPath = "/"
 		if !profile.HealthDefaulted && api.ValidDeploymentResponseCheckPath(profile.HealthPath) &&

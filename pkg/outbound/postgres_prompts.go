@@ -90,24 +90,31 @@ var _ PromptResolver = (*PostgresPromptResolver)(nil)
 func (b *PostgresBackend) ActiveAIPromptCanaries(ctx context.Context) ([]AIPromptCanaryJudgement, error) {
 	rows, err := b.pool.Query(ctx, `
 		SELECT canary.prompt_id::text, canary.version, canary.max_error_rate_increase, canary.max_latency_increase_percent,
-		       canary.min_calls,
+		       canary.min_calls, prompt.account_id::text, COALESCE(account.plan, ''),
+		       canary.max_cost_increase_percent, canary.max_flagged_rate_increase,
+		       COALESCE(sum(stats.cost_millicents) FILTER (WHERE stats.version = prompt.live_version), 0)::bigint,
+		       COALESCE(sum(stats.flagged_calls) FILTER (WHERE stats.version = prompt.live_version), 0)::bigint,
 		       COALESCE(sum(stats.calls) FILTER (WHERE stats.version = prompt.live_version), 0)::bigint,
 		       COALESCE(sum(stats.errors) FILTER (WHERE stats.version = prompt.live_version), 0)::bigint,
 		       COALESCE(sum(stats.ttfb_calls) FILTER (WHERE stats.version = prompt.live_version), 0)::bigint,
 		       COALESCE(sum(stats.ttfb_ms_total) FILTER (WHERE stats.version = prompt.live_version), 0)::bigint,
+		       COALESCE(sum(stats.cost_millicents) FILTER (WHERE stats.version = canary.version), 0)::bigint,
+		       COALESCE(sum(stats.flagged_calls) FILTER (WHERE stats.version = canary.version), 0)::bigint,
 		       COALESCE(sum(stats.calls) FILTER (WHERE stats.version = canary.version), 0)::bigint,
 		       COALESCE(sum(stats.errors) FILTER (WHERE stats.version = canary.version), 0)::bigint,
 		       COALESCE(sum(stats.ttfb_calls) FILTER (WHERE stats.version = canary.version), 0)::bigint,
 		       COALESCE(sum(stats.ttfb_ms_total) FILTER (WHERE stats.version = canary.version), 0)::bigint
 		  FROM outbound_ai_prompt_canaries canary
 		  JOIN outbound_ai_prompts prompt ON prompt.id = canary.prompt_id
+		  LEFT JOIN accounts account ON account.id = prompt.account_id
 		  LEFT JOIN outbound_ai_prompt_version_minutes stats
 		    ON stats.prompt_id = canary.prompt_id AND stats.version IN (prompt.live_version, canary.version)
 		   AND stats.minute >= date_trunc('minute', greatest(canary.started_at,
 		                                                      now() - make_interval(mins => canary.window_minutes::int)))
 		 WHERE canary.state = 'active'
 		 GROUP BY canary.prompt_id, canary.version, canary.max_error_rate_increase, canary.max_latency_increase_percent,
-		          canary.min_calls`)
+		          canary.min_calls, prompt.account_id::text, COALESCE(account.plan, ''),
+		       canary.max_cost_increase_percent, canary.max_flagged_rate_increase`)
 	if err != nil {
 		return nil, err
 	}
@@ -115,10 +122,15 @@ func (b *PostgresBackend) ActiveAIPromptCanaries(ctx context.Context) ([]AIPromp
 	var judgements []AIPromptCanaryJudgement
 	for rows.Next() {
 		var j AIPromptCanaryJudgement
-		if err := rows.Scan(&j.PromptID, &j.Version, &j.Rule.MaxErrorRateIncrease, &j.Rule.MaxLatencyIncreasePercent, &j.Rule.MinCalls,
-			&j.Rule.Baseline.Calls, &j.Rule.Baseline.Errors, &j.Rule.Baseline.TTFBCalls, &j.Rule.Baseline.TTFBMSTotal,
-			&j.Rule.Canary.Calls, &j.Rule.Canary.Errors, &j.Rule.Canary.TTFBCalls, &j.Rule.Canary.TTFBMSTotal); err != nil {
+		var accountID, plan string
+		if err := rows.Scan(&j.PromptID, &j.Version, &j.Rule.MaxErrorRateIncrease, &j.Rule.MaxLatencyIncreasePercent, &j.Rule.MinCalls, &accountID, &plan, &j.Rule.MaxCostIncreasePercent, &j.Rule.MaxFlaggedRateIncrease,
+			&j.Rule.Baseline.CostMillicents, &j.Rule.Baseline.FlaggedCalls, &j.Rule.Baseline.Calls, &j.Rule.Baseline.Errors, &j.Rule.Baseline.TTFBCalls, &j.Rule.Baseline.TTFBMSTotal,
+			&j.Rule.Canary.CostMillicents, &j.Rule.Canary.FlaggedCalls, &j.Rule.Canary.Calls, &j.Rule.Canary.Errors, &j.Rule.Canary.TTFBCalls, &j.Rule.Canary.TTFBMSTotal); err != nil {
 			return nil, err
+		}
+		if !b.comparisonEnabled(accountID, api.Plan(plan)) {
+			j.Rule.MaxCostIncreasePercent = nil
+			j.Rule.MaxFlaggedRateIncrease = nil
 		}
 		judgements = append(judgements, j)
 	}
@@ -229,7 +241,7 @@ func (b *PostgresBackend) FinishAIPromptEvaluation(ctx context.Context, job AIPr
 	if err != nil {
 		return AIEvaluationVerdict{}, err
 	}
-	verdict := JudgeAIEvaluation(promptItemsAsRouteItems(items), job.MaxLossRate)
+	verdict, errorCode := b.evaluationDecision(ctx, job.AccountID, promptItemsAsRouteItems(items), job.MaxLossRate, errorCode)
 	if errorCode != "" && !replayErrorCode.MatchString(errorCode) {
 		errorCode = "outbound_ai_evaluation_failed"
 	}
@@ -344,6 +356,7 @@ func startEvaluatedPromptCanary(ctx context.Context, tx pgx.Tx, job AIPromptEval
 		ON CONFLICT (prompt_id) DO UPDATE SET
 		    version = EXCLUDED.version, percent = EXCLUDED.percent, max_error_rate_increase = EXCLUDED.max_error_rate_increase,
 		    max_latency_increase_percent = EXCLUDED.max_latency_increase_percent, min_calls = EXCLUDED.min_calls,
+		    max_cost_increase_percent = NULL, max_flagged_rate_increase = NULL,
 		    window_minutes = EXCLUDED.window_minutes, state = 'active', reason = NULL, started_at = now(), decided_at = NULL`,
 		promptID, request.Version, request.Percent, *request.MaxErrorRateIncrease, request.MaxLatencyIncreasePercent,
 		*request.MinCalls, *request.WindowMinutes)

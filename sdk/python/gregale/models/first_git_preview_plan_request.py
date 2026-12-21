@@ -20,6 +20,9 @@ class FirstGitPreviewPlanRequest:
     """Preview the default branch of a connected repository."""
     source_root: str | Unset = UNSET
     check_path: str | Unset = UNSET
+    start_command: str | Unset = UNSET
+    """Start command to pin after a plan was refused with start_command_required. It becomes the app's start
+    command."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -30,6 +33,8 @@ class FirstGitPreviewPlanRequest:
         source_root = self.source_root
 
         check_path = self.check_path
+
+        start_command = self.start_command
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -42,6 +47,8 @@ class FirstGitPreviewPlanRequest:
             field_dict["source_root"] = source_root
         if check_path is not UNSET:
             field_dict["check_path"] = check_path
+        if start_command is not UNSET:
+            field_dict["start_command"] = start_command
 
         return field_dict
 
@@ -56,11 +63,14 @@ class FirstGitPreviewPlanRequest:
 
         check_path = d.pop("check_path", UNSET)
 
+        start_command = d.pop("start_command", UNSET)
+
         first_git_preview_plan_request = cls(
             pull_request=pull_request,
             repository_url=repository_url,
             source_root=source_root,
             check_path=check_path,
+            start_command=start_command,
         )
 
         first_git_preview_plan_request.additional_properties = d

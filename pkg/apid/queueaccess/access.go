@@ -45,7 +45,9 @@ func Wrap(store Store, audit authz.AuditEmitter, next authmw.AccountHandler) aut
 
 func serve(store Store, audit authz.AuditEmitter, next authmw.AccountHandler, w http.ResponseWriter, r *http.Request, actor state.Account, org state.Org) {
 	_, key, _ := authmw.AccountFromContext(r)
-	if key != nil && (key.AppID != "" || key.OrgID != org.ID) {
+	// Bound to the organization, or the key `gregale login` saves, which
+	// acts as the person on company organizations (#8983).
+	if key != nil && (key.AppID != "" || key.OrgID != org.ID && !authmw.LoginKeyActsAsPerson(r.Context(), store, key, actor.ID)) {
 		api.WriteProblem(w, problem(state.ErrNotFound))
 		return
 	}

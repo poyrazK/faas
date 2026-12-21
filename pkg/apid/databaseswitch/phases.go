@@ -67,10 +67,12 @@ func (w *Worker) restore(ctx context.Context, sw state.DatabaseSwitch) state.Dat
 func (w *Worker) stage(ctx context.Context, sw state.DatabaseSwitch) state.DatabaseSwitch {
 	if sw.CutoverID == "" {
 		c, err := w.Cutovers.Prepare(ctx, managedpostgres.PrepareCutoverRequest{ID: sw.ID, AccountID: sw.AccountID, AppID: sw.AppID,
-			Scope: sw.Scope, SourceDatabaseID: sw.SourceDatabaseID, TargetDatabaseID: sw.TargetDatabaseID})
+			Scope: sw.Scope, SourceDatabaseID: sw.SourceDatabaseID, TargetDatabaseID: sw.TargetDatabaseID, ExpectedSourceHash: sw.ReviewedSourceHash})
 		switch {
+		case errors.Is(err, managedpostgres.ErrRestoreSwitchPlanChanged):
+			return w.beginAbort(sw, "restore_switch_plan_changed", "The reviewed source or bindings changed. Preview the restore switch again.")
 		case err == nil:
-			if sw.MigrationOperationID != "" && c.ID != sw.ID {
+			if (sw.MigrationOperationID != "" || sw.ReviewedSourceHash != "") && c.ID != sw.ID {
 				return w.beginAbort(sw, codeStagingFailed, "Another cutover already owns the app environment.")
 			}
 			sw.CutoverID = c.ID
@@ -154,6 +156,9 @@ func (w *Worker) fence(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 		return w.advanceTo(sw, state.DatabaseSwitchVerifying)
 	}
 	f, err := w.Cutovers.Fence(ctx, sw.AccountID, sw.CutoverID)
+	if errors.Is(err, managedpostgres.ErrRestoreSwitchPlanChanged) {
+		return w.beginAbort(sw, "restore_switch_plan_changed", "The reviewed release, source or bindings changed. Preview the restore switch again.")
+	}
 	if errors.Is(err, managedpostgres.ErrConflict) {
 		sw = w.retry(sw, "fence_conflict")
 		if sw.AttemptCount >= 3 && sw.Phase == state.DatabaseSwitchFencing {

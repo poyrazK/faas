@@ -269,7 +269,7 @@ func mcpCLICommand() cliCommand {
 		}, Flags: []cliFlag{
 			{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
 			{Name: "days", Short: "UTC days to read, 1-90 (default 7)", Value: "N"},
-		}, Examples: []string{"gregale mcp server uptime --app my-mcp", "gregale mcp server uptime --app my-mcp --days 30 --json"}},
+		}, Examples: []string{"gregale mcp server uptime get --app my-mcp", "gregale mcp server uptime get --app my-mcp --days 30 --json"}},
 		{Name: "email", Short: "Turn Gregale's email to a sold server's consumers on or off", Notes: []string{
 			"When on, consumers get one email when a production deploy breaks or removes tools, at most one a day each.",
 			"Only addresses the consumer's OAuth issuer verified are mailed; every email has an unsubscribe link. Webhooks still fire.",
@@ -306,7 +306,7 @@ func mcpCLICommand() cliCommand {
 				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
 			}},
 		}},
-		{Name: "credentials", Short: "Ask each consumer for their own upstream API key, sealed and sent per call", Notes: []string{
+		{Name: "credentials", Short: "Ask each consumer for their own upstream API key, sealed per call", Notes: []string{
 			"A declared credential reaches the app as the Gregale-Credential-<name> request header (or a fetch ticket with --delivery fetch). Neither you nor the gateway can read a value.",
 			"A call missing a required credential is refused before the app wakes, unbilled, with a link where the consumer sets it.",
 			"Consumers run set, unset and status with their consumer key in GREGALE_CONSUMER_KEY; set reads the value from stdin or a prompt.",
@@ -341,7 +341,7 @@ func mcpCLICommand() cliCommand {
 				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
 			}},
 		}},
-		{Name: "team", Short: "Share one subscription with your team (consumer key in GREGALE_CONSUMER_KEY)", Notes: []string{
+		{Name: "team", Short: "Share one subscription with your team", Notes: []string{
 			"Members share the plan's usage; the plan sets how many seats a team has. Owner and admins invite, remove and cap members; a member may leave.",
 			"Removing a member revokes their keys at once. list prints a one-hour link to the hosted team page for owner and admins.",
 		}, Subcommands: []cliSub{

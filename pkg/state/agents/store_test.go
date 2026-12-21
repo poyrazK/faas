@@ -57,8 +57,15 @@ func open(t *testing.T) *pgxpool.Pool {
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
-		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL);
-		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL);
+		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, app_id uuid, resume_count integer NOT NULL DEFAULT 0, platform_tenant_id uuid, status text NOT NULL,
+			workflow_name text NOT NULL DEFAULT '', definition_snapshot jsonb NOT NULL DEFAULT '{}', finished_at timestamptz,
+			scheduled_for timestamptz NOT NULL DEFAULT now());
+		ALTER TABLE workflow_runs ADD COLUMN operation_id uuid, ADD COLUMN cancelled_at timestamptz, ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now(), ADD COLUMN last_error text;
+		CREATE TABLE workflow_steps (run_id uuid NOT NULL, step_name text NOT NULL, status text NOT NULL, input jsonb, output jsonb, error text,
+			started_at timestamptz, finished_at timestamptz, next_retry_at timestamptz);
+		CREATE TABLE workflow_event_receipts (run_id uuid, outbox_id bigint NOT NULL);
+		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL,
+			payload jsonb NOT NULL DEFAULT '{}', received_at timestamptz NOT NULL DEFAULT now());
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY, account_id uuid, app_id uuid, enabled boolean DEFAULT true);
 		CREATE TABLE scenario_test_action_policies (app_id uuid);
 		CREATE TABLE events (actor text, kind text, subject uuid, data jsonb);
@@ -175,10 +182,27 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261216064421100_agent_runaway_guardrails.sql",
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
 		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
+		// ADR-20261213134629 §7: whether a session VM has IPv6 egress.
+		"20261219140324100_sandbox_network_ipv6.sql",
+		"20261219195938010_sandbox_job_cache_entries.sql",
+		"20261219195938020_sandbox_job_definitions.sql",
+		"20261219195938030_sandbox_job_waiters.sql",
+		"20261219195938040_sandbox_workflow_stages.sql",
+		"20261219195938050_sandbox_pipeline_plans.sql",
+		"20261219195938060_sandbox_pipeline_attempts.sql",
+		"20261219195938070_sandbox_pipeline_reuse.sql",
+		"20261219195938080_sandbox_pipeline_dispatch.sql",
+		"20261219195938110_sandbox_pipeline_capacity.sql",
+		"20261219195938120_sandbox_pipeline_daily_usage.sql",
+		"20261219195938130_sandbox_cache_policies.sql",
+		"20261219195938140_sandbox_job_definition_drafts.sql",
+		"20261219195938150_sandbox_job_definition_protection.sql",
+		"20261219195938160_sandbox_job_definition_publications.sql",
+		"20261220145917100_sandbox_static_egress.sql",
 		// ADR-20261027090016 amendment 4: a run's gateway tool calls.
-		"20261217104427100_agent_run_sandbox_task_calls.sql",
+		"20261221110913100_agent_run_sandbox_task_calls.sql",
 		// Amendment 4, rollout step 5: the sessions a run opens.
-		"20261217104427200_agent_run_sandbox_sessions.sql"} {
+		"20261221110913200_agent_run_sandbox_sessions.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

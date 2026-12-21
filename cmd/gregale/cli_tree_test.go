@@ -66,7 +66,7 @@ var cliTreeReadNouns = []string{
 	"capabilities", "captures", "catalog", "channels", "codeowners", "completeness", "connections",
 	"controls", "costs", "coverage", "credits", "customers", "daily", "declarations", "deliveries",
 	"dependencies", "deployments", "diagnostics", "events", "evidence", "feedback", "forecast",
-	"guardrails", "impact", "inbox", "incidents", "insights", "issues", "keys", "links", "me", "metrics", "network",
+	"guardrails", "impact", "inbox", "incidents", "insights", "issues", "keys", "limits", "links", "me", "metrics", "network",
 	"occurrences", "outcomes", "overview", "parts", "pending", "policies", "prices", "priority",
 	"profiles", "progress", "provenance", "readiness", "receipt", "records", "releases", "report",
 	"results", "retention", "routes", "runs", "running", "sbom", "stats", "uptime", "steps", "storage",
@@ -232,6 +232,9 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"sandbox job rerun job --detach", "sandbox-jobs rerun job --detach"},
 		{"sandbox session checkout session owner/repo", "sandbox-sessions checkout session owner/repo"},
 		{"mcp server deploy", "mcp deploy"},
+		{"mcp server uptime get --app api", "mcp uptime --app api"},
+		{"mcp server uptime --app api", "mcp uptime --app api"},
+		{"mcp connection limits --self --json", "mcp connections limits --self --json"},
 		{"mcp client call tool", "mcp call tool"},
 		{"mcp serve", "mcp serve"},
 		{"open dashboard", "dashboard"},
@@ -400,6 +403,7 @@ func TestCliTreeSpelling(t *testing.T) {
 		{"preview show 12", "preview get 12"},
 		{"mcp serve --transport stdio", ""},
 		{"mcp doctor", "mcp server doctor"},
+		{"mcp uptime", "mcp server uptime get"},
 		{"mcp server readiness", "mcp readiness"}, // readiness sits directly under mcp (round 8)
 		{"dashboard list", ""},
 		{"run --image alpine", ""}, // a shortcut keeps its name

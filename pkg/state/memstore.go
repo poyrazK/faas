@@ -526,7 +526,8 @@ type MemStore struct {
 	scheduledReleases map[string]ScheduledRelease
 	// databaseSwitches mirrors release_database_switches
 	// (ADR-20261023181931).
-	databaseSwitches map[string]DatabaseSwitch
+	databaseSwitches            map[string]DatabaseSwitch
+	databaseSwitchVerifications map[string]DatabaseSwitchVerificationReceipts
 	// Snapshot restore leases are separate from mu: wake placement reads and
 	// writes them on every snapshot restore (ADR 20261103195512).
 	snapshotRestoreLeaseMu sync.Mutex
@@ -677,6 +678,7 @@ type MemStore struct {
 	scenarioTestChaosMatches  map[string]map[string]int64
 
 	firstGitPreviewRepositories map[firstGitPreviewRepositoryKey]FirstGitPreviewRepository
+	firstGitPreviewReviews      map[string][]FirstGitReviewRecord
 
 	previewSets               map[string]PRPreviewSet
 	privateNetworkAttachments map[string]AppPrivateNetworkAttachment
@@ -704,42 +706,50 @@ type MemStore struct {
 	consumerKeys map[string]ConsumerKey
 	// apiConsumers is keyed by APIConsumer.ID. A separate map keeps the
 	// stable customer identity independent from rotatable credentials.
-	apiConsumers                         map[string]APIConsumer
-	apiConsumerStripeLinks               map[string]map[stripeConsumerScope]string
-	apiConsumerTrials                    map[string]APIConsumerTrial                             // ADR-1314
-	apiConsumerSignupSettings            map[string]APIConsumerSignupSettings                    // ADR-20261021143000, by app ID
-	apiConsumerIdentities                map[string]APIConsumerIdentity                          // ADR-20261124094745, by identity ID
-	apiConsumerEmail                     map[string]bool                                         // ADR-20261209184217, by app ID
-	apiConsumerEmailOptOuts              map[apiConsumerEmailOptOutKey]time.Time                 // ADR-20261209184217
-	apiConsumerEmailSince                map[string]time.Time                                    // ADR-20261209184217, by app ID
-	apiConsumerEmailNotices              map[string]APIConsumerEmailNotice                       // ADR-20261209184217, by notice ID
-	apiConsumerEmailQueued               map[string]bool                                         // ADR-20261209184217, contract checks by deployment ID
-	apiConsumerEmailClaims               map[string]time.Time                                    // ADR-20261209184217, claim deadline by notice ID
-	apiConsumerMembers                   map[string]memAPIConsumerMember                         // ADR-20261209184216, by member ID
-	apiConsumerPlanMaxMembers            map[string]int                                          // ADR-20261209184216, by plan ID; absent = 1
-	consumerKeyMembers                   map[string]string                                       // ADR-20261209184216, member ID by key ID
-	apiConsumerMemberUsage               map[apiConsumerMemberUsageKey]APIConsumerMemberUsageDay // ADR-20261209184216
-	consumerCredentialFields             map[string]map[string]ConsumerCredentialField           // ADR-20261206150000, by app ID then name
-	consumerCredentials                  map[string]map[string]ConsumerCredential                // ADR-20261206150000, by consumer ID then name
-	apiStatusHours                       map[apiStatusKey]APIStatusHour                          // ADR-20261209184217
-	apiConsumerSignups                   map[string]APIConsumerSignup                            // ADR-20261021143000
-	apiConsumerMeterUsage                map[string]APIConsumerMeterUsageBucket                  // ADR-1318
-	platformTenantMeterUsage             map[string]PlatformTenantMeterUsageBucket               // ADR-1319
-	platformTenantTrials                 map[string]PlatformTenantTrial                          // ADR-1322, by tenant
-	platformTenantBillingPolicies        map[string]PlatformTenantBillingPolicy                  // ADR-1324, by account
-	platformTenantOverdueHolds           map[string]PlatformTenantOverdueHold                    // ADR-1324, by tenant
-	apiConsumerBillingPolicies           map[string]APIConsumerBillingPolicy                     // ADR-1315, by app
-	apiConsumerOverdueHolds              map[string]APIConsumerOverdueHold                       // ADR-1315, by consumer
-	platformTenants                      map[string]PlatformTenant
-	flagEvents                           *memFlagEvents                      // ADR 20261115163113, lazily made
-	savedInsights                        map[string]*memSavedInsightRow      // ADR-20261122190000, by ID, lazily made
-	flagNotificationSettings             map[string]FlagNotificationSettings // ADR-20261125085913, by environment ID, lazily made
-	flagNotifications                    []FlagNotification                  // ADR-20261125085913
-	flagNotificationKeys                 map[string]flagNotificationKey      // ADR-20261125085913
-	routeSplits                          map[string]RouteSplit               // ADR-20261121170000 amendment 2, by ID, lazily made
-	mcpListings                          map[string]MCPListing               // ADR-20261126175800, by app ID, lazily made
-	mcpContractChecks                    map[string]MCPContractCheck         // ADR-20261127191645, by deployment ID, lazily made
-	mcpContractOverrides                 map[string]MCPContractOverride      // ADR-20261127191645, by ID, lazily made
+	apiConsumers                  map[string]APIConsumer
+	apiConsumerStripeLinks        map[string]map[stripeConsumerScope]string
+	apiConsumerTrials             map[string]APIConsumerTrial                             // ADR-1314
+	apiConsumerSignupSettings     map[string]APIConsumerSignupSettings                    // ADR-20261021143000, by app ID
+	apiConsumerIdentities         map[string]APIConsumerIdentity                          // ADR-20261124094745, by identity ID
+	apiConsumerEmail              map[string]bool                                         // ADR-20261209184217, by app ID
+	apiConsumerEmailOptOuts       map[apiConsumerEmailOptOutKey]time.Time                 // ADR-20261209184217
+	apiConsumerEmailSince         map[string]time.Time                                    // ADR-20261209184217, by app ID
+	apiConsumerEmailNotices       map[string]APIConsumerEmailNotice                       // ADR-20261209184217, by notice ID
+	apiConsumerEmailQueued        map[string]bool                                         // ADR-20261209184217, contract checks by deployment ID
+	apiConsumerEmailClaims        map[string]time.Time                                    // ADR-20261209184217, claim deadline by notice ID
+	apiConsumerMembers            map[string]memAPIConsumerMember                         // ADR-20261209184216, by member ID
+	apiConsumerPlanMaxMembers     map[string]int                                          // ADR-20261209184216, by plan ID; absent = 1
+	consumerKeyMembers            map[string]string                                       // ADR-20261209184216, member ID by key ID
+	apiConsumerMemberUsage        map[apiConsumerMemberUsageKey]APIConsumerMemberUsageDay // ADR-20261209184216
+	consumerCredentialFields      map[string]map[string]ConsumerCredentialField           // ADR-20261206150000, by app ID then name
+	consumerCredentials           map[string]map[string]ConsumerCredential                // ADR-20261206150000, by consumer ID then name
+	apiStatusHours                map[apiStatusKey]APIStatusHour                          // ADR-20261209184217
+	apiConsumerSignups            map[string]APIConsumerSignup                            // ADR-20261021143000
+	apiConsumerMeterUsage         map[string]APIConsumerMeterUsageBucket                  // ADR-1318
+	platformTenantMeterUsage      map[string]PlatformTenantMeterUsageBucket               // ADR-1319
+	platformTenantTrials          map[string]PlatformTenantTrial                          // ADR-1322, by tenant
+	platformTenantBillingPolicies map[string]PlatformTenantBillingPolicy                  // ADR-1324, by account
+	platformTenantOverdueHolds    map[string]PlatformTenantOverdueHold                    // ADR-1324, by tenant
+	apiConsumerBillingPolicies    map[string]APIConsumerBillingPolicy                     // ADR-1315, by app
+	apiConsumerOverdueHolds       map[string]APIConsumerOverdueHold                       // ADR-1315, by consumer
+	platformTenants               map[string]PlatformTenant
+	flagEvents                    *memFlagEvents                      // ADR 20261115163113, lazily made
+	savedInsights                 map[string]*memSavedInsightRow      // ADR-20261122190000, by ID, lazily made
+	flagNotificationSettings      map[string]FlagNotificationSettings // ADR-20261125085913, by environment ID, lazily made
+	flagNotifications             []FlagNotification                  // ADR-20261125085913
+	flagNotificationKeys          map[string]flagNotificationKey      // ADR-20261125085913
+	routeSplits                   map[string]RouteSplit               // ADR-20261121170000 amendment 2, by ID, lazily made
+	mcpListings                   map[string]MCPListing               // ADR-20261126175800, by app ID, lazily made
+	mcpContractChecks             map[string]MCPContractCheck         // ADR-20261127191645, by deployment ID, lazily made
+	mcpContractOverrides          map[string]MCPContractOverride      // ADR-20261127191645, by ID, lazily made
+
+	savedFunnelAlerts    map[string][]savedFunnelAlertRecord          // by saved insight ID
+	savedRetentionAlerts map[string]map[string]savedRetentionAlertRow // by saved insight and alert ID
+	analyticsDashboards  map[string]AnalyticsDashboard
+
+	funnelReleaseReviews                 map[string]map[string]memFunnelReleaseReview // by environment and review ID
+	funnelReleaseMonitors                map[string]*memFunnelReleaseMonitor
+	funnelReleaseMonitorChecks           map[string]map[string]memFunnelReleaseMonitorCheck
 	platformTenantReconciliationReceipts map[string]api.PlatformTenantReconciliationReceiptResponse
 	platformTenantOffboardingReceipts    map[string]api.PlatformTenantOffboardingReceiptResponse
 	platformTenantAccessTokens           map[string]PlatformTenantAccessToken
@@ -757,6 +767,10 @@ type MemStore struct {
 	provisionedStaticEgressIPs      map[string]map[string]netip.Addr // accountID → customerIP → Addr
 	// staticEgressAddresses is the operator inventory (ADR-20261128090000).
 	staticEgressAddresses map[netip.Addr]StaticEgressAddress
+	// sandboxDedicatedAssignments and sandboxDedicatedPeriods mirror the
+	// ADR-20261220090000 §6 assignment log and closed months.
+	sandboxDedicatedAssignments []SandboxDedicatedEgressAssignment
+	sandboxDedicatedPeriods     map[sandboxDedicatedPeriodKey]SandboxDedicatedEgressBillingPeriod
 	// githubBindings is keyed by appID. Holds the (install_id,
 	// repo_full_name, production_branch) tuple the /oauth/callback
 	// handler writes after verifying the install against api.github.com
@@ -1506,6 +1520,9 @@ type MemStore struct {
 	// tenant plans (ADR-1307).
 	platformTenantPlans           map[string]PlatformTenantPlan
 	platformTenantPlanAssignments []PlatformTenantPlanAssignment
+	// platformTenantPlanChanges logs tenants' own plan changes
+	// (ADR-20261219084814).
+	platformTenantPlanChanges []PlatformTenantPlanChange
 	// apiConsumerUsageStatements is keyed by statement ID. statement keys
 	// enforce one immutable snapshot per (app, consumer, period).
 	apiConsumerUsageStatements map[string]APIConsumerUsageStatement
@@ -3856,12 +3873,16 @@ func (m *MemStore) CreateAPIKeyWithExpiryAndProvenance(_ context.Context, accoun
 }
 
 // CountAPIKeys mirrors PgStore. The "non-revoked" filter matches
-// the partial index api_keys_active_grace_idx on the pg side.
+// the partial index api_keys_active_grace_idx on the pg side. Keys
+// bound to an organization that owns its resources are left out.
 func (m *MemStore) CountAPIKeys(_ context.Context, accountID string) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	n := 0
 	for _, k := range m.keys {
+		if org, ok := m.orgs[k.OrgID]; ok && !org.Personal && org.ResourceOwnershipEnabled {
+			continue
+		}
 		if k.AccountID == accountID && (k.Status == string(APIKeyStatusActive) || k.Status == string(APIKeyStatusGrace)) {
 			n++
 		}
@@ -4513,6 +4534,9 @@ func (m *MemStore) deleteProjectLocked(projectID string) error {
 			m.deleteEnvironmentWorkloadSpecsLocked(environmentID)
 			m.deleteRuntimeScalingEnvironmentLocked(environmentID)
 			delete(m.featureFlagVersions, environmentID)
+			delete(m.funnelReleaseReviews, environmentID)
+			delete(m.funnelReleaseMonitors, environmentID)
+			delete(m.funnelReleaseMonitorChecks, environmentID)
 			m.deleteEnvironmentSecretRefsLocked("", environmentID)
 			m.deleteEnvironmentWorkloadIntentsLocked("", environmentID)
 			m.deleteEnvironmentBudgetConfigsLocked(environmentID)
@@ -4822,6 +4846,9 @@ func (m *MemStore) DeleteProjectEnvironmentWithCleanup(
 	}
 	m.deleteRuntimeScalingEnvironmentLocked(environmentID)
 	delete(m.featureFlagVersions, environmentID)
+	delete(m.funnelReleaseReviews, environmentID)
+	delete(m.funnelReleaseMonitors, environmentID)
+	delete(m.funnelReleaseMonitorChecks, environmentID)
 	m.deleteEnvironmentWorkloadSpecsLocked(environmentID)
 	m.deleteEnvironmentSecretRefsLocked("", environmentID)
 	m.deleteEnvironmentWorkloadIntentsLocked("", environmentID)
@@ -5654,6 +5681,19 @@ func (m *MemStore) ensureAppOrgLocked(app *App) {
 	}
 }
 
+// refuseAppInDeletedOrgLocked mirrors the app_quota_owner_open_org
+// trigger: a live app is not created in, moved into or restored into an
+// organization being deleted.
+func (m *MemStore) refuseAppInDeletedOrgLocked(app App) error {
+	if app.OrgID == "" || app.Status == AppDeleted {
+		return nil
+	}
+	if org, ok := m.orgs[app.OrgID]; ok && (org.DeletedPending || org.Status == OrgStatusDeletedPending) {
+		return ErrOrgAppAdmissionUnavailable
+	}
+	return nil
+}
+
 func (m *MemStore) CreateApp(ctx context.Context, app App) (App, error) {
 	app = app.WithAPISandboxEgress()
 	m.mu.Lock()
@@ -5733,6 +5773,9 @@ func (m *MemStore) CreateApp(ctx context.Context, app App) (App, error) {
 		return App{}, err
 	}
 	m.ensureAppOrgLocked(&app)
+	if err := m.refuseAppInDeletedOrgLocked(app); err != nil {
+		return App{}, err
+	}
 	if err := m.checkProjectWorkloadOwnerLocked(app); err != nil {
 		return App{}, err
 	}
@@ -5775,6 +5818,9 @@ func (m *MemStore) CreatePRPreviewAppsIfUnderQuota(ctx context.Context, apps []A
 	defer m.mu.Unlock()
 	for i := range apps {
 		m.ensureAppOrgLocked(&apps[i])
+		if err := m.refuseAppInDeletedOrgLocked(apps[i]); err != nil {
+			return nil, err
+		}
 	}
 	stagedApps := maps.Clone(m.apps)
 	created := make([]App, 0, len(apps))
@@ -6007,6 +6053,9 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 		return App{}, err
 	}
 	m.ensureAppOrgLocked(&app)
+	if err := m.refuseAppInDeletedOrgLocked(app); err != nil {
+		return App{}, err
+	}
 	return app, nil
 }
 
@@ -8308,6 +8357,9 @@ func (m *MemStore) restoreAppLocked(ctx context.Context, id string, limits api.L
 	if _, claimed := m.appDeletionClaims[id]; claimed || a.Status != AppDeleted || a.DeleteGraceUntil == nil || !a.DeleteGraceUntil.After(time.Now()) ||
 		previewTornDown(a) {
 		return App{}, ErrConflict
+	}
+	if err := m.refuseAppInDeletedOrgLocked(App{OrgID: a.OrgID, Status: AppActive}); err != nil {
+		return App{}, err
 	}
 	if err := m.checkAppQuotaLocked(a, limits); err != nil {
 		return App{}, err
@@ -29129,6 +29181,15 @@ func (m *MemStore) SoftDeleteOrg(ctx context.Context, id string) error {
 	for _, binding := range m.queueBindings {
 		if binding.OrgID == id && binding.RetiredAt == nil {
 			return ErrConflict
+		}
+	}
+	// Mirrors the org_apps_guard trigger: only the transition to deleted
+	// refuses live apps, as apid's check leaves sandbox templates out.
+	if !o.DeletedPending && o.Status != OrgStatusDeletedPending {
+		for _, app := range m.apps {
+			if app.OrgID == id && app.Status != AppDeleted && !app.SandboxTemplate {
+				return ErrConflict
+			}
 		}
 	}
 	now := time.Now().UTC()

@@ -89,6 +89,7 @@
         "/v1/desktop-profiles",
         "/v1/orgs/{}/browser-profiles",
         "/v1/sandbox-browser-challenge-channels",
+        "/v1/sandbox-egress-addresses",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",
         "/v1/sandbox-job-secrets",
@@ -1466,7 +1467,8 @@
       "acceptance_test": "pkg/apid/databaseswitch/worker_test.go::TestDatabaseSwitchRestoresFencesDrainsSwitchesAndResumes",
       "parent": "postgres-restore",
       "routes": [
-        "/v1/apps/{}/database-switches"
+        "/v1/apps/{}/database-switches",
+        "/v1/apps/{}/database-switches/restore-preview"
       ],
       "cli": [
         "rollback switch",
@@ -2757,6 +2759,9 @@
         "/v1/projects/{}/environments/{}/experiment-layers",
         "/v1/projects/{}/environments/{}/cohorts",
         "/v1/projects/{}/environments/{}/insights",
+        "/v1/orgs/{}/projects/{}/environments/{}/flags",
+        "/v1/orgs/{}/projects/{}/environments/{}/cohorts",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights",
         "/v1/runtime/flags"
       ],
       "cli": [
@@ -3521,6 +3526,7 @@
         "/dashboard/apps/{}/postgres/rehearsals",
         "/dashboard/postgres",
         "/v1/account/managed-postgres-usage",
+        "/v1/apps/{}/postgres/app-recovery-rehearsals/{}",
         "/v1/apps/{}/postgres/rehearsals",
         "/v1/orgs/{}/postgres/databases/{}/schema",
         "/v1/postgres/capabilities",
@@ -4883,6 +4889,7 @@
         "postgres restore-drill-run",
         "postgres restore-drill-schedule set",
         "postgres restore-drill-schedule status",
+        "postgres restore-drill-schedule run-now",
         "postgres restore-drill-schedule disable",
         "postgres restore-drill-status"
       ]
@@ -4920,10 +4927,13 @@
         "/v1/previews/request",
         "/v1/previews/request-evidence",
         "/v1/previews/request-comparison",
-        "/v1/previews/request-comparison/staged"
+        "/v1/previews/request-comparison/staged",
+        "/v1/unfinished"
       ],
       "cli": [
-        "preview"
+        "preview",
+        "resume",
+        "promote"
       ]
     },
     {
@@ -5020,7 +5030,11 @@
         "/v1/projects/{}/environments/{}/insights/events",
         "/v1/projects/{}/environments/{}/insights/funnel",
         "/v1/projects/{}/environments/{}/insights/requests",
-        "/v1/projects/{}/environments/{}/insights/retention"
+        "/v1/projects/{}/environments/{}/insights/retention",
+        "/v1/projects/{}/environments/{}/insights/saved-cohorts",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights/events",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights/saved-cohorts",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights/retention/compare"
       ]
     },
     {
@@ -6120,7 +6134,9 @@
       "routes": [
         "/v1/projects/{}/environments/{}/insights/saved",
         "/v1/projects/{}/environments/{}/insights/saved/{}",
-        "/v1/projects/{}/environments/{}/insights/saved/{}/run"
+        "/v1/projects/{}/environments/{}/insights/saved/{}/run",
+        "/v1/projects/{}/environments/{}/insights/saved/{}/retention-alert-history/{}",
+        "/v1/orgs/{}/projects/{}/environments/{}/insights/saved/{}/retention-alert-history/{}"
       ]
     },
     {

@@ -6,10 +6,13 @@ from uuid import UUID
 import httpx
 
 from ...client import AuthenticatedClient, Client
+from ...models.batch_bucket_object_sync_head_tag_scope import (
+    BatchBucketObjectSyncHeadTagScope,
+)
 from ...models.object_sync_head_batch import ObjectSyncHeadBatch
 from ...models.object_sync_head_batch_request import ObjectSyncHeadBatchRequest
 from ...models.problem import Problem
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
@@ -17,8 +20,19 @@ def _get_kwargs(
     bucket: UUID,
     *,
     body: ObjectSyncHeadBatchRequest,
+    tag_scope: BatchBucketObjectSyncHeadTagScope | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+
+    params: dict[str, Any] = {}
+
+    json_tag_scope: str | Unset = UNSET
+    if not isinstance(tag_scope, Unset):
+        json_tag_scope = tag_scope
+
+    params["tag_scope"] = json_tag_scope
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -26,6 +40,7 @@ def _get_kwargs(
             slug=quote(str(slug), safe=""),
             bucket=quote(str(bucket), safe=""),
         ),
+        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -64,15 +79,18 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: ObjectSyncHeadBatchRequest,
+    tag_scope: BatchBucketObjectSyncHeadTagScope | Unset = UNSET,
 ) -> Response[ObjectSyncHeadBatch | Problem]:
     """Read object metadata for restore preflight
 
      Reads the current object or exact immutable version for each selector in order. Requires the bucket
-    read grant. Each provider HEAD is metered. Branch overlay buckets use the signed gateway HEAD path.
+    read grant. Each provider HEAD and optional tag lookup is metered. Branch overlay buckets use the
+    signed gateway HEAD path.
 
     Args:
         slug (str):
         bucket (UUID):
+        tag_scope (BatchBucketObjectSyncHeadTagScope | Unset):
         body (ObjectSyncHeadBatchRequest): Object selectors to inspect during restore preflight.
 
     Raises:
@@ -87,6 +105,7 @@ def sync_detailed(
         slug=slug,
         bucket=bucket,
         body=body,
+        tag_scope=tag_scope,
     )
 
     response = client.get_httpx_client().request(
@@ -102,15 +121,18 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: ObjectSyncHeadBatchRequest,
+    tag_scope: BatchBucketObjectSyncHeadTagScope | Unset = UNSET,
 ) -> ObjectSyncHeadBatch | Problem | None:
     """Read object metadata for restore preflight
 
      Reads the current object or exact immutable version for each selector in order. Requires the bucket
-    read grant. Each provider HEAD is metered. Branch overlay buckets use the signed gateway HEAD path.
+    read grant. Each provider HEAD and optional tag lookup is metered. Branch overlay buckets use the
+    signed gateway HEAD path.
 
     Args:
         slug (str):
         bucket (UUID):
+        tag_scope (BatchBucketObjectSyncHeadTagScope | Unset):
         body (ObjectSyncHeadBatchRequest): Object selectors to inspect during restore preflight.
 
     Raises:
@@ -126,6 +148,7 @@ def sync(
         bucket=bucket,
         client=client,
         body=body,
+        tag_scope=tag_scope,
     ).parsed
 
 
@@ -135,15 +158,18 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: ObjectSyncHeadBatchRequest,
+    tag_scope: BatchBucketObjectSyncHeadTagScope | Unset = UNSET,
 ) -> Response[ObjectSyncHeadBatch | Problem]:
     """Read object metadata for restore preflight
 
      Reads the current object or exact immutable version for each selector in order. Requires the bucket
-    read grant. Each provider HEAD is metered. Branch overlay buckets use the signed gateway HEAD path.
+    read grant. Each provider HEAD and optional tag lookup is metered. Branch overlay buckets use the
+    signed gateway HEAD path.
 
     Args:
         slug (str):
         bucket (UUID):
+        tag_scope (BatchBucketObjectSyncHeadTagScope | Unset):
         body (ObjectSyncHeadBatchRequest): Object selectors to inspect during restore preflight.
 
     Raises:
@@ -158,6 +184,7 @@ async def asyncio_detailed(
         slug=slug,
         bucket=bucket,
         body=body,
+        tag_scope=tag_scope,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -171,15 +198,18 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: ObjectSyncHeadBatchRequest,
+    tag_scope: BatchBucketObjectSyncHeadTagScope | Unset = UNSET,
 ) -> ObjectSyncHeadBatch | Problem | None:
     """Read object metadata for restore preflight
 
      Reads the current object or exact immutable version for each selector in order. Requires the bucket
-    read grant. Each provider HEAD is metered. Branch overlay buckets use the signed gateway HEAD path.
+    read grant. Each provider HEAD and optional tag lookup is metered. Branch overlay buckets use the
+    signed gateway HEAD path.
 
     Args:
         slug (str):
         bucket (UUID):
+        tag_scope (BatchBucketObjectSyncHeadTagScope | Unset):
         body (ObjectSyncHeadBatchRequest): Object selectors to inspect during restore preflight.
 
     Raises:
@@ -196,5 +226,6 @@ async def asyncio(
             bucket=bucket,
             client=client,
             body=body,
+            tag_scope=tag_scope,
         )
     ).parsed

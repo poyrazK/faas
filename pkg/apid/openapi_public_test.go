@@ -15,7 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var allVisible = Visibility{Monetization: true, RealtimePreview: true}
+var allVisible = Visibility{Monetization: true, RealtimePreview: true, AIComparisons: true, TaskOutcomes: true, TaskRollouts: true}
 
 type specShape struct {
 	Paths      map[string]any            `yaml:"paths" json:"paths"`
@@ -31,6 +31,33 @@ func decodeSpec(t *testing.T, raw []byte) specShape {
 	return spec
 }
 
+func TestHostedAgentConsoleContractStaysPrivate(t *testing.T) {
+	full := decodeSpec(t, OpenAPIYAML())
+	public := decodeSpec(t, PublicOpenAPIYAML())
+	for _, path := range []string{"/v1/agent-runs", "/v1/agent-runs/{id}", "/v1/agent-runs/{id}/outputs",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions",
+		"/v1/apps/{slug}/session-agents",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/messages",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/events",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/model-stream",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/cancel",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/retry",
+		"/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/patch",
+		"/v1/agent-runs/{id}/approvals", "/v1/agent-runs/{id}/approvals/{approval_id}"} {
+		if _, ok := full.Paths[path]; !ok {
+			t.Errorf("missing console contract for %s", path)
+		}
+		if _, ok := public.Paths[path]; ok {
+			t.Errorf("private path advertised: %s", path)
+		}
+	}
+	if _, ok := public.Components["schemas"]["HostedAgentRun"]; ok {
+		t.Error("private run schema still advertised")
+	}
+}
+
 // The anonymous spec must not advertise the durable entity preview, while the
 // embedded source keeps it for SDK generation and contract tooling. API
 // monetization, realtime and catalog previews are included in this fixture
@@ -38,6 +65,14 @@ func decodeSpec(t *testing.T, raw []byte) specShape {
 func TestPublicOpenAPIHidesDurableEntityPaths(t *testing.T) {
 	full := decodeSpec(t, OpenAPIYAML())
 	public := decodeSpec(t, FilterSpec(OpenAPIYAML(), func(string) bool { return false }, allVisible))
+	if _, ok := full.Paths["/v1/apps/{slug}/ai-development/tokens"]; !ok {
+		t.Fatal("missing development token contract")
+	}
+	for name := range public.Components["schemas"] {
+		if strings.HasPrefix(name, "AIDevelopment") {
+			t.Fatalf("exposed development schema %s", name)
+		}
+	}
 	hidden := 0
 	for path := range full.Paths {
 		if hiddenPublicPath(path) {
@@ -493,5 +528,38 @@ func TestOrganicTelemetryIsWebsiteOnly(t *testing.T) {
 		if _, ok := decodeSpec(t, raw).Paths[path]; ok {
 			t.Errorf("%s spec lists the site-only conversion endpoint", name)
 		}
+	}
+}
+
+// ADR-20261217151500 keeps comparison controls out of anonymous documents
+// even on installations where the base AI routing capability is public.
+func TestComparisonSpecDark(t *testing.T) {
+	for name, body := range map[string][]byte{
+		"public": PublicOpenAPIYAML(),
+		"sdk":    FilterSpec(OpenAPIYAML(), func(string) bool { return false }, Visibility{}),
+	} {
+		spec := decodeSpec(t, body)
+		if _, ok := spec.Paths["/v1/outbound/ai-routes/{route}/canary"]; !ok {
+			t.Fatalf("%s lost the existing canary", name)
+		}
+		for _, key := range []string{comparisonPath, "AIComparisonRequest", "comparison_enabled", "max_cost_increase_percent", "max_flagged_rate_increase"} {
+			if !strings.Contains(string(OpenAPIYAML()), key) || strings.Contains(string(body), key) {
+				t.Errorf("%s did not isolate %s", name, key)
+			}
+		}
+	}
+}
+
+func TestTaskSpecHidden(t *testing.T) {
+	public := string(FilterSpec(OpenAPIYAML(), nil, Visibility{AIComparisons: true}))
+	if !strings.Contains(public, "openapi:") || strings.Contains(public, "ai-task-studies") || strings.Contains(public, "AITaskStudy") || strings.Contains(public, "task_outcomes_enabled") {
+		t.Fatal("public spec leaked task pilot or could not be filtered")
+	}
+}
+
+func TestRolloutSpecHidden(t *testing.T) {
+	public := string(FilterSpec(OpenAPIYAML(), nil, Visibility{TaskOutcomes: true, AIComparisons: true}))
+	if !strings.Contains(public, "openapi:") || strings.Contains(public, "ai-rollouts") || strings.Contains(public, "AITaskRollout") || strings.Contains(public, "AITaskPlan") || strings.Contains(public, "AITaskQuality") || strings.Contains(public, "max_pass_loss_pp") || strings.Contains(public, "quality_cost_enabled") || strings.Contains(public, "AITaskFallback") || strings.Contains(public, "fallback_analysis") || strings.Contains(public, "AIAgentTrial") || strings.Contains(public, "agent_trials_enabled") || strings.Contains(public, "AITaskAgentPins") || strings.Contains(public, "agent_receipt") || strings.Contains(public, "task_rollouts_enabled") {
+		t.Fatal("rollout leaked into public contract")
 	}
 }

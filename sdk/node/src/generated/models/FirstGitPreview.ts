@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DeploymentResponseCheckResult } from './DeploymentResponseCheckResult.js';
+import type { FirstGitNextAction } from './FirstGitNextAction.js';
 import type { FirstGitPreviewQuota } from './FirstGitPreviewQuota.js';
 import type { FirstGitPreviewSecretEntry } from './FirstGitPreviewSecretEntry.js';
 import type { FirstGitProductionActivation } from './FirstGitProductionActivation.js';
@@ -27,6 +28,10 @@ export type FirstGitPreview = {
   preview_app_limit?: number;
   framework: string;
   start_command: string;
+  /**
+   * The start command was confirmed in the plan request rather than read from the repository.
+   */
+  start_command_pinned?: boolean;
   check_path: string;
   app: string;
   preview_app: string;
@@ -43,5 +48,6 @@ export type FirstGitPreview = {
   verified: boolean;
   automatic_previews?: boolean;
   repository_previews?: boolean;
+  next_actions?: Array<FirstGitNextAction>;
 };
 

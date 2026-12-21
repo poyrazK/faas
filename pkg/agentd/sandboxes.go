@@ -164,6 +164,11 @@ type SandboxConfig struct {
 	// the desktop sessions it holds (ADR-20261215080439;
 	// FAAS_AGENTD_SANDBOX_DESKTOP_RUNS).
 	DesktopRuns bool
+	// DesktopRunSteps runs a run turn's consecutive screen-changing actions
+	// as one desktop_steps action and answers the turn's last action with
+	// the screen (ADR-20261215080439 amendment 1;
+	// FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS).
+	DesktopRunSteps bool
 }
 
 func (c SandboxConfig) withDefaults() SandboxConfig {
@@ -595,6 +600,9 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	if cmd, ready, timeout, ok := desktopCommands(claim); ok {
 		start.StartCmd, start.ReadyCmd, start.ReadyTimeoutMs = cmd, ready, timeout.Milliseconds()
 	}
+	// ADR-20261220090000 §3: schedd places the session on its static egress
+	// address's nodes.
+	start.StaticEgress = claim.StaticEgress
 	if claim.VolumeGB > 0 {
 		// The session's /workspace is its volume, backed up while a
 		// persistent session runs (ADR-20261122132055 §4). A fork's starts
@@ -871,7 +879,8 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			}
 			// The VM's network flags land before the row says ready, so a
 			// change made as soon as it does is not refused as unsupported.
-			s.networkBooted(ctx, ss, ev.GetBooted().GetNetworkUpdate(), ev.GetBooted().GetCredentialsUpdate())
+			b := ev.GetBooted()
+			s.networkBooted(ctx, ss, agentstore.SandboxNetworkBoot{Live: b.GetNetworkUpdate(), Credentials: b.GetCredentialsUpdate(), IPv6: b.GetIpv6()})
 			switch {
 			case ss.claim.Reattach != nil:
 				// The session is ready where it was; only its stream is new.

@@ -98,3 +98,11 @@ as `context: 'server', access: 'secret'` and import them from
 `astro:env/server`, or read `process.env`. Values read through
 `import.meta.env` are fixed at build time, and Gregale builds without your
 secrets. See [Secrets](secrets.md).
+
+## Example repository
+
+[gregale-dev/astro-node-starter](https://github.com/gregale-dev/astro-node-starter)
+is an Astro site with `@astrojs/node` in standalone mode, content
+collections, a page rendered on each request and an API endpoint. It
+deploys on the Free plan. Clone it, or create your own repository from it
+as a GitHub template.

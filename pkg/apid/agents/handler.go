@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -84,6 +85,12 @@ type Handler struct {
 	pipelineDeliveryMu     sync.Mutex
 	pipelineCallbackCursor string
 	TaskCallbacks          TaskCallbackStore
+	MCPConnections         MCPConnectionCatalog
+	InvokeMCP              agentmcp.Invoke
+	Observations           *Observations
+	DeliverMCP             func(context.Context, agentmcp.Send) error
+	ApprovalInbox          state.HostedApprovalInboxStore
+	HostedApprovalActive   func(context.Context, state.HostedApprovalScope) (bool, error)
 	TaskExecutions         TaskExecutionReader
 	StartTask              TaskStarter
 	TaskToolEnabled        bool
@@ -418,6 +425,11 @@ func (h *Handler) runFilter(r *http.Request, acct state.Account) (agentstore.Run
 	}
 	q := r.URL.Query()
 	f := agentstore.RunFilter{Agent: q.Get("agent"), State: q.Get("state"), Limit: limit}
+	// Waiting for a tool decision is a view of a running agent, not a
+	// lifecycle transition. Other calls on the run may still be executing.
+	if f.State == "awaiting_approval" {
+		f.State, f.AwaitingApproval = agentstore.StateRunning, true
+	}
 	if f.State != "" && !runStates[f.State] {
 		return f, api.ErrValidation("state is not a run state")
 	}

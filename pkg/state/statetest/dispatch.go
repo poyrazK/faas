@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/cursor"
 	"github.com/onebox-faas/faas/pkg/financial"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/checkpointselection"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
@@ -27,47 +28,56 @@ import (
 
 // memDispatched lists the methods Mem forwards to its override.
 var memDispatched = map[string]bool{
-	"RelayAppWebhookEventOutboxSource":       true,
-	"AnalyticsIngestKeyByHash":               true,
-	"AlertDeferredFireRecipients":            true,
-	"CountDeploymentOutcomesSince":           true,
-	"UpdateAlertDeliveryStatus":              true,
-	"ClaimAlertFire":                         true,
-	"ListEnabledAlertRules":                  true,
-	"RecordAlertAnomalyEvaluation":           true,
-	"ListDeploymentPromotions":               true,
-	"AdmitExecution":                         true,
-	"CompleteSnapshotPrimeHandoff":           true,
-	"GetEdgeRuleByID":                        true,
-	"GetCurrentBaseImageProducer":            true,
-	"LookupEventSchemaForPublish":            true,
-	"LookupPublishedEventAcceptance":         true,
-	"ListEdgeRulesForApp":                    true,
-	"ApplyConfigRestore":                     true,
-	"EvaluateStoredWorkflowFailurePolicies":  true,
-	"GetStoredWorkflowFailurePolicy":         true,
-	"DefaultCustomDomain":                    true,
-	"DefaultCustomDomains":                   true,
-	"DeploymentWorkerDrainStatus":            true,
-	"DeploymentWorkerDrainStatuses":          true,
-	"MCPTaskPromotionHold":                   true,
-	"MCPTaskPromotionHolds":                  true,
-	"MatchHostedTaskRehearsalReservation":    true,
-	"DeleteAppPermanently":                   true,
-	"EndAppDeleteGrace":                      true,
-	"DeleteProjectIfNoStages":                true,
-	"ListApplicationStandardRebinds":         true,
-	"RecordApplicationStandardRebind":        true,
-	"RestoreApp":                             true,
-	"RestoreAppWithActivity":                 true,
-	"AppTaskByID":                            true,
-	"LiveDeployment":                         true,
-	"GetObjectBucketVersioning":              true,
-	"DispatchTrackedObjectUpload":            true,
-	"FinishObjectURLDownload":                true,
-	"ListObjectMultipartPartRecovery":        true,
-	"RuntimeConfigReceiptRequired":           true,
-	"ResolveEnvironmentGitOpsServiceBinding": true,
+	"AnalyticsRequestsByFlag":                  true,
+	"AnalyticsEntriesFromLiveCohorts":          true,
+	"CompareAnalyticsTrendCohorts":             true,
+	"AnalyticsEventAccountCount":               true,
+	"ListProjectReleaseActivationEvents":       true,
+	"ProjectByID":                              true,
+	"RetryFunnelReleaseMonitorNotification":    true,
+	"RetryReleaseRecoveryCloseoutNotification": true,
+	"SettleRetentionFollowUpNotification":      true,
+	"RelayAppWebhookEventOutboxSource":         true,
+	"AnalyticsIngestKeyByHash":                 true,
+	"AlertDeferredFireRecipients":              true,
+	"CountDeploymentOutcomesSince":             true,
+	"UpdateAlertDeliveryStatus":                true,
+	"ClaimAlertFire":                           true,
+	"ListEnabledAlertRules":                    true,
+	"RecordAlertAnomalyEvaluation":             true,
+	"ListDeploymentPromotions":                 true,
+	"AdmitExecution":                           true,
+	"CompleteSnapshotPrimeHandoff":             true,
+	"GetEdgeRuleByID":                          true,
+	"GetCurrentBaseImageProducer":              true,
+	"LookupEventSchemaForPublish":              true,
+	"LookupPublishedEventAcceptance":           true,
+	"ListEdgeRulesForApp":                      true,
+	"ApplyConfigRestore":                       true,
+	"EvaluateStoredWorkflowFailurePolicies":    true,
+	"GetStoredWorkflowFailurePolicy":           true,
+	"DefaultCustomDomain":                      true,
+	"DefaultCustomDomains":                     true,
+	"DeploymentWorkerDrainStatus":              true,
+	"DeploymentWorkerDrainStatuses":            true,
+	"MCPTaskPromotionHold":                     true,
+	"MCPTaskPromotionHolds":                    true,
+	"MatchHostedTaskRehearsalReservation":      true,
+	"DeleteAppPermanently":                     true,
+	"EndAppDeleteGrace":                        true,
+	"DeleteProjectIfNoStages":                  true,
+	"ListApplicationStandardRebinds":           true,
+	"RecordApplicationStandardRebind":          true,
+	"RestoreApp":                               true,
+	"RestoreAppWithActivity":                   true,
+	"AppTaskByID":                              true,
+	"LiveDeployment":                           true,
+	"GetObjectBucketVersioning":                true,
+	"DispatchTrackedObjectUpload":              true,
+	"FinishObjectURLDownload":                  true,
+	"ListObjectMultipartPartRecovery":          true,
+	"RuntimeConfigReceiptRequired":             true,
+	"ResolveEnvironmentGitOpsServiceBinding":   true,
 
 	"ClaimNextQueuedBuild":                                    true,
 	"ClaimQueuedBuild":                                        true,
@@ -3052,13 +3062,13 @@ func (s *Pg) GetAPIConsumerByID(p0 context.Context, p1 string, p2 string) (state
 	return s.PgStore.GetAPIConsumerByID(p0, p1, p2)
 }
 
-func (s *Pg) MaterializeProjectEnvironmentCloneForLease(p0 context.Context, p1 state.ProjectEnvironmentCloneLease, p2 []string, p3 int, p4 api.Limits) (state.ProjectEnvironment, error) {
+func (s *Pg) MaterializeProjectEnvironmentCloneForLease(p0 context.Context, p1 state.ProjectEnvironmentCloneLease, p2 []string, p3 int, p4 api.Limits, p5 state.ProjectEnvironmentCloneValueTransform) (state.ProjectEnvironment, error) {
 	if o, ok := s.over.(interface {
-		MaterializeProjectEnvironmentCloneForLease(context.Context, state.ProjectEnvironmentCloneLease, []string, int, api.Limits) (state.ProjectEnvironment, error)
+		MaterializeProjectEnvironmentCloneForLease(context.Context, state.ProjectEnvironmentCloneLease, []string, int, api.Limits, state.ProjectEnvironmentCloneValueTransform) (state.ProjectEnvironment, error)
 	}); ok {
-		return o.MaterializeProjectEnvironmentCloneForLease(p0, p1, p2, p3, p4)
+		return o.MaterializeProjectEnvironmentCloneForLease(p0, p1, p2, p3, p4, p5)
 	}
-	return s.PgStore.MaterializeProjectEnvironmentCloneForLease(p0, p1, p2, p3, p4)
+	return s.PgStore.MaterializeProjectEnvironmentCloneForLease(p0, p1, p2, p3, p4, p5)
 }
 
 func (s *Pg) PrepareProjectEnvironmentCloneCheckpointObjectCredentialValues(p0 context.Context, p1 state.ProjectEnvironmentCloneLease, p2 state.ProjectEnvironmentCloneCheckpointObjectCredentialValues, p3 state.ProjectEnvironmentCloneCheckpointReleaseObservation) (state.ProjectEnvironmentCloneCheckpointObjectCredentialValues, error) {
@@ -5459,4 +5469,85 @@ func (s *Mem) LookupPublishedEventAcceptance(ctx context.Context, account string
 		return over.LookupPublishedEventAcceptance(ctx, account, payload)
 	}
 	return s.MemStore.LookupPublishedEventAcceptance(ctx, account, payload)
+}
+
+func (s *Mem) AnalyticsRequestsByFlag(ctx context.Context, query state.AnalyticsRequestsQuery) ([]state.AnalyticsRequestRow, error) {
+	if override, ok := s.over.(interface {
+		AnalyticsRequestsByFlag(context.Context, state.AnalyticsRequestsQuery) ([]state.AnalyticsRequestRow, error)
+	}); ok {
+		return override.AnalyticsRequestsByFlag(ctx, query)
+	}
+	return s.MemStore.AnalyticsRequestsByFlag(ctx, query)
+}
+
+func (s *Mem) AnalyticsEntriesFromLiveCohorts(ctx context.Context, match state.AnalyticsMatch, cohortIDs []string, maxUnits int) (map[string][]state.AnalyticsEntry, error) {
+	if override, ok := s.over.(interface {
+		AnalyticsEntriesFromLiveCohorts(context.Context, state.AnalyticsMatch, []string, int) (map[string][]state.AnalyticsEntry, error)
+	}); ok {
+		return override.AnalyticsEntriesFromLiveCohorts(ctx, match, cohortIDs, maxUnits)
+	}
+	return s.MemStore.AnalyticsEntriesFromLiveCohorts(ctx, match, cohortIDs, maxUnits)
+}
+
+func (s *Mem) CompareAnalyticsTrendCohorts(ctx context.Context, q state.AnalyticsSeriesQuery, primaryID, comparisonID string) (map[string][]state.AnalyticsSeriesRow, error) {
+	if override, ok := s.over.(interface {
+		CompareAnalyticsTrendCohorts(context.Context, state.AnalyticsSeriesQuery, string, string) (map[string][]state.AnalyticsSeriesRow, error)
+	}); ok {
+		return override.CompareAnalyticsTrendCohorts(ctx, q, primaryID, comparisonID)
+	}
+	return s.MemStore.CompareAnalyticsTrendCohorts(ctx, q, primaryID, comparisonID)
+}
+
+func (s *Mem) AnalyticsEventAccountCount(ctx context.Context, match state.AnalyticsMatch, propertyKey string, propertyValues []string) (int64, error) {
+	if override, ok := s.over.(interface {
+		AnalyticsEventAccountCount(context.Context, state.AnalyticsMatch, string, []string) (int64, error)
+	}); ok {
+		return override.AnalyticsEventAccountCount(ctx, match, propertyKey, propertyValues)
+	}
+	return s.MemStore.AnalyticsEventAccountCount(ctx, match, propertyKey, propertyValues)
+}
+
+func (s *Mem) ListProjectReleaseActivationEvents(ctx context.Context, accountID, projectID, environment string, before cursor.Key, limit int) ([]api.ProjectReleaseActivation, error) {
+	if override, ok := s.over.(interface {
+		ListProjectReleaseActivationEvents(context.Context, string, string, string, cursor.Key, int) ([]api.ProjectReleaseActivation, error)
+	}); ok {
+		return override.ListProjectReleaseActivationEvents(ctx, accountID, projectID, environment, before, limit)
+	}
+	return s.MemStore.ListProjectReleaseActivationEvents(ctx, accountID, projectID, environment, before, limit)
+}
+
+func (s *Mem) ProjectByID(ctx context.Context, projectID string) (state.Project, error) {
+	if override, ok := s.over.(interface {
+		ProjectByID(context.Context, string) (state.Project, error)
+	}); ok {
+		return override.ProjectByID(ctx, projectID)
+	}
+	return s.MemStore.ProjectByID(ctx, projectID)
+}
+
+func (s *Mem) RetryFunnelReleaseMonitorNotification(ctx context.Context, notice state.FunnelReleaseMonitorNotification, retryAt time.Time, attempted bool) error {
+	if override, ok := s.over.(interface {
+		RetryFunnelReleaseMonitorNotification(context.Context, state.FunnelReleaseMonitorNotification, time.Time, bool) error
+	}); ok {
+		return override.RetryFunnelReleaseMonitorNotification(ctx, notice, retryAt, attempted)
+	}
+	return s.MemStore.RetryFunnelReleaseMonitorNotification(ctx, notice, retryAt, attempted)
+}
+
+func (s *Mem) RetryReleaseRecoveryCloseoutNotification(ctx context.Context, notice state.ReleaseRecoveryCloseoutNotification, retryAt time.Time, attempted bool) error {
+	if override, ok := s.over.(interface {
+		RetryReleaseRecoveryCloseoutNotification(context.Context, state.ReleaseRecoveryCloseoutNotification, time.Time, bool) error
+	}); ok {
+		return override.RetryReleaseRecoveryCloseoutNotification(ctx, notice, retryAt, attempted)
+	}
+	return s.MemStore.RetryReleaseRecoveryCloseoutNotification(ctx, notice, retryAt, attempted)
+}
+
+func (s *Mem) SettleRetentionFollowUpNotification(ctx context.Context, claim state.RetentionFollowUpNotification, outcome state.RetentionFollowUpNotificationOutcome) error {
+	if override, ok := s.over.(interface {
+		SettleRetentionFollowUpNotification(context.Context, state.RetentionFollowUpNotification, state.RetentionFollowUpNotificationOutcome) error
+	}); ok {
+		return override.SettleRetentionFollowUpNotification(ctx, claim, outcome)
+	}
+	return s.MemStore.SettleRetentionFollowUpNotification(ctx, claim, outcome)
 }

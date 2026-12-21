@@ -657,7 +657,7 @@ const transportErrorCode = "transport_error"
 // commands tell the user to inspect deployment status before retrying.
 func submitsDeployments(path string) bool {
 	switch first, _, _ := strings.Cut(path, " "); first {
-	case "deploy", "start", "dev", "rollback", "init", "deploys", "deployment", "deployments", "traffic", "canary", "preview", "rollouts", "sites":
+	case "deploy", "start", "resume", "promote", "dev", "rollback", "init", "deploys", "deployment", "deployments", "traffic", "canary", "preview", "rollouts", "sites":
 		return true
 	}
 	switch path {

@@ -68,6 +68,9 @@ import type { PlatformTenantSelfConsumerResponse } from '../models/PlatformTenan
 import type { PlatformTenantSelfConsumerRevocationResponse } from '../models/PlatformTenantSelfConsumerRevocationResponse.js';
 import type { PlatformTenantSelfConsumersResponse } from '../models/PlatformTenantSelfConsumersResponse.js';
 import type { PlatformTenantSelfHostnameResponse } from '../models/PlatformTenantSelfHostnameResponse.js';
+import type { PlatformTenantSelfPlanChange } from '../models/PlatformTenantSelfPlanChange.js';
+import type { PlatformTenantSelfPlanChangeRequest } from '../models/PlatformTenantSelfPlanChangeRequest.js';
+import type { PlatformTenantSelfPlanResponse } from '../models/PlatformTenantSelfPlanResponse.js';
 import type { PlatformTenantSelfStatementListResponse } from '../models/PlatformTenantSelfStatementListResponse.js';
 import type { PlatformTenantSpendCapResponse } from '../models/PlatformTenantSpendCapResponse.js';
 import type { PlatformTenantStatementHandoffResponse } from '../models/PlatformTenantStatementHandoffResponse.js';
@@ -75,6 +78,8 @@ import type { PlatformTenantStatementListResponse } from '../models/PlatformTena
 import type { PlatformTenantStatementResponse } from '../models/PlatformTenantStatementResponse.js';
 import type { PlatformTenantSurfaceResponse } from '../models/PlatformTenantSurfaceResponse.js';
 import type { PlatformTenantTrialResponse } from '../models/PlatformTenantTrialResponse.js';
+import type { PlatformTenantUpgradeLinkResponse } from '../models/PlatformTenantUpgradeLinkResponse.js';
+import type { PlatformTenantUpgradePageChangeRequest } from '../models/PlatformTenantUpgradePageChangeRequest.js';
 import type { PlatformTenantUsageResponse } from '../models/PlatformTenantUsageResponse.js';
 import type { PlatformTenantWebhookListResponse } from '../models/PlatformTenantWebhookListResponse.js';
 import type { PlatformTenantWebhookResponse } from '../models/PlatformTenantWebhookResponse.js';
@@ -1435,6 +1440,35 @@ export class PlatformTenantsService {
     });
   }
   /**
+   * Mint a link to the tenant's hosted plan page.
+   * The link is valid for 24 hours and lets whoever holds it change the
+   * tenant's plan among the offered ones. The url is empty when the
+   * tenant cannot change its plan.
+   *
+   * @returns PlatformTenantUpgradeLinkResponse The link, or an empty url.
+   * @throws ApiError
+   */
+  public static mintPlatformTenantUpgradeLink({
+    id,
+  }: {
+    /**
+     * Tenant the link is for.
+     */
+    id: string,
+  }): CancelablePromise<PlatformTenantUpgradeLinkResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/account/platform-tenants/{id}/upgrade-link',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
    * Read durable cross-app usage for linked consumers.
    * Raw usage only; app-specific rate cards and invoices are not aggregated.
    * @returns PlatformTenantUsageResponse Usage for the requested bounded UTC window.
@@ -2684,6 +2718,104 @@ export class PlatformTenantsService {
         401: `code: unauthorized`,
         402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+      },
+    });
+  }
+  /**
+   * Read this tenant's plan and the plans it may pick.
+   * Requires a tenant-bound access token with platform_tenant:plan:read.
+   * @returns PlatformTenantSelfPlanResponse The tenant's plan situation.
+   * @throws ApiError
+   */
+  public static getPlatformTenantSelfPlan(): CancelablePromise<PlatformTenantSelfPlanResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/platform-tenant-self/plan',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+      },
+    });
+  }
+  /**
+   * Move this tenant to an offered plan.
+   * Requires a tenant-bound access token with platform_tenant:plan:manage.
+   * A bigger plan applies from the next minute with prorated monthly
+   * fees; a smaller one from the next UTC month. At most 10 changes per
+   * UTC day.
+   *
+   * @returns PlatformTenantSelfPlanChange The change made.
+   * @throws ApiError
+   */
+  public static changePlatformTenantSelfPlan({
+    requestBody,
+  }: {
+    requestBody: PlatformTenantSelfPlanChangeRequest,
+  }): CancelablePromise<PlatformTenantSelfPlanChange> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/platform-tenant-self/plan-changes',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        409: `The plan is not offered, or the tenant is on a plan only the owner changes (\`platform_tenant_plan_change_unavailable\`).`,
+        429: `The tenant made its daily number of plan changes (\`platform_tenant_plan_change_limit\`).`,
+      },
+    });
+  }
+  /**
+   * Read the plans an upgrade link's tenant may pick.
+   * Needs no credential: the upgrade link's token names the tenant. A
+   * tenant request-budget or plan AI-limit `429` carries the link in
+   * `upgrade_url`.
+   *
+   * @returns PlatformTenantSelfPlanResponse The link's tenant, its plan and the plans it may pick.
+   * @throws ApiError
+   */
+  public static getPlatformTenantUpgrade({
+    token,
+  }: {
+    /**
+     * The token from the tenant's plan page link.
+     */
+    token: string,
+  }): CancelablePromise<PlatformTenantSelfPlanResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/platform-tenant-upgrade/plans',
+      query: {
+        'token': token,
+      },
+      errors: {
+        404: `The link is invalid or expired.`,
+        429: `Too many page requests from this address.`,
+      },
+    });
+  }
+  /**
+   * Move an upgrade link's tenant to an offered plan.
+   * Same rules as POST /v1/platform-tenant-self/plan-changes.
+   * @returns PlatformTenantSelfPlanChange The change made for the link's tenant.
+   * @throws ApiError
+   */
+  public static changePlatformTenantUpgrade({
+    requestBody,
+  }: {
+    requestBody: PlatformTenantUpgradePageChangeRequest,
+  }): CancelablePromise<PlatformTenantSelfPlanChange> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/platform-tenant-upgrade/plan-changes',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        404: `The link is invalid or expired; ask the provider for a new one.`,
+        409: `The plan is not offered to the link's tenant, or only its provider changes its plan (\`platform_tenant_plan_change_unavailable\`).`,
+        429: `Too many page requests, or the tenant's daily plan changes are used.`,
       },
     });
   }

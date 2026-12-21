@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/envapproval"
 	"github.com/onebox-faas/faas/pkg/apid/freeze"
 	"github.com/onebox-faas/faas/pkg/apid/schedule"
+	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/authz"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -97,9 +98,10 @@ func (s *server) environmentActor(ctx context.Context, app state.App) (envapprov
 }
 
 // keyActsAsHolder reports whether key acts as the person who holds it, as
-// organization routes treat it: an account key, or one bound to the
-// holder's personal organization (the key `gregale login` mints). App keys
-// and keys bound to a company organization do not.
+// organization routes treat it: an account key, or the key `gregale login`
+// mints. App keys, keys bound to a company organization and other keys bound
+// to the holder's personal organization (MCP login keys, keys minted for CI
+// or an agent) do not (ADR-20261129100000 amendment 1).
 func (s *server) keyActsAsHolder(ctx context.Context, key *state.APIKey, holderID string) bool {
 	if key == nil || key.AppID != "" || holderID == "" {
 		return false
@@ -107,8 +109,7 @@ func (s *server) keyActsAsHolder(ctx context.Context, key *state.APIKey, holderI
 	if key.OrgID == "" {
 		return true
 	}
-	org, err := s.store.OrgByID(ctx, key.OrgID)
-	return err == nil && org.Personal && org.PersonalOwnerAccountID != nil && *org.PersonalOwnerAccountID == holderID
+	return authmw.LoginKeyActsAsPerson(ctx, s.store, key, holderID)
 }
 
 // actsDirectlyIn reports whether the caller's change to app in scope

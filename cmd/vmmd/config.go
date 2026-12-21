@@ -167,6 +167,18 @@ type Config struct {
 	// (ADR-20261205174347 §5). Off by default (built dark);
 	// FAAS_SANDBOX_FREEZE_RECLAIM=1 overrides TOML.
 	SandboxFreezeReclaim bool `toml:"sandbox_freeze_reclaim"`
+	// SandboxReclaimWatermarkPercent gates that reclaim on node memory
+	// (ADR-20261205174347 amendment 3): sessions are squeezed and compressed
+	// only while the tenant slice's charged memory is at least this share
+	// of the admission ceiling. 0, the default, reclaims on every freeze.
+	// FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT overrides TOML.
+	SandboxReclaimWatermarkPercent int `toml:"sandbox_reclaim_watermark_percent"`
+	// SandboxFreezeDropCaches drops a session guest's clean page cache
+	// before that squeeze, so a frozen session does not hold cache the
+	// compressed pool cannot shrink (ADR-20261205174347 amendment 5). It
+	// acts only on a freeze that reclaims. Off by default (built dark);
+	// FAAS_SANDBOX_FREEZE_DROP_CACHES=1 overrides TOML.
+	SandboxFreezeDropCaches bool `toml:"sandbox_freeze_drop_caches"`
 	// SandboxCPUSlice launches sandbox session VMs in
 	// faas-tenant-sandbox.slice, so they yield CPU to apps on a shared node
 	// (ADR-20261205174347 amendment 2). Off by default; an older vmmd does
@@ -591,6 +603,13 @@ type ComputeNodeConfig struct {
 	// wakes), as the boot policy's compute-peer rule does.
 	PrivatePeerIngressCIDRs    []string `toml:"private_peer_ingress_cidrs"`
 	PrivatePeerIngressTCPPorts []int    `toml:"private_peer_ingress_tcp_ports"`
+	// TangIngressCIDRs and TangIngressTCPPorts admit the fleet to this
+	// node's Tang key server (ADR-20261109120000), as the boot policy's
+	// faas_tang_allowed_cidrs rule does. Without them the first runtime
+	// rebuild drops that rule, and a host whose encrypted data volume is
+	// bound to this node's Tang cannot unlock at its next boot.
+	TangIngressCIDRs    []string `toml:"tang_ingress_cidrs"`
+	TangIngressTCPPorts []int    `toml:"tang_ingress_tcp_ports"`
 	// PublicIngressCIDRs, when set, restricts the public 80/443 accept to
 	// these sources, as the nftables role does for
 	// faas_cloudflare_origin_only. The vmmd egress drop-in supplies
@@ -1071,6 +1090,16 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 		}
 		c.ComputeNode.PrivatePeerIngressTCPPorts = ports
 	}
+	if v := os.Getenv("FAAS_TANG_INGRESS_CIDRS"); v != "" {
+		c.ComputeNode.TangIngressCIDRs = splitNonEmpty(v)
+	}
+	if v := os.Getenv("FAAS_TANG_INGRESS_TCP_PORTS"); v != "" {
+		ports, perr := parseTCPPorts(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_TANG_INGRESS_TCP_PORTS %q invalid: %w", v, perr)
+		}
+		c.ComputeNode.TangIngressTCPPorts = ports
+	}
 	if v := os.Getenv("FAAS_PUBLIC_ENTRY_ADDRS"); v != "" {
 		c.ComputeNode.PublicEntryAddrs = splitNonEmpty(v)
 	}
@@ -1373,6 +1402,23 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_FREEZE_RECLAIM must be a boolean (got %q)", v)
 		}
 		c.SandboxFreezeReclaim = enabled
+	}
+	if v := os.Getenv("FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT"); v != "" {
+		pct, perr := strconv.Atoi(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT must be an integer (got %q)", v)
+		}
+		c.SandboxReclaimWatermarkPercent = pct
+	}
+	if v := os.Getenv("FAAS_SANDBOX_FREEZE_DROP_CACHES"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SANDBOX_FREEZE_DROP_CACHES must be a boolean (got %q)", v)
+		}
+		c.SandboxFreezeDropCaches = enabled
+	}
+	if c.SandboxReclaimWatermarkPercent < 0 || c.SandboxReclaimWatermarkPercent > api.SandboxReclaimWatermarkPercentMax {
+		return nil, fmt.Errorf("vmmd: sandbox reclaim watermark %d%% is outside 0..%d", c.SandboxReclaimWatermarkPercent, api.SandboxReclaimWatermarkPercentMax)
 	}
 	if v := os.Getenv("FAAS_SANDBOX_CPU_SLICE"); v != "" {
 		enabled, perr := strconv.ParseBool(v)
@@ -1767,6 +1813,7 @@ func runtimeHostPolicy(cfg ComputeNodeConfig, bridge netip.Prefix, serviceHTTPS 
 	}
 	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, controlSources, cfg.PrivateIngressTCPPorts)
 	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, cfg.PrivatePeerIngressCIDRs, cfg.PrivatePeerIngressTCPPorts)
+	policy.PrivateInputAllowRules = appendPrivateInputRules(policy.PrivateInputAllowRules, cfg.TangIngressCIDRs, cfg.TangIngressTCPPorts)
 	for _, raw := range cfg.PublicIngressCIDRs {
 		if prefix, err := netip.ParsePrefix(raw); err == nil {
 			policy.PublicInputSourceCIDRs = append(policy.PublicInputSourceCIDRs, prefix.Masked())

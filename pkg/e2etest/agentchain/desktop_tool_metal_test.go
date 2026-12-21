@@ -95,7 +95,7 @@ func (d *desktopTool) call(ctx context.Context, args map[string]any, wait time.D
 		}
 		for _, msg := range history.Messages {
 			d.after = max(d.after, msg.Sequence)
-			data, err := d.inboxData(ctx, msg)
+			data, err := d.inboxData(ctx, msg.Data, msg.Metadata)
 			if err != nil {
 				return "", nil, err
 			}
@@ -124,23 +124,21 @@ func (d *desktopTool) call(ctx context.Context, args map[string]any, wait time.D
 	return "", nil, fmt.Errorf("no tool result for %s within %s", id, wait)
 }
 
-// inboxData answers an inbox message's body. A tool result's body is
-// private: history holds a reference that the owning app resolves through
-// apid, as this test does.
-func (d *desktopTool) inboxData(ctx context.Context, msg state.ManagedRealtimeChannelMessage) ([]byte, error) {
+// inboxData answers a history message's body. Tool replies are kept out of
+// history: it holds a reference the owning account resolves through apid.
+func (d *desktopTool) inboxData(ctx context.Context, data []byte, metadata map[string]string) ([]byte, error) {
 	var ref struct {
 		ID string `json:"gregale_inbox_payload"`
 	}
-	if json.Unmarshal(msg.Data, &ref) != nil || ref.ID == "" {
-		return msg.Data, nil
+	if json.Unmarshal(data, &ref) != nil || ref.ID == "" {
+		return data, nil
 	}
-	data, err := d.http(ctx, http.MethodPost, "/v1/agent-tools/inbox/resolve", map[string]string{"gregale_inbox_payload": ref.ID,
-		"endpoint_id": d.endpoint, "thread_id": msg.Metadata["thread_id"], "message_id": msg.Metadata["message_id"],
-		"kind": msg.Metadata["kind"]}, http.StatusOK)
+	body, err := d.http(ctx, http.MethodPost, "/v1/agent-tools/inbox/resolve", map[string]string{"gregale_inbox_payload": ref.ID,
+		"endpoint_id": d.endpoint, "thread_id": metadata["thread_id"], "message_id": metadata["message_id"], "kind": metadata["kind"]}, http.StatusOK)
 	if err != nil {
-		return nil, fmt.Errorf("resolve inbox message %d: %w", msg.Sequence, err)
+		return nil, fmt.Errorf("resolve inbox message: %w", err)
 	}
-	return data, nil
+	return body, nil
 }
 
 func (d *desktopTool) http(ctx context.Context, method, path string, body any, status int) ([]byte, error) {
@@ -298,7 +296,10 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	env := append(ageKeyEnv(t), "FAAS_STORAGE_BACKEND=local", "FAAS_STORAGE_ROOT="+root, "FAAS_SESSION_KEY="+hex.EncodeToString(key),
 		"FAAS_SCHEDD_AGENT_RUNS=1", "FAAS_SCHEDD_AGENT_RUN_NODES=default-local", "FAAS_VMMD_AGENT_RUNS=1",
 		"FAAS_SCHEDD_SANDBOXES=1", "FAAS_SCHEDD_SANDBOX_BASES=desktop", "FAAS_SCHEDD_SANDBOX_BASE_NODES=default-local",
-		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1")
+		"FAAS_AGENTD_SANDBOXES=1", "FAAS_SANDBOX_DESKTOP_BASE=1", "FAAS_AGENTD_SANDBOX_DESKTOP_RUNS=1",
+		// Runs read their screenshots from the artifact store, as on the control plane.
+		"FAAS_AGENTD_SANDBOX_WORKSPACES=1",
+		"FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS="+os.Getenv("FAAS_AGENTD_SANDBOX_DESKTOP_RUN_STEPS"), "FAAS_SANDBOX_WEB_NETWORK=1", "FAAS_SANDBOX_WEB_NODE_EGRESS=1")
 	// FAAS_E2E_DESKTOP_WARM=1 measures the warm path: the first desktop
 	// cold-boots, schedd captures its shape once it closes, and the second
 	// open restores that capture.
@@ -392,6 +393,7 @@ func TestMetalAgentDesktopTool(t *testing.T) {
 	if text, _, err := d.call(ctx, map[string]any{"action": "close", "session_id": session}, time.Minute); err != nil || !strings.Contains(text, `"closed":true`) {
 		t.Fatalf("close: %v %s", err, text)
 	}
+	runScriptedDesktopRun(t, ctx, d)
 	if addr := os.Getenv("FAAS_E2E_DESKTOP_BRIDGE"); addr != "" {
 		serveDesktopBridge(t, ctx, d, addr)
 		return
@@ -653,6 +655,7 @@ func serveDesktopBridge(t *testing.T, ctx context.Context, d *desktopTool, addr 
 		res, err := d.exec(r.Context(), req.SessionID, req.Argv, req.Root, req.Background, timeout)
 		writeJSON(w, res, err)
 	})
+	addDesktopRunRoutes(t, mux, d, writeJSON)
 	mux.HandleFunc("POST /done", func(w http.ResponseWriter, _ *http.Request) {
 		once.Do(func() { close(done) })
 		writeJSON(w, map[string]bool{"done": true}, nil)

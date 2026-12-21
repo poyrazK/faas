@@ -71,6 +71,11 @@ type SandboxResult struct {
 	Error     string            `json:"error,omitempty"`
 }
 
+// ObjectImportAccess marks an artifact import that copies a storage object
+// into the session. It is the state package's agents.ObjectImportAccess,
+// which this package cannot import; a test in pkg/apid/agents holds the two equal.
+const ObjectImportAccess = "object-import"
+
 // SandboxEnd reads what the action left: its JSON answer when it ran, and
 // otherwise why it did not.
 func SandboxEnd(end ActionEnd) SandboxResult {
@@ -86,6 +91,9 @@ func SandboxEnd(end ActionEnd) SandboxResult {
 		if parts := strings.Split(end.ArtifactAccessID, ":"); len(parts) == 4 {
 			result.PublicationID = parts[2]
 		}
+	}
+	if end.Kind == api.SandboxExecActionArtifactImport && end.ArtifactAccessID == ObjectImportAccess {
+		result.Action = "import_object"
 	}
 	if end.Seq == 1 && end.CheckpointID != "" {
 		result.Action, result.CheckpointID = "restore", end.CheckpointID
@@ -116,7 +124,7 @@ func SandboxEnd(end ActionEnd) SandboxResult {
 		result.Bytes, result.SHA256, result.Path = &r.Bytes, r.SHA256, end.Exec.Path
 		if end.Kind == api.SandboxExecActionArtifactSave {
 			result.ArtifactID, result.Name, result.ExpiresAt = end.ID, end.ArtifactName, end.ArtifactExpiresAt
-		} else {
+		} else if end.ArtifactAccessID != ObjectImportAccess {
 			result.ArtifactID = end.ArtifactKey
 		}
 	default:

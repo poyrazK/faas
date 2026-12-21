@@ -51,6 +51,12 @@ Environment="FAAS_PRIVATE_CONTROL_INGRESS_CIDRS={{ faas_exact_cidrs(faas_control
 Environment="FAAS_PRIVATE_PEER_INGRESS_CIDRS={{ faas_peer_ingress_cidrs }}"
 Environment="FAAS_PRIVATE_PEER_INGRESS_TCP_PORTS={{ faas_peer_ingress_ports | join(',') }}"
 {% endif %}
+{# ADR-20261109120000: keep the boot policy's Tang rule across runtime
+   rebuilds, or a host bound to this node's Tang cannot unlock at boot. #}
+{% if (faas_disk_encryption | default(false) | string | lower) in ["true", "yes", "on", "1"] and faas_tang_allowed_cidrs | default([]) %}
+Environment="FAAS_TANG_INGRESS_CIDRS={{ faas_tang_allowed_cidrs | join(',') }}"
+Environment="FAAS_TANG_INGRESS_TCP_PORTS={{ faas_tang_port | default(7500) }}"
+{% endif %}
 {% if faas_public_entry_addrs | default([]) %}
 # ADR-20261103163954: no proxy in front; keep 443 open to every source on the
 # entry addresses only across runtime rebuilds, as the boot policy does. vmmd
@@ -105,6 +111,10 @@ Environment="FAAS_TENANT_IPV6=1"
 # a namespace; keep its uplink to the public NIC across runtime rebuilds.
 Environment="FAAS_AGENT_GATEWAY_UPLINK_IFACE={{ faas_agent_egress_node_uplink_iface | default('agwup-h') }}"
 Environment="FAAS_AGENT_GATEWAY_UPLINK_CIDR={{ faas_agent_egress_node_uplink_host }}"
+# ADR-20261220090000 §5: the namespace and its uplink end, where vmmd adds a
+# session's dedicated egress address.
+Environment="FAAS_AGENT_GATEWAY_NETNS={{ faas_agent_egress_node_netns | default('faas-agentgw') }}"
+Environment="FAAS_AGENT_GATEWAY_UPLINK_PEER_IFACE={{ faas_agent_egress_node_uplink_peer_iface | default('agwup-g') }}"
 {% if (faas_agent_egress_ipv6 | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
 # ADR-20261213134629 amendment 2026-12-18: the uplink's IPv6 link, and IPv6
 # for agent VMs through the gateway.
@@ -121,5 +131,11 @@ Environment="FAAS_AGENT_EGRESS_SLICE={{ faas_agent_egress_node_slice }}"
 # ADR-20261117185346 §4: register each agent VM with the gateway's proxy
 # before it boots.
 Environment="FAAS_AGENT_EGRESS_PROXY_URL={{ faas_agent_egress_proxy_url }}"
+{% endif %}
+{% if (faas_agent_egress_gateway | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
+# ADR-20261117185346 §3: sandbox sessions with egress leave through the agent
+# gateway (egress.agent_gateway.sessions); this takes precedence over
+# FAAS_SANDBOX_WEB_NODE_EGRESS.
+Environment="FAAS_AGENT_EGRESS_GATEWAY=1"
 {% endif %}
 {% endif %}

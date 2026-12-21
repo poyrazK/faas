@@ -62,6 +62,10 @@ export type ExecutionResponse = {
   failure?: (ExecutionFailure | null);
   created_at: string;
   started_at?: string | null;
+  /**
+   * How the Run's VM started: `template` restored a VM captured for the Run's runtime, memory and ephemeral disk, `cold_boot` booted a new one. Both run the same program in the same isolation; a template only starts sooner. Absent until the Run is running, and on Runs that never started.
+   */
+  start_path?: 'template' | 'cold_boot';
   finished_at?: string | null;
   /**
    * When the result, stdout, stderr and inline artifacts were cleared at the end of the plan's output window. Status, failure and usage remain.

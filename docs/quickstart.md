@@ -1,5 +1,16 @@
 # Quickstart
 
+Already connected your FastAPI repository to Gregale? Run
+`gregale start https://github.com/acme/api` to review a private deployment.
+Use `gregale resume` from another terminal to [pick up unfinished deploy work](pr-preview-create.md#pick-up-unfinished-deploy-work).
+In **New app** choose **GitHub** and **Start or resume preview** in your
+personal workspace to continue from the dashboard.
+
+After the default branch preview verifies, run `gregale promote` or choose
+**Prepare production** to review a build with production configuration and
+zero traffic. [Review and activate production](pr-preview-create.md#promote-a-verified-repository-preview)
+only when you want the app to be public.
+
 Starting in an empty directory? [Deploy a private Node app on Free](#deploy-a-private-node-app-on-free).
 
 Using a coding agent with an existing FastAPI repo? Follow the

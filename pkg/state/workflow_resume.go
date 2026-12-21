@@ -34,6 +34,7 @@ type WorkflowResumeOptions struct {
 	RunID, AppID, AccountID string
 	PlatformTenantID        string
 	ExpectedResumeCount     int
+	hosted                  *hostedWorkflowResumePin
 }
 
 type WorkflowResumeStore interface {
@@ -169,9 +170,11 @@ func workflowResumePlan(run WorkflowRun, steps map[string]WorkflowStep, expected
 			if !found {
 				return spec, nil, workflowResumeBlocked("incomplete_step_state", name, ErrWorkflowResumeUnsafe)
 			}
-		} else if action.WaitForCondition != nil || action.WaitForCallback || action.WaitForEvent != "" || action.WaitForDuration > 0 || action.Join != nil || (action.Run == "" && action.Path == "" && action.Outbound == nil) {
+		} else if action.WaitForCondition != nil || action.WaitForCallback || action.WaitForEvent != "" || action.WaitForDuration > 0 || action.Join != nil || (action.Run == "" && action.Path == "" && action.Outbound == nil && action.Sandbox == nil) {
 			return spec, nil, workflowResumeBlocked("failed_control_step", name, ErrWorkflowResumeUnsafe)
-		} else if step.Attempt == 0 {
+		} else if step.Attempt == 0 && (action.Sandbox == nil || step.Status != WorkflowStepStatusDead || step.StartedAt == nil) {
+			// A sandbox wait that expired before its first receipt still
+			// dispatched work. Its generation fence covers manual resume.
 			return spec, nil, workflowResumeBlocked("failure_before_dispatch", name, ErrWorkflowResumeUnsafe)
 		}
 		if action.Outbound != nil && step.Attempt > 0 && !action.Outbound.SafeToRepeat() {
@@ -249,6 +252,13 @@ func (m *MemStore) resumeWorkflowRunLocked(opts WorkflowResumeOptions, operation
 	if opts.PlatformTenantID != "" && run.PlatformTenantID != opts.PlatformTenantID {
 		return nil, nil, 0, ErrWorkflowRunNotFound
 	}
+	if opts.hosted != nil {
+		deployment := m.deployments[run.DeploymentID]
+		if app.Status != AppActive || app.PreviewOfSlug != "" || app.OrgID != "" && app.OrgID != opts.hosted.orgID ||
+			run.PlatformTenantID != "" || deployment.AppID != app.ID || deployment.Scope != api.DefaultEnvScope || deployment.DeletedAt != nil {
+			return nil, nil, 0, ErrWorkflowRunNotFound
+		}
+	}
 	target := m.workflowRecoveryTargetLocked(run)
 	if operation {
 		// Customer Operations retain their pinned deployment across releases;
@@ -261,6 +271,11 @@ func (m *MemStore) resumeWorkflowRunLocked(opts WorkflowResumeOptions, operation
 	spec, names, err := workflowResumePlan(run, m.workflowSteps[run.ID], opts.ExpectedResumeCount, account.Plan)
 	if err != nil {
 		return nil, nil, 0, err
+	}
+	if opts.hosted != nil {
+		if err := opts.hosted.check(run, m.workflowSteps[run.ID], names); err != nil {
+			return nil, nil, 0, err
+		}
 	}
 	for key, record := range m.workflowStepAttempts {
 		if key.runID == run.ID && record.Status == WorkflowAttemptStatusRunning {
@@ -284,6 +299,10 @@ func (m *MemStore) resumeWorkflowRunLocked(opts WorkflowResumeOptions, operation
 	record := WorkflowResume{RunID: run.ID, ResumeNumber: run.ResumeCount + 1, AccountID: account.ID, PreviousStatus: run.Status, PreviousError: cloneWorkflowString(run.LastError), ResumedSteps: names, CreatedAt: now}
 	for _, name := range names {
 		step := m.workflowSteps[run.ID][name]
+		if len(spec.Steps) > 0 && spec.Steps[0].Sandbox != nil {
+			// ParkWorkflowEvent measures each new attempt from this timestamp.
+			step.StartedAt = nil
+		}
 		step.Status, step.RetryBase, step.Output, step.Error = WorkflowStepStatusPending, step.Attempt, nil, nil
 		step.FinishedAt, step.NextRetryAt, step.NextCheckAt, step.SkipReason = nil, nil, nil, nil
 		step.outboundAttemptToken = ""
