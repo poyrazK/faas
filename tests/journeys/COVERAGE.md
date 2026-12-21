@@ -381,8 +381,11 @@ bound to the shared probe app, a stored workflow `build` → `verify`:
 saves `dist` and `outputs.files`, verify starts from `dist`, reads
 `.gregale-inputs.json` and returns `verified`; deleting a definition the
 workflow names is `sandbox_job_definition_in_use`, and after the workflow is
-deleted both definitions delete and read 404). It skips where jobs, steps,
-queueing, job secrets or pipelines are not offered (`sandbox_unsupported`),
+deleted both definitions delete and read 404) and `template` (publishes a
+one-layer sandbox template, runs a job with `template`, reads the template's
+file through `outputs.marker` and checks `template` and `template_build_id`,
+then deletes the template). It skips where jobs, steps, queueing, job secrets,
+pipelines or job templates are not offered (`sandbox_unsupported`),
 and the secret step also where the account has no such environment.
 
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
