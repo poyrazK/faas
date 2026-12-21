@@ -45,6 +45,32 @@ time, or a rollout. Changes apply without a restart.
 fallback of `customer_flags`, releasing Flags to every account until an
 operator writes the platform flag.
 
+### At the beta flip (ADR-20261210122852 amendment 1)
+
+The five flags carry operator values from the owner-only trials (`default:
+false` plus an owner account rule). A stored value wins over the catalog's
+new tier default, and no command deletes one, so once the release carrying
+the flip has converged, write the new defaults over them (operator step-up
+first: `gregalectl auth step-up`):
+
+```
+export FAAS_APID_URL=https://api.gregale.dev
+for key in customer_flags edge_flags flag_notifications product_analytics saved_insights; do
+  echo '{"enabled":true,"default":true}' |
+    gregalectl flags set --key "$key" --file - --reason "beta flip (ADR-20261210122852)" --yes
+done
+```
+
+All five go on for every plan (amendment 4). Free stays out of product
+analytics by its plan: creating an ingest key or saved insight answers `402
+plan_feature_gated` and every query `422`. Do not add a plan rule to the
+analytics flags: it turns Free's 402 into the route gate's 404 and hides the
+routes from the published API reference.
+
+Then `gregalectl flags show --key KEY` for each: the definition equals the
+catalog default and every daemon's receipt reports the new version applied.
+Do not write these before the flip release: they release the features.
+
 ## Recovery
 
 Recover a bad release by publishing or rolling back a configuration with the

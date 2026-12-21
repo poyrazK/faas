@@ -79,7 +79,8 @@ func open(t *testing.T) *pgxpool.Pool {
 			status text NOT NULL DEFAULT 'active', org_id uuid, preview_of_slug text, sandbox_template boolean NOT NULL DEFAULT false);
 		CREATE TABLE layer_artifact_retention (storage_key text PRIMARY KEY, state text NOT NULL DEFAULT 'retained');
 		CREATE TABLE deployments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), app_id uuid NOT NULL, status text NOT NULL,
-			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());`); err != nil {
+			error text, rootfs_key text NOT NULL DEFAULT '', deleted_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+		CREATE TABLE stored_workflows (app_id uuid NOT NULL, name text NOT NULL, draft jsonb NOT NULL, published jsonb);`); err != nil {
 		t.Fatal(err)
 	}
 	// The sandbox pin trigger reuses the production layer retention fence.

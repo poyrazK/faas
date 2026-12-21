@@ -1526,3 +1526,11 @@ CREATE TABLE agent_run_contexts (
  pinned_at timestamptz,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Stored workflows a sandbox job definition delete checks for references
+-- (ADR-20261206154100); owned by the stored workflow migrations.
+CREATE TABLE stored_workflows (
+ app_id uuid NOT NULL,
+ name text NOT NULL,
+ draft jsonb NOT NULL,
+ published jsonb
+);

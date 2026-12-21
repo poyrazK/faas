@@ -185,6 +185,14 @@ func (s *server) getAppRequestAnalytics(w http.ResponseWriter, r *http.Request, 
 		api.WriteProblem(w, api.ErrValidation(err.Error()))
 		return
 	}
+	switch r.URL.Query().Get("compare") {
+	case "":
+	case "previous":
+		window.ComparePrevious = true
+	default:
+		api.WriteProblem(w, api.ErrValidation("compare must be previous"))
+		return
+	}
 	response, err := s.requestAnalyticsResponse(r.Context(), app, acct, window, groupBy)
 	if err != nil {
 		s.log.Warn("request analytics read failed", "app_id", app.ID, "err", err)
@@ -318,6 +326,10 @@ type requestAnalyticsWindow struct {
 	WindowClamped  bool
 	// Status narrows the read to requests answered with these statuses.
 	Status analyticsrollup.StatusFilter
+	// Retention is the plan's telemetry retention the window was clamped to.
+	Retention time.Duration
+	// ComparePrevious adds the previous window of the same length.
+	ComparePrevious bool
 }
 
 // parseRequestAnalyticsWindow accepts the legacy duration form (24h, 7d) and
@@ -335,6 +347,7 @@ func parseRequestAnalyticsWindowWithDefault(r *http.Request, now time.Time, rete
 	}
 	window.From, window.Until = analyticsrollup.AlignWindow(window.From, window.Until, window.AsOf, retention)
 	window.Since = window.Until.Sub(window.From)
+	window.Retention = retention
 	return window, nil
 }
 
@@ -663,8 +676,18 @@ func (s *server) requestAnalyticsResponse(ctx context.Context, app state.App, ac
 		}
 	}
 
+	var previous *api.RequestAnalyticsPreviousPeriod
+	if window.ComparePrevious {
+		if previous, err = s.attachRequestAnalyticsPrevious(ctx, app, acct, window, groupBy, groups); err != nil {
+			return api.RequestAnalyticsResponse{}, err
+		}
+		if previous == nil {
+			omitted = append(omitted, "previous_period")
+		}
+	}
 	telemetryComplete, telemetryGaps := s.requestAnalyticsCompleteness(ctx, app.ID, window)
 	return api.RequestAnalyticsResponse{
+		Previous:              previous,
 		Omitted:               omitted,
 		SampledMeasures:       requestAnalyticsSampledMeasuresState(sampledOK),
 		TelemetryComplete:     telemetryComplete,

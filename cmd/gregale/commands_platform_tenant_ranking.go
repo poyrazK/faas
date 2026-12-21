@@ -12,16 +12,16 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const platformTenantRankingUsage = "usage: gregale api tenant ranking list [--sort impact|cost|margin|revenue|requests] [--month YYYY-MM] [--limit N]"
+const platformTenantRankingUsage = "usage: gregale api tenant ranking list [--sort impact|cost|margin|revenue|requests|health] [--month YYYY-MM] [--limit N]"
 
 var rankingSorts = []string{api.Customer360SortImpact, api.Customer360SortCost, api.Customer360SortMargin,
-	api.Customer360SortRevenue, api.Customer360SortRequests}
+	api.Customer360SortRevenue, api.Customer360SortRequests, api.Customer360SortHealth}
 
 // cmdPlatformTenantRanking ranks the account's customers for one month
 // (ADR-20261209093623).
 func cmdPlatformTenantRanking(args []string) int {
 	fs := newFlagSet("platform-tenants ranking", flag.ContinueOnError)
-	sort := fs.String("sort", api.Customer360SortImpact, "impact, cost, margin (lowest first), revenue or requests")
+	sort := fs.String("sort", api.Customer360SortImpact, "impact, cost, margin (lowest first), revenue, requests or health (lowest score first)")
 	month := fs.String("month", "", "UTC month (default: this month)")
 	limit := fs.Int("limit", api.Customer360ListDefault, fmt.Sprintf("customers to show (1..%d)", api.Customer360ListMax))
 	if err := fs.Parse(args); err != nil {
@@ -55,15 +55,27 @@ func printCustomerRanking(out api.Customer360ListResponse) {
 	_, _ = fmt.Fprintf(osStdout, "Customers by %s, %s – %s (cost is an estimate)\n\n", out.Sort,
 		out.PeriodStart.Format(time.DateOnly), out.PeriodEnd.Format(time.RFC3339))
 	tw := tabwriter.NewWriter(osStdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "CUSTOMER\tREF\tOPEN ISSUES\tREQUESTS\tERRORS\tAI TOKENS\tREVENUE\tEST. COST\tMARGIN")
+	health := slices.ContainsFunc(out.Customers, func(c api.Customer360ListEntry) bool { return c.Health != nil })
+	header := "CUSTOMER\tREF\tOPEN ISSUES\tREQUESTS\tERRORS\tAI TOKENS\tREVENUE\tEST. COST\tMARGIN"
+	if health {
+		header += "\tHEALTH"
+	}
+	_, _ = fmt.Fprintln(tw, header)
 	for _, c := range out.Customers {
 		margin := "-"
 		if c.MarginMillicents != nil {
 			margin = formatMillicents(c.CostCurrency, *c.MarginMillicents)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d/%d\t%d\t%d\t%d\t%s\t%s\t%s\n", c.Customer.Name, c.Customer.ExternalRef, c.OpenIssues, c.Issues,
+		score := ""
+		if health {
+			score = "\t-"
+			if c.Health != nil {
+				score = fmt.Sprintf("\t%d %s", c.Health.Score, c.Health.Band)
+			}
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d/%d\t%d\t%d\t%d\t%s\t%s\t%s%s\n", c.Customer.Name, c.Customer.ExternalRef, c.OpenIssues, c.Issues,
 			c.Requests, c.Errors, c.AITokens, formatMillicents(c.RevenueCurrency, c.RevenueMillicents),
-			formatMillicents(c.CostCurrency, c.CostMillicents), margin)
+			formatMillicents(c.CostCurrency, c.CostMillicents), margin, score)
 	}
 	_ = tw.Flush()
 	if out.Truncated {

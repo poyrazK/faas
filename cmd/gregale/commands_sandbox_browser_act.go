@@ -119,6 +119,9 @@ func runSandboxBrowserAct(ctx context.Context, client *api.Client, id string, re
 		if p := pageLoadProblem("The page did not load", res.Output); p != nil && res.ExitCode != nil {
 			return printErr("The page did not load", p)
 		}
+		if p := humanControlProblem("A person holds the browser", res.Output, res.ExitCode); p != nil {
+			return printErr("A person holds the browser", p)
+		}
 		return printErr("The browser action failed", err)
 	}
 	if screenshot != "" {

@@ -505,6 +505,9 @@ const (
 	// plans it may pick and change its own plan (ADR-20261219084814 §3).
 	ScopePlatformTenantPlanRead   = "platform_tenant:plan:read"
 	ScopePlatformTenantPlanManage = "platform_tenant:plan:manage"
+	// ScopePlatformTenantHealthRead lets a tenant read its own health score,
+	// without the owner's margin (ADR-20261220191127 §4).
+	ScopePlatformTenantHealthRead = "platform_tenant:health:read"
 )
 
 // validScopes is the closed set of scope strings the API accepts. The

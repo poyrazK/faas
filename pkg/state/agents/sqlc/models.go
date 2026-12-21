@@ -1520,6 +1520,13 @@ type ScenarioTestActionPolicy struct {
 	AppID pgtype.UUID
 }
 
+type StoredWorkflow struct {
+	AppID     pgtype.UUID
+	Name      string
+	Draft     []byte
+	Published []byte
+}
+
 type UsageMinute struct {
 	AccountID  pgtype.UUID
 	InstanceID pgtype.UUID

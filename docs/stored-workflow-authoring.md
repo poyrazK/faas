@@ -84,8 +84,9 @@ from a template](stored-workflows-templates.md).
 | `budget-stop-incident-io` | Page through incident.io when a financial budget stops work | Create an incident.io integration, replace its placeholder UUID, set the alert source config ID, and publish on one app |
 | `customer-lifecycle-slack` | Post Product Control customer changes to Slack | Create a Slack integration, replace its placeholder UUID, and set the channel |
 | `issue-resolved-notify-customers` | Mail the owners and admins of each customer organization linked to an issue when it is resolved | Make an Auth admin key with `--scopes members:notify`, create an integration for your Auth app with it, replace its placeholder UUID, and set the title and body |
+| `customer-health-slack` | Post to Slack when a customer's [health score](platform-tenants.md#spot-customers-in-trouble-with-a-health-score) changes band (internal preview) | Create a Slack integration, replace its placeholder UUIDs, set the channel, and publish on one app |
 
-`--list` prints each starter with its trigger. The last six react to
+`--list` prints each starter with its trigger. The last seven react to
 [platform events](events.md#platform-events) and need no handler code: each
 step calls the provider through an
 [outbound integration](outbound-integrations.md), which is a preview

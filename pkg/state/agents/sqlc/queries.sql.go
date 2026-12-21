@@ -3494,6 +3494,29 @@ func (q *Queries) DeleteSandboxExtraction(ctx context.Context, db DBTX, actionID
 	return err
 }
 
+const deleteSandboxJobDefinition = `-- name: DeleteSandboxJobDefinition :execrows
+WITH drafts AS (
+    DELETE FROM sandbox_job_definition_drafts
+    WHERE account_id=$1::text::uuid AND name=$2::text
+)
+DELETE FROM sandbox_job_definitions
+WHERE account_id=$1::text::uuid AND name=$2::text
+`
+
+type DeleteSandboxJobDefinitionParams struct {
+	AccountID string
+	Name      string
+}
+
+// Publications cascade from their revisions; drafts are separate rows.
+func (q *Queries) DeleteSandboxJobDefinition(ctx context.Context, db DBTX, arg DeleteSandboxJobDefinitionParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteSandboxJobDefinition, arg.AccountID, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteSandboxJobDefinitionProtection = `-- name: DeleteSandboxJobDefinitionProtection :exec
 DELETE FROM sandbox_job_definition_protections
 WHERE account_id=$1::text::uuid AND name=$2
@@ -6292,6 +6315,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   record, coalesce(max_actions, 0)::integer AS max_actions,
+  coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -6365,6 +6389,7 @@ type GetSandboxSessionRow struct {
 	StaticEgress                string
 	Record                      bool
 	MaxActions                  int32
+	EgressProxy                 string
 	StoredBytes                 int64
 }
 
@@ -6430,6 +6455,7 @@ func (q *Queries) GetSandboxSession(ctx context.Context, db DBTX, arg GetSandbox
 		&i.StaticEgress,
 		&i.Record,
 		&i.MaxActions,
+		&i.EgressProxy,
 		&i.StoredBytes,
 	)
 	return i, err
@@ -10813,6 +10839,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id, coalesce(static_egress, '')::text AS static_egress,
   record, coalesce(max_actions, 0)::integer AS max_actions,
+  coalesce((SELECT ep.name FROM sandbox_egress_proxies ep WHERE ep.id=sandbox_sessions.egress_proxy_id), '')::text AS egress_proxy,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
   -- volbackup.ChunkBytes).
   (coalesce((SELECT c.mem_bytes + c.vmstate_bytes FROM sandbox_session_captures c
@@ -10895,6 +10922,7 @@ type ListSandboxSessionsRow struct {
 	StaticEgress                string
 	Record                      bool
 	MaxActions                  int32
+	EgressProxy                 string
 	StoredBytes                 int64
 }
 
@@ -10974,6 +11002,7 @@ func (q *Queries) ListSandboxSessions(ctx context.Context, db DBTX, arg ListSand
 			&i.StaticEgress,
 			&i.Record,
 			&i.MaxActions,
+			&i.EgressProxy,
 			&i.StoredBytes,
 		); err != nil {
 			return nil, err
@@ -16747,6 +16776,33 @@ func (q *Queries) SandboxJobDefinitionHistory(ctx context.Context, db DBTX, arg 
 		return nil, err
 	}
 	return items, nil
+}
+
+const sandboxJobDefinitionInUse = `-- name: SandboxJobDefinitionInUse :one
+SELECT (EXISTS (
+    SELECT 1 FROM sandbox_jobs j
+    WHERE j.account_id=$1::text::uuid AND j.request->'definition'->>'name'=$2::text
+      AND j.state NOT IN ('succeeded','failed','cancelled')
+) OR EXISTS (
+    SELECT 1 FROM stored_workflows w JOIN apps a ON a.id=w.app_id
+    WHERE a.account_id=$1::text::uuid
+      AND (jsonb_path_exists(w.draft, '$.**.sandbox.definition ? (@ == $name)', jsonb_build_object('name', $2::text))
+        OR jsonb_path_exists(COALESCE(w.published,'{}'::jsonb), '$.**.sandbox.definition ? (@ == $name)', jsonb_build_object('name', $2::text)))
+))::boolean AS in_use
+`
+
+type SandboxJobDefinitionInUseParams struct {
+	AccountID string
+	Name      string
+}
+
+// A definition is in use while an unfinished job runs it or a stored
+// workflow of the account (draft or published, at any depth) names it.
+func (q *Queries) SandboxJobDefinitionInUse(ctx context.Context, db DBTX, arg SandboxJobDefinitionInUseParams) (bool, error) {
+	row := db.QueryRow(ctx, sandboxJobDefinitionInUse, arg.AccountID, arg.Name)
+	var in_use bool
+	err := row.Scan(&in_use)
+	return in_use, err
 }
 
 const sandboxJobReliabilityHistory = `-- name: SandboxJobReliabilityHistory :many
