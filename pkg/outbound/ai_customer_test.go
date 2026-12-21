@@ -24,6 +24,7 @@ type aiCustomerFixture struct {
 	integration Integration
 	backend     *MemoryBackend
 	tenant      string
+	handler     *Handler
 	forwarded   *[]string
 	call        func(values ...string) *httptest.ResponseRecorder
 }
@@ -85,7 +86,7 @@ func newAICustomerFixture(t *testing.T, configure func(*Integration)) aiCustomer
 		handler.ServeHTTP(recorder, r)
 		return recorder
 	}
-	return aiCustomerFixture{integration: integration, backend: backend, tenant: tenant, forwarded: forwarded, call: call}
+	return aiCustomerFixture{integration: integration, backend: backend, tenant: tenant, handler: handler, forwarded: forwarded, call: call}
 }
 
 func TestAICustomerAttribution(t *testing.T) {

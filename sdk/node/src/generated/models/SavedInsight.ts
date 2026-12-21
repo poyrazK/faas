@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { SavedInsightRequest } from './SavedInsightRequest.js';
 /**
- * A saved insight and its last scheduled run. Its value is an events total, a funnel's overall conversion or the first-period retention rate.
+ * A saved insight and its last scheduled run. For drop alerts, last_value is the previous rate minus the latest rate, expressed as a fraction.
  */
 export type SavedInsight = (SavedInsightRequest & {
   /**

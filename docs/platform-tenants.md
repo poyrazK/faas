@@ -180,6 +180,46 @@ Only pre-linked surfaces are eligible. The hostname must match an owner-configur
 
 The downstream service sends its bearer to `GET /v1/platform-tenant-self/usage?since=…&until=…` or `GET /v1/platform-tenant-self/usage-statements?period_start=…&period_end=…&limit=100&offset=0`. Statement listing returns lightweight summaries of finalized revisions only, newest period/revision first, with `next_offset` when another page exists; `GET /v1/platform-tenant-self/usage-statements/{statement_id}` retrieves one full finalized revision and its line items. Draft, superseded, and other tenants' statements are hidden as not found. Usage also carries `ai_tokens` and an `ai` list (requests, input and output tokens per AI integration and app) for the customer's [AI gateway](ai-gateway.md) calls, never their cost, so a portal can show consumption. No other writes, invoice handoff, activity, or account management are exposed by these tenant-bound scopes. See [ADR-247](adr/247-platform-tenant-self-service.md) and [ADR-284](adr/284-platform-tenant-self-activation.md).
 
+## Let downstream customers change their own plan
+
+Rank the [tenant plans](api-monetization.md#tenant-plans) a customer may
+pick for itself; a higher rank is a bigger plan:
+
+```bash
+gregale api tenant plan update --plan starter --self-serve-rank 1
+gregale api tenant plan update --plan growth --self-serve-rank 2
+```
+
+A customer on a ranked plan, or on none, can then move between the ranked
+plans in its currency. A customer on a plan you did not rank stays where you
+put it. Ranks run 1-20 and are unique per account, and a ranked plan with a
+monthly fee or minimum must prorate it (`--prorate-monthly-fees`).
+
+- **Upgrades** apply from the next minute, with the new plan's card, request
+  budget and AI limits, and a prorated monthly fee.
+- **Downgrades** apply at the start of the next UTC month. Until then the
+  customer can cancel by picking its current plan.
+- Assigning a plan yourself (`gregale api tenant plan set`) cancels a pending
+  downgrade. A customer changes its plan at most 10 times per UTC day
+  (`429 platform_tenant_plan_change_limit`).
+
+The customer changes its plan in one of two ways:
+
+- **Its own API.** A tenant token with `platform_tenant:plan:read` calls
+  `GET /v1/platform-tenant-self/plan` for its plan, any pending change and the
+  offered plans. With `platform_tenant:plan:manage` it calls
+  `POST /v1/platform-tenant-self/plan-changes` with `{"plan_id":"…"}`.
+- **A hosted page.** `gregale api tenant plan link --id TENANT_ID` mints a
+  24-hour link to a Gregale page listing the offered plans. Send it in an
+  email or show it in your app. Gregale also puts a link in `upgrade_url` on
+  the customer's `429 tenant_request_budget_exceeded` and on a
+  [plan AI limit](ai-gateway-customer-spend.md) refusal, when a bigger ranked
+  plan exists.
+
+Gregale does not take card payments for these plans. Bill the new price
+through your statements as for any assignment. See
+[ADR-20261219084814](adr/20261219084814-tenant-self-serve-plan-changes.md).
+
 ## Let downstream customers rotate their own consumer keys
 
 An owner can separately grant `platform_tenant:credentials:read` for linked-consumer and key metadata, and `platform_tenant:credentials:manage` for key creation, rotation, and revocation. The owner must first enable the tenant's [credential delegation policy](adr/288-platform-tenant-credential-policy.md); it restricts key scopes and the active-key ceiling per consumer. The manage scope never overrides that policy, and revocation stays available after issuance is disabled.
@@ -219,7 +259,7 @@ Content-Type: application/json
 
 `GET` on the same path returns the ceilings, admitted-request counters for the current UTC minute and day, and their reset times. Both fields are required on `PUT`; zero disables that dimension, and both zero means no active budget. There is no default ceiling. The configured safety maxima are 1,000,000 per minute and 100,000,000 per day. Counts combine linked consumer-key traffic and verified tenant-surface traffic across every app. Requests on unrelated app domains or independent JWT identities without a platform tenant are outside this policy.
 
-One admitted request consumes one unit even if its guest later fails. The gate runs after ordinary app/account limits but before request buffering or waking an instance. At the ceiling, Gregale returns `429 tenant_request_budget_exceeded`, `Retry-After`, and `x-faas-rate-limit-scope: platform-tenant`; rejected requests are not billed. If the authoritative counter cannot be checked, tenant-attributed traffic returns `503 tenant_request_budget_unavailable` rather than relying on a replica-local fallback. This is an admission control, not an exact monetary spend cap or an invoice. See [ADR-240](adr/240-platform-tenant-request-budgets.md).
+One admitted request consumes one unit even if its guest later fails. The gate runs after ordinary app/account limits but before request buffering or waking an instance. At the ceiling, Gregale returns `429 tenant_request_budget_exceeded`, `Retry-After`, and `x-faas-rate-limit-scope: platform-tenant`; rejected requests are not billed. When the customer may move to a bigger plan [it picks itself](#let-downstream-customers-change-their-own-plan), the body carries `upgrade_url`. If the authoritative counter cannot be checked, tenant-attributed traffic returns `503 tenant_request_budget_unavailable` rather than relying on a replica-local fallback. This is an admission control, not an exact monetary spend cap or an invoice. See [ADR-240](adr/240-platform-tenant-request-budgets.md).
 
 ## Triage one customer's request activity across apps
 
