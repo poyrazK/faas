@@ -173,3 +173,75 @@ func TestSandboxJobRegistryCredentials(t *testing.T) {
 		t.Fatalf("without docker = %d %s", w.Code, w.Body)
 	}
 }
+
+// adr: 20261207161113 §12 — a session's registry logins are set when it is
+// created: a network update that replaces or clears its credentials would
+// drop them from the sealed blob while the guest's Docker config keeps the
+// placeholder, so it is refused.
+func TestUpdateNetworkKeepsRegistryCredentials(t *testing.T) {
+	f, _ := registryFixture(t)
+	f.h.EgressPolicy, f.h.NetworkUpdate = true, true
+	code, raw := f.create(t, nil, `{"preset":"codex","docker":true,"network":{"mode":"web"},
+	  "registry_credentials":{"project":"shop","registries":["ghcr.io"]}}`)
+	var sb api.Sandbox
+	if code != http.StatusCreated || json.Unmarshal(raw, &sb) != nil {
+		t.Fatalf("create = %d %s", code, raw)
+	}
+	f.setState(t, sb.ID, agentstore.SandboxQueued, false)
+	for name, body := range map[string]string{
+		"clear":   `{"credentials":[]}`,
+		"replace": `{"credentials":[{"env":"T","hosts":["api.openai.com"],"value":"value-0002"}]}`,
+	} {
+		var p api.Problem
+		if code := patchNetwork(t, f.fixture, sb.ID, body, &p); code != http.StatusBadRequest || !strings.Contains(p.Detail, "registry credentials") {
+			t.Errorf("%s = %d %+v", name, code, p)
+		}
+	}
+	if f.store.netState(sb.ID).Revision != 0 {
+		t.Fatal("a refused change was recorded")
+	}
+}
+
+// adr: 20261207161113 §12 — a debug session for a job that used registry
+// credentials seals them again for itself, checked against whoever opens it.
+func TestSandboxJobDebugCarriesRegistryCredentials(t *testing.T) {
+	const snapshotID = "5d0f6b8e-3f43-4c43-9f5e-0b8f0c1d2e3f"
+	debug := func(key *state.APIKey) (*registryTestFixture, *[]string, *httptest.ResponseRecorder) {
+		f, seals := registryFixture(t)
+		unpacked := int64(1024)
+		digest := strings.Repeat("b", 64)
+		f.store.snapshots = []agentstore.SandboxSnapshot{{
+			ID: snapshotID, AccountID: account, SandboxID: uuid.Nil.String(), State: agentstore.SandboxSnapshotReady,
+			StorageKey: agentstore.SandboxSnapshotKey(account, snapshotID), Bytes: 512, SHA256: digest,
+			UnpackedBytes: &unpacked, ExpiresAt: f.now.Add(time.Hour),
+		}}
+		input := agentstore.SandboxJobInput{CreateSandboxJobRequest: api.CreateSandboxJobRequest{
+			SnapshotID: snapshotID, Command: []string{"docker", "pull", "ghcr.io/octo/private"}, Docker: true,
+			RegistryCredentials: &api.SandboxRegistryCredentials{Project: "shop", Registries: []string{"ghcr.io"}},
+		}, SourceSnapshot: &api.SandboxSnapshot{ID: snapshotID, SHA256: digest}}
+		f.h.Jobs = &sandboxJobFixtureStore{sessions: f.store, job: agentstore.SandboxJob{
+			ID: jobID, AccountID: account, SandboxID: uuid.Nil.String(), State: api.SandboxJobFailed, Request: input,
+		}}
+		r := httptest.NewRequest(http.MethodPost, "/v1/sandbox-jobs/"+jobID+"/debug", nil)
+		r.SetPathValue("id", jobID)
+		r.Header.Set("Idempotency-Key", "debug-registry")
+		if key != nil {
+			r = r.WithContext(middleware.WithPrincipal(r.Context(), pro(), key, nil))
+		}
+		w := httptest.NewRecorder()
+		f.h.DebugJob(w, r, pro())
+		return f, seals, w
+	}
+	f, seals, w := debug(nil)
+	if w.Code != http.StatusCreated || !slices.Equal(*seals, []string{"ghcr.io"}) || len(f.store.admitted.CredentialsSealed) == 0 {
+		t.Fatalf("debug = %d %s, seals %v", w.Code, w.Body, *seals)
+	}
+	_, sealed := openTestBlob(t, f.store.admitted.CredentialsSealed)
+	if len(sealed.Credentials) != 1 || sealed.Credentials[0].DockerRegistry != "ghcr.io" {
+		t.Fatalf("sealed = %+v", sealed.Credentials)
+	}
+	f, seals, w = debug(&state.APIKey{ID: "k2", Scopes: []string{"sandboxes:write"}})
+	if w.Code != http.StatusForbidden || len(*seals) != 0 || len(f.store.sessions) != 0 {
+		t.Fatalf("sandboxes-only key = %d %s, seals %v", w.Code, w.Body, *seals)
+	}
+}

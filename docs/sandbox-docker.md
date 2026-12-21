@@ -77,6 +77,12 @@ session.
   `registry_credential_not_found` before the session starts.
 - **Who may.** The key needs `sandboxes:write` and `registry_credentials:read`
   (or `admin`), and must reach the project. An app key cannot use them.
+- **Your own login wins.** If you run `docker login` for one of these
+  registries inside the session, Gregale keeps your entry on later resumes.
+  The registry logins are set when the session is created: a network update
+  cannot change the session's `credentials` afterwards.
+- **Usernames.** A stored username with a colon cannot be used; the session
+  is refused before it starts.
 - **Network.** In the default `registries` mode only the registries listed
   above can carry a credential; a private registry on another host needs
   `--network web`.

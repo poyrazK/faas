@@ -48,6 +48,7 @@ func TestSealSandboxRegistryCredential(t *testing.T) {
 		{"project:" + sandboxProject, "ghcr.io"}:         {username: "octo", sealed: sealRegistry(secretd.RegistryCredentialNamespace, "ghp_registry_secret")},
 		{"project:" + sandboxProject, "quay.io"}:         {username: "q", sealed: sealRegistry("other_namespace", "quay_secret_1")},
 		{"project:" + sandboxProject, "registry.a.io"}:   {username: "a", sealed: sealRegistry(secretd.RegistryCredentialNamespace, "line\nbreak")},
+		{"project:" + sandboxProject, "registry.b.io"}:   {username: "org:robot", sealed: sealRegistry(secretd.RegistryCredentialNamespace, "robot_secret_1")},
 		{"project:" + sandboxProject, "index.docker.io"}: {username: "hubuser", sealed: sealRegistry(secretd.RegistryCredentialNamespace, "dckr_pat_hub")},
 	}
 	store := &sandboxRegistryStore{fakeStore: f.store}
@@ -86,6 +87,7 @@ func TestSealSandboxRegistryCredential(t *testing.T) {
 		"no credential for the host":   {sandboxProject, "gcr.io", codes.NotFound},
 		"another namespace's envelope": {sandboxProject, "quay.io", codes.FailedPrecondition},
 		"a password with a line break": {sandboxProject, "registry.a.io", codes.FailedPrecondition},
+		"a username with a colon":      {sandboxProject, "registry.b.io", codes.FailedPrecondition},
 		"malformed project id":         {"shop", "ghcr.io", codes.InvalidArgument},
 		"a registry with a path":       {sandboxProject, "ghcr.io/octo", codes.InvalidArgument},
 		"an upper-case registry":       {sandboxProject, "GHCR.io", codes.InvalidArgument},

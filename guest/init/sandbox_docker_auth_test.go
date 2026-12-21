@@ -102,3 +102,77 @@ func TestDockerAuthsValidation(t *testing.T) {
 		}
 	}
 }
+
+// adr: 20261207161113 §12 — egress_trust runs again on every resume: a login
+// the user wrote for a brokered registry stays, and an earlier placeholder
+// is replaced.
+func TestWriteDockerConfigKeepsTheUsersLogin(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".docker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	enc := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	oldPH, newPH := "gregale_ph_abcdefghijklmnopqrstuvwxyz234567", "gregale_ph_234567abcdefghijklmnopqrstuvwxyz"
+	existing := `{"auths":{"ghcr.io":{"auth":"` + enc("me:ghp_personal") + `"},"quay.io":{"auth":"` + enc("robot:"+oldPH) + `"}}}`
+	path := filepath.Join(home, ".docker/config.json")
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	auths := []sandboxproto.DockerAuth{
+		{Registry: "ghcr.io", Username: "octo", Placeholder: newPH, Hosts: []string{"ghcr.io"}},
+		{Registry: "quay.io", Username: "robot", Placeholder: newPH, Hosts: []string{"quay.io"}},
+	}
+	if err := writeDockerConfig(home, auths, -1); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Auths map[string]struct{ Auth string } `json:"auths"`
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		t.Fatal(err)
+	}
+	if c.Auths["ghcr.io"].Auth != enc("me:ghp_personal") || c.Auths["quay.io"].Auth != enc("robot:"+newPH) {
+		t.Fatalf("auths = %+v", c.Auths)
+	}
+}
+
+// The session user owns its home: a .docker or a temp file linked out of it
+// is never written through.
+func TestWriteDockerConfigStaysInsideHome(t *testing.T) {
+	auths := []sandboxproto.DockerAuth{{Registry: "ghcr.io", Username: "octo",
+		Placeholder: "gregale_ph_abcdefghijklmnopqrstuvwxyz234567", Hosts: []string{"ghcr.io"}}}
+	home, outside := t.TempDir(), t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(home, ".docker")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDockerConfig(home, auths, -1); err == nil {
+		t.Fatal("wrote through a .docker linked out of home")
+	}
+	if left, _ := os.ReadDir(outside); len(left) != 0 {
+		t.Fatalf("files outside home: %v", left)
+	}
+	home = t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".docker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(outside, "victim")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(home, ".docker/config.json.gregale")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDockerConfig(home, auths, -1); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != "keep" {
+		t.Fatalf("the linked file was written: %q", got)
+	}
+	if fi, err := os.Lstat(filepath.Join(home, ".docker/config.json")); err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("config.json = %v %v", fi, err)
+	}
+}
