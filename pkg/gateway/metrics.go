@@ -1130,7 +1130,7 @@ func NewMetrics() *Metrics {
 		}),
 		requestTelemetryUnrecorded: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "gateway_request_telemetry_unrecorded_total",
-			Help: "Requests counted in gateway_requests_total for an app that recorded no telemetry row because the request carried no account or app ID. Expected to stay at zero.",
+			Help: "Requests counted in gateway_requests_total for an app that recorded no telemetry row: a public request without its account or app ID, or a service call too incomplete to record. Expected to stay at zero.",
 		}),
 		requestAnalyticsRollups: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "gateway_request_analytics_rollup_requests_total",
