@@ -123,8 +123,8 @@ func callTool(t *testing.T, f *fixture, body, key string, out any) int {
 	return w.Code
 }
 
-// runCall steps the call worker until the call is done.
-func runCall(t *testing.T, f *fixture, ts *toolStore, id string) agentstore.SandboxToolCall {
+// runToolCall steps the call worker until the call is done.
+func runToolCall(t *testing.T, f *fixture, ts *toolStore, id string) agentstore.SandboxToolCall {
 	t.Helper()
 	for range 8 {
 		if err := f.h.ProcessToolCall(t.Context(), ts); err != nil && !errors.Is(err, agentstore.ErrNotFound) {
@@ -157,7 +157,7 @@ func TestToolCallRunsOnceFromTheReadyCheckpoint(t *testing.T) {
 		t.Fatalf("repeat = %d %+v (%d calls)", code, again, len(ts.calls))
 	}
 	inputs := len(g.inputs)
-	c := runCall(t, f, ts, first.ID)
+	c := runToolCall(t, f, ts, first.ID)
 	if c.State != api.SandboxToolCallSucceeded || string(c.Output) != `{"score":0.9}` || c.ExitCode == nil || *c.ExitCode != 0 {
 		t.Fatalf("call = %+v", c)
 	}
@@ -206,7 +206,7 @@ func TestToolCallFailsWithTheCommandsError(t *testing.T) {
 	g.mu.Unlock()
 	var call api.SandboxToolCall
 	callTool(t, f, `{"input":{"ticker":"ACME"}}`, "", &call)
-	c := runCall(t, f, ts, call.ID)
+	c := runToolCall(t, f, ts, call.ID)
 	if c.State != api.SandboxToolCallFailed || c.ErrorCode != api.SandboxToolCallErrTool || c.ExitCode == nil || *c.ExitCode != 3 ||
 		c.StderrTail != "analyzing\n" {
 		t.Fatalf("call = %+v", c)
@@ -254,7 +254,7 @@ func TestToolCallReturnsTheFilesItLeft(t *testing.T) {
 	}
 	var call api.SandboxToolCall
 	callTool(t, f, `{"input":{"ticker":"ACME"}}`, "", &call)
-	c := runCall(t, f, ts, call.ID)
+	c := runToolCall(t, f, ts, call.ID)
 	if c.State != api.SandboxToolCallSucceeded || len(persisted) != 1 || !strings.Contains(persisted[0], " "+api.SandboxToolFilesDir+" ") {
 		t.Fatalf("call = %+v persisted %q", c, persisted)
 	}
@@ -282,7 +282,7 @@ func TestToolCallFailsWhenItsFilesDoNotSave(t *testing.T) {
 	}
 	var call api.SandboxToolCall
 	callTool(t, f, `{"input":{"ticker":"ACME"}}`, "", &call)
-	c := runCall(t, f, ts, call.ID)
+	c := runToolCall(t, f, ts, call.ID)
 	if c.State != api.SandboxToolCallFailed || c.ErrorCode != api.SandboxToolCallErrFiles || c.ExitCode == nil || *c.ExitCode != 0 {
 		t.Fatalf("call = %+v", c)
 	}
@@ -339,7 +339,7 @@ func TestToolCallJudgesAnExitedRunWhoseSessionEnded(t *testing.T) {
 			ts.setSession(c.Run.SessionID, agentstore.SandboxReady)
 		}
 	}
-	c := runCall(t, f, ts, call.ID)
+	c := runToolCall(t, f, ts, call.ID)
 	if c.State != api.SandboxToolCallSucceeded || string(c.Output) != `{"score":0.9}` {
 		t.Fatalf("call = %s %s %s", c.State, c.ErrorCode, c.ErrorMessage)
 	}
