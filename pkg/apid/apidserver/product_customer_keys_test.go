@@ -71,8 +71,11 @@ func TestProductControlCustomerKeys(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "keys.access.jwt", "refresh_token": "refresh", "expires_in": 600})
 		case r.Header.Get("Authorization") != "Bearer keys.access.jwt":
 			w.WriteHeader(401)
-		case r.URL.Path == "/authz/v1/orgs/"+org+"/email-recipient":
-			_ = json.NewEncoder(w).Encode(map[string]any{"protocol": 1, "actor_id": actor, "organization_id": org, "role": role.Load()})
+		case r.URL.Path == "/auth/v1/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": actor, "email": "member@example.com"})
+		case strings.HasSuffix(r.URL.Path, "/email-recipient"):
+			// An Auth app without Product Control email: keys must not need it.
+			w.WriteHeader(404)
 		default:
 			_ = json.NewEncoder(w).Encode(map[string]any{"organizations": []map[string]string{{"id": org, "name": "Keys", "role": role.Load().(string)}}})
 		}
