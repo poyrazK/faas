@@ -366,6 +366,42 @@ still progress. Drain `sandbox_job_waiters` before rolling back agentd or apid.
 Then `faas_sandbox_job_steps: false`; existing jobs run to completion. Drain
 nonterminal jobs that use steps before rolling back to a single-command worker.
 
+## 10. Sandbox pipelines
+
+Pipelines run a stored workflow's sandbox stages as sandbox jobs
+(ADR-20261206154100). Any schedd with workflow dispatch
+(`FAAS_WORKFLOWS_ENABLED=1`, the control plane's and every compute node's) can
+claim a stage, and one without `FAAS_SANDBOX_JOB_PIPELINES=1` fails it. So the
+switch has two steps:
+
+1. Workers: `faas_sandbox_job_pipeline_workers` in
+   `group_vars/control_plane/sandbox_sessions.yml` and
+   `group_vars/compute_nodes/sandbox_job_pipelines.yml` render schedd's
+   `zz-faas-sandbox-job-pipelines.conf` on the control plane and on each
+   compute node. After a release converges them, every
+   `systemctl show faas-schedd -p Environment` has
+   `FAAS_SANDBOX_JOB_PIPELINES=1`.
+2. Admission: then set `faas_sandbox_job_pipelines: true` and converge the
+   control plane. apid renders `FAAS_SANDBOX_JOB_PIPELINES=1` only with
+   `faas_sandbox_job_steps` and the workers switch.
+
+Before admission: every apid, agentd and schedd replica runs rc.415 or later
+(attempt accounting, archive limits), and steps are on (section 9). Accounts
+need the agents capability, as for any sandbox job.
+
+Verify on the released account: `POST /v1/sandbox-pipelines/check` with the
+app's ID and its stored workflow plans a stored workflow with a sandbox step without
+starting anything; then run the workflow and watch its sandbox stage become a
+job that ends `succeeded` and hands its result to the next step.
+
+Daily policies are written by customers (`on_exceeded`: `reject` or `warn`).
+A policy created mid-day counts only from its creation, so advise `warn` until
+the next UTC reset.
+
+Off: stop new pipeline runs, drain active runs and `sandbox_workflow_stages`,
+then set `faas_sandbox_job_pipelines: false` and converge; turn the workers
+off only after that.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions

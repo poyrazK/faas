@@ -1080,6 +1080,20 @@
     state: absent
   loop: "{{ ['60-agents.conf'] if (faas_schedd_agent_runs_on | bool) else ['60-faas-schedd-agents.conf'] }}"
 
+# ADR-20261206154100: schedd runs the sandbox pipeline stages it claims.
+# Every workflow-dispatching schedd needs it before apid admits pipelines
+# (group_vars/control_plane/sandbox_sessions.yml).
+- name: control_plane_service — install schedd's sandbox pipeline switch
+  notify: restart faas-schedd
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/faas-schedd.service.d/zz-faas-sandbox-job-pipelines.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Service]
+      Environment=FAAS_SANDBOX_JOB_PIPELINES={{ '1' if (faas_sandbox_job_pipeline_workers | default(false) | bool) else '0' }}
+
 # ADR-1027: schedd's database scheduler, from the manifest's database hosts
 # (faas_schedd_database_scheduler, rendered by `gregalectl manifest ansible`).
 # A fleet without database hosts keeps neither file.
