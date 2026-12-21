@@ -145,6 +145,24 @@ func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
 			_ = json.NewEncoder(w).Encode(api.AgentContextCanary{Package: "frontend", BaseVersion: 4, Version: 5, Percent: 10, State: "rolled_back", Reason: "tokens",
 				Live:      &api.AgentContextCanaryArm{Version: 4, Runs: 60},
 				Candidate: &api.AgentContextCanaryArm{Version: 5, Runs: 55, RunsWithOutcome: 20, SuccessRate: &rate, TokensPerRun: &tokens, CostPerRunMillicents: &cost}})
+		case "POST /v1/agent-context-packages/frontend/suites":
+			var req api.AgentContextSuiteRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.query = req.Checkpoint + "|" + strings.Join(req.Run, " ") + "|" + req.Tasks[0].Name + "|" + strings.Join(req.Tasks[0].Check, " ")
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(api.AgentContextSuite{ID: "s-1", Package: "frontend", BaseVersion: 4, CandidateVersion: req.Version,
+				Checkpoint: req.Checkpoint, State: "pending", Tasks: req.Tasks})
+		case "GET /v1/agent-context-packages/frontend/suites/s-1":
+			pass := true
+			exit := 0
+			_ = json.NewEncoder(w).Encode(api.AgentContextSuite{ID: "s-1", Package: "frontend", BaseVersion: 4, CandidateVersion: 5, Checkpoint: "base",
+				State: "done", Pass: &pass, Live: &api.AgentContextSuiteArm{Version: 4, Passed: 2, Failed: 1, SuccessRate: 66},
+				Candidate: &api.AgentContextSuiteArm{Version: 5, Passed: 3, SuccessRate: 100},
+				TrialList: []api.AgentContextSuiteTrial{{N: 1, Task: "greet", Arm: "live", State: "passed", RunExitCode: &exit}}})
+		case "GET /v1/agent-context-packages/frontend/suites":
+			_ = json.NewEncoder(w).Encode(api.AgentContextSuiteList{Suites: []api.AgentContextSuite{{ID: "s-1", State: "running", BaseVersion: 4, CandidateVersion: 5, Trials: 3}}})
+		case "DELETE /v1/agent-context-packages/frontend/suites/s-1":
+			_ = json.NewEncoder(w).Encode(api.AgentContextSuite{ID: "s-1", Package: "frontend", State: "cancelled", CancelRequested: true})
 		case "GET /v1/agent-context-bindings":
 			_ = json.NewEncoder(w).Encode(api.AgentContextBindingList{Bindings: []api.AgentContextBinding{{App: "web", IntegrationName: "openai", Context: "frontend@live", Inject: "pinned"}}})
 		default:
@@ -330,5 +348,40 @@ func TestAgentContextEvaluateAndCanary(t *testing.T) {
 	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "canary", "show", "frontend"); code != 0 ||
 		!strings.Contains(out, "rolled back: tokens") || !strings.Contains(out, "success 50.0%") || !strings.Contains(out, "tokens/run 1200") {
 		t.Fatalf("canary show: %d %q", code, out)
+	}
+}
+
+func TestAgentContextSuite(t *testing.T) {
+	f := &fakeAgentContextAPI{}
+	srv := f.serve(t)
+	file := filepath.Join(t.TempDir(), "suite.yaml")
+	if err := os.WriteFile(file, []byte("checkpoint: base\nrun: [./agent.sh, --fast]\ntasks:\n  - name: greet\n    prompt: Greet the user.\n    check: [./check.sh]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "suite", "run", "frontend", "--file", file, "--version", "5"); code != 0 ||
+		f.query != "base|./agent.sh --fast|greet|./check.sh" || !strings.Contains(out, "PASS") || !strings.Contains(out, "candidate v5") ||
+		!strings.Contains(out, "canary set frontend --version 5") {
+		t.Fatalf("suite run: %d %q (%q)", code, out, f.query)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "suite", "list", "frontend"); code != 0 || !strings.Contains(out, "s-1  running") {
+		t.Fatalf("suite list: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "package", "suite", "cancel", "frontend", "s-1"); code != 0 || !strings.Contains(out, "cancelled") {
+		t.Fatalf("suite cancel: %d %q", code, out)
+	}
+	typo := filepath.Join(t.TempDir(), "typo.yaml")
+	if err := os.WriteFile(typo, []byte("checkpoint: base\nrun: [x]\ntrails: 3\ntasks: [{name: a, prompt: p}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"suite", "run", "frontend", "--version", "5"},
+		{"suite", "run", "frontend", "--file", file},
+		{"suite", "run", "frontend", "--file", typo, "--version", "5"},
+		{"suite", "show", "frontend"},
+		{"suite", "bogus", "frontend"},
+	} {
+		if code, _ := runAgentContextCLI(t, srv, append([]string{"agent", "context", "package"}, args...)...); code != 1 {
+			t.Errorf("%v = %d; want 1", args, code)
+		}
 	}
 }
