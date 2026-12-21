@@ -479,17 +479,7 @@ func (s *Store) Diff(ctx context.Context, accountID, name string, from, to int) 
 // Resolve resolves a package version (0 for live) and records the
 // resolution, whose ID is stable for the same inputs.
 func (s *Store) Resolve(ctx context.Context, accountID, name string, version int) (api.AgentContextResolution, error) {
-	root, rootRow, acct, err := s.versionInfo(ctx, accountID, name, version)
-	if err != nil {
-		return api.AgentContextResolution{}, err
-	}
-	res, err := agentcontext.Resolve(root, func(r agentcontext.Ref) (agentcontext.VersionInfo, error) {
-		v, _, _, err := s.versionInfo(ctx, accountID, r.Name, r.Version)
-		if errors.Is(err, ErrNotFound) {
-			return v, agentcontext.ErrNotFound
-		}
-		return v, err
-	})
+	res, root, rootRow, acct, err := s.resolve(ctx, accountID, name, version)
 	if err != nil {
 		return api.AgentContextResolution{}, err
 	}
@@ -505,6 +495,52 @@ func (s *Store) Resolve(ctx context.Context, accountID, name string, version int
 	}
 	out.ID, out.CreatedAt = idString(row.ID), row.CreatedAt.Time
 	return out, nil
+}
+
+// resolve walks a package version (0 for live) and what it requires to
+// exact versions, without recording anything.
+func (s *Store) resolve(ctx context.Context, accountID, name string, version int) (agentcontext.Resolution, agentcontext.VersionInfo, sqlc.AgentContextPackageVersion, pgtype.UUID, error) {
+	root, rootRow, acct, err := s.versionInfo(ctx, accountID, name, version)
+	if err != nil {
+		return agentcontext.Resolution{}, root, rootRow, acct, err
+	}
+	res, err := agentcontext.Resolve(root, func(r agentcontext.Ref) (agentcontext.VersionInfo, error) {
+		v, _, _, err := s.versionInfo(ctx, accountID, r.Name, r.Version)
+		if errors.Is(err, ErrNotFound) {
+			return v, agentcontext.ErrNotFound
+		}
+		return v, err
+	})
+	return res, root, rootRow, acct, err
+}
+
+// PackageFiles resolves a package version and returns the resolution with
+// every file's bytes by SHA-256, for the /context image
+// (ADR-20261218233807 §2). It records nothing: builderd calls it, and the
+// resolution rows are apid's. A file whose bytes are gone is ErrFileGone.
+func (s *Store) PackageFiles(ctx context.Context, accountID, name string, version int) (agentcontext.Resolution, map[string][]byte, error) {
+	res, _, _, acct, err := s.resolve(ctx, accountID, name, version)
+	if err != nil {
+		return res, nil, err
+	}
+	shas := make([]string, 0, len(res.Files))
+	for _, f := range res.Files {
+		shas = append(shas, f.SHA256)
+	}
+	rows, err := s.q.GetBlobs(ctx, s.pool, sqlc.GetBlobsParams{AccountID: acct, Shas: shas})
+	if err != nil {
+		return res, nil, err
+	}
+	bodies := make(map[string][]byte, len(rows))
+	for _, r := range rows {
+		bodies[r.Sha256] = r.Body
+	}
+	for _, f := range res.Files {
+		if _, ok := bodies[f.SHA256]; !ok {
+			return res, nil, ErrFileGone
+		}
+	}
+	return res, bodies, nil
 }
 
 func resolutionView(res agentcontext.Resolution, budget int) api.AgentContextResolution {

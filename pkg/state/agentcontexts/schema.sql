@@ -299,8 +299,10 @@ CREATE TABLE agent_context_versions (
     status       text NOT NULL DEFAULT 'building' CHECK (status IN ('building', 'ready', 'failed', 'retired')),
     src_image_key  text NOT NULL DEFAULT '',
     deps_image_key text NOT NULL DEFAULT '',
+    pkg_image_key  text NOT NULL DEFAULT '',
     src_bytes    bigint NOT NULL DEFAULT 0 CHECK (src_bytes >= 0),
     deps_bytes   bigint NOT NULL DEFAULT 0 CHECK (deps_bytes >= 0),
+    pkg_bytes    bigint NOT NULL DEFAULT 0 CHECK (pkg_bytes >= 0),
     error_code   text NOT NULL DEFAULT '',
     build_owner  text NOT NULL DEFAULT '',
     build_lease_until timestamptz,
@@ -320,7 +322,7 @@ CREATE INDEX agent_context_versions_building_idx ON agent_context_versions (crea
 -- digests for dependencies), so a later version reuses them.
 CREATE TABLE agent_context_images (
     account_id  uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-    kind        text NOT NULL CHECK (kind IN ('src', 'deps')),
+    kind        text NOT NULL CHECK (kind IN ('src', 'deps', 'pkg')),
     key         text NOT NULL CHECK (key ~ '^[0-9a-f]{64}$'),
     storage_key text NOT NULL CHECK (storage_key <> ''),
     bytes       bigint NOT NULL CHECK (bytes > 0),

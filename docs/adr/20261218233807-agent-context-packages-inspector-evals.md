@@ -379,6 +379,26 @@ Owner decision, 2026-12-20. ADR-20261027090019 names a different object an "agen
 - **Unchanged.** The capability `agent-contexts`, its flag, the MCP tool names (`gregale_context_index`, `…_read`, `…_search`, `…_need`, `gregale_get_context_run`), the tables, the `X-Gregale-Context` and `X-Gregale-Context-Run` headers and the `name@version` reference syntax. Nothing had been released, so there is no compatibility alias.
 - **Earlier amendments.** Routes and commands in amendments 1–5 read with this mapping applied.
 
+## Amendment 7 (2026-12-21): slice 6 as built, the `/context` drive
+
+Slice 6 is on the same branch, on top of ADR-20261027090019's drives (its amendments 1–3). It covers agent runs only, on cold boot.
+
+- **What goes in.** A context's `package` sources (ADR-20261027090019 amendment 1) are already pinned to a package version when a context version is resolved. builderd now builds a third image from them, the package image. It resolves each pinned package with what it requires, writes every file, and adds a generated `INDEX.md` with the same content as the index tool. A file a package ships as `INDEX.md` at its root is replaced by the generated one on the drive; it stays readable over HTTP and MCP.
+- **Layout.** One package source sits at the image root. Several sit under their source names, each with its own `INDEX.md`, and a top `INDEX.md` lists them. This is the rule git sources follow in the source image.
+- **Requires at `@live`.** A pinned package's own `requires` may name `dep@live`. That is resolved when the image is built, not when the context version is pinned, and a context version's digest does not cover it. A moved dependency reaches the drive only through a new context version, so pin dependencies to exact versions where that matters.
+- **Who reads what.** builderd reads package versions and file bytes from Postgres through a read-only path and records no resolution. Resolution rows remain apid's. builderd writes `agent_context_versions.pkg_image_key` and `pkg_bytes`, and `agent_context_images` rows of kind `pkg`, as it does for the other two images.
+- **Build rules.** The image is assembled like the others: `mkfs.ext4 -d`, the ownership pass, the ADR-101 secret scan (`agent_context_secret_found`), and reuse per account. The reuse key covers each source's place and its resolution digest. Source, dependency and package images together stay under `AgentContextImageMaxMB`. A package version that no longer resolves or whose bytes were pruned fails the version as `agent_context_package_unresolved`. Paths the image cannot name (a double quote, a backslash or a control character) are left out and logged.
+- **Attach.** agentd sends the key as `AgentRunStart.context_pkg_key`; schedd forwards it as `RunAgentStart.context_pkg_key`. Both accept only `agent-contexts/<account>/images/pkg/<64 hex>.ext4`, and only with the guest request's `context.packages` set. vmmd attaches it read-only as `context-pkg`, the last drive: drive 5 after a dependency image, drive 4 without one. It needs the source image, which every context version has (empty when the context names no repository).
+- **Guest.** guest-init mounts it at `/context`, read-only, `nosuid`, `nodev`, `noexec`, with `noload`, and writes nothing there. A failed mount fails the run with the guest failure code `context`.
+- **Switch.** No new switch. The drive follows `FAAS_AGENTD_RUN_CONTEXTS` (ADR-20261027090019 amendment 3) and the same ordering: the runtime release that carries this guest-init goes out before the switch is on.
+- **Version view.** `GET /v1/agent-contexts/{name}/versions` shows `packages_image_bytes` when a version has the image.
+- **Not built.**
+  - Warm restore. The header's amendment of ADR-20261027090015 (three empty context slots in preset snapshots) is not built; a run with a context cold boots.
+  - Sandbox sessions.
+  - Object storage for package file bytes. Amendment 1 expected it to arrive with this slice; the bytes stay in Postgres and only the built image is in the artifact store.
+  - Read events for the drive. As §2 says, reads of a block device are not observed.
+  - Metal evidence. `TestMetalAgentRunContext` covers `/context` with and without a dependency image, but it has not run on the native KVM host, and neither has `make leakcheck`. §Consequences requires that proof before the drive is used.
+
 ## Resolved questions
 
 Owner, 2026-12-18:

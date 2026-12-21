@@ -12,6 +12,9 @@ import (
 // dependency image as the next one. guest-init mounts them read-only and
 // overlays source over dependencies under the run's working directory;
 // writes land in the run's own scratch and never reach the images.
+//
+// A context that names packages (ADR-20261218233807 §2) has a third image,
+// the package image, attached last and mounted read-only at ContextMount.
 
 const (
 	// ContextSourceDrive is the source image's place after the base, the
@@ -19,10 +22,13 @@ const (
 	ContextSourceDrive = 3
 	// ContextDepsDrive is the dependency image's place.
 	ContextDepsDrive = 4
-	// ContextImageSource and ContextImageDeps are the image kinds in a
-	// context image's storage key.
-	ContextImageSource = "src"
-	ContextImageDeps   = "deps"
+	// ContextImageSource, ContextImageDeps and ContextImagePackages are the
+	// image kinds in a context image's storage key.
+	ContextImageSource   = "src"
+	ContextImageDeps     = "deps"
+	ContextImagePackages = "pkg"
+	// ContextMount is where the guest mounts the package image.
+	ContextMount = "/context"
 	// ContextOwnerID owns every file in a context image: the user a run's
 	// harness runs as, so it can edit the tree it sees.
 	ContextOwnerID = 1000
@@ -32,6 +38,17 @@ const (
 type Context struct {
 	// Deps: the dependency image is attached too.
 	Deps bool `json:"deps,omitempty"`
+	// Packages: the package image is attached too, after the others.
+	Packages bool `json:"packages,omitempty"`
+}
+
+// PackagesDrive is the package image's place: after the source image and,
+// when there is one, the dependency image.
+func (c Context) PackagesDrive() int {
+	if c.Deps {
+		return ContextDepsDrive + 1
+	}
+	return ContextDepsDrive
 }
 
 // ContextImageKey is the storage key of an account's context image of kind
@@ -44,7 +61,7 @@ func ContextImageKey(accountID, kind, key string) string {
 // context images of kind and nothing else, so a start frame can attach
 // neither another artifact nor another account's context.
 func ValidContextImageKey(key, accountID, kind string) bool {
-	if accountID == "" || (kind != ContextImageSource && kind != ContextImageDeps) {
+	if accountID == "" || (kind != ContextImageSource && kind != ContextImageDeps && kind != ContextImagePackages) {
 		return false
 	}
 	rest, ok := strings.CutPrefix(key, "agent-contexts/"+accountID+"/images/"+kind+"/")

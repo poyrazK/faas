@@ -306,6 +306,12 @@ func TestRunAgentAttachesContextDrives(t *testing.T) {
 		req.GetStart().Run, req.GetStart().ContextSrcKey, req.GetStart().ContextDepsKey = body, srcKey, depsKey
 		return req
 	}
+	pkg := agentrunproto.ContextImageKey("acct", agentrunproto.ContextImagePackages, strings.Repeat("d", 64))
+	withPkg := func(pkgKey string, c *agentrunproto.Context) *vmmdpb.RunAgentRequest {
+		req := start(src, "", c)
+		req.GetStart().ContextPkgKey = pkgKey
+		return req
+	}
 	fake := &agentRunFake{fakeVMM: &fakeVMM{}}
 	cli := newAgentRunServer(t, fake, true)
 	for _, tc := range []struct {
@@ -315,6 +321,10 @@ func TestRunAgentAttachesContextDrives(t *testing.T) {
 	}{
 		{"source and deps", start(src, deps, &agentrunproto.Context{Deps: true}), codes.OK},
 		{"source only", start(src, "", &agentrunproto.Context{}), codes.OK},
+		{"source and packages", withPkg(pkg, &agentrunproto.Context{Packages: true}), codes.OK},
+		{"packages not declared", withPkg(pkg, &agentrunproto.Context{}), codes.InvalidArgument},
+		{"packages declared, no key", withPkg("", &agentrunproto.Context{Packages: true}), codes.InvalidArgument},
+		{"a source image as packages", withPkg(src, &agentrunproto.Context{Packages: true}), codes.InvalidArgument},
 		{"keys, no context", start(src, "", nil), codes.InvalidArgument},
 		{"context, no keys", start("", "", &agentrunproto.Context{}), codes.InvalidArgument},
 		{"deps not declared", start(src, deps, &agentrunproto.Context{}), codes.InvalidArgument},
@@ -334,7 +344,8 @@ func TestRunAgentAttachesContextDrives(t *testing.T) {
 			t.Errorf("%s: %v, want %v", tc.name, err, tc.want)
 		}
 	}
-	if len(fake.woke) != 2 || fake.woke[0].ContextSrcKey != src || fake.woke[0].ContextDepsKey != deps || fake.woke[1].ContextDepsKey != "" {
+	if len(fake.woke) != 3 || fake.woke[0].ContextSrcKey != src || fake.woke[0].ContextDepsKey != deps || fake.woke[1].ContextDepsKey != "" ||
+		fake.woke[0].ContextPkgKey != "" || fake.woke[2].ContextPkgKey != pkg {
 		t.Fatalf("wake %+v", fake.woke)
 	}
 }

@@ -26,6 +26,8 @@ type RunImages struct {
 	Version int
 	SrcKey  string
 	DepsKey string
+	// PkgKey is the package image mounted at /context; empty: none.
+	PkgKey string
 }
 
 // PinRunContext pins the run to a ready version of its context, or returns
@@ -71,7 +73,7 @@ func (s *Store) PinRunContext(ctx context.Context, accountID, runID string) (Run
 				return fmt.Errorf("pin run context: %w", err)
 			}
 		}
-		out = RunImages{Version: int(v.Version), SrcKey: v.SrcImageKey, DepsKey: v.DepsImageKey}
+		out = RunImages{Version: int(v.Version), SrcKey: v.SrcImageKey, DepsKey: v.DepsImageKey, PkgKey: v.PkgImageKey}
 		return nil
 	})
 	return out, err

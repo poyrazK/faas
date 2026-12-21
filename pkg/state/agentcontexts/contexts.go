@@ -441,7 +441,7 @@ func (s *Store) buildView(ctx context.Context, db sqlc.DBTX, b sqlc.AgentContext
 
 func driveVersionView(v sqlc.AgentContextVersion) (api.AgentContextDriveVersion, error) {
 	out := api.AgentContextDriveVersion{Version: int(v.Version), Digest: v.Digest, Status: v.Status, BaseImage: v.BaseImage,
-		SourceBytes: v.SrcBytes, DepsBytes: v.DepsBytes, ErrorCode: v.ErrorCode, CreatedAt: v.CreatedAt.Time}
+		SourceBytes: v.SrcBytes, DepsBytes: v.DepsBytes, PackagesBytes: v.PkgBytes, ErrorCode: v.ErrorCode, CreatedAt: v.CreatedAt.Time}
 	if err := json.Unmarshal(v.Revisions, &out.Revisions); err != nil {
 		return out, fmt.Errorf("context version revisions: %w", err)
 	}

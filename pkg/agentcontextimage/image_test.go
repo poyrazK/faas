@@ -220,6 +220,44 @@ func TestKeys(t *testing.T) {
 	}
 }
 
+func TestPackagesKey(t *testing.T) {
+	a := agentcontextimage.PackagesKey([]string{"docs=d1", "style=d2"})
+	if a != agentcontextimage.PackagesKey([]string{"style=d2", "docs=d1"}) {
+		t.Fatal("package key depends on source order")
+	}
+	if a == agentcontextimage.PackagesKey([]string{"docs=d1", "style=d3"}) || a == agentcontextimage.PackagesKey([]string{"docs=d1"}) {
+		t.Fatal("package key ignores a resolution")
+	}
+	if a == agentcontextimage.SourceKey("docs=d1", "style=d2") || len(a) != 64 {
+		t.Fatalf("package key %q collides with a source key or is not a sha256 hex", a)
+	}
+}
+
+func TestStagePackages(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "pkg")
+	files := []agentcontextimage.PackageFile{
+		{Path: "instructions/ui.md", Data: []byte("Use Dialog.\n")},
+		{Path: "INDEX.md", Data: []byte("the package's own index")},
+		{Path: "quo\"te.md", Data: []byte("x")},
+		{Path: "../escape.md", Data: []byte("x")},
+	}
+	dropped, err := agentcontextimage.StagePackages(dst, "# Context docs@1\n", files, 1<<20)
+	if err != nil || dropped != 2 {
+		t.Fatalf("StagePackages = %d, %v", dropped, err)
+	}
+	for name, want := range map[string]string{"instructions/ui.md": "Use Dialog.\n", "INDEX.md": "# Context docs@1\n"} {
+		if got, err := os.ReadFile(filepath.Join(dst, name)); err != nil || string(got) != want {
+			t.Fatalf("%s = %q, %v", name, got, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(dst), "escape.md")); !os.IsNotExist(err) {
+		t.Fatalf("an escaping path was written: %v", err)
+	}
+	if _, err := agentcontextimage.StagePackages(filepath.Join(t.TempDir(), "small"), "index", files[:1], 4); !errors.Is(err, agentcontextimage.ErrTooLarge) {
+		t.Fatalf("over budget: %v", err)
+	}
+}
+
 func TestDepsBuildSource(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte("{}"), 0o644); err != nil {

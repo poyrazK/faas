@@ -679,15 +679,21 @@ func TestRunWithContext(t *testing.T) {
 		t.Fatalf("pins %v start %+v context %+v", pins.runs, fake.start, fake.run.Context)
 	}
 
-	// A source-only version sends no deps key.
+	if fake.start.GetContextPkgKey() != "" || fake.run.Context.Packages {
+		t.Fatalf("a version without packages sent %q %+v", fake.start.GetContextPkgKey(), fake.run.Context)
+	}
+
+	// A version with a package image and no deps sends the package key
+	// (ADR-20261218233807 §2) and no deps key.
 	fake = &fakeSchedd{}
 	queueContextRun(t, pool, store, "ok-src-only")
-	srcOnly := &fakeRunContexts{images: agentcontexts.RunImages{Version: 1, SrcKey: src}}
+	pkg := agentrunproto.ContextImageKey(account, agentrunproto.ContextImagePackages, strings.Repeat("c", 64))
+	srcOnly := &fakeRunContexts{images: agentcontexts.RunImages{Version: 1, SrcKey: src, PkgKey: pkg}}
 	if claimed, err := newAgentd(t, store, fake).WithRunContexts(srcOnly).ClaimOnce(ctx); err != nil || !claimed {
 		t.Fatalf("claim %v %v", claimed, err)
 	}
-	if fake.start.GetContextDepsKey() != "" || fake.run.Context == nil || fake.run.Context.Deps {
-		t.Fatalf("source-only start %+v context %+v", fake.start, fake.run.Context)
+	if fake.start.GetContextDepsKey() != "" || fake.start.GetContextPkgKey() != pkg || fake.run.Context == nil || fake.run.Context.Deps || !fake.run.Context.Packages {
+		t.Fatalf("source-and-packages start %+v context %+v", fake.start, fake.run.Context)
 	}
 
 	// A failed read is transient: the run goes back to the queue.

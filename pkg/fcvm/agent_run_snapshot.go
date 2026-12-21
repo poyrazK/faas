@@ -44,7 +44,7 @@ func (m *Manager) CaptureAgentRunSnapshot(ctx context.Context, c AgentRunCapture
 	if m == nil || m.vmm == nil {
 		return nil, SnapshotInfo{}, ErrAgentRunNotConfigured
 	}
-	if c.Wake.Relay != nil || c.Wake.InputKey != "" || c.Wake.ContextSrcKey != "" || c.Wake.ContextDepsKey != "" || c.Wake.Snapshot != nil {
+	if c.Wake.Relay != nil || c.Wake.InputKey != "" || c.Wake.ContextSrcKey != "" || c.Wake.ContextDepsKey != "" || c.Wake.ContextPkgKey != "" || c.Wake.Snapshot != nil {
 		return nil, SnapshotInfo{}, errors.New("fcvm: an agent run capture carries no relay, input, context or snapshot")
 	}
 	if c.Namespace == "" || c.CaptureID == "" || strings.ContainsAny(c.Namespace+c.CaptureID, "/.") {

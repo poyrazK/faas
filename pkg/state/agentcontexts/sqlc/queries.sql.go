@@ -266,7 +266,7 @@ WHERE v.id = (
   ORDER BY q.created_at
   FOR UPDATE OF q SKIP LOCKED
   LIMIT 1)
-RETURNING v.id, v.context_id, v.account_id, v.version, v.digest, v.base_image, v.revisions, v.status, v.src_image_key, v.deps_image_key, v.src_bytes, v.deps_bytes, v.error_code, v.build_owner, v.build_lease_until, v.build_attempts, v.created_at, v.ready_at
+RETURNING v.id, v.context_id, v.account_id, v.version, v.digest, v.base_image, v.revisions, v.status, v.src_image_key, v.deps_image_key, v.pkg_image_key, v.src_bytes, v.deps_bytes, v.pkg_bytes, v.error_code, v.build_owner, v.build_lease_until, v.build_attempts, v.created_at, v.ready_at
 `
 
 type ClaimImageBuildParams struct {
@@ -292,8 +292,10 @@ func (q *Queries) ClaimImageBuild(ctx context.Context, db DBTX, arg ClaimImageBu
 		&i.Status,
 		&i.SrcImageKey,
 		&i.DepsImageKey,
+		&i.PkgImageKey,
 		&i.SrcBytes,
 		&i.DepsBytes,
+		&i.PkgBytes,
 		&i.ErrorCode,
 		&i.BuildOwner,
 		&i.BuildLeaseUntil,
@@ -349,7 +351,7 @@ func (q *Queries) ContextInstallation(ctx context.Context, db DBTX, arg ContextI
 }
 
 const contextVersionByDigest = `-- name: ContextVersionByDigest :one
-SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 AND digest = $2
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, pkg_image_key, src_bytes, deps_bytes, pkg_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 AND digest = $2
 `
 
 type ContextVersionByDigestParams struct {
@@ -371,8 +373,10 @@ func (q *Queries) ContextVersionByDigest(ctx context.Context, db DBTX, arg Conte
 		&i.Status,
 		&i.SrcImageKey,
 		&i.DepsImageKey,
+		&i.PkgImageKey,
 		&i.SrcBytes,
 		&i.DepsBytes,
+		&i.PkgBytes,
 		&i.ErrorCode,
 		&i.BuildOwner,
 		&i.BuildLeaseUntil,
@@ -384,7 +388,7 @@ func (q *Queries) ContextVersionByDigest(ctx context.Context, db DBTX, arg Conte
 }
 
 const contextVersionByID = `-- name: ContextVersionByID :one
-SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE id = $1
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, pkg_image_key, src_bytes, deps_bytes, pkg_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE id = $1
 `
 
 func (q *Queries) ContextVersionByID(ctx context.Context, db DBTX, id pgtype.UUID) (AgentContextVersion, error) {
@@ -401,8 +405,10 @@ func (q *Queries) ContextVersionByID(ctx context.Context, db DBTX, id pgtype.UUI
 		&i.Status,
 		&i.SrcImageKey,
 		&i.DepsImageKey,
+		&i.PkgImageKey,
 		&i.SrcBytes,
 		&i.DepsBytes,
+		&i.PkgBytes,
 		&i.ErrorCode,
 		&i.BuildOwner,
 		&i.BuildLeaseUntil,
@@ -414,7 +420,7 @@ func (q *Queries) ContextVersionByID(ctx context.Context, db DBTX, id pgtype.UUI
 }
 
 const contextVersionByNumber = `-- name: ContextVersionByNumber :one
-SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 AND version = $2
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, pkg_image_key, src_bytes, deps_bytes, pkg_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 AND version = $2
 `
 
 type ContextVersionByNumberParams struct {
@@ -436,8 +442,10 @@ func (q *Queries) ContextVersionByNumber(ctx context.Context, db DBTX, arg Conte
 		&i.Status,
 		&i.SrcImageKey,
 		&i.DepsImageKey,
+		&i.PkgImageKey,
 		&i.SrcBytes,
 		&i.DepsBytes,
+		&i.PkgBytes,
 		&i.ErrorCode,
 		&i.BuildOwner,
 		&i.BuildLeaseUntil,
@@ -925,8 +933,9 @@ func (q *Queries) FinishDraft(ctx context.Context, db DBTX, arg FinishDraftParam
 
 const finishImageBuild = `-- name: FinishImageBuild :execrows
 UPDATE agent_context_versions SET status = 'ready', src_image_key = $1, deps_image_key = $2,
-  src_bytes = $3, deps_bytes = $4, ready_at = now(), build_lease_until = NULL
-WHERE id = $5 AND build_owner = $6 AND status = 'building'
+  src_bytes = $3, deps_bytes = $4, pkg_image_key = $5, pkg_bytes = $6,
+  ready_at = now(), build_lease_until = NULL
+WHERE id = $7 AND build_owner = $8 AND status = 'building'
 `
 
 type FinishImageBuildParams struct {
@@ -934,6 +943,8 @@ type FinishImageBuildParams struct {
 	DepsImageKey string
 	SrcBytes     int64
 	DepsBytes    int64
+	PkgImageKey  string
+	PkgBytes     int64
 	ID           pgtype.UUID
 	Owner        string
 }
@@ -944,6 +955,8 @@ func (q *Queries) FinishImageBuild(ctx context.Context, db DBTX, arg FinishImage
 		arg.DepsImageKey,
 		arg.SrcBytes,
 		arg.DepsBytes,
+		arg.PkgImageKey,
+		arg.PkgBytes,
 		arg.ID,
 		arg.Owner,
 	)
@@ -1419,7 +1432,7 @@ const insertContextVersion = `-- name: InsertContextVersion :one
 INSERT INTO agent_context_versions (context_id, account_id, version, digest, base_image, revisions)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (context_id, digest) DO NOTHING
-RETURNING id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at
+RETURNING id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, pkg_image_key, src_bytes, deps_bytes, pkg_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at
 `
 
 type InsertContextVersionParams struct {
@@ -1452,8 +1465,10 @@ func (q *Queries) InsertContextVersion(ctx context.Context, db DBTX, arg InsertC
 		&i.Status,
 		&i.SrcImageKey,
 		&i.DepsImageKey,
+		&i.PkgImageKey,
 		&i.SrcBytes,
 		&i.DepsBytes,
+		&i.PkgBytes,
 		&i.ErrorCode,
 		&i.BuildOwner,
 		&i.BuildLeaseUntil,
@@ -1839,7 +1854,7 @@ func (q *Queries) LatestCanary(ctx context.Context, db DBTX, packageID pgtype.UU
 }
 
 const latestContextVersion = `-- name: LatestContextVersion :one
-SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 ORDER BY version DESC LIMIT 1
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, pkg_image_key, src_bytes, deps_bytes, pkg_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 ORDER BY version DESC LIMIT 1
 `
 
 func (q *Queries) LatestContextVersion(ctx context.Context, db DBTX, contextID pgtype.UUID) (AgentContextVersion, error) {
@@ -1856,8 +1871,10 @@ func (q *Queries) LatestContextVersion(ctx context.Context, db DBTX, contextID p
 		&i.Status,
 		&i.SrcImageKey,
 		&i.DepsImageKey,
+		&i.PkgImageKey,
 		&i.SrcBytes,
 		&i.DepsBytes,
+		&i.PkgBytes,
 		&i.ErrorCode,
 		&i.BuildOwner,
 		&i.BuildLeaseUntil,
@@ -1983,7 +2000,7 @@ func (q *Queries) ListBuilds(ctx context.Context, db DBTX, arg ListBuildsParams)
 }
 
 const listContextVersions = `-- name: ListContextVersions :many
-SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 ORDER BY version DESC
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, pkg_image_key, src_bytes, deps_bytes, pkg_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 ORDER BY version DESC
 `
 
 func (q *Queries) ListContextVersions(ctx context.Context, db DBTX, contextID pgtype.UUID) ([]AgentContextVersion, error) {
@@ -2006,8 +2023,10 @@ func (q *Queries) ListContextVersions(ctx context.Context, db DBTX, contextID pg
 			&i.Status,
 			&i.SrcImageKey,
 			&i.DepsImageKey,
+			&i.PkgImageKey,
 			&i.SrcBytes,
 			&i.DepsBytes,
+			&i.PkgBytes,
 			&i.ErrorCode,
 			&i.BuildOwner,
 			&i.BuildLeaseUntil,
@@ -2455,7 +2474,7 @@ func (q *Queries) NeedGroups(ctx context.Context, db DBTX, arg NeedGroupsParams)
 }
 
 const newestReadyContextVersion = `-- name: NewestReadyContextVersion :one
-SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, src_bytes, deps_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 AND status = 'ready' ORDER BY version DESC LIMIT 1
+SELECT id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, pkg_image_key, src_bytes, deps_bytes, pkg_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at FROM agent_context_versions WHERE context_id = $1 AND status = 'ready' ORDER BY version DESC LIMIT 1
 `
 
 func (q *Queries) NewestReadyContextVersion(ctx context.Context, db DBTX, contextID pgtype.UUID) (AgentContextVersion, error) {
@@ -2472,8 +2491,10 @@ func (q *Queries) NewestReadyContextVersion(ctx context.Context, db DBTX, contex
 		&i.Status,
 		&i.SrcImageKey,
 		&i.DepsImageKey,
+		&i.PkgImageKey,
 		&i.SrcBytes,
 		&i.DepsBytes,
+		&i.PkgBytes,
 		&i.ErrorCode,
 		&i.BuildOwner,
 		&i.BuildLeaseUntil,

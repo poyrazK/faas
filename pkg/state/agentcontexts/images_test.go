@@ -46,10 +46,11 @@ func TestImageBuildClaimFinish(t *testing.T) {
 	}
 	src := agentcontexts.Image{StorageKey: "agent-contexts/a/images/src/k.ext4", Bytes: 4096}
 	deps := agentcontexts.Image{StorageKey: "agent-contexts/a/images/deps/k.ext4", Bytes: 8192}
-	if err := s.FinishImageBuild(ctx, claim, "builder-b", src, deps); !errors.Is(err, agentcontexts.ErrBuildLost) {
+	pkg := agentcontexts.Image{StorageKey: "agent-contexts/a/images/pkg/k.ext4", Bytes: 2048}
+	if err := s.FinishImageBuild(ctx, claim, "builder-b", src, deps, pkg); !errors.Is(err, agentcontexts.ErrBuildLost) {
 		t.Fatalf("finish by another owner: %v", err)
 	}
-	if err := s.FinishImageBuild(ctx, claim, "builder-a", src, deps); err != nil {
+	if err := s.FinishImageBuild(ctx, claim, "builder-a", src, deps, pkg); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.FailImageBuild(ctx, claim, "builder-a", "agent_context_deps_failed"); !errors.Is(err, agentcontexts.ErrBuildLost) {
@@ -121,6 +122,13 @@ func TestContextImages(t *testing.T) {
 	if err != nil || !found || got != img {
 		t.Fatalf("ContextImage = %+v, %v, %v", got, found, err)
 	}
+	// The package image kind is stored beside the others.
+	if err := s.RecordContextImage(ctx, acct, agentcontexts.ImagePackages, key, img); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := s.ContextImage(ctx, acct, agentcontexts.ImagePackages, key); err != nil || !found {
+		t.Fatalf("package image: %v %v", found, err)
+	}
 	if _, found, _ := s.ContextImage(ctx, other, agentcontexts.ImageDeps, key); found {
 		t.Fatal("images must not cross accounts")
 	}
@@ -129,5 +137,40 @@ func TestContextImages(t *testing.T) {
 	}
 	if err := s.RecordContextImage(ctx, acct, agentcontexts.ImageDeps, "not-hex", img); err == nil {
 		t.Fatal("a malformed key was stored")
+	}
+}
+
+// PackageFiles gives builderd a package version with what it requires and
+// every file's bytes, and records no resolution (those rows are apid's).
+func TestPackageFiles(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "base", map[string]string{"instructions/style.md": "Short sentences.\n"}), "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "frontend", map[string]string{
+		"context.yaml": "requires: [base@live]\n", "instructions/ui.md": "Use Dialog.\n"}), "", false); err != nil {
+		t.Fatal(err)
+	}
+	res, bodies, err := s.PackageFiles(ctx, acct, "frontend", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, f := range res.Files {
+		got[f.Package+"/"+f.Path] = string(bodies[f.SHA256])
+	}
+	if res.Digest == "" || len(res.Packages) != 2 || got["base/instructions/style.md"] != "Short sentences.\n" || got["frontend/instructions/ui.md"] != "Use Dialog.\n" {
+		t.Fatalf("resolution %+v files %v", res, got)
+	}
+	var recorded int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM agent_context_resolutions`).Scan(&recorded); err != nil || recorded != 0 {
+		t.Fatalf("PackageFiles recorded %d resolutions, %v", recorded, err)
+	}
+	if _, _, err := s.PackageFiles(ctx, acct, "frontend", 9); !errors.Is(err, agentcontexts.ErrNotFound) {
+		t.Fatalf("missing version: %v", err)
+	}
+	if _, _, err := s.PackageFiles(ctx, other, "frontend", 1); !errors.Is(err, agentcontexts.ErrNotFound) {
+		t.Fatalf("another account: %v", err)
 	}
 }

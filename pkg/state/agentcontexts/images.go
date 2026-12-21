@@ -21,8 +21,9 @@ import (
 
 // Image kinds.
 const (
-	ImageSource = "src"
-	ImageDeps   = "deps"
+	ImageSource   = "src"
+	ImageDeps     = "deps"
+	ImagePackages = "pkg"
 )
 
 // ImageClaim is a version builderd holds the build lease of.
@@ -74,12 +75,13 @@ func (s *Store) ExtendImageBuild(ctx context.Context, claim ImageClaim, owner st
 	})
 }
 
-// FinishImageBuild marks the version ready with its images. deps may be
-// zero when the context has no deps source.
-func (s *Store) FinishImageBuild(ctx context.Context, claim ImageClaim, owner string, src, deps Image) error {
+// FinishImageBuild marks the version ready with its images. deps and pkg
+// may be zero when the context has no deps or package source.
+func (s *Store) FinishImageBuild(ctx context.Context, claim ImageClaim, owner string, src, deps, pkg Image) error {
 	return s.imageRows(ctx, claim, "finish", func(v pgtype.UUID) (int64, error) {
 		return s.q.FinishImageBuild(ctx, s.pool, sqlc.FinishImageBuildParams{ID: v, Owner: owner, SrcImageKey: src.StorageKey,
-			SrcBytes: src.Bytes, DepsImageKey: deps.StorageKey, DepsBytes: deps.Bytes})
+			SrcBytes: src.Bytes, DepsImageKey: deps.StorageKey, DepsBytes: deps.Bytes,
+			PkgImageKey: pkg.StorageKey, PkgBytes: pkg.Bytes})
 	})
 }
 

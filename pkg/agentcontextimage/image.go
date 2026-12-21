@@ -265,6 +265,60 @@ func DepsKey(baseImage, command, lockfileDigest string) string {
 	return digest("deps/v1", baseImage, command, lockfileDigest)
 }
 
+// PackagesKey keys a package image (ADR-20261218233807 §2): where each
+// package source sits and the digest of its resolution, in any order.
+func PackagesKey(entries []string) string {
+	sorted := append([]string(nil), entries...)
+	sort.Strings(sorted)
+	return digest(append([]string{"pkg/v1"}, sorted...)...)
+}
+
+// IndexName is the generated index at the top of a package tree.
+const IndexName = "INDEX.md"
+
+// PackageFile is one file of a resolved context package.
+type PackageFile struct {
+	Path string
+	Data []byte
+}
+
+// StagePackages writes a resolution's files under dst with the generated
+// index as INDEX.md, which replaces a file of that name, and returns how
+// many files it left out because the image cannot name their paths. The
+// tree may take at most maxBytes; more is ErrTooLarge.
+func StagePackages(dst, index string, files []PackageFile, maxBytes int64) (dropped int, err error) {
+	b := budget{left: maxBytes}
+	write := func(rel string, data []byte) error {
+		if err := b.take(int64(len(data))); err != nil {
+			return err
+		}
+		p := filepath.Join(dst, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(p, data, 0o644)
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return 0, err
+	}
+	for _, f := range files {
+		if f.Path == IndexName {
+			continue
+		}
+		if !filepath.IsLocal(filepath.FromSlash(f.Path)) || path.Clean(f.Path) != f.Path || !ownable("/"+f.Path) {
+			dropped++
+			continue
+		}
+		if err := write(f.Path, f.Data); err != nil {
+			return dropped, fmt.Errorf("agentcontextimage: stage %s: %w", f.Path, err)
+		}
+	}
+	if err := write(IndexName, []byte(index)); err != nil {
+		return dropped, fmt.Errorf("agentcontextimage: stage %s: %w", IndexName, err)
+	}
+	return dropped, nil
+}
+
 // Dockerfile is the builder VM's recipe for a deps command: run it over
 // the source tree on the agent base image, as root, and export the tree it
 // leaves. The host keeps only the paths the command created (StageDeps).

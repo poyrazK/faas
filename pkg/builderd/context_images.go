@@ -43,10 +43,11 @@ import (
 type ContextImageStore interface {
 	ClaimImageBuild(ctx context.Context, owner string) (agentcontexts.ImageClaim, bool, error)
 	ExtendImageBuild(ctx context.Context, claim agentcontexts.ImageClaim, owner string) error
-	FinishImageBuild(ctx context.Context, claim agentcontexts.ImageClaim, owner string, src, deps agentcontexts.Image) error
+	FinishImageBuild(ctx context.Context, claim agentcontexts.ImageClaim, owner string, src, deps, pkg agentcontexts.Image) error
 	FailImageBuild(ctx context.Context, claim agentcontexts.ImageClaim, owner, code string) error
 	ContextImage(ctx context.Context, accountID, kind, key string) (agentcontexts.Image, bool, error)
 	RecordContextImage(ctx context.Context, accountID, kind, key string, img agentcontexts.Image) error
+	PackageFiles(ctx context.Context, accountID, name string, version int) (agentcontext.Resolution, map[string][]byte, error)
 }
 
 type contextImageDeps struct {
@@ -76,6 +77,7 @@ const (
 	codeContextTooLarge       = "agent_context_image_too_large"
 	codeContextDepsFailed     = "agent_context_deps_failed"
 	codeContextUnavailable    = "agent_context_unavailable"
+	codeContextPackage        = "agent_context_package_unresolved"
 )
 
 // contextFailure is a build that can never succeed as declared.
@@ -108,7 +110,8 @@ func (b *Builderd) processNextContextImage(ctx context.Context) (BuildResult, er
 	buildCtx, cancel := context.WithTimeout(ctx, 2*time.Duration(api.AgentContextBuildTimeoutSec)*time.Second)
 	defer cancel()
 	stopLease := d.keepLease(buildCtx, cancel, claim)
-	src, deps, err := b.buildContextImages(buildCtx, claim)
+	images, err := b.buildContextImages(buildCtx, claim)
+	src, deps, pkg := images.src, images.deps, images.pkg
 	stopLease()
 	finish, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer done()
@@ -125,10 +128,10 @@ func (b *Builderd) processNextContextImage(ctx context.Context) (BuildResult, er
 		// AgentContextImageBuildAttempts times.
 		return BuildResult{}, fmt.Errorf("builderd: agent context %s: %w", claim.VersionID, err)
 	}
-	if err := d.store.FinishImageBuild(finish, claim, d.owner, src, deps); err != nil {
+	if err := d.store.FinishImageBuild(finish, claim, d.owner, src, deps, pkg); err != nil {
 		return BuildResult{}, fmt.Errorf("builderd: agent context %s: finish: %w", claim.VersionID, err)
 	}
-	b.log.Info("builderd: agent context images ready", "version", claim.VersionID, "src_bytes", src.Bytes, "deps_bytes", deps.Bytes)
+	b.log.Info("builderd: agent context images ready", "version", claim.VersionID, "src_bytes", src.Bytes, "deps_bytes", deps.Bytes, "pkg_bytes", pkg.Bytes)
 	return BuildResult{BuildID: claim.VersionID}, nil
 }
 
@@ -177,18 +180,38 @@ func contextLayout(revs []api.AgentContextRevision) map[string]string {
 	return out
 }
 
-func (b *Builderd) buildContextImages(ctx context.Context, claim agentcontexts.ImageClaim) (agentcontexts.Image, agentcontexts.Image, error) {
-	d := b.contextImages
+// contextImageSet is a version's published images; deps and pkg are zero
+// when the context has no deps or package source.
+type contextImageSet struct{ src, deps, pkg agentcontexts.Image }
+
+func (b *Builderd) buildContextImages(ctx context.Context, claim agentcontexts.ImageClaim) (contextImageSet, error) {
 	limits, ok := api.LimitsFor(claim.Plan)
 	maxBytes := int64(limits.AgentContextImageMaxMB) << 20
 	if !ok || maxBytes <= 0 || !claim.Plan.Valid() {
-		return agentcontexts.Image{}, agentcontexts.Image{}, failContext(codeContextUnavailable, fmt.Errorf("plan %q has no agent contexts", claim.Plan))
+		return contextImageSet{}, failContext(codeContextUnavailable, fmt.Errorf("plan %q has no agent contexts", claim.Plan))
 	}
 	work, err := os.MkdirTemp(b.cfg.SourceSpoolDir, "agent-context-*")
 	if err != nil {
-		return agentcontexts.Image{}, agentcontexts.Image{}, err
+		return contextImageSet{}, err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
+	var set contextImageSet
+	if set.src, set.deps, err = b.buildContextTreeImages(ctx, claim, work, maxBytes); err != nil {
+		return set, err
+	}
+	if set.pkg, err = b.buildContextPackageImage(ctx, claim, work, maxBytes-set.src.Bytes-set.deps.Bytes); err != nil {
+		return set, err
+	}
+	if total := set.src.Bytes + set.deps.Bytes + set.pkg.Bytes; total > maxBytes {
+		return set, failContext(codeContextTooLarge, fmt.Errorf("the context's images take %d bytes; the plan allows %d MB", total, limits.AgentContextImageMaxMB))
+	}
+	return set, nil
+}
+
+// buildContextTreeImages builds the source image and, when the context
+// declares deps sources, the dependency image.
+func (b *Builderd) buildContextTreeImages(ctx context.Context, claim agentcontexts.ImageClaim, work string, maxBytes int64) (agentcontexts.Image, agentcontexts.Image, error) {
+	d := b.contextImages
 	layout := contextLayout(claim.Revisions)
 	srcDir := filepath.Join(work, "src")
 	trees, srcKey, err := b.stageContextSources(ctx, claim, layout, srcDir, maxBytes)
@@ -203,24 +226,80 @@ func (b *Builderd) buildContextImages(ctx context.Context, claim agentcontexts.I
 	if err != nil || depsKey == "" {
 		return src, agentcontexts.Image{}, err
 	}
-	var deps agentcontexts.Image
-	if img, found, err := d.store.ContextImage(ctx, claim.AccountID, agentcontexts.ImageDeps, depsKey); err != nil {
-		return src, deps, err
-	} else if found {
-		deps = img
-	} else {
-		depsDir := filepath.Join(work, "deps")
-		if err := b.runContextDeps(ctx, claim, layout, trees, srcDir, depsDir, filepath.Join(work, "deps-src"), maxBytes-src.Bytes); err != nil {
-			return src, deps, err
-		}
-		if deps, err = b.publishContextImage(ctx, claim, agentcontexts.ImageDeps, depsKey, depsDir, filepath.Join(work, "deps.ext4"), "ctxdeps"); err != nil {
-			return src, deps, err
+	if img, found, err := d.store.ContextImage(ctx, claim.AccountID, agentcontexts.ImageDeps, depsKey); err != nil || found {
+		return src, img, err
+	}
+	depsDir := filepath.Join(work, "deps")
+	if err := b.runContextDeps(ctx, claim, layout, trees, srcDir, depsDir, filepath.Join(work, "deps-src"), maxBytes-src.Bytes); err != nil {
+		return src, agentcontexts.Image{}, err
+	}
+	deps, err := b.publishContextImage(ctx, claim, agentcontexts.ImageDeps, depsKey, depsDir, filepath.Join(work, "deps.ext4"), "ctxdeps")
+	return src, deps, err
+}
+
+// buildContextPackageImage builds the /context image from the version's
+// package sources (ADR-20261218233807 §2): each pinned package resolved
+// with what it requires, its files, and a generated INDEX.md. One package
+// source sits at the image root; several sit under their source names with
+// a top index that lists them. No package source: no image.
+func (b *Builderd) buildContextPackageImage(ctx context.Context, claim agentcontexts.ImageClaim, work string, maxBytes int64) (agentcontexts.Image, error) {
+	d := b.contextImages
+	var pkgs []api.AgentContextRevision
+	for _, r := range claim.Revisions {
+		if r.Kind == api.AgentContextSourcePackage {
+			pkgs = append(pkgs, r)
 		}
 	}
-	if src.Bytes+deps.Bytes > maxBytes {
-		return src, deps, failContext(codeContextTooLarge, fmt.Errorf("source and dependency images take %d bytes; the plan allows %d MB", src.Bytes+deps.Bytes, limits.AgentContextImageMaxMB))
+	if len(pkgs) == 0 {
+		return agentcontexts.Image{}, nil
 	}
-	return src, deps, nil
+	dir := filepath.Join(work, "pkg")
+	var keys []string
+	var top strings.Builder
+	top.WriteString("# Context packages\n\nEach directory holds one package and what it requires. Read its INDEX.md first.\n\n")
+	left := maxBytes
+	for _, r := range pkgs {
+		if left <= 0 {
+			return agentcontexts.Image{}, failContext(codeContextTooLarge, fmt.Errorf("package source %s: the context exceeds the plan's image size", r.Source))
+		}
+		res, bodies, err := d.store.PackageFiles(ctx, claim.AccountID, r.Package, r.PackageVersion)
+		var problem *agentcontext.Problem
+		switch {
+		case errors.Is(err, agentcontexts.ErrNotFound), errors.Is(err, agentcontexts.ErrFileGone), errors.As(err, &problem):
+			return agentcontexts.Image{}, failContext(codeContextPackage, fmt.Errorf("package source %s: %s@%d: %w", r.Source, r.Package, r.PackageVersion, err))
+		case err != nil:
+			return agentcontexts.Image{}, fmt.Errorf("package source %s: %w", r.Source, err)
+		}
+		prefix := ""
+		if len(pkgs) > 1 {
+			prefix = r.Source
+			fmt.Fprintf(&top, "- `%s/` · %s@%d · %d files\n", r.Source, r.Package, r.PackageVersion, len(res.Files))
+		}
+		files := make([]agentcontextimage.PackageFile, 0, len(res.Files))
+		for _, f := range res.Files {
+			files = append(files, agentcontextimage.PackageFile{Path: f.Path, Data: bodies[f.SHA256]})
+		}
+		dropped, err := agentcontextimage.StagePackages(filepath.Join(dir, prefix), agentcontext.RenderIndex(res), files, left)
+		if errors.Is(err, agentcontextimage.ErrTooLarge) {
+			return agentcontexts.Image{}, failContext(codeContextTooLarge, fmt.Errorf("package source %s: the context exceeds the plan's image size", r.Source))
+		}
+		if err != nil {
+			return agentcontexts.Image{}, err
+		}
+		if dropped > 0 {
+			b.log.Warn("builderd: agent context package files left out of the image", "version", claim.VersionID, "source", r.Source, "files", dropped)
+		}
+		keys = append(keys, prefix+"="+res.Digest)
+		if left, err = remaining(dir, maxBytes); err != nil {
+			return agentcontexts.Image{}, err
+		}
+	}
+	if len(pkgs) > 1 {
+		if err := os.WriteFile(filepath.Join(dir, agentcontextimage.IndexName), []byte(top.String()), 0o644); err != nil {
+			return agentcontexts.Image{}, err
+		}
+	}
+	return b.publishContextImage(ctx, claim, agentcontexts.ImagePackages, agentcontextimage.PackagesKey(keys), dir, filepath.Join(work, "pkg.ext4"), "ctxpkg")
 }
 
 // stageContextSources stages every git source's archive into srcDir and

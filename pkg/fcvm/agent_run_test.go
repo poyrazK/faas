@@ -226,6 +226,26 @@ func TestColdBootContextDrives(t *testing.T) {
 	if drives := BuildColdBootConfig(srcOnly, 3).Drives; len(drives) != 4 || drives[3].DriveID != DriveContextSrc {
 		t.Fatalf("source only: %+v", drives)
 	}
+	// The package image comes last, wherever that is.
+	withPkg := spec
+	withPkg.ContextPkgKey = "agent-contexts/acct/images/pkg/c.ext4"
+	if err := withPkg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	at := agentrunproto.Context{Deps: true, Packages: true}.PackagesDrive()
+	if drives := BuildColdBootConfig(withPkg, 3).Drives; len(drives) != 6 || drives[at].DriveID != DriveContextPkg ||
+		drives[at].PathOnHost != withPkg.ContextPkgKey || !drives[at].IsReadOnly {
+		t.Fatalf("with packages: %+v", drives)
+	}
+	withPkg.ContextDepsKey = ""
+	at = agentrunproto.Context{Packages: true}.PackagesDrive()
+	if drives := BuildColdBootConfig(withPkg, 3).Drives; len(drives) != 5 || drives[at].DriveID != DriveContextPkg {
+		t.Fatalf("packages without deps: %+v", drives)
+	}
+	withPkg.ContextSrcKey = ""
+	if err := withPkg.Validate(); err == nil {
+		t.Fatal("a package image without its source image was accepted")
+	}
 	depsOnly := spec
 	depsOnly.ContextSrcKey = ""
 	if err := depsOnly.Validate(); err == nil {

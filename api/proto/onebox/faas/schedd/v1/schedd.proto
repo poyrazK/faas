@@ -2089,6 +2089,10 @@ message AgentRunStart {
   // context cold boots; deps needs src.
   string context_src_key = 13;
   string context_deps_key = 14;
+  // context_pkg_key is the storage key of the context's package image
+  // (ADR-20261218233807 §2), attached read-only after the others and
+  // mounted at /context. Empty (or an older agentd): none. It needs src.
+  string context_pkg_key = 15;
 }
 
 // AgentRunRelay is placement data for the run's relay assertion (ADR-20261027090010

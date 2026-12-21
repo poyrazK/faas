@@ -139,9 +139,12 @@ type AgentContextDriveVersion struct {
 	Revisions   []AgentContextRevision `json:"revisions"`
 	SourceBytes int64                  `json:"source_image_bytes"`
 	DepsBytes   int64                  `json:"deps_image_bytes"`
-	ErrorCode   string                 `json:"error_code,omitempty"`
-	CreatedAt   time.Time              `json:"created_at"`
-	ReadyAt     *time.Time             `json:"ready_at,omitempty"`
+	// PackagesBytes is the size of the /context image built from the
+	// version's package sources (ADR-20261218233807 §2); 0: none.
+	PackagesBytes int64      `json:"packages_image_bytes,omitempty"`
+	ErrorCode     string     `json:"error_code,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	ReadyAt       *time.Time `json:"ready_at,omitempty"`
 }
 
 // AgentContextDriveVersionList is GET /v1/agent-contexts/{name}/versions.

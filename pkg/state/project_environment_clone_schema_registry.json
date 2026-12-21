@@ -28452,6 +28452,8 @@
       "digest",
       "error_code",
       "id",
+      "pkg_bytes",
+      "pkg_image_key",
       "ready_at",
       "revisions",
       "src_bytes",

@@ -54,7 +54,7 @@ func buildVersion(t *testing.T, s *agentcontexts.Store, commit string, ready boo
 		t.Fatalf("ClaimImageBuild: %v %v", ok, err)
 	}
 	if err := s.FinishImageBuild(ctx, img, "builder-a", agentcontexts.Image{StorageKey: "src-" + commit[:4], Bytes: 4096},
-		agentcontexts.Image{StorageKey: "deps-" + commit[:4], Bytes: 8192}); err != nil {
+		agentcontexts.Image{StorageKey: "deps-" + commit[:4], Bytes: 8192}, agentcontexts.Image{StorageKey: "pkg-" + commit[:4], Bytes: 1024}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -86,7 +86,7 @@ func TestPinRunContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FinishImageBuild(ctx, img, "builder-a", agentcontexts.Image{StorageKey: "src-1", Bytes: 4096}, agentcontexts.Image{}); err != nil {
+	if err := s.FinishImageBuild(ctx, img, "builder-a", agentcontexts.Image{StorageKey: "src-1", Bytes: 4096}, agentcontexts.Image{}, agentcontexts.Image{}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.PinRunContext(ctx, acct, runA)
@@ -99,7 +99,7 @@ func TestPinRunContext(t *testing.T) {
 	buildVersion(t, s, "fedcba9876543210fedcba9876543210fedcba98", true)
 	nameRun(t, pool, runB, 0)
 	nameRun(t, pool, runC, 1)
-	if got, err := s.PinRunContext(ctx, acct, runB); err != nil || got.Version != 2 || got.SrcKey != "src-fedc" || got.DepsKey != "deps-fedc" {
+	if got, err := s.PinRunContext(ctx, acct, runB); err != nil || got.Version != 2 || got.SrcKey != "src-fedc" || got.DepsKey != "deps-fedc" || got.PkgKey != "pkg-fedc" {
 		t.Fatalf("new run = %+v, %v", got, err)
 	}
 	if got, err := s.PinRunContext(ctx, acct, runA); err != nil || got.Version != 1 {

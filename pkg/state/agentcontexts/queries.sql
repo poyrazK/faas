@@ -570,7 +570,8 @@ WHERE id = @id AND build_owner = @owner AND status = 'building';
 
 -- name: FinishImageBuild :execrows
 UPDATE agent_context_versions SET status = 'ready', src_image_key = @src_image_key, deps_image_key = @deps_image_key,
-  src_bytes = @src_bytes, deps_bytes = @deps_bytes, ready_at = now(), build_lease_until = NULL
+  src_bytes = @src_bytes, deps_bytes = @deps_bytes, pkg_image_key = @pkg_image_key, pkg_bytes = @pkg_bytes,
+  ready_at = now(), build_lease_until = NULL
 WHERE id = @id AND build_owner = @owner AND status = 'building';
 
 -- name: FailImageBuild :execrows

@@ -39327,7 +39327,7 @@ CREATE TABLE public.agent_context_images (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT agent_context_images_bytes_check CHECK ((bytes > 0)),
     CONSTRAINT agent_context_images_key_check CHECK ((key ~ '^[0-9a-f]{64}$'::text)),
-    CONSTRAINT agent_context_images_kind_check CHECK ((kind = ANY (ARRAY['src'::text, 'deps'::text]))),
+    CONSTRAINT agent_context_images_kind_check CHECK ((kind = ANY (ARRAY['src'::text, 'deps'::text, 'pkg'::text]))),
     CONSTRAINT agent_context_images_storage_key_check CHECK ((storage_key <> ''::text))
 );
 
@@ -39638,8 +39638,10 @@ CREATE TABLE public.agent_context_versions (
     status text DEFAULT 'building'::text NOT NULL,
     src_image_key text DEFAULT ''::text NOT NULL,
     deps_image_key text DEFAULT ''::text NOT NULL,
+    pkg_image_key text DEFAULT ''::text NOT NULL,
     src_bytes bigint DEFAULT 0 NOT NULL,
     deps_bytes bigint DEFAULT 0 NOT NULL,
+    pkg_bytes bigint DEFAULT 0 NOT NULL,
     error_code text DEFAULT ''::text NOT NULL,
     build_owner text DEFAULT ''::text NOT NULL,
     build_lease_until timestamp with time zone,
@@ -39652,6 +39654,7 @@ CREATE TABLE public.agent_context_versions (
     CONSTRAINT agent_context_versions_check1 CHECK (((status = 'failed'::text) = (error_code <> ''::text))),
     CONSTRAINT agent_context_versions_deps_bytes_check CHECK ((deps_bytes >= 0)),
     CONSTRAINT agent_context_versions_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_context_versions_pkg_bytes_check CHECK ((pkg_bytes >= 0)),
     CONSTRAINT agent_context_versions_revisions_check CHECK ((jsonb_typeof(revisions) = 'array'::text)),
     CONSTRAINT agent_context_versions_src_bytes_check CHECK ((src_bytes >= 0)),
     CONSTRAINT agent_context_versions_status_check CHECK ((status = ANY (ARRAY['building'::text, 'ready'::text, 'failed'::text, 'retired'::text]))),

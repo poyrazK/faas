@@ -8,15 +8,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/agentcontext"
+	"github.com/onebox-faas/faas/pkg/agentrunproto"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/builderd"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -53,8 +56,32 @@ type fakeContextStore struct {
 	mu       sync.Mutex
 	claim    *agentcontexts.ImageClaim
 	images   map[string]agentcontexts.Image
-	finished *[2]agentcontexts.Image
+	finished *[3]agentcontexts.Image
 	failed   string
+	packages map[string]map[string]string
+}
+
+// PackageFiles serves packages as name@version → path → text.
+func (s *fakeContextStore) PackageFiles(_ context.Context, _, name string, version int) (agentcontext.Resolution, map[string][]byte, error) {
+	files, ok := s.packages[fmt.Sprintf("%s@%d", name, version)]
+	if !ok {
+		return agentcontext.Resolution{}, nil, agentcontexts.ErrNotFound
+	}
+	res := agentcontext.Resolution{Root: agentcontext.ResolvedPackage{Name: name, Version: version},
+		Packages: []agentcontext.ResolvedPackage{{Name: name, Version: version}}, Digest: fmt.Sprintf("digest-%s-%d", name, version)}
+	bodies := map[string][]byte{}
+	var paths []string
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		sum := sha256.Sum256([]byte(files[p]))
+		sha := hex.EncodeToString(sum[:])
+		bodies[sha] = []byte(files[p])
+		res.Files = append(res.Files, agentcontext.ResolvedFile{AgentContextFile: api.AgentContextFile{Path: p, SHA256: sha, Size: len(files[p])}, Package: name, Version: version})
+	}
+	return res, bodies, nil
 }
 
 func (s *fakeContextStore) ClaimImageBuild(context.Context, string) (agentcontexts.ImageClaim, bool, error) {
@@ -70,10 +97,10 @@ func (s *fakeContextStore) ClaimImageBuild(context.Context, string) (agentcontex
 func (s *fakeContextStore) ExtendImageBuild(context.Context, agentcontexts.ImageClaim, string) error {
 	return nil
 }
-func (s *fakeContextStore) FinishImageBuild(_ context.Context, _ agentcontexts.ImageClaim, _ string, src, deps agentcontexts.Image) error {
+func (s *fakeContextStore) FinishImageBuild(_ context.Context, _ agentcontexts.ImageClaim, _ string, src, deps, pkg agentcontexts.Image) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.finished = &[2]agentcontexts.Image{src, deps}
+	s.finished = &[3]agentcontexts.Image{src, deps, pkg}
 	return nil
 }
 func (s *fakeContextStore) FailImageBuild(_ context.Context, _ agentcontexts.ImageClaim, _, code string) error {
@@ -262,7 +289,10 @@ func TestContextImageBuildPublishesSourceAndDeps(t *testing.T) {
 	if env.mkfs.owned != 2 {
 		t.Fatalf("ownership pass ran %d times, want once per image", env.mkfs.owned)
 	}
-	for _, img := range env.store.finished {
+	if env.store.finished[2] != (agentcontexts.Image{}) {
+		t.Fatalf("a context without package sources got a package image %+v", env.store.finished[2])
+	}
+	for _, img := range env.store.finished[:2] {
 		rc, err := env.backend.Get(ctx, img.StorageKey)
 		if err != nil || img.Bytes <= 0 {
 			t.Fatalf("image %+v not published: %v", img, err)
@@ -279,6 +309,54 @@ func TestContextImageBuildPublishesSourceAndDeps(t *testing.T) {
 	}
 	if env.vm.spawned != 1 || len(env.mkfs.staged) != 0 {
 		t.Fatalf("reuse ran builds: spawned=%d mkfs=%v", env.vm.spawned, env.mkfs.staged)
+	}
+}
+
+// Package sources become the /context image: one at the image root, several
+// under their source names, each with a generated INDEX.md.
+func TestContextImageBuildPublishesPackages(t *testing.T) {
+	ctx := context.Background()
+	docs := api.AgentContextRevision{Source: "docs", Kind: api.AgentContextSourcePackage, Package: "docs", PackageVersion: 2}
+	style := api.AgentContextRevision{Source: "style", Kind: api.AgentContextSourcePackage, Package: "style", PackageVersion: 1}
+	build := func(revs ...api.AgentContextRevision) *contextBuildEnv {
+		env := newContextBuildEnv(t, nil, false)
+		env.store.packages = map[string]map[string]string{"docs@2": {"guide/a.md": "A", "INDEX.md": "own"}, "style@1": {"tone.md": "T"}}
+		env.claim.Revisions = revs
+		env.store.claim = &env.claim
+		if _, err := env.b.ProcessNext(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return env
+	}
+
+	one := build(docs)
+	if one.store.failed != "" || one.store.finished == nil {
+		t.Fatalf("failed=%q finished=%v", one.store.failed, one.store.finished)
+	}
+	if got := strings.Join(one.mkfs.staged["ctxpkg"], ","); got != "INDEX.md,guide/a.md" {
+		t.Fatalf("package image holds %s", got)
+	}
+	pkg := one.store.finished[2]
+	if !agentrunproto.ValidContextImageKey(pkg.StorageKey, one.claim.AccountID, agentrunproto.ContextImagePackages) || pkg.Bytes <= 0 || one.store.finished[1] != (agentcontexts.Image{}) {
+		t.Fatalf("images %+v", one.store.finished)
+	}
+	rc, err := one.backend.Get(ctx, pkg.StorageKey)
+	if err != nil {
+		t.Fatalf("package image not published: %v", err)
+	}
+	_ = rc.Close()
+
+	two := build(docs, style)
+	if got := strings.Join(two.mkfs.staged["ctxpkg"], ","); got != "INDEX.md,docs/INDEX.md,docs/guide/a.md,style/INDEX.md,style/tone.md" {
+		t.Fatalf("two-package image holds %s", got)
+	}
+	if two.store.finished[2].StorageKey == pkg.StorageKey {
+		t.Fatal("a different set of packages reused the image key")
+	}
+
+	missing := build(api.AgentContextRevision{Source: "gone", Kind: api.AgentContextSourcePackage, Package: "gone", PackageVersion: 1})
+	if missing.store.failed != "agent_context_package_unresolved" || missing.store.finished != nil {
+		t.Fatalf("missing package: failed=%q finished=%v", missing.store.failed, missing.store.finished)
 	}
 }
 

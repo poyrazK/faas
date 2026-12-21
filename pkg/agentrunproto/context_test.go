@@ -19,6 +19,7 @@ func TestValidContextImageKey(t *testing.T) {
 	}{
 		{"source image", src, acct, agentrunproto.ContextImageSource, true},
 		{"deps image", agentrunproto.ContextImageKey(acct, agentrunproto.ContextImageDeps, digest), acct, agentrunproto.ContextImageDeps, true},
+		{"package image", agentrunproto.ContextImageKey(acct, agentrunproto.ContextImagePackages, digest), acct, agentrunproto.ContextImagePackages, true},
 		{"another account", src, "22222222-2222-2222-2222-222222222222", agentrunproto.ContextImageSource, false},
 		{"another kind", src, acct, agentrunproto.ContextImageDeps, false},
 		{"unknown kind", "agent-contexts/" + acct + "/images/x/" + digest + ".ext4", acct, "x", false},
@@ -47,5 +48,15 @@ func TestRequestTakesAContextOrACheckout(t *testing.T) {
 	req.Checkout = &agentrunproto.Checkout{SHA256: strings.Repeat("a", 64), Bytes: 1, MaxExtractedBytes: 1, MaxEntries: 1}
 	if err := req.Validate(); !errors.Is(err, agentrunproto.ErrInvalidRequest) {
 		t.Fatalf("a context with a checkout: %v", err)
+	}
+}
+
+// The package image follows the context drives that are attached.
+func TestContextPackagesDrive(t *testing.T) {
+	if got := (agentrunproto.Context{Packages: true}).PackagesDrive(); got != agentrunproto.ContextDepsDrive {
+		t.Fatalf("without deps the package image is drive %d", got)
+	}
+	if got := (agentrunproto.Context{Deps: true, Packages: true}).PackagesDrive(); got != agentrunproto.ContextDepsDrive+1 {
+		t.Fatalf("with deps the package image is drive %d", got)
 	}
 }

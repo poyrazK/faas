@@ -163,6 +163,9 @@ const (
 	// ContextDepsDrive.
 	DriveContextSrc  = "context-src"
 	DriveContextDeps = "context-deps"
+	// DriveContextPkg is a context's read-only package image
+	// (ADR-20261218233807 §2), after the other context drives.
+	DriveContextPkg = "context-pkg"
 	// DriveBuildKitSeed is a builder's writable BuildKit seed copy
 	// (ADR-20261030122204). It follows the base and the scratch layer, so the
 	// guest sees it as drive 2.
@@ -440,6 +443,9 @@ type ColdBootSpec struct {
 	// Empty: none. The dependency image needs the source image.
 	ContextSrcKey  string
 	ContextDepsKey string
+	// ContextPkgKey attaches the context's package image the same way
+	// (ADR-20261218233807 §2). It needs the source image.
+	ContextPkgKey string
 	// BuildKitSeedDrive attaches a builder's BuildKit seed copy as a writable
 	// drive2 after its scratch layer (ADR-20261030122204); the guest mounts it
 	// as BuildKit's root. Empty: no drive2. Only builder VMs take one.
@@ -618,6 +624,9 @@ func BuildColdBootConfig(s ColdBootSpec, slot int) VMConfig {
 		if s.ContextDepsKey != "" {
 			drives = append(drives, Drive{DriveID: DriveContextDeps, PathOnHost: s.ContextDepsKey, IsReadOnly: true})
 		}
+		if s.ContextPkgKey != "" {
+			drives = append(drives, Drive{DriveID: DriveContextPkg, PathOnHost: s.ContextPkgKey, IsReadOnly: true})
+		}
 	}
 	var namedDrives []int
 	for i, v := range s.SandboxNamedVolumes {
@@ -719,8 +728,8 @@ func (s ColdBootSpec) Validate() error {
 		return fmt.Errorf("fcvm: cold boot: an input drive needs a networkless single-layer guest")
 	case s.ContextSrcKey != "" && !s.AgentInput:
 		return fmt.Errorf("fcvm: cold boot: context drives need an agent run guest")
-	case s.ContextDepsKey != "" && s.ContextSrcKey == "":
-		return fmt.Errorf("fcvm: cold boot: a context dependency image needs its source image")
+	case (s.ContextDepsKey != "" || s.ContextPkgKey != "") && s.ContextSrcKey == "":
+		return fmt.Errorf("fcvm: cold boot: a context dependency or package image needs its source image")
 	case s.BuildKitSeedDrive != "" && (!s.SkipReady || s.AgentInput || s.AppTask || s.Networkless || len(s.Workloads) > 0):
 		return fmt.Errorf("fcvm: cold boot: a buildkit seed drive needs a single-layer builder guest")
 	case s.SandboxVolume != "" && (s.AgentInput || s.BuildKitSeedDrive != "" || s.AppTask || len(s.Workloads) > 0):

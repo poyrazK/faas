@@ -322,17 +322,27 @@ func TestRunAgentContextDrives(t *testing.T) {
 		start.GetStart().Run, start.GetStart().ContextSrcKey, start.GetStart().ContextDepsKey = body, srcKey, depsKey
 		return start
 	}
+	pkg := agentrunproto.ContextImageKey("acct", agentrunproto.ContextImagePackages, strings.Repeat("d", 64))
+	withPkg := func(pkgKey string, c *agentrunproto.Context) *scheddpb.AgentRunRequest {
+		start := frame(src, deps, c)
+		start.GetStart().ContextPkgKey = pkgKey
+		return start
+	}
 	for name, tc := range map[string]struct {
 		frame *scheddpb.AgentRunRequest
 		want  codes.Code
 	}{
-		"source and deps":   {frame(src, deps, &agentrunproto.Context{Deps: true}), codes.OK},
-		"keys, no context":  {frame(src, deps, nil), codes.InvalidArgument},
-		"context, no keys":  {frame("", "", &agentrunproto.Context{}), codes.InvalidArgument},
-		"deps not declared": {frame(src, deps, &agentrunproto.Context{}), codes.InvalidArgument},
-		"kinds swapped":     {frame(deps, src, &agentrunproto.Context{Deps: true}), codes.InvalidArgument},
-		"another artifact":  {frame("base/agent-base.ext4", "", &agentrunproto.Context{}), codes.InvalidArgument},
-		"another account":   {frame(agentrunproto.ContextImageKey("other", agentrunproto.ContextImageSource, strings.Repeat("b", 64)), "", &agentrunproto.Context{}), codes.InvalidArgument},
+		"source and deps":       {frame(src, deps, &agentrunproto.Context{Deps: true}), codes.OK},
+		"with packages":         {withPkg(pkg, &agentrunproto.Context{Deps: true, Packages: true}), codes.OK},
+		"packages not declared": {withPkg(pkg, &agentrunproto.Context{Deps: true}), codes.InvalidArgument},
+		"packages, no key":      {withPkg("", &agentrunproto.Context{Deps: true, Packages: true}), codes.InvalidArgument},
+		"deps as packages":      {withPkg(deps, &agentrunproto.Context{Deps: true, Packages: true}), codes.InvalidArgument},
+		"keys, no context":      {frame(src, deps, nil), codes.InvalidArgument},
+		"context, no keys":      {frame("", "", &agentrunproto.Context{}), codes.InvalidArgument},
+		"deps not declared":     {frame(src, deps, &agentrunproto.Context{}), codes.InvalidArgument},
+		"kinds swapped":         {frame(deps, src, &agentrunproto.Context{Deps: true}), codes.InvalidArgument},
+		"another artifact":      {frame("base/agent-base.ext4", "", &agentrunproto.Context{}), codes.InvalidArgument},
+		"another account":       {frame(agentrunproto.ContextImageKey("other", agentrunproto.ContextImageSource, strings.Repeat("b", 64)), "", &agentrunproto.Context{}), codes.InvalidArgument},
 	} {
 		runner := &fakeAgentRunner{}
 		stream, err := agentRunScheddClient(t, runner).RunAgent(context.Background())
@@ -345,6 +355,9 @@ func TestRunAgentContextDrives(t *testing.T) {
 		}
 		if tc.want == codes.OK && (runner.admission.ContextSrcKey != src || runner.admission.ContextDepsKey != deps) {
 			t.Errorf("%s: context keys %q %q", name, runner.admission.ContextSrcKey, runner.admission.ContextDepsKey)
+		}
+		if tc.want == codes.OK && runner.admission.ContextPkgKey != tc.frame.GetStart().GetContextPkgKey() {
+			t.Errorf("%s: package key %q", name, runner.admission.ContextPkgKey)
 		}
 	}
 }

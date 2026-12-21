@@ -1420,7 +1420,7 @@ func (v *JailerVMM) BootColdBoot(ctx context.Context, l Lease, spec ColdBootSpec
 	for _, c := range []struct {
 		artifact string
 		key      *string
-	}{{"context-src", &spec.ContextSrcKey}, {"context-deps", &spec.ContextDepsKey}} {
+	}{{"context-src", &spec.ContextSrcKey}, {"context-deps", &spec.ContextDepsKey}, {"context-pkg", &spec.ContextPkgKey}} {
 		if *c.key == "" {
 			continue
 		}
@@ -6260,7 +6260,7 @@ func (v *JailerVMM) provisionForOwner(ctx context.Context, owner nativeLaunchRec
 		var err error
 		if d.DriveID == DriveAgentInput {
 			name, err = v.stageAgentInputForOwner(ctx, owner, root, d.PathOnHost, agentInputStagingDir(cfg.Drives), instanceID)
-		} else if d.DriveID == DriveContextSrc || d.DriveID == DriveContextDeps {
+		} else if d.DriveID == DriveContextSrc || d.DriveID == DriveContextDeps || d.DriveID == DriveContextPkg {
 			// A context image is shared by every run of its version on the
 			// node: read-only, under a fixed jail name (ADR-20261027090019 §3).
 			name, err = v.stageReadOnlyAsForOwner(ctx, owner, root, d.PathOnHost, d.DriveID+".img", instanceID)

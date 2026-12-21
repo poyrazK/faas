@@ -149,33 +149,33 @@ const outcomeContextUnavailable = "context_unavailable"
 
 // pinContext pins the run's context version and returns its image keys. ok
 // is false when the run was finished or queued again here.
-func (a *Agentd) pinContext(ctx context.Context, claim agentstore.Claim, req *agentrunproto.Request) (src, deps string, ok bool) {
+func (a *Agentd) pinContext(ctx context.Context, claim agentstore.Claim, req *agentrunproto.Request) (images agentcontexts.RunImages, ok bool) {
 	fail := func(msg string) {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: outcomeContextUnavailable, OutcomeMessage: msg})
 	}
 	if claim.Checkout != nil {
 		fail("a run takes a context or a checkout, not both")
-		return "", "", false
+		return agentcontexts.RunImages{}, false
 	}
 	if a.contexts == nil {
 		fail("agent contexts are not attached to runs on this deployment")
-		return "", "", false
+		return agentcontexts.RunImages{}, false
 	}
 	images, err := a.contexts.PinRunContext(ctx, claim.AccountID, claim.RunID)
 	switch {
 	case errors.Is(err, agentcontexts.ErrRunContextUnavailable):
 		fail(fmt.Sprintf("context %s has no ready version to attach; build it and run again", claim.Context.Name))
-		return "", "", false
+		return agentcontexts.RunImages{}, false
 	case err != nil:
 		a.requeue(ctx, claim, err)
-		return "", "", false
+		return agentcontexts.RunImages{}, false
 	}
-	req.Context = &agentrunproto.Context{Deps: images.DepsKey != ""}
+	req.Context = &agentrunproto.Context{Deps: images.DepsKey != "", Packages: images.PkgKey != ""}
 	if err := req.Validate(); err != nil {
 		a.finish(ctx, claim, agentstore.Finish{State: agentstore.StateFailed, OutcomeCode: "invalid_run", OutcomeMessage: err.Error()})
-		return "", "", false
+		return agentcontexts.RunImages{}, false
 	}
-	return images.SrcKey, images.DepsKey, true
+	return images, true
 }
 
 // WithOutputFiles keeps succeeded runs' output file contents (ADR-20261027090010 §3).
@@ -378,10 +378,10 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			return
 		}
 	}
-	var contextSrc, contextDeps string
+	var images agentcontexts.RunImages
 	if claim.Context != nil {
 		var ok bool
-		if contextSrc, contextDeps, ok = a.pinContext(ctx, claim, &req); !ok {
+		if images, ok = a.pinContext(ctx, claim, &req); !ok {
 			return
 		}
 	}
@@ -408,7 +408,7 @@ func (a *Agentd) drive(ctx context.Context, claim agentstore.Claim) {
 			Vcpu: int32(machine.VCPU), CpuMillicores: int32(machine.CPUMillicores), Run: body,
 			Relay: &scheddpb.AgentRunRelay{LeaseToken: claim.LeaseToken, TenantId: claim.TenantID, AgentId: claim.AgentID,
 				AgentVersion: int32(claim.AgentVersion)},
-			InputKey: inputKey, ContextSrcKey: contextSrc, ContextDepsKey: contextDeps,
+			InputKey: inputKey, ContextSrcKey: images.SrcKey, ContextDepsKey: images.DepsKey, ContextPkgKey: images.PkgKey,
 			PauseDuringModelCalls: claim.PauseDuringModelCalls,
 			HistoryPeakPrivateMb:  int32(a.versionPeak(ctx, claim)), DeadlineSec: deadlineSec,
 		}}})
