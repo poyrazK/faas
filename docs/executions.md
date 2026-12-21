@@ -484,7 +484,7 @@ Set `profile` in the API/SDK request or `--profile` on the CLI. Omission selects
 `python-data-v1` requires `python313` and provides NumPy 2.5.3, pandas 3.0.6,
 python-dateutil 2.9.0.post0, and six 1.17.0. This versioned package set is built
 into a shared read-only image where the installation offers the profile
-(`gregale runs capabilities` lists it); packages are available without downloads or
+(`gregale sandbox capabilities` lists it); packages are available without downloads or
 per-run installation. Source bundles can include local modules, but a run
 cannot request arbitrary third-party dependencies.
 
