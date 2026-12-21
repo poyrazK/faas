@@ -2138,6 +2138,12 @@ func (s *server) ConfigureLiveQueriesForTest(getenv func(string) string) error {
 // capacity_unavailable.
 func (s *server) ConfigureAgentsForTest() { s.configureAgents(nil) }
 
+// ConfigureAgentsForTest uses production wiring with the fixture's isolated database.
+func (e pgHandlerEnv) ConfigureAgentsForTest(t *testing.T) {
+	e.s.configureAgents(e.pool)
+	t.Cleanup(e.s.stopPrivateTools)
+}
+
 // LiveRoutesForTest lists an app's live routes; accounts outside the rollout
 // get none before the store is read.
 func (s *server) LiveRoutesForTest(ctx context.Context, accountID, appID string) ([]realtime.LiveRoute, error) {

@@ -34,6 +34,9 @@ type SandboxClaim struct {
 	// deleted since: the session must not start.
 	EgressProxyID     string
 	EgressProxySealed []byte
+	// StaticEgress is the session's static egress, "shared" or "dedicated"
+	// (ADR-20261220090000 §1); empty runs on any node.
+	StaticEgress string
 	// CredentialsSealed and CredentialsSet are the session's brokered
 	// credentials, sealed by apid; vmmd opens them (ADR-20261208174206 §6).
 	CredentialsSealed []byte
@@ -304,7 +307,7 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 			Remote: row.CaptureUploaded}
 		volumeBackup, forkOf = row.CaptureVolumeBackupID, row.CaptureSessionID
 	}
-	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed,
+	return SandboxClaim{EgressProxyID: row.EgressProxyID, EgressProxySealed: row.EgressProxySealed, StaticEgress: row.StaticEgress,
 		CredentialsSealed: row.CredentialsSealed, CredentialsSet: row.CredentialsSet, ForkOf: forkOf,
 		CheckpointID: row.CheckpointID, DiskOnly: row.CheckpointDiskOnly, Kind: row.Kind, VCPU: int(row.Vcpu), Resuming: row.State == SandboxResuming, Resume: resume,
 		VolumeGB: int(row.VolumeGb), VolumeBackupID: volumeBackup, VolumeNodeID: row.VolumeNodeID,

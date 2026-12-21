@@ -700,6 +700,29 @@ type AgentLockRoute struct {
 	AppSlug    string
 }
 
+type AgentMcpAction struct {
+	AccountID     pgtype.UUID
+	ID            pgtype.UUID
+	ConnectionID  pgtype.UUID
+	RequestKey    string
+	RequestSha256 string
+	SealedRequest []byte
+	Status        string
+	CreatedAt     pgtype.Timestamptz
+	ExpiresAt     pgtype.Timestamptz
+	DecidedAt     pgtype.Timestamptz
+	SealedResult  []byte
+	NotifyAfter   pgtype.Timestamptz
+}
+
+type AgentMcpBinding struct {
+	AccountID     pgtype.UUID
+	ConnectionID  pgtype.UUID
+	EndpointID    pgtype.UUID
+	BindingSha256 string
+	Tools         []string
+}
+
 type AgentMemory struct {
 	Version    pgtype.UUID
 	AccountID  pgtype.UUID
@@ -723,6 +746,23 @@ type AgentMemoryCall struct {
 	RequestHash []byte
 	Receipt     []byte
 	CreatedAt   pgtype.Timestamptz
+}
+
+type AgentObjectImportBatch struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	InboxAppID     pgtype.UUID
+	OrgID          pgtype.UUID
+	EndpointID     pgtype.UUID
+	ThreadID       string
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	ToolCallID     string
+	RequestSha256  []byte
+	SessionID      pgtype.UUID
+	Items          []byte
+	ExpiresAt      pgtype.Timestamptz
 }
 
 // ADR-20261213183141 §4: emails about agent connection pauses; apid inserts, meterd sends.
@@ -808,6 +848,15 @@ type AgentPoolWorker struct {
 	MessageID     pgtype.UUID
 	Outcome       string
 	NextAttemptAt pgtype.Timestamptz
+}
+
+type AgentPostgresExport struct {
+	ArtifactID    pgtype.UUID
+	EndpointID    pgtype.UUID
+	ThreadID      string
+	ToolCallID    string
+	RequestSha256 []byte
+	Receipt       []byte
 }
 
 type AgentQueueCall struct {
@@ -8099,6 +8148,7 @@ type Execution struct {
 	EnvironmentID      pgtype.UUID
 	// When the retention sweep cleared this finished run's result, stdout, stderr and inline artifacts (ADR-171 amendment 1); NULL while retained.
 	OutputExpiredAt pgtype.Timestamptz
+	StartPath       pgtype.Text
 }
 
 // Atomic source Run request identity, committed with quota, grants, payload and receipt; ADR-20261113010000.
@@ -9075,6 +9125,21 @@ type Honeytoken struct {
 	Label       string
 	PlantedAt   pgtype.Timestamptz
 	RetiredAt   pgtype.Timestamptz
+}
+
+type HostedAgentApprovalThread struct {
+	ApprovalID        pgtype.UUID
+	AppID             pgtype.UUID
+	EndpointID        pgtype.UUID
+	ThreadID          string
+	CallbackIssuedNs  int64
+	CallbackExpiresAt pgtype.Timestamptz
+	ScopeSha256       []byte
+	Kind              string
+	WatchCallID       pgtype.Text
+	WatchDueAt        pgtype.Timestamptz
+	WatchStatus       pgtype.Text
+	WatchFinishedAt   pgtype.Timestamptz
 }
 
 type HostedTaskBindingQualification struct {
@@ -20960,6 +21025,27 @@ type SandboxCredentialSealAudit struct {
 	SealedAt      pgtype.Timestamptz
 }
 
+// ADR-20261220090000 §6 when each dedicated sandbox egress address was assigned to an account; kept by a trigger on static_egress_addresses.
+type SandboxDedicatedEgressAssignment struct {
+	ID         pgtype.UUID
+	Ip         netip.Addr
+	AccountID  pgtype.UUID
+	AssignedAt pgtype.Timestamptz
+	ReleasedAt pgtype.Timestamptz
+}
+
+// ADR-20261220090000 §6 one closed UTC month of dedicated sandbox egress addresses per account: address-days at the month's prorated rate, integer cents.
+type SandboxDedicatedEgressBillingPeriod struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	PeriodStart   pgtype.Timestamptz
+	PeriodEnd     pgtype.Timestamptz
+	AddressDays   int32
+	CentsPerMonth int64
+	AmountCents   int64
+	FinalizedAt   pgtype.Timestamptz
+}
+
 type SandboxDesktopRun struct {
 	ID               pgtype.UUID
 	SessionID        pgtype.UUID
@@ -21389,6 +21475,8 @@ type SandboxSession struct {
 	CreatedByRunTokenID pgtype.UUID
 	// ADR-20261213134629 whether the running VM has IPv6 egress, recorded by agentd at boot; holds only under network_live_lease.
 	NetworkIpv6 bool
+	// ADR-20261220090000 shared or dedicated: the session runs only on the nodes holding its static egress address; NULL leaves from any node.
+	StaticEgress pgtype.Text
 	// ADR-20261218142233 §5: this session from a checkpoint boots its captured disk without its memory.
 	CheckpointDiskOnly bool
 }
@@ -22435,6 +22523,8 @@ type StaticEgressAddress struct {
 	Note      string
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
+	// ADR-20261220090000 app (an app pin), sandbox_pool (a node's own address in the published sandbox pool, no account) or sandbox_dedicated (an account's sandbox address).
+	Kind string
 }
 
 type StaticEgressProvisioningGrant struct {

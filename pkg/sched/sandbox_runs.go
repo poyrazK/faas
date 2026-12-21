@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -62,6 +63,10 @@ type SandboxAdmission struct {
 	// Network is the session's network mode (ADR-20261027090013 §6); empty
 	// is none, what an agentd from before network modes sends.
 	Network string
+	// StaticEgress is "shared" or "dedicated" when the session leaves from a
+	// static address (ADR-20261220090000 §3): it runs only on the nodes
+	// holding that address.
+	StaticEgress string
 	// WorkspaceKey is the persisted workspace the session starts from
 	// (ADR-20261027090013 step 7).
 	WorkspaceKey string
@@ -471,6 +476,10 @@ type SandboxSpec struct {
 	// credentials (ADR-20261208174206 §6).
 	CredentialsSealed []byte
 	CredentialsSet    string
+	// DedicatedEgressIP is the account's dedicated egress address on the
+	// session's node (ADR-20261220090000 §5); invalid for every other
+	// session.
+	DedicatedEgressIP netip.Addr
 	// Locale is the browser's locale, timezone and location
 	// (ADR-20261204171327 §3).
 	Locale api.SandboxLocaleSettings
@@ -832,6 +841,10 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		}
 	}
 	r.placeVolume(ctx, &a, &req)
+	dedicated, err := r.placeStaticEgress(ctx, &a, &req)
+	if err != nil {
+		return err
+	}
 	placement, release, err := r.admit(ctx, req)
 	if err != nil {
 		return err
@@ -866,7 +879,8 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, Persistent: r.detachable(a)}
+		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, Persistent: r.detachable(a),
+		DedicatedEgressIP: dedicated[placement.NodeID]}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
@@ -1068,6 +1082,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Recording:      browserRecordingToVMMProto(spec.BrowserRecording),
 		EgressProxyId:  spec.EgressProxyID, EgressProxySealed: spec.EgressProxySealed,
 		CredentialsSealed: spec.CredentialsSealed, CredentialsSet: spec.CredentialsSet,
+		DedicatedEgressIp:    addrString(spec.DedicatedEgressIP),
 		Locale:               sandboxLocaleToVMMProto(spec.Locale),
 		Device:               sandboxDeviceToVMMProto(spec.Device),
 		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,

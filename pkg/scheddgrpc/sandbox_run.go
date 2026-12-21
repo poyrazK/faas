@@ -62,7 +62,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		BrowserRecording: browserRecordingFromProto(start.GetBrowserRecording()), Task: sandboxTaskFromProto(start.GetTask()),
 		EgressAllow: start.GetEgressAllow(), EgressDeny: start.GetEgressDeny(), WebDomainLog: start.GetWebDomainLog(),
 		Persistent: start.GetPersistent(), Base: start.GetBase(),
-		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(),
+		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(), StaticEgress: start.GetStaticEgress(),
 		CredentialsSealed: start.GetCredentialsSealed(), CredentialsSet: start.GetCredentialsSet(),
 		Locale: sandboxLocaleFromProto(start.GetLocale()), Device: sandboxDeviceFromProto(start.GetDevice()),
 		CaptureBodies: start.GetBrowserCaptureBodies(), Dialogs: start.GetBrowserDialogs(), RequestRules: start.GetBrowserRequestRules(), Docker: start.GetDocker(),

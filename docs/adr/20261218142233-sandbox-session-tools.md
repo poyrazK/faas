@@ -141,13 +141,13 @@ The previous release never writes the new columns, so it runs beside this one.
 
 ## As built (slice 1, branch `feat/sandbox-session-tools`)
 
-- **Migration** `20261220193254100_sandbox_tools` (expand). It waives `index-build` on `sandbox_checkpoints`, which holds no rows on production while checkpoints are dark.
+- **Migration** `20261221085546100_sandbox_tools` (expand). It waives `index-build` on `sandbox_checkpoints`, which holds no rows on production while checkpoints are dark.
 - **Store** (`pkg/state/agents/sandbox_tools.go`): `PublishSandboxTool` inserts the version and its source checkpoint (named `t-<version id>-s`, with `tool_version_id` set) in one transaction under the account's agent lock, so the version holds the session as it was at publish. Checkpoint reads, deletes and starts take a `tool_version_id`; the empty value selects the account's own.
 - **Pure rules** (`pkg/sandboxtool`): publish checks, the guest wrapper, and result parsing. A schema's `$ref` may name nothing outside the schema (no file or URL loads).
 - **Input** reaches the command through `exec_input` (stdin, then EOF), not a file write. The wrapper saves it to `input.json` and runs the command with it as stdin.
 - **apid** (`pkg/apid/sandboxes/tools.go`, `tools_worker.go`): the routes, and `RunTools`, one worker that leases one version step at a time. Before dispatching an example's command the worker records a fence (`example_dispatching`) under its lease. A worker that finds the fence set fails the example rather than run it twice.
 - **Capability** `sandbox-tools` (internal; hidden unless `FAAS_SANDBOX_PERSISTENT`, `FAAS_SANDBOX_CHECKPOINTS` and `FAAS_SANDBOX_TOOLS` are all on).
-- **Disk-only starts:** `SandboxRunResume.disk_only = 9` and `RunSandboxStart.disk_only = 48`. fcvm skips the memory restore, boots the capture's drive1 (or the restored volume) cold, and does not mark the guest forked. agentd fails a disk-only session whose node reports `WAKE_RESTORE` with `unsupported_node`.
+- **Disk-only starts:** `SandboxRunResume.disk_only = 9` and `RunSandboxStart.disk_only = 49` (48 is `dedicated_egress_ip`). fcvm skips the memory restore, boots the capture's drive1 (or the restored volume) cold, and does not mark the guest forked. agentd fails a disk-only session whose node reports `WAKE_RESTORE` with `unsupported_node`.
 - **CLI:** `gregale sandbox tool publish|list|get|delete`.
 
 Known gaps in slice 1:

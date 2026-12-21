@@ -3852,10 +3852,18 @@ message RunSandboxStart {
   // first page, as the JSON list of api.SandboxBrowserRequestRule; empty
   // for none. vmmd validates it and passes it to the guest base64.
   bytes browser_request_rules = 47;
+  // ADR-20261220090000 §5: the account's dedicated egress address the
+  // session leaves from, set by schedd for network.static_egress
+  // "dedicated". vmmd checks it is that account's address on this node and
+  // routes it into the node's agent gateway; a vmmd that cannot refuses the
+  // session (a release N-1 vmmd ignores the field, which is why apid admits
+  // dedicated sessions only once FAAS_SANDBOX_DEDICATED_EGRESS is on, after
+  // the runtime release).
+  string dedicated_egress_ip = 48;
   // disk_only: with session_capture and forked_from, boot the capture's
   // drive1 cold without restoring its memory (ADR-20261218142233 §5). A
   // vmmd from before it restores the memory; the booted method tells.
-  bool disk_only = 48;
+  bool disk_only = 49;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches

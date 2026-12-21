@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -205,6 +206,9 @@ func (s *server) firstGitPreviewParent(r *http.Request, acct state.Account, p fi
 		return state.App{}, problem
 	}
 	parent.ID, parent.RootDir, parent.OrgID = p.parentID().String(), p.Receipt.SourceRoot, org.ID
+	// A reviewed pin becomes the app's start command, which imaged enforces
+	// for previews, production staging and later Git pushes alike.
+	parent.StartCommand = p.PinnedStart
 	return s.firstGitPreviewApp(r, acct, parent, limits, false)
 }
 
@@ -251,6 +255,7 @@ func (s *server) firstGitPreviewApp(r *http.Request, acct state.Account, desired
 	visible := app.Visibility == api.AppVisibilityInternal || desired.PreviewOfSlug == "" && app.Visibility == api.AppVisibilityPublic
 	if app.ID != desired.ID || app.AccountID != acct.ID || app.OrgID != desired.OrgID ||
 		app.Type != state.AppTypeApp || app.RootDir != desired.RootDir || app.ProjectID != "" ||
+		strings.TrimSpace(app.StartCommand) != desired.StartCommand ||
 		!visible || app.PreviewOfSlug != desired.PreviewOfSlug ||
 		app.PreviewPrNumber != desired.PreviewPrNumber || app.Status != state.AppActive ||
 		!app.AcceptsRequestInvocations() || app.Manifest.ExecutionMode != desired.Manifest.ExecutionMode {

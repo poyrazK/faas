@@ -1586,6 +1586,10 @@ message SandboxRunStart {
   // first page, as the JSON list of api.SandboxBrowserRequestRule; empty
   // for none. vmmd validates it and passes it to the guest base64.
   bytes browser_request_rules = 47;
+  // ADR-20261220090000 §3: "shared" or "dedicated" when the session asked for
+  // a static egress address; schedd places it only on the nodes holding that
+  // address. Empty (and an older agentd) places it anywhere.
+  string static_egress = 48;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches

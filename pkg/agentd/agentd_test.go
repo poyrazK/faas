@@ -185,8 +185,9 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261219195938030_sandbox_job_waiters.sql",
 		"20261219195938040_sandbox_workflow_stages.sql",
 		"20261219195938110_sandbox_pipeline_capacity.sql",
+		"20261220145917100_sandbox_static_egress.sql",
 		// ADR-20261218142233: sandbox tools; disk-only checkpoint boots.
-		"20261220193254100_sandbox_tools.sql",
+		"20261221085546100_sandbox_tools.sql",
 	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {

@@ -1,6 +1,6 @@
 # ADR-171 · Disposable one-shot executions from sanitized runtime snapshots
 
-- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime
+- **Status:** accepted (amendment 1, 2026-12-10): preview on Hobby, Pro and Scale; amendment 2 (2026-12-11): node-local templates on any artifact backend; amendment 3 (2026-12-14): release evidence split across two vmmd builds; amendment 4 (2026-12-15): the preview is gated on the legacy-producer profile production runs; amendment 5 (2026-12-20): default-shape templates in every runtime; amendment 6 (2026-12-20): a Run records its start path
 - **Date:** 2026-09-09
 - **Decision:** Add a first-class `execution` resource for authenticated, caller-supplied Node.js or Python source. `POST /v1/executions` admits a closed request envelope (`runtime`, single-file `source`, JSON `input`, resource `limits`, and `network.mode=none`), persists encrypted execution intent, and returns a durable execution id. The caller may wait for a terminal response or poll `GET /v1/executions/{id}`; disconnecting does not extend or cancel the admitted deadline. `DELETE /v1/executions/{id}` requests cancellation. The public routes remain disabled until the restore-execute-destroy path and metal isolation suite land.
 - **Language contract:** `node22` and `node24` source is an ES module whose default export is `async function main(input, context)`. `python312` and `python313` source defines `def main(input, context)` (an `async def` is also accepted). `input` may be any JSON value and the return value must be JSON-serializable. The initial contract has no dependency install, tenant secrets, environment injection, or multi-file bundle. Go and other compiled languages require the existing builder isolation boundary and are deferred.
@@ -224,3 +224,27 @@ This replaces amendment 4's "templates cover node24 only".
 3. **Not covered.** A template is captured before any interpreter starts, so
    it does not shorten interpreter startup, which is billed wall time
    (python312 about 340 ms at 1000 millicores). Other shapes still cold boot.
+
+## Amendment 6 (2026-12-20): a Run records its start path
+
+Whether a Run restored from a template or cold booted was visible only in
+schedd's `schedd_execution_restore_seconds{path}` histogram. The journey
+suite is black-box, so it passed either way: amendment 5 found that no
+default Run had ever restored from a template, and no test had noticed.
+
+**Decision (owner, 2026-12-20).** The Run receipt says how its VM started.
+
+1. **Field.** `ExecutionResponse.start_path` is `template` or `cold_boot`
+   (`api.ExecutionStartPath`), absent until the Run is running and on Runs
+   that never started. It is the same value the histogram's `path` label
+   counts: the claim resolver attached a template snapshot, or none.
+2. **Storage.** `executions.start_path` (nullable, CHECK), written by schedd
+   in the same compare-and-set that marks the Run running
+   (`MarkExecutionRunningVia`). Rows started by an older schedd stay null, and
+   an older apid ignores the column.
+3. **Not a promise.** A template only starts a Run sooner; cold boot stays the
+   fallback (ADR-005) and any Run may take it. The field explains start time
+   and carries no billing meaning.
+4. **Journey.** `TestDisposableCodeRuns` requires a default-shape Run in each
+   runtime to report `template`, retrying while a node captures its template,
+   and skips the check on a target that predates the field.

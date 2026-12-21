@@ -14,7 +14,7 @@ import (
 
 const aiRoutesCanaryUsage = "usage: gregale ai routes canary <route-id> [status|promote|stop] | " +
 	"--position <2-5> --percent <1-50> [--max-error-increase <points>] [--max-latency-increase <percent>] " +
-	"[--min-calls <n>] [--window <minutes>]"
+	"[--min-calls <n>] [--window <minutes>] [--max-cost-increase <percent>] [--max-flagged-increase <points>] [--comparison <id>]"
 
 // cmdAIRoutesCanary starts, shows, promotes or stops a route's canary.
 func cmdAIRoutesCanary(client *api.Client, args []string) int {
@@ -59,6 +59,9 @@ func cmdAIRoutesCanarySet(client *api.Client, routeID string, args []string) int
 	latencyIncrease := fs.Int("max-latency-increase", 0, "roll back when mean time to first byte is this many percent worse (0: errors only)")
 	minCalls := fs.Int("min-calls", api.OutboundAIRouteCanaryMinCallsDefault, "canary calls needed before judging")
 	window := fs.Int("window", api.OutboundAIRouteCanaryWindowMinutesDefault, "minutes of calls to judge")
+	comparison := fs.String("comparison", "", "a passed comparison of this target (gregale ai routes compare) to start from; the canary then takes 5% of calls")
+	costIncrease := fs.Int("max-cost-increase", 0, "roll back when the mean cost per call is this many percent higher (0: off)")
+	flaggedIncrease := fs.Int("max-flagged-increase", -1, "roll back when the flagged-call rate is this many points worse (default: off)")
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 0 {
 		return printErr("Invalid ai routes canary arguments", errors.New(aiRoutesCanaryUsage))
 	}
@@ -66,6 +69,16 @@ func cmdAIRoutesCanarySet(client *api.Client, routeID string, args []string) int
 		MinCalls: minCalls, WindowMinutes: window}
 	if *latencyIncrease > 0 {
 		req.MaxLatencyIncreasePercent = latencyIncrease
+	}
+	// A canary that starts from a comparison takes a fixed 5% of calls.
+	if req.ComparisonID = *comparison; req.ComparisonID != "" && req.Percent == 0 {
+		req.Percent = 5
+	}
+	if *costIncrease != 0 {
+		req.MaxCostIncreasePercent = costIncrease
+	}
+	if *flaggedIncrease >= 0 {
+		req.MaxFlaggedRateIncrease = flaggedIncrease
 	}
 	if !req.Valid() {
 		return printErr("Invalid canary", errors.New(aiRoutesCanaryUsage))

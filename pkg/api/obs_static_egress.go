@@ -7,11 +7,13 @@ import "time"
 // tenant it is assigned to (empty while unassigned). PinnedAppID names the
 // live app currently pinning it.
 type ObsStaticEgressAddress struct {
-	IP          string `json:"ip"`
-	NodeID      string `json:"node_id"`
-	Node        string `json:"node"`
-	AccountID   string `json:"account_id,omitempty"`
-	Note        string `json:"note,omitempty"`
+	IP        string `json:"ip"`
+	NodeID    string `json:"node_id"`
+	Node      string `json:"node"`
+	AccountID string `json:"account_id,omitempty"`
+	Note      string `json:"note,omitempty"`
+	// Kind is app, sandbox_pool or sandbox_dedicated (ADR-20261220090000 §2).
+	Kind        string `json:"kind,omitempty"`
 	PinnedAppID string `json:"pinned_app_id,omitempty"`
 	// RestartRequested is set on a move when the pinning app still ran on
 	// another node and a restart onto the new node was queued.
@@ -32,4 +34,8 @@ type ObsPutStaticEgressAddressRequest struct {
 	Node      string `json:"node"`
 	AccountID string `json:"account_id,omitempty"`
 	Note      string `json:"note,omitempty"`
+	// Kind is app (default), sandbox_pool (a node's own address in the
+	// published sandbox pool, no account) or sandbox_dedicated (an account's
+	// sandbox address); ADR-20261220090000 §2.
+	Kind string `json:"kind,omitempty"`
 }
