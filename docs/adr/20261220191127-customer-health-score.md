@@ -72,11 +72,14 @@ Health changes publish to the bus as source `gregale.customers` through
 
 | Type | When | `data` |
 |---|---|---|
-| `customer.health_band_changed` | the band differs from the stored one (not from or to `unknown`) | `tenant_id`, `band`, `previous_band`, `score`, `reasons` (codes) |
-| `customer.health_dropped` | the score is ≥ `CustomerHealthDropPoints` (20) below the highest daily point of the last 7 days | `tenant_id`, `score`, `from_score`, `reasons` (codes) |
+| `customer.health_band_changed` | the band differs from the band last published (not to `unknown`) | `tenant_id`, `band`, `previous_band`, `score`, `reasons` (codes) |
+| `customer.health_dropped` | the score is ≥ `CustomerHealthDropPoints` (20) below the highest daily point of the last 7 days since the last drop event | `tenant_id`, `score`, `from_score`, `reasons` (codes) |
 
-Each kind publishes at most once per tenant per UTC day. The first score a
-tenant ever gets publishes nothing. Payloads carry IDs and codes, never a name
+Each kind publishes at most once per tenant per UTC day. A band change the
+daily limit holds back publishes the next day if the band still differs from
+the one last published, and a band that returns to it publishes nothing. One
+fall publishes one drop event. The first score a tenant ever gets publishes
+nothing; its band counts as published. Payloads carry IDs and codes, never a name
 or email (ADR-20261207230000 §4). `gregale.customers` joins
 `platform_event_drops_unreceived`, so unreceived events are not kept and do
 not count against plan event caps.
