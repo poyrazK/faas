@@ -11,7 +11,8 @@ import (
 // TestPostgresCustomRoles is the custom Postgres roles journey (row 109,
 // beta): declare a role an app switches to and a BYPASSRLS role its
 // read_write logins start as, grant them from a release command, read a
-// row-level-secured table through the app as each, and delete them.
+// row-level-secured table through the app as each, check a restored copy
+// keeps both declarations (ADR-20261116213000 amendment 3), and delete them.
 func TestPostgresCustomRoles(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
@@ -20,8 +21,9 @@ func TestPostgresCustomRoles(t *testing.T) {
 	skipHidden(t, hidden, "postgres-custom-roles")
 	skipHidden(t, hidden, "release-commands")
 	j.app = tg.app(t, "pgroles")
-	j.db = tg.slug("pgroles")
+	j.db, j.restored = tg.slug("pgroles"), tg.slug("pgroles-copy")
 	t.Cleanup(func() { j.purge(t, j.db) })
+	t.Cleanup(func() { j.purge(t, j.restored) })
 	s := newStory(t)
 	s.step("postgres_available", j.available)
 	s.step("create_database", func(t *testing.T) {
@@ -58,6 +60,14 @@ func TestPostgresCustomRoles(t *testing.T) {
 		// and the role runs the schema owner's function.
 		j.expectRole(t, "journey_user", "journey_user", 1)
 	})
+	s.step("restored_copy_keeps_roles", func(t *testing.T) {
+		// A copy carries its source's declarations and settles them itself.
+		point := time.Now().Add(-10 * time.Second).UTC().Format(time.RFC3339Nano)
+		tg.ok(t, time.Minute, "postgres", "restore", j.db, "--name", j.restored, "--point-in-time", point)
+		j.waitReady(t, j.restored)
+		j.waitRolesOn(t, j.restored, "journey_admin", "journey_user")
+		j.purgeNow(t, j.restored)
+	})
 	s.step("delete_roles", func(t *testing.T) {
 		j.detach(t, j.db)
 		tg.ok(t, time.Minute, "postgres", "roles", "delete", j.db, "journey_admin", "--yes")
@@ -71,8 +81,15 @@ func TestPostgresCustomRoles(t *testing.T) {
 // ready.
 func (j *postgresJourney) waitRoles(t *testing.T, want ...string) {
 	t.Helper()
-	eventually(t, "custom roles applied", 5*time.Minute, 5*time.Second, func() (bool, string) {
-		list := object(t, j.tg.ok(t, time.Minute, "postgres", "roles", "list", j.db).stdout)
+	j.waitRolesOn(t, j.db, want...)
+}
+
+// waitRolesOn waits until database's custom roles are exactly want, all
+// ready.
+func (j *postgresJourney) waitRolesOn(t *testing.T, database string, want ...string) {
+	t.Helper()
+	eventually(t, "custom roles applied on "+database, 5*time.Minute, 5*time.Second, func() (bool, string) {
+		list := object(t, j.tg.ok(t, time.Minute, "postgres", "roles", "list", database).stdout)
 		items, _ := field(list, "items").([]any)
 		if len(items) != len(want) {
 			return false, compact(list)
