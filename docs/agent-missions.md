@@ -38,7 +38,7 @@ Call `gregale_start_mission` from the thread that will coordinate the work:
 
 The result describes the mission: `mission_id`, `title`, `state`, `root`,
 `depth`, `limits`, `live_threads`, `handoffs`, `jobs`, `budget_cents`,
-`spent_cents`, `budget_reached`, `ai_tag`, `created_at`, `deadline_at`
+`spent_cents`, `budget_reached`, `waiting_calls`, `ai_tag`, `created_at`, `deadline_at`
 and, once it ended, `finished_at`. A retry with the same call ID returns the
 same mission. A thread belongs to at most one mission. Starting a second one
 from a member thread is refused.
@@ -212,9 +212,26 @@ recorded spend reaches the budget:
   its threads answer `mission_budget_reached`, with the budget and spend.
 - Work already running continues, so a mission can overrun by what was in
   flight and what ran since the last record.
-- A person raises the budget with `gregale agent mission budget <id> --set USD`
-  or cancels the mission. Work resumes when the spend is below the new
-  budget. A budget can only be raised, and agents cannot raise it.
+- A handoff or work call that a member thread of your account makes then
+  waits instead of being refused: the thread gets no answer until a person
+  decides. A mission holds up to 64 waiting calls; later ones answer
+  `mission_budget_reached` at once. An outside member's calls are refused
+  at once, since its own account pays for them.
+- The people who decide your agents' approvals are told once per budget:
+  the agent-approval Slack or Discord channels you bound get a message, and
+  the organization's owners and admins (or you, without a shared
+  organization) get an email. Both link to a review page that shows the
+  mission's spend, budget and waiting calls.
+- On the review page, or with `gregale agent mission budget <id> --set USD`,
+  a person raises the budget; raising on the page needs a recent sign-in.
+  Waiting calls then run again within about a minute. A call that still
+  does not fit waits again, and people are told about the new budget once
+  it is reached.
+- Cancelling the mission (on the page or with `gregale agent mission cancel`)
+  answers waiting calls with `mission_closed`, as does the mission's
+  deadline passing.
+- A budget can only be raised, and agents cannot raise it. `waiting_calls`
+  in the mission view counts the calls waiting.
 
 The account's spend cap still bounds everything.
 
@@ -257,8 +274,5 @@ while missions are on; its tools then answer that it is unavailable.
 
 ## Not yet in missions
 
-- A thread that hits the budget gets a refusal to act on; it does not wait
-  for the person. No notification is sent yet: watch `budget_reached` on the
-  timeline or `gregale agent mission list`.
 - Tagged model calls are counted, not stopped: the AI gateway does not check
   the mission before a call.
