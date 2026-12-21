@@ -1779,12 +1779,19 @@ SELECT s.id::text AS id, s.storage_key FROM sandbox_workspace_snapshots s
   OR (s.state='pending' AND s.created_at < now()-make_interval(secs=>sqlc.arg(pending_ttl_seconds)::double precision))
   -- The worker can lose the reply or release its lease before the node
   -- records the archive. Sweep only the checkpointed, unclaimed result.
+  -- A succeeding job closes its session with its last save still the
+  -- attempt; one it already recorded as a cache entry or an artifact is
+  -- claimed, and the terminal checkpoint publishes it.
   OR (state='ready' AND (id, account_id, sandbox_id) IN (
      SELECT (j.progress->>'archive_attempt_snapshot_id')::uuid, j.account_id, j.sandbox_id
      FROM sandbox_jobs j
      WHERE (j.cancel_requested OR j.state IN ('closing', 'failed', 'cancelled'))
        AND j.progress->>'archive_attempt_snapshot_id' IS NOT NULL
        AND j.progress->'archive'->>'snapshot_id' IS DISTINCT FROM j.progress->>'archive_attempt_snapshot_id'
+       AND NOT (j.state = 'closing' AND NOT j.cancel_requested AND j.progress->>'finish_state' = 'succeeded' AND (
+         coalesce(j.progress->'cache', '[]') @> jsonb_build_array(jsonb_build_object('snapshot_id', j.progress->>'archive_attempt_snapshot_id'))
+         OR coalesce(j.progress->'artifacts', '[]') @> jsonb_build_array(jsonb_build_object('archive',
+              jsonb_build_object('snapshot_id', j.progress->>'archive_attempt_snapshot_id')))))
   ))
  ORDER BY created_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF s SKIP LOCKED;
 

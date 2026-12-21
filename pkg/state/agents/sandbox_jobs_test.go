@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -648,6 +649,70 @@ func TestSandboxJobCachePublishFailureIsLogged(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "sandbox job cache not published") || !strings.Contains(logs.String(), job.ID) {
 		t.Fatalf("no warning for the unpublished cache: %s", logs.String())
+	}
+}
+
+// A succeeding job closes its session while its last save is still the
+// archive attempt. agentd's sweep must not delete that save once the job
+// recorded it as a cache entry or an artifact: the terminal checkpoint
+// publishes it a moment later. An unrecorded attempt, or one of a job that
+// is not succeeding, is still swept.
+func TestSandboxJobClosingKeepsRecordedSaves(t *testing.T) {
+	cases := []struct {
+		name   string
+		finish string
+		record func(*agents.SandboxJob, string)
+		swept  bool
+	}{
+		{"cache entry", api.SandboxJobSucceeded, func(j *agents.SandboxJob, id string) {
+			j.Progress.Cache = []agents.SandboxJobCacheProgress{{SnapshotID: id, Digest: strings.Repeat("a", 64), Attempted: true,
+				Result: api.SandboxJobCacheResult{Path: "deps", Status: "miss"}}}
+		}, false},
+		{"last artifact", api.SandboxJobSucceeded, func(j *agents.SandboxJob, id string) {
+			j.Progress.Artifacts = []api.SandboxJobArtifact{{Path: "a", Archive: api.PersistSandboxWorkspaceResponse{SnapshotID: uuid.NewString()}},
+				{Path: "b", Archive: api.PersistSandboxWorkspaceResponse{SnapshotID: id}}}
+		}, false},
+		{"unrecorded", api.SandboxJobSucceeded, func(*agents.SandboxJob, string) {}, true},
+		{"failing job", api.SandboxJobFailed, func(j *agents.SandboxJob, id string) {
+			j.Progress.Cache = []agents.SandboxJobCacheProgress{{SnapshotID: id, Digest: strings.Repeat("a", 64), Attempted: true}}
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s := agents.New(open(t))
+			req := agents.SandboxJobInput{CreateSandboxJobRequest: api.CreateSandboxJobRequest{Command: []string{"true"}}}
+			if _, err := s.CreateSandboxJob(ctx, sandboxAdmission(agents.SandboxAdmission{QueuedMax: 1}), "closing", req, time.Now().Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			job, err := s.ClaimSandboxJob(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap, err := s.ReserveSandboxSnapshot(ctx, agents.SnapshotReservation{AccountID: account, SandboxID: job.SandboxID,
+				SnapshotID: uuid.NewString(), MaxBytes: 256, QuotaBytes: 1024, ExpiresAt: time.Now().Add(time.Hour)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.CompleteSandboxSnapshot(ctx, snap.ID, 128, strings.Repeat("c", 64)); err != nil {
+				t.Fatal(err)
+			}
+			job.Progress.ArchiveAttemptSnapshotID = snap.ID
+			tc.record(&job, snap.ID)
+			job.State = api.SandboxJobClosing
+			job.Progress.FinishState = tc.finish
+			if err := s.SaveSandboxJob(ctx, job, 0, false); err != nil {
+				t.Fatal(err)
+			}
+			due, err := s.SweepableSandboxSnapshots(ctx, time.Hour, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			swept := slices.ContainsFunc(due, func(d agents.SweepableSandboxSnapshot) bool { return d.ID == snap.ID })
+			if swept != tc.swept {
+				t.Fatalf("closing job's save swept = %v, want %v", swept, tc.swept)
+			}
+		})
 	}
 }
 
