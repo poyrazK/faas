@@ -108,6 +108,14 @@ queue, or on deletes, set the bucket's notification rules with
 Rules set that way are kept by deploys, and a trigger whose `id` or filter
 clashes with one fails the deploy instead of overwriting it.
 
+## Example repository
+
+[gregale-dev/image-thumbnails-python](https://github.com/gregale-dev/image-thumbnails-python)
+makes WebP thumbnails of every image uploaded under `incoming/`, with the
+trigger in `gregale.yaml`, a handler that is safe to call twice, and image
+decoding that fits in 512 MB. In our test a 36-megapixel photo's thumbnails
+were ready about three seconds after the upload, with the app parked.
+
 ## Related
 
 - [Give an app access to a bucket](object-storage-app-access.md)
