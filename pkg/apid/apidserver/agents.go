@@ -84,6 +84,14 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		return s.platformFlagFor(platformflags.AgentCrossAccount, appFlagSubject(acct, app))
 	}
 	// ADR-20261218143724 slice 5c: outside A2A agents need agent_a2a.
+	h.A2AMissions = func(ctx context.Context, slug string) bool {
+		app, err := s.store.AppBySlug(ctx, slug)
+		if err != nil {
+			return false
+		}
+		owner, err := s.store.AccountByID(ctx, app.AccountID)
+		return err == nil && s.platformFlagFor(platformflags.AgentMissions, appFlagSubject(owner, app))
+	}
 	h.A2AOutboundReleased = func(ctx context.Context, acct state.Account, appID string) bool {
 		app, err := s.store.AppByID(ctx, appID)
 		if err != nil || app.AccountID != acct.ID {
@@ -165,6 +173,10 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	if s.sessions != nil {
 		if signer, err := agents.NewCallbackSigner(s.sessions.BindingKey()); err == nil {
 			h.Callbacks = signer
+			// Slice 5d: every apid hashes A2A chain ancestors with the same key.
+			if st, ok := h.Store.(*agentstore.Store); ok {
+				st.WithA2AChainHash(signer.A2AChainHash)
+			}
 		} else {
 			s.log.Warn("agent callbacks disabled", "err", err)
 		}

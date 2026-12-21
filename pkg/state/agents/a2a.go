@@ -28,8 +28,6 @@ import (
 var (
 	// ErrA2AFileName is a file part named like one the task already has.
 	ErrA2AFileName = errors.New("each file part of a task needs a distinct filename")
-	// ErrA2AManualAccept refuses a listing that holds offers for a person.
-	ErrA2AManualAccept = errors.New("this agent's listing holds each offer for a person, which A2A tasks do not support")
 	// ErrA2ANotCancelable is CancelTask on a task that already ended.
 	ErrA2ANotCancelable = errors.New("the task has already ended")
 	// ErrA2AInputPending is a second question before the caller answered
@@ -62,6 +60,11 @@ type A2AOffer struct {
 	// Files are the message's file parts by filename. The caller stores
 	// each one's bytes, then calls FinishA2AFile (slice 5b-2).
 	Files []string
+	// Chain is what a Gregale caller's verified extension carried, or nil
+	// (slice 5d). Missions reports whether the receiving account has
+	// missions; the task then joins its context's inbound mission.
+	Chain    *A2AChain
+	Missions bool
 }
 
 // A2AFile is a file part of an A2A task, an artifact of the receiving
@@ -137,15 +140,18 @@ func (s *Store) CreateA2ATask(ctx context.Context, consumer string, in A2AOffer,
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Handoff{}, ErrNotFound
 	}
+	if r := (*MissionRefusal)(nil); errors.As(err, &r) && r.mission.Valid {
+		s.recordRefusal(ctx, r, now)
+	}
 	return out, err
 }
 
 func (s *Store) insertA2ATask(ctx context.Context, tx pgx.Tx, route sqlc.AgentA2ARouteRow, consumer string, in A2AOffer, now time.Time) (Handoff, error) {
-	switch {
-	case route.ManualAccept:
-		return Handoff{}, ErrA2AManualAccept
-	case len(route.Skills) > 0 && !slices.Contains(route.Skills, in.Skill):
+	if len(route.Skills) > 0 && !slices.Contains(route.Skills, in.Skill) {
 		return Handoff{}, ErrListingSkill
+	}
+	if err := s.checkA2AChain(route, in.Chain); err != nil {
+		return Handoff{}, err
 	}
 	open, err := s.q.CountOpenA2ATasks(ctx, tx, sqlc.CountOpenA2ATasksParams{ConsumerID: eventID(consumer), ListingID: route.ListingID, AsOf: eventTime(now)})
 	if err != nil {
@@ -175,13 +181,42 @@ func (s *Store) insertA2ATask(ctx context.Context, tx pgx.Tx, route sqlc.AgentA2
 	if in.Caller.Consumer == "" {
 		caller = eventID(in.Caller.Account)
 	}
+	var mission sqlc.AgentMission
+	if in.Missions {
+		if mission, err = s.a2aContextMission(ctx, tx, route, consumer, in, now); err != nil {
+			return Handoff{}, err
+		}
+		depth := 1
+		if in.Chain != nil {
+			depth = in.Chain.Depth
+		}
+		if err := s.admitA2AMission(ctx, tx, mission, route, depth, now); err != nil {
+			return Handoff{}, err
+		}
+	}
+	// A listing with manual accept holds the task for the receiving
+	// account's people (slice 5d); it stays submitted until released.
+	holds := []string{}
+	if route.ManualAccept {
+		holds = append(holds, HoldReceiver)
+	}
+	chainDepth := int32(0)
+	if in.Chain != nil {
+		chainDepth = int32(in.Chain.Depth)
+	}
 	r, err := s.q.InsertAgentA2ATask(ctx, tx, sqlc.InsertAgentA2ATaskParams{AccountID: route.RecipientAccount, OrgID: route.OrgID,
 		ConsumerID: eventID(consumer), Call: call, CreatedAt: eventTime(now), RecipientAppID: route.RecipientID,
 		RecipientApp: route.RecipientApp, RecipientEndpoint: route.RecipientEndpoint, RequestBody: request,
 		ExpiresAt: eventTime(now.Add(in.Lifetime)), ResultSchema: in.Contract.ResultSchema, ListingID: route.ListingID,
-		Skill: in.Skill, PriceCents: price, CallerAccount: caller, ContextID: in.ContextID, RequiredArtifacts: nonNil(in.Contract.Publications)})
+		Skill: in.Skill, PriceCents: price, CallerAccount: caller, ContextID: in.ContextID, RequiredArtifacts: nonNil(in.Contract.Publications),
+		Holds: holds, A2aDepth: chainDepth, A2aAncestors: chainUUIDs(in.Chain)})
 	if err != nil {
 		return Handoff{}, err
+	}
+	if in.Missions {
+		if err := s.joinA2AMission(ctx, tx, mission, r, in.Chain, now); err != nil {
+			return Handoff{}, err
+		}
 	}
 	if err := s.insertA2AFiles(ctx, tx, r, in.Files); err != nil {
 		return Handoff{}, err

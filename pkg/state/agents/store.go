@@ -276,6 +276,8 @@ type Store struct {
 	q        *sqlc.Queries
 	// ephemeralDetach: see WithSandboxEphemeralDetach.
 	ephemeralDetach bool
+	// chainHash: see WithA2AChainHash.
+	chainHash func(appID string) string
 }
 
 // WithAgentPayloadKeys configures hosted tool payload encryption at startup.

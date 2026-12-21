@@ -127,6 +127,8 @@ func (h *Handler) writeA2ACard(w http.ResponseWriter, c a2aCall) {
 		{"url": base, "protocolBinding": "HTTP+JSON", "protocolVersion": a2aVersion}}
 	if caps, ok := card["capabilities"].(map[string]any); ok {
 		caps["streaming"], caps["pushNotifications"] = true, true
+		caps["extensions"] = []map[string]any{{"uri": A2AChainExtension, "required": false,
+			"description": "Gregale agents send the mission chain above a task, signed by Gregale."}}
 	}
 	card["securitySchemes"] = map[string]any{"gregale": map[string]any{"httpAuthSecurityScheme": map[string]any{"scheme": "Bearer",
 		"description": "A Gregale API or agent key, or a consumer key of this app"}}}
@@ -415,7 +417,8 @@ func (h *Handler) a2aSendMessage(ctx context.Context, s a2aStore, c a2aCall, p a
 		contextID = uuid.NewSHA1(uuid.MustParse(consumer), []byte(m.MessageID)).String()
 	}
 	t, err := s.CreateA2ATask(ctx, consumer, agentstore.A2AOffer{App: c.app, Caller: c.caller, MessageID: m.MessageID, ContextID: contextID,
-		Request: body, Lifetime: api.AgentHandoffDefaultSeconds * time.Second, Skill: skillID, Contract: contract, Files: a2aFileNames(files)},
+		Request: body, Lifetime: api.AgentHandoffDefaultSeconds * time.Second, Skill: skillID, Contract: contract, Files: a2aFileNames(files),
+		Chain: h.a2aInboundChain(m, c.app), Missions: h.A2AMissions != nil && h.A2AMissions(ctx, c.app)},
 		h.now().UTC().Truncate(time.Microsecond))
 	if err != nil {
 		return agentstore.Handoff{}, h.a2aStoreError(err)
@@ -489,7 +492,10 @@ func (h *Handler) a2aWait(ctx context.Context, s a2aStore, consumer string, t ag
 
 func (h *Handler) a2aStoreError(err error) *a2aError {
 	var limit *agentstore.LimitError
+	var refusal *agentstore.MissionRefusal
 	switch {
+	case errors.As(err, &refusal):
+		return &a2aError{-32004, http.StatusConflict, refusal.Error()}
 	case errors.Is(err, agentstore.ErrNotFound):
 		return errA2ATaskNotFound
 	case errors.Is(err, agentstore.ErrHandoffConflict):
@@ -502,7 +508,7 @@ func (h *Handler) a2aStoreError(err error) *a2aError {
 		return errA2AParams(err.Error())
 	case errors.Is(err, agentstore.ErrListingSkill), errors.Is(err, agentstore.ErrSkillRequired):
 		return errA2AParams(err.Error() + "; name it in metadata.skill")
-	case errors.Is(err, agentstore.ErrA2AManualAccept), errors.Is(err, agentstore.ErrA2ANoQuestion):
+	case errors.Is(err, agentstore.ErrA2ANoQuestion):
 		return errA2AUnsupported(err.Error())
 	}
 	h.warn("a2a task", "err", err)

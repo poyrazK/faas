@@ -1,6 +1,9 @@
 package agents
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 func (h *Handler) HasToolHandler(name string) bool {
 	return h.toolHandler(name) != nil
@@ -35,4 +38,14 @@ func BrowserToolProperties(form bool) map[string]any {
 func DesktopToolSchemaHelp(on bool) string {
 	t := desktopTool(desktopToolOptions{Steps: true, Help: on, TypeSecret: on})
 	return t.Description + fmt.Sprint(t.InputSchema)
+}
+
+// SignA2AChainForTest signs a mission chain extension for app, as an
+// outbound send does (slice 5d), for its test.
+func SignA2AChainForTest(s *CallbackSigner, app string, depth int, ancestors []string, exp time.Time) string {
+	tok, err := s.signA2AChain(a2aChainClaims{Aud: app, Depth: depth, Ancestors: ancestors, Exp: exp})
+	if err != nil {
+		panic(err)
+	}
+	return tok
 }

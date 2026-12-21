@@ -28,7 +28,12 @@ their organization allows. This is in preview behind the `agent_a2a` flag.
    gregale agent listing create reviewer --public
    ```
 
-   A listing with `--manual-accept` does not take A2A tasks.
+   With `--manual-accept`, each A2A task waits as `TASK_STATE_SUBMITTED`
+   until someone in your account accepts it with
+   `gregale agent listing accept <task-id>`. Rejecting it with
+   `gregale agent listing reject <task-id>` ends it as
+   `TASK_STATE_REJECTED`. `gregale agent listing pending` lists the tasks
+   that are waiting.
 
 The agent is then served at `https://api.gregale.dev/v1/a2a/agents/<app>`:
 
@@ -100,6 +105,26 @@ gregale agent listing create reviewer --oauth-issuer https://auth.example.com
   each change, for up to 10 minutes; subscribe again to continue.
 - Tasks last two hours and are kept 24 hours after they end. The listing's
   `max_concurrent` caps open tasks per caller.
+
+### Missions for A2A callers
+
+When [missions](agent-missions.md) are on for your account, each caller's
+conversation (its `contextId`) runs in a mission that your account owns.
+The mission starts with the conversation's first task. It applies the
+usual limits on depth, threads, handoffs and rate to the work your agents
+fan out for that caller. Its budget is the listing's `--mission-budget`
+(default $10). `gregale agent mission list` shows these missions, and
+`gregale agent mission budget` raises a budget. If you cancel the mission,
+its open tasks end as `TASK_STATE_CANCELED`. Once a budget is used up, or a
+limit is reached, new tasks in that conversation are refused. A
+conversation's mission finishes after an hour with nothing open, and the
+next task starts a new one.
+
+When a caller is itself a Gregale agent, Gregale passes along how deep in
+its own chain of agents the task is (the `mission-chain` extension on the
+card). Your agent's thread starts at that depth. A task that would loop
+back to an agent already in the caller's chain is refused. Callers outside
+Gregale start at the top.
 
 ## Questions to the caller
 
@@ -196,6 +221,11 @@ outside agent works, `completed` with its text and first data part as the
 result (cut to fit), `declined` with the reason if it fails or refuses.
 Cancelling the handoff, or its deadline, cancels the outside task. At most
 16 tasks per outside agent are open at once.
+
+When the outside agent is another Gregale agent (its card is served from
+Gregale's own A2A URL), Gregale signs the chain of agents above the task
+into the message. The receiving agent then starts at the right depth, and
+a task that loops back to one of your agents is refused.
 
 ### Files
 

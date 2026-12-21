@@ -589,6 +589,9 @@ func (h *Handler) sendA2AOutbound(ctx context.Context, store a2aOutboundStore, r
 		return err
 	}
 	params.Message.Parts = append(params.Message.Parts, fileParts...)
+	if err := h.a2aOutboundChain(ctx, r, remote.EndpointURL, &params); err != nil {
+		return err
+	}
 	var answer a2aRemoteAnswer
 	err = h.a2aCall(ctx, remote, "SendMessage", map[string]any{"message": params.Message, "metadata": params.Metadata,
 		"configuration": map[string]any{"returnImmediately": true}}, &answer)

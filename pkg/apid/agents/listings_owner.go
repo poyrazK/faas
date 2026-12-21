@@ -95,6 +95,12 @@ func checkListing(req *api.CreateAgentListingRequest) string {
 	if req.MaxConcurrent < 1 || req.MaxConcurrent > api.AgentListingMaxConcurrent {
 		return "max_concurrent must be 1-64"
 	}
+	if req.MissionBudgetCents == 0 {
+		req.MissionBudgetCents = api.AgentA2AMissionDefaultBudgetCents
+	}
+	if req.MissionBudgetCents < 1 || req.MissionBudgetCents > api.AgentMissionMaxBudgetCents {
+		return fmt.Sprintf("mission_budget_cents must be 1-%d", api.AgentMissionMaxBudgetCents)
+	}
 	return ""
 }
 
@@ -106,7 +112,7 @@ func (h *Handler) CreateListing(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	var req api.CreateAgentListingRequest
 	if err := httpkit.DecodeJSON(r, &req); err != nil {
-		api.WriteProblem(w, api.ErrValidation("expected a listing: app, public or accounts, optional skills, max_concurrent and manual_accept"))
+		api.WriteProblem(w, api.ErrValidation("expected a listing: app, public or accounts, optional skills, max_concurrent, manual_accept and mission_budget_cents"))
 		return
 	}
 	if why := checkListing(&req); why != "" {
@@ -124,7 +130,7 @@ func (h *Handler) CreateListing(w http.ResponseWriter, r *http.Request, acct sta
 	}
 	l, err := store.CreateListing(r.Context(), agentstore.ListingIn{AccountID: acct.ID, App: req.App, CreatedBy: acct.ID, Skills: req.Skills,
 		Public: req.Public, Accounts: req.Accounts, MaxConcurrent: req.MaxConcurrent, ManualAccept: req.ManualAccept,
-		OAuthIssuer: req.OAuthIssuer, OAuthAudience: req.OAuthAudience, OAuthJWKSURL: jwks})
+		OAuthIssuer: req.OAuthIssuer, OAuthAudience: req.OAuthAudience, OAuthJWKSURL: jwks, MissionBudgetCents: req.MissionBudgetCents})
 	switch {
 	case errors.Is(err, agentstore.ErrNotFound):
 		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "App not found", "list one of this account's apps"))

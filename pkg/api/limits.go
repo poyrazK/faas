@@ -13977,6 +13977,16 @@ const (
 	// bounded like a handoff request (AgentHandoffBodyMaxBytes).
 	AgentA2AInputTurns       = 8
 	AgentA2AQuestionMaxBytes = 1000
+	// AgentA2AMissionIdleSeconds is how long an inbound A2A mission
+	// (ADR-20261218143724 slice 5d) stays open with nothing open in it
+	// before it finishes; the context's next task starts a new one.
+	// AgentA2AChainTokenSeconds is how long a signed chain extension is
+	// accepted after apid signs it for an outbound send.
+	AgentA2AMissionIdleSeconds = 3600
+	// AgentA2AMissionDefaultBudgetCents is an inbound mission's budget when
+	// the listing names none (at most AgentMissionMaxBudgetCents).
+	AgentA2AMissionDefaultBudgetCents = 1000
+	AgentA2AChainTokenSeconds         = 600
 	// AgentA2AFilesPerTask bounds the file parts an A2A task's caller
 	// sends over the task's messages (slice 5b-2). Each is at most
 	// AgentArtifactMaxBytes, lives with the task record and is not counted

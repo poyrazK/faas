@@ -65,6 +65,10 @@ func (a *outsideAgent) card(path string) map[string]any {
 		"capabilities":        map[string]any{"streaming": a.streaming}, "defaultInputModes": []string{"text/plain"}, "defaultOutputModes": []string{"text/plain"}, "skills": skills,
 		"securitySchemes":      map[string]any{"key": map[string]any{"apiKeySecurityScheme": map[string]any{"location": "header", "name": "X-Api-Key"}}},
 		"securityRequirements": []map[string]any{{"schemes": map[string]any{"key": map[string]any{"list": []string{}}}}}}
+	// A card served as if from Gregale's own A2A URL (slice 5d).
+	if path == "/gregale-card.json" {
+		card["supportedInterfaces"] = []map[string]any{{"url": "https://api.example.test/v1/a2a/agents/research", "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}}
+	}
 	if path == "/oidc-card.json" {
 		card["securitySchemes"] = map[string]any{"oidc": map[string]any{"openIdConnectSecurityScheme": map[string]any{"openIdConnectUrl": a.srv.URL}}}
 		card["securityRequirements"] = []map[string]any{{"schemes": map[string]any{"oidc": map[string]any{"list": []string{}}}}}

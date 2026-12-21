@@ -94,7 +94,7 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'agent_handoffs'::regclass AND conname = 'agent_handoffs_a2a_remote_check') THEN
     ALTER TABLE agent_handoffs ADD CONSTRAINT agent_handoffs_a2a_remote_check CHECK (
       (a2a_remote_id IS NULL AND a2a_remote_state = '' AND a2a_poll_at IS NULL AND NOT starts_with(recipient_app, 'a2a:')
-        AND (cardinality(holds) = 0 OR recipient_account_id IS NOT NULL))
+        AND (cardinality(holds) = 0 OR recipient_account_id IS NOT NULL OR (a2a_consumer_id IS NOT NULL AND holds <@ ARRAY['receiver']::text[])))
       OR (a2a_remote_id IS NOT NULL AND a2a_consumer_id IS NULL AND holds <@ ARRAY['caller']::text[] AND listing_id IS NULL AND allowance_id IS NULL
         AND recipient_account_id IS NULL AND sender_app_id = recipient_app_id AND sender_endpoint = recipient_endpoint
         AND starts_with(recipient_app, 'a2a:') AND char_length(a2a_remote_state) <= 64)) NOT VALID;
@@ -104,7 +104,7 @@ DO $$ BEGIN
       (a2a_consumer_id IS NULL AND a2a_caller_account IS NULL AND a2a_context_id = ''
         AND (listing_id IS NULL) = (allowance_id IS NULL))
       OR (a2a_consumer_id IS NOT NULL AND listing_id IS NOT NULL AND allowance_id IS NULL AND recipient_account_id IS NULL
-        AND cardinality(holds) = 0 AND sender_thread = 'a2a' AND sender_app_id = recipient_app_id
+        AND holds <@ ARRAY['receiver']::text[] AND sender_thread = 'a2a' AND sender_app_id = recipient_app_id
         AND sender_endpoint = recipient_endpoint AND starts_with(sender_call, a2a_consumer_id::text || ':')
         AND char_length(a2a_context_id) BETWEEN 1 AND 128)) NOT VALID;
   END IF;

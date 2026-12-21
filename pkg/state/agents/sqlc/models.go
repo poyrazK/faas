@@ -306,6 +306,8 @@ type AgentHandoff struct {
 	A2aRemoteID        pgtype.UUID
 	A2aRemoteState     string
 	A2aPollAt          pgtype.Timestamptz
+	A2aDepth           int32
+	A2aAncestors       []pgtype.UUID
 }
 
 type AgentHumanInput struct {
@@ -333,20 +335,21 @@ type AgentHumanInput struct {
 }
 
 type AgentListing struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	AppID         pgtype.UUID
-	Skills        []string
-	Public        bool
-	Accounts      []pgtype.UUID
-	MaxConcurrent int32
-	ManualAccept  bool
-	CreatedBy     pgtype.UUID
-	CreatedAt     pgtype.Timestamptz
-	RevokedAt     pgtype.Timestamptz
-	OauthIssuer   string
-	OauthAudience string
-	OauthJwksUrl  string
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	AppID              pgtype.UUID
+	Skills             []string
+	Public             bool
+	Accounts           []pgtype.UUID
+	MaxConcurrent      int32
+	ManualAccept       bool
+	CreatedBy          pgtype.UUID
+	CreatedAt          pgtype.Timestamptz
+	RevokedAt          pgtype.Timestamptz
+	OauthIssuer        string
+	OauthAudience      string
+	OauthJwksUrl       string
+	MissionBudgetCents int64
 }
 
 type AgentLiveInput struct {
@@ -428,6 +431,8 @@ type AgentMission struct {
 	FinishedAt      pgtype.Timestamptz
 	Posts           int32
 	Topics          int32
+	A2aConsumerID   pgtype.UUID
+	A2aContextID    string
 }
 
 type AgentMissionEvent struct {

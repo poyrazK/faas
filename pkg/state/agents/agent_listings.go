@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -58,6 +59,9 @@ type Listing struct {
 	// carry (empty: the agent's A2A URL).
 	OAuthIssuer   string `json:"oauth_issuer,omitempty"`
 	OAuthAudience string `json:"oauth_audience,omitempty"`
+	// MissionBudgetCents is the budget of each inbound A2A mission, one
+	// per caller context (slice 5d).
+	MissionBudgetCents int64 `json:"mission_budget_cents"`
 }
 
 type ListingIn struct {
@@ -69,6 +73,7 @@ type ListingIn struct {
 	ManualAccept              bool
 	// OAuthJWKSURL is the issuer's key set, discovered by the caller.
 	OAuthIssuer, OAuthAudience, OAuthJWKSURL string
+	MissionBudgetCents                       int64
 }
 
 type Allowance struct {
@@ -108,7 +113,7 @@ func uuidStrings(ids []pgtype.UUID) []string {
 func listingRow(r sqlc.AgentListing, app string) Listing {
 	return Listing{ID: r.ID.String(), App: app, Skills: nonNil(r.Skills), Public: r.Public, Accounts: uuidStrings(r.Accounts),
 		MaxConcurrent: int(r.MaxConcurrent), ManualAccept: r.ManualAccept, CreatedAt: r.CreatedAt.Time.UTC(), RevokedAt: r.RevokedAt.Time.UTC(),
-		OAuthIssuer: r.OauthIssuer, OAuthAudience: r.OauthAudience}
+		OAuthIssuer: r.OauthIssuer, OAuthAudience: r.OauthAudience, MissionBudgetCents: r.MissionBudgetCents}
 }
 
 func uniqueViolation(err error) bool {
@@ -122,9 +127,12 @@ func (s *Store) CreateListing(ctx context.Context, in ListingIn) (Listing, error
 	if !ok {
 		return Listing{}, ErrNotFound
 	}
+	if in.MissionBudgetCents == 0 {
+		in.MissionBudgetCents = api.AgentA2AMissionDefaultBudgetCents
+	}
 	r, err := s.q.InsertAgentListing(ctx, s.pool, sqlc.InsertAgentListingParams{Skills: nonNil(in.Skills), Public: in.Public, Accounts: accounts,
 		MaxConcurrent: int32(in.MaxConcurrent), ManualAccept: in.ManualAccept, CreatedBy: eventID(in.CreatedBy), AccountID: eventID(in.AccountID), App: in.App,
-		OauthIssuer: in.OAuthIssuer, OauthAudience: in.OAuthAudience, OauthJwksUrl: in.OAuthJWKSURL})
+		OauthIssuer: in.OAuthIssuer, OauthAudience: in.OAuthAudience, OauthJwksUrl: in.OAuthJWKSURL, MissionBudgetCents: in.MissionBudgetCents})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Listing{}, ErrNotFound

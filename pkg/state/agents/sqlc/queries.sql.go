@@ -16,7 +16,7 @@ UPDATE agent_handoffs SET state = 'accepted', accepted_at = $1::timestamptz, rec
  recipient_issued_at = $1, a2a_remote_state = $3, a2a_poll_at = $4::timestamptz,
  next_attempt_at = $1
  WHERE id = $5 AND a2a_remote_id IS NOT NULL AND state = 'pending' AND expires_at > $1
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type AcceptAgentA2AOutboundParams struct {
@@ -88,6 +88,8 @@ func (q *Queries) AcceptAgentA2AOutbound(ctx context.Context, db DBTX, arg Accep
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -97,7 +99,7 @@ UPDATE agent_handoffs SET state = 'accepted', accepted_at = $1::timestamptz,
  recipient_call = $2, recipient_issued_at = $3, recipient_org = $4,
  recipient_account = $5, recipient_revision = $6, next_attempt_at = $1
  WHERE id = $7 AND state = 'pending' AND expires_at > $1
- RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+ RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type AcceptAgentHandoffParams struct {
@@ -172,6 +174,8 @@ func (q *Queries) AcceptAgentHandoff(ctx context.Context, db DBTX, arg AcceptAge
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -220,7 +224,7 @@ func (q *Queries) AccountAgentLoad(ctx context.Context, db DBTX, accountID strin
 }
 
 const accountAgentMission = `-- name: AccountAgentMission :one
-SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics FROM agent_missions WHERE id = $1 AND account_id = $2
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id FROM agent_missions WHERE id = $1 AND account_id = $2
 `
 
 type AccountAgentMissionParams struct {
@@ -258,6 +262,8 @@ func (q *Queries) AccountAgentMission(ctx context.Context, db DBTX, arg AccountA
 		&i.FinishedAt,
 		&i.Posts,
 		&i.Topics,
+		&i.A2aConsumerID,
+		&i.A2aContextID,
 	)
 	return i, err
 }
@@ -560,6 +566,55 @@ func (q *Queries) AgentA2AConsumerActive(ctx context.Context, db DBTX, arg Agent
 	return exists, err
 }
 
+const agentA2AContextMission = `-- name: AgentA2AContextMission :one
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id FROM agent_missions WHERE root_endpoint = $1 AND a2a_consumer_id = $2
+ AND a2a_context_id = $3 AND state = 'open'
+ FOR UPDATE
+`
+
+type AgentA2AContextMissionParams struct {
+	EndpointID pgtype.UUID
+	ConsumerID pgtype.UUID
+	ContextID  string
+}
+
+// The open inbound mission of one caller's A2A context, locked.
+func (q *Queries) AgentA2AContextMission(ctx context.Context, db DBTX, arg AgentA2AContextMissionParams) (AgentMission, error) {
+	row := db.QueryRow(ctx, agentA2AContextMission, arg.EndpointID, arg.ConsumerID, arg.ContextID)
+	var i AgentMission
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.RootAppID,
+		&i.RootApp,
+		&i.RootEndpoint,
+		&i.RootThread,
+		&i.RootCall,
+		&i.RootOrg,
+		&i.RootAccount,
+		&i.Title,
+		&i.State,
+		&i.MaxDepth,
+		&i.MaxThreads,
+		&i.MaxHandoffs,
+		&i.MaxJobs,
+		&i.AllowRevisits,
+		&i.BudgetCents,
+		&i.SpentMillicents,
+		&i.SpendCheckedAt,
+		&i.BudgetReachedAt,
+		&i.CreatedAt,
+		&i.DeadlineAt,
+		&i.FinishedAt,
+		&i.Posts,
+		&i.Topics,
+		&i.A2aConsumerID,
+		&i.A2aContextID,
+	)
+	return i, err
+}
+
 const agentA2AListingIDs = `-- name: AgentA2AListingIDs :many
 SELECT l.id FROM agent_listings l JOIN apps a ON a.id = l.app_id WHERE a.slug = $1
 `
@@ -723,7 +778,7 @@ func (q *Queries) AgentA2AResultFile(ctx context.Context, db DBTX, arg AgentA2AR
 const agentA2ARoute = `-- name: AgentA2ARoute :one
 
 SELECT a.id AS recipient_id, a.account_id AS recipient_account, a.org_id, a.slug AS recipient_app, e.id AS recipient_endpoint,
- l.id AS listing_id, l.skills, l.max_concurrent, l.manual_accept, l.public, l.accounts
+ l.id AS listing_id, l.skills, l.max_concurrent, l.manual_accept, l.public, l.accounts, l.mission_budget_cents
  FROM apps a JOIN agent_listings l ON l.app_id = a.id AND l.revoked_at IS NULL
  JOIN managed_realtime_endpoints e ON e.app_id = a.id AND e.account_id = a.account_id AND e.enabled AND e.slug = 'handoffs'
  WHERE a.slug = $1 AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
@@ -739,17 +794,18 @@ type AgentA2ARouteParams struct {
 }
 
 type AgentA2ARouteRow struct {
-	RecipientID       pgtype.UUID
-	RecipientAccount  pgtype.UUID
-	OrgID             pgtype.UUID
-	RecipientApp      string
-	RecipientEndpoint pgtype.UUID
-	ListingID         pgtype.UUID
-	Skills            []string
-	MaxConcurrent     int32
-	ManualAccept      bool
-	Public            bool
-	Accounts          []pgtype.UUID
+	RecipientID        pgtype.UUID
+	RecipientAccount   pgtype.UUID
+	OrgID              pgtype.UUID
+	RecipientApp       string
+	RecipientEndpoint  pgtype.UUID
+	ListingID          pgtype.UUID
+	Skills             []string
+	MaxConcurrent      int32
+	ManualAccept       bool
+	Public             bool
+	Accounts           []pgtype.UUID
+	MissionBudgetCents int64
 }
 
 // ADR-20261218143724 slice 5a: inbound A2A tasks.
@@ -770,12 +826,13 @@ func (q *Queries) AgentA2ARoute(ctx context.Context, db DBTX, arg AgentA2ARouteP
 		&i.ManualAccept,
 		&i.Public,
 		&i.Accounts,
+		&i.MissionBudgetCents,
 	)
 	return i, err
 }
 
 const agentA2ATask = `-- name: AgentA2ATask :one
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at FROM agent_handoffs WHERE id = $1 AND a2a_consumer_id = $2
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors FROM agent_handoffs WHERE id = $1 AND a2a_consumer_id = $2
  AND (finished_at IS NULL OR finished_at > $3::timestamptz)
 `
 
@@ -839,6 +896,8 @@ func (q *Queries) AgentA2ATask(ctx context.Context, db DBTX, arg AgentA2ATaskPar
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -918,7 +977,7 @@ func (q *Queries) AgentArtifactDownload(ctx context.Context, db DBTX, arg AgentA
 }
 
 const agentArtifactHandoff = `-- name: AgentArtifactHandoff :one
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at FROM agent_handoffs WHERE id=$1 AND account_id=$2 AND state='accepted' AND expires_at>now()
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors FROM agent_handoffs WHERE id=$1 AND account_id=$2 AND state='accepted' AND expires_at>now()
  FOR UPDATE
 `
 
@@ -981,6 +1040,8 @@ func (q *Queries) AgentArtifactHandoff(ctx context.Context, db DBTX, arg AgentAr
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -1110,7 +1171,7 @@ func (q *Queries) AgentCrossAccountRoute(ctx context.Context, db DBTX, arg Agent
 
 const agentCrossHandoffForCopy = `-- name: AgentCrossHandoffForCopy :one
 
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at FROM agent_handoffs WHERE id=$1 AND recipient_account_id IS NOT NULL
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors FROM agent_handoffs WHERE id=$1 AND recipient_account_id IS NOT NULL
  AND (account_id=$2 OR recipient_account_id=$2)
  AND state='accepted' AND expires_at>now()
 FOR UPDATE
@@ -1177,6 +1238,8 @@ func (q *Queries) AgentCrossHandoffForCopy(ctx context.Context, db DBTX, arg Age
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -1375,7 +1438,7 @@ func (q *Queries) AgentGitHubSubscriptionByCall(ctx context.Context, db DBTX, ar
 }
 
 const agentHandoffByCall = `-- name: AgentHandoffByCall :one
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at FROM agent_handoffs WHERE sender_endpoint = $1 AND sender_thread = $2 AND sender_call = $3
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors FROM agent_handoffs WHERE sender_endpoint = $1 AND sender_thread = $2 AND sender_call = $3
 `
 
 type AgentHandoffByCallParams struct {
@@ -1438,6 +1501,72 @@ func (q *Queries) AgentHandoffByCall(ctx context.Context, db DBTX, arg AgentHand
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
+	)
+	return i, err
+}
+
+const agentHandoffByID = `-- name: AgentHandoffByID :one
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors FROM agent_handoffs WHERE id = $1
+`
+
+func (q *Queries) AgentHandoffByID(ctx context.Context, db DBTX, id pgtype.UUID) (AgentHandoff, error) {
+	row := db.QueryRow(ctx, agentHandoffByID, id)
+	var i AgentHandoff
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.SenderAppID,
+		&i.SenderApp,
+		&i.SenderEndpoint,
+		&i.SenderThread,
+		&i.SenderCall,
+		&i.SenderIssuedAt,
+		&i.SenderOrg,
+		&i.SenderAccount,
+		&i.SenderRevision,
+		&i.RecipientAppID,
+		&i.RecipientApp,
+		&i.RecipientEndpoint,
+		&i.RecipientCall,
+		&i.RecipientIssuedAt,
+		&i.RecipientOrg,
+		&i.RecipientAccount,
+		&i.RecipientRevision,
+		&i.RequestBody,
+		&i.ResultBody,
+		&i.State,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.AcceptedAt,
+		&i.FinishedAt,
+		&i.NextAttemptAt,
+		&i.ResultSchema,
+		&i.RequiredArtifacts,
+		&i.RecipientAccountID,
+		&i.ListingID,
+		&i.AllowanceID,
+		&i.Holds,
+		&i.ShareTopics,
+		&i.Skill,
+		&i.PriceCents,
+		&i.A2aConsumerID,
+		&i.A2aCallerAccount,
+		&i.A2aContextID,
+		&i.A2aQuestion,
+		&i.A2aAnswer,
+		&i.A2aAnswerMessage,
+		&i.A2aQuestionKey,
+		&i.A2aTurns,
+		&i.A2aAnswered,
+		&i.A2aDelivered,
+		&i.A2aRemoteID,
+		&i.A2aRemoteState,
+		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -1480,10 +1609,11 @@ func (q *Queries) AgentHandoffCopies(ctx context.Context, db DBTX, arg AgentHand
 }
 
 const agentHandoffHolds = `-- name: AgentHandoffHolds :many
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at FROM agent_handoffs h
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors FROM agent_handoffs h
  WHERE $1::text = ANY(h.holds) AND h.finished_at IS NULL AND h.expires_at > $2::timestamptz
  AND (($1 = 'caller' AND h.org_id = $3::uuid)
-   OR ($1 = 'receiver' AND h.recipient_account_id = $4::uuid AND NOT 'caller' = ANY(h.holds)))
+   OR ($1 = 'receiver' AND NOT 'caller' = ANY(h.holds) AND (h.recipient_account_id = $4::uuid
+     OR (h.a2a_consumer_id IS NOT NULL AND h.account_id = $4::uuid))))
  ORDER BY h.created_at, h.id LIMIT 100
 `
 
@@ -1561,6 +1691,8 @@ func (q *Queries) AgentHandoffHolds(ctx context.Context, db DBTX, arg AgentHando
 			&i.A2aRemoteID,
 			&i.A2aRemoteState,
 			&i.A2aPollAt,
+			&i.A2aDepth,
+			&i.A2aAncestors,
 		); err != nil {
 			return nil, err
 		}
@@ -1817,7 +1949,7 @@ func (q *Queries) AgentMemoryProject(ctx context.Context, db DBTX, arg AgentMemo
 }
 
 const agentMission = `-- name: AgentMission :one
-SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics FROM agent_missions WHERE id = $1
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id FROM agent_missions WHERE id = $1
 `
 
 func (q *Queries) AgentMission(ctx context.Context, db DBTX, id pgtype.UUID) (AgentMission, error) {
@@ -1850,6 +1982,8 @@ func (q *Queries) AgentMission(ctx context.Context, db DBTX, id pgtype.UUID) (Ag
 		&i.FinishedAt,
 		&i.Posts,
 		&i.Topics,
+		&i.A2aConsumerID,
+		&i.A2aContextID,
 	)
 	return i, err
 }
@@ -2666,7 +2800,7 @@ const answerAgentA2AOutbound = `-- name: AnswerAgentA2AOutbound :one
 UPDATE agent_handoffs SET a2a_answer = $1, a2a_answered = a2a_turns, next_attempt_at = $2::timestamptz
  WHERE id = $3 AND a2a_remote_id IS NOT NULL AND state = 'accepted' AND expires_at > $2::timestamptz
  AND a2a_turns = $4 AND a2a_answered < a2a_turns
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type AnswerAgentA2AOutboundParams struct {
@@ -2737,6 +2871,8 @@ func (q *Queries) AnswerAgentA2AOutbound(ctx context.Context, db DBTX, arg Answe
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -2746,7 +2882,7 @@ UPDATE agent_handoffs SET a2a_answer = $1, a2a_answered = a2a_turns, a2a_answer_
  next_attempt_at = $3::timestamptz
  WHERE id = $4 AND a2a_consumer_id = $5 AND state = 'accepted' AND expires_at > $3
  AND a2a_turns = $6 AND a2a_answered < a2a_turns
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type AnswerAgentA2ATaskParams struct {
@@ -2819,6 +2955,8 @@ func (q *Queries) AnswerAgentA2ATask(ctx context.Context, db DBTX, arg AnswerAge
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -2856,7 +2994,7 @@ const askAgentA2AInput = `-- name: AskAgentA2AInput :one
 UPDATE agent_handoffs SET a2a_question = $1, a2a_turns = a2a_turns + 1
  WHERE id = $2 AND a2a_consumer_id IS NOT NULL AND state = 'accepted' AND expires_at > $3::timestamptz
  AND a2a_turns = $4 AND a2a_answered = a2a_turns AND a2a_turns < 8
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type AskAgentA2AInputParams struct {
@@ -2926,6 +3064,8 @@ func (q *Queries) AskAgentA2AInput(ctx context.Context, db DBTX, arg AskAgentA2A
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -2935,7 +3075,7 @@ UPDATE agent_handoffs SET a2a_question = $1, a2a_turns = a2a_turns + 1, a2a_ques
  a2a_remote_state = $3, a2a_poll_at = $4::timestamptz, next_attempt_at = $5::timestamptz
  WHERE id = $6 AND a2a_remote_id IS NOT NULL AND state = 'accepted' AND expires_at > $5
  AND a2a_turns = $7 AND a2a_answered = a2a_turns AND a2a_delivered = a2a_answered AND a2a_turns < 8
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type AskAgentA2AOutboundParams struct {
@@ -3012,6 +3152,8 @@ func (q *Queries) AskAgentA2AOutbound(ctx context.Context, db DBTX, arg AskAgent
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -3109,7 +3251,7 @@ func (q *Queries) CanTransferAgentArtifact(ctx context.Context, db DBTX, actionI
 const cancelAgentA2ATask = `-- name: CancelAgentA2ATask :one
 UPDATE agent_handoffs SET state = 'cancelled', finished_at = $1::timestamptz, next_attempt_at = $1
  WHERE id = $2 AND a2a_consumer_id = $3 AND finished_at IS NULL AND expires_at > $1
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type CancelAgentA2ATaskParams struct {
@@ -3172,6 +3314,8 @@ func (q *Queries) CancelAgentA2ATask(ctx context.Context, db DBTX, arg CancelAge
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -3228,10 +3372,11 @@ func (q *Queries) CancelAgentEventSubscription(ctx context.Context, db DBTX, arg
 }
 
 const cancelAgentMissionHandoffs = `-- name: CancelAgentMissionHandoffs :many
-UPDATE agent_handoffs h SET state = 'cancelled', finished_at = $1::timestamptz, next_attempt_at = $1
+UPDATE agent_handoffs h SET state = 'cancelled', finished_at = $1::timestamptz, next_attempt_at = $1, holds = '{}'
  FROM agent_mission_threads t
- WHERE t.mission_id = $2 AND h.sender_endpoint = t.endpoint_id AND h.sender_thread = t.thread_id AND h.a2a_consumer_id IS NULL
- AND h.created_at >= t.joined_at AND h.finished_at IS NULL AND h.expires_at > $1
+ WHERE t.mission_id = $2 AND h.finished_at IS NULL AND h.expires_at > $1
+ AND ((h.sender_endpoint = t.endpoint_id AND h.sender_thread = t.thread_id AND h.a2a_consumer_id IS NULL AND h.created_at >= t.joined_at)
+   OR (h.id = t.handoff_id AND h.a2a_consumer_id IS NOT NULL))
  RETURNING h.id, h.sender_app, h.recipient_app
 `
 
@@ -3247,6 +3392,7 @@ type CancelAgentMissionHandoffsRow struct {
 }
 
 // Only handoffs a member sent after it joined belong to the mission.
+// An inbound mission's A2A tasks (slice 5d) are its entry handoffs.
 func (q *Queries) CancelAgentMissionHandoffs(ctx context.Context, db DBTX, arg CancelAgentMissionHandoffsParams) ([]CancelAgentMissionHandoffsRow, error) {
 	rows, err := db.Query(ctx, cancelAgentMissionHandoffs, arg.AsOf, arg.MissionID)
 	if err != nil {
@@ -3288,7 +3434,7 @@ func (q *Queries) CancelQueuedAgentRun(ctx context.Context, db DBTX, arg CancelQ
 const cancelRevokedAgentHandoff = `-- name: CancelRevokedAgentHandoff :one
 UPDATE agent_handoffs SET state = 'cancelled', finished_at = $1::timestamptz, next_attempt_at = $1, holds = '{}'
  WHERE id = $2 AND finished_at IS NULL AND expires_at > $1
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type CancelRevokedAgentHandoffParams struct {
@@ -3351,6 +3497,8 @@ func (q *Queries) CancelRevokedAgentHandoff(ctx context.Context, db DBTX, arg Ca
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -3505,7 +3653,7 @@ WITH due AS (
 )
 UPDATE agent_handoffs SET a2a_poll_at = $1::timestamptz + interval '60 seconds'
  WHERE id IN (SELECT due.id FROM due)
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type ClaimAgentA2AOutboundPollsParams struct {
@@ -3575,6 +3723,8 @@ func (q *Queries) ClaimAgentA2AOutboundPolls(ctx context.Context, db DBTX, arg C
 			&i.A2aRemoteID,
 			&i.A2aRemoteState,
 			&i.A2aPollAt,
+			&i.A2aDepth,
+			&i.A2aAncestors,
 		); err != nil {
 			return nil, err
 		}
@@ -3758,7 +3908,7 @@ WITH due AS (
 )
 UPDATE agent_handoffs SET next_attempt_at = $1::timestamptz + interval '30 seconds'
  WHERE id IN (SELECT due.id FROM due)
- RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+ RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type ClaimAgentHandoffsParams struct {
@@ -3826,6 +3976,8 @@ func (q *Queries) ClaimAgentHandoffs(ctx context.Context, db DBTX, arg ClaimAgen
 			&i.A2aRemoteID,
 			&i.A2aRemoteState,
 			&i.A2aPollAt,
+			&i.A2aDepth,
+			&i.A2aAncestors,
 		); err != nil {
 			return nil, err
 		}
@@ -4464,7 +4616,7 @@ func (q *Queries) ClearSandboxVolumePins(ctx context.Context, db DBTX, sessionID
 const closeAgentMission = `-- name: CloseAgentMission :one
 UPDATE agent_missions SET state = $1, finished_at = $2::timestamptz
  WHERE id = $3 AND state = 'open'
- RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics
+ RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id
 `
 
 type CloseAgentMissionParams struct {
@@ -4503,6 +4655,8 @@ func (q *Queries) CloseAgentMission(ctx context.Context, db DBTX, arg CloseAgent
 		&i.FinishedAt,
 		&i.Posts,
 		&i.Topics,
+		&i.A2aConsumerID,
+		&i.A2aContextID,
 	)
 	return i, err
 }
@@ -5120,9 +5274,11 @@ func (q *Queries) CountOpenAgentA2AOutbound(ctx context.Context, db DBTX, arg Co
 }
 
 const countOpenAgentMissions = `-- name: CountOpenAgentMissions :one
-SELECT count(*)::integer FROM agent_missions WHERE account_id = $1 AND state = 'open'
+SELECT count(*)::integer FROM agent_missions WHERE account_id = $1 AND state = 'open' AND a2a_consumer_id IS NULL
 `
 
+// Inbound A2A missions (slice 5d) are bounded by the tasks behind them and
+// finish once idle, so they do not take the account's own missions.
 func (q *Queries) CountOpenAgentMissions(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error) {
 	row := db.QueryRow(ctx, countOpenAgentMissions, accountID)
 	var column_1 int32
@@ -6817,7 +6973,7 @@ func (q *Queries) FindAgentEventWebhookCall(ctx context.Context, db DBTX, arg Fi
 }
 
 const findAgentHandoff = `-- name: FindAgentHandoff :one
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at FROM agent_handoffs h WHERE h.id = $1
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors FROM agent_handoffs h WHERE h.id = $1
  AND ((h.account_id = $2 AND h.sender_endpoint = $3::uuid)
    OR (coalesce(h.recipient_account_id, h.account_id) = $2 AND h.recipient_endpoint = $3 AND cardinality(h.holds) = 0))
  AND (h.finished_at IS NULL OR h.finished_at > $4::timestamptz)
@@ -6889,6 +7045,8 @@ func (q *Queries) FindAgentHandoff(ctx context.Context, db DBTX, arg FindAgentHa
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -7075,7 +7233,7 @@ UPDATE agent_handoffs SET state = $1, result_body = $2,
  recipient_issued_at = CASE WHEN recipient_call <> '' THEN recipient_issued_at WHEN $5 <> '' THEN $3 END,
  recipient_call = CASE WHEN recipient_call <> '' THEN recipient_call ELSE $5 END
  WHERE id = $6 AND a2a_remote_id IS NOT NULL AND finished_at IS NULL AND expires_at > $3
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type FinishAgentA2AOutboundParams struct {
@@ -7150,6 +7308,8 @@ func (q *Queries) FinishAgentA2AOutbound(ctx context.Context, db DBTX, arg Finis
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -7213,7 +7373,7 @@ UPDATE agent_handoffs SET state = $1, result_body = $2,
  finished_at = $3::timestamptz, next_attempt_at = $3
  WHERE id = $4 AND expires_at > $3
  AND (state = 'accepted' OR (state = 'pending' AND $1::text IN ('cancelled','declined')))
- RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+ RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type FinishAgentHandoffParams struct {
@@ -7282,6 +7442,8 @@ func (q *Queries) FinishAgentHandoff(ctx context.Context, db DBTX, arg FinishAge
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -9026,6 +9188,44 @@ func (q *Queries) HumanInputByCall(ctx context.Context, db DBTX, arg HumanInputB
 	return i, err
 }
 
+const idleAgentA2AMissions = `-- name: IdleAgentA2AMissions :many
+SELECT m.id FROM agent_missions m
+ WHERE m.state = 'open' AND m.a2a_consumer_id IS NOT NULL AND m.created_at < $1::timestamptz
+ AND NOT EXISTS (SELECT 1 FROM agent_mission_threads t JOIN agent_handoffs h ON h.id = t.handoff_id
+   WHERE t.mission_id = m.id AND ((h.finished_at IS NULL AND h.expires_at > $2::timestamptz) OR h.finished_at > $1))
+ AND NOT EXISTS (SELECT 1 FROM agent_mission_threads t JOIN agent_handoffs h ON h.sender_endpoint = t.endpoint_id AND h.sender_thread = t.thread_id
+   WHERE t.mission_id = m.id AND h.finished_at IS NULL AND h.expires_at > $2)
+ AND NOT EXISTS (SELECT 1 FROM agent_mission_work w WHERE w.mission_id = m.id AND w.created_at > $1)
+ ORDER BY m.created_at LIMIT 32
+`
+
+type IdleAgentA2AMissionsParams struct {
+	Cutoff pgtype.Timestamptz
+	AsOf   pgtype.Timestamptz
+}
+
+// Open inbound missions with nothing open and nothing finished or started
+// since the cutoff.
+func (q *Queries) IdleAgentA2AMissions(ctx context.Context, db DBTX, arg IdleAgentA2AMissionsParams) ([]pgtype.UUID, error) {
+	rows, err := db.Query(ctx, idleAgentA2AMissions, arg.Cutoff, arg.AsOf)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const importAgentDependencyArtifact = `-- name: ImportAgentDependencyArtifact :one
 SELECT d.artifact_id,d.receipt,d.access_id FROM agent_dependency_artifacts d
  JOIN agent_queue_calls c ON c.id=d.claim_id
@@ -9137,6 +9337,86 @@ func (q *Queries) InsertAgentA2AFile(ctx context.Context, db DBTX, arg InsertAge
 		arg.HandoffID,
 	)
 	return err
+}
+
+const insertAgentA2AMission = `-- name: InsertAgentA2AMission :one
+INSERT INTO agent_missions (account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, title,
+ max_depth, max_threads, max_handoffs, max_jobs, created_at, deadline_at, budget_cents, a2a_consumer_id, a2a_context_id)
+VALUES ($1, $2, $3, $4, $5,
+ 'a2a-' || replace(gen_random_uuid()::text, '-', ''), 'a2a', $6, $7, $8,
+ $9, $10, $11, $12, $13,
+ $14, $15)
+RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id
+`
+
+type InsertAgentA2AMissionParams struct {
+	AccountID    pgtype.UUID
+	OrgID        pgtype.UUID
+	RootAppID    pgtype.UUID
+	RootApp      string
+	RootEndpoint pgtype.UUID
+	Title        string
+	MaxDepth     int32
+	MaxThreads   int32
+	MaxHandoffs  int32
+	MaxJobs      int32
+	CreatedAt    pgtype.Timestamptz
+	DeadlineAt   pgtype.Timestamptz
+	BudgetCents  int64
+	ConsumerID   pgtype.UUID
+	ContextID    string
+}
+
+func (q *Queries) InsertAgentA2AMission(ctx context.Context, db DBTX, arg InsertAgentA2AMissionParams) (AgentMission, error) {
+	row := db.QueryRow(ctx, insertAgentA2AMission,
+		arg.AccountID,
+		arg.OrgID,
+		arg.RootAppID,
+		arg.RootApp,
+		arg.RootEndpoint,
+		arg.Title,
+		arg.MaxDepth,
+		arg.MaxThreads,
+		arg.MaxHandoffs,
+		arg.MaxJobs,
+		arg.CreatedAt,
+		arg.DeadlineAt,
+		arg.BudgetCents,
+		arg.ConsumerID,
+		arg.ContextID,
+	)
+	var i AgentMission
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.RootAppID,
+		&i.RootApp,
+		&i.RootEndpoint,
+		&i.RootThread,
+		&i.RootCall,
+		&i.RootOrg,
+		&i.RootAccount,
+		&i.Title,
+		&i.State,
+		&i.MaxDepth,
+		&i.MaxThreads,
+		&i.MaxHandoffs,
+		&i.MaxJobs,
+		&i.AllowRevisits,
+		&i.BudgetCents,
+		&i.SpentMillicents,
+		&i.SpendCheckedAt,
+		&i.BudgetReachedAt,
+		&i.CreatedAt,
+		&i.DeadlineAt,
+		&i.FinishedAt,
+		&i.Posts,
+		&i.Topics,
+		&i.A2aConsumerID,
+		&i.A2aContextID,
+	)
+	return i, err
 }
 
 const insertAgentA2AOAuthConsumer = `-- name: InsertAgentA2AOAuthConsumer :one
@@ -9260,12 +9540,17 @@ func (q *Queries) InsertAgentA2ARemote(ctx context.Context, db DBTX, arg InsertA
 const insertAgentA2ATask = `-- name: InsertAgentA2ATask :one
 INSERT INTO agent_handoffs (account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call,
  sender_issued_at, recipient_app_id, recipient_app, recipient_endpoint, request_body, created_at, expires_at, next_attempt_at,
- result_schema, listing_id, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, required_artifacts)
+ result_schema, listing_id, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, required_artifacts,
+ holds, a2a_depth, a2a_ancestors)
 VALUES ($1, $2, $3, 'a2a', $4, 'a2a', $5,
  $6, $3, $7, $4, $8,
- $6, $9, $6, $10, $11, $12,
- $13, $14, $15, $16, $17::text[])
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+ $6, $9,
+ -- A held task (slice 5d, manual accept) is delivered once released.
+ CASE WHEN cardinality($10::text[]) = 0 THEN $6::timestamptz END,
+ $11, $12, $13,
+ $14, $15, $16, $17, $18::text[],
+ $10::text[], $19, $20::uuid[])
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type InsertAgentA2ATaskParams struct {
@@ -9278,6 +9563,7 @@ type InsertAgentA2ATaskParams struct {
 	RecipientApp      string
 	RequestBody       []byte
 	ExpiresAt         pgtype.Timestamptz
+	Holds             []string
 	ResultSchema      []byte
 	ListingID         pgtype.UUID
 	Skill             string
@@ -9286,6 +9572,8 @@ type InsertAgentA2ATaskParams struct {
 	CallerAccount     pgtype.UUID
 	ContextID         string
 	RequiredArtifacts []string
+	A2aDepth          int32
+	A2aAncestors      []pgtype.UUID
 }
 
 func (q *Queries) InsertAgentA2ATask(ctx context.Context, db DBTX, arg InsertAgentA2ATaskParams) (AgentHandoff, error) {
@@ -9299,6 +9587,7 @@ func (q *Queries) InsertAgentA2ATask(ctx context.Context, db DBTX, arg InsertAge
 		arg.RecipientApp,
 		arg.RequestBody,
 		arg.ExpiresAt,
+		arg.Holds,
 		arg.ResultSchema,
 		arg.ListingID,
 		arg.Skill,
@@ -9307,6 +9596,8 @@ func (q *Queries) InsertAgentA2ATask(ctx context.Context, db DBTX, arg InsertAge
 		arg.CallerAccount,
 		arg.ContextID,
 		arg.RequiredArtifacts,
+		arg.A2aDepth,
+		arg.A2aAncestors,
 	)
 	var i AgentHandoff
 	err := row.Scan(
@@ -9360,6 +9651,8 @@ func (q *Queries) InsertAgentA2ATask(ctx context.Context, db DBTX, arg InsertAge
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -9672,7 +9965,7 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
  $19,$20::text[],
  $21,$22,$23,$18::text[],
  $24::text[], $25, $26, $27)
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type InsertAgentHandoffParams struct {
@@ -9787,31 +10080,35 @@ func (q *Queries) InsertAgentHandoff(ctx context.Context, db DBTX, arg InsertAge
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
 
 const insertAgentListing = `-- name: InsertAgentListing :one
 INSERT INTO agent_listings (account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by,
- oauth_issuer, oauth_audience, oauth_jwks_url)
+ oauth_issuer, oauth_audience, oauth_jwks_url, mission_budget_cents)
 SELECT a.account_id, a.id, $1::text[], $2, $3::uuid[], $4,
- $5, $6, $7, $8, $9
- FROM apps a WHERE a.account_id = $10 AND a.slug = $11 AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
-RETURNING id, account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by, created_at, revoked_at, oauth_issuer, oauth_audience, oauth_jwks_url
+ $5, $6, $7, $8, $9,
+ $10
+ FROM apps a WHERE a.account_id = $11 AND a.slug = $12 AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
+RETURNING id, account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by, created_at, revoked_at, oauth_issuer, oauth_audience, oauth_jwks_url, mission_budget_cents
 `
 
 type InsertAgentListingParams struct {
-	Skills        []string
-	Public        bool
-	Accounts      []pgtype.UUID
-	MaxConcurrent int32
-	ManualAccept  bool
-	CreatedBy     pgtype.UUID
-	OauthIssuer   string
-	OauthAudience string
-	OauthJwksUrl  string
-	AccountID     pgtype.UUID
-	App           string
+	Skills             []string
+	Public             bool
+	Accounts           []pgtype.UUID
+	MaxConcurrent      int32
+	ManualAccept       bool
+	CreatedBy          pgtype.UUID
+	OauthIssuer        string
+	OauthAudience      string
+	OauthJwksUrl       string
+	MissionBudgetCents int64
+	AccountID          pgtype.UUID
+	App                string
 }
 
 // ADR-20261218143724 §3.1. The app must be the receiving account's.
@@ -9826,6 +10123,7 @@ func (q *Queries) InsertAgentListing(ctx context.Context, db DBTX, arg InsertAge
 		arg.OauthIssuer,
 		arg.OauthAudience,
 		arg.OauthJwksUrl,
+		arg.MissionBudgetCents,
 		arg.AccountID,
 		arg.App,
 	)
@@ -9845,6 +10143,7 @@ func (q *Queries) InsertAgentListing(ctx context.Context, db DBTX, arg InsertAge
 		&i.OauthIssuer,
 		&i.OauthAudience,
 		&i.OauthJwksUrl,
+		&i.MissionBudgetCents,
 	)
 	return i, err
 }
@@ -9853,7 +10152,7 @@ const insertAgentMission = `-- name: InsertAgentMission :one
 INSERT INTO agent_missions (account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call,
  root_org, root_account, title, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, created_at, deadline_at, budget_cents)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
-RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics
+RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id
 `
 
 type InsertAgentMissionParams struct {
@@ -9926,6 +10225,8 @@ func (q *Queries) InsertAgentMission(ctx context.Context, db DBTX, arg InsertAge
 		&i.FinishedAt,
 		&i.Posts,
 		&i.Topics,
+		&i.A2aConsumerID,
+		&i.A2aContextID,
 	)
 	return i, err
 }
@@ -11718,7 +12019,7 @@ func (q *Queries) ListAgentA2ARemotes(ctx context.Context, db DBTX, orgID pgtype
 }
 
 const listAgentA2ATasks = `-- name: ListAgentA2ATasks :many
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at FROM agent_handoffs WHERE a2a_consumer_id = $1 AND listing_id = ANY($2::uuid[])
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors FROM agent_handoffs WHERE a2a_consumer_id = $1 AND listing_id = ANY($2::uuid[])
  AND ($3::text = '' OR a2a_context_id = $3)
  AND (finished_at IS NULL OR finished_at > $4::timestamptz)
  AND ($5::timestamptz IS NULL OR (created_at, id) < ($5::timestamptz, $6::uuid))
@@ -11803,6 +12104,8 @@ func (q *Queries) ListAgentA2ATasks(ctx context.Context, db DBTX, arg ListAgentA
 			&i.A2aRemoteID,
 			&i.A2aRemoteState,
 			&i.A2aPollAt,
+			&i.A2aDepth,
+			&i.A2aAncestors,
 		); err != nil {
 			return nil, err
 		}
@@ -12029,26 +12332,27 @@ func (q *Queries) ListAgentEventSubscriptions(ctx context.Context, db DBTX, arg 
 }
 
 const listAgentListings = `-- name: ListAgentListings :many
-SELECT l.id, l.account_id, l.app_id, l.skills, l.public, l.accounts, l.max_concurrent, l.manual_accept, l.created_by, l.created_at, l.revoked_at, l.oauth_issuer, l.oauth_audience, l.oauth_jwks_url, a.slug AS app FROM agent_listings l JOIN apps a ON a.id = l.app_id
+SELECT l.id, l.account_id, l.app_id, l.skills, l.public, l.accounts, l.max_concurrent, l.manual_accept, l.created_by, l.created_at, l.revoked_at, l.oauth_issuer, l.oauth_audience, l.oauth_jwks_url, l.mission_budget_cents, a.slug AS app FROM agent_listings l JOIN apps a ON a.id = l.app_id
  WHERE l.account_id = $1 ORDER BY l.created_at DESC, l.id DESC LIMIT 200
 `
 
 type ListAgentListingsRow struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	AppID         pgtype.UUID
-	Skills        []string
-	Public        bool
-	Accounts      []pgtype.UUID
-	MaxConcurrent int32
-	ManualAccept  bool
-	CreatedBy     pgtype.UUID
-	CreatedAt     pgtype.Timestamptz
-	RevokedAt     pgtype.Timestamptz
-	OauthIssuer   string
-	OauthAudience string
-	OauthJwksUrl  string
-	App           string
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	AppID              pgtype.UUID
+	Skills             []string
+	Public             bool
+	Accounts           []pgtype.UUID
+	MaxConcurrent      int32
+	ManualAccept       bool
+	CreatedBy          pgtype.UUID
+	CreatedAt          pgtype.Timestamptz
+	RevokedAt          pgtype.Timestamptz
+	OauthIssuer        string
+	OauthAudience      string
+	OauthJwksUrl       string
+	MissionBudgetCents int64
+	App                string
 }
 
 func (q *Queries) ListAgentListings(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]ListAgentListingsRow, error) {
@@ -12075,6 +12379,7 @@ func (q *Queries) ListAgentListings(ctx context.Context, db DBTX, accountID pgty
 			&i.OauthIssuer,
 			&i.OauthAudience,
 			&i.OauthJwksUrl,
+			&i.MissionBudgetCents,
 			&i.App,
 		); err != nil {
 			return nil, err
@@ -12088,7 +12393,7 @@ func (q *Queries) ListAgentListings(ctx context.Context, db DBTX, accountID pgty
 }
 
 const listAgentMissions = `-- name: ListAgentMissions :many
-SELECT m.id, m.account_id, m.org_id, m.root_app_id, m.root_app, m.root_endpoint, m.root_thread, m.root_call, m.root_org, m.root_account, m.title, m.state, m.max_depth, m.max_threads, m.max_handoffs, m.max_jobs, m.allow_revisits, m.budget_cents, m.spent_millicents, m.spend_checked_at, m.budget_reached_at, m.created_at, m.deadline_at, m.finished_at, m.posts, m.topics FROM agent_missions m
+SELECT m.id, m.account_id, m.org_id, m.root_app_id, m.root_app, m.root_endpoint, m.root_thread, m.root_call, m.root_org, m.root_account, m.title, m.state, m.max_depth, m.max_threads, m.max_handoffs, m.max_jobs, m.allow_revisits, m.budget_cents, m.spent_millicents, m.spend_checked_at, m.budget_reached_at, m.created_at, m.deadline_at, m.finished_at, m.posts, m.topics, m.a2a_consumer_id, m.a2a_context_id FROM agent_missions m
  WHERE m.account_id = $1
  AND ($2::text = ''
   OR $2::text = 'open' AND m.state = 'open' AND m.deadline_at > $3::timestamptz
@@ -12152,6 +12457,8 @@ func (q *Queries) ListAgentMissions(ctx context.Context, db DBTX, arg ListAgentM
 			&i.FinishedAt,
 			&i.Posts,
 			&i.Topics,
+			&i.A2aConsumerID,
+			&i.A2aContextID,
 		); err != nil {
 			return nil, err
 		}
@@ -14750,7 +15057,7 @@ func (q *Queries) LiveHumanInput(ctx context.Context, db DBTX, arg LiveHumanInpu
 }
 
 const lockAccountAgentMission = `-- name: LockAccountAgentMission :one
-SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics FROM agent_missions WHERE id = $1 AND account_id = $2 FOR UPDATE
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id FROM agent_missions WHERE id = $1 AND account_id = $2 FOR UPDATE
 `
 
 type LockAccountAgentMissionParams struct {
@@ -14788,6 +15095,8 @@ func (q *Queries) LockAccountAgentMission(ctx context.Context, db DBTX, arg Lock
 		&i.FinishedAt,
 		&i.Posts,
 		&i.Topics,
+		&i.A2aConsumerID,
+		&i.A2aContextID,
 	)
 	return i, err
 }
@@ -14845,7 +15154,7 @@ func (q *Queries) LockAgentGitHubSubscriptionEndpoint(ctx context.Context, db DB
 }
 
 const lockAgentHandoff = `-- name: LockAgentHandoff :one
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at FROM agent_handoffs WHERE id = $1 FOR UPDATE
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors FROM agent_handoffs WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockAgentHandoff(ctx context.Context, db DBTX, id pgtype.UUID) (AgentHandoff, error) {
@@ -14902,6 +15211,8 @@ func (q *Queries) LockAgentHandoff(ctx context.Context, db DBTX, id pgtype.UUID)
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -14916,7 +15227,7 @@ func (q *Queries) LockAgentHandoffs(ctx context.Context, db DBTX, accountID stri
 }
 
 const lockAgentMission = `-- name: LockAgentMission :one
-SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics FROM agent_missions WHERE id = $1 FOR UPDATE
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id FROM agent_missions WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockAgentMission(ctx context.Context, db DBTX, id pgtype.UUID) (AgentMission, error) {
@@ -14949,6 +15260,8 @@ func (q *Queries) LockAgentMission(ctx context.Context, db DBTX, id pgtype.UUID)
 		&i.FinishedAt,
 		&i.Posts,
 		&i.Topics,
+		&i.A2aConsumerID,
+		&i.A2aContextID,
 	)
 	return i, err
 }
@@ -16735,7 +17048,7 @@ UPDATE agent_missions
            WHEN $3::bigint >= budget_cents * 1000 THEN $2
        END
  WHERE id = $4 AND state = 'open'
-RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics
+RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id
 `
 
 type RecordAgentMissionSpendParams struct {
@@ -16780,6 +17093,8 @@ func (q *Queries) RecordAgentMissionSpend(ctx context.Context, db DBTX, arg Reco
 		&i.FinishedAt,
 		&i.Posts,
 		&i.Topics,
+		&i.A2aConsumerID,
+		&i.A2aContextID,
 	)
 	return i, err
 }
@@ -17457,8 +17772,9 @@ UPDATE agent_handoffs h SET state = $1, result_body = $2, holds = '{}',
  finished_at = $3::timestamptz, next_attempt_at = $3
  WHERE h.id = $4 AND $5::text = ANY(h.holds) AND h.finished_at IS NULL AND h.expires_at > $3
  AND (($5 = 'caller' AND h.org_id = $6::uuid)
-   OR ($5 = 'receiver' AND h.recipient_account_id = $7::uuid AND NOT 'caller' = ANY(h.holds)))
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+   OR ($5 = 'receiver' AND NOT 'caller' = ANY(h.holds) AND (h.recipient_account_id = $7::uuid
+     OR (h.a2a_consumer_id IS NOT NULL AND h.account_id = $7::uuid))))
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type RefuseAgentHandoffHoldParams struct {
@@ -17535,6 +17851,8 @@ func (q *Queries) RefuseAgentHandoffHold(ctx context.Context, db DBTX, arg Refus
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -17565,8 +17883,9 @@ UPDATE agent_handoffs h SET holds = array_remove(h.holds, $1::text),
  next_attempt_at = CASE WHEN cardinality(array_remove(h.holds, $1::text)) = 0 THEN $2::timestamptz END
  WHERE h.id = $3 AND $1 = ANY(h.holds) AND h.finished_at IS NULL AND h.expires_at > $2
  AND (($1 = 'caller' AND h.org_id = $4::uuid)
-   OR ($1 = 'receiver' AND h.recipient_account_id = $5::uuid AND NOT 'caller' = ANY(h.holds)))
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at
+   OR ($1 = 'receiver' AND NOT 'caller' = ANY(h.holds) AND (h.recipient_account_id = $5::uuid
+     OR (h.a2a_consumer_id IS NOT NULL AND h.account_id = $5::uuid))))
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts, recipient_account_id, listing_id, allowance_id, holds, share_topics, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, a2a_question, a2a_answer, a2a_answer_message, a2a_question_key, a2a_turns, a2a_answered, a2a_delivered, a2a_remote_id, a2a_remote_state, a2a_poll_at, a2a_depth, a2a_ancestors
 `
 
 type ReleaseAgentHandoffHoldParams struct {
@@ -17638,6 +17957,8 @@ func (q *Queries) ReleaseAgentHandoffHold(ctx context.Context, db DBTX, arg Rele
 		&i.A2aRemoteID,
 		&i.A2aRemoteState,
 		&i.A2aPollAt,
+		&i.A2aDepth,
+		&i.A2aAncestors,
 	)
 	return i, err
 }
@@ -18634,7 +18955,7 @@ func (q *Queries) RevokeAgentCallbacks(ctx context.Context, db DBTX, arg RevokeA
 const revokeAgentListing = `-- name: RevokeAgentListing :one
 UPDATE agent_listings SET revoked_at = coalesce(revoked_at, $1::timestamptz)
  WHERE id = $2 AND account_id = $3
-RETURNING id, account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by, created_at, revoked_at, oauth_issuer, oauth_audience, oauth_jwks_url
+RETURNING id, account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by, created_at, revoked_at, oauth_issuer, oauth_audience, oauth_jwks_url, mission_budget_cents
 `
 
 type RevokeAgentListingParams struct {
@@ -18662,6 +18983,7 @@ func (q *Queries) RevokeAgentListing(ctx context.Context, db DBTX, arg RevokeAge
 		&i.OauthIssuer,
 		&i.OauthAudience,
 		&i.OauthJwksUrl,
+		&i.MissionBudgetCents,
 	)
 	return i, err
 }
@@ -19983,7 +20305,7 @@ UPDATE agent_missions
    SET budget_cents = $1,
        budget_reached_at = CASE WHEN spent_millicents >= $1::bigint * 1000 THEN budget_reached_at END
  WHERE id = $2
-RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics
+RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, budget_cents, spent_millicents, spend_checked_at, budget_reached_at, created_at, deadline_at, finished_at, posts, topics, a2a_consumer_id, a2a_context_id
 `
 
 type SetAgentMissionBudgetParams struct {
@@ -20021,6 +20343,8 @@ func (q *Queries) SetAgentMissionBudget(ctx context.Context, db DBTX, arg SetAge
 		&i.FinishedAt,
 		&i.Posts,
 		&i.Topics,
+		&i.A2aConsumerID,
+		&i.A2aContextID,
 	)
 	return i, err
 }
@@ -21184,7 +21508,7 @@ func (q *Queries) UpsertSandboxPort(ctx context.Context, db DBTX, arg UpsertSand
 }
 
 const visibleAgentListing = `-- name: VisibleAgentListing :one
-SELECT l.id, l.account_id, l.app_id, l.skills, l.public, l.accounts, l.max_concurrent, l.manual_accept, l.created_by, l.created_at, l.revoked_at, l.oauth_issuer, l.oauth_audience, l.oauth_jwks_url, a.slug AS app FROM agent_listings l JOIN apps a ON a.id = l.app_id
+SELECT l.id, l.account_id, l.app_id, l.skills, l.public, l.accounts, l.max_concurrent, l.manual_accept, l.created_by, l.created_at, l.revoked_at, l.oauth_issuer, l.oauth_audience, l.oauth_jwks_url, l.mission_budget_cents, a.slug AS app FROM agent_listings l JOIN apps a ON a.id = l.app_id
  WHERE a.slug = $1 AND l.revoked_at IS NULL AND l.account_id <> $2
  AND (l.public OR $2::uuid = ANY(l.accounts)) AND a.status <> 'deleted'
 `
@@ -21195,21 +21519,22 @@ type VisibleAgentListingParams struct {
 }
 
 type VisibleAgentListingRow struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	AppID         pgtype.UUID
-	Skills        []string
-	Public        bool
-	Accounts      []pgtype.UUID
-	MaxConcurrent int32
-	ManualAccept  bool
-	CreatedBy     pgtype.UUID
-	CreatedAt     pgtype.Timestamptz
-	RevokedAt     pgtype.Timestamptz
-	OauthIssuer   string
-	OauthAudience string
-	OauthJwksUrl  string
-	App           string
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	AppID              pgtype.UUID
+	Skills             []string
+	Public             bool
+	Accounts           []pgtype.UUID
+	MaxConcurrent      int32
+	ManualAccept       bool
+	CreatedBy          pgtype.UUID
+	CreatedAt          pgtype.Timestamptz
+	RevokedAt          pgtype.Timestamptz
+	OauthIssuer        string
+	OauthAudience      string
+	OauthJwksUrl       string
+	MissionBudgetCents int64
+	App                string
 }
 
 // A live listing of another account's agent that this account may use.
@@ -21231,6 +21556,7 @@ func (q *Queries) VisibleAgentListing(ctx context.Context, db DBTX, arg VisibleA
 		&i.OauthIssuer,
 		&i.OauthAudience,
 		&i.OauthJwksUrl,
+		&i.MissionBudgetCents,
 		&i.App,
 	)
 	return i, err

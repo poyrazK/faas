@@ -400,6 +400,9 @@ func (s *Store) SweepMissions(ctx context.Context, now time.Time) error {
 	if err := s.q.ReleaseStaleAgentMissionWork(ctx, s.pool, eventTime(now)); err != nil {
 		return err
 	}
+	if err := s.finishIdleA2AMissions(ctx, now); err != nil {
+		return err
+	}
 	if err := s.refreshMissionSpend(ctx, now); err != nil {
 		return err
 	}
@@ -442,7 +445,9 @@ func (s *Store) admitMissionHandoff(ctx context.Context, tx pgx.Tx, member sqlc.
 	// An outside A2A agent (slice 5c) is outside the chain; its nominal
 	// recipient is the sending app itself.
 	outside := strings.HasPrefix(recipient, A2ARemotePrefix)
-	if !m.AllowRevisits && !outside && (route.RecipientID == member.AppID || slices.Contains(member.Lineage, route.RecipientID)) {
+	// Lineage may hold keyed hashes of apps above an inbound A2A task
+	// (slice 5d).
+	if !m.AllowRevisits && !outside && (route.RecipientID == member.AppID || s.inChain(member.Lineage, route.RecipientID)) {
 		return refuse("mission_cycle", "allow_revisits", 0, 1)
 	}
 	c, err := s.q.AgentMissionCounts(ctx, tx, sqlc.AgentMissionCountsParams{MissionID: m.ID, AsOf: eventTime(now),

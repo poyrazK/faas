@@ -1066,6 +1066,8 @@ CREATE TABLE agent_handoffs (
     a2a_remote_id uuid,
     a2a_remote_state text NOT NULL DEFAULT '',
     a2a_poll_at timestamptz,
+    a2a_depth integer NOT NULL DEFAULT 0,
+    a2a_ancestors uuid[] NOT NULL DEFAULT '{}',
     CHECK ((state IN ('completed','expired','cancelled','declined')) = (finished_at IS NOT NULL)),
     CHECK ((state IN ('completed','declined')) = (result_body IS NOT NULL)),
     CHECK ((accepted_at IS NOT NULL) = (recipient_issued_at IS NOT NULL AND recipient_call <> '')),
@@ -1344,6 +1346,8 @@ CREATE TABLE agent_missions (
     finished_at timestamptz,
     posts integer NOT NULL DEFAULT 0,
     topics integer NOT NULL DEFAULT 0,
+    a2a_consumer_id uuid,
+    a2a_context_id text NOT NULL DEFAULT '',
     UNIQUE (root_endpoint, root_thread)
 );
 
@@ -1498,7 +1502,8 @@ CREATE TABLE agent_listings (
     revoked_at timestamptz,
     oauth_issuer text NOT NULL DEFAULT '',
     oauth_audience text NOT NULL DEFAULT '',
-    oauth_jwks_url text NOT NULL DEFAULT ''
+    oauth_jwks_url text NOT NULL DEFAULT '',
+    mission_budget_cents bigint NOT NULL DEFAULT 1000
 );
 
 CREATE TABLE agent_a2a_remotes (

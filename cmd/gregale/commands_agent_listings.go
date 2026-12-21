@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	agentListingsUsage   = "usage: gregale agent listing create <app> [--skill ID]... [--public | --account ID...] [--max-concurrent N] [--manual-accept] [--oauth-issuer URL [--oauth-audience AUD]] | list | revoke <id> | pending | accept <id> | reject <id>"
+	agentListingsUsage   = "usage: gregale agent listing create <app> [--skill ID]... [--public | --account ID...] [--max-concurrent N] [--manual-accept] [--oauth-issuer URL [--oauth-audience AUD]] [--mission-budget USD] | list | revoke <id> | pending | accept <id> | reject <id>"
 	agentAllowancesUsage = "usage: gregale agent allowance create <listed-app> --org SLUG [--approval first|always|never] [--monthly-limit USD] | list --org SLUG | update <id> --org SLUG [--approval first|always|never] [--monthly-limit USD] | revoke <id> --org SLUG"
 	agentApprovalsUsage  = "usage: gregale agent approval list --org SLUG | approve <id> --org SLUG | deny <id> --org SLUG"
 )
@@ -36,6 +36,7 @@ func cmdAgentListings(args []string) int {
 	manual := fs.Bool("manual-accept", false, "hold each offer until a person accepts it")
 	oauthIssuer := fs.String("oauth-issuer", "", "OAuth issuer whose tokens may call the agent over A2A")
 	oauthAudience := fs.String("oauth-audience", "", "audience those tokens must carry (default: the agent's A2A URL)")
+	missionBudget := fs.String("mission-budget", "", "budget in USD of each A2A caller conversation's mission (default 10)")
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
 	}
@@ -45,6 +46,15 @@ func cmdAgentListings(args []string) int {
 		PrintUsage(os.Stderr, agentListingsUsage, "agents")
 		return 1
 	}
+	var budgetCents int64
+	if flagWasSet(fs, "mission-budget") {
+		cents, err := parseUSDCents(*missionBudget)
+		if err != nil || cents < 1 || cents > api.AgentMissionMaxBudgetCents {
+			_, _ = fmt.Fprintf(os.Stderr, "--mission-budget takes a dollar amount from 0.01 to %s, such as 25 or 12.50\n", dollars(api.AgentMissionMaxBudgetCents))
+			return 1
+		}
+		budgetCents = cents
+	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
@@ -52,7 +62,7 @@ func cmdAgentListings(args []string) int {
 	ctx := context.Background()
 	switch verb {
 	case "create":
-		l, err := client.CreateAgentListing(ctx, api.CreateAgentListingRequest{
+		l, err := client.CreateAgentListing(ctx, api.CreateAgentListingRequest{MissionBudgetCents: budgetCents,
 			App: fs.Arg(0), Skills: skills, Public: *public, Accounts: accounts,
 			MaxConcurrent: *maxConcurrent, ManualAccept: *manual,
 			OAuthIssuer: *oauthIssuer, OAuthAudience: *oauthAudience,

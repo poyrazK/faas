@@ -31,6 +31,9 @@ type AgentListing struct {
 	// agent's A2A URL).
 	OAuthIssuer   string `json:"oauth_issuer,omitempty"`
 	OAuthAudience string `json:"oauth_audience,omitempty"`
+	// MissionBudgetCents is the budget of each inbound A2A mission, one
+	// per caller context (slice 5d).
+	MissionBudgetCents int64 `json:"mission_budget_cents"`
 }
 
 type CreateAgentListingRequest struct {
@@ -42,6 +45,8 @@ type CreateAgentListingRequest struct {
 	ManualAccept  bool     `json:"manual_accept,omitempty"`
 	OAuthIssuer   string   `json:"oauth_issuer,omitempty"`
 	OAuthAudience string   `json:"oauth_audience,omitempty"`
+	// MissionBudgetCents defaults to AgentA2AMissionDefaultBudgetCents.
+	MissionBudgetCents int64 `json:"mission_budget_cents,omitempty"`
 }
 
 type AgentListingList struct {

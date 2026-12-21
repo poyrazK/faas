@@ -4303,7 +4303,39 @@ SELECT a.id, a.slug, a.org_id FROM managed_realtime_endpoints e
  AND a.status <> 'deleted' AND a.preview_of_slug IS NULL;
 
 -- name: CountOpenAgentMissions :one
-SELECT count(*)::integer FROM agent_missions WHERE account_id = $1 AND state = 'open';
+-- Inbound A2A missions (slice 5d) are bounded by the tasks behind them and
+-- finish once idle, so they do not take the account's own missions.
+SELECT count(*)::integer FROM agent_missions WHERE account_id = $1 AND state = 'open' AND a2a_consumer_id IS NULL;
+
+-- name: AgentHandoffByID :one
+SELECT * FROM agent_handoffs WHERE id = $1;
+
+-- name: AgentA2AContextMission :one
+-- The open inbound mission of one caller's A2A context, locked.
+SELECT * FROM agent_missions WHERE root_endpoint = sqlc.arg(endpoint_id) AND a2a_consumer_id = sqlc.arg(consumer_id)
+ AND a2a_context_id = sqlc.arg(context_id) AND state = 'open'
+ FOR UPDATE;
+
+-- name: InsertAgentA2AMission :one
+INSERT INTO agent_missions (account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, title,
+ max_depth, max_threads, max_handoffs, max_jobs, created_at, deadline_at, budget_cents, a2a_consumer_id, a2a_context_id)
+VALUES (sqlc.arg(account_id), sqlc.narg(org_id), sqlc.arg(root_app_id), sqlc.arg(root_app), sqlc.arg(root_endpoint),
+ 'a2a-' || replace(gen_random_uuid()::text, '-', ''), 'a2a', sqlc.arg(title), sqlc.arg(max_depth), sqlc.arg(max_threads),
+ sqlc.arg(max_handoffs), sqlc.arg(max_jobs), sqlc.arg(created_at), sqlc.arg(deadline_at), sqlc.arg(budget_cents),
+ sqlc.arg(consumer_id), sqlc.arg(context_id))
+RETURNING *;
+
+-- name: IdleAgentA2AMissions :many
+-- Open inbound missions with nothing open and nothing finished or started
+-- since the cutoff.
+SELECT m.id FROM agent_missions m
+ WHERE m.state = 'open' AND m.a2a_consumer_id IS NOT NULL AND m.created_at < sqlc.arg(cutoff)::timestamptz
+ AND NOT EXISTS (SELECT 1 FROM agent_mission_threads t JOIN agent_handoffs h ON h.id = t.handoff_id
+   WHERE t.mission_id = m.id AND ((h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)::timestamptz) OR h.finished_at > sqlc.arg(cutoff)))
+ AND NOT EXISTS (SELECT 1 FROM agent_mission_threads t JOIN agent_handoffs h ON h.sender_endpoint = t.endpoint_id AND h.sender_thread = t.thread_id
+   WHERE t.mission_id = m.id AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of))
+ AND NOT EXISTS (SELECT 1 FROM agent_mission_work w WHERE w.mission_id = m.id AND w.created_at > sqlc.arg(cutoff))
+ ORDER BY m.created_at LIMIT 32;
 
 -- name: InsertAgentMission :one
 INSERT INTO agent_missions (account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call,
@@ -4349,10 +4381,12 @@ SELECT 1 + (SELECT count(*) FROM agent_mission_threads t JOIN agent_handoffs h O
 
 -- name: CancelAgentMissionHandoffs :many
 -- Only handoffs a member sent after it joined belong to the mission.
-UPDATE agent_handoffs h SET state = 'cancelled', finished_at = sqlc.arg(as_of)::timestamptz, next_attempt_at = sqlc.arg(as_of)
+-- An inbound mission's A2A tasks (slice 5d) are its entry handoffs.
+UPDATE agent_handoffs h SET state = 'cancelled', finished_at = sqlc.arg(as_of)::timestamptz, next_attempt_at = sqlc.arg(as_of), holds = '{}'
  FROM agent_mission_threads t
- WHERE t.mission_id = sqlc.arg(mission_id) AND h.sender_endpoint = t.endpoint_id AND h.sender_thread = t.thread_id AND h.a2a_consumer_id IS NULL
- AND h.created_at >= t.joined_at AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)
+ WHERE t.mission_id = sqlc.arg(mission_id) AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)
+ AND ((h.sender_endpoint = t.endpoint_id AND h.sender_thread = t.thread_id AND h.a2a_consumer_id IS NULL AND h.created_at >= t.joined_at)
+   OR (h.id = t.handoff_id AND h.a2a_consumer_id IS NOT NULL))
  RETURNING h.id, h.sender_app, h.recipient_app;
 
 -- name: CloseAgentMission :one
@@ -4669,9 +4703,10 @@ DELETE FROM agent_mission_subscriptions WHERE mission_id = $1 AND topic = $2 AND
 -- name: InsertAgentListing :one
 -- ADR-20261218143724 §3.1. The app must be the receiving account's.
 INSERT INTO agent_listings (account_id, app_id, skills, public, accounts, max_concurrent, manual_accept, created_by,
- oauth_issuer, oauth_audience, oauth_jwks_url)
+ oauth_issuer, oauth_audience, oauth_jwks_url, mission_budget_cents)
 SELECT a.account_id, a.id, sqlc.arg(skills)::text[], sqlc.arg(public), sqlc.arg(accounts)::uuid[], sqlc.arg(max_concurrent),
- sqlc.arg(manual_accept), sqlc.narg(created_by), sqlc.arg(oauth_issuer), sqlc.arg(oauth_audience), sqlc.arg(oauth_jwks_url)
+ sqlc.arg(manual_accept), sqlc.narg(created_by), sqlc.arg(oauth_issuer), sqlc.arg(oauth_audience), sqlc.arg(oauth_jwks_url),
+ sqlc.arg(mission_budget_cents)
  FROM apps a WHERE a.account_id = sqlc.arg(account_id) AND a.slug = sqlc.arg(app) AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
 RETURNING *;
 
@@ -4820,7 +4855,8 @@ RETURNING *;
 SELECT * FROM agent_handoffs h
  WHERE sqlc.arg(hold)::text = ANY(h.holds) AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)::timestamptz
  AND ((sqlc.arg(hold) = 'caller' AND h.org_id = sqlc.narg(org_id)::uuid)
-   OR (sqlc.arg(hold) = 'receiver' AND h.recipient_account_id = sqlc.narg(recipient_account)::uuid AND NOT 'caller' = ANY(h.holds)))
+   OR (sqlc.arg(hold) = 'receiver' AND NOT 'caller' = ANY(h.holds) AND (h.recipient_account_id = sqlc.narg(recipient_account)::uuid
+     OR (h.a2a_consumer_id IS NOT NULL AND h.account_id = sqlc.narg(recipient_account)::uuid))))
  ORDER BY h.created_at, h.id LIMIT 100;
 
 -- name: ReleaseAgentHandoffHold :one
@@ -4829,7 +4865,8 @@ UPDATE agent_handoffs h SET holds = array_remove(h.holds, sqlc.arg(hold)::text),
  next_attempt_at = CASE WHEN cardinality(array_remove(h.holds, sqlc.arg(hold)::text)) = 0 THEN sqlc.arg(as_of)::timestamptz END
  WHERE h.id = sqlc.arg(id) AND sqlc.arg(hold) = ANY(h.holds) AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)
  AND ((sqlc.arg(hold) = 'caller' AND h.org_id = sqlc.narg(org_id)::uuid)
-   OR (sqlc.arg(hold) = 'receiver' AND h.recipient_account_id = sqlc.narg(recipient_account)::uuid AND NOT 'caller' = ANY(h.holds)))
+   OR (sqlc.arg(hold) = 'receiver' AND NOT 'caller' = ANY(h.holds) AND (h.recipient_account_id = sqlc.narg(recipient_account)::uuid
+     OR (h.a2a_consumer_id IS NOT NULL AND h.account_id = sqlc.narg(recipient_account)::uuid))))
 RETURNING *;
 
 -- name: ApproveAgentAllowanceFirst :exec
@@ -4842,7 +4879,8 @@ UPDATE agent_handoffs h SET state = sqlc.arg(final_state), result_body = sqlc.na
  finished_at = sqlc.arg(as_of)::timestamptz, next_attempt_at = sqlc.arg(as_of)
  WHERE h.id = sqlc.arg(id) AND sqlc.arg(hold)::text = ANY(h.holds) AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)
  AND ((sqlc.arg(hold) = 'caller' AND h.org_id = sqlc.narg(org_id)::uuid)
-   OR (sqlc.arg(hold) = 'receiver' AND h.recipient_account_id = sqlc.narg(recipient_account)::uuid AND NOT 'caller' = ANY(h.holds)))
+   OR (sqlc.arg(hold) = 'receiver' AND NOT 'caller' = ANY(h.holds) AND (h.recipient_account_id = sqlc.narg(recipient_account)::uuid
+     OR (h.a2a_consumer_id IS NOT NULL AND h.account_id = sqlc.narg(recipient_account)::uuid))))
 RETURNING *;
 
 -- name: LockAgentHandoff :one
@@ -4889,7 +4927,7 @@ SELECT copy_of::text AS source_id, id::text AS copy_id FROM agent_artifacts
 -- An app takes A2A tasks while it has a live listing and an enabled
 -- handoffs inbox that is not paused.
 SELECT a.id AS recipient_id, a.account_id AS recipient_account, a.org_id, a.slug AS recipient_app, e.id AS recipient_endpoint,
- l.id AS listing_id, l.skills, l.max_concurrent, l.manual_accept, l.public, l.accounts
+ l.id AS listing_id, l.skills, l.max_concurrent, l.manual_accept, l.public, l.accounts, l.mission_budget_cents
  FROM apps a JOIN agent_listings l ON l.app_id = a.id AND l.revoked_at IS NULL
  JOIN managed_realtime_endpoints e ON e.app_id = a.id AND e.account_id = a.account_id AND e.enabled AND e.slug = 'handoffs'
  WHERE a.slug = sqlc.arg(app) AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
@@ -4938,11 +4976,16 @@ RETURNING *;
 -- name: InsertAgentA2ATask :one
 INSERT INTO agent_handoffs (account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call,
  sender_issued_at, recipient_app_id, recipient_app, recipient_endpoint, request_body, created_at, expires_at, next_attempt_at,
- result_schema, listing_id, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, required_artifacts)
+ result_schema, listing_id, skill, price_cents, a2a_consumer_id, a2a_caller_account, a2a_context_id, required_artifacts,
+ holds, a2a_depth, a2a_ancestors)
 VALUES (sqlc.arg(account_id), sqlc.narg(org_id), sqlc.arg(recipient_app_id), 'a2a', sqlc.arg(recipient_endpoint), 'a2a', sqlc.arg(call),
  sqlc.arg(created_at), sqlc.arg(recipient_app_id), sqlc.arg(recipient_app), sqlc.arg(recipient_endpoint), sqlc.arg(request_body),
- sqlc.arg(created_at), sqlc.arg(expires_at), sqlc.arg(created_at), sqlc.narg(result_schema), sqlc.arg(listing_id), sqlc.arg(skill),
- sqlc.arg(price_cents), sqlc.arg(consumer_id), sqlc.narg(caller_account), sqlc.arg(context_id), sqlc.arg(required_artifacts)::text[])
+ sqlc.arg(created_at), sqlc.arg(expires_at),
+ -- A held task (slice 5d, manual accept) is delivered once released.
+ CASE WHEN cardinality(sqlc.arg(holds)::text[]) = 0 THEN sqlc.arg(created_at)::timestamptz END,
+ sqlc.narg(result_schema), sqlc.arg(listing_id), sqlc.arg(skill),
+ sqlc.arg(price_cents), sqlc.arg(consumer_id), sqlc.narg(caller_account), sqlc.arg(context_id), sqlc.arg(required_artifacts)::text[],
+ sqlc.arg(holds)::text[], sqlc.arg(a2a_depth), sqlc.arg(a2a_ancestors)::uuid[])
 RETURNING *;
 
 -- name: AgentA2AAccountConsumer :one

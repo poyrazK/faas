@@ -113,6 +113,9 @@ type Handler struct {
 	// A2AOutboundReleased decides the agent_a2a platform flag for a sending
 	// app (ADR-20261218143724 §5.2). Nil leaves outside agents unreachable.
 	A2AOutboundReleased MissionsReleasedFunc
+	// A2AMissions decides the agent_missions flag for the account owning
+	// an A2A agent; inbound tasks then join context missions (slice 5d).
+	A2AMissions A2AMissionsFunc
 	// OpenA2ACredential has secretd open the secret group value an
 	// organization sends to an outside agent (amendment 14); nil refuses
 	// remotes whose credential is a secret group value.
