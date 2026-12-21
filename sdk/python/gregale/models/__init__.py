@@ -1426,6 +1426,7 @@ from .get_app_log_drain_analytics_window import GetAppLogDrainAnalyticsWindow
 from .get_app_metrics_range import GetAppMetricsRange
 from .get_app_operation_preview_operation import GetAppOperationPreviewOperation
 from .get_app_pre_auth_observations_range import GetAppPreAuthObservationsRange
+from .get_app_request_analytics_compare import GetAppRequestAnalyticsCompare
 from .get_app_request_analytics_group_by import GetAppRequestAnalyticsGroupBy
 from .get_app_request_analytics_timeseries_bucket import GetAppRequestAnalyticsTimeseriesBucket
 from .get_app_request_analytics_timeseries_group_by import GetAppRequestAnalyticsTimeseriesGroupBy
@@ -3588,6 +3589,8 @@ from .request_analytics_deployment_cost import RequestAnalyticsDeploymentCost
 from .request_analytics_deployment_cost_breakdown import RequestAnalyticsDeploymentCostBreakdown
 from .request_analytics_group import RequestAnalyticsGroup
 from .request_analytics_group_method import RequestAnalyticsGroupMethod
+from .request_analytics_group_previous import RequestAnalyticsGroupPrevious
+from .request_analytics_previous_period import RequestAnalyticsPreviousPeriod
 from .request_analytics_response import RequestAnalyticsResponse
 from .request_analytics_response_group_by import RequestAnalyticsResponseGroupBy
 from .request_analytics_response_sampled_measures import RequestAnalyticsResponseSampledMeasures
@@ -5967,6 +5970,7 @@ __all__ = (
     "GetAppMetricsRange",
     "GetAppOperationPreviewOperation",
     "GetAppPreAuthObservationsRange",
+    "GetAppRequestAnalyticsCompare",
     "GetAppRequestAnalyticsGroupBy",
     "GetAppRequestAnalyticsTimeseriesBucket",
     "GetAppRequestAnalyticsTimeseriesGroupBy",
@@ -7951,6 +7955,8 @@ __all__ = (
     "RequestAnalyticsDeploymentCostBreakdown",
     "RequestAnalyticsGroup",
     "RequestAnalyticsGroupMethod",
+    "RequestAnalyticsGroupPrevious",
+    "RequestAnalyticsPreviousPeriod",
     "RequestAnalyticsResponse",
     "RequestAnalyticsResponseGroupBy",
     "RequestAnalyticsResponseSampledMeasures",

@@ -267,8 +267,8 @@ asks a person through request_help. Open desktop sessions run to their idle time
 ## 7. Desktop runs
 
 Hosted computer-use runs (ADR-20261215080439): a desktop session works
-toward a goal with the account's Anthropic AI gateway integration choosing
-each step. They need section 6 done and the desktop image with help status
+toward a goal with the account's Anthropic (or OpenAI, ADR amendment 3) AI
+gateway integration choosing each step. They need section 6 done and the desktop image with help status
 (the `imaged_sandbox_desktop_base_ref` pin from main ea47699d38 or later, or
 the release's own `release.sandbox_desktop_digest`) staged on the agent-run
 nodes, and `faas_agent_desktop_help` on: a run asks a person through

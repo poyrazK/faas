@@ -27315,6 +27315,26 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
 
+  /v1/platform-tenant-self/health:
+    get:
+      tags: [platform-tenants]
+      operationId: getPlatformTenantSelfHealth
+      summary: Read this tenant's own health score.
+      description: |
+        Requires a tenant-bound access token with platform_tenant:health:read.
+        The score is recomputed every hour. It leaves out the owner's margin,
+        so it can be higher than the score the owner sees. A tenant that has
+        not been scored yet has band `unknown`.
+      responses:
+        '200':
+          description: The tenant's score, band and reasons.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformTenantSelfHealthResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /v1/platform-tenant-self/plan-changes:
     post:
       tags: [platform-tenants]
@@ -32681,6 +32701,11 @@ paths:
           required: false
           schema: { type: string, pattern: '^(?:[1-5][0-9]{2}|[1-5][xX]{2})$' }
           description: "Keep only requests answered with this HTTP status code (`404`) or class (`4xx`, `5xx`). Requires group_by route (the default) or status. Totals, groups and routes then count only those requests; sampled measures, dependencies, costs and deployment detail are left out and named in `omitted`. Counts come from the analytics rollups; a window they do not cover is rejected."
+        - name: compare
+          in: query
+          required: false
+          schema: { type: string, enum: [previous] }
+          description: "`previous` adds the window of the same length just before this one: its totals in `previous` and each group's counts in `groups[].previous`. Read from the analytics rollups with the same `group_by` and `status`. When that window starts before the plan's retention or the rollups do not cover it, `previous` is absent and `omitted` names `previous_period`."
       x-since: 2026-09
       responses:
         '400': { $ref: '#/components/responses/ValidationFailed' }
@@ -131083,6 +131108,29 @@ components:
         kind: { type: string, enum: [upgrade, downgrade, cancel] }
         effective_from: { type: string, format: date-time }
 
+    PlatformTenantSelfHealthResponse:
+      description: "A tenant's own health score: 100 minus the points each reason cost."
+      type: object
+      required: [tenant_id, score, band, reasons]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        score: { type: integer, minimum: 0, maximum: 100 }
+        band: { type: string, enum: [healthy, at_risk, critical, unknown], description: "healthy from 70, at_risk from 40, critical below; unknown with too little data." }
+        reasons:
+          type: array
+          description: "What cost the score points, largest first, at most 5."
+          items: { $ref: '#/components/schemas/CustomerHealthReason' }
+        computed_at: { type: string, format: date-time, description: "When the score was computed; absent while unknown." }
+
+    CustomerHealthReason:
+      type: object
+      description: "One reason a customer health score lost points, with the points it cost and the observed value."
+      required: [code, points]
+      properties:
+        code: { type: string, enum: [usage_down, errors_worse, open_issues, limits_hit, invoice_overdue, trial_ending, suspended], description: "Stable reason code." }
+        points: { type: integer, minimum: 1, maximum: 100, description: "Points the reason cost." }
+        observed: { type: integer, format: int64, description: "The value behind it: a drop in percent, a count, or days left." }
+
     PlatformTenantSelfPlanResponse:
       description: "The tenant's plan, any pending change and the plans it may pick."
       type: object
@@ -131200,7 +131248,7 @@ components:
           type: array
           minItems: 1
           uniqueItems: true
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage, platform_tenant:health:read] }
         expires_at: { type: string, format: date-time, description: Defaults to 90 days from creation; maximum 365 days. }
 
     PlatformTenantAccessTokenResponse:
@@ -131214,7 +131262,7 @@ components:
         prefix: { type: string, pattern: '^fp_tenant_[0-9a-f]{8}$' }
         scopes:
           type: array
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage, platform_tenant:health:read] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         last_used_at: { type: string, format: date-time }
@@ -131231,7 +131279,7 @@ components:
         prefix: { type: string, pattern: '^fp_tenant_[0-9a-f]{8}$' }
         scopes:
           type: array
-          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage] }
+          items: { type: string, enum: [platform_tenant:usage:read, platform_tenant:statements:read, platform_tenant:activation:read, platform_tenant:hostnames:manage, platform_tenant:credentials:read, platform_tenant:credentials:manage, platform_tenant:consumers:manage, platform_tenant:invocations:read, platform_tenant:invocations:manage, platform_tenant:events:read, platform_tenant:events:manage, platform_tenant:stored_workflows:read, platform_tenant:stored_workflows:manage, platform_tenant:plan:read, platform_tenant:plan:manage, platform_tenant:health:read] }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
         last_used_at: { type: string, format: date-time }
@@ -167495,6 +167543,32 @@ components:
         guest_cpu_avg_ms: { type: [integer, 'null'], minimum: 0 }
         guest_cpu_p95_ms: { type: [integer, 'null'], minimum: 0 }
         guest_peak_rss_max_mb: { type: [integer, 'null'], minimum: 0 }
+        previous: { $ref: '#/components/schemas/RequestAnalyticsGroupPrevious' }
+
+    RequestAnalyticsGroupPrevious:
+      type: object
+      description: "One group's counts in the previous window (compare=previous). Absent when unknown: the group was not among the previous window's top groups and the rest were folded into __other__. A group the previous window did not see reports zero."
+      required: [requests, error_requests, error_rate_pct, p95_ms]
+      properties:
+        requests: { type: integer, format: int64, minimum: 0 }
+        error_requests: { type: integer, format: int64, minimum: 0 }
+        error_rate_pct: { type: number, format: double, minimum: 0, maximum: 100 }
+        p95_ms: { type: integer, minimum: 0 }
+
+    RequestAnalyticsPreviousPeriod:
+      type: object
+      description: "Totals of the window of the same length just before the analytics window (compare=previous). Past the minute tier's horizon its edges widen to whole hours, so it can be up to an hour longer."
+      required: [from, until, requests, error_requests, error_rate_pct, cold_boots, p50_ms, p95_ms, p99_ms]
+      properties:
+        from: { type: string, format: date-time, description: "Inclusive start of the previous window." }
+        until: { type: string, format: date-time, description: "Exclusive end of the previous window; the analytics window starts here or within the hour before." }
+        requests: { type: integer, format: int64, minimum: 0 }
+        error_requests: { type: integer, format: int64, minimum: 0 }
+        error_rate_pct: { type: number, format: double, minimum: 0, maximum: 100 }
+        cold_boots: { type: integer, format: int64, minimum: 0 }
+        p50_ms: { type: integer, minimum: 0 }
+        p95_ms: { type: integer, minimum: 0 }
+        p99_ms: { type: integer, minimum: 0 }
 
     RouteCustomerObservation:
       type: object
@@ -168130,6 +168204,7 @@ components:
         p99_ms: { type: integer, minimum: 0 }
         group_by: { type: string, enum: [route, country, referrer_host, ua_family, status, consumer_id] }
         status: { type: string, description: "The `status` filter of the request (a code or a class); absent when every status is counted." }
+        previous: { $ref: '#/components/schemas/RequestAnalyticsPreviousPeriod' }
         groups:
           type: array
           items: { $ref: '#/components/schemas/RequestAnalyticsGroup' }

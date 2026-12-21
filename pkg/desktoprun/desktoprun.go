@@ -238,6 +238,9 @@ type ToolUse struct {
 	Name    string
 	Toolset string
 	Input   json.RawMessage
+	// Always runs even after an earlier call of the turn failed: the
+	// screenshot an OpenAI computer_call is answered with (amendment 3).
+	Always bool
 }
 
 // Usage is one call's token usage.
@@ -331,8 +334,12 @@ func cut(s string, n int) string {
 	return string(r[:n])
 }
 
-// ToolUses reads the tool calls of a stored turn's content, in order.
+// ToolUses reads the tool calls of a stored turn's content, in order:
+// Messages content blocks, or Responses API output items (amendment 3).
 func ToolUses(content json.RawMessage) ([]ToolUse, error) {
+	if IsOpenAIContent(content) {
+		return openAIToolUses(content)
+	}
 	var blocks []struct {
 		Type        string          `json:"type"`
 		ID          string          `json:"id"`

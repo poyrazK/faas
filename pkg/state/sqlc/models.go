@@ -16009,6 +16009,29 @@ type PlatformTenantCreditGrant struct {
 	CreatedAt           pgtype.Timestamptz
 }
 
+type PlatformTenantHealth struct {
+	TenantID      pgtype.UUID
+	AccountID     pgtype.UUID
+	Score         int32
+	Band          string
+	Reasons       []byte
+	TenantScore   int32
+	TenantBand    string
+	TenantReasons []byte
+	ComputedAt    pgtype.Timestamptz
+	BandEventDay  pgtype.Date
+	DropEventDay  pgtype.Date
+	PublishedBand pgtype.Text
+}
+
+type PlatformTenantHealthDay struct {
+	TenantID  pgtype.UUID
+	Day       pgtype.Date
+	AccountID pgtype.UUID
+	Score     int32
+	Band      string
+}
+
 type PlatformTenantHostnamePolicy struct {
 	TenantID        pgtype.UUID
 	AccountID       pgtype.UUID
