@@ -351,6 +351,15 @@ carrying the session's label, and that the webhook payload's `event_id`
 equals the bus event's `id` (ADR-20261210083328 amendment 1). It skips where
 events, account webhooks or sessions are not offered.
 
+`TestSandboxJobs` (full tier, ADR-20261206154100) runs multi-step sandbox
+jobs from a version 1 definition (`gregale sandbox job run --file`):
+`steps_outputs_cache_miss` (two steps share the source, the cache is a saved
+miss and `outputs.read` is `true`), `cache_hit` (a new sandbox restores the
+marker from the cache) and `fifo_queue_and_cancel_waiting` (three jobs in one
+`queue` group: the second waits at position 1 and ends `released` after the
+first, the third is cancelled while waiting with reason `cancelled`). It skips
+where jobs, steps or queueing are not offered (`sandbox_unsupported`).
+
 Application Auth (ADR-1190) is dark-launched, so it is not a GA row either.
 `TestApplicationAuth` runs when the account's `gregale feature list` does not
 report `application-auth` hidden (the `application_auth` platform flag), and

@@ -812,6 +812,9 @@ func (m *MemStore) JobRunCreate(_ context.Context, jobID, accountID, triggerKind
 		(job.ImageMaterializationStatus != "ready" || job.ImageStorageKey != opts.ExpectedImageStorageKey) {
 		return JobRun{}, nil, ErrConflict
 	}
+	if opts.HostedPin != nil && !opts.HostedPin.matches(m.apps[opts.HostedPin.AppID], job) {
+		return JobRun{}, nil, ErrConflict
+	}
 	if len(envOverrides) == 0 {
 		envOverrides = json.RawMessage("{}")
 	}
@@ -934,6 +937,21 @@ func (m *MemStore) JobRunCreate(_ context.Context, jobID, accountID, triggerKind
 	}
 	if opts.FailureRules != nil {
 		run.FailureRules = workpolicy.Clone(opts.FailureRules)
+	}
+	if pin := opts.HostedPin; pin != nil && pin.Approval != nil {
+		want := *pin.Approval
+		binding, valid := hostedJobApprovalBinding(jobID, accountID, want)
+		scope, scoped := hostedWriteScope(want, pin.AppID, HostedApprovalJobRun)
+		if !valid || !scoped {
+			return JobRun{}, nil, ErrInvalidArgument
+		}
+		a := m.agentApprovals[want.ID]
+		now := time.Now()
+		if !validHostedProductionDecision(a, want, binding) || !now.Before(a.ExpiresAt) || !m.liveHostedApprovalKeyLocked(a, now) || !scope.liveCallbackLocked(m, now) {
+			return JobRun{}, nil, ErrNotFound
+		}
+		a.Status, a.ConsumedAt = api.AgentApprovalConsumed, now
+		m.agentApprovals[a.ID] = a
 	}
 	m.putJobRunLocked(run.ID, run)
 
