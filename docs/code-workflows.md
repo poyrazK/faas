@@ -264,3 +264,11 @@ order or time out, and failed steps retry under their policy. The entry
 handler refuses calls without Gregale's internal workflow headers; pass
 `allowUnverifiedCallers: true` (`allow_unverified_callers=True`) only to call
 it from a local test client.
+
+## Example repository
+
+[gregale-dev/workflow-onboarding-node](https://github.com/gregale-dev/workflow-onboarding-node)
+is an onboarding workflow in Node: it runs a welcome step, waits days for
+an `activated` event, nudges users who haven't activated, and sleeps until
+the trial ends. Clone it, or create your own repository from it as a GitHub
+template.
