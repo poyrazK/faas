@@ -31,15 +31,60 @@ kept only when something receives it, so publish this workflow before the
 events you want to react to.
 
 A customer publishes at most one band change per UTC day, and its first score
-publishes none. To be told only about the worst cases, change the `moved`
-step's condition to `{ref: input.data.band, op: eq, value: critical}`. To
-follow sharp falls inside a band too, make a second workflow with `event_type`
-`customer.health_dropped`; that event carries `from_score` instead of the
-bands.
+publishes none.
 
 Slack answers `200` with `"ok": false` when it refuses a message (for
 example an unknown channel), so check a real run's step output after
 publishing.
+
+## Variants
+
+**Only critical customers.** Use this one step instead of `moved` and
+`recovered`. It posts no recovery:
+
+```yaml
+steps:
+  - name: moved
+    when: {ref: input.data.band, op: eq, value: critical}
+    outbound:
+      integration_id: 00000000-0000-0000-0000-000000000001
+      method: POST
+      path: /api/chat.postMessage
+    input:
+      channel: "#customers"
+      text: "Customer {{input.data.tenant_id}} moved from {{input.data.previous_band}} to critical, score {{input.data.score}}. Main reason: {{input.data.reasons.0}}."
+```
+
+Then make the checks match: set `band` to `critical` in sample-input.json, and
+in scenarios.yaml delete the `customer-recovers` scenario and the `recovered`
+line of `band-drops`.
+
+**Sharp falls, inside a band too.** Create a second starter directory and
+replace its stored_workflow.yaml with this. The `customer.health_dropped`
+event has `from_score` and no bands, so the step has no condition:
+
+```yaml
+name: customer-health-drop-slack
+trigger:
+  type: event
+  source: gregale.customers
+  event_type: customer.health_dropped
+steps:
+  - name: moved
+    outbound:
+      integration_id: 00000000-0000-0000-0000-000000000001
+      method: POST
+      path: /api/chat.postMessage
+    input:
+      channel: "#customers"
+      text: "Customer {{input.data.tenant_id}} fell from {{input.data.from_score}} to {{input.data.score}}. Main reason: {{input.data.reasons.0}}."
+```
+
+Then make the checks match: in sample-input.json set `type` to
+`customer.health_dropped` and replace `band` and `previous_band` with
+`"from_score": 90`, and in scenarios.yaml make the same two deletions as above.
+Publish it with `--name customer-health-drop-slack`. A fall that also changes
+the band posts from both workflows.
 
 ## Preview
 

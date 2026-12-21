@@ -192,6 +192,67 @@ func TestCustomerHealthStarterReadsBandEvent(t *testing.T) {
 	}
 }
 
+// adr: 20261220191127 — §3: the README's variants work as printed, with the
+// real event payloads.
+func TestCustomerHealthStarterReadmeVariants(t *testing.T) {
+	readme, err := os.ReadFile(filepath.Join("customer-health-slack", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := regexp.MustCompile("(?s)```yaml\n(.*?)```").FindAllSubmatch(readme, -1)
+	if len(blocks) != 2 {
+		t.Fatalf("README has %d YAML variants, want 2", len(blocks))
+	}
+	critical, err := storedworkflowtemplates.Load("customer-health-slack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	critical.Definition.Steps = nil
+	var drop api.WorkflowSpec
+	for i, into := range []*api.WorkflowSpec{&critical.Definition, &drop} {
+		if err := yaml.Unmarshal(blocks[i][1], into); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if drop.Trigger.Source != api.CustomerEventSource || drop.Trigger.EventType != api.CustomerEventHealthDropped {
+		t.Fatalf("drop trigger = %+v", drop.Trigger)
+	}
+	reasons := []string{api.CustomerHealthReasonUsageDown}
+	band := func(to string) any {
+		return api.CustomerHealthBandChangedEvent{TenantID: "t1", Band: to, PreviousBand: api.CustomerHealthHealthy, Score: 35, Reasons: reasons}
+	}
+	for _, tc := range []struct {
+		name  string
+		def   api.WorkflowSpec
+		data  any
+		state string
+		text  string
+	}{
+		{"critical", critical.Definition, band(api.CustomerHealthCritical), "mocked", "Customer t1 moved from healthy to critical, score 35. Main reason: usage_down."},
+		{"at risk is quiet", critical.Definition, band(api.CustomerHealthAtRisk), "skipped", ""},
+		{"drop", drop, api.CustomerHealthDroppedEvent{TenantID: "t1", Score: 75, FromScore: 100, Reasons: reasons}, "mocked", "Customer t1 fell from 100 to 75. Main reason: usage_down."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input, err := json.Marshal(map[string]any{"id": "e1", "source": api.CustomerEventSource, "data": tc.data})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := state.SimulateStoredWorkflow(t.Context(), api.SimulateStoredWorkflowRequest{Definition: tc.def, Input: input,
+				MockOutputs: map[string]json.RawMessage{"moved": json.RawMessage(`{"status":200,"body":{"ok":true}}`)}}, api.PlanHobby)
+			if err != nil || !result.DefinitionValid || !result.Complete || len(result.Trace) != 1 || result.Trace[0].State != tc.state {
+				t.Fatalf("simulation: %+v %v", result, err)
+			}
+			if tc.text == "" {
+				return
+			}
+			var message struct{ Text string }
+			if err := json.Unmarshal(result.Trace[0].Input, &message); err != nil || message.Text != tc.text {
+				t.Fatalf("text = %q, %v; want %q", message.Text, err, tc.text)
+			}
+		})
+	}
+}
+
 func TestRejectUnknownTemplateBeforeWriting(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "starter")
 	if _, err := storedworkflowtemplates.Materialize("../contact-sync", dir); err == nil {
