@@ -16,7 +16,7 @@ import (
 const platformTenantPlanCols = `id, account_id, name, currency, price_millicents_per_unit, included_units_per_month,
 	tiers, route_weights, max_requests_per_minute, max_requests_per_day, created_at, updated_at, unit, tier_mode,
 	base_fee_millicents_per_month, minimum_millicents_per_month, prorate_monthly_fees,
-	ai_customer_daily_token_limit, ai_customer_daily_cost_limit_millicents, ai_markup_basis_points, self_serve_rank`
+	ai_customer_daily_token_limit, ai_customer_daily_cost_limit_millicents, ai_markup_basis_points, self_serve_rank, features`
 
 func scanPlatformTenantPlan(row pgx.Row) (PlatformTenantPlan, error) {
 	var p PlatformTenantPlan
@@ -24,7 +24,7 @@ func scanPlatformTenantPlan(row pgx.Row) (PlatformTenantPlan, error) {
 	err := row.Scan(&p.ID, &p.AccountID, &p.Name, &p.Currency, &p.PriceMillicentsPerUnit, &p.IncludedUnitsPerMonth,
 		&tiers, &weights, &p.MaxRequestsPerMinute, &p.MaxRequestsPerDay, &p.CreatedAt, &p.UpdatedAt, &p.Unit, &p.TierMode,
 		&p.BaseFeeMillicentsPerMonth, &p.MinimumMillicentsPerMonth, &p.ProrateMonthlyFees,
-		&p.AICustomerDailyTokenLimit, &p.AICustomerDailyCostLimitMillicents, &p.AIMarkupBasisPoints, &p.SelfServeRank)
+		&p.AICustomerDailyTokenLimit, &p.AICustomerDailyCostLimitMillicents, &p.AIMarkupBasisPoints, &p.SelfServeRank, &p.Features)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PlatformTenantPlan{}, ErrNotFound
 	}
@@ -102,16 +102,19 @@ func (s *PgStore) CreatePlatformTenantPlan(ctx context.Context, p PlatformTenant
 	if count >= api.PlatformTenantPlansMax {
 		return PlatformTenantPlan{}, ErrPlatformTenantPlanLimit
 	}
+	if err := pgFeaturesKnown(ctx, tx, p.AccountID, p.Features); err != nil {
+		return PlatformTenantPlan{}, err
+	}
 	created, err := scanPlatformTenantPlan(tx.QueryRow(ctx, `insert into platform_tenant_plans
 			(account_id, name, currency, price_millicents_per_unit, included_units_per_month, tiers, route_weights,
 			 max_requests_per_minute, max_requests_per_day, unit, tier_mode,
 			 base_fee_millicents_per_month, minimum_millicents_per_month, prorate_monthly_fees,
-			 ai_customer_daily_token_limit, ai_customer_daily_cost_limit_millicents, ai_markup_basis_points, self_serve_rank)
-		values ($1::uuid, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+			 ai_customer_daily_token_limit, ai_customer_daily_cost_limit_millicents, ai_markup_basis_points, self_serve_rank, features)
+		values ($1::uuid, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19::text[])
 		returning `+platformTenantPlanCols, p.AccountID, p.Name, p.Currency, p.PriceMillicentsPerUnit, p.IncludedUnitsPerMonth,
 		tiers, weights, p.MaxRequestsPerMinute, p.MaxRequestsPerDay, p.Unit, p.TierMode,
 		p.BaseFeeMillicentsPerMonth, p.MinimumMillicentsPerMonth, p.ProrateMonthlyFees,
-		p.AICustomerDailyTokenLimit, p.AICustomerDailyCostLimitMillicents, p.AIMarkupBasisPoints, p.SelfServeRank))
+		p.AICustomerDailyTokenLimit, p.AICustomerDailyCostLimitMillicents, p.AIMarkupBasisPoints, p.SelfServeRank, p.Features))
 	if uniqueViolation(err) {
 		return PlatformTenantPlan{}, planUniqueError(err)
 	}
@@ -160,25 +163,40 @@ func (s *PgStore) UpdatePlatformTenantPlan(ctx context.Context, p PlatformTenant
 	if err != nil {
 		return PlatformTenantPlan{}, err
 	}
-	updated, err := scanPlatformTenantPlan(s.pool.QueryRow(ctx, `update platform_tenant_plans
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return PlatformTenantPlan{}, fmt.Errorf("begin tenant plan update: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := pgFeaturesKnown(ctx, tx, p.AccountID, p.Features); err != nil {
+		return PlatformTenantPlan{}, err
+	}
+	updated, err := scanPlatformTenantPlan(tx.QueryRow(ctx, `update platform_tenant_plans
 		   set name = $3, currency = $4, price_millicents_per_unit = $5, included_units_per_month = $6,
 		       tiers = $7::jsonb, route_weights = $8::jsonb, max_requests_per_minute = $9, max_requests_per_day = $10,
 		       unit = $11, tier_mode = $12, base_fee_millicents_per_month = $13, minimum_millicents_per_month = $14,
 		       prorate_monthly_fees = $15, ai_customer_daily_token_limit = $16,
 		       ai_customer_daily_cost_limit_millicents = $17, ai_markup_basis_points = $18, self_serve_rank = $19,
+		       features = $20::text[],
 		       updated_at = now()
 		 where account_id = $1::uuid and id = $2::uuid
 		returning `+platformTenantPlanCols, p.AccountID, p.ID, p.Name, p.Currency, p.PriceMillicentsPerUnit,
 		p.IncludedUnitsPerMonth, tiers, weights, p.MaxRequestsPerMinute, p.MaxRequestsPerDay, p.Unit, p.TierMode,
 		p.BaseFeeMillicentsPerMonth, p.MinimumMillicentsPerMonth, p.ProrateMonthlyFees,
-		p.AICustomerDailyTokenLimit, p.AICustomerDailyCostLimitMillicents, p.AIMarkupBasisPoints, p.SelfServeRank))
+		p.AICustomerDailyTokenLimit, p.AICustomerDailyCostLimitMillicents, p.AIMarkupBasisPoints, p.SelfServeRank, p.Features))
 	if uniqueViolation(err) {
 		return PlatformTenantPlan{}, planUniqueError(err)
 	}
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	if errors.Is(err, ErrNotFound) {
+		return PlatformTenantPlan{}, err
+	}
+	if err != nil {
 		return PlatformTenantPlan{}, fmt.Errorf("update tenant plan: %w", err)
 	}
-	return updated, err
+	if err := tx.Commit(ctx); err != nil {
+		return PlatformTenantPlan{}, fmt.Errorf("commit tenant plan update: %w", err)
+	}
+	return updated, nil
 }
 
 const platformTenantPlanAssignmentCols = `id, account_id, tenant_id, plan_id, rate_card_id, effective_from, created_at, source`

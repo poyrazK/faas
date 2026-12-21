@@ -231,12 +231,12 @@ func (s *Service) UpdatePlan(w http.ResponseWriter, r *http.Request, acct state.
 	httpkit.WriteJSON(w, http.StatusOK, planResponse(updated))
 }
 
-// planKeptKeys are the plan's AI terms (ADR-20261218203421) and its
-// self-serve rank (ADR-20261219084814). A PUT that leaves one out keeps the
+// planKeptKeys are the plan's AI terms (ADR-20261218203421), its
+// self-serve rank (ADR-20261219084814) and its features (ADR-20261221215854). A PUT that leaves one out keeps the
 // stored value, so a client from before them does not clear them on a
 // read-modify-write; an explicit null clears it.
 var planKeptKeys = []string{"ai_customer_daily_token_limit", "ai_customer_daily_cost_limit_millicents", "ai_markup_basis_points",
-	"self_serve_rank"}
+	"self_serve_rank", "features"}
 
 // decodePlanUpdate decodes a plan body and reports which top-level keys it
 // carries.
@@ -290,6 +290,9 @@ func keepAbsentTerms(ctx context.Context, store state.PlatformTenantPlanStore, p
 	}
 	if !present[planKeptKeys[3]] {
 		plan.SelfServeRank = prior.SelfServeRank
+	}
+	if !present[planKeptKeys[4]] {
+		plan.Features = prior.Features
 	}
 	if err := state.ValidatePlatformTenantPlan(*plan); err != nil {
 		return validation(strings.TrimPrefix(err.Error(), state.ErrInvalidArgument.Error()+": "))

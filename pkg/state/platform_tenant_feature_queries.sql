@@ -1,8 +1,11 @@
 -- name: LockAccountPlatformTenantFeatures :one
--- Locks the account row, so concurrent creates cannot both pass the catalog
--- limit, and counts the catalog (ADR-20261221215854 §1).
-SELECT (SELECT count(*) FROM platform_tenant_features f WHERE f.account_id = a.id)::bigint AS features
-FROM accounts a WHERE a.id = sqlc.arg(account_id) FOR UPDATE OF a;
+-- Serializes creates in one account, so two cannot both pass the catalog
+-- limit (ADR-20261221215854 §1). The count is a second statement: this one's
+-- snapshot predates the wait for the lock.
+SELECT id FROM accounts WHERE id = sqlc.arg(account_id) FOR NO KEY UPDATE;
+
+-- name: CountPlatformTenantFeatures :one
+SELECT count(*) FROM platform_tenant_features WHERE account_id = sqlc.arg(account_id);
 
 -- name: InsertPlatformTenantFeature :one
 INSERT INTO platform_tenant_features (account_id, key, name)
@@ -10,7 +13,7 @@ VALUES (sqlc.arg(account_id), sqlc.arg(key), sqlc.arg(name))
 RETURNING *;
 
 -- name: ListPlatformTenantFeatures :many
-SELECT * FROM platform_tenant_features WHERE account_id = sqlc.arg(account_id) ORDER BY key;
+SELECT * FROM platform_tenant_features WHERE account_id = sqlc.arg(account_id) ORDER BY key COLLATE "C";
 
 -- name: RenamePlatformTenantFeature :one
 UPDATE platform_tenant_features SET name = sqlc.arg(name), updated_at = now()
@@ -39,10 +42,13 @@ SELECT (EXISTS (SELECT 1 FROM platform_tenant_plans p
 DELETE FROM platform_tenant_features WHERE account_id = sqlc.arg(account_id) AND key = sqlc.arg(key);
 
 -- name: LockAppPlatformTenantFeatureRoutes :one
--- Locks the account's app and counts its feature routes (§2). No row: not
--- the account's app.
-SELECT (SELECT count(*) FROM platform_tenant_feature_routes r WHERE r.app_id = a.id)::bigint AS routes
-FROM apps a WHERE a.id = sqlc.arg(app_id) AND a.account_id = sqlc.arg(account_id) FOR UPDATE OF a;
+-- Serializes route creates in one app (§2). No row: not a live app of the
+-- account.
+SELECT id FROM apps
+WHERE id = sqlc.arg(app_id) AND account_id = sqlc.arg(account_id) AND status <> 'deleted' FOR NO KEY UPDATE;
+
+-- name: CountPlatformTenantFeatureRoutes :one
+SELECT count(*) FROM platform_tenant_feature_routes WHERE app_id = sqlc.arg(app_id);
 
 -- name: InsertPlatformTenantFeatureRoute :one
 INSERT INTO platform_tenant_feature_routes (account_id, app_id, method, path, feature_key)
@@ -50,12 +56,9 @@ VALUES (sqlc.arg(account_id), sqlc.arg(app_id), sqlc.arg(method), sqlc.arg(path)
 RETURNING *;
 
 -- name: ListPlatformTenantFeatureRoutes :many
--- An app's feature routes. The join drops routes left by an app that moved
--- to another account: their features belong to the old one.
-SELECT r.* FROM platform_tenant_feature_routes r
-JOIN apps a ON a.id = r.app_id AND a.account_id = r.account_id
-WHERE r.app_id = sqlc.arg(app_id)
-ORDER BY r.path, r.method, r.feature_key;
+SELECT * FROM platform_tenant_feature_routes
+WHERE app_id = sqlc.arg(app_id)
+ORDER BY path COLLATE "C", method, feature_key COLLATE "C";
 
 -- name: DeletePlatformTenantFeatureRoute :execrows
 DELETE FROM platform_tenant_feature_routes
@@ -73,7 +76,7 @@ RETURNING *;
 -- name: ListPlatformTenantFeatureGrants :many
 SELECT * FROM platform_tenant_feature_grants
 WHERE account_id = sqlc.arg(account_id) AND tenant_id = sqlc.arg(tenant_id)
-ORDER BY feature_key;
+ORDER BY feature_key COLLATE "C";
 
 -- name: DeletePlatformTenantFeatureGrant :execrows
 DELETE FROM platform_tenant_feature_grants
@@ -90,7 +93,7 @@ SELECT t.account_id,
        ARRAY(SELECT g.feature_key FROM platform_tenant_feature_grants g
              WHERE g.tenant_id = t.id AND g.account_id = t.account_id
                AND (g.expires_at IS NULL OR g.expires_at > sqlc.arg(at)::timestamptz)
-             ORDER BY g.feature_key)::text[] AS granted,
+             ORDER BY g.feature_key COLLATE "C")::text[] AS granted,
        LEAST((SELECT min(a.effective_from) FROM platform_tenant_plan_assignments a
               WHERE a.tenant_id = t.id AND a.effective_from > sqlc.arg(at)::timestamptz),
              (SELECT min(g.expires_at) FROM platform_tenant_feature_grants g

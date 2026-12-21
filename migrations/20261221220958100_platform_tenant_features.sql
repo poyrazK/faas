@@ -1,12 +1,10 @@
 -- filename: 20261221220958100_platform_tenant_features.sql
 -- migration-compat: expand
 -- ADR-20261221215854: tenant plans include named features.
--- platform_tenant_features is the account's catalog. A plan's features list
--- (null: the plan does not restrict features) names catalog keys; the store
--- checks them, because an array cannot carry a foreign key.
+-- platform_tenant_features is the account's catalog.
 -- platform_tenant_feature_routes says which of an app's requests need a
 -- feature, and platform_tenant_feature_grants gives one customer a feature
--- its plan does not include. The plan CHECK is validated by 20261221220958200.
+-- its plan does not include. 20261221220958150 adds the plans' features.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
@@ -40,7 +38,7 @@ CREATE TABLE IF NOT EXISTS platform_tenant_feature_grants (
     tenant_id uuid NOT NULL,
     feature_key text NOT NULL,
     account_id uuid NOT NULL,
-    granted_by text NOT NULL CONSTRAINT platform_tenant_feature_grants_by_chk CHECK (char_length(granted_by) <= 200),
+    granted_by text NOT NULL CONSTRAINT platform_tenant_feature_grants_by_chk CHECK (char_length(granted_by) BETWEEN 1 AND 200),
     expires_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, feature_key),
@@ -52,22 +50,8 @@ CREATE TABLE IF NOT EXISTS platform_tenant_feature_grants (
 CREATE INDEX IF NOT EXISTS platform_tenant_feature_grants_feature_idx
     ON platform_tenant_feature_grants (account_id, feature_key);
 
-ALTER TABLE platform_tenant_plans ADD COLUMN IF NOT EXISTS features text[];
--- +goose StatementBegin
-DO $$
-BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='platform_tenant_plans'::regclass
-        AND conname='platform_tenant_plans_features_chk') THEN
-        ALTER TABLE platform_tenant_plans ADD CONSTRAINT platform_tenant_plans_features_chk
-            CHECK (features IS NULL OR cardinality(features) <= 50) NOT VALID;
-    END IF;
-END $$;
--- +goose StatementEnd
-
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
-ALTER TABLE platform_tenant_plans DROP CONSTRAINT IF EXISTS platform_tenant_plans_features_chk;
-ALTER TABLE platform_tenant_plans DROP COLUMN IF EXISTS features;
 DROP TABLE IF EXISTS platform_tenant_feature_grants;
 DROP TABLE IF EXISTS platform_tenant_feature_routes;
 DROP TABLE IF EXISTS platform_tenant_features;

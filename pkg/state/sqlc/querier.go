@@ -1861,6 +1861,9 @@ type Querier interface {
 	DeleteOutboundAICustomerLimit(ctx context.Context, db DBTX, arg DeleteOutboundAICustomerLimitParams) (int64, error)
 	DeleteOutboundBindingProbePolicy(ctx context.Context, db DBTX, arg DeleteOutboundBindingProbePolicyParams) (int64, error)
 	DeleteOwnedProject(ctx context.Context, db DBTX, arg DeleteOwnedProjectParams) (int64, error)
+	DeletePlatformTenantFeature(ctx context.Context, db DBTX, arg DeletePlatformTenantFeatureParams) error
+	DeletePlatformTenantFeatureGrant(ctx context.Context, db DBTX, arg DeletePlatformTenantFeatureGrantParams) (int64, error)
+	DeletePlatformTenantFeatureRoute(ctx context.Context, db DBTX, arg DeletePlatformTenantFeatureRouteParams) (int64, error)
 	// Prunes points older than the kept history.
 	DeletePlatformTenantHealthDaysBefore(ctx context.Context, db DBTX, before pgtype.Date) (int64, error)
 	DeletePostgresPromotionCapturePolicy(ctx context.Context, db DBTX, arg DeletePostgresPromotionCapturePolicyParams) error
@@ -4066,6 +4069,8 @@ type Querier interface {
 	InsertOperatorRecoveryIntent(ctx context.Context, db DBTX, arg InsertOperatorRecoveryIntentParams) (pgtype.UUID, error)
 	InsertOperatorRecoverySubmission(ctx context.Context, db DBTX, arg InsertOperatorRecoverySubmissionParams) (pgtype.UUID, error)
 	InsertOperatorRestart(ctx context.Context, db DBTX, arg InsertOperatorRestartParams) (OperatorRestartExecution, error)
+	InsertPlatformTenantFeature(ctx context.Context, db DBTX, arg InsertPlatformTenantFeatureParams) (PlatformTenantFeature, error)
+	InsertPlatformTenantFeatureRoute(ctx context.Context, db DBTX, arg InsertPlatformTenantFeatureRouteParams) (PlatformTenantFeatureRoute, error)
 	InsertPostgresMigrationRehearsal(ctx context.Context, db DBTX, arg InsertPostgresMigrationRehearsalParams) error
 	InsertPrivateNetworkTransportIdentity(ctx context.Context, db DBTX, arg InsertPrivateNetworkTransportIdentityParams) (int32, error)
 	InsertProfileCapture(ctx context.Context, db DBTX, arg InsertProfileCaptureParams) error
@@ -5588,6 +5593,11 @@ type Querier interface {
 	// The tenant creation index supports descending keyset paging. Only public
 	// summary fields cross this boundary; source input/results/capabilities do not.
 	ListPlatformTenantCustomerOperationsBySubject(ctx context.Context, db DBTX, arg ListPlatformTenantCustomerOperationsBySubjectParams) ([][]byte, error)
+	ListPlatformTenantFeatureGrants(ctx context.Context, db DBTX, arg ListPlatformTenantFeatureGrantsParams) ([]PlatformTenantFeatureGrant, error)
+	// An app's feature routes. The join drops routes left by an app that moved
+	// to another account: their features belong to the old one.
+	ListPlatformTenantFeatureRoutes(ctx context.Context, db DBTX, appID pgtype.UUID) ([]PlatformTenantFeatureRoute, error)
+	ListPlatformTenantFeatures(ctx context.Context, db DBTX, accountID pgtype.UUID) ([]PlatformTenantFeature, error)
 	// Accounts with platform tenants after after, in ID order: the hourly pass
 	// walks them (ADR-20261220191127 §2).
 	ListPlatformTenantHealthAccounts(ctx context.Context, db DBTX, arg ListPlatformTenantHealthAccountsParams) ([]string, error)
@@ -5975,6 +5985,9 @@ type Querier interface {
 	// per-account advisory lock so the active-fork limits hold under concurrent
 	// requests; expired-but-unswept rows do not count against the limits.
 	LockAccountAppForks(ctx context.Context, db DBTX, accountID pgtype.UUID) error
+	// Locks the account row, so concurrent creates cannot both pass the catalog
+	// limit, and counts the catalog (ADR-20261221215854 §1).
+	LockAccountPlatformTenantFeatures(ctx context.Context, db DBTX, accountID pgtype.UUID) (int64, error)
 	// Orders hosted write admission against callback revocation, including the
 	// first revocation of a thread with no row yet.
 	LockAgentCallbackThread(ctx context.Context, db DBTX, arg LockAgentCallbackThreadParams) error
@@ -6032,6 +6045,9 @@ type Querier interface {
 	// order as ApplyProjectPlan.
 	LockAppHealthAccount(ctx context.Context, db DBTX, accountID string) error
 	LockAppHealthCollection(ctx context.Context, db DBTX, arg LockAppHealthCollectionParams) (LockAppHealthCollectionRow, error)
+	// Locks the account's app and counts its feature routes (§2). No row: not
+	// the account's app.
+	LockAppPlatformTenantFeatureRoutes(ctx context.Context, db DBTX, arg LockAppPlatformTenantFeatureRoutesParams) (int64, error)
 	// ADR-1741: an admission insert decided from schedd's owner cache commits
 	// only while the app's generation is the one the decision read.
 	LockAppRuntimeGeneration(ctx context.Context, db DBTX, appID pgtype.UUID) (int64, error)
@@ -6349,6 +6365,9 @@ type Querier interface {
 	LockOwnershipRecoveryNodes(ctx context.Context, db DBTX, arg LockOwnershipRecoveryNodesParams) ([]LockOwnershipRecoveryNodesRow, error)
 	// Serialize an approval decision with a retry populating its review evidence.
 	LockPendingAgentApprovalForDecision(ctx context.Context, db DBTX, id pgtype.UUID) (AgentApprovalRequest, error)
+	// Conflicts with SharePlatformTenantFeatures, so a delete and a plan that
+	// names the feature serialize.
+	LockPlatformTenantFeature(ctx context.Context, db DBTX, arg LockPlatformTenantFeatureParams) (string, error)
 	LockPrimeRecoveryWorker(ctx context.Context, db DBTX, instanceID pgtype.UUID) (LockPrimeRecoveryWorkerRow, error)
 	LockPrivateNetworkMemberAttachment(ctx context.Context, db DBTX, arg LockPrivateNetworkMemberAttachmentParams) (pgtype.UUID, error)
 	LockPrivateNetworkRuntimeDefinition(ctx context.Context, db DBTX, arg LockPrivateNetworkRuntimeDefinitionParams) (string, error)
@@ -7713,6 +7732,12 @@ type Querier interface {
 	PlainReplayIdentity(ctx context.Context, db DBTX, parentInvocationID pgtype.UUID) (PlainReplayIdentityRow, error)
 	PlainReplayParent(ctx context.Context, db DBTX, arg PlainReplayParentParams) (Invocation, error)
 	PlainReplayRecordChild(ctx context.Context, db DBTX, arg PlainReplayRecordChildParams) error
+	// What a customer has at the given time (§3): the features of its plan in
+	// effect (restricted is false without a plan, or with one whose features are
+	// null), its live grants, and when either next changes by itself. No row: no
+	// such customer.
+	PlatformTenantEffectiveFeatures(ctx context.Context, db DBTX, arg PlatformTenantEffectiveFeaturesParams) (PlatformTenantEffectiveFeaturesRow, error)
+	PlatformTenantFeatureInUse(ctx context.Context, db DBTX, arg PlatformTenantFeatureInUseParams) (bool, error)
 	PlatformTenantIDsByExternalRef(ctx context.Context, db DBTX, arg PlatformTenantIDsByExternalRefParams) ([]PlatformTenantIDsByExternalRefRow, error)
 	PlatformTenantUserMinuteAdd(ctx context.Context, db DBTX, arg PlatformTenantUserMinuteAddParams) error
 	// Records an attempt that waited on a lock too long. The item keeps its state,
@@ -9627,6 +9652,7 @@ type Querier interface {
 	RememberDetachedEnvironmentJobOwners(ctx context.Context, db DBTX, sourceID pgtype.UUID) error
 	RemoveApplicationStandardUnselectedDrains(ctx context.Context, db DBTX, arg RemoveApplicationStandardUnselectedDrainsParams) error
 	RemoveApplicationStandardUnselectedSigners(ctx context.Context, db DBTX, arg RemoveApplicationStandardUnselectedSignersParams) error
+	RenamePlatformTenantFeature(ctx context.Context, db DBTX, arg RenamePlatformTenantFeatureParams) (PlatformTenantFeature, error)
 	RenewAppForkLease(ctx context.Context, db DBTX, arg RenewAppForkLeaseParams) (AppFork, error)
 	RenewCustomerOperationExecution(ctx context.Context, db DBTX, arg RenewCustomerOperationExecutionParams) (int64, error)
 	RenewCustomerOperationStream(ctx context.Context, db DBTX, arg RenewCustomerOperationStreamParams) (int64, error)
@@ -10755,6 +10781,8 @@ type Querier interface {
 	SettleSpendCapNotice(ctx context.Context, db DBTX, arg SettleSpendCapNoticeParams) (pgtype.UUID, error)
 	SettleWorkflowCallOp(ctx context.Context, db DBTX, arg SettleWorkflowCallOpParams) (int64, error)
 	ShareAPISandboxRun(ctx context.Context, db DBTX, arg ShareAPISandboxRunParams) (int64, error)
+	// The catalog keys among the given ones, held until commit.
+	SharePlatformTenantFeatures(ctx context.Context, db DBTX, arg SharePlatformTenantFeaturesParams) ([]string, error)
 	ShareProjectBindingVerificationRun(ctx context.Context, db DBTX, arg ShareProjectBindingVerificationRunParams) (ProjectBindingVerificationRun, error)
 	ShareRuntimeUpgradeExternalFenceAuthority(ctx context.Context, db DBTX, id pgtype.UUID) (RuntimeUpgradeExternalFenceAuthority, error)
 	ShareRuntimeUpgradeGatewayRosterHead(ctx context.Context, db DBTX) (pgtype.UUID, error)
@@ -11300,6 +11328,8 @@ type Querier interface {
 	// Sets one customer's limits while the integration has fewer than the cap,
 	// or the customer already has a row. No row back means the cap is full.
 	UpsertOutboundAICustomerLimit(ctx context.Context, db DBTX, arg UpsertOutboundAICustomerLimitParams) (pgtype.Timestamptz, error)
+	// Granting again replaces the end date and who granted it (§4).
+	UpsertPlatformTenantFeatureGrant(ctx context.Context, db DBTX, arg UpsertPlatformTenantFeatureGrantParams) (PlatformTenantFeatureGrant, error)
 	// Stores the current score; the event days and published band are kept
 	// unless given.
 	UpsertPlatformTenantHealth(ctx context.Context, db DBTX, arg UpsertPlatformTenantHealthParams) error
