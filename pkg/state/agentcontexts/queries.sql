@@ -513,6 +513,15 @@ WHERE id = @id AND owner = @owner AND state = 'resolving';
 -- name: ContextVersionByDigest :one
 SELECT * FROM agent_context_versions WHERE context_id = @context_id AND digest = @digest;
 
+-- name: RebuildContextVersion :one
+-- A failed or retired version asked for again builds again from its first
+-- attempt: its failure may have passed (a registry outage, a lapsed lease),
+-- and a retired version's images may be gone.
+UPDATE agent_context_versions SET status = 'building', error_code = '', build_owner = '', build_attempts = 0,
+  build_lease_until = NULL
+WHERE id = @id AND status IN ('failed', 'retired')
+RETURNING *;
+
 -- name: NextContextVersion :one
 SELECT (coalesce(max(version), 0) + 1)::int FROM agent_context_versions WHERE context_id = @context_id;
 
@@ -585,12 +594,56 @@ WHERE status = 'building' AND build_attempts >= @max_attempts::int
   AND (build_lease_until IS NULL OR build_lease_until < now());
 
 -- name: ContextImage :one
-SELECT * FROM agent_context_images WHERE account_id = @account_id AND kind = @kind AND key = @key;
+-- FOR SHARE waits for a retention sweep deleting the image, so a builder
+-- never reuses a storage key the sweep is about to delete.
+SELECT * FROM agent_context_images WHERE account_id = @account_id AND kind = @kind AND key = @key FOR SHARE;
 
 -- name: InsertContextImage :exec
 INSERT INTO agent_context_images (account_id, kind, key, storage_key, bytes)
 VALUES (@account_id, @kind, @key, @storage_key, @bytes)
 ON CONFLICT (account_id, kind, key) DO NOTHING;
+
+-- ADR-20261027090019 §5 retention.
+
+-- name: RetireContextVersions :execrows
+-- A context keeps its newest AgentContextVersionsRetained ready versions
+-- (at least one) plus any an unfinished run pinned. Older ready and failed
+-- versions, and every version of a deleted context, are retired.
+UPDATE agent_context_versions v SET status = 'retired', ready_at = NULL, error_code = '', build_lease_until = NULL
+WHERE v.id IN (
+  SELECT q.id FROM agent_context_versions q
+  JOIN agent_contexts c ON c.id = q.context_id
+  JOIN accounts a ON a.id = q.account_id
+  WHERE (q.status IN ('ready', 'failed')
+      OR (q.status = 'building' AND c.deleted_at IS NOT NULL AND (q.build_lease_until IS NULL OR q.build_lease_until < now())))
+    AND NOT EXISTS (
+      SELECT 1 FROM agent_run_contexts rc JOIN agent_runs r ON r.id = rc.run_id
+      WHERE rc.version_id = q.id AND r.state NOT IN ('succeeded', 'failed', 'timed_out', 'out_of_memory', 'cancelled'))
+    AND (c.deleted_at IS NOT NULL OR (
+      SELECT count(*) FROM agent_context_versions n
+      WHERE n.context_id = q.context_id AND n.status = 'ready' AND n.version > q.version) >= greatest(coalesce((@keeps::jsonb ->> a.plan)::int, 1), 1))
+  ORDER BY q.created_at
+  LIMIT @lim
+  FOR UPDATE OF q SKIP LOCKED);
+
+-- name: OrphanContextImages :many
+-- Images no ready version uses, in accounts with no version building (a
+-- building version may be about to reuse one).
+SELECT i.* FROM agent_context_images i
+WHERE NOT EXISTS (SELECT 1 FROM agent_context_versions b WHERE b.account_id = i.account_id AND b.status = 'building')
+  AND NOT EXISTS (SELECT 1 FROM agent_context_versions v WHERE v.account_id = i.account_id AND v.status = 'ready'
+    AND i.storage_key IN (v.src_image_key, v.deps_image_key, v.pkg_image_key))
+ORDER BY i.created_at
+LIMIT @lim;
+
+-- name: DeleteOrphanContextImage :one
+-- The same guard as OrphanContextImages, checked again at delete time.
+DELETE FROM agent_context_images i
+WHERE i.account_id = @account_id AND i.kind = @kind AND i.key = @key
+  AND NOT EXISTS (SELECT 1 FROM agent_context_versions b WHERE b.account_id = i.account_id AND b.status = 'building')
+  AND NOT EXISTS (SELECT 1 FROM agent_context_versions v WHERE v.account_id = i.account_id AND v.status = 'ready'
+    AND i.storage_key IN (v.src_image_key, v.deps_image_key, v.pkg_image_key))
+RETURNING i.storage_key;
 
 -- ADR-20261027090019 §3 step 4: agentd pins the version a run's VM gets.
 

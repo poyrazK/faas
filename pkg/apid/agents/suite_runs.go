@@ -56,6 +56,11 @@ func (h *Handler) StartSuiteRun(ctx context.Context, acct state.Account, agent, 
 	admission.Limits = agentstore.PlanLimits(acct.Plan)
 	run, existing, err := h.Store.AdmitRun(ctx, admission)
 	if err != nil {
+		var limit *agentstore.LimitError
+		if errors.As(err, &limit) && suiteRunLimitPasses(limit.Limit) {
+			// The queue drains and the day turns over; the trial waits.
+			return "", fmt.Errorf("%w: admit run: %w", ErrSuiteRunRetry, err)
+		}
 		if prob := h.problem(acct, "agent_run.create", err); prob.Status < http.StatusInternalServerError {
 			return "", fmt.Errorf("%s: %s", prob.Code, prob.Detail)
 		}
@@ -66,6 +71,12 @@ func (h *Handler) StartSuiteRun(ctx context.Context, acct state.Account, agent, 
 			"version": run.AgentVersion, "trigger": "suite"})
 	}
 	return run.ID, nil
+}
+
+// suiteRunLimitPasses reports whether a run limit clears without the
+// account changing anything: queued runs finish and the daily count resets.
+func suiteRunLimitPasses(limit string) bool {
+	return limit == "AgentRunQueuedPerAccount" || limit == "AgentRunsPerDay"
 }
 
 // SuiteRunState reads a trial's run: whether it has ended, and its state.

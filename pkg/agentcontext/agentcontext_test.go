@@ -220,12 +220,16 @@ func TestResolve(t *testing.T) {
 		t.Fatal("resolution digest is not stable")
 	}
 
+	s.add(ver("team", 1, agentcontext.Manifest{}, "knowledge/go.md"), true)
 	cases := []struct {
 		name string
 		root agentcontext.VersionInfo
 		want string
 	}{
 		{"conflict without override", ver("x", 1, agentcontext.Manifest{Requires: []string{"base@2"}}, "knowledge/go.md"), "agent_context_path_conflict"},
+		// An override with no file of the root's own at the path.
+		{"override without a file", ver("x", 1, agentcontext.Manifest{Requires: []string{"base@2", "team@1"}, Overrides: []string{"knowledge/go.md"}}, "a.md"),
+			"agent_context_path_conflict"},
 		{"version diamond", ver("x", 1, agentcontext.Manifest{Requires: []string{"design@4", "base@1"}}, "a.md"), "agent_context_version_conflict"},
 		{"missing", ver("x", 1, agentcontext.Manifest{Requires: []string{"nope@live"}}, "a.md"), "agent_context_dependency_not_found"},
 	}

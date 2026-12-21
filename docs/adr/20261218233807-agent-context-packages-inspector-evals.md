@@ -415,6 +415,16 @@ Slice 7a builds §7.3 on the same branch, in three parts. The owner decided thre
 - **Built (parts 1–3).** The tables, limits, API, client and `gregale agent context package suite run|list|show|cancel`, and the worker. Every apid runs the worker where sessions can start from checkpoints; a trial is leased (`AgentContextSuiteLeaseSeconds`) and each step is recorded, so another apid resumes a trial whose worker stopped. A command is marked as dispatching before it is sent: a worker that stops in between ends the trial as `error` rather than run the command twice. A failed run command fails the trial without running its check. A cancelled suite closes its trials' sessions before it ends. Command output is not kept. The trial sessions are started by the worker, so they record no API key and the key's budget gate (ADR-20261209153953 §4) is checked only when the suite is created. Where the agent API is not configured, or the account lacks hosted agents, `agent` answers 422 `agent_context_suite_agent_unavailable`.
 - **Not built yet.** Approvals asked per trial (§7.3) are not reported.
 
+## Amendment 9 (2026-12-21): review fixes
+
+The owner decided on 2026-12-21, after a code review of the branch:
+
+- **A binding never stops an app's AI calls.** When a call carries only its app's binding (no `X-Gregale-Agent-Context`) and the context cannot be served (the `agent-contexts` capability is off for the account, the gateway has no package store, the package or a pinned file is gone, or the body has no place for a system block), outboundd sends the call unchanged and logs a warning with the code. A call that names a context in the header is still refused as §3 says.
+- **A stale proposal is not promoted.** Promoting a proposal requires the package's live version to still be the proposal's base version. Otherwise it answers `409 agent_context_proposal_stale`, because promoting would drop changes made live since the draft. The owner drafts a new proposal from the current live version.
+- **An override needs the root's own file.** A path that two dependencies supply and the root lists under `overrides` without a file of its own fails the resolution as `agent_context_path_conflict` instead of disappearing.
+- **Pushing the latest bundle again with live makes it live.** It still answers `created: false`.
+- **Suite trials wait out passing problems.** A command trial whose session is briefly unavailable before its command is sent is tried again, not ended as `error`. A hosted-agent trial over `AgentRunQueuedPerAccount` or `AgentRunsPerDay` waits and tries again; the other run limits end it as `error`.
+
 ## Resolved questions
 
 Owner, 2026-12-18:

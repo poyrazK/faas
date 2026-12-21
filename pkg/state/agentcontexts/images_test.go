@@ -3,6 +3,7 @@ package agentcontexts_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -101,6 +102,23 @@ func TestImageBuildFailCode(t *testing.T) {
 	if err != nil || len(versions) != 1 || versions[0].ErrorCode != "agent_context_secret_found" {
 		t.Fatalf("versions = %+v, %v", versions, err)
 	}
+
+	// adr: 20261027090019 §3 — a refresh that resolves to the failed
+	// version builds it again rather than reusing the failure.
+	if _, err := s.RequestBuild(ctx, acct, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	build, ok, err := s.ClaimBuild(ctx, "agentd-a")
+	if err != nil || !ok {
+		t.Fatalf("ClaimBuild: %v %v", ok, err)
+	}
+	v, reused, err := s.ResolveBuild(ctx, build, "agentd-a", revisions(ctxCommit), "base@sha256:1")
+	if err != nil || reused || v.Version != 1 || v.Status != api.AgentContextVersionBuilding || v.ErrorCode != "" {
+		t.Fatalf("ResolveBuild of a failed version = %+v, reused %v, %v", v, reused, err)
+	}
+	if again, ok, err := s.ClaimImageBuild(ctx, "builder-a"); err != nil || !ok || again.Version != 1 {
+		t.Fatalf("ClaimImageBuild after the rebuild = %+v, %v, %v", again, ok, err)
+	}
 }
 
 func TestContextImages(t *testing.T) {
@@ -173,4 +191,97 @@ func TestPackageFiles(t *testing.T) {
 	if _, _, err := s.PackageFiles(ctx, other, "frontend", 1); !errors.Is(err, agentcontexts.ErrNotFound) {
 		t.Fatalf("another account: %v", err)
 	}
+}
+
+// adr: 20261027090019 §5 — a context keeps its newest
+// AgentContextVersionsRetained ready versions plus any an unfinished run
+// pinned; images no ready version uses are deleted, never while a version
+// of the account is building.
+func TestRetentionRetiresVersionsAndSweepsImages(t *testing.T) {
+	s, pool := open(t)
+	ctx := context.Background()
+	if _, err := s.CreateContext(ctx, acct, api.PlanPro, shopRequest(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET plan = 'hobby' WHERE id = $1`, acct); err != nil {
+		t.Fatal(err)
+	}
+	keep := mustLimits(t, api.PlanHobby).AgentContextVersionsRetained
+	commit := func(i int) string { return fmt.Sprintf("%04d", i) + ctxCommit[4:] }
+	imageKey := func(i int) string { return fmt.Sprintf("%064d", i) }
+	for i := 1; i <= keep+2; i++ {
+		buildVersion(t, s, commit(i), true)
+		if err := s.RecordContextImage(ctx, acct, agentcontexts.ImageSource, imageKey(i), agentcontexts.Image{StorageKey: "src-" + commit(i)[:4], Bytes: 4096}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A queued run pinned version 2.
+	nameRun(t, pool, runA, 2)
+	if _, err := s.PinRunContext(ctx, acct, runA); err != nil {
+		t.Fatal(err)
+	}
+	status := func() map[int]string {
+		t.Helper()
+		versions, err := s.ContextVersions(ctx, acct, "shop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[int]string{}
+		for _, v := range versions {
+			out[v.Version] = v.Status
+		}
+		return out
+	}
+
+	if n, err := s.RetireVersions(ctx, 100); err != nil || n != 1 {
+		t.Fatalf("RetireVersions = %d, %v; want version 1 only (2 is pinned)", n, err)
+	}
+	if got := status(); got[1] != api.AgentContextVersionRetired || got[2] != api.AgentContextVersionReady || got[keep+2] != api.AgentContextVersionReady {
+		t.Fatalf("statuses = %v", got)
+	}
+	var deleted []string
+	del := func(_ context.Context, key string) error { deleted = append(deleted, key); return nil }
+	if n, err := s.SweepImages(ctx, 100, del); err != nil || n != 1 || len(deleted) != 1 || deleted[0] != "src-0001" {
+		t.Fatalf("SweepImages = %d, %v, deleted %v", n, err, deleted)
+	}
+	if _, found, _ := s.ContextImage(ctx, acct, agentcontexts.ImageSource, imageKey(1)); found {
+		t.Fatal("the swept image is still recorded")
+	}
+
+	// Once the run ends, its pin no longer keeps version 2.
+	if _, err := pool.Exec(ctx, `UPDATE agent_runs SET state = 'succeeded' WHERE id = $1`, runA); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.RetireVersions(ctx, 100); err != nil || n != 1 || status()[2] != api.AgentContextVersionRetired {
+		t.Fatalf("RetireVersions after the run = %d, %v, %v", n, err, status())
+	}
+	// A version building in the account holds every sweep: it may reuse an
+	// image. Asking for retired version 1 again builds it again.
+	buildVersion(t, s, commit(1), false)
+	if got := status()[1]; got != api.AgentContextVersionBuilding {
+		t.Fatalf("version 1 after a refresh = %s, want building", got)
+	}
+	deleted = nil
+	if n, err := s.SweepImages(ctx, 100, del); err != nil || n != 0 {
+		t.Fatalf("SweepImages while building = %d, %v, deleted %v", n, err, deleted)
+	}
+	// An object that cannot be removed keeps its row for the next sweep.
+	if _, err := pool.Exec(ctx, `UPDATE agent_context_versions SET status = 'failed', error_code = 'agent_context_deps_failed' WHERE status = 'building'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SweepImages(ctx, 100, func(context.Context, string) error { return errors.New("storage down") }); err == nil {
+		t.Fatal("SweepImages hid a storage error")
+	}
+	if _, found, _ := s.ContextImage(ctx, acct, agentcontexts.ImageSource, imageKey(2)); !found {
+		t.Fatal("an image whose object could not be deleted lost its row")
+	}
+}
+
+func mustLimits(t *testing.T, plan api.Plan) api.Limits {
+	t.Helper()
+	l, ok := api.LimitsFor(plan)
+	if !ok {
+		t.Fatalf("no limits for %s", plan)
+	}
+	return l
 }

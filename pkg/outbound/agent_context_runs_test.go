@@ -406,6 +406,40 @@ func TestAIGatewayInjectsBindingContext(t *testing.T) {
 	}
 }
 
+// adr: 20261218233807 §3 — a binding never stops an app's AI calls: when
+// its context cannot be served the call goes out unchanged, while a call
+// that asked by header is still refused.
+func TestAIGatewayForwardsBoundCallsItCannotInject(t *testing.T) {
+	chat := `{"model":"gpt-4o","max_tokens":5,"messages":[{"role":"user","content":"Hello"}]}`
+	for _, tc := range []struct {
+		name       string
+		setup      func(*Handler)
+		headerCode int
+	}{
+		{"package gone", func(h *Handler) { h.AgentContextPins = &fakePinner{err: agentcontextstore.ErrNotFound} }, http.StatusNotFound},
+		{"capability off", func(h *Handler) {
+			h.AgentContextPins = &fakePinner{}
+			h.AgentContextsEnabled = func(string, api.Plan) bool { return false }
+		}, http.StatusForbidden},
+		{"no pins on this gateway", func(h *Handler) { h.AgentContextPins = nil }, http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newContextGateway(t, func(i *Integration) {
+				i.BindingContexts = map[string]BindingContext{"app-1": {Package: "frontend", Version: 2}}
+			})
+			tc.setup(g.handler)
+			got := g.call("/v1/chat/completions", chat, nil)
+			if got.Code != http.StatusOK || got.Header().Get(api.AgentContextHeader) != "" || strings.Contains((*g.bodies)[0], "context:") {
+				t.Fatalf("bound call = %d %q %s; want it forwarded unchanged", got.Code, got.Header().Get(api.AgentContextHeader), got.Body.String())
+			}
+			got = g.call("/v1/chat/completions", chat, map[string]string{api.AgentContextHeader: "frontend@2"})
+			if got.Code != tc.headerCode {
+				t.Fatalf("header call = %d %s; want %d", got.Code, got.Body.String(), tc.headerCode)
+			}
+		})
+	}
+}
+
 // canaryPinner adds a canary to fakePinner: live is v3, the candidate v4.
 type canaryPinner struct {
 	fakePinner

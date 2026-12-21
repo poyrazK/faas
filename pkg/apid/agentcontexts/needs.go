@@ -58,6 +58,9 @@ func (h *Handler) failNeed(w http.ResponseWriter, r *http.Request, operation str
 	case errors.Is(err, store.ErrProposalState):
 		problem(w, http.StatusConflict, "agent_context_proposal_state",
 			"Only a ready proposal can be promoted, and a promoted proposal cannot be discarded")
+	case errors.Is(err, store.ErrProposalStale):
+		problem(w, http.StatusConflict, "agent_context_proposal_stale",
+			"The package's live version changed after this proposal was drafted; promoting it would undo those changes. Draft a new proposal from the current live version")
 	case errors.Is(err, store.ErrDraftWithUnavailable):
 		problem(w, http.StatusUnprocessableEntity, "agent_context_draft_with_unavailable", "draft_with must name one of the account's AI integrations")
 	default:

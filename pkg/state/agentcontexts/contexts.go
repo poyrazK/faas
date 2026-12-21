@@ -305,7 +305,8 @@ func (s *Store) PackageVersion(ctx context.Context, accountID, name string, vers
 }
 
 // ResolveBuild records a resolved build: it reuses the context's version
-// with the same digest, or stores a new one as building. It returns the
+// with the same digest (building a failed or retired one again), or stores a new one
+// as building. It returns the
 // version and whether it was reused.
 func (s *Store) ResolveBuild(ctx context.Context, claim BuildClaim, owner string, revisions []api.AgentContextRevision, baseImage string) (api.AgentContextDriveVersion, bool, error) {
 	digest := agentcontext.VersionDigest(revisions, baseImage)
@@ -326,6 +327,14 @@ func (s *Store) ResolveBuild(ctx context.Context, claim BuildClaim, owner string
 	err = s.write(ctx, claim.AccountID, func(tx pgx.Tx, acct pgtype.UUID) error {
 		row, err = s.q.ContextVersionByDigest(ctx, tx, sqlc.ContextVersionByDigestParams{ContextID: ctxID, Digest: digest})
 		reused = err == nil
+		if err == nil && (row.Status == api.AgentContextVersionFailed || row.Status == api.AgentContextVersionRetired) {
+			// Asking again for a version that failed, or that retention
+			// retired, builds it again.
+			if row, err = s.q.RebuildContextVersion(ctx, tx, row.ID); err != nil {
+				return fmt.Errorf("rebuild context version: %w", err)
+			}
+			reused = false
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			next, err := s.q.NextContextVersion(ctx, tx, ctxID)
 			if err != nil {

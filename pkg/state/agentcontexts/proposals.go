@@ -25,6 +25,9 @@ var (
 	// ErrProposalState means the proposal cannot move that way: only a
 	// ready proposal is promoted, and a promoted one is not discarded.
 	ErrProposalState = errors.New("agentcontexts: proposal is not in a state that allows this")
+	// ErrProposalStale means the package's live version moved after the
+	// proposal was drafted from it; promoting would drop those changes.
+	ErrProposalStale = errors.New("agentcontexts: the live version changed since the proposal was drafted")
 	// ErrDraftWithUnavailable means draft_with names no AI integration of
 	// the account.
 	ErrDraftWithUnavailable = errors.New("agentcontexts: draft_with is not an AI integration of the account")
@@ -197,7 +200,8 @@ func (s *Store) Proposal(ctx context.Context, accountID, name, proposalID string
 	return out, nil
 }
 
-// PromoteProposal makes a ready proposal's version live.
+// PromoteProposal makes a ready proposal's version live, only while the
+// version it was drafted from is still live.
 func (s *Store) PromoteProposal(ctx context.Context, accountID, name, proposalID string) (api.AgentContextProposal, error) {
 	row, _, err := s.proposal(ctx, accountID, name, proposalID)
 	if err != nil {
@@ -206,7 +210,13 @@ func (s *Store) PromoteProposal(ctx context.Context, accountID, name, proposalID
 	if row.Status != api.AgentContextProposalReady || !row.Version.Valid {
 		return api.AgentContextProposal{}, ErrProposalState
 	}
-	if _, err := s.SetLive(ctx, accountID, name, int(row.Version.Int32)); err != nil {
+	draft := int(row.Version.Int32)
+	if _, err := s.move(ctx, accountID, name, func(p sqlc.AgentContextPackage) (live, prev *int, err error) {
+		if !p.LiveVersion.Valid || p.LiveVersion.Int32 != row.BaseVersion {
+			return nil, nil, ErrProposalStale
+		}
+		return &draft, intPtr(p.LiveVersion), nil
+	}); err != nil {
 		return api.AgentContextProposal{}, err
 	}
 	row, err = s.q.SetProposalStatus(ctx, s.pool, sqlc.SetProposalStatusParams{ID: row.ID, Status: api.AgentContextProposalPromoted})

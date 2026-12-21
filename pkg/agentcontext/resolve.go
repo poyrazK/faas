@@ -84,10 +84,17 @@ func Resolve(root VersionInfo, lookup Lookup) (Resolution, error) {
 			return Resolution{}, problem("agent_context_path_conflict", p, "%s is supplied by both %s@%d and %s@%d; list it under overrides in %s to replace it",
 				p, list[0].Package, list[0].Version, list[1].Package, list[1].Version, root.Name)
 		}
+		supplied := false
 		for _, f := range list {
 			if f.Package == root.Name {
-				res.Files = append(res.Files, f)
+				res.Files, supplied = append(res.Files, f), true
 			}
+		}
+		if !supplied {
+			// An override replaces the path with the root's own file; with
+			// none, keeping no file would drop the path without a word.
+			return Resolution{}, problem("agent_context_path_conflict", p, "%s is supplied by both %s@%d and %s@%d and listed under overrides, but %s has no file at that path to replace them with",
+				p, list[0].Package, list[0].Version, list[1].Package, list[1].Version, root.Name)
 		}
 	}
 	sort.Slice(res.Files, func(i, j int) bool { return res.Files[i].Path < res.Files[j].Path })

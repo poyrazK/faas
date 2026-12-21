@@ -129,52 +129,74 @@ func (h *Handler) injectAgentContext(w http.ResponseWriter, r *http.Request, int
 		return nil, true
 	}
 	value := strings.TrimSpace(r.Header.Get(api.AgentContextHeader))
-	if value == "" {
-		bound, ok := integration.BindingContexts[appID]
+	bound := value == ""
+	if bound {
+		binding, ok := integration.BindingContexts[appID]
 		if !ok || appID == "" {
 			return nil, true
 		}
 		if _, served := contextRunFormat(&aiCallPlan{endpoint: classifyAIEndpoint(integration.AIProvider, path)}); !served || ai == nil || r.Method != http.MethodPost {
 			return nil, true
 		}
-		value = api.AgentContextRefString(bound.Package, bound.Version)
+		value = api.AgentContextRefString(binding.Package, binding.Version)
+	}
+	// A call that asked by header is refused when its context cannot be
+	// served; a call that only has its app's binding goes out unchanged, so a
+	// flag turned off or a deleted package never stops an app's AI traffic.
+	refuse := func(status int, code, title, detail string, err error) (*contextInjection, bool) {
+		if bound {
+			h.logSkippedBinding(integration, appID, value, code, err)
+			return nil, true
+		}
+		if err != nil {
+			writeContextProblem(w, err)
+		} else {
+			writeProblem(w, status, code, title, detail)
+		}
+		return nil, false
 	}
 	if integration.OwnerKind != IntegrationOwnerCustomer || h.AgentContextsEnabled == nil ||
 		!h.AgentContextsEnabled(integration.AccountID, integration.AccountPlan) {
-		writeProblem(w, http.StatusForbidden, "agent_contexts_unavailable", "Agent contexts are not available to this account", "")
-		return nil, false
+		return refuse(http.StatusForbidden, "agent_contexts_unavailable", "Agent contexts are not available to this account", "", nil)
 	}
 	name, version, err := agentcontext.ParseInjectRef(value)
 	if err != nil {
-		writeProblem(w, http.StatusBadRequest, "agent_context_invalid", "X-Gregale-Agent-Context must be <name>@<version|live>", err.Error())
-		return nil, false
+		return refuse(http.StatusBadRequest, "agent_context_invalid", "X-Gregale-Agent-Context must be <name>@<version|live>", err.Error(), nil)
 	}
 	format, ok := contextRunFormat(&aiCallPlan{endpoint: classifyAIEndpoint(integration.AIProvider, path)})
 	if !ok || ai == nil || r.Method != http.MethodPost {
-		writeProblem(w, http.StatusBadRequest, "agent_context_injection_unsupported",
-			"Only buffered chat and message calls can take an injected context; embeddings, media and batch calls cannot", "")
-		return nil, false
+		return refuse(http.StatusBadRequest, "agent_context_injection_unsupported",
+			"Only buffered chat and message calls can take an injected context; embeddings, media and batch calls cannot", "", nil)
 	}
 	if h.AgentContextPins == nil {
-		writeProblem(w, http.StatusServiceUnavailable, "agent_contexts_unavailable", "Agent contexts are unavailable on this gateway", "1")
-		return nil, false
+		return refuse(http.StatusServiceUnavailable, "agent_contexts_unavailable", "Agent contexts are unavailable on this gateway", "1", nil)
 	}
 	rendered, err := h.renderContext(r.Context(), integration.AccountID, name, version)
 	if err == nil && rendered.canary != nil && agentcontext.CanaryArm(*rendered.canary, runKey) {
 		rendered, err = h.renderContext(r.Context(), integration.AccountID, name, rendered.canary.Version)
 	}
 	if err != nil {
-		writeContextProblem(w, err)
-		return nil, false
+		return refuse(0, "agent_context_resolve_failed", "", "", err)
 	}
 	body, err := agentcontext.Inject(format, ai.body, rendered.text)
 	if err != nil {
-		writeProblem(w, http.StatusBadRequest, "agent_context_injection_unsupported", "The request body has no place for a system block", "")
-		return nil, false
+		return refuse(http.StatusBadRequest, "agent_context_injection_unsupported", "The request body has no place for a system block", "", nil)
 	}
 	ai.body = body
 	w.Header().Set(api.AgentContextHeader, fmt.Sprintf("%s@%d;res=%s", rendered.res.Root.Name, rendered.res.Root.Version, rendered.res.ID))
 	return &contextInjection{res: rendered.res, format: format, bytes: len(rendered.text)}, true
+}
+
+// logSkippedBinding records a bound call sent on without its context.
+func (h *Handler) logSkippedBinding(integration Integration, appID, ref, code string, err error) {
+	if h.Log == nil {
+		return
+	}
+	attrs := []any{"account_id", integration.AccountID, "app_id", appID, "context", ref, "code", code}
+	if err != nil {
+		attrs = append(attrs, "error", err)
+	}
+	h.Log.Warn("agent context binding skipped; call forwarded without the context", attrs...)
 }
 
 func writeContextProblem(w http.ResponseWriter, err error) {

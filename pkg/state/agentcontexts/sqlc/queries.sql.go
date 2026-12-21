@@ -374,7 +374,7 @@ func (q *Queries) ClaimSuiteTrial(ctx context.Context, db DBTX, arg ClaimSuiteTr
 }
 
 const contextImage = `-- name: ContextImage :one
-SELECT account_id, kind, key, storage_key, bytes, created_at FROM agent_context_images WHERE account_id = $1 AND kind = $2 AND key = $3
+SELECT account_id, kind, key, storage_key, bytes, created_at FROM agent_context_images WHERE account_id = $1 AND kind = $2 AND key = $3 FOR SHARE
 `
 
 type ContextImageParams struct {
@@ -383,6 +383,8 @@ type ContextImageParams struct {
 	Key       string
 }
 
+// FOR SHARE waits for a retention sweep deleting the image, so a builder
+// never reuses a storage key the sweep is about to delete.
 func (q *Queries) ContextImage(ctx context.Context, db DBTX, arg ContextImageParams) (AgentContextImage, error) {
 	row := db.QueryRow(ctx, contextImage, arg.AccountID, arg.Kind, arg.Key)
 	var i AgentContextImage
@@ -673,6 +675,29 @@ func (q *Queries) DeleteContext(ctx context.Context, db DBTX, id pgtype.UUID) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteOrphanContextImage = `-- name: DeleteOrphanContextImage :one
+DELETE FROM agent_context_images i
+WHERE i.account_id = $1 AND i.kind = $2 AND i.key = $3
+  AND NOT EXISTS (SELECT 1 FROM agent_context_versions b WHERE b.account_id = i.account_id AND b.status = 'building')
+  AND NOT EXISTS (SELECT 1 FROM agent_context_versions v WHERE v.account_id = i.account_id AND v.status = 'ready'
+    AND i.storage_key IN (v.src_image_key, v.deps_image_key, v.pkg_image_key))
+RETURNING i.storage_key
+`
+
+type DeleteOrphanContextImageParams struct {
+	AccountID pgtype.UUID
+	Kind      string
+	Key       string
+}
+
+// The same guard as OrphanContextImages, checked again at delete time.
+func (q *Queries) DeleteOrphanContextImage(ctx context.Context, db DBTX, arg DeleteOrphanContextImageParams) (string, error) {
+	row := db.QueryRow(ctx, deleteOrphanContextImage, arg.AccountID, arg.Kind, arg.Key)
+	var storage_key string
+	err := row.Scan(&storage_key)
+	return storage_key, err
 }
 
 const deletePackage = `-- name: DeletePackage :exec
@@ -2874,6 +2899,44 @@ func (q *Queries) OpenBuild(ctx context.Context, db DBTX, contextID pgtype.UUID)
 	return i, err
 }
 
+const orphanContextImages = `-- name: OrphanContextImages :many
+SELECT i.account_id, i.kind, i.key, i.storage_key, i.bytes, i.created_at FROM agent_context_images i
+WHERE NOT EXISTS (SELECT 1 FROM agent_context_versions b WHERE b.account_id = i.account_id AND b.status = 'building')
+  AND NOT EXISTS (SELECT 1 FROM agent_context_versions v WHERE v.account_id = i.account_id AND v.status = 'ready'
+    AND i.storage_key IN (v.src_image_key, v.deps_image_key, v.pkg_image_key))
+ORDER BY i.created_at
+LIMIT $1
+`
+
+// Images no ready version uses, in accounts with no version building (a
+// building version may be about to reuse one).
+func (q *Queries) OrphanContextImages(ctx context.Context, db DBTX, lim int32) ([]AgentContextImage, error) {
+	rows, err := db.Query(ctx, orphanContextImages, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextImage{}
+	for rows.Next() {
+		var i AgentContextImage
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.Kind,
+			&i.Key,
+			&i.StorageKey,
+			&i.Bytes,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const packageByID = `-- name: PackageByID :one
 SELECT id, account_id, name, description, live_version, previous_live_version, next_version, created_at, updated_at FROM agent_context_packages WHERE account_id = $1 AND id = $2
 `
@@ -3100,6 +3163,44 @@ func (q *Queries) ReadPaths(ctx context.Context, db DBTX, runID pgtype.UUID) ([]
 	return items, nil
 }
 
+const rebuildContextVersion = `-- name: RebuildContextVersion :one
+UPDATE agent_context_versions SET status = 'building', error_code = '', build_owner = '', build_attempts = 0,
+  build_lease_until = NULL
+WHERE id = $1 AND status IN ('failed', 'retired')
+RETURNING id, context_id, account_id, version, digest, base_image, revisions, status, src_image_key, deps_image_key, pkg_image_key, src_bytes, deps_bytes, pkg_bytes, error_code, build_owner, build_lease_until, build_attempts, created_at, ready_at
+`
+
+// A failed or retired version asked for again builds again from its first
+// attempt: its failure may have passed (a registry outage, a lapsed lease),
+// and a retired version's images may be gone.
+func (q *Queries) RebuildContextVersion(ctx context.Context, db DBTX, id pgtype.UUID) (AgentContextVersion, error) {
+	row := db.QueryRow(ctx, rebuildContextVersion, id)
+	var i AgentContextVersion
+	err := row.Scan(
+		&i.ID,
+		&i.ContextID,
+		&i.AccountID,
+		&i.Version,
+		&i.Digest,
+		&i.BaseImage,
+		&i.Revisions,
+		&i.Status,
+		&i.SrcImageKey,
+		&i.DepsImageKey,
+		&i.PkgImageKey,
+		&i.SrcBytes,
+		&i.DepsBytes,
+		&i.PkgBytes,
+		&i.ErrorCode,
+		&i.BuildOwner,
+		&i.BuildLeaseUntil,
+		&i.BuildAttempts,
+		&i.CreatedAt,
+		&i.ReadyAt,
+	)
+	return i, err
+}
+
 const recordTurn = `-- name: RecordTurn :one
 WITH run AS (
   INSERT INTO agent_context_runs AS r (account_id, run_key, source, turn_count, input_tokens, cached_input_tokens, output_tokens, cost_millicents)
@@ -3227,6 +3328,43 @@ func (q *Queries) ResolveBuild(ctx context.Context, db DBTX, arg ResolveBuildPar
 		arg.ID,
 		arg.Owner,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const retireContextVersions = `-- name: RetireContextVersions :execrows
+
+UPDATE agent_context_versions v SET status = 'retired', ready_at = NULL, error_code = '', build_lease_until = NULL
+WHERE v.id IN (
+  SELECT q.id FROM agent_context_versions q
+  JOIN agent_contexts c ON c.id = q.context_id
+  JOIN accounts a ON a.id = q.account_id
+  WHERE (q.status IN ('ready', 'failed')
+      OR (q.status = 'building' AND c.deleted_at IS NOT NULL AND (q.build_lease_until IS NULL OR q.build_lease_until < now())))
+    AND NOT EXISTS (
+      SELECT 1 FROM agent_run_contexts rc JOIN agent_runs r ON r.id = rc.run_id
+      WHERE rc.version_id = q.id AND r.state NOT IN ('succeeded', 'failed', 'timed_out', 'out_of_memory', 'cancelled'))
+    AND (c.deleted_at IS NOT NULL OR (
+      SELECT count(*) FROM agent_context_versions n
+      WHERE n.context_id = q.context_id AND n.status = 'ready' AND n.version > q.version) >= greatest(coalesce(($1::jsonb ->> a.plan)::int, 1), 1))
+  ORDER BY q.created_at
+  LIMIT $2
+  FOR UPDATE OF q SKIP LOCKED)
+`
+
+type RetireContextVersionsParams struct {
+	Keeps []byte
+	Lim   int32
+}
+
+// ADR-20261027090019 §5 retention.
+// A context keeps its newest AgentContextVersionsRetained ready versions
+// (at least one) plus any an unfinished run pinned. Older ready and failed
+// versions, and every version of a deleted context, are retired.
+func (q *Queries) RetireContextVersions(ctx context.Context, db DBTX, arg RetireContextVersionsParams) (int64, error) {
+	result, err := db.Exec(ctx, retireContextVersions, arg.Keeps, arg.Lim)
 	if err != nil {
 		return 0, err
 	}

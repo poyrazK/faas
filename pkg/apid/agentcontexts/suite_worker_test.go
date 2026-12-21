@@ -25,14 +25,16 @@ var errRetry = errors.New("retry")
 // fakeSessions plays the sandbox: the run command exits 0, and the check
 // exits checkExit[version].
 type fakeSessions struct {
-	mu        sync.Mutex
-	startErr  error
-	checkExit map[string]int
-	started   []string
-	closed    map[string]bool
-	files     map[string]map[string]string
-	commands  map[string]fakeCommand
-	polls     int
+	mu       sync.Mutex
+	startErr error
+	// execRetries is how many dispatches answer a Retry error first.
+	execRetries int
+	checkExit   map[string]int
+	started     []string
+	closed      map[string]bool
+	files       map[string]map[string]string
+	commands    map[string]fakeCommand
+	polls       int
 }
 
 type fakeCommand struct {
@@ -99,6 +101,10 @@ func (f *fakeSessions) sessions(t *testing.T) agentcontexts.SuiteSessions {
 			defer f.mu.Unlock()
 			if timeout != 30 {
 				return "", fmt.Errorf("timeout %d", timeout)
+			}
+			if f.execRetries > 0 {
+				f.execRetries--
+				return "", fmt.Errorf("%w: session busy", errRetry)
 			}
 			h := fmt.Sprintf("h%d", len(f.commands)+1)
 			f.commands[h] = fakeCommand{argv: argv, env: env}
@@ -171,6 +177,8 @@ func TestSuiteWorker(t *testing.T) {
 	}
 	f := newFakeSessions()
 	f.checkExit["support@2"] = 1 // the candidate fails its check
+	// A busy session before a dispatch only delays the trial.
+	f.execRetries = 3
 	w := &agentcontexts.SuiteWorker{Store: st, Sessions: f.sessions(t), Owner: "w1", StepDelay: -1}
 	drain(t, w)
 	got, err := st.Suite(ctx, acctID, "support", suite.ID)

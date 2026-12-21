@@ -99,7 +99,8 @@ func (s *Store) write(ctx context.Context, accountID string, fn func(tx pgx.Tx, 
 
 // Push stores a checked bundle as the next version of its package, creating
 // the package on its first push (ADR-20261218233807 §1). A bundle identical
-// to the latest version returns that version with Created false. The first
+// to the latest version returns that version with Created false, and makes
+// it live when live is set. The first
 // version, and any version pushed with live, becomes live. Pushing past
 // AgentContextVersionsMax deletes the oldest versions that are neither live
 // nor previous live, and any file bytes no other version uses.
@@ -125,6 +126,17 @@ func (s *Store) Push(ctx context.Context, accountID string, plan api.Plan, b age
 		default:
 			latest, err := s.q.LatestVersion(ctx, tx, pkg.ID)
 			if err == nil && latest.Digest == b.Digest {
+				if live && (!pkg.LiveVersion.Valid || pkg.LiveVersion.Int32 != latest.Version) {
+					// The same bundle pushed again with live promotes it.
+					liveVersion := pgtype.Int4{Int32: latest.Version, Valid: true}
+					if err := s.endCanaryIfMoved(ctx, tx, pkg, liveVersion); err != nil {
+						return err
+					}
+					if pkg, err = s.q.UpdatePackage(ctx, tx, sqlc.UpdatePackageParams{ID: pkg.ID, Description: pkg.Description,
+						NextVersion: pkg.NextVersion, LiveVersion: liveVersion, PreviousLiveVersion: pkg.LiveVersion}); err != nil {
+						return err
+					}
+				}
 				v, err := s.version(ctx, tx, pkg, latest, true)
 				out = api.AgentContextPushResult{Version: v}
 				return err

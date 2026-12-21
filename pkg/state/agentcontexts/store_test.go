@@ -36,7 +36,7 @@ func open(t *testing.T) (*agentcontexts.Store, *pgxpool.Pool) {
 		CREATE TABLE outbound_integrations (id uuid PRIMARY KEY, account_id uuid, name text NOT NULL, ai_provider text);
 		CREATE TABLE outbound_app_bindings (account_id uuid NOT NULL, app_id uuid NOT NULL, integration_id uuid NOT NULL,
 			PRIMARY KEY (app_id, integration_id));
-		CREATE TABLE agent_runs (id uuid PRIMARY KEY);
+		CREATE TABLE agent_runs (id uuid PRIMARY KEY, state text NOT NULL DEFAULT 'queued');
 		CREATE TABLE github_installations (account_id uuid NOT NULL, installation_id bigint NOT NULL, sealed_at timestamptz NOT NULL DEFAULT now());`); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +67,29 @@ func bundle(t *testing.T, name string, files map[string]string) agentcontext.Bun
 		t.Fatal(err)
 	}
 	return b
+}
+
+// adr: 20261218233807 §1 — pushing the latest bundle again with live makes
+// that version live instead of answering unchanged.
+func TestPushIdenticalWithLivePromotes(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	v1 := map[string]string{"instructions/rules.md": "one\n"}
+	v2 := map[string]string{"instructions/rules.md": "two\n"}
+	if _, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "promote", v1), "", false); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "promote", v2), "", false); err != nil || r.Version.Live {
+		t.Fatalf("second push = %+v, %v", r, err)
+	}
+	r, err := s.Push(ctx, acct, api.PlanPro, bundle(t, "promote", v2), "", true)
+	if err != nil || r.Created || r.Version.Version != 2 || !r.Version.Live {
+		t.Fatalf("identical push with live = %+v, %v", r, err)
+	}
+	pkg, err := s.Get(ctx, acct, "promote")
+	if err != nil || *pkg.LiveVersion != 2 || pkg.PreviousLiveVersion == nil || *pkg.PreviousLiveVersion != 1 || pkg.LatestVersion != 2 {
+		t.Fatalf("package = %+v, %v", pkg, err)
+	}
 }
 
 func TestPushVersionsLiveRollbackDelete(t *testing.T) {

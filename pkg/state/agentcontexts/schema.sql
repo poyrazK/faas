@@ -356,6 +356,12 @@ CREATE INDEX agent_context_builds_sweep_idx ON agent_context_builds (finished_at
 -- ADR-20261027090019 §3 rollout step 4: the context a run names. apid
 -- inserts the row with the run; agentd pins the version the run's VM gets
 -- when it starts the run, and a run queued again keeps its pin.
+CREATE TABLE agent_runs (
+    id         uuid PRIMARY KEY,
+    account_id uuid NOT NULL,
+    state      text NOT NULL
+);
+
 CREATE TABLE agent_run_contexts (
     run_id            uuid PRIMARY KEY,
     account_id        uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,

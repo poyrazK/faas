@@ -132,3 +132,57 @@ func (s *Store) RecordContextImage(ctx context.Context, accountID, kind, key str
 	return s.q.InsertContextImage(ctx, s.pool, sqlc.InsertContextImageParams{AccountID: acct, Kind: kind, Key: key,
 		StorageKey: img.StorageKey, Bytes: img.Bytes})
 }
+
+// RetireVersions retires up to limit context versions retention no longer
+// keeps (ADR-20261027090019 §5): beyond a context's newest
+// AgentContextVersionsRetained ready versions and not pinned by an
+// unfinished run, or of a deleted context.
+func (s *Store) RetireVersions(ctx context.Context, limit int) (int64, error) {
+	keeps := map[api.Plan]int{}
+	for _, p := range api.Plans {
+		l, _ := api.LimitsFor(p)
+		keeps[p] = l.AgentContextVersionsRetained
+	}
+	body, err := json.Marshal(keeps)
+	if err != nil {
+		return 0, err
+	}
+	n, err := s.q.RetireContextVersions(ctx, s.pool, sqlc.RetireContextVersionsParams{Keeps: body, Lim: int32(limit)})
+	if err != nil {
+		return 0, fmt.Errorf("retire context versions: %w", err)
+	}
+	return n, nil
+}
+
+// SweepImages deletes up to limit published images no ready version uses,
+// in accounts with no version building. Each row is deleted and its object
+// removed by deleteObject in one transaction: ContextImage waits for it, so
+// a builder never reuses a key being deleted, and an object that cannot be
+// removed keeps its row for the next sweep.
+func (s *Store) SweepImages(ctx context.Context, limit int, deleteObject func(ctx context.Context, storageKey string) error) (int, error) {
+	rows, err := s.q.OrphanContextImages(ctx, s.pool, int32(limit))
+	if err != nil {
+		return 0, fmt.Errorf("list orphan context images: %w", err)
+	}
+	deleted := 0
+	for _, row := range rows {
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			key, err := s.q.DeleteOrphanContextImage(ctx, tx, sqlc.DeleteOrphanContextImageParams{AccountID: row.AccountID, Kind: row.Kind, Key: row.Key})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil // a version took it up since the listing
+			}
+			if err != nil {
+				return err
+			}
+			if err := deleteObject(ctx, key); err != nil {
+				return err
+			}
+			deleted++
+			return nil
+		})
+		if err != nil {
+			return deleted, fmt.Errorf("delete context image %s: %w", row.StorageKey, err)
+		}
+	}
+	return deleted, nil
+}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,11 +51,54 @@ type ContextImageStore interface {
 	PackageFiles(ctx context.Context, accountID, name string, version int) (agentcontext.Resolution, map[string][]byte, error)
 }
 
+// ContextImageSweeper is the retention sweep (ADR-20261027090019 §5); a
+// store without it keeps every version and image.
+type ContextImageSweeper interface {
+	RetireVersions(ctx context.Context, limit int) (int64, error)
+	SweepImages(ctx context.Context, limit int, deleteObject func(ctx context.Context, storageKey string) error) (int, error)
+}
+
 type contextImageDeps struct {
 	store   ContextImageStore
 	storage storage.StorageBackend
 	mkfs    rootfs.Runner
 	owner   string
+	// lastSweep is when this builder last ran the retention sweep (unix
+	// nanoseconds).
+	lastSweep atomic.Int64
+}
+
+// Retention sweep pacing: one pass of at most contextSweepBatch versions
+// and images every contextSweepInterval, when no image build is waiting.
+const (
+	contextSweepInterval = 10 * time.Minute
+	contextSweepBatch    = 200
+)
+
+// sweepContextImages retires versions retention no longer keeps and
+// deletes images no ready version uses.
+func (b *Builderd) sweepContextImages(ctx context.Context, d *contextImageDeps, now time.Time) {
+	sweeper, ok := d.store.(ContextImageSweeper)
+	last := d.lastSweep.Load()
+	if !ok || now.UnixNano()-last < int64(contextSweepInterval) || !d.lastSweep.CompareAndSwap(last, now.UnixNano()) {
+		return
+	}
+	if n, err := sweeper.RetireVersions(ctx, contextSweepBatch); err != nil {
+		b.log.Warn("builderd: retire agent context versions", "err", err)
+	} else if n > 0 {
+		b.log.Info("builderd: retired agent context versions", "count", n)
+	}
+	n, err := sweeper.SweepImages(ctx, contextSweepBatch, func(ctx context.Context, key string) error {
+		if err := d.storage.Delete(ctx, key); err != nil && !errors.Is(err, storage.ErrNotFound) {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		b.log.Warn("builderd: sweep agent context images", "deleted", n, "err", err)
+	} else if n > 0 {
+		b.log.Info("builderd: deleted unused agent context images", "count", n)
+	}
 }
 
 // WithAgentContextImages turns on context image builds. owner names this
@@ -105,6 +149,7 @@ func (b *Builderd) processNextContextImage(ctx context.Context) (BuildResult, er
 		return BuildResult{}, err
 	}
 	if !ok {
+		b.sweepContextImages(ctx, d, time.Now())
 		return BuildResult{}, state.ErrNotFound
 	}
 	buildCtx, cancel := context.WithTimeout(ctx, 2*time.Duration(api.AgentContextBuildTimeoutSec)*time.Second)

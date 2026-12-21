@@ -258,6 +258,11 @@ func (w *SuiteWorker) command(ctx context.Context, t *store.SuiteTrialWork, argv
 		}
 		handle, err := w.Sessions.Exec(ctx, t.AccountID, t.SandboxID, argv, suiteEnv(t), t.TimeoutSeconds)
 		if err != nil {
+			if errors.Is(err, w.Sessions.Retry) {
+				// A Retry error comes before the command is sent, so the
+				// dispatch is tried again on the next visit.
+				t.Handle = ""
+			}
 			return err
 		}
 		t.Handle = handle

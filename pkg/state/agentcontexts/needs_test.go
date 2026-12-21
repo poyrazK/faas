@@ -189,6 +189,14 @@ func TestProposalsManual(t *testing.T) {
 	if pkg, _ := s.Get(ctx, acct, "frontend"); *pkg.LiveVersion != 2 {
 		t.Fatalf("live = %v", *pkg.LiveVersion)
 	}
+	// adr: 20261218233807 §8 — p2 was drafted from v1; promoting it now
+	// would drop p's correction, so it is refused and live stays at v2.
+	if _, err := s.PromoteProposal(ctx, acct, "frontend", p2.ID); !errors.Is(err, agentcontexts.ErrProposalStale) {
+		t.Fatalf("promoting a stale proposal = %v", err)
+	}
+	if pkg, _ := s.Get(ctx, acct, "frontend"); *pkg.LiveVersion != 2 {
+		t.Fatalf("live after a stale promote = %v", *pkg.LiveVersion)
+	}
 	if _, err := s.DiscardProposal(ctx, acct, "frontend", p.ID); !errors.Is(err, agentcontexts.ErrProposalState) {
 		t.Fatalf("discarding a promoted proposal = %v", err)
 	}
