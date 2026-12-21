@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"unicode/utf8"
 	"sync"
 )
 
@@ -88,8 +89,11 @@ func ValidHash(h string) bool {
 // ValidPath reports whether p is a clean, slash-separated, relative path
 // that stays inside the sync root. Line breaks are refused: a fetch names
 // its paths one per line, so a name holding one could never be fetched.
+// So is a name that is not UTF-8, or holds U+FFFD: a manifest is JSON,
+// which writes every invalid byte as U+FFFD, so the two sides would name
+// different paths.
 func ValidPath(p string) bool {
-	return p != "" && p != "." && fs.ValidPath(p) && !strings.ContainsAny(p, "\\\x00\n\r")
+	return p != "" && p != "." && fs.ValidPath(p) && !strings.ContainsAny(p, "\\\x00\n\r") && !strings.ContainsRune(p, utf8.RuneError)
 }
 
 // SyncableRemoteEntry reports whether an entry the other side's manifest
@@ -108,8 +112,11 @@ func SyncableRemoteEntry(e Entry, m *Matcher) bool {
 }
 
 // syncableName reports whether a scan may list a directory entry's name:
-// one ValidPath would refuse (a line break) is skipped on both sides.
-func syncableName(name string) bool { return !strings.ContainsAny(name, "\n\r") }
+// one ValidPath would refuse (a line break, a name that is not UTF-8) is
+// skipped on both sides. ContainsRune finds an invalid byte as U+FFFD.
+func syncableName(name string) bool {
+	return !strings.ContainsAny(name, "\n\r") && !strings.ContainsRune(name, utf8.RuneError)
+}
 
 // HashLink is a link entry's hash.
 func HashLink(target string) string {

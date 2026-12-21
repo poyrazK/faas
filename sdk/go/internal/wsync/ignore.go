@@ -169,7 +169,10 @@ func (m *Matcher) IgnoredEntry(rel string, isDir bool) bool {
 
 func (m *Matcher) ignoredOne(parts []string, isDir bool) bool {
 	name := parts[len(parts)-1]
-	if name == ".git" || (len(parts) == 1 && (strings.HasPrefix(name, StagingPrefix) || (m.reserved != "" && name == m.reserved))) {
+	// .git in any letter case: a case-insensitive filesystem opens .GIT as
+	// .git, so a pull that kept it would write into the repository.
+	if strings.EqualFold(name, ".git") || isStagingName(name) ||
+		(len(parts) == 1 && (strings.HasPrefix(name, StagingPrefix) || (m.reserved != "" && name == m.reserved))) {
 		return true
 	}
 	ignored := false
@@ -182,6 +185,18 @@ func (m *Matcher) ignoredOne(parts []string, isDir bool) bool {
 		}
 	}
 	return ignored
+}
+
+// isStagingName reports whether name is one a sync makes for its own use
+// in the directory it syncs: an Apply's staging directory or a git bundle
+// on its way in. A sync of a directory above meets them at any depth.
+func isStagingName(name string) bool {
+	rest, ok := strings.CutPrefix(name, StagingPrefix)
+	if !ok {
+		return false
+	}
+	rest = strings.TrimPrefix(rest, "bundle-")
+	return isUUID(rest)
 }
 
 func (p pattern) matches(parts []string) bool {

@@ -139,6 +139,9 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 			links[path.Join(dir, op.Path)] = true
 		}
 	}
+	if err := refusePutsBeneathPuts(ops); err != nil {
+		return ApplyResult{}, err
+	}
 	if opts.ConfineLinks {
 		for _, op := range ops {
 			if op.Kind == OpPut && op.Type == TypeSymlink && linkClimbsThroughLink(root, dir, op.Path, op.Target, links, deleted) {
@@ -206,6 +209,30 @@ func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts App
 	}
 	res.Applied = true
 	return res, nil
+}
+
+// refusePutsBeneathPuts refuses a stream that writes a path and another
+// path beneath it. The checks that follow look at the tree as it is, where
+// the first path is not there yet: were it a link, the second would be
+// written through it, to wherever it points (.git, a reserved directory).
+func refusePutsBeneathPuts(ops []stagedOp) error {
+	puts := map[string]bool{}
+	for _, op := range ops {
+		if op.Kind == OpPut {
+			puts[op.Path] = true
+		}
+	}
+	for _, op := range ops {
+		if op.Kind != OpPut {
+			continue
+		}
+		for parent := path.Dir(op.Path); parent != "." && parent != "/"; parent = path.Dir(parent) {
+			if puts[parent] {
+				return applyErr(ApplyCodeInvalid, "%s is beneath %s, which the same sync writes as a file or link", op.Path, parent)
+			}
+		}
+	}
+	return nil
 }
 
 // removeEmptyTree removes a directory the deletes emptied of files,
@@ -409,7 +436,13 @@ func stageFile(root *os.Root, op stagedOp, contents io.Reader) error {
 	h := sha256.New()
 	_, copyErr := io.CopyN(io.MultiWriter(f, h), contents, op.Size)
 	if copyErr == nil {
-		copyErr = f.Chmod(op.Mode)
+		// Only the executable bit is synced: the rest of the sender's mode
+		// (a file nobody can read, one anybody can write) stays there.
+		mode := fs.FileMode(0o644)
+		if op.Mode&0o111 != 0 {
+			mode = 0o755
+		}
+		copyErr = f.Chmod(mode)
 	}
 	if err := errors.Join(copyErr, f.Close()); err != nil {
 		return applyErr(ApplyCodeFilesystem, "stage %s: %v", op.Path, err)
