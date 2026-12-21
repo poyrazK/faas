@@ -427,6 +427,27 @@ The sandbox MCP toolset exposes `gregale_put_sandbox_job_definition`,
 `gregale_check_sandbox_job_definition` and `gregale_run_sandbox_job_definition`.
 Saving and running require writes to be enabled.
 
+### Deleting a saved definition
+
+Amendment 2026-12-21. The name and revision caps had no way out: a name, once
+saved, could never be reused for something else or freed. `DELETE
+/v1/sandbox-job-definitions/ci` (same scopes as saving) removes every
+revision, staged draft and publication record and frees the name; it answers
+204. It refuses:
+
+- a protected definition (409 `sandbox_job_definition_protected`): remove
+  the protection first, which needs an admin;
+- a definition in use (409 `sandbox_job_definition_in_use`): an unfinished
+  job runs it, or a stored workflow of the account names it in its draft or
+  published definition. Finish the job and remove the workflow step first.
+
+Finished jobs and workflow journals keep their own copy of the plan they
+ran, so history reads stay intact. A rerun of such a job uses that copy. A
+pipeline run prepared earlier pins revisions in its plan; resuming it after
+the definition is deleted fails its stage, as for an expired snapshot.
+The audit log records `sandbox.job_definition.deleted`. Saving the name
+again starts at revision 1.
+
 ### Protecting a saved definition
 
 Protection is optional and applies to one account and definition name.

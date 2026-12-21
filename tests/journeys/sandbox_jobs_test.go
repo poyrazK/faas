@@ -17,9 +17,11 @@ import (
 // cache and a structured output file, then the same job again to restore the
 // cache, then three jobs in one FIFO concurrency group where the second
 // waits for the first and the third is cancelled while it waits, then a job
-// that reads a provisioned sandbox job secret. It skips where sandbox jobs,
-// their steps, their queue or their secrets are not offered
-// (FAAS_SANDBOX_JOB_STEPS, FAAS_SANDBOX_JOB_QUEUE, FAAS_SANDBOX_JOB_SECRETS).
+// that reads a provisioned sandbox job secret, then a two-stage pipeline (a
+// stored workflow of sandbox stages). It skips where sandbox jobs, their
+// steps, their queue, their secrets or pipelines are not offered
+// (FAAS_SANDBOX_JOB_STEPS, FAAS_SANDBOX_JOB_QUEUE, FAAS_SANDBOX_JOB_SECRETS,
+// FAAS_SANDBOX_JOB_PIPELINES).
 func TestSandboxJobs(t *testing.T) {
 	tg := needs(t, tierFull, true)
 	t.Parallel()
@@ -31,6 +33,7 @@ func TestSandboxJobs(t *testing.T) {
 	s.check("cache_hit", j.cacheHit)
 	s.check("fifo_queue_and_cancel_waiting", j.fifoQueue)
 	s.check("secret_reference", j.secretReference)
+	s.check("pipeline", j.pipeline)
 }
 
 type sandboxJobsJourney struct {
