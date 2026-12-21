@@ -377,9 +377,15 @@ func runScriptedOpenAIDesktopRun(t *testing.T, ctx context.Context, d *desktopTo
 		step := desktoprun.Step{Content: st.Content}
 		var shot bool
 		for _, r := range st.Results {
-			step.Results = append(step.Results, desktoprun.Result{ToolUseID: r.ToolUseID, Toolset: r.Toolset, IsError: r.IsError, Text: r.Text, Image: r.Image})
+			// Steps keep screenshots by reference; the worker's claim reads
+			// them in. A stand-in image marks one that exists.
+			image := ""
+			if r.ShotSeq != 0 {
+				image = "SHOT"
+			}
+			step.Results = append(step.Results, desktoprun.Result{ToolUseID: r.ToolUseID, Toolset: r.Toolset, IsError: r.IsError, Text: r.Text, Image: image})
 			if strings.HasSuffix(r.ToolUseID, "#shot") {
-				shot = r.Image != "" && !r.IsError
+				shot = r.ShotSeq != 0 && !r.IsError
 			}
 			if i < 2 && r.IsError {
 				t.Errorf("step %d %s %s failed: %s", i, r.ToolUseID, r.Member, r.Text)
@@ -399,6 +405,7 @@ func runScriptedOpenAIDesktopRun(t *testing.T, ctx context.Context, d *desktopTo
 		t.Fatal(err)
 	}
 	if n := strings.Count(string(body), `"type":"computer_call_output"`); n != 3 || !strings.Contains(string(body), "An action failed") ||
+		strings.Count(string(body), "base64,SHOT") != 3 ||
 		!strings.Contains(string(body), `"encrypted_content":"e0"`) {
 		t.Errorf("the Responses request has %d computer_call_output items: %.2000s", n, body)
 	}

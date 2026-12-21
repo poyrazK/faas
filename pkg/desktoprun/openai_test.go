@@ -84,6 +84,16 @@ func TestOpenAIToolUses(t *testing.T) {
 	}
 }
 
+func TestOpenAIScreenshotLastAnswersTheCall(t *testing.T) {
+	uses, err := ToolUses(json.RawMessage(`[{"type":"computer_call","call_id":"c0","actions":[{"type":"type","text":"x"},{"type":"screenshot"}]}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uses) != 2 || uses[1].ID != "c0#shot" || uses[1].Name != "screenshot" || !uses[1].Always || uses[0].Always {
+		t.Fatalf("uses = %+v", uses)
+	}
+}
+
 func TestOpenAISafetyCheck(t *testing.T) {
 	content := json.RawMessage(`[{"type":"computer_call","call_id":"c1","actions":[{"type":"click","button":"left","x":1,"y":1}],
 		"pending_safety_checks":[{"id":"sc_1","code":"malicious_instructions","message":"check"}]}]`)

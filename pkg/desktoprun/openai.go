@@ -253,8 +253,14 @@ func openAIToolUses(content json.RawMessage) ([]ToolUse, error) {
 			if len(actions) == 0 && len(it.Action) > 0 {
 				actions = []json.RawMessage{it.Action}
 			}
+			start := len(uses)
 			for i, a := range actions {
 				uses = append(uses, openAIMembers(fmt.Sprintf("%s#%d", it.CallID, i), a)...)
+			}
+			if n := len(uses); n > start && uses[n-1].Name == "screenshot" {
+				// The call's own last screenshot answers it.
+				uses[n-1].ID, uses[n-1].Always = it.CallID+openAIShotSuffix, true
+				continue
 			}
 			uses = append(uses, ToolUse{ID: it.CallID + openAIShotSuffix, Name: "screenshot", Toolset: ToolsetName, Input: json.RawMessage("{}"), Always: true})
 		}
