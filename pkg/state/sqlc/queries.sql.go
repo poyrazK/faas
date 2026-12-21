@@ -109420,7 +109420,9 @@ func (q *Queries) ReleaseManagedPostgresComputeHold(ctx context.Context, db DBTX
 }
 
 const releaseManagedPostgresCutover = `-- name: ReleaseManagedPostgresCutover :execrows
-UPDATE managed_postgres_cutovers SET lease_token=NULL,lease_until=NULL,last_error_code=$1::text,
+UPDATE managed_postgres_cutovers SET lease_token=NULL,lease_until=NULL,
+attempt_count=CASE WHEN $1::text='credential_refused' AND last_error_code IS DISTINCT FROM 'credential_refused' THEN 1 ELSE attempt_count END,
+last_error_code=$1::text,
 retry_at=$2::timestamptz,updated_at=$3::timestamptz
 WHERE id=$4::text::uuid AND account_id=$5::text::uuid
 AND lease_token=$6::text AND lease_until>$3
@@ -109435,6 +109437,9 @@ type ReleaseManagedPostgresCutoverParams struct {
 	Token     string
 }
 
+// The first credential_refused after any other outcome restarts attempt_count
+// at 1, so while that code stands the count is of refusals in a row: a
+// database switch gives up after api.DatabaseSwitchCredentialRefusals of them.
 func (q *Queries) ReleaseManagedPostgresCutover(ctx context.Context, db DBTX, arg ReleaseManagedPostgresCutoverParams) (int64, error) {
 	result, err := db.Exec(ctx, releaseManagedPostgresCutover,
 		arg.Code,

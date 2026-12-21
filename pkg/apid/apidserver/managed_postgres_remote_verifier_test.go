@@ -106,6 +106,9 @@ func TestCutoverVerifierClassifiesSecretdRefusals(t *testing.T) {
 		contains, hidden string
 	}{
 		{"sql refusal", status.Error(codes.FailedPrecondition, "staged credential SQL verification failed"), true, "staged credential SQL verification failed", ""},
+		{"apid certificate not recognised", status.Error(codes.PermissionDenied, "PostgreSQL verification requires the control-plane verifier"), false, "PermissionDenied", ""},
+		{"lease moved on", status.Error(codes.Aborted, "staged credential lease or target is no longer current"), false, "Aborted", ""},
+		{"copy unreachable", status.Error(codes.Unavailable, "staged credential SQL verification could not reach the database"), false, "Unavailable", ""},
 		{"not configured", status.Error(codes.Unavailable, "PostgreSQL verifier is not configured"), false, "Unavailable", ""},
 		{"transport", errors.New("dial tcp: do not expose transport detail"), false, "", "transport detail"},
 	} {

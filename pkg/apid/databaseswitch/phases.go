@@ -134,7 +134,11 @@ func (w *Worker) verify(ctx context.Context, sw state.DatabaseSwitch) state.Data
 		return w.beginAbort(sw, codeCutoverCancelled, "The cutover was cancelled.")
 	}
 	sw.LastErrorCode = c.LastErrorCode
-	if c.LastErrorCode == managedpostgres.CutoverCodeCredentialRefused && c.AttemptCount >= api.DatabaseSwitchCredentialRefusals {
+	// A claim raises attempt_count before its probe runs and leaves the last
+	// code in place, so a held lease means the attempt being counted has not
+	// answered yet. ReleaseCutover restarts the count at the first refusal, so
+	// it counts refusals in a row, not earlier unavailable attempts.
+	if c.LastErrorCode == managedpostgres.CutoverCodeCredentialRefused && c.AttemptCount >= api.DatabaseSwitchCredentialRefusals && !c.LeaseUntil.After(w.now()) {
 		return w.beginAbort(sw, codeVerificationFailed, refusedCredentialDetail(c))
 	}
 	if w.now().Sub(sw.PhaseStartedAt) > phaseUnfencedTimeoutLimit {

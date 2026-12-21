@@ -17547,7 +17547,12 @@ UPDATE managed_postgres_databases SET cutover_id=NULL WHERE cutover_id=sqlc.arg(
 UPDATE managed_postgres_bindings SET cutover_id=NULL WHERE cutover_id=sqlc.arg(id)::text::uuid;
 
 -- name: ReleaseManagedPostgresCutover :execrows
-UPDATE managed_postgres_cutovers SET lease_token=NULL,lease_until=NULL,last_error_code=sqlc.arg(code)::text,
+-- The first credential_refused after any other outcome restarts attempt_count
+-- at 1, so while that code stands the count is of refusals in a row: a
+-- database switch gives up after api.DatabaseSwitchCredentialRefusals of them.
+UPDATE managed_postgres_cutovers SET lease_token=NULL,lease_until=NULL,
+attempt_count=CASE WHEN sqlc.arg(code)::text='credential_refused' AND last_error_code IS DISTINCT FROM 'credential_refused' THEN 1 ELSE attempt_count END,
+last_error_code=sqlc.arg(code)::text,
 retry_at=sqlc.arg(retry_at)::timestamptz,updated_at=sqlc.arg(now)::timestamptz
 WHERE id=sqlc.arg(id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
 AND lease_token=sqlc.arg(token)::text AND lease_until>sqlc.arg(now);

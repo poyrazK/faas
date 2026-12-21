@@ -691,7 +691,14 @@ func TestDatabaseSwitchFailsFastOnRefusedCredentials(t *testing.T) {
 	if sw.Phase != state.DatabaseSwitchVerifying || sw.LastErrorCode != managedpostgres.CutoverCodeCredentialRefused {
 		t.Fatalf("one refusal ended the switch: %+v", sw)
 	}
+	// The claim of the third attempt raises the count before its probe
+	// answers: while that lease is held the switch waits for the answer.
 	h.cutovers.cutover.AttemptCount = api.DatabaseSwitchCredentialRefusals
+	h.cutovers.cutover.LeaseUntil = h.now().Add(time.Minute)
+	if sw = h.tick(); sw.Phase != state.DatabaseSwitchVerifying {
+		t.Fatalf("the switch ended while the third verification was still running: %+v", sw)
+	}
+	h.cutovers.cutover.LeaseUntil = time.Time{}
 	sw = h.runUntil(state.DatabaseSwitchFailed, 4)
 	if sw.FailureCode != "verification_failed" || !strings.Contains(sw.FailureDetail, "MIGRATION_DATABASE_URL") ||
 		!strings.Contains(sw.FailureDetail, "migration access") || !slices.Contains(h.cutovers.calls, "cancel") {

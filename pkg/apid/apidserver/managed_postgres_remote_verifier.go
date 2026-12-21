@@ -60,7 +60,11 @@ func postgresRemoteVerifier(client secretdpb.SecretdClient) func(context.Context
 // remoteVerificationError keeps secretd's refusal reason: its messages for
 // these codes are fixed strings it wrote, never credential material. Before
 // 2026-12-20 every failure read "managed postgres unavailable", which hid an
-// hour of SQL-probe refusals. Transport errors stay opaque.
+// hour of SQL-probe refusals. Transport errors stay opaque. Only
+// FailedPrecondition and InvalidArgument are refusals of the credential:
+// secretd answers PermissionDenied for apid's own client certificate,
+// Aborted for a lease that moved on and Unavailable or DeadlineExceeded for a
+// copy it could not reach, and a later attempt can pass all of those.
 func remoteVerificationError(err error) error {
 	if err == nil {
 		return nil
@@ -70,7 +74,7 @@ func remoteVerificationError(err error) error {
 		return fmt.Errorf("staged credential verification service: %w", managedpostgres.ErrUnavailable)
 	}
 	switch st.Code() {
-	case codes.FailedPrecondition, codes.InvalidArgument, codes.PermissionDenied:
+	case codes.FailedPrecondition, codes.InvalidArgument:
 		return fmt.Errorf("staged credential verification service refused (%s: %s): %w", st.Code(), st.Message(), managedpostgres.ErrCredentialRefused)
 	default:
 		return fmt.Errorf("staged credential verification service (%s): %w", st.Code(), managedpostgres.ErrUnavailable)
