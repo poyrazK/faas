@@ -89,6 +89,7 @@
         "/v1/desktop-profiles",
         "/v1/orgs/{}/browser-profiles",
         "/v1/sandbox-browser-challenge-channels",
+        "/v1/sandbox-egress-addresses",
         "/v1/sandbox-egress-policy",
         "/v1/sandbox-egress-proxies",
         "/v1/sandbox-job-secrets",
@@ -4926,7 +4927,8 @@
         "/v1/previews/request",
         "/v1/previews/request-evidence",
         "/v1/previews/request-comparison",
-        "/v1/previews/request-comparison/staged"
+        "/v1/previews/request-comparison/staged",
+        "/v1/unfinished"
       ],
       "cli": [
         "preview",

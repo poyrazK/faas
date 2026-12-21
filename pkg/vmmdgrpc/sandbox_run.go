@@ -381,6 +381,10 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 		opErr = problem
 		return grpcerr.ToStatus(problem)
 	}
+	if problem := s.sandboxDedicatedEgress(stream.Context(), first.GetStart(), &wake); problem != nil {
+		opErr = problem
+		return grpcerr.ToStatus(problem)
+	}
 	task, problem := sandboxTaskFromProto(first.GetStart(), wake)
 	if problem != nil {
 		opErr = problem

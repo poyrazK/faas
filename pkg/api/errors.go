@@ -967,6 +967,13 @@ const (
 	// person in a signed-in browser may take, such as transferring an
 	// organization's ownership (ADR 20261114170352).
 	CodeBrowserSessionRequired = "browser_session_required"
+	// CodeOrgKeyPersonRequired refuses an API key bound to a company
+	// organization on an owner action that decides who can get in or who
+	// pays: turning off two-factor enforcement, changing the plan, moving
+	// the billing email, opening the billing portal, or raising the overage
+	// cap or egress overage. A person takes it, from the dashboard or with the
+	// key `gregale login` saves (org review 2026-12-19).
+	CodeOrgKeyPersonRequired = "org_key_person_required"
 	// CodeMFAInvalidCode is returned when /confirm, /verify, or
 	// /recover validate a presented TOTP code / recovery code and
 	// the comparison fails. The audit Emit fires regardless.
@@ -6338,6 +6345,18 @@ func ErrAPIKeyLimitExceeded(l Limits, observed int) *Problem {
 	return NewProblem(http.StatusConflict, CodeAPIKeyLimitExceeded,
 		"API key limit reached",
 		fmt.Sprintf("%s plan allows %d API key(s) per account; you have %d active or in grace. Revoke a key before minting a new one.",
+			l.Plan, l.KeysMax, observed)).
+		WithLimit(int64(l.KeysMax), int64(observed)).
+		WithDocs(docsBase + "/auth#api-keys")
+}
+
+// ErrOrgAPIKeyLimitExceeded is ErrAPIKeyLimitExceeded for an organization
+// that owns its resources: its own plan caps its organization keys, whoever
+// mints them.
+func ErrOrgAPIKeyLimitExceeded(l Limits, observed int) *Problem {
+	return NewProblem(http.StatusConflict, CodeAPIKeyLimitExceeded,
+		"API key limit reached",
+		fmt.Sprintf("the organization's %s plan allows %d organization API key(s); it has %d. Revoke one before minting a new one.",
 			l.Plan, l.KeysMax, observed)).
 		WithLimit(int64(l.KeysMax), int64(observed)).
 		WithDocs(docsBase + "/auth#api-keys")

@@ -87,6 +87,7 @@ repair in the failure. Nothing is provisioned implicitly.
 | `/srv/fc/base/vmlinux-6.1.134` (or `FAAS_TEST_KERNEL`) | Guest kernel for every cold boot. |
 | `/srv/fc/base/builder-base.ext4` (or `FAAS_BUILDER_BASE_PATH`) | drive0 for the builder microVM. `faas-imaged` stages it on startup via `EnsureBaseExt4`. |
 | `br-tenants` up, `net.ipv4.ip_forward=1` | Per-instance veth host side enslaves to the tenant bridge. |
+| 20 GiB free where the tests' temp dirs live | The harness's temp dir is `t.TempDir()`, which is under `GOTMPDIR` when it is set (`TMPDIR` only otherwise; with `GREGALE_CI_NATIVE_ACCEPTANCE=1` it is the retained evidence directory instead), and the harness puts builderd's build drive, cache, export and spool there. builderd refuses a build below `BuildDriveMinFreeBytes` (20 GiB) with "insufficient host free space for build drive". Setting only `TMPDIR` does not move it. |
 | A reachable Postgres cluster | See below. |
 
 ### Qualify native PostgreSQL portable backups

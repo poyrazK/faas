@@ -612,6 +612,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandbox-egress-proxies":                         true,
 	"POST /v1/sandbox-egress-proxies":                        true,
 	"DELETE /v1/sandbox-egress-proxies/{name}":               true,
+	"GET /v1/sandbox-egress-addresses":                       true, // ADR-20261220090000, dark behind FAAS_SANDBOX_STATIC_EGRESS
 	"GET /v1/sandbox-browser-challenge-channels":             true,
 	"PUT /v1/sandbox-browser-challenge-channels":             true,
 	"GET /v1/orgs/{organization}/browser-profiles":           true,
@@ -2220,6 +2221,7 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "github_ci_gate.go"),
 		filepath.Join(root, "pkg", "api", "github_push_release.go"),
 		filepath.Join(root, "pkg", "api", "first_git_preview.go"),
+		filepath.Join(root, "pkg", "api", "unfinished.go"),
 		filepath.Join(root, "pkg", "api", "first_git_actions.go"),
 		filepath.Join(root, "pkg", "api", "first_git_production_tracking.go"),
 		filepath.Join(root, "pkg", "api", "github_release_check.go"),

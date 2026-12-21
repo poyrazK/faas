@@ -663,6 +663,11 @@ const (
 	NewSignInLookback   = 90 * 24 * time.Hour
 )
 
+// An organization name is at most OrgNameMaxChars characters
+// (ValidateOrgName). It goes into invitation mail sent to any address, so a
+// name may not carry a message, a link or markup (org review 2026-12-19).
+const OrgNameMaxChars = 64
+
 // The security activity view (ADR 20261108150000) shows at most
 // SecurityActivityMaxEvents events from the last SecurityActivityLookback.
 const (
@@ -13482,6 +13487,21 @@ var (
 	// hold rules with a port or an address range (ADR-20261211105334 §2):
 	// arbitrary-port egress from Free signups is the common scanning path.
 	SandboxEgressAddressRules = [4]bool{false, true, true, true}
+	// SandboxStaticEgressShared says whether a plan's sessions may ask for
+	// static_egress "shared", the published pool of the compute nodes' own
+	// addresses (ADR-20261220090000 §1). Included in paid plans; Free keeps
+	// the node address, since abuse from the pool harms every customer that
+	// allowlists it.
+	SandboxStaticEgressShared = [4]bool{false, true, true, true}
+	// SandboxStaticEgressDedicated says whether a plan's sessions may ask for
+	// static_egress "dedicated", an address of the account's own
+	// (ADR-20261220090000 §1), while apid's FAAS_SANDBOX_DEDICATED_EGRESS is
+	// on.
+	SandboxStaticEgressDedicated = [4]bool{false, true, true, true}
+	// SandboxDedicatedEgressCentsPerMonth is the charge for one dedicated
+	// sandbox egress address, prorated by the day it is assigned
+	// (ADR-20261220090000 §6): $5 a month.
+	SandboxDedicatedEgressCentsPerMonth = 500
 	// SandboxEgressRangeMinPrefixV4 and SandboxEgressRangeMinPrefixV6 are
 	// the widest ranges one rule may name (ADR-20261211105334 §1), so a rule
 	// cannot open a port to a large share of the internet.

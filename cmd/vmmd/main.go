@@ -1362,7 +1362,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	// the uplink holds a global IPv6 address and the IPv6 default route.
 	// Decided before adoption, which takes IPv6 from survivors when it is off.
 	if cfg.ComputeNode.TenantIPv6 {
-		uplink, err := fcvm.TenantIPv6Uplink()
+		uplink, err := fcvm.TenantIPv6Uplink(ctx)
 		if err == nil && uplink != hostPolicy.PublicIface {
 			// The host masquerades the tenant prefix and forwards br-tenants
 			// only out the public interface; IPv6 routed elsewhere is dropped.
@@ -1377,6 +1377,42 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			log.Info("vmmd: tenant VMs get IPv6 egress (FAAS_TENANT_IPV6=1)", "uplink", uplink)
 			mgr.WithTenantIPv6(true)
 		}
+	}
+	// ADR-20261117185346 §3: sandbox sessions with egress leave through the
+	// agent tunnel. The switch with an incomplete tunnel refuses to start
+	// rather than leave sessions on the tenant path. Set before adoption, which
+	// gives an adopted session back its tunnel address (ADR-20261122132055
+	// amendment "adoption across a vmmd restart"), and after tenant IPv6 is
+	// decided.
+	if strings.TrimSpace(os.Getenv("FAAS_AGENT_EGRESS_GATEWAY")) == "1" {
+		node := cfg.ComputeNode
+		cfg, err := agentEgressConfigFromEnv(os.Getenv)
+		if err != nil {
+			return err
+		}
+		if cfg.IPv6 && !mgr.TenantIPv6() {
+			log.Warn("vmmd: FAAS_AGENT_EGRESS_IPV6=1 without tenant IPv6 on this node; sessions through the agent gateway stay IPv4",
+				"event", "agent_egress_ipv6_unavailable")
+			cfg.IPv6 = false
+		}
+		dedicated, err := agentDedicatedEgressFromEnv(os.Getenv, node.PublicIface, node.AgentGatewayUplinkIface,
+			node.AgentGatewayUplinkCIDR)
+		if err != nil {
+			return err
+		}
+		cfg.Dedicated = dedicated
+		if err := mgr.SetAgentEgress(cfg); err != nil {
+			return fmt.Errorf("vmmd: %w", err)
+		}
+		// Sessions with a dedicated address are never adopted
+		// (ADR-20261220090000 §5), so whatever a previous vmmd installed
+		// for them is stale.
+		if err := mgr.CleanupAgentDedicatedEgress(ctx); err != nil {
+			log.Warn("vmmd: could not clear dedicated egress addresses a previous vmmd left", "err", err)
+		}
+		log.Info("vmmd: sandbox sessions leave through the agent egress gateway", "iface", cfg.Iface, "slice", cfg.Slice.String(),
+			"proxy", cfg.Proxy != nil, "ipv6", cfg.IPv6)
+		go mgr.RunAgentEgressRenewal(ctx)
 	}
 	// ADR-472: preserve restart-survivor identities before a prepared pool
 	// or any Wake RPC can consume the new allocator's initially free slots.
@@ -1439,26 +1475,6 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if strings.TrimSpace(os.Getenv("FAAS_SANDBOX_WEB_NODE_EGRESS")) == "1" {
 		log.Warn("vmmd: web-mode sandbox sessions may leave from this node's own address (FAAS_SANDBOX_WEB_NODE_EGRESS=1)")
 		mgr.WithSandboxWebNodeEgress(true)
-	}
-	// ADR-20261117185346 §3: sandbox sessions with egress leave through the
-	// agent tunnel. The switch with an incomplete tunnel refuses to start
-	// rather than leave sessions on the tenant path.
-	if strings.TrimSpace(os.Getenv("FAAS_AGENT_EGRESS_GATEWAY")) == "1" {
-		cfg, err := agentEgressConfigFromEnv(os.Getenv)
-		if err != nil {
-			return err
-		}
-		if cfg.IPv6 && !mgr.TenantIPv6() {
-			log.Warn("vmmd: FAAS_AGENT_EGRESS_IPV6=1 without tenant IPv6 on this node; sessions through the agent gateway stay IPv4",
-				"event", "agent_egress_ipv6_unavailable")
-			cfg.IPv6 = false
-		}
-		if err := mgr.SetAgentEgress(cfg); err != nil {
-			return fmt.Errorf("vmmd: %w", err)
-		}
-		log.Info("vmmd: sandbox sessions leave through the agent egress gateway", "iface", cfg.Iface, "slice", cfg.Slice.String(),
-			"proxy", cfg.Proxy != nil, "ipv6", cfg.IPv6)
-		go mgr.RunAgentEgressRenewal(ctx)
 	}
 	// ADR-477: journal survivors remain quarantined. The legacy name reaper
 	// is only available to portable wiring without a journal.
@@ -2364,6 +2380,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if store != nil {
 		impl.WithEvents(events.NewPlatform("vmmd", store, log, ops, nil))
 		impl.WithMigrationStore(store)
+		// ADR-20261220090000 §5: a dedicated sandbox egress address is
+		// routed only when the inventory names it the account's on this node.
+		if inventory, ok := store.(state.SandboxStaticEgressStore); ok && nodeID != "" {
+			impl.WithDedicatedEgressCheck(dedicatedEgressCheck(inventory, nodeID))
+		}
 		if parks, ok := store.(state.OperatorParkStore); ok {
 			impl.WithOperatorParkStore(parks, qualificationNodeID)
 		}

@@ -9331,6 +9331,35 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
           summary: "Object storage region {{ $labels.region }} refuses new buckets"
           description: "No backend in {{ $labels.region }}'s pool has room under max_buckets, so customers get 503 object_storage_region_full when they create a bucket. Existing buckets work. Add a provider project to the pool."
+      # ADR-20261220081023: buckets created with versioning land on the
+      # region's versioned pool, which has its own capacity.
+      - alert: FaasObjectStorageVersionedPoolNearlyFull
+        expr: |
+          sum by (region) (
+            max by (region, backend) (faas_object_storage_backend_buckets)
+              and on (region, backend) max by (region, backend) (faas_object_storage_versioned_backend_bucket_limit)
+          )
+            / sum by (region) (max by (region, backend) (faas_object_storage_versioned_backend_bucket_limit)) > 0.8
+        for: 30m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/ObjectStorageVersionedBackend.md"
+          summary: "Object storage region {{ $labels.region }}'s versioned pool is over 80% of its bucket capacity"
+          description: "The always-versioned backends in {{ $labels.region }} hold more than 80% of their max_buckets. Raise their max_buckets within the provider quota, or add a versioned backend, before versioned bucket creation is refused."
+      - alert: FaasObjectStorageVersionedPoolFull
+        expr: max by (region) (faas_object_storage_versioned_pool_full) == 1
+        for: 5m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/ObjectStorageVersionedBackend.md"
+          summary: "Object storage region {{ $labels.region }} refuses new versioned buckets"
+          description: "No backend in {{ $labels.region }}'s versioned pool has room under max_buckets, so creating a bucket with versioning or Object Lock answers 503 object_storage_region_full. Plain buckets and existing buckets work."
       # ADR-20261030075301: s3-gatewayd batches read counts every second.
       # While its flushes fail, the monthly ceilings stop seeing new reads.
       - alert: FaasS3GatewayReadUsageFlushFailing

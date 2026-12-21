@@ -718,6 +718,26 @@ type SandboxNetwork struct {
 	// EgressProxy names one of the account's egress proxies a web-mode
 	// session leaves through (ADR-20261202083459 §1).
 	EgressProxy string `json:"egress_proxy,omitempty"`
+	// StaticEgress asks for a static source address (ADR-20261220090000
+	// §1): SandboxStaticEgressShared (the published pool) or
+	// SandboxStaticEgressDedicated (the account's own). The session then runs
+	// only on the nodes holding that address. Empty leaves from any node.
+	StaticEgress string `json:"static_egress,omitempty"`
+}
+
+// The static egress a session may ask for (ADR-20261220090000 §1).
+const (
+	SandboxStaticEgressSharedMode    = "shared"
+	SandboxStaticEgressDedicatedMode = "dedicated"
+)
+
+// SandboxEgressAddresses is GET /v1/sandbox-egress-addresses
+// (ADR-20261220090000 §2): the addresses sandbox sessions with static egress
+// leave from, for a customer's allowlist. Shared is the published pool;
+// Dedicated is the account's own.
+type SandboxEgressAddresses struct {
+	Shared    []string `json:"shared"`
+	Dedicated []string `json:"dedicated"`
 }
 
 // SandboxEgressProxy is a registered customer egress proxy
