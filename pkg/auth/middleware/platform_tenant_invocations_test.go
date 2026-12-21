@@ -212,6 +212,9 @@ func TestPlatformTenantInvocationPathsAllowedIntegratedBusinessWorkflows(t *test
 		{"POST", "/v1/platform-tenant-self/plan", false},
 		{"POST", "/v1/platform-tenant-self/plan-changes", true},
 		{"GET", "/v1/platform-tenant-self/plan-changes", false},
+		{"GET", "/v1/platform-tenant-self/health", true},
+		{"POST", "/v1/platform-tenant-self/health", false},
+		{"GET", "/v1/platform-tenant-self/health/extra", false},
 		{"GET", "/v1/invocations/id", false},
 		{"POST", "/v1/account/platform-tenants/id/invocations/id/replay", false},
 	} {

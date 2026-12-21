@@ -69,7 +69,9 @@ func printCustomer360(out api.Customer360Response) {
 	if p := out.Identity.Plan; p != nil {
 		_, _ = fmt.Fprintf(osStdout, "Plan %s since %s\n", firstNonEmpty(p.Name, p.PlanID), p.EffectiveFrom.Format(time.DateOnly))
 	}
-	_, _ = fmt.Fprintf(osStdout, "Linked: %d consumers, %d surfaces\n\n", len(out.Identity.Consumers), len(out.Identity.Surfaces))
+	_, _ = fmt.Fprintf(osStdout, "Linked: %d consumers, %d surfaces\n", len(out.Identity.Consumers), len(out.Identity.Surfaces))
+	printCustomer360Health(out.HealthScore)
+	_, _ = fmt.Fprintln(osStdout)
 
 	_, _ = fmt.Fprintf(osStdout, "Usage: %d requests, %d errors, %d ms compute\n", out.Usage.Requests, out.Usage.Errors, out.Usage.ComputeMS)
 	_, _ = fmt.Fprintf(osStdout, "Revenue: %s\n", formatMillicents(out.Billing.Currency, out.Billing.RevenueMillicents))
@@ -168,4 +170,31 @@ func printCustomer360AI(ai api.Customer360AI) {
 			firstNonEmpty(u.AppName, u.AppID, "-"), u.Requests, u.ErrorRequests, u.Tokens, formatMillicents(ai.Currency, u.CostMillicents))
 	}
 	_ = tw.Flush()
+}
+
+// printCustomer360Health prints the health score and its reasons
+// (ADR-20261220191127); nothing when the capability is off.
+func printCustomer360Health(h *api.Customer360HealthScore) {
+	if h == nil {
+		return
+	}
+	if h.Band == api.CustomerHealthUnknown {
+		_, _ = fmt.Fprintln(osStdout, "Health: unknown (not scored yet, or no recent activity)")
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "Health: %d/%d %s", h.Score, api.CustomerHealthMax, h.Band)
+	if n := len(h.Trend); n > 1 {
+		_, _ = fmt.Fprintf(osStdout, " (was %d on %s)", h.Trend[0].Score, h.Trend[0].Day)
+	}
+	_, _ = fmt.Fprintln(osStdout)
+	for _, r := range h.Reasons {
+		line := fmt.Sprintf("  -%d %s", r.Points, r.Code)
+		if r.Observed != nil {
+			line += fmt.Sprintf(" (%d)", *r.Observed)
+		}
+		if r.Private {
+			line += " · owner only"
+		}
+		_, _ = fmt.Fprintln(osStdout, line)
+	}
 }

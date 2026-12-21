@@ -1554,6 +1554,8 @@ from .custom_metric_series_response_range import CustomMetricSeriesResponseRange
 from .custom_metric_series_value import CustomMetricSeriesValue
 from .custom_metric_series_value_labels import CustomMetricSeriesValueLabels
 from .custom_stage import CustomStage
+from .customer_health_reason import CustomerHealthReason
+from .customer_health_reason_code import CustomerHealthReasonCode
 from .daily_usage_list_response import DailyUsageListResponse
 from .daily_usage_point import DailyUsagePoint
 from .daily_usage_response import DailyUsageResponse
@@ -6102,6 +6104,8 @@ from .platform_tenant_self_consumer_revocation_response import PlatformTenantSel
 from .platform_tenant_self_consumers_response import PlatformTenantSelfConsumersResponse
 from .platform_tenant_self_deployment_response import PlatformTenantSelfDeploymentResponse
 from .platform_tenant_self_deployment_response_status import PlatformTenantSelfDeploymentResponseStatus
+from .platform_tenant_self_health_response import PlatformTenantSelfHealthResponse
+from .platform_tenant_self_health_response_band import PlatformTenantSelfHealthResponseBand
 from .platform_tenant_self_hostname_response import PlatformTenantSelfHostnameResponse
 from .platform_tenant_self_hostname_response_action import PlatformTenantSelfHostnameResponseAction
 from .platform_tenant_self_plan import PlatformTenantSelfPlan
@@ -10965,6 +10969,8 @@ __all__ = (
     "CSRFTokenResponse",
     "CustomDomainHostsResponse",
     "CustomDomainResponse",
+    "CustomerHealthReason",
+    "CustomerHealthReasonCode",
     "CustomMetricListResponse",
     "CustomMetricRequest",
     "CustomMetricResponse",
@@ -15276,6 +15282,8 @@ __all__ = (
     "PlatformTenantSelfConsumersResponse",
     "PlatformTenantSelfDeploymentResponse",
     "PlatformTenantSelfDeploymentResponseStatus",
+    "PlatformTenantSelfHealthResponse",
+    "PlatformTenantSelfHealthResponseBand",
     "PlatformTenantSelfHostnameResponse",
     "PlatformTenantSelfHostnameResponseAction",
     "PlatformTenantSelfPlan",
