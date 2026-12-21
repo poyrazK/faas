@@ -7,6 +7,7 @@ package agents_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -184,6 +185,13 @@ func TestMissionBudget(t *testing.T) {
 	if err := f.pool.QueryRow(ctx, `SELECT review_url FROM agent_mission_budget_notices WHERE mission_id = $1 AND budget_cents = 100 AND state = 'pending'`, m.ID).Scan(&url); err != nil ||
 		url != f.h.MissionReviewBase+m.ID {
 		t.Fatalf("notice: %q %v", url, err)
+	}
+	// The review page finds the mission's owner by its ID alone.
+	if owner, org, err := f.h.Store.(*agentstore.Store).MissionOwner(ctx, m.ID); err != nil || owner != f.caller.Account.ID || org == "" {
+		t.Fatalf("mission owner = %q %q %v", owner, org, err)
+	}
+	if _, _, err := f.h.Store.(*agentstore.Store).MissionOwner(ctx, "not-a-uuid"); !errors.Is(err, agentstore.ErrNotFound) {
+		t.Fatalf("bad id owner: %v", err)
 	}
 
 	acct := f.caller.Account

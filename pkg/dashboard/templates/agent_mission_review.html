@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.Title}} — Gregale</title>
+<style nonce="{{.Nonce}}">:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width: 60rem}main{max-width: 60rem}code{overflow-wrap:anywhere}button{font:inherit;padding:.6rem 1rem;margin-right:.5rem}input{font:inherit}dt{font-weight:600}dd{margin:0 0 1rem}form{margin:1rem 0}</style></head>
+<body><main><p>Gregale</p><h1>{{.Title}}</h1>
+{{if index .Data "Error"}}<p role="alert">{{index .Data "Error"}}</p><p>Nothing was changed.</p>
+{{else if index .Data "Raised"}}<p>You raised the mission's budget to {{index .Data "Budget"}}. Its {{index .Data "WaitingCalls"}} waiting calls resume within a minute.</p>
+{{else if index .Data "Cancelled"}}<p>You cancelled the mission. Its agents' waiting calls answer that the mission is closed, and its work stops.</p>
+{{else if index .Data "ID"}}
+<p>An agent mission has used its budget. Its agents' calls that would spend more wait for your decision.</p>
+{{with index .Data "Problem"}}<p role="alert">{{.}}</p>{{end}}
+<dl><dt>Mission</dt><dd>{{index .Data "Title"}} <small>(<code>{{index .Data "ID"}}</code>, started by <code>{{index .Data "RootApp"}}</code>)</small></dd>
+<dt>Spent</dt><dd><strong>{{index .Data "Spent"}}</strong> of a {{index .Data "Budget"}} budget</dd>
+<dt>Waiting calls</dt><dd>{{index .Data "WaitingCalls"}}</dd>
+<dt>Mission deadline</dt><dd>{{index .Data "Deadline"}}. Calls still waiting then answer that the mission is closed.</dd></dl>
+<p>You are signed in as {{index .Data "Account"}}. Raising the budget needs a recent sign-in.</p>
+<form method="post" action="/cli-auth"><input type="hidden" name="agent_mission" value="{{index .Data "ID"}}"><input type="hidden" name="csrf_token" value="{{index .Data "CSRFToken"}}"><input type="hidden" name="decision" value="raise"><label>New budget in US dollars <input type="text" name="budget" inputmode="decimal" required autocomplete="off" value="{{index .Data "Suggested"}}"></label> <button type="submit">Raise the budget</button></form>
+<form method="post" action="/cli-auth"><input type="hidden" name="agent_mission" value="{{index .Data "ID"}}"><input type="hidden" name="csrf_token" value="{{index .Data "CSRFToken"}}"><input type="hidden" name="decision" value="cancel"><button type="submit">Cancel the mission</button></form>
+{{end}}</main></body></html>

@@ -2104,6 +2104,24 @@ func (q *Queries) AgentMissionJobByRef(ctx context.Context, db DBTX, arg AgentMi
 	return i, err
 }
 
+const agentMissionOwner = `-- name: AgentMissionOwner :one
+SELECT account_id, org_id FROM agent_missions WHERE id = $1
+`
+
+type AgentMissionOwnerRow struct {
+	AccountID pgtype.UUID
+	OrgID     pgtype.UUID
+}
+
+// Slice 1d: the account and organization a mission belongs to, for the
+// budget review page, which authorizes the signed-in person against them.
+func (q *Queries) AgentMissionOwner(ctx context.Context, db DBTX, id pgtype.UUID) (AgentMissionOwnerRow, error) {
+	row := db.QueryRow(ctx, agentMissionOwner, id)
+	var i AgentMissionOwnerRow
+	err := row.Scan(&i.AccountID, &i.OrgID)
+	return i, err
+}
+
 const agentMissionPostByCall = `-- name: AgentMissionPostByCall :one
 SELECT mission_id, seq, topic, app, endpoint_id, thread_id, call_id, body, artifacts, created_at FROM agent_mission_posts WHERE endpoint_id = $1 AND thread_id = $2 AND call_id = $3
 `

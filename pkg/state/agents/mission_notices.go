@@ -5,8 +5,10 @@ package agents
 // and budget; meterd delivers it (agentapprovalnotify.MissionNotifier).
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
@@ -78,4 +80,20 @@ func (s *Store) RetryMissionBudgetNotice(ctx context.Context, n MissionBudgetNot
 	}
 	return s.q.RetryAgentMissionBudgetNotice(ctx, s.pool, sqlc.RetryAgentMissionBudgetNoticeParams{AvailableAt: eventTime(next),
 		LastError: pgtype.Text{String: cause, Valid: true}, MaxAttempts: int32(maxAttempts), MissionID: eventID(n.MissionID), BudgetCents: n.BudgetCents})
+}
+
+// MissionOwner answers the account and organization (empty without one) a
+// mission belongs to, for the budget review page (slice 1d).
+func (s *Store) MissionOwner(ctx context.Context, id string) (accountID, orgID string, err error) {
+	r, err := s.q.AgentMissionOwner(ctx, s.pool, eventID(id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", ErrNotFound
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if r.OrgID.Valid {
+		orgID = r.OrgID.String()
+	}
+	return r.AccountID.String(), orgID, nil
 }

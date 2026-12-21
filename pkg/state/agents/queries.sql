@@ -5310,3 +5310,8 @@ UPDATE agent_mission_budget_notices SET attempts = attempts + 1, available_at = 
  state = CASE WHEN attempts + 1 >= sqlc.arg(max_attempts)::integer THEN 'failed' ELSE state END,
  finished_at = CASE WHEN attempts + 1 >= sqlc.arg(max_attempts)::integer THEN sqlc.arg(available_at) END
  WHERE mission_id = sqlc.arg(mission_id) AND budget_cents = sqlc.arg(budget_cents) AND state = 'pending';
+
+-- name: AgentMissionOwner :one
+-- Slice 1d: the account and organization a mission belongs to, for the
+-- budget review page, which authorizes the signed-in person against them.
+SELECT account_id, org_id FROM agent_missions WHERE id = $1;
