@@ -142,6 +142,9 @@ apid replica runs the pass at a time, under a session advisory lock. The
 first score a tenant ever gets publishes nothing; a tenant that was never
 scored and has neither requests in 14 days nor a billing signal gets no row.
 
+The tenant's view carries the score, band, reasons and when it was computed,
+and no trend: the daily points hold the owner's score, which counts margin.
+
 ## Slices
 
 1. Schema (`platform_tenant_health`, `platform_tenant_health_days`), the
