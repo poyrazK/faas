@@ -176,21 +176,51 @@ printf '%s\n' "$RESEARCH_KEY" | gregale agent remote create research --org acme 
   (`--client-id`; token URL and scopes from the card). The key, token or
   client secret is read with `--credential-stdin`, sealed, and never shown
   or given to agents. A card that only accepts other schemes is refused.
+  To keep the credential in one of the organization's
+  [secret groups](secret-groups.md) instead, pass
+  `--credential-secret GROUP/KEY`: Gregale reads the current value for each
+  call, so rotating it in the group takes effect on the next call. Naming a
+  group value, or accepting a changed card of an agent that uses one, also
+  needs permission to manage the organization's secret groups.
 - **Cost.** Outside agents bill outside Gregale. `--estimate` is required:
   what one task is expected to cost. A [mission](agent-missions.md)'s
   budget reserves it when the task is offered.
 - **Approval.** As for agents in other accounts, a person approves the
   first task (`--approval first`, the default) with `gregale agent approval`.
 
-Gregale sends the task text, with `context` as a data part, then asks for
-the task's state every few seconds until it ends. `gregale_get_handoff`
-shows it like any handoff: `accepted` while the outside agent works,
-`completed` with its text and first data part as the result (cut to fit),
-`declined` with the reason if it fails or refuses. Cancelling the handoff,
-or its deadline, cancels the outside task. At most 16 tasks per outside
-agent are open at once.
+Gregale sends the task text, with `context` as a data part, then follows
+the task until it ends: over the agent's stream when its card offers
+streaming, otherwise by asking for its state every few seconds.
+`gregale_get_handoff` shows it like any handoff: `accepted` while the
+outside agent works, `completed` with its text and first data part as the
+result (cut to fit), `declined` with the reason if it fails or refuses.
+Cancelling the handoff, or its deadline, cancels the outside task. At most
+16 tasks per outside agent are open at once.
 
-Not yet supported: answering an outside agent's questions (the task is
-cancelled and declined), fetching its file parts (they are counted in the
-result), streaming, and credentials from a secret group. Requests leave
-from Gregale's control plane, not the agent egress addresses.
+### Files
+
+Pass `files` with up to 8 artifact IDs the thread can read, at most 8 MiB
+together; they go to the outside agent as file parts:
+
+```json
+{"agent": "a2a:research", "task": "Summarize these notes", "files": ["<artifact_id>"]}
+```
+
+Files the outside agent returns (up to 8, 8 MiB each) are saved for the
+sending thread. The completed handoff lists them under `files` as
+`{name: artifact_id}`; read them with `gregale_get_artifact`. They do not
+count toward the account's artifact limit and are removed with the
+handoff record. Files given only as links are counted in
+`files_not_fetched`, not downloaded. Treat all of them as untrusted data.
+
+### Questions from the outside agent
+
+When the outside agent needs more input, the sending thread gets an event
+and the handoff shows `waiting_for_answer: true` with the `question`.
+Answer with `gregale_answer_handoff` (an answer of up to 1000 bytes and an
+optional `context` object); the outside agent continues the same task. At
+most 8 questions per task. An agent that asks for its own sign-in is not
+supported: that task is cancelled and declined.
+
+Requests leave from Gregale's control plane, not the agent egress
+addresses.
