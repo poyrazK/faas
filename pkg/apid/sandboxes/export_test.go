@@ -24,3 +24,6 @@ var SandboxJobSecretNamespace = sandboxJobSecretNamespace
 
 // CreatorKeyID exposes creatorKeyID to sandboxes_test.
 func CreatorKeyID(ctx context.Context) string { return creatorKeyID(ctx) }
+
+// ToolCallOverdue exposes toolCallOverdue to sandboxes_test.
+var ToolCallOverdue = toolCallOverdue

@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -222,7 +224,7 @@ func (s *Store) SaveSandboxToolCall(ctx context.Context, c SandboxToolCall, dela
 		exit = pgtype.Int4{Int32: int32(*c.ExitCode), Valid: true} //nolint:gosec // G115: an exit code.
 	}
 	params := sqlc.SaveSandboxToolCallParams{NewState: c.State, NewProgress: progress,
-		Output: nullJSON(c.Output), Files: nullJSON(c.Files), ExitCode: exit, StderrTail: c.StderrTail, ErrorCode: c.ErrorCode, ErrorMessage: c.ErrorMessage,
+		Output: nullJSON(c.Output), Files: nullJSON(c.Files), ExitCode: exit, StderrTail: c.StderrTail, ErrorCode: c.ErrorCode, ErrorMessage: toolErrorMessage(c.ErrorMessage),
 		DelaySeconds: int32(delay / time.Second), Release: release, CallID: c.ID, Token: c.Lease} //nolint:gosec // G115: seconds.
 	if c.State != api.SandboxToolCallSucceeded {
 		return s.saveSandboxToolCall(ctx, s.pool, params)
@@ -277,4 +279,19 @@ func int4Ptr(v pgtype.Int4) *int {
 	}
 	n := int(v.Int32)
 	return &n
+}
+
+// sandboxToolErrorMessageMax is the error_message columns' bound.
+const sandboxToolErrorMessageMax = 4096
+
+// toolErrorMessage fits msg to the error_message columns: valid UTF-8, no
+// NUL, at most sandboxToolErrorMessageMax characters. A schema error can
+// quote a whole enum, so a message is cut rather than fail every save.
+func toolErrorMessage(msg string) string {
+	msg = strings.ReplaceAll(strings.ToValidUTF8(msg, "\uFFFD"), "\x00", "")
+	if utf8.RuneCountInString(msg) <= sandboxToolErrorMessageMax {
+		return msg
+	}
+	r := []rune(msg)
+	return string(r[:sandboxToolErrorMessageMax-1]) + "…"
 }

@@ -3948,7 +3948,8 @@ SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capt
 -- since, and the capture's memory holds the filesystem at the checkpoint's
 -- size. It restores the checkpoint's capture, so it is claimable at once.
 -- Like a fork it keeps the source's brokered credentials (ADR-20261208174206
--- §6): the capture's guest trusts that CA and holds those placeholders.
+-- §6): the capture's guest trusts that CA and holds those placeholders. A
+-- tool version's checkpoint keeps none (ADR-20261218142233 §1).
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,static_egress,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
@@ -3962,7 +3963,12 @@ SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, k.ram_mb
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
-  src.credentials_sealed,src.credentials_set,src.credentials,sqlc.narg(created_by_key_id)::text::uuid,
+  -- A tool version's checkpoint never passes credentials on (ADR-20261218142233 §1):
+  -- calls, a grantee's too, must not run with the publisher's, even ones added
+  -- to the source after the publish was checked.
+  CASE WHEN k.tool_version_id IS NULL THEN src.credentials_sealed END,
+  CASE WHEN k.tool_version_id IS NULL THEN src.credentials_set END,
+  CASE WHEN k.tool_version_id IS NULL THEN src.credentials END,sqlc.narg(created_by_key_id)::text::uuid,
   sqlc.narg(created_by_run_token_id)::text::uuid, sqlc.arg(disk_only)::boolean
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=sqlc.arg(checkpoint_id)::text::uuid AND k.source_session_id=src.id
  WHERE src.id=sqlc.arg(source_id)::text::uuid AND src.account_id=sqlc.arg(account_id)::text::uuid

@@ -8741,7 +8741,12 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, k.ram_mb, src.networ
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
-  src.credentials_sealed,src.credentials_set,src.credentials,$7::text::uuid,
+  -- A tool version's checkpoint never passes credentials on (ADR-20261218142233 §1):
+  -- calls, a grantee's too, must not run with the publisher's, even ones added
+  -- to the source after the publish was checked.
+  CASE WHEN k.tool_version_id IS NULL THEN src.credentials_sealed END,
+  CASE WHEN k.tool_version_id IS NULL THEN src.credentials_set END,
+  CASE WHEN k.tool_version_id IS NULL THEN src.credentials END,$7::text::uuid,
   $8::text::uuid, $9::boolean
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=$5::text::uuid AND k.source_session_id=src.id
  WHERE src.id=$10::text::uuid AND src.account_id=$11::text::uuid
@@ -8769,7 +8774,8 @@ type InsertSandboxFromCheckpointParams struct {
 // since, and the capture's memory holds the filesystem at the checkpoint's
 // size. It restores the checkpoint's capture, so it is claimable at once.
 // Like a fork it keeps the source's brokered credentials (ADR-20261208174206
-// §6): the capture's guest trusts that CA and holds those placeholders.
+// §6): the capture's guest trusts that CA and holds those placeholders. A
+// tool version's checkpoint keeps none (ADR-20261218142233 §1).
 func (q *Queries) InsertSandboxFromCheckpoint(ctx context.Context, db DBTX, arg InsertSandboxFromCheckpointParams) (string, error) {
 	row := db.QueryRow(ctx, insertSandboxFromCheckpoint,
 		arg.Kind,

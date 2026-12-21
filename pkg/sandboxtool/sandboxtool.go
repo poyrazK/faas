@@ -218,6 +218,12 @@ func ValidateInstance(sch *jsonschema.Schema, raw json.RawMessage) error {
 	if err != nil {
 		return errors.New("is not JSON")
 	}
+	if !utf8.Valid(raw) {
+		return errors.New("is not valid UTF-8")
+	}
+	if err := storable(inst); err != nil {
+		return err
+	}
 	err = sch.Validate(inst)
 	var verr *jsonschema.ValidationError
 	if errors.As(err, &verr) {
@@ -234,13 +240,54 @@ func ValidateInstance(sch *jsonschema.Schema, raw json.RawMessage) error {
 	return err
 }
 
+// Storable reports why raw, valid JSON, cannot be kept: Postgres jsonb
+// refuses invalid UTF-8 and a NUL (\u0000) in any string or key, so a call
+// input, example or result holding one could never be saved.
+func Storable(raw []byte) error {
+	if !utf8.Valid(raw) {
+		return errors.New("is not valid UTF-8")
+	}
+	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		return errors.New("is not JSON")
+	}
+	return storable(inst)
+}
+
+func storable(v any) error {
+	switch v := v.(type) {
+	case string:
+		if strings.ContainsRune(v, 0) {
+			return errors.New("holds a NUL character (\\u0000), which cannot be stored")
+		}
+	case []any:
+		for _, e := range v {
+			if err := storable(e); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for k, e := range v {
+			if err := storable(k); err != nil {
+				return err
+			}
+			if err := storable(e); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // wrapper runs a version's command in /workspace with the call's input on
 // stdin. It saves stdin to input.json first, so the command may read either,
 // keeps the command's stdout in a file, and prints output.json when the
-// command wrote one, else that stdout: the call's stdout is its result.
+// command wrote one, else that stdout: the call's stdout is its result. It
+// empties the files directory first: what the publisher left there is in
+// the checkpoint and must never come back as a call's files.
 const wrapper = `set -u
 d=` + api.SandboxToolIODir + `
-mkdir -p "$d" && rm -f "$d/output.json" "$d/stdout" && cat >"$d/input.json" || exit 125
+mkdir -p "$d" && rm -rf "$d/output.json" "$d/stdout" "` + api.SandboxToolFilesDir + `" && cat >"$d/input.json" || exit 125
 cd /workspace || exit 125
 "$@" <"$d/input.json" >"$d/stdout"
 rc=$?
@@ -267,6 +314,9 @@ func Result(out *jsonschema.Schema, stdout []byte) (json.RawMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	if err := dec.Decode(&obj); err != nil || obj == nil || dec.More() {
 		return nil, errors.New("the result is not one JSON object")
+	}
+	if err := Storable(trimmed); err != nil {
+		return nil, fmt.Errorf("the result %w", err)
 	}
 	if out != nil {
 		if err := ValidateInstance(out, trimmed); err != nil {

@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -48,7 +50,11 @@ func (h *Handler) CallTool(w http.ResponseWriter, r *http.Request, acct state.Ac
 		api.WriteProblem(w, prob)
 		return
 	}
-	name, key := r.PathValue("name"), r.Header.Get("Idempotency-Key")
+	name, key := r.PathValue("name"), strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if len(key) > 255 || !utf8.ValidString(key) {
+		api.WriteProblem(w, api.ErrValidation("Idempotency-Key must be at most 255 bytes of UTF-8"))
+		return
+	}
 	if done := h.repeatedToolCall(w, r, store, acct, name, key, wait); done {
 		return
 	}
@@ -414,9 +420,9 @@ func (h *Handler) stepToolCall(ctx context.Context, store ToolStore, c *agentsto
 	case c.Deleted && c.Run.Handle == "":
 		// A command already sent finishes; one not yet sent never starts.
 		return h.failToolCall(ctx, store, spec, c, api.SandboxToolCallErrDeleted, "the tool was deleted")
-	case h.now().Sub(c.CreatedAt) > toolCallBudget(c.TimeoutSec):
-		return h.failToolCall(ctx, store, spec, c, api.SandboxToolCallErrTimeout,
-			fmt.Sprintf("the call did not finish within %s", toolCallBudget(c.TimeoutSec)))
+	}
+	if code, msg := toolCallOverdue(c, h.now()); code != "" {
+		return h.failToolCall(ctx, store, spec, c, code, msg)
 	}
 	delay, res, err := h.stepToolRun(ctx, store, acct, spec, &c.Run, func() error {
 		return store.SaveSandboxToolCall(ctx, *c, 0, false)
@@ -444,6 +450,28 @@ func (h *Handler) stepToolCall(ctx context.Context, store ToolStore, c *agentsto
 	}
 	c.State, c.ErrorCode, c.ErrorMessage = api.SandboxToolCallFailed, res.Code, res.Error
 	return 0, nil
+}
+
+// toolCallCollectSlack is how long after its budget a call whose command
+// already exited may still take to collect its files and be judged.
+const toolCallCollectSlack = 2 * time.Minute
+
+// toolCallOverdue says whether c ran out of time. A command not sent within
+// the start allowance never starts, so one that is sent has its whole
+// timeout_sec inside the budget; one that exited is judged on its output
+// even when collecting its files runs past the budget.
+func toolCallOverdue(c *agentstore.SandboxToolCall, now time.Time) (string, string) {
+	elapsed, budget := now.Sub(c.CreatedAt), toolCallBudget(c.TimeoutSec)
+	start := time.Duration(api.SandboxToolCallStartSec) * time.Second
+	switch {
+	case c.Run.Handle == "" && !c.Run.Dispatching && elapsed > start:
+		return api.SandboxToolCallErrTimeout, fmt.Sprintf("the call's session did not start within %s", start)
+	case !c.Run.Exited && elapsed > budget:
+		return api.SandboxToolCallErrTimeout, fmt.Sprintf("the call did not finish within %s", budget)
+	case elapsed > budget+toolCallCollectSlack:
+		return api.SandboxToolCallErrTimeout, fmt.Sprintf("the call's files were not collected within %s", budget+toolCallCollectSlack)
+	}
+	return "", ""
 }
 
 // toolCallBudget is how long a call may take: its session's start and its

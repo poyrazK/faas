@@ -114,6 +114,12 @@ func TestResult(t *testing.T) {
 		{name: "array", stdout: `[1]`},
 		{name: "two objects", stdout: `{"a":1} {"b":2}`},
 		{name: "text", stdout: "done"},
+		// Postgres jsonb refuses a NUL and invalid UTF-8: such a result
+		// could never be saved.
+		{name: "NUL escape", stdout: `{"s":"a\u0000b"}`},
+		{name: "NUL in key", stdout: `{"a\u0000":1}`},
+		{name: "escaped backslash then u0000", stdout: `{"s":"a\\u0000b"}`, ok: true},
+		{name: "invalid UTF-8", stdout: "{\"s\":\"\xff\"}"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,5 +185,17 @@ func TestCallArgvWrapper(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(io, "input.json")); string(b) != `{"ticker":"ACME"}` {
 		t.Fatalf("input.json = %q", b)
+	}
+	// Files the publisher left are in the checkpoint: a call starts without them.
+	stale := filepath.Join(io, "out", "report.csv")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run([]string{"cat"}, "/dev/null")
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("the publisher's file survived into a call: %v", err)
 	}
 }

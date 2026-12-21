@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -223,11 +224,15 @@ func TestToolCallRefusesBadInputAndUnreadyTools(t *testing.T) {
 		`{"input":{}}`:                         api.CodeSandboxToolInputInvalid,
 		`{}`:                                   api.CodeSandboxToolInputInvalid,
 		`{"input":{"ticker":"A"},"version":2}`: api.CodeSandboxToolNotFound,
+		`{"input":{"ticker":"A\u0000"}}`:       api.CodeSandboxToolInputInvalid,
 	} {
 		p = api.Problem{}
 		if callTool(t, f, body, "", &p); p.Code != want {
 			t.Errorf("%s: %+v, want %s", body, p, want)
 		}
+	}
+	if callTool(t, f, `{"input":{"ticker":"ACME"}}`, strings.Repeat("k", 256), &p); p.Code != api.CodeValidation {
+		t.Errorf("a 256-byte Idempotency-Key = %+v, want %s", p, api.CodeValidation)
 	}
 	if len(ts.calls) != 0 {
 		t.Fatalf("refused calls recorded %d", len(ts.calls))
@@ -335,5 +340,32 @@ func TestToolCallJudgesAnExitedRunWhoseSessionEnded(t *testing.T) {
 	c := runCall(t, f, ts, call.ID)
 	if c.State != api.SandboxToolCallSucceeded || string(c.Output) != `{"score":0.9}` {
 		t.Fatalf("call = %s %s %s", c.State, c.ErrorCode, c.ErrorMessage)
+	}
+}
+
+// TestToolCallOverdue: a command not sent within the start allowance never
+// starts; one that exited is judged even when its files take past the
+// budget; only a call stuck past the collection slack times out then.
+func TestToolCallOverdue(t *testing.T) {
+	created := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	start := time.Duration(api.SandboxToolCallStartSec) * time.Second
+	budget := start + 60*time.Second
+	for name, tc := range map[string]struct {
+		run     agentstore.SandboxToolRun
+		elapsed time.Duration
+		overdue bool
+	}{
+		"starting, in the allowance":     {elapsed: start - time.Second},
+		"not sent past the allowance":    {elapsed: start + time.Second, overdue: true},
+		"sent late in the allowance":     {run: agentstore.SandboxToolRun{Handle: "h"}, elapsed: budget - time.Second},
+		"running past the budget":        {run: agentstore.SandboxToolRun{Handle: "h"}, elapsed: budget + time.Second, overdue: true},
+		"exited, collecting past budget": {run: agentstore.SandboxToolRun{Handle: "h", Exited: true}, elapsed: budget + time.Minute},
+		"exited, stuck past the slack":   {run: agentstore.SandboxToolRun{Handle: "h", Exited: true}, elapsed: budget + 3*time.Minute, overdue: true},
+		"dispatching past the allowance": {run: agentstore.SandboxToolRun{Dispatching: true}, elapsed: start + time.Second},
+	} {
+		c := &agentstore.SandboxToolCall{CreatedAt: created, TimeoutSec: 60, Run: tc.run}
+		if code, msg := sandboxes.ToolCallOverdue(c, created.Add(tc.elapsed)); (code != "") != tc.overdue {
+			t.Errorf("%s: overdue %q %q, want %v", name, code, msg, tc.overdue)
+		}
 	}
 }
