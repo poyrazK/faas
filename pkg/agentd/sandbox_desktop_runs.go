@@ -199,7 +199,7 @@ func (s *Sandboxes) workDesktopRun(ctx context.Context, store desktopRunStore, a
 		if answered[u.ID] {
 			continue
 		}
-		if failed {
+		if failed && !u.Always {
 			results = append(results, desktopRunNotExecuted(u))
 			s.countDesktopRunAction(desktopRunNotRun)
 			continue
