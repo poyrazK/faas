@@ -197,3 +197,22 @@ func TestEnvSyncWebhookRotatesTheSecret(t *testing.T) {
 		t.Fatal("webhook without an id succeeded")
 	}
 }
+
+// A 1Password source is sent as written, with the token from stdin.
+func TestEnvSyncCreateOnePassword(t *testing.T) {
+	calls := envSyncServer(t)
+	code, out := runEnvSync(t, "ops_secret\n", "create", "op://Production/stripe", "--secret-group", "stripe-live")
+	if code != 0 || len(*calls) != 1 {
+		t.Fatalf("code = %d, calls = %+v, out = %s", code, *calls, out)
+	}
+	var req api.CreateSecretSyncRequest
+	if err := json.Unmarshal([]byte((*calls)[0].body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.Source != "op://Production/stripe" || req.Token != "ops_secret" || req.Target.Group != "stripe-live" {
+		t.Fatalf("request = %+v", req)
+	}
+	if strings.Contains(out, "ops_secret") {
+		t.Fatalf("output echoes the token:\n%s", out)
+	}
+}

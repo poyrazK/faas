@@ -142,3 +142,35 @@ func TestSetTokenReadsBeforeSavingAndReenables(t *testing.T) {
 		t.Fatalf("set token = %d %s", c.status, c.raw)
 	}
 }
+
+// A 1Password source wants a service account token, has no webhook and
+// runs on its schedule.
+func TestCreateOnePasswordSync(t *testing.T) {
+	f := newFixture(t, api.PlanPro)
+	svc := f.service()
+	f.host.source = pairs("STRIPE_KEY", "sk")
+	body := func(token string) string {
+		return `{"source":"op://Production/stripe","target":{"kind":"app","app":"shop"},"token":"` + token + `"}`
+	}
+	if c := f.serve(t, svc.Create, "POST", "/v1/secret-syncs", "", body("dp.st.good")); c.status != 400 || c.body["code"] != api.CodeSecretSyncTokenRefused {
+		t.Fatalf("Doppler token on a 1Password source = %d %s", c.status, c.raw)
+	}
+	c := f.serve(t, svc.Create, "POST", "/v1/secret-syncs", "", body("ops_good"))
+	if c.status != 201 {
+		t.Fatalf("create = %d %s", c.status, c.raw)
+	}
+	var resp api.SecretSyncResponse
+	if err := json.Unmarshal([]byte(c.raw), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Sync == nil || resp.Sync.Provider != state.SecretSyncProviderOnePasswd || resp.Webhook != nil || resp.Sync.WebhookConfigured ||
+		!reflect.DeepEqual(resp.Sync.Keys, []string{"STRIPE_KEY"}) {
+		t.Fatalf("create response = %s", c.raw)
+	}
+	if strings.Contains(c.raw, "ops_good") {
+		t.Fatal("the response carries the token")
+	}
+	if c := f.serve(t, svc.RotateWebhook, "POST", "/webhook-secret", resp.Sync.ID, ""); c.status != 400 || c.body["code"] != api.CodeSecretSyncWebhookUnsupported {
+		t.Fatalf("webhook on a 1Password sync = %d %s", c.status, c.raw)
+	}
+}

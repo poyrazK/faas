@@ -24,7 +24,7 @@ type secretSyncArgs struct {
 }
 
 func registerSecretSyncTools(s *mcp.Server, m *management) {
-	register(s, m, "gregale_list_secret_syncs", "List the provider syncs (such as doppler:<project>/<config>) that keep the selected app's sealed secrets in step: status, last run, error code and key names. Never returns a value or token.", m.listSecretSyncs)
+	register(s, m, "gregale_list_secret_syncs", "List the provider syncs (doppler:<project>/<config> or op://<vault>/<item>) that keep the selected app's sealed secrets in step: status, last run, error code and key names. Never returns a value or token.", m.listSecretSyncs)
 	register(s, m, "gregale_get_secret_sync", "Read one provider sync of the selected app: status, owned key names, the last run's changed keys and error code. Never returns a value or token.", m.getSecretSync)
 	if m.opts.AllowWrites && m.hasCapability(api.ScopeSecretsWrite) {
 		registerTool(s, m, "gregale_run_secret_sync", "Run one provider sync of the selected app now and return what changed (key names only). A run that would remove most of the sync's keys stays paused: only a person can apply it with `gregale env sync run <id> --confirm-removals`.", false, m.runSecretSync)

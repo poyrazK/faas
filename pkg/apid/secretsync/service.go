@@ -316,9 +316,14 @@ func checkToken(provider, token string) *api.Problem {
 		return api.NewProblem(http.StatusBadRequest, api.CodeSecretSyncTokenRefused, "Provider token required",
 			"send the provider token in token (the CLI reads it from stdin)")
 	}
-	if provider == state.SecretSyncProviderDoppler {
+	switch provider {
+	case state.SecretSyncProviderDoppler:
 		if err := core.ValidateDopplerToken(token); err != nil {
 			return api.NewProblem(http.StatusBadRequest, api.CodeSecretSyncTokenRefused, "Doppler service token required", err.Error())
+		}
+	case state.SecretSyncProviderOnePasswd:
+		if err := core.ValidateOnePasswordToken(token); err != nil {
+			return api.NewProblem(http.StatusBadRequest, api.CodeSecretSyncTokenRefused, "1Password service account token required", err.Error())
 		}
 	}
 	return nil
@@ -326,8 +331,8 @@ func checkToken(provider, token string) *api.Problem {
 
 func unreadable(code string) *api.Problem {
 	detail := map[string]string{
-		core.CodeProviderAuthFailed:  "the provider refused the token; check it is a service token for this config",
-		core.CodeProviderNotFound:    "the provider has no such config for this token",
+		core.CodeProviderAuthFailed:  "the provider refused the token; check it is a service token (Doppler) or service account token (1Password) that reads this source",
+		core.CodeProviderNotFound:    "the token sees no such Doppler config, or 1Password vault or item",
 		core.CodeProviderRateLimited: "the provider is rate limiting reads; retry in a minute",
 		core.CodeProviderUnavailable: "the provider could not be reached; retry in a minute",
 		core.CodeSourceInvalid:       "the source answered with nothing Gregale can sync",

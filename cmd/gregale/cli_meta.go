@@ -5784,14 +5784,14 @@ var cliCommands = []cliCommand{
 				{Name: "restart", Short: "restart the app, or the group's linked apps, after importing", Bool: true},
 				{Name: "dry-run", Short: "show what would be created, skipped or overwritten", Bool: true},
 			}},
-			{Name: "sync", Short: "Keep an app's, project environment's or secret group's secrets in sync with a Doppler config", Notes: []string{
-				"Gregale reads the config every few minutes with a Doppler service token you give it, sealed at rest, and applies changes as one config change.",
-				"Synced keys change only in Doppler: setting, unsetting or rotating one in Gregale is refused until you detach it.",
+			{Name: "sync", Short: "Keep an app's, project environment's or secret group's secrets in sync with a Doppler config or 1Password item", Notes: []string{
+				"Gregale reads the source every few minutes with a token you give it (a Doppler service token, or a 1Password service account token that reads only that vault), sealed at rest, and applies changes as one config change.",
+				"Synced keys change only at the provider: setting, unsetting or rotating one in Gregale is refused until you detach it.",
 				"Changed values apply at the next cold wake unless the sync was created with --restart-on-change.",
 			}, Subcommands: []cliSub{
-				{Name: "create", Short: "Create a sync and run it once; the service token is read from stdin", Positionals: []string{"<source>"},
+				{Name: "create", Short: "Create a sync and run it once; the provider token is read from stdin", Positionals: []string{"<source>"},
 					Notes:    []string{"Keys the app already has are skipped and named unless --adopt.", "A run that would remove most of the sync's keys is held until `env sync run <id> --confirm-removals`."},
-					Examples: []string{"doppler configs tokens create gregale --project shop --config prd --plain | gregale env sync create doppler:shop/prd --app my-api --dry-run", "doppler configs tokens create gregale --project shop --config prd --plain | gregale env sync create doppler:shop/prd --app my-api --env production --adopt"},
+					Examples: []string{"doppler configs tokens create gregale --project shop --config prd --plain | gregale env sync create doppler:shop/prd --app my-api --dry-run", "doppler configs tokens create gregale --project shop --config prd --plain | gregale env sync create doppler:shop/prd --app my-api --env production --adopt", "printf %s \"$OP_SERVICE_ACCOUNT_TOKEN\" | gregale env sync create op://Production/stripe --secret-group stripe-live"},
 					Flags: []cliFlag{
 						{Name: "app", Short: "app slug (defaults to linked context)", Value: "slug"},
 						{Name: "scope", Short: "env scope (defaults to linked project environment)", Value: "SCOPE"},

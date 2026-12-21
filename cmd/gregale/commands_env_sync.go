@@ -18,7 +18,7 @@ import (
 
 const envSyncUsage = "usage: gregale env sync <create|list|get|run|set-token|webhook|detach|delete>"
 
-const envSyncCreateUsage = "usage: gregale env sync create doppler:<project>/<config> [--app <slug> [--scope <scope>] | --project-env <project>/<environment> | --secret-group <name>] [--only KEY,...] [--prefix P] [--adopt] [--restart-on-change] [--dry-run]   # token on stdin"
+const envSyncCreateUsage = "usage: gregale env sync create doppler:<project>/<config>|op://<vault>/<item> [--app <slug> [--scope <scope>] | --project-env <project>/<environment> | --secret-group <name>] [--only KEY,...] [--prefix P] [--adopt] [--restart-on-change] [--dry-run]   # token on stdin"
 
 // envSyncTimeout bounds one call; a create or run reads the provider once.
 const envSyncTimeout = 90 * time.Second
@@ -158,7 +158,8 @@ func envSyncCreate(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	token, err := readSyncToken()
+	provider, _ := api.ParseSecretSyncSource(opts.req.Source)
+	token, err := readSyncToken(provider)
 	if err != nil {
 		return printErr("Provider token required", err)
 	}
@@ -192,15 +193,27 @@ func renderEnvSyncWebhook(w io.Writer, webhook *api.SecretSyncWebhook) {
 	_, _ = fmt.Fprintf(w, "\nDoppler webhook (shown once). In Doppler, open the project's Webhooks, add this URL and paste the secret as the signing secret, so changes sync at once instead of on the next scheduled run:\n  URL:    %s\n  Secret: %s\nLost it? `gregale env sync webhook <id>` makes a new secret.\n", webhook.URL, webhook.Secret)
 }
 
+// syncTokenWords names the token a provider wants and how to pipe one.
+func syncTokenWords(provider string) (noun, example string) {
+	switch provider {
+	case "doppler":
+		return "Doppler service token (dp.st.…)", ", e.g. `doppler configs tokens create gregale --plain | gregale env sync create …`"
+	case "1password":
+		return "1Password service account token (ops_…)", ", e.g. `printf %s \"$OP_SERVICE_ACCOUNT_TOKEN\" | gregale env sync create op://… …`"
+	}
+	return "provider token", ""
+}
+
 // readSyncToken reads the provider token without echo on a terminal, else
 // the first line of stdin. Never from an argument, so it stays out of shell
 // history, process lists and agent transcripts.
-func readSyncToken() (string, error) {
+func readSyncToken(provider string) (string, error) {
+	noun, example := syncTokenWords(provider)
 	if f, ok := osStdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		if nonInteractive {
-			return "", errors.New("pipe the Doppler service token on stdin")
+			return "", errors.New("pipe the " + noun + " on stdin")
 		}
-		_, _ = fmt.Fprint(osStderr, "Doppler service token (dp.st.…): ")
+		_, _ = fmt.Fprint(osStderr, strings.ToUpper(noun[:1])+noun[1:]+": ")
 		raw, err := term.ReadPassword(int(f.Fd()))
 		_, _ = fmt.Fprintln(osStderr)
 		if err != nil {
@@ -214,7 +227,7 @@ func readSyncToken() (string, error) {
 	}
 	token := strings.TrimSpace(string(raw))
 	if token == "" {
-		return "", errors.New("no token on stdin; pipe a Doppler service token, e.g. `doppler configs tokens create gregale --plain | gregale env sync create …`")
+		return "", errors.New("no token on stdin; pipe the " + noun + example)
 	}
 	return token, nil
 }
@@ -305,7 +318,7 @@ func envSyncSetToken(args []string) int {
 		PrintUsage(osStderr, "usage: gregale env sync set-token <id>   # token on stdin", "env")
 		return 1
 	}
-	token, err := readSyncToken()
+	token, err := readSyncToken("")
 	if err != nil {
 		return printErr("Provider token required", err)
 	}

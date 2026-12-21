@@ -410,9 +410,9 @@ it again with `--overwrite` to pick them up, or keep the app in step with a
 
 Secret sync is in preview on Hobby, Pro and Scale (2, 10 and 50 syncs). A sync
 keeps one app scope, project environment or secret group in step with a
-Doppler config: values
-that change, keys that are added and keys that are removed in Doppler follow
-on their own, every 5 minutes by default.
+Doppler config or a 1Password item: values
+that change, keys that are added and keys that are removed at the provider
+follow on their own, every 5 minutes by default.
 
 Unlike an import, Gregale reads the config itself, so the sync needs a Doppler
 **service token**, which can read only that one config. Create one in Doppler
@@ -434,18 +434,32 @@ run. The webhook only tells Gregale to run the sync; Gregale still reads the
 values from Doppler's API with the service token. Lost the secret? Run
 `gregale env sync webhook <id>` for a new one; the old one stops working.
 
+A 1Password sync reads one item, `op://<vault>/<item>` (each a title or an
+ID), with a 1Password **service account** token. Give the service account
+read access to that one vault only: a token that can see any other vault is
+refused. Fields with a label and a value become keys, as with an import;
+notes are skipped. 1Password has no webhook for service accounts, so a
+1Password sync follows its schedule; `gregale env sync run <id>` applies a
+change now.
+
+```
+printf %s "$OP_SERVICE_ACCOUNT_TOKEN" \
+  | gregale env sync create op://Production/stripe --secret-group stripe-live
+```
+
 Keys the app already has are skipped and named, as with an import; `--adopt`
 takes them over (the old value stays in history). `--only` and `--prefix` work
 as they do for import.
 Each run that changes something is recorded as one config change in
 `env history`.
 
-**Synced keys change only in Doppler.** `env set`, `env unset`, `env push`,
+**Synced keys change only at the provider.** `env set`, `env unset`, `env push`,
 `env import` and `rotate` refuse a synced key with `secret_key_synced`, naming
-the sync. Change the value in Doppler, then run `gregale env sync run <id>` to
+the sync. Change the value in Doppler or 1Password, then run `gregale env sync run <id>` to
 apply it now, or stop syncing that key with
 `gregale env sync detach <id> --key KEY`; it keeps its value as an ordinary
-secret. `env list` marks each synced key `synced from doppler:<project>/<config>`.
+secret. `env list` marks each synced key with its source, such as
+`synced from doppler:<project>/<config>`.
 Deleting a sync detaches every key and keeps the values.
 
 A sync can write to a project environment's shared secrets
@@ -463,7 +477,7 @@ workloads after a run that changed a value.
 A run that would remove most of the sync's keys is held, and the sync shows
 `paused_large_removal` until you apply it once with
 `gregale env sync run <id> --confirm-removals`. A run that fails, because
-Doppler is down, the token was refused or the result would pass the plan's
+the provider is down, the token was refused or the result would pass the plan's
 secret limit, writes nothing and retries with backoff up to an hour; the
 sync shows `failing` and the error code. A token refused for over an hour
 disables the sync until you give it a new one with

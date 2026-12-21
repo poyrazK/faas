@@ -86,7 +86,7 @@ func (h *fakeHost) OpenToken(ownerID string, sealed []byte) (string, error) {
 }
 func (h *fakeHost) Fetch(_ context.Context, _, _, token string) ([]secretimport.Pair, error) {
 	h.fetches++
-	if token != "dp.st.good" {
+	if token != "dp.st.good" && token != "ops_good" {
 		return nil, &core.FetchError{Code: core.CodeProviderAuthFailed, Err: errors.New("refused")}
 	}
 	return slices.Clone(h.source), h.fetchErr

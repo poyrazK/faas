@@ -20,6 +20,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretimport"
 	core "github.com/onebox-faas/faas/pkg/secretsync"
+	"github.com/onebox-faas/faas/pkg/secretsync/opsdk"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -115,10 +116,13 @@ func openSyncValue(namespace string, sealed []byte, noun string) (string, error)
 }
 
 func (h secretSyncHost) Fetch(ctx context.Context, provider, source, token string) ([]secretimport.Pair, error) {
-	if provider != state.SecretSyncProviderDoppler {
-		return nil, &core.FetchError{Code: core.CodeSourceInvalid, Err: fmt.Errorf("provider %q is not offered", provider)}
+	switch provider {
+	case state.SecretSyncProviderDoppler:
+		return core.NewDoppler(nil).Fetch(ctx, token, source)
+	case state.SecretSyncProviderOnePasswd:
+		return core.OnePassword{Open: opsdk.Open}.Fetch(ctx, token, source)
 	}
-	return core.NewDoppler(nil).Fetch(ctx, token, source)
+	return nil, &core.FetchError{Code: core.CodeSourceInvalid, Err: fmt.Errorf("provider %q is not offered", provider)}
 }
 
 func (h secretSyncHost) DigestKey() []byte { return hostHMACKeyBytes() }

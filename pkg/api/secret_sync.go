@@ -26,7 +26,7 @@ const SecretSyncWebhookSecretMaxBytes = 256
 
 // SecretSyncTokenMaxBytes caps a provider token before sealing; a Doppler
 // service token or 1Password service account token is far smaller.
-const SecretSyncTokenMaxBytes = 2048
+const SecretSyncTokenMaxBytes = 4096
 
 // SecretSync interval bounds (ADR-20261218082208 §8). The interval is hot
 // config between the floor and the ceiling.
@@ -142,16 +142,19 @@ type CreateSecretSyncRequest struct {
 // config slugs are lower-case letters, digits, dashes and underscores.
 var secretSyncDopplerSource = regexp.MustCompile(`^doppler:[a-z0-9][a-z0-9_-]{0,63}/[a-z0-9][a-z0-9_-]{0,63}$`)
 
+// secretSyncOnePasswordSource matches op://<vault>/<item>, each a vault or
+// item ID or title without a slash, as `env import` reads it.
+var secretSyncOnePasswordSource = regexp.MustCompile(`^op://[^/\s-][^/\x00-\x1f]{0,127}/[^/\s-][^/\x00-\x1f]{0,127}$`)
+
 // ParseSecretSyncSource returns the provider of a source reference.
-// 1Password (op://vault/item) is recognised but not yet offered.
 func ParseSecretSyncSource(source string) (string, *Problem) {
 	switch {
 	case secretSyncDopplerSource.MatchString(source):
 		return "doppler", nil
-	case strings.HasPrefix(source, "op://"):
-		return "", ErrValidation("1Password sources are not yet available for sync; import once with `gregale env import op://...`")
+	case secretSyncOnePasswordSource.MatchString(source):
+		return "1password", nil
 	}
-	return "", ErrValidation("source must be doppler:<project>/<config>")
+	return "", ErrValidation("source must be doppler:<project>/<config> or op://<vault>/<item>")
 }
 
 // Validate checks the request shape. Key names in Only are checked after

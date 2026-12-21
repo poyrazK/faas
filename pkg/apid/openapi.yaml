@@ -152493,9 +152493,9 @@ components:
       description: Creates a sync from a provider source into an app scope, a project environment or a secret group.
       required: [source, target, token]
       properties:
-        source: { type: string, description: 'doppler:<project>/<config>', example: 'doppler:shop/prd' }
+        source: { type: string, description: 'doppler:<project>/<config> or op://<vault>/<item>', example: 'doppler:shop/prd' }
         target: { $ref: '#/components/schemas/SecretSyncTarget' }
-        token: { type: string, description: A Doppler service token for that config. Sealed at once and never returned. }
+        token: { type: string, description: 'A Doppler service token for that config, or a 1Password service account token that reads only that vault. Sealed at once and never returned.' }
         only: { type: array, items: { type: string }, maxItems: 200, description: Sync only these keys (after the prefix). }
         prefix: { type: string, description: Prefix added to every key. }
         adopt: { type: boolean, description: Take over existing keys of the same name instead of skipping them. }
@@ -152544,7 +152544,7 @@ components:
       required: [id, provider, source, target, only, restart_on_change, interval_seconds, status, last_changed_keys, next_run_at, keys, created_at]
       properties:
         id: { type: string, format: uuid }
-        provider: { type: string, enum: [doppler] }
+        provider: { type: string, enum: [doppler, 1password] }
         source: { type: string }
         target: { $ref: '#/components/schemas/SecretSyncTarget' }
         prefix: { type: string }
