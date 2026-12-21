@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,7 +22,7 @@ import (
 )
 
 const (
-	sandboxExecUsage             = "usage: gregale sandbox session exec <id> [--workdir PATH] [--background] [--timeout DURATION] [--max-output-bytes N] -- <program> [args...]"
+	sandboxExecUsage             = "usage: gregale sandbox session exec <id> [--workdir PATH] [--background [--idempotency-key KEY]] [--timeout DURATION] [--max-output-bytes N] [--cpu-millicores N] [--memory-mb N] [--pids N] -- <program> [args...]"
 	sandboxForegroundExecDefault = 30 * time.Second
 	sandboxForegroundExecMax     = time.Minute
 	sandboxExecOutputDefault     = 32 << 10
@@ -27,11 +30,13 @@ const (
 )
 
 type sandboxExecRequest struct {
-	Command        []string `json:"cmd"`
-	Workdir        string   `json:"workdir,omitempty"`
-	Background     bool     `json:"background,omitempty"`
-	TimeoutMillis  int64    `json:"timeout_ms"`
-	MaxOutputBytes int64    `json:"max_output_bytes,omitempty"`
+	Command        []string                  `json:"cmd"`
+	Workdir        string                    `json:"workdir,omitempty"`
+	Background     bool                      `json:"background,omitempty"`
+	IdempotencyKey string                    `json:"idempotency_key,omitempty"`
+	TimeoutMillis  int64                     `json:"timeout_ms"`
+	MaxOutputBytes int64                     `json:"max_output_bytes,omitempty"`
+	Limits         *api.SandboxCommandLimits `json:"limits,omitempty"`
 }
 
 type sandboxCommandStarted struct {
@@ -64,12 +69,56 @@ func cmdSandboxSessionExec(args []string) int {
 	return renderSandboxExecResult(id, result)
 }
 
+// Bind the optional object only when a flag is given so existing commands
+// still work on guests that predate resource limits.
+func bindSandboxCommandLimits(fs *flag.FlagSet, dst **api.SandboxCommandLimits) {
+	var limits api.SandboxCommandLimits
+	bind := func(name, help string, field *int) {
+		fs.Func(name, help, func(s string) error {
+			n, err := strconv.Atoi(s)
+			if err != nil || n <= 0 {
+				return errors.New("expected a positive integer")
+			}
+			*field, *dst = n, &limits
+			if prob := limits.Validate(""); prob != nil {
+				return errors.New(prob.Detail)
+			}
+			return nil
+		})
+	}
+	bind("cpu-millicores", "CPU quota in millicores", &limits.CPUMillicores)
+	bind("memory-mb", "memory ceiling in MiB", &limits.MemoryMB)
+	bind("pids", "maximum tasks including threads", &limits.PIDs)
+}
+
+func sandboxLimitSummary(l *api.SandboxCommandLimits) string {
+	var parts []string
+	if l.CPUMillicores > 0 {
+		parts = append(parts, fmt.Sprintf("%d millicores", l.CPUMillicores))
+	}
+	if l.MemoryMB > 0 {
+		parts = append(parts, fmt.Sprintf("%d MiB", l.MemoryMB))
+	}
+	if l.PIDs > 0 {
+		parts = append(parts, fmt.Sprintf("%d tasks", l.PIDs))
+	}
+	return strings.Join(parts, ", ")
+}
+
 func parseSandboxExec(args []string) (string, sandboxExecRequest, error) {
 	var req sandboxExecRequest
 	fs := newFlagSet("sandbox session exec", flag.ContinueOnError)
+	bindSandboxCommandLimits(fs, &req.Limits)
 	fs.Usage = func() { PrintUsage(os.Stderr, sandboxExecUsage, "sandbox-sessions") }
 	fs.StringVar(&req.Workdir, "workdir", "", "working directory inside /workspace")
 	fs.BoolVar(&req.Background, "background", false, "return the command handle immediately")
+	fs.Func("idempotency-key", "reuse this key to retry a background command start", func(key string) error {
+		if req.IdempotencyKey != "" || !api.ValidSandboxCommandKey(key) {
+			return errors.New("supply one key of 1 to 128 visible ASCII characters")
+		}
+		req.IdempotencyKey = key
+		return nil
+	})
 	timeout := fs.Duration("timeout", 0, "command timeout (default 30s in foreground or the plan limit in background)")
 	fs.Int64Var(&req.MaxOutputBytes, "max-output-bytes", 0, "foreground output limit in bytes (1024 to 98304, default 32768)")
 	end := slices.Index(args, "--")
@@ -121,11 +170,14 @@ func (r *sandboxExecRequest) setLimits(timeout time.Duration) error {
 }
 
 func (r sandboxExecRequest) validate() error {
+	if r.IdempotencyKey != "" && !r.Background {
+		return errors.New("--idempotency-key requires --background")
+	}
 	if _, inside := sandboxproto.WorkspacePath("/workspace", r.Workdir); !inside {
 		return errors.New("--workdir must be inside /workspace")
 	}
 	return (sandboxproto.Request{Op: sandboxproto.OpExec, Argv: r.Command, Workdir: r.Workdir,
-		Background: r.Background, TimeoutMillis: max(1, r.TimeoutMillis), MaxOutputBytes: max(1, r.MaxOutputBytes)}).Validate()
+		Background: r.Background, Limits: r.Limits, TimeoutMillis: max(1, r.TimeoutMillis), MaxOutputBytes: max(1, r.MaxOutputBytes)}).Validate()
 }
 
 func runBackgroundSandboxCommand(ctx context.Context, session *sandboxSessionConnection, req sandboxExecRequest) int {
@@ -133,24 +185,34 @@ func runBackgroundSandboxCommand(ctx context.Context, session *sandboxSessionCon
 	if usePlanLimit {
 		req.TimeoutMillis = sandboxproto.MaxTimeoutMillis
 	}
-	var reply sandboxproto.ExecResult
-	err := session.call(ctx, http.MethodPost, "/exec", nil, req, &reply)
+	var raw json.RawMessage
+	err := session.call(ctx, http.MethodPost, "/exec", nil, req, &raw)
 	var problem *api.APIError
 	if usePlanLimit && errors.As(err, &problem) && problem.Problem.Code == api.CodeAgentLimit &&
 		problem.Problem.Limit != nil && *problem.Problem.Limit > 0 && *problem.Problem.Limit < req.TimeoutMillis {
 		// The gateway refused this command before starting it.
 		req.TimeoutMillis = *problem.Problem.Limit
-		err = session.call(ctx, http.MethodPost, "/exec", nil, req, &reply)
+		err = session.call(ctx, http.MethodPost, "/exec", nil, req, &raw)
 	}
 	if err != nil {
 		return printErr("Could not start the sandbox command", err)
 	}
-	if !sandboxHandle.MatchString(reply.Handle) {
-		return printErr("Could not start the sandbox command", errors.New("the sandbox returned an invalid command handle"))
+	reply, err := api.DecodeSandboxCommandStart(raw, req.IdempotencyKey != "")
+	if err != nil {
+		return printErr("Could not start the sandbox command", err)
 	}
 	id := session.sessionID()
 	if jsonOutput {
+		if req.IdempotencyKey != "" {
+			return jsonOut(writeJSON(struct {
+				SandboxID string `json:"sandbox_id"`
+				api.SandboxCommandStartResult
+			}{id, reply}))
+		}
 		return jsonOut(writeJSON(sandboxCommandStarted{SandboxID: id, Handle: reply.Handle}))
+	}
+	if reply.Replayed {
+		_, _ = fmt.Fprintln(osStderr, "Reused the original command handle.")
 	}
 	_, _ = fmt.Fprintf(osStderr, "Follow output with gregale sandbox session logs %s %s --follow\n", id, reply.Handle)
 	_, err = fmt.Fprintln(osStdout, reply.Handle)
@@ -175,6 +237,8 @@ func renderSandboxExecResult(id string, result api.SandboxForegroundExecResult) 
 		}
 		if result.TimedOut {
 			_, _ = fmt.Fprintln(osStderr, "Sandbox command timed out.")
+		} else if result.TerminationReason == "oom_killed" {
+			_, _ = fmt.Fprintln(osStderr, "The sandbox command was killed by the kernel after running out of memory.")
 		}
 	}
 	return sandboxCommandExitCode(result.ExitCode, result.Signal, result.TimedOut)

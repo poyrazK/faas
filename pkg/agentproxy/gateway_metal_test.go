@@ -1259,3 +1259,72 @@ func TestMetalAgentEgressGatewayIPv6(t *testing.T) {
 		}
 	}
 }
+
+// gwRegisterDedicated plays vmmd's registration with a dedicated egress
+// address (ADR-20261220090000 §5) and prints the status and the answered
+// egress.
+const gwRegisterDedicated = `
+import json, sys, urllib.request
+url, account, sandbox, egress = sys.argv[1:5]
+body = json.dumps({"account_id": account, "sandbox_id": sandbox, "egress": egress}).encode()
+req = urllib.request.Request(url, data=body, method="PUT", headers={"Content-Type": "application/json"})
+try:
+    resp = urllib.request.urlopen(req, timeout=5)
+    print(resp.status, json.loads(resp.read()).get("egress", ""))
+except urllib.error.HTTPError as e:
+    print(e.code, e.read().decode()[:200])
+`
+
+// adr: 20261220090000 §5 — a session registered with a dedicated egress
+// address leaves from it on proxied and forwarded ports alike: agentproxyd
+// dials from it, and vmmd's own table in the gateway namespace source-NATs
+// ahead of the gateway's. The gateway refuses an address it does not hold,
+// and a gateway firewall reload leaves vmmd's table in place.
+func TestMetalAgentEgressGatewayDedicatedAddress(t *testing.T) {
+	g := newGatewayTopo(t)
+	dedicated := netip.MustParseAddr("45.0.0.60")
+	url := "http://" + g.gwAddr.String() + ":15081/v1/registrations/" + g.agentIP.String()
+	register := func(egress string) string {
+		return strings.TrimSpace(g.in(g.node, "python3", g.script("register_dedicated.py", gwRegisterDedicated), url, gwAccount, gwSandbox, egress))
+	}
+	// The gateway lacks the address: the registration is refused.
+	if got := register(dedicated.String()); !strings.HasPrefix(got, "400") {
+		t.Fatalf("registration naming an address the gateway lacks = %q, want 400", got)
+	}
+	// vmmd's side: the address on the gateway's uplink, and its table.
+	gwRun(t, "ip", "-n", g.gw, "addr", "add", dedicated.String()+"/32", "dev", "pub0", "label", "pub0:sd")
+	g.in(g.gw, "sh", "-c", "nft -f - <<'NFT'\n"+netns.AgentDedicatedTableScript("pub0", map[netip.Addr]netip.Addr{g.agentIP: dedicated})+"NFT")
+	if got := register(dedicated.String()); got != "200 "+dedicated.String() {
+		t.Fatalf("registration with the dedicated address = %q", got)
+	}
+	want := "peer " + dedicated.String()
+	check := func(when string) {
+		t.Helper()
+		for _, c := range []struct {
+			kind string
+			port int
+		}{{"http", 80}, {"tls", 443}, {"raw", 8080}} {
+			if got := g.connect(g.vm1, c.kind, c.port, "example.test"); got != want {
+				t.Errorf("%s: %s port %d: got %q, want %q", when, c.kind, c.port, got, want)
+			}
+		}
+	}
+	check("dedicated")
+	// A gateway firewall reload replaces its own table only.
+	g.gatewayPolicy()
+	check("after a gateway firewall reload")
+	for _, s := range g.seen(g.inetLog) {
+		if s.Peer != dedicated.String() {
+			t.Errorf("internet host saw %+v from a shared address", s)
+		}
+	}
+	// Without the mapping and registration the session is back on the
+	// shared address: the table is what moves forwarded traffic.
+	g.in(g.gw, "sh", "-c", "nft -f - <<'NFT'\n"+netns.AgentDedicatedTableScript("pub0", nil)+"NFT")
+	if got := g.register("PUT"); got != "200" {
+		t.Fatalf("plain registration = %q", got)
+	}
+	if got := g.connect(g.vm1, "raw", 8080, ""); got != "peer "+g.wantEgress.String() {
+		t.Errorf("unmapped forwarded port: got %q, want the shared %s", got, g.wantEgress)
+	}
+}

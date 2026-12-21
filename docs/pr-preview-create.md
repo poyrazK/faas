@@ -250,9 +250,26 @@ gregale resume https://github.com/acme/api
 
 The CLI asks before deploying. In JSON mode `start` returns the review.
 Use `gregale preview first run --resume OPERATION_ID --yes` after approval.
-When `gregale --json resume` returns several `items` it exits nonzero and
-does no work on any of them. Choose an ID and run
+With a URL, when `gregale --json resume URL` returns several `items` it exits
+nonzero and does no work on any of them. Choose an ID and run
 `gregale preview first run --resume OPERATION_ID` to check that deployment.
+
+### Pick up unfinished deploy work
+
+`gregale resume` without a URL lists every deploy you left in progress, newest
+first, with the command that continues each:
+
+- first Git previews not yet applied, verified, staged or activated;
+- releases still building, staged at 0% traffic, split or rolling out;
+- first deploys reviewed with `gregale start` on this machine and not yet
+  submitted.
+
+In a terminal, pick one and the CLI runs its next step, which still asks
+before it changes anything. Promotions are printed, never run. Scripts and
+agents use `gregale --json resume`; the list comes from `GET /v1/unfinished`,
+and `gregale_context` with `compact=true` returns it to MCP agents as
+`unfinished`, each item with the tool and arguments that continue it.
+Reading the list never wakes an app or starts a build.
 
 The personal workspace shows up to 20 recent reviews. Unsubmitted reviews
 expire after 15 minutes. Accepted operations remain resumable for another

@@ -326,7 +326,7 @@ func connectedRepoPlan(ctx context.Context, opts connectedRepoScanOptions, noTri
 		Repo: opts.repo, Ref: opts.ref, ProjectSlug: opts.projectSlug,
 		RepoFullName: opts.bindingRepo, ProductionBranch: opts.productionBranch,
 		InstallID: opts.installID, Only: onlyList, Exclude: excludeList,
-		Environment: opts.environment, NoTriggers: noTriggers,
+		Environment: opts.environment, NoTriggers: noTriggers, Adopt: api.ProjectAdoptFromContext(ctx),
 	})
 	if err != nil {
 		return fail(printErr("Scan failed", err))
@@ -1001,6 +1001,7 @@ func printPreparedPlanText(w io.Writer, plan api.PlanResponse, excludeSet []stri
 		printPublicURLs(w, plan.Workloads)
 		printUnsetEnvKeys(w, plan.Workloads)
 		printDefaultMemoryServices(w, plan)
+		printAdoptedApps(w, plan)
 		printFeatureHints(w, plan.FeatureHints)
 		if explain {
 			printPlanDetectionTrace(w, plan.Workloads)
@@ -1083,6 +1084,7 @@ func printPreparedPlanText(w io.Writer, plan api.PlanResponse, excludeSet []stri
 	printPublicURLs(w, plan.Workloads)
 	printUnsetEnvKeys(w, plan.Workloads)
 	printDefaultMemoryServices(w, plan)
+	printAdoptedApps(w, plan)
 	if len(plan.Warnings) > 0 {
 		fmt.Fprintln(w, "\nWarnings:")
 		for _, wn := range plan.Warnings {
@@ -1251,6 +1253,29 @@ func printPlanDetectionWarnings(w io.Writer, warnings []api.PlanDetectionWarning
 		}
 		fmt.Fprintln(w)
 	}
+}
+
+// printAdoptedApps names the standalone apps `deploy --project --adopt`
+// moves into the project (ADR-20261219113705 slice 3). A move cannot be
+// undone yet, so the plan says so before the confirmation.
+//
+//nolint:errcheck // a failed write is handled like printPlanTextWithExplain's
+func printAdoptedApps(w io.Writer, plan api.PlanResponse) {
+	var slugs []string
+	for _, affected := range plan.WillDeploy {
+		if affected.Action == api.PlanAffectedActionAdopt {
+			slugs = append(slugs, affected.Slug)
+		}
+	}
+	if len(slugs) == 0 {
+		return
+	}
+	sort.Strings(slugs)
+	fmt.Fprintln(w, "\nMoves into the project (keeps its URL, domains, secrets and history):")
+	for _, slug := range slugs {
+		fmt.Fprintf(w, "  - %s\n", slug)
+	}
+	fmt.Fprintln(w, "  A moved app cannot leave the project yet.")
 }
 
 // maxUnaffectedPlanRows is how many untouched apps a text plan lists by name.

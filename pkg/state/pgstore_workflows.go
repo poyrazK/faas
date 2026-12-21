@@ -329,6 +329,12 @@ func (s *PgStore) ListWorkflowRuns(ctx context.Context, appID string, opts ListW
 	where := `app_id = $1`
 	args := []any{appID}
 	argIdx := 2
+	if opts.ProductionOnly {
+		where += ` AND platform_tenant_id IS NULL AND EXISTS (
+			SELECT 1 FROM deployments d WHERE d.id=workflow_runs.deployment_id AND d.app_id=workflow_runs.app_id
+			AND d.scope='default' AND d.deleted_at IS NULL)
+			AND NOT EXISTS (SELECT 1 FROM customer_operations o WHERE o.workflow_run_id=workflow_runs.id)`
+	}
 	if opts.PlatformTenantID != "" {
 		where += fmt.Sprintf(` AND platform_tenant_id = $%d`, argIdx)
 		args = append(args, opts.PlatformTenantID)
@@ -1234,6 +1240,7 @@ func (s *PgStore) markWorkflowStepStatus(ctx context.Context, runID, stepName, s
 		UPDATE workflow_steps
 		SET status = $3,
 		    attempt = $4,
+		    skip_reason = CASE WHEN $3='skipped' AND status='awaiting_event' THEN 'route_not_taken' ELSE skip_reason END,
 		    output = COALESCE($5, output),
 		    error = CASE WHEN $3 IN ('running', 'succeeded') THEN NULL ELSE COALESCE($6, error) END,
 		    started_at = CASE WHEN $3 = 'running' AND started_at IS NULL THEN now() ELSE started_at END,

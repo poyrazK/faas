@@ -40,7 +40,9 @@ func (s *server) moveIntoOrg(w http.ResponseWriter, r *http.Request, acct state.
 	}
 	target, err := s.store.OrgBySlug(r.Context(), r.PathValue("slug"))
 	store, moves := s.store.(orgmoves.Store)
-	if err != nil || !moves {
+	if err != nil || !moves || mem.OrgID != target.ID {
+		// The role below must be the caller's role in the URL's
+		// organization, the one the move goes into.
 		api.WriteProblem(w, orgMovesNotFound())
 		return
 	}

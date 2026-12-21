@@ -59,6 +59,14 @@ type BaseBuildInput struct {
 	// (applyBaseSetuid). The agent base names /usr/bin/sudo
 	// (ADR-20261027090013 §10).
 	SetuidPaths []string
+	// BeforePublish, when set, runs after mkfs and immediately before the
+	// finished ext4 is Put under StorageKey (Storage targets only). An error
+	// stops the publish, so the stored base keeps its previous bytes. imaged
+	// uses it to withdraw the base's scan sidecar only once new bytes are
+	// about to land: withdrawing it before the build refused every boot on
+	// the base for the whole build (rc.415, bhs-2: ~18 min of sandbox
+	// sessions refused while the agent base rebuilt).
+	BeforePublish func(ctx context.Context) error
 }
 
 // BaseBuildResult reports the produced base image.
@@ -886,6 +894,11 @@ func (b *Builder) publishBaseExt4(ctx context.Context, in BaseBuildInput, stagin
 	defer func() { _ = os.Remove(tmpPath) }()
 	if err := b.runBaseMkfs(ctx, staging, tmpPath, sizeMB, in.GuestInitPath != ""); err != nil {
 		return ArtifactIdentity{}, fmt.Errorf("rootfs: base mkfs: %w", err)
+	}
+	if in.BeforePublish != nil {
+		if err := in.BeforePublish(ctx); err != nil {
+			return ArtifactIdentity{}, fmt.Errorf("rootfs: before publishing base %q: %w", in.StorageKey, err)
+		}
 	}
 	return b.publishBaseFile(ctx, in.Storage, in.StorageKey, tmpPath)
 }

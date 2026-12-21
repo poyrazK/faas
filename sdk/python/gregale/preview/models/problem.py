@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from ..models.first_git_workload_candidate import FirstGitWorkloadCandidate
     from ..models.log_excerpt import LogExcerpt
     from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+    from ..models.problem_sandbox_job_definition_gate import ProblemSandboxJobDefinitionGate
     from ..models.project_promotion_backup_gate import ProjectPromotionBackupGate
     from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
     from ..models.release_approval_status import ReleaseApprovalStatus
@@ -68,6 +69,8 @@ class Problem:
     """Metadata-only configuration checks for the exact production source and app."""
     promotion_backup_gate: ProjectPromotionBackupGate | Unset = UNSET
     """Refused promotion admission with optional authorized database details."""
+    sandbox_job_definition_gate: ProblemSandboxJobDefinitionGate | Unset = UNSET
+    """Evidence for a sandbox_job_promotion_blocked conflict. The active revision remains unchanged."""
     promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset = UNSET
     """PostgreSQL schema verdict and observation time for one promotion check."""
     event_loss_promotion: EventLossPromotionReport | Unset = UNSET
@@ -76,6 +79,10 @@ class Problem:
     """The running project rollback identified by a project rollback start conflict."""
     workload_candidates: list[FirstGitWorkloadCandidate] | Unset = UNSET
     """Deployable roots found by a first Git deploy plan that needs a source_root. Re-plan with one."""
+    start_command_required: bool | Unset = UNSET
+    """A first Git deploy plan found the framework but no start command it can trust. Re-plan with start_command."""
+    suggested_start_command: str | Unset = UNSET
+    """The best guess at the start command when start_command_required is set. Confirm it or choose another."""
     run_budget: RunBudgetRefusal | Unset = UNSET
     """Budget limit that prevented admission and the current usage against it."""
     current_sequence: int | Unset = UNSET
@@ -246,6 +253,10 @@ class Problem:
         if not isinstance(self.promotion_backup_gate, Unset):
             promotion_backup_gate = self.promotion_backup_gate.to_dict()
 
+        sandbox_job_definition_gate: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.sandbox_job_definition_gate, Unset):
+            sandbox_job_definition_gate = self.sandbox_job_definition_gate.to_dict()
+
         promotion_schema_check: dict[str, Any] | Unset = UNSET
         if not isinstance(self.promotion_schema_check, Unset):
             promotion_schema_check = self.promotion_schema_check.to_dict()
@@ -264,6 +275,10 @@ class Problem:
             for workload_candidates_item_data in self.workload_candidates:
                 workload_candidates_item = workload_candidates_item_data.to_dict()
                 workload_candidates.append(workload_candidates_item)
+
+        start_command_required = self.start_command_required
+
+        suggested_start_command = self.suggested_start_command
 
         run_budget: dict[str, Any] | Unset = UNSET
         if not isinstance(self.run_budget, Unset):
@@ -435,6 +450,8 @@ class Problem:
             field_dict["configuration_preflight"] = configuration_preflight
         if promotion_backup_gate is not UNSET:
             field_dict["promotion_backup_gate"] = promotion_backup_gate
+        if sandbox_job_definition_gate is not UNSET:
+            field_dict["sandbox_job_definition_gate"] = sandbox_job_definition_gate
         if promotion_schema_check is not UNSET:
             field_dict["promotion_schema_check"] = promotion_schema_check
         if event_loss_promotion is not UNSET:
@@ -443,6 +460,10 @@ class Problem:
             field_dict["active_operation_id"] = active_operation_id
         if workload_candidates is not UNSET:
             field_dict["workload_candidates"] = workload_candidates
+        if start_command_required is not UNSET:
+            field_dict["start_command_required"] = start_command_required
+        if suggested_start_command is not UNSET:
+            field_dict["suggested_start_command"] = suggested_start_command
         if run_budget is not UNSET:
             field_dict["run_budget"] = run_budget
         if current_sequence is not UNSET:
@@ -550,6 +571,7 @@ class Problem:
         from ..models.first_git_workload_candidate import FirstGitWorkloadCandidate
         from ..models.log_excerpt import LogExcerpt
         from ..models.mcp_tool_scan_finding import MCPToolScanFinding
+        from ..models.problem_sandbox_job_definition_gate import ProblemSandboxJobDefinitionGate
         from ..models.project_promotion_backup_gate import ProjectPromotionBackupGate
         from ..models.project_promotion_postgres_schema_observation import ProjectPromotionPostgresSchemaObservation
         from ..models.release_approval_status import ReleaseApprovalStatus
@@ -581,6 +603,13 @@ class Problem:
         else:
             promotion_backup_gate = ProjectPromotionBackupGate.from_dict(_promotion_backup_gate)
 
+        _sandbox_job_definition_gate = d.pop("sandbox_job_definition_gate", UNSET)
+        sandbox_job_definition_gate: ProblemSandboxJobDefinitionGate | Unset
+        if isinstance(_sandbox_job_definition_gate, Unset):
+            sandbox_job_definition_gate = UNSET
+        else:
+            sandbox_job_definition_gate = ProblemSandboxJobDefinitionGate.from_dict(_sandbox_job_definition_gate)
+
         _promotion_schema_check = d.pop("promotion_schema_check", UNSET)
         promotion_schema_check: ProjectPromotionPostgresSchemaObservation | Unset
         if isinstance(_promotion_schema_check, Unset):
@@ -610,6 +639,10 @@ class Problem:
                 workload_candidates_item = FirstGitWorkloadCandidate.from_dict(workload_candidates_item_data)
 
                 workload_candidates.append(workload_candidates_item)
+
+        start_command_required = d.pop("start_command_required", UNSET)
+
+        suggested_start_command = d.pop("suggested_start_command", UNSET)
 
         _run_budget = d.pop("run_budget", UNSET)
         run_budget: RunBudgetRefusal | Unset
@@ -813,10 +846,13 @@ class Problem:
             code=code,
             configuration_preflight=configuration_preflight,
             promotion_backup_gate=promotion_backup_gate,
+            sandbox_job_definition_gate=sandbox_job_definition_gate,
             promotion_schema_check=promotion_schema_check,
             event_loss_promotion=event_loss_promotion,
             active_operation_id=active_operation_id,
             workload_candidates=workload_candidates,
+            start_command_required=start_command_required,
+            suggested_start_command=suggested_start_command,
             run_budget=run_budget,
             current_sequence=current_sequence,
             agent_approval=agent_approval,

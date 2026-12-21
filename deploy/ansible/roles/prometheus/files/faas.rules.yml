@@ -9331,6 +9331,35 @@ groups:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
           summary: "Object storage region {{ $labels.region }} refuses new buckets"
           description: "No backend in {{ $labels.region }}'s pool has room under max_buckets, so customers get 503 object_storage_region_full when they create a bucket. Existing buckets work. Add a provider project to the pool."
+      # ADR-20261220081023: buckets created with versioning land on the
+      # region's versioned pool, which has its own capacity.
+      - alert: FaasObjectStorageVersionedPoolNearlyFull
+        expr: |
+          sum by (region) (
+            max by (region, backend) (faas_object_storage_backend_buckets)
+              and on (region, backend) max by (region, backend) (faas_object_storage_versioned_backend_bucket_limit)
+          )
+            / sum by (region) (max by (region, backend) (faas_object_storage_versioned_backend_bucket_limit)) > 0.8
+        for: 30m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/ObjectStorageVersionedBackend.md"
+          summary: "Object storage region {{ $labels.region }}'s versioned pool is over 80% of its bucket capacity"
+          description: "The always-versioned backends in {{ $labels.region }} hold more than 80% of their max_buckets. Raise their max_buckets within the provider quota, or add a versioned backend, before versioned bucket creation is refused."
+      - alert: FaasObjectStorageVersionedPoolFull
+        expr: max by (region) (faas_object_storage_versioned_pool_full) == 1
+        for: 5m
+        labels:
+          severity: warn
+          component: apid
+          family: object_storage
+        annotations:
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/ObjectStorageVersionedBackend.md"
+          summary: "Object storage region {{ $labels.region }} refuses new versioned buckets"
+          description: "No backend in {{ $labels.region }}'s versioned pool has room under max_buckets, so creating a bucket with versioning or Object Lock answers 503 object_storage_region_full. Plain buckets and existing buckets work."
       # ADR-20261030075301: s3-gatewayd batches read counts every second.
       # While its flushes fail, the monthly ceilings stop seeing new reads.
       - alert: FaasS3GatewayReadUsageFlushFailing
@@ -11534,6 +11563,50 @@ groups:
           summary: "{{ $value }} paused sandbox sessions wait for their owner to accept an older named volume version"
           description: "Paused writers whose pause stored no named volume version are pinned to the node they paused on, and that node has not come back within SandboxPinnedResumeWaitSec. Their resumes are refused with sandbox_volume_version_behind until the owner accepts the older version. Bring the node back if you can; the sessions then resume with nothing lost."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxSessionsVolumeBehind.md"
+  - name: faas_code_run_templates
+    interval: 60s
+    rules:
+      # ADR-171 amendment 2: each compute schedd captures node-local code-run
+      # templates for the configured shapes. A runtime stuck at not ready
+      # means every run of that shape cold boots (slower, never broken).
+      # Only configured template runtimes export the gauge.
+      - alert: FaasExecutionTemplateNotReady
+        expr: schedd_execution_template_ready{job="schedd-compute"} == 0
+        for: 30m
+        labels:
+          severity: warn
+          component: schedd
+          family: code_run_templates
+          public_status: internal
+        annotations:
+          summary: "No ready code-run template for {{ $labels.runtime }} on {{ $labels.instance }}"
+          description: "schedd's template capture loop has not held a ready {{ $labels.runtime }} template on this node for 30 minutes, so those runs cold boot. Check schedd's journal for execution template release unresolved, publication failed or template platform account unavailable, and vmmd's for native snapshot errors."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md"
+
+      # ADR-171 amendments 5 and 6: a ready template that no run restores
+      # from. A template serves a run only on an exact runtime, memory and
+      # ephemeral disk match, so a template captured for a shape nobody
+      # requests reads ready while every run cold boots (production's only
+      # shape, node24 512 MB, matched no default run until amendment 5).
+      # Runs of other shapes cold boot by design, hence a floor of 20 cold
+      # boots with not one restore in the same hour.
+      - alert: FaasExecutionTemplateUnused
+        expr: |
+          (sum by (job, instance, runtime) (increase(schedd_execution_restore_seconds_count{job="schedd-compute",path="cold_boot"}[1h])) >= 20)
+          and on (job, instance, runtime)
+          (sum by (job, instance, runtime) (increase(schedd_execution_restore_seconds_count{job="schedd-compute",path="template"}[1h])) == 0)
+          and on (job, instance, runtime)
+          (min_over_time(schedd_execution_template_ready{job="schedd-compute"}[1h]) == 1)
+        for: 15m
+        labels:
+          severity: warn
+          component: schedd
+          family: code_run_templates
+          public_status: internal
+        annotations:
+          summary: "{{ $labels.runtime }} runs on {{ $labels.instance }} cold boot although a template is ready"
+          description: "schedd has held a ready {{ $labels.runtime }} template on this node for an hour, and in that hour at least 20 runs cold booted and none restored from it. The captured shapes probably match no run that customers send: compare faas_execution_template_shapes with the memory and ephemeral disk of recent runs."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md#faasexecutiontemplateunused"
 
   - name: faas_s3_replication
     interval: 1m

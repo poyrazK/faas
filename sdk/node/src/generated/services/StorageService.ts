@@ -143,6 +143,10 @@ export class StorageService {
        * Create the bucket with Object Lock. Permanent; the bucket keeps every object version. Some storage accepts Object Lock only when the bucket is created, so choose it here.
        */
       object_lock?: boolean;
+      /**
+       * Create the bucket versioned, on the region's versioned storage. Permanent; versioning cannot be suspended later, and noncurrent versions count as stored bytes. Refused with 409 object_storage_versioning_unavailable in a region without versioned storage.
+       */
+      versioning?: boolean;
     },
   }): CancelablePromise<ObjectBucket | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
@@ -3189,6 +3193,10 @@ export class StorageService {
        * Create a bucket for an organization application. Create the bucket with Object Lock. Permanent; the bucket keeps every object version. Some storage accepts Object Lock only when the bucket is created, so choose it here.
        */
       object_lock?: boolean;
+      /**
+       * Create a bucket for an organization application. Create the bucket versioned, on the region's versioned storage. Permanent; versioning cannot be suspended later, and noncurrent versions count as stored bytes. Refused with 409 object_storage_versioning_unavailable in a region without versioned storage.
+       */
+      versioning?: boolean;
     },
   }): CancelablePromise<ObjectBucket | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {

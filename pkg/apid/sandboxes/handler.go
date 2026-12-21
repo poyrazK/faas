@@ -28,6 +28,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/authz"
+	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/labels"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -68,8 +69,16 @@ type Handler struct {
 	JobSecrets        *SandboxJobSecretService
 	// JobTemplates is enabled after agentd and schedd honor pinned builds.
 	JobTemplates bool
-	JobClient    *api.Client
-	JobAccount   func(context.Context, string) (state.Account, error)
+	// JobSteps gates admission until all apid workers understand step progress.
+	JobSteps          bool
+	JobQueue          bool
+	JobPipelines      bool
+	JobWorkflowEvents SandboxWorkflowEvents
+	JobApp            func(context.Context, string) (state.App, error)
+	PipelineHead      func(context.Context, ci.GitHubBinding, string) (string, bool, error)
+	PipelineChanges   ci.AutomationChangesResolver
+	JobClient         *api.Client
+	JobAccount        func(context.Context, string) (state.Account, error)
 	// PersistJobWorkspace uses the private compute gateway for job archives.
 	PersistJobWorkspace func(context.Context, string, string, string, string) (api.PersistSandboxWorkspaceResponse, error)
 	// OpenCheckout and PublishCheckout import source from a connected GitHub
@@ -165,6 +174,12 @@ type Handler struct {
 	// WebNetwork is FAAS_SANDBOX_WEB_NETWORK: it admits network.mode web
 	// (ADR-20261112121456 §6). Off, web is sandbox_unsupported.
 	WebNetwork bool
+	// StaticEgress reads the sandbox static egress inventory
+	// (ADR-20261220090000 §2); nil refuses network.static_egress.
+	StaticEgress state.SandboxStaticEgressStore
+	// DedicatedEgress is FAAS_SANDBOX_DEDICATED_EGRESS: it admits
+	// network.static_egress "dedicated" (ADR-20261220090000 §1).
+	DedicatedEgress bool
 	// Persistent is FAAS_SANDBOX_PERSISTENT: it admits kind persistent and
 	// the pause and resume routes (ADR-20261122132055), once agentd, schedd
 	// and vmmd serve them. Off, they are sandbox_unsupported.
@@ -778,7 +793,7 @@ func (h *Handler) view(acct state.Account, sb agentstore.Sandbox, withToken bool
 // viewUntil is view with the token expiring by notAfter when it is set.
 func (h *Handler) viewUntil(acct state.Account, sb agentstore.Sandbox, withToken bool, notAfter time.Time) api.Sandbox {
 	out := api.Sandbox{ID: sb.ID, State: sb.State, Kind: sb.Kind, Preset: sb.Preset, RAMMB: sb.RAMMB,
-		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: sb.EgressAllow, Deny: sb.EgressDeny}, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
+		Network: api.SandboxNetwork{Mode: sb.NetworkMode, Allow: sb.EgressAllow, Deny: sb.EgressDeny, StaticEgress: sb.StaticEgress}, Tenant: sb.TenantID, IdleTimeoutS: sb.IdleTimeoutSec,
 		ExpiresAt: sb.ExpiresAt, Labels: sb.Labels, CloseRequestedAt: sb.CloseRequestedAt, CreatedAt: sb.CreatedAt,
 		UpdatedAt: sb.UpdatedAt, ClosedAt: sb.ClosedAt, SnapshotID: sb.WorkspaceSnapshotID, Browser: sb.Browser, Resolution: sb.DesktopResolution,
 		VCPU: sb.VCPU, VolumeGB: sb.VolumeGB, PauseRequestedAt: sb.PauseRequestedAt, ResumeRequestedAt: sb.ResumeRequestedAt,

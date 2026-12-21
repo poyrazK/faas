@@ -18,13 +18,16 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const sandboxSessionStatsUsage = "usage: gregale sandbox session stats <id> [--watch]"
+const sandboxSessionStatsUsage = "usage: gregale sandbox session stats <id> [--watch] | <id> <handle> [--live]"
 
 // sandboxStatsWatchEvery is how often --watch reads; tests shorten it.
 var sandboxStatsWatchEvery = api.SandboxStatsSampleSec * time.Second
 
 func cmdSandboxSessionStats(args []string) int {
-	flags, positional := splitArgsForFlags(args, "watch")
+	flags, positional := splitArgsForFlags(args, "watch", "live")
+	if len(positional) == 2 {
+		return cmdSandboxSessionCommandStats(args)
+	}
 	fs := newFlagSet("sandbox session stats", flag.ContinueOnError)
 	watch := fs.Bool("watch", false, "refresh every sampling interval until interrupted")
 	if err := fs.Parse(flags); err != nil || len(positional) != 1 {

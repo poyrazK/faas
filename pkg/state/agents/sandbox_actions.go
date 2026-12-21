@@ -105,6 +105,7 @@ type SandboxActionArgs struct {
 	ArtifactAccessID  string     `json:"artifact_access_id,omitempty"`
 	ArtifactQueue     string     `json:"artifact_queue,omitempty"`
 	ArtifactExpiresAt *time.Time `json:"artifact_expires_at,omitempty"`
+	ObjectImportHash  string     `json:"object_import_hash,omitempty"`
 	// ADR-20261208072512: a screenshot of the whole page (§1), and a pdf
 	// action's file and print options (§2).
 	FullPage bool                   `json:"full_page,omitempty"`

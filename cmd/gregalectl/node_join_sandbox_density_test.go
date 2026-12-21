@@ -33,6 +33,14 @@ func TestNodeJoinRendersTheSandboxDensitySwitch(t *testing.T) {
 	if !strings.Contains(content, wantRuns) {
 		t.Fatalf("drop-in does not render FAAS_VMMD_AGENT_RUNS from vmmd_agent_runs:\n%s", content)
 	}
+	wantDrop := "Environment=FAAS_SANDBOX_FREEZE_DROP_CACHES={{ '1' if (vmmd_sandbox_freeze_drop_caches | default(false) | bool) else '0' }}"
+	if !strings.Contains(content, wantDrop) {
+		t.Fatalf("drop-in does not render FAAS_SANDBOX_FREEZE_DROP_CACHES from vmmd_sandbox_freeze_drop_caches:\n%s", content)
+	}
+	wantWatermark := "Environment=FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT={{ vmmd_sandbox_reclaim_watermark_percent | default(0) | int }}"
+	if !strings.Contains(content, wantWatermark) {
+		t.Fatalf("drop-in does not render FAAS_SANDBOX_RECLAIM_WATERMARK_PERCENT from vmmd_sandbox_reclaim_watermark_percent:\n%s", content)
+	}
 	charge := nodeJoinTask(t, "Install schedd's sandbox measured charge switch")
 	chargeArgs, ok := charge["ansible.builtin.copy"].(map[string]any)
 	if !ok || chargeArgs["dest"] != "/etc/systemd/system/faas-schedd.service.d/zz-faas-sandbox-charge.conf" {
