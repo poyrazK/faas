@@ -3038,6 +3038,10 @@ See [Billing](billing.md#spend-cap).
 
 ## P
 
+### `page_load_failed`
+
+The response's `title` and `detail` describe the failure.
+
 ### `password_too_weak`
 
 HTTP 400 Bad Request · Password too weak
@@ -3911,6 +3915,16 @@ HTTP 409 Conflict · Replay repair unavailable
 ### `production_replay_unsupported`
 
 HTTP 409 Conflict · Production replay unavailable
+
+### `project_app_adoption_required`
+
+HTTP 409 Conflict · Service names are held by standalone apps
+
+See [How Gregale turns a repository into services](compose-services.md).
+
+### `project_app_adoption_unsupported`
+
+HTTP 409 Conflict · Apps cannot be adopted in this deploy
 
 ### `project_app_already_in_project`
 
@@ -5055,6 +5069,12 @@ HTTP 404 Not Found · Secret group value not found
 HTTP 400 Bad Request · Invalid secret key
 
 See [Secrets](secrets.md), [Add, change and remove secrets for an app](secrets-set.md).
+
+### `secret_key_synced`
+
+HTTP 409 Conflict · Key is synced from a provider
+
+See [Secrets](secrets.md#sync-from-a-provider).
 
 ### `secret_not_found`
 

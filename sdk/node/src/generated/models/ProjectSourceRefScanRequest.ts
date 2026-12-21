@@ -39,5 +39,9 @@ export type ProjectSourceRefScanRequest = {
    * Prepare a manual migration: preserve repository service names, suggest project-prefixed app names, leave the project unbound from GitHub push deployments and suppress schedules and async routes. Credentials remain inside the GitHub integration.
    */
   migration?: boolean;
+  /**
+   * Move the caller's standalone apps whose names match new services into the project instead of refusing the plan (deploy --project --adopt).
+   */
+  adopt?: boolean;
 };
 

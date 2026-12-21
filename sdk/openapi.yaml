@@ -3476,297 +3476,6 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/PublicStatusOverview'}
-  /v1/consumer-credentials/{slug}:
-    parameters:
-      - name: slug
-        in: path
-        required: true
-        description: The app whose credentials your consumer key reads.
-        schema: {type: string}
-    get:
-      tags: [consumers]
-      operationId: listConsumerCredentials
-      summary: List which upstream credentials you have set, with your consumer key.
-      description: |
-        For an app's customers. Values are never returned. setup_url is a
-        short-lived signed link to the hosted page where the credentials can
-        be set in a browser.
-      security:
-        - consumerKey: []
-      responses:
-        '200':
-          description: Your credential fields, whether each is set, and a hosted page link.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/ConsumerCredentialsResponse'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '429':
-          description: Too many credential reads with this consumer key (`consumer_credentials_rate_limited`).
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-  /v1/consumer-credentials/{slug}/{name}:
-    parameters:
-      - name: slug
-        in: path
-        required: true
-        description: The app whose credential your consumer key changes.
-        schema: {type: string}
-      - name: name
-        in: path
-        required: true
-        description: The credential field to set or remove.
-        schema: {type: string}
-    put:
-      tags: [consumers]
-      operationId: putConsumerCredential
-      summary: Set one of your upstream credentials, with your consumer key.
-      description: |
-        The value is sealed at rest and sent to the app only on your own
-        requests. It applies to your next request.
-      security:
-        - consumerKey: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/PutConsumerCredentialRequest'}
-      responses:
-        '204': {description: The credential was sealed and saved.}
-        '400': {$ref: '#/components/responses/ValidationFailed'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '422':
-          description: The value is empty, too long or fails the field's pattern, or the field is unknown (`consumer_credential_invalid`).
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-        '429':
-          description: Too many credential writes with this consumer key (`consumer_credentials_rate_limited`).
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-        '503':
-          description: Credential sealing is not configured on this platform (`consumer_credentials_unavailable`).
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-    delete:
-      tags: [consumers]
-      operationId: deleteConsumerCredential
-      summary: Remove one of your upstream credentials, with your consumer key.
-      security:
-        - consumerKey: []
-      responses:
-        '204': {description: Your credential was removed.}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '429':
-          description: Too many credential removals with this consumer key (`consumer_credentials_rate_limited`).
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-  /v1/consumer-team/{slug}/members:
-    parameters:
-      - name: slug
-        in: path
-        required: true
-        description: The app whose team members your consumer key lists or invites to.
-        schema: {type: string}
-    get:
-      tags: [consumers]
-      operationId: listConsumerTeamMembers
-      summary: List your team's members and seats, with your consumer key.
-      description: |
-        For an app's customers. A key issued before
-        teams belongs to the owner. Owner and admins also get page_url, a
-        one-hour signed link to the hosted team page.
-      security:
-        - consumerKey: []
-      parameters:
-        - name: all
-          in: query
-          description: true lists removed members too.
-          schema: {type: boolean}
-      responses:
-        '200':
-          description: The team.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/ConsumerTeamResponse'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '429':
-          description: Too many team calls with this consumer key (`consumer_team_rate_limited`).
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-    post:
-      tags: [consumers]
-      operationId: inviteConsumerTeamMember
-      summary: Invite an address to your team, with your consumer key.
-      description: |
-        Owner and admins only. Active members and unexpired invites count
-        against the plan's seats. The join URL is returned only here; the
-        invite expires after 7 days.
-      security:
-        - consumerKey: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/InviteConsumerTeamMemberRequest'}
-      responses:
-        '201':
-          description: The invite and its join URL.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/InviteConsumerTeamMemberResponse'}
-        '400': {$ref: '#/components/responses/ValidationFailed'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403':
-          description: Your role cannot invite (`consumer_team_forbidden`), or the API takes no new members (`consumer_teams_not_released`).
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-        '409':
-          description: Every seat is taken (`consumer_team_member_cap`, with limit and observed), or the address is already on the team.
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-        '429':
-          description: More than 20 invites this hour (`consumer_team_invite_rate_limited`) or too many calls (`consumer_team_rate_limited`).
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-  /v1/consumer-team/{slug}/members/{member_id}:
-    parameters:
-      - name: slug
-        in: path
-        required: true
-        description: The app whose team member your consumer key changes or removes.
-        schema: {type: string}
-      - name: member_id
-        in: path
-        required: true
-        description: The member to change or remove.
-        schema: {type: string}
-    patch:
-      tags: [consumers]
-      operationId: updateConsumerTeamMember
-      summary: Change a member's role or monthly unit cap, with your consumer key.
-      description: Owner and admins only. The owner changes only by transfer.
-      security:
-        - consumerKey: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/UpdateConsumerTeamMemberRequest'}
-      responses:
-        '200':
-          description: The member.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/ConsumerTeamMember'}
-        '400': {$ref: '#/components/responses/ValidationFailed'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403':
-          description: Your role cannot change members, or the target is the owner (`consumer_team_forbidden`).
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '409':
-          description: The member was removed.
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-    delete:
-      tags: [consumers]
-      operationId: removeConsumerTeamMember
-      summary: Remove a member or cancel an invite, with your consumer key.
-      description: |
-        Owner and admins remove anyone but the owner; a member may remove
-        themselves. The member's keys are revoked in the same step.
-      security:
-        - consumerKey: []
-      responses:
-        '200':
-          description: The removed member and how many keys were revoked.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/RemoveConsumerTeamMemberResponse'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403':
-          description: Your role cannot remove this member (`consumer_team_forbidden`).
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-        '404': {$ref: '#/components/responses/NotFound'}
-  /v1/consumer-team/{slug}/transfer:
-    parameters:
-      - name: slug
-        in: path
-        required: true
-        description: The app whose team ownership your consumer key transfers.
-        schema: {type: string}
-    post:
-      tags: [consumers]
-      operationId: transferConsumerTeam
-      summary: Make another active member the owner, with your consumer key.
-      description: Owner only. The old owner becomes an admin.
-      security:
-        - consumerKey: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/TransferConsumerTeamRequest'}
-      responses:
-        '204': {description: Ownership moved.}
-        '400': {$ref: '#/components/responses/ValidationFailed'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403':
-          description: Only the owner transfers (`consumer_team_forbidden`).
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '409':
-          description: The member is not active.
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-  /v1/consumer-team/{slug}/usage:
-    parameters:
-      - name: slug
-        in: path
-        required: true
-        description: The app whose team usage your consumer key reads.
-        schema: {type: string}
-    get:
-      tags: [consumers]
-      operationId: getConsumerTeamUsage
-      summary: Read each member's share of the team's usage, with your consumer key.
-      description: |
-        Sums whole UTC months, the current one included. Owner and admins
-        see every member; a member sees only their own row.
-      security:
-        - consumerKey: []
-      parameters:
-        - name: months
-          in: query
-          description: Months to sum, 1 (default) to 12.
-          schema: {type: integer, minimum: 1, maximum: 12}
-      responses:
-        '200':
-          description: Per-member usage.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/ConsumerTeamUsageResponse'}
-        '400': {$ref: '#/components/responses/ValidationFailed'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
   /v1/status/incidents/{public_id}:
     get:
       tags: [status]
@@ -9536,70 +9245,6 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
-  /v1/apps/{slug}/consumer-credential-fields:
-    parameters:
-      - $ref: '#/components/parameters/Slug'
-    get:
-      tags: [consumers]
-      operationId: listConsumerCredentialFields
-      summary: List the upstream credentials the app's consumers supply.
-      responses:
-        '200':
-          description: The app's credential fields with how many consumers set each.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/ConsumerCredentialFieldsResponse'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
-  /v1/apps/{slug}/consumer-credential-fields/{name}:
-    parameters:
-      - $ref: '#/components/parameters/Slug'
-      - name: name
-        in: path
-        required: true
-        description: The credential field to declare, change or remove.
-        schema: {type: string}
-    put:
-      tags: [consumers]
-      operationId: putConsumerCredentialField
-      summary: Declare or change an upstream credential the app's consumers supply.
-      description: |
-        Each consumer sets their own value. The gateway sends it on that
-        consumer's requests only (header delivery) or the app reads it with
-        the request's ticket (fetch delivery). A required field the consumer
-        has not set is refused before the app wakes.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/PutConsumerCredentialFieldRequest'}
-      responses:
-        '200':
-          description: The stored credential field.
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/ConsumerCredentialField'}
-        '400': {$ref: '#/components/responses/ValidationFailed'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403':
-          description: Consumer credentials are not released to this account (`capability_not_released`).
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '422':
-          description: An invalid name, label, URL or pattern, or the app already has the most fields (`consumer_credential_field_limit_exceeded`, limit 8).
-          content:
-            application/problem+json:
-              schema: {$ref: '#/components/schemas/Problem'}
-    delete:
-      tags: [consumers]
-      operationId: deleteConsumerCredentialField
-      summary: Remove a credential field and every consumer's value for it.
-      responses:
-        '204': {description: The field and every consumer's value for it were removed.}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
   /v1/apps/{slug}/consumer-identities:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -52273,6 +51918,10 @@ components:
         verification:
           $ref: '#/components/schemas/DeploymentResponseCheckResult'
         proof: {$ref: '#/components/schemas/PreviewVerificationResponse'}
+        verification_checked_at:
+          type: string
+          format: date-time
+          description: When the probe in `verification` ran. The saved `proof` keeps its own `checked_at`.
         verified: {type: boolean}
         automatic_previews: {type: boolean}
         repository_previews: {type: boolean}
@@ -65536,6 +65185,10 @@ components:
           type: boolean
           default: false
           description: "Prepare a manual migration: preserve repository service names, suggest project-prefixed app names, leave the project unbound from GitHub push deployments and suppress schedules and async routes. Credentials remain inside the GitHub integration."
+        adopt:
+          type: boolean
+          default: false
+          description: "Move the caller's standalone apps whose names match new services into the project instead of refusing the plan (deploy --project --adopt)."
     SourceReviewRequest:
       description: Git repository and revision selectors to resolve without creating a deployment.
       type: object
@@ -66529,6 +66182,8 @@ components:
           update — scan workload, existing app matches.
           remove — existing app, no scan workload, not protected by --exclude.
           noop — operator excluded via --exclude, or no scan change.
+          adopt — scan workload that `deploy --project --adopt` maps onto a
+            standalone app of the same name; the app moves into the project.
         id is empty for action == create. existing_root_dir is populated
         only when the existing app's root_dir differs from the scan root_dir
         (monorepo collision surface).
@@ -66541,7 +66196,7 @@ components:
           pattern: '^[a-f0-9]{32}$'
         action:
           type: string
-          enum: [create, update, remove, noop]
+          enum: [create, update, remove, noop, adopt]
         existing_root_dir:
           type: string
           description: "RootDir of the existing app row. Empty for create. Populated only when it differs from the scan-time RootDir."
@@ -71076,6 +70731,7 @@ components:
           description: "Complete current roster of active runtimes authorized for this secret by the deployment scope and env_secrets allowlist. Missing guest reports are represented explicitly."
           items: {$ref: '#/components/schemas/SecretRuntimeReloadObservation'}
         runtime_reload_targets_complete: {type: boolean, description: "True when this response includes the complete active, secret-authorized runtime roster. The field is absent from older control-plane responses; callers must fail closed when waiting for acknowledgements."}
+        synced_by: {type: string, description: "Source of the provider sync that owns this key, such as doppler:shop/prd. Absent for a key set by hand; a synced key can only be changed in the provider or after it is detached."}
     SecretRuntimeReloadObservation:
       description: "Non-sensitive active main or explicitly authorized sidecar workload target and optional guest-init projection/signal outcome plus application-owned reload acknowledgement. An application acknowledgement is a self-attestation, not independent verification."
       type: object
@@ -77673,160 +77329,6 @@ components:
         current_count: {type: integer, format: int64, minimum: 0, description: Calls the current value was taken over.}
         baseline_count: {type: integer, format: int64, minimum: 0}
         detected_at: {type: string, format: date-time}
-    ConsumerCredentialField:
-      type: object
-      description: An upstream credential an app's consumers supply.
-      required: [name, label, required, delivery]
-      properties:
-        name:
-          type: string
-          pattern: '^[a-z][a-z0-9_]{0,31}$'
-          description: Field name; also the header suffix (Gregale-Credential-<Name>) in header delivery. `ticket` is reserved.
-        label: {type: string, maxLength: 80, description: What the hosted page shows the consumer for this field.}
-        help_url: {type: string, format: uri, description: An https link explaining where a consumer gets the value.}
-        pattern: {type: string, maxLength: 256, description: An optional RE2 pattern every value must match.}
-        required:
-          type: boolean
-          description: Whether the gateway refuses a call before waking the app when the consumer has not set it.
-        delivery:
-          type: string
-          enum: [header, fetch]
-          description: header sends the value as a request header; fetch lets the app read it from the in-VM endpoint with the request's ticket.
-        created_at: {type: string, format: date-time}
-        updated_at: {type: string, format: date-time}
-        set_count: {type: integer, description: How many consumers have set a value for the field.}
-    ConsumerCredentialFieldsResponse:
-      type: object
-      description: The upstream credential fields an app asks its consumers for.
-      required: [fields]
-      properties:
-        fields:
-          type: array
-          items: {$ref: '#/components/schemas/ConsumerCredentialField'}
-    PutConsumerCredentialFieldRequest:
-      type: object
-      description: Declares or changes one upstream credential field.
-      required: [label]
-      properties:
-        label: {type: string, maxLength: 80}
-        help_url: {type: string, format: uri}
-        pattern: {type: string, maxLength: 256}
-        required: {type: boolean, description: Whether consumers must set the field; defaults to true.}
-        delivery: {type: string, enum: [header, fetch], description: How the app receives the value; defaults to header.}
-    ConsumerCredentialStatus:
-      type: object
-      description: Whether a consumer has set one credential. The value is never returned.
-      required: [name, label, required, set]
-      properties:
-        name: {type: string}
-        label: {type: string}
-        help_url: {type: string, format: uri}
-        required: {type: boolean}
-        set: {type: boolean}
-        updated_at: {type: string, format: date-time}
-    ConsumerCredentialsResponse:
-      type: object
-      description: A consumer's credential fields and whether each is set.
-      required: [credentials]
-      properties:
-        credentials:
-          type: array
-          items: {$ref: '#/components/schemas/ConsumerCredentialStatus'}
-        setup_url:
-          type: string
-          format: uri
-          description: A short-lived signed link to the hosted page. Only on the consumer-key read.
-    PutConsumerCredentialRequest:
-      type: object
-      description: Sets a consumer's value for one credential field.
-      required: [value]
-      properties:
-        value:
-          type: string
-          maxLength: 4096
-          description: The credential value; sealed at rest and never returned.
-    ConsumerTeamMember:
-      type: object
-      description: One member of a consumer team.
-      required: [id, role, status, monthly_unit_cap, created_at]
-      properties:
-        id: {type: string}
-        role: {type: string, enum: [owner, admin, member]}
-        status: {type: string, enum: [invited, active, removed]}
-        email: {type: string}
-        monthly_unit_cap: {type: integer, format: int64, description: The member's own cap inside the shared pool; 0 is none.}
-        invite_expires_at: {type: string, format: date-time}
-        created_at: {type: string, format: date-time}
-        joined_at: {type: string, format: date-time}
-        removed_at: {type: string, format: date-time}
-    ConsumerTeamResponse:
-      type: object
-      description: A consumer team, its seats, and the caller's own member.
-      required: [members, seats, seats_used, you, your_role]
-      properties:
-        members:
-          type: array
-          items: {$ref: '#/components/schemas/ConsumerTeamMember'}
-        seats: {type: integer, description: Seats the current plan allows.}
-        seats_used: {type: integer, description: Active members plus unexpired invites.}
-        you: {type: string, description: The caller's member ID.}
-        your_role: {type: string, enum: [owner, admin, member]}
-        page_url: {type: string, format: uri, description: A one-hour signed link to the hosted team page; owner and admins only.}
-    InviteConsumerTeamMemberRequest:
-      type: object
-      description: Invites one address to the team.
-      required: [email]
-      properties:
-        email: {type: string, format: email, maxLength: 320}
-        role: {type: string, enum: [admin, member], description: Defaults to member.}
-    InviteConsumerTeamMemberResponse:
-      type: object
-      description: The new invite and its join URL, shown only here.
-      required: [member, join_url, emailed]
-      properties:
-        member: {$ref: '#/components/schemas/ConsumerTeamMember'}
-        join_url: {type: string, format: uri}
-        emailed: {type: boolean, description: "Whether Gregale emailed the invite; true only when consumer email is on for the server and the send succeeded. Otherwise share join_url yourself."}
-    UpdateConsumerTeamMemberRequest:
-      type: object
-      description: Changes a member below owner; omitted fields stay.
-      properties:
-        role: {type: string, enum: [admin, member]}
-        monthly_unit_cap: {type: integer, format: int64, minimum: 0}
-    RemoveConsumerTeamMemberResponse:
-      type: object
-      description: The removed member and how many of their keys were revoked.
-      required: [member, keys_revoked]
-      properties:
-        member: {$ref: '#/components/schemas/ConsumerTeamMember'}
-        keys_revoked: {type: integer}
-    TransferConsumerTeamRequest:
-      type: object
-      description: Hands ownership to an active member.
-      required: [member_id]
-      properties:
-        member_id: {type: string}
-    ConsumerTeamUsageMember:
-      type: object
-      description: One member's share of the team's usage.
-      required: [member_id, role, requests, errors, billable_units]
-      properties:
-        member_id: {type: string}
-        email: {type: string}
-        role: {type: string, enum: [owner, admin, member]}
-        requests: {type: integer, format: int64}
-        errors: {type: integer, format: int64}
-        billable_units: {type: integer, format: int64}
-    ConsumerTeamUsageResponse:
-      type: object
-      description: Per-member usage over whole UTC months.
-      required: [from, to, members]
-      properties:
-        from: {type: string, format: date-time}
-        to: {type: string, format: date-time}
-        members:
-          type: array
-          items: {$ref: '#/components/schemas/ConsumerTeamUsageMember'}
     ConsumerIdentity:
       description: "An OAuth sign-in of an app's MCP server and the consumer it bills to."
       type: object

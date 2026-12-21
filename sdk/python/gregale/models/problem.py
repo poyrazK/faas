@@ -76,6 +76,10 @@ class Problem:
     """The running project rollback identified by a project rollback start conflict."""
     workload_candidates: list[FirstGitWorkloadCandidate] | Unset = UNSET
     """Deployable roots found by a first Git deploy plan that needs a source_root. Re-plan with one."""
+    start_command_required: bool | Unset = UNSET
+    """A first Git deploy plan found the framework but no start command it can trust. Re-plan with start_command."""
+    suggested_start_command: str | Unset = UNSET
+    """The best guess at the start command when start_command_required is set. Confirm it or choose another."""
     run_budget: RunBudgetRefusal | Unset = UNSET
     """Budget limit that prevented admission and the current usage against it."""
     current_sequence: int | Unset = UNSET
@@ -265,6 +269,10 @@ class Problem:
                 workload_candidates_item = workload_candidates_item_data.to_dict()
                 workload_candidates.append(workload_candidates_item)
 
+        start_command_required = self.start_command_required
+
+        suggested_start_command = self.suggested_start_command
+
         run_budget: dict[str, Any] | Unset = UNSET
         if not isinstance(self.run_budget, Unset):
             run_budget = self.run_budget.to_dict()
@@ -443,6 +451,10 @@ class Problem:
             field_dict["active_operation_id"] = active_operation_id
         if workload_candidates is not UNSET:
             field_dict["workload_candidates"] = workload_candidates
+        if start_command_required is not UNSET:
+            field_dict["start_command_required"] = start_command_required
+        if suggested_start_command is not UNSET:
+            field_dict["suggested_start_command"] = suggested_start_command
         if run_budget is not UNSET:
             field_dict["run_budget"] = run_budget
         if current_sequence is not UNSET:
@@ -610,6 +622,10 @@ class Problem:
                 workload_candidates_item = FirstGitWorkloadCandidate.from_dict(workload_candidates_item_data)
 
                 workload_candidates.append(workload_candidates_item)
+
+        start_command_required = d.pop("start_command_required", UNSET)
+
+        suggested_start_command = d.pop("suggested_start_command", UNSET)
 
         _run_budget = d.pop("run_budget", UNSET)
         run_budget: RunBudgetRefusal | Unset
@@ -817,6 +833,8 @@ class Problem:
             event_loss_promotion=event_loss_promotion,
             active_operation_id=active_operation_id,
             workload_candidates=workload_candidates,
+            start_command_required=start_command_required,
+            suggested_start_command=suggested_start_command,
             run_budget=run_budget,
             current_sequence=current_sequence,
             agent_approval=agent_approval,

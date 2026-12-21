@@ -225,3 +225,5 @@ postgres_database_bound
 postgres_database_task_active
 postgres_database_not_ready
 postgres_database_task_unsupported
+plan_limit_secret_syncs
+secret_sync_*
