@@ -9113,6 +9113,7 @@
       "runtime",
       "runtime_image_digest",
       "source_bytes",
+      "start_path",
       "started_at",
       "status",
       "stderr",
@@ -21379,6 +21380,7 @@
       "resume_requested_at",
       "resumed_cold",
       "state",
+      "static_egress",
       "task_exit_code",
       "task_kind",
       "task_max_chars",
@@ -21577,6 +21579,31 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_dedicated_egress_assignments",
+    "columns": [
+      "account_id",
+      "assigned_at",
+      "id",
+      "ip",
+      "released_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_dedicated_egress_billing_periods",
+    "columns": [
+      "account_id",
+      "address_days",
+      "amount_cents",
+      "cents_per_month",
+      "finalized_at",
+      "id",
+      "period_end",
+      "period_start"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_storage_billing_periods",
     "columns": [
       "account_id",
@@ -21689,6 +21716,7 @@
       "account_id",
       "created_at",
       "ip",
+      "kind",
       "node_id",
       "note",
       "updated_at"

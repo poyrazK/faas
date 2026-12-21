@@ -2276,6 +2276,9 @@ export type { TransferConsumerTeamRequest } from './models/TransferConsumerTeamR
 export type { TransferOwnershipRequest } from './models/TransferOwnershipRequest.js';
 export type { TriggerKind } from './models/TriggerKind.js';
 export type { Ulimit } from './models/Ulimit.js';
+export type { UnfinishedItem } from './models/UnfinishedItem.js';
+export type { UnfinishedNext } from './models/UnfinishedNext.js';
+export type { UnfinishedWork } from './models/UnfinishedWork.js';
 export type { UpdateAccountBillingInfoRequest } from './models/UpdateAccountBillingInfoRequest.js';
 export type { UpdateAccountReleaseWebhookRequest } from './models/UpdateAccountReleaseWebhookRequest.js';
 export type { UpdateAlertRuleRequest } from './models/UpdateAlertRuleRequest.js';

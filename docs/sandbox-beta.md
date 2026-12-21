@@ -158,6 +158,11 @@ These are built but switched off. Ask us if you need one.
 - Public TCP ports (a raw TCP address on the edge, for Postgres or SSH).
   `gregale sandbox session port-forward` works.
 - Checkpoints and named volumes.
+- Static egress addresses. A session created with
+  `network.static_egress: "shared"` (Hobby and up) leaves from a short,
+  published list of addresses you can allowlist. `GET
+  /v1/sandbox-egress-addresses` returns the list. It needs `web` or
+  `registries` and does not combine with an egress proxy.
 - Browser request rules (block, change or mock requests), form actions by
   selector, and structured extraction.
 

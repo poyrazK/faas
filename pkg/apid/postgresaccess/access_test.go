@@ -145,3 +145,64 @@ func TestManifestBindingsRequireDatabaseScope(t *testing.T) {
 		})
 	}
 }
+
+// The key `gregale login` saves reaches a company organization's databases
+// as its holder, as it reaches every other org route (#8983); other keys
+// bound to the personal organization still answer 404 (org review
+// 2026-12-19).
+func TestCompanyDatabasesAdmitTheHoldersLoginKey(t *testing.T) {
+	ctx := t.Context()
+	identities := state.NewMemStore()
+	owner, err := identities.CreateAccount(ctx, "login-key@postgres-access.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, err := identities.CreateOrg(ctx, state.Org{Slug: "postgres-login-key", Name: "Company", Plan: api.PlanPro})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := identities.AddOrgMember(ctx, org.ID, owner.ID, state.OrgRoleOwner, nil); err != nil {
+		t.Fatal(err)
+	}
+	ownerID := owner.ID
+	personal, err := identities.CreateOrg(ctx, state.Org{Slug: "personal-login-key", Name: "Personal", Plan: api.PlanPro, Personal: true, PersonalOwnerAccountID: &ownerID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := managedpostgres.NewRegistry(managedpostgres.Config{DefaultRegion: "us-east-1", Defaults: map[string]string{"us-east-1": "metadata"}, Backends: []managedpostgres.BackendConfig{{ID: "metadata", Driver: "metadata", Region: "us-east-1", Namespace: "test"}}}, func(string) string { return "" }, map[string]managedpostgres.Factory{"metadata": func(managedpostgres.BackendConfig, func(string) string) (managedpostgres.Provider, error) {
+		return metadataProvider{}, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := managedpostgres.NewService(registry, managedpostgres.NewMemoryStore(), managedpostgres.ServiceOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		key   state.APIKey
+		found bool
+	}{
+		{"cli login key", state.APIKey{OrgID: personal.ID, Label: api.CLILoginKeyLabel}, true},
+		{"company key", state.APIKey{OrgID: org.ID, Label: "ci", OrgRole: state.OrgRoleAdmin}, true},
+		{"mcp login key", state.APIKey{OrgID: personal.ID, Label: api.MCPLoginKeyLabel}, false},
+		{"personal customer key", state.APIKey{OrgID: personal.ID, Label: "ci"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			key := tc.key
+			wrapped := postgresaccess.Wrap(identities, nil, func() *managedpostgres.Service { return service }, func(w http.ResponseWriter, _ *http.Request, _ state.Account) {
+				w.WriteHeader(http.StatusOK)
+			})
+			request := httptest.NewRequest(http.MethodGet, "/v1/orgs/"+org.Slug+"/postgres/databases", nil)
+			request.Pattern = "GET /v1/orgs/{organization}/postgres/databases"
+			request.SetPathValue("organization", org.Slug)
+			request = request.WithContext(authmw.WithPrincipal(ctx, owner, &key, nil))
+			response := httptest.NewRecorder()
+			wrapped(response, request, owner)
+			if found := response.Code != http.StatusNotFound; found != tc.found {
+				t.Fatalf("status %d (%s), want found=%v", response.Code, response.Body, tc.found)
+			}
+		})
+	}
+}

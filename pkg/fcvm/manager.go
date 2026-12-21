@@ -485,6 +485,11 @@ type Instance struct {
 	// agentEgressIP is the VM's address in this node's agent tunnel slice
 	// (ADR-20261117185346 §2); invalid for a VM on the tenant path.
 	agentEgressIP netip.Addr
+	// agentEgressSecretHeld is set before the gateway is given a credential
+	// broker for this VM, so its adoption record stops saying adoptable
+	// before the gateway holds a secret the journal must not
+	// (agentEgressAdoptableLocked). Guarded by Manager.mu.
+	agentEgressSecretHeld bool
 	// AgentRunRelay is the run principal of the VM's relay; host-only.
 	AgentRunRelay *AgentRunRelay `json:"-"`
 	// ExecutionID is the Runs execution principal (the one-shot instance ID).
@@ -1778,6 +1783,7 @@ func (m *Manager) renderHostSMTPAllowlistRules(ctx context.Context, ifChanged bo
 		})
 	}
 	agentRules := m.agentEgressRulesLocked()
+	dedicatedAddrs := m.agentDedicatedAddrsLocked()
 	for id, starting := range m.staticEgressStarting {
 		if m.live[id] != nil {
 			continue
@@ -1805,6 +1811,7 @@ func (m *Manager) renderHostSMTPAllowlistRules(ctx context.Context, ifChanged bo
 	next.StaticEgressRules = staticRules
 	if cfg := m.agentEgress.cfg; cfg != nil {
 		next.AgentEgressIface, next.AgentEgressRules = cfg.Iface, agentRules
+		next.AgentGatewayDedicated = dedicatedAddrs
 	}
 	next.StaticEgressBlockedSources = blockedSources
 	next.PrivateNetworkBridges = privateBridges
@@ -1824,6 +1831,14 @@ func (m *Manager) renderHostSMTPAllowlistRules(ctx context.Context, ifChanged bo
 		m.log.Warn("fcvm: rebuildHostSMTPAllowlistRules reload failed; live ruleset unchanged",
 			"err", err, "rules", len(rules))
 		return err
+	}
+	if cfg := m.agentEgress.cfg; cfg != nil && cfg.Dedicated != nil {
+		// A released session's dedicated address leaves the gateway with
+		// it (ADR-20261220090000 §5); a boot installs its own before it
+		// registers.
+		if err := m.syncAgentDedicatedEgress(ctx); err != nil {
+			m.log.Warn("fcvm: dedicated egress sync failed", "err", err)
+		}
 	}
 	return nil
 }
@@ -4246,6 +4261,10 @@ type WakeRequest struct {
 	// sandboxBroker is a session's opened credential broker, registered
 	// with the agent egress gateway's proxy (ADR-20261208174206 §6).
 	sandboxBroker *agentproxy.BrokerSpec
+	// sandboxDedicatedEgress is a session's dedicated egress address
+	// (ADR-20261220090000 §5): it leaves from it through this node's agent
+	// gateway, or does not boot.
+	sandboxDedicatedEgress netip.Addr
 	// sandboxManifest marks a session booted from an image: LayerKey is
 	// a full-rootfs job image, and vmmd stages sandbox.json on its private
 	// drive1 before boot (Lease.SandboxManifest). It holds that file.

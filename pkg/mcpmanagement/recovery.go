@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/safetext"
 )
 
 const recoveryContractVersion = 1
@@ -224,6 +225,16 @@ func (m *management) toolErrorForCall(name string, args any, err error) *mcp.Cal
 	if name == planFirstGitPreviewTool {
 		if candidates := m.firstGitWorkloadCandidates(err); len(candidates) != 0 {
 			p.WorkloadCandidates = candidates
+			p.Outcome = "refused"
+			p.Recovery = m.recoveryTool(Recovery{Action: "replan", ReuseInputs: true}, planFirstGitPreviewTool, nil)
+			return errorResult(p)
+		}
+		var apiErr *api.APIError
+		if errors.As(err, &apiErr) && apiErr.Problem.StartCommandRequired {
+			// The guess comes from repository content: clean it like any
+			// diagnostic. The agent confirms it with the user or replaces it.
+			p.StartCommandRequired = true
+			p.SuggestedStartCommand = safetext.Truncate(m.clean(apiErr.Problem.SuggestedStartCommand), maxDiagnosticBytes)
 			p.Outcome = "refused"
 			p.Recovery = m.recoveryTool(Recovery{Action: "replan", ReuseInputs: true}, planFirstGitPreviewTool, nil)
 			return errorResult(p)
