@@ -11583,6 +11583,31 @@ groups:
           description: "schedd's template capture loop has not held a ready {{ $labels.runtime }} template on this node for 30 minutes, so those runs cold boot. Check schedd's journal for execution template release unresolved, publication failed or template platform account unavailable, and vmmd's for native snapshot errors."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md"
 
+      # ADR-171 amendments 5 and 6: a ready template that no run restores
+      # from. A template serves a run only on an exact runtime, memory and
+      # ephemeral disk match, so a template captured for a shape nobody
+      # requests reads ready while every run cold boots (production's only
+      # shape, node24 512 MB, matched no default run until amendment 5).
+      # Runs of other shapes cold boot by design, hence a floor of 20 cold
+      # boots with not one restore in the same hour.
+      - alert: FaasExecutionTemplateUnused
+        expr: |
+          (sum by (job, instance, runtime) (increase(schedd_execution_restore_seconds_count{job="schedd-compute",path="cold_boot"}[1h])) >= 20)
+          and on (job, instance, runtime)
+          (sum by (job, instance, runtime) (increase(schedd_execution_restore_seconds_count{job="schedd-compute",path="template"}[1h])) == 0)
+          and on (job, instance, runtime)
+          (min_over_time(schedd_execution_template_ready{job="schedd-compute"}[1h]) == 1)
+        for: 15m
+        labels:
+          severity: warn
+          component: schedd
+          family: code_run_templates
+          public_status: internal
+        annotations:
+          summary: "{{ $labels.runtime }} runs on {{ $labels.instance }} cold boot although a template is ready"
+          description: "schedd has held a ready {{ $labels.runtime }} template on this node for an hour, and in that hour at least 20 runs cold booted and none restored from it. The captured shapes probably match no run that customers send: compare faas_execution_template_shapes with the memory and ephemeral disk of recent runs."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasExecutionTemplateNotReady.md#faasexecutiontemplateunused"
+
   - name: faas_s3_replication
     interval: 1m
     rules:
