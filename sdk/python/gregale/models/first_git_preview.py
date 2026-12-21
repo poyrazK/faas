@@ -50,6 +50,8 @@ class FirstGitPreview:
     head_status: str | Unset = UNSET
     base_branch: str | Unset = UNSET
     preview_app_limit: int | Unset = UNSET
+    start_command_pinned: bool | Unset = UNSET
+    """The start command was confirmed in the plan request rather than read from the repository."""
     preview_url: str | Unset = UNSET
     review_url: str | Unset = UNSET
     missing_keys: list[str] | Unset = UNSET
@@ -113,6 +115,8 @@ class FirstGitPreview:
         base_branch = self.base_branch
 
         preview_app_limit = self.preview_app_limit
+
+        start_command_pinned = self.start_command_pinned
 
         preview_url = self.preview_url
 
@@ -189,6 +193,8 @@ class FirstGitPreview:
             field_dict["base_branch"] = base_branch
         if preview_app_limit is not UNSET:
             field_dict["preview_app_limit"] = preview_app_limit
+        if start_command_pinned is not UNSET:
+            field_dict["start_command_pinned"] = start_command_pinned
         if preview_url is not UNSET:
             field_dict["preview_url"] = preview_url
         if review_url is not UNSET:
@@ -282,6 +288,8 @@ class FirstGitPreview:
 
         preview_app_limit = d.pop("preview_app_limit", UNSET)
 
+        start_command_pinned = d.pop("start_command_pinned", UNSET)
+
         preview_url = d.pop("preview_url", UNSET)
 
         review_url = d.pop("review_url", UNSET)
@@ -354,6 +362,7 @@ class FirstGitPreview:
             head_status=head_status,
             base_branch=base_branch,
             preview_app_limit=preview_app_limit,
+            start_command_pinned=start_command_pinned,
             preview_url=preview_url,
             review_url=review_url,
             missing_keys=missing_keys,
