@@ -649,3 +649,62 @@ DELETE FROM agent_context_suites WHERE id IN (
   SELECT s.id FROM agent_context_suites s
   WHERE s.finished_at IS NOT NULL AND s.finished_at < @cutoff::timestamptz
   ORDER BY s.finished_at LIMIT @batch);
+
+-- The suite worker (apid).
+
+-- name: ClaimSuiteTrial :one
+-- One trial to step: a running one whose lease or step delay has passed,
+-- else a queued one of a suite with a free trial slot. Locking the suite
+-- row keeps two workers from both taking a suite's last slot.
+UPDATE agent_context_suite_trials t
+   SET owner = @owner, lease_until = now() + make_interval(secs => @lease_seconds::int), state = 'running',
+       started_at = COALESCE(t.started_at, now()), phase = CASE WHEN t.phase = '' THEN 'provision' ELSE t.phase END
+ WHERE (t.suite_id, t.n) = (
+   SELECT c.suite_id, c.n
+     FROM agent_context_suite_trials c
+     JOIN agent_context_suites s ON s.id = c.suite_id
+    WHERE s.state IN ('pending', 'running')
+      AND ((c.state = 'running' AND (c.lease_until IS NULL OR c.lease_until < now()))
+        OR (c.state = 'queued' AND NOT s.cancel_requested
+            AND (SELECT count(*) FROM agent_context_suite_trials r WHERE r.suite_id = c.suite_id AND r.state = 'running') < @concurrent::int))
+    ORDER BY (c.state = 'running') DESC, s.created_at, c.n
+    LIMIT 1
+    FOR UPDATE OF c, s SKIP LOCKED)
+RETURNING t.*;
+
+-- name: StartSuite :exec
+UPDATE agent_context_suites SET state = 'running', started_at = now() WHERE id = @id AND state = 'pending';
+
+-- name: SuiteForWork :one
+SELECT sqlc.embed(s), p.name FROM agent_context_suites s JOIN agent_context_packages p ON p.id = s.package_id WHERE s.id = @id;
+
+-- name: SaveSuiteTrial :execrows
+-- Records a step and when the trial is next visited; zero rows means the
+-- lease was lost.
+UPDATE agent_context_suite_trials
+   SET phase = @phase, outcome = @outcome, sandbox_id = @sandbox_id, handle = @handle, run_exit = @run_exit, check_exit = @check_exit,
+       error = @error, lease_until = now() + make_interval(secs => @delay_seconds::int)
+ WHERE suite_id = @suite_id AND n = @n AND owner = @owner AND state = 'running';
+
+-- name: FinishSuiteTrial :execrows
+-- Ends a trial with its outcome and its context run's usage.
+UPDATE agent_context_suite_trials t
+   SET state = @state, outcome = @state, phase = '', handle = '', run_exit = @run_exit, check_exit = @check_exit, error = @error,
+       lease_until = NULL, finished_at = now(),
+       input_tokens = COALESCE((SELECT r.input_tokens FROM agent_context_runs r JOIN agent_context_suites s ON s.id = t.suite_id
+                                 WHERE r.account_id = s.account_id AND r.run_key = t.run_key), 0),
+       cost_millicents = COALESCE((SELECT r.cost_millicents FROM agent_context_runs r JOIN agent_context_suites s ON s.id = t.suite_id
+                                    WHERE r.account_id = s.account_id AND r.run_key = t.run_key), 0)
+ WHERE t.suite_id = @suite_id AND t.n = @n AND t.owner = @owner AND t.state = 'running';
+
+-- name: SuitesToFinish :many
+-- Started suites with no trial left to run.
+SELECT s.* FROM agent_context_suites s
+ WHERE s.state IN ('pending', 'running')
+   AND (s.state = 'running' OR s.cancel_requested)
+   AND NOT EXISTS (SELECT 1 FROM agent_context_suite_trials t WHERE t.suite_id = s.id AND t.state IN ('queued', 'running'))
+ ORDER BY s.created_at LIMIT @lim;
+
+-- name: FinishSuite :execrows
+UPDATE agent_context_suites SET state = @state, pass = @pass, error_code = @error_code, finished_at = now()
+ WHERE id = @id AND state IN ('pending', 'running');

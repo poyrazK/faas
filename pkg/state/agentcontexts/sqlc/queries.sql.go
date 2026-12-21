@@ -316,6 +316,63 @@ func (q *Queries) ClaimImageBuild(ctx context.Context, db DBTX, arg ClaimImageBu
 	return i, err
 }
 
+const claimSuiteTrial = `-- name: ClaimSuiteTrial :one
+
+UPDATE agent_context_suite_trials t
+   SET owner = $1, lease_until = now() + make_interval(secs => $2::int), state = 'running',
+       started_at = COALESCE(t.started_at, now()), phase = CASE WHEN t.phase = '' THEN 'provision' ELSE t.phase END
+ WHERE (t.suite_id, t.n) = (
+   SELECT c.suite_id, c.n
+     FROM agent_context_suite_trials c
+     JOIN agent_context_suites s ON s.id = c.suite_id
+    WHERE s.state IN ('pending', 'running')
+      AND ((c.state = 'running' AND (c.lease_until IS NULL OR c.lease_until < now()))
+        OR (c.state = 'queued' AND NOT s.cancel_requested
+            AND (SELECT count(*) FROM agent_context_suite_trials r WHERE r.suite_id = c.suite_id AND r.state = 'running') < $3::int))
+    ORDER BY (c.state = 'running') DESC, s.created_at, c.n
+    LIMIT 1
+    FOR UPDATE OF c, s SKIP LOCKED)
+RETURNING t.suite_id, t.n, t.task, t.arm, t.version, t.state, t.phase, t.outcome, t.sandbox_id, t.handle, t.run_key, t.run_exit, t.check_exit, t.input_tokens, t.cost_millicents, t.error, t.owner, t.lease_until, t.started_at, t.finished_at
+`
+
+type ClaimSuiteTrialParams struct {
+	Owner        string
+	LeaseSeconds int32
+	Concurrent   int32
+}
+
+// The suite worker (apid).
+// One trial to step: a running one whose lease or step delay has passed,
+// else a queued one of a suite with a free trial slot. Locking the suite
+// row keeps two workers from both taking a suite's last slot.
+func (q *Queries) ClaimSuiteTrial(ctx context.Context, db DBTX, arg ClaimSuiteTrialParams) (AgentContextSuiteTrial, error) {
+	row := db.QueryRow(ctx, claimSuiteTrial, arg.Owner, arg.LeaseSeconds, arg.Concurrent)
+	var i AgentContextSuiteTrial
+	err := row.Scan(
+		&i.SuiteID,
+		&i.N,
+		&i.Task,
+		&i.Arm,
+		&i.Version,
+		&i.State,
+		&i.Phase,
+		&i.Outcome,
+		&i.SandboxID,
+		&i.Handle,
+		&i.RunKey,
+		&i.RunExit,
+		&i.CheckExit,
+		&i.InputTokens,
+		&i.CostMillicents,
+		&i.Error,
+		&i.Owner,
+		&i.LeaseUntil,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const contextImage = `-- name: ContextImage :one
 SELECT account_id, kind, key, storage_key, bytes, created_at FROM agent_context_images WHERE account_id = $1 AND kind = $2 AND key = $3
 `
@@ -986,6 +1043,69 @@ func (q *Queries) FinishImageBuild(ctx context.Context, db DBTX, arg FinishImage
 		arg.PkgImageKey,
 		arg.PkgBytes,
 		arg.ID,
+		arg.Owner,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishSuite = `-- name: FinishSuite :execrows
+UPDATE agent_context_suites SET state = $1, pass = $2, error_code = $3, finished_at = now()
+ WHERE id = $4 AND state IN ('pending', 'running')
+`
+
+type FinishSuiteParams struct {
+	State     string
+	Pass      pgtype.Bool
+	ErrorCode string
+	ID        pgtype.UUID
+}
+
+func (q *Queries) FinishSuite(ctx context.Context, db DBTX, arg FinishSuiteParams) (int64, error) {
+	result, err := db.Exec(ctx, finishSuite,
+		arg.State,
+		arg.Pass,
+		arg.ErrorCode,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishSuiteTrial = `-- name: FinishSuiteTrial :execrows
+UPDATE agent_context_suite_trials t
+   SET state = $1, outcome = $1, phase = '', handle = '', run_exit = $2, check_exit = $3, error = $4,
+       lease_until = NULL, finished_at = now(),
+       input_tokens = COALESCE((SELECT r.input_tokens FROM agent_context_runs r JOIN agent_context_suites s ON s.id = t.suite_id
+                                 WHERE r.account_id = s.account_id AND r.run_key = t.run_key), 0),
+       cost_millicents = COALESCE((SELECT r.cost_millicents FROM agent_context_runs r JOIN agent_context_suites s ON s.id = t.suite_id
+                                    WHERE r.account_id = s.account_id AND r.run_key = t.run_key), 0)
+ WHERE t.suite_id = $5 AND t.n = $6 AND t.owner = $7 AND t.state = 'running'
+`
+
+type FinishSuiteTrialParams struct {
+	State     string
+	RunExit   pgtype.Int4
+	CheckExit pgtype.Int4
+	Error     string
+	SuiteID   pgtype.UUID
+	N         int32
+	Owner     string
+}
+
+// Ends a trial with its outcome and its context run's usage.
+func (q *Queries) FinishSuiteTrial(ctx context.Context, db DBTX, arg FinishSuiteTrialParams) (int64, error) {
+	result, err := db.Exec(ctx, finishSuiteTrial,
+		arg.State,
+		arg.RunExit,
+		arg.CheckExit,
+		arg.Error,
+		arg.SuiteID,
+		arg.N,
 		arg.Owner,
 	)
 	if err != nil {
@@ -3285,6 +3405,49 @@ func (q *Queries) RunTurns(ctx context.Context, db DBTX, arg RunTurnsParams) ([]
 	return items, nil
 }
 
+const saveSuiteTrial = `-- name: SaveSuiteTrial :execrows
+UPDATE agent_context_suite_trials
+   SET phase = $1, outcome = $2, sandbox_id = $3, handle = $4, run_exit = $5, check_exit = $6,
+       error = $7, lease_until = now() + make_interval(secs => $8::int)
+ WHERE suite_id = $9 AND n = $10 AND owner = $11 AND state = 'running'
+`
+
+type SaveSuiteTrialParams struct {
+	Phase        string
+	Outcome      string
+	SandboxID    pgtype.UUID
+	Handle       string
+	RunExit      pgtype.Int4
+	CheckExit    pgtype.Int4
+	Error        string
+	DelaySeconds int32
+	SuiteID      pgtype.UUID
+	N            int32
+	Owner        string
+}
+
+// Records a step and when the trial is next visited; zero rows means the
+// lease was lost.
+func (q *Queries) SaveSuiteTrial(ctx context.Context, db DBTX, arg SaveSuiteTrialParams) (int64, error) {
+	result, err := db.Exec(ctx, saveSuiteTrial,
+		arg.Phase,
+		arg.Outcome,
+		arg.SandboxID,
+		arg.Handle,
+		arg.RunExit,
+		arg.CheckExit,
+		arg.Error,
+		arg.DelaySeconds,
+		arg.SuiteID,
+		arg.N,
+		arg.Owner,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setProposalStatus = `-- name: SetProposalStatus :one
 UPDATE agent_context_proposals
 SET status = $1, version = coalesce($2, version), error_code = $3, updated_at = now()
@@ -3327,6 +3490,15 @@ func (q *Queries) SetProposalStatus(ctx context.Context, db DBTX, arg SetProposa
 	return i, err
 }
 
+const startSuite = `-- name: StartSuite :exec
+UPDATE agent_context_suites SET state = 'running', started_at = now() WHERE id = $1 AND state = 'pending'
+`
+
+func (q *Queries) StartSuite(ctx context.Context, db DBTX, id pgtype.UUID) error {
+	_, err := db.Exec(ctx, startSuite, id)
+	return err
+}
+
 const storedBytes = `-- name: StoredBytes :one
 SELECT coalesce(sum(size), 0)::bigint FROM agent_context_blobs WHERE account_id = $1
 `
@@ -3336,6 +3508,42 @@ func (q *Queries) StoredBytes(ctx context.Context, db DBTX, accountID pgtype.UUI
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const suiteForWork = `-- name: SuiteForWork :one
+SELECT s.id, s.account_id, s.package_id, s.base_version, s.candidate_version, s.checkpoint, s.runner, s.spec, s.trials, s.timeout_seconds, s.max_success_rate_drop, s.state, s.pass, s.error_code, s.cancel_requested, s.created_at, s.started_at, s.finished_at, p.name FROM agent_context_suites s JOIN agent_context_packages p ON p.id = s.package_id WHERE s.id = $1
+`
+
+type SuiteForWorkRow struct {
+	AgentContextSuite AgentContextSuite
+	Name              string
+}
+
+func (q *Queries) SuiteForWork(ctx context.Context, db DBTX, id pgtype.UUID) (SuiteForWorkRow, error) {
+	row := db.QueryRow(ctx, suiteForWork, id)
+	var i SuiteForWorkRow
+	err := row.Scan(
+		&i.AgentContextSuite.ID,
+		&i.AgentContextSuite.AccountID,
+		&i.AgentContextSuite.PackageID,
+		&i.AgentContextSuite.BaseVersion,
+		&i.AgentContextSuite.CandidateVersion,
+		&i.AgentContextSuite.Checkpoint,
+		&i.AgentContextSuite.Runner,
+		&i.AgentContextSuite.Spec,
+		&i.AgentContextSuite.Trials,
+		&i.AgentContextSuite.TimeoutSeconds,
+		&i.AgentContextSuite.MaxSuccessRateDrop,
+		&i.AgentContextSuite.State,
+		&i.AgentContextSuite.Pass,
+		&i.AgentContextSuite.ErrorCode,
+		&i.AgentContextSuite.CancelRequested,
+		&i.AgentContextSuite.CreatedAt,
+		&i.AgentContextSuite.StartedAt,
+		&i.AgentContextSuite.FinishedAt,
+		&i.Name,
+	)
+	return i, err
 }
 
 const suiteTrials = `-- name: SuiteTrials :many
@@ -3370,6 +3578,54 @@ func (q *Queries) SuiteTrials(ctx context.Context, db DBTX, suiteID pgtype.UUID)
 			&i.Error,
 			&i.Owner,
 			&i.LeaseUntil,
+			&i.StartedAt,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const suitesToFinish = `-- name: SuitesToFinish :many
+SELECT s.id, s.account_id, s.package_id, s.base_version, s.candidate_version, s.checkpoint, s.runner, s.spec, s.trials, s.timeout_seconds, s.max_success_rate_drop, s.state, s.pass, s.error_code, s.cancel_requested, s.created_at, s.started_at, s.finished_at FROM agent_context_suites s
+ WHERE s.state IN ('pending', 'running')
+   AND (s.state = 'running' OR s.cancel_requested)
+   AND NOT EXISTS (SELECT 1 FROM agent_context_suite_trials t WHERE t.suite_id = s.id AND t.state IN ('queued', 'running'))
+ ORDER BY s.created_at LIMIT $1
+`
+
+// Started suites with no trial left to run.
+func (q *Queries) SuitesToFinish(ctx context.Context, db DBTX, lim int32) ([]AgentContextSuite, error) {
+	rows, err := db.Query(ctx, suitesToFinish, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextSuite{}
+	for rows.Next() {
+		var i AgentContextSuite
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.PackageID,
+			&i.BaseVersion,
+			&i.CandidateVersion,
+			&i.Checkpoint,
+			&i.Runner,
+			&i.Spec,
+			&i.Trials,
+			&i.TimeoutSeconds,
+			&i.MaxSuccessRateDrop,
+			&i.State,
+			&i.Pass,
+			&i.ErrorCode,
+			&i.CancelRequested,
+			&i.CreatedAt,
 			&i.StartedAt,
 			&i.FinishedAt,
 		); err != nil {

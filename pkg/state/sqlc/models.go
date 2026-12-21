@@ -673,6 +673,52 @@ type AgentContextRunOutcome struct {
 	RecordedAt pgtype.Timestamptz
 }
 
+// ADR-20261218233807 §7.3 suite evaluations of a candidate package version against live; apid only.
+type AgentContextSuite struct {
+	ID                 pgtype.UUID
+	AccountID          pgtype.UUID
+	PackageID          pgtype.UUID
+	BaseVersion        int32
+	CandidateVersion   int32
+	Checkpoint         string
+	Runner             string
+	Spec               []byte
+	Trials             int32
+	TimeoutSeconds     int32
+	MaxSuccessRateDrop int32
+	State              string
+	Pass               pgtype.Bool
+	ErrorCode          string
+	CancelRequested    bool
+	CreatedAt          pgtype.Timestamptz
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §7.3 one trial of a suite task in its own sandbox session; apid only.
+type AgentContextSuiteTrial struct {
+	SuiteID        pgtype.UUID
+	N              int32
+	Task           int32
+	Arm            string
+	Version        int32
+	State          string
+	Phase          string
+	Outcome        string
+	SandboxID      pgtype.UUID
+	Handle         string
+	RunKey         string
+	RunExit        pgtype.Int4
+	CheckExit      pgtype.Int4
+	InputTokens    int64
+	CostMillicents int64
+	Error          string
+	Owner          string
+	LeaseUntil     pgtype.Timestamptz
+	StartedAt      pgtype.Timestamptz
+	FinishedAt     pgtype.Timestamptz
+}
+
 // ADR-20261218233807 §5 one model call of a context run: sizes, token shares and keyed digests, never text; outboundd only.
 type AgentContextTurn struct {
 	RunID             pgtype.UUID
