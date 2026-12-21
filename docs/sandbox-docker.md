@@ -81,8 +81,10 @@ session.
   above can carry a credential; a private registry on another host needs
   `--network web`.
 - **From code.** `"registry_credentials": {"project": "shop", "registries":
-  ["ghcr.io"]}` next to `"docker": true` on `POST /v1/sandboxes`, and the
-  same object on the MCP tool `gregale_create_sandbox`. The session's
+  ["ghcr.io"]}` next to `"docker": true` on `POST /v1/sandboxes` (and its
+  batch form), and the same object on the MCP tool `gregale_create_sandbox`. The SDKs take
+  it too: Agents SDK and E2B shim `registryCredentials: { project, registries }`
+  (Python `registry_credentials={"project": ..., "registries": [...]}`). The session's
   `credentials` list each registry with its placeholder and the source
   `project:shop`, never the password.
 
@@ -145,6 +147,11 @@ gregale sandbox job run --docker -- docker compose up --abort-on-container-exit
 A rerun and `gregale sandbox job debug open` keep Docker. A daemon that does not
 start fails the job in `provisioning` with `sandbox_docker_unavailable` and
 the reason.
+
+A job pulls private images the same way as a session: add
+`--registry-credentials shop=ghcr.io` (or `"registry_credentials"` in the job
+request). A rerun and a debug session keep them, and each is checked against
+the key that starts it.
 
 ## When Docker does not work
 
