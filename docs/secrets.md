@@ -465,7 +465,8 @@ Deleting a sync detaches every key and keeps the values.
 A sync can write to a project environment's shared secrets
 (`--project-env shop/staging`) or a personal secret group
 (`--secret-group payments`) instead of an app. `project secrets set|unset` and
-`secret-group set|unset|undo` refuse a synced key the same way. A group sync
+`secret-group set|unset|undo` refuse a synced key the same way, and
+`project secrets list` and `secret-group get` mark it with its source. A group sync
 with `--restart-on-change` restarts each app scope the group is linked to; a
 project environment's services read new values at their next boot, so
 `--restart-on-change` is refused there, as `env import --restart` is.

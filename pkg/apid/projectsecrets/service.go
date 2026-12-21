@@ -52,6 +52,13 @@ type SyncedKeyGuard interface {
 	SyncedKeyProblem(ctx context.Context, environmentID, key string) *api.Problem
 }
 
+// SyncedKeyLister is the optional Host seam that names the keys secret
+// syncs own in an environment, each with its sync's source, for list's
+// synced_by.
+type SyncedKeyLister interface {
+	SyncedKeys(ctx context.Context, environmentID string) map[string]string
+}
+
 // syncedKeyProblem asks the SyncedKeyGuard, if the Host has one.
 func (s Service) syncedKeyProblem(ctx context.Context, environment state.ProjectEnvironment, key string) *api.Problem {
 	if guard, ok := s.Host.(SyncedKeyGuard); ok {
@@ -76,9 +83,15 @@ func (s Service) List(w http.ResponseWriter, r *http.Request, acct state.Account
 		writeStoreProblem(w, err, project.Slug, environment.Slug)
 		return
 	}
+	var synced map[string]string
+	if lister, ok := s.Host.(SyncedKeyLister); ok {
+		synced = lister.SyncedKeys(r.Context(), environment.ID)
+	}
 	out := make([]api.ProjectEnvironmentSharedSecret, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, s.toAPI(row))
+		item := s.toAPI(row)
+		item.SyncedBy = synced[row.Key]
+		out = append(out, item)
 	}
 	httpkit.WriteJSON(w, http.StatusOK, api.ProjectEnvironmentSharedSecretsResponse{
 		ProjectSlug: project.Slug, Environment: environment.Slug, Secrets: out,

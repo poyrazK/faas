@@ -329,11 +329,17 @@ func (s *server) secretSyncedTargetProblem(ctx context.Context, target, key stri
 // secretSyncedKeys maps an app scope's synced keys to their sync's source,
 // for env list's synced_by; nil when none or unreadable.
 func (s *server) secretSyncedKeys(ctx context.Context, app state.App, scope string) map[string]string {
+	return s.secretSyncedTargetKeys(ctx, state.SecretSyncAppTarget(app.ID, scope))
+}
+
+// secretSyncedTargetKeys maps a sync target's keys to their sync's source;
+// nil when none or unreadable.
+func (s *server) secretSyncedTargetKeys(ctx context.Context, target string) map[string]string {
 	store, ok := s.store.(state.SecretSyncStore)
 	if !ok {
 		return nil
 	}
-	owners, err := store.SecretSyncKeyOwners(ctx, state.SecretSyncAppTarget(app.ID, scope))
+	owners, err := store.SecretSyncKeyOwners(ctx, target)
 	if err != nil || len(owners) == 0 {
 		return nil
 	}

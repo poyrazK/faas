@@ -152219,6 +152219,7 @@ components:
         value_hash: { type: string, description: "HMAC fingerprint of the value, for comparing values without revealing them." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        synced_by: { type: string, description: "Source of the secret sync that owns this key, such as doppler:shop/prd or op://Production/stripe. Absent for a key set by hand; a synced key can only be changed at the provider or after it is detached." }
 
     ProjectEnvironmentSharedSecretsResponse:
       description: The secrets a project environment shares with its services.
@@ -152610,6 +152611,7 @@ components:
         value_hash: { type: string, description: "Per-owner HMAC fingerprint of this group value." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        synced_by: { type: string, description: "Source of the secret sync that owns this key, such as doppler:shop/prd or op://Production/stripe. Absent for a key set by hand; a synced key can only be changed at the provider or after it is detached." }
 
     SecretRotationItem:
       description: One sealed key with a rotation policy; the target fields are those of SecretRotationTarget. Never a value.
