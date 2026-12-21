@@ -26,6 +26,17 @@ RETURNING *;
 SELECT * FROM secret_syncs
 WHERE account_id = sqlc.arg(account_id)::uuid AND id = sqlc.arg(id)::uuid;
 
+-- name: GetSecretSyncByID :one
+-- The unauthenticated provider webhook's lookup; the caller checks the
+-- signature before acting.
+SELECT * FROM secret_syncs WHERE id = sqlc.arg(id)::uuid;
+
+-- name: SetSecretSyncWebhookSecret :execrows
+UPDATE secret_syncs SET
+    webhook_secret_sealed = sqlc.arg(webhook_secret_sealed)::bytea,
+    updated_at = now()
+WHERE account_id = sqlc.arg(account_id)::uuid AND id = sqlc.arg(id)::uuid;
+
 -- name: ListSecretSyncs :many
 SELECT * FROM secret_syncs
 WHERE account_id = sqlc.arg(account_id)::uuid

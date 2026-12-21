@@ -38,9 +38,13 @@ func envSyncServer(t *testing.T) *[]envSyncCall {
 			paused := item
 			paused.ID, paused.Status = "s-2", "paused_large_removal"
 			_ = json.NewEncoder(w).Encode(api.SecretSyncsResponse{Syncs: []api.SecretSync{item, paused}})
+		case r.URL.Path == "/v1/secret-syncs/s-1/webhook-secret":
+			_ = json.NewEncoder(w).Encode(api.SecretSyncResponse{Sync: &item,
+				Webhook: &api.SecretSyncWebhook{URL: "https://api.example.test/v1/secret-syncs/s-1/webhook", Secret: "whsec-rotated"}})
 		case r.URL.Path == "/v1/secret-syncs":
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(api.SecretSyncResponse{Sync: &item, Plan: &api.SecretSyncPlan{Create: []string{"A", "B"}, SkippedExisting: []string{"C"}}})
+			_ = json.NewEncoder(w).Encode(api.SecretSyncResponse{Sync: &item, Plan: &api.SecretSyncPlan{Create: []string{"A", "B"}, SkippedExisting: []string{"C"}},
+				Webhook: &api.SecretSyncWebhook{URL: "https://api.example.test/v1/secret-syncs/s-1/webhook", Secret: "whsec-new"}})
 		default:
 			_ = json.NewEncoder(w).Encode(api.SecretSyncResponse{Sync: &item})
 		}
@@ -80,7 +84,8 @@ func TestEnvSyncCreateReadsTheTokenFromStdin(t *testing.T) {
 		strings.Join(req.Only, ",") != "A,B" {
 		t.Fatalf("request = %+v", req)
 	}
-	for _, s := range []string{"Sync s-1: doppler:shop/prd → api/production", "Create: A, B", "Skipped (already set; --adopt takes them): C"} {
+	for _, s := range []string{"Sync s-1: doppler:shop/prd → api/production", "Create: A, B", "Skipped (already set; --adopt takes them): C",
+		"URL:    https://api.example.test/v1/secret-syncs/s-1/webhook", "Secret: whsec-new"} {
 		if !strings.Contains(out, s) {
 			t.Fatalf("output lacks %q:\n%s", s, out)
 		}
@@ -175,5 +180,20 @@ func TestEnvSyncListAndVerbs(t *testing.T) {
 	}
 	if code, _ := runEnvSync(t, "", "detach", "s-1"); code == 0 {
 		t.Fatal("detach without --key succeeded")
+	}
+}
+
+// webhook makes a new signing secret and prints it with the URL, once.
+func TestEnvSyncWebhookRotatesTheSecret(t *testing.T) {
+	calls := envSyncServer(t)
+	code, out := runEnvSync(t, "", "webhook", "s-1")
+	if code != 0 || len(*calls) != 1 || (*calls)[0].method+" "+(*calls)[0].path != "POST /v1/secret-syncs/s-1/webhook-secret" {
+		t.Fatalf("code = %d, calls = %+v, out = %s", code, *calls, out)
+	}
+	if !strings.Contains(out, "Secret: whsec-rotated") || !strings.Contains(out, "/v1/secret-syncs/s-1/webhook") {
+		t.Fatalf("output lacks the new webhook:\n%s", out)
+	}
+	if code, _ := runEnvSync(t, "", "webhook"); code == 0 {
+		t.Fatal("webhook without an id succeeded")
 	}
 }

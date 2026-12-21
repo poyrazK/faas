@@ -168,3 +168,45 @@ func testSecretSyncs(t *testing.T, store secretSyncTestStore) {
 		t.Fatalf("list = %+v", list)
 	}
 }
+
+func TestMemSecretSyncWebhookSecret(t *testing.T) {
+	testSecretSyncWebhookSecret(t, state.NewMemStore())
+}
+
+func TestPgSecretSyncWebhookSecret(t *testing.T) {
+	store, _, _ := pgWithPool(t)
+	testSecretSyncWebhookSecret(t, store)
+}
+
+// A sync's webhook secret is set by its owner only and read back by id
+// alone, for the unauthenticated provider webhook.
+func testSecretSyncWebhookSecret(t *testing.T, store secretSyncTestStore) {
+	f := seedRuntimeAppEnv(t, store)
+	ctx := t.Context()
+	sync, err := store.CreateSecretSync(ctx, state.SecretSync{AccountID: f.account.ID, Provider: state.SecretSyncProviderDoppler,
+		SourceRef: "doppler:shop/prd", TargetKind: state.SecretSyncTargetApp, AppID: f.app.ID, Scope: "production",
+		OnlyKeys: []string{}, TokenSealed: []byte("sealed"), IntervalSeconds: 300}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetSecretSyncByID(ctx, sync.ID); err != nil || got.AccountID != f.account.ID || len(got.WebhookSecretSealed) != 0 {
+		t.Fatalf("by id before a secret = %+v, %v", got, err)
+	}
+	if err := store.SetSecretSyncWebhookSecret(ctx, "00000000-0000-0000-0000-000000000000", sync.ID, []byte("whsec")); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("set by another owner = %v", err)
+	}
+	if err := store.SetSecretSyncWebhookSecret(ctx, f.account.ID, sync.ID, nil); !errors.Is(err, state.ErrInvalidArgument) {
+		t.Fatalf("set empty = %v", err)
+	}
+	if err := store.SetSecretSyncWebhookSecret(ctx, f.account.ID, sync.ID, []byte("whsec")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.GetSecretSyncByID(ctx, sync.ID); err != nil || string(got.WebhookSecretSealed) != "whsec" {
+		t.Fatalf("by id = %+v, %v", got, err)
+	}
+	for _, id := range []string{"00000000-0000-0000-0000-000000000000", "not-a-uuid"} {
+		if _, err := store.GetSecretSyncByID(ctx, id); !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("by unknown id %q = %v", id, err)
+		}
+	}
+}

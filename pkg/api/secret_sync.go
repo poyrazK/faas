@@ -58,6 +58,9 @@ const (
 	CodeSecretSyncKeyOwned = "secret_sync_key_owned"
 	// CodeSecretKeySynced is the 409 for a hand edit of a key a sync owns.
 	CodeSecretKeySynced = "secret_key_synced"
+	// CodeSecretSyncWebhookUnsupported is the 400 for a webhook secret on a
+	// provider with no change webhook (1Password follows the schedule).
+	CodeSecretSyncWebhookUnsupported = "secret_sync_webhook_unsupported"
 )
 
 // ErrSecretKeySynced is the 409 for a set, unset, rotate or undo of a key
@@ -234,6 +237,9 @@ type SecretSync struct {
 	NextRunAt       time.Time        `json:"next_run_at"`
 	Keys            []string         `json:"keys"`
 	CreatedAt       time.Time        `json:"created_at"`
+	// WebhookConfigured reports whether the sync has a webhook signing
+	// secret; the secret itself is shown once, at create or rotate.
+	WebhookConfigured bool `json:"webhook_configured"`
 }
 
 // SecretSyncResponse wraps one sync, and the plan of the run a create,
@@ -242,6 +248,17 @@ type SecretSyncResponse struct {
 	Sync   *SecretSync     `json:"sync,omitempty"`
 	Plan   *SecretSyncPlan `json:"plan,omitempty"`
 	DryRun bool            `json:"dry_run,omitempty"`
+	// Webhook is the provider webhook to configure, returned once by a
+	// create of a Doppler sync and by a webhook rotate.
+	Webhook *SecretSyncWebhook `json:"webhook,omitempty"`
+}
+
+// SecretSyncWebhook is where the provider calls when the source changes and
+// the secret it signs the call with (ADR-20261218082208 §2). A valid call
+// only marks the sync due; its body is never trusted for values.
+type SecretSyncWebhook struct {
+	URL    string `json:"url"`
+	Secret string `json:"secret"`
 }
 
 // SecretSyncsResponse lists an owner's syncs.
@@ -281,6 +298,13 @@ func (c *Client) DeleteSecretSync(ctx context.Context, id string) error {
 func (c *Client) RunSecretSync(ctx context.Context, id string, req RunSecretSyncRequest) (SecretSyncResponse, error) {
 	var out SecretSyncResponse
 	return out, c.do(ctx, http.MethodPost, secretSyncPath(id)+"/run", req, &out)
+}
+
+// RotateSecretSyncWebhook replaces a Doppler sync's webhook signing secret
+// and returns the webhook to configure.
+func (c *Client) RotateSecretSyncWebhook(ctx context.Context, id string) (SecretSyncResponse, error) {
+	var out SecretSyncResponse
+	return out, c.do(ctx, http.MethodPost, secretSyncPath(id)+"/webhook-secret", nil, &out)
 }
 
 // SetSecretSyncToken replaces a sync's provider token.

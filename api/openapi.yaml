@@ -72653,6 +72653,76 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/secret-syncs/{id}/webhook-secret:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID of the Doppler sync whose webhook secret to replace.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [secrets]
+      operationId: rotateSecretSyncWebhook
+      summary: Replace a Doppler sync's webhook signing secret.
+      description: |
+        Makes a new signing secret and returns the webhook to configure in
+        Doppler. The old secret stops verifying at once. The secret is shown
+        only in this response and the create response.
+      responses:
+        '200':
+          description: The sync and its webhook.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretSyncResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/secret-syncs/{id}/webhook:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID of the sync Doppler notifies.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [secrets]
+      operationId: receiveSecretSyncWebhook
+      summary: Doppler's change notification for a secret sync.
+      description: |
+        This route does not use a Gregale bearer key. X-Doppler-Signature
+        must be sha256= and the hex HMAC-SHA256 of the raw body under the
+        sync's webhook secret. A verified call only marks the sync due; the
+        next run reads the config through Doppler's API, and the body is
+        never read for values. An unknown sync and a bad signature both
+        answer 401; failures count against a per-IP limit.
+      security: []
+      parameters:
+        - name: X-Doppler-Signature
+          in: header
+          required: true
+          description: sha256= and the hex HMAC-SHA256 of the raw body.
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        '202':
+          description: The sync is due and runs within a minute.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [due] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/ValidationFailed' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/secrets:
     get:
       tags: [secrets]
@@ -152492,6 +152562,7 @@ components:
         next_run_at: { type: string, format: date-time }
         keys: { type: array, items: { type: string }, description: The keys this sync manages. }
         created_at: { type: string, format: date-time }
+        webhook_configured: { type: boolean, description: Whether the sync has a Doppler webhook signing secret. }
 
     SecretSyncResponse:
       type: object
@@ -152500,6 +152571,15 @@ components:
         sync: { $ref: '#/components/schemas/SecretSync' }
         plan: { $ref: '#/components/schemas/SecretSyncPlan' }
         dry_run: { type: boolean }
+        webhook: { $ref: '#/components/schemas/SecretSyncWebhook' }
+
+    SecretSyncWebhook:
+      type: object
+      description: Where Doppler calls when the config changes, and the secret it signs the call with. Returned only by a create of a Doppler sync and by a webhook rotate.
+      required: [url, secret]
+      properties:
+        url: { type: string, format: uri }
+        secret: { type: string, description: The webhook signing secret. Paste it into Doppler; it is not shown again. }
 
     SecretSyncsResponse:
       type: object

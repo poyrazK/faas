@@ -427,9 +427,16 @@ doppler configs tokens create gregale --project shop --config prd --plain \
 gregale env sync list
 ```
 
-`create` runs the sync once and prints what it did. Keys the app already has
-are skipped and named, as with an import; `--adopt` takes them over (the old
-value stays in history). `--only` and `--prefix` work as they do for import.
+`create` runs the sync once and prints what it did, and a Doppler webhook URL
+and signing secret, shown only then. Add them in Doppler under the project's
+Webhooks so a change syncs within a minute instead of on the next scheduled
+run. The webhook only tells Gregale to run the sync; Gregale still reads the
+values from Doppler's API with the service token. Lost the secret? Run
+`gregale env sync webhook <id>` for a new one; the old one stops working.
+
+Keys the app already has are skipped and named, as with an import; `--adopt`
+takes them over (the old value stays in history). `--only` and `--prefix` work
+as they do for import.
 Each run that changes something is recorded as one config change in
 `env history`.
 

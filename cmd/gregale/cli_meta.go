@@ -5809,6 +5809,8 @@ var cliCommands = []cliCommand{
 					{Name: "confirm-removals", Short: "apply a run held because it removes most of the sync's keys", Bool: true},
 				}},
 				{Name: "set-token", Short: "Replace a sync's service token (read from stdin) and re-enable it", Positionals: []string{"<id>"}},
+				{Name: "webhook", Short: "Make a new Doppler webhook secret for a sync and show the webhook to configure", Positionals: []string{"<id>"},
+					Notes: []string{"The old secret stops working at once; paste the new one into Doppler's webhook settings."}},
 				{Name: "detach", Short: "Stop syncing one key; its value stays as an ordinary secret", Positionals: []string{"<id>"}, Flags: []cliFlag{
 					{Name: "key", Short: "key to stop syncing", Value: "KEY", Req: true},
 				}},

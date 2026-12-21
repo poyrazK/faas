@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,6 +62,20 @@ func (h *fakeHost) AppScope(_ context.Context, _ state.App, scope string) (strin
 func (h *fakeHost) ConfigProblem(context.Context, state.App, string) *api.Problem { return nil }
 func (h *fakeHost) SealToken(ownerID, token string) ([]byte, error) {
 	return []byte(ownerID + "|" + token), nil
+}
+func (h *fakeHost) SealWebhookSecret(ownerID, secret string) ([]byte, error) {
+	return []byte("wh|" + ownerID + "|" + secret), nil
+}
+func (h *fakeHost) OpenWebhookSecret(ownerID string, sealed []byte) (string, error) {
+	kind, rest, _ := strings.Cut(string(sealed), "|")
+	owner, secret, ok := strings.Cut(rest, "|")
+	if kind != "wh" || !ok || owner != ownerID {
+		return "", errors.New("webhook secret unavailable")
+	}
+	return secret, nil
+}
+func (h *fakeHost) WebhookURL(syncID string) string {
+	return "https://api.example.test/v1/secret-syncs/" + syncID + "/webhook"
 }
 func (h *fakeHost) OpenToken(ownerID string, sealed []byte) (string, error) {
 	owner, token, ok := cut(string(sealed))

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	gosync "sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/secretsync"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
+	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/secretimport"
 	core "github.com/onebox-faas/faas/pkg/secretsync"
@@ -66,21 +68,48 @@ func (h secretSyncHost) ConfigProblem(ctx context.Context, app state.App, scope 
 // SealToken seals a provider token as an account value whose namespace binds
 // the owning account (ADR 20261022111812).
 func (h secretSyncHost) SealToken(ownerID, token string) ([]byte, error) {
-	recipients, err := accountRecipients(hostSecretRecipient())
-	if err != nil {
-		return nil, errors.New("secret sync token sealing unavailable")
-	}
-	return secretbox.SealBytesTo(recipients, api.SecretSyncTokenNamespacePrefix+ownerID, []byte(token), api.SecretSyncTokenMaxBytes)
+	return sealSyncValue(api.SecretSyncTokenNamespacePrefix+ownerID, token, api.SecretSyncTokenMaxBytes, "token")
 }
 
 func (h secretSyncHost) OpenToken(ownerID string, sealed []byte) (string, error) {
+	return openSyncValue(api.SecretSyncTokenNamespacePrefix+ownerID, sealed, "token")
+}
+
+func (h secretSyncHost) SealWebhookSecret(ownerID, secret string) ([]byte, error) {
+	return sealSyncValue(api.SecretSyncWebhookSecretNamespacePrefix+ownerID, secret, api.SecretSyncWebhookSecretMaxBytes, "webhook secret")
+}
+
+func (h secretSyncHost) OpenWebhookSecret(ownerID string, sealed []byte) (string, error) {
+	return openSyncValue(api.SecretSyncWebhookSecretNamespacePrefix+ownerID, sealed, "webhook secret")
+}
+
+// WebhookURL is the sync's public webhook on the API host, like inbound
+// webhook URLs.
+func (h secretSyncHost) WebhookURL(syncID string) string {
+	domain := strings.TrimPrefix(strings.TrimSpace(h.s.platformHost()), ".")
+	return "https://api." + domain + "/v1/secret-syncs/" + syncID + "/webhook"
+}
+
+// sealSyncValue seals one sync credential as an account value whose
+// namespace binds the owning account (ADR 20261022111812).
+func sealSyncValue(namespace, value string, maxBytes int, noun string) ([]byte, error) {
+	recipients, err := accountRecipients(hostSecretRecipient())
+	if err != nil {
+		return nil, errors.New("secret sync " + noun + " sealing unavailable")
+	}
+	return secretbox.SealBytesTo(recipients, namespace, []byte(value), maxBytes)
+}
+
+// openSyncValue opens a sealed sync credential, refusing one sealed under
+// another namespace (another owner, or the other credential kind).
+func openSyncValue(namespace string, sealed []byte, noun string) (string, error) {
 	identities := accountIdentities()
 	if len(identities) == 0 {
-		return "", errors.New("secret sync token unsealing unavailable")
+		return "", errors.New("secret sync " + noun + " unsealing unavailable")
 	}
-	namespace, data, err := secretbox.OpenBytesMulti(identities, sealed)
-	if err != nil || namespace != api.SecretSyncTokenNamespacePrefix+ownerID || len(data) == 0 {
-		return "", errors.New("secret sync token unavailable")
+	got, data, err := secretbox.OpenBytesMulti(identities, sealed)
+	if err != nil || got != namespace || len(data) == 0 {
+		return "", errors.New("secret sync " + noun + " unavailable")
 	}
 	return string(data), nil
 }
@@ -222,6 +251,16 @@ func (s *server) registerSecretSyncRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/secret-syncs/{id}/run", write(svc.Run))
 	mux.HandleFunc("PUT /v1/secret-syncs/{id}/token", write(svc.SetToken))
 	mux.HandleFunc("POST /v1/secret-syncs/{id}/detach", write(svc.Detach))
+	mux.HandleFunc("POST /v1/secret-syncs/{id}/webhook-secret", write(svc.RotateWebhook))
+	// Unauthenticated: Doppler's change notification, signed with the sync's
+	// webhook secret. Failed signatures count against a per-IP bucket, as for
+	// inbound webhooks; a provider sending valid calls is never limited.
+	mux.Handle("POST /v1/secret-syncs/{id}/webhook", middleware.AuthLimit(middleware.AuthLimitConfig{
+		Log:           s.log,
+		Window:        time.Minute,
+		MaxFailures:   api.InboundWebhookFailuresPerIPPerMinute,
+		CountStatuses: []int{http.StatusUnauthorized},
+	})(http.HandlerFunc(svc.Webhook)))
 }
 
 // runSecretSyncLoop runs due syncs on this apid. Leases keep a sync on one

@@ -61,7 +61,13 @@ func (s Service) Create(w http.ResponseWriter, r *http.Request, acct state.Accou
 		return
 	}
 	out := s.runNow(r, created, opts)
-	s.writeSync(w, r, http.StatusCreated, created.AccountID, created.ID, out.Plan)
+	// A Doppler sync gets its webhook at once; the secret is shown only now.
+	// A failure here leaves the schedule running: rotate the webhook later.
+	var webhook *api.SecretSyncWebhook
+	if created.Provider == state.SecretSyncProviderDoppler {
+		webhook, _ = s.issueWebhook(r, created)
+	}
+	s.writeSyncWith(w, r, http.StatusCreated, created.AccountID, created.ID, out.Plan, webhook)
 }
 
 // newSync resolves the target and builds the unsaved sync. A nil sync with
@@ -258,13 +264,17 @@ func (s Service) load(w http.ResponseWriter, r *http.Request, acct state.Account
 }
 
 func (s Service) writeSync(w http.ResponseWriter, r *http.Request, status int, accountID, id string, plan *core.Plan) {
+	s.writeSyncWith(w, r, status, accountID, id, plan, nil)
+}
+
+func (s Service) writeSyncWith(w http.ResponseWriter, r *http.Request, status int, accountID, id string, plan *core.Plan, webhook *api.SecretSyncWebhook) {
 	sync, err := s.Host.Store().GetSecretSync(r.Context(), accountID, id)
 	if err != nil {
 		writeLoadError(w, err)
 		return
 	}
 	view := s.view(r, sync)
-	httpkit.WriteJSON(w, status, api.SecretSyncResponse{Sync: &view, Plan: planView(plan)})
+	httpkit.WriteJSON(w, status, api.SecretSyncResponse{Sync: &view, Plan: planView(plan), Webhook: webhook})
 }
 
 func (s Service) writePreview(w http.ResponseWriter, out Outcome, dryRun bool) {
@@ -285,7 +295,7 @@ func (s Service) view(r *http.Request, sync state.SecretSync) api.SecretSync {
 		Only: nonNil(sync.OnlyKeys), RestartOnChange: sync.RestartOnChange, IntervalSeconds: int(s.Host.Interval().Seconds()),
 		Status: sync.Status, LastErrorCode: sync.LastErrorCode, LastChangedKeys: nonNil(sync.LastChangedKeys),
 		LastRunAt: timePtr(sync.LastRunAt), LastSuccessAt: timePtr(sync.LastSuccessAt), FailingSince: timePtr(sync.FailingSince),
-		NextRunAt: sync.NextRunAt, CreatedAt: sync.CreatedAt, Keys: []string{},
+		NextRunAt: sync.NextRunAt, CreatedAt: sync.CreatedAt, Keys: []string{}, WebhookConfigured: len(sync.WebhookSecretSealed) > 0,
 		Target: api.SecretSyncTarget{Kind: sync.TargetKind, Scope: sync.Scope}}
 	if sync.TargetKind != state.SecretSyncTargetApp {
 		v.Target = s.Host.SharedLabel(r.Context(), sync)

@@ -16,7 +16,7 @@ import (
 	"golang.org/x/term"
 )
 
-const envSyncUsage = "usage: gregale env sync <create|list|get|run|set-token|detach|delete>"
+const envSyncUsage = "usage: gregale env sync <create|list|get|run|set-token|webhook|detach|delete>"
 
 const envSyncCreateUsage = "usage: gregale env sync create doppler:<project>/<config> [--app <slug> [--scope <scope>] | --project-env <project>/<environment> | --secret-group <name>] [--only KEY,...] [--prefix P] [--adopt] [--restart-on-change] [--dry-run]   # token on stdin"
 
@@ -42,6 +42,10 @@ func envSync(args []string) int {
 		return envSyncRun(args[1:])
 	case "set-token":
 		return envSyncSetToken(args[1:])
+	case "webhook":
+		return envSyncByID("webhook", args[1:], func(ctx context.Context, c *Client, id string) (api.SecretSyncResponse, error) {
+			return c.RotateSecretSyncWebhook(ctx, id)
+		})
 	case "detach":
 		return envSyncDetach(args[1:])
 	case "delete":
@@ -175,7 +179,17 @@ func envSyncCreate(args []string) int {
 	}
 	renderEnvSync(osStdout, resp.Sync)
 	renderEnvSyncPlan(osStdout, resp.Plan)
+	renderEnvSyncWebhook(osStdout, resp.Webhook)
 	return 0
+}
+
+// renderEnvSyncWebhook prints a Doppler sync's webhook, which the API shows
+// only at create and rotate.
+func renderEnvSyncWebhook(w io.Writer, webhook *api.SecretSyncWebhook) {
+	if webhook == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(w, "\nDoppler webhook (shown once). In Doppler, open the project's Webhooks, add this URL and paste the secret as the signing secret, so changes sync at once instead of on the next scheduled run:\n  URL:    %s\n  Secret: %s\nLost it? `gregale env sync webhook <id>` makes a new secret.\n", webhook.URL, webhook.Secret)
 }
 
 // readSyncToken reads the provider token without echo on a terminal, else
@@ -263,6 +277,7 @@ func envSyncCall(id string, call func(context.Context, *Client, string) (api.Sec
 	}
 	renderEnvSync(osStdout, resp.Sync)
 	renderEnvSyncPlan(osStdout, resp.Plan)
+	renderEnvSyncWebhook(osStdout, resp.Webhook)
 	return 0
 }
 

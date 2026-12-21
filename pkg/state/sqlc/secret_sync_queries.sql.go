@@ -249,6 +249,48 @@ func (q *Queries) GetSecretSync(ctx context.Context, db DBTX, arg GetSecretSyncP
 	return i, err
 }
 
+const getSecretSyncByID = `-- name: GetSecretSyncByID :one
+SELECT id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id FROM secret_syncs WHERE id = $1::uuid
+`
+
+// The unauthenticated provider webhook's lookup; the caller checks the
+// signature before acting.
+func (q *Queries) GetSecretSyncByID(ctx context.Context, db DBTX, id pgtype.UUID) (SecretSync, error) {
+	row := db.QueryRow(ctx, getSecretSyncByID, id)
+	var i SecretSync
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Provider,
+		&i.SourceRef,
+		&i.TargetKind,
+		&i.AppID,
+		&i.Scope,
+		&i.ProjectEnvironmentID,
+		&i.KeyPrefix,
+		&i.OnlyKeys,
+		&i.RestartOnChange,
+		&i.TokenSealed,
+		&i.WebhookSecretSealed,
+		&i.IntervalSeconds,
+		&i.Status,
+		&i.AppliedDigest,
+		&i.LastErrorCode,
+		&i.LastChangedKeys,
+		&i.LastRunAt,
+		&i.LastSuccessAt,
+		&i.FailingSince,
+		&i.NextRunAt,
+		&i.LeaseOwner,
+		&i.LeaseUntil,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SecretGroupID,
+	)
+	return i, err
+}
+
 const insertSecretSync = `-- name: InsertSecretSync :one
 INSERT INTO secret_syncs (
     account_id, provider, source_ref, target_kind, app_id, scope,
@@ -630,6 +672,27 @@ type SetSecretSyncTokenParams struct {
 
 func (q *Queries) SetSecretSyncToken(ctx context.Context, db DBTX, arg SetSecretSyncTokenParams) (int64, error) {
 	result, err := db.Exec(ctx, setSecretSyncToken, arg.TokenSealed, arg.AccountID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setSecretSyncWebhookSecret = `-- name: SetSecretSyncWebhookSecret :execrows
+UPDATE secret_syncs SET
+    webhook_secret_sealed = $1::bytea,
+    updated_at = now()
+WHERE account_id = $2::uuid AND id = $3::uuid
+`
+
+type SetSecretSyncWebhookSecretParams struct {
+	WebhookSecretSealed []byte
+	AccountID           pgtype.UUID
+	ID                  pgtype.UUID
+}
+
+func (q *Queries) SetSecretSyncWebhookSecret(ctx context.Context, db DBTX, arg SetSecretSyncWebhookSecretParams) (int64, error) {
+	result, err := db.Exec(ctx, setSecretSyncWebhookSecret, arg.WebhookSecretSealed, arg.AccountID, arg.ID)
 	if err != nil {
 		return 0, err
 	}

@@ -23,8 +23,9 @@ func secretSyncFromRow(r sqlc.SecretSync) SecretSync {
 		TargetKind: r.TargetKind, AppID: pgUUIDString(r.AppID), Scope: r.Scope.String,
 		ProjectEnvironmentID: pgUUIDString(r.ProjectEnvironmentID), SecretGroupID: pgUUIDString(r.SecretGroupID),
 		KeyPrefix: r.KeyPrefix, OnlyKeys: slices.Clone(r.OnlyKeys), RestartOnChange: r.RestartOnChange,
-		TokenSealed: slices.Clone(r.TokenSealed), IntervalSeconds: int(r.IntervalSeconds),
-		Status: r.Status, AppliedDigest: r.AppliedDigest, LastErrorCode: r.LastErrorCode,
+		TokenSealed: slices.Clone(r.TokenSealed), WebhookSecretSealed: slices.Clone(r.WebhookSecretSealed),
+		IntervalSeconds: int(r.IntervalSeconds),
+		Status:          r.Status, AppliedDigest: r.AppliedDigest, LastErrorCode: r.LastErrorCode,
 		LastChangedKeys: slices.Clone(r.LastChangedKeys),
 		LastRunAt:       timestamptzToTime(r.LastRunAt), LastSuccessAt: timestamptzToTime(r.LastSuccessAt),
 		FailingSince: timestamptzToTime(r.FailingSince), NextRunAt: timestamptzToTime(r.NextRunAt),
@@ -124,6 +125,29 @@ func (s *PgStore) SetSecretSyncToken(ctx context.Context, accountID, id string, 
 	}
 	n, err := sqlc.New().SetSecretSyncToken(ctx, s.pool, sqlc.SetSecretSyncTokenParams{TokenSealed: sealed, AccountID: mustPgUUID(accountID), ID: mustPgUUID(id)})
 	return secretSyncRows(n, err)
+}
+
+func (s *PgStore) SetSecretSyncWebhookSecret(ctx context.Context, accountID, id string, sealed []byte) error {
+	if len(sealed) == 0 {
+		return ErrInvalidArgument
+	}
+	if !validUUID(accountID) || !validUUID(id) {
+		return ErrNotFound
+	}
+	n, err := sqlc.New().SetSecretSyncWebhookSecret(ctx, s.pool, sqlc.SetSecretSyncWebhookSecretParams{
+		WebhookSecretSealed: sealed, AccountID: mustPgUUID(accountID), ID: mustPgUUID(id)})
+	return secretSyncRows(n, err)
+}
+
+func (s *PgStore) GetSecretSyncByID(ctx context.Context, id string) (SecretSync, error) {
+	if !validUUID(id) {
+		return SecretSync{}, ErrNotFound
+	}
+	row, err := sqlc.New().GetSecretSyncByID(ctx, s.pool, mustPgUUID(id))
+	if err != nil {
+		return SecretSync{}, mapErr(err)
+	}
+	return secretSyncFromRow(row), nil
 }
 
 func (s *PgStore) MarkSecretSyncDue(ctx context.Context, accountID, id string) error {

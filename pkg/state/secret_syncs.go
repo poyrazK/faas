@@ -45,6 +45,7 @@ type SecretSync struct {
 	OnlyKeys                           []string
 	RestartOnChange                    bool
 	TokenSealed                        []byte
+	WebhookSecretSealed                []byte // Doppler syncs; nil until set
 	IntervalSeconds                    int
 	Status, AppliedDigest              string
 	LastErrorCode                      string
@@ -148,6 +149,11 @@ type SecretSyncStore interface {
 	DeleteSecretSync(ctx context.Context, accountID, id string) error
 	// SetSecretSyncToken replaces the token and re-enables a disabled sync.
 	SetSecretSyncToken(ctx context.Context, accountID, id string, sealed []byte) error
+	// SetSecretSyncWebhookSecret replaces the sealed webhook signing secret.
+	SetSecretSyncWebhookSecret(ctx context.Context, accountID, id string, sealed []byte) error
+	// GetSecretSyncByID loads a sync by id alone, for the unauthenticated
+	// provider webhook; the caller checks the signature before acting.
+	GetSecretSyncByID(ctx context.Context, id string) (SecretSync, error)
 	// MarkSecretSyncDue makes an enabled sync due now.
 	MarkSecretSyncDue(ctx context.Context, accountID, id string) error
 	ClaimDueSecretSyncs(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int) ([]SecretSync, error)
@@ -200,6 +206,7 @@ func cloneSecretSync(s SecretSync) SecretSync {
 	s.OnlyKeys = slices.Clone(s.OnlyKeys)
 	s.LastChangedKeys = slices.Clone(s.LastChangedKeys)
 	s.TokenSealed = slices.Clone(s.TokenSealed)
+	s.WebhookSecretSealed = slices.Clone(s.WebhookSecretSealed)
 	return s
 }
 
@@ -291,6 +298,31 @@ func (m *MemStore) SetSecretSyncToken(_ context.Context, accountID, id string, s
 	}
 	m.secretSyncs[id] = s
 	return nil
+}
+
+func (m *MemStore) SetSecretSyncWebhookSecret(_ context.Context, accountID, id string, sealed []byte) error {
+	if len(sealed) == 0 {
+		return ErrInvalidArgument
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.secretSyncs[id]
+	if !ok || s.AccountID != accountID {
+		return ErrNotFound
+	}
+	s.WebhookSecretSealed, s.UpdatedAt = slices.Clone(sealed), time.Now().UTC()
+	m.secretSyncs[id] = s
+	return nil
+}
+
+func (m *MemStore) GetSecretSyncByID(_ context.Context, id string) (SecretSync, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.secretSyncs[id]
+	if !ok {
+		return SecretSync{}, ErrNotFound
+	}
+	return cloneSecretSync(s), nil
 }
 
 func (m *MemStore) MarkSecretSyncDue(_ context.Context, accountID, id string) error {
